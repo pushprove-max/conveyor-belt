@@ -965,9 +965,9 @@ the Cost panel's **Cost by card group and builder model** table.
 **User Guide**, in the top strip, opens the Conveyor user guide in a new browser tab. On a tablet or a phone, it is in **Menu**.
 
 The Board's address opens Control Tower v2 ([Control Tower v2](#control-tower-v2)). Its destinations are **Terminal**
-(first, when terminals are enabled), Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and
-Benchmarks. On this page, a tab is the destination of the same name, and the live, queue and telemetry panels are on
-Live Floor, Queue and Telemetry. Live Floor is the live page: you see a thing and act on it there. Rules holds each
+(first, when terminals are enabled), Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, System and
+Benchmarks. On this page, a tab is the destination of the same name, and the live, queue and system panels are on
+Live Floor, Queue and System. Live Floor is the live page: you see a thing and act on it there. Rules holds each
 thing that you set once.
 
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
@@ -1027,7 +1027,7 @@ project host before it draws the page.
 A help line under a part of a panel says what that part means. In **On the Belt**, press **?** beside the
 controls to read about the steps, the count and the pause buttons.
 
-- **Live Floor, Queue and Telemetry**: these destinations hold the panels **Pause and stop**, **Needs you**, **Health**,
+- **Live Floor, Queue and System**: these destinations hold the panels **Pause and stop**, **Needs you**, **Health**,
   **On the belt**, **Lanes**, **Held and queued issues**, **All open issues**, **Push & Checks**, **Metrics**, **Cost**,
   **Landed Today**, **Release**, **Declined Findings** and **Queue forecast** (see [Control Tower v2](#control-tower-v2)
   for which view holds each panel). The browser tab's title shows the count of items that need you, "(4) Conveyor Board",
@@ -1344,7 +1344,7 @@ controls to read about the steps, the count and the pause buttons.
 - **Rules**: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**, **Model prices** and
   **Schedules**, one at a time: a bar at the top picks the view ([Rules](#rules), [All projects](#all-projects),
   [Rules presets](#rules-presets), [Schedules & Automations](#schedules--automations)).
-  **Telemetry › Projects & Foremen** shows the rules and the builder, reviewer and judge for each project.
+  **System › Projects & Foremen** shows the rules and the builder, reviewer and judge for each project.
   The model chip takes the color of its CLI. The chip beside it shows the effort.
   Select **All-projects limits** to open **Rules › All projects**. Each project card shows the
   project's state line, with **Open its Board**, **Open its rules** and **Open Foreman**, and no pause button or card list for a project
@@ -1377,7 +1377,7 @@ An address with `?tab=control` opens Live Floor.
 
 Keys on the page:
 
-- `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks.
+- `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, System and Benchmarks.
 - `n` shows or hides the Needs you dock.
 - On **Tests**, `/` goes to the search field of the open view (**File Explorer**, **Diff Scan**, **Edits, Removed &
   Actions** or **Suite Reset**).
@@ -1385,7 +1385,7 @@ Keys on the page:
   In **Entries**, press `j` for the next row or `k` for the previous row. These keys leave you in a field while you type.
   Elsewhere, `/` goes to the Queue filter.
 - `⌘K` (or `Ctrl+K`) opens the command palette. On an installed Board, it lists **Open Conveyor Update details**,
-  **Auto-update settings (Rules › All projects)**, and **Open Telemetry › Health** for all users. Admins also get
+  **Auto-update settings (Rules › All projects)**, and **Open System › Health** for all users. Admins also get
   rollback, pin, unpin, sync, check, update, cancel, and retry entries. **Open Conveyor Update details** opens the
   Conveyor Update modal on its **Overview & Status** tab. The rollback and pin entries open the modal on its
   **Versions, Pin & Rollback** tab. Both tabs have **Auto-update settings →** to jump to **Rules › All projects**.
@@ -1756,7 +1756,7 @@ stays on **Show 100 more**. When that press shows the last rows, the button goes
 time. With **Show** at **All projects** and two or more projects on the machine, click the project name in the
 page heading. Pick a project for this view. On **Live Floor**, **Push & Checks** also shows controls for each
 project that has something to push or check. Click **Filter whole Board to <project>** in the same menu to set
-**Show** to that project. **Projects & Foremen** on **Telemetry** lists every project's rows, so it stays as it is.
+**Show** to that project. **Projects & Foremen** on **System** lists every project's rows, so it stays as it is.
 
 ## Control Tower v2
 
@@ -1768,7 +1768,7 @@ to open **Live Floor**. On a small phone (420 pixels wide or less), only the nam
 stands still.
 
 The top strip shows **Terminal** first (when terminals are enabled), followed by **Live Floor**, **Queue**, **3D View**,
-**Plan**, **Rules**, **Tests**, **Self-heals**, **Telemetry** and **Benchmarks**. The keys `1` to `9` open **Live
+**Plan**, **Rules**, **Tests**, **Self-heals**, **System** and **Benchmarks**. The keys `1` to `9` open **Live
 Floor** through **Benchmarks** in that order. Keys typed inside **Terminal** go to the shell frame and do not trigger
 Board shortcuts. A badge on a destination counts what to look at there:
 
@@ -1780,7 +1780,7 @@ Board shortcuts. A badge on a destination counts what to look at there:
 - **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list for the project that **Show** picks, or for all projects when **Show** is at
   **All projects**.
-- **Telemetry**: the Health checks that show a fault or a warning. The badge is red when at least one check is a
+- **System**: the Health checks that show a fault or a warning. The badge is red when at least one check is a
   fault, and amber when there are only warnings. These checks do not go into **Needs you**.
 - **Rules**: what the Rules panels say needs you.
 
@@ -1789,8 +1789,8 @@ Checks** counts the commits that landed and are not pushed. **Lanes** counts the
 **Show** picks or of all projects. **Live Run** on Benchmarks says **LIVE** or **Idle**. Rules has seven views: **All projects**, **Rules (7 groups)**, **Lanes**, **Presets**, **Setup Wizard**,
 **Model Prices** and **Schedules**. Its **Lanes** view
 says how many cards run at once, and shows the lanes of the project (Rules tab, **Belt & lanes**). On its right, the ribbon
-names the projects on the machine and the machine. **Projects & Foremen** is a view of Telemetry, and it opens its
-panel. Telemetry's **Health Status**, **AI CLIs**, **Performance** and **Machine Tuning** views show the four tabs of the Health
+names the projects on the machine and the machine. **Projects & Foremen** is a view of System, and it opens its
+panel. System's **Health Status**, **AI CLIs**, **Performance** and **Machine Tuning** views show the four tabs of the Health
 panel, with no tab bar of the panel's own. AI CLIs, Performance and Machine Tuning read their own data, also when Health has
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
 own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
@@ -2574,7 +2574,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   and On the belt each show "As of <time>, the belt has changed since." under what they show. Needs you then lists
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
   loop builds now (none when the loop does not run). When **Show** is set to that project, its row in **Projects and
-  Foremen** on Telemetry shows the same count in its "cards building now" as On the belt.
+  Foremen** on System shows the same count in its "cards building now" as On the belt.
 - **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence (a card its tests stopped
   shows a red **Tests failed** chip, the count of failed tests, the count of fix rounds, and the first 3 test names as
   code, with an **N more** button that shows the other names in the line); the first finding of its
@@ -2842,7 +2842,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   but cannot change `plugin-bugs.md`, the note stays, and
   the preview says so. Then click **Dismiss**. If `gh` fails, the note stays, and the preview shows its error. Each
   note is filed only from its own preview. The other notes stay as they are.
-- **Issue tracker** in **Telemetry → Health** shows `Issue tracker (<provider>)` for each project, or `Issue tracker`
+- **Issue tracker** in **System → Health** shows `Issue tracker (<provider>)` for each project, or `Issue tracker`
   when the snapshot does not name a known tracker. It reports whether
   the build machine is signed in, whether the tracker is reachable, and any rate-limit reading or active reset time
   reported by the tracker. Status chips are **Reachable**, **Offline** (for Local Markdown), **Not signed in**,
@@ -2962,9 +2962,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   processes shows a yellow **closed: left over** chip. **Copy command** copies the command that stops those processes.
   **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
-- **Telemetry › Health Status** shows faults first, then warnings. Each row has a status chip, the check name,
+- **System › Health Status** shows faults first, then warnings. Each row has a status chip, the check name,
   a short description and any buttons on the right. **Health Checks** counts faults, warnings and fine checks.
-  The **Health Status** tab counts faults and warnings. With none, the tab has no count. The **Telemetry** badge shows
+  The **Health Status** tab counts faults and warnings. With none, the tab has no count. The **System** badge shows
   faults plus warnings: red when at least one check is a fault, amber when there are only warnings, and none when there
   are neither. Open **N checks fine** to see the folded checks.
   **Accounts & API Billing Pace** shows one card for each Claude account, even when more than one machine signs in to
@@ -2976,7 +2976,7 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   and shows the error when that login's reading is missing or old, so a good reading on another machine does not hide
   it. The bar mark shows the weekly guard you set in Rules on Claude only, even when the five-hour guard pauses picks.
   Reset times use your clock. A reading that needs attention appears with the faults or warnings above.
-- Open **Telemetry › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
+- Open **System › AI CLIs** to see which versions and binary paths the Conveyor service uses for `claude`, `codex`, `opencode`
   and `antigravity`. Each card has a colored CLI chip. A long path shows its start and end. Hold the pointer
   over it to read the full path. On an SSH setup, each CLI card shows **Host** and **Local**. **Drift across hosts** marks versions that
   differ. The badge counts updates and versions below the minimum on each machine. **Latest version unknown**
@@ -3087,7 +3087,7 @@ Board admin can add existing projects or create new projects on the Board. Non-a
 needed to add a project.
 
 To open the wizard, click **Rules › + Add project**, or click **Add project** in the **Show** scope menu or in
-**Telemetry › Projects & Foremen** (`?tab=rules&view=add-project`).
+**System › Projects & Foremen** (`?tab=rules&view=add-project`).
 
 The wizard walks through six steps. Nothing changes on the build machine, in Git, or on the tracker until you confirm
 **Review** and click **Set up project**.
@@ -4016,7 +4016,7 @@ If one session cannot be read, only its own part shows a warning and the known s
 Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan, self-heal or test action call.
 If you stop a Self-heals check, Conveyor counts the calls that reported usage. Calls with no record stay out of these rows.
 
-In **Telemetry › Cost & Judge Replay**, **Cost today** and **Cost, last 7 days** show the full Conveyor total with a split by kind on hover.
+In **System › Cost & Judge Replay**, **Cost today** and **Cost, last 7 days** show the full Conveyor total with a split by kind on hover.
 **Cost today** also shows what Claude and Codex sessions cost across all projects on the machine that runs the Board. The line names the machine.
 It includes requests outside project folders. If there were no requests today, the Board hides the line.
 If the Board cannot read all requests, it shows a warning. An unused CLI needs no session folder.
@@ -6599,7 +6599,7 @@ that had none. An entry still shows "not read" when the judge gave it no clear w
 
 Conveyor manages CLI accounts inside existing Board tabs with no new top-level tab.
 
-- **Telemetry › Health:** Shows a four-tile summary strip (Claude pool, Codex pool, Antigravity & OpenCode status, and build-host credential boundary) and grouped rows for all four CLIs on the active build host. Each row shows the label, status chip (`In use`, `At guard`, `Ready`, `Limit until HH:MM`, `Sign in needed`, or `Standby`), weekly and five-hour usage bars with guard ticks, and admin-only actions (`+ Add Claude account`, `+ Add Codex account`, `Sign in` / `Re-sign in`, and two-click `Remove` for named accounts). If removal fails because a project references the account, Health shows the affected projects and leaves other projects' rules untouched. Non-admin members see usage and status only, with no sign-in controls, OAuth links, or email addresses.
+- **System › Health:** Shows a four-tile summary strip (Claude pool, Codex pool, Antigravity & OpenCode status, and build-host credential boundary) and grouped rows for all four CLIs on the active build host. Each row shows the label, status chip (`In use`, `At guard`, `Ready`, `Limit until HH:MM`, `Sign in needed`, or `Standby`), weekly and five-hour usage bars with guard ticks, and admin-only actions (`+ Add Claude account`, `+ Add Codex account`, `Sign in` / `Re-sign in`, and two-click `Remove` for named accounts). If removal fails because a project references the account, Health shows the affected projects and leaves other projects' rules untouched. Non-admin members see usage and status only, with no sign-in controls, OAuth links, or email addresses.
 - **Rules › Models & AI › Accounts:** Shows one reorderable account list for Claude and one for Codex with `↑`, `↓`, and `On` / `Off` controls. Newly added accounts start `Off` (standby) and do not spend on a project until an admin turns them `On` and saves. The **Claude review preferred first account** menu distinguishes **Follow Claude order**, **Default (native `~/.claude`)** (only when the default login is included), and each included named account. Turning off the selected review account resets it to **Follow Claude order** and shows a notice. Both Claude and Codex have weekly and five-hour usage guard buttons; Codex guards default to `Off`. **Save rules** sends one compare-and-swap `account-policy` update, refuses empty pools, and rejects stale saves (HTTP 412) without overwriting newer saves. **Cancel** restores the last saved policy.
 - **Needs You:** Shows scoped pool alerts when one CLI has no usable account (including earliest recovery across mixed login and limit states), names the CLIs that keep running, and gives admins direct **Sign in to `<CLI>`** and **+ Add backup `<CLI>` account** buttons.
 - **Sign-In Modal:** Supports Claude (stdout link and one-time pasted code, rejecting localhost redirects), Codex (empty-stage device code with host/account confirmation banner), Antigravity (Google OAuth link, `https://antigravity.google/oauth-callback`, and restartable verification handling), and OpenCode (ephemeral non-tmux PTY at `/ws/accounts/login`, or a copyable `conveyor.sh login opencode` command when terminals are unavailable). Account names must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, reserving `default` for both CLIs and `review` for Codex. Pasted codes clear on submit, close, and tab switch, and switching tabs or closing cancels the active host worker.

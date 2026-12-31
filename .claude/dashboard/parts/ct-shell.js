@@ -141,7 +141,7 @@
     // their own data (panels/health.js empty and error draw the tabs too).
     if (p && p.ctx) p.ctx.redraw();
   }
-  // The Telemetry badge counts the checks of the Health panel as drawn last (healthCounts), but app.js draws only the
+  // The System badge counts the checks of the Health panel as drawn last (healthCounts), but app.js draws only the
   // panels shown on the tab in view, and a collapsed or data-ct-off panel when it opens: each snapshot and part draws
   // Health here too when it is on another tab, collapsed or hidden under data-ct-off, from the part the page holds (a
   // part drawn already draws nothing again).
@@ -293,7 +293,7 @@
       return b;
     }));
   }
-  // Telemetry's badge and its Health Status figure: the checks failing (a fault or a warning) in the Health panel as it
+  // System's badge and its Health Status figure: the checks failing (a fault or a warning) in the Health panel as it
   // was drawn last (panels/health.js keeps the count on its body), as the mockup counts them. It is no module
   // attention(), which would add them to the Overview tab's count and the page's title, and never to Needs you.
   const healthCounts = () => {
@@ -936,7 +936,7 @@
   // The shell starts once app.js's start has drawn the panels, even when its last step (the first read of the data)
   // throws: the strip, its Restart and the alerts are what is left to act with then. The error still goes up. Before
   // it: the page heading picks the project of each panel that holds one (app-tabs.js needsPick()), the layout is not
-  // saved (fixLayout()), and Projects and Foremen is on the Overview tab, where Telemetry's Projects & Foremen shows it.
+  // saved (fixLayout()), and Projects and Foremen is on the Overview tab, where System's Projects & Foremen shows it.
   DA.start = function start() {
     DA.core(wraps);
     app.steers = true;

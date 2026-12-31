@@ -853,7 +853,7 @@
     if (!app.loaded || !hp || kept) return;
     if (tabOf('health') !== app.tab) return;
     // While the page scrolls, drawn when the scroll ends (app-hold.js), with the part Health has then.
-    // A Health panel hidden by data-ct-off (not collapsed) still draws so its Telemetry badge follows the feed state.
+    // A Health panel hidden by data-ct-off (not collapsed) still draws so its System badge follows the feed state.
     hold('feed:health', () => { draw(hp, app.last.panels[partOf('health')], off(hp) && !hp.body.hidden); arrangeSoon(); });
   }
   // The page shown again: drawn once from what it kept while hidden. Only a panel whose part changed while hidden is

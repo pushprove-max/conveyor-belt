@@ -53,7 +53,7 @@ test('Health counts every fine check in the heading but only faults and warnings
 });
 
 // Bug it catches (#4580): counts() collapsed faults and warnings into one number with no separate fault count,
-// so warning-only Health checks showed a red Telemetry badge.
+// so warning-only Health checks showed a red System badge.
 test('counts returns faults separately from the combined badge count', () => {
   const warns = counts([1, 1, 2]);
   assert.deepEqual([warns.faults, warns.badge], [0, 2]);

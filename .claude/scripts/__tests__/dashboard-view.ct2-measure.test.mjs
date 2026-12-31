@@ -255,7 +255,7 @@ test('a feed that closes and opens again draws Health again; every other panel k
   es.readyState = 1; es.emit('open');
   es.emit('snapshot', full());
   frame(w);
-  // Each panel v2's page holds on the Overview tab (Live Floor, Queue and Telemetry), shown or not.
+  // Each panel v2's page holds on the Overview tab (Live Floor, Queue and System), shown or not.
   const ids = Array.from(w.document.querySelectorAll('#grid > .panel'), (p) => p.dataset.panel);
   assert.ok(ids.includes('health') && ids.includes('belt') && ids.includes('board'), `the page holds Health and the panels beside it: ${ids}`);
   const others = ids.filter((id) => id !== 'health');
@@ -352,13 +352,13 @@ test('refreshes skip data-ct-off panel redraws, draw immediately on reopen, and 
   assert.equal(renders('belt'), 1, 'visible belt panel draws');
   assert.equal(renders('board-loop'), 1, 'visible board-loop panel draws');
   assert.equal(renders('needs'), 1, 'Action Dock Needs panel draws');
-  assert.equal(renders('health'), 1, 'hidden Health still draws via keepHealth for Telemetry badge');
+  assert.equal(renders('health'), 1, 'hidden Health still draws via keepHealth for System badge');
   for (const id of ['landed', 'declined', 'board', 'cost', 'metrics']) {
     assert.equal(el(id).hasAttribute('data-ct-off'), true, `${id} is hidden behind data-ct-off`);
     assert.equal(renders(id), 0, `${id} skips DOM draw while data-ct-off`);
   }
   assert.equal($(w, '#sub-landed .sub-count').textContent, '2', 'deferred landed panel still updates sub-view count');
-  assert.equal($(w, '#nav-telemetry .nav-badge').hidden, true, 'healthy snapshot has no Telemetry fault badge');
+  assert.equal($(w, '#nav-telemetry .nav-badge').hidden, true, 'healthy snapshot has no System fault badge');
   assert.match($(w, '#pill-needs').textContent, /2/, 'Needs pill starts at 2 stopped cards');
   assert.match($(w, '#action-dock .dock-count').textContent, /3 open/, 'Action Dock count starts at 3 open');
 
@@ -376,8 +376,8 @@ test('refreshes skip data-ct-off panel redraws, draw immediately on reopen, and 
   assert.equal(renders('landed'), 0, 'landed panel skips incremental redraw while data-ct-off');
   assert.equal(renders('board'), 0, 'board panel skips incremental redraw while data-ct-off');
   assert.equal($(w, '#sub-landed .sub-count').textContent, '3', 'deferred landed count updates to 3');
-  assert.equal($(w, '#nav-telemetry .nav-badge').hidden, false, 'keepHealth updates Telemetry badge when Health fails');
-  assert.equal($(w, '#nav-telemetry .nav-badge').textContent, '1', 'Telemetry badge shows 1 Health fault');
+  assert.equal($(w, '#nav-telemetry .nav-badge').hidden, false, 'keepHealth updates System badge when Health fails');
+  assert.equal($(w, '#nav-telemetry .nav-badge').textContent, '1', 'System badge shows 1 Health fault');
   assert.match($(w, '#pill-needs').textContent, /3/, 'Needs pill count updates from 2 to 3');
   assert.match($(w, '#action-dock .dock-count').textContent, /4 open/, 'Action Dock count updates from 3 to 4');
   assert.match($(w, '#action-dock').textContent, /New blocked card/, 'Action Dock redraws with new Needs item');
@@ -400,7 +400,7 @@ test('refreshes skip data-ct-off panel redraws, draw immediately on reopen, and 
   const healthBefore = renders('health');
   tick(w, 95000);
   assert.ok(renders('health') > healthBefore, 'tickHealth redraws hidden Health when Data row ages past live window');
-  assert.equal($(w, '#nav-telemetry .nav-badge').hidden, false, 'tickHealth updates Telemetry badge on aged Data row');
+  assert.equal($(w, '#nav-telemetry .nav-badge').hidden, false, 'tickHealth updates System badge on aged Data row');
 
   // Reopening Landed Today immediately draws the deferred panel with the latest data.
   $(w, '#sub-landed').click();
@@ -580,10 +580,10 @@ test('hidden board-loop folded() does not reuse its stale rev cache and drop a n
   assert.match(w.document.getElementById('panel-board').textContent, /Queue at rev 3/, 'reopened Queue shows rev 3 instead of stale rev 2');
 });
 
-// Bug it catches: leaving Telemetry Performance for another view on the same overview tab deferred Health under
+// Bug it catches: leaving System Performance for another view on the same overview tab deferred Health under
 // data-ct-off without calling away() or treating data-ct-off as hidden in shown(), so Performance's live reads kept
 // polling (and an in-flight read was not aborted) when Health was empty or in error.
-test('leaving Telemetry Performance for another view on the same tab stops live reads and aborts in-flight fetch', async () => {
+test('leaving System Performance for another view on the same tab stops live reads and aborts in-flight fetch', async () => {
   const w = v2({ feed: true, reducedMotion: true, query: '?tab=overview&view=perf' });
   const es = w.sources[0];
   es.readyState = 1; es.emit('open');

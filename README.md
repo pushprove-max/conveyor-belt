@@ -356,14 +356,14 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 <tr>
 <td width="50%" valign="middle">
 
-**Metrics.** Metrics & Projections, a view of the Board's Telemetry, tracks throughput, spend, cycle time and review pass rates per running hour across 24 hours and 7 days. Compare trend charts against the previous period, inspect cost and time by step or model, and check weekly-limit projections.
+**Metrics.** Metrics & Projections, a view of the Board's System tab, tracks throughput, spend, cycle time and review pass rates per running hour across 24 hours and 7 days. Compare trend charts against the previous period, inspect cost and time by step or model, and check weekly-limit projections.
 
 [Docs](docs/board.md#tabs-and-panels)
 
 </td>
 <td width="50%">
 
-<img src="docs/features/metrics.png" alt="Metrics & Projections on Telemetry, 7 days: six rate tiles per running hour compared with the previous 7 days, the previous period table, the daily charts of cards landed and cost per running hour, cost by step, time in each step, cost per landed card by model and by project, and reviews to land." width="100%">
+<img src="docs/features/metrics.png" alt="Metrics & Projections on System, 7 days: six rate tiles per running hour compared with the previous 7 days, the previous period table, the daily charts of cards landed and cost per running hour, cost by step, time in each step, cost per landed card by model and by project, and reviews to land." width="100%">
 
 </td>
 </tr>
@@ -493,7 +493,7 @@ An idle Antigravity server restart can disconnect the chat. Watchers save wakes 
 [The Board](docs/board.md) · [/pulse](docs/units.md) · [Foreman](docs/foreman.md) · [Lanes](docs/lanes.md) · [Releases](docs/releases.md) · [Benchmarks](docs/benchmarks.md)
 
 - **Foreman.** Interactive hooks and plugins run one Foreman per project across Claude Code, Codex, OpenCode and Antigravity. You can use desktop alerts, `/conveyor-belt:away`, `/conveyor-belt:auto` and standing approvals.
-- **The Board.** A local HTTPS app streams live updates for local or SSH projects across Terminal (first when enabled), Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. Telemetry shows the machine's health, performance and tuning advice. The Board has a Needs you dock, a ⌘K command palette, authenticator logins, shortcuts, phone layouts, and live processes.
+- **The Board.** A local HTTPS app streams live updates for local or SSH projects across Terminal (first when enabled), Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, System and Benchmarks. System shows the machine's health, performance and tuning advice. The Board has a Needs you dock, a ⌘K command palette, authenticator logins, shortcuts, phone layouts, and live processes.
 - **Plan workspace.** Manage saved plans, paste or drop screenshots, or load a GitHub issue to refine. Compare options in sandboxed previews. Use **Revise** to request changes, ask another model for a review and file 1 to 40 held issues.
 - **Needs You Command Deck and Autopilot.** Triage blocked cards, questions, pushes, dependencies and held intake across five tabs. Run Safe Recommended batches, use `Custom…` or `Always do this`, and open the slide-over Autopilot Log & Rulings drawer.
 - **Metrics and queue forecast.** Track throughput, spend, cycle time, and quality with charts and limit projections. Preview queued, waiting, held, and skipped work with cost forecasts and `Depends on: #N` editing.

@@ -1195,7 +1195,7 @@ test('at 390px and on coarse pointers uncovered shell controls reach 44px withou
 });
 
 // Stylesheet check: jsdom performs no horizontal flex overflow layout, so assert the mobile right-edge clearance rule directly.
-// Bug it catches (#3744 slice 1): mobile #top-nav lacked trailing scroll clearance, clipping the rightmost Telemetry tab and badge.
+// Bug it catches (#3744 slice 1): mobile #top-nav lacked trailing scroll clearance, clipping the rightmost System tab and badge.
 test('at <=700px .top-nav includes trailing right-edge scroll clearance for the final tab and badge', () => {
   const phone = cssAt(700);
   assert.match(phone, /\.top-nav\s*\{[^}]*padding-right:\s*8px;/);

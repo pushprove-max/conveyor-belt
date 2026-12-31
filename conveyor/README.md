@@ -4424,7 +4424,7 @@ gives its time to the second. `time` gives the start in UTC for the archive.
 
 `conveyor.sh history turns --last <n>` shows the last `<n>` starts and pushes in the live log, or the last 100
 without `--last`. Each row gives the seconds from the event to the choice, from the choice to the start
-and for the whole wait. The Board's Telemetry tab and `conveyor.sh doctor` show the last start wait
+and for the whole wait. The Board's System tab and `conveyor.sh doctor` show the last start wait
 and the last push wait in seconds when the live log has them. Each also shows the 95th percentile for
 the last 100 starts and the last 100 pushes, or all available waits if fewer. The target for each is
 under one second.

@@ -63,7 +63,7 @@ test('the strip draws the owner\'s order, keys 1 to 9 open it in that order, and
   assert.deepEqual([...$(w, '#top-nav').children].map((b) => b.dataset.nav), ['terminal', ...want], 'the drawn strip');
   assert.equal($(w, '#nav-terminal').hidden, true, 'Terminal stays hidden when terminals are off');
   assert.deepEqual([...w.document.querySelectorAll('#top-nav .nav-name')].map((s) => s.textContent),
-    ['Terminal', 'Live Floor', 'Queue', '3D View', 'Plan', 'Rules', 'Tests', 'Self-heals', 'Telemetry', 'Benchmarks'], 'the strip\'s names');
+    ['Terminal', 'Live Floor', 'Queue', '3D View', 'Plan', 'Rules', 'Tests', 'Self-heals', 'System', 'Benchmarks'], 'the strip\'s names');
   want.forEach((d, i) => { key(w, String(i + 1)); assert.equal(dest(w), d, `key ${i + 1}`); });
   key(w, '4');
   assert.equal(dest(w), 'plan', 'key 4');

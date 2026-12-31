@@ -742,7 +742,7 @@ To see the board in the Chat tab of Claude Desktop, run `conveyor.sh setup deskt
 ### Adding a project from the Board
 
 Set up the first project on a machine with `conveyor setup` (or `/conveyor-belt:setup`). Once the Board is running, an
-admin can open **Add project** from the **Show** menu in the top bar or from **Telemetry › Projects & Foremen**
+admin can open **Add project** from the **Show** menu in the top bar or from **System › Projects & Foremen**
 (`?tab=rules&view=add-project`).
 
 The wizard has six steps. Nothing changes on the build machine, in Git, or on your issue tracker until you confirm

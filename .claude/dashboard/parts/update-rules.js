@@ -842,7 +842,7 @@
     const out = [
       { label: 'Open Conveyor Update details', hint: failedCheckChip(cu, state, upd)?.label || paletteStatusHint(state, pin, drift, w, lat, run, upd), group: 'Update', act: 'update-details' },
       { label: 'Auto-update settings (Rules › All projects)', hint: pol.channel ? `Mode: ${pol.mode} · ${pol.channel}` : UNKNOWN_POLICY, group: 'Update', dest: 'rules', sub: 'projects' },
-      { label: 'Open Telemetry › Health', hint: 'Version, launcher & service checks', group: 'Update', dest: 'telemetry', sub: 'health' },
+      { label: 'Open System › Health', hint: 'Version, launcher & service checks', group: 'Update', dest: 'telemetry', sub: 'health' },
     ];
     if (!admin) return out;
     out.push(

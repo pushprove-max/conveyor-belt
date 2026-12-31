@@ -668,7 +668,7 @@ test('a polled refresh that grows Belt and ends the Stale banner keeps every pan
 // by the move of a Health check under a new warning. (Keep-place cases: the page shown again; the Health check read
 // under the head; the Health check read with Health's top on screen; a Health warning with On the belt beside it.)
 test('the page shown again after Belt grows and Health adds a warning keeps every panel node and does not scroll the page', () => {
-  // Telemetry's Health Status view: Health is the panel it shows (parts/ct-shell-rules.js SUBS.telemetry). list
+  // System's Health Status view: Health is the panel it shows (parts/ct-shell-rules.js SUBS.telemetry). list
   // undefined keeps every panel loaded (boot()'s LIST), as Belt must grow here.
   const w = telemetryPage('health', { list: undefined, feed: true, width: 600 }), es = fed(w);
   const was = scrolledDown(w);

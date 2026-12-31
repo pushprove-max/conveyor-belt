@@ -1042,7 +1042,7 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 .board-paused, .machine-paused, .project-paused { font-size: var(--fs-sm); color: var(--warn); overflow-wrap: anywhere; }
 .project-paused { margin-bottom: var(--sp-1); }
 
-/* Telemetry uses the shell's host and project scope. Keep wide tables inside their own section. */
+/* System uses the shell's host and project scope. Keep wide tables inside their own section. */
 .ct[data-ct-dest="telemetry"] .main-col {
   & .panel-body, & :is(.health-clis, .perf, .tuning) {
     display: grid;

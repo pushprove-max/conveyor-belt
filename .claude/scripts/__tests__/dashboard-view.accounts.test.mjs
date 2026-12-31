@@ -500,8 +500,8 @@ test('OpenCode mounts xterm with scrollback 0, linkHandler null, OSC52 swallowed
 });
 
 // Bug it catches (E1): deferring /api/accounts/list while Health is hidden under data-ct-off on Live Floor
-// left the CLI Accounts inventory unloaded when opening Telemetry -> Health Status via #nav-telemetry.
-test('Opening Telemetry -> Health Status from Live Floor loads deferred CLI account inventory', async () => {
+// left the CLI Accounts inventory unloaded when opening System -> Health Status via #nav-telemetry.
+test('Opening System -> Health Status from Live Floor loads deferred CLI account inventory', async () => {
   const { w, calls } = bootAccounts({
     role: 'admin',
     route: '?tab=overview&view=active',
@@ -520,8 +520,8 @@ test('Opening Telemetry -> Health Status from Live Floor loads deferred CLI acco
 });
 
 // Bug it catches (E1): deferring /api/accounts/list while Health is detached on Tests
-// left the CLI Accounts inventory unloaded when opening Telemetry -> Health Status via #nav-telemetry.
-test('Opening Telemetry -> Health Status from Tests loads deferred CLI account inventory', async () => {
+// left the CLI Accounts inventory unloaded when opening System -> Health Status via #nav-telemetry.
+test('Opening System -> Health Status from Tests loads deferred CLI account inventory', async () => {
   const { w, calls } = bootAccounts({
     role: 'admin',
     route: '?tab=tests&view=explorer',

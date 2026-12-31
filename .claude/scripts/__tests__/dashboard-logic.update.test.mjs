@@ -512,7 +512,7 @@ test('paletteEntriesOf exposes read-only status to non-admins and full update/ro
   assert.match(mem[0].hint, /Pinned at v1\.60\.0.*Drift/);
   assert.equal(mem[1].dest, 'rules');
   assert.equal(mem[1].sub, 'projects');
-  assert.equal(mem[2].label, 'Open Telemetry › Health');
+  assert.equal(mem[2].label, 'Open System › Health');
   assert.equal(mem[2].dest, 'telemetry');
   assert.equal(mem[2].sub, 'health');
 

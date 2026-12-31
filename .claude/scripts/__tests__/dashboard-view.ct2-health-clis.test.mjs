@@ -174,7 +174,7 @@ test('a busy refusal refreshes the idle row without printing JSON or retrying an
   assert.doesNotMatch($(w, '.health-clis').textContent, /Could not update/);
 });
 
-test('a changed busy warning cancels confirmation and leaving Telemetry stops the active poll', async () => {
+test('a changed busy warning cancels confirmation and leaving System stops the active poll', async () => {
   const { w, data, cell, requests, poll } = await updates(true);
   const button = () => cell('host').querySelector('button');
   button().click();

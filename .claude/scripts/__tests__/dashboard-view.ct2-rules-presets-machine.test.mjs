@@ -81,7 +81,7 @@ test('Editing preset numbers across groups leaves project rules untouched and sa
   assert.equal(set.rules.healsdays, 42);
 });
 
-// The Telemetry panel was the only place that mounted the projects and waiting wakes.
+// The System panel was the only place that mounted the projects and waiting wakes.
 test('Rule Drift shows two rules modified in another project after applying its preset', () => {
   const d = full(), r = d.panels.rules.data, w = v2({ query: '?tab=rules&view=presets&repo=sample' });
   const set = { cap: 1, dayusd: 20 };

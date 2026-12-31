@@ -2149,12 +2149,12 @@ commit, so an automatic update still starts while keeping the `failed-before` an
 alone; if no unpinned, non-checkout project exists to restart it from, the update fails and leaves the checkout process
 running so automatic updates do not repeat. In any of these cases you can restart it by hand with
 `conveyor.sh install-service` in a project checkout that pins or follows a commit. A skipped or failed restart is
-recorded with step `machine-restart` and shown as a warning in **Telemetry › Health** until the machine runs the target
+recorded with step `machine-restart` and shown as a warning in **System › Health** until the machine runs the target
 commit (or any known commit for a no-commit warning).
 
 Each update refreshes `default-version` and a regular-file `~/.local/bin/conveyor` launcher atomically. Conveyor
 leaves symlinked launchers (such as Homebrew installs) and absent launchers unchanged. It also leaves other file types
-unchanged and reports a warning in **Telemetry › Health**.
+unchanged and reports a warning in **System › Health**.
 
 On a two-machine setup over SSH, the build host runs the update stages and passes `servicecheck` before the Board
 device installs that commit, refreshes its own `~/.local/bin/conveyor`, and runs `conveyor.sh board` to renew the
