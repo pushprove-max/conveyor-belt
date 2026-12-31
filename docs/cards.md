@@ -1339,10 +1339,12 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
 - `rebased`: the one review after a conflict with main at landing.
 - `test-fix`: the review after a fix of failed tests, when the fix needs one.
 - `lint-fix`: the one review after the fix of lint findings at the landing gate.
-- `land`: the card lands from a kept patch on its kept review, with no new review.
+- `land`: the card lands from a kept patch on its kept review, with no new review. A card that you ordered to land
+  with `retry --land` also ends this way when its review of the merge found nothing wrong with the merge.
 - `repeat`: a finding comes back after its fix, and each P0 or P1 finding of the review comes back too. A `harm` P0
   or P1 that comes back also ends the loop this way, whatever else the review holds. The card gets no more fix
-  sessions for it.
+  sessions for it. On a card that you ordered to land with `retry --land`, a `harm` finding of any level about the
+  merge ends the loop this way when it comes back.
 - `new-p2`: from the first review on, a `NO-GO` whose findings are all new and all P2 or P3, with the default review
   rules. `reviewsmin` moves that start to its review, and `minorstop` off turns this stop off (each the rule, else the
   pack's `review.minReviews` or `review.minorStop`). None of them is P0 or P1,
@@ -1370,7 +1372,8 @@ A `NO-GO` with no finding to fix, such as one that holds only an `UNPROVEN` line
 reasons above ends the loop at that review. The reason is
 `review <n> is NO-GO with no finding to fix:` and the reviewer's first `UNPROVEN` line, else its `VERDICT` line.
 
-At `reviewsmax`, Conveyor stops fixing P2 and P3 findings. After a GO or with only minor findings,
+At `reviewsmax`, Conveyor stops fixing P2 and P3 findings, except findings about the merge on a card that you ordered
+to land with `retry --land`. After a GO or with only minor findings,
 the card goes to its tests and lands. Conveyor groups open minor findings into follow-ups and releases them
 unless a filing rule holds them or sends them to the self-heals list.
 It fixes open P0 and P1 findings and reviews each fix until none remain, except when two

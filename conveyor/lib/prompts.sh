@@ -784,7 +784,7 @@ file wholeOnly, and the file (or the test files the change adds in place of a fi
 the pack'"'"'s test.fileCommand, with the change, on a test slot: it must pass. Judge whether the change keeps every check the
 file ran: a check dropped so that the file can run alone is a finding. Its result:'
 # What the review that follows a fix of review findings is told, in its brief (donewhen.sh rereview()): REREVIEW, then
-# REREVIEWALL when it reviews the whole change or REREVIEWFIX when it reviews the fix alone (donewhen.sh fixonly()); the findings
+# REREVIEWALL when it reviews the whole change, REREVIEWFIX when it reviews the fix alone (donewhen.sh fixonly()) or REREVIEWPORT when it reviews a port; the findings
 # that fix was told to fix, its diff's path and the findings declined on this card follow it.
 REREVIEW='# This review follows a fix of the last review'"'"'s findings
 A fix session was told to fix the findings of the last review of this change, given below, each after its id (E1,
@@ -799,6 +799,8 @@ REREVIEWALL='A new defect anywhere in the change, in what the fix changed or els
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 REREVIEWFIX='A new defect that the fix'"'"'s lines cause, in its diff or in the code that calls what it changed, may
 still be raised, at any level. Do not review the rest of the change again: it passed its earlier review.'
+# shellcheck disable=SC2034 # used in lib/donewhen.sh
+REREVIEWPORT='This review is still of the port alone, as told above: a new defect is raised only when the port or that fix caused it.'
 # What a review of the fix alone is told of the change's rollout actions in force (rereview()), before them: its GO
 # decides them, as a GO of the whole change does (cardreview(), card.sh), so an action the fix made obsolete is dropped.
 # shellcheck disable=SC2034 # used in lib/donewhen.sh

@@ -168,6 +168,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     return 0
   fi
   [ -n "$ends" ] && [ -s "$ends" ] || return 0
+  [ "$(jq -r .by <<<"$p")" != owner-land ] || { echo "conveyor: its next card lands the kept patch $ends, as the owner ordered"; return 0; }
   # A patch stopped for the owner's yes: what card() does with it, by the issue as its next card reads it (keptway()), and by the
   # check card() makes after it: with the rule "visible changes need the owner's yes" off, nothing waits for the yes,
   # but for a lint policy change (the body kept its policy hash: lintyes()) with the rule Lint check on; on, a yes with

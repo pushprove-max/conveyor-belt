@@ -873,11 +873,13 @@ landconflict() {
   # The port `retry` would start, with no owner action: a card whose review loop finished (its one rebuild done, or a
   # last review's follow-ups to file) and whose landing still conflicts. It filed no follow-up yet; one session
   # brings the reviewed change (the patch land() wrote) onto main, a rebase step; one review of that port alone
-  # follows, told PORTREVIEW (prv) on a card that began as a merge too (bug: it was told MERGEREVIEW), its own loop as on a retried card, then the tests and the landing, after which the loop's last NO-GO is
-  # filed, after a GO too. Once a card, and never on a card that is itself the port of an earlier card's conflict: a
-  # conflict after the port blocks for the owner.
-  if [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]] && [[ $was != "rebase onto main conflicts: "* ]] && [ -s "$wt.patch" ]; then
-    ported=1; caught=1; pass=0; rounds=0; rm -rf "$wt.rounds"; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; kp=$wt.patch; prv=$PORTREVIEW; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
+  # follows, against that change or, on a card the owner ordered to land, against the kept patch of the order (kp), told PORTREVIEW (prv) on a card that began as a merge too (bug: it was told MERGEREVIEW), its own loop as on a retried card, then the tests and the landing, after which the loop's last NO-GO is
+  # filed, after a GO too. Once a card, and never on a card that is itself the port of an earlier card's conflict, but
+  # for one the owner ordered to land: a conflict after the port blocks for the owner.
+  if [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]] && { [ "${rland:-}" = owner-land ] || [[ $was != "rebase onto main conflicts: "* ]]; } && [ -s "$wt.patch" ]; then
+    # The findings an ordered landing deferred stay on disk: a restart during the port reads them (prior(), lib/retrynotes.sh).
+    rm -rf "$wt.rounds"; [ "${rland:-}" != owner-land ] || savedeferred || { block "$c" "$n" "$wt" "$t [the engine could not keep the deferred findings for the port]"; return; }
+    ported=1; caught=1; pass=0; rounds=0; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; [ "${rland:-}" = owner-land ] || kp=$wt.patch; prv=$PORTREVIEW; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     finend=$ended
     left=''; dec=''; fileup=''
     cf=$(conflictof "$wt" "$old" "$why") || cf='{}'; caphold "$c" "$n" "$wt" rebase '' "$cf" # before the reset, as for the rebuild above

@@ -286,8 +286,12 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   with no issue. If the blocked card has no kept patch or no kept review, Conveyor refuses and changes nothing.
   The owner can use this command with auto on or off. Conveyor skips the build and review.
   If the patch no longer applies to main, Conveyor reviews the merge. It keeps your
-  approval of visible changes and lint policy changes. The Test step uses saved passes. A failed test blocks
-  the card. After landing, Conveyor releases open findings as follow-ups, including P0 and P1 findings.
+  approval of visible changes and lint policy changes. The review compares the merged change with the kept patch. A
+  finding about the kept patch itself starts no fix and does not block the card. A finding about the merge gets a fix
+  session, also at the review limit. When a finding about the merge comes back after its fix, the card blocks, and
+  the reason names the merge onto main. Your order stays with the card when main moves again and when the loop
+  restarts. A later `retry` without `--land`, or a Hold on the blocked card, ends the order. The Test step uses saved
+  passes. A failed test blocks the card. After landing, Conveyor releases open findings as follow-ups, including P0 and P1 findings.
 - `conveyor.sh retry <issue | card id> --notes - [--patch <sha>]` sends private retry feedback as JSON on stdin
   (`{card, patch, notes}` with `kind` `diff`, `pin`, `box` or `text`) and gives a blocked card back. It stores the
   notes privately in the state folder under `kept/<card>/feedback/<card>.notes.json`, with verified screenshot copies

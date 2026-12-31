@@ -612,11 +612,14 @@ counts() { # <review file>
 # and then its id, as REREVIEW asks): an [E1] later in its text or proof is a quote, not its id, so a new finding that
 # quotes [E1] is no repeat of E1. A `LIMIT CONFLICT:` finding (donotraise()) is read without the listed line it quotes
 # (LIMITCUT): that line is the same in each conflict with it, so two conflicts differ by input and output.
-FINDINGJQ='def finding: . as $f
+# findingwords($w) gives all its words, with $w its file:line.
+FINDINGJQ='def findingwords($w): gsub("\\[P[0-3]\\]|\\[E[0-9]+\\]"; "")
+    | if $w == "" then . else index($w) as $i | .[:$i] + .[$i + ($w | length):] end
+    | split("Proof:")[0] // "" | ascii_downcase | [scan("[a-z0-9]+")];
+  def finding: . as $f
     | limitcut
     | ([scan("[A-Za-z0-9_./-]+:[0-9]+")] | first // "") as $w
-    | (gsub("\\[P[0-3]\\]|\\[E[0-9]+\\]"; "") | if $w == "" then . else index($w) as $i | .[:$i] + .[$i + ($w | length):] end
-         | split("Proof:")[0] | ascii_downcase | [scan("[a-z0-9]+")] | .[:6] | join(" ")) as $k
+    | (findingwords($w) | .[:6] | join(" ")) as $k
     | {line: $f, level: (capture("\\[(?<p>P[0-3])\\]").p // "P1"), at: $w, named: idmark, words: $k, key: ($w + " " + $k)};'
 findings() { # <review file>: one JSON line per finding, {line, level, at, named, words, key}
   grep -Ev "$NOTFINDING" "$1" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | jq -cR "$LIMITCUT$IDMARK$FINDINGJQ"'finding'
@@ -910,16 +913,16 @@ fixvisible() { # <review file> <its answer> <the last review's answer> <the last
   printf '%s\n' "${v:-$2}"
 }
 # What the review after fix round <round> is told, in its brief (REREVIEW): what else it may raise (the whole change,
-# or with fix as fourth argument the fix's lines and their callers alone), the findings that round was told to fix,
+# or with fix as fourth argument the fix's lines and their callers alone, or with port what a port changed), the findings that round was told to fix,
 # each led by its id (rounded()) and followed by where the fix moved its location or that its location needs review,
 # the file of its diff, and the findings declined on this card so far, each with its reason. As in donotraise()
 # (followups.sh), only a decline whose kind is `claim wrong`, `cannot happen` or `fixed` is listed: REREVIEW lets the
 # reviewer raise a listed one again only with a new reason, so a `rare case`, `not this change` or `other` decline, or
 # one with no kind, listed here stayed hidden for the rest of the card although the judge would judge it again.
-rereview() { # <card> <worktree> <round or empty for a post-GO diff> <fix or empty> <last visible answer or empty>
+rereview() { # <card> <worktree> <round or empty for a post-GO diff> <fix, port or empty> <last visible answer or empty>
   local dec ro t=$REREVIEWALL
   if [ -n "$3" ]; then
-    [ "${4:-}" != fix ] || t=$REREVIEWFIX
+    case ${4:-} in fix) t=$REREVIEWFIX ;; port) t=$REREVIEWPORT ;; esac
     printf '%s\n%s\n\n## The findings the fix was told to fix\n' "$REREVIEW" "$t"
     jq -rs --argjson r "$3" 'map(select(.round == $r and (.tracked | not)))[] | "\(.id) \(.line)"
       + if .location == "needs review" then "\n  Its location needs review: the fix removed or replaced the lines it named. Find where the defect is now, if it is anywhere."
