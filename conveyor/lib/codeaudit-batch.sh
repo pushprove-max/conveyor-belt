@@ -85,6 +85,10 @@ ca_batchplan() { # <id> <rec json> <plan json> <control json>
                 txtfield($f.checked; "Checked"),
                 txtfield($f.mismatch; "Mismatch"),
                 txtfield($f.effect; "Effect"),
+                txtfield($f.resource; "Resource"),
+                txtfield($f.amplifier; "Amplifier"),
+                txtfield($f.complexity; "Complexity"),
+                txtfield($f.invariant; "Invariant"),
                 (if $cpy != null then "- \(sidelabel($s1)): \($cpy)" else empty end),
                 (if $sum != "" and $sum != $it.title then "- Summary: \($sum)" else empty end)]
                | join("\n"))

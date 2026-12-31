@@ -41,6 +41,27 @@ def _parse_skip(text, pair_re=PAIR_ID_RE):
     return {'pairId': pid, 'why': reason}
 
 
+def parse_coded_skip(text, *, name, pair_re, codes):
+    """Allow only `<pairId> | <allowlisted code> | <one-line reason>` and reject refusal prose."""
+    if not isinstance(text, str):
+        raise TypeError('SKIP must be a string')
+    parts = text.split('|', 2)
+    if len(parts) != 3:
+        raise ValueError(f'expected <pairId> | <{"|".join(sorted(codes))}> | <one-line reason>')
+    pid, code, reason = _unquote_val(parts[0]), _unquote_val(parts[1]), parts[2].strip()
+    if not pair_re.fullmatch(pid):
+        raise ValueError(f'invalid {name} pairId "{pid}"')
+    known = {c.lower(): c for c in codes}
+    if code.lower() not in known:
+        raise ValueError(f'SKIP code "{code}" is not one of {", ".join(sorted(codes))}')
+    code = known[code.lower()]
+    if not reason or any(c in reason for c in '\r\x00\n'):
+        raise ValueError('SKIP reason must be a single non-empty line')
+    if auditcommon.is_refusal_prose(reason) or auditcommon.is_refusal_prose(text):
+        raise ValueError('SKIP reason contains refusal prose')
+    return {'pairId': pid, 'why': f'{code}: {reason}', 'skipCode': code}
+
+
 SPEC = auditcommon.AuditSpec(
     name='SSOT', pair_id_re=PAIR_ID_RE, kinds=KINDS, conditions=CONDITIONS, fix_re=FIX_RE,
     fix_description='CONSOLIDATE or EXTRACT (with optional ", LINT-GUARD")',
@@ -332,6 +353,28 @@ def _check_pair(prepared, project, pid, paths, symbols):
                 return hit
             reason = _wrapper_miss(paths, matches, names, prepared, checked)
     return ('Could not verify', reason) if reason else clean
+
+
+def read_stored_finding(root, pair_id, pair_re, name):
+    """Read the stored finding JSON on stdin; return (finding, scan commit) or raise ValueError with the reason."""
+    if not pair_re.fullmatch(pair_id):
+        raise ValueError(f'invalid pair ID {pair_id}')
+    raw_in = sys.stdin.read()
+    if not raw_in.strip():
+        raise ValueError('missing stored finding JSON on stdin')
+    try:
+        finding = json.loads(raw_in)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f'invalid finding JSON on stdin: {exc.msg}') from exc
+    if not isinstance(finding, dict) or finding.get('pairId') != pair_id:
+        raise ValueError(f'missing or mismatched stored {name} finding')
+    scan_sha_ref = finding.get('scanSha')
+    if not isinstance(scan_sha_ref, str) or not scan_sha_ref.strip():
+        raise ValueError('missing scanSha on stored finding')
+    try:
+        return finding, ca.revision(root, scan_sha_ref, '--sha')
+    except ValueError as exc:
+        raise ValueError(f'invalid scanSha: {exc}') from exc
 
 
 def verify_finding(repo, sha_ref, project, pair_id, canonical_path='', copy_path='', area=None,

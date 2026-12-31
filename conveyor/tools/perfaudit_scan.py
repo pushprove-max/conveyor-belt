@@ -116,9 +116,30 @@ def _pair_id(project, det, path, symbol, ordinal):
     return f'{det}:{stable_digest([project, det, path, symbol, ordinal])}'
 
 
-def _make_candidate(project, det, path, symbol, line, end_line, ordinal, amplifier, evidence, context):
+def site_text(lines, site):
+    """The lines of a site or context location with no indent, so that a move to another depth keeps the text."""
+    return '\n'.join(ln.strip() for ln in lines[site['line'] - 1:site['endLine']])
+
+
+def _set_pair_ids(items, lines, project):
+    """Give each candidate its pair ID. The ordinal of a site is its text and the text of its loop. A plain position would
+    give the ID of a fixed site, and its dismissal, to the next site.
+
+    The text does not tell which of two copies in a symbol is the old one after a change. So the ordinal of a copy is also
+    its number and the text of its file: any change to the file gives the copies new IDs, and they are shown again."""
+    groups = defaultdict(list)
+    for c in sorted(items, key=lambda c: (c['path'], c['line'])):
+        texts = [site_text(lines[c['path']], loc) if loc else '' for loc in (c['site'], c['context'])]
+        groups[c['detector'], c['path'], c['symbol'], *texts].append(c)
+    for (det, path, symbol, *texts), copies in groups.items():
+        for n, c in enumerate(copies, 1):
+            ordinal = texts if len(copies) == 1 else [*texts, n, stable_digest(lines[path])]
+            c['id'] = _pair_id(project, det, path, symbol, ordinal)
+            c['pairIds'] = [c['id']]
+
+
+def _make_candidate(det, path, symbol, line, end_line, ordinal, amplifier, evidence, context):
     resource, kind, condition, fix, complexity = DET_META[det]
-    pid = _pair_id(project, det, path, symbol, ordinal)
     site = _site(path, symbol, line, end_line)
     witness = {
         'detector': det, 'resource': resource, 'kind': kind, 'condition': condition,
@@ -126,7 +147,7 @@ def _make_candidate(project, det, path, symbol, line, end_line, ordinal, amplifi
         'path': path, 'symbol': symbol, 'line': site['line'], 'ordinal': ordinal,
     }
     return {
-        'id': pid, 'pairIds': [pid], 'detector': det, 'resource': resource, 'kind': kind,
+        'detector': det, 'resource': resource, 'kind': kind,
         'condition': condition, 'fix': fix, 'amplifier': amplifier, 'complexity': complexity,
         'priority': 2 if condition in ('Repeated work', 'Startup work') else 3,
         'score': 40 - DET_PRIORITY[det] * 2, 'key': f'{symbol}:{det}:{line}',
@@ -683,7 +704,7 @@ def scan(files, project, area=None, exclude_ids=None, fingerprints=None, unbound
         seen.add((det, path, line))
         n = ordinals[(det, path, symbol)]
         ordinals[(det, path, symbol)] += 1
-        raw_items.append(_make_candidate(project, det, path, symbol, line, end_line, n, amplifier, evidence, context))
+        raw_items.append(_make_candidate(det, path, symbol, line, end_line, n, amplifier, evidence, context))
 
     for pf in scanned:
         sf = pf.sf
@@ -697,6 +718,7 @@ def scan(files, project, area=None, exclude_ids=None, fingerprints=None, unbound
     for sf in sql_files:
         _scan_sql(sf, emit)
 
+    _set_pair_ids(raw_items, {sf.path: sf.lines for sf in supported}, project)
     raw_items.sort(key=lambda c: (c['priority'], DET_PRIORITY[c['detector']], c['path'], c['line'], c['id']))
     total_before_quota = len(raw_items)
     if unbounded:

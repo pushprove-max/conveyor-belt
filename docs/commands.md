@@ -813,7 +813,7 @@ Tests:
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit`,
-  `fallback-audit`, `guard-audit`, `deadcode-audit`, `contract-audit`, `security-audit`, `leak-audit` or `concurrency-audit` before `stop`.
+  `fallback-audit`, `guard-audit`, `deadcode-audit`, `contract-audit`, `security-audit`, `leak-audit`, `concurrency-audit` or `perf-audit` before `stop`.
 - `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Guard Conflicts** at a pinned commit.
   The judge checks the project rules and quotes both sides of each conflict.
   Use `testaction guard-audit stop <id>` to stop it.
@@ -891,6 +891,30 @@ Tests:
 - `concurrency-audit dismiss <pair id> --why <reason>` dismisses a finding. `concurrency-audit restore <pair id>` opens it again.
 - `concurrency-audit verify [<pair id>]` checks landed fixes on the default branch by rescanning the original scan commit and head without candidate caps.
   A missing file, missing symbol, parse error or new ID under the same detector, path and owner gives `Could not verify`. A matching finding gives `Still present`. When the finding is gone, it gives `Verified`.
+- `testaction perf-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Performance** at a pinned commit.
+  It reads only tracked production files in Python, JS/TS, Shell, Go, Rust and SQL. It never runs or times the code. `--area` filters the reported candidates only.
+  It finds linear lookups and full copies in loops, database queries and process starts for each item, repeated full reads, limits applied after a full load, and startup work that only one branch uses.
+  A candidate needs a costly operation, an input that makes it grow, and no protection such as an index, a batch or a limit.
+  Each finding names its resource, cost before and after, and the behavior that the fix must keep. It quotes every line of the site, starting at its first line, and, when the dossier lists one on other lines, the context.
+  The judge can skip a candidate only with one of these codes: `BOUNDED`, `BATCHED`, `INDEXED`, `PREFILTERED`, `INCREMENTAL`, `REQUIRED_ORDER`, `REQUIRED_FRESHNESS`, `REQUIRED_ISOLATION`, `COLD_PATH`, `SMALL_INPUT`, `NO_SAFE_FIX`, `WRONG_OWNER`, `INSUFFICIENT_PROOF`, `DUPLICATE`.
+  The `## Done when` section of each proposed card needs two bullets with fixed text. The audit gives both to the judge for each candidate.
+  `Operation count:` names the operation and the site, as in `at most 1 for 100 items with the fix, and more than 1 without the fix`. The type of the finding sets the operation, such as database calls for a query loop.
+  The judge sets only the limit and the input size. The size must be 10 or more, and the limit at most half of it. Startup work needs a limit of 0.
+  `Same result:` reads `a test compares all results and side effects of <function>, with their types, order and errors, before and after the fix`. In place of `<function>`, put the name of the function of the finding in backticks.
+  Conveyor rejects a card with other text in either bullet, and the refusal gives the text to use.
+  Findings stay under `testactions/perf/findings.json` in the state folder. Use `testaction perf-audit stop <id>` to stop the audit.
+- `perf-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Repeated work** (P2) and **Startup work** (P2) before **Large input** (P3).
+  The text you give with `--edit` must pass the same checks for its finding. If it does not, Conveyor files nothing.
+- `perf-audit dismiss <pair id> --why <reason>` dismisses a finding. `perf-audit restore <pair id>` opens it again.
+  A pair ID belongs to the code it was found in. When the code of the site or its loop changes, the next audit can propose it again under a new ID.
+  If a function has two or more loops that look the same, a dismissal holds only until the file changes. After a change the audit cannot tell which loop was dismissed, so it can propose all of them again.
+- `perf-audit verify [<pair id>]` checks landed fixes on the default branch. It scans the original commit and the current head again, and runs no project code.
+  A site that the scan still finds gives `Still present`. A missing file or symbol, or a parse error, gives `Could not verify`. So does a new site of the same type in another file or symbol, because the code can have moved there.
+  It gives `Verified` only when the site is gone and the text of the new code proves that the repeated work is gone too. For example, one query before the loop is a proof.
+  If the check cannot follow a call, the result is `Could not verify`, even when the fix is right. Examples are a lambda, a wrapper from a library, or another name for the call, such as `query = cur.execute`.
+  The result is also `Could not verify` when the parameters of the function changed, or when another function can now do the same work.
+  In Python, another finding of the same type can stay in the function if the fix does not touch its input. In the other languages the check reads the whole function as text, so any code it does not know there gives `Could not verify`.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
   match main (or whose commit matches main for older records with no `blobs`). Read
