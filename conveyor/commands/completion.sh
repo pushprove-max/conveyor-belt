@@ -27,7 +27,7 @@ comp_load_cmds() { # populates COMP_TOP with public commands from conveyor.sh's 
 # Static subcommand lists matching lib/control.sh + commands/control.sh, commands/preset.sh,
 # commands/lane.sh, and commands/login.sh.
 comp_init_lists() {
-  COMP_CONTROL='pause resume stop cap lanes guard guard-5h atonce suite-mode fix-session build-prompt tests-from suite-machine hold release refresh now adopt filing order unpin rules model reviewer judge tests fix test-fix account review-account start dep-guard flakyheld land-as pr-merge push-check push-ci force depends onboarded card heals'
+  COMP_CONTROL='pause resume stop cap lanes guard guard-5h atonce suite-mode fix-session build-prompt tests-from suite-machine hold release refresh now adopt filing order unpin rules model reviewer judge tests fix test-fix account review-account start dep-guard flakyheld land-as pr-merge push-check push-ci card-checks deploy-checks push-checks force depends onboarded card heals'
   COMP_PRESET='list show diff apply undo putback save export import delete'
   COMP_LANE='research ask fast'
   COMP_LANE_RESEARCH='create exec'
@@ -35,6 +35,9 @@ comp_init_lists() {
   COMP_SUITE_MACHINE='check workflow'
   COMP_SUITE_MACHINE_WF='show add'
   COMP_SUITE_MACHINE_KINDS='local ssh devbox actions'
+  COMP_GH_CHECKS='list show setup'
+  COMP_GH_CHECKS_PURPOSES='card deploy'
+  COMP_GH_CHECKS_MODES='new use write'
   COMP_LOGIN='claude codex opencode agy gh'
   COMP_SHELLS='bash zsh'
 }
@@ -92,6 +95,9 @@ _conveyor_complete() {
   local suite_machine_cmds="$COMP_SUITE_MACHINE"
   local suite_machine_wf_cmds="$COMP_SUITE_MACHINE_WF"
   local suite_machine_kinds="$COMP_SUITE_MACHINE_KINDS"
+  local gh_checks_cmds="$COMP_GH_CHECKS"
+  local gh_checks_purposes="$COMP_GH_CHECKS_PURPOSES"
+  local gh_checks_modes="$COMP_GH_CHECKS_MODES"
   local login_clis="$COMP_LOGIN"
   local shells="$COMP_SHELLS"
 
@@ -114,6 +120,19 @@ _conveyor_complete() {
         COMPREPLY=( \$(compgen -W "\$suite_machine_cmds" -- "\$cur") )
       elif [ "\$cword" -eq 3 ] && [ "\$prev" = workflow ]; then
         COMPREPLY=( \$(compgen -W "\$suite_machine_wf_cmds" -- "\$cur") )
+      fi ;;
+    github-checks)
+      if [ "\$cword" -eq 2 ]; then
+        COMPREPLY=( \$(compgen -W "\$gh_checks_cmds" -- "\$cur") )
+      elif [ "\$cword" -eq 3 ]; then
+        case "\$prev" in
+          list) COMPREPLY=( \$(compgen -W "--json" -- "\$cur") ) ;;
+          show | setup) COMPREPLY=( \$(compgen -W "\$gh_checks_purposes" -- "\$cur") ) ;;
+        esac
+      elif [ "\$cword" -eq 4 ]; then
+        case "\${COMP_WORDS[2]:-}" in
+          show | setup) COMPREPLY=( \$(compgen -W "\$gh_checks_modes" -- "\$cur") ) ;;
+        esac
       fi ;;
     login)
       [ "\$cword" -eq 2 ] && COMPREPLY=( \$(compgen -W "\$login_clis" -- "\$cur") ) ;;
@@ -164,7 +183,7 @@ comp_emit_zsh() {
 
 _conveyor() {
   local bin raw
-  local -a cmds control_actions preset_cmds lane_cmds lane_research_cmds lane_fast_cmds suite_machine_cmds suite_machine_wf_cmds suite_machine_kinds login_clis shells ids
+  local -a cmds control_actions preset_cmds lane_cmds lane_research_cmds lane_fast_cmds suite_machine_cmds suite_machine_wf_cmds suite_machine_kinds gh_checks_cmds gh_checks_purposes gh_checks_modes login_clis shells ids
   bin="\${words[1]:-conveyor}"
 
   cmds=($COMP_TOP)
@@ -176,6 +195,9 @@ _conveyor() {
   suite_machine_cmds=($COMP_SUITE_MACHINE)
   suite_machine_wf_cmds=($COMP_SUITE_MACHINE_WF)
   suite_machine_kinds=($COMP_SUITE_MACHINE_KINDS)
+  gh_checks_cmds=($COMP_GH_CHECKS)
+  gh_checks_purposes=($COMP_GH_CHECKS_PURPOSES)
+  gh_checks_modes=($COMP_GH_CHECKS_MODES)
   login_clis=($COMP_LOGIN)
   shells=($COMP_SHELLS)
 
@@ -198,6 +220,19 @@ _conveyor() {
         compadd -a suite_machine_cmds
       elif (( CURRENT == 4 )) && [ "\${words[3]-}" = workflow ]; then
         compadd -a suite_machine_wf_cmds
+      fi ;;
+    github-checks)
+      if (( CURRENT == 3 )); then
+        compadd -a gh_checks_cmds
+      elif (( CURRENT == 4 )); then
+        case "\${words[3]-}" in
+          list) compadd -- --json ;;
+          show | setup) compadd -a gh_checks_purposes ;;
+        esac
+      elif (( CURRENT == 5 )); then
+        case "\${words[3]-}" in
+          show | setup) compadd -a gh_checks_modes ;;
+        esac
       fi ;;
     login)
       (( CURRENT == 3 )) && compadd -a login_clis ;;
@@ -246,7 +281,7 @@ EOF
 }
 
 comp_main() {
-  local COMP_TOP='' COMP_CONTROL='' COMP_PRESET='' COMP_LANE='' COMP_LANE_RESEARCH='' COMP_LANE_FAST='' COMP_SUITE_MACHINE='' COMP_SUITE_MACHINE_WF='' COMP_SUITE_MACHINE_KINDS='' COMP_LOGIN='' COMP_SHELLS=''
+  local COMP_TOP='' COMP_CONTROL='' COMP_PRESET='' COMP_LANE='' COMP_LANE_RESEARCH='' COMP_LANE_FAST='' COMP_SUITE_MACHINE='' COMP_SUITE_MACHINE_WF='' COMP_SUITE_MACHINE_KINDS='' COMP_GH_CHECKS='' COMP_GH_CHECKS_PURPOSES='' COMP_GH_CHECKS_MODES='' COMP_LOGIN='' COMP_SHELLS=''
   if [ $# -ne 2 ] || [ "$1" != completion ]; then
     comp_usage
     return 2

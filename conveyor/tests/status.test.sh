@@ -435,10 +435,19 @@ t_statusremoteci() {
   jq -cn '{time: "2026-12-30T12:00:00Z", remoteCi: {mode: "unconfigured"}, packPushCi: null}' > "$ST/snapshot.json"
   loop control push-ci on >/dev/null || fail "control push-ci on failed"
   out_json=$(loop status --json 2>"$err") || fail "status remoteCi null packPushCi with push-ci on failed: $(cat "$err")"
-  jq -e '.remoteCi.mode == "unknown" and .remoteCi.state == "unknown" and (.remoteCi.reason | contains("sets no push.ci"))' \
+  jq -e '.remoteCi.mode == "unknown" and .remoteCi.state == "unknown" and (.remoteCi.reason | contains("neither control.pushChecks nor .conveyor/project.json push.ci is set"))' \
     <<<"$out_json" >/dev/null || fail "status null packPushCi push-ci on mismatch: $out_json"
-  jq -cn '{time: "2026-12-30T12:00:00Z", remoteCi: {mode: "off"}, packPushCi: null}' > "$ST/snapshot.json"
+  # Bug caught (E4): control.pushChecks set with null packPushCi still gave "sets no push.ci" or unconfigured.
+  loop control push-checks Build >/dev/null || fail "control push-checks Build failed"
+  out_json=$(loop status --json 2>"$err") || fail "status remoteCi pushChecks with push-ci on failed: $(cat "$err")"
+  jq -e '.remoteCi.mode == "unknown" and .remoteCi.state == "unknown" and .remoteCi.reason == "remote CI status has not been collected yet"' \
+    <<<"$out_json" >/dev/null || fail "status pushChecks push-ci on mismatch: $out_json"
   loop control push-ci default >/dev/null || fail "control push-ci default failed"
+  out_json=$(loop status --json 2>"$err") || fail "status remoteCi pushChecks with push-ci default failed: $(cat "$err")"
+  jq -e '.remoteCi.mode == "unknown" and .remoteCi.state == "unknown" and .remoteCi.reason == "remote CI status has not been collected yet"' \
+    <<<"$out_json" >/dev/null || fail "status pushChecks push-ci default mismatch: $out_json"
+  loop control push-checks clear >/dev/null || fail "control push-checks clear failed"
+  jq -cn '{time: "2026-12-30T12:00:00Z", remoteCi: {mode: "off"}, packPushCi: null}' > "$ST/snapshot.json"
   out_json=$(loop status --json 2>"$err") || fail "status remoteCi null packPushCi with push-ci default failed: $(cat "$err")"
   jq -e '.remoteCi == {mode: "unconfigured"}' <<<"$out_json" >/dev/null \
     || fail "status null packPushCi push-ci default mismatch: $out_json"

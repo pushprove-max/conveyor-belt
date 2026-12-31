@@ -959,16 +959,20 @@ def remoteci(f, c=None):
         return {"mode": "off"}
     if ctl_val is not None and not isinstance(ctl_val, bool):
         return _ci_unknown("cannot read control.pushCi")
-    try:
-        pack_ci = f.get("push.ci")
-    except PackError:
-        return _ci_unknown("cannot read push.ci from .conveyor/project.json")
-    if pack_ci is not None and (not isinstance(pack_ci, list) or not all(isinstance(x, str) for x in pack_ci)):
-        return _ci_unknown("cannot read push.ci from .conveyor/project.json")
-    if not pack_ci:
-        if ctl_val is True:
-            return _ci_unknown("control push-ci is on, but .conveyor/project.json sets no push.ci")
-        return {"mode": "unconfigured"}
+    chosen = c.get("pushChecks") if isinstance(c, dict) else None
+    if chosen is not None and (not isinstance(chosen, list) or not all(isinstance(x, str) and x for x in chosen)):
+        return _ci_unknown("cannot read control.pushChecks")
+    if not chosen:
+        try:
+            pack_ci = f.get("push.ci")
+        except PackError:
+            return _ci_unknown("cannot read push.ci from .conveyor/project.json")
+        if pack_ci is not None and (not isinstance(pack_ci, list) or not all(isinstance(x, str) for x in pack_ci)):
+            return _ci_unknown("cannot read push.ci from .conveyor/project.json")
+        if not pack_ci:
+            if ctl_val is True:
+                return _ci_unknown("control push-ci is on, but neither control.pushChecks nor .conveyor/project.json push.ci is set")
+            return {"mode": "unconfigured"}
     ci_path = os.path.join(f.github, "ci") if f.github else ""
     if ci_path and os.path.exists(ci_path):
         text = readtext(ci_path)

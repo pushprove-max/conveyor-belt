@@ -1999,6 +1999,44 @@ GitHub and releases:
   `test.passEnv` names values, or when the repository is private, it adds informational lines that stop nothing
   ([Releases](releases.md)).
 
+### GitHub checks workflows
+
+- `github-checks list [--json]` lists workflow files on the default branch (with name and whether Conveyor can start
+  each one) and the checks that GitHub reported on the last commits of the default branch and landing branch.
+- `github-checks show card new [--os linux,windows,macos]` prints a new card checks workflow rendered with the pack's
+  `worktree.setup` and `test.full`. It uses `workflow_dispatch` only, `permissions: contents: read`, no secrets, no AI,
+  and actions pinned to full commit SHAs. Linux is the default.
+- `github-checks show <card|deploy> use <file>` reads `<file>` from the default branch and prints the diff needed to
+  add `workflow_dispatch` with optional input `conveyor_run`, and `run-name` with that input when the file has no
+  `run-name`. Other lines, comments, and key order stay unchanged. If the file already has all of it, Conveyor reports
+  that no change is needed.
+- `github-checks show deploy write` starts one read-only session on the project's builder seat in a temporary worktree
+  to draft a staging or preview deployment test workflow, a short summary, and the secret names it needs. The session
+  writes no files and starts nothing on GitHub; its cost is recorded in `testactions-spend.jsonl`. Conveyor refuses the
+  draft unless it parses as YAML, has `workflow_dispatch`, declares only the `permissions` it uses, names each secret
+  only as `secrets.<NAME>`, and pins every action to a full commit SHA. If the project has no staging or preview
+  target, the session says so and writes no file.
+- `github-checks setup <card new [--os linux,windows,macos] | <card|deploy> use <file> | deploy write>` opens or reuses
+  a pull request for the workflow file (through Conveyor's privacy check), merges only that pull request at the same
+  head commit, waits for the file on the default branch, and starts one test run. A later call continues from the step
+  where an earlier call stopped. For `deploy`, Conveyor reads repository secret names only (never values) and stops
+  before starting if any required secret is missing, printing the missing names and GitHub's new-secret page URL.
+- Non-GitHub remotes are refused with a reason and make no changes.
+
+Admin-only control actions for GitHub checks:
+
+- `control card-checks workflow <path|clear>` sets or clears the card checks workflow path under `.github/workflows/`.
+- `control card-checks paths <path>...` or `control card-checks paths clear` limits card checks to matching paths
+  (empty means every card).
+- `control card-checks wait <1-20>` sets how many cards wait on checks at once (default 3).
+- `control card-checks repair <on|off>` turns automatic check repair on or off (default on).
+- `control deploy-checks workflow <path|clear>` sets or clears the deployment test workflow path under
+  `.github/workflows/`.
+- `control push-checks <name>...` or `control push-checks clear` sets or clears the checks to wait for after a push.
+  When set, this list replaces `push.ci` from `.conveyor/project.json`.
+
+Card sessions and the Foreman cannot run `control card-checks`, `control deploy-checks`, or `control push-checks`.
+
 ### Scheduled automations
 
 - `automation list [--json]` lists saved automations, their schedule, action, enabled state, and last run status.

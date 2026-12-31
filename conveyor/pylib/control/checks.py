@@ -15,6 +15,7 @@ from ..jsontype import whole
 
 ISSUEKEY = r"^[1-9][0-9]{0,8}$"
 NAME = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+WF_PATH = r"^\.github/workflows/[A-Za-z0-9._-]+\.(yml|yaml)$"
 UTC = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
 QUIET = r"([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]"
 
@@ -158,6 +159,12 @@ def tests(f):
         ("account", lambda c: all(nullor(c.get(k), lambda v: test(acct, v)) for k in ("account", "reviewAccount"))),
         ("accountOrder", lambda c: account_order_ok(c.get("accountOrder"), acct)),
         ("reviewAccount", review_account_ok),
+        ("cardChecksWorkflow", lambda c: nullor(c.get("cardChecksWorkflow"), lambda v: test(WF_PATH, v))),
+        ("cardChecksPaths", lambda c: isinstance(c.get("cardChecksPaths"), list) and all(isinstance(x, str) and len(x) > 0 and "\n" not in x and "\r" not in x for x in c["cardChecksPaths"])),
+        ("cardChecksWait", lambda c: within(c.get("cardChecksWait"), 1, 20, True)),
+        ("cardChecksRepair", lambda c: isinstance(c.get("cardChecksRepair"), bool)),
+        ("deployChecksWorkflow", lambda c: nullor(c.get("deployChecksWorkflow"), lambda v: test(WF_PATH, v))),
+        ("pushChecks", lambda c: isinstance(c.get("pushChecks"), list) and all(isinstance(x, str) and len(x) > 0 and not x[0].isspace() and "\n" not in x and "\r" not in x for x in c["pushChecks"])),
     )
 
 

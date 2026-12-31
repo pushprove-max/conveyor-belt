@@ -20,16 +20,41 @@ cictl() {
   jq -er 'if .pushCi == null then "null" elif (.pushCi | type) == "boolean" then (.pushCi | tostring) else error("bad pushCi") end' <<<"$c" 2>/dev/null
 }
 
+# Print the control record's pushChecks list as a compact JSON array ("[]" when empty/unset). Returns 1 on read error.
+cichosen() {
+  local c
+  c=$(ctl 2>/dev/null) || return 1
+  jq -ce 'if .pushChecks == null then [] elif ((.pushChecks | type) == "array" and all(.pushChecks[]; type == "string" and length > 0)) then .pushChecks else error("bad pushChecks") end' <<<"$c" 2>/dev/null
+}
+
+# Print effective remote check names: control.pushChecks when non-empty, else push.ci from .conveyor/project.json.
+# Returns 1 when push.ci cannot be read, 2 when control.pushChecks cannot be read.
+cinames() {
+  local ch clen
+  ch=$(cichosen) || return 2
+  clen=$(jq 'length' <<<"$ch" 2>/dev/null) || return 2
+  if [ "$clen" -gt 0 ]; then
+    printf '%s\n' "$ch"
+    return 0
+  fi
+  cipack
+}
+
 # Exit 0 when remote CI checks are enabled on this machine, 1 when disabled, 2 when pack/control cannot be read
-# or control push-ci is "on" while push.ci is empty.
+# or control push-ci is "on" while both control.pushChecks and push.ci are empty.
 cienabled() {
-  local v n len
+  local v n len rc=0
   v=$(cictl) || { echo "conveyor: cannot read control.pushCi; treating remote CI checks as unavailable" >&2; return 2; }
   [ "$v" != false ] || return 1
-  n=$(cipack) || { echo "conveyor: cannot read push.ci from .conveyor/project.json; treating remote CI checks as unavailable" >&2; return 2; }
+  n=$(cinames) || rc=$?
+  if [ "$rc" = 2 ]; then
+    echo "conveyor: cannot read control.pushChecks; treating remote CI checks as unavailable" >&2; return 2
+  elif [ "$rc" != 0 ]; then
+    echo "conveyor: cannot read push.ci from .conveyor/project.json; treating remote CI checks as unavailable" >&2; return 2
+  fi
   len=$(jq 'length' <<<"$n" 2>/dev/null) || return 2
   if [ "$v" = true ] && [ "$len" = 0 ]; then
-    echo "conveyor: control push-ci is on, but .conveyor/project.json sets no push.ci" >&2
+    echo "conveyor: control push-ci is on, but neither control.pushChecks nor .conveyor/project.json push.ci is set" >&2
     return 2
   fi
   [ "$len" -gt 0 ]
@@ -44,7 +69,10 @@ _ci_unavail() { # <sha> <reason>
 cicheck() { # <sha> [names_json]
   local sha=$1 names=${2:-} w payload out rc=0
   if [ -z "$names" ]; then
-    names=$(cipack) || { _ci_unavail "$sha" "cannot read push.ci from .conveyor/project.json"; return 0; }
+    local nrc=0
+    names=$(cinames) || nrc=$?
+    if [ "$nrc" = 2 ]; then _ci_unavail "$sha" "cannot read control.pushChecks"; return 0; fi
+    if [ "$nrc" != 0 ]; then _ci_unavail "$sha" "cannot read push.ci from .conveyor/project.json"; return 0; fi
   fi
   if declare -F ghwait >/dev/null 2>&1 && w=$(ghwait 2>/dev/null); then
     _ci_unavail "$sha" "$w"
@@ -196,7 +224,7 @@ cireleasegate() { # <sha> [pr_number]
 # Doctor check: fail with an actionable message if push.ci is configured on an unsupported or disabled forge.
 cidoctor() {
   local v n len root out='' rc=0
-  n=$(cipack) || return 0
+  n=$(cinames) || return 0
   len=$(jq 'length' <<<"$n" 2>/dev/null) || return 0
   [ "$len" -gt 0 ] || return 0
   if v=$(cictl) && [ "$v" = false ]; then
@@ -281,12 +309,18 @@ cifeedsync() { # <dir>
     _ci_write_feed "$d" '{"mode":"off"}'
     return
   fi
-  names=$(cipack) || {
+  local nrc=0
+  names=$(cinames) || nrc=$?
+  if [ "$nrc" != 0 ]; then
     sha=$(pushed 2>/dev/null) || sha=''
     unp=$(_ci_unpushed "$sha")
-    _ci_feed_unavail "$d" "$sha" '[]' "cannot read push.ci from .conveyor/project.json; treating remote CI checks as unavailable" "$unp"
+    if [ "$nrc" = 2 ]; then
+      _ci_feed_unavail "$d" "$sha" '[]' "cannot read control.pushChecks; treating remote CI checks as unavailable" "$unp"
+    else
+      _ci_feed_unavail "$d" "$sha" '[]' "cannot read push.ci from .conveyor/project.json; treating remote CI checks as unavailable" "$unp"
+    fi
     return
-  }
+  fi
   len=$(jq 'length' <<<"$names" 2>/dev/null) || {
     sha=$(pushed 2>/dev/null) || sha=''
     unp=$(_ci_unpushed "$sha")
@@ -297,7 +331,7 @@ cifeedsync() { # <dir>
     if [ "$ctlv" = true ]; then
       sha=$(pushed 2>/dev/null) || sha=''
       unp=$(_ci_unpushed "$sha")
-      _ci_feed_unavail "$d" "$sha" '[]' "control push-ci is on, but .conveyor/project.json sets no push.ci" "$unp"
+      _ci_feed_unavail "$d" "$sha" '[]' "control push-ci is on, but neither control.pushChecks nor .conveyor/project.json push.ci is set" "$unp"
       return
     fi
     _ci_write_feed "$d" '{"mode":"unconfigured"}'

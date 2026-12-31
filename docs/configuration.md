@@ -3046,8 +3046,22 @@ Card edits to `push.ci` itself require owner approval under Lint check unless th
 
 On any machine, run `conveyor.sh control push-ci off` to ignore `push.ci` and run locally without editing
 `.conveyor/project.json`. Run `control push-ci default` to follow `.conveyor/project.json` again, or `control push-ci
-on` when `push.ci` is set. Presets never change `pushCi`, and card sessions and the Foreman cannot run `control
-push-ci`.
+on` when `push.ci` or `control.pushChecks` is set. Presets never change `pushCi`, and card sessions and the Foreman
+cannot run `control push-ci`.
+
+You can also store GitHub checks choices in the control record (admin only; presets never change them):
+
+- `cardChecksWorkflow`: workflow path under `.github/workflows/` for per-card checks (`null` by default).
+- `cardChecksPaths`: list of paths or globs for per-card checks (empty by default, which means every card).
+- `cardChecksWait`: how many cards wait on checks at once, from 1 to 20 (default `3`).
+- `cardChecksRepair`: whether automatic repair of failed checks is on (default `true`).
+- `deployChecksWorkflow`: workflow path under `.github/workflows/` for pre-release deployment tests (`null` by default).
+- `pushChecks`: list of check names to wait for after a push (empty by default). When non-empty, Conveyor uses this list
+  in place of `push.ci`. When empty, `push.ci` works as before.
+
+Set them with `conveyor.sh control card-checks`, `conveyor.sh control deploy-checks`, and
+`conveyor.sh control push-checks`. Use `conveyor.sh github-checks` to list workflows and checks, render or update
+workflow files without manual YAML edits, and run resumable setup.
 
 Manual `conveyor.sh pr merge` (and the Board's **Merge** button) is never blocked by `push.ci`.
 

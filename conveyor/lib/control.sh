@@ -148,6 +148,12 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
       and (.order | type == "array" and all(type == "number" or (type == "string" and test($cid))))
       and (.pushCheck == null or (.pushCheck | type == "boolean"))
       and (.pushCi == null or (.pushCi | type == "boolean"))
+      and (.cardChecksWorkflow == null or (.cardChecksWorkflow | type == "string" and test("^\\.github/workflows/[A-Za-z0-9._-]+\\.(yml|yaml)$")))
+      and (.cardChecksPaths == null or (.cardChecksPaths | type == "array" and all(type == "string" and length > 0 and (test("[\\n\\r]") | not))))
+      and (.cardChecksWait == null or (.cardChecksWait | type == "number" and . >= 1 and . <= 20 and . == floor))
+      and (.cardChecksRepair == null or (.cardChecksRepair | type == "boolean"))
+      and (.deployChecksWorkflow == null or (.deployChecksWorkflow | type == "string" and test("^\\.github/workflows/[A-Za-z0-9._-]+\\.(yml|yaml)$")))
+      and (.pushChecks == null or (.pushChecks | type == "array" and all(type == "string" and length > 0 and (test("^\\s|[\\n\\r]") | not))))
       and (.start | IN("queue", "held")) and (.startCollaborator | IN("queue", "held")) and (.startSeen | type == "array" and all(type == "number"))
       and (.handHeld == null or (.handHeld | type == "array" and all(type == "number")))
       and (.planHeld == null or (.planHeld | type == "array" and all(type == "number")))
@@ -2103,7 +2109,7 @@ control() { # [action [arguments]]
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")
-  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | codex-guard <1-100|off> | codex-guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>] | actions [--machines <1-256>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|p3fix|followups|push|visible|lint|willcheck|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|<areaPrefix><name>>=<on|off>... | rules split=<off|shadow|on> | rules pick=off | rules pick=on | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | relnotes <cli> <model> [effort] | relnotes default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge skip-p01 <on|off> | judge always [<kind>...] | judge rare <P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | account-order <claude|codex> <default|name>... | account-order <claude|codex> --clear | account-policy <json> | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | push-ci <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default | audits <scanner|default> --model <cli>:<model>:<effort> [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off] | audits <scanner|default> --skeptic <cli>:<model>:<effort>|off | audits <scanner|default> --reset]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | codex-guard <1-100|off> | codex-guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>] | actions [--machines <1-256>]> | hold [--released <UTC time>] <issue>... | release [--plain] <issue>... | refresh <issue> | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|p3fix|followups|push|visible|lint|willcheck|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|<areaPrefix><name>>=<on|off>... | rules split=<off|shadow|on> | rules pick=off | rules pick=on | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | relnotes <cli> <model> [effort] | relnotes default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge skip-p01 <on|off> | judge always [<kind>...] | judge rare <P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | account-order <claude|codex> <default|name>... | account-order <claude|codex> --clear | account-policy <json> | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | push-ci <on|off|default> | card-checks <workflow <path|clear> | paths <path>... | paths clear | wait <1-20> | repair <on|off>> | deploy-checks workflow <path|clear> | push-checks <name>... | push-checks clear | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default | audits <scanner|default> --model <cli>:<model>:<effort> [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off] | audits <scanner|default> --skeptic <cli>:<model>:<effort>|off | audits <scanner|default> --reset]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -2410,11 +2416,64 @@ control() { # [action [arguments]]
       fi
       [ $# = 1 ] && [[ $1 =~ ^(on|off|default)$ ]] || { bad; return; }
       if [ "$1" = on ]; then
-        packget push.ci x || return 1
-        [ -n "$x" ] && jq -e 'arrays and length > 0' <<<"$x" >/dev/null 2>&1 \
-          || { echo "conveyor: control push-ci on requires push.ci to be set in .conveyor/project.json; nothing changed" >&2; return 2; }
+        if ! jq -e '(.pushChecks // []) | arrays and length > 0' <<<"$c" >/dev/null 2>&1; then
+          packget push.ci x || return 1
+          [ -n "$x" ] && jq -e 'arrays and length > 0' <<<"$x" >/dev/null 2>&1 \
+            || { echo "conveyor: control push-ci on requires push.ci to be set in .conveyor/project.json or control push-checks; nothing changed" >&2; return 2; }
+        fi
       fi
       f='.pushCi = (if $v[0] == "default" then null else $v[0] == "on" end)' ;;
+    card-checks)
+      if ! owneronly card-checks 2>/dev/null; then
+        echo "conveyor: control card-checks is refused from a card session or Foreman; nothing changed" >&2; return 2
+      fi
+      case ${1:-} in
+        workflow)
+          [ $# = 2 ] || { bad; return; }
+          if [ "$2" = clear ]; then f='.cardChecksWorkflow = null'
+          else
+            [[ $2 =~ ^\.github/workflows/[A-Za-z0-9._-]+\.(yml|yaml)$ ]] \
+              || { echo "conveyor: control card-checks workflow: \"$2\" is not a workflow path under .github/workflows/; nothing changed" >&2; return 2; }
+            f='.cardChecksWorkflow = $v[1]'
+          fi ;;
+        paths)
+          if [ $# = 2 ] && [ "$2" = clear ]; then f='.cardChecksPaths = []'
+          else
+            [ $# -ge 2 ] || { bad; return; }
+            for x in "${@:2}"; do [[ -n $x && $x != *$'\n'* && $x != *$'\r'* ]] || { echo "conveyor: control card-checks paths: empty or invalid path; nothing changed" >&2; return 2; }; done
+            f='.cardChecksPaths = (reduce $v[1:][] as $k ([]; if index([$k]) then . else . + [$k] end))'
+          fi ;;
+        wait)
+          [ $# = 2 ] && [[ $2 =~ ^([1-9]|1[0-9]|20)$ ]] \
+            || { echo "conveyor: control card-checks wait: \"${2:-}\" is not a whole number from 1 to 20; nothing changed" >&2; return 2; }
+          f='.cardChecksWait = ($v[1] | tonumber)' ;;
+        repair)
+          [ $# = 2 ] && [[ $2 =~ ^(on|off)$ ]] || { bad; return; }
+          f='.cardChecksRepair = ($v[1] == "on")' ;;
+        *) bad; return ;;
+      esac ;;
+    deploy-checks)
+      if ! owneronly deploy-checks 2>/dev/null; then
+        echo "conveyor: control deploy-checks is refused from a card session or Foreman; nothing changed" >&2; return 2
+      fi
+      [ "${1:-}" = workflow ] && [ $# = 2 ] || { bad; return; }
+      if [ "$2" = clear ]; then f='.deployChecksWorkflow = null'
+      else
+        [[ $2 =~ ^\.github/workflows/[A-Za-z0-9._-]+\.(yml|yaml)$ ]] \
+          || { echo "conveyor: control deploy-checks workflow: \"$2\" is not a workflow path under .github/workflows/; nothing changed" >&2; return 2; }
+        f='.deployChecksWorkflow = $v[1]'
+      fi ;;
+    push-checks)
+      if ! owneronly push-checks 2>/dev/null; then
+        echo "conveyor: control push-checks is refused from a card session or Foreman; nothing changed" >&2; return 2
+      fi
+      if [ $# = 1 ] && [ "$1" = clear ]; then f='.pushChecks = []'
+      else
+        [ $# -ge 1 ] || { bad; return; }
+        for x; do [[ -n $x && ! $x =~ ^[[:space:]] && $x != *$'\n'* && $x != *$'\r'* ]] \
+          || { echo "conveyor: control push-checks: invalid check name \"$x\"; nothing changed" >&2; return 2; }; done
+        f='.pushChecks = (reduce $v[] as $k ([]; if index([$k]) then . else . + [$k] end))'
+      fi ;;
     rules) [ $# != 0 ] || { bad; return; }
       # An area rule is the pack's area prefix and a name; push is whether a card that lands is pushed, visible whether
       # a change customers or staff will see needs the owner's yes, lint the rule Lint check (lintgate(), lib/lint.sh),

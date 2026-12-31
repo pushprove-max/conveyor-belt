@@ -283,14 +283,17 @@ status_to_json() { # <snapshot json> <now epoch>
         queue: $queue,
         unpushedCount: (if $h.pushing.unknown != null or $h.unpushed == null then null else ($h.unpushed | length) end),
         remoteCi: (((.remoteCi | objects) // ($h.remoteCi | objects) // null) as $rci
+          | (($ctl != null) and (($ctl.pushChecks | type) == "array") and (($ctl.pushChecks | length) > 0)
+              and all($ctl.pushChecks[]; type == "string" and length > 0)) as $has_chosen
+          | (has("packPushCi") and (.packPushCi == null or .packPushCi == []) and ($has_chosen | not)) as $none_set
           | if $ctl != null and $ctl.pushCi == false then {mode: "off"}
             elif $ctl != null and $ctl.pushCi == true and ($rci != null and ($rci.mode == "off" or $rci.mode == "unconfigured")) then
               {mode: "unknown", state: "unknown",
-               reason: (if (has("packPushCi") and (.packPushCi == null or .packPushCi == []))
-                        then "control push-ci is on, but .conveyor/project.json sets no push.ci"
+               reason: (if $none_set
+                        then "control push-ci is on, but neither control.pushChecks nor .conveyor/project.json push.ci is set"
                         else "remote CI status has not been collected yet" end)}
-            elif $ctl != null and $ctl.pushCi == null and ($rci != null and $rci.mode == "off") then
-              (if (has("packPushCi") and (.packPushCi == null or .packPushCi == []))
+            elif $ctl != null and $ctl.pushCi == null and ($rci != null and ($rci.mode == "off" or ($rci.mode == "unconfigured" and $has_chosen))) then
+              (if $none_set
                then {mode: "unconfigured"}
                else {mode: "unknown", state: "unknown", reason: "remote CI status has not been collected yet"} end)
             else $rci end),
