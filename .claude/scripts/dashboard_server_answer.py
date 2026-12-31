@@ -16,6 +16,38 @@ from dashboard_server_control import (
 )
 
 
+def record_answer(user, body, *, via=None, resend_fn=None):
+    """Record a validated decision answer via decision.sh --asked-at and log its ruling (with optional `via`).
+    Returns (http_status, message) so both HTTP POST /answer and outbound connectors share one path."""
+    try:  # the ledger of the decision's record, as the Board read it, never the Board's own checkout's
+        env = dict(os.environ, CONVEYOR_LEDGER=record_ledger(body['repo']))
+    except ValueError as e:
+        return 409, f'{e}; nothing recorded'
+    kept = read_unsent(body['id'])
+    if resend_fn is not None and kept and kept.get('askedAt') == body['askedAt'] and kept.get('answer') == body['answer']:
+        res = resend_fn(kept, env)
+        if res is not None:
+            return res
+    # An argument list, no shell. --asked-at: decision.sh refuses a decision re-asked or reopened since the page
+    # read it, and one already answered; this write can do nothing else to the ledger. --by owner: decision.sh marks the
+    # row as the owner's (not `auto decide`'s, which names no one), so needsmain() dates the release it asks for.
+    try:
+        run = _control.run_script(['bash', os.path.join(HERE, 'decision.sh'), 'answer', body['id'], body['answer'],
+                          '--asked-at', body['askedAt'], '--by', 'owner'], 15, env)
+    except subprocess.TimeoutExpired:
+        return 500, 'decision.sh did not finish in 15 s; the answer may not be recorded'
+    if run.returncode != 0:
+        return 409, (run.stderr.strip().splitlines() or ['decision.sh refused the answer'])[0]
+    try:
+        question = json.loads(run.stdout.strip().splitlines()[-1])['question']
+        rid = log_ruling(question, body['answer'], user, via=via) if via is not None else log_ruling(question, body['answer'], user)
+    except (OSError, ValueError, KeyError, IndexError):
+        # Loud like ruling-log.sh: the answer is in the ledger, and nothing can cite it until it is logged.
+        return 500, 'answer recorded, ruling NOT logged'
+    suffix = f' (Answered by {user} via {via})' if via else ''
+    return 200, f'recorded, ruling {rid} logged{suffix}'
+
+
 class Answers:
     """Handler's methods that record POST /answer and reconcile a kept answer."""
 
@@ -38,30 +70,15 @@ class Answers:
             return self.reply(401, 'log in to answer')
         return self._record_answer(user, body)
 
-    def _record_answer(self, user, body):
-        try:  # the ledger of the decision's record, as the Board read it, never the Board's own checkout's
-            env = dict(os.environ, CONVEYOR_LEDGER=record_ledger(body['repo']))
-        except ValueError as e:
-            return self.reply(409, f'{e}; nothing recorded')
-        kept = read_unsent(body['id'])
-        if kept and kept.get('askedAt') == body['askedAt'] and kept.get('answer') == body['answer'] and self.resend(kept, env):
-            return
-        # An argument list, no shell. --asked-at: decision.sh refuses a decision re-asked or reopened since the page
-        # read it, and one already answered; this write can do nothing else to the ledger. --by owner: decision.sh marks the
-        # row as the owner's (not `auto decide`'s, which names no one), so needsmain() dates the release it asks for.
-        try:
-            run = _control.run_script(['bash', os.path.join(HERE, 'decision.sh'), 'answer', body['id'], body['answer'],
-                              '--asked-at', body['askedAt'], '--by', 'owner'], 15, env)
-        except subprocess.TimeoutExpired:
-            return self.reply(500, 'decision.sh did not finish in 15 s; the answer may not be recorded')
-        if run.returncode != 0:
-            return self.reply(409, (run.stderr.strip().splitlines() or ['decision.sh refused the answer'])[0])
-        try:
-            rid = log_ruling(json.loads(run.stdout.strip().splitlines()[-1])['question'], body['answer'], user)
-        except (OSError, ValueError, KeyError, IndexError):
-            # Loud like ruling-log.sh: the answer is in the ledger, and nothing can cite it until it is logged.
-            return self.reply(500, 'answer recorded, ruling NOT logged')
-        self.reply(200, f'recorded, ruling {rid} logged')
+    def _record_answer(self, user, body, *, via=None):
+        def _resend(kept, env):
+            return True if self.resend(kept, env) else None
+
+        res = record_answer(user, body, via=via, resend_fn=_resend)
+        if res is True:
+            return None
+        code, msg = res
+        return self.reply(code, msg)
 
     def resend(self, rec, env):
         """The page sent an answer again for a record an earlier version kept when its message to main never went. The

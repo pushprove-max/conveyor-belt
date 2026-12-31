@@ -18,6 +18,7 @@ import time
 import urllib.parse
 from typing import ClassVar
 
+import dashboard_connectors as _connectors
 import dashboard_server_accounts as _accounts
 import dashboard_server_answer as _answer
 import dashboard_server_auth as _auth
@@ -193,7 +194,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         if action == 'replay' and args[-1] != '--estimate' and role_of(read_store(), user) != 'admin':
             return 'only an admin runs a judge replay'
 
-    def _dispatch_control(self, body, machine, user, files):
+    def _dispatch_control(self, body, machine, user, files, *, via=None):
         try:
             host, target, main, records = conveyor_host()
         except ValueError as e:
@@ -231,7 +232,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
                 script = _base.undoes_script(body['undoes'], script)
         print('dashboard: control %s by %s from %s' % (' '.join([action] + args), user, self.client_address[0]), file=sys.stderr, flush=True)
         on_host = functools.partial(self._on_host, host, target, action, args, 'undoes' in body)
-        return self._execute_control(body, action, args, user, files, script, on_host, build)
+        return self._execute_control(body, action, args, user, files, script, on_host, build, via=via)
 
     @staticmethod
     def _merged_after(action, run):
@@ -284,7 +285,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         _pages.drop_reads()
         return None, run
 
-    def _execute_control(self, body, action, args, user, files, script, on_host, build):
+    def _execute_control(self, body, action, args, user, files, script, on_host, build, *, via=None):
         run = None
         results = None
         if files:
@@ -309,9 +310,9 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             if err:
                 return self.reply(*err)
             said = (run.stdout.strip().splitlines() or ['done'])[-1]
-        return self._control_reply(action, args, user, said, run, results, body.get('repo'))
+        return self._control_reply(action, args, user, said, run, results, body.get('repo'), via=via)
 
-    def _control_reply(self, action, args, user, said, run, results, repo):
+    def _control_reply(self, action, args, user, said, run, results, repo, *, via=None):
         # Compare's answer is the whole comparison (totals, the tasks, each flipped task's facts); a Start's and a check's
         # is every line of their receipt, or of their end when it came first; so is a batch or docs card's (what it filed,
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
@@ -337,7 +338,10 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         # the change; the Board keeps the answer until such a snapshot comes.
         answered = {'X-Answered-At': str(math.ceil(time.time()))}
         try:  # the ruling row names the Board user who did it, as /answer's does
-            _control.log_ruling('Board control: ' + ' '.join([action] + args), said, user, repo=repo)
+            if via is not None:
+                _control.log_ruling('Board control: ' + ' '.join([action] + args), said, user, repo=repo, via=via)
+            else:
+                _control.log_ruling('Board control: ' + ' '.join([action] + args), said, user, repo=repo)
         except OSError:
             return self.reply(500, f'{said}; ruling NOT logged', answered)
         if results is not None:
@@ -371,6 +375,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return self.tracker_get(self.path)
         if path.startswith('/api/push/'):
             return _webpush.handle_get(self, path)
+        if path == '/api/connectors' or path.startswith('/api/connectors/'):
+            return _connectors.handle_get(self, path)
         if path == '/api/voice/config':
             return _voice.handle_get_config(self)
         if path == '/api/terms/commands':
@@ -801,6 +807,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return _feedback.handle_post(self, path)
         if path.startswith('/api/push/'):
             return _webpush.handle_post(self, path)
+        if path == '/api/connectors' or path.startswith('/api/connectors/'):
+            return _connectors.handle_post(self, path)
         if path == '/api/voice/config':
             return _voice.handle_post_config(self)
         if path == '/api/voice/transcribe':
@@ -810,3 +818,41 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         if path.startswith('/api/terms/') and path.endswith('/handoff'):
             return _term_handoff.handle_handoff(self, path)
         return super().do_POST()  # Terms, then Plans
+
+
+class _ConnectorControlSink:
+    """Minimal Handler adapter so outbound connectors reuse Handler._dispatch_control without an HTTP socket."""
+
+    def __init__(self, directory, via):
+        self.directory = directory
+        self.client_address = (f'connector:{via}', 0)
+        self.result = (500, 'no response')
+
+    def reply(self, code, text, _headers=None):
+        self.result = (code, str(text))
+
+    def json_reply(self, code, data, _headers=None):
+        self.result = (code, json.dumps(data, separators=(',', ':')))
+
+    def _on_host(self, host, target, action, args, undo, script):
+        return Handler._on_host(self, host, target, action, args, undo, script)
+
+    def _merged_after(self, action, run):
+        return Handler._merged_after(action, run)
+
+    def _execute_control(self, body, action, args, user, files, script, on_host, build, *, via=None):
+        return Handler._execute_control(self, body, action, args, user, files, script, on_host, build, via=via)
+
+    def _control_reply(self, action, args, user, said, run, results, repo, *, via=None):
+        return Handler._control_reply(self, action, args, user, said, run, results, repo, via=via)
+
+
+def run_control(directory, body, user, *, machine=False, via=None):
+    """Run one validated control body through Handler._dispatch_control and return (status, message)."""
+    if not (machine_ok(body) if machine else control_ok(body)):
+        return 400, 'Check the action and its arguments.'
+    if not machine and (reason := Handler._admin_required(body['action'], body['args'], user)):
+        return 403, reason
+    sink = _ConnectorControlSink(directory, via or 'connector')
+    Handler._dispatch_control(sink, body, machine, user, None, via=via)
+    return sink.result

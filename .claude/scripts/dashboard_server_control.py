@@ -863,9 +863,9 @@ def undo_auto(rows, repo):
     return inverse
 
 
-def log_ruling(question, answer, user, *, repo=None):
+def log_ruling(question, answer, user, *, repo=None, via=None):
     """One row in ruling-log.sh's shape, so ruling-id.sh and the cite gate read it like any other, and the Board user
-    who answered."""
+    who answered. Optional `via` records connector provenance (e.g. Telegram, Slack, Discord, iMessage)."""
     now = datetime.datetime.now(datetime.timezone(datetime.timedelta(0))).replace(microsecond=0)  # Python 3.9+; ruff 0.17 enables UP017 by default
     et = now.astimezone(ET)
     row = {'id': 'r-%s-1-%s' % (et.strftime('%Y%m%d-%H%M%S'), secrets.token_hex(3)),
@@ -874,6 +874,8 @@ def log_ruling(question, answer, user, *, repo=None):
            'annotations': None, 'pick': 'dashboard', 'user': user}
     if repo is not None:
         row['repo'] = repo
+    if via is not None:
+        row['via'] = via
     with open(_base.rulings_path(board_main), 'a') as f:
         fcntl.flock(f, fcntl.LOCK_EX)
         f.write(json.dumps(row) + '\n')

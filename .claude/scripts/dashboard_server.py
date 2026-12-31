@@ -121,6 +121,9 @@ if HERE not in sys.path:
 
 # Explicit sibling imports load each part as its own module object (in alphabetical import order); _PARTS below
 # preserves the export precedence order when copying symbols onto this facade module.
+import dashboard_connectors as _connectors
+import dashboard_connectors_store as _connectors_store
+import dashboard_connectors_ws as _connectors_ws
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_bundle as _bundle
@@ -178,7 +181,7 @@ import dashboard_server_webpush as _webpush
 _PARTS = (
     _base, _feed, _control, _suite, _push, _close, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
     _remote, _remote_install, _remote_pair, _remote_peer, _pages, _plans_mockup, _plans, _projects_pending, _projects, _update, _tracker, _tracker_local, _term_grants, _term_policy, _term, _term_chat_media, _term_chat_norm, _term_chat, _term_chat_io, _term_foreman, _term_lane, _term_create, _term_host, _term_image, _term_upload,
-    _term_file, _term_frame, _term_prune, _term_state, _term_ws_attach, _term_ws_proto, _term_ws, _term_browser_ws, _clis, _webpush, _feedback, _handler._answer, _handler._users, _handler,
+    _term_file, _term_frame, _term_prune, _term_state, _term_ws_attach, _term_ws_proto, _term_ws, _term_browser_ws, _clis, _webpush, _connectors_ws, _connectors_store, _connectors, _feedback, _handler._answer, _handler._users, _handler,
 )
 
 # Re-export every part's symbols onto this facade module and record every module holding the same object
@@ -265,6 +268,7 @@ def _shutdown_server(srv, srv_thread, *, drain_sec=None, exit_sec=None):
     if poller is not None:
         poller.stop()
     _webpush.PUSH_SERVICE.stop()
+    _connectors.CONNECTOR_HUB.stop()
     _remote_install.stop_active_proc()
     stop_thread = threading.Thread(target=srv.shutdown, daemon=True)
     stop_thread.start()
@@ -288,6 +292,7 @@ def serve(port, directory):
     _feed.FEED[0] = _feed.Feed(directory)
     threading.Thread(target=_feed.FEED[0].run, daemon=True).start()
     _webpush.PUSH_SERVICE.start()
+    _connectors.CONNECTOR_HUB.start(directory)
     _projects_pending.POLLER[0] = _projects_pending.PendingProjects(directory)
     threading.Thread(target=_projects_pending.POLLER[0].run, name='projects-pending', daemon=True).start()
     # The handshake runs in each request's own thread: done at accept(), one silent client would stop the whole server.
@@ -306,6 +311,7 @@ def serve(port, directory):
         if poller is not None:
             poller.stop()
         _webpush.PUSH_SERVICE.stop()
+        _connectors.CONNECTOR_HUB.stop()
         _remote_install.stop_active_proc()
         signal.signal(signal.SIGTERM, prev)
         os.close(r_fd)
