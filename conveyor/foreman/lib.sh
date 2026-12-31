@@ -142,7 +142,7 @@ FD=${CONVEYOR_FOREMAN_DIR:-}
 if [ -z "$FD" ]; then
   # The folder of the first project mine names (this checkout's own, but for a group): when host_is_remote
   # (conveyor/lib/hostlocal.sh) is true, resolve via host_foreman_main (which delegates to
-  # pylib.foreman.common_local.local_checkout, honoring remote-checkouts.json and calling common.host_slug once when
+  # pylib.foreman.common_local.local_checkout, honoring remote-identities.json and calling host_identity once when
   # fork siblings are ambiguous); otherwise use its main when that folder exists here. Falls back to this checkout
   # when mine cannot be read (no claim is made: pylib/foreman/common_claim.py claim_) or no local checkout folder is
   # found: the Foreman's folder is always on the machine it runs on.

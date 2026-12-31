@@ -526,7 +526,7 @@ def handle_models(handler, user, store, max_bytes):
     try:
         _, grant = handler._term_post_grant(store)
         meta = _term_host_meta()
-        _project_checkout.save_project_slugs(meta)
+        _project_checkout.save_project_identities(meta)
         term_refresh_board_catalog(meta)
     except _auth.Refused as e:
         handler._term_audit('term-models', user, result='refused', status=e.code,

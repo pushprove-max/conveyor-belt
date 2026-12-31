@@ -17,7 +17,7 @@ import dashboard_server_term_grants as _term_grants
 COPY_TIMEOUT = 900  # seconds for one git clone
 ONLY_BUILD_MACHINE = 'This project is only on the build machine, so a Foreman cannot start here.'
 STATE_EXCLUDE = '/conveyor/state/'
-SLUG_READS = 8  # ssh reads at once when New terminal opens: under sshd's default MaxStartups of 10
+IDENTITY_READS = 8  # ssh reads at once when New terminal opens: under sshd's default MaxStartups of 10
 # What git, curl and ssh say (LC_ALL=C) when no connection to the remote's host was made.
 UNREACHABLE = re.compile(
     r'Could not resolve|unable to look up|[Uu]nable to connect to|connect to host \S+ port|Failed to connect to|'
@@ -134,29 +134,26 @@ def _copy_project(repo, url, expected, board):
     return os.path.realpath(dest)
 
 
-def _save_slug(repo, meta, identity):
+def _save_identity(repo, meta, identity):
     """Save the repository that repo's checkout on the build host names, for the lookups that do not use ssh."""
-    lc = _term_foreman._term_local_checkout_mod()
     from pylib.foreman import common_local
-    common_local._remember_slug(meta['target'], repo, meta['recordsMap'][repo], lc.remote_slug(identity))
+    common_local._remember_identity(meta['target'], repo, meta['recordsMap'][repo], identity)
 
 
-def save_project_slugs(meta):
-    """With a remote build host, ask it once for the repository of each project whose slug is not saved. The lookups
-    without ssh know such a project by name alone, and count a fork's checkout as the project's."""
+def save_project_identities(meta):
+    """With a remote build host, ask it for the repository of each project. The lookups without ssh know a project with
+    none saved by name alone, and count a fork's checkout as the project's. A saved one is read again too: the project's
+    remote can change, and a start reads the current one."""
     if not _term_foreman._term_is_remote(meta):
         return
-    lc = _term_foreman._term_local_checkout_mod()
-    target = meta['target']
 
     def save(repo):
-        identity, _, _ = _term_foreman._term_expected_remote(meta['recordsMap'][repo], target)
+        identity, _, _ = _term_foreman._term_expected_remote(meta['recordsMap'][repo], meta['target'])
         if identity is not None:  # else the start asks again, and gives the reason
-            _save_slug(repo, meta, identity)
+            _save_identity(repo, meta, identity)
 
-    new = [repo for repo, main in meta['recordsMap'].items() if lc.cached_slug(target, repo, main) is None]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=SLUG_READS) as pool:
-        list(pool.map(save, new))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=IDENTITY_READS) as pool:
+        list(pool.map(save, meta['recordsMap']))
 
 
 def remote_project_checkout(repo, meta, *, copy=False):
@@ -189,9 +186,9 @@ def remote_project_checkout(repo, meta, *, copy=False):
             if real is None:
                 real = _copy_project(repo, url, expected, board)
     # GET /api/terms and the Foreman's own launcher look without ssh, by the repository's name. Where that misses this
-    # checkout (the project has another name, or a fork is beside it), the saved slug finds it.
+    # checkout (the project has another name, or a fork is beside it), the saved identity finds it.
     if find(None) != real:
-        _save_slug(repo, meta, expected)
+        _save_identity(repo, meta, expected)
     return real, expected
 
 

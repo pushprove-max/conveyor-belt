@@ -117,14 +117,21 @@ def _term_lane_override(raw_host, repo, lane_key, lane_label):
     return _term_foreman._term_expand_tilde(wt)
 
 
-def _term_check_lane_dir(path, repo, lane_label='Fast lane', create_cmd='conveyor.sh lane fast create'):
-    """Verify path is an existing, non-symlink directory owned by this user (without following a symlink)."""
+def _term_check_lane_path(path, repo, lane_label):
+    """Return path without its last slash. Refuse one that is not absolute or has "..": also before a lane is made there."""
     refuse = _term_grants._term_refuse
     if not (isinstance(path, str) and os.path.isabs(path) and not _base.CONTROL_CHAR.search(path)):
         raise refuse(f'{lane_label} path for {repo} in conveyor/host.json is invalid.', 409, 'invalid-repo')
     clean = _term_clean_abs_dir(path)
     if '..' in clean.split('/'):
         raise refuse(f'{lane_label} path for {repo} in conveyor/host.json cannot contain "..".', 409, 'invalid-repo')
+    return clean
+
+
+def _term_check_lane_dir(path, repo, lane_label='Fast lane', create_cmd='conveyor.sh lane fast create'):
+    """Verify path is an existing, non-symlink directory owned by this user (without following a symlink)."""
+    refuse = _term_grants._term_refuse
+    clean = _term_check_lane_path(path, repo, lane_label)
     try:
         st = os.lstat(clean)
     except FileNotFoundError:
@@ -230,9 +237,11 @@ def _term_resolve_host_main(repo, *, copy=False):
     return raw_host, host_json, main_real, True
 
 
-def _term_make_lane(main_real, repo, lane, args, lane_label):
-    """Run `conveyor.sh lane <lane> create`. A copied project has no lanes, and no step but a start makes them here."""
+def _term_make_lane(main_real, repo, lane, path, args, lane_label):
+    """Run `conveyor.sh lane <lane> create`, which makes the lane at path. A copied project has no lanes, and no step
+    but a start makes them here."""
     refuse = _term_grants._term_refuse
+    _term_check_lane_path(path, repo, lane_label)
     conveyor_sh = _term_foreman._term_foreman_script()
     if conveyor_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup.', 503, 'service-unavailable')
@@ -262,7 +271,7 @@ def _term_resolve_fast_lane(repo, *, copy_cli=None):
         candidate = default if explicit is None else explicit
         # `lane fast create` makes the lane at its default path only: another path in the host file is not replaced.
         if remote and copy_cli is not None and candidate == default and not os.path.lexists(default):
-            _term_make_lane(main_real, repo, 'fast', ['--cli', copy_cli], 'Fast lane')
+            _term_make_lane(main_real, repo, 'fast', default, ['--cli', copy_cli], 'Fast lane')
     clean = _term_check_lane_dir(candidate, repo)
     return main_real, _term_verify_fast_lane_worktree(lane_sh, main_real, host_json, clean, explicit, repo)
 
@@ -313,7 +322,7 @@ def _term_resolve_research_lane(repo, cli=None, model=None, effort=None):
                 raw_agy = _term_foreman.term_validate_model(
                     repo, cli, model, main_real, _term_foreman._term_host_meta(), effort=effort)
                 args = _term_research_create_args(cli, model, effort, raw_agy)
-            _term_make_lane(main_real, repo, 'research', args, 'Research lane')
+            _term_make_lane(main_real, repo, 'research', candidate, args, 'Research lane')
     clean = _term_check_lane_dir(
         candidate, repo, lane_label='Research lane', create_cmd='conveyor.sh lane research create',
     )
@@ -508,7 +517,7 @@ def _term_local_repo_checkouts():
     for repo in sorted(meta['recordsMap']):
         wt_mains = lc.lane_worktree_mains(recs_by_repo.get(repo)) if remote else []
         # local_checkout() reads the lanes' checkouts too, and takes only the saved repository's.
-        if wt_mains and lc.cached_slug(meta['target'], repo, meta['recordsMap'][repo]) is None:
+        if wt_mains and lc.cached_identity(meta['target'], repo, meta['recordsMap'][repo]) is None:
             main_real = wt_mains[0]
         else:
             main_real = lc.local_checkout(repo, recs, host_cfg, fallback_main=fb)
@@ -804,6 +813,8 @@ def _term_prepare_research_setup(repo, cli, model, effort, new_folder=False):
         raise refuse(f'Research lane for {repo} is already configured.', 409, 'already-configured')
     if cli_err in ('invalid-host', 'invalid-pack'):
         raise refuse(_term_research_error_msg(repo, cli_err), 409, 'invalid-repo')
+    if not new_folder:
+        _term_check_lane_path(folder, repo, 'Research lane')
     raw_agy = _term_foreman.term_validate_model(
         repo, cli, model, main_real, _term_foreman._term_host_meta(), effort=effort,
     )

@@ -157,6 +157,58 @@ test('Research lane offers CLI default when the models of the CLI could not be r
   }
 });
 
+// Bug it catches: when a read failed and the menu had the models of an earlier read, Research lane had no CLI default,
+// and a redraw put a picked CLI default back on a model.
+test('Research lane offers CLI default beside the models of an earlier read, and keeps it when picked', async () => {
+  const read = deferred();
+  const sent = [];
+  const failed = { ...READ, modelFaults: { claude: 'The CLIs did not answer in time' } };
+  const page = await boot({
+    models: () => read.promise,
+    start: (body) => { sent.push(body); return jsonResp('stop here', 409); },
+  }, { ...failed, researchClis: { shop: 'claude' } });
+  try {
+    const { w, el } = page;
+    page.open();
+    change(w, el('new-session'), 'lane-research');
+    assert.deepEqual(optionsOf(el('new-model')), ['CLI default', 'claude-fable-5-2']);
+    assert.equal(el('new-model').value, 'claude-fable-5-2');
+    change(w, el('new-model'), '');
+    read.resolve(jsonResp(failed));
+    await settle();
+    assert.deepEqual(optionsOf(el('new-model')), ['CLI default', 'claude-fable-5-2']);
+    assert.equal(el('new-model').value, '');
+    assert.equal(el('new-model-note').textContent,
+      'The CLIs did not answer in time. The menu has the models of the last good read.');
+    el('new-submit').click();
+    await settle();
+    assert.deepEqual(sent, [{ kind: 'lane-research', repo: 'shop', cli: 'claude' }]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches: the note about a dropped model stayed after the user picked a model of the new list.
+test('The note about a dropped model goes when the user picks an offered one', async () => {
+  const read = deferred();
+  const page = await boot({ models: () => read.promise }, {
+    models: { shop: { ...NO_MODELS, claude: ['claude-old'] }, site: NO_MODELS },
+  });
+  try {
+    const { w, el } = page;
+    page.open();
+    change(w, el('new-model'), 'claude-old');
+    read.resolve(jsonResp(READ));
+    await settle();
+    assert.equal(el('new-model-note').hidden, false);
+    change(w, el('new-model'), 'claude-fable-5-2');
+    assert.equal(el('new-model-note').hidden, true);
+    assert.equal(el('new-model-note').textContent, '');
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches: the page learned that a project has no copy here after Start was clicked, and gave no notice.
 test('The copy notice shows when the answer that names the project comes after the start', async () => {
   const read = deferred();

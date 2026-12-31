@@ -567,6 +567,22 @@ t_researchhostremote() {
   out=$(PATH=$sb:$PATH loop lane research exec --cli codex 2>&1) || fail "remote custom exec failed: $out"
   jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w' "$STUB/exec-codex.json" >/dev/null || fail "exec ignored $w"
 
+  # Bug caught: with jq outside the build host's SSH PATH, the lookup read origin (a fork) in place of the remote that
+  # the pack names. No record matched, so a create with no flags refused a lane that the host file alone configures.
+  mkdir -p "$sb/sys" "$sb/brew" "$sb/build/.conveyor"
+  ln -s "$(type -P git)" "$(type -P sh)" "$sb/sys/" && ln -s "$(type -P jq)" "$sb/brew/" || fail "no build host"
+  git init -q "$sb/build" && git -C "$sb/build" remote add origin 'git@github.com:fork/app.git' \
+    && git -C "$sb/build" remote add upstream 'git@github.com:org/app.git' || fail "no build checkout"
+  echo '{"remote":"upstream"}' > "$sb/build/.conveyor/project.json"
+  # stub: ssh runs the command as a Mac does, where jq is only in the Homebrew folder.
+  printf '#!/usr/bin/env bash\ncmd=${*: -1} brew=%q\nPATH=%q exec sh -c "${cmd//\\/opt\\/homebrew\\/bin/$brew}"\n' "$sb/brew" "$sb/sys" > "$sb/ssh"
+  chmod -R u+w "$w" && git -C "$R" worktree remove --force "$w" || fail "worktree remove failed"
+  tune 'del(.lanes)'
+  before=$(jq -c --arg m "$sb/build" '.records[0].main = $m' "$host")
+  printf '%s\n' "$before" > "$host"
+  out=$(PATH=$sb:$PATH loop lane research create 2>&1) || fail "create refused the host file's lane: $out"
+  [[ $out == *"--model gpt-6.2-sol --effort high"* ]] && [ -d "$w" ] || fail "create lost the host file's lane: $out"
+
   # An existing remote lane must not displace the local main record that lanenote writes.
   before=$(jq -c --arg m "$R" '.records += [{repo:"local",main:$m,lanes:.records[0].lanes}]
     | .records[1].lanes.research.worktree = ($m + "-local")' "$host")

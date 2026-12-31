@@ -29,8 +29,9 @@ LANE_KEYS = ("research", "fast")
 GIT_TIMEOUT = 10
 REGISTRY_MAX = 65536
 PACK_MAX = 1024 * 1024
-SLUG_RE = re.compile(r"[a-z0-9._-]+/[a-z0-9._-]+")
-CACHE_NAME = "remote-checkouts.json"
+IDENTITY_RE = re.compile(r"[a-z0-9.:\[\]-]+(?:/[a-z0-9._-]+){2,}")
+# Engines of other versions share this folder. Those that saved owner/name alone read remote-checkouts.json.
+CACHE_NAME = "remote-identities.json"
 CACHE_MAX = 65536
 
 
@@ -46,21 +47,21 @@ def cache_key(target, repo, main):
     return json.dumps([target, repo, main], separators=(",", ":"))
 
 
-def read_slug_cache_at(dir_fd):
+def read_identity_cache_at(dir_fd):
     try:
         raw = nofollow.read_regular_file(dir_fd, CACHE_NAME, CACHE_MAX, label=CACHE_NAME)
     except FileNotFoundError:
         return {}
     data = json.loads(raw.decode("utf-8"))
     if not isinstance(data, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) and SLUG_RE.fullmatch(v) for k, v in data.items()
+        isinstance(k, str) and isinstance(v, str) and IDENTITY_RE.fullmatch(v) for k, v in data.items()
     ):
-        raise ValueError(f"{CACHE_NAME}: expected an object mapping keys to owner/name slugs")
+        raise ValueError(f"{CACHE_NAME}: expected an object mapping keys to host/owner/name identities")
     return data
 
 
-def cached_slug(target, repo, main):
-    """Read the persisted remote-checkouts.json slug for (target, repo, main), or None."""
+def cached_identity(target, repo, main):
+    """Read the persisted parse_git_remote() identity for (target, repo, main), or None."""
     cdir = cache_dir()
     if not cdir or not target or not repo or not main:
         return None
@@ -72,18 +73,18 @@ def cached_slug(target, repo, main):
         print(f"foreman: could not open {cdir}: {e}", file=sys.stderr)
         return None
     try:
-        data = read_slug_cache_at(dir_fd)
+        data = read_identity_cache_at(dir_fd)
     except (OSError, UnicodeDecodeError, ValueError) as e:
         print(f"foreman: could not read {os.path.join(cdir, CACHE_NAME)}: {e}", file=sys.stderr)
         return None
     finally:
         os.close(dir_fd)
-    return data.get(cache_key(target, repo, main))
-
-
-def remote_slug(remote):
-    """Return 'owner/name' lowercase slug from a canonical parse_git_remote() tuple."""
-    return f"{remote[1].rsplit('/', 1)[-1]}/{remote[2]}"
+    saved = data.get(cache_key(target, repo, main))
+    if saved is None:
+        return None
+    host, _, path = saved.partition("/")
+    owner, _, name = path.rpartition("/")
+    return host, owner, name
 
 
 def this_host():
@@ -359,6 +360,13 @@ def remote_url_command(main):
     )
 
 
+def remote_urls_command(mains):
+    """The shell command that prints a line `<index>\\t<address>` for each (index, main) whose remote_url_command()
+    works."""
+    reads = [f"u=$({remote_url_command(main)}) && printf '%s\\t%s\\n' {int(index)} \"$u\"" for index, main in mains]
+    return f"sh -c {shlex.quote('; '.join([*reads, ':']))}"
+
+
 def expected_remote(primary_main, target):
     """Read remote checkout's canonical git remote identity over SSH, or None."""
     if not (isinstance(target, str) and SSH_RE.fullmatch(target)):
@@ -505,7 +513,7 @@ def _resolve_worktree(rec, host_cfg, worktree, expected, verify_remote):
     return main_real
 
 
-def _find_checkout_match(repo_low, candidates, want, *, want_slug=None):
+def _find_checkout_match(repo_low, candidates, want):
     matches = []
     for cand in candidates:
         real = owned_main_checkout(cand)
@@ -518,14 +526,9 @@ def _find_checkout_match(repo_low, candidates, want, *, want_slug=None):
             if remote == want:
                 return real
             continue
-        if want_slug is not None:
-            # The slug was read from the project itself, whose name can differ from its repository's.
-            if remote_slug(remote) == want_slug:
-                return real
-            continue
         if remote[2] == repo_low:
             matches.append((real, remote))
-    if want is not None or want_slug is not None or not matches:
+    if want is not None or not matches:
         return None
     return matches[0][0] if len({r for _, r in matches}) == 1 else None
 
@@ -536,8 +539,10 @@ def _resolve_remote(repo, rec, host_cfg, fallback_main, worktree, expected, veri
     want = _wanted_remote(rec, host_cfg, expected, verify_remote)
     if verify_remote and want is None:
         return None
-    want_slug = cached_slug(ssh_target(host_cfg), repo, rec.get("main")) if want is None else None
-    return _find_checkout_match(repo.lower(), _remote_candidates(rec, fallback_main), want, want_slug=want_slug)
+    if want is None:
+        # The saved identity was read from the project itself, whose name can differ from its repository's.
+        want = cached_identity(ssh_target(host_cfg), repo, rec.get("main"))
+    return _find_checkout_match(repo.lower(), _remote_candidates(rec, fallback_main), want)
 
 
 def local_checkout(repo, records, host_cfg, fallback_main=None, worktree=None, *, expected=None, verify_remote=False):

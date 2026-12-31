@@ -31,10 +31,20 @@
     return state.remoteBuildHost && sameContext && prev && !list.includes(prev) ? [...list, prev] : list;
   }
 
+  function modelFault(state, cli) {
+    const faults = state.modelFaults || {};
+    return Object.prototype.hasOwnProperty.call(faults, cli) ? faults[cli] : '';
+  }
+
+  // Research lane selects a model of its own. It has CLI default only where the Board could not read the CLI's models:
+  // there are none, or the menu has those of an earlier read.
+  function offersDefault(state, cli, isResearch, hasModels) {
+    return !isResearch || Boolean(state.remoteBuildHost && (!hasModels || modelFault(state, cli)));
+  }
+
   // dropped: the chosen model when the list no longer has it, else ''.
   function modelNote(state, cli, hasModels, dropped) {
-    const faults = state.modelFaults || {};
-    const fault = Object.prototype.hasOwnProperty.call(faults, cli) ? faults[cli] : '';
+    const fault = modelFault(state, cli);
     if (dropped) {
       const gone = `${dropped} is not in the new model list. Select another model.`;
       return fault ? `${fault}. ${gone}` : gone;
@@ -267,6 +277,7 @@
     parseRemoteFields,
     needsCopy,
     keepChoice,
+    offersDefault,
     modelNote,
     refreshModels,
     researchSetupForRepo,

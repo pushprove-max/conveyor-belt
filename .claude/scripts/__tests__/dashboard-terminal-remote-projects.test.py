@@ -142,12 +142,54 @@ class RemoteProjects(unittest.TestCase):
         self.assertEqual(self.sessions[0]['cwd'], copy)
         self.assertEqual(dh.get('/api/terms', self.jar).json()['copyRepos'], [])
         # Bug: the session closed at once, as the launcher found the project's record by the repository's name alone.
+        self.assertRegex(*self._launch_check(copy, f'echo {URL}'))
+
+    def test_projects_of_two_git_hosts_with_one_owner_and_name_stay_apart(self):
+        # Bug: the saved repository had no Git host, so web-shop's Foreman watched shop's records, and the copy of one
+        # project counted as the other's.
+        other = URL.replace('git.example.com', 'git.example.org')
+        self.hosts['records'].append({'repo': 'web-shop', 'main': '/srv/web'})
+        self._write_hosts()
+        with self._addresses({'/srv/shop': URL, '/srv/web': other}):
+            self.assertEqual(self._start().status, 201)
+            self.assertEqual(self._open()['copyRepos'], ['web-shop'])
+            self.assertEqual(self._start(repo='web-shop').status, 201)
+            self.assertEqual(self._open()['copyRepos'], [])
+        copy = os.path.realpath(os.path.join(self.parent, 'web-shop'))
+        self.assertEqual([s['cwd'] for s in self.sessions], [os.path.realpath(self.dest), copy])
+        ssh = f'case "$*" in *"cd /srv/web "*) echo {other} ;; *) echo {URL} ;; esac'
+        self.assertRegex(*self._launch_check(copy, ssh, '/srv/web'))
+
+    def test_changed_remote_of_the_build_checkout_shows_the_copy(self):
+        # Bug: the saved repository was never read again, so after the build checkout moved from the fork to upstream,
+        # the fork beside the Board still counted as the project's checkout and the copy ran with no notice.
+        fork_url = URL.replace('acme', 'other')
+        fork = init_main_repo(os.path.join(self.parent, 'a-fork'))
+        subprocess.run(['git', '-C', fork, 'remote', 'add', 'origin', fork_url], check=True)
+        with self._addresses({'/srv/shop': fork_url}):
+            self.assertEqual(self._open()['copyRepos'], [])
+        with self._addresses({'/srv/shop': URL}):
+            self.assertEqual(self._open()['copyRepos'], ['shop'])
+            self.assertEqual(self._start().status, 201)
+        self.assertEqual(self.sessions[0]['cwd'], os.path.realpath(self.dest))
+
+    def _addresses(self, urls):
+        """The build host with a git address for each project's folder."""
+        def run(args, timeout, env=None, stdin=None):
+            if args[0] == 'ssh':
+                main = next(m for m in urls if f'cd {m} ' in args[-1])
+                return subprocess.CompletedProcess(args, 0, urls[main] + '\n', '')
+            return self._run(args, timeout, env=env, stdin=stdin)
+        return mock.patch.object(ds, 'run_script', side_effect=run)
+
+    def _launch_check(self, copy, ssh, main='/srv/shop'):
+        """(what the launcher printed, the answer it must give for web-shop, its errors)."""
         # CLI smoke of the launcher's own check: it runs in another process than the Board, with its own host file.
         dh.write(os.path.join(copy, '.conveyor', 'project.json'), json.dumps({'plugin': {'commit': 'a' * 40}}))
         config = os.path.join(os.path.dirname(self.parent), 'config')
         dh.write(os.path.join(config, 'conveyor', 'host.json'), json.dumps(self.hosts))
         # stub: ssh answers with the project's address, as the build host does.
-        dh.write(os.path.join(config, 'bin', 'ssh'), f'#!/bin/sh\necho {URL}\n', mode=0o755)
+        dh.write(os.path.join(config, 'bin', 'ssh'), f'#!/bin/sh\n{ssh}\n', mode=0o755)
         check = ('from pylib.foreman import common, main, run; common.init(); run.MAIN = common.CONVEYOR_MAIN; '
                  'print(main._launch_ok("git"), common.mine())')
         env = {**os.environ, 'CONVEYOR_MAIN': copy, 'XDG_CONFIG_HOME': config, 'PYTHONPATH': os.path.join(dh.ROOT, 'conveyor'),
@@ -155,7 +197,7 @@ class RemoteProjects(unittest.TestCase):
         for name in ('CONVEYOR_CARD', 'CONVEYOR_LANE', 'CONVEYOR_FOREMAN_DIR'):
             env.pop(name, None)
         got = subprocess.run([sys.executable, '-c', check], cwd=copy, env=env, capture_output=True, text=True, check=False)
-        self.assertRegex(got.stdout, r"/git \[\('web-shop', '/srv/shop'\)\]", got.stderr)
+        return got.stdout, rf"/git \[\('web-shop', '{main}'\)\]", got.stderr
 
     def test_lookup_uses_the_remote_the_pack_names(self):
         # Bug: with no jq on the PATH of the build host's ssh shell, origin (a fork) was copied in place of the remote
@@ -221,6 +263,24 @@ class RemoteProjects(unittest.TestCase):
         self.assertEqual(self._start().status, 201)
         flags, _ = self._research_start({'cli': 'codex', 'model': 'gpt-c', 'effort': 'high'}, model='gpt-c')
         self.assertEqual(flags, [])
+
+    def test_lane_path_the_board_refuses_makes_no_worktree(self):
+        # Bug: the engine made the worktree at a relative path, and only then the Board refused that path.
+        self.assertEqual(self._start().status, 201)
+        self._report(time.time(), {'clis': MODELS})
+        research = {'cli': 'codex', 'model': 'gpt-c', 'worktree': '../shop-research'}
+        for kind, change in (('lane-research', {'records': [{**self.hosts['records'][0], 'lanes': {'research': research}}]}),
+                             ('lane-fast', {'lanesDir': '../lanes'})):
+            with self.subTest(kind=kind):
+                dh.write(os.path.join(self.board, 'conveyor', 'host.json'), json.dumps({**self.hosts, **change}))
+                r = self._start(kind=kind, cli='codex')
+                self.assertEqual((r.status, self._count('create')), (409, 0), r.body)
+                self.assertIn(b'conveyor/host.json is invalid', r.body)
+        # The setup of a lane with no CLI yet makes its worktree at the registered path too.
+        self.hosts['records'][0]['lanes'] = {'research': {'worktree': '../shop-research'}}
+        self._write_hosts()
+        with self.assertRaisesRegex(ds.Refused, 'Research lane path for shop'):
+            ds._term_prepare_research_setup('shop', 'codex', 'gpt-c', 'high')
 
     def test_research_starts_with_the_default_of_the_cli(self):
         # Bug: a Research lane needed a model, so a CLI whose models could not be read had no lane.

@@ -342,11 +342,23 @@
   }
 
   function resolveModelValue(state, repo, cli, list, opts) {
-    const { isResearch, configured, setupEligible, sameContext, prev } = opts;
-    if (sameContext && (prev ? list.includes(prev) : !isResearch)) return prev;
+    const { isResearch, configured, setupEligible, sameContext, prev, pickedDefault } = opts;
+    if (sameContext && (prev ? list.includes(prev) : !isResearch || pickedDefault)) return prev;
     if (!isResearch) return '';
     const preferred = preferredResearchModel(state, repo, cli, configured, setupEligible);
     return (preferred && list.includes(preferred)) ? preferred : (list[0] || '');
+  }
+
+  function syncModelNote(ctx) {
+    const { els, state, actions } = ctx;
+    const cli = activeTargetValue(state, els);
+    const offered = modelsForRepoCli(state, els.newProject.value, cli);
+    const chosen = els.newModel.value;
+    const note = researchSetupMod().modelNote(
+      state, cli, offered.length > 0, offered.includes(chosen) ? '' : chosen,
+    );
+    actions.setText(els.newModelNote, note);
+    els.newModelNote.hidden = !note;
   }
 
   function syncModelField(ctx) {
@@ -362,6 +374,8 @@
     const sameContext = els.newModel.dataset.repo === repo
       && els.newModel.dataset.cli === cli
       && els.newModel.dataset.kind === kind;
+    // With models in the menu, Research lane has CLI default selected only when the user picked it.
+    const pickedDefault = sameContext && !prev && els.newModel.options.length > 1;
     els.newModel.textContent = '';
     els.newModel.dataset.repo = repo;
     els.newModel.dataset.cli = cli;
@@ -373,19 +387,14 @@
     } else {
       const offered = modelsForRepoCli(state, repo, cli);
       const list = researchSetupMod().keepChoice(state, offered, sameContext, prev);
-      // Research lane selects a model of its own, and has CLI default only where the Board could read none.
-      fillModelOptions(els.newModel, list, !isResearch || (state.remoteBuildHost && offered.length === 0));
+      fillModelOptions(els.newModel, list,
+        pickedDefault || researchSetupMod().offersDefault(state, cli, isResearch, offered.length > 0));
       els.newModelRow.hidden = false;
       els.newModel.disabled = els.newModel.options.length === 0;
       els.newModel.value = resolveModelValue(state, repo, cli, list, {
-        isResearch, configured, setupEligible, sameContext, prev,
+        isResearch, configured, setupEligible, sameContext, prev, pickedDefault,
       });
-      const chosen = els.newModel.value;
-      const note = researchSetupMod().modelNote(
-        state, cli, offered.length > 0, offered.includes(chosen) ? '' : chosen,
-      );
-      ctx.actions.setText(els.newModelNote, note);
-      els.newModelNote.hidden = !note;
+      syncModelNote(ctx);
     }
     syncEffortField(ctx);
     syncNewSubmit(ctx);
@@ -932,6 +941,7 @@
       updateCliNote(ctx);
     });
     els.newModel.addEventListener('change', () => {
+      syncModelNote(ctx);
       syncEffortField(ctx);
       syncNewSubmit(ctx);
     });

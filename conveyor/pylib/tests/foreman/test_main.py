@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from pylib.foreman import common, common_claim, main, run, start, step
+from pylib.foreman import common, common_claim, common_local, main, run, start, step
 from pylib.tests.foreman.common_fixture import Base
 
 PROC = os.path.join(common.FHERE, "procedures.md")
@@ -465,11 +465,11 @@ sys.exit(int(os.environ.get('XDG_RUNTIME_DIR', '0')))
             write_host({"ssh": "buildhost", "records": [{"repo": "alpha", "main": remote}]})
             with mock.patch.object(common, "CONVEYOR_MAIN", root), mock.patch.object(common, "HOSTF", host), \
                     mock.patch.object(run, "MAIN", root), mock.patch("shutil.which", return_value="/bin/claude"), \
-                    mock.patch.object(common, "host_slug", return_value="example/alpha") as slug, \
+                    mock.patch.object(common_local, "host_identity", return_value=("github.com", "example", "alpha")) as slug, \
                     mock.patch("sys.stderr", new_callable=io.StringIO):
                 self.assertEqual(main._launch_ok("claude"), "/bin/claude")
                 self.assertEqual(main.member("alpha", require_record=True), remote)
-                with mock.patch.object(common, "host_slug", return_value="other/alpha"):
+                with mock.patch.object(common_local, "host_identity", return_value=("github.com", "other", "alpha")):
                     self.assertIsNone(main._launch_ok("claude"))
                 os.chdir(linked)
                 self.assertIsNone(main._launch_ok("claude"))

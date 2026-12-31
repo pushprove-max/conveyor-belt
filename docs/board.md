@@ -192,11 +192,12 @@ from the models the selected CLI reported on this host (`clis.json`). If the bui
 comes from the CLIs on the Board's machine, so it is there before the project has a local checkout. The Board reads
 the list again when you open the dialog and the list is more than ten minutes old. If the Board cannot read a CLI's
 models, the reason shows under **Model**. You can still start with **CLI default**, also in **Research lane**. If a new
-list no longer has the model or effort you picked, your choice stays and a note asks you to select another model.
+list no longer has the model or effort you picked, your choice stays. For a model, a note asks you to select another
+one, and the note goes when you do.
 OpenCode models keep their `opencode:` prefix, and Antigravity effort variants are grouped under one model name. Use **Effort** under
 **Model** to pick an effort that model takes; it starts on **CLI default** (no effort flag) and stays hidden when
 **Model** is **CLI default**. **Foreman** and **Fast lane** start on **CLI default** (no model flag). **Research lane**
-omits **CLI default** for **Model** when the CLI has a list, and selects `lanes.research.model` first when it is in the selected CLI's list, or
+omits **CLI default** for **Model** when the Board could read the CLI's list, and selects `lanes.research.model` first when it is in the selected CLI's list, or
 the first model in that list. When the selected CLI lists no models in **Research lane** and the build machine is this
 host, **Model** and **Start terminal** are disabled; pick another CLI or run `conveyor.sh clis` to refresh the host CLI list. **Model** and **Effort** stay hidden and
 disabled for **Shell** (**This machine** and **Build host (SSH)**) and unconfigured **Research lane** projects that offer no
