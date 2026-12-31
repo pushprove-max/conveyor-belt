@@ -37,6 +37,10 @@ import dashboard_server_remote as _remote
 import dashboard_server_spine as _spine
 import dashboard_server_ssh as _ssh
 import dashboard_server_term as _term
+import dashboard_server_term_handoff as _term_handoff
+import dashboard_server_term_history as _term_history
+import dashboard_server_term_state as _term_state
+import dashboard_server_term_suggest as _term_suggest
 import dashboard_server_testsreset as _testsreset
 import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
@@ -369,6 +373,12 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return _webpush.handle_get(self, path)
         if path == '/api/voice/config':
             return _voice.handle_get_config(self)
+        if path == '/api/terms/commands':
+            return _term_state.get_quick_commands(self)
+        if path == '/api/terms/history/search':
+            return _term_history.handle_history_search(self)
+        if path.startswith('/api/terms/') and path.endswith('/suggest'):
+            return _term_suggest.handle_get_suggest(self, path)
         return super().do_GET()
 
     def json_reply(self, code, data, headers=None):
@@ -741,6 +751,12 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
                 send('updated')
             parts = {k: texts[k] if texts[k] == read.get(k) else parts.get(k) for k in texts}
 
+    def do_PUT(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path == '/api/terms/commands':
+            return _term_state.put_quick_commands(self)
+        return super().do_PUT()
+
     def do_PATCH(self):
         path = urllib.parse.urlsplit(self.path).path
         if path.startswith('/api/tracker/'):
@@ -789,4 +805,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return _voice.handle_post_config(self)
         if path == '/api/voice/transcribe':
             return _voice.handle_post_transcribe(self)
+        if path.startswith('/api/terms/history/') and path.endswith('/resume'):
+            return _term_history.handle_history_resume(self, path)
+        if path.startswith('/api/terms/') and path.endswith('/handoff'):
+            return _term_handoff.handle_handoff(self, path)
         return super().do_POST()  # Terms, then Plans
