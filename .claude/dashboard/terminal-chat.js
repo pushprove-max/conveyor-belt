@@ -707,6 +707,7 @@
           || (Array.isArray(data.events) && data.events.length > 0) || (!chat.events.length && !chat.pending.length);
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
+        chatRunApi().updateActiveTimes(chat.streamInner, Date.now());
         if (isReset || prevErr || prevUsage !== chat.usage) actions.onChatStatusChange?.(entry);
         if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
           promptDock.applyPrompt(entry, data.prompt);

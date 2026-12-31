@@ -484,14 +484,20 @@ drops or the Board restarts, the relay reconnects without closing remote Chromiu
   and wide formulas scroll sideways inside their own box. While the agent still writes a message, unclosed fences and
   formulas stay as text. Tool calls and thoughts with
   text between two messages fold into one closed line (for example `Ran 4 commands, thought once`) with the failure
-  count and elapsed time at the right; select it to open slim step lines with descriptions, diffs, failures, outputs,
-  and any pictures returned by a tool call (marked with a small picture icon on the step line). Every CLI uses the same
+  count, start time, and elapsed time at the right. Select it to open slim step lines with descriptions, diffs, failures,
+  outputs, time (with no date inside an open run), and any pictures returned by a tool call (marked with a small picture
+  icon on the step line). Each user message and each answer shows its date and time below it in muted text on its side.
+  Hover over any time to see the full date and time with seconds. Times use the device's time zone and 12 or 24 hour
+  format, and dates from another year include the year. Hook lines, question folds, and other machine lines show their
+  time at the right end. Events without a timestamp show no time. Waiting messages show the time you sent them until
+  the transcript replaces them. Every CLI uses the same
   step kinds (`run`, `read`, `edit`, `search`, `agent`, `other`) and labels (`Read <file>`, `Wrote <file>`,
   `Edited <file>`, `Searched <text>`, `Started agent <name>`, `Updated the steps`, or a command's description or first
   line). A Codex `exec` call counts as a command: a single plain-text `tools.exec_command` uses that command as its
   label, other scripts show `Script` with the tool names they call and open to the code, and `wait` sends its output
   to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
-  result folds in; once its turn ends, it never keeps turning. A step with no output (or only `OK` in Antigravity)
+  result folds in; once its turn ends, it never keeps turning. While a run goes on, the run line shows its start time
+  and the time so far. A step with no output (or only `OK` in Antigravity)
   shows no output box. Empty thoughts, start-up records (session IDs, instructions, and permissions), and empty system
   records show no row. A finished background command updates the step that started it with its output, time, and exit
   code and adds no line of its own; exit code 143 or 137 after a stop shows as `stopped`. When the starting step is not

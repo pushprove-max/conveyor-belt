@@ -5,6 +5,8 @@
   'use strict';
 
   const VALID_STEP_KINDS = new Set(['run', 'read', 'edit', 'search', 'agent', 'other']);
+  const TIME = window.DASH_TERM_CHAT_TIME;
+  const { LOCAL_T_FMT } = TIME;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const STEP_ICONS = {
     run: 'M3 4l4 4-4 4M9 12h4',
@@ -170,24 +172,10 @@
       && typeof (ev && ev.input) === 'string' && Boolean(ev.input.trim());
   }
 
-  function formatDuration(sec) {
-    if (!Number.isFinite(sec) || sec <= 0) return '';
-    if (sec < 1) return '<1s';
-    const total = Math.round(sec);
-    if (total < 60) return `${total}s`;
-    const mins = Math.floor(total / 60);
-    const rem = total % 60;
-    return rem ? `${mins}m ${rem}s` : `${mins}m`;
-  }
-
   function plural(n, word) {
     return `${n} ${word}${n === 1 ? '' : 's'}`;
   }
 
-  const ISO_TS_RE = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})\b/g;
-  const BARE_UTC_TIME_RE = /\b(\d{2}):(\d{2})(?::(\d{2}))?Z\b/g;
-  const LOCAL_DT_FMT = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  const LOCAL_T_FMT = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' });
   const BG_RUNNING_STUB_LINE_RE = /^(?:started in background\.?|(?:command (?:is )?(?:still )?)?running in (?:the )?background[^\r\n]*|(?:task|command|shell)[_\s]+id\s*[:=]?\s*(?:"[^"]+"|'[^']+'|\S+)\.?)$/i;
 
   function isBgRunningStub(text) {
@@ -199,24 +187,6 @@
     const word = status === 'stopped' ? 'stopped' : 'failed';
     if (Number.isInteger(exitCode)) return `Background command ${word} (exit code ${exitCode})`;
     return `Background command ${word}`;
-  }
-
-  function formatLocalTimestamps(text, refTs) {
-    const raw = String(text || '');
-    if (!raw || !/\d{2}:\d{2}/.test(raw)) return raw;
-    const withIso = raw.replace(ISO_TS_RE, (tok) => {
-      const ms = Date.parse(tok);
-      return Number.isFinite(ms) ? LOCAL_DT_FMT.format(new Date(ms)) : tok;
-    });
-    const refMs = refTs ? Date.parse(String(refTs)) : NaN;
-    const baseDate = Number.isFinite(refMs) ? new Date(refMs) : new Date();
-    return withIso.replace(BARE_UTC_TIME_RE, (tok, hh, mm, ss) => {
-      const d = new Date(Date.UTC(
-        baseDate.getUTCFullYear(), baseDate.getUTCMonth(), baseDate.getUTCDate(),
-        Number(hh), Number(mm), Number(ss || 0),
-      ));
-      return Number.isFinite(d.getTime()) ? LOCAL_T_FMT.format(d) : tok;
-    });
   }
 
   function formatConveyorWake(text, sessionRepo) {
@@ -244,7 +214,7 @@
     const headline = isConveyor
       ? formatConveyorWake(/^Conveyor:\s*/i.test(rawText) ? rawText : rawDetail, sessionRepo)
       : rawText;
-    const detail = rawDetail ? formatLocalTimestamps(rawDetail, ev && ev.ts) : '';
+    const detail = rawDetail ? TIME.formatLocalTimestamps(rawDetail, ev && ev.ts) : '';
     return { headline, detail };
   }
 
@@ -288,7 +258,7 @@
     if (counts.think) parts.push(counts.think === 1 ? 'thought once' : counts.think === 2 ? 'thought twice' : `thought ${counts.think} times`);
     const joined = parts.join(', ');
     const label = joined ? joined[0].toUpperCase() + joined.slice(1) : 'Tools';
-    return { label, added, removed, failed, stopped, durationSec, thoughts: counts.think };
+    return { label, added, removed, failed, stopped, durationSec, thoughts: counts.think, startTsMs: Number.isFinite(minTs) ? minTs : NaN };
   }
 
   function renderStepEl(doc, ev, opts = {}) {
@@ -314,23 +284,22 @@
     }
     const diff = isThinking ? null : extractTextDiff(ev);
     if (isPending) {
-      const start = ev.ts ? Date.parse(ev.ts) : NaN;
-      const nowMs = Number.isFinite(opts.nowMs) ? opts.nowMs : Date.now();
-      const elapsed = Number.isFinite(start) && nowMs >= start ? formatDuration((nowMs - start) / 1000) : '';
-      if (elapsed) meta.append(elapsed);
+      TIME.appendStepTime(doc, meta, ev, { isPending: true, isStatus: false, opts });
     } else if (isError) {
       const errLabel = Number.isInteger(ev.exitCode) ? `failed (exit code ${ev.exitCode})` : 'failed';
       meta.append(h(doc, 'span', 'chat-err', errLabel));
+      TIME.appendStepTime(doc, meta, ev, { isPending: false, isStatus: true, opts });
     } else if (isStopped) {
       const stopLabel = Number.isInteger(ev.exitCode) ? `stopped (exit code ${ev.exitCode})` : 'stopped';
       meta.append(h(doc, 'span', 'chat-stopped', stopLabel));
+      TIME.appendStepTime(doc, meta, ev, { isPending: false, isStatus: true, opts });
     } else if (diff && (diff.added || diff.removed)) {
       if (diff.added) meta.append(h(doc, 'span', 'chat-diff-add', `+${diff.added}`));
       if (diff.added && diff.removed) meta.append(' ');
       if (diff.removed) meta.append(h(doc, 'span', 'chat-diff-del', `-${diff.removed}`));
+      TIME.appendStepTime(doc, meta, ev, { isPending: false, isStatus: true, opts });
     } else {
-      const dur = formatDuration(ev.durationSec);
-      if (dur) meta.append(dur);
+      TIME.appendStepTime(doc, meta, ev, { isPending: false, isStatus: false, opts });
     }
     summary.append(meta);
     details.append(summary);
@@ -390,16 +359,17 @@
       if (summaryInfo.stopped) {
         meta.append(h(doc, 'span', 'chat-stopped', `${summaryInfo.stopped} stopped`));
       }
-      const dur = formatDuration(summaryInfo.durationSec);
-      if (dur) meta.append(h(doc, 'span', 'chat-run-time', dur));
+      TIME.appendRunTime(doc, meta, summaryInfo, active, opts);
       summary.append(meta);
 
       const body = h(doc, 'div', 'chat-run-body');
-      for (const ev of completed) body.append(renderStepEl(doc, ev, opts));
+      const stepOpts = Object.assign({}, opts, { stepShowDate: false });
+      for (const ev of completed) body.append(renderStepEl(doc, ev, stepOpts));
       details.append(summary, body);
       wrap.append(details);
     }
-    for (const ev of active) wrap.append(renderStepEl(doc, ev, opts));
+    const activeOpts = Object.assign({}, opts, { stepShowDate: completed.length === 0 });
+    for (const ev of active) wrap.append(renderStepEl(doc, ev, activeOpts));
     return wrap;
   }
 
@@ -418,6 +388,7 @@
     const summary = h(doc, 'summary', 'chat-meta-quiet-sum');
     summary.append(svgIcon(doc, 'more', 'chat-run-arrow'));
     summary.append(h(doc, 'span', 'chat-meta-quiet-label', headline));
+    TIME.appendMetaTime(doc, summary, ev, opts);
     fold.append(summary);
     const body = h(doc, 'div', 'chat-run-body');
     body.append(h(doc, 'pre', 'chat-tool-out', detail));
@@ -432,9 +403,7 @@
       const { headline, detail } = formatHookDisplay(ev, opts.sessionRepo);
       if (!headline) return null;
       if (detail) return renderQuietMetaFold(doc, ev, headline, detail, opts);
-      const line = h(doc, 'div', 'chat-meta chat-meta-quiet-line', headline);
-      if (ev.id) line.dataset.evId = ev.id;
-      return line;
+      return TIME.renderMetaLine(doc, 'chat-meta chat-meta-quiet-line', headline, ev, opts);
     }
     const text = String(ev.text || '').trim();
     if (!text) return null;
@@ -442,9 +411,7 @@
     const detail = typeof ev.detail === 'string' ? ev.detail.trim() : '';
     if (ev.metaType === 'task-notification') {
       if (detail) return renderQuietMetaFold(doc, ev, text, detail, opts);
-      const line = h(doc, 'div', 'chat-meta chat-meta-quiet-line', text);
-      if (ev.id) line.dataset.evId = ev.id;
-      return line;
+      return TIME.renderMetaLine(doc, 'chat-meta chat-meta-quiet-line', text, ev, opts);
     }
     if (detail) {
       const fold = h(doc, 'details', isErr ? 'chat-fold chat-meta-fold is-error' : 'chat-fold chat-meta-fold');
@@ -453,15 +420,13 @@
         fold.dataset.evId = ev.id;
       }
       if (opts.openKeys && ev.id && opts.openKeys.has(ev.id)) fold.open = true;
-      fold.append(h(doc, 'summary', 'chat-fold-sum', text));
+      fold.append(TIME.renderFoldSummary(doc, text, ev, opts));
       const body = h(doc, 'div', 'chat-fold-body');
       body.append(h(doc, 'pre', 'chat-tool-out', detail));
       fold.append(body);
       return fold;
     }
-    const el = h(doc, 'div', isErr ? 'chat-meta is-error' : 'chat-meta', text);
-    if (ev.id) el.dataset.evId = ev.id;
-    return el;
+    return TIME.renderMetaLine(doc, isErr ? 'chat-meta is-error' : 'chat-meta', text, ev, opts);
   }
 
   function attachImageRefs(list) {
@@ -946,7 +911,11 @@
   window.DASH_TERM_CHAT_RUN = Object.freeze({
     isTurnEnded,
     bgCommandLine,
-    formatLocalTimestamps,
+    formatLocalTimestamps: TIME.formatLocalTimestamps,
+    parseChatTsMs: TIME.parseChatTsMs,
+    createChatTimeEl: TIME.createChatTimeEl,
+    renderFoldSummary: TIME.renderFoldSummary,
+    updateActiveTimes: TIME.updateActiveTimes,
     formatHookDisplay,
     parseDiffLines,
     buildDiffEl,

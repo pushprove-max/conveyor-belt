@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-ui.js'), 'utf8');
 const HISTORY_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-history.js'), 'utf8');
+const CHAT_TIME_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chat-time.js'), 'utf8');
 const CHAT_RUN_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chat-run.js'), 'utf8');
 const PREFS_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'parts', 'ct-term-prefs.js'), 'utf8');
 const CHROME_SRC = fs.readFileSync(path.join(HERE, '..', '..', 'dashboard', 'terminal-chrome.js'), 'utf8');
@@ -41,6 +42,7 @@ function loadUi() {
 function loadHistory() {
   const window = { CT_TERM: { hasControlChar: (s) => /[\x00-\x1f\x7f]/.test(s) } };
   new Function('window', PREFS_SRC)(window);
+  new Function('window', CHAT_TIME_SRC)(window);
   new Function('window', CHAT_RUN_SRC)(window);
   new Function('window', HISTORY_SRC)(window);
   new Function('window', SRC)(window);
@@ -1163,6 +1165,7 @@ test('formatChatHistoryLines, formatToolStepLine, and formatHistoryEventTime sha
 test('formatHookDisplay, formatLocalTimestamps, bgCommandLine, and History bg/hook parity', () => {
   const window = { CT_TERM: { hasControlChar: (s) => /[\x00-\x1f\x7f]/.test(s) } };
   new Function('window', PREFS_SRC)(window);
+  new Function('window', CHAT_TIME_SRC)(window);
   new Function('window', CHAT_RUN_SRC)(window);
   new Function('window', HISTORY_SRC)(window);
   const run = window.DASH_TERM_CHAT_RUN;
@@ -1242,6 +1245,7 @@ test('formatHookDisplay, formatLocalTimestamps, bgCommandLine, and History bg/ho
 // so a converted JPEG ref + .png path showed twice in user bubbles (including pending) and History.
 test('extractUploadedImages pairs refs and paths by order even when MIME and extension differ', () => {
   const window = { CT_TERM: { hasControlChar: (s) => /[\x00-\x1f\x7f]/.test(s) } };
+  new Function('window', CHAT_TIME_SRC)(window);
   new Function('window', CHAT_RUN_SRC)(window);
   const extract = window.DASH_TERM_CHAT_RUN.extractUploadedImages;
 
@@ -1287,4 +1291,110 @@ test('extractUploadedImages pairs refs and paths by order even when MIME and ext
     attachments: ['/tmp/a.png', '/tmp/b.png'],
   });
   assert.deepEqual(sameType.map((i) => i.path), ['/tmp/a.png', '/tmp/b.png']);
+});
+
+// Bug it catches (#4670): Chat messages/runs/steps omitted timestamps, forced en-US 12h,
+// omitted the year for prior years, invented now for missing ts, or rebuilt DOM nodes for elapsed updates.
+test('terminal-chat-time formats device-zone dates, handles missing/prior-year ts, and updates active elapsed in place', () => {
+  const window = {};
+  new Function('window', CHAT_TIME_SRC)(window);
+  const T = window.DASH_TERM_CHAT_TIME;
+
+  const sameYearIso = '2026-12-30T23:52:14Z';
+  const prevYearIso = '2025-12-30T23:52:14Z';
+  const nowMs = Date.parse('2026-12-31T01:00:00Z');
+  const dtFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const dtyFmt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const tFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  const fullFmt = new Intl.DateTimeFormat(undefined, {
+    month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+  });
+
+  assert.equal(T.formatChatTime(Date.parse(sameYearIso), { nowMs }), dtFmt.format(new Date(sameYearIso)));
+  assert.equal(T.formatChatTime(Date.parse(prevYearIso), { nowMs }), dtyFmt.format(new Date(prevYearIso)));
+  assert.equal(T.formatChatTime(Date.parse(sameYearIso), { withDate: false, nowMs }), tFmt.format(new Date(sameYearIso)));
+  assert.equal(T.formatChatTimeFull(Date.parse(sameYearIso)), fullFmt.format(new Date(sameYearIso)));
+
+  assert.ok(Number.isNaN(T.parseChatTsMs(null)));
+  assert.ok(Number.isNaN(T.parseChatTsMs('')));
+  assert.ok(Number.isNaN(T.parseChatTsMs(undefined)));
+  assert.ok(Number.isNaN(T.parseChatTsMs('not-a-date')));
+
+  // Minimal DOM stub for createChatTimeEl and updateActiveTimes.
+  const linkChild = (parent, child) => {
+    child.parentNode = parent;
+    if (!Object.prototype.hasOwnProperty.call(child, 'nextSibling')) {
+      Object.defineProperty(child, 'nextSibling', {
+        configurable: true,
+        get() {
+          if (!this.parentNode) return null;
+          const idx = this.parentNode.children.indexOf(this);
+          return idx >= 0 && idx + 1 < this.parentNode.children.length ? this.parentNode.children[idx + 1] : null;
+        },
+      });
+    }
+    return child;
+  };
+  const makeNode = (tag) => ({
+    tagName: tag.toUpperCase(),
+    nodeType: 1,
+    className: '',
+    dateTime: '',
+    title: '',
+    textContent: '',
+    dataset: {},
+    children: [],
+    parentNode: null,
+    get lastChild() { return this.children.length ? this.children[this.children.length - 1] : null; },
+    append(...items) {
+      for (const it of items) {
+        this.children.push(linkChild(this, typeof it === 'string' ? { nodeType: 3, nodeValue: it } : it));
+      }
+    },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx >= 0) {
+        this.children.splice(idx, 1);
+        child.parentNode = null;
+      }
+      return child;
+    },
+    querySelector(sel) {
+      if (sel === 'time') return this.children.find((c) => c.tagName === 'TIME') || null;
+      return null;
+    },
+  });
+  const doc = {
+    createElement: makeNode,
+    createTextNode: (v) => ({ nodeType: 3, nodeValue: v }),
+  };
+
+  assert.equal(T.createChatTimeEl(doc, null, { nowMs }), null);
+  assert.equal(T.createChatTimeEl(doc, '', { nowMs }), null);
+  assert.equal(T.createChatTimeEl(doc, 'bad-ts', { nowMs }), null);
+
+  const timeEl = T.createChatTimeEl(doc, sameYearIso, { nowMs });
+  assert.equal(timeEl.tagName, 'TIME');
+  assert.equal(timeEl.dateTime, new Date(sameYearIso).toISOString());
+  assert.equal(timeEl.title, fullFmt.format(new Date(sameYearIso)));
+  assert.equal(timeEl.textContent, dtFmt.format(new Date(sameYearIso)));
+
+  const startMs = Date.parse('2026-12-30T23:50:00Z');
+  const runTime = makeNode('span');
+  runTime.dataset.runStartMs = String(startMs);
+  runTime.dataset.runDoneSec = '5';
+  T.appendTimeWithDur(doc, runTime, startMs, '5s', { nowMs: startMs + 5000 });
+  const origTimeNode = runTime.children[0];
+  const origTextNode = runTime.children[1];
+  const root = {
+    ownerDocument: doc,
+    querySelectorAll(sel) {
+      if (sel === '[data-run-start-ms]') return [runTime];
+      return [];
+    },
+  };
+  T.updateActiveTimes(root, startMs + 12000);
+  assert.equal(runTime.children[0], origTimeNode, 'must keep original <time> node');
+  assert.equal(runTime.children[1], origTextNode, 'must mutate trailing text node in place');
+  assert.equal(origTextNode.nodeValue, '\u00a0· 12s');
 });
