@@ -468,6 +468,33 @@ printf '%s\0' "$@" > "$OUT/argv"
                 fresh_control()
                 self.assertEqual((self.ctl(bad), calls()), (400, ''), f'security_refused: {bad} -> {self.out!r}')
 
+    def test_leak_audit_actions(self):
+        # Bug it catches: leak-audit missing from CODE_AUDITS or mapped to the wrong CLI command or pair-ID regex.
+        prefixes = ('undisposed-listener', 'unreleased-handle', 'unreaped-child-temp', 'unbounded-growth')
+        pid = f'{prefixes[0]}:' + 'a' * 16
+        cases = [
+            (act('leak-audit'), ['testaction', 'leak-audit']),
+            (act('leak-audit', '--area', 'app'), ['testaction', 'leak-audit', '--area', 'app']),
+            (act('leak-audit-stop', ID), ['testaction', 'leak-audit', 'stop', ID]),
+            (act('leak-file', ID, '--cards', '1', '--prio', 'P1', '--held'), ['leak-audit', 'file', ID, '--cards', '1', '--prio', 'P1', '--held']),
+            (act('leak-file', ID, '--cards', '2', '--prio', 'P2', '--queue'), ['leak-audit', 'file', ID, '--cards', '2', '--prio', 'P2', '--queue']),
+        ]
+        for idx, prefix in enumerate(prefixes):
+            det_pid = f'{prefix}:' + f'{idx + 1:x}' * 16
+            cases.append((act('leak-dismiss', det_pid, '--why', WHY), ['leak-audit', 'dismiss', det_pid, '--why', WHY]))
+            cases.append((act('leak-restore', det_pid), ['leak-audit', 'restore', det_pid]))
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran()), (200, want), f'leak_accepted: {body} -> {self.out!r}')
+        for bad in (
+            act('leak-dismiss', 'swallowed-error:' + 'a' * 16, '--why', WHY),
+            act('leak-restore', pid[:len('undisposed-listener:') + 5]),
+        ):
+            with self.subTest(bad=bad):
+                fresh_control()
+                self.assertEqual((self.ctl(bad), calls()), (400, ''), f'leak_refused: {bad} -> {self.out!r}')
+
     def test_code_audit_fallbacks_and_control_audits_validation(self):
         # Bug it catches (#4680): AUDIT_FLAGS rejected 1-2 --fallback flags or colon-containing OpenCode default specs,
         # accepted >2 --fallback flags, or control-audits allowed malformed flags/scanners or non-admin writes.

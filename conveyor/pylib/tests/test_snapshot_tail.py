@@ -322,7 +322,7 @@ class Heals(unittest.TestCase):
                             "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []},
             **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
                      "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None}
-               for key in ("ssot", "fallbacks", "guards", "deadcode", "contracts")},
+               for key in ("ssot", "fallbacks", "guards", "deadcode", "contracts", "leaks")},
             "security": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
                          "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None,
                          "repoVisibility": "public"}})
@@ -400,7 +400,8 @@ class Heals(unittest.TestCase):
                       ("guards", "guard-audit", "guard", "conflict"),
                       ("deadcode", "deadcode-audit", "site", "caller"),
                       ("contracts", "contract-audit", "producer", "consumer"),
-                      ("security", "security-audit", "site", "context"))
+                      ("security", "security-audit", "site", "context"),
+                      ("leaks", "leak-audit", "acquire", "lifecycle"))
             body = "b" * 3001
             quote = "q" * 1024
             for n, (folder, action, left, right) in enumerate(audits, 1):
