@@ -382,11 +382,14 @@ relfirst() { # <version> <commit>
 # (relbeside(), lib/reldeploy.sh). No other run starts until both have ended.
 # Run by release-run (releasego()), it takes the lock that run holds, by the descriptor CONVEYOR_RELEASE_LOCK names
 # when that is open on the lock file: the flock of that same open file holds, where a new open of it would be refused.
+# prep.lock is for release-prep alone, and flock is asked of either: an open descriptor by itself holds no lock. With
+# prep.lock comes the release hold, which releasego() took too: without it, relbeside() says whether a release waits.
 RELLK=''
 rellock() { # <command name> <version>
-  local d=${CONVEYOR_RELEASE_LOCK:-}
-  unset CONVEYOR_RELEASE_LOCK
-  if p_fdis "$d" "$CARDS/release/prep.lock"; then RELLK=$d; relbesiderec; relhold "$1" "$2"; return; fi # releasego() took it
+  local d=${CONVEYOR_RELEASE_LOCK:-} h=${CONVEYOR_RELEASE_HOLD_FDS:-}
+  unset CONVEYOR_RELEASE_LOCK; h=${h%% *}
+  if [ "$1" = release-prep ] && p_fdis "$d" "$CARDS/release/prep.lock" && [ "${CONVEYOR_RELEASE_HOLD:-}" = "$RELHOLD" ] \
+    && p_fdis "$h" "$RELHOLD" && flock -n "$h" && flock -n "$d"; then RELLK=$d; relbesiderec; relhold "$1" "$2"; return; fi # releasego() took both
   if p_fdis "$d" "$CARDS/release/lock"; then RELLK=$d
   else mkdir -p "$CARDS/release" && { exec {RELLK}>>"$CARDS/release/lock"; } 2>/dev/null || { echo "conveyor: $1: its lock could not be made; nothing run" >&2; return 1; }
   fi

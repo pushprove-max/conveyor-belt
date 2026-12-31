@@ -302,8 +302,11 @@ def _tokenize_lines(text: str) -> tuple[list[_Line], list[str]]:
         # Note: parser skips raw lines by checking lineno ranges via _collect_block_scalar.
         ci = _find_colon(content)
         rhs = content[ci + 1:].strip() if ci >= 0 else ""
-        if (content.startswith("- ") and _is_block_scalar_header(content[2:].strip())) or (ci >= 0 and _is_block_scalar_header(rhs)):
+        if content.startswith("- ") and _is_block_scalar_header(content[2:].strip()):
             hdr_indent = indent
+        elif ci >= 0 and _is_block_scalar_header(rhs):
+            # In `- name: >-` the text ends at the item's next key, which stands under `name`, not under the dash.
+            hdr_indent = indent + len(content) - len(re.sub(r"^(?:- +)+", "", content))
         else:
             i += 1
             continue

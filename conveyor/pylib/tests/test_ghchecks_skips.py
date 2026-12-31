@@ -176,8 +176,50 @@ jobs:
                 {"name": "Deploy", "conclusion": "success"}, {"name": "Report", "conclusion": "skipped"}]} for zone in zones]
             return skips.verdict(text, [*built, {"name": staging, "conclusion": "success", "steps": [{"name": "Report", "conclusion": "success"}]}])
         self.assertEqual(run("Staging", "linux", "macos"), {"ok": True, "reason": "", "job": "", "step": ""})
-        # Its name reads like one of the matrix: which of the two skipped its report is not known.
-        self.assertFalse(run("Build (staging)", "linux")["ok"])
+
+    def test_a_job_with_an_expression_name_that_reads_like_one_of_the_matrix(self) -> None:
+        """Bug: a matrix deployment that passed was refused, as only the names told the jobs apart, so its skipped
+        report was read as that of the staging job, which shows as "build (staging)"."""
+        text = """
+on: workflow_dispatch
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        run: ./deploy.sh
+      - name: Report
+        if: failure()
+        run: ./report.sh
+  staging:
+    name: ${{ format('build ({0})', 'staging') }}
+    runs-on: ubuntu-latest
+    steps:%s
+      - name: Report
+        run: ./report.sh
+"""
+        def job(name: str, *steps: tuple) -> dict:
+            own = [("Set up job", "success"), *steps, ("Complete job", "success")]
+            return {"name": name, "conclusion": "success", "steps": [{"name": step, "conclusion": concl} for step, concl in own]}
+        built = [job(f"build ({zone})", ("Deploy", "success"), ("Report", "skipped")) for zone in ("linux", "macos")]
+        self.assertEqual(skips.verdict(text % "", [*built, job("build (staging)", ("Report", "success"))]),
+                         {"ok": True, "reason": "", "job": "", "step": ""})
+        # Bug: a skip was excused when the two jobs have the same steps, so nothing tells whose report was skipped.
+        same = "\n      - name: Deploy\n        run: ./deploy.sh"
+        self.assertFalse(skips.verdict(text % same, [*built, job("build (staging)", ("Deploy", "success"), ("Report", "success"))])["ok"])
+        # Bug: a skipped deployment was excused, as the staging job was ruled out by a step whose name GitHub shows in
+        # another form than the parser: its Deploy was read as the matrix's, which asks for failure().
+        failing = text.replace("- name: Deploy\n", "- name: Deploy\n        if: failure()\n")
+        for own, name in (("name: >-\n          Audit\n          trail\n        run: ./audit.sh", "Audit trail"),
+                          ("run: >\n          ./audit.sh\n          --all", "Run ./audit.sh --all"),
+                          ("name: !!str Audit\n        run: ./audit.sh", "Audit")):
+            staging = f"\n      - {own}\n      - name: Deploy\n        if: ${{{{ false }}}}\n        run: ./deploy.sh"
+            answer = skips.verdict(failing % staging, [job("build (linux)", ("Deploy", "skipped"), ("Report", "skipped")),
+                                                       job("build (staging)", (name, "success"), ("Deploy", "skipped"), ("Report", "success"))])
+            self.assertEqual((answer["ok"], answer["step"]), (False, "Deploy"), own)
 
 
 if __name__ == "__main__":

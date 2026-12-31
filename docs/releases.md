@@ -471,6 +471,9 @@ the release starts nothing on GitHub here.
 - The record of that `release-prep` is `release/prep.json` in the cards folder, and `release-run prep` writes its output to
   `release/prep.log`. The Board does not show this run. `release-run stop <version>` stops it by its version. When both
   runs have the same version, the first stop ends the release and the second ends `release-prep`.
+- After the wait, the release reads the `conveyor/release-suite` status of its commit again. When that `release-prep`
+  posted a failure there, or the status cannot be read, the release stops with nothing tagged. `release --anyway` does
+  not read the status again.
 - If the suite of that `release-prep` fails, no fix cards come from it, and `release --anyway` does not go over it. Run
   `release-prep` again after the release has ended.
 

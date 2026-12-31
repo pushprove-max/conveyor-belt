@@ -160,6 +160,62 @@ t_deployprepstop() {
     || fail "the release-prep was not stopped: $(cat "$rel/prep.json") $out"
 }
 
+# Bug: a descriptor open on prep.lock stood for a lock that nobody held through it, so a second release, or a second
+# release-prep, ran beside a release that waits on GitHub and wrote its records.
+t_deploylock() {
+  local out pid held open rel=$T/$CASE/cards/release
+  dtsetup; dtblock; echo '[{"context":"conveyor/release-suite","state":"success"}]' > "$STUB/statuses"
+  loop release 1.1.0 > "$STUB/run.out" 2>&1 & pid=$!
+  dtwaits; dtpass # passed on GitHub, so a second release that is let in ends too
+  cp "$rel/deploy.json" "$STUB/deploy.was"
+  exec {open}>>"$rel/prep.lock"
+  out=$(CONVEYOR_RELEASE_LOCK=$open loop release 1.1.0 2>&1) && fail "a second release ran on an open prep.lock: $out"
+  grep -qF 'is already running; this one is not started' <<<"$out" && cmp -s "$rel/deploy.json" "$STUB/deploy.was" && ! tagged v1.1.0 \
+    || fail "the second release on an open prep.lock: $(cat "$rel/deploy.json") $out"
+  # Another process's release-prep holds prep.lock: a descriptor of a second open does not hold it.
+  exec {held}>>"$rel/prep.lock"; flock -n "$held" || fail "prep.lock could not be taken"
+  out=$(CONVEYOR_RELEASE_LOCK=$open loop release-prep 1.2.0 2>&1) && fail "a second release-prep ran on an open prep.lock: $out"
+  grep -qF 'is already running; this one is not started' <<<"$out" || fail "the second release-prep on an open prep.lock: $out"
+  exec {held}>&- {open}>&-
+  dtgo; wait "$pid" && tagged v1.1.0 || fail "the release that waited did not go out: $(cat "$STUB/run.out")"
+}
+
+# Bug: a release-prep given an open, unlocked prep.lock began beside a release that was not waiting on GitHub, and wrote
+# its version into that release's hold. The release is held in its suite while the release-prep is asked.
+t_deploylocksuite() {
+  local out pid hold open rc='' rel=$T/$CASE/cards/release
+  # shellcheck disable=SC2016 # expanded in the suite
+  dtsetup '' 'echo suite > "$STUB/suitein"; read -r _ < "$STUB/suitego"'
+  mkfifo "$STUB/suitein" "$STUB/suitego" "$STUB/prepend" && exec 5<> "$STUB/suitein" 6<> "$STUB/prepend" || fail "the suite's wait could not be set up"
+  # shellcheck disable=SC2016 # expanded in fx_in
+  fx_in 'echo "$RELHOLD"'; hold=$(tail -n 1 "$T/$CASE/run.out")
+  loop release 1.1.0 > "$STUB/run.out" 2>&1 & pid=$!
+  read -r -t 120 _ <&5 || fail "the release's suite did not start: $(cat "$STUB/run.out")"
+  exec {open}>>"$rel/prep.lock"
+  { CONVEYOR_RELEASE_LOCK=$open loop release-prep 1.2.0 > "$STUB/prep.out" 2>&1; echo $? >&6; } &
+  # A release-prep that is let in waits for the release's hold, and so gives no exit here.
+  read -r -t 60 rc <&6; out=$(cat "$STUB/prep.out")
+  [ "$rc" = 2 ] && grep -qF 'is already running; this one is not started' <<<"$out" && [ "$(cat "$hold")" = 1.1.0 ] && [ ! -e "$rel/prep.json" ] \
+    || fail "release-prep on an open prep.lock beside a release in its suite (exit $rc, hold $(cat "$hold")): $out"
+  exec {open}>&- 5<&- 6<&-
+  echo go > "$STUB/suitego"; wait "$pid" && tagged v1.1.0 || fail "the release did not go out: $(cat "$STUB/run.out")"
+}
+
+# Bug: a release tagged a commit whose suite failed during its wait: the pass it began on was a box's, and the suite of
+# a release-prep on this machine then posted a failure on the same commit.
+t_deployprepred() {
+  local out pid
+  dtsetup '' false; dtblock; echo '[{"context":"conveyor/release-suite","state":"success"}]' > "$STUB/statuses"
+  loop release 1.1.0 > "$STUB/run.out" 2>&1 & pid=$!
+  dtwaits; prepblock
+  out=$(loop release-run prep 1.2.0 --machine local 2>&1) || fail "release-run prep did not start: $out"
+  prepwaits; dtpass; dtgo
+  relwait "the release did not end its wait" '.version == "1.1.0" and .deploy.status == "passed"'
+  prepgo; wait "$pid" && fail "the release went out over a suite that failed in its wait: $(cat "$STUB/run.out")"
+  grep -qF "the newest conveyor/release-suite status of that commit is failure" "$STUB/run.out" && ! tagged v1.1.0 \
+    && [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$O" ] && [ "$(jq -r .state "$RUN")" = refused ] || fail "the release over a suite that failed in its wait: $(cat "$RUN" "$STUB/run.out")"
+}
+
 # Bug: release-prep started beside a release that was past its wait and could be tagging: its record can still say that
 # the test runs, but it holds the release hold again. The other actor is a process with that record, lock and hold.
 t_deployprephold() {

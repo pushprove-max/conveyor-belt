@@ -190,6 +190,12 @@ reldeploy() { # <commit> <its branch on GitHub> [1: a retry, `release-run deploy
   relholdtake release || { rd_no "passed on ${sha:0:12}, but the release hold could not be taken again"; return 1; }
   now=$(git rev-parse -q --verify HEAD) || now=''
   [ "$now" = "$sha" ] || { relrec '.moved = true'; rd_no "passed on ${sha:0:12}, but $BRANCH is now at ${now:0:12}: a card landed, and that commit has no pass; press Run again on the new main"; return 1; }
+  # A release-prep beside the wait posts its suite's result on this commit too, before it lets the hold go: the status is
+  # read again under the hold. --anyway goes over a failed suite, so it needs no pass.
+  if [ -z "$RELANY" ]; then
+    now=$(relsuitestate "$sha") && [ -n "$now" ] || { rd_no "passed on ${sha:0:12}, but the conveyor/release-suite status of that commit could not be read again after the wait: run the release again"; return 1; }
+    [ "$now" = success ] || { rd_no "passed on ${sha:0:12}, but the newest conveyor/release-suite status of that commit is $now, not success: run the release again, which runs the suite"; return 1; }
+  fi
   echo "conveyor: release: the deployment test passed on ${sha:0:12} ($(jq -r .url <<<"$RD"))"
 }
 

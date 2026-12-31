@@ -21,6 +21,7 @@ from .ghchecks_yaml import YamlError, parse_workflow
 LITERAL_RE = re.compile(r"'(?:[^']|'')*'")
 # An expression in a name: only GitHub knows its text. A "}}" in one of its quoted strings does not end it.
 EXPR_RE = re.compile(r"\$\{\{(?:" + LITERAL_RE.pattern + r"|[^'])*?\}\}")
+ANY = "${{ }}"  # an expression that stands for any text
 ON_FAILURE = ("failure()", "cancelled()")
 
 
@@ -38,18 +39,28 @@ def only_after_failure(cond: Any) -> bool:
     return all(any(term.strip() in ON_FAILURE for term in part.split("&&")) for part in text.split("||"))
 
 
+def _text(value: Any) -> str:
+    """The text GitHub shows for a name in the file, with ANY where this file does not settle it: the parser keeps the
+    lines of a folded (`>`) text apart, a tag or an anchor in the text, and a number or a true as its value."""
+    if not isinstance(value, str) or value[:1] in ("!", "&", "*"):
+        return ANY
+    return ANY.join(line.strip() for line in EXPR_RE.sub(ANY, value).strip().splitlines())
+
+
 def _step_name(step: dict[str, Any]) -> str:
     """The name GitHub gives the step in a run."""
     if step.get("name") is not None:
-        return str(step["name"])
+        return _text(step["name"])
     if step.get("uses") is not None:
-        return f"Run {step['uses']}"
-    return "Run " + (str(step.get("run") or "").strip().splitlines() or [""])[0]
+        return f"Run {_text(step['uses'])}"
+    # GitHub shows the first line of the script. Of a folded one, that line can go on with the next.
+    first, *more = EXPR_RE.sub(ANY, str(step.get("run") or "")).strip().splitlines() or [""]
+    return f"Run {first.strip()}" + (ANY if more else "")
 
 
 @dataclass
 class Part:
-    """A job of the workflow, or a step of a job, with its name in the file and its `if:` (None without one)."""
+    """A job of the workflow, or a step of a job, with its name (_text()) and its `if:` (None without one)."""
     name: str
     cond: Any
     matrix: bool = False
@@ -74,7 +85,7 @@ def workflow_jobs(text: str) -> list[Part]:
     for key, job in doc_jobs.items():
         if not isinstance(job, dict):
             raise YamlError(f"the job {key} is not a mapping")
-        mine = Part(str(job.get("name") or key), job.get("if"), bool(job.get("strategy")))
+        mine = Part(_text(job["name"]) if job.get("name") else str(key), job.get("if"), bool(job.get("strategy")))
         for step in job.get("steps") or []:
             if not isinstance(step, dict):
                 raise YamlError(f"a step of the job {key} is not a mapping")
@@ -109,11 +120,25 @@ def _all_fit(options: list[list[Part]]) -> bool:
     return all(place(item, set()) for item in range(len(options)))
 
 
-def _jobs_shown(shown: list[str], every: list[Part]) -> list[list[Part]]:
-    """For each job GitHub shows, the jobs of the file it can be. One that leaves no job of the file for another of the
-    names is left out: a job that an expression names is that one item, never a matrix job beside it too. A name that no
-    job of the file can show (a called workflow's) takes none."""
-    named = [_named(shown, name, every) for name in shown]
+def _with_steps(job: dict[str, Any], parts: list[Part]) -> list[Part]:
+    """Those of parts whose steps the job lists, in the file's order: GitHub lists each step of a job that ran, a
+    skipped one too, among steps of its own. All of parts when the job lists no step (it was skipped) or fits none."""
+    shown = [str(step.get("name")) for step in job.get("steps") or []]
+    if not shown:
+        return parts
+
+    def listed(part: Part) -> bool:
+        rest = iter(shown)
+        return all(any(step.can_show(name) for name in rest) for step in part.steps)
+    return [part for part in parts if listed(part)] or parts
+
+
+def _jobs_shown(shown: list[str], jobs: list[dict[str, Any]], every: list[Part]) -> list[list[Part]]:
+    """For each of the jobs, which GitHub shows by the names shown, the jobs of the file it can be, by its name and its
+    steps. One that leaves no job of the file for another of the names is left out: a job that an expression names is
+    that one item, never a matrix job beside it too. A name that no job of the file can show (a called workflow's) takes
+    none."""
+    named = [_with_steps(job, _named(shown, name, every)) for name, job in zip(shown, jobs)]
     found = []
     for at, parts in enumerate(named):
         others = [other for i, other in enumerate(named) if i != at and other]
@@ -143,7 +168,7 @@ def verdict(text: str, jobs: list[dict[str, Any]]) -> dict[str, Any]:
     every = workflow_jobs(text)
     shown = [str(job.get("name")) for job in jobs]
     ran = False
-    for name, job, mine in zip(shown, jobs, _jobs_shown(shown, every)):
+    for name, job, mine in zip(shown, jobs, _jobs_shown(shown, jobs, every)):
         why = _why("job", job, mine)
         if why:
             return no(why, name)
