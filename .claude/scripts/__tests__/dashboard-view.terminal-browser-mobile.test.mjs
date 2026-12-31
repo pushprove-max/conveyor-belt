@@ -4,8 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage } from './dashboard-view.terminal-helpers.mjs';
+import { read, settle } from './dashboard-view.helpers.mjs';
+import { bootTerminalPage, installFakeTimers } from './dashboard-view.terminal-helpers.mjs';
 
 function jsonResponse(body, status = 200) {
   return {
@@ -686,6 +686,186 @@ test('E10 switching Chat and Terminal on wide desktop keeps side-by-side browser
     await settle();
     assert.equal(pane.classList.contains('has-browser'), false);
     assert.equal(browserPane.hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
+test('F1 Fit to Responsive while pinch-zoomed sends unscaled viewport and resets zoom', async () => {
+  // Bug (F1, #4668 follow-up): toggleViewportMode read scaled getBoundingClientRect() and left
+  // pinch zoom active, sending a scaled desktop viewport (e.g. 1170px, mobile: false) on a 390px pane.
+  const session = makeSession();
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeFetch([session]),
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector(`.sitem[data-session-id="${session.id}"]`).click();
+    await settle();
+    await settle();
+    const bws = findBrowserWs(sockets);
+    bws.open();
+    doc.querySelector('#mobile-view-toggle button[data-view-mode="browser"]').click();
+    await settle();
+
+    const root = doc.querySelector(`.pane[data-session-id="${session.id}"] .pane-browser`);
+    const canvas = root.querySelector('.browser-canvas');
+    Object.defineProperty(canvas, 'clientWidth', { configurable: true, value: 390 });
+    Object.defineProperty(canvas, 'clientHeight', { configurable: true, value: 600 });
+    let reportedScale = 1;
+    canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 390 * reportedScale, height: 600 * reportedScale });
+
+    // Pinch to 3x (100px -> 300px distance).
+    const ts = new w.Event('touchstart', { cancelable: true });
+    Object.defineProperty(ts, 'touches', { value: [{ clientX: 100, clientY: 200 }, { clientX: 200, clientY: 200 }] });
+    canvas.dispatchEvent(ts);
+    const tm = new w.Event('touchmove', { cancelable: true });
+    Object.defineProperty(tm, 'touches', { value: [{ clientX: 0, clientY: 200 }, { clientX: 300, clientY: 200 }] });
+    canvas.dispatchEvent(tm);
+    assert.match(canvas.style.transform, /scale\(3\)/);
+    reportedScale = 3;
+
+    bws.sent.length = 0;
+    root.querySelector('.browser-vp-btn').click();
+    const vpMsgs = parsedSent(bws).filter((m) => m.type === 'viewport');
+    assert.deepEqual(vpMsgs, [{ type: 'viewport', mode: 'responsive', width: 390, height: 600, mobile: true }]);
+    assert.equal(canvas.style.transform, '');
+  } finally {
+    page.close();
+  }
+});
+
+test('F2 hideBrowser blurs kbdProxy and clears kbdFocused so visualViewport refits resume', async () => {
+  // Bug (F2, #4668 follow-up): hiding the browser without a blur event left isKbdFocused() true,
+  // suppressing watchVisualViewport onHeightChange refits after returning to Terminal/Chat mode.
+  const session = makeSession();
+  let vv;
+  let timers;
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeFetch([session]),
+    setup: (w) => {
+      timers = installFakeTimers(w);
+      vv = new w.EventTarget();
+      vv.width = 390;
+      vv.height = 844;
+      vv.offsetTop = 0;
+      vv.offsetLeft = 0;
+      vv.scale = 1;
+      Object.defineProperty(w, 'visualViewport', { configurable: true, value: vv });
+    },
+  });
+  try {
+    const { w, doc, sockets, adapters } = page;
+    doc.querySelector(`.sitem[data-session-id="${session.id}"]`).click();
+    await settle();
+    await settle();
+    const bws = findBrowserWs(sockets);
+    bws.open();
+    doc.querySelector('#mobile-view-toggle button[data-view-mode="browser"]').click();
+    await settle();
+
+    const pane = doc.querySelector(`.pane[data-session-id="${session.id}"]`);
+    const root = pane.querySelector('.pane-browser');
+    const adapter = adapters.find((a) => a.el === pane.querySelector('.gcanvas'));
+    assert.ok(adapter);
+    const kbdBtn = root.querySelector('.browser-mbar-btn');
+    const proxy = root.querySelector('.browser-kbd-proxy');
+
+    // Focus hidden keyboard proxy, then stub blur to a no-op (simulating WebKit display:none skipping blur).
+    kbdBtn.click();
+    assert.equal(doc.activeElement, proxy);
+    assert.equal(kbdBtn.classList.contains('browser-btn-on'), true);
+    let blurCalls = 0;
+    proxy.blur = () => { blurCalls += 1; };
+
+    // While open and kbdProxy focused, visualViewport height change suppresses terminal fit.
+    const fitsWhileOpen = adapter.fitCalls;
+    vv.height = 520;
+    vv.dispatchEvent(new w.Event('resize'));
+    timers.flush(150);
+    assert.equal(adapter.fitCalls, fitsWhileOpen);
+
+    // Return to Terminal mode without firing blur on proxy.
+    doc.querySelector('#mobile-view-toggle button[data-view-mode="terminal"]').click();
+    await settle();
+    assert.equal(blurCalls, 1);
+    assert.equal(kbdBtn.classList.contains('browser-btn-on'), false);
+    assert.equal(root.hidden, true);
+
+    // After hiding, visualViewport resize must trigger terminal fit again.
+    const fitsAfterHide = adapter.fitCalls;
+    vv.height = 844;
+    vv.dispatchEvent(new w.Event('resize'));
+    timers.flush(150);
+    assert.equal(adapter.fitCalls, fitsAfterHide + 1);
+  } finally {
+    page.close();
+  }
+});
+
+test('F3 touch media query keeps tab-strip and annotation controls at least 44px', () => {
+  // Bug (F3, #4668 follow-up): tab-strip and annotation controls stayed below 44px on 390px/coarse layouts.
+  // Source check because jsdom does not evaluate CSS media queries or compute layout rects.
+  const css = read('terminal-browser.css');
+  const start = css.indexOf('@media (max-width: 700px), (pointer: coarse)');
+  assert.notEqual(start, -1, 'expected touch media query in terminal-browser.css');
+  const block = css.slice(start);
+  for (const sel of [
+    '.browser-tab',
+    '.browser-tab-close',
+    '.browser-tab-add',
+    '.browser-seg button',
+    '.browser-swatch',
+    '.browser-strip-annot .browser-btn',
+  ]) {
+    const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const ruleRe = new RegExp(`(?:^|[,{\\s])${escaped}(?:\\s*,[^{]*|\\s*)\\{([^}]*)\\}`, 'm');
+    const m = block.match(ruleRe);
+    assert.ok(m, `missing touch rule for ${sel}`);
+    assert.match(m[1], /min-height:\s*44px/, `${sel} must set min-height: 44px in touch media query`);
+  }
+  for (const sel of ['.browser-tab-close', '.browser-tab-add', '.browser-seg button', '.browser-swatch']) {
+    const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const ruleRe = new RegExp(`(?:^|[,{\\s])${escaped}(?:\\s*,[^{]*|\\s*)\\{([^}]*)\\}`, 'm');
+    const m = block.match(ruleRe);
+    assert.match(m[1], /min-width:\s*44px/, `${sel} must set min-width: 44px in touch media query`);
+  }
+});
+
+test('F5 dead isBrowserKbdElement helper and unused mobileBackBtn/mobileReloadBtn fields are removed', async () => {
+  // Bug (F5, #4668 follow-up): dead export isBrowserKbdElement and unused mobileBackBtn/mobileReloadBtn fields lingered.
+  const page = await bootTerminalPage({ width: 390, fetchHandler: makeFetch([makeSession()]) });
+  try {
+    const { w } = page;
+    const touchApi = w.DASH_TERM_BROWSER_TOUCH;
+    assert.equal('isBrowserKbdElement' in touchApi, false);
+    const b = {};
+    touchApi.buildTouchDom(b);
+    assert.equal('mobileBackBtn' in b, false);
+    assert.equal('mobileReloadBtn' in b, false);
+  } finally {
+    page.close();
+  }
+});
+
+test('E1 annotation swatches use backgroundColor so inline style preserves background-clip', async () => {
+  // Bug (E1, #4668 follow-up): inline background shorthand expanded to background-clip: border-box,
+  // overriding background-clip: content-box on touch layouts and painting a solid 44px disc.
+  const session = makeSession();
+  const page = await bootTerminalPage({ width: 390, fetchHandler: makeFetch([session]) });
+  try {
+    const { doc } = page;
+    doc.querySelector(`.sitem[data-session-id="${session.id}"]`).click();
+    await settle();
+    await settle();
+    const swatches = doc.querySelectorAll(`.pane[data-session-id="${session.id}"] .browser-swatch`);
+    assert.ok(swatches.length > 0, 'expected annotation swatches in browser DOM');
+    for (const sb of swatches) {
+      assert.ok(sb.style.backgroundColor, 'swatch must set inline backgroundColor');
+      assert.equal(sb.style.backgroundClip, '', 'swatch inline style must not override background-clip');
+    }
   } finally {
     page.close();
   }

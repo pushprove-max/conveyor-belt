@@ -268,7 +268,21 @@
   .browser-chooser-btn,
   .browser-chooser-cancel,
   .browser-vp-btn { min-height: 44px; padding: 6px 10px; }
-  .browser-tabs-right .browser-btn { min-height: 44px; }
+  .browser-tabs-right .browser-btn,
+  .browser-tab,
+  .browser-strip-annot .browser-btn { min-height: 44px; }
+  .browser-tab-close,
+  .browser-tab-add,
+  .browser-seg button {
+    min-width: 44px; min-height: 44px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .browser-swatch {
+    box-sizing: border-box;
+    width: 44px; height: 44px; min-width: 44px; min-height: 44px;
+    padding: 14px; background-clip: content-box; border: 0; border-radius: 50%;
+  }
+  .browser-swatch.active { outline: 2px solid #fff; outline-offset: -14px; }
   .browser-url-form { min-height: 44px; }
   .browser-url-input { font-size: 16px; }
   .tbar .mobile-view-toggle button { min-height: 44px; padding: 0 10px; }

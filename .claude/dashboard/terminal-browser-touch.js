@@ -73,8 +73,18 @@
     };
   }
 
-  function isBrowserKbdElement(el) {
-    return Boolean(el && el.classList && el.classList.contains('browser-kbd-proxy'));
+  function unscaledCanvasSize(b, fallbackW, fallbackH) {
+    const canvas = b && b.canvas;
+    // Layout size is unaffected by CSS transform: scale(...); fallback divides scaled rect.
+    if (canvas && canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+      return { width: canvas.clientWidth, height: canvas.clientHeight };
+    }
+    const rect = canvas && typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+    const curScale = (b && b.zoom && b.zoom.scale > 0) ? b.zoom.scale : 1;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      return { width: rect.width / curScale, height: rect.height / curScale };
+    }
+    return { width: fallbackW, height: fallbackH };
   }
 
   function mkBtn(text, cls, title) {
@@ -102,7 +112,7 @@
     }
   }
 
-  function buildTouchDom(b, { btnBack, btnReload }) {
+  function buildTouchDom(b) {
     const chipBar = document.createElement('div');
     chipBar.className = 'browser-chipbar';
     chipBar.setAttribute('role', 'status');
@@ -173,7 +183,6 @@
       dlDrawer, dlOpen: false, downloads: new Map(),
       mobileBar, btnKbd, btnMobileSnap, btnMobileAnnot, btnPaste, btnDownloads,
       zoom: { tx: 0, ty: 0, scale: 1 }, momentumRaf: null,
-      mobileBackBtn: btnBack, mobileReloadBtn: btnReload,
     });
     return b;
   }
@@ -324,18 +333,7 @@
       }
     };
     const rectOf = () => (typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null);
-    const unscaledSize = () => {
-      // Layout size is unaffected by CSS transform: scale(...); fallback divides scaled rect.
-      if (canvas.clientWidth > 0 && canvas.clientHeight > 0) {
-        return { width: canvas.clientWidth, height: canvas.clientHeight };
-      }
-      const rect = rectOf();
-      const curScale = (b.zoom && b.zoom.scale > 0) ? b.zoom.scale : 1;
-      if (rect && rect.width > 0 && rect.height > 0) {
-        return { width: rect.width / curScale, height: rect.height / curScale };
-      }
-      return { width: 390, height: 600 };
-    };
+    const unscaledSize = () => unscaledCanvasSize(b, 390, 600);
     const metaOf = () => (b.renderer ? b.renderer.getMeta() : null);
     const coords = (t) => (inputApi && typeof inputApi.mapCanvasCoords === 'function'
       ? inputApi.mapCanvasCoords(t.clientX || 0, t.clientY || 0, rectOf(), metaOf())
@@ -635,11 +633,14 @@
     b.viewportMode = next;
     syncViewportLabel(b);
     if (next === 'responsive') {
-      const rect = b.canvas && typeof b.canvas.getBoundingClientRect === 'function' ? b.canvas.getBoundingClientRect() : null;
-      const w = Math.max(320, Math.round((rect && rect.width) || window.innerWidth || 390));
-      const h = Math.max(320, Math.round((rect && rect.height) || window.innerHeight || 844));
+      // Read unscaled layout size before resetting zoom so scaled getBoundingClientRect() cannot leak.
+      const size = unscaledCanvasSize(b, window.innerWidth || 390, window.innerHeight || 844);
+      if (typeof b.resetZoom === 'function') b.resetZoom();
+      const w = Math.max(320, Math.round(size.width));
+      const h = Math.max(320, Math.round(size.height));
       send({ type: 'viewport', mode: 'responsive', width: w, height: h, mobile: w < 768 });
     } else {
+      if (typeof b.resetZoom === 'function') b.resetZoom();
       send({ type: 'viewport', mode: 'fit' });
     }
   }
@@ -716,7 +717,6 @@
     shortHost,
     downloadHref,
     clampZoomTransform,
-    isBrowserKbdElement,
     buildTouchDom,
     bindTouchControls,
     applyDownloadEvent,

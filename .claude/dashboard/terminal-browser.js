@@ -490,6 +490,12 @@
       b.maximized = false;
       b.menuPop.hidden = true;
       if (dismissed) b.dismissed = true;
+      if (b.kbdProxy && document.activeElement === b.kbdProxy && typeof b.kbdProxy.blur === 'function') {
+        b.kbdProxy.blur();
+      }
+      b.kbdFocused = false;
+      b.kbdComposing = false;
+      if (b.btnKbd) b.btnKbd.classList.remove('browser-btn-on');
       if (annot) annot.exitAnnot(entry, b);
       clearAutoOpenTimer(b);
       clearBrowserReconnectTimer(b);
@@ -636,7 +642,7 @@
         const sb = document.createElement('button');
         sb.type = 'button';
         sb.className = `browser-swatch${sw.id === 'red' ? ' active' : ''}`;
-        sb.style.background = sw.color;
+        sb.style.backgroundColor = sw.color;
         sb.setAttribute('aria-label', sw.label);
         sb.dataset.color = sw.color;
         swatchBtns.push(sb);
@@ -740,7 +746,7 @@
       if (inputApi) inputApi.bindBrowserInput(b, (p) => send(b, p), markActivity);
       if (annot) annot.bindAnnotEvents(entry, b);
       if (touchApi) {
-        touchApi.buildTouchDom(b, { btnBack, btnReload });
+        touchApi.buildTouchDom(b);
         entry.pane.insertBefore(b.chipBar, resizer);
         bar.insertBefore(b.btnViewport, btnSnap);
         menuPop.insertBefore(b.menuVpBtn, sep);
@@ -906,7 +912,7 @@
 
     function isKbdFocused() {
       const entry = state.activeId ? state.tabs.get(state.activeId) : null;
-      return Boolean(entry && entry.browser && entry.browser.kbdFocused);
+      return Boolean(entry && entry.browser && entry.browser.open && entry.browser.kbdFocused);
     }
 
     const onActivity = () => markActivity();
