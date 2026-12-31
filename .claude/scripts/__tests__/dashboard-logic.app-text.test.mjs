@@ -313,9 +313,17 @@ test('DASH_TRACKER: formats single, local, azure-devops, unknown, and mixed-trac
   ];
   for (const f of ['local-issues.js', 'rules-tracker-pack.js']) vm.runInNewContext(read(f), { window: tWin });
   const T = tWin.DASH_TRACKER;
-  // Bug they catch: a Jira project's failed close and unread issue list still blamed GitHub, the snapshot's word, and
-  // a push's failure, which is GitHub's, must keep it.
-  assert.equal(T.engineSaid('GitHub did not close the issue: 401', 'jr'), 'Jira did not close the issue: 401');
+  // Bug they catch: a failed close blamed the project's tracker of today, which can be another than the one that tried.
+  // Only a reason that names GitHub keeps GitHub, for the label (no reason of its own) too.
+  const closeFail = 'GitHub did not close the issue', byGh = `${closeFail}: GitHub still shows the issue open 90 s after the push of abc`;
+  const byOther = `${closeFail}: tracker could not close issue #7 after the push of abc: 401`;
+  assert.equal(T.engineSaid(byGh, 'jr'), byGh);
+  assert.equal(T.engineSaid(closeFail, 'jr', byGh), closeFail);
+  assert.equal(T.engineSaid(byOther, 'gh'), 'The issue tracker did not close the issue: tracker could not close issue #7 after the push of abc: 401');
+  assert.equal(T.engineSaid(closeFail, 'jr', byOther), 'The issue tracker did not close the issue');
+  // Bug they catch: a Jira project's unread issue list still blamed GitHub, the snapshot's word, and a push's failure,
+  // which is GitHub's, must keep it.
+  assert.equal(T.engineSaid('GitHub did not list the open issues on host-1.', 'jr'), 'Jira did not list the open issues on host-1.');
   assert.equal(T.engineSaid('GitHub did not list the open issues on host-1.', 'gh'), 'GitHub did not list the open issues on host-1.');
   assert.equal(T.engineSaid('waiting for GitHub to close the issue', 'uk'), 'waiting for the issue tracker to close the issue');
   assert.equal(T.engineSaid('GitHub did not take the push', 'jr'), 'GitHub did not take the push');

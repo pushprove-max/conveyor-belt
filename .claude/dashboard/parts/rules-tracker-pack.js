@@ -164,11 +164,16 @@
 
   // A sentence of the snapshot about the project's issue tracker, which it always calls GitHub, with the tracker's own
   // name: issuesError (conveyor/pylib/snapshot/panels_views.py), and a track's label and reason (track.py AFTER,
-  // whyof()). Any other text, and none, comes back as it is.
-  function engineSaid(text, repos) {
+  // whyof()). Any other text, and none, comes back as it is. A failed close is of the past, and its record does not name
+  // the tracker, which can have changed since: it says GitHub only where the recorded reason does (pushclosed(),
+  // conveyor/lib/push.sh), and else names no tracker. why: the track's reason, for its label, which has none.
+  function engineSaid(text, repos, why = text) {
     if (typeof text !== 'string') return text;
+    if (/^GitHub did not close the issue\b/.test(text)) {
+      return /^GitHub did not close the issue: GitHub /.test(why) ? text : text.replace(/^GitHub/, 'The issue tracker');
+    }
     const n = nameOf(repos);
-    return text.replace(/^GitHub(?= did not (?:close the issue|list the open issues)\b)/, n || 'The issue tracker')
+    return text.replace(/^GitHub(?= did not list the open issues\b)/, n || 'The issue tracker')
       .replace(/^waiting for GitHub(?= to close the issue$)/, `waiting for ${n || 'the issue tracker'}`);
   }
 

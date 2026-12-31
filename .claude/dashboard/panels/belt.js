@@ -43,7 +43,7 @@
     if (c.step === 'waiting') return ctx.cap(window.BELT_RULES.waitWords(c));
     // A fix is named by what started it (ctx.fixNow), never by the review it follows; its reason is the pill's hover.
     if (c.track && typeof c.track.label === 'string' && /^fix\b/.test(c.track.label)) { const f = ctx.fixNow(c.track); return f ? [f.name, f.why] : 'Fix'; }
-    if (c.track && typeof c.track.label === 'string' && c.track.label) return ctx.cap(window.DASH_TRACKER.engineSaid(c.track.label, c.repo));
+    if (c.track && typeof c.track.label === 'string' && c.track.label) return ctx.cap(window.DASH_TRACKER.engineSaid(c.track.label, c.repo, c.track.reason));
     if (c.step === 'review') return `Review ${typeof c.review === 'number' ? c.review : ''}${c.of ? ` of ${c.of}` : ''}`.replace(/\s+/g, ' ').trim();
     return { push: 'Pushing', issue: 'Waiting for the issue to close', brief: 'Writing the brief', build: 'Building', fix: 'Fixing', tests: 'Running the changed tests', landing: 'Landing' }[c.step] || `Step: ${c.step}`;
   }
