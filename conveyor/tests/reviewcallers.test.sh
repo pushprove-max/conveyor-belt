@@ -344,6 +344,10 @@ t_callersreview() {
       HERE=$SRC CODE=$SRC TRYFOLD=''
       export XDG_DATA_HOME=$xdg
       REVIEW='REVIEW_INS' REVIEWOFF='REVIEWOFF_INS' FIXREVIEW='FIX_INS' CONFIRM='CONFIRM_INS'
+      # review() calls cxacct_norm (claudelast.sh) and acctsidecar_write/acctstate_sig (accounts.sh, using portable.sh).
+      . "$SRC/lib/portable.sh"
+      . "$SRC/lib/claudelast.sh"
+      . "$SRC/lib/accounts.sh"
       . "$SRC/lib/agy.sh"
       . "$SRC/lib/review.sh"
       eval "$jqget_def"
