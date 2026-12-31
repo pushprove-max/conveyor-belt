@@ -8,8 +8,8 @@
 #   POST /api/projects/folders       admin, own_page: list folders on the build machine
 #   POST /api/projects/test          admin, own_page: `pylib.project _check-tracker` for authOnly, else `conveyor.sh tracker test`
 #   POST /api/projects/start         admin, own_page: start `project add|create` (202 with job id; 409 if one runs)
-#   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered`)
-#   POST /api/projects/retry         admin, own_page: `conveyor.sh project retry <id>` (202 with job id)
+#   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered` and the `board-copy` step)
+#   POST /api/projects/{retry,copy}  admin, own_page: `conveyor.sh project retry <id>`, or copy its project to the Board's machine (202)
 # Answers and tokens go on stdin only; tokens are never written to files, command arguments, logs, or responses.
 import json
 import os
@@ -798,10 +798,9 @@ class Projects:
         if info is None:
             return None
         host, target, engine = info
-        data, err = _pending.run_project_status(host, target, engine, job_id, exec_fn=self._tracker_exec)
+        data, err = _pending.read_job(host, target, engine, job_id, self._tracker_exec)
         if err:
             return self._projects_reply_err(*err)
-        _pending.annotate_registered(data, job_id=job_id)
         return self.json_reply(200, data, {'Cache-Control': 'no-store'})
 
     def _projects_post_folders(self, path, _user):
@@ -979,13 +978,14 @@ class Projects:
         return self.send_error(404)
 
     def projects_post(self, path):
-        """Handle POST /api/projects/{folders,inspect,test,start,retry}."""
+        """Handle POST /api/projects/{folders,inspect,test,start,retry,copy}."""
         routes = {
             '/api/projects/folders': (_validate_folders_body, self._projects_post_folders),
             '/api/projects/inspect': (_validate_inspect_body, lambda d, _u: self._projects_post_inspect(d)),
             '/api/projects/test': (_validate_test_body, lambda d, _u: self._projects_post_test(d)),
             '/api/projects/start': (_validate_start_body, self._projects_post_start),
             '/api/projects/retry': (_validate_retry_body, self._projects_post_retry),
+            '/api/projects/copy': (_pending.validate_copy_body, lambda d, u: _pending.handle_copy(self, d, u)),
         }
         entry = routes.get(path)
         if entry is None:

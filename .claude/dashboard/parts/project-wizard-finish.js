@@ -108,6 +108,7 @@
     commit: 'Commit Conveyor pack',
     doctor: 'Verify project',
     skeleton: 'File the skeleton issue',
+    'board-copy': 'Copy to this machine',
   };
 
   // The refusals of _pa_check_machine() (conveyor/lib/projectreview.sh), which the steps check and setup run. Matched from
@@ -128,7 +129,8 @@
     // projectadd.sh mirrors the failure reason into lastLine when lastLine is empty; show the refusal once.
     const fullOutput = trimmedLine && trimmedLine === reason ? '' : rawLine;
     const preview = fullOutput.replace(/\s*\r?\n\s*/g, ' ').trim();
-    const showUpdate = state === 'failed' && COMPAT_REFUSAL_RE.test(reason);
+    const showCopy = state === 'failed' && name === 'board-copy';
+    const showUpdate = state === 'failed' && !showCopy && COMPAT_REFUSAL_RE.test(reason);
     return {
       name,
       state,
@@ -138,6 +140,7 @@
       fullOutput,
       preview,
       showUpdate,
+      showCopy,
     };
   }
 
@@ -149,7 +152,7 @@
     if (!job) return 'none';
     if (ps.showFinishPage(job)) {
       const canOpen = ps.canOpenFinishLinks(job, job.name, machine);
-      return `finish:${job.state}:${job.registered === false ? 0 : 1}:${job.registrationPending ? 1 : 0}:${job.registrationError || ''}:${canOpen ? 1 : 0}:${W.retrying ? 1 : 0}`;
+      return `finish:${job.state}:${job.registered === false ? 0 : 1}:${job.registrationPending ? 1 : 0}:${job.registrationError || ''}:${canOpen ? 1 : 0}:${W.retrying ? 1 : 0}:${ps.copyMissing(job) ? 1 : 0}`;
     }
     if (job.state === 'failed') {
       return `failed:${ps.credentialPending(job) ? 1 : 0}:${W.retrying ? 1 : 0}`;
@@ -250,17 +253,31 @@
       app.setAttr(btn, 'aria-label', empty ? `${vm.label}: no output` : `${vm.label} output: ${btn.title}`);
     }
 
-    function setCompatAct(actEl, showUpdate) {
-      const cur = actEl.querySelector('[data-act="pw-update-conveyor"]');
-      if (showUpdate && !cur) {
-        const ub = mkBtn('Update Conveyor', 'btn-primary btn-sm', 'pw-update-conveyor', 'Open the Conveyor Update dialog', () => {
-          window.DASH_APP?.update?.openModal?.('overview', ub);
-        });
-        actEl.append(ub);
-      } else if (!showUpdate && cur) {
-        cur.remove();
+    // key: the button's focus and its feedback, which stays on it when the page is drawn again.
+    function tryAgainBtn(act, key, title, copy) {
+      const rb = mkBtn('Try again', 'btn-primary', act, title, () => runRetry(rb, copy), W.retrying);
+      rb.dataset.focus = key;
+      window.ACT_FEEDBACK?.apply?.(rb, key);
+      return rb;
+    }
+    const retryBtn = () => tryAgainBtn('pw-retry', 'pw:retry', 'Retry from the failed step', false);
+
+    function updateBtn() {
+      const ub = mkBtn('Update Conveyor', 'btn-primary btn-sm', 'pw-update-conveyor', 'Open the Conveyor Update dialog', () => {
+        window.DASH_APP?.update?.openModal?.('overview', ub);
+      });
+      return ub;
+    }
+
+    function setStepAct(actEl, vm) {
+      const kind = vm.showUpdate ? 'update' : vm.showCopy ? 'copy' : '';
+      if ((actEl.dataset.kind || '') !== kind) {
+        actEl.dataset.kind = kind;
+        actEl.replaceChildren();
+        if (kind === 'update') actEl.append(updateBtn());
+        if (kind === 'copy') actEl.append(tryAgainBtn('pw-copy-retry', 'pw:copy', 'Copy the project to this machine again', true));
       }
-      app.setHidden(actEl, !showUpdate);
+      app.setHidden(actEl, !kind);
     }
 
     function jobStepItem(vm) {
@@ -277,7 +294,7 @@
       li.append(head, outBtn, reasonEl, actEl);
       setOut(outBtn, vm);
       setReason(reasonEl, vm.reason);
-      setCompatAct(actEl, vm.showUpdate);
+      setStepAct(actEl, vm);
       return li;
     }
 
@@ -292,7 +309,7 @@
       }
       setOut(li.querySelector('.pw-job-out'), vm);
       setReason(li.querySelector('.pw-job-reason'), vm.reason);
-      setCompatAct(li.querySelector('.pw-job-act'), vm.showUpdate);
+      setStepAct(li.querySelector('.pw-job-act'), vm);
     }
 
     function renderFinish(job) {
@@ -311,6 +328,12 @@
         const adding = hEl('div', 'tracker-banner tracker-banner-warn', 'Adding it to the Board');
         adding.setAttribute('role', 'status');
         done.append(adding);
+      }
+      if (info.copyMissing) {
+        const noCopy = hEl('div', 'tracker-banner tracker-banner-warn', 'A Foreman cannot start here until the copy to this machine succeeds.');
+        noCopy.setAttribute('role', 'status');
+        noCopy.dataset.act = 'pw-finish-no-copy';
+        done.append(noCopy);
       }
       appendNotReady(hEl, info, done);
       appendTodo(hEl, chipEl, setFilled, info, done);
@@ -332,12 +355,7 @@
         if (rulesLink) next.append(rulesLink);
         if (planLink) next.append(planLink);
       }
-      if (job.state === 'failed') {
-        const rb = mkBtn('Try again', 'btn-primary', 'pw-retry', 'Retry from the failed step', () => runRetry(rb), W.retrying);
-        rb.dataset.focus = 'pw:retry';
-        window.ACT_FEEDBACK?.apply?.(rb, 'pw:retry');
-        next.append(rb);
-      }
+      if (job.state === 'failed') next.append(retryBtn());
       next.append(mkBtn('Add another project', 'btn-quiet', 'pw-another', 'Start the wizard again', () => resetWizard()));
       done.append(next);
       return done;
@@ -351,19 +369,17 @@
       if (ps.credentialPending(job)) {
         out.push(textField('Token (optional, only if needed to retry credential step)', W.retryToken, 'Paste token', 'pw-retry-token', null, (v) => { W.retryToken = v; }, 'password'));
       }
-      const rb = mkBtn('Try again', 'btn-primary', 'pw-retry', 'Retry from the failed step', () => runRetry(rb), W.retrying);
-      rb.dataset.focus = 'pw:retry';
-      window.ACT_FEEDBACK?.apply?.(rb, 'pw:retry');
-      out.push(rb);
+      out.push(retryBtn());
       return out;
     }
 
     function patchStepsList(ol, steps) {
       const vms = stepsViewModels(steps);
       const existing = Array.from(ol.children).filter((el) => el.dataset && el.dataset.step);
-      const sameNames = existing.length === vms.length && existing.every((el, i) => el.dataset.step === vms[i].name);
-      if (sameNames) {
-        vms.forEach((vm, i) => patchStepItem(existing[i], vm));
+      // A step added at the end keeps the items before it, with their focus.
+      if (existing.length && existing.every((el, i) => el.dataset.step === vms[i]?.name)) {
+        existing.forEach((el, i) => patchStepItem(el, vms[i]));
+        ol.append(...vms.slice(existing.length).map(jobStepItem));
       } else {
         ol.replaceChildren(...vms.map(jobStepItem));
       }

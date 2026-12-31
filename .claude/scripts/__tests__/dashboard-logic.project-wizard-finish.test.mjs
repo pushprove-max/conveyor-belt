@@ -13,6 +13,18 @@ load('project-wizard-state');
 load('project-wizard-finish');
 load('ct-shell-rules');
 
+// Bug caught: a finished job alone marked the Set up stage done, before the project was on the Board or copied here.
+test('Set up is complete only for a registered project with no copy left to make', () => {
+  const job = (registered, copy) => ({ state: 'done', registered, steps: copy ? [{ name: 'board-copy', state: copy }] : [] });
+  assert.equal(state.setupComplete(job(true)), true, 'the Board on the build host has no copy step');
+  assert.equal(state.setupComplete(job(true, 'done')), true);
+  assert.equal(state.setupComplete(job(true, 'running')), false);
+  assert.equal(state.setupComplete(job(true, 'failed')), false);
+  assert.equal(state.setupComplete(job(false)), false, 'the copy step is not there before the registration');
+  assert.equal(state.setupComplete({ ...job(true), state: 'running' }), false);
+  assert.equal(state.setupComplete(null), false);
+});
+
 test('Next must not claim GitHub is signed out while initial options load', () => {
   const errors = new Map();
   const draft = { createName: 'demo', createFolder: '/repos/demo', starters: ['empty'], starterChoice: 'empty', homeChoice: 'github', optionsLoading: true };

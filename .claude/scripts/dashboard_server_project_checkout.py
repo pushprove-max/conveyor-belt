@@ -10,12 +10,14 @@ import subprocess
 import tempfile
 import threading
 
+import dashboard_server_auth as _auth
 import dashboard_server_control as _control
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_term_grants as _term_grants
 
 COPY_TIMEOUT = 900  # seconds for one git clone
 ONLY_BUILD_MACHINE = 'This project is only on the build machine, so a Foreman cannot start here.'
+NO_ADDRESS = "Could not read the project's git address on the build machine: "
 STATE_EXCLUDE = '/conveyor/state/'
 IDENTITY_READS = 8  # ssh reads at once when New terminal opens: under sshd's default MaxStartups of 10
 # What git, curl and ssh say (LC_ALL=C) when no connection to the remote's host was made.
@@ -24,6 +26,14 @@ UNREACHABLE = re.compile(
     r"Couldn't connect to server|Connection timed out|Connection refused|No route to host|Network is unreachable",
 )
 _COPY_LOCKS = {}  # project -> its lock: two starts at once make one checkout
+
+
+class BuildHostSilent(_auth.Refused):
+    """ssh gave no answer about the project's git address. Whether its checkout here is the right one is not known."""
+    reason = 'invalid-repo'  # the audit code, as _term_refuse() sets it
+
+    def __init__(self, why):
+        super().__init__(NO_ADDRESS + why)
 
 
 def _git_reason(stderr, url):
@@ -148,8 +158,11 @@ def save_project_identities(meta):
         return
 
     def save(repo):
-        identity, _, _ = _term_foreman._term_expected_remote(meta['recordsMap'][repo], meta['target'])
-        if identity is not None:  # else the start asks again, and gives the reason
+        try:
+            identity, _, _ = _term_foreman._term_expected_remote(meta['recordsMap'][repo], meta['target'])
+        except BuildHostSilent:
+            return  # the start asks again, and gives the reason
+        if identity is not None:  # else the same
             _save_identity(repo, meta, identity)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=IDENTITY_READS) as pool:

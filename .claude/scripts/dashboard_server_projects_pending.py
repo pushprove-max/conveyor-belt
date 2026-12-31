@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_server.py: persistent pending remote project registrations (0600 atomic JSON file beside AUTH),
 # background poller thread (30 s interval while pending, idle with no SSH calls when empty), shared `project status`
-# runner, and locked idempotent host.json record updates.
+# runner, locked idempotent host.json record updates, and the copy of a registered project to the Board's machine. An
+# entry stays in the file until that copy is made, so the next server makes a copy that failed or was cut off again.
 import datetime
 import errno
 import fcntl
@@ -14,9 +15,13 @@ import sys
 import tempfile
 import threading
 
+import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
 import dashboard_server_pages as _pages
+import dashboard_server_project_checkout as _project_checkout
+import dashboard_server_term_foreman as _term_foreman
+import dashboard_server_term_lane as _term_lane
 import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
 
@@ -34,6 +39,13 @@ _PENDING_ENTRY_KEYS = frozenset({'job', 'host', 'at'})
 _HOST_RECORD_LOCK = threading.Lock()
 _PENDING_LOCK = threading.Lock()
 POLLER = [None]
+
+COPY_RUNNING = {'state': 'running', 'reason': None}
+COPY_DONE = {'state': 'done', 'reason': None}
+# Wizard job -> COPY_RUNNING, COPY_DONE or the failed state of its last copy. In memory only: after a restart the poller
+# makes the copy again and gets the reason that holds then.
+_COPIES = {}
+_COPIES_LOCK = threading.Lock()
 
 
 def _now_utc():
@@ -107,11 +119,8 @@ def _validate_record_identity(repo_name, target_dir):
 
 def _match_host_record(records, repo_name, target_dir):
     """Return ('registered', None), ('conflict', reason), or ('missing', None) for (repo_name, target_dir)."""
-    want_main = target_dir.rstrip('/') or '/'
-    if any(
-        isinstance(r, dict) and isinstance(r.get('main'), str) and (r['main'].rstrip('/') or '/') == want_main
-        for r in records
-    ):
+    want_main = _term_lane._term_clean_abs_dir(target_dir)
+    if any(isinstance(r, dict) and _term_lane._term_clean_abs_dir(r.get('main')) == want_main for r in records):
         return 'registered', None
     if any(isinstance(r, dict) and r.get('repo') == repo_name for r in records):
         return 'conflict', f'conveyor/host.json already has a different record named {repo_name}'
@@ -149,7 +158,7 @@ def annotate_registered(data, *, job_id=None, pending_path=None):
     if status == 'missing':
         jid = data.get('id') if job_id is None else job_id
         try:
-            pending = any(e['job'] == jid for e in read_pending(pending_path))
+            pending = any(e['job'] == jid and 'copy' not in e for e in read_pending(pending_path))
         except (OSError, ValueError) as e:
             data['registrationPending'] = False
             data['registrationError'] = f'could not read pending registrations: {e}'
@@ -192,8 +201,8 @@ def _ensure_host_record(repo_name, target_dir):
 
 
 def _validate_pending_entry(item, path, idx):
-    if not isinstance(item, dict) or set(item) != _PENDING_ENTRY_KEYS:
-        raise ValueError(f'{path}: entry {idx} must be an object with keys job, host, at')
+    if not isinstance(item, dict) or set(item) - {'copy'} != _PENDING_ENTRY_KEYS:
+        raise ValueError(f'{path}: entry {idx} must be an object with keys job, host, at, and copy once registered')
     job_id, host, at = item['job'], item['host'], item['at']
     if not isinstance(job_id, str) or not JOB_ID_RE.fullmatch(job_id):
         raise ValueError(f'{path}: entry {idx} has invalid job id')
@@ -201,7 +210,9 @@ def _validate_pending_entry(item, path, idx):
         raise ValueError(f'{path}: entry {idx} has invalid host')
     if _parse_utc(at) is None:
         raise ValueError(f'{path}: entry {idx} has invalid at timestamp')
-    return {'job': job_id, 'host': host, 'at': at}
+    if 'copy' in item and (not isinstance(item['copy'], str) or not HOST_PATH_RE.fullmatch(item['copy'])):
+        raise ValueError(f'{path}: entry {idx} has invalid copy folder')
+    return dict(item)
 
 
 def _read_pending_unlocked(path):
@@ -250,8 +261,9 @@ def _mutate_pending(fn, path=None):
             os.close(lfd)
 
 
-def enqueue_pending(job_id, host, *, at=None, path=None):
-    """Record {job, host, at} in the 0600 pending file (replacing any existing entry for job_id) and wake the poller."""
+def enqueue_pending(job_id, host, *, at=None, copy=None, path=None):
+    """Record {job, host, at} in the 0600 pending file (replacing any existing entry for job_id) and wake the poller.
+    copy: the folder of a project that is on the Board already, so that only its copy is left."""
     if not isinstance(job_id, str) or not JOB_ID_RE.fullmatch(job_id):
         raise ValueError('invalid project job id')
     if not isinstance(host, str) or not host or host.startswith('-') or _tracker._has_ctrl(host):
@@ -262,7 +274,7 @@ def enqueue_pending(job_id, host, *, at=None, path=None):
 
     def _add(entries):
         kept = [e for e in entries if e['job'] != job_id]
-        kept.append({'job': job_id, 'host': host, 'at': stamp})
+        kept.append({'job': job_id, 'host': host, 'at': stamp, **({'copy': copy} if copy else {})})
         return kept, True
 
     _mutate_pending(_add, path=path)
@@ -282,6 +294,15 @@ def remove_pending(job_id, *, if_at=None, path=None):
         return kept, len(kept) != len(entries)
 
     _mutate_pending(_drop, path=path)
+
+
+def _mark_registered(entry, target_dir, path=None):
+    """Record in the entry that its project is on the Board and that only the copy of target_dir is left, so that the
+    next server does not add a project that was taken off the Board since then."""
+    def _mark(entries):
+        return [{**e, 'copy': target_dir} if e == entry else e for e in entries], entry in entries
+
+    _mutate_pending(_mark, path=path)
 
 
 def run_project_status(host, target, engine, job_id, timeout=PROJECTS_READ_LIMIT, exec_fn=None):
@@ -304,6 +325,132 @@ def run_project_status(host, target, engine, job_id, timeout=PROJECTS_READ_LIMIT
     if not isinstance(data, dict):
         return None, (502, f'{host} returned an unexpected JSON shape')
     return data, None
+
+
+def _repo_at(records, main):
+    """The repo in records (repo -> build host folder) whose folder is main, or None."""
+    want = _term_lane._term_clean_abs_dir(main)
+    return next((r for r, m in records.items() if _term_lane._term_clean_abs_dir(m) == want), None)
+
+
+def _board_checkout(main, *, copy):
+    """Verify the checkout on the Board's machine of the project whose build host folder is main. copy makes it when
+    there is none. Refused, ValueError or OSError gives the reason."""
+    meta = _term_foreman._term_host_meta()
+    repo = _repo_at(meta['recordsMap'], main)
+    if repo is None:
+        raise ValueError(f'conveyor/host.json has no record for {main}')
+    _project_checkout.remote_project_checkout(repo, meta, copy=copy)
+
+
+def _copy_here(job_id, main):
+    result = {'state': 'failed', 'reason': "The copy stopped on an error that the Board's log shows."}
+    try:
+        _board_checkout(main, copy=True)
+        result = COPY_DONE
+    except (_auth.Refused, ValueError, OSError) as e:
+        result = {'state': 'failed', 'reason': str(e)}
+        print(f'dashboard: could not copy {main} to this machine: {e}', file=sys.stderr, flush=True)
+    finally:
+        with _COPIES_LOCK:
+            _COPIES[job_id] = result
+    if result is COPY_DONE:
+        try:
+            remove_pending(job_id)
+        except (OSError, ValueError) as e:
+            # The next server finds the checkout and tries again.
+            print(f'dashboard: could not remove pending project {job_id}: {e}', file=sys.stderr, flush=True)
+
+
+def _last_copy(job_id):
+    with _COPIES_LOCK:
+        return _COPIES.get(job_id)
+
+
+def start_copy(job_id, target_dir):
+    """Copy the job's registered project to the Board's machine in the background, unless its copy runs already."""
+    with _COPIES_LOCK:
+        if _COPIES.get(job_id) is COPY_RUNNING:
+            return
+        _COPIES[job_id] = COPY_RUNNING
+    threading.Thread(target=_copy_here, args=(job_id, target_dir), name=f'board-copy {job_id}', daemon=True).start()
+
+
+def _copy_state(target_dir, job_id):
+    """The state of the copy, from the address that the project has on the build host now. After a failed copy the reason
+    has the copy's error and the error of this check. BuildHostSilent when no copy failed and the address is not known:
+    neither done nor failed would be true, and the wizard reads the job again."""
+    fault = None
+    queued = False
+    try:
+        queued = any(e['job'] == job_id for e in read_pending())
+    except (OSError, ValueError) as e:
+        fault = f'could not read pending registrations: {e}'
+    last = _last_copy(job_id)
+    if last is COPY_RUNNING or (queued and last is None):
+        return COPY_RUNNING
+    failed = last if last is not COPY_DONE else None
+    try:
+        _board_checkout(target_dir, copy=False)
+    except (_auth.Refused, ValueError, OSError) as e:
+        if failed is None and isinstance(e, _project_checkout.BuildHostSilent):
+            raise
+        earlier, reason = failed['reason'] if failed else fault, str(e)
+        if earlier and earlier != reason:
+            reason = f'{earlier.rstrip(".")}. A new check of the checkout also failed: {reason}'
+        return {'state': 'failed', 'reason': reason}
+    return COPY_DONE
+
+
+def read_job(host, target, engine, job_id, exec_fn):
+    """The job's status with its registration and, for a registered project of a remote build host (target is its ssh
+    target), the copy to the Board's machine as the last step. Returns as run_project_status() does."""
+    data, err = run_project_status(host, target, engine, job_id, exec_fn=exec_fn)
+    if err:
+        return None, err
+    annotate_registered(data, job_id=job_id)
+    if target is not None and data['registered']:
+        try:
+            state = _copy_state(data['targetDir'], job_id)
+        except _project_checkout.BuildHostSilent as e:
+            return None, (502, str(e))
+        data['steps'] = [*(data.get('steps') or []), {'name': 'board-copy', 'lastLine': '', **state}]
+    return data, None
+
+
+def validate_copy_body(body):
+    err = _base.check_extra(body, frozenset({'id'}))
+    if err:
+        return None, err
+    job_id = body.get('id')
+    if not isinstance(job_id, str) or not JOB_ID_RE.fullmatch(job_id):
+        return None, 'id must be a valid project job id'
+    return job_id, None
+
+
+def handle_copy(handler, job_id, user):
+    """POST /api/projects/copy {id}: copy the finished job's project to the Board's machine again. The job stays as it is."""
+    info = handler._projects_host()
+    if info is None:
+        return None
+    host, target, engine = info
+    if target is None:
+        return handler._projects_reply_err(409, 'the Board runs on the build machine, so there is nothing to copy')
+    data, err = run_project_status(host, target, engine, job_id, exec_fn=handler._tracker_exec)
+    if err:
+        return handler._projects_reply_err(*err)
+    annotate_registered(data, job_id=job_id)
+    if not data['registered']:
+        return handler._projects_reply_err(409, data.get('registrationError') or 'the project is not on the Board yet')
+    try:
+        # A copy that is not made has an entry, so that the next server makes it and has its reason.
+        if not any(e['job'] == job_id for e in read_pending()):
+            enqueue_pending(job_id, host, copy=data['targetDir'])
+    except (OSError, ValueError) as e:
+        return handler._projects_reply_err(500, f'the copy did not start: it could not be saved: {e}')
+    start_copy(job_id, data['targetDir'])
+    print(f'dashboard: project copy {job_id} by {user} from {handler.client_address[0]}', file=sys.stderr, flush=True)
+    return handler.json_reply(202, {'id': job_id, 'state': 'running'}, {'Cache-Control': 'no-store'})
 
 
 class PendingProjects:
@@ -350,22 +497,33 @@ class PendingProjects:
                 _base.drop_history_key(self.directory)
                 _pages.drop_reads()
             self._log(f'registered remote project {data.get("name")} ({job_id})')
-        remove_pending(job_id, if_at=entry['at'], path=self.path)
+        start_copy(job_id, data['targetDir'])
+        _mark_registered(entry, data['targetDir'], path=self.path)
 
     def _check_entry(self, entry, now):
         job_id, host, at = entry['job'], entry['host'], entry['at']
-        created = _parse_utc(at)
-        if created is None or (now - created).total_seconds() > PENDING_MAX_AGE_SEC:
-            self._log(f'dropping expired pending project registration {job_id} on {host} (older than 7 days)')
-            remove_pending(job_id, if_at=at, path=self.path)
-            return
+        if _last_copy(job_id) is not None:
+            return  # this server's copy runs or ended: a failed one waits for Try again or for the next server
         try:
-            cur_host, target, engine, _records = _control.conveyor_host()
+            cur_host, target, engine, records = _control.conveyor_host()
         except ValueError as e:
             self._log(f'pending project {job_id} deferred: {e}')
             return
-        if target is None or cur_host != host:
+        elsewhere = target is None or cur_host != host
+        # A copy of a project on the Board has no time limit: its entry is what gives the next server the reason.
+        if (elsewhere or 'copy' not in entry) and (now - _parse_utc(at)).total_seconds() > PENDING_MAX_AGE_SEC:
+            self._log(f'dropping expired pending project registration {job_id} on {host} (older than 7 days)')
+            remove_pending(job_id, if_at=at, path=self.path)
+            return
+        if elsewhere:
             self._log(f'pending project {job_id} deferred: configured host is {cur_host!r}, expected remote {host!r}')
+            return
+        if 'copy' in entry:
+            if _repo_at(records, entry['copy']) is None:
+                self._log(f'dropping the copy of {entry["copy"]} ({job_id}): the project is not on the Board')
+                remove_pending(job_id, if_at=at, path=self.path)
+                return
+            start_copy(job_id, entry['copy'])
             return
         data, err = run_project_status(cur_host, target, engine, job_id)
         if err:
@@ -391,7 +549,11 @@ class PendingProjects:
             with self.cond:
                 if self.stopped:
                     return True
-            self._check_entry(entry, cur_now)
+            try:
+                self._check_entry(entry, cur_now)
+            except (OSError, ValueError) as e:
+                # The pending file could not be changed. This thread is the only one that registers the other jobs.
+                self._log(f'could not save the state of pending project {entry["job"]}: {e}')
         try:
             return bool(read_pending(self.path))
         except (OSError, ValueError):

@@ -1270,6 +1270,93 @@ test('finish page shows Adding it to the Board until registered is true and rend
   );
 });
 
+// Bug caught: the page stopped its reads while the copy to the Board's machine ran, or a failed copy had no way to
+// repeat it but the job's own retry. Also: the Set up stage was marked done while the copy ran, and Try again took the
+// Foreman warning away before the copy was made.
+test('Copy to this machine shows running, then the reason with Try again, then done without a job retry', async () => {
+  const states = [
+    { state: 'running', reason: null },
+    { state: 'failed', reason: 'Could not copy the project to this machine: Permission denied (publickey).' },
+    { state: 'running', reason: null },
+    null, // the build host did not answer: the server gives no state
+    { state: 'done', reason: null },
+  ];
+  let reads = 0;
+  const { w, calls } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-copy',
+    handlers: {
+      'GET /api/projects/job': () => {
+        const state = states[reads++];
+        return state ? jsonRes(200, {
+          id: 'job-copy', state: 'done', registered: true, registrationPending: false, name: 'demo', targetDir: '/srv/demo',
+          steps: [{ name: 'doctor', state: 'done', lastLine: 'ok', reason: null }, { name: 'board-copy', lastLine: '', ...state }],
+        }) : jsonRes(502, { error: 'Connection closed by remote host' });
+      },
+      'POST /api/projects/copy': () => jsonRes(202, { id: 'job-copy', state: 'running' }),
+    },
+  });
+  const nextRead = async () => { advance(w, 2000); await settle(); await settle(); };
+  const copy = () => wiz(w).querySelector('.pw-job-step:last-child');
+  const noForeman = () => wiz(w).textContent.includes('A Foreman cannot start here until the copy');
+  const stageDone = () => wiz(w).querySelector('.onboard-steps li:last-child').classList.contains('onboard-done');
+  assert.equal(copy().querySelector('.pw-job-name').textContent, 'Copy to this machine');
+  assert.deepEqual([copy().dataset.state, act(copy(), 'pw-copy-retry'), noForeman(), stageDone()], ['running', null, true, false]);
+
+  await nextRead();
+  assert.equal(copy().dataset.state, 'failed');
+  assert.match(copy().querySelector('.pw-job-reason').textContent, /Permission denied/);
+  assert.deepEqual([noForeman(), stageDone()], [true, false]);
+  assert.ok(act(wiz(w), 'pw-finish-rules'), 'a failed copy must not take the project away');
+  await nextRead();
+  assert.equal(reads, 2, 'a failed copy must stop the reads');
+
+  act(copy(), 'pw-copy-retry').click();
+  await settle(); await settle();
+  assert.deepEqual(calls.filter((c) => c.method === 'POST' && /copy|retry/.test(c.url)).map((c) => [c.url, c.body]),
+    [['/api/projects/copy', { id: 'job-copy' }]]);
+  assert.deepEqual([copy().dataset.state, act(copy(), 'pw-copy-retry'), noForeman(), stageDone()], ['running', null, true, false]);
+  for (let i = 0; i < 4 && reads < 5; i += 1) await nextRead();
+  assert.equal(copy().dataset.state, 'done', 'a read with no answer must not end the reads');
+  assert.deepEqual([noForeman(), stageDone()], [false, true]);
+  await nextRead();
+  assert.equal(reads, 5, 'a copy that is made must stop the reads');
+});
+
+// Bug caught: Back to a finished job showed the Done of the visit before, also after the project had moved to another
+// address on the build host, and also when that host did not answer the new read.
+test('Back to a finished job shows no state of the copy before a new read', async () => {
+  const other = 'no verified local checkout for demo matches remote git.example.com/new/demo';
+  const answers = [{ state: 'done', reason: null }, null, { state: 'failed', reason: other }];
+  let reads = 0;
+  const { w } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-back',
+    handlers: {
+      'GET /api/projects/job': () => {
+        const copy = answers[reads++];
+        return copy ? jsonRes(200, {
+          id: 'job-back', state: 'done', registered: true, registrationPending: false, name: 'demo', targetDir: '/srv/demo',
+          steps: [{ name: 'doctor', state: 'done', lastLine: 'ok', reason: null }, { name: 'board-copy', lastLine: '', ...copy }],
+        }) : jsonRes(502, { error: 'Connection closed by remote host' });
+      },
+    },
+  });
+  const copyStep = () => wiz(w).querySelector('.pw-job-step:last-child');
+  assert.equal(copyStep().dataset.state, 'done');
+  act(wiz(w), 'pw-finish-rules').click();
+  await settle(); await settle();
+  assert.equal(wiz(w).hidden, true);
+  w.history.back();
+  await settle(); await settle();
+  assert.equal(wiz(w).hidden, false);
+  assert.equal(reads, 2, 'Back must read the job again');
+  assert.equal(copyStep(), null, 'a read with no answer must not leave the old Done');
+  assert.match(wiz(w).textContent, /Connection closed by remote host/);
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.equal(copyStep().dataset.state, 'failed');
+  assert.ok(copyStep().textContent.includes(other));
+});
+
 // Bug caught (D4): inspected commands interpreted as HTML/backticks instead of plain text, approval checkbox defaulted on,
 // command list/checkbox shown with no commands, submitted start request omitted reviewed {commit, commands},
 // re-inspecting a changed commit kept old approval, or finish page hid "The project's own commands were not run.".

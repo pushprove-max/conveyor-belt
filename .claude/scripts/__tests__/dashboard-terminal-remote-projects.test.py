@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""New terminal for a project of a remote build host: the Board's model list and the project copy a start makes."""
+"""New terminal for a project of a remote build host: the Board's model list and the project copy that a start or the
+Add a project wizard makes."""
+import contextlib
+import datetime
 import json
 import os
 import shutil
@@ -16,6 +19,7 @@ from dashboard_handlers import ds
 from term_lane_helpers import add_worktree, init_main_repo
 
 URL = 'git@git.example.com:acme/shop.git'
+JOB = 'pa-20261231T010000Z-101-1'
 MODELS = {'claude': ['claude-fable-5-2'], 'codex': ['gpt-c'], 'opencode': None, 'antigravity': ['gemini-4-neon-low']}
 
 
@@ -64,6 +68,9 @@ class RemoteProjects(unittest.TestCase):
         """run_script() with the build host's address and `conveyor.sh clis` answered here. git runs for real."""
         self.ran.append(list(args))
         if args[0] == 'ssh':
+            # Only shop's own folder has shop's address: a read of another folder finds no remote there.
+            if args[-1] != ds._term_local_checkout_mod().remote_url_command('/srv/shop'):
+                return subprocess.CompletedProcess(args, 2, '', "error: No such remote 'origin'")
             return subprocess.CompletedProcess(args, *self.remote_answer)
         if args[-1] == 'clis':
             self.assertEqual(env['CONVEYOR_MAIN'], self.board)
@@ -400,6 +407,287 @@ class RemoteProjects(unittest.TestCase):
         self.assertIn('Could not resolve host', text)
         self.assertNotIn('s3cr3t', text)
         self.assertNotIn('s3cr3t', json.dumps([a for a in self.ran if a[0] == 'git']))
+
+    @contextlib.contextmanager
+    def _finished_job(self):
+        """The build host with a finished wizard job for shop, which the Board's host file does not have yet. Yields
+        (poll, step): poll() is one round of the Board's poller, step() is what the wizard's poll of the job gets."""
+        self.hosts.update(main='/srv/other', records=[{'repo': 'other', 'main': '/srv/other'}])
+        self._write_hosts()
+        ds.enqueue_pending(JOB, 'buildbox')
+        self.addCleanup(ds.remove_pending, JOB)
+        doc = {'id': JOB, 'name': 'shop', 'targetDir': '/srv/shop', 'state': 'done',
+               'steps': [{'name': 'doctor', 'state': 'done', 'lastLine': 'ok', 'reason': None}]}
+
+        def run(args, timeout, env=None, stdin=None):
+            if args[0] == 'ssh' and 'project status' in args[-1]:
+                self.ran.append(list(args))
+                return subprocess.CompletedProcess(args, 0, json.dumps(doc), '')
+            return self._run(args, timeout, env=env, stdin=stdin)
+
+        def step():
+            job = dh.get(f'/api/projects/job?id={JOB}', self.jar).json()
+            return job['registered'], [(s['name'], s['state'], s['reason']) for s in job['steps'][1:]]
+
+        with mock.patch.object(ds, 'run_script', side_effect=run):
+            try:
+                yield ds.PendingProjects(dh.OUT).poll_once, step
+            finally:
+                self._copy_ends()
+                ds._COPIES.clear()
+
+    def _copy_ends(self):
+        for t in threading.enumerate():
+            if t.name.startswith('board-copy '):
+                t.join(timeout=30)
+                self.assertFalse(t.is_alive(), 'the copy did not end')
+
+    def test_finished_wizard_job_copies_the_project_here(self):
+        # Bug: a project added in the wizard was on the build host only, so its Foreman could not start here.
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        real_exclude = ds._exclude_state
+
+        def held(clone):
+            self.assertTrue(gate.wait(timeout=30))
+            real_exclude(clone)
+
+        with self._finished_job() as (poll, step), mock.patch.object(ds, '_exclude_state', side_effect=held):
+            self.assertEqual(step(), (False, []))
+            poll()
+            self.assertEqual(step(), (True, [('board-copy', 'running', None)]))
+            # Try again in a second tab while the copy runs makes no second one.
+            self.assertEqual(dh.post('/api/projects/copy', {'id': JOB}, self.jar).status, 202)
+            gate.set()
+            self._copy_ends()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+            self.assertEqual(self._start().status, 201)
+        self.assertEqual(self.sessions[0]['cwd'], os.path.realpath(self.dest))
+        self.assertEqual(self._count('clone'), 1)
+
+    def test_registered_project_waits_for_its_copy_to_start(self):
+        # Bug: between the poller's write of the record and its start of the copy, the step showed as failed, and the
+        # page then stopped its reads. The page reads the job at that point here.
+        seen = []
+        real_start = ds.start_copy
+        with self._finished_job() as (poll, step):
+            def start(job_id, target_dir):
+                seen.append(step())
+                real_start(job_id, target_dir)
+            with mock.patch.object(ds, 'start_copy', side_effect=start):
+                poll()
+        self.assertEqual(seen, [(True, [('board-copy', 'running', None)])])
+
+    def test_failed_wizard_copy_keeps_the_project_and_try_again_copies_it(self):
+        # Bug: a failed copy had no reason and no way to repeat it but the job's own retry, which a finished job refuses.
+        self._transport('echo "Permission denied (publickey)." >&2; exit 255')
+        with self._finished_job() as (poll, step):
+            self.assertEqual(dh.post('/api/projects/copy', {'id': JOB}, self.jar).status, 409, 'not registered yet')
+            poll()
+            self._copy_ends()
+            registered, [(_, state, reason)] = step()
+            self.assertEqual((registered, state), (True, 'failed'))
+            self.assertIn('Permission denied (publickey).', reason)
+            self._transport(f'exec git-upload-pack {self.origin}')
+            self.assertEqual(dh.post('/api/projects/copy', {'id': JOB}, self.jar).status, 202)
+            self._copy_ends()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+        self.assertTrue(os.path.isdir(self.dest))
+        self.assertEqual([a for a in self.ran if 'project retry' in a[-1]], [])
+
+    def test_ended_copy_shows_its_result_while_the_job_stays_queued(self):
+        # Bug: when the poller could not take the job out of its file, the step showed as running for good.
+        self._transport('echo "Permission denied (publickey)." >&2; exit 255')
+        lock = ds.PENDING_PROJECTS_FILE + '.lock'
+        with self._finished_job() as (poll, step):
+            # A lock file that is a link cannot be opened, also by root, whom a read-only file would not stop.
+            os.remove(lock)
+            os.symlink('nowhere', lock)
+            self.addCleanup(os.remove, lock)
+            for _ in range(2):  # the second round finds the job queued again, and makes no second copy
+                poll()
+                self._copy_ends()
+            self.assertEqual([e['job'] for e in ds.read_pending()], [JOB])
+            self.assertEqual(self._count('clone'), 1)
+            _, [(_, state, reason)] = step()
+            self.assertEqual(state, 'failed')
+            self.assertIn('Permission denied (publickey).', reason)
+            self._transport(f'exec git-upload-pack {self.origin}')
+            self.assertEqual(dh.post('/api/projects/copy', {'id': JOB}, self.jar).status, 202)
+            self._copy_ends()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+
+    def test_failed_write_for_one_job_does_not_stop_the_registration_of_the_next(self):
+        # Bug: the failed write ended the Board's only registration thread, so no later job reached the Board.
+        later = 'pa-20261231T010000Z-102-1'
+        lock = ds.PENDING_PROJECTS_FILE + '.lock'
+        later_read = threading.Event()
+        with self._finished_job() as (_, step):
+            ds.enqueue_pending(later, 'buildbox')
+            self.addCleanup(ds.remove_pending, later)
+            answer = ds.run_script
+
+            def run(args, timeout, env=None, stdin=None):
+                res = answer(args, timeout, env=env, stdin=stdin)
+                if args[0] != 'ssh' or 'project status' not in args[-1]:
+                    return res
+                if later not in args[-1]:
+                    # The write that follows this answer fails. A link stops root too.
+                    if not os.path.islink(lock):
+                        os.remove(lock)
+                        os.symlink('nowhere', lock)
+                    return res
+                os.remove(lock)
+                later_read.set()
+                doc = {**json.loads(res.stdout), 'id': later, 'name': 'later', 'targetDir': '/srv/later'}
+                return subprocess.CompletedProcess(args, 0, json.dumps(doc), '')
+
+            poller = ds.PendingProjects(dh.OUT)
+            # The real thread: its end is the bug.
+            thread = threading.Thread(target=poller.run, daemon=True)
+            with mock.patch.object(ds, 'run_script', side_effect=run):
+                try:
+                    thread.start()
+                    self.assertTrue(later_read.wait(timeout=10), 'the thread ended before the later job')
+                finally:
+                    poller.stop()
+                    thread.join(timeout=10)
+                    if os.path.islink(lock):
+                        os.remove(lock)
+                self._copy_ends()
+            self.assertEqual(ds.host_record_state('later', '/srv/later'), ('registered', None))
+            self.assertEqual({e['job']: e.get('copy') for e in ds.read_pending()}[later], '/srv/later')
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+
+    def test_reopened_job_names_a_failed_check_beside_the_failed_copy(self):
+        # Bug: the reason of the old copy stood in for the check's own, so a lost build host or a new address was hidden.
+        self._transport('echo "Permission denied (publickey)." >&2; exit 255')
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            for answer, now in (
+                ((255, '', 'kex_exchange_identification: Connection closed by remote host'), 'Connection closed by remote host'),
+                ((0, 'git@git.example.com:new/shop.git\n', ''), 'matches remote git.example.com/new/shop'),
+            ):
+                with self.subTest(now=now):
+                    self.remote_answer = answer
+                    _, [(_, state, reason)] = step()
+                    self.assertEqual(state, 'failed')
+                    self.assertIn('Permission denied (publickey). A new check of the checkout also failed: ', reason)
+                    self.assertIn(now, reason)
+
+    def test_made_copy_is_done_only_for_the_address_of_the_build_host_now(self):
+        # Bug: one refused ssh showed a made copy as failed, and the page stopped its reads. The address of the copy,
+        # used in place of the one that was not read, then showed Done after the project had moved to another address.
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            self.remote_answer = (255, '', 'kex_exchange_identification: Connection closed by remote host')
+            r = dh.get(f'/api/projects/job?id={JOB}', self.jar)
+            self.assertEqual(r.status, 502, 'not known: the page keeps its last state and reads again')
+            self.assertIn('Connection closed by remote host', r.json()['error'])
+            self.remote_answer = (0, URL + '\n', '')
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+            self.remote_answer = (0, 'git@git.example.com:new/shop.git\n', '')
+            _, [(_, state, reason)] = step()
+            self.assertEqual(state, 'failed')
+            self.assertIn('matches remote git.example.com/new/shop', reason)
+
+    def test_restarted_board_copies_again_and_gives_the_reason(self):
+        # Bug: after a restart the step had no reason, or a wrong one, when the old server could not save its own.
+        self._transport('echo "Permission denied (publickey)." >&2; exit 255')
+        lock = ds.PENDING_PROJECTS_FILE + '.lock'
+        real_git = ds._run_git
+
+        def locked_out(args, url):
+            # While git runs, the file can no longer be written. A link stops root too.
+            if not os.path.islink(lock):
+                os.remove(lock)
+                os.symlink('nowhere', lock)
+                self.addCleanup(os.remove, lock)
+            marked.wait(timeout=30)
+            real_git(args, url)
+
+        marked = threading.Event()
+        with self._finished_job() as (poll, step), mock.patch.object(ds, '_run_git', side_effect=locked_out):
+            poll()
+            marked.set()
+            self._copy_ends()
+            for _ in range(2):  # the second restart finds the job too
+                ds._COPIES.clear()  # what a restart loses
+                self.assertEqual(step(), (True, [('board-copy', 'running', None)]))
+                poll()
+                self._copy_ends()
+                _, [(_, state, reason)] = step()
+                self.assertEqual(state, 'failed')
+                self.assertIn('Permission denied (publickey).', reason)
+
+    def test_board_restarted_after_the_registration_limit_still_gives_the_reason(self):
+        # Bug: the 7-day limit of a registration dropped a failed copy too, and its reason was lost at a restart.
+        self._transport('echo "Permission denied (publickey)." >&2; exit 255')
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            ds._COPIES.clear()  # what a restart loses
+            poll(now=ds._now_utc() + datetime.timedelta(days=8))
+            self._copy_ends()
+            _, [(_, state, reason)] = step()
+            self.assertEqual(state, 'failed')
+            self.assertIn('Permission denied (publickey).', reason)
+
+    def test_try_again_after_a_made_copy_is_repeated_by_a_restarted_board(self):
+        # Bug: a made copy had left the pending file, so the reason of a later failed Try again was lost at a restart.
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            self.assertEqual(ds.read_pending(), [])
+            shutil.rmtree(self.dest)
+            self._transport('echo "Permission denied (publickey)." >&2; exit 255')
+            self.assertEqual(dh.post('/api/projects/copy', {'id': JOB}, self.jar).status, 202)
+            self._copy_ends()
+            ds._COPIES.clear()  # what a restart loses
+            poll()
+            self._copy_ends()
+            _, [(_, state, reason)] = step()
+            self.assertEqual(state, 'failed')
+            self.assertIn('Permission denied (publickey).', reason)
+
+    def test_restarted_board_does_not_add_a_removed_project(self):
+        # Bug: the job of a failed copy, still in the pending file, put back a project that was taken off the Board, or
+        # stayed in the file for good.
+        self._transport('echo "Permission denied (publickey)." >&2; exit 255')
+        with self._finished_job() as (poll, _):
+            poll()
+            self._copy_ends()
+            self._write_hosts()  # without shop
+            ds._COPIES.clear()
+            poll()
+            self._copy_ends()
+            self.assertEqual(ds.host_record_state('shop', '/srv/shop')[0], 'missing')
+            self.assertEqual(ds.read_pending(), [])
+            job = dh.get(f'/api/projects/job?id={JOB}', self.jar).json()
+            self.assertEqual((job['registered'], job['registrationPending']), (False, False))
+
+    def test_wizard_uses_a_checkout_that_is_here(self):
+        # Bug: a project with a checkout on this machine was cloned again, or its step never ended.
+        self.assertEqual(self._start().status, 201)
+        with self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+        self.assertEqual(self._count('clone'), 1)
+
+    def test_wizard_with_the_board_on_the_build_host_has_no_copy_step(self):
+        # Bug: with one machine the finish page showed a copy that can never run.
+        with self._finished_job() as (_, step):
+            self.hosts = {'local': True, 'main': self.board, 'records': [{'repo': 'shop', 'main': '/srv/shop'}]}
+            self._write_hosts()
+            local = subprocess.CompletedProcess([], 0, json.dumps(
+                {'id': JOB, 'name': 'shop', 'targetDir': '/srv/shop', 'state': 'done', 'steps': [{'name': 'doctor'}]}), '')
+            with mock.patch.object(ds, 'run_script', return_value=local):
+                self.assertEqual(step(), (True, []))
+                self.assertEqual(dh.post('/api/projects/copy', {'id': JOB}, self.jar).status, 409)
+        self.assertEqual(self._count('clone'), 0)
 
     def test_other_callers_never_copy(self):
         # Bug: sending a message to a Foreman must not clone a project.

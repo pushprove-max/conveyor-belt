@@ -356,7 +356,8 @@ def _term_foreman_dir_for(checkout, meta):
 
 def _term_expected_remote(primary_main, target):
     """Read the build host checkout's remote URL via run_script SSH and parse with local_checkout.parse_git_remote.
-    Returns (identity, url, ''), or (None, '', why)."""
+    Returns (identity, url, ''), or (None, '', why). BuildHostSilent when ssh gave no answer, which says nothing about
+    the project."""
     cmd = _term_local_checkout_mod().remote_url_command(primary_main)
     try:
         run = _control.run_script(
@@ -366,13 +367,15 @@ def _term_expected_remote(primary_main, target):
         )
     except (OSError, subprocess.TimeoutExpired) as e:
         why = 'it did not answer in time' if isinstance(e, subprocess.TimeoutExpired) else e.strerror
-        return None, '', f"Could not read the project's git address on the build machine: {why}"
+        raise _project_checkout.BuildHostSilent(why) from None
     # `git remote get-url` exits 2 when there is no such remote.
     if run.returncode == 2:
         return None, '', _project_checkout.ONLY_BUILD_MACHINE
     if run.returncode != 0:
         last = (run.stderr.strip().splitlines() or [f'exit {run.returncode}'])[-1]
-        return None, '', f"Could not read the project's git address on the build machine: {last}"
+        if run.returncode == 255:  # ssh's own exit code: no connection
+            raise _project_checkout.BuildHostSilent(last)
+        return None, '', _project_checkout.NO_ADDRESS + last
     url = run.stdout.strip()
     identity = _term_local_checkout_mod().parse_git_remote(url)
     if identity is not None:

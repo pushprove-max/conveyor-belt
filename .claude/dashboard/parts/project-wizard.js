@@ -216,7 +216,7 @@
     pollInFlight = false;
   }
 
-  const shouldPollJob = (job) => !job || job.state === 'running' || ps.isPendingRegistration(job);
+  const shouldPollJob = (job) => !job || job.state === 'running' || ps.isPendingRegistration(job) || ps.copyState(job) === 'running';
 
   function schedulePoll(gen) {
     if (pollTimer !== null) window.clearTimeout(pollTimer);
@@ -232,7 +232,7 @@
     const wasDone = rootEl && Boolean(rootEl.querySelector('.onboard-steps li:last-child.onboard-done'));
     if (W.step === 5 && isWizardView() && isAdmin() && rootEl && pf.patchSetup(rootEl)) {
       lastFinishCanOpen = finishCanOpenNow();
-      if (isJobDone() !== wasDone) syncStepNav();
+      if (ps.setupComplete(W.job) !== wasDone) syncStepNav();
       return;
     }
     render();
@@ -475,14 +475,14 @@
     });
   }
 
-  function runRetry(btn) {
+  function runRetry(btn, copy = false) { // copy: the copy to the Board's machine alone, not the job
     if (W.retrying || !W.jobId || !isAdmin()) return;
     W.retrying = true; W.jobError = null; W.jobNotice = null;
     const id = W.jobId;
-    const fb = pwFb(btn, 'pw:retry', 'Retrying', 'Started');
+    const fb = pwFb(btn, copy ? 'pw:copy' : 'pw:retry', 'Retrying', 'Started');
     render();
-    const tok = W.retryToken.trim();
-    apiCall('/api/projects/retry', {
+    const tok = copy ? '' : W.retryToken.trim();
+    apiCall(copy ? '/api/projects/copy' : '/api/projects/retry', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(tok ? { id: W.jobId, token: tok } : { id: W.jobId }),
     }).then((r) => {
@@ -495,13 +495,13 @@
         render();
         return;
       }
-      if (W.job) W.job.state = 'running';
+      if (W.job && W.jobId === id) Object.assign(copy ? ps.stepByName(W.job, 'board-copy') : W.job, { state: 'running', reason: null });
       fb?.ok({ doneText: 'Started' });
       render();
       startPolling();
     }).catch(() => {
       W.retrying = false;
-      const reason = 'Could not reach the Board server to retry this job.';
+      const reason = `Could not reach the Board server to ${copy ? 'copy the project' : 'retry this job'}.`;
       W.jobError = fb ? null : reason;
       fb?.fail({ reason });
       render();
@@ -510,7 +510,7 @@
 
   function clearState(keepFb = null) {
     inspectGen += 1; testGen += 1;
-    pwClear(...['pw:inspect', 'pw:tracker-test', 'pw:start', 'pw:retry'].filter((k) => k !== keepFb));
+    pwClear(...['pw:inspect', 'pw:tracker-test', 'pw:start', 'pw:retry', 'pw:copy'].filter((k) => k !== keepFb));
     draftPos = null;
     stopPolling(); ps.clearDraft();
     Object.assign(W, {
@@ -802,7 +802,7 @@
   const bodySetup = () => pf.bodySetup();
 
   function stepMeta(i) {
-    const done = (i < W.maxStep && i !== W.step) || (W.step === 5 && isJobDone());
+    const done = (i < W.maxStep && i !== W.step) || (W.step === 5 && ps.setupComplete(W.job));
     const canClick = W.step < 5 && !W.inspecting && !W.starting && i <= W.maxStep && i !== W.step;
     return { done, canClick, label: done ? STEPS[i][1] : `${i + 1}. ${STEPS[i][1]}` };
   }
@@ -845,7 +845,7 @@
     const bar = studio.querySelector('.onboard-bar');
     if (bar) {
       bar.max = STEPS.length;
-      bar.value = W.step === 5 && isJobDone() ? STEPS.length : W.step + 1;
+      bar.value = W.step + 1;
       bar.setAttribute('aria-label', `Step ${W.step + 1} of ${STEPS.length}: ${STEPS[W.step][1]}`);
     }
     return studio;
@@ -890,6 +890,7 @@
       }
       setUrlJob(W.jobId);
     }
+    if (entering && ps.copyState(W.job)) Object.assign(W, { job: null, jobError: null }); // the copy can be out of date
     if (W.step === 5 && W.jobId && ((entering && shouldPollJob(W.job)) || (!W.job && !pollInFlight && !W.jobError))) {
       startPolling();
     }

@@ -826,10 +826,21 @@ is a command.
 
 On a remote build machine, the Board server tracks the job and adds the finished project to its own `host.json`, even
 when the page is closed or the Board restarts. The finish page shows **Adding it to the Board** until `host.json` has
-the project, or shows the conflict reason if that name already points to another folder. If a step fails, the
-folder and any files or repository created so far stay in place. Click **Try again** to resume from the first
-unfinished step. The finish page lists what was created, what is **Still to do**, how many open issues are held with a
-link to **Queue**, and links to **Set up rules** (the Setup Wizard in Rules) and **Open Plan**. **Still to do** shows
+the project, or shows the conflict reason if that name already points to another folder.
+
+The Board then copies the project to its own machine, so that a Foreman can start there from **+ New terminal**. The
+last step, **Copy to this machine**, shows this. If the machine already has a checkout of the project, the Board uses
+it. Until the copy succeeds, the finish page says that a Foreman cannot start here, and **Set up** is not marked as done.
+If the copy fails, the project stays on the Board and builds cards, and the step shows the reason. Correct the cause and
+click **Try again** in that step. This repeats only the copy, not the job. If you open the job again and a new check of
+the checkout fails too, the step shows both reasons. If the Board restarts before the copy succeeds, it makes the copy
+again without a click. When the Board runs on the build machine, there is no such step.
+
+If a step of the job fails, the folder and any files or repository created so far stay in place. Click **Try again** to
+resume from the first unfinished step.
+
+The finish page lists what was created, what is **Still to do**, how many open issues are held with a link to
+**Queue**, and links to **Set up rules** (the Setup Wizard in Rules) and **Open Plan**. **Still to do** shows
 what is missing, then the warnings and the notes of `setup` and `doctor`, each with its fix when it has one. Only a
 `doctor` fault or a Board-only hold marks the project not ready to build. A missing `CLAUDE.md` or `AGENTS.md`, a
 warning, or a note does not. For **Empty project**, the finish page also links the skeleton issue. Release that issue

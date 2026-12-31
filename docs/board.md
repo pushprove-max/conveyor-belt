@@ -3199,6 +3199,9 @@ When the job finishes (or when `doctor` fails), the finish page shows:
   project) once the Board lists the project in `host.json`. On a remote build machine, the Board server tracks pending
   jobs in the background (even if you close the page or restart the Board) and shows **Adding it to the Board** until
   registration finishes, or shows the conflict reason if the name already points to another folder.
+- On a remote build machine, a last step, **Copy to this machine**. It copies the project to the Board's machine, so
+  that a Foreman can start there. Until the copy succeeds, the page says that a Foreman cannot start here. If the copy
+  fails, the step shows the reason and **Try again** ([details](setup.md#adding-a-project-from-the-board)).
 - **Add another project** to start the wizard again.
 
 A machine-only project (**Keep on this machine only**) needs no remote account, and it lacks:
