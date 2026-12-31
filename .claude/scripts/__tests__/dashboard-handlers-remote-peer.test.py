@@ -6,7 +6,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
+
+from dashboard_handlers import ds
 
 SCRIPTS = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 if SCRIPTS not in sys.path:
@@ -602,6 +605,175 @@ class SignInBackgroundProcess(unittest.TestCase):
                     mock.patch.object(remote, '_run_ts_json', side_effect=fake_run_ts_json):
                 inst._step_signin(ts_bin)
                 self.assertIsNone(inst.read_job().get('authUrl'))
+
+    def test_sibling_subprocess_errors_hide_commands_and_home_paths(self):
+        # Bug (F1 follow-up to #4690): sibling Serve/uninstall/logout error handlers leak raw
+        # TimeoutExpired command lines, --socket flags, or home-folder paths to the Remote access page.
+        import dashboard_server_remote as remote
+
+        self._reset_inst()
+        self.addCleanup(self._reset_inst)
+
+        class _FakeHandler:
+            def __init__(self):
+                self.server = SimpleNamespace(server_address=('127.0.0.1', 8790))
+
+            def json_reply(self, code, payload, _headers=None):
+                return code, payload
+
+        with tempfile.TemporaryDirectory() as d:
+            auth = os.path.join(d, 'dashboard-auth.json')
+            home = os.path.join(d, 'my-home')
+            os.makedirs(home, exist_ok=True)
+            sock_flag = f'--socket={home}/ts.sock'
+            ts_bin = f'{home}/tailscale'
+            brew_bin = f'{home}/brew'
+            ready_info = (
+                {'fqdn': 'box.ts.net', 'running': True, 'magicDns': True, 'certReady': True},
+                {
+                    'ports': {
+                        '443': {'status': 'free', 'owned': False, 'conflict': False, 'funnel': False},
+                        '8443': {'status': 'free', 'owned': False, 'conflict': False, 'funnel': False},
+                    },
+                    'ownedPort': None,
+                    'funnelActive': False,
+                    'tcpForwardAlert': False,
+                    'alerts': [],
+                },
+            )
+            handler = _FakeHandler()
+
+            with mock.patch.object(inst._base, 'AUTH', auth), \
+                    mock.patch.dict(os.environ, {'HOME': home, 'CONVEYOR_HOST_OS': 'Darwin'}):
+                # _turn_serve_off: TimeoutExpired, OSError with home path, nonzero stderr with home path.
+                with mock.patch.object(remote, '_run_ts',
+                                       side_effect=subprocess.TimeoutExpired([ts_bin, sock_flag, 'serve', '--https=443', 'off'], 15)):
+                    err = remote._turn_serve_off(ts_bin, 443, base_args=[sock_flag])
+                self.assertIn('timed out', err)
+                self.assertNotIn(home, err)
+                self.assertNotIn('--socket=', err)
+                self.assertNotIn('Command', err)
+
+                with mock.patch.object(remote, '_run_ts', side_effect=OSError(None, f'denied at {home}/ts.sock')):
+                    err = remote._turn_serve_off(ts_bin, 443, base_args=[sock_flag])
+                self.assertIn('denied at', err)
+                self.assertNotIn(home, err)
+
+                with mock.patch.object(remote, '_run_ts',
+                                       return_value=subprocess.CompletedProcess([], 1, '', f'failed {sock_flag} at {home}/ts.sock')):
+                    err = remote._turn_serve_off(ts_bin, 443, base_args=[sock_flag])
+                self.assertIn('failed', err)
+                self.assertNotIn(home, err)
+                self.assertNotIn('--socket=', err)
+
+                # _remote_enable: TimeoutExpired, 502 nonzero stderr, 403 Linux operator-denial stderr.
+                with mock.patch.object(remote, 'find_tailscale', return_value=ts_bin), \
+                        mock.patch.object(remote, '_check_enable_ready', return_value=(ready_info, None)), \
+                        mock.patch.object(remote, '_tailscale_target', return_value=(ts_bin, [], False)):
+                    with mock.patch.object(remote, '_run_ts',
+                                           side_effect=subprocess.TimeoutExpired([ts_bin, sock_flag, 'serve', '--bg'], 15)):
+                        code, body = remote._remote_enable(handler, 'admin', False)
+                    self.assertEqual(code, 502)
+                    self.assertIn('timed out', body['error'])
+                    self.assertNotIn(home, body['error'])
+                    self.assertNotIn('--socket=', body['error'])
+                    self.assertNotIn('Command', body['error'])
+
+                    with mock.patch.object(remote, '_run_ts',
+                                           return_value=subprocess.CompletedProcess([], 1, '', f'serve err {sock_flag} {home}/ts.sock')):
+                        code, body = remote._remote_enable(handler, 'admin', False)
+                    self.assertEqual(code, 502)
+                    self.assertIn('serve err', body['error'])
+                    self.assertNotIn(home, body['error'])
+                    self.assertNotIn('--socket=', body['error'])
+
+                    with mock.patch.object(remote.sys, 'platform', 'linux'), \
+                            mock.patch.object(remote, '_run_ts',
+                                               return_value=subprocess.CompletedProcess([], 1, '', f'access denied for {home}/ts.sock')):
+                        code, body = remote._remote_enable(handler, 'admin', False)
+                    self.assertEqual(code, 403)
+                    self.assertTrue(body.get('permissionRequired'))
+                    self.assertIn('access denied', body['error'])
+                    self.assertNotIn(home, body['error'])
+
+                # _uninstall_brew_formula: TimeoutExpired and OSError with home path.
+                job = {'installedByConveyor': True, 'method': 'brew'}
+                with mock.patch.object(inst, 'find_brew', return_value=brew_bin):
+                    with mock.patch.object(inst.subprocess, 'run',
+                                           side_effect=subprocess.TimeoutExpired([brew_bin, 'uninstall', '--formula', 'tailscale'], 300)):
+                        ok, err = inst._uninstall_brew_formula(job)
+                    self.assertFalse(ok)
+                    self.assertIn('timed out', err)
+                    self.assertNotIn(home, err)
+                    self.assertNotIn('Command', err)
+
+                    with mock.patch.object(inst.subprocess, 'run', side_effect=OSError(None, f'brew missing at {home}/bin')):
+                        ok, err = inst._uninstall_brew_formula(job)
+                    self.assertFalse(ok)
+                    self.assertIn('brew missing', err)
+                    self.assertNotIn(home, err)
+
+                # remove_managed logout: TimeoutExpired and OSError with home path.
+                stub_ts = os.path.join(d, 'stub-ts')
+                self._write_up_stub(stub_ts, 'exit 0\n')
+                for exc, want in (
+                    (subprocess.TimeoutExpired([stub_ts, f'--socket={inst.ts_socket_path()}', 'logout'], 15), 'timed out'),
+                    (OSError(None, f'logout boom at {home}/ts.sock'), 'logout boom'),
+                ):
+                    os.makedirs(inst.ts_state_dir(), mode=0o700, exist_ok=True)
+                    with open(inst.ts_socket_path(), 'w', encoding='utf-8') as f:
+                        f.write('')
+                    inst._update_job(status='connected', managed=True, installedByConveyor=False,
+                                     binPath=stub_ts, tailscaledPath=stub_ts)
+                    with mock.patch.object(remote, '_run_ts_json', return_value=({}, None)), \
+                            mock.patch.object(inst, '_stop_and_remove_service'), \
+                            mock.patch.object(inst.subprocess, 'run', side_effect=exc):
+                        res = inst.remove_managed(8790, ())
+                    self.assertTrue(res['removed'])
+                    warn = res['warnings'][0]
+                    self.assertIn(want, warn)
+                    self.assertNotIn(home, warn)
+                    self.assertNotIn('--socket=', warn)
+                    self.assertNotIn('Command', warn)
+
+    def test_serve_finally_stops_active_proc_on_interrupt_and_selector_error(self):
+        # Bug (F2 follow-up to #4690): serve() skips _shutdown_server() on SIGINT or selector error
+        # and fails to call _remote_install.stop_active_proc(), leaving tailscale up running.
+        for exc in (KeyboardInterrupt(), OSError('select boom')):
+            with self.subTest(exc=type(exc).__name__):
+                stop_proc = mock.MagicMock()
+                shutdown = mock.MagicMock()
+                fake_srv = mock.MagicMock()
+                fake_srv.serve_forever.return_value = None
+                fake_sel = mock.MagicMock()
+                fake_sel.__enter__.return_value = fake_sel
+                fake_sel.__exit__.return_value = False
+                fake_sel.select.side_effect = exc
+                fake_poller = mock.MagicMock()
+                fake_feed = mock.MagicMock()
+                old_feed = ds._feed.FEED[0]
+                old_poller = ds._projects_pending.POLLER[0]
+                self.addCleanup(lambda f=old_feed, p=old_poller: (
+                    ds._feed.FEED.__setitem__(0, f),
+                    ds._projects_pending.POLLER.__setitem__(0, p),
+                ))
+
+                with mock.patch.object(ds.os.path, 'exists', return_value=True), \
+                        mock.patch.object(ds.ssl, 'SSLContext', return_value=mock.MagicMock()), \
+                        mock.patch.object(ds, 'Server', return_value=fake_srv), \
+                        mock.patch.object(ds._feed, 'Feed', return_value=fake_feed), \
+                        mock.patch.object(ds._projects_pending, 'PendingProjects', return_value=fake_poller), \
+                        mock.patch.object(ds._webpush.PUSH_SERVICE, 'start'), \
+                        mock.patch.object(ds._webpush.PUSH_SERVICE, 'stop'), \
+                        mock.patch.object(ds._remote_install, 'stop_active_proc', stop_proc), \
+                        mock.patch.object(ds, '_shutdown_server', shutdown), \
+                        mock.patch.object(ds.selectors, 'DefaultSelector', return_value=fake_sel), \
+                        self.assertRaises(type(exc)):
+                    ds.serve(8790, '.')
+
+                shutdown.assert_not_called()
+                fake_poller.stop.assert_called_once()
+                stop_proc.assert_called_once()
 
 
 if __name__ == '__main__':

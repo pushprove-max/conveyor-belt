@@ -305,6 +305,7 @@ def serve(port, directory):
         if poller is not None:
             poller.stop()
         _webpush.PUSH_SERVICE.stop()
+        _remote_install.stop_active_proc()
         signal.signal(signal.SIGTERM, prev)
         os.close(r_fd)
         os.close(w_fd)

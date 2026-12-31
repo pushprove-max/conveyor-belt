@@ -614,8 +614,10 @@ def _uninstall_brew_formula(job):
                                 capture_output=True, text=True, timeout=BREW_TIMEOUT, check=False)
         if proc_b.returncode != 0:
             return False, _last_error_line(proc_b.stderr or proc_b.stdout, 'brew uninstall failed')
+    except subprocess.TimeoutExpired:
+        return False, f'brew uninstall timed out after {BREW_TIMEOUT}s'
     except (OSError, subprocess.SubprocessError) as e:
-        return False, getattr(e, 'strerror', None) or str(e)
+        return False, _last_error_line(getattr(e, 'strerror', None) or str(e), 'brew uninstall failed')
     return True, None
 
 
@@ -945,8 +947,10 @@ def remove_managed(board_port, fallback_paths, actor=None):
             proc_out = subprocess.run([ts_path, *base_args, 'logout'], capture_output=True, text=True, timeout=15, check=False)
             if proc_out.returncode != 0:
                 errors.append(_last_error_line(proc_out.stderr or proc_out.stdout, 'logout failed'))
+        except subprocess.TimeoutExpired:
+            errors.append('tailscale logout timed out after 15s')
         except (OSError, subprocess.SubprocessError) as e:
-            errors.append(getattr(e, 'strerror', None) or str(e))
+            errors.append(_last_error_line(getattr(e, 'strerror', None) or str(e), 'logout failed'))
     _stop_and_remove_service()
     _remove_state_dir()
     shutil.rmtree(ts_root(), ignore_errors=True)

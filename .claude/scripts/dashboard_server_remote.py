@@ -308,13 +308,17 @@ def _port_owned(serve_obj, port, board_port, expected_host=None):
 
 def _turn_serve_off(ts_path, port, base_args=None):
     """Run `tailscale serve --https=<port> off`; return error string or None."""
+    import dashboard_server_remote_signin as _signin
     full_args = _with_socket_args(['serve', f'--https={int(port)}', 'off'], base_args=base_args)
     try:
         proc = _run_ts(ts_path, full_args)
+    except subprocess.TimeoutExpired:
+        return f'tailscale serve off timed out after {TAILSCALE_TIMEOUT}s'
     except (OSError, subprocess.SubprocessError) as e:
-        return f'tailscale serve off failed: {getattr(e, "strerror", None) or e}'
+        detail = _signin.last_error_line(getattr(e, 'strerror', None) or str(e), 'command failed')
+        return f'tailscale serve off failed: {detail}'
     if proc.returncode != 0:
-        msg = (proc.stderr.strip() or proc.stdout.strip() or f'exit {proc.returncode}').splitlines()[-1]
+        msg = _signin.last_error_line(proc.stderr or proc.stdout, f'exit {proc.returncode}')
         return f'tailscale serve off failed: {msg}'
     return None
 
@@ -633,14 +637,19 @@ def _remote_enable(handler, user, allow_8443):
     if conflict is not None:
         return handler.json_reply(409, conflict, {'Cache-Control': 'no-store'})
     target = _board_backend_url(board_port)
+    import dashboard_server_remote_signin as _signin
     try:
         proc = _run_ts(ts_path, ['serve', '--bg', '--yes', f'--https={port}', target])
+    except subprocess.TimeoutExpired:
+        return handler.json_reply(502, {'ok': False, 'error': f'tailscale serve timed out after {TAILSCALE_TIMEOUT}s'},
+                                  {'Cache-Control': 'no-store'})
     except (OSError, subprocess.SubprocessError) as e:
-        return handler.json_reply(502, {'ok': False, 'error': f'tailscale serve failed: {getattr(e, "strerror", None) or e}'},
+        detail = _signin.last_error_line(getattr(e, 'strerror', None) or str(e), 'command failed')
+        return handler.json_reply(502, {'ok': False, 'error': f'tailscale serve failed: {detail}'},
                                   {'Cache-Control': 'no-store'})
     if proc.returncode != 0:
         combined = (proc.stderr.strip() or proc.stdout.strip() or f'exit {proc.returncode}')
-        last_line = combined.splitlines()[-1]
+        last_line = _signin.last_error_line(combined, f'exit {proc.returncode}')
         if not _tailscale_target()[2] and sys.platform.startswith('linux') and _OPERATOR_DENIAL_RE.search(combined):
             return handler.json_reply(403, {
                 'ok': False,
