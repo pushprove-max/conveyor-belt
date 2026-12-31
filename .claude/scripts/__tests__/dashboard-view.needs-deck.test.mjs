@@ -170,7 +170,7 @@ test('Triage sends the clicked action for its own card and question, then marks 
     assert.equal(field.maxLength, 500);
     field.value = text;
     field.dispatchEvent(new w.Event('input', { bubbles: true }));
-    const run = wrap.querySelector('button');
+    const run = wrap.querySelector('.btn-primary');
     assert.equal(run.textContent, 'Run');
     run.click();
     await settle();
@@ -786,7 +786,7 @@ test('fm-has follow-ups keep cap Retry fresh, --ask push count, locked Custom…
   const customToggle = [...fmRow().querySelectorAll('.triage button')].find((b) => b.textContent === 'Custom…');
   customToggle.click();
   const customInput = fmRow().querySelector('.custom-wrap input');
-  const customRun = fmRow().querySelector('.custom-wrap button');
+  const customRun = fmRow().querySelector('.custom-wrap .btn-primary');
   customInput.value = 'Retry with narrower scope';
   const holdBtn = [...fmRow().querySelectorAll('.answer button')].find((b) => b.textContent === 'Hold');
   w.reply = new Response('Hold refused', { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
@@ -829,7 +829,7 @@ test('fm-has follow-ups keep cap Retry fresh, --ask push count, locked Custom…
   assert.ok(pendingRow.querySelector('.triage'), 'E1: triage bar drawn after note clears without retried');
   assert.ok([...pendingRow.querySelectorAll('.triage button:not(.save-rule), .triage input')].every((el) => el.disabled), 'E1: pending Hold disables all triage controls after note clears');
   assert.ok([...w.document.querySelectorAll('#toast-stack button')].some((b) => b.textContent === 'Undo'), 'E1: pending Hold keeps Undo in the shared message after note clears');
-  const pendingRun = pendingRow.querySelector('.custom-wrap button');
+  const pendingRun = pendingRow.querySelector('.custom-wrap .btn-primary');
   pendingRun.click();
   await settle();
   assert.deepEqual(w.posts, [], 'E1: clicking Run while pending sends no comment-retry');
