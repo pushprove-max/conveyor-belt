@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Finish page renderer for the project wizard (parts/project-wizard.js): shows what was created,
-// doctor faults with fixes and build readiness, open issues held count with a Queue link, and
+// build readiness, what is still to do with fixes, open issues held count with a Queue link, and
 // next-step links to Rules Setup Wizard and Plan built through CT_SHELL.addressOf().
 // Loaded right after parts/project-wizard-create.js via DASH_PARTS in panels/index.js.
 (() => {
@@ -37,7 +37,7 @@
     return list;
   }
 
-  function appendFaults(hEl, fillText, info, done) {
+  function appendNotReady(hEl, info, done) {
     if (!info.notReady) return;
     const msg = info.readiness && info.readiness !== 'ready'
       ? `This project is not ready to build (${info.readiness}).`
@@ -45,18 +45,22 @@
     const banner = hEl('div', 'tracker-banner tracker-banner-bad', msg);
     banner.setAttribute('role', 'alert');
     done.append(banner);
-    // The Verify project step above already shows its reason, which can be the text of one of these faults.
-    const faults = info.faults.filter((f) => info.doctorReason !== `missing: ${f.issue}${f.fix ? `; fix: ${f.fix}` : ''}`);
-    if (faults.length) {
-      const ul = hEl('ul', 'pw-section');
-      ul.dataset.act = 'pw-doctor-faults';
-      faults.forEach((f) => {
-        const li = hEl('li', 'board-from');
-        fillText(li, f.fix ? `${f.issue} — Fix: ${f.fix}` : f.issue);
-        ul.append(li);
-      });
-      done.append(ul);
-    }
+  }
+
+  const LINE_TONES = { missing: 'bad', warning: 'warn', note: 'quiet' };
+
+  function appendTodo(hEl, chipEl, setFilled, info, done) {
+    if (!info.todo.length) return;
+    const ul = hEl('ul', 'pw-section pw-todo');
+    ul.dataset.act = 'pw-still-to-do';
+    info.todo.forEach((t) => {
+      const li = hEl('li', 'board-from');
+      const said = hEl('span');
+      setFilled(said, t.fix ? `${t.issue} — Fix: ${t.fix}` : t.issue);
+      li.append(chipEl(t.kind, LINE_TONES[t.kind]), ' ', said);
+      ul.append(li);
+    });
+    done.append(hEl('h5', 'board-head', 'Still to do'), ul);
   }
 
   function appendHeld(hEl, info, ps, done, canOpen) {
@@ -295,7 +299,8 @@
         adding.setAttribute('role', 'status');
         done.append(adding);
       }
-      appendFaults(hEl, fillText, info, done);
+      appendNotReady(hEl, info, done);
+      appendTodo(hEl, chipEl, setFilled, info, done);
       if (info.commitMessage) done.append(fillText(hEl('p'), info.commitMessage));
       if (info.commandsNotRun) {
         const note = hEl('div', 'tracker-banner tracker-banner-warn', "The project's own commands were not run.");

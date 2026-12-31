@@ -3170,9 +3170,13 @@ To change your answers after a failure, click **Add project** to start again. **
 When the job finishes (or when `doctor` fails), the finish page shows:
 
 - The project name, folder, repository, and tracker.
-- Each fault that `doctor` found with its fix, plus a banner saying the project is not ready to build (non-failing
-  `CLAUDE.md` and `AGENTS.md` notes are excluded). A fault that the failed step already shows as its reason is not
-  repeated here. When there are no faults, no warning banner shows.
+- A banner that says the project is not ready to build, when `doctor` found a fault or the project has a Board-only hold.
+  In all other cases, no warning banner shows.
+- **Still to do**: what is missing, then the warnings, then the notes that `setup` and `doctor` printed, each with its
+  fix when it has one. A missing `CLAUDE.md` or `AGENTS.md`, a warning, or a note does not make the project not ready. A
+  line that both steps print shows once. **Try again** updates the lines that `doctor` checks. A warning that only
+  `setup` gives, such as a terminal service that it could not install, stays as `setup` printed it. A line that the
+  failed step already shows as its reason is not repeated here. When nothing is left to do, there is no list.
 - The notice "The project's own commands were not run." when the project had runnable commands before setup and they were
   not approved.
 - The number of open issues that were held, with a link to **Queue** when held issues exist.

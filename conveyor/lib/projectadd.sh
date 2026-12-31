@@ -77,25 +77,41 @@ _pa_state_step() { # <job_id> <step_name> <state> <last_line> <reason> [job_stat
   _pa_state_write "$id" "$next"
 }
 
+# jq for _pa_step_meta(). agentline: a line of agentfiles() (lib/setup.sh), which doctor() prints as "missing:" without
+# failing. todo: the lines that leave the project ready but are still to do, for the wizard's last page.
+PA_LINES_JQ='
+  def agentline: test("^missing: (CLAUDE|AGENTS)\\.md at the root of .*, the project\u0027s instructions for ");
+  def withfix: index("; fix: ") as $i | if $i != null then {issue: .[:$i], fix: .[($i + 7):]} else {issue: ., fix: ""} end;
+  def todo: [.[] | select(test("^(conveyor: )?(warning|note): ") or agentline)
+    | capture("^(conveyor: )?(?<kind>missing|warning|note): (?<text>.*)$") | {kind} + (.text | withfix)];
+  # A line of setup() whose cause doctor() checks too, so doctor says it while it holds: agentfiles(), termdoctor(),
+  # eslint_state_note(), the commit-graph of gitspeed(), and the terminal policy and tmux of termservice_ensure(). Only
+  # doctor says it, as a retry runs doctor and not setup. Each other line stays: doctor looks for a live conveyor-term
+  # socket and not for its service, so it never says that the service was not installed.
+  def rechecked: .kind == "missing" or (.issue | test("^no \\.conveyor/card-rules\\.md and ruleFiles is empty"
+    + "|^conveyor-term was not installed because (terminal policy file .* is invalid|tmux )"
+    + "|^tmux-256color terminfo is missing|does not leave out conveyor/state/\\*\\*"
+    + "|^git could not write (core\\.commitGraph|the commit-graph) "));
+'
+
 _pa_step_meta() { # <step_name> <out_file> -> JSON patch for step
   local step=$1 f=$2 text=''
   [ -s "$f" ] || { printf '{}\n'; return 0; }
   case $step in
     doctor)
       text=$(_pa_redact "$(<"$f")")
-      # Exclude agentfiles() lines (CLAUDE.md, AGENTS.md): doctor() prints "missing:" for them without failing.
-      jq -Rsc 'split("\n") | map(sub("\r$"; "")) | {
-        faults: [.[] | select(startswith("missing: ")) | ltrimstr("missing: ")
-          | select(test("^(CLAUDE|AGENTS)\\.md at the root of .*, the project\u0027s instructions for ") | not)
-          | (index("; fix: ") as $i | if $i != null then {issue: .[:$i], fix: .[($i + 7):]} else {issue: ., fix: ""} end)],
+      jq -Rsc "$PA_LINES_JQ"'split("\n") | map(sub("\r$"; "")) | {
+        faults: [.[] | select(startswith("missing: ") and (agentline | not)) | ltrimstr("missing: ") | withfix],
+        todo: todo,
         buildReadiness: ([.[] | select(startswith("build readiness: ")) | ltrimstr("build readiness: ")] | last // null),
         heldCount: ([.[] | capture("^ok: (?<n>[0-9]+) open issues? held;") | (.n | tonumber)] | last // null)
       }' <<<"$text" ;;
     setup)
       text=$(_pa_redact "$(<"$f")")
-      jq -Rsc 'split("\n") | map(sub("\r$"; ""))
+      jq -Rsc "$PA_LINES_JQ"'split("\n") | map(sub("\r$"; ""))
         | ([.[] | capture("; (?<n>[0-9]+) open issues? held;") | (.n | tonumber)] | last // null) as $h
-        | if $h != null then {heldCount: $h} else {} end' <<<"$text" ;;
+        | {todo: (todo | map(select(rechecked | not)))}
+        + if $h != null then {heldCount: $h} else {} end' <<<"$text" ;;
     *) printf '{}\n' ;;
   esac
 }
@@ -111,12 +127,20 @@ _pa_backfill_tracker() { # <job_id> <spec_json>
   [ "$next" = "$cur" ] || _pa_state_write "$id" "$next" || :
 }
 
-_pa_redact() { # <text>
-  local s=${1:-}
+_pa_redact() { # <text>: masks the job's token, and writes the home folder as ~
+  local s=${1:-} h=${HOME:-} o='' p
+  # What stands before and after a path in a text. A name can hold any other character (/home/me+work, /mnt/home/me).
+  local before='([[:space:]"'\''`([{<=:,;]|://)$' after='^(/|[]"'\''`)}>,;:.!?]*([[:space:]]|$))'
   if [ -n "${PA_TOKEN:-}" ]; then
     s=${s//"$PA_TOKEN"/[redacted]}
   fi
-  printf '%s' "$s"
+  h=${h%/}
+  # Only the home folder's own path is written as ~: a part of another path stays as it is, or its commands would break.
+  while [ -n "$h" ] && [[ $s == *"$h"* ]]; do
+    p=${s%%"$h"*} s=${s#*"$h"}
+    if [[ -z $o$p || $p =~ $before ]] && [[ $s =~ $after ]]; then o+=$p'~'; else o+=$p$h; fi
+  done
+  printf '%s' "$o$s"
 }
 
 _pa_log_append() { # <log_file> <text>

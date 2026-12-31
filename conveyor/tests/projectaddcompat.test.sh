@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Tests for `conveyor.sh project add|retry` on a machine whose service or Board runs an older Conveyor commit than the
-# new project's. The checks of an installed older service are t_projectaddoldmachine (projectadd.test.sh).
+# new project's, and for the lines a job keeps for the wizard's last page (t_projectaddtodo). The checks of an installed
+# older service are t_projectaddoldmachine (projectadd.test.sh).
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"
@@ -95,4 +96,57 @@ t_projectaddoldboard() {
   rm -f "$base/.claude/scripts/hostfile.sh"
   pa_check_old_board github
   pa_refused_once "cannot read this project's records: update Conveyor first" "a Board with no host file reader"
+}
+
+# Bugs caught: the job dropped the lines of setup and doctor that do not fail it, or kept them with the home path (also
+# when the checkout is the home folder itself); and a line of setup stayed after the user fixed it and doctor ran again.
+t_projectaddtodo() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC spec out
+  pa_after_setup "$CASE"
+  git -C "$S" rm -qf -- CLAUDE.md && git -C "$S" commit -q -m "remove CLAUDE.md" || fail "could not remove CLAUDE.md"
+  # The commit above is newer than the saved review, so the job runs as one with no review.
+  rm -f "$PA_JOBS/$PA_JOB_ID.reviewed-state.json" "$PA_JOBS/$PA_JOB_ID.pre-setup-commands"
+  spec=$(jq -c 'del(.reviewed)' "$PA_JOBS/$PA_JOB_ID.job.json") || fail "could not update job spec"
+  HOME=${S%/*} pa_run_step doctor "$PA_JOB_ID" "$spec"
+  [ "$PA_STEP_RC" = 0 ] && jq -e --arg main "~/${S##*/}" '
+    .steps[] | select(.name == "doctor") | .state == "done" and .buildReadiness == "ready" and .faults == []
+      and any(.todo[]; .kind == "missing" and (.issue | startswith("CLAUDE.md at the root of \($main),")) and (.fix | startswith("run /conveyor-belt:setup")))
+      and any(.todo[]; .kind == "warning" and (.issue | startswith("the pack sets no labels.areaPaths")) and (.fix | startswith("add the map")))
+      and any(.todo[]; .kind == "note" and (.issue | startswith("no .conveyor/card-rules.md")))
+  ' <<<"$PA_ST" >/dev/null || fail "lines still to do are missing or wrong (rc=$PA_STEP_RC): $PA_ST"
+
+  echo "Rules." > "$S/.conveyor/card-rules.md"
+  HOME=$S pa_run_step doctor "$PA_JOB_ID" "$spec"
+  [ "$PA_STEP_RC" = 0 ] && jq -e '
+    ([.steps[].todo[]?.issue] | any(startswith("no .conveyor/card-rules.md")) | not)
+    and any(.steps[].todo[]?.issue; startswith("CLAUDE.md at the root of ~,"))
+  ' <<<"$PA_ST" >/dev/null || fail "a second doctor kept a fixed line or the home path (rc=$PA_STEP_RC): $PA_ST"
+
+  # Of setup's own lines, those that doctor checks again are left to it, and the others stay. A folder whose name only
+  # starts with the home folder's, or whose path has the home folder's path in it, keeps its path.
+  printf 'conveyor: warning: git could not write %s in the local config of %s\n' core.commitGraph "$S" \
+    core.preloadIndex "$S+work" gc.writeCommitGraph "/mnt$S/work" > "$T/$CASE/setup.out"
+  echo "warning: conveyor-term was not installed because tmux does not support -D; fix: install tmux 3.2 or newer" >> "$T/$CASE/setup.out"
+  out=$(HOME=$S _pa_step_meta setup "$T/$CASE/setup.out") || fail "the lines of setup could not be read"
+  jq -e --arg d "$S" '[.todo[] | [.kind, .issue, .fix]] == [
+    ["warning", "git could not write core.preloadIndex in the local config of \($d)+work", ""],
+    ["warning", "git could not write gc.writeCommitGraph in the local config of /mnt\($d)/work", ""]]' \
+    <<<"$out" >/dev/null || fail "setup's own warnings are missing or wrong: $out"
+}
+
+# Bug caught: with no systemd --user and conveyor-term live in the foreground, doctor calls the service running, and the
+# job dropped setup's warnings that it was not installed and how to run it.
+t_projectaddtodoterm() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC
+  local -x CONVEYOR_HOST_OS=Linux # on a Mac, setup does not look for systemd
+  pa_after_setup "$CASE"
+  pa_run_step setup
+  [ "$PA_STEP_RC" = 0 ] || fail "setup failed (rc=$PA_STEP_RC): $PA_ST"
+  pa_run_step doctor
+  [ "$PA_STEP_RC" = 0 ] && grep -q '^ok: the conveyor-term service (socket ' "$PA_JOBS/$PA_JOB_ID.log" \
+    || fail "doctor did not find conveyor-term live (rc=$PA_STEP_RC): $PA_ST"
+  jq -e '[.steps[].todo[]? | select(.kind == "warning") | .issue]
+    | any(startswith("conveyor-term was not installed because systemd --user is not available"))
+      and any(startswith("run conveyor-term in the foreground instead: bash "))' <<<"$PA_ST" >/dev/null \
+    || fail "setup's warnings of conveyor-term are not kept: $PA_ST"
 }

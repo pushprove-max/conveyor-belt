@@ -999,7 +999,7 @@ test('finish page shows summary, lists doctor faults with fixes when present, an
   assert.match(textBad, /not ready to build/i);
   assert.match(textBad, /gh signed in/);
   assert.match(textBad, /conveyor login gh/);
-  assert.ok(wiz(bad.w).querySelector('[data-act="pw-doctor-faults"] code'), 'backticked fix command must render as a code span');
+  assert.ok(wiz(bad.w).querySelector('[data-act="pw-still-to-do"] code'), 'backticked fix command must render as a code span');
   assert.match(textBad, /node 20 or newer/);
   assert.match(textBad, /install Node\.js 20/);
   assert.match(textBad, /3 open issues are held/);
@@ -1038,7 +1038,8 @@ test('finish page shows summary, lists doctor faults with fixes when present, an
         reason: null,
         buildReadiness: 'ready',
         heldCount: 3,
-        faults: [{ issue: 'CLAUDE.md at the root of /srv/demo', fix: 'run setup' }],
+        faults: [],
+        todo: [],
       },
     ],
   };
@@ -1050,11 +1051,48 @@ test('finish page shows summary, lists doctor faults with fixes when present, an
   assert.match(textOk, /demo is ready/);
   assert.match(textOk, /not pushed, it goes with main's next push/, 'finish page hid the deferred push');
   assert.doesNotMatch(textOk, /not ready to build/i);
-  assert.equal(wiz(ok.w).querySelector('[data-act="pw-doctor-faults"]'), null, 'clean finish page must render no fault list');
+  assert.doesNotMatch(textOk, /Still to do/, 'clean finish page must render no list');
+  assert.equal(wiz(ok.w).querySelector('[data-act="pw-still-to-do"]'), null, 'clean finish page must render no list');
   assert.match(textOk, /3 open issues are held/);
   assert.ok(act(wiz(ok.w), 'pw-finish-rules'), 'done job must show Set up rules link');
   assert.ok(act(wiz(ok.w), 'pw-finish-plan'), 'done job must show Open Plan link');
   assert.ok(act(wiz(ok.w), 'pw-finish-queue'), 'done job must show Queue link');
+});
+
+// Bugs caught: the finish page of a ready project hid the missing CLAUDE.md, the warnings and the note of setup and
+// doctor; and it drew the "[likely]" of a folder's name as a review tag.
+test('finish page of a ready project lists what is still to do, each line once with its fix', async () => {
+  const note = { kind: 'note', issue: 'no card rules', fix: '' };
+  const { w } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-todo',
+    handlers: {
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-todo', state: 'done', name: 'demo', targetDir: '/srv/demo',
+        steps: [
+          { name: 'setup', state: 'done', lastLine: 'ok', reason: null, todo: [note] },
+          {
+            name: 'doctor', state: 'done', lastLine: 'build readiness: ready', reason: null, buildReadiness: 'ready', faults: [],
+            todo: [
+              { kind: 'missing', issue: 'CLAUDE.md at the root of ~/demo-[likely]', fix: 'run setup' },
+              note,
+              { kind: 'warning', issue: 'no area paths', fix: 'add `labels.areaPaths`' },
+              { kind: 'warning', issue: 'old engine', fix: 'update it' },
+            ],
+          },
+        ],
+      }),
+    },
+  });
+  assert.match(wiz(w).textContent, /demo is ready/);
+  assert.doesNotMatch(wiz(w).textContent, /not ready to build/i);
+  assert.match(wiz(w).textContent, /Still to do/);
+  const items = [...wiz(w).querySelectorAll('[data-act="pw-still-to-do"] > li')];
+  assert.deepEqual(items.map((li) => li.textContent), [
+    'missing CLAUDE.md at the root of ~/demo-[likely] — Fix: run setup',
+    'warning no area paths — Fix: add labels.areaPaths',
+    'warning old engine — Fix: update it',
+    'note no card rules',
+  ]);
 });
 
 // Bug caught: finish page links left ?job= in the address, failed to open Rules Setup Wizard (drawOnboard), Plan, or Queue with the new project in view.

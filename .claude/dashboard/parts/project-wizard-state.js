@@ -490,14 +490,38 @@
     return Boolean(name && repos.includes(name));
   }
 
+  // The lines of a step's list (`faults` or `todo`), each with its text and its fix.
+  function stepLines(step, key) {
+    return step && Array.isArray(step[key])
+      ? step[key]
+        .filter((f) => f && typeof f === 'object' && typeof f.issue === 'string' && f.issue.trim())
+        .map((f) => ({ ...f, issue: f.issue.trim(), fix: typeof f.fix === 'string' ? f.fix.trim() : '' }))
+      : [];
+  }
+
+  const LINE_KINDS = ['missing', 'warning', 'note'];
+
+  // What is still to do for the project: what is missing, then the warnings, then the notes. A line that setup and doctor
+  // both print is there once. The Verify project step shows its reason, so a line that is that reason is left out.
+  function stillToDo(job, faults, doctorReason) {
+    const lines = [
+      ...faults.map((f) => ({ ...f, kind: 'missing' })),
+      ...stepLines(stepByName(job, 'doctor'), 'todo'),
+      ...stepLines(stepByName(job, 'setup'), 'todo'),
+    ];
+    const seen = new Set([doctorReason]);
+    const once = lines.filter((l) => {
+      const line = `${l.kind}: ${l.issue}${l.fix ? `; fix: ${l.fix}` : ''}`;
+      return !seen.has(line) && seen.add(line);
+    });
+    return LINE_KINDS.flatMap((kind) => once.filter((l) => l.kind === kind));
+  }
+
   function finishSummary(job, tf) {
     const doc = stepByName(job, 'doctor');
     const commit = stepByName(job, 'commit');
-    const faults = doc && Array.isArray(doc.faults)
-      ? doc.faults
-        .filter((f) => f && typeof f === 'object' && typeof f.issue === 'string' && f.issue.trim())
-        .map((f) => ({ issue: f.issue.trim(), fix: typeof f.fix === 'string' ? f.fix.trim() : '' }))
-      : [];
+    const faults = stepLines(doc, 'faults');
+    const doctorReason = doc && typeof doc.reason === 'string' ? doc.reason.trim() : '';
     const readiness = doc && typeof doc.buildReadiness === 'string' ? doc.buildReadiness.trim() : '';
     const doctorFailed = Boolean(doc && doc.state === 'failed');
     const notReady = doctorFailed || (readiness ? readiness !== 'ready' : faults.length > 0);
@@ -508,9 +532,9 @@
       repo,
       tracker: trackerSummary(job && job.tracker, tf),
       faults,
+      todo: stillToDo(job, faults, doctorReason),
       readiness,
       doctorFailed,
-      doctorReason: doc && typeof doc.reason === 'string' ? doc.reason.trim() : '',
       notReady,
       heldCount: heldCountOf(job),
       commandsNotRun: Boolean(doc && doc.commandsNotRun === true),

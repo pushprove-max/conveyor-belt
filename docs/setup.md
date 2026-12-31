@@ -772,9 +772,11 @@ On a remote build machine, the Board server tracks the job and adds the finished
 when the page is closed or the Board restarts. The finish page shows **Adding it to the Board** until `host.json` has
 the project, or shows the conflict reason if that name already points to another folder. If a step fails, the
 folder and any files or repository created so far stay in place. Click **Try again** to resume from the first
-unfinished step. The finish page lists what was created, any `doctor` faults with their fixes (marking the project not
-ready to build when faults exist), how many open issues are held with a link to **Queue**, and links to
-**Set up rules** (the Setup Wizard in Rules) and **Open Plan**.
+unfinished step. The finish page lists what was created, what is **Still to do**, how many open issues are held with a
+link to **Queue**, and links to **Set up rules** (the Setup Wizard in Rules) and **Open Plan**. **Still to do** shows
+what is missing, then the warnings and the notes of `setup` and `doctor`, each with its fix when it has one. Only a
+`doctor` fault or a Board-only hold marks the project not ready to build. A missing `CLAUDE.md` or `AGENTS.md`, a
+warning, or a note does not.
 
 A machine-only project (**Keep on this machine only**, or `--home local`) needs no remote account, and it lacks
 these features:
