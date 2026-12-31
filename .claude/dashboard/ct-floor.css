@@ -758,8 +758,16 @@ li.sh-ssot-fold-row { padding: var(--sp-2); border: 1px solid var(--border); bor
 .sh-unjudged-loc { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sh-unjudged-ctl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .sh-unjudged-retry { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+/* Security code audit pane (parts/heals-security.js): 3-column callouts, redacted token highlight, public-repo notice. */
+.sh-audit-tabs-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.sh-sec-callouts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-2); }
+.sh-sec-co { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 9px; font-size: var(--fs-sm); min-width: 0; overflow-wrap: anywhere; }
+.sh-sec-co-label { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
+.sh-sec-co-text > span, .sh-sec-co-text p { display: inline; margin: 0; }
+.sh-redacted { background: var(--bad-bg); color: var(--bad); padding: 0 4px; border-radius: 4px; font-weight: 700; }
 @media (max-width: 660px) {
   .mp-row { grid-template-columns: 1fr 1fr; }
   .mp-row-label { grid-column: 1 / -1; }
   .mp-badge, .mp-remove-btn { justify-self: start; }
+  .sh-sec-callouts { grid-template-columns: minmax(0, 1fr); }
 }

@@ -116,7 +116,7 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     b.append(entry.label || entry.key);
     if (sum) {
       const badge = sum.live ? 'LIVE' : String(sum.open);
-      const tone = sum.live ? 'info' : (sum.open > 0 ? 'info' : 'quiet');
+      const tone = sum.live ? 'info' : (sum.open > 0 ? (entry.openTone || 'info') : 'quiet');
       b.append(' ', S.ctx.chip(badge, tone));
     }
     return b;

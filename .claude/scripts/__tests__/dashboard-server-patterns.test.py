@@ -443,6 +443,31 @@ printf '%s\0' "$@" > "$OUT/argv"
                 fresh_control()
                 self.assertEqual((self.ctl(bad), calls()), (400, ''), f'contract_refused: {bad} -> {self.out!r}')
 
+    def test_security_audit_actions(self):
+        # Bug it catches: security-audit missing from CODE_AUDITS or mapped to the wrong CLI command or pair-ID regex.
+        pid = 'authz-parity:' + 'a' * 16
+        sec_pid = 'exposed-secret:' + 'b' * 16
+        cases = (
+            (act('security-audit'), ['testaction', 'security-audit']),
+            (act('security-audit', '--area', 'app'), ['testaction', 'security-audit', '--area', 'app']),
+            (act('security-audit-stop', ID), ['testaction', 'security-audit', 'stop', ID]),
+            (act('security-file', ID, '--cards', '1', '--prio', 'P1', '--held'), ['security-audit', 'file', ID, '--cards', '1', '--prio', 'P1', '--held']),
+            (act('security-file', ID, '--cards', '2', '--prio', 'P1', '--queue'), ['security-audit', 'file', ID, '--cards', '2', '--prio', 'P1', '--queue']),
+            (act('security-dismiss', pid, '--why', WHY), ['security-audit', 'dismiss', pid, '--why', WHY]),
+            (act('security-restore', sec_pid), ['security-audit', 'restore', sec_pid]),
+        )
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran()), (200, want), f'security_accepted: {body} -> {self.out!r}')
+        for bad in (
+            act('security-dismiss', 'swallowed-error:' + 'a' * 16, '--why', WHY),
+            act('security-restore', 'exposed-secret:short'),
+        ):
+            with self.subTest(bad=bad):
+                fresh_control()
+                self.assertEqual((self.ctl(bad), calls()), (400, ''), f'security_refused: {bad} -> {self.out!r}')
+
     def test_code_audit_fallbacks_and_control_audits_validation(self):
         # Bug it catches (#4680): AUDIT_FLAGS rejected 1-2 --fallback flags or colon-containing OpenCode default specs,
         # accepted >2 --fallback flags, or control-audits allowed malformed flags/scanners or non-admin writes.

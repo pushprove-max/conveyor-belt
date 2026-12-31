@@ -38,6 +38,7 @@
   const arr = (v) => (Array.isArray(v) ? v : []);
   const fin = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const str = (v) => (typeof v === 'string' ? v : '');
+  const findingTitle = (f) => str(f.summary) || str(f.card?.title) || str(f.pairId);
 
   function normalizeSsot(raw) {
     if (!isObj(raw)) return { present: false, run: null, coverage: null, open: [], dismissed: [], filed: [] };
@@ -54,6 +55,7 @@
     data.watermarkHeld = typeof raw.watermarkHeld === 'boolean' ? raw.watermarkHeld : data.unjudged.length > 0;
     data.expectedPairs = fin(raw.expectedPairs);
     data.decidedPairs = fin(raw.decidedPairs);
+    if (typeof raw.repoVisibility === 'string') data.repoVisibility = raw.repoVisibility;
     return data;
   }
 
@@ -79,7 +81,7 @@
   function filterOpen(inst, items, cond = 'all', query = '', showDisputed = false) {
     const q = query.trim().toLowerCase();
     return sortOpen(inst, items).filter((f) => (showDisputed || !inst.isDisputed?.(f)) && (!cond || cond === 'all' || f.condition === cond) &&
-      (!q || [f.summary, f.pairId, f.condition, f.kind, f.trigger, f.impact, f.hiddenEffect, f.effect, f.checked, f.mismatch, f.fix,
+      (!q || [f.summary, f.card?.title, f.pairId, f.condition, f.kind, f.cwe, f.trustBoundary, f.dataflow, f.trigger, f.impact, f.hiddenEffect, f.effect, f.checked, f.mismatch, f.fix,
         ...[f[inst.leftKey], f[inst.rightKey]].flatMap((loc) => [loc?.path, loc?.symbol, loc?.quote])]
         .some((s) => str(s).toLowerCase().includes(q))));
   }
@@ -671,23 +673,28 @@
       const box = h('input', 'sh-check');
       box.type = 'checkbox'; box.checked = inst.ui.checked.has(f.pairId); box.disabled = inst.ui.busy;
       box.dataset.act = `${inst.cfg.prefix}-check`; box.dataset.focus = `${inst.cfg.prefix}-check:${f.pairId}`;
-      box.setAttribute('aria-label', `Select: ${f.summary || f.pairId}`);
+      box.setAttribute('aria-label', `Select: ${findingTitle(f)}`);
       box.addEventListener('change', () => { if (box.checked) inst.ui.checked.add(f.pairId); else inst.ui.checked.delete(f.pairId); redrawNow(inst); });
       top.append(box);
       if (box.checked) det.classList.add('selected');
     }
     top.append(S.ctx.chip(severity, severity === 'P1' ? 'bad' : severity === 'P2' ? 'warn' : 'quiet'),
-      S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)), S.ctx.chip(f.kind || NOT_READ, 'quiet'));
+      S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)));
+    if (f.cwe) top.append(S.ctx.chip(f.cwe, 'quiet'));
+    if (f.direct) top.append(S.ctx.chip('Direct · 0 LLM', 'info'));
+    top.append(S.ctx.chip(f.kind || NOT_READ, 'quiet'));
     if (f.fix) top.append(S.ctx.chip(f.lintGuard ? `${f.fix} + LINT-GUARD` : f.fix, 'info'));
     if (f.forceHeld) top.append(S.ctx.chip('Files held', 'warn'));
     const cBadge = inst.corrBadge?.(inst, f), corr = inst.corrOf?.(f);
     if (cBadge) top.append(cBadge);
     if (corr?.verdict === 'confirmed' || corr?.verdict === 'disputed') det.classList.add(`sh-corr-${corr.verdict}`);
     top.append(h('code', 'sh-key', f.pairId));
-    det.append(top, said(h('h4', 'sh-detail-title'), f.summary || f.pairId, x));
+    det.append(top, said(h('h4', 'sh-detail-title'), findingTitle(f), x));
     const cStrip = inst.corrStrip?.(inst, f, x);
     if (cStrip) det.append(cStrip);
-    if (inst.cfg.callouts) {
+    const customCallouts = inst.cfg.calloutsEl?.(inst, f, x);
+    if (customCallouts) det.append(customCallouts);
+    else if (inst.cfg.callouts) {
       const impactLabel = inst.cfg.impactLabel || 'Impact:';
       if (f.trigger) det.append(said(h('p', 'why-block'), `Trigger: ${f.trigger}`, x));
       if (f.impact) det.append(said(h('p', 'why-block'), `${impactLabel} ${f.impact}`, x));
@@ -700,7 +707,7 @@
     const slot = inst.ui.cur ? actionsOf(inst).rowFbState(det, x.repo, id, x.repoUrl) : null;
     if (slot) det.append(slot);
     if (!inst.ui.cur) return det;
-    const toggle = h('button', 'btn btn-quiet', 'Preview card spec');
+    const toggle = h('button', 'btn btn-quiet', inst.cfg.editLabel || 'Preview card spec');
     toggle.type = 'button';
     toggle.dataset.act = `${inst.cfg.prefix}-open`;
     toggle.dataset.focus = `${inst.cfg.prefix}-open:${id}`;
@@ -732,7 +739,7 @@
       btn.addEventListener('click', (ev) => { if (btn.disabled || ev.currentTarget?.dataset?.afRetry) return; actionsOf(inst).restoreFinding(x.repo, f.pairId, btn); });
       meta.append(btn);
     }
-    li.append(said(h('span', 'sh-row-title'), f.summary || f.pairId, x), meta);
+    li.append(said(h('span', 'sh-row-title'), findingTitle(f), x), meta);
     if (f.dismissReason) li.append(said(h('p', 'sh-fix'), `Reason: ${f.dismissReason}`, x));
     return li;
   }
@@ -751,7 +758,7 @@
     const pair = h('td'), card = h('td'), issue = h('td'), when = f.verifiedAt || f.landedAt || f.filedAt;
     if (many) pair.append(S.ctx.tag(x.repo));
     pair.append(h('code', 'sh-key', f.pairId));
-    card.append(said(h('span', 'sh-row-title'), f.summary || f.pairId, x), h('code', 'sh-at', locations(inst, f)));
+    card.append(said(h('span', 'sh-row-title'), findingTitle(f), x), h('code', 'sh-at', locations(inst, f)));
     meta.append(S.ctx.chip(f.status || 'Filed', filedTone(f.status)), S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)));
     if (f.filedIssue !== null && f.filedIssue !== undefined) {
       issue.append(typeof f.filedIssue === 'number'
@@ -876,7 +883,14 @@
     }
     const trunc = truncBannerEl(inst, data.coverage);
     if (trunc) out.push(trunc);
-    out.push(tabs);
+    const repoBadge = inst.cfg.repoBadgeEl?.(inst, data);
+    if (repoBadge) {
+      const tabsRow = h('div', 'sh-audit-tabs-row');
+      tabsRow.append(tabs, repoBadge);
+      out.push(tabsRow);
+    } else {
+      out.push(tabs);
+    }
     const key = inst.ui.tab;
     if (key !== 'open') {
       const { shown, more } = inst.nav.page(data[key]);

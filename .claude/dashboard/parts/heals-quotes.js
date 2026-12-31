@@ -37,6 +37,22 @@ window.DASH_APP.part('heals-quotes', () => {
       copy: b.map((text, i) => ({ line: ks + i, text, diff: !kb.has(i) })),
     };
   }
+  const REDACTED_RX = /\[REDACTED:[A-Za-z0-9_:-]+\]/g;
+  function appendQuoteText(h, el, text, highlight) {
+    if (!highlight || !text || !text.includes('[REDACTED:')) {
+      el.textContent = text || ' ';
+      return;
+    }
+    let last = 0;
+    REDACTED_RX.lastIndex = 0;
+    for (let m; (m = REDACTED_RX.exec(text)) !== null;) {
+      if (m.index > last) el.append(text.slice(last, m.index));
+      el.append(h('span', 'sh-redacted', m[0]));
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) el.append(text.slice(last));
+  }
+
   function quotePaneEl(inst, label, loc, lines, x, sha) {
     const { S, h } = inst.deps;
     const pane = h('div', 'sh-ssot-quote-pane'), head = h('div', 'sh-ssot-quote-head');
@@ -61,7 +77,9 @@ window.DASH_APP.part('heals-quotes', () => {
       lines.forEach((ln) => {
         const li = h('li', `sh-ssot-code-line${inst.cfg.compare && ln.diff ? ' is-diff' : ''}`);
         if (inst.cfg.compare && ln.diff) li.dataset.diff = 'true';
-        li.append(h('span', 'sh-ssot-ln', String(ln.line)), h('code', 'sh-ssot-src', ln.text || ' '));
+        const src = h('code', 'sh-ssot-src');
+        appendQuoteText(h, src, ln.text, inst.cfg.highlightRedacted);
+        li.append(h('span', 'sh-ssot-ln', String(ln.line)), src);
         pre.append(li);
       });
     }
@@ -148,8 +166,10 @@ window.DASH_APP.part('heals-quotes', () => {
     const left = f[inst.leftKey], right = inst.cfg.right && f[inst.rightKey];
     const dq = diffQuotes(left?.quote, right?.quote, left?.startLine, right?.startLine);
     const quotes = h('div', 'vfy-quotes');
-    quotes.append(quotePaneEl(inst, inst.cfg.left, left, dq.canonical, x, sha));
-    if (right) quotes.append(quotePaneEl(inst, inst.cfg.right, right, dq.copy, x, sha));
+    const leftLabel = typeof inst.cfg.leftLabel === 'function' ? inst.cfg.leftLabel(f) : inst.cfg.left;
+    const rightLabel = typeof inst.cfg.rightLabel === 'function' ? inst.cfg.rightLabel(f) : inst.cfg.right;
+    quotes.append(quotePaneEl(inst, leftLabel, left, dq.canonical, x, sha));
+    if (right) quotes.append(quotePaneEl(inst, rightLabel, right, dq.copy, x, sha));
     const counter = counterQuotePaneEl(inst, f, x, sha);
     if (counter) quotes.append(counter);
     return quotes;

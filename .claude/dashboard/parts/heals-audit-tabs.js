@@ -18,7 +18,8 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   }
 
   function controls(projects) {
-    const tiles = h('div', 'vfy-kpis cols-3'), tabs = h('div', 'vfy-tabs');
+    const showUnjudged = Boolean(inst.cfg.showUnjudgedCount);
+    const tiles = h('div', `vfy-kpis cols-${showUnjudged ? 4 : 3}`), tabs = h('div', 'vfy-tabs');
     const combined = { hidden: {} };
     for (const [key, label, title, status, tone, sub] of [
       ['open', 'Open', 'Open Verified', '', '', inst.cfg.lede],
@@ -37,6 +38,24 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       tab.setAttribute('aria-pressed', String(active));
       tab.addEventListener('click', onClick);
       tabs.append(tab);
+    }
+    if (showUnjudged) {
+      const uCount = projects.reduce((n, data) => n + (Array.isArray(data.unjudged) ? data.unjudged.length : 0), 0);
+      const onUnjudged = () => {
+        const el = inst.deps.S.parts?.panes?.[inst.cfg.key]?.querySelector('.sh-unjudged');
+        el?.scrollIntoView?.({ block: 'nearest' });
+      };
+      tiles.append(inst.verify.kpiTileEl({
+        label: 'Unjudged', value: String(uCount), active: false, onClick: onUnjudged,
+        sub: uCount ? 'Model refused; watermark held' : 'No unjudged candidates',
+        status: uCount ? 'Held' : 'Clear', tone: uCount ? 'warn' : 'ok',
+      }));
+      const uTab = h('button', '', 'Unjudged ');
+      uTab.append(h('span', 'vfy-count', `(${uCount})`));
+      uTab.type = 'button';
+      uTab.disabled = !uCount;
+      uTab.addEventListener('click', onUnjudged);
+      tabs.append(uTab);
     }
     return { tiles, tabs, combined };
   }

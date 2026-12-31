@@ -6113,7 +6113,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - **Sub-views**: the view ribbon splits **Self-heals** into six views with live counts: **Overview &
   Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **Code Audits** (`view=audits`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
-  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards`, `view=deadcode` or `view=contracts` maps to `view=audits` with
+  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards`, `view=deadcode`, `view=contracts` or `view=security` maps to `view=audits` with
   `audit=<scanner>`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
   message; **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Overview & Areas** has six tiles. **Active** opens all entries. **Ready to batch** counts areas
@@ -6269,7 +6269,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
-- **Code Audits** (`view=audits`) groups **Commit Patterns** (`audit=patterns`, or legacy `?tab=tests&view=patterns`), **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Dead Code** and any
+- **Code Audits** (`view=audits`) groups **Commit Patterns** (`audit=patterns`, or legacy `?tab=tests&view=patterns`), **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Dead Code**, **Contract Drift**, **Security** and any
   added scanner under one permanent sub-tab. The ribbon badge shows **LIVE** while any scanner runs or waits in
   the queue, or the sum of open findings and open Commit Patterns proposals across all scanners. Switch scanners with the pills (`audit=<key>`).
   Each scanner keeps its own unsaved form choices, card edits, filters, expanded cards and selections when you switch pills.
@@ -6321,6 +6321,17 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for witness verification results.
+
+- **Security** (`audit=security`, or legacy `view=security`) checks a pinned commit for injection, access-control, path, URL, decoding, verification, CI privilege and exposed-secret issues.
+  Choose one project and enter an optional area path. Select **Run Security audit** twice to start a scan.
+  Hardcoded secrets and privileged CI configs report directly as **Direct · 0 LLM** findings with redacted quote spans.
+  The count tiles and tabs show **Open**, **Filed & Landed**, **Dismissed** and **Unjudged** counts.
+  Filter verified findings by **Anyone**, **Exposed secret**, **Signed-in user** or **Local or CI input**.
+  Each finding shows its **CWE**, **Trust boundary**, **Dataflow**, **Checked** and verified quotes (**Site (Redacted)** for secrets and **Context (Protected sibling)** for route parity).
+  On a public repository, a badge notes that filing creates local cards instead of public GitHub issues.
+  Open **Edit card** to edit the title, priority and body, then select **File held** or **File & queue** twice.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for verification results.
 
 For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
 The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
