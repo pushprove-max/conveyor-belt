@@ -115,6 +115,20 @@ srv.on('upgrade', (req, sock) => {
         const rme = await fetch(new URL('/me', u)), rt = await fetch(new URL('/terminal', u)), rp = await fetch(new URL('/pulse', u));
         log({ apiStatus: ra.status, apiBody: await ra.text(), mockupApiStatus: rm.status, meStatus: rme.status, meBody: await rme.text(), termStatus: rt.status, pulseStatus: rp.status });
       }
+      if (refused === 'bench' && !fetchOn.has(s) && /\.html$/.test(new URL(u).pathname)) {
+        const r0 = await fetch(new URL('/bench', u));
+        const rh = await fetch(new URL('/bench?repo=sample', u));
+        const hb = await rh.text();
+        const hd = rh.status === 200 ? JSON.parse(hb) : { runs: [] };
+        const liveId = (hd.runs.find((r) => r.state === 'running') || {}).id || 'none';
+        const doneId = (hd.runs.find((r) => r.state === 'done') || {}).id || 'none';
+        const rl = await fetch(new URL(`/bench?repo=sample&run=${encodeURIComponent(liveId)}`, u));
+        const re = await fetch(new URL(`/bench?repo=sample&run=${encodeURIComponent(doneId)}`, u));
+        const rm = await fetch(new URL('/bench?repo=sample&run=missing', u));
+        log({ benchNoRepoStatus: r0.status, benchHistStatus: rh.status, benchHistBody: hb,
+          benchRunStatus: rl.status, benchRunBody: await rl.text(),
+          benchEndedStatus: re.status, benchEndedBody: await re.text(), benchMissStatus: rm.status });
+      }
       const r = await fetch(u); log({ fetched: u, status: r.status, csp: r.headers.get('content-security-policy'), body: await r.text() });
       const o = `${new URL(u).origin}/other.html`; const r2 = await fetch(o); log({ fetched: o, status: r2.status });
     }

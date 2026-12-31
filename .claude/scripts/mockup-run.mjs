@@ -47,12 +47,56 @@ const chunks = [];
 for await (const c of process.stdin) chunks.push(c);
 const html = Buffer.concat(chunks).toString('utf8');
 const { JSDOM, VirtualConsole } = jsdom();
+const scriptErrors = [];
+const recordErr = (err) => {
+  const msg = String((err && err.message) || err || 'script error').replace(/\s+/g, ' ').trim();
+  if (msg && !scriptErrors.includes(msg)) scriptErrors.push(msg);
+};
+// Stand-ins for browser observers and media queries that jsdom lacks, installed only where missing.
+function stubDom(win) {
+  if (typeof win.IntersectionObserver !== 'function') {
+    win.IntersectionObserver = class IntersectionObserver {
+      constructor() {}
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+      takeRecords() { return []; }
+    };
+  }
+  if (typeof win.ResizeObserver !== 'function') {
+    win.ResizeObserver = class ResizeObserver {
+      constructor() {}
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
+  if (typeof win.matchMedia !== 'function') {
+    win.matchMedia = (media) => ({
+      matches: false,
+      media: String(media),
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() { return false; },
+    });
+  }
+}
+function bareStatic() {
+  const dom = new JSDOM(html, { virtualConsole: new VirtualConsole() });
+  try { return bare(dom.window.document); } finally { dom.window.close(); }
+}
 // open(): a new window of the mockup, once it loaded and drew its next frame. An address of the .invalid name, never
 // asked of the network: with none (about:blank) the page has an opaque origin, and a mockup that reads localStorage
 // would throw there and draw nothing.
 async function open() {
+  const vc = new VirtualConsole();
+  vc.on('jsdomError', (e) => { if (e?.type === 'unhandled-exception') recordErr(e); });
   const w = new JSDOM(html, {
-    url: 'http://mockup.invalid/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: new VirtualConsole(),
+    url: 'http://mockup.invalid/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,
+    beforeParse: stubDom,
   }).window;
   if (w.document.readyState !== 'complete') await new Promise((res) => w.addEventListener('load', res));
   // The draw's own promises and the next frame run before the mockup is read, as load() waits for a page.
@@ -154,7 +198,26 @@ async function filingViews(win, requested) {
   return [...views];
 }
 
+const fallback = mode === 'html' && !labels.length;
+let finished = false;
+const finishStatic = () => {
+  if (finished) return;
+  finished = true;
+  const msg = scriptErrors[0].slice(0, 200);
+  const out = JSON.stringify([{ clicks: [], html: bareStatic() }]);
+  process.stderr.write(`mockup-run-script-error: ${msg}\n`, () => {
+    process.stdout.write(`${out}\n`, () => process.exit(0));
+  });
+};
+if (fallback) {
+  process.on('uncaughtException', (e) => { recordErr(e); finishStatic(); });
+  process.on('unhandledRejection', (e) => { recordErr(e); finishStatic(); });
+}
 const w = await open();
+if (fallback && scriptErrors.length) {
+  finishStatic();
+  await new Promise(() => {});
+}
 const pages = mode === 'html' ? [{ clicks: [], html: bare(w.document) }] : [];
 try {
   if (mode === 'views') pages.push(...await filingViews(w, labels));
@@ -166,7 +229,13 @@ try {
   process.stderr.write(`${e.message}\n`, () => process.exit(CLICK_EXIT));
   await new Promise(() => {});
 }
+const loadErrCount = scriptErrors.length;
 if (mode === 'html' && !labels.length) await walk(w, pages);
 const out = JSON.stringify(mode === 'items' ? items(w.document) : pages);
-// The exit waits for the write: a mockup's timers would keep the process up.
-process.stdout.write(`${out}\n`, () => process.exit(0));
+if (fallback && scriptErrors.length > loadErrCount) {
+  const msg = scriptErrors[loadErrCount].slice(0, 200);
+  process.stderr.write(`mockup-run-walk-error: ${msg}\n`, () => process.stdout.write(`${out}\n`, () => process.exit(0)));
+} else {
+  // The exit waits for the write: a mockup's timers would keep the process up.
+  process.stdout.write(`${out}\n`, () => process.exit(0));
+}
