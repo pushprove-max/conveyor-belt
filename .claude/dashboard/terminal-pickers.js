@@ -143,6 +143,8 @@
       editText: '',
       editCli: '',
       editError: '',
+      form: null, // the open Manage form in the page: { el, sync }
+      listKey: '', // what the Quick Commands rows in the page were made from
       dom: null,
       vvHandler: null,
     };
@@ -172,6 +174,8 @@
     function syncViewportInset(p) {
       if (!p || !p.dom || !p.dom.pop) return;
       p.dom.pop.style.setProperty('--kbd-inset', `${keyboardInsetPx(window)}px`);
+      const vvH = window.visualViewport ? Math.round(window.visualViewport.height) : 0;
+      if (vvH > 0) p.dom.pop.style.setProperty('--picker-vvh', `${vvH}px`);
     }
 
     function bindViewport(p) {
@@ -459,6 +463,7 @@
         p.editText = '';
         p.editCli = '';
         p.editError = '';
+        dropForm(p);
       } catch (err) {
         if (!isEntryAlive(entry) || saveSeq !== p.quickSaveSeq) return;
         p.editError = err && err.message ? err.message : 'Could not save quick commands.';
@@ -468,7 +473,19 @@
       if (isEntryAlive(entry) && p.mode === 'quick') renderPop(entry);
     }
 
-    function renderQuickSection(entry, p, title, scope, list, writable, runAllowed) {
+    // The next render makes a new Manage form. Every other render keeps the form, and so the focus, caret and keyboard.
+    function dropForm(p) {
+      if (p.form) p.form.el.remove();
+      p.form = null;
+    }
+
+    function clearBody(p) {
+      dropForm(p);
+      p.listKey = '';
+      p.dom.body.textContent = '';
+    }
+
+    function renderQuickSection(entry, p, title, scope, list) {
       const wrap = [];
       wrap.push(h(document, 'div', 'chat-picker-sec', title));
       if (!list.length) {
@@ -489,7 +506,6 @@
         if (p.managing) {
           const editBtn = h(document, 'button', 'tbtn', 'Edit');
           editBtn.type = 'button';
-          editBtn.disabled = p.quickSaving;
           editBtn.addEventListener('click', () => {
             p.editScope = scope;
             p.editId = cmd.id;
@@ -497,11 +513,11 @@
             p.editText = cmd.text;
             p.editCli = cmd.cli || '';
             p.editError = '';
+            dropForm(p);
             renderPop(entry);
           });
           const delBtn = h(document, 'button', 'tbtn btn-bad', 'Delete');
           delBtn.type = 'button';
-          delBtn.disabled = p.quickSaving;
           delBtn.addEventListener('click', () => {
             const next = list.filter((it) => it.id !== cmd.id);
             saveQuickScope(entry, scope, next);
@@ -510,16 +526,13 @@
         } else {
           const insBtn = h(document, 'button', 'tbtn chat-cmd-insert', 'Insert');
           insBtn.type = 'button';
-          insBtn.disabled = !writable;
           insBtn.addEventListener('click', () => {
             close(entry, true);
             insertText(entry, cmd.text, null);
           });
           const runBtn = h(document, 'button', 'tbtn btn-pri chat-cmd-run', 'Run');
           runBtn.type = 'button';
-          runBtn.disabled = !runAllowed;
           runBtn.setAttribute('aria-label', `Run ${cmd.label}`);
-          runBtn.title = runAllowed ? 'Run immediately' : 'Unavailable while busy or locked';
           runBtn.addEventListener('click', () => {
             const sess = sessionOf(entry.id);
             if (!canRunQuickCommand({
@@ -536,6 +549,46 @@
         wrap.push(row);
       }
       return wrap;
+    }
+
+    // Sets the button states of the rows in place.
+    function syncQuickRows(entry, p, session) {
+      const rowButtons = (sel) => p.dom.body.querySelectorAll(`.chat-picker-row ${sel}`);
+      if (p.managing) {
+        for (const btn of rowButtons('button')) btn.disabled = p.quickSaving;
+        return;
+      }
+      const writable = isSessionWritable(entry);
+      const runAllowed = canRunQuickCommand({
+        writable,
+        working: isEffectivelyWorking(entry) || Boolean(session && !session.dead && session.agentState === 'working'),
+        sendingQueued: isSendingQueued(entry),
+      });
+      for (const btn of rowButtons('.chat-cmd-insert')) btn.disabled = !writable;
+      for (const btn of rowButtons('.chat-cmd-run')) {
+        btn.disabled = !runAllowed;
+        btn.title = runAllowed ? 'Run immediately' : 'Unavailable while busy or locked';
+      }
+    }
+
+    function renderQuickBody(entry, p) {
+      const { body } = p.dom;
+      const session = sessionOf(entry.id);
+      const repo = session && session.repo ? session.repo : '';
+      if (!p.managing) dropForm(p);
+      else if (!p.form) {
+        p.form = renderManageForm(entry, p);
+        body.prepend(p.form.el);
+      }
+      if (p.form) p.form.sync();
+      const listKey = JSON.stringify([p.managing, repo, p.quickGlobal, p.quickRepo]);
+      if (listKey !== p.listKey) {
+        p.listKey = listKey;
+        for (const el of [...body.children]) if (!p.form || el !== p.form.el) el.remove();
+        body.append(...renderQuickSection(entry, p, 'Global', 'global', p.quickGlobal));
+        if (repo) body.append(...renderQuickSection(entry, p, `Project (${repo})`, 'repo', p.quickRepo));
+      }
+      syncQuickRows(entry, p, session);
     }
 
     function renderManageForm(entry, p) {
@@ -579,9 +632,8 @@
       cliSel.value = p.editCli || '';
       metaRow.append(scopeSel, cliSel);
 
-      const editErr = h(document, 'div', 'tbanner bad chat-picker-err', p.editError);
+      const editErr = h(document, 'div', 'tbanner bad chat-picker-err');
       editErr.setAttribute('role', 'alert');
-      editErr.hidden = !p.editError;
 
       const acts = h(document, 'div', 'chat-picker-form-acts');
       if (p.editId) {
@@ -593,13 +645,13 @@
           p.editText = '';
           p.editCli = '';
           p.editError = '';
+          dropForm(p);
           renderPop(entry);
         });
         acts.append(cancelEditBtn);
       }
       const saveBtn = h(document, 'button', 'tbtn btn-pri chat-cmd-save', p.editId ? 'Save changes' : 'Add command');
       saveBtn.type = 'submit';
-      saveBtn.disabled = p.quickSaving;
       acts.append(saveBtn);
 
       labelInput.addEventListener('input', () => { p.editLabel = labelInput.value; });
@@ -627,7 +679,15 @@
       });
 
       form.append(labelInput, textInput, metaRow, editErr, acts);
-      return form;
+      return {
+        el: form,
+        sync() {
+          // An alert is read out again each time its text is set.
+          if (editErr.textContent !== p.editError) editErr.textContent = p.editError;
+          editErr.hidden = !p.editError;
+          saveBtn.disabled = p.quickSaving;
+        },
+      };
     }
 
     function renderPop(entry) {
@@ -661,26 +721,13 @@
         d.titleEl.textContent = 'Quick Commands (Global & Project)';
       }
 
-      d.body.textContent = '';
-      if (p.loading) {
-        d.body.append(h(document, 'div', 'chat-picker-empty', 'Loading…'));
+      if (p.mode === 'quick' && !p.loading) {
+        renderQuickBody(entry, p);
         return;
       }
-
-      if (p.mode === 'quick') {
-        const writable = isSessionWritable(entry);
-        const session = sessionOf(entry.id);
-        const runAllowed = canRunQuickCommand({
-          writable,
-          working: isEffectivelyWorking(entry) || Boolean(session && !session.dead && session.agentState === 'working'),
-          sendingQueued: isSendingQueued(entry),
-        });
-        const repo = session && session.repo ? session.repo : '';
-        if (p.managing) d.body.append(renderManageForm(entry, p));
-        d.body.append(...renderQuickSection(entry, p, 'Global', 'global', p.quickGlobal, writable, runAllowed));
-        if (repo) {
-          d.body.append(...renderQuickSection(entry, p, `Project (${repo})`, 'repo', p.quickRepo, writable, runAllowed));
-        }
+      clearBody(p);
+      if (p.loading) {
+        d.body.append(h(document, 'div', 'chat-picker-empty', 'Loading…'));
         return;
       }
 

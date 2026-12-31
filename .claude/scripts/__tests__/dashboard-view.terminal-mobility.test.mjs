@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, jsonResp } from './dashboard-view.terminal-helpers.mjs';
+import { makeFakeVisualViewport, settle } from './dashboard-view.helpers.mjs';
+import { bootTerminalPage, installFakeTimers, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 
 function deferred() {
   let resolve;
@@ -762,6 +762,162 @@ test('E3: closing Quick Commands while PUT is in flight does not stick quickSavi
     assert.equal(pop.querySelector('.chat-cmd-save').disabled, false);
   } finally {
     page.close();
+  }
+});
+
+// Boots a phone page with one saved command and opens Quick Commands. resize(height) and poll(agentState) cause the
+// renders of the real page; putReplies answers each save in turn.
+async function openQuickOnPhone(putReplies = []) {
+  let agentState = 'idle';
+  let vv = null;
+  let pollFn = null;
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: (url, opts) => {
+      const method = (opts.method || 'GET').toUpperCase();
+      if (url.startsWith('/api/terms/commands')) {
+        if (method === 'PUT') return putReplies.shift();
+        return jsonResp({ global: [{ id: 'g1', label: 'Status', text: 'git status' }], repoCommands: [] });
+      }
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tok-1', sessionId: 'term-1', expiresIn: 15 });
+      // chatSupported: a field in a hidden Chat pane cannot take the focus.
+      if (url === '/api/terms' || url === '/api/terms?state=1') return capResp([baseSession({ agentState, chatSupported: true })]);
+      if (url.includes('/chat?')) return jsonResp({ events: [], cursor: 'c1', hasMore: false, beforeCursor: null });
+      return jsonResp({});
+    },
+    setup: (w) => {
+      Object.defineProperty(w, 'innerHeight', { configurable: true, writable: true, value: 844 });
+      w.scrollTo = () => {};
+      vv = makeFakeVisualViewport(w, { height: 844 });
+      const realSetInterval = w.setInterval.bind(w);
+      w.setInterval = (fn, ms, ...args) => {
+        if (ms !== 5000) return realSetInterval(fn, ms, ...args);
+        pollFn = fn;
+        return 0;
+      };
+    },
+  });
+  await openChatSession(page);
+  page.sockets[0].open(); // the page shows an agent state only for a connected session
+  page.doc.querySelector('.chat-quick-btn').click();
+  await settle();
+  const timers = installFakeTimers(page.w);
+  return {
+    page,
+    pop: page.doc.querySelector('.chat-picker-pop'),
+    resize(height) {
+      vv.height = height;
+      vv.emit('resize');
+      timers.flush(150);
+    },
+    async poll(next) {
+      agentState = next;
+      await pollFn();
+      await settle();
+    },
+  };
+}
+
+test('Quick Commands form keeps its focused field, text and caret when the keyboard resizes the page or the agent state changes', async () => {
+  // Catches a render from outside the picker that replaces the open form, so the phone keyboard closes at once.
+  const { page, pop, resize, poll } = await openQuickOnPhone();
+  try {
+    assert.equal(pop.querySelector('.chat-cmd-run').disabled, false);
+    await poll('working');
+    assert.equal(pop.querySelector('.chat-cmd-run').disabled, true, 'the state change reaches the open picker');
+    pop.querySelector('.chat-picker-manage').click();
+
+    let height = 844;
+    let agentState = 'working';
+    for (const selector of ['input[aria-label="Command label"]', 'textarea[aria-label="Command text"]']) {
+      const field = pop.querySelector(selector);
+      field.focus();
+      field.value = 'typed text';
+      field.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+      field.setSelectionRange(3, 3);
+      const check = (how) => {
+        assert.equal(pop.querySelector(selector), field, `${selector}, ${how}: same element`);
+        assert.equal(page.doc.activeElement, field, `${selector}, ${how}: focus`);
+        assert.equal(field.value, 'typed text', `${selector}, ${how}: text`);
+        assert.equal(field.selectionStart, 3, `${selector}, ${how}: caret`);
+      };
+      height = height === 844 ? 480 : 844;
+      check('before a render');
+      resize(height);
+      check('viewport resize');
+      assert.equal(pop.style.getPropertyValue('--picker-vvh'), `${height}px`, 'the sheet fits in the visible height');
+      agentState = agentState === 'idle' ? 'working' : 'idle';
+      await poll(agentState);
+      check('agent state change');
+    }
+
+    // Done closes the form, and the rows show the present state of Run.
+    pop.querySelector('.chat-picker-manage').click();
+    assert.equal(pop.querySelector('.chat-picker-form'), null);
+    assert.equal(pop.querySelector('.chat-cmd-run').disabled, agentState === 'working');
+  } finally {
+    page.close();
+  }
+});
+
+test('Quick Commands form keeps its fields after a failed validation and a failed save, and is new after a save or an edit change', async () => {
+  // Catches an error that replaces the typed fields, and a kept form that shows the old command after a save or Edit.
+  const { page, pop } = await openQuickOnPhone([
+    textResp('disk full', 500),
+    jsonResp({ global: [{ id: 'g2', label: 'Audit', text: 'run audit' }], repoCommands: [] }),
+  ]);
+  try {
+    pop.querySelector('.chat-picker-manage').click();
+    const label = () => pop.querySelector('input[aria-label="Command label"]');
+    const text = () => pop.querySelector('textarea[aria-label="Command text"]');
+    const err = () => pop.querySelector('.chat-picker-form .chat-picker-err');
+    const type = (el, value) => {
+      el.value = value;
+      el.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    };
+    const submit = async () => {
+      pop.querySelector('.chat-picker-form').dispatchEvent(new page.w.Event('submit', { bubbles: true, cancelable: true }));
+      await settle();
+    };
+    const fields = [label(), text()];
+
+    type(label(), 'Audit');
+    await submit();
+    assert.equal(err().hidden, false);
+    assert.notEqual(err().textContent, '');
+    assert.deepEqual([label() === fields[0], text() === fields[1], label().value], [true, true, 'Audit']);
+
+    type(text(), 'run audit');
+    await submit();
+    assert.equal(err().textContent, 'disk full');
+    assert.equal(pop.querySelector('.chat-cmd-save').disabled, false, 'a failed save can be tried again');
+    assert.deepEqual([label() === fields[0], text() === fields[1]], [true, true]);
+    assert.deepEqual([label().value, text().value], ['Audit', 'run audit']);
+
+    await submit();
+    assert.equal(err().hidden, true);
+    assert.deepEqual([label().value, text().value], ['', '']);
+    assert.ok(pop.querySelector('.chat-picker-row[data-command-id="g2"]'), 'the saved command is in the list');
+
+    pop.querySelector('.chat-picker-row[data-command-id="g2"] button').click();
+    assert.deepEqual([label().value, text().value], ['Audit', 'run audit']);
+    assert.equal(pop.querySelector('.chat-cmd-save').textContent, 'Save changes');
+    [...pop.querySelectorAll('.chat-picker-form button')].find((b) => b.textContent === 'Cancel edit').click();
+    assert.deepEqual([label().value, text().value], ['', '']);
+    assert.equal(pop.querySelectorAll('.chat-picker-form').length, 1);
+  } finally {
+    page.close();
+  }
+});
+
+test('the picker filter and the Quick Commands form fields have a 16px font on touch screens', () => {
+  // Catches a font below 16px, at which iOS zooms the page in on focus. Source check: jsdom does not apply media queries.
+  const css = fs.readFileSync(path.join(DASH_DIR, 'terminal-mobility.css'), 'utf8');
+  const touch = css.slice(css.indexOf('@media (max-width: 660px), (pointer: coarse)'));
+  const rule = [...touch.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => /font-size:\s*16px/.test(m[2]));
+  assert.ok(rule, 'a 16px rule in the touch media query');
+  for (const selector of ['.chat-picker-filter', '.chat-picker-form input', '.chat-picker-form textarea', '.chat-picker-form select']) {
+    assert.ok(rule[1].includes(selector), selector);
   }
 });
 

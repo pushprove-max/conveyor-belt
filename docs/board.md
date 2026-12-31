@@ -806,7 +806,8 @@ UI disables handoff or displays the refusal text inline.
   narrow phones (390 px). Commands sync per user through `GET` and `PUT /api/terms/commands`, split into **Global**
   and **Project** lists. Select **Insert** to add the text to the composer without sending. Select **Run** to send
   it immediately without overwriting your unsent draft. **Run** is disabled while a turn is active or the terminal is
-  locked. Select **Manage** to add, edit, or delete commands inline.
+  locked. Select **Manage** to add, edit, or delete commands inline. The form keeps your text and the keyboard stays
+  open while the page updates.
 - **Session History:** Select **Session History** in the rail footer to search past Claude, Codex, OpenCode, and
   Antigravity sessions through `GET /api/terms/history/search`. Admins and single-owner local users can switch between
   **Managed** and **All repo**; non-admin multi-user members see only **Managed**. Each result shows a CLI and lane
