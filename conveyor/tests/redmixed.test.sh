@@ -220,7 +220,8 @@ t_redgonebats() {
     || fail ".bats helper counted as live case: $out; runs=$(cat "$STUB/runs")"
 }
 
-# Bug it catches (#4720 E2): when a card has both a removed case and a real failure it fixes, landing must drop the removed case instead of re-assigning it.
+# Bug it catches (F1 follow-up to #4720): when another case fails so redrun() exits non-zero, neither redgreen() nor
+# redproof() may treat a verdict-"none" case whose file passed as gone or run its whole file.
 t_redmixedgone() {
   local s out
   gonesetup a.test.mjs $'// test(\x27old one\x27, () => {});\ntest(\x27kept\x27, () => {});' 0 0
@@ -237,14 +238,14 @@ t_redmixedgone() {
     'done < "$CONVEYOR_TEST_RERUN"' 'exit $rc' > "$STUB/mainrun-cmd"
   eng 'mainred c1 "a.test.mjs: old one" a.test.mjs '"$s"' && mainred c1 "b.test.mjs: x" b.test.mjs '"$s" || fail "record"
   redworktree
-  echo good > "$T/$CASE/cards/cfix/b.txt" && git -C "$T/$CASE/cards/cfix" add b.txt || fail "stage fix"
-  out=$(eng '
-    c=cfix n=0 wt=$CONVEYOR_CARDS/cfix notesctl="" extra="{}"
-    redproof "$c" "$wt" "$(redissue "$c")" || { cat "$wt.unfixed"; exit 1; }
-    mainred later "c.test.mjs: later" c.test.mjs "$(git rev-parse HEAD)" || exit 1
-    landfile() { :; }
-    landfinish
-    [ "$go" = landed ]' 2>&1) || fail "mixed gone landing: $out"
-  jq -e '.reds[0] | .card == "" and [.cases[].case] == ["c.test.mjs: later"] and ((.repaired // []) == [])' "$ST/mainred.json" >/dev/null \
-    || fail "removed case stayed in mainred.json after landing: $(cat "$ST/mainred.json")"
+  out=$(eng 'redgreen cfix "$CONVEYOR_CARDS/cfix"; echo "exit $?"' 2>&1)
+  [ "$(sed -n 1p <<<"$out")" = 'exit 1' ] \
+    && [ "$(grep -cxF 'a.test.mjs' "$STUB/runs")" = 0 ] \
+    || fail "redgreen ran whole file or closed on non-zero mixed run: $out; runs=$(cat "$STUB/runs")"
+  : > "$STUB/runs"
+  out=$(eng 'redproof cfix "$CONVEYOR_CARDS/cfix" "$(redissue cfix)"; echo "exit $?"; head -n 1 "$CONVEYOR_CARDS/cfix.unfixed"' 2>&1)
+  [ "$(sed -n 1p <<<"$out")" = 'exit 2' ] \
+    && grep -qF 'gave no result' <<<"$out" && grep -qF 'a.test.mjs: old one' <<<"$out" \
+    && [ "$(grep -cxF 'a.test.mjs' "$STUB/runs")" = 0 ] \
+    || fail "redproof treated a verdict-none case as gone or ran whole file on non-zero mixed run: $out; runs=$(cat "$STUB/runs")"
 }

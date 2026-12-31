@@ -140,20 +140,18 @@ redcasein() { # <worktree> <file> <case>
     *) return 2 ;;
   esac
 }
-# Checks verdict "none" cases whose run exited 0 (redrun() sets runExit) — or whose file passed while another
-# case failed (making redrun()'s combined exit non-zero) — in <worktree> at <sha>.
+# Checks verdict "none" cases whose run exited 0 (redrun() sets runExit) in <worktree> at <sha>.
 # A file no longer in HEAD counts as gone with no run. A case absent from its owning file(s)
 # (redcasein(), comments ignored) counts as gone only when each remaining file passes one whole-file
 # run (redrun() with case "") under the present limits. Unknown file kinds, unreadable template
 # names, live cases, non-zero runs, and failing or inconclusive whole-file runs stay "none".
 redgone() { # <worktree> <sha> <verdicts json>
   local mwt=$1 sha=$2 wo=$3 out='[]' item name file case fs=() f any_live rc ok why parts=()
-  local orig='' ran_whole=0 other_fail=0 wres wf
+  local orig='' ran_whole=0 wres wf
   local -A whole=()
-  ! jq -e 'any(.[]; .verdict == "fail")' <<<"$wo" >/dev/null || other_fail=1
   names > /dev/null 2>&1 || :
   while IFS= read -r item; do
-    if ! jq -e --argjson of "$other_fail" '.verdict == "none" and (.runExit == 0 or ($of == 1 and .filePassed == true))' <<<"$item" >/dev/null; then
+    if ! jq -e '.verdict == "none" and .runExit == 0' <<<"$item" >/dev/null; then
       out=$(jq -c --argjson x "$item" '. + [$x]' <<<"$out") || return 1
       continue
     fi
