@@ -114,6 +114,8 @@ def _load_dossier_pairs(dossier_path, sha, spec=SPEC):
             meta['witness'] = cand['witness']
         if 'cwe' in cand:
             meta['cwe'] = cand['cwe']
+        if 'measured' in cand:  # from perfprofile.measure(), never from the judge
+            meta['measured'] = cand['measured']
         for pid in cand['pairIds']:
             if not isinstance(pid, str) or not spec.pair_id_re.fullmatch(pid):
                 raise ValueError(f'invalid dossier pairId: {pid!r}')

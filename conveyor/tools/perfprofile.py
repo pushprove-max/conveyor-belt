@@ -5,8 +5,9 @@
 
 normalize() reads schema v1 JSON (.json), a V8 CPU profile (.cpuprofile) or collapsed stacks (.folded). export() reads
 a Python pstats file, which is marshal data: only `conveyor.sh perf-export` calls it, on a file the user trusts.
-Only a schema v1 file names its own commit. For the other formats the caller gives the commit that was profiled.
-`total` is the whole measured cost, that of dropped frames included, so an entry's share of it is honest.
+Only a schema v1 file names its own commit. For the other formats the caller gives the commit to match the paths with.
+prepare() and measure() rank the candidates of `perf-audit --profile <name>`: the first runs once when the audit is
+queued, the second when the scan of the code has ended. `total` is the whole measured cost, that of dropped frames included, so an entry's share of it is honest.
 An error never quotes the profile, because its text can be private.
 """
 import json
@@ -29,6 +30,7 @@ import auditcommon
 import commitaudit as ca
 from concurrencyaudit_scan import _nonpy_scopes, _py_scopes
 from pylib.privacy import PrivacyError, scan_file
+from pylib.snapshot.facts import writeatomic
 from ssotaudit_scan import prepare_files
 
 MAX_BYTES = 64 * 1024 * 1024
@@ -36,7 +38,18 @@ MAX_ENTRIES = 200_000  # entries, V8 nodes, V8 samples, stack lines or pstats fu
 MAX_NESTING = 32  # brackets of a JSON file
 MAX_STACK = 4096  # frames of one collapsed stack
 MAX_MEASURE = 2 ** 53  # the largest whole number that every JSON reader keeps exact
-METRICS = frozenset({'cpu_us', 'wall_us', 'allocated_bytes', 'read_bytes', 'written_bytes', 'queries', 'samples'})
+MIB = 1024 * 1024
+# Of each metric: the least cost that can make a finding `Measured hot` (None: no cost can), the size of the unit it is
+# shown in, its name.
+COSTS = {
+    'cpu_us': (100_000, 1000, 'ms CPU'), 'wall_us': (100_000, 1000, 'ms wall time'),
+    'allocated_bytes': (16 * MIB, MIB, 'MiB allocated'), 'read_bytes': (16 * MIB, MIB, 'MiB read'),
+    'written_bytes': (None, MIB, 'MiB written'), 'queries': (100, 1, 'queries'), 'samples': (100, 1, 'samples'),
+}
+METRICS = frozenset(COSTS)
+HOT_PERCENT = 5  # of the total, at least
+FRESH = timedelta(days=7)
+OUT_OF_DATE = 'Profile is out of date'
 SOURCES = frozenset({'json', 'cpuprofile', 'folded', 'pstats'})
 TIME_FORMAT = '%Y-%m-%dT%H:%M:%SZ'
 COMMIT_RE = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
@@ -320,12 +333,14 @@ def _build(found, root, commit, written):
             'source': found['source'], 'metric': found['metric'], 'total': total, 'entries': entries}
 
 
-def normalize(file, root, commit):
-    """Schema v1 of a .json, .cpuprofile or .folded file, matched with the files that `commit` tracks in `root`."""
+def normalize(file, root, commit, fd=None):
+    """Schema v1 of a .json, .cpuprofile or .folded file, matched with the files that `commit` tracks in `root`.
+
+    With `fd`, an open descriptor of the file, the path gives only the format."""
     reader = READERS.get(os.path.splitext(file)[1])
     if reader is None:
         raise ProfileError(f'the profile is not a {", ".join(READERS)} file')
-    raw, written = _read(file)
+    raw, written = _read(file if fd is None else fd)
     return _build(reader(raw), root, commit, written)
 
 
@@ -344,9 +359,145 @@ def export(file, root, commit):
     return profile
 
 
+def _open_inside(name, folder):
+    """(path, open descriptor) of the file that a name gives in the profiles folder. A link can lead to another file of
+    the folder, not out of it."""
+    if not name or '\0' in name or name.startswith('/') or '..' in name.split('/'):
+        raise ProfileError('its name is not a path inside the profiles folder')
+    folder = os.path.realpath(folder)
+    file = os.path.realpath(os.path.join(folder, name))
+    # lint-traps: the loop below opens each part under its folder with O_NOFOLLOW, so a link made after this check fails.
+    if not file.startswith(os.path.join(folder, '')):
+        raise ProfileError('it is a link to a file outside the profiles folder')
+    fd = None
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        for part in file[len(folder):].strip('/').split('/'):
+            parent = fd
+            try:
+                # O_NONBLOCK: the open of a FIFO does not wait. _read() refuses it.
+                fd = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+            finally:
+                os.close(parent)
+    except OSError as exc:
+        raise ProfileError(f'the profile cannot be read: {exc.strerror}') from None
+    return file, fd
+
+
+def prepare(name, folder, root, sha, now):
+    """The profile that the audit of commit `sha` ranks with, and why it can rank nothing first, or ''.
+
+    The commit is None when the file's format names none: nothing proves then which code was measured."""
+    file, fd = _open_inside(name, folder)
+    profile = normalize(file, root, sha, fd)
+    captured, now = (datetime.strptime(text, TIME_FORMAT) for text in (profile['capturedAt'], now))
+    if captured > now:
+        raise ProfileError('its capture time is in the future')
+    fresh_until = captured + FRESH
+    profile['freshUntil'] = fresh_until.strftime(TIME_FORMAT)
+    if not file.endswith('.json'):
+        profile['commit'] = None
+    why = ('it is more than 7 days old' if now > fresh_until else
+           'its format names no commit' if profile['commit'] is None else
+           'it is from another commit' if profile['commit'] != sha else
+           'no limit is set for its metric' if COSTS[profile['metric']][0] is None else '')
+    return profile, why
+
+
+def _shown(value):
+    """A cost or a percentage with one decimal, cut and not rounded, so that 4.96% does not read as 5%."""
+    cut = int(value * 10) / 10
+    return f'{cut:.1f}'.removesuffix('.0') if cut else 'under 0.1'
+
+
+def _cost(cand, entries, scopes):
+    """(own cost, where) of the function of a candidate, or of its lines alone when no entry names the function."""
+    symbol, line = cand['symbol'], cand['line']
+    spans = {(first, last) for owner, first, last in scopes if owner == symbol}
+    around = [(0, float('inf'))] if symbol == '<module>' else [span for span in spans if span[0] <= line <= span[1]]
+
+    def in_function(entry):
+        if len(around) != 1:
+            return False
+        at, (first, last) = entry.get('line'), around[0]
+        if at is None:  # Two functions of a file can have one name: then only a line says which one it is.
+            return len(spans) <= 1
+        # A line in a function that starts further inside is the cost of that one, whatever name the entry gives.
+        return first <= at <= last and not any(first < start <= at <= end for _, start, end in scopes)
+
+    named = sum(e['self'] for e in entries if e.get('symbol') == symbol and in_function(e))
+    # A frame with no known function, such as a comprehension, counts when it is on the lines of the site.
+    at_site = sum(e['self'] for e in entries if 'symbol' not in e and line <= e.get('line', 0) <= cand['endLine'])
+    return named + at_site, 'in this function' if named else 'on these lines'
+
+
+def measure(candidates, profile, root, sha, now):
+    """Set `measured` {state, text, freshUntil} on each candidate that the profile says something about.
+
+    `now` is the time of the ranking: a profile can expire while its audit waits in the queue. Only the state `hot` can
+    rank a finding first. `measured` is below a limit of it, `context` is of another commit with the same file or of a
+    format that names no commit, and `stale` is of an old profile or a file that changed since."""
+    entries = {}
+    for entry in profile['entries']:
+        entries.setdefault(entry['path'], []).append(entry)
+    found = [cand for cand in candidates if cand['path'] in entries]
+
+    def oids(commit):
+        paths = {cand['path'] for cand in found}
+        return {path: oid for _, _, oid, _, path in auditcommon.list_tree(root, commit, '') if path in paths}
+
+    pinned = oids(sha)
+    expired = datetime.strptime(now, TIME_FORMAT) > datetime.strptime(profile['freshUntil'], TIME_FORMAT)
+    exact = profile['commit'] == sha
+    then = pinned
+    if not exact and profile['commit'] is not None:
+        try:
+            then = oids(profile['commit'])
+        except ValueError:  # Git does not have the commit, so nothing proves that a file is the same.
+            then = {}
+    scopes = _file_scopes(root, pinned)
+    floor, unit, label = COSTS[profile['metric']]
+    for cand in found:
+        path = cand['path']
+        if expired or then.get(path) != pinned[path]:
+            cand['measured'] = {'state': 'stale', 'text': OUT_OF_DATE, 'freshUntil': profile['freshUntil']}
+            continue
+        cost, where = _cost(cand, entries[path], scopes.get(path, ()))
+        if not cost:
+            continue
+        percent = cost * 100 / profile['total']
+        text = f'{_shown(cost / unit)} {label} {where} · {_shown(percent)}% of profile'
+        state = 'hot' if floor is not None and cost >= floor and percent >= HOT_PERCENT else 'measured'
+        if not exact:
+            state = 'context'
+            text += (' · context only: the profile names no commit' if profile['commit'] is None else
+                     ' · context only: from another commit with the same file')
+        cand['measured'] = {'state': state, 'text': text, 'freshUntil': profile['freshUntil']}
+
+
+def _prepare_main(name, folder, root, sha, now, out):
+    """Write the prepared profile to `out`, and print why it is not used (exit 1) or can rank nothing first."""
+    try:
+        profile, why = prepare(name, folder, root, sha, now)
+    except ProfileError as exc:
+        print(exc)
+        return 1
+    except ValueError:  # Its text can hold a private path of the host.
+        print('it could not be matched with the code of the project')
+        return 1
+    if not writeatomic(out, json.dumps(profile)):
+        print('its copy for the audit could not be written')
+        return 1
+    print(why)
+    return 0
+
+
 def main(argv):
+    if len(argv) == 8 and argv[1] == 'prepare':
+        return _prepare_main(*argv[2:])
     if len(argv) != 5 or argv[1] != 'export':
-        print('usage: perfprofile.py export <pstats file> <checkout> <commit>', file=sys.stderr)
+        print('usage: perfprofile.py export <pstats file> <checkout> <commit>\n'
+              '       perfprofile.py prepare <name> <profiles folder> <checkout> <commit> <time> <out>', file=sys.stderr)
         return 2
     try:
         profile = export(*argv[2:])

@@ -4,6 +4,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/perfjudge.sh"
 
 # Helper: run Python assertions directly against perfaudit_scan.scan() in one process per case.
 perf_py() {
@@ -90,63 +91,12 @@ t_perfjudge() { perf_gate judge || fail "perf-audit judge gate checks failed"; }
 # Bug it catches: verify_finding() clearing a site that is left, moved, renamed or unreadable at HEAD, or mixing up two sites of one symbol after one of them is fixed.
 t_perfverify() { perf_gate verify || fail "perf-audit verify_finding() checks failed"; }
 
-perf_block() { # <pair id> <resource> <kind> <condition> <fix> <site line> <context line> <operation count>
-  local site ctx
-  site=$(sed -n "$6p" "$R/app/store.py") ctx=$(sed -n "$7p" "$R/app/store.py")
-  cat <<EOF
-FINDING: $1
-RESOURCE: $2
-KIND: $3
-CONDITION: $4
-FIX: $5
-AMPLIFIER: the number of ids
-COMPLEXITY: O(n) -> O(1)
-INVARIANT: the rows keep their order
-SITE: app/store.py:$6-$6 | load
-SITE QUOTE:
-$site
-END QUOTE
-CONTEXT: app/store.py:$7-$7 | load
-CONTEXT QUOTE:
-$ctx
-END QUOTE
-END FINDING
-CARD: Fix the $3 in load
-FOR: $1
-## Cause
-The cost grows with the ids.
-## Design
-Do the work once.
-## Done when
-- Operation count: $8
-- Same result: a test compares all results and side effects of \`load\`, with their types, order and errors, before and after the fix
-END CARD
-EOF
-}
-
-perf_count() { # <operation> <site line> <limit>
-  printf 'a test counts the %s by the code that does the work of `app/store.py:%s`: at most %s for 100 items with the fix, and more than %s without the fix' "$1" "$2" "$3" "$3"
-}
-
 # Bug it catches: perf-audit missing from the dispatch of testaction, ca_spec or the command table, findings kept outside perf/findings.json, a card that measures time
 # reaching the store, the skeptic not told the cost claim, a broken dismiss, restore, file or verify, or a rescan that pays a model again for handled pairs.
 t_perflifecycle() {
   tasetup
   seedclis
-  mkdir -p "$R/app"
-  cat > "$R/app/store.py" <<'EOF'
-def load(cur, ids):
-    out = []
-    for i in ids:
-        out.append(cur.execute('SELECT v FROM t WHERE k = ?', (i,)))
-    seen = []
-    for i in ids:
-        if i in seen:
-            continue
-        seen.append(i)
-    return out, seen
-EOF
-  git -C "$R" add app && git -C "$R" commit -qm 'seed performance fixture' || fail "seed performance"
+  perf_store
   local ta=$ST/testactions store=$ST/testactions/perf/findings.json facts db_id look_id id out card sha prompt body
   facts=$(python3 "$SRC/tools/perfaudit.py" --repo "$R" --project "$(basename "$R")") || fail "performance pre-scan"
   db_id=$(jq -er '.candidates[] | select(.detector=="db-n-plus-one").id' <<<"$facts") || fail "no db-n-plus-one: $facts"

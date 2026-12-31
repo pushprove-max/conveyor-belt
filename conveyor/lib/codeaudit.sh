@@ -6,6 +6,7 @@
 . "${BASH_SOURCE[0]%/*}/codeaudit-waves.sh" || return 1 # ca_waves(), ca_merge(), ca_split_rescue(): unified wave runner and fallback chains
 . "${BASH_SOURCE[0]%/*}/codeaudit-skeptic.sh" || return 1 # ca_skeptic(), ca_skeptic_parse(), ca_skeptic_prompt(): optional cross-check pass
 . "${BASH_SOURCE[0]%/*}/codeaudit-batch.sh" || return 1   # ca_batchplan(), ca_filebatch(): area-grouped batch card planning and filing
+. "${BASH_SOURCE[0]%/*}/codeaudit-profile.sh" || return 1 # ca_profile(), ca_rank(): the profile of perf-audit --profile and the priority it gives a card
 
 CA_BATCHBODYMAX=60000
 CA_HELD='IN("Dismissed", "Filed", "Landed")'
@@ -197,10 +198,12 @@ ca_perfspec() {
   # perfaudit.py checks the form of each pair ID before the store keeps it. The commands look an ID up in the store.
   CA_PAIRRX='^[^[:space:]]+$'
   CA_CARDCHECK=true
+  CA_PROFILE=true
   CA_TOOL=perfaudit.py # closure: load
   CA_LABEL='Performance'
   CA_TOPIC='Performance finding'
-  CA_PRIORITY='{"Repeated work":2,"Startup work":2,"Large input":3}'
+  # Only ca_rank() (lib/codeaudit-profile.sh) gives `Measured hot`. The judge gate refuses it as a condition.
+  CA_PRIORITY='{"Measured hot":1,"Repeated work":2,"Startup work":2,"Large input":3}'
   CA_SIDES='["site","context"]' CA_SIDE_LABELS='{"site":"Costly site","context":"Loop or caller"}' CA_FORCE_HELD=false
   CA_MAX_GROUPS='' CA_MAX_BYTES='' CA_MAX_BATCHES='' CA_BATCH_BODY_MAX=''
   CA_PROMPT="Judge bounded but wasteful execution at the pinned commit. Read only. Never edit files, file issues or change state.
@@ -245,6 +248,7 @@ ca_spec() { # <action>
   CA_PUBLIC_NOCARD=false
   CA_REDACT_WT=false
   CA_CARDCHECK=false # true: ca_cardcheck() gives each edited card to `$CA_TOOL --check-card`
+  CA_PROFILE=false # true: the audit takes --profile <name>, and a card filed alone gets the priority of its condition, as a batch does
   case ${1:-} in
     perf-audit) ca_perfspec ;;
     concurrency-audit) ca_concurrencyspec ;;
@@ -423,12 +427,14 @@ Canonical and copy spans must not overlap, and both quotes must match the pinned
 }
 
 # `conveyor.sh testaction $CA_ACT [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]`:
-# validates flags, pins $BRANCH commit SHA, queues the action record, and asks taask() to start or queue it.
+# validates flags, pins $BRANCH commit SHA, queues the action record, and asks taask() to start or queue it. An audit with
+# CA_PROFILE=true takes --profile <name> too, and reads that profile here (ca_profile(), lib/codeaudit-profile.sh).
 ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]
-  local cli model effort pcli pmodel peffort area='' spec='' sk_spec='' sk_set=0 sk_json='null' fb_specs=() fb_json='[]' fb seen=' ' sha id usage
+  local cli model effort pcli pmodel peffort area='' spec='' sk_spec='' sk_set=0 sk_json='null' fb_specs=() fb_json='[]' fb seen=' ' sha id usage profile='' prof=null flags='area|model|fallback|skeptic'
   usage="usage: conveyor.sh testaction $CA_ACT [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]"
+  [ "${CA_PROFILE:-false}" != true ] || { flags+='|profile'; usage+=' [--profile <name>]'; }
   while [ $# -gt 0 ]; do
-    [ $# -ge 2 ] && [[ $1 =~ ^--(area|model|fallback|skeptic)$ ]] || { echo "$usage" >&2; return 2; }
+    [ $# -ge 2 ] && [[ $1 =~ ^--($flags)$ ]] || { echo "$usage" >&2; return 2; }
     if [ "$1" = --fallback ]; then
       [ "${#fb_specs[@]}" -lt 2 ] || { echo "conveyor: at most 2 --fallback models may be given; no session started" >&2; return 2; }
       [ -n "$2" ] || { echo "conveyor: $1 has no value; no session started" >&2; return 2; }
@@ -437,7 +443,7 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
       [[ $seen != *" $1 "* ]] || { echo "conveyor: $1 is given twice; no session started" >&2; return 2; }
       [ -n "$2" ] || { echo "conveyor: $1 has no value; no session started" >&2; return 2; }
       seen+="$1 "
-      case $1 in --area) area=$2 ;; --model) spec=$2 ;; --skeptic) sk_spec=$2 sk_set=1 ;; esac
+      case $1 in --area) area=$2 ;; --model) spec=$2 ;; --skeptic) sk_spec=$2 sk_set=1 ;; --profile) profile=$2 ;; esac
     fi
     shift 2
   done
@@ -476,11 +482,16 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
   fi
   id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
-  taput "$TESTACTS/$id.json" "$(jq -cn --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson sk "$sk_json" --argjson l "$TESTACTION_TIMEOUT" \
+  if [ -n "$profile" ]; then
+    mkdir -p "$TESTACTS/$CA_SUB" && prof=$(ca_profile "$profile" "$sha" "$TESTACTS/$CA_SUB/$id.profile") \
+      || { echo "conveyor: the profile's result could not be kept; no session started" >&2; return 1; }
+  fi
+  taput "$TESTACTS/$id.json" "$(jq -cn --argjson prof "$prof" --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson sk "$sk_json" --argjson l "$TESTACTION_TIMEOUT" \
     --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg a "${area%/}" \
     '{id: $id, action: $action, file: null, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, fallbacks: $fb, skeptic: $sk,
-      limit: $l, verdict: null, area: (if $a == "" then null else $a end), findings: null, cards: null, skipped: null, unjudged: null, coverage: null, modelSkipped: null, watermarkHeld: null}')" \
-    || { echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
+      limit: $l, verdict: null, area: (if $a == "" then null else $a end), findings: null, cards: null, skipped: null, unjudged: null, coverage: null, modelSkipped: null, watermarkHeld: null}
+      + (if $prof == null then {} else {profile: $prof} end)')" \
+    || { ca_scanrm "$TESTACTS/$id"; echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
   taask "$id"
 }
 
@@ -519,6 +530,7 @@ ca_direct() { # <facts file>
 # Finalize an $CA_ACT record when ca_run() or ca_waves() completes or stops.
 ca_finish() { # <record> <file prefix> <state> <why or null> <extra json>
   local w=null extra=$5
+  ca_scanrm "$2"
   [ "$4" = null ] || w=$(jq -cn --arg r "$4" '$r[0:600]')
   if [ -n "${ca_direct_hv:-}" ] && jq -e 'has("findings")' <<<"$extra" >/dev/null 2>&1; then
     extra=$(jq -cn --slurpfile d <(printf '%s' "$ca_direct_hv") --slurpfile e <(printf '%s' "$extra") '
@@ -545,41 +557,42 @@ ca_prompt() { # <sha> <area or null> <held map json> <filtered dossier json>
 }
 
 # Background runner launched by tastart() off TALOCK. Writes PID first so taqueue() releases the queue lock, excludes
-# handled pairs before running $CA_TOOL into bounded batch dossiers, skips model execution with 0 spend when no
-# actionable candidates remain, and routes both 1-batch and multi-batch runs through ca_waves().
+# handled pairs before running $CA_TOOL into bounded batch dossiers (perf-audit scans the code before it reads them),
+# skips model execution with 0 spend when no actionable candidates remain, and routes both 1-batch and multi-batch runs
+# through ca_waves().
 ca_run() { # <the record> <worktree>
-  local r=$1 wt=$2 id sha area tc f sdir bdir exfile sp='' rc=0 stopped='' out cov ex bfiles=() bcount=0 hv me=$BASHPID ssotwh=false need_agy=false ca_direct_hv='' direct_n=0
+  local r=$1 wt=$2 id sha area tc f sdir bdir exfile rc=0 stopped='' out cov ex bfiles=() bcount=0 hv me=$BASHPID ssotwh=false need_agy=false ca_direct_hv='' direct_n=0
   trap 'stopped=1' TERM
   jqget "$r" id id commit sha area area cli tc || return 1
   f=$TESTACTS/$id sdir=$TESTACTS/$CA_SUB bdir=$sdir/$id.batches exfile=$sdir/$id.exclude
   taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || return 1
-  : > "$f.txt"
+  jq -r '.profile.warning // empty | "Warning: \(.)."' <<<"$r" > "$f.txt"
   mkdir -p "$sdir" || { ca_finish "$r" "$f" failed "the $CA_LABEL folder $sdir could not be made" '{}'; taqueue; return 0; }
+  local ids fps args=() scan=(--repo "$MAIN" --sha "$sha" --project "$REPO")
+  [ "$area" = null ] || scan+=(--area "$area")
+  if [ "${CA_PROFILE:-false}" = true ]; then
+    # This scan reads the pinned code alone. The findings store and a profile are read after it has ended: they say
+    # which of its candidates the judge gets, and in which order.
+    ca_prescan "$sdir/$id.scan" "$CODE/tools/perfaudit_scan.py" "${scan[@]}" --unbounded || return 0
+    args=(--scanned "$sdir/$id.scan") # perfaudit.py takes --scanned, then --profile, in the first places only
+    [ "$(jq -r '.profile.used // false' <<<"$r")" != true ] || args+=(--profile "$sdir/$id.profile" "$(clock)")
+  fi
   ca_land
   ex=$(ca_handled) \
     || { ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read. Fix or remove that file, then run conveyor.sh testaction $CA_ACT again" '{}'; taqueue; return 0; }
-  local ids fps
   if ! ids=$(jq -c .ids <<<"$ex") || ! fps=$(jq -c .fingerprints <<<"$ex") ||
      ! taput "$exfile" "$ids" || ! taput "$exfile.fp" "$fps"; then
-    rm -f "$exfile" "$exfile.fp"
     ca_finish "$r" "$f" failed "the $CA_LABEL exclude lists $exfile and $exfile.fp could not be written" '{}'; taqueue; return 0
   fi
-  local args=(--repo "$MAIN" --sha "$sha" --project "$REPO" --out "$sdir/$id.facts" --exclude-file "$exfile" --batches-dir "$bdir")
-  args+=(--exclude-fingerprints "$exfile.fp")
-  [ "$area" = null ] || args+=(--area "$area")
+  args+=("${scan[@]}" --out "$sdir/$id.facts" --exclude-file "$exfile" --exclude-fingerprints "$exfile.fp" --batches-dir "$bdir")
   [ -z "${CA_MAX_GROUPS:-}" ] || args+=(--max-groups "$CA_MAX_GROUPS")
   [ -z "${CA_MAX_BYTES:-}" ] || args+=(--max-bytes "$CA_MAX_BYTES")
   [ -z "${CA_MAX_BATCHES:-}" ] || args+=(--max-batches "$CA_MAX_BATCHES")
-  python3 "$CODE/tools/$CA_TOOL" "${args[@]}" > "$f.scan.err" 2>&1 < /dev/null & sp=$!
-  [ -n "$stopped" ] || { wait "$sp"; rc=$?; }
-  if [ -n "$stopped" ]; then
-    trap '' TERM; taend "$sp"; wait "$sp" 2>/dev/null; rm -f "$f.scan.err" "$exfile" "$exfile.fp"; rm -rf "$bdir"
-    ca_finish "$r" "$f" stopped null '{}'; taqueue; return 0
-  fi
-  out=$(cat "$f.scan.err" 2>/dev/null); rm -f "$f.scan.err" "$exfile" "$exfile.fp"
-  if [ "$rc" != 0 ] || ! cov=$(ca_cov "$sdir/$id.facts"); then
+  ca_prescan /dev/null "$CODE/tools/$CA_TOOL" "${args[@]}" || return 0
+  ca_scanrm "$f"
+  if ! cov=$(ca_cov "$sdir/$id.facts"); then
     rm -rf "$bdir"
-    ca_finish "$r" "$f" failed "the $CA_LABEL pre-scanner failed: ${out:0:300}" '{}'; taqueue; return 0
+    ca_finish "$r" "$f" failed "the $CA_LABEL pre-scanner failed: its result $sdir/$id.facts does not read" '{}'; taqueue; return 0
   fi
   if ! jq -e '(.batchFiles | type) == "array" and all(.batchFiles[]; type == "string" and test("^batch-[0-9]+\\.json$"))' "$sdir/$id.facts" > /dev/null 2>&1; then
     rm -rf "$bdir"

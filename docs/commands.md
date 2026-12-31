@@ -891,7 +891,7 @@ Tests:
 - `concurrency-audit dismiss <pair id> --why <reason>` dismisses a finding. `concurrency-audit restore <pair id>` opens it again.
 - `concurrency-audit verify [<pair id>]` checks landed fixes on the default branch by rescanning the original scan commit and head without candidate caps.
   A missing file, missing symbol, parse error or new ID under the same detector, path and owner gives `Could not verify`. A matching finding gives `Still present`. When the finding is gone, it gives `Verified`.
-- `testaction perf-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Performance** at a pinned commit.
+- `testaction perf-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off] [--profile <name>]` runs **Performance** at a pinned commit.
   It reads only tracked production files in Python, JS/TS, Shell, Go, Rust and SQL. It never runs or times the code. `--area` filters the reported candidates only.
   It finds linear lookups and full copies in loops, database queries and process starts for each item, repeated full reads, limits applied after a full load, and startup work that only one branch uses.
   A candidate needs a costly operation, an input that makes it grow, and no protection such as an index, a batch or a limit.
@@ -903,8 +903,21 @@ Tests:
   `Same result:` reads `a test compares all results and side effects of <function>, with their types, order and errors, before and after the fix`. In place of `<function>`, put the name of the function of the finding in backticks.
   Conveyor rejects a card with other text in either bullet, and the refusal gives the text to use.
   Findings stay under `testactions/perf/findings.json` in the state folder. Use `testaction perf-audit stop <id>` to stop the audit.
+  `--profile <name>` ranks the findings with a profile that you measured. Without it, the audit reads no profile and no test times.
+  The scan always reads the pinned code alone. When the scan has ended, the audit leaves out the candidates that you dismissed or filed, so that the model does not judge them again.
+  Put the file in the `perf/profiles` folder of the state folder (`conveyor.sh state-dir` prints that folder), and give its name there, such as `run.json`. It can be an export of `perf-export`, a V8 `.cpuprofile` file or a `.folded` file of collapsed stacks.
+  A finding becomes **Measured hot** (P1) when all of these are true:
+  - The profile names the commit that the audit pinned. Only a `.json` profile names its commit.
+  - The profile is at most 7 days old, both when the audit starts to run and when you file the card.
+  - The cost belongs to the function of the finding, or to the lines of its site. A cost on a line of another function does not count.
+  - The cost is at least 5% of the profile's total, and at least 100 ms of CPU or wall time, 16 MiB allocated or read, 100 queries or 100 samples. Written bytes have no limit here, so they never make a finding hot.
+
+  Hot findings come first in the audit. The finding keeps its own condition, such as **Repeated work**, and its card gives the measured cost and share, for example `480 ms CPU in this function · 24% of profile`. This is the cost of the function, not the time that a fix saves.
+  A profile that names another commit, or no commit, cannot make a finding hot. If the file of the finding is the same in the other commit, the card shows the cost as context only. If the file changed, or the profile is more than 7 days old, the card says `Profile is out of date`.
+  If the profile is missing, is not valid, is over 64 MiB, is outside the folder (also through a symbolic link), or has a path or function name that the privacy check refuses, the audit runs without it and prints a warning. The warning does not repeat the name.
+  A profile never changes a pair ID or the result of `perf-audit verify`.
 - `perf-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
-  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Repeated work** (P2) and **Startup work** (P2) before **Large input** (P3).
+  files the proposed cards. Each card gets the priority of its finding: **Measured hot** (P1), **Repeated work** (P2), **Startup work** (P2) or **Large input** (P3). With `--batch`, Conveyor groups findings by area, and each batch gets the highest priority of its findings. `--prio` replaces these priorities.
   The text you give with `--edit` must pass the same checks for its finding. If it does not, Conveyor files nothing.
 - `perf-audit dismiss <pair id> --why <reason>` dismisses a finding. `perf-audit restore <pair id>` opens it again.
   A pair ID belongs to the code it was found in. When the code of the site or its loop changes, the next audit can propose it again under a new ID. A change to a comment keeps the ID.
