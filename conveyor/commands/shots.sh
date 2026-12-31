@@ -218,9 +218,9 @@ async function serve(dir, { text, api }) {
       return;
     }
     if (rel === 'data.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(text); return; }
-    if (req.method === 'GET' && rel === 'me' && Object.hasOwn(api, 'api/me')) {
+    if (req.method === 'GET' && (rel === 'me' || rel === 'users') && Object.hasOwn(api, `api/${rel}`)) {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(api['api/me']));
+      res.end(JSON.stringify(api[`api/${rel}`]));
       return;
     }
     if (req.method === 'GET' && (rel === 'terminal' || rel === 'pulse')) {
@@ -296,53 +296,58 @@ const clickFor = (pi) => {
   return Number(m[1]) === pi ? m[2] : '';
 };
 const clickStep = (sel) => `(async () => {
-  const parts = ${JSON.stringify(sel)}.split('>>').map((s) => s.trim());
-  if (parts.length > 2 || parts.some((s) => !s)) throw new Error('invalid SHOTS_CLICK selector');
-  const docOf = () => {
-    if (parts.length === 1) return document;
-    const fr = document.querySelector(parts[0]);
-    return fr && fr.contentDocument?.readyState === 'complete' ? fr.contentDocument : null;
-  };
-  const btnSel = parts[parts.length - 1];
-  const t = Date.now();
-  let doc = null, btn = null;
-  while (Date.now() - t < 10000) {
-    doc = docOf();
-    btn = doc ? doc.querySelector(btnSel) : null;
-    if (btn) break;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  if (!btn) throw new Error('SHOTS_CLICK target not found: ' + ${JSON.stringify(sel)});
-  const prev = new Set(doc.querySelectorAll('iframe'));
-  const noticeEl = doc.getElementById('pulse-notice'), authEl = doc.getElementById('pulse-auth');
-  const noticeWasHidden = !noticeEl || noticeEl.hidden, authWasHidden = !authEl || authEl.hidden;
-  const pulsePane = doc.getElementById('pulse-pane'), pulseWasHidden = !pulsePane || pulsePane.hidden;
-  btn.click();
-  const openedPulse = Boolean(pulsePane && pulseWasHidden && !pulsePane.hidden);
-  const t2 = Date.now();
-  let ready = false;
-  while (Date.now() - t2 < 10000) {
-    const added = [...doc.querySelectorAll('iframe')].filter((f) => !prev.has(f));
-    const notice = doc.getElementById('pulse-notice'), auth = doc.getElementById('pulse-auth');
-    if (notice && !notice.hidden && (openedPulse || noticeWasHidden))
-      return { error: 'Pulse error: ' + (notice.innerText || notice.textContent || 'notice shown').trim() };
-    if (auth && !auth.hidden && (openedPulse || authWasHidden))
-      return { error: 'Pulse auth required: ' + (auth.innerText || auth.textContent || 'sign-in shown').trim() };
-    if (added.length && added.every((f) => {
-      const d = f.contentDocument;
-      return d?.readyState === 'complete' && ((d.querySelector('main')?.innerText || d.body?.innerText || '').trim().length > 0);
-    })) {
-      await added[0].contentDocument.fonts.ready;
-      ready = true;
-      break;
+  const steps = ${JSON.stringify(sel)}.split(';;').map((s) => s.trim());
+  if (steps.some((s) => !s)) throw new Error('invalid SHOTS_CLICK selector');
+  for (let si = 0; si < steps.length; si += 1) {
+    const step = steps[si];
+    const parts = step.split('>>').map((s) => s.trim());
+    if (parts.length > 2 || parts.some((s) => !s)) throw new Error('invalid SHOTS_CLICK selector');
+    const docOf = () => {
+      if (parts.length === 1) return document;
+      const fr = document.querySelector(parts[0]);
+      return fr && fr.contentDocument?.readyState === 'complete' ? fr.contentDocument : null;
+    };
+    const btnSel = parts[parts.length - 1];
+    const t = Date.now();
+    let doc = null, btn = null;
+    while (Date.now() - t < 10000) {
+      doc = docOf();
+      btn = doc ? doc.querySelector(btnSel) : null;
+      if (btn) break;
+      await new Promise((r) => setTimeout(r, 50));
     }
-    if (!openedPulse && !added.length) {
-      ready = true;
-      break;
+    if (!btn) throw new Error('SHOTS_CLICK target not found: ' + step);
+    const prev = new Set(doc.querySelectorAll('iframe'));
+    const noticeEl = doc.getElementById('pulse-notice'), authEl = doc.getElementById('pulse-auth');
+    const noticeWasHidden = !noticeEl || noticeEl.hidden, authWasHidden = !authEl || authEl.hidden;
+    const pulsePane = doc.getElementById('pulse-pane'), pulseWasHidden = !pulsePane || pulsePane.hidden;
+    btn.click();
+    const openedPulse = Boolean(pulsePane && pulseWasHidden && !pulsePane.hidden);
+    const t2 = Date.now();
+    let ready = false;
+    while (Date.now() - t2 < 10000) {
+      const added = [...doc.querySelectorAll('iframe')].filter((f) => !prev.has(f));
+      const notice = doc.getElementById('pulse-notice'), auth = doc.getElementById('pulse-auth');
+      if (notice && !notice.hidden && (openedPulse || noticeWasHidden))
+        return { error: 'Pulse error: ' + (notice.innerText || notice.textContent || 'notice shown').trim() };
+      if (auth && !auth.hidden && (openedPulse || authWasHidden))
+        return { error: 'Pulse auth required: ' + (auth.innerText || auth.textContent || 'sign-in shown').trim() };
+      if (added.length && added.every((f) => {
+        const d = f.contentDocument;
+        return d?.readyState === 'complete' && ((d.querySelector('main')?.innerText || d.body?.innerText || '').trim().length > 0);
+      })) {
+        await added[0].contentDocument.fonts.ready;
+        ready = true;
+        break;
+      }
+      if (!openedPulse && !added.length) {
+        ready = true;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 50));
     }
-    await new Promise((r) => setTimeout(r, 50));
+    if (!ready) return { error: 'SHOTS_CLICK timed out waiting for iframe after ' + step };
   }
-  if (!ready) return { error: 'SHOTS_CLICK timed out waiting for iframe after ' + ${JSON.stringify(sel)} };
   await document.fonts.ready;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   return { height: Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0) };
@@ -351,7 +356,7 @@ async function shoot(b, url, name, width, { wait = false, inert = false, click =
   const { targetId } = await b.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId: s } = await b.send('Target.attachToTarget', { targetId, flatten: true });
   await b.send('Page.enable', {}, s);
-  const failures = new Set(), rows = new Set(), requests = new Map();
+  const failures = new Set(), rows = new Set(), requests = new Map(), inFlight = new Set();
   let broken = false;
   if (wait) {
     const failed = (url, type, why) => {
@@ -360,13 +365,15 @@ async function shoot(b, url, name, width, { wait = false, inert = false, click =
       const at = new URL(url);
       if (type === 'Script' && !['/bundle/limits.js', '/alive.js'].includes(at.pathname)) broken = true;
     };
-    b.on('Network.requestWillBeSent', s, ({ requestId, request }) => requests.set(requestId, request.url));
+    b.on('Network.requestWillBeSent', s, ({ requestId, request }) => { requests.set(requestId, request.url); inFlight.add(requestId); });
+    b.on('Network.loadingFinished', s, ({ requestId }) => inFlight.delete(requestId));
     b.on('Network.responseReceived', s, ({ response, type }) => {
       const at = new URL(response.url);
       if (at.pathname === '/part' && response.status >= 400) rows.add(partKey(at));
       if (response.status >= 400) failed(response.url, type, response.status);
     });
     b.on('Network.loadingFailed', s, ({ requestId, type, errorText }) => {
+      inFlight.delete(requestId);
       if (requests.has(requestId)) failed(requests.get(requestId), type, errorText);
     });
     b.on('Runtime.exceptionThrown', s, ({ exceptionDetails: e }) => {
@@ -419,6 +426,12 @@ async function shoot(b, url, name, width, { wait = false, inert = false, click =
         return broken ? 8 : 7;
       }
       tall = clicked.height;
+      if (wait && click.includes(';;')) {
+        const settleEnd = Date.now() + 5000;
+        while (inFlight.size && Date.now() < settleEnd) await new Promise((r) => setTimeout(r, 25));
+        const sr = await b.send('Runtime.evaluate', { expression: '(async () => { await new Promise((r) => setTimeout(r, 50)); await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0); })()', awaitPromise: true, returnByValue: true }, s);
+        if (!sr.exceptionDetails && Number(sr.result?.value) > 0) tall = sr.result.value;
+      }
     }
   }
   const h = Math.max(1, Math.min(H, Math.ceil(Number(tall) || 1)));

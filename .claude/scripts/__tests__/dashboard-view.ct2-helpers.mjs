@@ -22,6 +22,7 @@ const VOICE_MIC_RULES = read('parts/voice-mic-rules.js');
 const VOICE_MIC = read('parts/voice-mic.js');
 const ACCOUNT_VOICE = read('parts/ct-voice.js');
 const ACCOUNT_REMOTE = read('parts/ct-account-remote.js');
+const ACCOUNT_CONNECTORS = read('parts/ct-connectors.js');
 const ACCOUNT = read('parts/ct-account.js');
 const TOP = read('parts/ct-top.js');
 const TERM_VIEWPORT = read('terminal-viewport.js');
@@ -51,6 +52,7 @@ ${VOICE_MIC_RULES}
 ${VOICE_MIC}
 ${ACCOUNT_VOICE}
 ${ACCOUNT_REMOTE}
+${ACCOUNT_CONNECTORS}
 ${ACCOUNT}
 ${TOP}
 ${TERM_VIEWPORT}

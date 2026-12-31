@@ -362,7 +362,8 @@ function served(file, data, opts, at, api = {}, requireData = true) {
     win.fetch = (url, opt) => {
       let u = null;
       try { u = new URL(String(url), win.location.href); } catch { /* an address that does not parse: a 404 */ }
-      const k = u && u.origin === new URL(HOST).origin ? (u.pathname === '/part' ? partKey(u) : u.pathname.slice(1)) : '';
+      const raw = u && u.origin === new URL(HOST).origin ? (u.pathname === '/part' ? partKey(u) : u.pathname.slice(1)) : '';
+      const k = (raw === 'me' || raw === 'users') && Object.hasOwn(api, `api/${raw}`) ? `api/${raw}` : raw;
       const get = !opt || !opt.method || String(opt.method).toUpperCase() === 'GET';
       const plain = k === MOCKUP_KEY, one = plain && typeof api[k] === 'string', sha = plain ? u.searchParams.get('sha256') || '' : '';
       // A snapshot answers a read only with the reply the host gives it: it holds the source, which the host gives

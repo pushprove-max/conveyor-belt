@@ -1801,7 +1801,7 @@ On the right of the strip:
   the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
   second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. **Turn off
   authenticator codes** also ends a setup that is under way, and the setup goes off the page. An admin also has **Users (Admin)**, **No login on this
-  device**, and **Remote access**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
+  device**, **Remote access**, and **Connectors**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
   **Reset password** or the **Revoke** of one of their devices, needs a second click. A new setup link shows under
   **Add user** and under its user until the user sets a password with it, a newer link for that user replaces it, or
   Account reads a different signed-in account (including a recreated account with the same name). The last admin has no **Make
@@ -1837,7 +1837,22 @@ On the right of the strip:
   and tap **Stop** to finish, or hold for at least 350 ms to talk after permission is granted. The recording bar shows
   live audio levels, the elapsed time against the 2-minute limit, **Insert text**, **Cancel**, and **Retry** (which
   resends the same in-memory clip after a transient error). **Insert text** places editable text at the saved cursor
-  position, dispatches an `input` event so drafts stay in sync, and never sends the message for you.
+  position, dispatches an `input` event so drafts stay in sync, and never sends the message for you. **Connectors**
+  manages outbound-only two-way chat links for **Telegram**, **Slack**, **Discord**, and macOS **iMessage**. Only an
+  admin or this device sees the tab. The Board fetches `GET /api/connectors` when the tab opens. Each provider opens no
+  inbound ports. Select a provider button in the header to view its transport health, status chip (`Off`, `Connecting`,
+  `Pairing`, `Connected`, `Needs wsproto`, `Needs FDA`, `Needs Automation`, `Unavailable`, or `Needs attention`),
+  credentials, paired account, and four permission switches. Saved secrets stay masked and never fill the input box.
+  Leave a secret box blank to keep the saved value, or click **Clear** and **Save settings** to remove it. Click
+  **Generate pairing code** for a 10-minute `/pair` code with a copy button and countdown. Click **Test** to check
+  credentials and send a test message when paired. Click **Revoke** twice to unpair an account and clear pending
+  tokens. Turn each of the four capability switches on or off by itself: **Rich notifications & screenshots** (off
+  sends a minimized link only), **Answer Needs You decisions** (single-use expiring tokens bound to `askedAt` and the
+  paired owner ID), **Belt & Foreman commands** (`status`, `pause`, `resume`, `push`, `file`, `tell foreman`), and
+  **Direct 2-tap approvals** (patch-hash bound approval with a second confirm tap). If `wsproto` is missing for
+  **Slack** or **Discord**, the card tells you to run `/conveyor-belt:setup`. If macOS **Full Disk Access** or
+  Messages **Automation** is missing for **iMessage**, the card lists the System Settings path to grant it. On Linux,
+  the **iMessage** card notes that macOS is required.
 - **Preferences** holds the theme, the density, the time, the date, **Open at start** and **Notifications**. The panels have a fixed
   order and width.
 - **Keys** lists the keys of the page: `1` to `9`, `n` (show or hide the Needs you dock),

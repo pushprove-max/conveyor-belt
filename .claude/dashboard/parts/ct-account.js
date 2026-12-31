@@ -3,12 +3,12 @@
 // security and the palette's entry open it, in the one overlay slot (parts/ct-overlays.js). It reads GET /me and, for
 // an admin, GET /users, and writes with POST /me, POST /users and POST /logout, as the old account page did. Its tabs follow
 // who is logged in (rules.tabsOf): a member has Your account and Voice, and /users is never asked; an admin has Your
-// account, Users (Admin), No login on this device, Remote access and Voice; "this device" (no login, on the machine the
-// Board runs on) has Users first. Make member and Remove are not offered on the last admin and are off on your own row (rules.guardOf).
+// account, Users (Admin), No login on this device, Remote access, Voice and Connectors; "this device" (no login, on
+// the machine the Board runs on) has Users first. Make member and Remove are not offered on the last admin and are off on your own row (rules.guardOf).
 // Each change to another user or to one of their devices acts on a second click (app.twice), never a browser dialog.
 // The first click that turns No login on this device off snaps the switch back on, with a warning. An authenticator
 // setup under way (its QR and code, then its recovery codes) stays as it is while the dialog reads the account again.
-// index.html loads parts/ct-account-remote.js right before this file, and parts/ct-shell.js calls CT_ACCOUNT.start.
+// index.html loads parts/ct-account-remote.js and parts/ct-connectors.js before this file, and parts/ct-shell.js calls CT_ACCOUNT.start.
 (() => {
   'use strict';
   // ---- the rules, with no page ----
@@ -16,12 +16,12 @@
   const USER = /^[A-Za-z0-9._-]{1,40}$/;
   const nameOk = (s) => typeof s === 'string' && USER.test(s);
   // The tabs, [id, title], of the account GET /me gave: an admin's own account first, "this device" (local) with Users
-  // first, Remote access for admins and local, Voice for signed-in users, and any other its own account alone.
+  // first, Remote access and Connectors for admins and local, Voice for signed-in users, and any other its own account alone.
   function tabsOf(me) {
     const m = me && typeof me === 'object' ? me : {};
     if (m.role !== 'admin') return m.role === 'member' ? [['me', 'Your account'], ['voice', 'Voice']] : [['me', 'Your account']];
-    if (m.local === true) return [['users', 'Users'], ['nologin', 'No login on this device'], ['me', 'Your account'], ['remote', 'Remote access'], ['voice', 'Voice']];
-    return [['me', 'Your account'], ['users', 'Users (Admin)'], ['nologin', 'No login on this device'], ['remote', 'Remote access'], ['voice', 'Voice']];
+    if (m.local === true) return [['users', 'Users'], ['nologin', 'No login on this device'], ['me', 'Your account'], ['remote', 'Remote access'], ['voice', 'Voice'], ['connectors', 'Connectors']];
+    return [['me', 'Your account'], ['users', 'Users (Admin)'], ['nologin', 'No login on this device'], ['remote', 'Remote access'], ['voice', 'Voice'], ['connectors', 'Connectors']];
   }
   // The tab shown: want when the account has it, else its first.
   function tabOf(me, want) {
@@ -135,7 +135,7 @@
 
   // ---- the page ----
   const byId = (id) => document.getElementById(id);
-  let app = null, OV = null, remote = null, voice = null;
+  let app = null, OV = null, remote = null, voice = null, connectors = null;
   // What the dialog shows: me (GET /me), list (GET /users, an admin's), tab, err (why the account could not be read),
   // wiz (an authenticator setup under way: {el}, kept over each read), armed (the first click that turned No login on
   // this device off) and links (the setup links given this visit, by user, each {url, exp}: the only copy, and when it
@@ -174,9 +174,11 @@
         });
       } else if (st.tab !== tab) {
         if (voice && st.tab === 'voice' && tab !== 'voice') voice.destroy();
+        if (connectors && st.tab === 'connectors' && tab !== 'connectors') connectors.destroy();
         st.tab = tab; st.armed = false;
         if (remote && tab === 'remote' && !st.remoteLoaded) remote.load();
         else if (voice && tab === 'voice' && !st.voiceLoaded) { st.voiceLoaded = true; voice.load(); }
+        else if (connectors && tab === 'connectors' && !st.connectorsLoaded) { st.connectorsLoaded = true; connectors.load(); }
         else draw();
       }
     };
@@ -252,7 +254,9 @@
         if (st.me && whoOf(me) !== whoOf(st.me)) {
           if (remote) remote.reset();
           if (voice) voice.reset();
+          if (connectors) connectors.reset();
           st.voiceLoaded = false;
+          st.connectorsLoaded = false;
           fbClearAll();
           Object.assign(st, { wiz: null, links: Object.create(null), fresh: null });
         }
@@ -263,6 +267,7 @@
         const active = st.me && !st.err ? tabOf(st.me, st.tab) : '';
         if (remote && active === 'remote' && !st.remoteLoaded) remote.load();
         else if (voice && active === 'voice' && !st.voiceLoaded) { st.voiceLoaded = true; voice.load(); }
+        else if (connectors && active === 'connectors' && !st.connectorsLoaded) { st.connectorsLoaded = true; connectors.load(); }
         else draw();
       });
   }
@@ -317,6 +322,7 @@
     return [tabBar(), { me: paneMe, users: paneUsers, nologin: paneNoLogin,
       remote: () => (remote ? remote.pane() : h('p', 'ct-muted', 'Remote access is unavailable.')),
       voice: () => (voice ? voice.pane() : h('p', 'ct-muted', 'Voice settings are unavailable.')),
+      connectors: () => (connectors ? connectors.pane() : h('p', 'ct-muted', 'Connectors are unavailable.')),
     }[st.tab]()];
   }
   function tabBar() {
@@ -328,9 +334,11 @@
       b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(id === st.tab));
       b.addEventListener('click', () => {
         if (voice && st.tab === 'voice' && id !== 'voice') voice.destroy();
+        if (connectors && st.tab === 'connectors' && id !== 'connectors') connectors.destroy();
         st.tab = id; st.armed = false;
         if (remote && id === 'remote' && !st.remoteLoaded) remote.load();
         else if (voice && id === 'voice' && !st.voiceLoaded) { st.voiceLoaded = true; voice.load(); }
+        else if (connectors && id === 'connectors' && !st.connectorsLoaded) { st.connectorsLoaded = true; connectors.load(); }
         else draw();
       });
       bar.append(b);
@@ -735,7 +743,9 @@
   function open(from = null, tab = null) {
     if (remote) remote.reset();
     if (voice) voice.reset();
+    if (connectors) connectors.reset();
     st.voiceLoaded = false;
+    st.connectorsLoaded = false;
     st.tab = tab; st.armed = false; st.read = false; st.opened += 1;
     draw();
     OV.dialog(byId('account'), 'modal', null, from);
@@ -751,11 +761,17 @@
     voice = window.CT_ACCOUNT_VOICE ? window.CT_ACCOUNT_VOICE.create({
       st, app, OV, h, btn, card, labelled, field, draw, fbStart, fbApi,
     }) : null;
+    connectors = window.CT_CONNECTORS ? window.CT_CONNECTORS.create({
+      st, app, OV, rules, h, btn, twice, labelled, field, say, at, sentAs, draw, fbStart, fbApi,
+    }) : null;
     if (app.zoneError) OV.toast(app.zoneError, 'bad');
     const dlg = byId('account');
-    if (dlg && voice && typeof window.MutationObserver === 'function') {
+    if (dlg && (voice || connectors) && typeof window.MutationObserver === 'function') {
       const obs = new window.MutationObserver(() => {
-        if (dlg.hidden) voice.destroy();
+        if (dlg.hidden) {
+          if (voice) voice.destroy();
+          if (connectors) connectors.destroy();
+        }
       });
       obs.observe(dlg, { attributes: true, attributeFilter: ['hidden'] });
     }
