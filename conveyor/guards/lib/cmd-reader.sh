@@ -22,6 +22,7 @@
 # cmd_read <command> shells prints NUL-separated <cwd>\0<body>\0 pairs for heredoc and written-script bodies run by a shell.
 
 . "${BASH_SOURCE[0]%/*}/strip-quoted.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/cmd-reader-scan.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cmd-reader-analyze.sh" || return 1
 
 # Process calls in a non-shell interpreter's code record.
@@ -145,191 +146,6 @@ sub norm_path {
   return $abs . join("/", @out);
 }
 
-sub decode_ansi {
-  my ($s) = @_;
-  $s =~ s{\\(?:
-    (a) | (b) | ([eE]) | (f) | (n) | (r) | (t) | (v) | (\\) | (\x27) | (") | (\?)
-    | ([0-7]{1,3})
-    | x([0-9A-Fa-f]{1,2})
-    | u([0-9A-Fa-f]{1,4})
-    | U([0-9A-Fa-f]{1,8})
-    | c(.)
-  )}{
-    defined $1  ? "\a" :
-    defined $2  ? "\b" :
-    defined $3  ? "\e" :
-    defined $4  ? "\f" :
-    defined $5  ? "\n" :
-    defined $6  ? "\r" :
-    defined $7  ? "\t" :
-    defined $8  ? "\x0b" :
-    defined $9  ? "\\" :
-    defined $10 ? "\x27" :
-    defined $11 ? "\"" :
-    defined $12 ? "?" :
-    defined $13 ? chr(oct($13) & 0xff) :
-    defined $14 ? chr(hex($14)) :
-    defined $15 ? do { my $v = hex($15); $v < 128 ? chr($v) : do { my $u = ""; utf8::encode($u = chr($v)); $u } } :
-    defined $16 ? do { my $v = hex($16); $v < 128 ? chr($v) : do { my $u = ""; utf8::encode($u = chr($v)); $u } } :
-    chr(ord(uc($17)) ^ 0x40)
-  }gxe;
-  return $s;
-}
-
-sub find_matching_paren {
-  my ($t, $start) = @_;
-  my $len = length($t);
-  my $depth = 1;
-  my @cases;
-  my $mode = "code";
-  my $prev = "";
-  my @hd;
-  my $read_hd = sub {
-    my ($pos) = @_;
-    while (@hd) {
-      my $h = shift @hd;
-      while ($pos < $len) {
-        my $nl = index($t, "\n", $pos);
-        my $line = ($nl >= 0) ? substr($t, $pos, $nl - $pos) : substr($t, $pos);
-        my $cmp = $line;
-        $cmp =~ s/^\t+// if $h->{dash};
-        $pos = ($nl >= 0) ? $nl + 1 : $len;
-        last if $cmp eq $h->{tag};
-      }
-    }
-    return $pos;
-  };
-  for (my $i = $start; $i < $len; $i++) {
-    my $c = substr($t, $i, 1);
-    my $n = ($i + 1 < $len) ? substr($t, $i + 1, 1) : "";
-    if ($mode eq "sq") {
-      $mode = "code" if $c eq "\x27";
-    } elsif ($mode eq "asq") {
-      if ($c eq "\\") { $i++; next }
-      $mode = "code" if $c eq "\x27";
-    } elsif ($mode eq "dq") {
-      if ($c eq "\\") { $i++; next }
-      elsif ($c eq "\"") { $mode = "code" }
-      elsif ($c eq "\$" && $n eq "(") {
-        my $e = find_matching_paren($t, $i + 2);
-        return undef unless defined $e;
-        $i = $e;
-      } elsif ($c eq "`") {
-        my $e = find_matching_bt($t, $i + 1, 1);
-        return undef unless defined $e;
-        $i = $e;
-      }
-    } elsif ($mode eq "comment") {
-      if ($c eq "\n") {
-        $mode = "code";
-        $i = $read_hd->($i + 1) - 1 if @hd;
-      }
-    } else {
-      if ($c eq "\\") { $i++; $prev = $n; next }
-      elsif ($c eq "\x27") { $mode = "sq" }
-      elsif ($c eq "\"") { $mode = "dq" }
-      elsif ($c eq "\$" && $n eq "\x27") { $mode = "asq"; $i++ }
-      elsif ($c eq "\$" && $n eq "(") { $depth++; $i++ }
-      elsif ($c eq "#" && $comment_prev{$prev}) { $mode = "comment" }
-      elsif ($c eq "`") {
-        my $e = find_matching_bt($t, $i + 1, 0);
-        return undef unless defined $e;
-        $i = $e;
-      } elsif ($c eq "<" && $n eq "<" && substr($t, $i + 2, 1) ne "<") {
-        my $j = $i + 2;
-        my $dash = 0;
-        if ($j < $len && substr($t, $j, 1) eq "-") { $dash = 1; $j++ }
-        while ($j < $len && (substr($t, $j, 1) eq " " || substr($t, $j, 1) eq "\t")) { $j++ }
-        my $tag = "";
-        while ($j < $len) {
-          my $ch = substr($t, $j, 1);
-          last if $ch =~ /^[ \t\n;|&()<>]$/;
-          $tag .= $ch unless $ch eq "\x27" || $ch eq "\"" || $ch eq "\\";
-          $j++;
-        }
-        push @hd, { tag => $tag, dash => $dash } if $tag ne "";
-        $i = $j - 1;
-      } elsif ($c eq "\n" && @hd) {
-        $i = $read_hd->($i + 1) - 1;
-      } elsif ($c eq "c" && substr($t, $i, 5) =~ /^case\s/
-               && substr($t, $start, $i - $start) =~ /(?:^|[\n;|&(])[ \t]*(?:(?:$keyword|\{)[ \t]+)*\z/) {
-        push @cases, $depth;
-      } elsif (@cases && $c eq "e" && $prev =~ /[\s;]/ && substr($t, $i, 5) =~ /^esac\b/) {
-        pop @cases;
-      } elsif ($c eq "(") { $depth++ }
-      elsif ($c eq ")") {
-        # A case pattern can end in ) without an opening (.
-        next if @cases && $cases[-1] == $depth;
-        $depth--;
-        return $i if $depth == 0;
-      }
-    }
-    $prev = $c;
-  }
-  return undef;
-}
-
-sub find_matching_bt {
-  my ($t, $start, $in_dq) = @_;
-  my $len = length($t);
-  for (my $i = $start; $i < $len; $i++) {
-    my $c = substr($t, $i, 1);
-    if ($c eq "\\") { $i++; next }
-    return $i if $c eq "`";
-  }
-  return undef;
-}
-
-sub unescape_bt {
-  my ($s, $in_dq) = @_;
-  if ($in_dq) {
-    $s =~ s/\\([\\\$`"])/$1/g;
-  } else {
-    $s =~ s/\\([\\\$`])/$1/g;
-  }
-  return $s;
-}
-
-sub scan_heredoc_body {
-  my ($body, $depth, $line_no) = @_;
-  my $len = length($body);
-  my @subs;
-  for (my $i = 0; $i < $len; $i++) {
-    my $c = substr($body, $i, 1);
-    my $n = ($i + 1 < $len) ? substr($body, $i + 1, 1) : "";
-    if ($c eq "\\") {
-      if ($n eq "\$" || $n eq "`" || $n eq "\\" || $n eq "\n") { $i++ }
-      next;
-    }
-    if ($c eq "\$" && $n eq "(") {
-      if (($i + 2) < $len && substr($body, $i + 2, 1) eq "(") {
-        my $ae = arith_end($body, $i + 1);
-        if (defined $ae) {
-          push @subs, scan_heredoc_body(substr($body, $i + 3, $ae - $i - 4), $depth + 1, $line_no);
-          $i = $ae;
-          next;
-        }
-      }
-      my $e = find_matching_paren($body, $i + 2);
-      if (!defined $e) {
-        emit("raw", "unclosed command substitution at line $line_no", substr($body, $i));
-        last;
-      }
-      push @subs, substr($body, $i + 2, $e - $i - 2);
-      $i = $e;
-    } elsif ($c eq "`") {
-      my $e = find_matching_bt($body, $i + 1, 1);
-      if (!defined $e) {
-        emit("raw", "unclosed backtick substitution at line $line_no", substr($body, $i));
-        last;
-      }
-      push @subs, unescape_bt(substr($body, $i + 1, $e - $i - 1), 1);
-      $i = $e;
-    }
-  }
-  return @subs;
-}
-
 # Parse shell text into a list of pipeline hashes:
 #   { cmds => [ { argv => [...], out_files => [...], heredocs => [...],
 #                 herestrings => [...], subs => [...], arg_subs => [...] }, ... ] }
@@ -350,12 +166,13 @@ sub parse_shell {
   my $case_depth = 0;
   my $expect_in = 0;
   my $pipe_cond = 0;
+  my $after_pipe = 0;
   my $in_loop_cond = 0;
   my @pending_loops;
 
   my $new_cmd = sub {
     return { argv => [], in_files => [], out_files => [], heredocs => [], herestrings => [],
-             subs => [], arg_subs => [], arg_assign => [], kw_lead => 1,
+             subs => [], arg_subs => [], arg_assign => [], kw_lead => 1, time_state => 0,
              skip_redir => 0, is_out_redir => 0, is_herestr => 0,
              is_for_hdr => 0, is_loop_var => 0 };
   };
@@ -363,12 +180,18 @@ sub parse_shell {
 
   my $open_group = sub {
     my ($end) = @_;
-    push @groups, [$end, scalar @pipelines, [@cur_pipe], $pipe_cond];
+    push @groups, [$end, scalar @pipelines, [@cur_pipe], $pipe_cond, $after_pipe];
     @cur_pipe = ();
     $pipe_cond = 0;
+    $after_pipe = 0;
+  };
+  my $cmd_has_content = sub {
+    return $cur_cmd->{group} || @{$cur_cmd->{argv}} || @{$cur_cmd->{heredocs}} ||
+           @{$cur_cmd->{subs}} || @{$cur_cmd->{in_files}} || @{$cur_cmd->{out_files}} ||
+           @{$cur_cmd->{herestrings}};
   };
   my $finish_cmd = sub {
-    if ($cur_cmd->{group} || @{$cur_cmd->{argv}} || @{$cur_cmd->{heredocs}} || @{$cur_cmd->{subs}} || @{$cur_cmd->{out_files}} || @{$cur_cmd->{herestrings}}) {
+    if ($cmd_has_content->()) {
       push @cur_pipe, $cur_cmd;
     }
     $cur_cmd = $new_cmd->();
@@ -376,7 +199,7 @@ sub parse_shell {
   my $close_group = sub {
     my ($end) = @_;
     return unless @groups && $groups[-1][0] eq $end;
-    my (undef, $start, $outer, $outer_cond) = @{pop @groups};
+    my (undef, $start, $outer, $outer_cond, $outer_after_pipe) = @{pop @groups};
     my @body = splice @pipelines, $start;
     # An empty case arm can still have substitutions in the selector or pattern.
     $finish_cmd->();
@@ -384,6 +207,7 @@ sub parse_shell {
     $cur_cmd->{group} = \@body;
     @cur_pipe = @$outer;
     $pipe_cond = $outer_cond;
+    $after_pipe = $outer_after_pipe;
   };
 
   my $line_no = $line_off;
@@ -397,6 +221,16 @@ sub parse_shell {
   my $reset_word = sub {
     $word = ""; $have_word = 0; $word_quoted = 0; $word_arg_subs = [];
     $word_assign = ""; $word_rhs_sq = 0; $word_rhs_dq_prefix = 0;
+  };
+  my $clear_time_prefix = sub {
+    @{$cur_cmd->{argv}} = (); @{$cur_cmd->{arg_subs}} = (); @{$cur_cmd->{arg_assign}} = ();
+  };
+  my $mark_redir = sub {
+    # Redirections preserve the reserved-word timespec prefix before a simple assignment,
+    # while ending kw_lead so a following word like `case` is parsed as a command name.
+    $clear_time_prefix->() if $cur_cmd->{time_state};
+    $cur_cmd->{time_state} = 0;
+    $cur_cmd->{kw_lead} = 0;
   };
 
   my $flush_word = sub {
@@ -427,13 +261,25 @@ sub parse_shell {
       $function_name = 0;
       return;
     }
-    my $args = $cur_cmd->{argv};
-    if (!$quoted && $w eq "{" && @$args && $args->[0] eq "time" &&
-        (@$args == 1 || (@$args == 2 && $args->[1] eq "-p"))) {
-      $cur_cmd = $new_cmd->();
+    # A timespec (time [-p] [--]) applies only in reserved-word position with unquoted tokens,
+    # not after a pipe (| or |&, even when the left side is only a redirection), and with no
+    # redirections before or within it.
+    my $next_ts = 0;
+    if ($cur_cmd->{time_state}) {
+      my $ts = $cur_cmd->{time_state};
+      if (!$after_pipe && !$quoted && (($ts == 1 && $w eq "-p") || ($ts < 3 && $w eq "--"))) {
+        $next_ts = $w eq "-p" ? 2 : 3;
+      } elsif (!$after_pipe && ($assign eq "ok" || $assign =~ /^taint:/ ||
+          (!$quoted && $w =~ /^(?:\{|for|select|while|until|if|case|!|function|time)\z/))) {
+        $clear_time_prefix->();
+        $cur_cmd->{kw_lead} = 1;
+      }
+      $cur_cmd->{time_state} = 0;
     }
-    if ($cur_cmd->{kw_lead} && !$quoted) {
-      if ($w eq "function") {
+    if (!$next_ts && $cur_cmd->{kw_lead} && !$quoted) {
+      if ($w eq "time" && !$after_pipe) {
+        $next_ts = 1;
+      } elsif ($w eq "function") {
         $function_name = 1;
         return;
       }
@@ -452,6 +298,7 @@ sub parse_shell {
       if ($w eq "while" || $w eq "until") {
         push @pending_loops, 1;
         $in_loop_cond++;
+        $after_pipe = 0;
         return;
       }
       if ($w eq "for" || $w eq "select") {
@@ -480,6 +327,7 @@ sub parse_shell {
       }
     }
     $cur_cmd->{kw_lead} = 0;
+    $cur_cmd->{time_state} = $next_ts;
 
     if ($expect_in && !$quoted && $w eq "in") {
       $expect_in = 0;
@@ -510,7 +358,10 @@ sub parse_shell {
     my ($is_pipe, $bg, $sets_cond) = @_;
     $flush_word->();
     $finish_cmd->();
-    if (!$is_pipe) {
+    if ($is_pipe) {
+      $after_pipe = 1;
+    } else {
+      $after_pipe = 0;
       if (@cur_pipe) {
         push @pipelines, { cmds => [@cur_pipe], cond => ($pipe_cond || $in_loop_cond > 0 ? 1 : 0), bg => $bg || 0 };
         @cur_pipe = ();
@@ -519,6 +370,10 @@ sub parse_shell {
         $pipe_cond = 1;
       }
     }
+  };
+  my $end_line = sub {
+    # A newline right after | or |& continues the pipeline in bash.
+    $end_cmd->(0) unless $after_pipe && $cur_cmd->{kw_lead} && !$have_word && !$cmd_has_content->();
   };
 
   my @hd_queue;
@@ -533,7 +388,7 @@ sub parse_shell {
     if ($mode eq "comment") {
       if ($c eq "\n") {
         $mode = "code";
-        $end_cmd->(0);
+        $end_line->();
         $line_no++;
         $i = read_heredocs($text, $i + 1, \@hd_queue, \$line_no, $depth) - 1 if @hd_queue;
         $prev = "\n";
@@ -627,6 +482,7 @@ sub parse_shell {
     if ($c eq "\\") {
       if ($n eq "\n") { $line_no++; $i++; next }
       $have_word = 1;
+      $word_quoted = 1;
       if ($word_assign eq "") { $word_assign = "no" }
       elsif ($word_assign eq "ok") { $word_rhs_sq = 1 }
       if ($i + 1 < $len) { $word .= $n; $i++; $prev = $n }
@@ -715,6 +571,8 @@ sub parse_shell {
         $have_word = 1;
         push @$word_arg_subs, $sub_obj;
         $word .= $raw_sub;
+      } else {
+        $mark_redir->();
       }
       $line_no += ($inner =~ tr/\n//);
       $i = $e;
@@ -749,7 +607,7 @@ sub parse_shell {
     }
 
     if ($c eq "\n") {
-      $end_cmd->(0);
+      $end_line->();
       $line_no++;
       $i = read_heredocs($text, $i + 1, \@hd_queue, \$line_no, $depth) - 1 if @hd_queue;
       $prev = "\n";
@@ -765,6 +623,7 @@ sub parse_shell {
       }
       if ($c eq "&" && $n eq ">") {
         $flush_word->();
+        $mark_redir->();
         my $skip = ($i + 2 < $len && substr($text, $i + 2, 1) eq ">") ? 2 : 1;
         $cur_cmd->{skip_redir} = 1;
         $cur_cmd->{is_out_redir} = 1;
@@ -845,6 +704,7 @@ sub parse_shell {
         # Here-string <<<
         $flush_word->() if $have_word && ($word_quoted || $word !~ /^[0-9]*$/);
         $reset_word->();
+        $mark_redir->();
         $cur_cmd->{skip_redir} = 1;
         $cur_cmd->{is_herestr} = 1;
         $i += 2;
@@ -861,6 +721,7 @@ sub parse_shell {
       # Heredoc opener
       $flush_word->() if $have_word && ($word_quoted || $word !~ /^[0-9]*$/);
       $reset_word->();
+      $mark_redir->();
       if (substr($text, $i, 120) !~ $plain_end_re) {
         my $nl = index($text, "\n", $i);
         my $snip = substr($text, $i, ($nl >= 0 ? $nl - $i : 40));
@@ -893,6 +754,7 @@ sub parse_shell {
         $flush_word->();
       }
       $reset_word->();
+      $mark_redir->();
       my $op_end = $i;
       if ($c eq ">" && ($n eq ">" || $n eq "|" || $n eq "&")) { $op_end = $i + 1 }
       elsif ($c eq "<" && ($n eq ">" || $n eq "&")) { $op_end = $i + 1 }
@@ -983,5 +845,5 @@ sub read_heredocs {
 '
 
 cmd_read() {
-  printf '%s' "$1" | perl -e "${_SHELL_LEX_PL}${_CMD_READER_PL}${_CMD_READER_ANALYZE_PL}" -- "${2-}" "${3-}"
+  printf '%s' "$1" | perl -e "${_SHELL_LEX_PL}${_CMD_READER_PL}${_CMD_READER_SCAN_PL}${_CMD_READER_ANALYZE_PL}" -- "${2-}" "${3-}"
 }

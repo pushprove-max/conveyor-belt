@@ -335,33 +335,42 @@ sub analyze_argv {
       $VAR_TAINT{PWD} = 1;
     } elsif ($head =~ /^(?:eval|source|\.)$/) {
       $TAINT_ALL = 1;
-    } elsif ($head =~ /^(?:export|declare|typeset|local|readonly|unset|read|mapfile|readarray|getopts)$/) {
-      my $is_nameref_cmd = $head =~ /^(?:declare|typeset|local)$/;
-      my $ended = 0;
-      for my $a (@rest) {
-        if (!$ended && $a eq "--") { $ended = 1; next }
-        if (!$ended && $a =~ /^-/) {
-          $TAINT_ALL = 1 if $is_nameref_cmd && $a =~ /^-[A-Za-z]*n/;
-          taint_var($1) if $head eq "read" && $a =~ /^-[A-Za-z]*a([A-Za-z_][A-Za-z0-9_]*)/;
-          next;
+    } elsif ($head =~ /^(?:export|declare|typeset|local|readonly|unset|read|mapfile|readarray|getopts|printf)$/) {
+      my $exp_re = qr/[\$`*?\[{}~]/;
+      my $safe_var_re = qr/^([A-Za-z_][A-Za-z0-9_]*)(?:\[([0-9]+)\])?\z/;
+      my $safe_assign_re = qr/^([A-Za-z_][A-Za-z0-9_]*)(?:\[([0-9]+)\])?\+?=(.*)\z/s;
+      if ($head eq "printf") {
+        for (my $i = 0; $i < @rest; $i++) {
+          last if $rest[$i] eq "--";
+          if ($rest[$i] eq "-v" || $rest[$i] =~ /^-v(.+)/s) {
+            my $vn = $rest[$i] eq "-v" ? ($rest[++$i] // "") : $1;
+            if ($vn =~ $safe_var_re) {
+              taint_var($1);
+            } else { $TAINT_ALL = 1 }
+            next;
+          }
+          if ($rest[$i] =~ $exp_re) { $TAINT_ALL = 1; last }
+          last unless $rest[$i] =~ /^-/;
         }
-        if ($a =~ /^([A-Za-z_][A-Za-z0-9_]*)(?:[+=]|\[|\z)/) {
-          taint_var($1);
-        } elsif ($a =~ /[\$`*?\[{}]/) {
-          $TAINT_ALL = 1;
-        }
-      }
-    } elsif ($head eq "printf") {
-      for (my $i = 0; $i < @rest; $i++) {
-        last if $rest[$i] eq "--";
-        if ($rest[$i] eq "-v" || $rest[$i] =~ /^-v(.+)/s) {
-          my $vn = $rest[$i] eq "-v" ? ($rest[++$i] // "") : $1;
-          if ($vn =~ /^([A-Za-z_][A-Za-z0-9_]*)(?:\[|\z)/) {
+      } else {
+        my $is_assign_cmd = $head =~ /^(?:export|declare|typeset|local|readonly)$/;
+        my $is_nameref_cmd = $head =~ /^(?:declare|typeset|local)$/;
+        my $ended = 0;
+        for my $a (@rest) {
+          if (!$ended && $a eq "--") { $ended = 1; next }
+          if (!$ended && $a =~ /^-/) {
+            $TAINT_ALL = 1 if ($is_nameref_cmd && $a =~ /^-[A-Za-z]*n/) || $a =~ $exp_re;
+            taint_var($1) if $head eq "read" && $a =~ /^-[A-Za-z]*a([A-Za-z_][A-Za-z0-9_]*)/;
+            next;
+          }
+          if ($a =~ $safe_var_re) {
             taint_var($1);
-          } else { $TAINT_ALL = 1 }
-          next;
+          } elsif ($is_assign_cmd && $a =~ $safe_assign_re && $3 !~ $exp_re) {
+            taint_var($1);
+          } elsif ($a =~ $exp_re) {
+            $TAINT_ALL = 1;
+          }
         }
-        last unless $rest[$i] =~ /^-/;
       }
     }
   }

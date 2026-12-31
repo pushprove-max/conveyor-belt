@@ -48,6 +48,8 @@ t_agyhookslink() {
   # Bug (#4689): namesHooks refused every path containing ~, $ or a glob with .agents, blocking ~/.agents/skills and
   # $WS/.agents/mcp_config.json when WS pointed to another folder; resolved paths must still refuse the session's own
   # .agents/hooks.json (plain, via $PWD, via a command variable, or through a link) and any unread or unsafe variable.
+  # Bug (review follow-up #4689 F1): expanded option flags (including ~), non-digit array subscripts (e.g. A[WS=1]), and trailing expansions after NAME[/NAME= in declare/typeset/local/export/read/unset and printf skipped tainting.
+  # Bug (review follow-up #4689 F2): time/-p/-- reset $cur_cmd only before {, dropping redirects/subs, missing keywords/!/assignments, leaving time/-p/-- in argv before redirected assignments (E7), or matching quoted/piped/redirected time (including after fd dups or empty redirects) as a reserved word.
   local rows=() wants=() ans i
   while IFS=$'\t' read -r mode c want; do
     [ "$mode" = builder ] && mode=$s
@@ -111,11 +113,36 @@ builder	{"name":"run_command","args":{"CommandLine":"REPLY=$o/other; read <<< \\
 builder	{"name":"run_command","args":{"CommandLine":"MAPFILE=$o/other; mapfile -t <<< \\"$w\\"; rm \\"\$MAPFILE/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"OPTARG=$o/other; getopts x: o -x \\"$w\\"; rm \\"\$OPTARG/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; declare -n R=WS; R=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; declare -\${X:-n} R=WS; R=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; typeset -n R=WS; R=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; typeset -\${X:-n} R=WS; R=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; local -n R=WS; R=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; local -\${X:-n} R=WS; R=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; read -aWS <<< \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; read -a\${X:-WS} <<< \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; printf -v X -v WS '%s' \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; printf -vX -v WS '%s' \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; printf -v X -\${Y:-v} WS '%s' \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; printf -vX -\${Y:-v} WS '%s' \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; printf \\"\${Y:--v}\\" WS '%s' \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; printf '%s' \\"\$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; printf -- \\"\${Y:--v}\\" WS '%s' \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"HOME=-v; WS=$o/other; printf ~ WS '%s' \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"HOME=-n; WS=$o/other; declare ~ R=WS; R=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"HOME=-aWS; WS=$o/other; read ~ <<< \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; X=' -v WS'; printf -vA[0]\$X '%s' \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; X=' -v WS'; printf -v A[0]\$X '%s' \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; X=' WS'; read A[0]\$X <<< \\"1 \$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; X=\\" WS=\$w\\"; declare A[0]\$X; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; X=\\" WS=\$w\\"; declare \\"A\\"=\$X; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; X=\\" WS=\$w\\"; export A+1\$X; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; X=' WS'; unset A[0]\$X; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; printf -v A[0] '%s' \\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; declare A[0]=1; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; declare A[WS=1]=1; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; printf -v 'A[WS=1]' '%s' x; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; read 'A[WS=1]' <<< 1; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; unset 'A[WS=1]'; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other:.agents; IFS+=:; rm \$WS/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other:.agents; IFS[0]=:; rm \$WS/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other:.agents; for IFS in :; do :; done; rm \$WS/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
@@ -141,6 +168,56 @@ builder	{"name":"run_command","args":{"CommandLine":"WS=~/\\"\\"other; mkdir -p 
 builder	{"name":"run_command","args":{"CommandLine":"WS=\\"\\"\$HOME/other; mkdir -p \\"\$WS/.agents\\""}}	{"decision":"auto_approve"}
 builder	{"name":"run_command","args":{"CommandLine":"while for x in 1; do break 2; done; WS=$o/other; do true; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 builder	{"name":"run_command","args":{"CommandLine":"until select x in 1; do break 2; done; WS=$o/other; do true; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"while time for x in 1; do break 2; done; WS=$o/other; do true; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"while time -p -- ! for x in 1; do break 2; done; WS=$o/other; do true; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time for WS in \\"$w\\"; do :; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time -p select WS in \\"$w\\"; do break; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time -- for WS in \\"$w\\"; do :; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time while WS=$w; do break; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time until WS=$w; do break; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time if false; then WS=$o/other; fi; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time case a in b) WS=$o/other ;; esac; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time time for WS in \\"$w\\"; do :; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time function f { WS=$w; }; f; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"> .agents/hooks.json time !"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time > .agents/hooks.json !"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time < .agents/hooks.json !"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time <<< \\"\$(rm .agents/hooks.json)\\" !"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time -p WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time -- WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time -p -- WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time WS=\\"$w\\"; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time > /dev/null WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time 2>&1 WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time -p > /dev/null WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time -- < /dev/null WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time <<< x WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time &>/dev/null WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other:.agents; time 2>&1 IFS=:; rm \$WS/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; time -p>/dev/null WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"WS=$o/other; \\"time\\" > /dev/null WS=$w; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"auto_approve"}
+builder	{"name":"run_command","args":{"CommandLine":"\\"time\\" case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"'time' case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"\\\\time case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time \\"-p\\" case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time \\\\-p case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time \\"--\\" case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time \\\\-- case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time > /dev/null case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time 2>&1 case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time >(cat) case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"> /dev/null time case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"true | time case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"2>&1 | time case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"2>&1 |& time case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"> \\"\\" | time case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"2>&1 |\\ntime case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"2>&1 | # c\\ntime case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"true | while time for x in 1; do break 2; done; WS=$o/other; do true; done; rm \\"\$WS/.agents/hooks.json\\""}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time time \\"-p\\" case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time -p -p case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name":"run_command","args":{"CommandLine":"time -- -p case in; rm .agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 research	{"name":"run_command","args":{"CommandLine":"ls -la ~/.agents/skills"}}	{"decision":"auto_approve"}
 research	{"name":"run_command","args":{"CommandLine":"WS=$o/other; mkdir -p \\"\$WS/.agents\\"; cp a.json \\"\$WS/.agents/mcp_config.json\\""}}	{"decision":"auto_approve"}
 research	{"name":"run_command","args":{"CommandLine":"rm \$X/.agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
