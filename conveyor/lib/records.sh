@@ -147,7 +147,7 @@ stdb() {
   [ -d "${CODE:-}" ] || CODE=$HERE # the card's copy, removed by its closing line written in a subshell (codeoff())
   [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc state "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
-    case $2 in lines|issue|tail) t=${3:-} ;; failedtests|pushes) t='cards retried' ;; retriedcard) t=retried ;; samples|limit|declined) t=$2 ;; pickhist|hascard|pickcard|splitparts|landedrefs) t='' ;; *) t=cards ;; esac
+    case $2 in lines|issue|tail) t=${3:-} ;; failedtests|pushes) t='cards retried' ;; retriedcard) t=retried ;; samples|limit|declined) t=$2 ;; pickhist|hascard|pickcard|splitparts|usdsplits|issue0picked|landedrefs) t='' ;; *) t=cards ;; esac
     for t in $t; do
       [[ $t =~ ^(cards|retried|declined|samples|limit)$ ]] || { k=''; break; }
       k+=$(p_filekey "${STATE%/*}/$t.jsonl" || echo "none ${STATE%/*}/$t.jsonl")$'\n'

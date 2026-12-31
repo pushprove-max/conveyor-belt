@@ -312,14 +312,11 @@ fupickfields() { # <cards rec json> <index>
 # The issue, its split parts (to a fixed point), and its descendant local review follow-up cards (from TACARDS and
 # picked lines of issue 0 so entries trimmed from TACARDS still count), including previous attempts (.was[]).
 usdparts() { # <issue>
-  local cards='[]' issues="[$1]" more='' new=''
-  local -a args=()
+  local cards='[]' issues="[$1]" more='' new='' live=''
   while :; do
-    mapfile -t args < <(jq -rn --argjson n "$issues" '$n | map("issue", "cards", tostring, "--", "issue", "retried", tostring, "--") | .[:-1][]') || return 1
     # The split line still names a part whose queue entry is gone (partrestore()).
-    more=$({ endedrecs && stdb ask "${args[@]}"; } | jq -cn --argjson cur "$issues" --argjson cards "$cards" --arg repo "$REPO" '
-      [inputs | select(.issue | IN($cur[])) | '"$USDSPLIT"' | .[.step]] |
-      {cards: ($cards + [.[] | .cards[]? | strings] | unique), issues: ($cur + [.[] | .filed[]? | numbers] | unique)}') || return 1
+    more=$(stdb ask usdsplits "$REPO" "$issues" | jq -cn --argjson cur "$issues" --argjson cards "$cards" '
+      [inputs] | {cards: ($cards + [.[] | .cards[] | strings] | unique), issues: ($cur + [.[] | .filed[] | numbers] | unique)}') || return 1
     cards=$(jq -c .cards <<<"$more") || return 1
     new=$(jq -c .issues <<<"$more") || return 1
     [ "$new" != "$issues" ] || break
@@ -330,8 +327,16 @@ usdparts() { # <issue>
       | select((.parent | numbers | IN($iss[])) and ((.label // "") == "Split part of #\(.parent)" or ((.label // "") | strings | startswith("Review follow-up of "))))
       | .id, .card, (.was // [])[] | strings] | unique' "$TACARDS") || return 1
   fi
-  cards=$({ endedrecs && stdb ask issue cards 0 -- issue retried 0; } | jq -cn --argjson iss "$issues" --argjson cards "$cards" --arg repo "$REPO" '
-    $cards + [inputs | objects | select(.issue == 0 and .step == "picked" and .repo == $repo and (((.rootIssue // .parent) | numbers) | IN($iss[]))) | .card | strings] | unique') || return 1
+  # Both reads under the lock that moveout() and archwrite() move lines under. Bug: a retry between them moved an
+  # archived pick to the retried file, and neither read held it.
+  {
+    flock -s 5 && live=$(stdb ask issue0picked "$REPO" "$issues") || return 1
+    # The pick index keeps no parent of an archived pick, so the ended list is read here, once. awk leaves jq few lines.
+    cards=$(endedrecs | LC_ALL=C awk '/"issue"[ \t]*:[ \t]*0[ \t]*[,}]/ && /"step"[ \t]*:[ \t]*"picked"/' \
+      | jq -cn --argjson iss "$issues" --argjson cards "$cards" --argjson live "$live" --arg repo "$REPO" '
+      $cards + $live + [inputs | objects | select(.issue == 0 and .step == "picked" and .repo == $repo
+        and (if (.rootIssue | type) == "number" then .rootIssue else .parent end | numbers | IN($iss[]))) | .card | strings] | unique') || return 1
+  } 5>>"$STATE.checked.lock" || return 1
   jq -cn --argjson c "$cards" --argjson i "$issues" '{cards: $c, issues: $i}'
 }
 # For `retry <issue> --usd <dollars>` once <issue> (or its split slices) has landed: finds unlanded, un-shut local

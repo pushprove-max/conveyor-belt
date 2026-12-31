@@ -74,6 +74,12 @@ Questions (cards is the card records, retried the lines `retry` took out of them
   pickcard <source> <card>  JSON list of pickhist row fields for <card> in <source> (retried or ended), [] when absent
   splitparts <parent>       JSON values of split-part issue numbers and card IDs for <parent> across ended, retried,
                             and cards
+  usdsplits <repo> <issues_json>
+                            a JSON line {filed, cards} of each split or grown line in <repo> with the result split, of
+                            the issues in the JSON array <issues_json>, across ended, retried, and cards
+  issue0picked <repo> <issues_json>
+                            JSON list of the card IDs of the picked lines of issue 0 in <repo>, of cards and retried,
+                            whose rootIssue (parent when that is no number) is in the JSON array <issues_json>
   landedrefs <refs_json>    compact landed JSON lines ({card, issue, sha, time, step}) matching integer issue numbers
                             or string card IDs in <refs_json>, ordered ended, retried, then cards
   failedtests [--unknown=<n,...>]  raw test lines eligible for failedrun, ordered retried then cards; less the cards
@@ -106,7 +112,7 @@ TABLES, MEMS, connect, opened = tables.TABLES, tables.MEMS, tables.connect, tabl
 sync, mark, ondisk, syncfile = tables.sync, tables.mark, tables.ondisk, tables.syncfile
 QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "declined": 3, "tail": 2, "card": 1, "retriedcard": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
              "samples": 0, "limit": 1, "issuecards": 2, "pickhist": 1, "hascard": 2, "pickcard": 2,
-             "splitparts": 1, "landedrefs": 1, "failedtests": 0}
+             "splitparts": 1, "usdsplits": 2, "issue0picked": 2, "landedrefs": 1, "failedtests": 0}
 # The daemon module (pylib/daemon.py) when it serves this one's calls (its state module's setup sets it), else None.
 DAEMON: "types.ModuleType | None" = None
 
@@ -380,11 +386,8 @@ def _part_items(obj, out):
                     out.append(dumps(v))
 
 
-def _splitparts(db, a):
-    if not a[0].isdigit():
-        fail(f"not an issue number: {a[0]}")
-    p = int(a[0])
-    out = []
+def _splitlines(db, p):
+    """The split and grown lines of issue p, as objects: ended's (as pickhist keeps them), retried's, then cards'."""
     events = []
     for (extra,) in db.execute(
         "SELECT extra FROM pickhist WHERE source = 'ended' AND issue = ? AND extra IS NOT NULL", (p,)
@@ -394,12 +397,51 @@ def _splitparts(db, a):
                 events.append((ev_n, ev))
     events.sort(key=lambda x: x[0])
     for _, ev in events:
-        _part_items(ev, out)
+        yield ev
     for t in ("retried", "cards"):
         rows = db.execute(f"SELECT line FROM \"{t}\" WHERE issue = ? AND step IN ('split', 'grown') ORDER BY n", (p,))
-        for o in objects(rows, decode=cardruns.record):
-            _part_items(o, out)
+        yield from objects(rows, decode=cardruns.record)
+
+
+def _splitparts(db, a):
+    if not a[0].isdigit():
+        fail(f"not an issue number: {a[0]}")
+    out = []
+    for o in _splitlines(db, int(a[0])):
+        _part_items(o, out)
     return out
+
+
+def _issuenums(text):
+    try:
+        nums = json.loads(text)
+    except ValueError:
+        nums = None
+    if isinstance(nums, list) and all(type(n) is int and n >= 0 for n in nums):
+        return set(nums)
+    fail(f"not a JSON array of issue numbers: {text}")
+
+
+def _usdsplits(db, a):
+    out = []
+    for p in sorted(_issuenums(a[1])):
+        for o in _splitlines(db, p):
+            src = o.get(o["step"])
+            if o.get("repo") == a[0] and o.get("result") == "split" and isinstance(src, dict):
+                out.append(dumps({k: src[k] if isinstance(src.get(k), list) else [] for k in ("filed", "cards")}))
+    return out
+
+
+def _issue0picked(db, a):
+    issues, cards = _issuenums(a[1]), {}
+    for t in ("retried", "cards"):
+        # Unary + keeps SQLite on the issue index: the step index holds the pick of every card there is.
+        rows = db.execute(f"SELECT line FROM \"{t}\" WHERE issue = 0 AND +step = 'picked' ORDER BY n")
+        for o in objects(rows, decode=cardruns.record):
+            root = o.get("rootIssue") if cardruns.isnum(o.get("rootIssue")) else o.get("parent")
+            if o.get("repo") == a[0] and cardruns.isnum(root) and root in issues and isinstance(o.get("card"), str):
+                cards[o["card"]] = True
+    return [dumps(list(cards))]
 
 
 def _landedrefs(db, a):
@@ -466,6 +508,10 @@ def _landedrefs(db, a):
 def answer(db, q, a):
     if q == "splitparts":
         return _splitparts(db, a)
+    if q == "usdsplits":
+        return _usdsplits(db, a)
+    if q == "issue0picked":
+        return _issue0picked(db, a)
     if q == "landedrefs":
         return _landedrefs(db, a)
     one = lambda sql, *p: [r[0] for r in db.execute(sql, p)]
@@ -569,7 +615,8 @@ def say(text):
 def _parse_asks(argv):
     asks, cur = [], []
     for x in argv + ["--"]:
-        if x != "--":
+        # The word after these questions is a repo name, and a host record may name its repo "--".
+        if x != "--" or (cur[2:] if cur[:1] == ["-o"] else cur) in (["usdsplits"], ["issue0picked"]):
             cur.append(x)
             continue
         out = None
@@ -586,6 +633,8 @@ def _parse_asks(argv):
             fail(f"not a question: {' '.join(cur)}")
         asks.append((out, cur[0], cur[1:] + marks))
         cur = []
+    if cur:
+        fail(f"not a question: {' '.join(cur)}")
     return asks
 
 
@@ -593,14 +642,15 @@ def _needed_tables(asks):
     need = set()
     picks = set()
     by_q = {"pushes": {"cards", "retried"}, "failedtests": {"cards", "retried"}, "samples": {"samples"},
-            "limit": {"limit"}, "declined": {"declined"}, "retriedcard": {"retried"}}
+            "limit": {"limit"}, "declined": {"declined"}, "retriedcard": {"retried"},
+            "issue0picked": {"cards", "retried"}}
     for _, q, a in asks:
         if q in ("pickhist", "hascard", "pickcard"):
             if a[0] not in pickhist.SOURCES:
                 fail(f"no pick history source {a[0]}")
             picks.add(a[0])
             continue
-        if q in ("splitparts", "landedrefs"):
+        if q in ("splitparts", "usdsplits", "landedrefs"):
             need |= {"cards", "retried"}
             picks.add("ended")
             continue

@@ -18,7 +18,7 @@ SOURCES = {
 }
 ENDED_EVENTS = ("landed", "pushed", "closed", "blocked", "filed", "whole")
 # Bump whenever the projected row shape changes so existing pickhist rows rebuild once.
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 
 
 def dumps(o):
@@ -173,6 +173,9 @@ def _event_for(source, o, card, issue):
         if followups is None and replaces is None:
             return None
         ev = {}
+    # usdparts() (lib/splithelpers.sh) counts the split parts of its own repo alone (state.py usdsplits).
+    if step in ("split", "grown") and _str(o.get("repo")) is not None:
+        ev["repo"] = o["repo"]
     if card:
         ev["card"] = card
     if issue >= 0:

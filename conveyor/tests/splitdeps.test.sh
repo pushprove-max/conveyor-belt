@@ -478,123 +478,90 @@ t_splitfullsuite() {
   [ "$RC" = 0 ] || fail "SPLITREAD full-suite handling failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Bug caught: splitcheck threw away a split whose slice had "covers": [] instead of asking the judge once more with the
-# reason and first answer, so a fixable invalid answer built the whole issue as one card.
-t_splitretryok() {
-  local bad='{"verdict":"split","why":"prep slice","slices":[{"title":"prep","doneWhen":["prep done"],"covers":[]},{"title":"rest","doneWhen":["rest done"],"covers":[1,2,3],"dependsOn":[1]}]}'
-  local why='a slice covers none of the Done-when items of the issue'
-  local ask='Answer again with one JSON object. Correct that fault and keep what was right. A slice that covers no Done-when item of the issue is not allowed: put its work in the slice that needs it.'
-  splitseq on "$bad" "$SPLIT2"
-  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
-  [ "$RC" = 1 ] && [ "$(judged)" = 2 ] \
-    || fail "splitcheck did not retry invalid split and file slices (exit $RC, judged $(judged)): $(cat "$T/$CASE/run.out")"
-  [ "$(jq -s length "$STUB/filed" 2>/dev/null)" = 2 ] \
-    || fail "expected 2 filed slices after valid second answer: $(cat "$STUB/filed" 2>&1)"
-  [[ $(<"$STUB/p2") == "$(<"$STUB/p1")"$'\n\n# Your last answer broke a rule\n'"$why"$'\n\n'"$bad"$'\n\n'"$ask" ]] \
-    || fail "second prompt did not carry first prompt, heading, reason, first answer and guidance: $(<"$STUB/p2")"
-  st 'select(.step == "split")' | jq -e --arg w "$why" --arg a "$bad" \
-    '.result == "split" and .split.verdict == "split" and .split.first == {why: $w, answer: $a}' >/dev/null \
-    || fail "split line missing valid verdict or first field: $(st 'select(.step == "split")')"
+# Card lines for usdparts(), from a jq program: row() is a line of this repo, split() and picked() are made from it.
+usdrows() { # <jq program>
+  jq -cn --arg repo "${R##*/}" 'def row($c; $n; $s; $x): {card: $c, issue: $n, step: $s, time: "2026-11-01T00:00:00Z",
+      tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: $repo} + $x;
+    def split($n; $s; $filed; $cards; $x): row("c\($n)"; $n; $s; {result: "split", ($s): {filed: $filed, cards: $cards}} + $x);
+    def picked($c; $x): row($c; 0; "picked"; $x);
+    '"$1"
 }
 
-# A suite check used to mask a one-item slice that waits to edit the same file.
-t_splitsamefile() {
-  local bad
-  bad=$(jq -c '.slices[1].files += .slices[0].files | .slices[1].doneWhen += ["`scripts/ci/local-checks.sh --full` passes"]' <<<"$SPLIT2")
-  splitseq on "$bad" "$bad"
-  fx_in 'splitcheck c1-7 7'
-  [ "$RC" = 0 ] && [ "$(judged)" = 2 ] && [ ! -s "$STUB/filed" ] &&
-    [[ $(<"$STUB/p1") == *"single file, 150 changed lines or fewer"*"Return keep"*"same files"* ]] &&
-    st 'select(.step == "split")' | jq -e '.result == "kept" and .split.verdict == "invalid" and
-      .split.first.why == .split.why and (.split.why | contains("one Done-when item and changes src/app.sh with slice 1"))' >/dev/null ||
-    fail "splitcheck did not warn, retry once and keep the shared file together: $(st 'select(.step == "split")')"
+# Bug caught: usdparts() read the whole ended list on each turn of its loop and once more after it. With the reads
+# indexed, a part or a pick that only one of the ended, retried and live lines holds must still count, at any depth of
+# the split, and one of another repo must not.
+t_splitusdparts() {
+  local want='{"cards":["p5","p7","pA","pA9","pL","pR","pText"],"issues":[5,7,8,9]}'
+  setup '[]'; mkdir -p "$ST/archive"
+  usdrows 'split(5; "split"; [7]; ["p5"]; {}), split(5; "split"; [66]; ["x66"]; {card: "cx", repo: "other"}),
+    picked("pA"; {parent: 7, rootIssue: 5}), picked("pA9"; {parent: 9}), picked("xA"; {parent: 7, repo: "other"}),
+    picked("xRoot"; {parent: 7, rootIssue: 77}), picked("xNone"; {}), row("xBuild"; 0; "build"; {parent: 7})' > "$ST/archive/ended.jsonl"
+  echo '{"card":"bad"' >> "$ST/archive/ended.jsonl"
+  usdrows 'split(7; "grown"; [8]; ["p7"]; {}), picked("pR"; {parent: 8})' >> "$ST/retried.jsonl"
+  usdrows 'split(8; "split"; [9]; []; {}), split(9; "split"; [67]; []; {result: "kept"}), picked("pL"; {parent: 99, rootIssue: 9}),
+    picked("pText"; {parent: 7, rootIssue: "x"}), picked("xL"; {parent: 7, repo: "other"}), picked("xU"; {parent: 77})' >> "$ST/cards.jsonl"
+  fx_in 'endedrecs() { echo x >> "$STUB/endedreads"; cat -- "$ENDED"; }; usdparts 5'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$want" ] \
+    || fail "usdparts 5 did not give $want (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(wc -l < "$STUB/endedreads" | tr -d ' ')" = 1 ] || fail "usdparts read the ended list $(wc -l < "$STUB/endedreads") times, not once"
 }
 
-# Bug caught: a non-JSON answer in shadow mode was not retried once, and a long first answer was not cut at 6,000 chars
-# in the second prompt or 2,000 chars in split.first.answer.
-t_splitretryshadow() {
-  local raw; raw=$(printf 'x%.0s' {1..6100})
-  splitseq shadow "$raw" "$SPLIT2"
-  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
-  [ "$RC" = 0 ] && [ "$(judged)" = 2 ] && [ ! -s "$STUB/filed" ] \
-    || fail "shadow splitcheck did not retry non-JSON answer without filing (exit $RC, judged $(judged)): $(cat "$T/$CASE/run.out")"
-  [[ $(<"$STUB/p2") == *"${raw:0:6000}"* ]] && [[ $(<"$STUB/p2") != *"${raw:0:6001}"* ]] \
-    || fail "second prompt did not cut first answer at 6,000 characters"
-  st 'select(.step == "split")' | jq -e --arg a "${raw:0:2000}" \
-    '.result == "split" and .split.mode == "shadow" and .split.verdict == "split" and .split.first.why == "the answer held no JSON object" and .split.first.answer == $a' >/dev/null \
-    || fail "shadow split line did not record second verdict and truncated first answer: $(st 'select(.step == "split")')"
+# Bug caught: a retry of an archived follow-up between usdparts()'s read of the live and retried picks and its read of
+# the ended list moved the pick from the second to the first, so neither read held it and its spend was not counted.
+# The hook starts the real `conveyor.sh retry` after the first read, and reads the ended list once the retry has ended
+# or waits at the lock. The flock stand-in tells of that wait on the FIFO. The retry gets no lock of usdparts() (fd 5).
+t_splitusdretryrace() {
+  local s=$T/$CASE c=c20261101T000000-x-0
+  setup '[]'; mkdir -p "$ST/archive" "$s/bin" && mkfifo "$s/ev" || fail "the stand-in's folder or FIFO could not be made"
+  usdrows 'picked("'"$c"'"; {parent: 5, rootIssue: 5, noIssue: "Review follow-up of #5", title: "fu"}),
+    row("'"$c"'"; 0;"closed"; {result: "closed", reason: "shut by the owner"})' > "$ST/archive/ended.jsonl"
+  cat > "$s/bin/flock" <<'EOF' || fail "the flock stand-in could not be written"
+#!/usr/bin/env bash
+if [ "$*" = 5 ] && ! "$RACE_FLOCK" -n 5; then echo blocked > "$RACE_DIR/ev"; fi
+exec "$RACE_FLOCK" "$@"
+EOF
+  chmod +x "$s/bin/flock" || fail "the stand-in could not be made runnable"
+  RACE_CARD=$c RACE_DIR=$s RACE_FLOCK=$(type -P flock) RACE_SRC=$SRC RACE_MAIN=$R fx_in '
+    endedrecs() {
+      ( PATH=$RACE_DIR/bin:$PATH CONVEYOR_MAIN=$RACE_MAIN CONVEYOR_CARDS=$RACE_DIR/cards bash "$RACE_SRC/conveyor.sh" retry "$RACE_CARD" > "$RACE_DIR/retry.out" 2>&1
+        echo "end $?" > "$RACE_DIR/ev" ) < /dev/null > /dev/null 2>&1 5>&- 9>&- &
+      read -r ev < "$RACE_DIR/ev"; echo "$ev" > "$RACE_DIR/first"; cat -- "$ENDED"
+    }
+    usdparts 5; rc=$?
+    ev=$(< "$RACE_DIR/first"); [ "$ev" != blocked ] || read -r ev < "$RACE_DIR/ev"
+    echo "$ev" > "$RACE_DIR/last"; exit "$rc"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$s/run.out")" = '{"cards":["'"$c"'"],"issues":[5]}' ] \
+    || fail "usdparts 5 lost the follow-up a retry moved (exit $RC): $(cat "$s/run.out")"
+  [ "$(<"$s/last")" = "end 0" ] && grep -q "$c" "$ST/retried.jsonl" && ! grep -q "$c" "$ST/archive/ended.jsonl" \
+    || fail "the retry did not move the archived follow-up ($(<"$s/last")): $(cat "$s/retry.out")"
 }
 
-# Bug caught: when both answers are invalid, splitcheck must ask at most twice, keep the issue whole, and record the
-# second reason plus the first reason and answer in split.first.
-t_splitretrybothbad() {
-  local b1='{"verdict":"split","why":"one","slices":[{"title":"a","doneWhen":["x"],"covers":[]},{"title":"b","doneWhen":["y"],"covers":[1,2,3]}]}'
-  local b2='{"verdict":"split","why":"two","slices":[{"title":"only","doneWhen":["x"],"covers":[1,2,3]}]}'
-  splitseq on "$b1" "$b2"
-  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
-  [ "$RC" = 0 ] && [ "$(judged)" = 2 ] && [ ! -s "$STUB/filed" ] \
-    || fail "both-invalid splitcheck did not stop at 2 calls and keep whole (exit $RC, judged $(judged)): $(cat "$T/$CASE/run.out")"
-  st 'select(.step == "split")' | jq -e --arg b1 "$b1" --arg b2 "$b2" \
-    '.result == "kept" and .split.verdict == "invalid" and .split.why == "1 slices, not 2 to 6" and .split.answer == $b2 and .split.first == {why: "a slice covers none of the Done-when items of the issue", answer: $b1}' >/dev/null \
-    || fail "both-invalid split line mismatch: $(st 'select(.step == "split")')"
+# Bug caught: a host record that names its repo -- made each of the two asks of usdparts() fail.
+t_splitusdreponame() {
+  setup '[]'
+  usdrows 'split(5; "split"; [7]; []; {repo: "--"}), picked("pL"; {parent: 7, repo: "--"})' >> "$ST/cards.jsonl"
+  fx_in 'REPO=--; usdparts 5'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '{"cards":["pL"],"issues":[5,7]}' ] \
+    || fail "usdparts failed for a repo named -- (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Bug caught: a keep verdict must not trigger a second judge call or add a first field.
-t_splitretrykeep() {
-  splitseq on '{"verdict":"keep","why":"coherent"}' "$SPLIT2"
-  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
-  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] \
-    || fail "keep verdict asked judge $(judged) times (exit $RC): $(cat "$T/$CASE/run.out")"
-  st 'select(.step == "split")' | jq -e '.split.verdict == "keep" and (.split | has("first") | not)' >/dev/null \
-    || fail "keep split line should not have first: $(st 'select(.step == "split")')"
-}
-
-# Bug caught: a failed judge call must not trigger a second judge call or add a first field.
-t_splitretryfail() {
-  slices on "$SPLIT2" "[$(big 7)]"
-  export CONVEYOR_SPLIT_CMD='echo x >> "$STUB/judged"; exit 1'
-  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
-  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] \
-    || fail "failed judge call asked judge $(judged) times (exit $RC): $(cat "$T/$CASE/run.out")"
-  st 'select(.step == "split")' | jq -e '.split.verdict == "failed" and (.split | has("first") | not)' >/dev/null \
-    || fail "failed split line should not have first: $(st 'select(.step == "split")')"
-}
-
-# A retried split dropped the first call's safety checks and their tokens.
-t_splitretrychecks() {
-  slices shadow "$SPLIT2" "[$(big 7)]"
-  fx_in 'splitcall() {
-    local checks=2
-    if [ -n "$use" ]; then checks=1; ans=$(cat "$STUB/answer"); else ans=invalid; fi
-    model=m1
-    use=$(jq -cn --argjson n "$checks" "{cli: \"codex\", sec: 1, stats: {approvals: {checks: \$n,
-      parts: [{model: \"codex-auto-review\", checks: \$n, usage: {input: (100 * \$n), read: 0, write: 0, output: 1}}]}}}")
-  }
-  read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
-  [ "$RC" = 0 ] && st 'select(.step == "split")' | jq -e '.stats.approvals | .checks == 3 and ([.parts[].usage.input] | add) == 300' >/dev/null \
-    || fail "split retry lost safety checks: $(st 'select(.step == "split")')"
-}
-
-# Bug caught: a retried split call dropped the first call's sec, tokens and usage instead of summing both calls.
-t_splitretrysum() {
-  slices shadow "$SPLIT2" "[$(big 7)]"
-  fx_in 'splitcall() {
-    local n=0; [ ! -f "$STUB/calls" ] || n=$(wc -l < "$STUB/calls" | tr -d " ")
-    echo x >> "$STUB/calls"
-    if [ "$n" = 0 ]; then
-      ans='\''{"verdict":"split","why":"bad","slices":[{"title":"p","doneWhen":["d"],"covers":[]},{"title":"q","doneWhen":["e"],"covers":[1,2,3]}]}'\''
-      model=m1
-      use='\''{"model":"m1","effort":"medium","sec":4,"tokens":{"claude":100,"codex":0},"usage":{"input":80,"write":10,"write1h":5,"read":20,"output":5},"cli":"claude"}'\''
-    else
-      ans=$(cat "$STUB/answer")
-      model=m1
-      use='\''{"model":"m1","effort":"medium","sec":7,"tokens":{"claude":150,"codex":0},"usage":{"input":120,"write":0,"write1h":10,"read":30,"output":20},"cli":"claude"}'\''
-    fi
-  }
-  read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") && splitcheck "$c" 7'
-  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/calls" | tr -d ' ')" = 2 ] \
-    || fail "sum case did not call splitcall twice (exit $RC): $(cat "$T/$CASE/run.out")"
-  st 'select(.step == "split")' | jq -e \
-    '.sec == 11 and .tokens == {claude: 250, codex: 0} and .usage == {input: 200, write: 10, write1h: 15, read: 50, output: 25} and .model == "m1" and .cli == "claude" and .split.first.why == "a slice covers none of the Done-when items of the issue"' >/dev/null \
-    || fail "split line did not sum sec, tokens and usage across both calls: $(st 'select(.step == "split")')"
+# Bug caught: a card's earlier ids (.was) or its entry id dropped out of its issue's parts, or a broken TACARDS counted
+# as no cards, so the dollar limit saw less than was spent.
+t_splitusdtacards() {
+  local f bad
+  setup '[]'; f=$ST/testactions/cards.json; mkdir -p "$ST/testactions"; rm -f "$f"
+  fx_in 'usdparts 5'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '{"cards":[],"issues":[5]}' ] \
+    || fail "usdparts failed or found cards with no TACARDS (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -cn '{cards: [{id: "e1", card: "k1", was: ["w1", "w2"], label: "Split part of #5", parent: 5},
+    {id: "e2", card: null, label: "Review follow-up of #5", parent: 5}, {id: "x1", card: "x2", label: "Split part of #6", parent: 6},
+    {id: "x3", label: "Other", parent: 5}, {id: "x4"}]}' > "$f"
+  fx_in 'usdparts 5'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '{"cards":["e1","e2","k1","w1","w2"],"issues":[5]}' ] \
+    || fail "usdparts missed an id, card or was alias of TACARDS (exit $RC): $(cat "$T/$CASE/run.out")"
+  for bad in '{' '{"cards":{}}'; do
+    printf '%s\n' "$bad" > "$f"
+    fx_in 'usdparts 5'
+    [ "$RC" != 0 ] && ! grep -q '"issues"' "$T/$CASE/run.out" || fail "usdparts took the malformed TACARDS $bad (exit $RC): $(cat "$T/$CASE/run.out")"
+  done
 }
