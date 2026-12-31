@@ -31,7 +31,12 @@ pt_rust() { # <path>
     mv "$p.new" "$p" || fail "the Rust sample was not made"
 }
 # With PT_ONLY set, the tools check alone: a whole doctor takes many times as long, and only its readiness lines need it.
-pt_doctor() { (cd "$S" && env -u CARGO_HOME -u GOPATH HOME="$PT_HOME" SHELL="$BASH" "$@" bash "$X" doctor ${PT_ONLY:+--project-tools} 2>&1); }
+# With PT_NOCMD set, a doctor that runs no project command. The sample's service is a systemd unit, so the system is
+# Linux unless <env> says another.
+pt_doctor() { # [<env>...]
+  (cd "$S" && env -u CARGO_HOME -u GOPATH HOME="$PT_HOME" SHELL="$BASH" CONVEYOR_HOST_OS=Linux "$@" \
+    bash "$X" doctor ${PT_ONLY:+--project-tools} ${PT_NOCMD:+--no-project-commands} 2>&1)
+}
 
 # Bug caught (#4781): cargo was in ~/.cargo/bin, which the login shell has on its PATH and the service has not, and
 # doctor said "build readiness: ready", so the first card's test run ended in "command not found".
@@ -57,10 +62,41 @@ t_doctorprojecttools() {
     fail "doctor did not say which PATH it used: $out"
 }
 
+# Bug caught: doctor could not read the ESLint command that setup writes, which starts with a `[ -x <path> ]` test, so
+# it said "not checked" and "build readiness: ready" with no ESLint in the project.
+t_doctortoolseslint() {
+  local X out es PT_HOME svc=$T/$CASE/svc p; doctordone
+  p=$S/.conveyor/project.json
+  mkdir -p "$svc"; pt_rust "$svc"
+  # Each other tool is there, so ESLint alone decides the readiness.
+  printf '#!/bin/sh\n' | tee "$svc/cargo" > "$S/gradlew" && chmod +x "$svc/cargo" "$S/gradlew" || fail "the tools were not made"
+  es=$(. "$SRC/lib/setup.sh" && printf '%s' "$READY_ESLINT") && [ -n "$es" ] || fail "setup's ready ESLint command was not read"
+  jq --arg r "$es" '.lint = {commands: [{files: ["*.js"], run: $r}]}' "$p" > "$p.new" && mv "$p.new" "$p" || fail "the ESLint entry was not written"
+  out=$(PT_NOCMD=1 pt_doctor) && fail "doctor passed with no ESLint in the project: $out"
+  grep -qF "missing: node_modules/.bin/eslint, for lint command 1: $S/node_modules/.bin/eslint is not a program that can run" <<<"$out" &&
+    grep -qx 'build readiness: not ready' <<<"$out" || fail "doctor did not name the missing ESLint: $out"
+  mkdir -p "$S/node_modules/.bin" && cp "$S/gradlew" "$S/node_modules/.bin/eslint" || fail "ESLint was not made"
+  out=$(PT_ONLY=1 pt_doctor) && [ -z "$out" ] || fail "doctor reported an ESLint that is there: $out"
+}
+
+# Bug caught: the argument with which a doctor asks a build machine over ssh was offered to users as an option, in the
+# help, the usage message and the guide.
+t_doctortoolsinternal() {
+  local X out; doctordone
+  out=$(cd "$S" && bash "$X" doctor --help 2>&1) || fail "doctor --help failed: $out"
+  grep -qF -- 'doctor [--no-project-commands]' <<<"$out" && ! grep -qF -- --project-tools <<<"$out" || fail "doctor --help offers the ssh argument: $out"
+  out=$(cd "$S" && bash "$X" doctor --other 2>&1) && fail "doctor took an unknown option: $out"
+  [ "$out" = 'usage: conveyor.sh doctor [--no-project-commands]' ] || fail "doctor's usage message offers the ssh argument: $out"
+  # The guide is searched as text: a page has no behavior to run.
+  out=$(grep -nF -- '`doctor` also checks that Conveyor finds' "$SRC/../docs/commands.md") || fail "the guide does not name the tools check"
+  ! out=$(grep -rnF -- --project-tools "$SRC/../docs") || fail "the guide offers the ssh argument: $out"
+}
+
 # Bug caught: install-service wrote a new PATH to the unit of a service that goes on with its old one, and doctor read
-# the file and said ready. And with no service, doctor used a foreground loop's PATH in place of its own.
+# the file and said ready. And with no service, doctor used a foreground loop's PATH in place of its own; on a Mac, a
+# systemd unit left from Linux counted as the service, so it did that too, with no note.
 t_doctortoolsrunning() {
-  local X out own PT_HOME svc=$T/$CASE/svc m pid; doctordone
+  local X out own mac PT_HOME svc=$T/$CASE/svc m pid; doctordone
   m=$XDG_CONFIG_HOME/conveyor/machine
   mkdir -p "$svc" "$m"; pt_rust "$svc"
   ln -s "$PT_HOME/.cargo/bin/cargo" "$svc/cargo" && mkfifo "$T/$CASE/up" "$T/$CASE/hold" || fail "cargo or the FIFOs were not made"
@@ -69,6 +105,7 @@ t_doctortoolsrunning() {
   read -r _ < "$T/$CASE/up"
   jq -cn --argjson p "$pid" --arg t "$(p_started "$pid")" '{pid: $p, started: $t}' > "$m/loop.json"
   out=$(PT_ONLY=1 pt_doctor)
+  mac=$(PT_ONLY=1 pt_doctor CONVEYOR_HOST_OS=Darwin PATH="$svc:$PATH")
   rm "$XDG_CONFIG_HOME/systemd/user/conveyor-machine.service"
   own=$(PT_ONLY=1 pt_doctor PATH="$svc:$PATH")
   kill "$pid"; wait "$pid" 2>/dev/null
@@ -76,6 +113,8 @@ t_doctortoolsrunning() {
     fail "doctor read the unit file in place of the running process's PATH: $out"
   grep -qF "note: this machine has no conveyor-machine service, so the project's tools are looked for on this shell's PATH" <<<"$own" &&
     ! grep -q '^missing: cargo' <<<"$own" || fail "doctor did not use its own PATH with no service: $own"
+  grep -qF "note: this machine has no conveyor-machine service, so the project's tools are looked for on this shell's PATH" <<<"$mac" &&
+    ! grep -q '^missing: cargo' <<<"$mac" || fail "doctor on a Mac took a systemd unit for its service: $mac"
 }
 
 # Bug caught: on macOS, which has no /proc, doctor read the plist that install-service had rewritten, not the PATH the
@@ -152,6 +191,9 @@ npm|npm ci; echo done
 ruff|command -v ruff >/dev/null || exit 127
 ty|command -v ty >/dev/null || { echo 'lint: missing ty'; exit 127; }; mapfile -d '' f < <(git ls-files -z); ty check
 -|command -v ruff >/dev/null || exit 0
+cargo|[ -x ci/env ] || exit 1; cargo test
+-|[ -x ci/env ] || exit 0; cargo test
+-|[ -x ci/env ] && cargo test
 -|command -v ruff >/dev/null && ruff check
 -|PATH=/x/bin cargo test
 # fixed limit: a command's text, read and never run

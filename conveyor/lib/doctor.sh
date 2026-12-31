@@ -458,14 +458,17 @@ finally:
 # The program that a shell starts first for <command>, past variables set before it and the wrappers env, exec, nohup,
 # time and timeout <time>. Fails for any other shape (a shell builtin such as cd or command, a variable, a quoted
 # program, a PATH the command sets itself): what it starts is then not known without running it. A command that first
-# ends itself with an error when `command -v <tool>` finds nothing needs that tool.
+# ends itself with an error when `command -v <tool>` finds nothing needs that tool. A start that ends the command with an
+# error when `[ -x <path> ]` fails is passed over, to the program after it (setup's ready ESLint entry, lib/setup.sh).
 toolword() { # <command>
   local s=$1
+  local guard_re='^[[:space:]]*\[[[:space:]]+-x[[:space:]]+[A-Za-z0-9._+/-]+[[:space:]]+\][[:space:]]*\|\|[[:space:]]*(\{[^{}]*[;[:space:]]exit[[:space:]]+[1-9][0-9]*[[:space:]]*;[[:space:]]*\}|exit[[:space:]]+[1-9][0-9]*)[[:space:]]*;(.*)$'
   local need_re='^[[:space:]]*command[[:space:]]+-v[[:space:]]+([A-Za-z0-9._+-]+)[[:space:]]*(>[[:space:]]*/dev/null[[:space:]]*(2>&1[[:space:]]*)?)?\|\|[[:space:]]*(\{[^{}]*[;[:space:]])?exit[[:space:]]+[1-9]'
   local set_re='^([A-Za-z_][A-Za-z0-9_]*)=("[^"\\`(]*"|'"'[^']*'"'|[^[:space:]"'"'"'\\`;&|()<>]*)[[:space:]]+(.*)$'
   local wrap_re='^(env|exec|nohup|time|timeout[[:space:]]+[0-9.]+[smhd]?)[[:space:]]+([^-[:space:]].*)$'
   local word_re='^(~/)?([A-Za-z0-9._+/-]+)([[:space:];&|].*)?$'
   if [[ $s =~ $need_re ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; return 0; fi
+  [[ ! $s =~ $guard_re ]] || s=${BASH_REMATCH[2]}
   while :; do
     s=${s#"${s%%[![:space:]]*}"}
     if [[ $s =~ $set_re ]]; then
@@ -516,7 +519,7 @@ remotetools() { # <needed tools>
   [ "$rc" != 1 ] || ! grep -q '^missing: ' <<<"$lines" || return 1
   why=$(grep . <<<"$out" | tail -n 1 | cut -c1-200)
   case $rc in 124|137) why='no answer in 60 s' ;; esac
-  echo "missing: an answer from the build machine $t on the project's tools ($1): ${why:-exit $rc}; fix: check ssh $t, and update Conveyor in $m there if it does not know doctor --project-tools"
+  echo "missing: an answer from the build machine $t on the project's tools ($1): ${why:-exit $rc}; fix: check ssh $t, and update Conveyor in $m there if it is older than the one here"
   return 1
 }
 
@@ -560,7 +563,10 @@ tooldoctor() { # [--here]
   [ ${#unread[@]} = 0 ] || { printf -v w '%s, ' "${unread[@]}"; echo "not checked: the program of ${w%, }: it cannot be read from the command without running it"; }
   [ ${#order[@]} != 0 ] || return 0
 
-  u=$(services | cut -f1 | grep -E '/conveyor-machine\.(service|plist)$' | sed -n 1p)
+  # Only this system's kind of service file counts: one left from another system runs nothing here.
+  p_darwin || : # sets P_OS
+  [ "${CONVEYOR_HOST_OS:-$P_OS}" = Darwin ] && w=plist || w=service
+  u=$(services | cut -f1 | grep "/conveyor-machine\.$w\$" | sed -n 1p)
   [ -z "$u" ] || IFS=$'\t' read -r _ pid _ < <(machinestate)
   if [ -n "$pid" ]; then
     where="the PATH of the machine's running Conveyor (pid $pid)"
