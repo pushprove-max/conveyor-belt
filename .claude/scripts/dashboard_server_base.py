@@ -153,7 +153,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # or merge-pr (the Control tab's Merge: `conveyor.sh pr merge <n> [--time <zone>]`, the open pull request of Land as pr
 # merged now; the browser's time zone, which a refusal by GitHub's limit gives its reset time in),
 # or release-run (the Release panel's buttons and Stop: `conveyor.sh release-run [prep] <version> | release-run stop <version> | release-run stop <since>`,
-# and Release anyway: `release-run anyway <version> --by <Board user>`),
+# Run it again: `release-run deploy again <version>`, File a fix card: `release-run fixcards <version> deploy <release run>`, and Release anyway: `release-run anyway <version> --by <Board user>`),
 # or test-settings (the Tests page's limits, and one file's "slow on purpose" mark: `conveyor.sh test-settings`),
 # or standing (the Rules tab's Done without asking: one standing kind of routine yes on or off, `conveyor.sh auto standing`),
 # or prices (the Rules tab's Model prices: one model's price set or cleared, a model added or removed, its display name

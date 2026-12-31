@@ -4729,9 +4729,12 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
 
 The step **Deployment test** shows the workflow, the commit, the time it takes, the GitHub run and the jobs done.
 **Open on GitHub** opens that run. While the test runs, **Stop** cancels it on GitHub and ends the release run. After a
-failure, the step names the job and the step that failed. **Release** then says that the test blocks it, and the next
-release of that commit runs the test again. When the suite failed, the second click of **Release anyway** says that the
-deployment test must still pass.
+failure, the step names the job and the step that failed, and **Release** waits. **Run it again** runs the release again
+with one new GitHub run. **File a fix card** files a release fix card with the link of the GitHub run and the failure.
+When the card lands, the test does not start by itself: click **Run it again**
+([After a failed deployment test](releases.md#after-a-failed-deployment-test)). With no workflow set,
+**Run it again** does not show, and the failed test does not block **Release**. When the suite failed, the second click
+of **Release anyway** says that the deployment test must still pass.
 
 Below the steps, **Open card** shows a fix card. Conveyor runs the suite again when the fixes have landed,
 their commits are on the branch it tests and no other card is open. With no fix card, click **Run full test suite**

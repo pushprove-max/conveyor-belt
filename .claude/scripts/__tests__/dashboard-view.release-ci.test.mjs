@@ -143,7 +143,7 @@ test('Release, Deployment test step: shows the test of the run, while it runs an
   const deploy = { workflow: '.github/workflows/deploy.yml', sha: PARENT_SHA, runId: '1002', url: RUN_URL, status: 'running', done: 1, of: 2, job: 'staging', step: 'Deploy', startedAt: Date.parse(T) / 1000, ended: null };
   const run = { kind: 'release', step: 'release', version: '1.24.0', since: T, ended: null, state: 'running', suiteResult: 'passed', sha: PARENT_SHA, machine: null, reasons: [] };
   const shown = (o, d) => {
-    const { p } = showRelease((r) => { r.suites = [{ ...run, ...o, deploy: { ...deploy, ...d } }]; });
+    const { p } = showRelease((r) => { r.deployWorkflow = deploy.workflow; r.suites = [{ ...run, ...o, deploy: { ...deploy, ...d } }]; });
     const sd = p().querySelector('[data-step="deployment-test"]');
     return { p, sd, rel: p().querySelector('[data-step="release"]'), chip: sd.querySelector('.section-head .chip').textContent, link: sd.querySelector('.release-tools a') };
   };
@@ -172,6 +172,41 @@ test('Release, Deployment test step: shows the test of the run, while it runs an
 
   // A release that was killed leaves the record running: no result is known.
   assert.match(shown({ ended: T, state: 'stopped' }, {}).chip, /Not known/);
+});
+
+// Bugs caught: a failed deployment test had no way on in its step; a press sent another command than its button names;
+// Run it again showed with no workflow chosen, where the host refuses it; Release stayed on beside it; File a fix card
+// did not name the test shown, so a late press filed cards of a later failure; with the workflow cleared, the panel said
+// that the test blocks Release and that the next release runs it again.
+test('Release, Deployment test step: a failed test has File a fix card and Run it again', async () => {
+  const failed = (workflow) => showRelease((r) => {
+    r.deployWorkflow = workflow;
+    r.suites = [{ kind: 'release', step: 'release', version: '1.24.0', since: T, ended: T, state: 'refused', suiteResult: 'passed', sha: PARENT_SHA, machine: null, reasons: [],
+      deploy: { workflow: '.github/workflows/deploy.yml', sha: PARENT_SHA, conveyorRun: 'release-1.24.0-4242-20261230T100000Z', runId: '1002', url: RUN_URL, status: 'failed', done: 2, of: 2, job: 'staging', step: 'Deploy', startedAt: Date.parse(T) / 1000, ended: T } }];
+  });
+  const { w, p } = failed('.github/workflows/deploy.yml');
+  const tools = p().querySelector('[data-step="deployment-test"] .release-tools');
+  assert.deepEqual([...tools.children].map((x) => x.textContent), ['File a fix card', 'Run it again', 'Open on GitHub']);
+  const rel = p().querySelector('[data-step="release"]');
+  assert.equal(rel.querySelector('[data-act="release"]').disabled, true);
+  assert.match(rel.textContent, /Blocked: the deployment test failed on a3f9c21(?!\. The next)/);
+  for (const [name, args] of [['deploy-fixcard', ['fixcards', '1.24.0', 'deploy', 'release-1.24.0-4242-20261230T100000Z']], ['deploy-again', ['deploy', 'again', '1.24.0']]]) {
+    const n = w.posts.length;
+    act(p(), name).click();
+    await settle();
+    assert.equal(w.posts.length, n, `${name}: the first click sends nothing`);
+    act(p(), name).click();
+    await settle();
+    assert.equal(w.posts.length, n + 1);
+    assert.equal(w.posts.at(-1).body.action, 'release-run');
+    assert.deepEqual(w.posts.at(-1).body.args, args);
+  }
+
+  const cleared = failed(null).p();
+  assert.ok(act(cleared, 'deploy-fixcard'));
+  assert.equal(cleared.querySelector('[data-act="deploy-again"]'), null);
+  assert.equal(cleared.querySelector('[data-step="release"] [data-act="release"]').disabled, false);
+  assert.doesNotMatch(cleared.textContent, /Blocked: the deployment test|The next release runs it again/);
 });
 
 // Bugs caught: a project with a workflow chosen showed no deployment test until a release ran one; Release anyway

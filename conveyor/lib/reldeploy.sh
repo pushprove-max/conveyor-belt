@@ -9,7 +9,10 @@
 # record (run.json), which the Board shows: {workflow, repo, sha, conveyorRun (the release run's id, which the workflow
 # gets as conveyor_run), runId, url, status: running, passed, failed, cancelled, timed out or unverified (no result that
 # counts), done and of (its jobs), job and step (the one that runs, or that failed), reason, startedAt (epoch), ended,
-# reused (true on a release that took a kept pass)}.
+# by, anyway and allow (the owner's choices of that release, which its retry keeps: who made them, else "", whether it
+# went over a red suite, and the commits of --allow-commit), reused (true on a release that took a kept pass)}.
+# A test that did not pass leaves the release refused: nothing starts it again by itself, as relfixes()
+# (lib/fulltest.sh) restarts a failed suite alone. `release-run deploy again` does (reldeployagain(), below).
 # Sourced by commands/release-prep.sh.
 
 declare -F cc_gh >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/cardchecks.sh" || return 1
@@ -68,13 +71,49 @@ relstopdeploy() { # <the run's pid> <its since>
   echo "conveyor: release-run: the deployment test is cancelled on GitHub"
 }
 
+# A jq filter: the record of a `release` that ended with a deployment test that did not pass, else nothing.
+RDFAILED='objects | select(.kind == "release" and .step == "release" and (.ended | type) == "string" and (.deploy | type) == "object"
+  and (.deploy.status | IN("failed", "cancelled", "timed out", "unverified")))'
+# `release-run deploy again [<version>]`, the Board's Run it again: the release that its deployment test stopped, run
+# again, which starts one new test. With no <version>, the last release run's. Each fact is read under the release lock
+# (releasego(), commands/release-prep.sh), so a second press while the first one's run goes on is refused there.
+reldeployagain() { # [<version>]
+  local v=${1:-}
+  [ -n "$v" ] || v=$(jq -er 'objects | select(.kind == "release") | .version | strings' "$RELRUN" 2>/dev/null) \
+    || { echo "conveyor: release-run deploy again: no release has run; nothing started" >&2; return 1; }
+  releasego "$v" again
+}
+# For releasego(), holding the release lock: how that release runs again. RDSHA: the commit tested, when $BRANCH, here
+# and at the remote, is still there: release runs alone on it, over its red suite again when RDBY names who released over
+# it. '' when a card landed since, as its fix does: the new commit needs its own suite, then its own test. RDOWN: the
+# --allow-commit arguments of that release with their --by, on either commit, as they name pushed commits.
+rd_again() { # <version>
+  local r wf at own
+  RDSHA='' RDBY='' RDOWN=()
+  r=$(jq -ce --arg v "$1" "$RDFAILED"' | select(.version == $v)' "$RELRUN" 2>/dev/null) \
+    || { echo "conveyor: release-run deploy again: the last release run is not one of $1 that its deployment test stopped; nothing started: \`conveyor.sh release-run $1\` starts a release" >&2; return 1; }
+  own=$(jq -r '.deploy | (.by | strings) as $by | [.allow[] | "--allow-commit", .] | if . == [] then empty else (.[], "--by", $by) end' <<<"$r" 2>/dev/null) \
+    || { echo "conveyor: release-run deploy again: the record of $1 does not have the owner's choices for that release (by, allow); nothing started: \`conveyor.sh release-run $1\` starts a release" >&2; return 1; }
+  [ -z "$own" ] || mapfile -t RDOWN <<<"$own"
+  # Said here at once; one cleared after this read is refused by reldeploy().
+  wf=$(ctl) && wf=$(jq -r '.deployChecksWorkflow // ""' <<<"$wf") || { echo "conveyor: release-run deploy again: the control record could not be read; nothing started" >&2; return 1; }
+  [ -n "$wf" ] || { echo "conveyor: release-run deploy again: no deployment workflow is chosen now, so there is no test to run; nothing started: \`conveyor.sh control deploy-checks workflow\` chooses one" >&2; return 1; }
+  at=$(relhead) || return 1 # it said why
+  RDSHA=$(jq -r .deploy.sha <<<"$r")
+  if [ "$RDSHA" = "$at" ] && [ "$at" = "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}")" ]; then RDBY=$(jq -r '.deploy | if .anyway then .by else "" end' <<<"$r"); else RDSHA=''; fi
+}
+
 # The gate, after the suite and before anything is merged or tagged (release-run skip bypasses it). 0: no workflow is
-# chosen, or its run passed on <commit>, which is still the checkout's.
-reldeploy() { # <commit> <its branch on GitHub>
-  local sha=$1 ref=$2 wf raw slug yml='' info id rc f=$CARDS/release/deploy.json RD='' RDERR='' was=new now
+# chosen, or its run passed on <commit>, which is still the checkout's. In a retry of the test, no workflow is a refusal:
+# the owner can clear it while the retry's suite runs, and the release would then go out with no test.
+reldeploy() { # <commit> <its branch on GitHub> [1: a retry, `release-run deploy again`]
+  local sha=$1 ref=$2 wf raw slug yml='' info id rc f=$CARDS/release/deploy.json RD='' RDERR='' was=new now own
   [ -z "${RELSKIP:-}" ] || return 0
   raw=$(ctl) && wf=$(jq -r '.deployChecksWorkflow // ""' <<<"$raw") || { rd_no "could not start: the control record could not be read"; return 1; }
-  [ -n "$wf" ] || return 0
+  if [ -z "$wf" ]; then
+    [ -n "${3:-}" ] || return 0
+    rd_no "could not run again: no deployment workflow is chosen now. \`conveyor.sh release-run $(jq -r .version "$RELRUN")\` releases without the test"; return 1
+  fi
   slug=$(sa_repo_slug 2>&1) || { rd_no "could not start: $(sa_err_line "$slug")"; return 1; }
   if [ -e "$f" ]; then
     RD=$(cat "$f") && was=$(jq -er --arg s "$sha" --arg w "$wf" --arg r "$slug" 'if .status != "running" and .status != "passed" then "new"
@@ -92,15 +131,18 @@ reldeploy() { # <commit> <its branch on GitHub>
     [ $rc != 2 ] || echo "conveyor: release: the deployment test an earlier release left on $id $RDERR" >&2
   fi
   yml=$(cc_gh ghc_fetch_file "$slug" "$sha" "$wf" 2>&1) || { rd_no "could not start: $(sa_err_line "${yml#conveyor: github-checks: }")"; return 1; }
-  if [ "$was" != running ]; then
+  own=(--arg by "$RELBY" --argjson any "$([ -n "$RELANY" ] && echo true || echo false)" --argjson allow "$(jq -nc '$ARGS.positional' --args "${RELALLOW[@]}")")
+  if [ "$was" = running ]; then # an earlier release started it: the owner's choices are this one's
+    rd_put "${own[@]}" '. + {by: $by, anyway: $any, allow: $allow}' || { rd_no "still runs, but its record could not be written"; return 1; }
+  else
     info=$(printf '%s' "$yml" | ghc_yaml inspect "${wf##*/}" 2>&1) || { rd_no "could not start: $wf on ${sha:0:12} could not be read: $(sa_err_line "$info")"; return 1; }
     jq -e '.needsChange == false' <<<"$info" > /dev/null \
       || { rd_no "could not start: $wf on ${sha:0:12} has no workflow_dispatch with the input conveyor_run, or no run-name; \`conveyor.sh github-checks setup deploy use ${wf##*/}\` adds them"; return 1; }
     id=$(jq -er '"release-\(.version)-\(.pid)-\(.since | gsub("[-:]"; ""))"' "$RELRUN") || { rd_no "could not start: the run's record could not be read"; return 1; }
     # Written before the start, so a stop, or the next release, finds the run whenever this process ends.
     RD='{}'
-    rd_put --arg w "$wf" --arg r "$slug" --arg s "$sha" --arg id "$id" \
-      '{workflow: $w, repo: $r, sha: $s, conveyorRun: $id, runId: "", url: "", status: "running", done: 0, of: 0, job: "", step: "", reason: "", startedAt: (now | floor), ended: null}' \
+    rd_put --arg w "$wf" --arg r "$slug" --arg s "$sha" --arg id "$id" "${own[@]}" \
+      '{workflow: $w, repo: $r, sha: $s, conveyorRun: $id, runId: "", url: "", status: "running", done: 0, of: 0, job: "", step: "", reason: "", startedAt: (now | floor), ended: null, by: $by, anyway: $any, allow: $allow}' \
       || { rd_no "could not start: its record could not be written"; return 1; }
     # GitHub starts a workflow on a branch, never on a commit, so the branch must still be at the commit: a pull request
     # merged on GitHub during the suite would else be deployed. The release hold still stands, so no push of ours moves

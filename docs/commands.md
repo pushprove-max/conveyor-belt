@@ -2046,6 +2046,11 @@ GitHub and releases:
   bundled by area. It counts and skips files that passed their rerun. If more than 100 files need new cards,
   it files none and says the run broke off. It skips a file that an open fix card of that version names, unless that
   card waits for your release ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)).
+  `release-run fixcards <version> deploy [<release run>]` files one fix card for the deployment test that stopped the
+  release. With `<release run>`, it files none when the release ran again after that test.
+  `release-run deploy again [<version>]` runs a release that its deployment test stopped again, with one new GitHub run.
+  Without `<version>`, it takes the last release run. It exits with 2 and starts nothing while a release run is under way
+  ([After a failed deployment test](releases.md#after-a-failed-deployment-test)).
 - `release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>]` marks one
   warning of the last diff scan of `release-prep` as a false hit. It keeps `{id, file, text, why, time}` in `release/scan-dismissed.json`
   in the cards folder, where `text` is that line at the commit the scan read (at the tag, for a pattern whose `side`

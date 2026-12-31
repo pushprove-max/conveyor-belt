@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || return 1 # gh_run()
 # `conveyor.sh release-run fixcards <version>` (commands/release-prep.sh): the fix cards of the red test files of a
-# failed release run, bundled by area. Sourced by commands/release-prep.sh.
+# failed release run, bundled by area; with `deploy [<release run>]`, the one fix card of the deployment test that
+# stopped that release (relfixdeploy()). Sourced by commands/release-prep.sh.
 # The failure line of a file the run's record has no line for.
 RELFIXNOLINE="the run's record has no failure line for it: read the suite's output (release/run.log in the cards folder)"
 # relfixkept <version> <the run's end>: the issues this command filed for that run, as a JSON list of numbers, from
@@ -62,6 +63,56 @@ relfixheld() { # <issues json> <relfixkept()'s list>
   done
   printf '%s\n' "$out"
 }
+# relfixread <version> <the run's record>: relfixkept()'s list and relfixopen()'s, into the caller's k and fx.
+relfixread() {
+  k=$(relfixkept "$1" "$(jq -r .ended <<<"$2")") || return 1
+  fx=$(relfixopen "$1" "$2" "$k") \
+    || { echo "conveyor: release-run fixcards: the open fix cards of $1 could not be read (gh issue list, an issue this command filed, the control record, the card records or the Tests page's cards): no card filed" >&2; return 1; }
+}
+# relfixfile <version> <the run's end> <title> <body>: one fix card filed, its issue added to the caller's k and kept.
+# 1: it could not be filed. Streams cardnew() (the body of `card --release`, already sourced) line by line so the URL it
+# prints before tahold() is saved to fixcards.json and printed at once, without a second conveyor.sh startup or waiting
+# on a slow hold or label update that could hit the Foreman's ask timeout.
+relfixfile() {
+  local cfd cpid l n
+  exec {cfd}< <(exec {FIXLK}>&-; cardnew --release "$1" "$3" "$4" < /dev/null); cpid=$!
+  while IFS= read -r l <&"$cfd" || [ -n "$l" ]; do
+    if [[ $l =~ /issues/([0-9]+)$ ]]; then
+      n=${BASH_REMATCH[1]}
+      { k=$(jq -c --argjson n "$n" '(. + [$n]) | unique' <<<"$k") && jq -n --arg v "$1" --arg e "$2" --argjson k "$k" '{version: $v, ended: $e, issues: $k}' > "$CARDS/release/fixcards.json.new" \
+        && mv -f "$CARDS/release/fixcards.json.new" "$CARDS/release/fixcards.json"; } \
+        || echo "conveyor: release-run fixcards: #$n is filed, but $CARDS/release/fixcards.json could not be written: a run again before GitHub's search finds #$n files its files again" >&2
+    fi
+    printf '%s\n' "$l"
+  done
+  exec {cfd}<&-
+  wait "$cpid" || { echo "conveyor: release-run fixcards: the card \"$3\" could not be filed" >&2; return 1; }
+}
+# The one fix card of a release that its deployment test stopped (RDFAILED, lib/reldeploy.sh): the GitHub run's link, and
+# the job, step and reason of its record. None when an open fix card names that test (its conveyorRun). The record stays
+# refused, so its landing starts nothing (relfixes(), lib/fulltest.sh): `release-run deploy again` does. With <release
+# run>, the conveyorRun of the test the Board showed, only that test's: a page drawn before a retry files nothing for
+# the retry's failure, of its suite or of its own test.
+relfixdeploy() { # <version> [<release run>]
+  local v=$1 r k fx t body
+  r=$(jq -ce --arg v "$v" --arg id "${2:-}" "$RDFAILED"' | select(.version == $v and ($id == "" or .deploy.conveyorRun == $id))' "$CARDS/release/run.json" 2>/dev/null) \
+    || { echo "conveyor: release-run fixcards: the last release run is not one of $v that its deployment test${2:+ ($2)} stopped: no card filed" >&2; return 1; }
+  relfixread "$v" "$r" || return 1
+  if jq -e --argjson r "$r" 'any(.[]; contains($r.deploy.conveyorRun))' <<<"$fx" > /dev/null; then
+    echo "conveyor: release-run fixcards: the deployment test of $v has an open fix card: no card filed"; return 0
+  fi
+  t=$(jq -r --arg v "$v" '"Release fix: deployment test \(.deploy.status) (\($v))"' <<<"$r") \
+    && body=$(jq -r --arg v "$v" '.deploy as $d | (if $d.job == "" then "" else " (job \($d.job)" + (if $d.step == "" then "" else ", step \($d.step)" end) + ")" end) as $at
+      | "The deployment test of release \($v) did not pass on \($d.sha[0:12]), so nothing was tagged or released.\n\n"
+      + "Workflow: \($d.workflow)\nGitHub run: \(if $d.url == "" then "GitHub gave no link" else $d.url end)\nRelease run: \($d.conveyorRun)\nResult: \($d.status)\n"
+      + (if $d.job == "" then "" else "Job: \($d.job)\n" end) + (if $d.step == "" then "" else "Step: \($d.step)\n" end)
+      + "Reason: the deployment test \($d.reason)\n\n"
+      + "This card does not start the test again. After it lands, the owner clicks Run it again on the Board, or runs `conveyor.sh release-run deploy again \($v)`.\n\n"
+      + "## Cause\nNot found yet. Read the log of the GitHub run first. The cause can be in the project or in the workflow file.\n\n"
+      + "## Done when\n- The cause of this failure of the deployment test\($at) is fixed, in the project or in \($d.workflow), and a check covers it."' <<<"$r") \
+    || { echo "conveyor: release-run fixcards: the deployment test in the record of $v could not be read: no card filed" >&2; return 1; }
+  relfixfile "$v" "$(jq -r .ended <<<"$r")" "$t" "$body"
+}
 # The failed test files of the run's record ($CARDS/release/run.json: a failed, ended run of <version>, its
 # files.failed) are grouped by the area of their file at the run's commit (fullarea(), areabatch(): lib/areabatch.sh),
 # and cardnew --release (lib/testaction.sh) files each bundle as one card (an issue, or a card with no GitHub
@@ -74,8 +125,10 @@ relfixheld() { # <issues json> <relfixkept()'s list>
 # check that is no test file (a privacy hit) is not in files.failed: it keeps a fix card of its own. Fails, filing
 # nothing, when the record is not such a run or names no failed file, or the open fix cards cannot be read; fails after
 # the others when a card could not be filed.
-relfixcards() { # <version>
-  local v=$1 r sha k fx todo own c f e ents='' b t body cfd cpid l n rc=0
+relfixsuite() { # <version>
+  local v=$1 r sha k fx todo own c f e ents='' b t body n rc=0
+  ! jq -e --arg v "$v" "$RDFAILED"' | select(.version == $v)' "$CARDS/release/run.json" > /dev/null 2>&1 \
+    || { echo "conveyor: release-run fixcards: the deployment test stopped the release of $v, not its suite: no card filed; \`conveyor.sh release-run fixcards $v deploy\` files its fix card" >&2; return 1; }
   r=$(jq -ce --arg v "$v" 'objects | select(.kind == "release" and .version == $v and .state == "failed" and (.ended | type) == "string")' "$CARDS/release/run.json" 2>/dev/null) \
     || { echo "conveyor: release-run fixcards: $CARDS/release/run.json is not the record of a failed run of $v that has ended: no card filed" >&2; return 1; }
   jq -e '(.files.failed | type) == "array" and all(.files.failed[]; type == "string" and test("^[^\n]+$"))
@@ -87,9 +140,7 @@ relfixcards() { # <version>
   jq -e '.files.failed != []' <<<"$r" > /dev/null \
     || { echo "conveyor: release-run fixcards: the record of $v names no failed test file: no card filed. A failed check that is no test file (a privacy hit) takes a fix card of its own: conveyor.sh card --release $v <title> <body>" >&2; return 1; }
   sha=$(jq -r '.sha | strings' <<<"$r")
-  k=$(relfixkept "$v" "$(jq -r .ended <<<"$r")") || return 1
-  fx=$(relfixopen "$v" "$r" "$k") \
-    || { echo "conveyor: release-run fixcards: the open fix cards of $v could not be read (gh issue list, an issue this command filed, the control record, the card records or the Tests page's cards): no card filed" >&2; return 1; }
+  relfixread "$v" "$r" || return 1
   # A cut case failed before the suite timed out and got no rerun (fullcut(), lib/fulllimit.sh).
   own=$(jq -c '.alone[]?' <<<"$r" | while IFS= read -r c; do
     jq -c --arg f "$(casefile "$(jq -r .case <<<"$c")")" '{file: $f, case, line, verdict}' <<<"$c"
@@ -124,21 +175,16 @@ relfixcards() { # <version>
       + ([.cases[] | "File: \(.file)\nFailure: \(.line)"] | join("\n\n"))
       + "\n\n## Cause\nNot found yet. The failure lines above show where each file failed. The files are of one area (\(.area)): look first for a cause they share.\n\n## Done when\n"
       + ([.cases[] | "- \(.file) passes in the release suite (test.full), and a test covers the cause of its failure."] | join("\n"))' <<<"$b")
-    # Stream cardnew() (the body of `card --release`, already sourced) line by line so the URL it prints before
-    # tahold() is saved to fixcards.json and printed at once, without a second conveyor.sh startup or waiting on a slow
-    # hold or label update that could hit the Foreman's ask timeout.
-    exec {cfd}< <(cardnew --release "$v" "$t" "$body" < /dev/null); cpid=$!
-    while IFS= read -r l <&"$cfd" || [ -n "$l" ]; do
-      if [[ $l =~ /issues/([0-9]+)$ ]]; then
-        n=${BASH_REMATCH[1]}
-        { k=$(jq -c --argjson n "$n" '(. + [$n]) | unique' <<<"$k") && jq -n --arg v "$v" --arg e "$(jq -r .ended <<<"$r")" --argjson k "$k" '{version: $v, ended: $e, issues: $k}' > "$CARDS/release/fixcards.json.new" \
-          && mv -f "$CARDS/release/fixcards.json.new" "$CARDS/release/fixcards.json"; } \
-          || echo "conveyor: release-run fixcards: #$n is filed, but $CARDS/release/fixcards.json could not be written: a run again before GitHub's search finds #$n files its files again" >&2
-      fi
-      printf '%s\n' "$l"
-    done
-    exec {cfd}<&-
-    wait "$cpid" || { rc=1; echo "conveyor: release-run fixcards: the card \"$t\" could not be filed" >&2; }
+    relfixfile "$v" "$(jq -r .ended <<<"$r")" "$t" "$body" || rc=1
   done < <(areabatch <(printf '%s' "$ents"))
   return $rc
+}
+# The command: one at a time, from the read of the open fix cards to the last card filed, so a second one at once (two
+# Board tabs) reads the first one's cards, and files none for the same failure. FIXLK, its lock, is let go by each
+# cardnew() (relfixfile()), so nothing that outlives the filing holds it.
+relfixcards() { # <version> [deploy [<release run>]]
+  local FIXLK
+  { mkdir -p "$CARDS/release" && exec {FIXLK}>>"$CARDS/release/fixcards.lock"; } 2>/dev/null && flock "$FIXLK" \
+    || { echo "conveyor: release-run fixcards: $CARDS/release/fixcards.lock could not be locked: no card filed" >&2; return 1; }
+  if [ "${2:-}" = deploy ]; then relfixdeploy "$1" "${3:-}"; else relfixsuite "$1"; fi
 }

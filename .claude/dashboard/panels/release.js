@@ -24,7 +24,8 @@
 // (one that did not start on this machine lists the reason, with the fix line and Run suite again); a run
 // here shows no machine line or steps; step 2 shows the mode of the run under way and of the last run. Stop (`release-run stop <version>`, the version of the run it stops, a second click too) shows while a run is
 // under way and while a run waits on its notes card or on open cards (`release-run stop <since>` of the waiting run: it ends
-// that wait, and nothing once that run has started again), else not. Test failures and fix cards
+// that wait, and nothing once that run has started again), else not. A deployment test that did not pass has File a fix
+// card (`release-run fixcards <version> deploy <release run>`) and Run it again (`release-run deploy again <version>`). Test failures and fix cards
 // follow the steps. Other reasons stay under the step that stopped.
 (() => {
   // The version's form and when Release without tests is offered: parts/release-skip.js, which the Pulse pane uses too.
@@ -778,16 +779,17 @@
       s2.append(p, ...counts(ctx, full, true));
     }
     // 3. The deployment test, of a project with a workflow chosen for it or a run that made one; Release is then step 4.
-    const depSt = ACTIONS.deployState(dep, { why: why[3], moved: s.moved, skipped: s.skipped });
+    const relDone = releasedAlready(m, s, v);
+    const depSt = ACTIONS.deployState(dep, { why: why[3], moved: s.moved, skipped: s.skipped, workflow: rec.deployWorkflow, released: relDone });
     let sd = null;
     if (dep || rec.deployWorkflow || why[3].length) {
-      const dp = ACTIONS.deployParts(h, ctx, dep, rec.deployWorkflow, depSt, reasonsList(h, why[3], repoUrl), depStop);
+      const acts = ACTIONS.deployActs(h, ctx, depSt, { repo: rec.repo, version: v, release: dep && dep.release, closing: s.closing }, send);
+      const dp = ACTIONS.deployParts(h, ctx, dep, rec.deployWorkflow, depSt, reasonsList(h, why[3], repoUrl), depStop, acts);
       sd = step(ctx, 'Deployment test', depSt, dp.line, ...dp.extra);
     }
-    // The tag and the GitHub release.
-    const relDone = releasedAlready(m, s, v);
+    // The tag and the GitHub release. Release waits for Run it again of a test that did not pass, where that is offered.
     const relFailed = !relDone && why[2].length > 0 && run.step === 'release';  // why holds reasons only of an ended run of v
-    const waits = waitsOf(v, m, s, run, notes, green);
+    const waits = waitsOf(v, m, s, run, notes, green) || (depSt.retry ? depSt.block : '');
     const ciPending = !relDone && !!(ci && ci.mode === 'on' && ci.state === 'pending');
     const ciStrip3 = !relDone && ci && ci.mode !== 'unconfigured' ? ciView.remoteCiStrip(rec, { context: 'release' }) : null;
     const state = relDone ? 'done' : relFailed ? 'failed' : depSt.block ? 'waiting' : ciPending ? 'now' : waits ? 'waiting' : 'ready';

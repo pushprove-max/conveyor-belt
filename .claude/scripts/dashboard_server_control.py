@@ -338,6 +338,9 @@ def _issue_ok(a, v):
         return n == 1 and _base.REDCARD.fullmatch(v[0]) is not None
 
 
+RELEASE_RUN = re.compile(r'release-[0-9.]+-[0-9]+-[0-9]{8}T[0-9]{6}Z')  # deploy.conveyorRun of a release's record (conveyor/lib/reldeploy.sh)
+
+
 def _release_ok(a, v):
     n = len(v)
     if a == 'release-run':  # the Release panel's Release (the version typed), Draft notes and Run suite (prep, the version),
@@ -345,7 +348,13 @@ def _release_ok(a, v):
         # Stop (stop, the version of the run the panel shows: the engine stops no run of another version, so a late Stop never
         # stops a later run of another version; a later run of the same one it does; or stop <since> of a wait). Release and prep may end in
         # the suite's mode, --serial or --parallel (the owner's choice when the press runs the suite), then, last, `--machine
-        # local` (the owner's choice to run that suite here, whatever the rule's machine is).
+        # local` (the owner's choice to run that suite here, whatever the rule's machine is). Run it again (deploy again,
+        # the version) takes neither, nor does File a fix card of a deployment test (fixcards, the version, deploy, the
+        # release run of the test the panel shows: the engine files none for a later failure).
+        if v[:1] == ['deploy']:
+            return n == 3 and v[1] == 'again' and _base.VERSION.fullmatch(v[2]) is not None
+        if v[:1] == ['fixcards'] and n > 2:
+            return n == 4 and v[2] == 'deploy' and _base.VERSION.fullmatch(v[1]) is not None and RELEASE_RUN.fullmatch(v[3]) is not None
         if n >= 3 and v[-2:] == ['--machine', 'local'] and v[0] not in ('stop', 'anyway', 'skip'):
             v, n = v[:-2], n - 2
         if n >= 2 and v[-1] in ('--serial', '--parallel') and v[0] not in ('stop', 'anyway', 'skip'):

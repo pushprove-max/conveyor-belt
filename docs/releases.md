@@ -470,6 +470,26 @@ The Board's Release panel shows the workflow, the GitHub run with its link, the 
 **Deployment test**, before **Release**. The
 record of the release (`release/run.json` in the cards folder) has the same facts in `deploy`.
 
+### After a failed deployment test
+
+A release that its deployment test stopped waits for you. Conveyor does not run the test again by itself, also not when a
+fix card lands.
+
+- `conveyor.sh release-run deploy again <version>`, or **Run it again** on the Board, runs that release again with one new
+  GitHub run. When the test passes, the release goes out. Without `<version>`, the command takes the last release run.
+- If `main` is still at the tested commit, the test suite does not run again. A release over a failed suite
+  (`release --anyway`) stays one, under the same name. If `main` has moved, for example because a fix landed, the suite
+  runs first on the new commit, then the deployment test. The commits that you named with `--allow-commit` stay allowed
+  in both cases.
+- The command starts nothing when a release run is under way, when the last release run was not stopped by its deployment
+  test, or when `deployChecksWorkflow` names no workflow. If you clear the workflow while the suite of the retry runs, the
+  release stops and tags nothing.
+- `conveyor.sh release-run fixcards <version> deploy`, or **File a fix card** on the Board, files one release fix card.
+  The card has the link of the GitHub run, the workflow, the job, the step and the reason. While that card is open, the
+  command files no second card for the same test. After the card lands, run the test again yourself.
+- To file the card only for one test, add its release run (`deploy.conveyorRun` in the record) to that command. The Board
+  always does this. If the release ran again after that test, the command files no card and says so.
+
 `release-run stop` cancels the GitHub run too. If GitHub does not cancel it, the command says so and exits with 3. The
 release run is stopped all the same. The next release cancels that GitHub run, or goes on with it when the commit is
 the same.
