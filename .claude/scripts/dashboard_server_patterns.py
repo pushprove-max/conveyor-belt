@@ -58,11 +58,12 @@ PS_SIDE = re.compile(r'(?!-)[A-Za-z0-9_./^~:-]+')  # one side of --diff: a commi
 # are taken by ps_since_ok().
 PS_SINCE = re.compile(r'(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9_./-]{0,119}')
 PS_PATTERN = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')  # a pattern's id, as psdismiss() takes it
-# Detector IDs from the three conveyor/tools/*audit_scan.py scanners.
+# Detector IDs from the conveyor/tools/*audit_scan.py scanners.
 CODE_AUDITS = {
     'ssot': ('ssot-audit', re.compile(r'(duplicate-helper|diverged-contract|wrapper-bypass):[0-9a-f]{16}')),
     'fallback': ('fallback-audit', re.compile(r'(swallowed-error|default-fallback|error-coerced|silent-degrade):[0-9a-f]{16}')),
     'guard': ('guard-audit', re.compile(r'(guard-blocks-feature|guard-contradiction|guard-false-positive|guard-breaks-recovery):[0-9a-f]{16}')),
+    'deadcode': ('deadcode-audit', re.compile(r'(test-only-symbol|unreferenced-symbol|orphan-module):[0-9a-f]{16}')),
 }
 PS_DIFFS = frozenset({'none', 'hotspots', 'all'})
 PS_SOURCES = frozenset({'commits', 'selfheals', 'both'})  # --source, as patternscan() takes it

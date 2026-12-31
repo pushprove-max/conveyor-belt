@@ -395,6 +395,30 @@ printf '%s\0' "$@" > "$OUT/argv"
                                  input=dh.ds.file_stdin('ssot-file', args)[:-1], text=True, capture_output=True, env=env, check=False)
             self.assertNotEqual(bad.returncode, 0, 'truncated stdin should fail')
 
+    def test_deadcode_audit_actions(self):
+        # Bug it catches: deadcode-audit missing from CODE_AUDITS or mapped to the wrong CLI command or pair-ID regex.
+        pid = 'test-only-symbol:' + 'a' * 16
+        cases = (
+            (act('deadcode-audit'), ['testaction', 'deadcode-audit']),
+            (act('deadcode-audit', '--area', 'src'), ['testaction', 'deadcode-audit', '--area', 'src']),
+            (act('deadcode-audit-stop', ID), ['testaction', 'deadcode-audit', 'stop', ID]),
+            (act('deadcode-file', ID, '--cards', '1', '--prio', 'P2', '--held'), ['deadcode-audit', 'file', ID, '--cards', '1', '--prio', 'P2', '--held']),
+            (act('deadcode-file', ID, '--cards', '2', '--prio', 'P3', '--queue'), ['deadcode-audit', 'file', ID, '--cards', '2', '--prio', 'P3', '--queue']),
+            (act('deadcode-dismiss', pid, '--why', WHY), ['deadcode-audit', 'dismiss', pid, '--why', WHY]),
+            (act('deadcode-restore', pid), ['deadcode-audit', 'restore', pid]),
+        )
+        for body, want in cases:
+            with self.subTest(body=body):
+                fresh_control()
+                self.assertEqual((self.ctl(body), self.ran()), (200, want), f'deadcode_accepted: {body} -> {self.out!r}')
+        for bad in (
+            act('deadcode-dismiss', 'swallowed-error:' + 'a' * 16, '--why', WHY),
+            act('deadcode-restore', 'orphan-module:short'),
+        ):
+            with self.subTest(bad=bad):
+                fresh_control()
+                self.assertEqual((self.ctl(bad), calls()), (400, ''), f'deadcode_refused: {bad} -> {self.out!r}')
+
 
 if __name__ == '__main__':
     unittest.main()

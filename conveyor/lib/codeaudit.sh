@@ -56,6 +56,46 @@ END CARD"
 ca_spec() { # <action>
   case ${1:-} in
     guard-audit) ca_guardspec ;;
+    deadcode-audit)
+      CA_SUB=deadcode
+      CA_STORE=$CA_SUB/findings.json
+      CA_LOCK=$CA_SUB/findings.lock
+      CA_PAIRRX='^(test-only-symbol|unreferenced-symbol|orphan-module):[0-9a-f]{16}$'
+      CA_TOOL=deadcodeaudit.py # closure: load
+      CA_LABEL='Dead Code'
+      CA_TOPIC='Dead code'
+      CA_PRIORITY='{"Test-only": 2, "Unreferenced": 3}'
+      CA_SIDES='["site","caller"]' CA_SIDE_LABELS='{}' CA_FORCE_HELD=false
+      CA_MAX_GROUPS='' CA_MAX_BYTES='' CA_MAX_BATCHES='' CA_BATCH_BODY_MAX=''
+      CA_PROMPT="Judge dead code and test-only zombies at the pinned commit. Read only. Never edit files, file issues or change state.
+Ignore handled pairIds. For intentional entry points, dynamic uses or false positives, give one line:
+SKIP: <pairId> | <one-line reason>
+
+For each real finding give both blocks. Use exact pinned lines at the listed site and its symbol.
+CALLER and CALLER QUOTE are required for test-only-symbol findings.
+Use separate, non-overlapping spans. Name no person, email address, link, handle or home path.
+
+FINDING: <pairId>
+KIND: <Function | Class | Constant | File>
+CONDITION: <Test-only | Unreferenced>
+FIX: <DELETE | DELETE-WITH-TESTS | MOVE-TO-TESTS>
+SUMMARY: <one line, up to 300 characters>
+CHECKED: <one line, up to 300 characters>
+SITE: <path>:<startLine>-<endLine> | <symbol>
+SITE QUOTE:
+<exact lines>
+END QUOTE
+CALLER: <path>:<startLine>-<endLine> | <symbol>
+CALLER QUOTE:
+<exact lines>
+END QUOTE
+END FINDING
+
+CARD: <one-line title>
+FOR: <pairId>
+<issue body with ## Cause, ## Design and ## Done when with at least one bullet>
+END CARD"
+      ;;
     fallback-audit)
       CA_SUB=fallbacks
       CA_STORE=$CA_SUB/findings.json

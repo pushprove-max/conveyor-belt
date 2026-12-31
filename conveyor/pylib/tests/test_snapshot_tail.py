@@ -319,7 +319,7 @@ class Heals(unittest.TestCase):
             "sorted": {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"}, "check": None, "fix": None,
             "fixable": {"ids": [], "estimate": 0.10}, "stepModels": None,
             **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": []}
-               for key in ("ssot", "fallbacks", "guards")}})
+               for key in ("ssot", "fallbacks", "guards", "deadcode")}})
 
     def test_dropped_bound(self):
         """Bug caught (#3820): healssnap() returned all of healsdropped.jsonl unbounded, bloating live snapshots
@@ -391,7 +391,8 @@ class Heals(unittest.TestCase):
             acts = os.path.join(st, "testactions")
             audits = (("ssot", "ssot-audit", "canonical", "copy"),
                       ("fallbacks", "fallback-audit", "site", "caller"),
-                      ("guards", "guard-audit", "guard", "conflict"))
+                      ("guards", "guard-audit", "guard", "conflict"),
+                      ("deadcode", "deadcode-audit", "site", "caller"))
             body = "b" * 3001
             quote = "q" * 1024
             for n, (folder, action, left, right) in enumerate(audits, 1):

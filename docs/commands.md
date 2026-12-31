@@ -806,7 +806,7 @@ Tests:
   the reason "the newest scan did not find it again". A scan that fails or that you stop closes none. A later scan that gives the pattern again proposes it again.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off, except
   a suite plan, a pattern scan or a code audit. For those, put `suite-plan`, `pattern-scan`, `ssot-audit`,
-  `fallback-audit` or `guard-audit` before `stop`.
+  `fallback-audit`, `guard-audit` or `deadcode-audit` before `stop`.
 - `testaction guard-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Guard Conflicts** at a pinned commit.
   The judge checks the project rules and quotes both sides of each conflict.
   Use `testaction guard-audit stop <id>` to stop it.
@@ -830,6 +830,17 @@ Tests:
 - `fallback-audit verify [<pair id>]` checks landed fixes on the default branch. A missing file or symbol gives
   `Could not verify`. A match for the finding's pair ID gives `Still present`. If the scan finishes without
   errors and finds no match, it gives `Verified` even if the same function has another fallback.
+- `testaction deadcode-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]...` runs **Dead Code** at a pinned commit.
+  It scans the full repository so cross-area callers stay visible, and uses `--area` to filter candidates only.
+  It finds test-only symbols, unreferenced production symbols and orphan modules.
+  Use `testaction deadcode-audit stop <id>` to stop the audit.
+- `deadcode-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+  files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Test-only** (P2)
+  before **Unreferenced** (P3).
+- `deadcode-audit dismiss <pair id> --why <reason>` dismisses a finding. `deadcode-audit restore <pair id>` opens it again.
+- `deadcode-audit verify [<pair id>]` checks landed deletions on the default branch. A deleted symbol or module
+  with no test still naming it, or a symbol with a new live reference, gives `Verified`. A deleted symbol or module
+  that a test still names, or one that moved, gives `Could not verify`. One that is still unreferenced gives `Still present`.
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
 - `optimize-plan build <id>` queues one Optimize card from a plan whose target and permitted helper blobs still
   match main (or whose commit matches main for older records with no `blobs`). Read

@@ -6029,7 +6029,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - **Sub-views**: the view ribbon splits **Self-heals** into six views with live counts: **Overview &
   Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **Code Audits** (`view=audits`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
-  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks` or `view=guards` maps to `view=audits` with
+  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards` or `view=deadcode` maps to `view=audits` with
   `audit=<scanner>`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
   message; **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Overview & Areas** has six tiles. **Active** opens all entries. **Ready to batch** counts areas
@@ -6185,7 +6185,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
-- **Code Audits** (`view=audits`) groups **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts** and any
+- **Code Audits** (`view=audits`) groups **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Dead Code** and any
   added scanner under one permanent sub-tab. The ribbon badge shows **LIVE** while any scanner runs or waits in
   the queue, or the sum of open findings across all scanners. Switch scanners with the pills (`audit=<key>`).
   Each scanner keeps its own unsaved card edits, filters, expanded cards and selections when you switch pills.
@@ -6219,6 +6219,15 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   adds an exception, Conveyor shows **Files held** and disables **File & queue**. Use **File held** for owner review.
   For a deliberate restriction, give a reason and select **Dismiss as intentional**.
   Use **Restore** under **Dismissed** to reopen it. Check **Filed & Landed** for verification results.
+
+- **Dead Code** (`audit=deadcode`, or legacy `view=deadcode`) finds test-only helpers, unreferenced production symbols and orphan modules at a pinned commit.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Dead Code audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by **Test-only** or **Unreferenced**.
+  Read **Checked** above the verified quotes. The test caller appears beside the dead site when one exists.
+  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for deletion verification results.
 
 For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
 The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
