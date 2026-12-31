@@ -13,6 +13,8 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/splitusd.sh"
 
 # A replacement used to put the switch and deletion in one card. Check the prompt and the wait on the switch card.
 t_splitreplace() {
@@ -478,15 +480,6 @@ t_splitfullsuite() {
   [ "$RC" = 0 ] || fail "SPLITREAD full-suite handling failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
-# Card lines for usdparts(), from a jq program: row() is a line of this repo, split() and picked() are made from it.
-usdrows() { # <jq program>
-  jq -cn --arg repo "${R##*/}" 'def row($c; $n; $s; $x): {card: $c, issue: $n, step: $s, time: "2026-11-01T00:00:00Z",
-      tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: $repo} + $x;
-    def split($n; $s; $filed; $cards; $x): row("c\($n)"; $n; $s; {result: "split", ($s): {filed: $filed, cards: $cards}} + $x);
-    def picked($c; $x): row($c; 0; "picked"; $x);
-    '"$1"
-}
-
 # Bug caught: usdparts() read the whole ended list on each turn of its loop and once more after it. With the reads
 # indexed, a part or a pick that only one of the ended, retried and live lines holds must still count, at any depth of
 # the split, and one of another repo must not.
@@ -564,4 +557,44 @@ t_splitusdtacards() {
     fx_in 'usdparts 5'
     [ "$RC" != 0 ] && ! grep -q '"issues"' "$T/$CASE/run.out" || fail "usdparts took the malformed TACARDS $bad (exit $RC): $(cat "$T/$CASE/run.out")"
   done
+}
+
+# Bugs caught: the daemon prices a step, a floor or a basis otherwise than dashboard_limit.py work does, or a
+# call prices nothing when no daemon listens.
+t_splitworkserved() {
+  setup '[]'; tune '.prices = {"m-pack": {input: 1, output: 10, cacheRead: 0.5, cacheWrite: 3, aliases: ["m-alias"]}}'
+  usdways 'u() { echo "{\"input\":0,\"write\":0,\"write1h\":0,\"read\":0,\"output\":$1}"; }
+    for s in "[]" "[{\"step\":\"build\",\"model\":\"claude-opus-5-5\",\"usage\":$(u 99502)},{\"step\":\"fix\",\"model\":\"m-alias\",\"usage\":$(u 7)}]" \
+      "[{\"step\":\"build\",\"model\":\"claude-opus-5-5\",\"usage\":$(u 99502),\"unread\":\"x\",\"alsoUsed\":[{\"model\":\"m-pack\",\"usage\":$(u 1)}]}]" \
+      "[{\"step\":\"build\",\"model\":\"m-none\",\"usage\":$(u 5)},{\"step\":\"build\",\"model\":\"m-pack\",\"usage\":$(u 100000)}]"; do
+      stepswork <<<"$s"; echo; stepswork floor <<<"$s"; echo
+    done
+    unset CONVEYOR_STDB_DIRECT; unset -f python3; CONVEYOR_STDB_SOCK=/nonexistent/s; stepswork <<<"$s"; echo'
+  # The floor keeps each part of a cent, and prices the unread step and its other try, which the plain call leaves out.
+  [ "$(jq -r '"\(.usd | numbers += 0) \(.state) \(.unpriced) \(.basis["m-pack"].cacheWrite)"' "$T/$CASE/direct" | tr '\n' ',')" = \
+    '0 known 0 null,0 known 0 null,1.9901 known 0 3,1.99011 known 0 3,null unknown 1 null,1.99005 known 0 3,1 partial 1 3,1 partial 1 3,1 partial 1 3,' ] \
+    || fail "stepswork gave other totals: $(cat "$T/$CASE/direct")"
+}
+
+# Bug caught: two calls of two packs share the daemon's price tables, so the second pack's rate prices the first's step.
+t_splitworklock() {
+  zyg_ok && type -t stdb_rpc > /dev/null || return 0 # no daemon client on this host
+  local d=$T/$CASE
+  setup '[]'; usdoverlap
+  [ "$(cat "$d/run.out")" = held ] && [ "$(jq -r '"\(.usd + 0) at \(.basis.m.output)"' "$d/10" "$d/30" | tr '\n' ',')" = '1 at 10,3 at 30,' ] \
+    || fail "overlapping calls at 10 and 30 dollars did not each keep their own pack's rate: $(cat "$d/run.out" "$d/10" "$d/30" "$d/hold.err")"
+}
+
+# Bugs caught: through the daemon a part of the issue (usdissue) is not counted, an unknown price reads as $0, or a cent
+# moves the stop. SPENTMORE adds no line, less than half a cent, a cent, a dollar, an unpriced model, an unread step.
+t_splitusdserved() {
+  setup '[]'; loop control rules issueusd=64 cardusd=10 > /dev/null && usdissue || fail "the issue could not be made"
+  usdrows 'row("c5"; 5; "fix"; {model: "claude-opus-5-5", usage: {input: 0, write: 0, write1h: 0, read: 0, output: 200}}) | ., .usage.output = 500,
+    .usage.output = 50000, .model = "m-none", .unread = "x"' > "$T/$CASE/more"
+  # The first usdparts makes the pick index, and says so.
+  usdways 'usdparts 5 > /dev/null 2>&1; eval "real_$(declare -f spent)"; spent() { local v; v=$(real_spent "$@") && echo "$v" >&2 && echo "$v"; }
+    while IFS= read -r SPENTMORE; do USDISSUE=5 usdstop /x/c5; echo "rc=$? left=$USDLEFT"; done < <(echo; cat "$T/$CASE/more")'
+  [ "$(sed 's/.*"issue":\(.*\)}/issue \1/; s/.* its cards \(.*\) of $64.*/\1/; /^conveyor:/d' "$T/$CASE/direct" | tr '\n' ',')" = \
+    'issue 63,rc=0 left=1,issue 63,rc=0 left=1,issue 63.01,have $0.99,rc=1 left=0.99,issue 64,spent $64,rc=1 left=,issue null,rc=0 left=9,issue null,rc=0 left=9,' ] \
+    || fail "spent() or usdstop() gave other totals or stops: $(cat "$T/$CASE/direct")"
 }

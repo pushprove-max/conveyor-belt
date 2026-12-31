@@ -742,7 +742,7 @@ class Daemon(Folder):
         for name in (b"routes", b""):
             rc, out, err = self.rpc((b"M", name))
             self.assertEqual((rc, out), (2, ""), f"module {name!r}: {err}")
-            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: claim claimstate control fastfit fences filing_data records snapshot state testdeps views", err)
+            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: claim claimstate control fastfit fences filing_data records snapshot state testdeps views work", err)
         self.assertEqual(os.listdir(self.folder), [])
 
     def test_serves_a_module_a_later_card_registers(self):

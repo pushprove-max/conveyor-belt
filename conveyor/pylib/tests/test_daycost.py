@@ -323,6 +323,18 @@ class DayCostTests(unittest.TestCase):
             self.assertEqual(out["parts"], {"cards": 60.0, "plans": 4.0, "future ledger": 7.0})
             self.assertIn("future ledger $7", daycost.daywhy(75, out, NOW))
 
+    def test_host_ledgers_drop_the_prices_another_call_left(self):
+        # Bug it catches: a daemon call of another pack left its price for a model this pack does not price, and the
+        # day's spend counted a ledger step at that price.
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = Path(tmp, "foreman", "antigravity-spend.jsonl")
+            ledger.parent.mkdir()
+            usage = {"input": 0, "write": 0, "write1h": 0, "read": 0, "output": 1000000}
+            ledger.write_text(json.dumps({"time": limit.iso(NOW), "usd": None, "step": {"model": "m-left", "usage": usage}}) + "\n")
+            self.addCleanup(limit._pricing._reset_builtins)
+            limit.work_cost({"steps": [], "prices": {"m-left": {"input": 1, "output": 10, "cacheRead": 1}}})
+            self.assertEqual(daycost.host_ledgers_cost(tmp, NOW - 60, NOW + 60, {}, limit), ({}, 1))
+
     def test_refreshmode_and_machine_panel_use_all_cost_day_spent(self):
         # Bug it catches (#4639 E1/E7): refreshmode() and panels._panel_machine() read card-only cost.todayExact,
         # clearing paused by daily limit / stripping the split reason on snapshots and clearing the Machine bar border.

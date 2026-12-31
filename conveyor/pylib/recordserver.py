@@ -232,7 +232,7 @@ def answer(folder, cache, args, data, unknown):
         entries, issues = json.loads(data)
         ovlended(cards, read(folder, cache, "retried")[0], entries["cards"], issues)
     elif q == "dayspent":
-        from . import daycost
+        from . import daycost, summaries
         from .snapshot.healthin import dashboard
         repo, start, end = a
         steps = views.issue(lines + read(folder, cache, "retried")[1], repo)
@@ -241,7 +241,8 @@ def answer(folder, cache, args, data, unknown):
         code = os.path.dirname(os.path.dirname(__file__))
         prices = json.loads(data)
         dash = dashboard(SimpleNamespace(code=code))
-        work = dash.work_cost({"steps": today, "live": None, "prices": prices})
+        with summaries.PRICE_LOCK:  # the daemon's work module and the snapshot put other prices in the same tables
+            work = dash.work_cost({"steps": today, "live": None, "prices": prices})
         print(views.enc(daycost.total(folder, work["usd"] or 0, work["unpriced"], lo, hi, prices, dash)))
     else:
         for line in cards.get(a[0], ()):

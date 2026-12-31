@@ -4557,7 +4557,7 @@ again after a rewrite. A missing file counts as empty. For any other read error 
 the call fails and names the file.
 
 The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, with its tables
-in `tables.py`), the daemon that serves the calls of the state database, of the views and of the package `control/` on one socket (`daemon.py`, also started by
+in `tables.py`), the daemon that serves the calls of the state database, of the views, of the step prices and of the package `control/` on one socket (`daemon.py`, also started by
 `state.py --daemon`), the views of the card records that the dollar limits, the card rows (`conveyor.sh cards`, the
 snapshot) and `conveyor.sh health` read (`views.py`, with the card rows in `rowsview.py`; a card line with a field of
 the wrong type stops the view, which names the line and the field), the typed schemas of the card records and the control record (`schema.py`, and
@@ -4582,11 +4582,12 @@ The snapshot that `conveyor.sh snapshot` gives the Board and `watch` is built by
 (such as that it is made anew from the whole card records) come as the build writes them, also when the daemon builds it.
 
 When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), and `CONVEYOR_STDB_DIRECT` is not set, the actions of the
-package `control/` and the snapshot
-build ask that daemon, as the state database's calls do, and start no Python of their own (`CONVEYOR_STDB_DIRECT=1`
+package `control/`, the snapshot build and the prices that the dollar limits read
+ask that daemon, as the state database's calls do, and start no Python of their own (`CONVEYOR_STDB_DIRECT=1`
 bypasses the daemon and runs Python directly). When no daemon listens on that socket (the daemon
 was stopped and left its socket file, or the file is gone), these calls run in a Python of their own, as with no
-socket named.
+socket named. When the daemon ends or fails before it gives the prices, the engine says so on stderr and gets the
+same prices in a Python of their own.
 
 The actions of the package `control/` refuse a `control.json` that holds a number past 2^53, a number other than 0
 that is nearer to 0 than 1e-300, or a number with more than 15 significant digits that a 64-bit float does not hold
