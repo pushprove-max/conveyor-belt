@@ -110,7 +110,7 @@
     const verb = fb?.running || (action.endsWith('-stop') ? 'Stopping' : action.endsWith('-land') ? 'Landing' : action === 'heals' && args[0] === 'keep' ? 'Keeping' : 'Starting');
     const done = fb?.done || (action.endsWith('-stop') ? 'Stopped' : action.endsWith('-land') ? 'Landed' : action === 'heals' && args[0] === 'keep' ? 'Kept open' : 'Started');
     const ctrl = af ? af.start({
-      key: fbKey, focus, btn: fb?.btn, repo, multiRepo: true, page: 'Self-heals', dest: 'selfheals', sub: fb?.sub || 'tools',
+      key: fbKey, focus, btn: fb?.btn, repo, multiRepo: Boolean(fb?.multiRepo), page: 'Self-heals', dest: 'selfheals', sub: fb?.sub || 'tools',
       running: verb, done, onDraw: () => ctx.redraw(), onRetry: () => post(action, args, repo, fail, fb),
     }) : null;
     if (af && !ctrl) return Promise.resolve();
@@ -156,7 +156,7 @@
     const ask = askOf(n, estimate(rec, n, atDefault(x, 'check'), now));
     const repo = x ? x.repo : null, stop = !!rec && rec.state === 'running', sig = JSON.stringify([repo, stop ? `stop|${rec.id}` : `start|${ask}`]);
     let b = head.querySelector('.sh-check-btn');
-    if (b.dataset.sig !== sig) { const f = make(sig, stop, ask, repo, stop ? rec.id : null); b.replaceWith(f); b = f; }
+    if (b.dataset.sig !== sig) { window.ACT_FEEDBACK?.clearSiblings?.(b); const f = make(sig, stop, ask, repo, stop ? rec.id : null); b.replaceWith(f); b = f; }
     b.disabled = !x || S.busy;
     if (x) { b.dataset.focus = stop ? 'heals-check-stop' : 'heals-check'; S.ctx.setAttr(b, 'title', 'Checks each open entry of the Self-heals and Docs lists against main. Drops the fixed entries whose file changed, and marks the others for you'); }
     else { delete b.dataset.focus; audit.choose(b); }
@@ -275,7 +275,7 @@
       drop.type = 'button'; drop.dataset.act = 'heals-fixed'; drop.dataset.focus = `heals-fixed:${r.key}`; drop.disabled = S.busy;
       keep.type = 'button'; keep.dataset.act = 'heals-keep'; keep.dataset.focus = `heals-keep:${r.key}`; keep.disabled = S.busy;
       ctx.twice(drop, 'final', 'Click again to drop it as fixed', () => { const x = now(); if (x) send([x], 'fixed', { focus: drop.dataset.focus, btn: drop }); });
-      keep.addEventListener('click', (ev) => { if (keep.disabled || ev.currentTarget?.dataset?.afRetry) return; const x = now(); if (x) post('heals', ['keep', x.e.id], x.e.repo, 'Not kept', { key: `heals-keep:${r.key}`, focus: keep.dataset.focus, btn: keep, sub: document.documentElement.dataset.ctSub || 'entries', running: 'Keeping', done: 'Kept open' }); });
+      keep.addEventListener('click', (ev) => { if (keep.disabled || ev.currentTarget?.dataset?.afRetry) return; const x = now(); if (x) post('heals', ['keep', x.e.id], x.e.repo, 'Not kept', { key: `heals-keep:${r.key}`, focus: keep.dataset.focus, btn: keep, multiRepo: true, sub: document.documentElement.dataset.ctSub || 'entries', running: 'Keeping', done: 'Kept open' }); });
       acts.append(drop, keep);
       window.ACT_FEEDBACK?.apply?.(drop, `heals:fixed:${drop.dataset.focus}`);
       window.ACT_FEEDBACK?.apply?.(keep, `heals-keep:${r.key}`);

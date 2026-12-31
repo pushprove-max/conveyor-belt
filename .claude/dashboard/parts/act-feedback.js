@@ -107,6 +107,7 @@
   function observeBtn(st, btn) {
     if (!btn) return;
     if (typeof window === 'undefined' || typeof window.IntersectionObserver !== 'function') {
+      if (!btn.isConnected) return;
       st.obsEl = btn;
       st.inView = isShown(btn) && !btn.closest?.('[hidden]') && onSameView(st);
       return;
@@ -115,7 +116,7 @@
     unobserve(st);
     st.obsEl = btn;
     st.obs = new window.IntersectionObserver((entries) => {
-      if (!entries || !entries.length) return;
+      if (st.obsEl !== btn || !entries || !entries.length) return;
       const entry = entries[entries.length - 1];
       st.inView = Boolean(entry.isIntersecting);
       updateToast(st);
@@ -155,14 +156,9 @@
     delete btn.dataset.afRetry;
     delete btn.dataset.afOwn;
     btn.style.minWidth = '';
-    clearSibling(btn, 'af-ring');
-    clearSibling(btn, 'af-check');
     if (btn.dataset.afDisabled === '1') btn.disabled = false;
     delete btn.dataset.afDisabled;
-    clearSibling(btn, 'af-why');
-    clearSibling(btn, 'af-sum');
-    clearSibling(btn, 'af-ctl-state');
-    clearSibling(btn, 'af-state');
+    clearSiblings(btn);
   }
 
   function resetButtonEl(btn, st) {
@@ -614,6 +610,12 @@
     };
   }
 
+  const AF_SIBLINGS = ['af-ring', 'af-check', 'af-why', 'af-sum', 'af-ctl-state', 'af-state'];
+  function clearSiblings(btn) {
+    if (!btn) return;
+    for (const cls of AF_SIBLINGS) clearSibling(btn, cls);
+  }
+
   function clearSibling(btn, cls) {
     const parent = btn.parentElement;
     if (!parent) return;
@@ -850,7 +852,7 @@
     if (!st) return null;
     if (btn.dataset?.focus && st.focus && btn.dataset.focus !== st.focus) return null;
     if (!onSameView(st)) return null;
-    if (btn.isConnected) observeBtn(st, btn);
+    observeBtn(st, btn);
     paintButton(btn, st);
     if (btn.isConnected) updateToast(st);
     return st;
@@ -927,6 +929,7 @@
     setToastHandler,
     refreshToasts,
     clear: clearState,
+    clearSiblings,
     verbs,
     rules: { parseFailedKey, summaryText, countsOf, classifyPartial, hasReloadFiling, runningLabel, toastTitle, buttonRetryLabel },
   };

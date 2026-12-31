@@ -895,3 +895,52 @@ test('Stages: skips hidden Belt list reconciliation and renders fresh rows when 
   assert.match(list.querySelector('li[data-key="sample:c3-63"] .title').textContent, /Updated while in stages/);
   assert.match(list.querySelector('li[data-key="widgetshop:c9-99"] .title').textContent, /Added while in stages/);
 });
+
+// Bug it catches (F3): gating observeBtn() on btn.isConnected inside ACT_FEEDBACK.apply() left IntersectionObserver
+// on the detached old Stop & keep button when parts/belt-inspect.js created a fresh detached S.actsBox and called
+// cardActs() before inserting the replacement button into the DOM.
+test('Card Inspector Stop & keep transfers IntersectionObserver when snapshot replaces button in detached actsBox', async () => {
+  const w = v2({ query: '?tab=live&view=active' }), d = full(), c = d.panels.belt.data.cards[0];
+  c.acts = ['shut', 'land'];
+  const observers = [];
+  w.IntersectionObserver = class {
+    constructor(cb) { this.cb = cb; this.targets = []; this.disconnected = false; observers.push(this); }
+    observe(el) { this.targets.push(el); }
+    disconnect() { this.disconnected = true; }
+  };
+  let resolveStop;
+  try {
+    deliver(w, d);
+    shown(w, 'belt').querySelector(`li[data-key*="${c.card}"] [data-act="inspect"]`).click();
+    $(w, '#card-inspect .insp-tabs [data-tab="seats"]').click();
+    const stopBtn = () => $(w, '#card-inspect .card-acts [data-act="stop-card"]');
+    const b1 = stopBtn();
+    w.reply = new Promise((resolve) => { resolveStop = resolve; });
+    b1.click();
+    b1.click();
+    assert.equal(b1.textContent, 'Stopping');
+    const obs1 = observers.find((o) => o.targets.includes(b1));
+    assert.ok(obs1, 'first Stop & keep button is observed');
+    const d2 = full();
+    d2.panels.belt.data.cards[0].acts = ['shut'];
+    next(w, d2);
+    const b2 = stopBtn();
+    assert.notEqual(b2, b1, 'snapshot changing c.acts replaces the Stop & keep button');
+    assert.equal(b2.textContent, 'Stopping', 'replacement button keeps running feedback');
+    const obs2 = observers.find((o) => o.targets.includes(b2));
+    assert.ok(obs2, 'replacement Stop & keep button gets observed despite detached apply()');
+    assert.equal(obs1.disconnected, true, 'observer on detached old button is disconnected');
+    obs1.cb([{ isIntersecting: false }]);
+    assert.equal(w.document.querySelector('#toast-stack .toast.run'), null, 'stale detached observer does not spawn duplicate toast');
+    obs2.cb([{ isIntersecting: false }]);
+    assert.equal(w.document.querySelectorAll('#toast-stack .toast.run').length, 1, 'new observer shows toast when replacement scrolls out of view');
+    obs2.cb([{ isIntersecting: true }]);
+    assert.equal(w.document.querySelector('#toast-stack .toast.run'), null, 'new observer hides toast when replacement returns to view');
+    resolveStop(new Response('stopped', { status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' } }));
+    await settle(); await settle();
+    w.ACT_FEEDBACK.clear(`belt:${c.repo}:${c.card}:stop-card`);
+  } finally {
+    w.reply = undefined;
+    delete w.IntersectionObserver;
+  }
+});
