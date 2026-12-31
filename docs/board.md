@@ -2456,7 +2456,8 @@ In Pulse, **Worker activity** shows the step and what the worker does now, such 
 **Fix 1 · Searching the code for "Depends on"**. Click the row to read the full action in code type.
 You can also point at the row to see it. The time on the right shows how long the action has run.
 After five minutes without output, a warning shows how long the worker has been silent.
-At the next step, **Starting** takes the place of the old action. Test shows progress when counts are available.
+At the next step, **Starting** takes the place of the old action. Before its tests run, Test shows **running product checks**,
+**running project checks** or **running test selection**. Test shows progress when counts are available.
 
 Click **now:** on a card or in the Card Inspector to open **Live Activity**. **Session Pulse** shows what the card
 does now, the model replies and the time since the last output. A terminal box shows the raw command or action.

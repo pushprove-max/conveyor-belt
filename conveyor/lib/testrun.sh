@@ -527,12 +527,16 @@ testdispatch() {
   return 0
 }
 # testslot(): the wait for a test slot, the live record saying so (waitFor: slot: rates(), jq/metrics.jq, leaves it out).
+# Once the slot is held, the record of a card's Test step names the choice of its tests again (selecting: cardtest(),
+# lib/cardland.sh) until watch() takes it over.
 testslot() { # <worktree>
+    local waited=''
     at=$(date -u +%FT%TZ)
     slot_claim 2>> "$1.test" || return 1
     until slot_try || slot_wait; do
-      slot_live "$1" test "$at"
+      slot_live "$1" test "$at"; waited=1
     done
+    [ -z "$waited" ] || [ -z "${selecting:-}" ] || pushgatelive "$1" "$selecting" test
     slot_unclaim
 }
 # testagain(): the run again of a first run that failed, unless it failed a file of the card's change (flaky.sh stagedfails(), #2906): that run's failure and list stand, for the fix round.

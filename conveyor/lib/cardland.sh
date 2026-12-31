@@ -213,8 +213,16 @@ prereview() {
 }
 # Before any check or test: the parse check after a merge onto main, the landing gate, the product checks and the
 # project's checks; then its changed tests. go: '' (the run ended, its exit in rc), again (the
-# failed product check is its run's result) or next.
+# failed product check is its run's result) or next. Its live record (pushgatelive(), lib/contract.sh) names each part
+# before that part starts, so the Board does not show Starting; watch() takes it over once the tests run. A step that
+# ends with no such run (skipped, a pass used again, blocked, sent back) leaves it, so it goes here, on every way out.
 cardtest() {
+  local ended
+  cardteststeps; ended=$?
+  rm -f "$wt.live"
+  return $ended
+}
+cardteststeps() {
   local parsing=${parsecheck:-} checkbase=''
   cardtestplan || { block "$c" "$n" "$wt" "Could not read the test plan for $c."; return; }
   mergeparse; sx=$?; [ -z "$parsecheck" ] || return $sx
@@ -226,6 +234,7 @@ cardtest() {
   # The product checks, on every pass that would land: a failure blocks the card, never a finding to fix. Not on
   # the pass that runs again on main as it is now what failed in a red run (tmain): there a failing check is that
   # red run failing again, and goes to the one fix round; on the passes after the fix it blocks again.
+  pushgatelive "$wt" "running product checks" test
   if ! out=$(checks "$wt"); then
     [ -n "$tmain" ] || { block "$c" "$n" "$wt" "a product check failed; nothing landed."$'\n'"$out"; return; }
     norun "$wt" "a product check failed on the change of $c on main as it is now:"$'\n'"$out"; sec=0; stepwait none; trc=1; go=again; return
@@ -245,6 +254,7 @@ cardtest() {
       .state=="running" and .checked.base==$base and .checked.tree==$tree and $tree!=""' "$HEALSFIX" >/dev/null; then t=pass
   elif [ -n "$deferred" ] || { [ -z "$checkbase" ] && [ -z "$parsing" ] && fitpassed "$wt" "$issue" "$n"; }; then t=pass
   else
+    pushgatelive "$wt" "running project checks" test
     cardcheck "$wt" "$checkbase"; t=$(testroute checks $?)
   fi
   [ "$t" != block ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
@@ -256,6 +266,8 @@ cardtest() {
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
     redbrief "$c" "$n" "$br"; t=$(mockupshots "$wt"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$wt" "$sprompt"$'\n\n'"$t" fix builder "$t" "$sprompt") || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c '. + {reason: "the project'"'"'s checks failed (test.checkCommand)"}' <<<"$t")" || return
+    # The fix has its line: with no new start line of the Test step, the snapshot drops this step's live record.
+    began "$c" "$n" test; pushgatelive "$wt" "running project checks" test
     cardcheck "$wt" "$checkbase"; sx=$?
     [ "$sx" != 2 ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
     [ "$sx" = 0 ] || { block "$c" "$n" "$wt" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return; }
@@ -285,6 +297,9 @@ cardtest() {
   testedhere "$wt" || own=1
   if [ -n "$own" ]; then
     ran=1
+    # testslot() (lib/testrun.sh) reads selecting: it writes this action again after a wait for a slot.
+    local selecting="running test selection"
+    pushgatelive "$wt" "$selecting" test
     if [ -n "$first" ]; then
       firsttests "$wt"; rc=$?
       names || { block "$c" "$n" "$wt" "test: could not read the project pack on main"; return; }
@@ -295,6 +310,7 @@ cardtest() {
     else
       tests "$wt" '' "$deferred"; rc=$?
     fi
+    selecting=''
     [ $rc != 0 ] || slowtests "$wt" || :
   fi
   [ $rc != 0 ] || [ -z "$own" ] || { zerobounce || return 0; marktested "$c" "$n" "$wt" || return; } # a change of code with no linked test goes back once (lib/zerotests.sh)

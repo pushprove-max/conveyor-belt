@@ -2767,7 +2767,8 @@ Then `cardtest()` runs the push checks (`pushgaterun`, `lib/contract.sh`) when m
 `CONVEYOR_PUSH_GATE`. To let the push checks run before a card lands, a project's pre-push hook names that variable:
 the engine sets it to the card's name when it runs the hook in the card's worktree, so the hook can tell this run from
 a push. A hook that does not name it runs only at the push
-([Lint](../docs/cards.md#lint)).
+([Lint](../docs/cards.md#lint)). The card's live record names each part of the Test step before its tests run: the
+wait for a test slot, the hook, `running product checks`, `running project checks` and `running test selection`.
 
 The read-only check (`lintrun`) holds around each run of the lint commands, not around the persisted-contract check. Before the commands, the index tree is kept, and the
 worktree must match the index with no file that git does not track or ignore; else no command runs and nothing is

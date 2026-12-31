@@ -241,7 +241,7 @@ pushgatehook() {
 PUSHLATE='its checks not finished'
 # Cache token file beside the worktree: "$wt.pushgate.ok", holding "<HEAD> <tree> <hook hash> <push.env hash>".
 pushgaterun() { # <card> <worktree>
-  local c=$1 wt=$2 p base tree hhash ehash key cache=$2.pushgate.ok head e=() u pf lim out rc k pgw=$SECONDS
+  local c=$1 wt=$2 p base tree hhash ehash key cache=$2.pushgate.ok head e=() u pf lim out rc k at pgw=$SECONDS
   PUSH_WHY=''
   PUSH_SEC=0
   p=$(pushgatehook) || return 0
@@ -263,13 +263,15 @@ pushgaterun() { # <card> <worktree>
     || { PUSH_WHY="push check: the engine could not make the card's change a commit, so its push checks did not run and nothing landed: ${head:-}"; return 1; }
   u=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null) || u=$REMOTE
   slot_pool 2>/dev/null || { PUSH_WHY="push check: the test slots folder could not be made, so the push checks did not run and nothing landed"; return 1; }
-  if [ -z "$SLOT_HOME" ]; then until slot_try || slot_wait; do pushgatelive "$wt" "$(slot_waiting)"; done; fi
+  at=$(date -u +%FT%TZ)
+  if [ -z "$SLOT_HOME" ]; then until slot_try || slot_wait; do pushgatelive "$wt" "$(slot_waiting)" test "$at"; done; fi
   pushgatelive "$wt" "running main's pre-push hook on the card's change"
   pf=$(loadfactor); lim=$(awk -v n="$PUSH_TIMEOUT" -v f="$pf" "$LOADSCALE") || lim=$PUSH_TIMEOUT
   out=$(exec 2>&1 8>&-; cd "$wt" && { [ -n "$SLOT_HOME" ] || slot_mine; } \
     && exec env "${e[@]}" CONVEYOR_PUSH_GATE="$c" CONVEYOR_LOAD_FACTOR="$pf" timeout --kill-after=30 "$lim" "$p" "$REMOTE" "$u" <<<"HEAD $head refs/heads/$BRANCH $base"); rc=$?
   [ -n "$SLOT_HOME" ] || slot_free
-  rm -f "$wt.live"
+  # A pass leaves its live record for the product checks to replace (cardtest(), lib/cardland.sh).
+  [ $rc = 0 ] || rm -f "$wt.live"
   PUSH_SEC=$((SECONDS - pgw))
   if [ $rc = 0 ]; then
     printf '%s\n' "$key" > "$cache.tmp" && mv -f "$cache.tmp" "$cache" \
@@ -283,11 +285,13 @@ pushgaterun() { # <card> <worktree>
   k=$(jq -Rrs '[scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")] | last[0] // "the pre-push hook" | .[0:100]' <<<"$out")
   PUSH_WHY="push check: $k failed on the card's change (exit $rc); nothing landed."$'\n'"$out"; return 1
 }
-# The live record of a step waiting or running outside watch() (pushgaterun(), redpushrun(),
-# hiddentest()): <step> (default test), doing <action>.
-pushgatelive() { # <worktree> <action> [<step>]
+# The live record of a step waiting or running outside watch() (pushgaterun(), redpushrun(), cardtest(),
+# hiddentest()): <step> (default test), doing <action>, since <since> (default now). A wait that writes it again and
+# again gives the time it began, so the action's clock on the Board does not start again at each write.
+pushgatelive() { # <worktree> <action> [<step>] [<since>]
   local s=${3:-test}
-  jq -cn --arg s "$s" --arg a "$2" '{step: $s, at: (now | todate), last: (now | todate), turns: 0, action: $a}
+  jq -cn --arg s "$s" --arg a "$2" --arg t "${4:-}" '(now | todate) as $now | (if $t == "" then $now else $t end) as $since
+    | {step: $s, at: $since, last: $now, turns: 0, action: $a, actionAt: $since}
     + (if $s == "test" then {files: {run: 0, of: null}, tests: null} else {} end)' > "$1.live.tmp" 2>/dev/null \
     && mv -f "$1.live.tmp" "$1.live"
 }
