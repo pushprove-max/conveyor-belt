@@ -2,8 +2,8 @@
 // Plan links: /?repo=<repo>&plan=<id>#plan/<step> opens a saved plan, or says why it does not. Then the spec of a
 // plan: the Source spec card, Sync from file, Update spec (.md) and the next steps of a seeded plan.
 import assert from 'node:assert/strict';
-import { deliver, settle, full, cases, advance, $ } from './dashboard-view.helpers.mjs';
-import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, settle, full, cases, advance, cssAt, $ } from './dashboard-view.helpers.mjs';
+import { v2, showAt, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -595,6 +595,110 @@ test('the title prefill takes the same H1 as the preview', async () => {
   assert.equal($(w, '#plan-import-title').value, 'Roadmap');
   assert.equal($(w, '.plan-spec-body .plan-md-h').textContent, 'Roadmap');
 });
+
+// Bug it catches: a "# " line in the code of a list item, which the preview draws as code, becomes the title.
+test('the title prefill skips a heading in a code block that a bullet opens', async () => {
+  const w = await openBrief();
+  await drop(w, file(w, 'a.md', ['- ~~~sh\n  # Install\n  ~~~\n\n# Roadmap\n']));
+  assert.match($(w, '.plan-spec-body li pre').textContent, /# Install/);
+  assert.equal($(w, '#plan-import-title').value, 'Roadmap');
+});
+
+// Bug it catches: the title lookup draws the whole spec, and the preview then draws it a second time.
+test('an import draws its spec once for the title and the preview', async () => {
+  const w = await openBrief(), create = w.document.createElement.bind(w.document);
+  let tables = 0;
+  w.document.createElement = (tag, ...rest) => {
+    if (tag === 'table') tables++;
+    return create(tag, ...rest);
+  };
+  await drop(w, file(w, 'a.md', ['# Roadmap\n\n| A | B |\n| - | - |\n| 1 | 2 |\n']));
+  assert.equal($(w, '#plan-import-title').value, 'Roadmap');
+  assert.equal(w.document.querySelectorAll('.plan-spec-body table').length, 1);
+  assert.equal(tables, 1);
+});
+
+// Bugs it catches: a file dropped, or an image pasted, on the open command palette changes the draft behind it, or the
+// browser opens the dropped file in place of the Board.
+test('a drop or a paste on the open command palette leaves the imported spec as it is', async () => {
+  const w = await openBrief();
+  await drop(w, specFile(w));
+  $(w, '#btn-cmdk').click();
+  assert.equal($(w, '#cmdk').hidden, false);
+  assert.equal(await dropOn(w, '#cmdk-in', file(w, 'other.md', ['# Other\n']), png(w)), true);
+  const paste = new w.Event('paste', { bubbles: true, cancelable: true });
+  paste.clipboardData = { files: [png(w)] };
+  $(w, '#cmdk-in').dispatchEvent(paste);
+  await settle(); await settle();
+  assert.equal($(w, '#plan-import-title').value, 'Auth *redesign*');
+  assert.match($(w, '.plan-spec-head').textContent, /auth\.md/);
+  assert.equal(w.document.querySelectorAll('.plan-thumb').length, 0);
+  w.CT_OVERLAYS.close(true);
+  await drop(w, file(w, 'other.md', ['# Other\n']));
+  assert.equal($(w, '#plan-import-title').value, 'Other', 'the page takes drops again once the palette closes');
+});
+
+// Bugs it catches: Tab reaches Discard draft before Save to plans on a narrow page, where the row shows it last, or
+// Discard draft goes first at 700.5px, where the row does not have its wide layout yet.
+test('Tab goes through the actions of Import spec in the order they show at each width', async () => {
+  const w = await openBrief();
+  await drop(w, specFile(w));
+  const order = () => Array.from($(w, '#plan-seed').parentElement.querySelectorAll('button'), (b) => b.id);
+  for (const width of [700.5, 660, 390]) {
+    resizeTo(w, width, 900);
+    assert.deepEqual(order(), ['plan-seed', 'plan-start', 'plan-discard']);
+    assert.doesNotMatch(cssAt(width), /#plan-discard\s*\{[^}]*\border:/, 'the style does not move it again');
+  }
+  await drop(w, file(w, 'other.md', ['# Other\n']));
+  assert.deepEqual(order(), ['plan-seed', 'plan-start', 'plan-discard'], 'a form drawn on a narrow page');
+  $(w, '#plan-discard').focus();
+  resizeTo(w, 1280, 900);
+  assert.deepEqual(order(), ['plan-discard', 'plan-seed', 'plan-start']);
+  assert.equal(w.document.activeElement.id, 'plan-discard', 'the move keeps the focus');
+});
+
+// Bugs it catches: the title field cuts a long title off on a phone, or Enter breaks the title into two lines.
+test('the title field wraps a long title and takes no line break from Enter', async () => {
+  const w = await openBrief(), title = 'Passkey & Rotating Refresh Token Auth Redesign';
+  await drop(w, file(w, 'a.md', [`# ${title}\n`]));
+  const field = $(w, '#plan-import-title');
+  assert.equal(field.value, title);
+  assert.equal(field.tagName, 'TEXTAREA', 'an input never wraps');
+  // jsdom lays nothing out, so the rule that grows the field with its text is read from the style.
+  assert.match(cssAt(390), /\.plan-import-title > \.field \{[^}]*field-sizing: content/);
+  const enter = new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  field.dispatchEvent(enter);
+  assert.equal(enter.defaultPrevented, true);
+  assert.equal($(w, '.plan-confirm'), null, 'Enter alone starts nothing');
+});
+
+// Bugs it catches: a title of 80 characters pasted over two lines turns both actions off, as the line break stays or
+// counts as a character, or the caret jumps from where the paste left it.
+test('a line break pasted into the title is removed and keeps the actions on', async () => {
+  const w = await openBrief(), title = 'a'.repeat(40) + 'b'.repeat(40);
+  await drop(w, specFile(w));
+  const field = $(w, '#plan-import-title');
+  field.value = `${'a'.repeat(40)}\n${'b'.repeat(40)}`;
+  field.setSelectionRange(51, 51);
+  field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(field.value, title);
+  assert.deepEqual([field.selectionStart, field.selectionEnd], [50, 50]);
+  assert.deepEqual(off(w), [false, false]);
+  w.host.post = seeds(w);
+  await click(w, '#plan-seed');
+  assert.equal(w.sent[0].body.title, title);
+});
+
+// Bug it catches: the title field cancels the key before the shortcut to start planning reads it.
+for (const key of ['ctrlKey', 'metaKey']) {
+  test(`Enter with ${key} in the title asks to start planning`, async () => {
+    const w = await openBrief();
+    await drop(w, specFile(w));
+    $(w, '#plan-import-title').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', [key]: true, bubbles: true, cancelable: true }));
+    await settle();
+    assert.match($(w, '.plan-confirm').textContent, /Import auth\.md and start planning/);
+  });
+}
 
 // Bug it catches: a plan saved from another tab redraws the form and drops the keyboard focus from the preview.
 test('the spec preview keeps the focus when the plan list changes', async () => {

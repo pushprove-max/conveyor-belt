@@ -144,22 +144,29 @@
     }
     picker.addEventListener('change', () => add(picker.files));
     const paste = (e) => {
-      if (!card.isConnected) return;
+      if (!card.isConnected || covered(card)) return;
       const files = clipboardImages(e.clipboardData);
       if (!files.length) return;
       e.preventDefault();
       add(files);
     };
-    bindPage({ paste, ...dropHandlers((files) => dropFiles(api, add, Array.from(files)), card) });
+    bindPage({ paste, ...dropHandlers((files) => dropFiles(h, api, add, Array.from(files)), card) });
     return picker;
   }
+  // Whether an overlay (parts/ct-overlays.js), such as the command palette, covers the part of the page that holds el.
+  const covered = (el) => Boolean(el.closest('[inert]'));
   // The listeners that give dropped files to add(). mark: the element that shows the drag. A drag of text stays the browser's.
+  // While an overlay covers mark, a drop adds nothing, and the browser still does not open the file.
   function dropHandlers(add, mark) {
     const text = (e) => Boolean(e.dataTransfer?.types && !Array.from(e.dataTransfer.types).includes('Files'));
     return {
       dragover: (e) => {
         if (text(e)) return;
         e.preventDefault();
+        if (covered(mark)) {
+          if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+          return;
+        }
         mark.classList.add('drag-over');
       },
       dragleave: () => mark.classList.remove('drag-over'),
@@ -167,7 +174,7 @@
         if (text(e)) return;
         e.preventDefault();
         mark.classList.remove('drag-over');
-        add(e.dataTransfer?.files || []);
+        if (!covered(mark)) add(e.dataTransfer?.files || []);
       },
     };
   }
@@ -176,7 +183,7 @@
   }
   // The files dropped on Brief & Plans: a Markdown file opens Import spec, where an .html file is the mockup and any other
   // file is a spec to check. Images are screenshots.
-  function dropFiles(api, addShots, files) {
+  function dropFiles(h, api, addShots, files) {
     const { hasType } = window.PLAN_SPEC;
     if (api.dr.busy || !files.length) return;
     if (api.dr.source !== 'spec') {
@@ -185,8 +192,8 @@
     }
     const images = files.filter((f) => f.type.startsWith('image/')), rest = files.filter((f) => !images.includes(f));
     const mockups = rest.filter((f) => hasType(f, MOCKUP_TYPES)), specs = rest.filter((f) => !mockups.includes(f));
-    if (specs.length) takeFile(api, 'spec', specs);
-    if (mockups.length) takeFile(api, 'mockup', mockups);
+    if (specs.length) takeFile(h, api, 'spec', specs);
+    if (mockups.length) takeFile(h, api, 'mockup', mockups);
     addShots(images);
   }
   function thumbnails(h, api, shots, removeShot) {
@@ -248,13 +255,13 @@
     return imp && [imp.spec, imp.mockup].map((x) => [x.turn, x.reading, x.error, Boolean(x.file)]);
   }
   const noBom = (markdown) => markdown.replace(/^\uFEFF/, '');  // with it, PLAN_MD reads a first line "# Title" as text
-  // The title a spec starts with, 80 characters at most: its first H1, else its file name.
-  function titleFrom({ name, markdown }) {
+  // The title a spec starts with, 80 characters at most: the first H1 of its preview (heads), else its file name.
+  function titleFrom(name, heads) {
     const clean = (text) => CT().planShortTitle((text || '').replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' '), 80);
-    const h1 = clean(window.PLAN_MD.topHeadings(noBom(markdown)).find((text) => text.trim()));
+    const h1 = clean(heads.find((text) => text.trim()));
     return h1 ? { title: h1, from: '# H1' } : { title: clean(name.replace(/\.[^.]*$/, '')), from: 'file name' };
   }
-  async function takeFile(api, key, files) {
+  async function takeFile(h, api, key, files) {
     const { dr, refresh, read } = api;
     if (dr.busy || !files.length) return;
     const imp = importOf(dr), slot = imp[key], turn = slot.turn += 1, { readFile, readText } = window.PLAN_SPEC;
@@ -274,7 +281,11 @@
     }
     if (dr.imported !== imp || slot.turn !== turn) return;  // another file, Clear or Discard came since
     Object.assign(slot, { file, reading: '', error });
-    if (key === 'spec' && file) Object.assign(imp, titleFrom(file));
+    if (key === 'spec' && file) {
+      const heads = [];
+      file.node = window.PLAN_MD.el(h, noBom(file.markdown), null, false, true, heads);  // the preview, which importBox() shows
+      Object.assign(imp, titleFrom(file.name, heads));
+    }
     refresh();
   }
   const limitWhy = (read) => read.specWhy || 'The Board has not read its spec limit yet.';
@@ -292,7 +303,7 @@
     input.id = `plan-import-${key}-file`;
     input.accept = types.join();
     input.hidden = true;
-    input.addEventListener('change', () => takeFile(api, key, Array.from(input.files)));
+    input.addEventListener('change', () => takeFile(h, api, key, Array.from(input.files)));
     return input;
   }
   function alertEl(h, ctx, text) {
@@ -350,7 +361,7 @@
     body.tabIndex = 0;
     body.setAttribute('role', 'region');
     body.setAttribute('aria-label', 'Imported spec preview');
-    body.append(file.node ??= window.PLAN_MD.el(h, noBom(file.markdown), null, false, true));
+    body.append(file.node);
     box.append(name, body);
     return box;
   }
@@ -359,9 +370,21 @@
     const { card, startErr, startBtn } = composerCard(h, ctx, api, 'Start planning');
     const save = button(h, 'Save to plans ($0)', 'btn', 'plan-seed', false, () => api.saveSpec(save));
     save.dataset.focus = `plan:${dr.targetRepo || ''}:seed`;
-    const title = h('input', 'field'), notes = h('textarea', 'field'), steps = h('div', 'plan-spec-steps');
+    const title = h('textarea', 'field'), notes = h('textarea', 'field'), steps = h('div', 'plan-spec-steps');
     title.id = 'plan-import-title';
+    title.rows = 2;  // for a browser with no field-sizing (ct-views.css), which grows the field with its text
     title.value = imp.title;
+    // A title is one line, wrapped to fit: Enter adds no line break, and one that is pasted is removed, as a
+    // one-line input does. Bug: a space in its place made a title of 80 characters too long.
+    title.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing && !window.PLAN_STATE.isSubmitKey(e)) e.preventDefault();
+    });
+    title.addEventListener('input', () => {
+      const { value, selectionStart, selectionEnd } = title, oneLine = (text) => text.replaceAll('\n', '');
+      if (!value.includes('\n')) return;
+      title.value = oneLine(value);
+      title.setSelectionRange(oneLine(value.slice(0, selectionStart)).length, oneLine(value.slice(0, selectionEnd)).length);
+    });
     notes.id = 'plan-import-notes';
     notes.rows = 2;
     notes.maxLength = window.PLAN_SPEC.notesMax();
@@ -515,6 +538,21 @@
       if (!dr.busy && !startBtn.disabled) startBtn.click();
     });
   }
+  // Discard draft in the action row of Import spec: first on a wide page, else last. The query is the one that gives the
+  // row its wide layout in ct-views.css. It moves in the DOM, so that Tab goes through the row as it shows.
+  function placeDiscard(row) {
+    const discard = row.querySelector('#plan-discard');
+    const wide = typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 701px)').matches;
+    if (discard === (wide ? row.firstElementChild : row.lastElementChild)) return;
+    const focused = document.activeElement === discard;
+    if (wide) row.prepend(discard);
+    else row.append(discard);
+    if (focused) window.DASH_FOCUS.focusQuiet(discard);
+  }
+  function placeAgain() {
+    const row = document.getElementById('plan-seed')?.parentElement;
+    if (row) placeDiscard(row);
+  }
   function composerFoot(h, api, card, count, startErr, startBtn, save) {
     const { seat, dr } = api;
     const foot = h('div', 'composer-foot'), strip = screenshots(h, card, api);
@@ -527,6 +565,10 @@
     if (summary.childNodes.length) summary.append('·');
     summary.append(keyHint);
     actions.append(api.discard, startErr, ...(save ? [save] : []), startBtn);
+    if (save) {
+      placeDiscard(actions);
+      window.addEventListener('resize', placeAgain);  // one listener for all draws, as it is the same function
+    }
     if (count) foot.append(count);
     foot.append(summary, strip, actions);
     return foot;

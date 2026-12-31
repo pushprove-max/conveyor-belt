@@ -2153,6 +2153,7 @@ If the link cannot open the plan, **1. Brief & Plans** shows an amber **Not open
 
 To make a plan from a Markdown spec, choose **Import spec** and click **Choose .md spec file**. You can pick a `.md`, `.markdown` or `.txt` file.
 You can also drop a `.md` or `.markdown` file anywhere on **1. Brief & Plans**. The Board then opens **Import spec** for you.
+While the command palette is open, a dropped file or a pasted image does not change the draft. Close the palette first.
 The file must be UTF-8 text. The drop area shows the size limit. If the Board refuses a file, it shows the reason there.
 
 - **Plan title** starts with the first `#` heading of the spec, or with the file name when there is no such heading. You can change it. Enter 1 to 80 characters on one line.
@@ -2161,7 +2162,7 @@ The file must be UTF-8 text. The drop area shows the size limit. If the Board re
 - **Steering notes** tell the planner what to focus on. You can leave them empty.
 - **Clear** removes the spec and the mockup. It keeps your steering notes and screenshots.
 
-Images that you drop or paste are added as screenshots.
+Images that you drop or paste are added as screenshots, except while the command palette is open.
 
 - **Save to plans ($0)** saves the spec as a plan and opens it. No run starts, so the Board does not ask you to confirm. Your steering notes move to the open plan, ready for its first run. Reloading the page clears them.
 - **Start planning →** is a paid run and asks you to confirm. The Board saves the plan, then the planner reads the spec and your notes and asks about the open choices.
@@ -2253,7 +2254,7 @@ Enter any changes in **Refinement notes**, then click **Refine #3341 →** (for 
 The plan brief or notes can have up to 20,000 characters including the source line.
 
 On **1. Brief & Plans**, click **+ Attach image** to add a screenshot to the plan brief.
-You can also drop screenshots or paste them anywhere on **1. Brief & Plans** with **⌘V** or **Ctrl+V**.
+You can also drop screenshots or paste them anywhere on **1. Brief & Plans** with **⌘V** or **Ctrl+V**, except while the command palette is open.
 You can attach up to eight PNG, JPEG or WebP images of up to 5 MiB each. Click a thumbnail to enlarge it.
 Click **×** to remove it. **1. Brief & Plans** keeps the draft. **Discard draft** clears the plan brief and images after you confirm, and keeps your Planner choice and loaded issues.
 

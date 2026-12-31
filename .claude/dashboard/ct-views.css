@@ -1490,17 +1490,18 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 /* Import spec (parts/plan-start.js) uses the drop area, the card and the notes above and below. */
 .plan-import-title { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 11px 14px; border-top: 1px solid var(--border); }
 .plan-import-title > label { font-size: var(--fs-xs); color: var(--muted); }
-.plan-import-title > .field { width: 100%; font-size: var(--fs-sm); }
+.plan-import-title > .field { width: 100%; padding-block: 8px; font-family: inherit; font-size: var(--fs-sm); field-sizing: content; resize: none; }
+@media (max-width: 700px) { .plan-import-title > .field { padding-block: 10px; } }
 .plan-import-title > .field.is-invalid { border-color: var(--bad); box-shadow: 0 0 0 2px var(--bad-bg); }
 .plan-import-title + .plan-spec-body { max-height: 260px; padding-top: 0; border-top: 0; }
 .composer-card > :is(.plan-spec, .plan-spec-steps, .plan-spec-steps + .composer-foot) { margin-top: 12px; }
 .composer-card :is(.plan-spec-drop, .plan-spec-head) .board-from { font-size: var(--fs-xs); }
-/* Save to plans starts the row on a narrow page, with Discard draft after Start planning. A wide page puts both at the right. */
+/* Save to plans starts the row on a narrow page, with Discard draft after Start planning (placeDiscard() of
+   parts/plan-start.js). A wide page puts both at the right. */
 .plan-studio .composer-foot .plan-bar-row:has(> #plan-seed) { justify-content: flex-start; }
-.composer-foot .plan-bar-row:has(> #plan-seed) > #plan-discard { order: 1; }
 @media (min-width: 701px) {
   .plan-studio .composer-foot .plan-bar-row:has(> #plan-seed) { justify-content: flex-end; }
-  .composer-foot .plan-bar-row:has(> #plan-seed) > #plan-discard { order: 0; margin-right: auto; }
+  .composer-foot .plan-bar-row:has(> #plan-seed) > #plan-discard { margin-right: auto; }
 }
 .saved-card-spec { min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
 :is(.plan-confirm, .composer-card).drag-over .plan-spec-drop { background: var(--info-bg); border-color: var(--accent); }
