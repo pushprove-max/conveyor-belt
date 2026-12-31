@@ -77,7 +77,7 @@ planresumemode() {
 # could not move its next turn off the plan's first seat.
 # A plan of state seeded (planseed()) has no message and no run: its first step or draft is run 1, of kind start.
 plango() {
-  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-} df='' dv='' why='' dm lt
+  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-} df='' dv='' why='' dm lt decs bad
   r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli model model effort effort || return 1
   [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run, $n; nothing started"; return; }
   # A run whose runner ended before it did (killed alone): refused while its CLI lives, else ended failed, its spend
@@ -110,8 +110,13 @@ plango() {
     answer=$(planlastanswer "$id") ||
       { plandie "Cannot read the saved draft answer in messages.jsonl for plan $id." 1; return; }
   elif [ "$mk" = draft ]; then
-    s=$(plandecticked "$id") || return 1
-    [ "$s" = true ] || { plandie "each decision needs a choice first: plan $id has no decision and no spec, a decision with no choice (plan pick), or one not of the form of a decision (save it again with plan artifact); nothing started"; return; }
+    decs=$(plandecisions "$id") && s=$(plandecticked "$id" "$decs") || return 1
+    if [ "$s" != true ]; then
+      bad=$(jq -r "$PLANDECOWN"'owndecs | map(select(.[0] == null) | .[1]) | join(", ")' <<<"$decs") || return 1
+      [ -z "$bad" ] || { plandie "each decision needs a choice first: plan $id has a decision that cannot be read: $bad. Save each one again (plan artifact $id decision <name> <file>); nothing started"; return; }
+      plandie "each decision needs a choice first: plan $id has no decision and no spec, or a decision with no choice (plan pick); nothing started"
+      return
+    fi
     # Each draft turn, a resume too, needs the rules of form (plandraftmsg()); a resume after a failed check sends them.
     dm=$(plandraftmsg) || return
     [[ -n $msg || $last != assistant ]] || msg=$dm

@@ -442,6 +442,23 @@ t_planseed() {
   loop plan list | jq -e --arg id "$id" '.[] | select(.id == $id) | has("spec") and .spec == null and .title == null' > /dev/null || fail "a plan with no spec has no null spec"
 }
 
+# Bugs it catches: a line in the text of a script ended the script's block, so plan list gave the `# Example` after it as
+# the title: `</pre>`, `</script` with a nonbreaking space before its `>` (nbsp), or `</script>` spelled with the long s
+# U+017F (longs); or `</script >` did not end the block, so the heading after it was lost and the title was null (space).
+t_planspectitle() {
+  local x
+  pl_setup_nohost
+  for x in 'pre.md </pre>' $'nbsp.md </script\302\240>' $'longs.md </\305\277cript>'; do
+    # shellcheck disable=SC2016 # the backticks are the script's own
+    printf '%s\n' '<script>' 'const sample = `' "${x#* }" '# Example' '`;' '</script>' '' '# Real title' | loop plan seed --name "${x%% *}" - > /dev/null \
+      || fail "plan seed ${x%% *} failed"
+  done
+  printf '%s\n' '<script>' '</script >' '<pre>Example</pre>' '' '# Real title' | loop plan seed --name space.md - > /dev/null || fail "plan seed space.md failed"
+  loop plan list > "$T/$CASE/list" || fail "plan list failed"
+  jq -e 'length == 4 and all(.[]; .title == "Real title")' "$T/$CASE/list" > /dev/null \
+    || fail "a title is not the first heading outside the script: $(jq -c 'map([.spec.name, .title])' "$T/$CASE/list")"
+}
+
 # Bug it catches: plan seed took a bad spec, option, mockup or screenshot, left a folder of the refused plan, gave no exact
 # size for a spec on stdin, or refused a spec of exactly 300,000 bytes.
 t_planseedrefusal() {
@@ -501,7 +518,8 @@ t_planseedstep() {
 }
 
 # Bug it catches: a seeded plan with every choice in its spec could not be drafted, or its draft was no start turn; or a
-# decision with no choice, one not of the form (alone or beside a chosen one), or an empty spec let a draft run.
+# decision with no choice, one not of the form (alone or beside a chosen one), or an empty spec let a draft run;
+# or the refusal did not name the decision not of the form.
 t_planseeddraft() {
   local id d c out rc
   pl_setup_nohost; pf_bodies
@@ -521,6 +539,8 @@ t_planseeddraft() {
     echo "$c" > "$d/artifacts/decision/D-01"; sd_nodraft "the decision $c"
   done
   loop plan pick "$id" D-01 A > /dev/null || fail "plan pick D-01 A failed"
-  echo 'not JSON' > "$d/artifacts/decision/D-02"; sd_nodraft 'a chosen decision beside one that is not JSON'
+  loop plan artifact "$id" decision D-02 - <<< 'not JSON' > /dev/null || fail "plan artifact D-02 failed"
+  sd_nodraft 'a chosen decision beside one that is not JSON'
+  [[ $out == *D-02* && $out != *D-01* ]] || fail "the refusal does not name D-02 alone as the decision to save again: $out"
   rm "$d/artifacts/decision/D-01" "$d/artifacts/decision/D-02"; : > "$d/artifacts/spec/spec.md"; sd_nodraft 'an empty spec'
 }

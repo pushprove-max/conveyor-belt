@@ -1376,7 +1376,7 @@ Plans:
   nearby text and the issue number when the error is inside an issue.
   For a small change that fits in one issue, the planner prefers one standalone issue.
   It uses a parent and parts for distinct phases. The command changes nothing and exits 2 while a decision has no choice or cannot be read, or the plan has no
-  decision and no spec: "each decision needs a choice first". When the turn ends with a readable draft, the plan keeps the plan block
+  decision and no spec: "each decision needs a choice first". The message names each decision that cannot be read. When the turn ends with a readable draft, the plan keeps the plan block
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
   `batch`, with the newest mockup version when the turn started. If there is no numbered version, each draft
   combines the previews (`visualHtml`) of your chosen options into one mockup named `decisions`. The batch names

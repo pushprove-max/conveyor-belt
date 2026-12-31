@@ -263,14 +263,14 @@ plandecfile() {
 }
 # <answer>: the answer as the fence reader marks it in its loose read (unfenced() of pylib/fences.py), for the block
 # readers of jq/plandecision.jq (plandecsave(), plandraftsave()). Isolated (-I), with the engine's own pylib first on
-# the path: a host project's `pylib` or `fences` is never read. [nohtml]: the lines of its HTML blocks are left out, as
-# GitHub shows no Markdown heading in them (plantitle()).
+# the path: a host project's `pylib` or `fences` is never read. [nohtml]: the lines of its HTML blocks are left out, a
+# script, pre, style or textarea block up to its own closing tag, so no text of a script gives a title (plantitle()).
 planmarked() {
   printf '%s' "$1" | python3 -I -S -c 'import sys
 sys.path.insert(0, sys.argv[1])
 import fences
-t = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
-sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True, html=sys.argv[2] != "nohtml").encode("utf-8", "surrogateescape"))' "${FENCES_PY%/*}" "${2-}"
+t, no = sys.stdin.buffer.read().decode("utf-8", "surrogateescape"), sys.argv[2] == "nohtml"
+sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True, html=not no, own=no).encode("utf-8", "surrogateescape"))' "${FENCES_PY%/*}" "${2-}"
 }
 # <id> <run> <answer>: the decision blocks of a done turn's answer (decblocks, jq/plandecision.jq, of the answer as the
 # fence reader marks it in its loose read: unfenced() of pylib/fences.py, which refuses no answer and reads no fence in
@@ -619,16 +619,17 @@ plansaved() {
   if jq -e '.state == "done"' "$d/filing/journal.json" > /dev/null 2>&1; then fl=true; fi
   jq -cn --argjson a "$dec" --argjson b "$mk" --argjson c "$rv" --argjson e "$fl" '{decision: $a, mockup: $b, review: $c, filed: $e}'
 }
-# <id> [decisions]: the Decisions tick, true when the plan has 1 decision or more (the files batch and plan, in any case,
+# Of plandecisions(): [decision, name] of each decision that counts, the names batch and plan, in any case, left out.
+PLANDECOWN='def owndecs: [.decisions, .names] | transpose | map(select(.[1] | ascii_downcase | IN("batch", "plan") | not));'
+# <id> <decisions>: the Decisions tick, true when the plan has 1 decision or more (the files batch and plan, in any case,
 # not counted) and each of them is of the form (plandecisions(): JSON that decwhy, jq/plandecision.jq, takes) and has a
 # chosen, or when it has no decision saved and has a spec (planspecfile()), which then settles each choice; else
 # false. plansaved() gives it, and a draft turn needs it (plango()).
 plandecticked() {
-  local dec=${2-} spec=false
-  if [ $# -eq 1 ]; then dec=$(plandecisions "$1") || return 1; fi
+  local spec=false
   ! planspecfile "$1" > /dev/null || spec=true
-  jq --argjson spec "$spec" '[.decisions, .names] | transpose | map(select(.[1] | ascii_downcase | IN("batch", "plan") | not) | .[0])
-    | if length == 0 then $spec else all(.chosen | type == "string" and . != "") end' <<<"$dec"
+  jq --argjson spec "$spec" "$PLANDECOWN"'owndecs | map(.[0])
+    | if length == 0 then $spec else all(.chosen | type == "string" and . != "") end' <<<"$2"
 }
 # <id>: the plan's mockup artifacts as a JSON
 # array of {name, sha256, from?}, the one written last at the end (by mtime, then name); [] with none.

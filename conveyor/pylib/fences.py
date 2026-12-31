@@ -68,7 +68,7 @@ TAG7 = re.compile(r"(?:<[A-Za-z][A-Za-z0-9-]*(?:" + ATTR + r")*[ \t]*/?>|</[A-Za
 # The loose read's HTML blocks of types 1 to 5, each as its start, its end mark (CommonMark 0.31, 4.6) and whether a
 # browser hides its text (types 2 to 5: a comment, `<?`, `<![CDATA[`, `<!X`); a block of type 6 or 7 ends at a blank line.
 HEND = tuple((re.compile(a, re.IGNORECASE), re.compile(b, re.IGNORECASE), h) for a, b, h in (
-    (r"<(?:script|pre|style|textarea)(?:[ \t>]|$)", r"</(?:script|pre|style|textarea)>", False), (r"<!--", r"-->", True),
+    (r"<(script|pre|style|textarea)(?:[ \t>]|$)", r"</(?:script|pre|style|textarea)>", False), (r"<!--", r"-->", True),
     (r"<\?", r"\?>", True), (r"<!\[CDATA\[", r"\]\]>", True), (r"<![A-Za-z]", r">", True)))
 # A code fence in a quote (`> ````, nested quotes and list markers too), which GitHub shows as code: the reader reads no
 # quote's fences, so it refuses the text. Bug: such a line was read as text, so a path in the quoted block counted as
@@ -136,9 +136,10 @@ class Reader:
     outermost item is at LI; open, n and oq: the fence character, length and quote of the open block; fq: the quote
     the fence read last follows."""
 
-    def __init__(self, inline, quote, mark, code=False, loose=False, html=True):
+    def __init__(self, inline, quote, mark, code=False, loose=False, html=True, own=False):
         self.inline, self.bq, self.mark, self.code, self.loose = inline, quote, mark, code, loose
         self.keephtml = html  # loose: the lines of an HTML block are kept (html())
+        self.own = own  # loose: a script, pre, style or textarea block ends only at its own closing tag (html())
         self.icode = False  # the line read last is indented code (para())
         self.inhtml = False  # loose: an HTML block is open (html())
         self.hend = None  # its end mark, None when a blank line ends it
@@ -278,13 +279,18 @@ class Reader:
         item (record()). Its lines are kept, but the later lines of a
         block a browser hides (a comment), none is read as a fence or as indented code, and no paragraph is open after
         it. Bug: the lines of a comment left open on its first line were kept, so a note in it held the issue. With html
-        False (keephtml) none of its lines is kept."""
+        False (keephtml) none of its lines is kept. With own a script, pre, style or textarea block ends at its own
+        closing tag, as in a browser; without it at the closing tag of any of the four, as in CommonMark and GitHub."""
         self.P = self.Q = self.icode = False
         if self.keephtml:
             out.append(line)
         self.inhtml, self.hend, self.hide = True, None, False
         for start, end, hide in HEND:
             if g := start.match(self.c):
+                if self.own and g.lastindex:
+                    # HTML ends a tag's name only at a tab, a line end, a form feed, a space, `/` or `>`, and compares
+                    # its letters as ASCII. `\s` takes more (U+00A0), and so does IGNORECASE with no ASCII (U+017F as s).
+                    end = re.compile(rf"</{g[1]}(?:[\t\f />]|$)", re.IGNORECASE | re.ASCII)
                 self.inhtml, self.hend, self.hide = not end.search(self.c, g.end()), end, hide
                 return
 
@@ -367,11 +373,11 @@ class Reader:
             line = self.inside(line, out) if self.open else self.outside(no, rec, line, out)
 
 
-def unfenced(text, inline=False, quote="", mark=False, code=False, loose=False, html=True):
+def unfenced(text, inline=False, quote="", mark=False, code=False, loose=False, html=True, own=False):
     """The lines of text kept (see the module's text), each with a \\n after it: text is read as a line a \\n, and a
     last \\n ends its last line. With code, indented code is left out too. Raises Unparsed on a shape the reader does
     not read; with loose (with code, or with mark: the decision blocks of a planner's answer, plandecsave() of
-    lib/planrun.sh) it refuses none."""
+    lib/planrun.sh) it refuses none. own: see Reader.html(); the reader of a plan's title sets it (planmarked())."""
     if "\r" in text:
         if not loose:
             raise Unparsed(text[:text.index("\r")].count("\n") + 1, CR)
@@ -379,7 +385,7 @@ def unfenced(text, inline=False, quote="", mark=False, code=False, loose=False, 
     recs = text.split("\n")
     if recs[-1] == "":
         recs.pop()
-    r, out = Reader(inline, quote, mark, code, loose and (code or mark), html), []
+    r, out = Reader(inline, quote, mark, code, loose and (code or mark), html, own), []
     for no, rec in enumerate(recs, 1):
         r.record(no, rec, out)
     return "".join(y + "\n" for y in out)
