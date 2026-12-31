@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: `conveyor.sh retry` (commands/retry.sh) of the self-heals batch of engine/commands: what an approval's
-# retry records, a refused dollar raise, the archive file a raise cannot read, the Depends notice the Board shows, and
-# the owner's answer kept when an old engine's give-back is released.
+# retry records, a refused dollar raise, the archive file a raise cannot read, the Depends notice the Board shows,
+# the owner's answer kept when an old engine's give-back is released, and the ruling log's row of a review-retry.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -110,6 +110,36 @@ t_retryyesnoreset() {
   out=$(CONVEYOR_REVIEWRETRY=c20261101T000500-main-7 loop retry 7 2>&1); local rc=$?
   [ "$rc" = 1 ] && [[ $out == *"review-retry already gave issue #7 back once"* ]] \
     || fail "review-retry (exit $rc) gave #7 back a second time after the approval's retry, which reset its count: $out $(cat "$ST/retried.jsonl")"
+}
+
+# Bugs it catches: with review-retry on, an act that named no card, or a card still blocked, was logged before the retry,
+# and the retry's own act then took that early row for its own, so the ruling log had no row of the retry. An engine
+# before the check left such an early row too (old). And a last line cut short was skipped, and the row was written onto
+# it, so the receipt told an id no reader of the log finds.
+t_retryactlog() {
+  setup '[]'; local a=c20261101T000000-main-0 out rc old log=$T/$CASE/rulings.jsonl
+  local did="retried Split part of #7 (card $a): it was blocked by its review"
+  export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$log
+  loop auto on > /dev/null && loop auto standing review-retry on > /dev/null || fail "review-retry could not be turned on"
+  { rhblocked "$a" 2026-11-01T00:00:00Z '' "{issue: 0, step: \"picked\", result: \"ok\", noIssue: \"Split part of #7\", entry: \"$a\"}"
+    rhblocked "$a" 2026-11-01T00:01:00Z 'the fix for [P1] a.txt did not hold after 1 round' '{issue: 0}'; } > "$ST/cards.jsonl"
+  out=$(loop auto act review-retry "$did" 2>&1) && fail "an act that names no card was logged: $out"
+  out=$(CONVEYOR_REVIEWRETRY=$a loop auto act review-retry "$did" 2>&1) && fail "an act of $a, still blocked, was logged: $out"
+  [ ! -s "$log" ] || fail "a refused act left a row: $(cat "$log")"
+  old=$(jq -cn --arg d "$did" '{id: "R-early", utc: "2026-11-01T00:02:00Z", source: "standing", answer: $d, pick: "standing", kind: "review-retry"}')
+  printf '%s\n' "$old" > "$log"
+  out=$(CONVEYOR_REVIEWRETRY=$a loop retry "$a" 2>&1) || fail "review-retry did not give back $a: $out"
+  out=$(loop auto act review-retry "$did" 2>&1) && fail "an act that names no card was logged after the retry: $out"
+  # A write cut short: the act is refused and the log stays as it was, until the line it names is gone.
+  printf '%s' "${old:0:40}" >> "$log"; cp "$log" "$T/$CASE/cut"
+  out=$(CONVEYOR_REVIEWRETRY=$a loop auto act review-retry "$did" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"line 2 of the ruling log $log "* ]] && cmp -s "$log" "$T/$CASE/cut" \
+    || fail "an act (exit $rc) on a log whose line 2 is cut short was not refused naming that line: $out $(cat "$log")"
+  # The whole last row has no newline here, and the new one still starts a line of its own.
+  printf '%s' "$old" > "$log"
+  out=$(CONVEYOR_REVIEWRETRY=$a loop auto act review-retry "$did" 2>&1) || fail "the retry of $a was not logged: $out"
+  [ "$(wc -l < "$log")" = 2 ] && jq -es --arg a "$a" --arg o "$out" 'length == 2 and .[0].id == "R-early" and .[1].card == $a
+    and "Done without asking (review-retry): \(.[1].answer); logged as \(.[1].id)." == $o' "$log" > /dev/null || fail "the retry of $a has no row of its own after the early one: $out $(cat "$log")"
 }
 
 # Self-heals entries heff4bffdcc2f and ha9ba576c731e. Bug it catches: `retry <issue> --usd` ended a card stuck in flight

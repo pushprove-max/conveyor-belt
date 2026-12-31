@@ -194,8 +194,8 @@ class Health(unittest.TestCase):
         """Bug caught: health gave no reviewRetried on a card of issue 0, so a part's second block looked like its first.
         p2 follows p1, given back by review-retry; q1 is another part; r2 fixes the main-red commit of r1. The review
         blocked b1, a land-branch card of branch b, and b2 is its next card, by entry e9, which holds b1 in its was; c is
-        a later, unrelated card of a new branch b, which counted b1's retry when the branch's name was the key; p3 lands part p1 by hand;
-        n names no key. The pick (no retriedBy) gave back a review block of g1 and a failed build of h1, and the owner a
+        a later, unrelated card of a new branch b, which counted b1's retry when the branch's name was the key; p3 is a
+        land-branch card of part p1 (its entry), blocked by its review too; n names no key. The pick (no retriedBy) gave back a review block of g1 and a failed build of h1, and the owner a
         review block of o1: only g2 is the second such block of its part."""
         why = "the fix for [P1] a.txt did not hold after 1 round"
         back = {"reason": why, "retriedAt": f"{DAY0}02:00:00Z"}

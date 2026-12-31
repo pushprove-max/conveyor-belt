@@ -1837,7 +1837,8 @@ Lanes and the Foreman:
   and `rules` prints what the Foreman is told while it is on. `conveyor.sh auto decide` is its decide step. `auto
   standing` prints the standing kinds of yes that are on, `auto standing <kind> on|off` turns one on or off, `auto
   standing <kind> how` prints the rest of the rule of `release-check` or `review-retry`, and `auto act <kind> <what>`
-  logs a step taken under a kind that is on ([Foreman](foreman.md#standing-yes)).
+  logs a step taken under a kind that is on ([Foreman](foreman.md#standing-yes)). The watcher
+  and the engine log each `review-retry` themselves, so the command refuses one that you log by hand.
 
 Setup and the engine:
 

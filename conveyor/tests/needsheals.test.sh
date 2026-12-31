@@ -349,7 +349,7 @@ t_partpickretry() {
 # then, so a retry that took place had no row in the ruling log. The owner's command runs here right after that retry.
 t_reviewretryoff() {
   setup '[]'
-  local a=c20261101T000000-main-0 b=c20261101T000100-main-0 c rv='the fix for [P1] a.txt did not hold after 1 round'
+  local a=c20261101T000000-main-0 b=c20261101T000100-main-0 c out rv='the fix for [P1] a.txt did not hold after 1 round'
   export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
   loop auto on > /dev/null && loop auto standing review-retry on > /dev/null || fail "review-retry could not be turned on"
   for c in "$a" "$b"; do
@@ -366,7 +366,20 @@ t_reviewretryoff() {
     || fail "$b did not stay blocked with the reason told: $(cat "$T/$CASE/run.out")"
   grep -qF "retried Split part of #7 (card $a): it was blocked by its review" "$CONVEYOR_RULING_LOG" || fail "the retry of $a was not logged once the kind was off: $(cat "$T/$CASE/run.out")"
   CONVEYOR_REVIEWRETRY=$b loop auto act review-retry "retried $b" > /dev/null 2>&1 && fail "auto act logged a retry of $b, which review-retry did not give back"
-  return 0
+  # Bugs it catches: the retry of $a, logged already (by this engine, or by one before the field card, in either text),
+  # got a second ruling when its act was asked for again; and the receipt told the new text, which the log does not have.
+  for c in . 'del(.card)' "del(.card) | .answer = \"retried #7: its card $a was blocked by its review\""; do
+    c=$(jq -c "$c" "$CONVEYOR_RULING_LOG"); printf '%s\n' "$c" > "$CONVEYOR_RULING_LOG"; out=$(CONVEYOR_REVIEWRETRY=$a loop auto act review-retry "retried $a again" 2>&1)
+    [ "$(cat "$CONVEYOR_RULING_LOG")" = "$c" ] && [ "$out" = "$(jq -r '"Done without asking (review-retry): \(.answer); logged as \(.id)."' <<<"$c")" ] || fail "the retry of $a, logged as $c, was logged again or told wrongly: $out"
+  done
+  # Bug it catches: the log was read before its lock, so the act of a second runner that came in between was not seen.
+  # The flock on PATH runs that whole act right before the first act takes the lock. The log has an old row of $b alone.
+  printf '%s\n' "${c//$a/$b}" > "$CONVEYOR_RULING_LOG"
+  printf '%s\n' '#!/usr/bin/env bash' "[ \"\$*\" != '-w 10 9' ] || ! mkdir '$T/$CASE/once' 2>/dev/null || CONVEYOR_MAIN='$R' bash '$SRC/conveyor.sh' auto act review-retry second > /dev/null" \
+    "exec '$(type -P flock)' \"\$@\"" > "$STUB/flock"; chmod +x "$STUB/flock"
+  CONVEYOR_REVIEWRETRY=$a loop auto act review-retry first > /dev/null 2>&1 || fail "the first act of two failed"
+  rm -f "$STUB/flock"
+  [ "$(jq -r .answer "$CONVEYOR_RULING_LOG")" = "retried #7: its card $b was blocked by its review"$'\nsecond' ] || fail "two runners' acts of one retry are not one ruling: $(cat "$CONVEYOR_RULING_LOG")"
 }
 
 # Bug it catches: the words that wait for the owner were read once, before the retry, so a card whose block reason holds

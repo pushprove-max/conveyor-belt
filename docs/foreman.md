@@ -1514,7 +1514,7 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
   the part still gets only one retry. If the belt or the Foreman already retried a review block of that part, that was
   its one retry. Your own retry starts the count again. A card whose work a later card took over is not retried. If you
   turn the kind off, or add a word to `auto.reserved`, the change holds for each retry after it, also when the watcher
-  already has a list of cards. The same is true on a build host after it gets a new item of your profile. A retry made just before you turn the kind off still goes in the ruling log. While auto is on, the engine on the host does this step too, also when the watcher is not running. The
+  already has a list of cards. The same is true on a build host after it gets a new item of your profile. A retry made just before you turn the kind off still goes in the ruling log. The log gets one entry for each retried card, and only after the retry. If a line of the log is damaged, the engine does not add the entry. The message names the line to repair or remove. While auto is on, the engine on the host does this step too, also when the watcher is not running. The
   Foreman gets no wake for that card and does not tell you. If the retry fails, the blocked card wakes the Foreman, and
   the wake gives the reason of the failed retry. The engine does not retry a card whose block reason holds a word of
   `auto.reserved` (a finding tagged `[security]`, for example) or an item of the owner's profile, or when it cannot

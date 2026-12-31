@@ -95,9 +95,17 @@ standingon() { # <kind>: 0 when the pack turns that kind on
 # a row (its id, utc, time; source default "standing", id tag default "s", kind or extra_json fields, the act as its
 # answer, pick equal to source), under the log's own lock. Prints the row's id. With a third word "engine" (the engine's
 # own log of a follow-up it let through, fufile()), the row has by "engine": the Foreman's stop check (foreman/stop.sh)
-# takes no such row for an act on a blocked card, as its answer quotes findings, which can name any card.
-standinglog() { # <kind> <what was done> [engine] [source] [tag] [extra_json]
-  local rl pre now stamp utc time id row src=${4:-standing} tag=${5:-s} extra=${6:-}
+# takes no such row for an act on a blocked card, as its answer quotes findings, which can name any card. The seventh
+# word is for an act that has one row: the UTC time its step was taken, with kind and card in extra_json. A row of the
+# log with the same source, kind and card is this act, logged before: no row is written. The act's whole row, that one
+# or the new one, is then printed in place of the id. A row of an engine before the field card names its card in its
+# answer alone, in one of the two texts the runners of review-retry write (needsretry(), lib/needsask.sh; retryacts(),
+# pylib/foreman/common_wake.py). It counts too, unless it is older than the step: that engine logged an act with no
+# check of the retry. The log is read under the lock the row is written under, so of two writers of one act the second
+# finds the first's row. With no such row, a line that is not one JSON object can be the act's own, so the act is refused
+# with that line's number. A row starts a line of its own, also after a write that was cut short.
+standinglog() { # <kind> <what was done> [engine] [source] [tag] [extra_json] [since]
+  local rl pre now stamp utc time id row had='' src=${4:-standing} tag=${5:-s} extra=${6:-} since=${7:-}
   rl=$(rulingslog) && [ -n "$rl" ] || { echo "conveyor: the ruling log cannot be named, so the $1 act was not logged" >&2; return 1; }
   pre=$(bash -c '. "$1" && rulings_prefix' _ "$HERE/guards/lib/rulings.sh") || { echo "conveyor: the host file's rulingPrefix is not letters and digits, so the $1 act was not logged" >&2; return 1; }
   now=$(date +%s); printf -v stamp '%(%Y%m%d-%H%M%S)T' "$now"; printf -v time '%(%Y-%m-%d %H:%M:%S %Z)T' "$now"
@@ -108,8 +116,16 @@ standinglog() { # <kind> <what was done> [engine] [source] [tag] [extra_json]
       + (if $extra != null then $extra else {kind: $k} end)
       + (if $by == "" then {} else {by: $by} end)') || return 1
   mkdir -p "${rl%/*}" 2>/dev/null
-  { { flock -w 10 9 && printf '%s\n' "$row" >&9; } 9>>"$rl"; } 2>/dev/null || { echo "conveyor: the ruling log $rl could not be written, so the $1 act was not logged" >&2; return 1; }
-  printf '%s\n' "$id"
+  { { flock -w 10 9 \
+      && { [ -z "$since" ] || had=$(jq -nrR --argjson row "$row" --arg since "$since" '[inputs | fromjson? // null] as $rows | first(($rows[] | objects
+        | select(.source == $row.source and .kind == $row.kind and (.card == $row.card or .card == null and .utc >= $since and (.answer | strings
+          | startswith("retried ") and (endswith(" (card \($row.card)): it was blocked by its review")
+            or endswith(": its card \($row.card) was blocked by its review"))))) | tojson),
+          ($rows | to_entries[] | select(.value | type != "object") | .key + 1))' "$rl"); } \
+      && { [ -n "$had" ] || { { [ -z "$(tail -c 1 "$rl")" ] || echo >&9; } && printf '%s\n' "$row" >&9; }; }; } 9>>"$rl"; } 2>/dev/null \
+    || { echo "conveyor: the ruling log $rl could not be ${since:+read or }written, so the $1 act was not logged" >&2; return 1; }
+  [[ $had != [0-9]* ]] || { echo "conveyor: line $had of the ruling log $rl is not one JSON object (a write cut short?), so the $1 act was not logged: mend or remove that line, then log the act again" >&2; return 1; }
+  if [ -n "$since" ]; then printf '%s\n' "${had:-$row}"; else printf '%s\n' "$id"; fi
 }
 # What the Foreman is told about the kinds that are on, with their limits, and what it still asks the owner; nothing
 # when none is on. <run> is how the Foreman runs this engine; <reserved> the pack's auto.reserved, as words. With

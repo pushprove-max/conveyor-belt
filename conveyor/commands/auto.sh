@@ -23,8 +23,8 @@
 #   standing <kind> on|off: the Board's Rules tab turns one standing kind on or off in the pack (auto.standing).
 #   standing <kind> how: the rest of that kind's rule, which the rule names (lib/standing.sh standinghow).
 #   act <kind> <what>: the Foreman logs one act under a kind that is on (the ruling log, source "standing") and gets the
-#   line it tells the owner; a kind that is off is refused, so the step goes to the owner (but a retry review-retry
-#   made before it was turned off is logged).
+#   line it tells the owner; a kind that is off is refused, so the step goes to the owner. A review-retry act names
+#   its card in CONVEYOR_REVIEWRETRY and is logged once, only after review-retry gave that card back, on or off by then.
 #   reserved: what waits for the owner, as one JSON list (lib/standing.sh heldlist): the pack's auto.reserved and the
 #   owner's profile items. The Foreman's watcher asks it, on the record's host, before it retries a review block.
 #   reserved add|remove <term> edits only the pack's list.
@@ -228,8 +228,22 @@ EOF
     # A card review-retry gave back (CONVEYOR_REVIEWRETRY, its card id, as its runners set it; the retried line says so)
     # went back while the kind was on (retryagain(), commands/retry.sh), so the act is logged though the kind is off now.
     # Bug: the owner's `off` between the two left a retry with no row in the ruling log.
-    standingon "$3" || { [ "$3" = review-retry ] && [ -n "${CONVEYOR_REVIEWRETRY:-}" ] && stdb ask retriedcard "$CONVEYOR_REVIEWRETRY" \
-        | jq -es 'any(.[]; .step == "blocked" and .retriedBy == "review-retry")' > /dev/null; } || { echo "conveyor: auto: the standing kind $3 is not on in the pack (auto.standing), so this step goes to the owner: ask them" >&2; exit 1; }
+    # review-retry gives a card back once, so its act has one row, which names the card: asked again, the act writes no
+    # row and tells that row's text and id. Bug: the retried line stays, so each later ask wrote one more ruling.
+    # So each review-retry row names a card already given back: an act that names no card, or one not given back, is
+    # refused, also while the kind is on. Bug: an act sent before the retry took the card's one row, so the retry itself
+    # was never logged.
+    if [ "$3" = review-retry ]; then
+      [ -n "${CONVEYOR_REVIEWRETRY:-}" ] || { echo "conveyor: auto: the $3 act names no card, so it was not logged: set CONVEYOR_REVIEWRETRY to the id of the card review-retry gave back" >&2; exit 1; }
+      row=$(stdb ask retriedcard "$CONVEYOR_REVIEWRETRY") || { echo "conveyor: auto: the retried lines of card $CONVEYOR_REVIEWRETRY could not be read, so the $3 act was not logged" >&2; exit 1; }
+      since=$(jq -ers '[.[] | select(.step == "blocked" and .retriedBy == "review-retry") | .retriedAt | strings] | max // empty' <<<"$row") \
+        || { echo "conveyor: auto: review-retry did not give back card $CONVEYOR_REVIEWRETRY, so there is no $3 act to log: retry the card first" >&2; exit 1; }
+      extra=$(jq -cn --arg k "$3" --arg c "$CONVEYOR_REVIEWRETRY" '{kind: $k, card: $c}') || exit 1
+      row=$(standinglog "$3" "${4//$'\n'/ }" "" "" "" "$extra" "$since") || exit 1
+      jq -r '"Done without asking (\(.kind)): \(.answer); logged as \(.id)."' <<<"$row"
+      exit
+    fi
+    standingon "$3" || { echo "conveyor: auto: the standing kind $3 is not on in the pack (auto.standing), so this step goes to the owner: ask them" >&2; exit 1; }
     id=$(standinglog "$3" "${4//$'\n'/ }") || exit 1
     echo "Done without asking ($3): ${4//$'\n'/ }; logged as $id." ;;
   reserved)
