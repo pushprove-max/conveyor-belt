@@ -522,6 +522,50 @@ test('Remote access: managed install renders install, progress, waiting-signin, 
   w.close();
 });
 
+// Bug it catches: step 4 certificate wait detail missing in progress card or Turn on remote access button not showing wait text.
+test('Remote access: managed certificate wait shows in step 4 and Turn on remote access button', async () => {
+  let resolveEnable;
+  let reply = baseStatus({
+    installed: true, managed: true, running: true, magicDns: true, certReady: true,
+    fqdn: 'studio.example.ts.net', enabled: false,
+    install: { status: 'running', step: 4, detail: 'Getting the certificate from Tailscale', active: true },
+  });
+  const w = v2({ query: '?tab=overview' });
+  mockAccount(w, {
+    me: { user: 'admin', role: 'admin', created: '2026-01-01T00:00:00Z', devices: [] },
+    users: { me: 'admin', users: [{ user: 'admin', role: 'admin', password: true, mfa: false, devices: [] }], noLoginHere: true },
+    onRemote: (url, method) => {
+      if (url === '/api/remote' && method === 'GET') return resJson(200, reply);
+      if (url === '/api/remote' && method === 'POST') {
+        return new Promise((resolve) => { resolveEnable = resolve; });
+      }
+      return resJson(400, { error: 'unexpected' });
+    },
+  });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  assert.match($(w, '#account-body').textContent, /Getting the certificate from Tailscale/);
+
+  // Managed ready state: clicking Turn on remote access shows wait text in the button until POST resolves.
+  reply = baseStatus({
+    installed: true, managed: true, running: true, magicDns: true, certReady: true,
+    fqdn: 'studio.example.ts.net', enabled: false, install: null,
+  });
+  w.CT_ACCOUNT.open(null, 'remote');
+  await flush();
+  const go = $(w, '#acc-remote-on');
+  assert.equal(go.textContent, 'Turn on remote access');
+  go.click();
+  await flush();
+  assert.equal($(w, '#acc-remote-on').textContent, 'Getting the certificate from Tailscale');
+  assert.equal($(w, '#acc-remote-on').disabled, true);
+  resolveEnable(resJson(502, { ok: false, error: 'Tailscale did not provide an HTTPS certificate in time.' }));
+  await flush();
+  assert.equal($(w, '#acc-remote-on').textContent, 'Turn on remote access');
+  assert.match($(w, '#account-body').textContent, /Tailscale did not provide an HTTPS certificate in time\./);
+  w.close();
+});
+
 // Bug it catches: ct-account.js or ct-account-remote.js exceeding the 1000-line file limit.
 test('Account scripts stay within the 1000-line limit', () => {
   for (const name of ['ct-account.js', 'ct-account-remote.js']) {

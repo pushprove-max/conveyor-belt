@@ -755,7 +755,7 @@ class RemoteServeAndPairing(unittest.TestCase):
         # Bug: dashboard_server_pages.py or dashboard_server_handler.py grows past the 1000-line lint limit.
         for name in ('dashboard_server_pages.py', 'dashboard_server_handler.py', 'dashboard_server_auth.py',
                      'dashboard_server_remote.py', 'dashboard_server_remote_install.py',
-                     'dashboard_server_remote_signin.py', 'dashboard_server_remote_peer.py'):
+                     'dashboard_server_remote_signin.py', 'dashboard_server_remote_peer.py', 'dashboard_server_remote_probe.py'):
             path = os.path.join(ROOT, '.claude', 'scripts', name)
             with open(path, encoding='utf-8') as f:
                 count = sum(1 for _ in f)

@@ -159,6 +159,7 @@ def _run_ts_json(ts_path, args, timeout=TAILSCALE_TIMEOUT, allow_empty=False, ba
 
 def _parse_ts_status(data):
     """Parse `tailscale status --json` into readiness fields."""
+    import dashboard_server_remote_probe as _probe
     backend_state = data.get('BackendState') if isinstance(data.get('BackendState'), str) else None
     running = backend_state == 'Running'
     self_obj = data.get('Self') if isinstance(data.get('Self'), dict) else {}
@@ -178,6 +179,7 @@ def _parse_ts_status(data):
         'running': running,
         'backendState': backend_state,
         'fqdn': fqdn,
+        'tailscaleIp': _probe.pick_tailscale_ip(self_obj, data),
         'magicDns': magic_dns,
         'certDomains': cert_domains,
         'certReady': cert_ready,
@@ -335,9 +337,17 @@ def _turn_off_owned_ports(ts_path, serve_data, board_port, expected_host, base_a
     return turned_off, None
 
 
-def _probe_isolation(fqdn, port, board_port, timeout=PROBE_TIMEOUT):
+def _probe_isolation(fqdn, port, board_port, timeout=PROBE_TIMEOUT, ts_path=None, base_args=None,
+                     target_ip=None, cancel_event=None, stop_event=None):
     """Probe https://<fqdn>[:<port>]/me with forged Host and hop-by-hop X-Forwarded-* headers.
+    Uses `tailscale nc` for the managed daemon (ts_path provided) and direct TLS for system Tailscale.
     Returns ('status', http_code) or ('error', reason)."""
+    if ts_path:
+        import dashboard_server_remote_probe as _probe
+        return _probe.probe_via_nc(
+            fqdn, port, board_port, ts_path, base_args, target_ip,
+            timeout=timeout, cancel_event=cancel_event, stop_event=stop_event,
+        )
     conn = None
     try:
         ctx = ssl.create_default_context()
@@ -629,6 +639,7 @@ def _remote_enable(handler, user, allow_8443):
     import dashboard_server_base as _base
     board_port = handler.server.server_address[1]
     ts_path = find_tailscale()
+    _, base_args, managed = _tailscale_target()
     ready, err = _check_enable_ready(ts_path, board_port)
     if err is not None:
         return handler.json_reply(err[0], err[1], {'Cache-Control': 'no-store'})
@@ -650,7 +661,7 @@ def _remote_enable(handler, user, allow_8443):
     if proc.returncode != 0:
         combined = (proc.stderr.strip() or proc.stdout.strip() or f'exit {proc.returncode}')
         last_line = _signin.last_error_line(combined, f'exit {proc.returncode}')
-        if not _tailscale_target()[2] and sys.platform.startswith('linux') and _OPERATOR_DENIAL_RE.search(combined):
+        if not managed and sys.platform.startswith('linux') and _OPERATOR_DENIAL_RE.search(combined):
             return handler.json_reply(403, {
                 'ok': False,
                 'error': last_line,
@@ -662,15 +673,28 @@ def _remote_enable(handler, user, allow_8443):
 
     fqdn = ts_info['fqdn']
     origin = _origin_for(fqdn, port)
-    kind, result = _probe_isolation(fqdn, port, board_port)
-    if kind == 'error':
-        return handler.json_reply(202, {
-            'ok': False,
-            'pending': True,
-            'origin': origin,
-            'port': port,
-            'error': f'Waiting for Tailscale HTTPS certificate or network: {result}',
-        }, {'Cache-Control': 'no-store'})
+    if managed:
+        import dashboard_server_remote_probe as _probe
+        kind, result = _probe.probe_with_wait(
+            _probe_isolation, fqdn, port, board_port,
+            ts_path=ts_path, base_args=base_args, target_ip=ts_info.get('tailscaleIp'),
+            timeout=PROBE_TIMEOUT,
+        )
+        if kind == 'error':
+            off_err = _turn_serve_off(ts_path, port, base_args=base_args)
+            msg = result if off_err is None else f'{result} {_probe.SERVE_OFF_FAILED_NOTE}'
+            return handler.json_reply(502, {'ok': False, 'error': msg, 'disabled': off_err is None},
+                                      {'Cache-Control': 'no-store'})
+    else:
+        kind, result = _probe_isolation(fqdn, port, board_port)
+        if kind == 'error':
+            return handler.json_reply(202, {
+                'ok': False,
+                'pending': True,
+                'origin': origin,
+                'port': port,
+                'error': f'Waiting for Tailscale HTTPS certificate or network: {result}',
+            }, {'Cache-Control': 'no-store'})
     if result == 200:
         off_err = _turn_serve_off(ts_path, port)
         def _clear(st):

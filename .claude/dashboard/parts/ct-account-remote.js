@@ -42,7 +42,7 @@
     function reset() {
       stopTimer();
       Object.assign(st, {
-        remote: null, remoteErr: '', remoteActionErr: '', remoteLoaded: false, remoteBusy: false,
+        remote: null, remoteErr: '', remoteActionErr: '', remoteLoaded: false, remoteBusy: false, remoteEnabling: false,
         operatorCmd: '', portConflict: null, pair: null, pairMode: '', pairErr: '', pairAs: '', pairNeedMfa: false,
         showAppQrs: false, showManualInstall: false,
       });
@@ -218,8 +218,10 @@
     }
     function enableRemote(allow8443) {
       st.remoteActionErr = '';
+      st.remoteEnabling = true;
       const body = allow8443 ? { action: 'enable', allowPort8443: true } : { action: 'enable' };
       return runRemote('POST', '/api/remote', body, (r, d) => {
+        st.remoteEnabling = false;
         if (r.ok && d.enabled) {
           st.operatorCmd = ''; st.portConflict = null;
           OV.toast('Remote access is on.', 'ok');
@@ -388,7 +390,7 @@
         [1, 'Get Tailscale', cur === 1 ? (inst.detail || 'Downloading Tailscale') : ''],
         [2, 'Start it on this computer', ''],
         [3, 'Sign in', cur === 3 ? 'Open the page, sign in and approve this computer. The Board sees it by itself.' : ''],
-        [4, 'Turn on remote access', ''],
+        [4, 'Turn on remote access', cur === 4 ? (inst.detail || '') : ''],
       ];
       const steps = h('div', 'acc-step-list');
       titles.forEach(([n, title, detail]) => {
@@ -479,7 +481,8 @@
         copyBox(st.operatorCmd), row(checkAgainBtn()));
     }
     function portBusyCard() {
-      const warn = h('div', 'acc-verdict warn'), use8443 = btn('Use port 8443', 'btn-sm btn-primary', () => enableRemote(true));
+      const waitingCert = st.remoteEnabling && st.remote && st.remote.managed === true;
+      const warn = h('div', 'acc-verdict warn'), use8443 = btn(waitingCert ? 'Getting the certificate from Tailscale' : 'Use port 8443', 'btn-sm btn-primary', () => enableRemote(true));
       warn.append(h('span', null, 'Another app uses port 443 on this hostname. Conveyor can use port '), h('strong', null, '8443'),
         ', but browsers share cookies across ports on the same hostname. Continue only if you trust that app.');
       if (st.portConflict && st.portConflict.error) warn.append(say(h('div', 'acc-when'), st.portConflict.error));
@@ -488,7 +491,8 @@
         row(use8443, btn('Cancel', 'btn-sm btn-quiet', () => { st.portConflict = null; draw(); })));
     }
     function readyCard(r) {
-      const summary = h('p', 'ct-muted acc-when'), go = btn('Turn on remote access', 'btn-sm btn-primary', () => enableRemote(false));
+      const waitingCert = st.remoteEnabling && r.managed === true;
+      const summary = h('p', 'ct-muted acc-when'), go = btn(waitingCert ? 'Getting the certificate from Tailscale' : 'Turn on remote access', 'btn-sm btn-primary', () => enableRemote(false));
       const p443 = r.ports && r.ports['443'] && r.ports['443'].status === 'conflict' ? 'Port 443 busy' : 'Port 443 available';
       summary.append('Tailscale connected (', h('span', 'ct-mono', r.fqdn), `) · MagicDNS & HTTPS ready · ${p443} · Funnel off.`);
       go.id = 'acc-remote-on'; go.disabled = st.remoteBusy;

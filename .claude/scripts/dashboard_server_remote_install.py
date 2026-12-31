@@ -688,11 +688,23 @@ def _step_enable_serve(ts_path, board_port, actor):
         raise RuntimeError(_last_error_line(err or out, f'tailscale serve exited {rc}'))
     fqdn = ts_info['fqdn']
     origin = _remote._origin_for(fqdn, port)
-    kind, result = _remote._probe_isolation(fqdn, port, board_port)
-    if kind == 'error':
-        _update_job(step=4, status='needs-action', reason='pending', origin=origin, port=port,
-                    error=f'Waiting for Tailscale HTTPS certificate or network: {result}')
+    import dashboard_server_remote_probe as _probe
+    def _mark_cert_wait():
+        _update_job(step=4, status='running', detail=_probe.CERT_WAIT_DETAIL, error=None, failedStep=None, authUrl=None)
+    kind, result = _probe.probe_with_wait(
+        _remote._probe_isolation, fqdn, port, board_port,
+        ts_path=ts_path, base_args=base_args, target_ip=ts_info.get('tailscaleIp'),
+        timeout=_remote.PROBE_TIMEOUT, on_wait=_mark_cert_wait,
+        cancel_event=_CANCEL_EVENT, stop_event=_STOP_EVENT,
+    )
+    if kind == 'cancelled':
+        raise RuntimeError('cancelled')
+    if kind == 'stopped':
         return
+    if kind == 'error':
+        off_err = _remote._turn_serve_off(ts_path, port, base_args=base_args)
+        msg = result if off_err is None else f'{result} {_probe.SERVE_OFF_FAILED_NOTE}'
+        raise RuntimeError(msg)
     if result == 200:
         _remote._turn_serve_off(ts_path, port, base_args=base_args)
         _auth.audit(actor or '-', 'remote-isolation-failed', '-', origin=origin, port=port)
