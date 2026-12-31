@@ -77,7 +77,8 @@ def _host_records_list(doc):
     return []
 
 
-def _write_json_atomic(path, doc, mode, prefix):
+def _write_json_atomic(path, doc, mode, prefix, check=None):
+    """check() runs when the new file is complete, just before it takes path's place. If it raises, path stays as it is."""
     _tracker._tracker_auth_mod()  # ensures PLUGIN_ROOT/conveyor is on sys.path
     from pylib.tables import flushed
     tfd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=prefix)
@@ -88,8 +89,10 @@ def _write_json_atomic(path, doc, mode, prefix):
             fh.flush()
             flushed(fh.fileno())
         os.chmod(tmp, mode)
+        if check:
+            check()
         os.replace(tmp, path)
-    except OSError:
+    except (OSError, ValueError):
         try:
             os.remove(tmp)
         except OSError:

@@ -4,7 +4,8 @@
 # beside the Board's own checkout when a start asks for it. Claude Code gets the user's trust for a copy made here.
 import concurrent.futures
 import contextlib
-import fnmatch
+import ctypes
+import errno
 import json
 import os
 import re
@@ -40,6 +41,8 @@ TRUST_KEY = 'hasTrustDialogAccepted'
 # and is written once: in a clone it is absent, and in a restored backup it is another file, so the mark differs.
 TRUST_FILE = 'conveyor-trust.json'
 COPY_FILE = 'conveyor-copy'
+STAT_TIMEOUT = 10  # seconds for one `stat -f`
+_LIBC = ctypes.CDLL(None)
 # One line of `tmux show-environment -s`: NAME="value"; export NAME; or unset NAME; A value can have more lines.
 TMUX_ENV = re.compile(r'unset [^;\n]+;\n|([^=\n]+)="((?:[^"\\]|\\.)*)"; export [^;\n]+;\n', re.DOTALL)
 
@@ -167,6 +170,12 @@ def _copy_project(repo, url, expected, board):
     return os.path.realpath(dest)
 
 
+def _tmux_matches(pattern, name):
+    """Whether tmux takes the variable name for a pattern of update-environment. tmux calls fnmatch() of the C library,
+    which knows classes such as [[:upper:]] and a backslash. Python's fnmatch does not."""
+    return _LIBC.fnmatch(os.fsencode(pattern), os.fsencode(name), 0) == 0
+
+
 def _terminal_env():
     """The environment that a terminal which the Board starts in the conveyor-term service gets: the service's unit can
     name another Claude account or login shell than the Board's own environment does. For the variables that the option
@@ -195,7 +204,7 @@ def _terminal_env():
     if not version or not os.path.isabs(shell):
         raise ValueError('tmux gave an environment that the Board does not understand')
     for pattern in filter(None, patterns):
-        names = sorted(k for k in os.environ if fnmatch.fnmatchcase(k, pattern))
+        names = sorted(k for k in os.environ if _tmux_matches(pattern, k))
         if re.match(r'3\.[0-3](?!\d)', version):
             names = names[:1]  # before 3.4, tmux takes only the first variable that a pattern matches
         env.pop(pattern, None)  # tmux removes a variable that the Board does not have
@@ -266,8 +275,15 @@ def _claude_lock(path):
 
 def _trust_in(path, checkout, mark):
     """Set the user's trust for checkout in one Claude Code settings file. An entry that has an answer keeps it. mark is
-    the copy's _copy_mark(). A folder that replaced the copy, also during the wait for the lock, is a ValueError."""
+    the copy's _copy_mark(). A folder that replaced the copy, also during the wait for the lock or the write of the new
+    settings, is a ValueError. Nothing can hold the folder in place while the new settings take the file's place, so the
+    copy is checked again after that, and the trust is taken back, under the same lock, if the folder is not the copy."""
     import dashboard_server_projects_pending as _pending
+
+    def same_copy():
+        if _copy_mark(checkout) != mark:
+            raise ValueError(f'another folder replaced the copy at {checkout}')
+
     with _claude_lock(path):
         real = os.path.realpath(path)  # Claude Code also writes through a link
         try:
@@ -281,9 +297,39 @@ def _trust_in(path, checkout, mark):
             raise TypeError('its content does not have the form that Claude Code writes')
         if TRUST_KEY not in entry:
             entry[TRUST_KEY] = True
-            if _copy_mark(checkout) != mark:
-                raise ValueError(f'another folder replaced the copy at {checkout}')
-            _pending._write_json_atomic(real, doc, mode, '.claude.json.tmp-')
+            _pending._write_json_atomic(real, doc, mode, '.claude.json.tmp-', check=same_copy)
+            try:
+                same_copy()
+            except (OSError, ValueError):
+                del entry[TRUST_KEY]
+                try:
+                    _pending._write_json_atomic(real, doc, mode, '.claude.json.tmp-')
+                except (OSError, ValueError) as e:
+                    raise _term_grants._term_refuse(
+                        f'The Board cannot confirm that {checkout} is still its copy, but Claude Code now trusts that '
+                        f'folder. Could not take the trust back: {getattr(e, "strerror", None) or e}. Remove {TRUST_KEY} '
+                        f'of that folder from {real}, then try again.', 502, 'copy-failed') from None
+                raise
+
+
+def _filesystem_id(path):
+    """The ID of the file system that holds path. It has two words of 32 bits. Where statvfs() gives only the first, as
+    in 32-bit glibc, `stat` reads both: Btrfs puts the low half of the subvolume's ID in the second. An OSError gives the
+    reason when `stat` cannot read it, never FileNotFoundError, which _trust_record() takes for a checkout with no
+    record."""
+    fsid = os.statvfs(path).f_fsid
+    if sys.platform != 'linux' or fsid >= 1 << 32:
+        return fsid
+    try:
+        run = _control.run_script(['stat', '-f', '-c', '%i', '--', path], STAT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise OSError(errno.ETIMEDOUT, f'stat did not finish in {STAT_TIMEOUT} seconds') from None
+    except OSError as e:
+        raise OSError(errno.EIO, f'stat could not run: {e.strerror}') from None
+    value = run.stdout.strip()
+    if run.returncode != 0 or not value:
+        raise OSError(errno.EIO, _last_error(run))
+    return value
 
 
 def _copy_mark(checkout):
@@ -294,7 +340,7 @@ def _copy_mark(checkout):
     `zfs rollback`, brings all three back."""
     path = os.path.join(checkout, '.git', COPY_FILE)
     st = os.stat(path)
-    return [st.st_ino, st.st_ctime_ns, os.statvfs(path).f_fsid]
+    return [st.st_ino, st.st_ctime_ns, _filesystem_id(path)]
 
 
 def _save_trust_fault(checkout, reason, mark):
@@ -308,13 +354,23 @@ def _save_trust_fault(checkout, reason, mark):
 def _trust_record(checkout):
     """(why Claude Code asks to trust the copy made at checkout or None, the copy's _copy_mark() if the Board can try
     again to save its trust, else None). (None, None) for a checkout that the Board did not make. One whose files do not
-    read is not tried again: the Board does not know that it made it."""
+    read is not tried again: the Board does not know that it made it. An older Board saved a mark with no filesystem ID,
+    or with only the ID's first word. Such a mark is the same in a snapshot. But the Board renames each copy into the
+    folder that holds its own checkout, and a rename stays in one Btrfs subvolume or ZFS dataset. So a folder in another
+    one than that folder is not the copy. A snapshot of the whole folder, the Board's checkout included, is not told
+    from the copy by an older mark."""
     path = os.path.join(checkout, '.git', TRUST_FILE)
     try:
         with open(path, encoding='utf-8') as f:
             doc = json.load(f)
-        reason, mark = doc['reason'], doc['mark']
-        return (reason, mark) if mark == _copy_mark(checkout) else (None, None)
+        reason, mark, now = doc['reason'], doc['mark'], _copy_mark(checkout)
+        if mark == now:
+            return reason, now
+        copy_file = os.path.join(checkout, '.git', COPY_FILE)
+        older = mark in (now[:2], [*now[:2], os.statvfs(copy_file).f_fsid])
+        if older and _filesystem_id(os.path.dirname(copy_path('', _control.board_main()))) == now[2]:
+            return reason, now
+        return None, None
     except (FileNotFoundError, NotADirectoryError):
         return None, None
     except (OSError, ValueError, TypeError, KeyError) as e:

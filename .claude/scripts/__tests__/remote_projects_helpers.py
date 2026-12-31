@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """A Board with a remote build host that has the project shop, for the dashboard-terminal-remote-*.test.py files."""
+import importlib.util
 import json
 import os
 import re
@@ -49,6 +50,7 @@ class RemoteProjectsCase(unittest.TestCase):
         # its option update-environment and tmux version.
         self.term_runs, self.term_env, self.term_shell, self.term_fault = True, {}, shell, ''
         self.term_update, self.term_version = ['DISPLAY', 'SSH_AUTH_SOCK'], '3.6'
+        self.filesystem_ids = {}  # path -> the whole ID that `stat -f` prints for it, where it is not the usual one
         self.ran = []
         self.sessions = []
         self.real_run = ds.run_script
@@ -85,6 +87,9 @@ class RemoteProjectsCase(unittest.TestCase):
             absent = 'conveyor-term: tmux socket absent: /run/tmux.sock (conveyor-term service is not running)\n'
             fault = self.term_fault if self.term_runs else absent
             return subprocess.CompletedProcess(args, 1 if fault else 0, '' if fault else self._tmux_env(), fault)
+        if args[0] == 'stat':
+            self.assertEqual(args[1:-1], ['-f', '-c', '%i', '--'])
+            return subprocess.CompletedProcess(args, 0, self.filesystem_ids.get(args[-1], 'cbde79246adc2106') + '\n', '')
         if args[-1] == 'clis':
             self.assertEqual(env['CONVEYOR_MAIN'], self.board)
             if self.clis_answer[0] == 0:
@@ -110,6 +115,27 @@ class RemoteProjectsCase(unittest.TestCase):
         self.sessions.append(kw)
         return {'id': 'ct-0123456789ab', 'kind': kw['kind'], 'repo': kw['repo'], 'label': kw['label'],
                 'owner': kw['owner'], **kw['extra_fields']}
+
+    def _claude_home(self, doc):
+        """A user's home with a signed-in Claude Code whose settings are doc. Returns the settings file."""
+        home = os.path.join(os.path.dirname(self.parent), 'claude-home')
+        os.makedirs(os.path.join(home, '.claude'))
+        self.enterContext(mock.patch.dict(os.environ, {'HOME': home}))
+        path = os.path.join(home, '.claude.json')
+        dh.write(path, json.dumps(doc))
+        return path
+
+    @staticmethod
+    def _json(path):
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
+
+    def _restarted_checkout(self):
+        """The module that saves the trust, as a restarted Board loads it."""
+        spec = importlib.util.spec_from_file_location('restarted_project_checkout', ds._project_checkout.__file__)
+        restarted = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(restarted)
+        return restarted
 
     def _start(self, **more):
         return dh.post('/api/terms', {'kind': 'foreman', 'repo': 'shop', 'cli': 'claude', **more}, self.jar)

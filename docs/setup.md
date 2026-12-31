@@ -846,7 +846,8 @@ Claude account that it finds on its machine: the default login, the accounts in 
 `CLAUDE_CONFIG_DIR` folder of the Board, of the terminal service and of your login shell's profile. To read these
 folders, the Board runs your login shell, and starts the terminal service if terminals are on and the service is down.
 An answer that you gave for the folder does not change. A checkout that you put in place of the copy,
-for example from a backup, keeps its trust setting.
+for example from a backup, keeps its trust setting. If you replace the copy while the Board saves your trust, the Board
+takes the trust back. If it cannot, the start stops, and the message names the setting to remove.
 
 If the Board cannot save the setting, **Copy to this machine** shows the reason, also after the Board restarts, and
 setup continues. Claude Code then asks, and the terminal shows **Waiting for input**. Each later start of Claude Code in
