@@ -345,7 +345,6 @@
     if (st.phase === 'ok' && st.doneDetail) return st.doneDetail;
     if (st.phase === 'bad') return st.reason || place;
     if (st.phase === 'lost') return lostText(st, c);
-    if (st.phase === 'ok' && st.doneDetail) return st.doneDetail;
     return place;
   }
 

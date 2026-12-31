@@ -3130,6 +3130,12 @@ The Board wizard has no control for a starting preset or skipping the pack commi
 `conveyor.sh project add` or `conveyor.sh project create` from a terminal, the `--answers` file can set `preset` (which
 adds a `preset` step) and `commitPack: false` (which skips the commit in `commit`).
 
+Action buttons in the wizard (**Next**, **Test connection**, **Set up project**, and **Try again** on a failed job)
+show a spinner ring and **Checking**, **Testing**, **Starting**, or **Retrying** while a request runs. On success,
+the button turns green with **Checked**, **Tested**, or **Started** for 2.5 seconds. On failure, the wizard keeps your
+entered values and changes the button to **Try again** with the reason beside it. When the control leaves view, the
+same status follows in a toast.
+
 Only one project job runs at a time on a machine. If a step fails, the project folder and any repository created so far
 stay in place. Click **Try again** to resume from the first unfinished step without repeating finished steps. If the
 `credential` step is not done, you can enter a token again before retrying.
@@ -3431,6 +3437,12 @@ for the capability comparison table.
   Choose **Legacy HTML compatibility** to turn off Markdown writes.
 - Click **Test connection** to check auth, access, labels, and visibility without saving.
   If the Board cannot read credential profiles or running cards, it shows the error above the form.
+  Action buttons (**Auto-detect from git remote**, **Test connection**, **Save tracker settings** or **Switch to
+  <Provider>…**, and **Remove**) show a spinner ring and **Detecting**, **Testing**, **Saving**, **Switching**, or
+  **Removing** while a request runs. On success, the button turns green with **Detected**, **Tested**, **Saved**,
+  **Switched**, or **Removed** for 2.5 seconds. Factual results (such as held issue counts or removed profiles) also
+  appear in a toast. On failure, the form keeps your values and changes the button to **Try again** with the reason
+  beside it.
 - You can save a change to the sign-in method or environment variable alone. If you choose **Local token store**,
   enter a token before you save unless the profile already has one for this provider. When you keep the same provider,
   Save keeps settings you set in the project file that have no field on the form.
@@ -3447,7 +3459,12 @@ for the capability comparison table.
   the inline Local Issue Drawer to view the issue, click **Edit** (then **Save changes** or **Cancel**), **Post
   comment**, **Close issue**, or **Reopen issue**. Local issue reads and edits require admin access.
   The drawer shows when the issue opened and closed and when each comment was posted in your Board time zone.
-  If a save or comment fails, the drawer shows the error and keeps your text so you can try again.
+  Action buttons (**Create in Held**, **Create & Queue**, **Save changes**, **Close issue**, **Reopen issue**, and
+  **Post comment**) show a spinner ring and **Creating**, **Saving**, **Closing**, **Reopening**, or **Posting** while
+  a request runs. On success, the button turns green with **Created**, **Saved**, **Closed**, **Reopened**, or **Posted**
+  for 2.5 seconds. When a result replaces the button (such as **Closed**, **Reopened**, or **Created**), the result
+  stays visible in a toast. On failure, the drawer keeps your text and changes the button to **Try again** with the
+  reason beside it.
 
 1. **Queue & intake**
    - **Issue filtering**: **Build issues** (the P0 to P3 switches and Follow-ups), **Never build** (area labels),

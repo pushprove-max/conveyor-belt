@@ -390,3 +390,120 @@ test('local issue composer clears the other destination failure when create succ
   assert.ok(toasts.some((t) => /Created/.test(t.textContent) && /Created #15 in Held\./.test(t.textContent)));
   assert.equal(toasts.some((t) => /Creating failed|Queue refused/.test(t.textContent)), false);
 });
+
+// Bug caught: F1 — closing a local-issue drawer after a failed action spawned a persistent error toast with a dead Show button, and reopening composer kept stale failed create keys.
+test('closing local issue composer or viewer after failure clears failed feedback and reopening composer clears stale create failures', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const issueState = {
+    number: 20, title: 'Local bug', body: VALID_BODY, state: 'OPEN',
+    stateReason: null, labels: [{ name: 'bug' }], milestone: null,
+    author: { login: 'owner' }, comments: [],
+  };
+  mockLocalFetch(w, {
+    'POST /api/tracker/local/issues/check': () => jsonRes(200, { ok: true, error: '', items: 1 }),
+    'POST /api/tracker/local/issues': () => jsonRes(500, { error: 'Queue refused.' }),
+    'GET /api/tracker/local/issues/20': () => jsonRes(200, { ok: true, issue: structuredClone(issueState) }),
+    'PATCH /api/tracker/local/issues/20': () => jsonRes(500, { error: 'Save refused.' }),
+  });
+  deliver(w, localData());
+  const drawer = () => w.document.querySelector('.local-issue-drawer');
+  const errToasts = () => Array.from(w.document.querySelectorAll('#toast-stack .toast.toast-bad, #toast-stack .toast'))
+    .filter((t) => /failed|Queue refused|Save refused/.test(t.textContent));
+
+  // Composer: fail Create & Queue, close via Close button -> no error toast and key cleared.
+  w.document.querySelector('[data-act="local-issue-new"]').click();
+  await settle();
+  act(drawer(), 'local-title').value = 'Fail then close';
+  act(drawer(), 'local-title').dispatchEvent(new w.Event('input'));
+  act(drawer(), 'local-body').value = VALID_BODY;
+  act(drawer(), 'local-body').dispatchEvent(new w.Event('input'));
+  await settle();
+  act(drawer(), 'local-create-queue').click();
+  await settle(); await settle();
+  assert.equal(act(drawer(), 'local-create-queue').textContent, 'Try again');
+  drawer().querySelector('[data-close-overlay]').click();
+  await settle();
+  assert.equal(errToasts().length, 0, 'closing composer after failure must not leave an error toast');
+  assert.equal(w.ACT_FEEDBACK.isActive('local-issue:sample:create:queue'), false);
+
+  // Composer: fail again, hide outside CT_OVERLAYS, then reopen -> stale create failure key cleared.
+  w.document.querySelector('[data-act="local-issue-new"]').click();
+  await settle();
+  act(drawer(), 'local-title').value = 'Fail then reopen';
+  act(drawer(), 'local-title').dispatchEvent(new w.Event('input'));
+  act(drawer(), 'local-body').value = VALID_BODY;
+  act(drawer(), 'local-body').dispatchEvent(new w.Event('input'));
+  await settle();
+  act(drawer(), 'local-create-queue').click();
+  await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.isActive('local-issue:sample:create:queue'), true);
+  drawer().hidden = true;
+  w.document.querySelector('[data-act="local-issue-new"]').click();
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.isActive('local-issue:sample:create:queue'), false, 'openComposer must clear prior create failure keys');
+  drawer().querySelector('[data-close-overlay]').click();
+  await settle();
+
+  // Viewer: fail Save changes, close via Escape -> no error toast and key cleared.
+  bcard(w, 20).querySelector('button.local-issue-link').click();
+  await settle(); await settle();
+  act(drawer(), 'local-edit').click();
+  act(drawer(), 'local-save').click();
+  await settle(); await settle();
+  assert.equal(act(drawer(), 'local-save').textContent, 'Try again');
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await settle();
+  assert.equal(errToasts().length, 0, 'pressing Escape after Save changes failure must not leave an error toast');
+  assert.equal(w.ACT_FEEDBACK.isActive('local-issue:sample:20:save'), false);
+});
+
+// Bug caught: F2 — Edit during delayed Close issue or Cancel during delayed Save changes hid .af-why and stranded buttons disabled.
+test('local issue viewer disables sibling controls during in-flight PATCH so failures restore Try again and controls', async () => {
+  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const issueState = {
+    number: 20, title: 'Local bug', body: VALID_BODY, state: 'OPEN',
+    stateReason: null, labels: [{ name: 'bug' }], milestone: null,
+    author: { login: 'owner' }, comments: [],
+  };
+  let rejectPatch;
+  mockLocalFetch(w, {
+    'GET /api/tracker/local/issues/20': () => jsonRes(200, { ok: true, issue: structuredClone(issueState) }),
+    'PATCH /api/tracker/local/issues/20': () => new Promise((res) => {
+      rejectPatch = (error) => res(jsonRes(500, { error }));
+    }),
+  });
+  deliver(w, localData());
+  bcard(w, 20).querySelector('button.local-issue-link').click();
+  await settle(); await settle();
+  const drawer = () => w.document.querySelector('.local-issue-drawer');
+
+  // Delayed Close issue disables Edit and Comment submit; clicking Edit does nothing; failure restores controls and shows reason.
+  act(drawer(), 'local-close').click();
+  assert.equal(act(drawer(), 'local-edit').disabled, true, 'Edit must be disabled during in-flight Close issue');
+  assert.equal(act(drawer(), 'local-comment-submit').disabled, true, 'Post comment must be disabled during in-flight Close issue');
+  act(drawer(), 'local-edit').click();
+  assert.equal(act(drawer(), 'local-save'), null, 'Edit click during in-flight close must not switch to editor');
+  rejectPatch('Close refused.');
+  await settle(); await settle();
+  assert.equal(act(drawer(), 'local-close').disabled, false);
+  assert.equal(act(drawer(), 'local-close').textContent, 'Try again');
+  assert.match(act(drawer(), 'local-close').parentElement.querySelector('.af-why').textContent, /Close refused\./);
+  assert.equal(act(drawer(), 'local-edit').disabled, false);
+  assert.equal(act(drawer(), 'local-comment-submit').disabled, false);
+
+  // Delayed Save changes disables Cancel and Close issue; clicking Cancel does nothing; failure restores controls and shows reason.
+  act(drawer(), 'local-edit').click();
+  act(drawer(), 'local-save').click();
+  assert.equal(act(drawer(), 'local-cancel-edit').disabled, true, 'Cancel must be disabled during in-flight Save changes');
+  assert.equal(act(drawer(), 'local-close').disabled, true, 'Close issue must be disabled during in-flight Save changes');
+  act(drawer(), 'local-cancel-edit').click();
+  assert.ok(act(drawer(), 'local-save'), 'Cancel click during in-flight save must not exit editor');
+  rejectPatch('Save refused.');
+  await settle(); await settle();
+  assert.equal(act(drawer(), 'local-save').disabled, false);
+  assert.equal(act(drawer(), 'local-save').textContent, 'Try again');
+  assert.match(act(drawer(), 'local-save').parentElement.querySelector('.af-why').textContent, /Save refused\./);
+  assert.equal(act(drawer(), 'local-cancel-edit').disabled, false);
+  assert.equal(act(drawer(), 'local-close').disabled, false);
+  assert.equal(act(drawer(), 'local-edit').disabled, true, 'Edit stays disabled while still in editor mode');
+});

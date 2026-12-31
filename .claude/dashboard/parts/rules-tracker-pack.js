@@ -305,7 +305,7 @@ window.DASH_APP.part('rules-tracker-pack', () => {
       qfWrap,
       makeField(h, 'Done transition', textInput(h, repo, st, 'tracker-sm-done', sm.done, 'Done', ro, (v) => { sm.done = v; clearArm(st); })),
       makeField(h, 'Canceled transition', textInput(h, repo, st, 'tracker-sm-canceled', sm.canceled, 'Canceled', ro, (v) => { sm.canceled = v; clearArm(st); })),
-      makeField(h, 'Paired Git forge', selectInput(h, repo, st, 'tracker-jira-forge', [['auto', 'Auto-detect from git remote'], ['none', 'None (plain Git push only)']], d.forge || 'auto', ro, (v) => { d.forge = v; clearArm(st); redrawTracker(st); }), 'Choose whether Conveyor opens Pull Requests on your git remote.', true),
+      makeField(h, 'Paired Git forge', selectInput(h, repo, st, 'tracker-jira-forge', [['auto', 'Auto-detect from git remote'], ['none', 'None (plain Git push only)']], d.forge || 'auto', ro, (v) => { d.forge = v; clearArm(st); clearTest(); redrawTracker(st); }), 'Choose whether Conveyor opens Pull Requests on your git remote.', true),
     );
     return grid;
   }
@@ -359,7 +359,7 @@ window.DASH_APP.part('rules-tracker-pack', () => {
   }
 
   function renderCapabilities(h, st, deps) {
-    const { provOf, chip, button, clearArm, redrawTracker } = deps;
+    const { provOf, chip, button, clearArm, clearTest, redrawTracker } = deps;
     const prov = provOf(st.draft.type);
     const sec = h('section', 'rules-group rules-card tracker-card');
     const head = h('div', 'tracker-card-head');
@@ -386,7 +386,7 @@ window.DASH_APP.part('rules-tracker-pack', () => {
       const seg = h('div', 'tracker-seg');
       const defForge = st.draft.type === 'local' ? 'none' : 'auto';
       [['auto', 'Auto from git remote'], ['none', 'Plain Git push only (Main)']].forEach(([v, label]) => {
-        const b = button(label, 'btn-quiet tracker-seg-btn', `tracker-forge-${v}`, label, () => { if (!st.isAdmin) return; st.draft.forge = v; clearArm(st); redrawTracker(st); });
+        const b = button(label, 'btn-quiet tracker-seg-btn', `tracker-forge-${v}`, label, () => { if (!st.isAdmin || (st.draft.forge || defForge) === v) return; st.draft.forge = v; clearArm(st); clearTest(); redrawTracker(st); });
         b.disabled = !st.isAdmin;
         b.setAttribute('aria-pressed', String((st.draft.forge || defForge) === v));
         seg.append(b);

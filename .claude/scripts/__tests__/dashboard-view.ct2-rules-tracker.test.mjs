@@ -479,3 +479,149 @@ test('Rules -> Issue tracker keeps Save label after post-switch edit and keeps b
   assert.equal(act(sec2(), 'tracker-save').disabled, true);
   assert.equal(act(sec2(), 'tracker-save').textContent, 'Blocked: 1 card running');
 });
+
+// Bug caught: F3 — editing a connection field, switching auth method, changing provider, discarding, auto-detecting, or applying detected settings left a stale failed Test connection state on non-Jira providers.
+test('Rules -> Issue tracker clears failed Test connection feedback on field edits, auth switch, provider switch, discard, detect, and apply', async () => {
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/test': () => jsonRes(500, { error: 'GitHub auth failed.' }),
+    'POST /api/tracker/detect': () => jsonRes(200, baseConfig().detected),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+  const failTest = async () => {
+    act(sec(), 'tracker-test').click();
+    await settle(); await settle();
+    assert.equal(act(sec(), 'tracker-test').textContent, 'Try again');
+    assert.match(act(sec(), 'tracker-test').parentElement.querySelector('.af-why').textContent, /GitHub auth failed\./);
+    assert.equal(w.ACT_FEEDBACK.isActive('tracker:sample:test'), true);
+  };
+  const assertCleared = (step) => {
+    assert.equal(w.ACT_FEEDBACK.isActive('tracker:sample:test'), false, `${step} must clear tracker:sample:test`);
+    assert.equal(act(sec(), 'tracker-test').textContent, 'Test connection', `${step} must reset Test connection label`);
+    assert.equal(act(sec(), 'tracker-test').parentElement.querySelector('.af-why'), null, `${step} must remove old error`);
+  };
+
+  // Editing a GitHub connection field clears failed Test connection.
+  await failTest();
+  act(sec(), 'tracker-repo').value = 'owner/other';
+  act(sec(), 'tracker-repo').dispatchEvent(new w.Event('input'));
+  assertCleared('editing tracker-repo');
+
+  // Switching auth method on Rules -> Issue tracker clears failed Test connection.
+  await failTest();
+  act(sec(), 'tracker-auth-env').click();
+  await settle();
+  assertCleared('switching auth method');
+
+  // Switching provider to Local Markdown clears failed Test connection.
+  await failTest();
+  act(sec(), 'tracker-pick-local').click();
+  await settle();
+  assertCleared('switching to Local Markdown');
+
+  // Switching storage mode on Local Markdown clears failed Test connection.
+  await failTest();
+  act(sec(), 'tracker-storage-repo').click();
+  await settle();
+  assertCleared('switching local storage mode');
+
+  // Discard clears failed Test connection.
+  await failTest();
+  act(sec(), 'tracker-discard').click();
+  await settle();
+  assertCleared('Discard');
+
+  // Use detected settings clears failed Test connection.
+  await failTest();
+  act(sec(), 'tracker-apply-detect').click();
+  await settle();
+  assertCleared('Use detected settings');
+
+  // Auto-detect clears failed Test connection.
+  act(sec(), 'tracker-discard').click();
+  await settle();
+  await failTest();
+  act(sec(), 'tracker-detect').click();
+  await settle(); await settle();
+  assertCleared('Auto-detect');
+});
+
+// Bug caught: E1 — switching Git Forge pairing left stale failed Test connection feedback, and tracker-ado-preset / tracker-jira-forge redrew before syncLive cleared test results from the live DOM.
+test('Rules -> Issue tracker clears Test connection state on Git Forge pairing, ADO preset, and Jira forge changes', async () => {
+  let testMode = 'fail';
+  const w = v2({ query: '?tab=rules&view=rules&group=tracker&repo=sample' });
+  mockTrackerFetch(w, {
+    'GET /api/tracker/config': () => jsonRes(200, baseConfig()),
+    'POST /api/tracker/test': () => testMode === 'fail'
+      ? jsonRes(500, { error: 'Tracker auth failed.' })
+      : jsonRes(200, { ok: true, checks: [{ name: 'auth', ok: true, detail: 'Signed in' }, { name: 'access', ok: true, detail: 'Project readable' }] }),
+  });
+  deliver(w, full());
+  await settle(); await settle();
+  const sec = () => rulesP(w).querySelector('[data-set="tracker"]');
+  const runFail = async (step) => {
+    testMode = 'fail';
+    act(sec(), 'tracker-test').click();
+    await settle(); await settle();
+    assert.equal(act(sec(), 'tracker-test').textContent, 'Try again', `${step}: expected Try again`);
+    assert.match(act(sec(), 'tracker-test').parentElement.querySelector('.af-why').textContent, /Tracker auth failed\./);
+  };
+  const runChecksOk = async (step) => {
+    testMode = 'ok';
+    act(sec(), 'tracker-test').click();
+    await settle(); await settle();
+    assert.ok(sec().querySelector('.tracker-test-list'), `${step}: expected .tracker-test-list`);
+    assert.notEqual(sec().querySelector('.tracker-ts').textContent, 'Not checked yet', `${step}: expected timestamp`);
+  };
+  const assertClean = (step) => {
+    assert.equal(w.ACT_FEEDBACK.isActive('tracker:sample:test'), false, `${step} must clear tracker:sample:test`);
+    assert.equal(act(sec(), 'tracker-test').textContent, 'Test connection', `${step} must reset Test connection label`);
+    assert.equal(act(sec(), 'tracker-test').parentElement.querySelector('.af-why'), null, `${step} must remove old error`);
+    assert.equal(sec().querySelector('.tracker-test-list'), null, `${step} must remove .tracker-test-list`);
+    assert.equal(sec().querySelector('[data-act="tracker-jira-summary"]'), null, `${step} must remove .tracker-jira-summary`);
+    assert.equal(sec().querySelector('.tracker-ts').textContent, 'Not checked yet', `${step} must reset timestamp`);
+  };
+
+  // Linear: switching Git Forge pairing to Plain Git push only (Main) clears failed Test connection.
+  act(sec(), 'tracker-pick-linear').click();
+  await settle();
+  await runFail('Linear');
+  act(sec(), 'tracker-forge-none').click();
+  await settle();
+  assertClean('Linear tracker-forge-none');
+
+  // Local Markdown: switching Git Forge pairing to Auto from git remote clears failed Test connection.
+  act(sec(), 'tracker-pick-local').click();
+  await settle();
+  await runFail('Local');
+  act(sec(), 'tracker-forge-auto').click();
+  await settle();
+  assertClean('Local tracker-forge-auto');
+
+  // Azure DevOps: changing Process template preset clears live .tracker-test-list and timestamp.
+  act(sec(), 'tracker-pick-azure-devops').click();
+  await settle();
+  await runChecksOk('ADO');
+  const adv = sec().querySelector('details.tracker-adv');
+  adv.open = true;
+  adv.dispatchEvent(new w.Event('toggle'));
+  const preset = act(sec(), 'tracker-ado-preset');
+  preset.value = 'Scrum';
+  preset.dispatchEvent(new w.Event('change'));
+  await settle();
+  assertClean('ADO tracker-ado-preset');
+
+  // Jira: changing Paired Git forge clears live .tracker-jira-summary, .tracker-test-list, and timestamp.
+  act(sec(), 'tracker-pick-jira').click();
+  await settle();
+  await runChecksOk('Jira');
+  assert.ok(sec().querySelector('[data-act="tracker-jira-summary"]'), 'Jira: expected summary banner');
+  const jiraForge = act(sec(), 'tracker-jira-forge');
+  jiraForge.value = 'none';
+  jiraForge.dispatchEvent(new w.Event('change'));
+  await settle();
+  assertClean('Jira tracker-jira-forge');
+});
