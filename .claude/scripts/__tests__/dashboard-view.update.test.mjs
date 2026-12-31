@@ -808,3 +808,310 @@ test('Try again retries 2-click Update now and Rollback now after HTTP 409 witho
   await settle();
   assert.equal(modal.hidden, true, 'modal closes when Rollback now retry succeeds');
 });
+
+// Bug it catches (F1): renderAlerts called ACT_FEEDBACK.sync(box) before unhiding #alert-strip, causing
+// phase === 'ok' to see isShown(btn) === false and prematurely set toastDoneShown = true.
+test('renderAlerts calls ACT_FEEDBACK.sync once after unhiding #alert-strip', async () => {
+  const upToDate = baseCu({ latest: { ...baseCu().latest, version: '1.61.0', commit: SHA_OLD } });
+  const { w } = mountPage('?tab=overview&view=active', upToDate, 'admin');
+  await settle();
+  const strip = w.document.getElementById('alert-strip');
+  assert.equal(strip.hidden, true, 'strip starts hidden when up to date');
+  const key = 'update:alert:apply-idle';
+  const fb = w.ACT_FEEDBACK.start({ key, focus: key, done: 'Update queued', dest: w.document.documentElement.dataset.ctDest || '' });
+  fb.ok({ doneText: 'Update queued' });
+  const st = w.ACT_FEEDBACK.stateOf(key);
+  st.toastDoneShown = false;
+  w.document.querySelectorAll('#toast-stack .toast').forEach((n) => n.remove());
+  const calls = [];
+  const box = w.document.getElementById('ct-alerts');
+  const origSync = w.ACT_FEEDBACK.sync;
+  w.ACT_FEEDBACK.sync = function (root) {
+    if (root === box) {
+      if (calls.length === 0) {
+        st.toastDoneShown = false;
+        w.document.querySelectorAll('#toast-stack .toast').forEach((n) => n.remove());
+      }
+      calls.push({ stripHidden: strip.hidden });
+    }
+    return origSync.call(this, root);
+  };
+  try {
+    const snap = full();
+    snap.panels.machine.data.conveyorUpdate = baseCu();
+    snap.panels.health.data.conveyorUpdate = baseCu();
+    next(w, snap);
+    await settle();
+    assert.equal(calls.length, 1, 'ACT_FEEDBACK.sync runs once per replacement');
+    assert.equal(calls[0].stripHidden, false, '#alert-strip is unhidden before sync runs');
+    assert.equal(st.toastDoneShown, false, 'ok feedback does not set toastDoneShown prematurely');
+    assert.equal(w.document.querySelectorAll('#toast-stack .toast.ok').length, 0);
+  } finally {
+    w.ACT_FEEDBACK.sync = origSync;
+    w.ACT_FEEDBACK.clear(key);
+  }
+});
+
+// Bug it catches (F2): switching version/PIN targets or quick-rolling back from Overview unmounted failed
+// buttons before clearing bad/lost feedback, spawning persistent error toasts that closing never cleared.
+test('Update modal clears bad feedback before switching targets, quick-rolling back, or closing orphaned keys', async () => {
+  const { w } = mountPage('?tab=overview&view=active', baseCu(), 'admin');
+  await settle();
+  let resolvePost;
+  w.fetch = (url, init) => {
+    const u = String(url);
+    if (u === 'api/update/versions') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(versionsFixture()) });
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && u.startsWith('api/update/')) {
+      return new Promise((res) => { resolvePost = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+  const badToasts = () => w.document.querySelectorAll('#toast-stack .toast.bad').length;
+
+  // Versions: fail Rollback on SHA_PREV, then pick SHA_NEW without clicking Cancel.
+  w.DASH_APP.update.openModal('versions');
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  modal.querySelector(`button[data-act="update-ver-rollback"][data-commit="${SHA_PREV}"]`).click();
+  const rbPrev = modal.querySelector('button[data-act="update-confirm-idle"]');
+  const rbPrevKey = rbPrev.dataset.focus;
+  rbPrev.click();
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"lock held"}') });
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf(rbPrevKey)?.phase, 'bad');
+  modal.querySelector(`[data-commit="${SHA_NEW}"]`).click();
+  assert.equal(w.ACT_FEEDBACK.stateOf(rbPrevKey), null, 'switching version clears prior bad feedback');
+  assert.equal(badToasts(), 0, 'no orphaned error toast after switching version');
+
+  // Versions: fail Switch & pin on SHA_NEW, then click Pin at current, fail it, then Pin SHA.
+  const swNew = modal.querySelector('button[data-act="update-confirm-idle"]');
+  const swNewKey = swNew.dataset.focus;
+  swNew.click();
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"lock held"}') });
+  await settle();
+  modal.querySelector('button[data-act="update-pin-current"]').click();
+  assert.equal(w.ACT_FEEDBACK.stateOf(swNewKey), null, 'Pin at current clears prior bad feedback');
+  assert.equal(badToasts(), 0);
+  const pinCur = modal.querySelector('button[data-act="update-confirm-pin"]');
+  const pinCurKey = pinCur.dataset.focus;
+  pinCur.click();
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"lock held"}') });
+  await settle();
+  const shaIn = modal.querySelector('#upd-custom-sha');
+  shaIn.value = SHA_PREV;
+  shaIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  modal.querySelector('button[data-act="update-pin-sha"]').click();
+  assert.equal(w.ACT_FEEDBACK.stateOf(pinCurKey), null, 'Pin SHA clears prior bad feedback');
+  assert.equal(badToasts(), 0);
+  modal.querySelector('.sheet-head [data-close-overlay]').click();
+  await settle();
+
+  // Overview: fail Check now, then click Rollback to <prev>.
+  const upToDate = full();
+  const upToDateCu = baseCu({ latest: { ...baseCu().latest, version: '1.61.0', commit: SHA_OLD } });
+  upToDate.panels.machine.data.conveyorUpdate = upToDateCu;
+  upToDate.panels.health.data.conveyorUpdate = upToDateCu;
+  next(w, upToDate);
+  w.DASH_APP.update.openModal('overview');
+  await settle();
+  modal.querySelector('button[data-act="update-check"]').click();
+  resolvePost({ ok: false, status: 502, text: () => Promise.resolve('{"error":"host unreachable"}') });
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('update:modal:check')?.phase, 'bad');
+  modal.querySelector('button[data-act="update-quick-rollback"]').click();
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('update:modal:check'), null, 'quick rollback clears Overview Check now bad feedback');
+  assert.equal(badToasts(), 0, 'no orphaned error toast after quick rollback');
+
+  // Orphaned unmounted key: fail Check now, live snapshot switches Overview to Update available, then close modal.
+  modal.querySelectorAll('[role="tab"]')[0].click();
+  await settle();
+  modal.querySelector('button[data-act="update-check"]').click();
+  resolvePost({ ok: false, status: 502, text: () => Promise.resolve('{"error":"host unreachable"}') });
+  await settle();
+  const withUpdate = full();
+  withUpdate.panels.machine.data.conveyorUpdate = baseCu();
+  withUpdate.panels.health.data.conveyorUpdate = baseCu();
+  next(w, withUpdate);
+  await settle();
+  assert.equal(modal.querySelector('button[data-act="update-check"]'), null, 'Check now unmounted by live snapshot');
+  modal.querySelector('.sheet-head [data-close-overlay]').click();
+  await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('update:modal:check'), null, 'closing modal clears already-unmounted modal key');
+  assert.equal(badToasts(), 0, 'closing modal removes orphaned error toast');
+});
+
+// Bug it catches (F3, E1): syncBusy left Auto-update settings, version-pick buttons, quick Rollback, and #upd-filter
+// enabled while a modal update request ran, allowing close mid-flight or wiping ctx.pending and #upd-reason.
+test('syncBusy disables settings, version-pick, Pin SHA, #upd-filter, and quick Rollback while requests are pending', async () => {
+  const { w } = mountPage('?tab=overview&view=active', baseCu(), 'admin');
+  await settle();
+  let resolvePost;
+  w.fetch = (url, init) => {
+    const u = String(url);
+    if (u === 'api/update/versions') return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(versionsFixture()) });
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && u.startsWith('api/update/')) {
+      return new Promise((res) => { resolvePost = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+  w.DASH_APP.update.openModal('versions');
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  modal.querySelector(`button[data-act="update-ver-rollback"][data-commit="${SHA_PREV}"]`).click();
+  const reasonIn = modal.querySelector('#upd-reason');
+  reasonIn.value = 'keep reason';
+  reasonIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  modal.querySelector('button[data-act="update-confirm-idle"]').click();
+  assert.equal(modal.getAttribute('aria-busy'), 'true');
+  const verLocked = Array.from(modal.querySelectorAll(
+    '[data-act="update-go-settings"], [data-act^="update-ver-"], [data-act="update-pin-current"], [data-act="update-pin-sha"], #upd-filter',
+  ));
+  assert.ok(verLocked.length >= 5, 'settings, version-pick, and filter controls present');
+  assert.ok(verLocked.every((b) => b.disabled), 'settings, version-pick, Pin at current, Pin SHA, and #upd-filter disabled while pending');
+  const filterIn = modal.querySelector('#upd-filter');
+  filterIn.value = '1.62.0';
+  filterIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.ok(modal.querySelector(`[data-commit="${SHA_PREV}"]`), 'synthetic filter input while busy does not rebuild version rows');
+  modal.querySelector('[data-act="update-go-settings"]').click();
+  modal.querySelector(`[data-commit="${SHA_NEW}"]`).click();
+  assert.equal(modal.hidden, false, 'settings click cannot close modal while pending');
+  assert.equal(modal.getAttribute('aria-busy'), 'true', 'aria-busy stays set');
+  assert.equal(modal.querySelector('#upd-reason').value, 'keep reason', 'reason preserved while pending');
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"busy"}') });
+  await settle();
+  assert.ok(Array.from(modal.querySelectorAll(
+    '[data-act="update-go-settings"], [data-act^="update-ver-"], [data-act="update-pin-current"], [data-act="update-pin-sha"], #upd-filter',
+  )).every((b) => !b.disabled), 'controls re-enabled after failure');
+
+  // Overview quick Rollback disabled while Check now is pending.
+  const upToDate = full();
+  const upToDateCu = baseCu({ latest: { ...baseCu().latest, version: '1.61.0', commit: SHA_OLD } });
+  upToDate.panels.machine.data.conveyorUpdate = upToDateCu;
+  upToDate.panels.health.data.conveyorUpdate = upToDateCu;
+  next(w, upToDate);
+  w.DASH_APP.update.openModal('overview');
+  await settle();
+  modal.querySelector('button[data-act="update-check"]').click();
+  assert.equal(modal.querySelector('[data-act="update-quick-rollback"]').disabled, true, 'quick Rollback disabled while Check now runs');
+  assert.equal(modal.querySelector('[data-act="update-go-settings"]').disabled, true, 'settings disabled while Check now runs');
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"busy"}') });
+  await settle();
+  assert.equal(modal.querySelector('[data-act="update-quick-rollback"]').disabled, false, 'quick Rollback re-enabled after failure');
+});
+
+// Bug it catches (F4): retrying a 2-click update action after a live modal redraw passed a detached spec.btn,
+// causing startUpdateFb to skip ctx.modal.syncBusy() and leave Escape/Close enabled while the retry POST ran.
+test('Retrying Update now after a live modal redraw still calls syncBusy and blocks Escape and Close', async () => {
+  const { w, d } = mountPage('?tab=overview&view=active', baseCu(), 'admin');
+  await settle();
+  let resolvePost;
+  const calls = [];
+  w.fetch = (url, init) => {
+    const u = String(url);
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && u.startsWith('api/update/')) {
+      calls.push({ url: u, body: JSON.parse(init.body || '{}') });
+      return new Promise((res) => { resolvePost = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+  w.DASH_APP.update.openModal('overview');
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  const updNow = modal.querySelector('button[data-act="update-apply-now"]');
+  updNow.click();
+  updNow.click();
+  assert.equal(calls.length, 1);
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"busy"}') });
+  await settle();
+  const firstRetry = modal.querySelector('button[data-act="update-apply-now"]');
+  assert.equal(firstRetry.textContent, 'Try again');
+
+  // Live snapshot redraws modal and detaches the button held by onRetry closure.
+  const snap = clone(d);
+  snap.panels.machine.data.conveyorUpdate.checkedAt = iso(T0 - 5000);
+  snap.panels.health.data.conveyorUpdate.checkedAt = iso(T0 - 5000);
+  next(w, snap);
+  await settle();
+  const liveRetry = modal.querySelector('button[data-act="update-apply-now"]');
+  assert.notEqual(liveRetry, firstRetry, 'live redraw replaced Update now button');
+  liveRetry.click();
+  assert.equal(calls.length, 2, 'retry sent POST');
+  assert.ok(liveRetry.classList.contains('is-run'), 'live replacement button shows running state');
+  assert.equal(modal.getAttribute('aria-busy'), 'true', 'modal locked with aria-busy during retry after redraw');
+  assert.ok(Array.from(modal.querySelectorAll('[data-close-overlay]')).every((b) => b.disabled), 'Close disabled during retry');
+  w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(modal.hidden, false, 'Escape cannot dismiss modal during retry');
+  resolvePost({ ok: false, status: 409, text: () => Promise.resolve('{"error":"still busy"}') });
+  await settle();
+  assert.equal(modal.getAttribute('aria-busy'), null, 'aria-busy cleared after retry failure');
+  assert.ok(Array.from(modal.querySelectorAll('[data-close-overlay]')).every((b) => !b.disabled), 'Close re-enabled after retry failure');
+});
+
+// Bug it catches (E1, E2): syncBusy re-enabled completed button[data-act="update-ver-unpin"].is-ok when reopening
+// Versions before refresh removed cu.pin (allowing a duplicate POST api/update/unpin), and filtering did not sync
+// ACT_FEEDBACK onto rebuilt tbody rows or lock #upd-filter while row Unpin was running.
+test('Version row Unpin stays disabled in is-ok across reopen and filtering, and #upd-filter locks while running', async () => {
+  const pinnedCu = baseCu({
+    pin: { version: 'v1.61.0', commit: SHA_OLD, at: iso(T0 - 60000), by: 'tester', reason: 'hold' },
+  });
+  const versions = versionsFixture();
+  versions.versions = versions.versions.map((v) => (v.commit === SHA_OLD ? { ...v, pinned: true } : v));
+  const { w } = mountPage('?tab=overview&view=active', pinnedCu, 'admin', versions);
+  await settle();
+  let resolvePost;
+  const posts = [];
+  w.fetch = (url, init) => {
+    const u = String(url);
+    if (u === 'api/update/versions') {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(versions) });
+    }
+    if ((init?.method || 'GET').toUpperCase() === 'POST' && u === 'api/update/unpin') {
+      posts.push(u);
+      return new Promise((res) => { resolvePost = res; });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+  };
+  w.DASH_APP.update.openModal('versions');
+  await settle();
+  const modal = w.document.getElementById('update-modal');
+  const rowBtn = modal.querySelector('button[data-act="update-ver-unpin"]');
+  const unpinKey = rowBtn.dataset.focus;
+  try {
+    rowBtn.click();
+    assert.equal(posts.length, 1, 'initial Unpin sent one POST');
+    assert.equal(modal.querySelector('#upd-filter').disabled, true, '#upd-filter disabled while row Unpin runs');
+    const filterBusy = modal.querySelector('#upd-filter');
+    filterBusy.value = '1.62.0';
+    filterBusy.dispatchEvent(new w.Event('input', { bubbles: true }));
+    assert.ok(modal.querySelector('button[data-act="update-ver-unpin"].is-run'), 'running row Unpin not detached by synthetic filter input');
+
+    resolvePost({ ok: true, status: 200, text: () => Promise.resolve('{"message":"Unpinned"}') });
+    await settle();
+    assert.equal(modal.hidden, true, 'modal closes on Unpin success');
+
+    // Reopen before app.refresh() removes cu.pin; ACT_FEEDBACK still holds phase === 'ok' for OK_MS.
+    w.DASH_APP.update.openModal('versions');
+    await settle();
+    const reopenedBtn = modal.querySelector('button[data-act="update-ver-unpin"]');
+    assert.ok(reopenedBtn, 'row Unpin still rendered while cu.pin is stale');
+    assert.ok(reopenedBtn.classList.contains('is-ok'), 'row Unpin keeps is-ok state on reopen');
+    assert.equal(reopenedBtn.textContent, '✓ Unpinned');
+    assert.equal(reopenedBtn.disabled, true, 'syncBusy does not re-enable completed is-ok row Unpin');
+    reopenedBtn.click();
+    assert.equal(posts.length, 1, 'clicking completed row Unpin does not send duplicate POST');
+
+    // Rebuilding tbody via #upd-filter preserves is-ok disabled state on row Unpin.
+    const filterIn = modal.querySelector('#upd-filter');
+    filterIn.value = '1.61.0';
+    filterIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const filteredBtn = modal.querySelector('button[data-act="update-ver-unpin"]');
+    assert.ok(filteredBtn && filteredBtn !== reopenedBtn, 'filter rebuilt row Unpin button');
+    assert.ok(filteredBtn.classList.contains('is-ok'), 'filtered row Unpin retains is-ok state');
+    assert.equal(filteredBtn.disabled, true, 'filtered row Unpin remains disabled');
+    filteredBtn.click();
+    assert.equal(posts.length, 1, 'clicking filtered completed row Unpin does not send duplicate POST');
+  } finally {
+    w.ACT_FEEDBACK.clear(unpinKey);
+  }
+});

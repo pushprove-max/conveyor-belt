@@ -58,7 +58,6 @@
       if (polling) rows.push(alertRow(ctx, 'Polling', 'The live feed is not open. The page reads the Board\'s data again at each refresh.', 'Restart the Board\'s feed', (b) => restartFeed(b, 'alert-restart', 'Alerts'), true, 'alert-restart'));
       if (updRow) rows.push(updRow.node);
       box.replaceChildren(...rows);
-      window.ACT_FEEDBACK?.sync(box);
     }
     const banner = byId('banner'), feed = !banner.hidden || !byId('restart').hidden, fresh = !byId('new-view').hidden;
     const hasWarn = paused || limit || polling;

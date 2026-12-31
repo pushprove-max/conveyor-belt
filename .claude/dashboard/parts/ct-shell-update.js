@@ -156,7 +156,7 @@
       onRetry: typeof spec.onRetry === 'function' ? spec.onRetry : null,
       onDraw: () => { ctx.redraw(); if (ctx.modal) ctx.modal.renderIfOpen(); },
     });
-    if (fb && btn && ctx.modal && typeof ctx.modal.syncBusy === 'function') ctx.modal.syncBusy();
+    if (fb && ctx.modal && typeof ctx.modal.syncBusy === 'function') ctx.modal.syncBusy();
     return fb;
   }
 
