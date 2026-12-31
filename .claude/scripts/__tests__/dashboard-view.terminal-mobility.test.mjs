@@ -681,6 +681,47 @@ test('E2 & E4: native / command before whitespace stays closed, and filterInput 
   }
 });
 
+test('a picker closed with no choice clears the highlight and aria-expanded of its button', async () => {
+  // Catches a close that hides the popover but leaves class `on` and aria-expanded="true" on the button that opened it.
+  const page = await bootTerminalPage({
+    fetchHandler: (url) => {
+      // chatSupported lets the page enter Chat: the page's Escape reaches a picker only there.
+      if (url === '/api/terms') return capResp([baseSession({ chatSupported: true })]);
+      if (url.includes('/chat?')) return jsonResp({ events: [], cursor: 'c1', hasMore: false, beforeCursor: null });
+      if (url.startsWith('/api/terms/term-1/suggest')) return jsonResp({ items: [], truncated: false });
+      if (url.startsWith('/api/terms/commands')) return jsonResp({ global: [], repoCommands: [] });
+      return jsonResp({});
+    },
+  });
+  try {
+    await openChatSession(page);
+    const pop = page.doc.querySelector('.chat-picker-pop');
+    const closers = {
+      'second click': (btn) => btn.click(),
+      'Close button': () => pop.querySelector('.chat-picker-close').click(),
+      Escape: (btn) => btn.dispatchEvent(new page.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),
+    };
+    for (const selector of ['.chat-files-btn', '.chat-skills-btn', '.chat-quick-btn']) {
+      const btn = page.doc.querySelector(selector);
+      for (const [how, closePicker] of Object.entries(closers)) {
+        const at = `${selector}, ${how}`;
+        btn.click();
+        await settle();
+        assert.equal(pop.hidden, false, `${at}: picker opens`);
+        assert.equal(btn.classList.contains('on'), true, `${at}: highlighted while open`);
+        assert.equal(btn.getAttribute('aria-expanded'), 'true', `${at}: expanded while open`);
+        closePicker(btn);
+        await settle();
+        assert.equal(pop.hidden, true, `${at}: picker closes`);
+        assert.equal(btn.classList.contains('on'), false, `${at}: highlight cleared`);
+        assert.equal(btn.getAttribute('aria-expanded'), 'false', `${at}: aria-expanded cleared`);
+      }
+    }
+  } finally {
+    page.close();
+  }
+});
+
 test('E3: closing Quick Commands while PUT is in flight does not stick quickSaving true', async () => {
   // Catches E3: early return on reqSeq leaving quickSaving=true and buttons permanently disabled after close+reopen.
   const putDefer = deferred();

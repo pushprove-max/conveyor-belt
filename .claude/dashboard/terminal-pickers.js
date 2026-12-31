@@ -729,7 +729,7 @@
       p.dom.skillsBtn.disabled = !writable;
       p.dom.quickBtn.disabled = !state.unlocked;
       p.dom.handoffBtn.disabled = !state.unlocked || !session || session.dead || remote || typeof actions.openHandoff !== 'function';
-      if (p.mode) renderPop(entry);
+      renderPop(entry);
     }
 
     function handleInput(entry, dom) {
