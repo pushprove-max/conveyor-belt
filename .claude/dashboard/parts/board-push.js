@@ -35,10 +35,15 @@
     const b = button(on ? ask : text, tier === 'final' ? 'btn-final' : 'btn-cost', act, on ? ask : label, () => {
       if (S.armed !== b.dataset.arm) { arm(b.dataset.arm, ms); return; }
       S.armed = false;
+      b.textContent = text;
+      b.setAttribute('aria-label', label);
+      b.setAttribute('aria-pressed', 'false');
+      delete b.dataset.armed;
       go(b);
     });
     b.dataset.arm = key;
     b.dataset.to = d && typeof d.repo === 'string' ? d.repo : '';
+    b.dataset.focus = `board-guard:${d && d.repo ? d.repo : ''}:${key}`;
     b.dataset.guard = tier;
     b.setAttribute('aria-pressed', String(on));
     if (on) b.dataset.armed = '';
@@ -373,7 +378,7 @@
     });
     const said = ask && typeof S.ctx.askProject === 'function' ? missing.map((r) => [r, S.ctx.askProject(r)]).filter(([, w]) => w !== null) : [];
     const asking = said.filter(([, w]) => !w).map(([r]) => r);
-    if (asking.length) { const p = h('p', 'board-from', `Asking the build machine for the push controls of ${asking.join(', ')}.`); p.dataset.figure = 'push-asking'; out.push(p); }
+    if (asking.length) { const p = h('p', 'board-from', `Loading push controls for ${asking.join(', ')}.`); p.dataset.figure = 'push-asking'; out.push(p); }
     said.filter(([, w]) => w).forEach(([r, w]) => {
       const p = window.DASH_APP.text.fill(h('p', 'board-from board-push-why'), `The build machine did not send the push controls of ${r}: ${w}`, null, new Set(), 'declined');
       p.dataset.figure = `push-failed:${r}`;
@@ -434,8 +439,9 @@
   // keys, so a first click in Push and tests never arms Health's copy, nor the reverse, and its push in progress.
   function pushPair(un = unpushed(), f = fullOf(), off = fullOff(), at = null) {
     const key = (k) => (at ? `${at.where}:${k}` : k);
-    const go = (action, args) => (b) => { if (at) S.from = at.where; return send(action, args, null, at ? at.repo : toOf(b)); };
+    const go = (action, args) => (b) => { if (at) S.from = at.where; return send(action, args, null, at ? at.repo : toOf(b), undefined, undefined, at ? at.where : undefined, at ? { btn: b, focus: b.dataset.focus, onDraw: at.redraw } : { btn: b, focus: b.dataset.focus }); };
     const push = guarded(key('push-landed'), 'spend', 'Push landed', 'Click again to run the full suite, then push', 'push-landed','Run the full test suite on main. When it is green, Conveyor pushes what landed', go('full-test', ['push']));
+    if (at) push.dataset.focus = `health:${at.where}:${at.repo}:push-landed`;
     const nothing = pushBlocked(un, at ? at.pushing : rec().pushing);
     push.disabled = !!(off || nothing);
     // Push now: what landed, pushed as Conveyor pushes a card when the push rule is on (the test files changed by the
@@ -445,6 +451,7 @@
     // or nothing to push stops it.
     const nowOff = f && f.command !== true ? null : off;
     const pushNow = guarded(key('push-now'), 'final', 'Push now', 'Click again to push now, with no full suite run', 'push-now', 'Push what landed now, with no full test run. When Test before a push or Batch pushes after combined tests is on, the test files changed by the landings, those that failed in the last push, and (for cards without an issue left to the push) linked test files run first. When Batch pushes after combined tests has pushbatchtests set to all, every test file of the commit runs in their place, except the runners of the whole suite. Then the push goes through the project\'s pre-push hook', go('push-now', []));
+    if (at) pushNow.dataset.focus = `health:${at.where}:${at.repo}:push-now`;
     pushNow.disabled = !!(nowOff || nothing);
     return { push, pushNow, whyNot: [...new Set([off, nothing, nowOff].filter(Boolean))] };
   }
@@ -461,7 +468,7 @@
     if (!rec || typeof rec !== 'object' || typeof rec.repo !== 'string' || !rec.repo || !ctx) return null;
     if (!S.ctx) S.ctx = ctx;
     const f = rec.fullTest && typeof rec.fullTest === 'object' ? rec.fullTest : null, where = row ? `${HEALTH_AT}:${row}` : HEALTH_AT;
-    const { push, pushNow, whyNot } = pushPair(Array.isArray(rec.unpushed) ? rec.unpushed : null, f, fullOff(f), { repo: rec.repo, where, pushing: rec.pushing });
+    const { push, pushNow, whyNot } = pushPair(Array.isArray(rec.unpushed) ? rec.unpushed : null, f, fullOff(f), { repo: rec.repo, where, pushing: rec.pushing, redraw });
     // Only the panel whose button was clicked owns the confirmation, even if another panel draws last.
     [push, pushNow].forEach((b) => b.addEventListener('click', () => {
       S.armRedraw = redraw;

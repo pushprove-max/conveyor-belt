@@ -630,8 +630,9 @@ window.DASH_APP.panel({
     out.push(...flaky);
     out.push(work);
     ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el, here, d.cliVersions, d.records));
-    el.dataset.faults = String(totals.badge);
     window.ACT_FEEDBACK?.sync?.(el);
+    el.querySelectorAll('[data-act="plugin-file"][data-blocked="true"]').forEach((b) => { b.disabled = true; });
+    el.dataset.faults = String(totals.badge);
     el.dataset.faultCount = String(totals.faults);
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);
@@ -721,19 +722,24 @@ function flakyTests(repo, file, ctx) {
 // Tests page's Keep a case off sends it; what the Board answered shows under the case (FLAKY_SAID, by project and case).
 const FLAKY_SAID = new Map();
 function flakyOff(repo, f, ctx) {
-  const b = ctx.h('button', 'btn btn-quiet', 'Keep this case off'), k = `${repo} ${f.case}`;
-  b.type = 'button'; b.dataset.act = 'flaky-off'; b.setAttribute('aria-label', `Keep this case off card test steps: ${f.case}`);
-  b.addEventListener('click', () => {
-    b.disabled = true;
-    FLAKY_SAID.delete(k);
+  const b = ctx.h('button', 'btn btn-quiet', 'Keep this case off'), k = `${repo} ${f.case}`, fbKey = `health:flaky-off:${k}`;
+  b.type = 'button'; b.dataset.act = 'flaky-off'; b.dataset.focus = fbKey;
+  b.setAttribute('aria-label', `Keep this case off card test steps: ${f.case}`);
+  const run = (btn) => {
+    b.disabled = true; FLAKY_SAID.delete(k);
+    const fb = window.DASH_APP.use('health-steps', {}).startFb(ctx, { key: fbKey, btn, repo, action: 'flaky-off', onRetry: () => run(null) });
     const why = `It failed and then passed ${f.count} ${f.count === 1 ? 'time' : 'times'} in the last 7 days. Kept off from the Board's Health tab.`;
     ctx.post('control', { action: 'flaky-off', args: [f.case, why], repo })
       .then((r) => window.DASH_APP.textOrStatus(r).then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), (e) => [false, 'the Board did not answer', e?.localError])
       .then(([ok, said, error]) => {
-        FLAKY_SAID.set(k, ok ? `Kept off: ${f.case}.` : error || `Not kept off:${ctx.refusal(said).replace(/\.$/, '')}.`);
+        const msg = ok ? `Kept off: ${f.case}.` : error || `Not kept off:${ctx.refusal(said).replace(/\.$/, '')}.`;
+        FLAKY_SAID.set(k, msg);
+        if (ok) fb?.ok({ doneText: 'Kept off', detail: msg });
+        else fb?.fail({ reason: msg });
         ctx.redraw();
       });
-  });
+  };
+  b.addEventListener('click', () => run(b));
   return b;
 }
 const PLUGIN_DISMISSED = new Set();
@@ -782,21 +788,24 @@ function pluginPreview(n, k, b, ctx) {
   box.dataset.key = `preview:${p.id}`;
   const doc = p.title.ownerDocument, on = [p.title, p.body].find((x) => x === doc.activeElement);
   const caret = on ? [on.selectionStart, on.selectionEnd] : null;
-  const send = h('button', 'btn', p.busy ? 'Filing…' : 'File the issue');
+  const fbKey = `health:plugin-file:${k}`, send = h('button', 'btn', 'File the issue');
   const rules = window.DASH_APP.use('health-plugin', {});
   const review = () => rules.privacyReview(p.hits, p.accepted, { title: p.title.value, body: p.body.value });
   const { remaining, blocked } = review();
-  send.type = 'button'; send.dataset.act = 'plugin-file'; send.disabled = p.busy || blocked;
+  send.type = 'button'; send.dataset.act = 'plugin-file'; send.dataset.focus = fbKey; send.disabled = p.busy || blocked;
+  if (blocked) send.dataset.blocked = 'true';
   // The two editor nodes survive refreshes. Only redraw when a hit leaves or returns, not on every keystroke.
   p.title.oninput = p.body.oninput = () => {
     const next = review().remaining;
     if (next.length !== remaining.length || next.some((hit, i) => hit !== remaining[i])) ctx.redraw();
   };
-  send.addEventListener('click', () => {
+  const submit = (btn) => {
+    if (p.busy) return;
     // The title as sent: the field stays editable while the request is out, and the filed list names what was filed.
     const title = p.title.value, body = p.body.value;
-    const accepted = rules.buildAcceptedPayload(remaining, p.accepted);
+    const accepted = rules.buildAcceptedPayload(review().remaining, p.accepted);
     const payload = accepted.length ? { file: n.file, line: n.line, title, body, accepted } : { file: n.file, line: n.line, title, body };
+    const fb = window.DASH_APP.use('health-steps', {}).startFb(ctx, { key: fbKey, btn, action: 'plugin-file', showToast: true, onRetry: () => submit(null) });
     p.busy = true; p.error = null;
     ctx.redraw();
     ctx.post('plugin-file', payload)
@@ -804,25 +813,30 @@ function pluginPreview(n, k, b, ctx) {
       .then((res) => {
         const far = !res.ok && /^filed as (\S+) and removed here, but (.*?)\.?$/.exec(res.said); p.busy = false;  // the build machine kept its copy: the filed list says so
         if (res.ok || far) {
-          PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ file: n.file, fileUrl: b.url, projects: Array.isArray(b.projects) ? b.projects : [], title, url: far ? far[1] : res.said, warn: far ? `Removed here, but ${far[2]}.` : '' });
+          const url = far ? far[1] : res.said, warn = far ? `Removed here, but ${far[2]}.` : '';
+          PLUGIN_PREVIEW.delete(k); PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ file: n.file, fileUrl: b.url, projects: Array.isArray(b.projects) ? b.projects : [], title, url, warn });
+          window.ACT_FEEDBACK?.clear?.(`health:plugin-open:${k}`);
+          fb?.ok({ doneText: 'Filed', detail: `Filed "${title}" as ${url}${warn ? `. ${warn}` : ''}`, showToast: true });
         } else {
           // "filed as <link>, but the note could not be removed": filed all the same, so not "Not filed".
           if (res.hits.length) {
             p.hits = res.hits; p.accepted = rules.pruneAcceptedKeys(res.hits, p.accepted); p.hitBase = { title, body };
           }
           p.error = res.error;
+          fb?.fail({ reason: res.error });
         }
         ctx.redraw();
       });
-  });
+  };
+  send.addEventListener('click', () => submit(send));
   const stop = h('button', 'btn btn-quiet', 'Cancel');
   stop.type = 'button'; stop.dataset.act = 'plugin-file-cancel'; stop.disabled = p.busy;
-  stop.addEventListener('click', () => { PLUGIN_PREVIEW.delete(k); ctx.redraw(); });
+  stop.addEventListener('click', () => { PLUGIN_PREVIEW.delete(k); window.ACT_FEEDBACK?.clear?.(`health:plugin-open:${k}`); window.ACT_FEEDBACK?.clear?.(fbKey); ctx.redraw(); });
   const field = (label, el) => { const l = h('label', 'plugin-field', label); l.append(el); return l; };
   const acts = h('div', 'plugin-acts'); acts.append(send, stop);
   box.append(h('p', 'row-meta', `Read the title and the body, and change them as necessary. File the issue files them in ${p.repo} on GitHub.`),
     field('Title', p.title), field('Body', p.body));
-  if (p.error) box.append(h('p', 'warn-note', p.error));
+  if (p.error && !window.ACT_FEEDBACK?.isActive?.(fbKey)) box.append(h('p', 'warn-note', p.error));
   if (remaining.length) box.append(h('strong', null, 'Privacy check before filing'), pluginHitList(p, remaining, ctx));
   if (blocked) acts.append(h('span', 'row-meta', 'Change each token. Change or accept each other hit before you file.'));
   box.append(acts);
@@ -869,23 +883,33 @@ function pluginRows(bugs, d, whole, ctx) {
       li.dataset.key = k;
       head.append(h('span', 'title', n.text));
       meta.append(h('span', null, n.at ? ctx.when(n.at) : 'time not noted'), h('span', null, n.card && n.card !== '-' ? `card ${n.card}` : 'no card'));
-      const off = h('button', 'btn btn-quiet', 'Dismiss');
-      off.type = 'button'; off.dataset.act = 'plugin-dismiss';
-      off.addEventListener('click', () => {
-        off.disabled = true;
-        PLUGIN_FAILED.delete(k);
+      const off = h('button', 'btn btn-quiet', 'Dismiss'), offKey = `health:plugin-dismiss:${k}`, openKey = `health:plugin-open:${k}`;
+      const steps = window.DASH_APP.use('health-steps', {});
+      off.type = 'button'; off.dataset.act = 'plugin-dismiss'; off.dataset.focus = offKey;
+      const doDismiss = (btn) => {
+        off.disabled = true; PLUGIN_FAILED.delete(k);
+        const fb = steps.startFb(ctx, { key: offKey, btn, action: 'plugin-dismiss', showToast: true, onRetry: () => doDismiss(null) });
         ctx.post('plugin-dismiss', { file: n.file, line: n.line })
           .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
           .then(([ok, said]) => {
-            if (ok) PLUGIN_DISMISSED.add(k); else if (/^dismissed here, but /.test(said)) { PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ file: n.file, fileUrl: b.url, projects: Array.isArray(b.projects) ? b.projects : [], warn: `D${said.slice(1).replace(/\.$/, '')}.` }); } else PLUGIN_FAILED.set(k, `Not dismissed: ${said.replace(/\.$/, '')}.`);
+            if (ok) { PLUGIN_DISMISSED.add(k); fb?.ok({ doneText: 'Dismissed', detail: 'Dismissed from plugin problems.', showToast: true }); }
+            else if (/^dismissed here, but /.test(said)) {
+              const warn = `D${said.slice(1).replace(/\.$/, '')}.`;
+              PLUGIN_DISMISSED.add(k); PLUGIN_FILED.push({ file: n.file, fileUrl: b.url, projects: Array.isArray(b.projects) ? b.projects : [], warn });
+              fb?.fail({ taken: true, takenTitle: 'Dismissed with warning', reason: warn, forceToast: true });
+            } else {
+              const msg = `Not dismissed: ${said.replace(/\.$/, '')}.`;
+              PLUGIN_FAILED.set(k, msg); fb?.fail({ reason: msg });
+            }
             ctx.redraw();  // "dismissed here, but <why>": the note leaves the list, so the filed list keeps the build machine's error
           });
-      });
+      };
+      off.addEventListener('click', () => doDismiss(off));
       const file = h('button', 'btn btn-quiet', 'File on GitHub');
-      file.type = 'button'; file.dataset.act = 'plugin-file-open'; file.disabled = PLUGIN_PREVIEW.has(k);
-      file.addEventListener('click', () => {
-        file.disabled = true;
-        PLUGIN_FAILED.delete(k);
+      file.type = 'button'; file.dataset.act = 'plugin-file-open'; file.dataset.focus = openKey; file.disabled = PLUGIN_PREVIEW.has(k);
+      const doOpen = (btn) => {
+        file.disabled = true; PLUGIN_FAILED.delete(k);
+        const fb = steps.startFb(ctx, { key: openKey, btn, action: 'plugin-preview', onRetry: () => doOpen(null) });
         ctx.post('plugin-preview', { file: n.file, line: n.line })
           .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
           .then(([ok, said]) => {
@@ -895,14 +919,19 @@ function pluginRows(bugs, d, whole, ctx) {
               const title = h('input', 'plugin-title'), body = h('textarea', 'plugin-body');
               title.type = 'text'; title.value = got.title; body.rows = 8; body.value = got.body;
               PLUGIN_PREVIEW.set(k, { id: PLUGIN_PREVIEW_IDS.next(), title, body, repo: got.repo, busy: false, error: null, hits: [], hitBase: null, accepted: new Set() });
-            } else PLUGIN_FAILED.set(k, `Not filed: ${(got ? 'the Board sent no issue to preview' : said).replace(/\.$/, '')}.`);
+              fb?.ok({ doneText: 'Opened', keepDisabled: true });
+            } else {
+              const msg = `Not filed: ${(got ? 'the Board sent no issue to preview' : said).replace(/\.$/, '')}.`;
+              PLUGIN_FAILED.set(k, msg); fb?.fail({ reason: msg });
+            }
             ctx.redraw();
           });
-      });
+      };
+      file.addEventListener('click', () => doOpen(file));
       // A note that names the issue it was filed as (conveyor/foreman/filed-note.ere) gets no File on GitHub: it is filed already.
       if (/(\s|[,;])filed as\s+(([A-Za-z0-9][A-Za-z0-9._-]*\/)?conveyor-belt\s*)?#[1-9][0-9]*([^0-9A-Za-z].*)? · evidence: /i.test(n.line)) li.append(head, meta, off);
       else li.append(head, meta, file, off);
-      if (PLUGIN_FAILED.has(k)) li.append(h('p', 'warn-note', PLUGIN_FAILED.get(k)));
+      if (PLUGIN_FAILED.has(k) && !window.ACT_FEEDBACK?.isActive?.(offKey) && !window.ACT_FEEDBACK?.isActive?.(openKey)) li.append(h('p', 'warn-note', PLUGIN_FAILED.get(k)));
       if (PLUGIN_PREVIEW.has(k)) li.append(pluginPreview(n, k, b, ctx));
       ul.append(li);
     });

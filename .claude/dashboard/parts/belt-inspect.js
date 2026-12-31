@@ -321,7 +321,7 @@
       timelineFilters(ctx, c, panel);
       keep(); back();
     }
-    else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel); panel.replaceChildren(...tabBody(ctx, c)); keep(); back(); }
+    else { const keep = window.DASH_APP.use('belt-reviews', {}).place(panel), back = stepPlace(ctx, panel); panel.replaceChildren(...tabBody(ctx, c)); if (S.tab === 'seats') window.ACT_FEEDBACK?.sync?.(panel); keep(); back(); }
     panel.dataset.tab = S.tab;
   }
   // The Inspector drawn for S.card, the keyboard's place in its panel kept: each part (summary, tab strip, active tab)

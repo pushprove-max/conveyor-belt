@@ -58,6 +58,72 @@ test('Cost: a member can estimate a replay but only an admin can run it', async 
   assert.equal(run().disabled, false);
 });
 
+// Bug it catches (#4644 slice 4): Cost replay actions showed "Asking the build machine…" in .answer-note instead of
+// Estimating/Starting in the pressed button and Started in the shared feedback toast.
+test('Cost: replay Estimate and Run show button feedback with no Asking the build machine… line', async () => {
+  const w = v2({ query: '?tab=telemetry&view=cost' }), d = full();
+  d.panels.cost.data.cards.replays = [{ repo: 'sample', judge: { choices: ['model'] } }];
+  deliver(w, d);
+  await settle();
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  let resEst, resRun;
+  w.replies = { control: { ok: true, status: 200, text: () => new Promise((r) => { resEst = r; }) } };
+  const est = () => act(panel(w, 'cost'), 'replay-estimate');
+  est().click();
+  await settle();
+  assert.match(est().textContent, /Estimating/, 'Estimate shows Estimating');
+  assert.equal(panel(w, 'cost').querySelector('.answer-note'), null, 'no legacy Asking the build machine… line');
+  resEst(JSON.stringify({ model: 'model', reviews: 1, findings: 1, usd: 1 }));
+  await settle(); await settle();
+  assert.match(est().textContent, /✓ Estimated/, 'Estimate shows Estimated');
+
+  w.replies = { control: { ok: true, status: 200, text: () => new Promise((r) => { resRun = r; }) } };
+  const run = () => act(panel(w, 'cost'), 'replay-run');
+  run().click(); run().click();
+  await settle();
+  assert.match(run().textContent, /Starting/, 'Run shows Starting');
+  resRun('ok');
+  await settle(); await settle();
+  assert.match(w.document.getElementById('toast-stack').textContent, /Started/, 'toast reports Started after Run button leaves');
+});
+
+// Bug it catches (E1): clicking Try again on Estimate the cost after a refusal fired both addEventListener and
+// ACT_FEEDBACK's onRetry, sending two POST control replay --estimate requests.
+test('Cost: clicking Try again on Estimate the cost sends one request', async () => {
+  const w = v2({ query: '?tab=telemetry&view=cost' }), d = full();
+  d.panels.cost.data.cards.replays = [{ repo: 'sample', judge: { choices: ['model'] } }];
+  deliver(w, d);
+  await settle();
+  w.replies = { control: { ok: false, status: 502, text: () => Promise.resolve('upstream down') } };
+  const est = () => act(panel(w, 'cost'), 'replay-estimate');
+  est().click();
+  await settle(); await settle();
+  assert.equal(est().textContent, 'Try again');
+  w.posts.length = 0;
+  w.replies = { control: new Promise(() => {}) };
+  est().click();
+  await settle();
+  assert.equal(w.posts.length, 1, 'Try again sends exactly one replay --estimate POST');
+});
+
+// Bug it catches (E5): Cost replay ask() omitted multiRepo: true, so estimating for beta while currentRepo()
+// returned sample dropped button state and popped a toast on screen.
+test('Cost: replay Estimate sets multiRepo so beta keeps Estimating with no spurious toast', async () => {
+  const w = v2({ query: '?tab=telemetry&view=cost&repo=sample' }), d = full();
+  d.panels.cost.data.cards.replays = [{ repo: 'beta', judge: { choices: ['model'] } }];
+  deliver(w, d);
+  await settle();
+  assert.equal(w.CT_OVERLAYS.currentRepo(), 'sample');
+  w.replies = { control: new Promise(() => {}) };
+  const est = () => act(panel(w, 'cost'), 'replay-estimate');
+  est().click();
+  await settle();
+  const st = w.ACT_FEEDBACK.stateOf('cost:replay-estimate:beta');
+  assert.equal(st.multiRepo, true, 'Cost ask() sets multiRepo: true');
+  assert.match(est().textContent, /Estimating/, 'beta Estimate keeps Estimating on button');
+  assert.equal(w.document.getElementById('toast-stack')?.textContent || '', '', 'no spurious toast while button is visible');
+});
+
 // ---- motion ----
 test('under reduced motion nothing animates', () => {
   const w = v2({ pair: ['cost', 'belt'], open: ['cost'], reducedMotion: true, rects: true });

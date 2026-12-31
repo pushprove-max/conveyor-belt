@@ -2744,6 +2744,12 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - When the loop has waited more than 15 minutes to restart on new code, **Loop restart** shows **Waiting** and
   names the job or review that holds the restart. The loop lets cards run. A push waits up to five minutes for
   the restart. After that, the running loop can push with its current code.
+- Action buttons in Board, Health, Release, Release notes, and Cost show a ring and their action word while the request
+  runs, turn green with their result for 2.5 seconds on success, or change to **Try again** with the reason beside
+  them on refusal. Pushes, suite runs, releases, **Run the replay**, and CLI updates report **Started** and leave
+  later status to their existing views. When a control leaves view or disappears (such as **Pause after current**,
+  **Save**, **Apply**, **Dismiss**, **File the issue**, **Save and check**, or **Run the replay**), the same result,
+  host fact, or **Undo** shows in a toast.
 
 - A fault's next step of 150 characters or more, with two sentences or more, shows the label **Next:** and then a list,
   one item for each sentence. A shorter next step shows on one line. The same is true for a rule's text on the Rules
@@ -4563,7 +4569,10 @@ With **Show** at one project, it shows only that project, or says "<project> doe
 project does not release. Each button acts on its own project. When **Show** is at **All projects** and no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
 
-The answer in the version box clears when a run starts or ends.
+The answer in the version box clears when a run starts or ends. While a request runs, the pressed button shows its
+progress and the result shows on the button and in a toast. **Draft notes**, **Run the full test suite**,
+**Release**, **Release anyway**, **Release without tests**, and **Run on this machine instead** report **Started**,
+and the steps below track the run.
 
 An address that ends with `#release-notes` opens the Release panel. The release
 notes link in `/pulse` has this address. When `?notesOf=` names a project that **Show** excludes, opening the link

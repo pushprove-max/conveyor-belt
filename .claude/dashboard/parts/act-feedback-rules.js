@@ -173,12 +173,34 @@
     add: ['Adding', 'Added'],
     remove: ['Removing', 'Removed'],
     'card-issue': ['Filing', 'Filed'],
+    order: ['Moving', 'Moved'],
+    unpin: ['Unpinning', 'Unpinned'],
+    unlabel: ['Removing label', 'Removed'],
+    now: ['Starting', 'Started'],
+    card: ['Saving', 'Saved'],
+    'flaky-off': ['Keeping off', 'Kept off'],
+    'plugin-dismiss': ['Dismissing', 'Dismissed'],
+    'plugin-preview': ['Opening', 'Opened'],
+    'plugin-file': ['Filing', 'Filed'],
+    'cli-check': ['Checking', 'Checked'],
+    'cli-update': ['Updating', 'Started'],
+    'notes-save': ['Saving', 'Saved'],
   };
   function verbs(action, args) {
-    if (action === 'retry' && Array.isArray(args)) {
-      if (args.includes('--fresh')) return VERBS['retry-fresh'];
-      if (args.includes('--land')) return VERBS['retry-land'];
+    const a = Array.isArray(args) ? args : [];
+    if (action === 'retry') {
+      if (a.includes('--fresh')) return VERBS['retry-fresh'];
+      if (a.includes('--land')) return VERBS['retry-land'];
     }
+    if (action === 'full-test') return a.includes('anyway') ? ['Pushing', 'Started'] : ['Starting', 'Started'];
+    if (action === 'depends') return a.includes('add') ? ['Adding', 'Added'] : ['Removing', 'Removed'];
+    if (action === 'test-settings' && a.includes('record-times')) return ['Recording', 'Recorded'];
+    if (action === 'release-run') {
+      if (a[0] === 'stop') return ['Stopping', 'Stopped'];
+      if (a[0] === 'fixcards') return ['Filing', 'Filed'];
+      return ['Starting', 'Started'];
+    }
+    if (action === 'replay') return a.includes('--estimate') ? ['Estimating', 'Estimated'] : ['Starting', 'Started'];
     return VERBS[action] || ['Working', 'Done'];
   }
 

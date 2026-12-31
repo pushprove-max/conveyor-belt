@@ -201,12 +201,12 @@
         const [running, doneVerb] = af?.verbs(action) || ['Working', 'Done'];
         const ctrl = af?.start({ key: fbKey, focus, btn: live.btn, repo: c.repo, page: 'On the belt', dest: 'live', sub: 'active', multiRepo: true, running, done: doneVerb, onRetry: run });
         if (af && !ctrl) return;
-        live.siblings.forEach((x) => { x.disabled = true; });
+        live.siblings.forEach((x) => { x.disabled = true; x.dataset.afLock = '1'; });
         window.DASH_APP.controlSaid(ctx, { action, args: [c.card], repo: c.repo }).then((r) => {
           if (r.ok) {
             ctrl?.ok({ doneText: doneVerb, detail: r.said || undefined, keepDisabled: true });
           } else {
-            if (!r.taken) liveCardAct(focus).siblings.forEach((x) => { x.disabled = false; });
+            if (!r.taken) liveCardAct(focus).siblings.forEach((x) => { x.disabled = false; delete x.dataset.afLock; });
             ctrl?.fail({ reason: r.localError ? r.said : `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
           }
         });
@@ -220,7 +220,7 @@
     // the Try again handler for a previously refused sibling while another action holds the lock).
     for (const [action, fbKey, b] of entries) {
       af?.apply(b, fbKey);
-      if (lockedBy && lockedBy !== action) b.disabled = true;
+      if (lockedBy && lockedBy !== action) { b.disabled = true; b.dataset.afLock = '1'; }
     }
   }
   // Only the commands this Board knows, each once (Object.hasOwn: not a name such as toString), of card c's acts.
@@ -446,6 +446,7 @@
       parts.push(fold);
     }
     ctx.patch(li, parts);
+    window.ACT_FEEDBACK?.sync?.(li);
   }
 
   // A snapshot behind the card records uses the loop's own count.

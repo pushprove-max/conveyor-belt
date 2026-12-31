@@ -323,21 +323,32 @@
     if (!rules.valid(data)) throw new Error('Invalid CLI status');
     return data;
   }
-  async function read(ctx, action = 'read', target) {
+  async function read(ctx, action = 'read', target, btn = null) {
     if (!current || current.pending) return;
     // A click replaces a background poll. Its late reply belongs to the old view state.
-    const request = { ...current, pending: action !== 'poll', readError: null };
+    const request = { ...current, pending: action !== 'poll', action, readError: null };
     if (request.pending) request.actionError = null;
     current = request;
     window.clearTimeout(request.timer);
     const check = action === 'check';
     if (check) pendingCheck = request;
+    const steps = window.DASH_APP.use('health-steps', {});
+    const fbKey = target ? `health:cli-update:${target.machine}:${target.cli}` : check ? 'health:cli-check' : '';
+    const fb = target
+      ? steps.startFb(ctx, { key: fbKey, btn, sub: 'clis', action: 'cli-update', showToast: true, onRetry: () => read(ctx, 'update', target, null) })
+      : check ? steps.startFb(ctx, { key: fbKey, btn, sub: 'clis', action: 'cli-check', onRetry: () => read(ctx, 'check', undefined, null) }) : null;
     let refresh = ['check', 'poll'].includes(action);
     let badgeChanged = false;
     try {
       if (target) {
         await update(ctx, request, target);
-        if (!request.actionError || current !== request) return;
+        if (!request.actionError) {
+          fb?.ok({ doneText: 'Started', detail: `Updating ${target.cli} on ${target.machine}.`, showToast: true });
+          return;
+        }
+        // A 409 busy refusal refreshes the row into a two-click "Update anyway" confirmation, not a direct retry.
+        window.ACT_FEEDBACK?.clear?.(fbKey);
+        if (current !== request) return;
         refresh = true;
       }
       const data = await fetchStatus(ctx, check);
@@ -350,7 +361,9 @@
         badgeChanged = true;
       }
       request.liveKey = readingKey(data);
+      if (check) fb?.ok({ doneText: 'Checked' });
     } catch (e) {
+      fb?.fail({ reason: e.message });
       if (target && !refresh) request.actionError = [`Could not update ${target.cli} on ${target.machine}`, e.message];
       else if (check) request.actionError = ['Could not check AI CLIs', e.message];
       else request.readError = ['Could not read api/clis', e.message];
@@ -391,8 +404,9 @@
       const force = item.update.force;
       const b = h('button', 'btn cli-update', force ? 'Update anyway' : 'Update');
       b.type = 'button';
+      b.dataset.focus = `health:cli-update:${item.update.machine}:${item.update.cli}`;
       b.disabled = current.pending;
-      const send = () => { read(ctx, 'update', item.update); ctx.redraw(); };
+      const send = () => { read(ctx, 'update', item.update, b); ctx.redraw(); };
       if (force) {
         b.dataset.arm = JSON.stringify([item.update, item.busy]);
         ctx.twice(b, 'spend', 'Click again to update anyway', send);
@@ -408,7 +422,9 @@
   function header(ctx, button) {
     const head = ctx.h('div', 'ct-row-wrap cli-actions');
     if (window.DASH_APP.update?.isAdmin()) {
-      head.append(button(ctx, 'Check now', () => { read(ctx, 'check'); ctx.redraw(); }, current.pending));
+      const checkBtn = button(ctx, 'Check now', () => { read(ctx, 'check', undefined, checkBtn); ctx.redraw(); }, current.pending);
+      checkBtn.dataset.focus = 'health:cli-check';
+      head.append(checkBtn);
     }
     return head;
   }
@@ -428,7 +444,7 @@
     const live = current.data && (current.key === key || current.liveKey === key);
     const data = live ? current.data : cache;
     current.shown = data;
-    if (current.pending) box.append(h('div', 'ct-dim', 'Reading AI CLIs…'));
+    if (current.pending && current.action === 'read') box.append(h('div', 'ct-dim', 'Reading AI CLIs…'));
     if (current.actionError) box.append(ctx.state('error', ...current.actionError));
     if (current.readError) box.append(ctx.state('error', ...current.readError));
     const actions = header(ctx, button);

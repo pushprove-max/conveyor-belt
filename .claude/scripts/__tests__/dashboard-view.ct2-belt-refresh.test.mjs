@@ -944,3 +944,41 @@ test('Card Inspector Stop & keep transfers IntersectionObserver when snapshot re
     delete w.IntersectionObserver;
   }
 });
+
+// Bug it catches (E10): drawPush patched the waiting batch push row without calling ACT_FEEDBACK.sync(li), so
+// healthPair's immediate redraw wiped Pushing, Try again, and Started from the Push now button.
+test('Belt waiting push Push now keeps Pushing, Try again, and Started across drawPush redraws', async () => {
+  const d = full();
+  d.panels.belt.data.pushes = [{
+    repo: 'sample',
+    unpushed: [{ card: 'pending', issue: 1, since: iso(T0) }],
+    fullTest: { command: true },
+    control: { rules: { push: true, pushbatch: true, pushbatchwhen: '17:00' } },
+  }];
+  const w = v2({ query: '?tab=live&view=active' });
+  next(w, d);
+  const pushBtn = () => shown(w, 'belt').querySelector('.pb-card [data-act="push-now"]');
+  assert.ok(pushBtn(), 'Push now button rendered on waiting batch push row');
+  let rejectPush;
+  w.reply = { ok: false, status: 500, text: () => new Promise((r) => { rejectPush = () => r('push failed'); }) };
+  pushBtn().click(); // arms Push now
+  pushBtn().click(); // sends push-now and triggers healthPair's immediate redraw
+  await settle();
+  assert.match(pushBtn().textContent, /Pushing/, 'Push now keeps Pushing after drawPush patch');
+  assert.ok(pushBtn().classList.contains('is-run'), 'Push now keeps is-run after drawPush patch');
+  rejectPush();
+  await settle(); await settle();
+  assert.equal(pushBtn().textContent, 'Try again', 'Push now keeps Try again after refusal redraw');
+
+  let resolvePush;
+  w.posts.length = 0;
+  w.reply = new Promise((r) => { resolvePush = r; });
+  pushBtn().click();
+  await settle();
+  assert.equal(w.posts.length, 1, 'Try again sends one push-now POST');
+  assert.match(pushBtn().textContent, /Pushing/, 'Push now keeps Pushing on retry');
+  resolvePush(record({ mode: 'run' }));
+  await settle(); await settle();
+  assert.equal(pushBtn().textContent, '✓ Started', 'Push now keeps Started after completion redraw');
+  assert.ok(pushBtn().classList.contains('is-ok'), 'Push now keeps is-ok after completion redraw');
+});

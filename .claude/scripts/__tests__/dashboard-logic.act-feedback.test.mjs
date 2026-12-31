@@ -85,6 +85,27 @@ test('verbs maps actions and retry flags to action-specific running and done lab
   assert.deepEqual(Array.from(V('merge-pr')), ['Merging', 'Started']);
   assert.deepEqual(Array.from(V('skip-tests-land')), ['Stopping tests', 'Started']);
   assert.deepEqual(Array.from(V('skip-tests-fix')), ['Stopping tests', 'Started']);
+  assert.deepEqual(Array.from(V('order', ['1'])), ['Moving', 'Moved']);
+  assert.deepEqual(Array.from(V('unpin', ['c1'])), ['Unpinning', 'Unpinned']);
+  assert.deepEqual(Array.from(V('unlabel', ['1'])), ['Removing label', 'Removed']);
+  assert.deepEqual(Array.from(V('now', ['1'])), ['Starting', 'Started']);
+  assert.deepEqual(Array.from(V('card', ['1', 'builder', 'm'])), ['Saving', 'Saved']);
+  assert.deepEqual(Array.from(V('depends', ['1', 'add', '2'])), ['Adding', 'Added']);
+  assert.deepEqual(Array.from(V('depends', ['1', 'remove', '2'])), ['Removing', 'Removed']);
+  assert.deepEqual(Array.from(V('full-test', ['anyway', 'abc'])), ['Pushing', 'Started']);
+  assert.deepEqual(Array.from(V('flaky-off', ['c'])), ['Keeping off', 'Kept off']);
+  assert.deepEqual(Array.from(V('test-settings', ['record-times'])), ['Recording', 'Recorded']);
+  assert.deepEqual(Array.from(V('release-run', ['stop', '1.0.0'])), ['Stopping', 'Stopped']);
+  assert.deepEqual(Array.from(V('release-run', ['fixcards', '1.0.0'])), ['Filing', 'Filed']);
+  assert.deepEqual(Array.from(V('release-run', ['prep', '1.0.0'])), ['Starting', 'Started']);
+  assert.deepEqual(Array.from(V('replay', ['m', '--estimate'])), ['Estimating', 'Estimated']);
+  assert.deepEqual(Array.from(V('replay', ['m'])), ['Starting', 'Started']);
+  assert.deepEqual(Array.from(V('plugin-dismiss')), ['Dismissing', 'Dismissed']);
+  assert.deepEqual(Array.from(V('plugin-preview')), ['Opening', 'Opened']);
+  assert.deepEqual(Array.from(V('plugin-file')), ['Filing', 'Filed']);
+  assert.deepEqual(Array.from(V('cli-check')), ['Checking', 'Checked']);
+  assert.deepEqual(Array.from(V('cli-update')), ['Updating', 'Started']);
+  assert.deepEqual(Array.from(V('notes-save')), ['Saving', 'Saved']);
   assert.deepEqual(Array.from(V('unknown-act')), ['Working', 'Done']);
 });
 

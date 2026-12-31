@@ -185,9 +185,10 @@
       // board-acts, not board-moves: ct-board.css hides board-moves above phone width, and a pin has no drag in its place.
       const k = seq.indexOf(id), li = h('li', 'board-pin'), acts = h('div', 'board-acts'), sel = selKey({ card: id });
       li.dataset.card = id;
-      acts.append(...[k > 0 ? button('Move up', 'btn-quiet', 'pin-up', `Move ${id} up in the pinned order`, () => move(id, -1)) : null,
-        k < seq.length - 1 ? button('Move down', 'btn-quiet', 'pin-down', `Move ${id} down in the pinned order`, () => move(id, 1)) : null,
-        button('Unpin', 'btn-quiet', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back(now(), [id])))].filter(Boolean));
+      const pmk = (text, act, label, fn) => { const b = button(text, 'btn-quiet', act, label, fn); b.dataset.focus = `pin:${S.d.repo}:${id}:${act}`; return b; };
+      acts.append(...[k > 0 ? pmk('Move up', 'pin-up', `Move ${id} up in the pinned order`, () => move(id, -1)) : null,
+        k < seq.length - 1 ? pmk('Move down', 'pin-down', `Move ${id} down in the pinned order`, () => move(id, 1)) : null,
+        pmk('Unpin', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back(now(), [id])))].filter(Boolean));
       const head = h('div', 'row-main bcard-top bcard-top-wrap');
       head.append(...selBox(li, sel, id), h('code', null, id), h('p', 'board-title', 'Pinned card with no GitHub issue'));
       li.append(head, acts);
@@ -269,25 +270,30 @@
     const where = from || S.from, tell = (text, u) => say(text, u, where, to);
     // A refusal that comes after another project was picked names the project it is for, as the line shows over that one.
     const notDone = () => (S.d && to !== S.d.repo ? `Not done for ${to}: ` : 'Not done: ');
-    S.out.add(to); window.DASH_APP.control.sending(1, to); draw();
-    if (!quiet) tell(window.ACT_FEEDBACK_RULES?.verbs(action, args)?.[0] || 'Working');
+    S.out.add(to); window.DASH_APP.control.sending(1, to);
+    const fb = quiet ? null : fbStart(action, args, to, where, opts, (retryOpts) => send(action, args, done, repo, undo, again, where, retryOpts));
+    if (!quiet) tell('');
+    draw();
     const free = (ok) => { S.out.delete(to); window.DASH_APP.control.sending(-1, to); draw(); return ok; };
     return S.ctx.post('control', { action, args, repo: to }).then((r) => window.DASH_APP.textOrStatus(r).then((t) => {
       const said = String(t).trim();
       if (!r.ok) {
         const msg = said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`;
         if (quiet) { opts.onRefuse?.(msg); return false; }
-        tell(`${notDone()}${msg}`, again || null); return false;
+        const full = `${notDone()}${msg}`;
+        tell(full, again || null); fbDone(fb, { ok: false, msg: full }); return false;
       }
       const here = !!S.d && to === S.d.repo;  // no S.d: sent from Health before any Board panel was drawn
       const ms = answerRecord(action, to, said, r, here);
-      if (!quiet) tell(doneText(action, said, args, here), here && undo ? () => undo(to) : null);
+      const doneMsg = doneText(action, said, args, here);
+      if (!quiet) { tell(doneMsg, here && undo ? () => undo(to) : null); fbDone(fb, { ok: true, msg: doneMsg, undo: here ? undo : null, to }); }
       if (done && here) done(ms);
       return true;
     })).then(free, (e) => {
       const msg = e?.localError || `${window.DASH_APP.NO_ANSWER}.`;
       if (quiet) { opts.onRefuse?.(msg); return free(false); }
-      tell(e?.localError || `${notDone()}${window.DASH_APP.NO_ANSWER}.`); return free(false);
+      const full = e?.localError || `${notDone()}${window.DASH_APP.NO_ANSWER}.`;
+      tell(full); fbDone(fb, { ok: false, msg: full, lost: !e?.localError }); return free(false);
     });
   }
   // Control record replies and cross-panel broadcasts live in parts/board-replies.js.
@@ -366,7 +372,7 @@
   function button(text, cls, act, label, fn) {
     const b = S.ctx.h('button', `btn ${cls || ''}`.trim(), text);
     b.type = 'button'; b.dataset.act = act; b.setAttribute('aria-label', label || text);
-    b.addEventListener('click', fn);
+    b.addEventListener('click', (e) => { captureBtn(b); try { fn(e); } finally { takeBtn(); } });
     return b;
   }
   function projectState(d, h) {
@@ -406,18 +412,29 @@
     const cost = `${live} ${live === 1 ? 'card' : 'cards'}`;
     // Pause and Resume undo each other; Stop now cannot be undone (the work in progress is lost): its second click says so.
     if (mode === 'run') {
-      acts.append(button('Pause after current', 'btn-quiet', 'pause', `Pause ${repo} after current: the cards in progress finish, and Conveyor picks nothing new`, () => send('pause', [], null, null, (r) => send('resume', [], null, r))));
+      const pBtn = button('Pause after current', 'btn-quiet', 'pause', `Pause ${repo} after current: the cards in progress finish, and Conveyor picks nothing new`, () => send('pause', [], null, null, (r) => send('resume', [], null, r)));
+      pBtn.dataset.focus = `board-loop:${repo}:pause`;
+      acts.append(pBtn);
       const reset = d.guard && typeof d.guard.fiveHourResetsAt === 'string' ? d.guard.fiveHourResetsAt : null;
-      if (window.DASH_APP.timedPause) acts.append(window.DASH_APP.timedPause.select(h, 'pause-timed', `Pause ${repo} for a set time`, reset, (args) => send('pause', args, null, null, (r) => send('resume', [], null, r))));
+      if (window.DASH_APP.timedPause) {
+        const sel = window.DASH_APP.timedPause.select(h, 'pause-timed', `Pause ${repo} for a set time`, reset, (args) => send('pause', args, null, null, (r) => send('resume', [], null, r), null, null, { btn: sel, focus: `board-loop:${repo}:pause-timed` }));
+        sel.dataset.focus = `board-loop:${repo}:pause-timed`;
+        acts.append(sel);
+      }
     }
     // Its Undo is read when clicked: a kept Resume (rows()) is the same button when paused and when stopped.
-    else acts.append(button(`Resume ${repo}`, 'btn-primary', 'resume', `Resume ${repo}: Conveyor picks again`, () => send('resume', [], null, null, (ctl() || {}).mode === 'pause' ? (r) => send('pause', [], null, r) : null)));
+    else {
+      const rBtn = button(`Resume ${repo}`, 'btn-primary', 'resume', `Resume ${repo}: Conveyor picks again`, () => send('resume', [], null, null, (ctl() || {}).mode === 'pause' ? (r) => send('pause', [], null, r) : null));
+      rBtn.dataset.focus = `board-loop:${repo}:resume`;
+      acts.append(rBtn);
+    }
     const armed = S.armed === 'stop';
     const stop = button(armed ? `Click again: stop and requeue ${cost}` : `Stop now and requeue ${cost}`, 'btn-final', 'stop', armed ? `Click again to stop now and send ${cost} back to the queue` : `Stop now: the ${cost} in progress end and go back to the queue`, () => {
       // Read when clicked: a kept Stop now (rows()) is the node of the draw before its first click.
       if (S.armed !== 'stop') { arm('stop'); return; }
       S.armed = false; draw(); send('stop', []);
     });
+    stop.dataset.focus = `board-loop:${repo}:stop`;
     stop.disabled = mode === 'stop';
     stop.setAttribute('aria-pressed', String(armed));
     if (armed) stop.dataset.armed = '';
@@ -704,8 +721,9 @@
       const shown = new Set(Array.from(pushes.querySelectorAll('.board-push .board-checkrun'), (tile) => tile.dataset.repo));
       rows(pushes.querySelector('.board-check'), runs().filter((r) => !shown.has(r.repo)).map(checkTile));
     }
-    [top, pushes].forEach((x) => { if (x) busyOff(x, '.board-top button, .board-top select, .board-pushes button'); });
-    if (el) cards(el, motion);
+    [top, pushes].forEach((x) => { if (x) { busyOff(x, '.board-top button, .board-top select, .board-pushes button'); fbSync(x); } });
+    if (el) { cards(el, motion); fbSync(el); }
+    fbSync(document.querySelector('#overlay-bg > .board-inspector-drawer'));
     drawnIds.forEach((id) => S.shown.add(id));
     const to = keep && by[keep.panel];
     if (to) {
@@ -908,7 +926,7 @@
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG, readOf, meanings, checkTile, clearWait, onMoved: () => { movedVer += 1; } };
   ['board-replies', 'board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-inspector', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { answerRecord, pushTests, drawnWhenShown, mergeFree, agedMark, splitNote, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, issueCards, foot, footChanged, filtering, sorted, shape, queueActions, viewParts, chipParts,
+  const { answerRecord, captureBtn, takeBtn, fbStart, fbDone, fbSync, pushTests, drawnWhenShown, mergeFree, agedMark, splitNote, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, issueCards, foot, footChanged, filtering, sorted, shape, queueActions, viewParts, chipParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinIds, pinCount, pickState, stateRecord, nowSaid, selKey, selBox, selAll, selDrawn,
     withInspector, ensureSelected, drawInspector, bindInspector, closeDrawer, syncIssuesNow, applyIssuesNow, insertQueued } = shared;

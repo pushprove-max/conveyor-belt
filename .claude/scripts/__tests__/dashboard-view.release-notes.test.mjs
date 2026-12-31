@@ -135,3 +135,49 @@ test('release notes: a box opened again after Cancel, with no typing, does not h
   tick(w, 1000);  // the page looks again at whether it can load the new copy
   assert.equal(w.navigations, 1, 'the box opened again holds no edit: the page loads the new copy');
 });
+
+// Bug it catches (#4644 slice 4): Save and check showed "Saving…" in .release-notes-check instead of Saving
+// in its button and Saved in the shared feedback toast after closing the editor.
+test('release notes: Save and check shows Saving in its button with no Saving… line, then Saved toast', async () => {
+  const { w, part } = await notesPage('Fixed.\n');
+  let answer;
+  w.replies = { 'release-notes': { ok: true, status: 200, json: () => new Promise((res) => { answer = res; }) } };
+  await click(part, 'notes-edit');
+  act(part(), 'notes-save').click();
+  await settle();
+  assert.match(act(part(), 'notes-save').textContent, /Saving/, 'button shows Saving');
+  assert.equal(part().querySelector('.release-notes-check'), null, 'no legacy Saving… line');
+  answer({ findings: [], checked: true });
+  await settle(); await settle();
+  assert.match(w.document.getElementById('toast-stack').textContent, /Saved/, 'toast reports Saved after edit closes');
+});
+
+// Bug it catches (E1): clicking Try again on Save and check after a refusal fired both addEventListener and
+// ACT_FEEDBACK's onRetry, sending two POST release-notes requests.
+test('release notes: clicking Try again on Save and check sends one request', async () => {
+  const { w, part } = await notesPage('Fixed.\n');
+  w.replies = { 'release-notes': { ok: false, status: 502, text: () => Promise.resolve('refused') } };
+  await click(part, 'notes-edit');
+  const save = () => act(part(), 'notes-save');
+  save().click();
+  await settle(); await settle();
+  assert.equal(save().textContent, 'Try again');
+  const before = w.posts.filter((p) => p.url === 'release-notes').length;
+  save().click();
+  await settle(); await settle();
+  assert.equal(w.posts.filter((p) => p.url === 'release-notes').length - before, 1, 'Try again sends exactly one release-notes POST');
+});
+
+// Bug it catches (E5): release-notes.send omitted multiRepo: true, so saving notes for a project other than
+// currentRepo() under All projects dropped button progress on redraw.
+test('release notes: Save and check sets multiRepo on ACT_FEEDBACK state', async () => {
+  const { w, part } = await notesPage('Fixed.\n');
+  w.replies = { 'release-notes': new Promise(() => {}) };
+  await click(part, 'notes-edit');
+  const save = act(part(), 'notes-save');
+  save.click();
+  await settle();
+  const st = w.ACT_FEEDBACK.stateOf(save.dataset.focus);
+  assert.ok(st, 'release-notes.send started ACT_FEEDBACK state');
+  assert.equal(st.multiRepo, true, 'release-notes.send sets multiRepo: true');
+});

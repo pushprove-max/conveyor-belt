@@ -196,14 +196,15 @@
   function actsBar(col, item) {
     const h = S.ctx.h, bar = h('div', 'board-insp-acts'), t = `#${item.issue}`;
     const { mine, ordered, heldWait } = movesOf(item, col);
+    const mk = (text, act, label, fn) => { const b = button(text, 'btn-quiet', act, label, fn); b.dataset.focus = `insp:${S.d.repo}:${item.issue}:${act}`; return b; };
     if (mine) {
       const label = releaseWarning(item.reasons, chipsOf(item)) || `Release hold on ${t} and move it to Up Next`;
-      bar.append(button('Release hold', 'btn-quiet', 'release', label, () => release(item)));
+      bar.append(mk('Release hold', 'release', label, () => release(item)));
     }
-    if (col === 'queue' || heldWait) bar.append(button('Hold', 'btn-quiet', 'hold', `Hold ${t}`, () => hold(item)));
+    if (col === 'queue' || heldWait) bar.append(mk('Hold', 'hold', `Hold ${t}`, () => hold(item)));
     if (ordered) {
-      bar.append(button('Move up', 'btn-quiet', 'up', `Move ${t} up`, () => shift(item, -1)),
-        button('Move down', 'btn-quiet', 'down', `Move ${t} down`, () => shift(item, 1)));
+      bar.append(mk('Move up', 'up', `Move ${t} up`, () => shift(item, -1)),
+        mk('Move down', 'down', `Move ${t} down`, () => shift(item, 1)));
     }
     if (startable(item)) {
       const sn = startNow(item);

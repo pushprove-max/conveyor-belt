@@ -35,7 +35,7 @@
   const states = new Map();       // key -> action state
   const byFocus = new Map();      // data-focus -> key
   const origOnclicks = new WeakMap(); // button element -> { orig, ours }
-  let viewObs = null, inSync = false, toastHandler = null;
+  let viewObs = null, inSync = false, toastHandler = null, clickBound = false;
 
   function findByFocus(focus) {
     if (!focus || typeof document === 'undefined') return null;
@@ -56,7 +56,47 @@
     return true;
   }
 
+  function retryKeysOf(st, c) {
+    if (!st.hasRows || c.total <= 0) return [];
+    if (st.customOutcomes && Array.isArray(st.retryKeys)) return st.retryKeys.slice();
+    return st.retryKeys.length ? st.retryKeys.slice() : c.retryKeys.slice();
+  }
+
+  function onAfClick(e) {
+    const btn = e.target && typeof e.target.closest === 'function'
+      ? e.target.closest('button[data-focus][data-af-phase]')
+      : null;
+    if (!btn || !btn.dataset.focus || btn.dataset.afOwn === '1') return;
+    const key = byFocus.get(btn.dataset.focus);
+    const st = key && states.get(key);
+    if (!st || btn.dataset.focus !== st.focus || !onSameView(st)) return;
+    if (st.inline || st.kind === 'toggle') return;
+    if (st.phase === 'bad' && !st.taken && typeof st.onRetry === 'function') {
+      if (btn.dataset.afRetry !== '1') return;
+      const c = syncItems(st);
+      if (st.phase !== 'bad') return;
+      if (st.customOutcomes && st.hasRows && c.total > 0 && Array.isArray(st.retryKeys) && st.retryKeys.length === 0) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      st.onRetry(retryKeysOf(st, c));
+    } else if (st.phase === 'run' || st.phase === 'ok' || (st.phase === 'bad' && st.taken)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }
+
+  function ensureClickGuard() {
+    if (clickBound || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    document.addEventListener('click', onAfClick, true);
+    clickBound = true;
+  }
+
   function ensureViewWatch() {
+    ensureClickGuard();
     if (viewObs || typeof window === 'undefined' || typeof window.MutationObserver !== 'function') return;
     viewObs = new window.MutationObserver(() => {
       for (const st of states.values()) updateToast(st);
@@ -786,9 +826,13 @@
       else clearSibling(btn, 'af-sum');
       saveAndSetOnclick(btn, noopClick);
     } else if (st.phase === 'bad') {
-      if (btn.dataset.afDisabled === '1') { btn.disabled = false; delete btn.dataset.afDisabled; }
+      const locked = btn.disabled && btn.dataset.afLock === '1';
+      if (btn.dataset.afDisabled === '1') {
+        if (!locked) btn.disabled = false;
+        delete btn.dataset.afDisabled;
+      }
       if (!st.taken) {
-        if (btn.disabled) {
+        if (btn.disabled && !locked) {
           delete btn.dataset.afRetry;
           restoreClick(btn);
           clearSibling(btn, 'af-why');
@@ -812,7 +856,7 @@
         putSibling(btn, 'af-sum', st.summary || summaryText(c.filed, c.notFiled, c.notSent, c.skipped, st.itemWords), 'status');
         saveAndSetOnclick(btn, noopClick);
       } else {
-        btn.disabled = false;
+        btn.disabled = locked;
         btn.textContent = buttonRetryLabel(st, c);
         if (st.hasRows && c.total > 0) {
           clearSibling(btn, 'af-why');
@@ -826,10 +870,7 @@
         }
         if (typeof st.onRetry === 'function') {
           saveAndSetOnclick(btn, () => {
-            const keys = st.hasRows && c.total > 0
-              ? (st.customOutcomes && Array.isArray(st.retryKeys) ? st.retryKeys.slice() : (st.retryKeys.length ? st.retryKeys.slice() : c.retryKeys.slice()))
-              : [];
-            st.onRetry(keys);
+            st.onRetry(retryKeysOf(st, c));
           });
         } else {
           restoreClick(btn);
@@ -889,13 +930,15 @@
         const key = byFocus.get(btn.dataset.focus);
         const st = key && states.get(key);
         if (!st || btn.dataset.focus !== st.focus || !onSameView(st)) continue;
-        observeBtn(st, btn);
+        if (btn.isConnected) observeBtn(st, btn);
         if (btn.dataset.afOwn !== '1') paintButton(btn, st);
-        updateToast(st);
+        if (btn.isConnected) updateToast(st);
       }
-      for (const st of Array.from(states.values())) {
-        syncItems(st);
-        updateToast(st);
+      if (root.isConnected) {
+        for (const st of Array.from(states.values())) {
+          syncItems(st);
+          updateToast(st);
+        }
       }
     } finally {
       inSync = false;

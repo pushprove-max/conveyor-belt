@@ -109,6 +109,7 @@
   // again (a kept control is the node it was, so the next draw does not turn it on).
   function busyOff(root, sel) {
     root.querySelectorAll(sel).forEach((b) => {
+      if (b.dataset && b.dataset.afPhase) return;
       if (S.busy) { if (!b.disabled) { b.disabled = true; b.dataset.busy = ''; } } else if (b.hasAttribute('data-busy')) { b.disabled = false; b.removeAttribute('data-busy'); }
     });
   }
