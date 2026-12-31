@@ -368,7 +368,8 @@ t_reviewretryoff() {
   CONVEYOR_REVIEWRETRY=$b loop auto act review-retry "retried $b" > /dev/null 2>&1 && fail "auto act logged a retry of $b, which review-retry did not give back"
   # Bugs it catches: the retry of $a, logged already (by this engine, or by one before the field card, in either text),
   # got a second ruling when its act was asked for again; and the receipt told the new text, which the log does not have.
-  for c in . 'del(.card)' "del(.card) | .answer = \"retried #7: its card $a was blocked by its review\""; do
+  # A row with no card counts only from a later second than the retry, so it gets one here.
+  for c in . 'del(.card) | .utc |= (fromdate + 1 | todate)' "del(.card) | .answer = \"retried #7: its card $a was blocked by its review\""; do
     c=$(jq -c "$c" "$CONVEYOR_RULING_LOG"); printf '%s\n' "$c" > "$CONVEYOR_RULING_LOG"; out=$(CONVEYOR_REVIEWRETRY=$a loop auto act review-retry "retried $a again" 2>&1)
     [ "$(cat "$CONVEYOR_RULING_LOG")" = "$c" ] && [ "$out" = "$(jq -r '"Done without asking (review-retry): \(.answer); logged as \(.id)."' <<<"$c")" ] || fail "the retry of $a, logged as $c, was logged again or told wrongly: $out"
   done

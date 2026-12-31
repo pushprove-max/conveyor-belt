@@ -140,6 +140,14 @@ t_retryactlog() {
   out=$(CONVEYOR_REVIEWRETRY=$a loop auto act review-retry "$did" 2>&1) || fail "the retry of $a was not logged: $out"
   [ "$(wc -l < "$log")" = 2 ] && jq -es --arg a "$a" --arg o "$out" 'length == 2 and .[0].id == "R-early" and .[1].card == $a
     and "Done without asking (review-retry): \(.[1].answer); logged as \(.[1].id)." == $o' "$log" > /dev/null || fail "the retry of $a has no row of its own after the early one: $out $(cat "$log")"
+  # Bug it catches: an early row of the retry's own second was taken for the retry's row. Asked again, the act adds none.
+  jq -c --arg a "$a" --argjson o "$old" 'select(.card == $a and .step == "blocked") | $o + {utc: .retriedAt}' "$ST/retried.jsonl" > "$log"
+  jq -es 'length == 1 and (.[0].utc | type) == "string"' "$log" > /dev/null || fail "the early row did not get the time of the retry of $a: $(cat "$log")"
+  for rc in 1 2; do
+    out=$(CONVEYOR_REVIEWRETRY=$a loop auto act review-retry "$did" 2>&1) || fail "the retry of $a was not logged (act $rc): $out"
+    jq -es --arg a "$a" 'length == 2 and .[0].id == "R-early" and .[1].card == $a' "$log" > /dev/null \
+      || fail "after act $rc, the retry of $a does not have one row of its own beside the early one of the same second: $out $(cat "$log")"
+  done
 }
 
 # Self-heals entries heff4bffdcc2f and ha9ba576c731e. Bug it catches: `retry <issue> --usd` ended a card stuck in flight
