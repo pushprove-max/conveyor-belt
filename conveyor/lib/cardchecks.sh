@@ -201,8 +201,10 @@ cc_fetch_failure() { # <slug> <run id>
         // (map(select(.conclusion | . != null and . != "success" and . != "skipped")) | first);
       failed | objects | [.id, .name, ((.steps // []) | failed | .name // "unknown step")]' <<<"$job") || return 0
   { IFS= read -r jid; IFS= read -r CC_FAIL_JOB; IFS= read -r CC_FAIL_STEP; } < <(jq -r '.[] | tostring | gsub("[\r\n]"; " ")' <<<"$job")
-  CC_FAIL_LOG=$(</dev/null cc_gh gh_run --timeout 20 api "repos/$1/actions/jobs/$jid/logs" \
-    | python3 -S -c 'import sys
+  # The endpoint ends its line: t_ghwrite (tests/privacy.test.sh) then sees that the call is a read.
+  CC_FAIL_LOG=$({
+    </dev/null cc_gh gh_run --timeout 20 api "repos/$1/actions/jobs/$jid/logs"
+  } | python3 -S -c 'import sys
 sys.stdout.reconfigure(errors="replace")
 sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "replace").replace("\0", "").replace("\r", "")[-int(sys.argv[1]):])' "$CC_LOG_MAX") \
     || CC_FAIL_LOG='(GitHub did not give the log of this job)'
@@ -341,10 +343,10 @@ cc_poll() {
       echo "conveyor: card $c: its GitHub check reached the time limit of a test run and $got" >&2
     elif [ "$going" = 1 ] && [ "$left" -lt "$readmax" ]; then readmax=$left; fi
     # The run of this commit: a card's earlier run, of a change it has fixed since, has another commit.
-    ep="repos/$slug/actions/workflows/$file/runs?event=workflow_dispatch&head_sha=$ci_sha&per_page=20"
-    [ -z "$gh_rid" ] || ep="repos/$slug/actions/runs/$gh_rid"
+    ep="workflows/$file/runs?event=workflow_dispatch&head_sha=$ci_sha&per_page=20"
+    [ -z "$gh_rid" ] || ep="runs/$gh_rid"
     got=''
-    if resp=$(</dev/null cc_gh gh_run --timeout "$readmax" api "$ep" 2>&1) \
+    if resp=$(</dev/null cc_gh gh_run --timeout "$readmax" api "repos/$slug/actions/$ep" 2>&1) \
       && got=$(jq -r --arg s "$ci_sha" --arg prev "$prev_rid" '
         if has("workflow_runs") then [.workflow_runs[] | select(.head_sha == $s and .event == "workflow_dispatch" and (.id | tostring) != $prev)] | first // {} else . end
         | (if .status == "completed" then .updated_at | fromdateiso8601 else 0 end) as $end
