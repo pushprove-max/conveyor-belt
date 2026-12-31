@@ -1879,7 +1879,15 @@ You need a selected plan for the last three tabs. The fourth tab stays off until
 
 Click **3. Draft & Review** to read the saved draft, revise it or run an optional review. Click **Copy Markdown** to copy the saved plan Markdown, or **Download .md** to save it as a `.md` file. Both actions work in read-only mode and stay off until saved Markdown loads. Before filing starts, tell the planner what to change in **Revise**.
 Click **Revise plan** or press Cmd+Enter or Ctrl+Enter. If a decision has an unsent customization note, confirm before the revision runs. The Board shows progress and opens the revised draft
-when the planner finishes. To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
+when the planner finishes. When the plan has a saved mockup, **Saved Mockup** opens in **Design Mode (Pick)** inside a sandboxed preview frame (`sandbox="allow-scripts"` with no same-origin access and a closed Shadow DOM overlay).
+Click **Interact** to scroll and use the mockup normally, or click **Design Mode (Pick)** to tap elements without navigating links or triggering buttons.
+Selecting an element highlights its row in **Control Map & Notes**, and clicking a row highlights the element in the preview.
+Script-drawn controls missing from the preview show **Not in preview** and still accept notes from their row.
+Type a note and click **Pin note** to attach a numbered badge, or click **Remove** to delete it.
+If you replace the mockup with a new version, notes from the earlier version stay visible and show a **Stale** chip with the old digest.
+Click **Add N notes to Revise** to append each note as `M<line> <tag> "<label>"` into **Revise** without starting a revision run; review the text and click **Revise plan** when ready.
+On narrow phone screens, use **Preview** and **Notes** to switch views while keeping the note editor pinned at the bottom.
+To make the changes yourself, click **Edit draft**. The dialog shows a loading notice
 while the Board reads the saved draft. Switch between **Write** and **Split preview** to see rendered Markdown beside the editor as you type. Click **Save draft** or press Cmd+Enter or Ctrl+Enter to save. Saving marks any prior review stale, and review remains optional.
 Conveyor adds the plan items the planner assigns to each issue under **From the plan** if the body lacks them.
 Conveyor saves the draft even if a filing check fails. **Draft & Review** lists the points to fix above the draft.

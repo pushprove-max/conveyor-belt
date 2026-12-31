@@ -536,11 +536,13 @@
   // What a redraw of root must keep of the issues drawn in it: the preview's scroll and each open Markdown body, by
   // its issue's at, of the same plan. The function it gives puts both back on the new draw, once it is in the page.
   function hold(root) {
+    const restorePicker = window.PLAN_PICKER?.hold?.(root);
     const box = root.querySelector('#plan-file-preview');
-    if (!box) return () => {};
+    if (!box) return () => restorePicker?.();
     const top = box.scrollTop, plan = box.dataset.plan;
     const open = new Set(Array.from(box.querySelectorAll('[data-markdown][open]'), (d) => d.dataset.markdown));
     return () => {
+      restorePicker?.();
       const now = root.querySelector('#plan-file-preview');
       if (!now || now.dataset.plan !== plan) return;
       now.querySelectorAll('[data-markdown]').forEach((d) => { d.open = open.has(d.dataset.markdown); });
@@ -641,7 +643,7 @@
   const docs = new Map();
   const docUrl = (repo, plan, v) => `plan/mockup?repo=${encodeURIComponent(repo)}&id=${encodeURIComponent(plan.id)}&name=${encodeURIComponent(v.name)}&sha256=${v.digest}&source=1`;
   function docState(repo, plan) {
-    if (!repo || !obj(plan) || (plan.batch == null && !plan.filing)) return null;
+    if (!repo || !obj(plan)) return null;
     const m = mapOf(versionsOf(plan).list, batchOf(plan));
     if (!m.v) return null;
     const doc = docs.get(docUrl(repo, plan, m.v));
@@ -912,6 +914,7 @@
       tasks.append(fill(ctx, h('p', 'board-from'), msg));
     }
     tasks.append(...list.map((x) => taskRowEl(h, ctx, x)));
+    window.PLAN_PICKER?.mount?.(section, h, ctx, api, batchOf(p), list.length > 1);
     if (list.length) section.append(planSource(h, ctx, api, read));
     section.append(tasks);
     return section;

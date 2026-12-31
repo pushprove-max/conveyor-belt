@@ -189,12 +189,15 @@ def mockup_css(css, decls=False):
 
 class MockupClean(html.parser.HTMLParser):
     """The HTML parsed and written out again (out): only the tags of MOCKUP_TAGS and the attributes of MOCKUP_ATTRS,
-    MOCKUP_TAG_ATTRS, aria-* and data-*; an href only to a #place on the page, an img src only a data image, CSS by
-    mockup_css(); text and values escaped, each tag closed. No comment, no tag of MOCKUP_DROP and nothing in one."""
+    MOCKUP_TAG_ATTRS, aria-* and data-* (never data-cb-*); an href only to a #place on the page, an img src only a
+    data image, CSS by mockup_css(); text and values escaped, each tag closed. No comment, no tag of MOCKUP_DROP and
+    nothing in one. With stamp=True, each kept start tag gets data-cb-line from the parser line and a monotonic data-cb-n."""
 
-    def __init__(self):
+    def __init__(self, stamp=False):
         super().__init__(convert_charrefs=True)
         self.out, self.open, self.skip, self.css = [], [], None, None
+        self.stamp = bool(stamp)
+        self.cb_n = 0
 
     def handle_decl(self, decl):
         if decl.lower().startswith('doctype') and not self.out:
@@ -210,7 +213,11 @@ class MockupClean(html.parser.HTMLParser):
         elif tag == 'style':
             self.css = []
         elif tag in MOCKUP_TAGS:
-            self.out.append(f'<{tag}{mockup_attrs(tag, attrs)}>')
+            attr_str = mockup_attrs(tag, attrs)
+            if self.stamp:
+                self.cb_n += 1
+                attr_str += f' data-cb-line="{self.getpos()[0]}" data-cb-n="{self.cb_n}"'
+            self.out.append(f'<{tag}{attr_str}>')
             if tag not in MOCKUP_VOID:
                 self.open.append(tag)
 
@@ -246,9 +253,11 @@ class MockupClean(html.parser.HTMLParser):
 
 
 def mockup_attrs(tag, attrs):
-    """The attributes of tag kept, written out: ' name="value"' each."""
+    """The attributes of tag kept, written out: ' name="value"' each. Strips incoming data-cb-* so mockups cannot spoof lines."""
     out = []
     for name, value in attrs:
+        if name.startswith('data-cb-'):
+            continue
         if name not in MOCKUP_ATTRS and name not in MOCKUP_TAG_ATTRS.get(tag, ()) and not re.fullmatch(r'(aria|data)-[a-z0-9-]+', name):
             continue
         value = value or ''
@@ -260,9 +269,9 @@ def mockup_attrs(tag, attrs):
     return ''.join(out)
 
 
-def mockup_clean(text):
+def mockup_clean(text, stamp=False):
     """The mockup's HTML written out again by MockupClean: a <style> or tag left open at the end is closed."""
-    p = MockupClean()
+    p = MockupClean(stamp=stamp)
     p.feed(text)
     p.close()
     if p.css is not None and not p.skip:
@@ -271,3 +280,109 @@ def mockup_clean(text):
     while p.open:
         p.out.append(f'</{p.open.pop()}>')
     return ''.join(p.out)
+
+
+MOCKUP_PICKER_JS = (
+    '(()=>{"use strict";'
+    'const h=new URLSearchParams(location.hash.slice(1));'
+    'const tok=h.get("cb")||"",dig=h.get("d")||"";'
+    'if(!/^[0-9a-f]{32}$/.test(tok)||!/^[0-9a-f]{64}$/.test(dig))return;'
+    'const SKIP={HTML:1,HEAD:1,BODY:1,TITLE:1};'
+    'let mode="pick",port=null,host=null,layer=null,hov=null,sel=null,badges=null;'
+    'let selTarget=null,badgeItems=[];'
+    'const norm=(s)=>String(s||"").replace(/\\s+/g," ").trim().slice(0,120);'
+    'const labelOf=(el)=>{'
+    'const t=el.tagName.toLowerCase();'
+    'if(t==="nav")return"";'
+    'if(t==="select"){const o=[...el.querySelectorAll("option")];'
+    'const p=o.filter((x)=>x.hasAttribute("selected")).pop()||o.find((x)=>!x.hasAttribute("disabled"));'
+    'return p?norm(p.getAttribute("label")||p.textContent):"";}'
+    'if(t==="input")return norm(el.getAttribute("placeholder")||el.getAttribute("value")||el.getAttribute("name"));'
+    'if(t==="img")return norm(el.getAttribute("alt"));'
+    'return norm(el.textContent);};'
+    'const place=(box,el)=>{'
+    'if(!box)return;'
+    'if(!el||!el.isConnected){box.style.display="none";return;}'
+    'const r=el.getBoundingClientRect();'
+    'box.style.display="block";'
+    'box.style.left=r.left+"px";box.style.top=r.top+"px";'
+    'box.style.width=Math.max(2,r.width)+"px";box.style.height=Math.max(2,r.height)+"px";};'
+    'const findEl=(line,n)=>{'
+    'if(Number.isInteger(n)&&n>0){const a=document.querySelector(\'[data-cb-n="\'+n+\'"]\');if(a)return a;}'
+    'if(Number.isInteger(line)&&line>0)return document.querySelector(\'[data-cb-line="\'+line+\'"]\');'
+    'return null;};'
+    'const drawBadges=()=>{if(!badges)return;badges.textContent="";'
+    'for(const b of badgeItems){const el=findEl(b.line,b.n);if(!el)continue;'
+    'const r=el.getBoundingClientRect(),dot=document.createElement("span");'
+    'dot.className=b.stale?"cb-badge stale":"cb-badge";'
+    'dot.textContent=String(b.num);'
+    'dot.style.left=(r.right-10)+"px";dot.style.top=(r.top-10)+"px";'
+    'badges.appendChild(dot);}};'
+    'const syncRects=()=>{place(sel,selTarget);drawBadges();};'
+    'const applyMode=(m)=>{mode=m==="interact"?"interact":"pick";'
+    'if(layer)layer.style.pointerEvents=mode==="pick"?"auto":"none";'
+    'if(mode!=="pick"&&hov)hov.style.display="none";};'
+    'const pickAt=(x,y)=>{const els=document.elementsFromPoint?document.elementsFromPoint(x,y):[];'
+    'for(const el of els){if(el===host||SKIP[el.tagName])continue;'
+    'if(el.hasAttribute&&el.hasAttribute("data-cb-line"))return el;}return null;};'
+    'const send=(msg)=>{try{window.parent.postMessage(msg,"*");}catch(_){}};'
+    'const presentLines=()=>{const s=new Set();'
+    'for(const el of document.querySelectorAll("[data-cb-line]")){'
+    'if(SKIP[el.tagName])continue;const v=parseInt(el.getAttribute("data-cb-line"),10);'
+    'if(Number.isInteger(v)&&v>0)s.add(v);if(s.size>=2000)break;}return[...s];};'
+    'const mount=()=>{if(host||!document.documentElement)return;'
+    'host=document.createElement("div");host.id="cb-picker-host";'
+    'const root=host.attachShadow({mode:"closed"});'
+    'const st=document.createElement("style");'
+    'st.textContent=".cb-layer{position:fixed;inset:0;z-index:2147483647;background:transparent;cursor:crosshair;touch-action:pan-x pan-y pinch-zoom}"'
+    '+".cb-hover,.cb-sel{position:fixed;pointer-events:none;z-index:2147483646;display:none;border-radius:4px;box-sizing:border-box}"'
+    '+".cb-hover{border:2px dashed #93abff;background:rgba(147,171,255,.12)}"'
+    '+".cb-sel{border:2px solid #74dfa3;background:rgba(116,223,163,.12)}"'
+    '+".cb-badges{position:fixed;inset:0;pointer-events:none;z-index:2147483647}"'
+    '+".cb-badge{position:fixed;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#74dfa3;color:#0c0f15;font:800 11px/20px system-ui,sans-serif;text-align:center;box-sizing:border-box}"'
+    '+".cb-badge.stale{background:#f3c46c}";'
+    'layer=document.createElement("div");layer.className="cb-layer";'
+    'hov=document.createElement("div");hov.className="cb-hover";'
+    'sel=document.createElement("div");sel.className="cb-sel";'
+    'badges=document.createElement("div");badges.className="cb-badges";'
+    'root.append(st,hov,sel,badges,layer);'
+    'document.documentElement.appendChild(host);'
+    'applyMode(mode);'
+    'layer.addEventListener("pointermove",(e)=>{if(mode!=="pick")return;place(hov,pickAt(e.clientX,e.clientY));});'
+    'layer.addEventListener("pointerleave",()=>{if(hov)hov.style.display="none";});'
+    'layer.addEventListener("click",(e)=>{if(mode!=="pick")return;'
+    'e.preventDefault();e.stopPropagation();'
+    'const el=pickAt(e.clientX,e.clientY);if(!el)return;'
+    'selTarget=el;place(sel,el);'
+    'const line=parseInt(el.getAttribute("data-cb-line"),10);'
+    'const n=parseInt(el.getAttribute("data-cb-n"),10);'
+    'send({type:"cb-pick-select",token:tok,digest:dig,line,n,tag:el.tagName.toLowerCase(),label:labelOf(el)});});'
+    'window.addEventListener("scroll",syncRects,true);'
+    'window.addEventListener("resize",syncRects);'
+    'send({type:"cb-pick-ready",token:tok,digest:dig,lines:presentLines()});};'
+    'const onCmd=(msg)=>{if(!msg||typeof msg!=="object"||msg.token!==tok||msg.digest!==dig)return;'
+    'if(msg.type==="set-mode")applyMode(msg.mode);'
+    'else if(msg.type==="highlight"){const el=findEl(msg.line,msg.n);selTarget=el;'
+    'if(el&&el.scrollIntoView)el.scrollIntoView({block:"nearest"});place(sel,el);}'
+    'else if(msg.type==="clear-highlight"){selTarget=null;place(sel,null);}'
+    'else if(msg.type==="set-badges"&&Array.isArray(msg.badges)){'
+    'badgeItems=msg.badges.slice(0,100).filter((b)=>b&&Number.isInteger(b.line)&&Number.isInteger(b.num));drawBadges();}};'
+    'window.addEventListener("message",(e)=>{'
+    'if(e.source!==window.parent||!e.data||e.data.type!=="cb-pick-init")return;'
+    'if(e.data.token!==tok||e.data.digest!==dig)return;'
+    'if(e.data.mode)applyMode(e.data.mode);'
+    'if(e.ports&&e.ports[0]){port=e.ports[0];port.onmessage=(ev)=>onCmd(ev.data);}'
+    'mount();'
+    'send({type:"cb-pick-ready",token:tok,digest:dig,lines:presentLines()});});'
+    'if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",mount,{once:true});'
+    'else mount();'
+    '})();'
+)
+
+
+def mockup_picker_html(cleaned_html, nonce):
+    """Inject the nonced picker bootstrap script immediately after <!DOCTYPE html> (or at start)."""
+    script = f'<script nonce="{nonce}">{MOCKUP_PICKER_JS}</script>'
+    if cleaned_html.startswith('<!DOCTYPE html>'):
+        return '<!DOCTYPE html>' + script + cleaned_html[len('<!DOCTYPE html>'):]
+    return script + cleaned_html
