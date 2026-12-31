@@ -169,6 +169,80 @@ class LoopbackPeerLookup(unittest.TestCase):
                         saved = json.load(f)
                     self.assertEqual(bool(saved.get('managed')), want_managed)
 
+    def test_cancel_brew_failure_resets_retry_to_step_two(self):
+        # Bug: _finish_cancel deletes the plist, socket, and state dir then writes failedStep=3/4 on brew uninstall failure, so retry skips step 2.
+        import json
+        for step in (3, 4):
+            for brew_path in ('/opt/homebrew/bin/brew', None):
+                with self.subTest(step=step, brew=brew_path), tempfile.TemporaryDirectory() as d:
+                    auth = os.path.join(d, 'dashboard-auth.json')
+                    home = os.path.join(d, 'home')
+                    os.makedirs(home, exist_ok=True)
+                    fake_bin = os.path.join(d, 'fake-bin')
+                    os.makedirs(fake_bin, exist_ok=True)
+                    ts_bin = os.path.join(fake_bin, 'tailscale')
+                    tsd_bin = os.path.join(fake_bin, 'tailscaled')
+                    for p in (ts_bin, tsd_bin):
+                        with open(p, 'w', encoding='utf-8') as f:
+                            f.write('#!/bin/sh\n')
+                        os.chmod(p, 0o755)
+                    steps_run = []
+                    def fake_run(argv, _brew_path=brew_path, **kwargs):
+                        rc = 1 if _brew_path and argv[:3] == [_brew_path, 'uninstall', '--formula'] else 0
+                        return subprocess.CompletedProcess(argv, rc, '', 'uninstall failed' if rc else '')
+                    try:
+                        with mock.patch.object(inst._base, 'AUTH', auth), \
+                                mock.patch.dict(os.environ, {'CONVEYOR_HOST_OS': 'Darwin', 'HOME': home}), \
+                                mock.patch.object(inst, 'find_brew', return_value=brew_path), \
+                                mock.patch.object(inst, 'find_system_tailscale', return_value=None), \
+                                mock.patch.object(inst.subprocess, 'run', side_effect=fake_run), \
+                                mock.patch.object(inst, '_step_start_service', side_effect=lambda *_, _s=steps_run: _s.append(2)), \
+                                mock.patch.object(inst, '_step_signin', side_effect=lambda *_, _s=steps_run: _s.append(3)), \
+                                mock.patch.object(inst, '_step_enable_serve', side_effect=lambda *_, _s=steps_run: _s.append(4)):
+                            os.makedirs(inst.ts_state_dir(), mode=0o700, exist_ok=True)
+                            with open(inst.ts_socket_path(), 'w', encoding='utf-8') as f:
+                                f.write('')
+                            plist = inst.launchd_plist_path()
+                            os.makedirs(os.path.dirname(plist), exist_ok=True)
+                            with open(plist, 'w', encoding='utf-8') as f:
+                                f.write('<plist/>\n')
+                            inst._update_job(
+                                status='running', step=step, managed=True, installedByConveyor=True, method='brew',
+                                binPath=ts_bin, tailscaledPath=tsd_bin,
+                            )
+                            res = inst.cancel_install()
+                            self.assertFalse(res['ok'])
+                            self.assertFalse(os.path.exists(plist))
+                            self.assertFalse(os.path.exists(inst.ts_state_dir()))
+                            self.assertFalse(os.path.exists(inst.ts_socket_path()))
+                            self.assertTrue(res['install']['managed'])
+                            self.assertEqual(res['install']['status'], 'failed')
+                            self.assertEqual(res['install']['step'], 2)
+                            self.assertEqual(res['install']['failedStep'], 2)
+                            with open(inst.ts_job_path(), encoding='utf-8') as f:
+                                saved = json.load(f)
+                            self.assertEqual(saved.get('failedStep'), 2)
+
+                            code, payload = inst.start_install(8790, 'admin', (), retry=True)
+                            self.assertEqual(code, 202, repr(payload))
+                            self.assertEqual(payload['install']['step'], 2)
+                            with inst._JOB_LOCK:
+                                t = inst._ACTIVE_THREAD
+                            if t is not None:
+                                t.join(timeout=5)
+                                self.assertFalse(t.is_alive())
+                            self.assertEqual(steps_run, [2, 3, 4])
+                    finally:
+                        with inst._JOB_LOCK:
+                            t = inst._ACTIVE_THREAD
+                        if t is not None and t.is_alive():
+                            inst._CANCEL_EVENT.set()
+                            t.join(timeout=5)
+                        inst._CANCEL_EVENT.clear()
+                        with inst._JOB_LOCK:
+                            inst._ACTIVE_THREAD = None
+                            inst._ACTIVE_PROC = None
+
     def test_job_public_state_reconciles_stale_jobs_after_restart(self):
         # Bug (E3): stale running/waiting-signin job reports active=True forever after a Board restart.
         import json

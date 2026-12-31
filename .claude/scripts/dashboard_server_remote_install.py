@@ -631,7 +631,9 @@ def _finish_cancel():
         ok, err = _uninstall_brew_formula(j)
         if not ok:
             step = j.get('step') if isinstance(j.get('step'), int) and 1 <= j['step'] <= 4 else 1
-            _update_job(status='failed', step=step, failedStep=step, error=err, authUrl=None, managed=True)
+            # Service and state dir are already deleted, so retry must restart at step 2 (or 1).
+            resume_step = min(step, 2)
+            _update_job(status='failed', step=resume_step, failedStep=resume_step, error=err, authUrl=None, managed=True)
             return {'ok': False, 'error': err}
         if j.get('installedByConveyor') and j.get('method') == 'static':
             shutil.rmtree(ts_bin_dir(), ignore_errors=True)
