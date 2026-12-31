@@ -150,6 +150,48 @@ t_deployagainallow() {
   tagged v1.1.0 && [ "$(dt '.runs | length')" = 3 ] || fail "the retry on the new main dropped the owner's choice: $(cat "$T/$CASE/cards/release/run.log")"
 }
 
+# dttwins <message>: two commits on main's head whose ids start with the same seven characters, the first with <message>.
+# Prints both ids. Some 20,000 ids of each are enough for a pair.
+dttwins() {
+  git -C "$R" cat-file commit "$(git -C "$R" commit-tree -p HEAD -m "$1" 'HEAD^{tree}')" > "$STUB/twin" || return 1
+  python3 - "$R" "$STUB/twin" "$1" <<'EOF'
+import hashlib, itertools, subprocess, sys
+repo, path, message = sys.argv[1:]
+one = open(path, 'rb').read()
+two = one.replace(message.encode(), b'chore: Other work')
+seen = ({}, {})
+def write(raw):
+    return subprocess.run(['git', '-C', repo, 'hash-object', '-t', 'commit', '-w', '--stdin'], input=raw, check=True, capture_output=True).stdout.decode().strip()
+for n in itertools.count():
+    for i, base in enumerate((one, two)):
+        raw = base + b'\n%d\n' % n
+        key = hashlib.sha1(b'commit %d\0' % len(raw) + raw).hexdigest()[:7]
+        seen[i][key] = raw
+        if key in seen[1 - i]:
+            print(write(seen[0][key]), write(seen[1][key]))
+            sys.exit()
+EOF
+}
+
+# Bug: a retry named the --allow-commit commit by the short id the owner typed, so a later commit on main with the same
+# first characters made the retry refuse it before its test.
+t_deployagainprefix() {
+  local out one two AT=@
+  dtsetup; echo '[{"context":"conveyor/release-suite","state":"success"}]' > "$STUB/statuses"
+  echo PUBLIC > "$STUB/visibility"
+  out=$(dttwins "fix: Ask bob${AT}gmail.com") && read -r one two <<<"$out" && [ "${one:0:7}" = "${two:0:7}" ] && [ "$one" != "$two" ] || fail "no two commits with one prefix: $out"
+  git -C "$R" merge -q --ff-only "$one" && git -C "$R" push -q "$T/$CASE/origin" main || fail "$one could not be landed"
+  # The other commit is not in the repository yet for the owner's prefix to be one commit's.
+  mv "$R/.git/objects/${two:0:2}/${two:2}" "$STUB/two" || fail "$two could not be put aside"
+  dtred 1.1.0 --allow-commit "${one:0:7}" --by owner
+  mv "$STUB/two" "$R/.git/objects/${two:0:2}/${two:2}" && git -C "$R" merge -q --no-ff -m 'chore: Merge other work' "$two" && git -C "$R" push -q "$T/$CASE/origin" main \
+    || fail "$two could not be landed"
+  ! git -C "$R" rev-parse -q --verify "${one:0:7}^{commit}" > /dev/null 2>&1 || fail "${one:0:7} still names one commit"
+  out=$(loop release-run deploy again 2>&1) || fail "the retry did not start: $out"
+  dtended
+  tagged v1.1.0 && [ "$(dt '.runs | length')" = 2 ] || fail "the retry lost the approval of ${one:0:7}: $(cat "$T/$CASE/cards/release/run.log")"
+}
+
 # Bug: the retry of a release that went over a red suite (--anyway) ran as a plain release: its suite failed again, so
 # the deployment was never tested again.
 t_deployagainanyway() {

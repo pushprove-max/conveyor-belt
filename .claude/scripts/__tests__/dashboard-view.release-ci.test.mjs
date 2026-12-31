@@ -3,7 +3,7 @@
 // Step 2 pre-suite red stop notice, Step 3 candidate status (pending, red, identical-tree landing parent,
 // unconfigured, unknown), non-https link safety, two-click Release action, and Release without tests copy/skip.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle } from './dashboard-view.helpers.mjs';
+import { deliver, full, cases, act, settle, cssAt } from './dashboard-view.helpers.mjs';
 import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -177,7 +177,8 @@ test('Release, Deployment test step: shows the test of the run, while it runs an
 // Bugs caught: a failed deployment test had no way on in its step; a press sent another command than its button names;
 // Run it again showed with no workflow chosen, where the host refuses it; Release stayed on beside it; File a fix card
 // did not name the test shown, so a late press filed cards of a later failure; with the workflow cleared, the panel said
-// that the test blocks Release and that the next release runs it again.
+// that the test blocks Release and that the next release runs it again; the buttons had another order or emphasis than
+// scene 7 of the approved mockup, "The deployment test fails".
 test('Release, Deployment test step: a failed test has File a fix card and Run it again', async () => {
   const failed = (workflow) => showRelease((r) => {
     r.deployWorkflow = workflow;
@@ -187,6 +188,16 @@ test('Release, Deployment test step: a failed test has File a fix card and Run i
   const { w, p } = failed('.github/workflows/deploy.yml');
   const tools = p().querySelector('[data-step="deployment-test"] .release-tools');
   assert.deepEqual([...tools.children].map((x) => x.textContent), ['File a fix card', 'Run it again', 'Open on GitHub']);
+  // The drawn look, not the classes: each button is as the mockup's plain button of its class until its first click.
+  const sheet = w.document.createElement('style');
+  sheet.textContent = cssAt(1280);
+  w.document.head.append(sheet);
+  const look = (b) => { const s = w.getComputedStyle(b); return [s.borderTopStyle, s.borderTopWidth, s.borderTopColor, s.color, s.backgroundColor]; };
+  const plain = (cls, pressed = 'false') => { const b = w.document.createElement('button'); b.className = cls; b.setAttribute('aria-pressed', pressed); w.document.body.append(b); const l = look(b); b.remove(); return l; };
+  const armed = plain('btn btn-cost', 'true');
+  const drawn = [...tools.children].map(look), approved = ['btn btn-primary', 'btn btn-quiet', 'btn btn-quiet'].map((cls) => plain(cls));
+  assert.notDeepEqual(approved[0], approved[1], 'the style sheet is read');
+  assert.deepEqual(drawn, approved);
   const rel = p().querySelector('[data-step="release"]');
   assert.equal(rel.querySelector('[data-act="release"]').disabled, true);
   assert.match(rel.textContent, /Blocked: the deployment test failed on a3f9c21(?!\. The next)/);
@@ -195,6 +206,7 @@ test('Release, Deployment test step: a failed test has File a fix card and Run i
     act(p(), name).click();
     await settle();
     assert.equal(w.posts.length, n, `${name}: the first click sends nothing`);
+    assert.deepEqual(look(act(p(), name)), armed, `${name}: the first click shows that a second one is needed`);
     act(p(), name).click();
     await settle();
     assert.equal(w.posts.length, n + 1);

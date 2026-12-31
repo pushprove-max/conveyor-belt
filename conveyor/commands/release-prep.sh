@@ -966,7 +966,7 @@ elif [ "$CMD_ARG" = release-run ]; then
     if [ $# = 3 ]; then export CONVEYOR_RELEASE_MACHINE=local; else unset CONVEYOR_RELEASE_MACHINE; fi
     hostrule release-run && hostslots release-run && relatonce release-run
   elif [ $# -ge 2 ] && [ "$1" = fixcards ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] \
-      && [[ "${*:3}" =~ ^(deploy( release-[0-9.]+-[0-9]+-[0-9]{8}T[0-9]{6}Z)?)?$ ]]; then relfixcards "${@:2}"
+      && { [ $# = 2 ] || { [ "$3" = deploy ] && { [ $# = 3 ] || { [ $# = 4 ] && [[ $4 =~ ^release-[0-9.]+-[0-9]+-[0-9]{8}T[0-9]{6}Z$ ]]; }; }; }; }; then relfixcards "${@:2}"
   elif [ "$*" = 'deploy again' ] || { [ $# = 3 ] && [ "$1 $2" = 'deploy again' ] && [[ $3 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; }; then
     testconfigured release-run || exit $?
     unset CONVEYOR_RELEASE_MACHINE; mkdir -p "$CARDS/release" && reldeployagain "${3:-}"

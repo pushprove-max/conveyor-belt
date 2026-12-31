@@ -10,7 +10,8 @@
 # gets as conveyor_run), runId, url, status: running, passed, failed, cancelled, timed out or unverified (no result that
 # counts), done and of (its jobs), job and step (the one that runs, or that failed), reason, startedAt (epoch), ended,
 # by, anyway and allow (the owner's choices of that release, which its retry keeps: who made them, else "", whether it
-# went over a red suite, and the commits of --allow-commit), reused (true on a release that took a kept pass)}.
+# went over a red suite, and the full ids of the commits of --allow-commit), reused (true on a release that took a kept
+# pass)}.
 # A test that did not pass leaves the release refused: nothing starts it again by itself, as relfixes()
 # (lib/fulltest.sh) restarts a failed suite alone. `release-run deploy again` does (reldeployagain(), below).
 # Sourced by commands/release-prep.sh.
@@ -131,7 +132,8 @@ reldeploy() { # <commit> <its branch on GitHub> [1: a retry, `release-run deploy
     [ $rc != 2 ] || echo "conveyor: release: the deployment test an earlier release left on $id $RDERR" >&2
   fi
   yml=$(cc_gh ghc_fetch_file "$slug" "$sha" "$wf" 2>&1) || { rd_no "could not start: $(sa_err_line "${yml#conveyor: github-checks: }")"; return 1; }
-  own=(--arg by "$RELBY" --argjson any "$([ -n "$RELANY" ] && echo true || echo false)" --argjson allow "$(jq -nc '$ARGS.positional' --args "${RELALLOW[@]}")")
+  # allow: release()'s full ids, not the short ones the owner typed, which a later commit can make ambiguous for a retry.
+  own=(--arg by "$RELBY" --argjson any "$([ -n "$RELANY" ] && echo true || echo false)" --argjson allow "$(jq -nc '$ARGS.positional' --args "${allow[@]}")")
   if [ "$was" = running ]; then # an earlier release started it: the owner's choices are this one's
     rd_put "${own[@]}" '. + {by: $by, anyway: $any, allow: $allow}' || { rd_no "still runs, but its record could not be written"; return 1; }
   else

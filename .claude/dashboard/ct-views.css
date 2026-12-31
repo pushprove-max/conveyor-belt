@@ -315,6 +315,11 @@ p.failed-meta { margin: 6px 0 0; }
 .release-machine-steps .chip { border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: 700; }
 .release-steps [data-step="release"] .release-line { color: var(--text); font-size: var(--fs-sm); }
 .release-steps [data-step="release"] .release-tools { margin-top: auto; }
+/* The buttons of a failed deployment test are plain, as the approved mockup has them, until the first click: then they
+   take the look of .btn-cost (ct-base.css), as every button that needs a second one. */
+.release-steps [data-step="deployment-test"] .btn-cost:not([aria-pressed="true"]) { border: 1px solid var(--border); }
+.release-steps [data-step="deployment-test"] .btn-primary.btn-cost:not([aria-pressed="true"]) { border-color: var(--accent); }
+.release-steps [data-step="deployment-test"] .btn-quiet.btn-cost:not([aria-pressed="true"]) { color: var(--text); }
 .release-steps .ci-strip, .release-steps .bad-note, .release-steps .info-note { flex-basis: auto; }
 .release-steps [data-step] .bad-note.release-line { color: var(--bad); font-size: var(--fs-xs); }
 .release-steps [data-step] .info-note.release-line { color: var(--info); font-size: var(--fs-xs); }

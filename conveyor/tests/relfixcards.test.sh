@@ -62,6 +62,14 @@ t_relfixcardslimit() {
   [[ $out == *"broke off"* && $out == *"101"* && ! -s $STUB/filed ]] || fail "expected no cards and the reason: $out"
 }
 
+# Bug: `deploy <release run>` quoted as one argument passed the check of the arguments, and filed the suite's fix cards.
+t_relfixcardsquoted() {
+  relfixreruns '{files: {failed: ["a.test.sh"]}}'
+  local out rc
+  out=$(loop release-run fixcards 1.1.0 'deploy release-1.1.0-4242-20261230T100000Z' 2>&1); rc=$?
+  [[ $rc == 2 && $out == *"usage: "* && ! -s $STUB/filed ]] || fail "fixcards 1.1.0 'deploy release-1.1.0-...' was not refused with its usage (exit $rc): $out"
+}
+
 # Bug it catches: a red release suite got one fix card for each failed test file, so files of one area that share a
 # cause were built as many cards; and a second run filed a second card for a file an open fix card already names.
 # A record with 3 failed files of area:x and 1 of area:y must give 2 cards, each titled with its count and area, its
