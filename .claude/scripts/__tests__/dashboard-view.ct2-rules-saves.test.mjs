@@ -734,9 +734,9 @@ test('Rules standing switch updates immediately with ring and reverts on refusal
   assert.match(row().querySelector('.rules-seg + .af-why[role="alert"]').textContent, /standing denied/);
 });
 
-// Bug it catches: suite workflow dialog Confirm button gave no inline Updating/Added feedback or lost its click handler
+// Bug it catches: suite workflow setup button gave no inline Adding feedback or lost its click handler
 // after a lost answer (E3), and Check now showed legacy Working… instead of ACT_FEEDBACK Checking/Checked (E11).
-test('Rules suite workflow confirm and Check now use ACT_FEEDBACK with action verbs', async () => {
+test('Rules suite workflow setup and Check now use ACT_FEEDBACK with action verbs', async () => {
   const d = full();
   d.panels.rules.data.control.suiteMachine = { kind: 'actions', machines: 4 };
   const w = v2({ query: '?tab=rules&group=testing&repo=sample' });
@@ -759,10 +759,10 @@ test('Rules suite workflow confirm and Check now use ACT_FEEDBACK with action ve
   await settle(); await settle();
   assert.ok(act(rulesP(w), 'suite-check').classList.contains('is-ok'), 'Check now shows ok state');
   assert.match(act(rulesP(w), 'suite-check').textContent, /Checked/);
-  // Open workflow dialog with loaded YAML, then verify Confirm uses Adding / Try again + reason.
+  // Open setup dialog with loaded YAML, then verify confirm runs Adding / Try again + reason on the setup row.
   w.reply = { ok: true, status: 200, text: () => Promise.resolve('name: suite') };
-  const wfBtn = act(rulesP(w), 'suite-wf-add');
-  assert.ok(wfBtn, 'Add the file button shown when workflow is missing');
+  const wfBtn = act(rulesP(w), 'suite-wf-setup');
+  assert.ok(wfBtn, 'Set it up button shown when workflow is missing');
   wfBtn.click();
   await settle(); await settle();
   const dlg = w.document.querySelector('dialog.rules-wf-modal');
@@ -773,17 +773,18 @@ test('Rules suite workflow confirm and Check now use ACT_FEEDBACK with action ve
   w.reply = new Promise((r) => { answerAdd = r; });
   confirm.click();
   await settle();
-  assert.ok(confirm.classList.contains('is-run'), 'confirm button shows running state');
-  assert.match(confirm.textContent, /Adding/);
+  const setupBtn = () => act(rulesP(w).querySelector('[data-rule="suite-setup"]'), 'suite-wf-setup');
+  assert.ok(setupBtn().classList.contains('is-run'), 'setup button shows running state');
+  assert.match(setupBtn().textContent, /Adding/);
   answerAdd({ ok: false, status: 400, text: () => Promise.resolve('branch protected') });
   await settle(); await settle();
-  assert.equal(confirm.textContent, 'Try again');
-  assert.match(dlg.querySelector('.af-why[role="alert"]').textContent, /branch protected/);
+  assert.equal(setupBtn().textContent, 'Try again');
+  assert.match(rulesP(w).querySelector('[data-rule="suite-setup"] .af-why[role="alert"]').textContent, /branch protected/);
 });
 
-// Bug it catches (E3): after a lost answer on the suite workflow dialog Confirm button, ACT_FEEDBACK left the no-op
-// onclick handler in place, so clicking the re-enabled Confirm button did nothing.
-test('Rules suite workflow confirm button still submits after a lost answer', async () => {
+// Bug it catches (E3): after a lost answer on the suite workflow setup button, ACT_FEEDBACK left the no-op
+// onclick handler in place, so clicking the re-enabled button did nothing.
+test('Rules suite workflow setup button still submits after a lost answer', async () => {
   const d = full();
   d.panels.rules.data.control.suiteMachine = { kind: 'actions', machines: 4 };
   const w = v2({ query: '?tab=rules&group=testing&repo=sample' });
@@ -792,21 +793,22 @@ test('Rules suite workflow confirm button still submits after a lost answer', as
   deliver(w, d);
   await settle(); await settle();
   w.reply = { ok: true, status: 200, text: () => Promise.resolve('name: suite') };
-  act(rulesP(w), 'suite-wf-add').click();
+  act(rulesP(w), 'suite-wf-setup').click();
   await settle(); await settle();
   const dlg = w.document.querySelector('dialog.rules-wf-modal');
   const confirm = dlg.querySelector('[data-act="suite-wf-confirm"]');
   const adds = () => w.posts.filter((x) => x.body?.action === 'suite-workflow-add').length;
+  const setupBtn = () => act(rulesP(w).querySelector('[data-rule="suite-setup"]'), 'suite-wf-setup');
   w.reply = Promise.reject(new w.Error('network lost'));
   confirm.click();
   await settle(); await settle();
-  assert.equal(confirm.disabled, false, 'confirm re-enabled after lost answer');
+  assert.equal(setupBtn().disabled, false, 'setup button re-enabled after lost answer');
   assert.equal(adds(), 1);
-  assert.ok(dlg.querySelector('.af-sum[role="status"]'), 'lost message shown beside confirm');
+  assert.ok(rulesP(w).querySelector('[data-rule="suite-setup"] .af-sum[role="status"]'), 'lost message shown beside setup button');
   w.reply = { ok: false, status: 400, text: () => Promise.resolve('still blocked') };
-  confirm.click();
+  setupBtn().click();
   await settle(); await settle();
-  assert.equal(adds(), 2, 're-clicking confirm after lost answer sends a second request');
+  assert.equal(adds(), 2, 're-clicking setup button after lost answer sends a second request');
 });
 
 // Bug it catches (E1b): Split large issues steppers did not show their new value immediately while pending or failed to

@@ -415,6 +415,11 @@
 .rules-suite { flex-basis: 100%; display: grid; gap: var(--sp-1); }
 .rules-suite-checks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
 .rules-suite-fact { margin: 0; }
+.rules-suite-setup { flex-basis: 100%; display: grid; gap: var(--sp-2); }
+.rules-suite-setup > p { margin: 0; }
+.rules-suite-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--sp-1); }
+.rules-suite-step { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.rules-suite-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .rules-row[data-parent="suite"] { margin-left: 22px; }
 dialog.rules-wf-modal { max-width: 720px; width: min(720px, calc(100vw - 24px)); padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 dialog.rules-wf-modal h3, dialog.rules-wf-modal p { margin: 0; }

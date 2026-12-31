@@ -255,6 +255,7 @@ sa_check() { # [json [no-create]]
   login_ok=$(jq -r .ok <<<"$login_need")
 
   # 3. Workflow file on the default branch
+  local check_pr=0
   exp_ef=$(mktemp) || return 1
   expected=$(sa_workflow_show 2>"$exp_ef") || exp_rc=$?
   exp_err=$(sa_err_line "$(cat "$exp_ef")")
@@ -270,26 +271,27 @@ sa_check() { # [json [no-create]]
       if [ "$(sa_strip_nl "$wf_content")" = "$(sa_strip_nl "$expected")" ]; then
         wf_state=on_default wf_ok=true wf_detail="on $base"
       else
-        wf_state=outdated wf_ok=false wf_detail="older than the template on $base (run conveyor.sh suite-machine workflow add)"
+        check_pr=1 wf_state=outdated wf_ok=false wf_detail="older than the template on $base (run conveyor.sh suite-machine workflow add)"
       fi
     elif sa_is_404 "$wf_out"; then
+      check_pr=1 wf_state=missing wf_ok=false wf_detail="missing on $base (run conveyor.sh suite-machine workflow add)"
+    else
+      wf_state=error wf_ok=false wf_detail="could not check $SA_WF_PATH on $base: $(sa_err_line "$wf_out")"
+    fi
+    if [ "$check_pr" = 1 ]; then
       pr_ef=$(mktemp) || return 1
       pr=$(sa_open_pr "$slug" "$base" 2>"$pr_ef") || pr_rc=$?
       pr_err=$(sa_err_line "$(cat "$pr_ef")")
       rm -f "$pr_ef"
       if [ "$pr_rc" != 0 ]; then
-        wf_state=error wf_ok=false wf_detail="could not list open pull requests on $slug: ${pr_err:-unknown error}"
+        wf_state=error wf_ok=false wf_blob='' wf_detail="could not list open pull requests on $slug: ${pr_err:-unknown error}"
       elif [ -n "$pr" ]; then
         pr_n=$(jq -r '.number' <<<"$pr")
         pr_url=$(jq -r '.html_url // ""' <<<"$pr")
-        wf_state=in_pr wf_ok=false wf_pr=$pr_n
+        wf_state=in_pr wf_ok=false wf_blob='' wf_pr=$pr_n
         [ -z "$pr_url" ] || wf_url=$(jq -cn --arg u "$pr_url" '$u')
         wf_detail="in pull request #$pr_n${pr_url:+ ($pr_url)}"
-      else
-        wf_state=missing wf_ok=false wf_detail="missing on $base (run conveyor.sh suite-machine workflow add)"
       fi
-    else
-      wf_state=error wf_ok=false wf_detail="could not check $SA_WF_PATH on $base: $(sa_err_line "$wf_out")"
     fi
   fi
   n+=("$(jq -cn --argjson ok "$wf_ok" --arg d "$wf_detail" '{need: "Workflow file", ok: $ok, detail: $d}')")

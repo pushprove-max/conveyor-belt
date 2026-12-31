@@ -423,6 +423,11 @@ reads its test slots when a run leases it. To run one suite on this machine with
 from a box, so the suite runs on this machine.
 
 With `conveyor.sh control suite-machine actions [--machines <n>]`, Conveyor runs the release suite on GitHub Actions.
+From the Board (**Rules**, **Testing & checks**, **Release test suite**), an admin can pick **GitHub Actions** and use
+**Set up GitHub Actions** to confirm once: it runs `suite-machine workflow add`, merges the pull request that it
+opened (checking the branch, file, and head commit), and runs the full check to start the test job. Choosing **GitHub
+Actions** alone changes nothing on GitHub. If a step fails or the page closes, the row resumes from that step with
+**Try again** or **Continue setup**.
 At the start of the run, Conveyor runs the GitHub Actions readiness check and verifies that the commit is on GitHub; if
 either fails, the run ends as `not started` with the reason and never moves to another machine. Conveyor dispatches a
 workflow run only when tests must run, so a reused whole pass starts nothing on GitHub and a rerun sends only the

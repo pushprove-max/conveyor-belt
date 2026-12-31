@@ -9,7 +9,7 @@
 // Part of panels/rules.js, which asks for it by name (DASH_APP.use); boot.js loads it before the panels.
 (() => {
   'use strict';
-  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, guarded, fbDirect;
+  let S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, fbDirect;
   const SIZES = ['2x4', '4x8', '8x16', '16x32'];  // the sizes offered; the record's own size is added when it is another
   const DEFAULT_MACHINES = 12;
   const MAX_MACHINES = 256;
@@ -25,8 +25,11 @@
     ['ssh', 'Linux box over ssh', () => 'Any Linux machine the build machine reaches with ssh.'],
   ];
   // The last check: {repo, key (the rule it was for), at, rec (the lines) or error}; OUT: one is under way. An ssh box
-  // picked and not yet saved: draft {repo, target, dir}. WF_ERR: last merge refusal.
-  let LAST = null, OUT = false, DRAFT = null, BUSY = false, WF_ERR = null;
+  // picked and not yet saved: draft {repo, target, dir}. SETUPS: active or failed one-press GitHub Actions setup per repo.
+  let LAST = null, OUT = false, DRAFT = null, BUSY = false;
+  const SETUPS = new Map();
+  const RULE_BLOCK = /protected branch|base branch policy|repository rule|rule violation|required status check|status check.*(required|expected|pending|failed)|review(?:s)? (?:is|are) required|approv(?:al|ing review).*(?:required|needed)|changes requested|merge queue|branch rules|does not allow.*merge|not allowed to merge/i;
+  const DEFAULT_BRANCH_RE = /^(?:on |older than the template on |missing on )([^\s(]+)/;
 
   const isAdmin = () => Boolean(window.DASH_APP && window.DASH_APP.update && window.DASH_APP.update.isAdmin());
   const safeHref = (u) => (typeof u === 'string' && window.DASH_APP.text.issueUrl(u) ? u : null);
@@ -68,8 +71,35 @@
   // last check said, so an open select (Group by) stays open; a changed answer (the login made) is drawn, and so is
   // the end of a retry that a draw happened in (BUSY: that draw showed Check the box off while the retry was out).
   const checkFbKey = (repo) => `rules:${repo}:suite-check`;
-  const mergeFbKey = (repo, pr) => `rules:${repo}:suite-wf-merge:${pr}`;
-  const wfFbKey = (repo, isUpdate) => `rules:${repo}:suite-wf-${isUpdate ? 'update' : 'add'}`;
+  const setupFbKey = (repo) => `rules:${repo}:suite-wf-setup`;
+  function checkReply(r) {
+    const out = (() => { try { return JSON.parse(r.said); } catch { return null; } })();
+    const good = r.ok && out && Array.isArray(out.needs);
+    return { good, rec: good ? out : null, error: good ? '' : r.said, lost: false };
+  }
+  function defaultBranchOf(l) {
+    const needs = l && l.rec && Array.isArray(l.rec.needs) ? l.rec.needs : [];
+    const wfNeed = needs.find((x) => x.need === 'Workflow file');
+    const m = wfNeed ? DEFAULT_BRANCH_RE.exec(text(wfNeed.detail)) : null;
+    return m ? m[1] : null;
+  }
+  function parsePrReply(said) {
+    const m = /pull request #([1-9][0-9]*)(?::\s*(\S+))?/i.exec(text(said));
+    return m ? { pr: Number(m[1]), url: m[2] ? safeHref(m[2]) : null } : { pr: null, url: null };
+  }
+  function mergeReason(said) {
+    const clean = text(said).trim() || 'the merge was refused';
+    const blocked = RULE_BLOCK.test(clean);
+    return { blocked, text: blocked ? `The repository's rules did not let Conveyor merge: ${clean}` : `Not merged: ${clean}` };
+  }
+  function missingPrereqText(actNeed, logNeed) {
+    const actOff = !!actNeed && actNeed.ok === false;
+    const logMiss = !!logNeed && logNeed.ok === false;
+    if (actOff && logMiss) return 'GitHub Actions is off for this repository, and the GitHub login cannot complete these steps.';
+    if (actOff) return 'GitHub Actions is off for this repository. Turn it on in the repository settings on GitHub.';
+    if (logMiss) return `The GitHub login cannot complete these steps${text(logNeed.detail) ? `: ${text(logNeed.detail)}` : '.'}`;
+    return '';
+  }
   function check(c, args, quiet, btn) {
     if (OUT) return;
     const repo = S.d.repo, key = JSON.stringify(rec(c)), was = last(c), before = was ? JSON.stringify([was.rec, was.error]) : null;
@@ -77,10 +107,9 @@
     OUT = true; BUSY = false;
     if (!quiet) draw();
     post('suite-machine-check', args, repo).then((r) => {
-      const out = (() => { try { return JSON.parse(r.said); } catch { return null; } })();
-      const good = r.ok && out && Array.isArray(out.needs);
-      LAST = { repo, key, at: Date.now(), rec: good ? out : null, error: good ? '' : r.said, lost: false };
-      if (good) fb?.ok();
+      const res = checkReply(r);
+      LAST = { repo, key, at: Date.now(), rec: res.rec, error: res.error, lost: false };
+      if (res.good) fb?.ok();
       else fb?.fail({ reason: `The check did not run: ${r.said}` });
     }, () => {
       LAST = { repo, key, at: Date.now(), rec: null, error: 'the host did not answer', lost: true };
@@ -355,50 +384,158 @@
     el.append(row('pushbatch', name, 'cards that land are not pushed one by one: when the run is due, the tests run on main, and the cards are pushed together when they pass',
       seg(name, bOn, bOff), sub, note));
   }
+  function findSetupBtn(repo) {
+    const fk = setupFbKey(repo);
+    const all = document.querySelectorAll('[data-act="suite-wf-setup"]');
+    for (const el of all) if (el.dataset.focus === fk) return el;
+    return null;
+  }
+  function startSetup(c, isUpdate, step, pr, prUrl) {
+    if (!isAdmin() || S.probe) return;
+    const repo = S.d.repo, l = last(c);
+    const wf = l && l.rec && l.rec.workflow && typeof l.rec.workflow === 'object' ? l.rec.workflow : null;
+    const prev = SETUPS.get(repo);
+    SETUPS.set(repo, {
+      active: true,
+      isUpdate: Boolean(isUpdate),
+      step,
+      failedStep: null,
+      running: true,
+      added: step !== 'add',
+      pr: pr || (wf && Number.isInteger(wf.pr) && wf.pr > 0 ? wf.pr : null),
+      prUrl: prUrl || (wf ? safeHref(wf.url) : null),
+      merged: step === 'check',
+      branch: defaultBranchOf(l) || (prev ? prev.branch : null),
+      error: '',
+      branchProtected: false,
+      probeUrl: null,
+      check: l,
+    });
+    draw();
+    runSetupStep(repo, c, step);
+  }
+  function runSetupStep(repo, c, step, chained) {
+    const st = SETUPS.get(repo);
+    if (!st || !isAdmin() || (repo === S.d.repo && S.probe)) {
+      if (st && st.running) { st.running = false; st.step = 'failed'; st.failedStep = step; }
+      if (chained) { OUT = false; window.ACT_FEEDBACK?.clear?.(setupFbKey(repo)); draw(); }
+      return;
+    }
+    const sk = setupFbKey(repo), retry = () => runSetupStep(repo, c, step);
+    st.step = step; st.failedStep = null; st.running = true; st.error = ''; st.branchProtected = false;
+    if (chained) { window.ACT_FEEDBACK?.clear?.(sk); OUT = false; draw(); }
+    const btn = findSetupBtn(repo);
+    const failAt = (s, reason, fb, lost) => {
+      OUT = false;
+      if (SETUPS.get(repo) !== st) { window.ACT_FEEDBACK?.clear?.(sk); draw(); return; }
+      st.running = false; st.step = 'failed'; st.failedStep = s; st.error = reason;
+      if (fb) {
+        if (lost) fb.lost({ msg: reason });
+        else fb.fail({ reason });
+      } else draw();
+    };
+    if (step === 'add') {
+      const fb = fbDirect ? fbDirect(btn, sk, repo, 'rules', st.isUpdate ? 'Updating' : 'Adding', 'Added', retry) : null;
+      OUT = true; draw();
+      post('suite-workflow-add', [], repo).then((r) => {
+        if (SETUPS.get(repo) !== st) { OUT = false; window.ACT_FEEDBACK?.clear?.(sk); draw(); return; }
+        if (!r.ok) { failAt('add', `Not added: ${r.said}`, fb, false); return; }
+        const parsed = parsePrReply(r.said);
+        if (!parsed.pr) {
+          failAt('add', `Could not read the pull request number from Conveyor's reply: ${r.said}`, fb, false);
+          return;
+        }
+        st.added = true; st.pr = parsed.pr;
+        if (parsed.url) st.prUrl = parsed.url;
+        runSetupStep(repo, c, 'merge', true);
+      }, () => failAt('add', 'Not added: the host did not answer.', fb, true));
+      return;
+    }
+    if (step === 'merge') {
+      if (!(Number.isInteger(st.pr) && st.pr > 0)) {
+        failAt('merge', 'Not merged: no open workflow pull request number is available.', null, false);
+        return;
+      }
+      const fb = fbDirect ? fbDirect(btn, sk, repo, 'rules', 'Merging', 'Merged', retry) : null;
+      OUT = true; draw();
+      post('suite-workflow-merge', [String(st.pr)], repo).then((r) => {
+        if (SETUPS.get(repo) !== st) { OUT = false; window.ACT_FEEDBACK?.clear?.(sk); draw(); return; }
+        if (!r.ok) {
+          const info = mergeReason(r.said);
+          st.branchProtected = info.blocked;
+          failAt('merge', info.text, fb, false);
+          return;
+        }
+        st.merged = true; st.error = ''; st.branchProtected = false;
+        runSetupStep(repo, c, 'check', true);
+      }, () => failAt('merge', 'Not merged: the host did not answer.', fb, true));
+      return;
+    }
+    const fb = fbDirect ? fbDirect(btn, sk, repo, 'rules', 'Running test job', 'Ready', retry) : null;
+    OUT = true; BUSY = false; draw();
+    post('suite-machine-check', [], repo).then((r) => {
+      const res = checkReply(r);
+      if (repo === S.d.repo) LAST = { repo, key: JSON.stringify(rec(c)), at: Date.now(), rec: res.rec, error: res.error, lost: false };
+      OUT = false;
+      if (SETUPS.get(repo) !== st) { window.ACT_FEEDBACK?.clear?.(sk); draw(); return; }
+      if (!res.good) { failAt('check', `The check did not run: ${res.error}`, fb, false); return; }
+      st.check = repo === S.d.repo ? LAST : null;
+      st.branch = defaultBranchOf({ rec: res.rec }) || st.branch;
+      const needs = Array.isArray(res.rec.needs) ? res.rec.needs : [];
+      const actNeed = needs.find((x) => x.need === 'Actions enabled');
+      const logNeed = needs.find((x) => x.need === 'GitHub login');
+      const miss = missingPrereqText(actNeed, logNeed);
+      const probe = res.rec.probe && typeof res.rec.probe === 'object' ? res.rec.probe : null;
+      const pState = probe ? probe.state : '';
+      st.probeUrl = probe ? safeHref(probe.url) : null;
+      if (miss) {
+        st.running = false; st.step = 'failed'; st.failedStep = 'check'; st.error = miss;
+        window.ACT_FEEDBACK?.clear?.(sk); draw();
+      } else if (pState === 'passed') {
+        st.running = false; st.step = 'done'; st.failedStep = null; st.error = '';
+        if (fb) fb.ok({ doneText: 'Ready' });
+        draw();
+      } else if (pState === 'running') {
+        st.running = false; st.step = 'check'; st.failedStep = null; st.error = '';
+        window.ACT_FEEDBACK?.clear?.(sk); draw();
+      } else if (pState === 'failed') {
+        const pNeed = needs.find((x) => x.need === 'Probe job');
+        failAt('check', pNeed && text(pNeed.detail) ? text(pNeed.detail) : 'The test job failed.', fb, false);
+      } else {
+        failAt('check', 'The test job did not start.', fb, false);
+      }
+    }, () => {
+      if (repo === S.d.repo) LAST = { repo, key: JSON.stringify(rec(c)), at: Date.now(), rec: null, error: 'the host did not answer', lost: true };
+      failAt('check', 'The check did not run: the host did not answer.', fb, true);
+    });
+  }
   function workflowDialog(c, isUpdate, opener) {
+    if (!isAdmin() || S.probe) return;
     const h = S.ctx.h, repo = S.d.repo;
     const dlg = h('dialog', 'modal-card wide rules-wf-modal');
-    dlg.setAttribute('aria-label', isUpdate ? 'Update the workflow file' : 'Add the workflow file');
+    dlg.setAttribute('aria-label', isUpdate ? 'Update the workflow file' : 'Set up GitHub Actions');
     const head = h('header', 'ct-between');
-    head.append(h('h3', null, isUpdate ? 'Update the workflow file' : 'Add the workflow file'), S.ctx.chip(isUpdate ? 'Update' : 'New file', isUpdate ? 'warn' : 'info'));
-    const intro = h('p', 'row-meta', 'Conveyor filled it with the setup and test commands of this project. It gets no secrets and can only read the code.');
+    head.append(h('h3', null, isUpdate ? 'Update the workflow file' : 'Set up GitHub Actions'), S.ctx.chip(isUpdate ? 'Update' : 'New file', isUpdate ? 'warn' : 'info'));
+    const intro = h('p', 'row-meta', 'This adds the file to your repository through a pull request, merges that pull request, and runs one short test job.');
     const pre = h('pre', 'rules-wf-code', 'Loading workflow file…');
     const err = h('p', 'rules-refused');
     err.setAttribute('role', 'alert');
     err.hidden = true;
     const foot = h('div', 'ct-row-wrap rules-wf-end');
+    let confirmed = false;
     const cancel = button('Cancel', 'btn-quiet', 'suite-wf-cancel', 'Cancel', () => { dlg.close ? dlg.close() : dlg.remove(); });
-    const fk = wfFbKey(repo, isUpdate);
-    const runConfirm = () => {
-      cancel.disabled = true; err.hidden = true;
-      const fb = fbDirect ? fbDirect(confirm, fk, repo, 'rules', isUpdate ? 'Updating' : 'Adding', isUpdate ? 'Updated' : 'Added', runConfirm, () => window.ACT_FEEDBACK?.sync?.(dlg)) : null;
-      if (!fb) confirm.disabled = true;
-      post('suite-workflow-add', [], repo).then((r) => {
-        if (!r.ok) {
-          if (fb) fb.fail({ reason: `Not added: ${r.said}` });
-          else { err.textContent = `Not added: ${r.said}`; err.hidden = false; confirm.disabled = !isAdmin(); }
-          cancel.disabled = false;
-          return;
-        }
-        fb?.ok();
-        dlg.close ? dlg.close() : dlg.remove();
-        check(c, ['--no-create'], false);
-      }, () => {
-        if (fb) fb.lost({ msg: 'Not added: the host did not answer.' });
-        else { err.textContent = 'Not added: the host did not answer'; err.hidden = false; confirm.disabled = !isAdmin(); }
-        cancel.disabled = false;
-      });
-    };
-    const confirm = button(isUpdate ? 'Update the file' : 'Add the file', 'btn-primary', 'suite-wf-confirm', isUpdate ? 'Update the workflow file' : 'Add the workflow file', runConfirm);
-    confirm.dataset.focus = fk;
+    const confirm = button(isUpdate ? 'Update it' : 'Set it up', 'btn-primary', 'suite-wf-confirm', isUpdate ? 'Update it' : 'Set it up', () => {
+      if (!isAdmin() || S.probe) return;
+      confirmed = true;
+      dlg.close ? dlg.close() : dlg.remove();
+      startSetup(c, isUpdate, 'add', null, null);
+    });
     confirm.disabled = true;
     foot.append(cancel, confirm);
     dlg.append(head, intro, pre, err, foot);
     dlg.addEventListener('close', () => {
-      const st = window.ACT_FEEDBACK?.stateOf?.(fk);
-      if (st && st.phase !== 'ok' && st.phase !== 'run') window.ACT_FEEDBACK.clear(fk);
       dlg.remove();
-      if (opener && opener.isConnected && !opener.disabled) S.ctx.focusQuiet(opener);
+      if (!confirmed && opener && opener.isConnected && !opener.disabled) S.ctx.focusQuiet(opener);
     });
     document.body.append(dlg);
     if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
@@ -426,8 +563,181 @@
     el.append(head, ctlBox);
     return el;
   }
+  function setupRow(c, l, admin) {
+    const h = S.ctx.h, repo = S.d.repo, sk = setupFbKey(repo);
+    const needs = Array.isArray(l.rec.needs) ? l.rec.needs : [];
+    const actNeed = needs.find((x) => x.need === 'Actions enabled');
+    const logNeed = needs.find((x) => x.need === 'GitHub login');
+    const miss = missingPrereqText(actNeed, logNeed);
+    const wf = l.rec.workflow && typeof l.rec.workflow === 'object' ? l.rec.workflow : null;
+    const wfState = wf ? wf.state : '';
+    const wfPr = wf && Number.isInteger(wf.pr) && wf.pr > 0 ? wf.pr : null;
+    const wfUrl = wf ? safeHref(wf.url) : null;
+    const probe = l.rec.probe && typeof l.rec.probe === 'object' ? l.rec.probe : null;
+    const pState = probe ? probe.state : '';
+    const pUrl = probe ? safeHref(probe.url) : null;
+    let st = SETUPS.get(repo) || null;
+    const branch = defaultBranchOf(l) || (st && st.branch) || null;
+    const done = wfState === 'on_default' && pState === 'passed' && !miss;
+    const freshCheck = Boolean(st && l !== st.check);
+    if (freshCheck && !st.running && (
+      ((wfState === 'missing' || wfState === 'outdated') && st.failedStep !== 'add')
+      || (st.failedStep === 'merge' && wfState === 'in_pr' && wfPr !== null && st.pr && st.pr !== wfPr)
+    )) {
+      SETUPS.delete(repo);
+      window.ACT_FEEDBACK?.clear?.(sk);
+      st = null;
+    }
+    if (!st && wfState === 'on_default' && pState === 'running' && !miss) {
+      st = {
+        active: true,
+        isUpdate: false,
+        step: 'check',
+        failedStep: null,
+        running: false,
+        added: true,
+        pr: null,
+        prUrl: null,
+        merged: true,
+        branch,
+        error: '',
+        branchProtected: false,
+        probeUrl: pUrl,
+        check: l,
+      };
+      SETUPS.set(repo, st);
+    }
+    if (st) {
+      st.check = l;
+      if (branch) st.branch = branch;
+      if (wfPr && wfUrl && (!st.pr || st.pr === wfPr)) st.prUrl = wfUrl;
+      if (pUrl) st.probeUrl = pUrl;
+      if (st.failedStep === 'merge' && wfState === 'on_default') {
+        st.merged = true; st.step = done ? 'done' : 'check'; st.failedStep = null; st.error = ''; st.branchProtected = false;
+        window.ACT_FEEDBACK?.clear?.(sk);
+      } else if (st.failedStep === 'add' && wfState === 'in_pr' && wfPr !== null) {
+        st.added = true; st.step = 'merge'; st.pr = wfPr; st.prUrl = wfUrl || st.prUrl; st.failedStep = null; st.error = '';
+        window.ACT_FEEDBACK?.clear?.(sk);
+      }
+      if (!st.running && done && st.step !== 'done') {
+        st.step = 'done'; st.failedStep = null; st.error = '';
+        window.ACT_FEEDBACK?.clear?.(sk);
+      }
+    }
+    const show = Boolean(miss) || wfState === 'missing' || wfState === 'outdated' || (wfState === 'in_pr' && wfPr !== null)
+      || (wfState === 'on_default' && (pState === 'not_run' || pState === 'running' || pState === 'failed')) || Boolean(st && st.active);
+    if (!show) return null;
+    const branchLabel = branch || 'the default branch';
+    const isAdded = wfState === 'in_pr' || wfState === 'on_default' || Boolean(st && st.added);
+    const isMerged = wfState === 'on_default' || Boolean(st && st.merged);
+    const isFailedAt = (s) => Boolean(st && st.step === 'failed' && st.failedStep === s);
+    const isRunningAt = (s) => Boolean(st && st.running && st.step === s);
+    const isPr = wfState === 'in_pr' && wfPr !== null;
+    const isOutdated = wfState === 'outdated' && !(st && st.active);
+    const box = h('div', 'rules-suite-setup');
+    const summary = done ? 'GitHub Actions is ready. Release suites run there.'
+      : isOutdated ? "The workflow file is older than Conveyor's."
+        : 'The release suite cannot run on GitHub yet.';
+    box.append(h('p', null, summary));
+    const showSteps = Boolean(st && st.active) || isPr || wfState === 'on_default';
+    if (showSteps) {
+      const ul = h('ul', 'rules-suite-steps');
+      const stepLi = (label, chipText, tone) => {
+        const li = h('li', 'rules-suite-step');
+        li.append(S.ctx.chip(chipText, tone), h('span', null, label));
+        return li;
+      };
+      const prNote = (st && st.pr) || wfPr;
+      ul.append(stepLi(
+        isAdded ? `Workflow file added${prNote ? ` (#${prNote})` : ''}` : 'Add workflow file',
+        isAdded ? 'ok' : isRunningAt('add') ? 'running' : isFailedAt('add') ? 'failed' : 'waiting',
+        isAdded ? 'ok' : isRunningAt('add') ? 'info' : isFailedAt('add') ? 'bad' : 'quiet',
+      ));
+      ul.append(stepLi(
+        isMerged ? `Merged into ${branchLabel}` : `Merge into ${branchLabel}`,
+        isMerged ? 'ok' : isRunningAt('merge') ? 'running' : isFailedAt('merge') ? 'failed' : 'waiting',
+        isMerged ? 'ok' : isRunningAt('merge') ? 'info' : isFailedAt('merge') ? 'bad' : 'quiet',
+      ));
+      const jobTone = pState === 'passed' ? 'ok' : pState === 'running' || isRunningAt('check') ? 'info' : pState === 'failed' || isFailedAt('check') ? 'bad' : 'waiting';
+      const jobLabel = pState === 'passed' ? 'Test job passed' : pState === 'running' ? 'Test job running' : pState === 'failed' ? 'Test job failed' : 'Test job';
+      const jobChip = pState === 'passed' ? 'ok' : pState === 'running' || isRunningAt('check') ? 'running' : pState === 'failed' || isFailedAt('check') ? 'failed' : 'waiting';
+      ul.append(stepLi(jobLabel, jobChip, jobTone === 'waiting' ? 'quiet' : jobTone));
+      box.append(ul);
+    }
+    const acts = h('div', 'rules-suite-acts');
+    const fbActive = Boolean(window.ACT_FEEDBACK?.isActive?.(sk));
+    if (miss) {
+      const no = h('p', 'rules-refused');
+      no.setAttribute('role', 'alert');
+      no.textContent = miss;
+      box.append(no);
+    } else if (!done) {
+      let label = '', onGo = null;
+      if (st && st.running) {
+        label = 'Try again';
+        onGo = () => runSetupStep(repo, c, st.step);
+      } else if (st && st.step === 'failed' && st.failedStep) {
+        label = 'Try again';
+        onGo = () => runSetupStep(repo, c, st.failedStep);
+      } else if (pState === 'running') {
+        label = '';
+      } else if (pState === 'failed' && wfState === 'on_default') {
+        label = 'Try again';
+        onGo = () => startSetup(c, false, 'check', null, null);
+      } else if (isPr) {
+        label = 'Continue setup';
+        onGo = () => startSetup(c, false, 'merge', wfPr, wfUrl);
+      } else if (wfState === 'on_default' && pState === 'not_run') {
+        label = 'Continue setup';
+        onGo = () => startSetup(c, false, 'check', null, null);
+      } else if (wfState === 'outdated') {
+        label = 'Update it';
+        onGo = (b) => workflowDialog(c, true, b);
+      } else if (wfState === 'missing') {
+        label = 'Set it up';
+        onGo = (b) => workflowDialog(c, false, b);
+      }
+      if (label || fbActive) {
+        const b = button(label || 'Set it up', 'btn-primary', 'suite-wf-setup', label || 'Set up GitHub Actions', () => { if (onGo) onGo(b); });
+        b.dataset.focus = sk;
+        b.disabled = !admin || OUT || !!S.probe;
+        if (!admin) b.title = 'Only an admin sets up GitHub Actions for the release suite.';
+        acts.append(b);
+      }
+      if (st && st.step === 'failed' && st.error && !fbActive) {
+        const no = h('p', 'rules-refused');
+        no.setAttribute('role', 'alert');
+        no.textContent = st.error;
+        box.append(no);
+      }
+      const openPrUrl = st && st.branchProtected ? safeHref(st.prUrl || wfUrl) : null;
+      if (openPrUrl) {
+        const a = h('a', 'btn btn-quiet', 'Open pull request');
+        a.href = openPrUrl; a.target = '_blank'; a.rel = 'noopener';
+        acts.append(a);
+      }
+      const openJobUrl = pState === 'failed' ? (pUrl || (st && st.probeUrl)) : null;
+      if (openJobUrl) {
+        const a = h('a', 'btn btn-quiet', 'Open job');
+        a.href = openJobUrl; a.target = '_blank'; a.rel = 'noopener';
+        acts.append(a);
+      }
+    } else if (fbActive) {
+      const b = button('Ready', 'btn-primary', 'suite-wf-setup', 'GitHub Actions is ready', () => {});
+      b.dataset.focus = sk;
+      b.disabled = true;
+      acts.append(b);
+    }
+    if (acts.childNodes.length) box.append(acts);
+    return childRow('suite-setup', 'Set up GitHub Actions', 'Adds the workflow file, merges the pull request, and runs one short test job.', box);
+  }
   function actionsRows(el, c) {
     const h = S.ctx.h, m = rec(c), n = machinesOf(m), l = last(c), admin = isAdmin(), repo = S.d.repo;
+    // 0. One-press setup row (first below the menu while setup is needed or just finished)
+    if (l && l.rec) {
+      const sRow = setupRow(c, l, admin);
+      if (sRow) el.append(sRow);
+    }
     // 1. GitHub machines at once (stepper)
     const mRow = row('suite-machines', 'GitHub machines at once', 'Conveyor splits the test files between them, longest first. Standard Linux machines are free for a public repository. A private one uses its Actions minutes.',
       stepper('GitHub machines at once', String(n),
@@ -436,7 +746,7 @@
         admin && n > 1, admin && n < MAX_MACHINES));
     mRow.dataset.parent = 'suite';
     el.append(mRow);
-    // 2. Workflow file
+    // 2. Workflow file (status chip only; setup actions live in Set up GitHub Actions)
     const wf = l && l.rec && l.rec.workflow && typeof l.rec.workflow === 'object' ? l.rec.workflow : null;
     const wfState = wf ? wf.state : '';
     const wfPr = wf && Number.isInteger(wf.pr) && wf.pr > 0 ? wf.pr : null;
@@ -444,54 +754,15 @@
     if (!l || !l.rec || !wf) {
       wfKids.push(S.ctx.chip(l && !l.rec ? 'Could not check' : 'Not checked', l && !l.rec ? 'bad' : 'quiet'));
     } else if (wfState === 'missing') {
-      const b = button('Add the file', 'btn-primary', 'suite-wf-add', 'Add the workflow file', () => workflowDialog(c, false, b));
-      b.disabled = !admin || !!S.probe;
-      if (!admin) b.title = 'Only an admin adds the release suite workflow file.';
-      wfKids.push(S.ctx.chip('Not in this project', 'warn'), b);
+      wfKids.push(S.ctx.chip('Not in this project', 'warn'));
     } else if (wfState === 'outdated') {
-      const b = button('Update the file', 'btn-primary', 'suite-wf-update', 'Update the workflow file', () => workflowDialog(c, true, b));
-      b.disabled = !admin || !!S.probe;
-      if (!admin) b.title = 'Only an admin updates the release suite workflow file.';
-      wfKids.push(S.ctx.chip('Update ready', 'warn'), b);
+      wfKids.push(S.ctx.chip('Update ready', 'warn'));
     } else if (wfState === 'in_pr' && wfPr !== null) {
-      const mk = mergeFbKey(repo, wfPr);
-      const runMerge = () => {
-        if (!admin || OUT || S.probe) return;
-        OUT = true; WF_ERR = null;
-        const fb = fbDirect ? fbDirect(b, mk, repo, 'rules', 'Merging', 'Merged', runMerge) : null;
-        draw();
-        post('suite-workflow-merge', [String(wfPr)], repo).then((r) => {
-          OUT = false;
-          if (!r.ok) {
-            if (fb) fb.fail({ reason: `Not merged: ${r.said}` });
-            else WF_ERR = { repo, text: r.said };
-            draw(); return;
-          }
-          fb?.ok();
-          check(c, [], false);
-        }, () => {
-          OUT = false;
-          if (fb) fb.lost({ msg: 'Not merged: the host did not answer.' });
-          else WF_ERR = { repo, text: 'the host did not answer' };
-          draw();
-        });
-      };
-      const b = guarded(`suite-wf-merge:${repo}:${wfPr}`, 'spend', `Merge #${wfPr}`, `Click again to merge #${wfPr}`, 'suite-wf-merge', `Merge pull request #${wfPr}`, runMerge);
-      b.classList.add('btn-primary');
-      b.dataset.focus = mk;
-      b.disabled = !admin || OUT || !!S.probe;
-      if (!admin) b.title = 'Only an admin merges the workflow pull request.';
-      wfKids.push(S.ctx.chip(`In pull request #${wfPr}`, 'info'), b);
+      wfKids.push(S.ctx.chip(`In pull request #${wfPr}`, 'info'));
     } else if (wfState === 'on_default') {
       wfKids.push(S.ctx.chip('On main', 'ok'));
     } else {
       wfKids.push(S.ctx.chip('Could not check', 'bad'));
-    }
-    if (WF_ERR && WF_ERR.repo === repo) {
-      const no = h('div', 'rules-refused');
-      no.setAttribute('role', 'alert');
-      no.append(h('span', null, 'Not merged: '), S.ctx.textRows(WF_ERR.text, 'rules-suite-said', 'Copy the reply'));
-      wfKids.push(no);
     }
     el.append(childRow('suite-workflow', 'Workflow file', '.github/workflows/conveyor-suite.yml. It runs only when Conveyor starts it.', ...wfKids));
     // 3. GitHub connection
@@ -539,8 +810,7 @@
     sel.setAttribute('aria-label', 'Release suite runs on');
     const pick = (k) => {
       if (k === shown) return;
-      if (typeof S.armed === 'string' && S.armed.startsWith('suite-wf-merge:')) S.armed = null;
-      WF_ERR = null;
+      if (k !== 'actions') { SETUPS.delete(S.d.repo); window.ACT_FEEDBACK?.clear?.(setupFbKey(S.d.repo)); }
       if (k === 'ssh') { DRAFT = { repo: S.d.repo, target: '', dir: '' }; draw(); return; }
       DRAFT = null;
       if (k === now) { draw(); return; }  // back to the saved choice from an ssh box picked and not saved
@@ -689,7 +959,7 @@
     rulesBuildPrompt(el, c);
   }
   window.DASH_APP.part('rules-suite', function (shared) {
-    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, guarded, fbDirect } = shared);
+    ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, fbDirect } = shared);
     // The suite machine's kinds and its control: the Presets editor's rows and preview.
     return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, TESTSKIPBAD, SOLOBAD, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
       SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };

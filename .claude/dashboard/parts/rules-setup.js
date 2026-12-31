@@ -41,6 +41,7 @@
     fix: 'no row sets it: the card\'s builder repairs review findings unless the record names a seat of its own',
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project', reviewstops: 'a row that sets nothing: why the last 50 cards stopped reviewing',
+    'suite-setup': 'child row of Release suite runs on',
     'suite-machines': 'child row of Release suite runs on',
     'suite-workflow': 'child row of Release suite runs on',
     'suite-connection': 'child row of Release suite runs on',

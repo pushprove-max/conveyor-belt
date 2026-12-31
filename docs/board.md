@@ -3655,17 +3655,32 @@ for the capability comparison table.
      on** is a drop-down menu that picks the machine a release's full suite runs on: **This machine** (the default),
      **GitHub Actions**, **Namespace Devbox** or **Linux box over ssh**. Card test steps stay on the build machine. A
      change saves at once, and Undo puts the last one back. Only an admin changes it, because the release commit goes
-     to that machine. With **GitHub Actions** chosen, three rows show below it:
+     to that machine. Picking **GitHub Actions** adds or merges nothing by itself. With **GitHub Actions** chosen,
+     these rows show below it:
+     - **Set up GitHub Actions** (shown first below the menu while setup is needed, running, or just finished): when
+       the workflow file is not on the default branch, it shows "The release suite cannot run on GitHub yet." with **Set
+       it up**. When the file is older than Conveyor's template, it shows "The workflow file is older than Conveyor's."
+       with **Update it**. Both buttons open a dialog with the file from `suite-machine workflow show` and explain that
+       it adds the file through a pull request, merges that pull request, and runs one short test job. **Cancel**
+       changes nothing. Confirming runs `suite-machine workflow add`, merges the pull request that it opened (with the
+       same checks on branch, file, and head commit), and runs the full check to start the test job, with no second
+       click. The row shows each step (**Workflow file added**, **Merged into <default branch>**, **Test job passed**),
+       progress through the Board's inline feedback, and at the end "GitHub Actions is ready. Release suites run
+       there." When a step fails, the row stops there with the reason and **Try again**, which continues from that step
+       and reuses an open pull request. When the repository's rules block the merge, the reason says so with **Open
+       pull request**. If you close or redraw the page during setup, the row shows the state that the check reads and
+       offers **Continue setup** (starting at the merge for an open pull request, or at the test job after the merge).
+       When Actions is off for the repository or the login cannot run these steps, the row names what is missing in
+       place of the button. Only an admin can press the button; a member sees it off.
      - **GitHub machines at once**: a stepper that sets how many GitHub machines split the test files, longest first.
        Standard Linux machines are free for a public repository; a private one uses its Actions minutes.
-     - **Workflow file**: the status of `.github/workflows/conveyor-suite.yml` on the default branch. It shows **Not in
-       this project** with **Add the file**, **Update ready** with **Update the file** when the file is older than the
-       template, **In pull request #n** with **Merge #n** (admin only, second click; merges only the pull request that
-       `workflow add` opened), or **On main**. **Add the file** and **Update the file** open a dialog with the file
-       from `suite-machine workflow show`. Confirming runs `suite-machine workflow add`. **Cancel** changes nothing.
+     - **Workflow file**: the status of `.github/workflows/conveyor-suite.yml` on the default branch (**Not in this
+       project**, **Update ready**, **In pull request #n**, or **On main**).
      - **GitHub connection**: chips for **Actions on** (or **Actions off**), **Login ready** (or **Login missing**),
        and **Test job passed** (or **Test job running**, or **Test job failed** with **Open job**), beside **Check
        now**. The Board runs a read-only check when it shows GitHub Actions, and **Check now** runs the full check.
+     When everything is already ready on load, **GitHub machines at once**, **Workflow file** (**On main**), and
+     **GitHub connection** show without the setup row.
      On a devbox the row
      shows the Namespace login, the box to use, the size with its CPUs, what happens after a run, the box (its tag, or
      the devbox you named, and when a run last set it up, or "set-up time not kept" until a run has) and its tools.

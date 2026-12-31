@@ -766,7 +766,6 @@
     [/^force$/, ['Queueing', 'Queued']],
     [/^suite-check$/, ['Checking', 'Checked']],
     [/^suite-use-local$/, ['Switching', 'Switched']],
-    [/^suite-wf-merge$/, ['Merging', 'Merged']],
     [/^spine-save$/, ['Saving', 'Saved']],
     [/^(.*-save|quiet-save|price-save|price-add-save|pick-save|preset-save.*|suite-ssh-use|usd-set-.*|reviewsm(ax|in)-set|price-this|preset-overwrite)$/, ['Saving', 'Saved']],
   ];
