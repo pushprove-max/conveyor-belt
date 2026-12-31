@@ -2135,6 +2135,7 @@ To link to one saved plan, use `/?repo=<repo>&plan=<id>#plan/<step>`, for exampl
 `<repo>` is the project name, and `<id>` is the 12-character plan ID shown in the open plan's header. `<step>` is `brief`, `decisions`, `draft` or `file`.
 The Board selects the project and opens the plan at that step after the plan list loads. `brief` selects the plan on **1. Brief & Plans**.
 If the plan has no draft or filing record, a `file` link opens **4. Preflight & File** with its actions off. Draft the plan in **3. Draft & Review** first.
+If you leave that step, its tab goes off, but your browser's Back button returns to it while the same plan is open.
 If you pick another project before the list loads, the Board drops the link.
 If the list cannot load, click **Retry list** and the link opens when the list loads.
 After the link opens, the Board removes the plan ID from the address. To use the link again, open the original link.

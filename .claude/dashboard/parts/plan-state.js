@@ -141,7 +141,7 @@
       s.done = complete[s.stage] && cur !== s.stage;
       if (!plans) s.count = '—';
     }
-    return { steps, ready: Boolean(plans), active: Object.keys(steps).find((k) => steps[k].stage === cur) };
+    return { steps, planId: plan?.id || null, ready: Boolean(plans), active: Object.keys(steps).find((k) => steps[k].stage === cur) };
   }
   function subbarCrumb(h, ctx, plan) {
     const full = window.PLAN_ACTIONS.titleOf(plan);

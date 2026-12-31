@@ -832,6 +832,10 @@
     // With view, the shell goes to Brief too: it would open the selected plan at the step the link asked for.
     ctx.params({ plan: null, ...(to.text ? { view: 'brief' } : {}) });
     if (to.id && to.stage !== 'list') {
+      // This history entry keeps the plan, so Back opens its File step again with no draft (syncPlan() of parts/ct-shell.js).
+      if (to.stage === 'file') {
+        try { window.history.replaceState({ ...window.history.state, planFile: to.id }, '', window.location.href); } catch { /* as params() */ }
+      }
       screen('work', to.id, to.stage);
       return true;
     }

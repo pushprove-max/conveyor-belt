@@ -34,6 +34,12 @@ async function open(query, reply = plans) {
 }
 const step = (w) => $(w, '#subribbon [aria-selected=true]').dataset.sub;
 const param = (w, name) => new URL(w.location.href).searchParams.get(name);
+async function travel(w, way) {
+  const moved = new Promise((r) => w.addEventListener('popstate', r, { once: true }));  // jsdom moves in a later task
+  w.history[way]();
+  await moved;
+  await settle();
+}
 function assertNotice(w, text) {
   const bar = $(w, '#plan-bar');
   assert.equal(bar.hidden, false);
@@ -69,6 +75,34 @@ test('a plan link at file opens the File step of a plan with no draft', async ()
   $(w, '#plan-document').click();
   assert.equal(step(w), 'draft');
   assert.equal($(w, '#plan-file-step').disabled, true, 'the tab is off again once the reader leaves the step');
+});
+
+// Bug it catches: Back to the File step a link opened finds its tab off, stays on Draft & Review and rewrites the entry.
+test('Back returns to the File step a plan link opened for a plan with no draft', async () => {
+  const w = await open(`?repo=b&plan=${PLAN.id}#plan/file`), linkedAt = w.location.href;
+  $(w, '#plan-document').click();
+  assert.equal(step(w), 'draft');
+  await travel(w, 'back');
+  assert.equal(step(w), 'file');
+  assert.equal(w.location.href, linkedAt, 'the entry keeps its address');
+  assert.equal($(w, '#plan-file-preview').dataset.plan, PLAN.id);
+  await travel(w, 'forward');
+  assert.equal(step(w), 'draft', 'Back leaves the later entry in place');
+});
+
+// Bug it catches: Back to another plan's File entry opens the File step of the linked plan, which has no draft.
+test('Back to the File entry of another plan does not open File for the linked plan', async () => {
+  const w = await open(`?repo=b&plan=${PLAN.id}#plan/file`);
+  const switchTo = (id) => { $(w, '#plan-switch').click(); $(w, `#plan-switch-${id}`).click(); };
+  const chip = () => $(w, '.plan-head .plan-id-chip').textContent;
+  switchTo(LINKED.id);
+  $(w, '#plan-file-step').click();
+  assert.deepEqual([chip(), step(w)], [LINKED.id, 'file']);
+  switchTo(PLAN.id);
+  assert.deepEqual([chip(), step(w)], [PLAN.id, 'decisions']);
+  await travel(w, 'back');
+  assert.deepEqual([chip(), step(w)], [PLAN.id, 'decisions']);
+  assert.equal($(w, '#plan-file-preview'), null);
 });
 
 // Bug it catches: a Brief link selects the first active plan, so the later steps open that one.
