@@ -5,6 +5,8 @@
   'use strict';
   // PLAN_SPEC_START of dashboard_server_plans.py: the first message of a plan made from a spec. Steering notes follow it.
   const START = 'Plan from the attached spec. Ask only about the choices that it leaves open.';
+  const firstMessage = (notes) => [START, notes.trim()].filter(Boolean).join('\n\n');
+  const notesMax = () => window.CT_SHELL.PLAN_MESSAGE_MAX - START.length - 2;
   const FILE_TYPES = ['.md', '.markdown', '.txt'];
   const fill = (ctx, el, text) => ctx.text.fill(el, text, '', new Set(), 'why');
   // What the page keeps for the spec of plan id. open: null until the reader folds or opens the preview.
@@ -59,21 +61,28 @@
     load(api, st, true);
     api.paint();
   }
-  // The text of a picked or dropped spec file: {name, bytes, markdown}. Rejects with why the host would refuse it.
-  // most: the server's limit in bytes (specBytes of parts/plan-state.js). With no limit offWhy() keeps the dialog off.
-  async function readFile(file, most) {
-    if (!FILE_TYPES.some((x) => file.name.toLowerCase().endsWith(x))) throw new Error(`${file.name} is not a ${FILE_TYPES.join(', ')} file.`);
-    if (file.size > most) throw new Error(`${file.name} has ${file.size.toLocaleString('en-US')} bytes. A spec can have up to ${most.toLocaleString('en-US')}.`);
+  const hasType = (file, types) => types.some((x) => file.name.toLowerCase().endsWith(x));
+  // The text of a picked or dropped file of types. Rejects with why the host would refuse it.
+  async function readText(file, types) {
+    if (!hasType(file, types)) throw new Error(`${file.name} is not a ${types.join(', ')} file.`);
     const bytes = await file.arrayBuffer();
-    let markdown;
+    let text;
     try {
-      markdown = new window.TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+      text = new window.TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
     } catch {
       throw new Error(`${file.name} is not UTF-8 text.`);
     }
-    if (markdown.includes('\0')) throw new Error(`${file.name} has a NUL byte, so it is not a text file.`);
-    if (!markdown.trim()) throw new Error(`${file.name} is empty.`);
-    return { name: file.name, bytes: file.size, markdown };
+    if (text.includes('\0')) throw new Error(`${file.name} has a NUL byte, so it is not a text file.`);
+    if (!text.trim()) throw new Error(`${file.name} is empty.`);
+    return text;
+  }
+  // A picked or dropped spec file: {name, bytes, markdown}.
+  // most: the server's limit in bytes (specBytes of parts/plan-state.js). With no limit the callers read no file.
+  async function readFile(file, most) {
+    if (hasType(file, FILE_TYPES) && file.size > most) {
+      throw new Error(`${file.name} has ${file.size.toLocaleString('en-US')} bytes. A spec can have up to ${most.toLocaleString('en-US')}.`);
+    }
+    return { name: file.name, bytes: file.size, markdown: await readText(file, FILE_TYPES) };
   }
   // Send act (spec or spec-sync), then read the plans again. dialog: the Update dialog's state, which stays open on a failure.
   async function change(api, act, fields, btn, dialog) {
@@ -321,7 +330,7 @@
     const box = h('div', 'plan-spec-steps'), label = h('label', null, 'Steering notes (optional)'), notes = h('textarea', 'field');
     label.htmlFor = notes.id = 'plan-spec-steer';
     notes.rows = 2;
-    notes.maxLength = window.CT_SHELL.PLAN_MESSAGE_MAX - START.length - 2;
+    notes.maxLength = notesMax();
     notes.placeholder = 'For example, focus on section 4.';
     notes.value = st.steer;
     notes.addEventListener('input', () => { st.steer = notes.value; });
@@ -330,7 +339,7 @@
       title: 'Surface open decisions', opens: 'Opens 2. Decisions', label: 'Surface open decisions →', id: 'plan-spec-surface', cls: 'btn-primary',
       text: 'The planner reads your spec and the code, keeps the settled choices, and asks only about the open ones.',
       off: api.busy && 'You cannot start a run now.',
-      run: () => api.turn([START, st.steer.trim()].filter(Boolean).join('\n\n'), 'Surface open decisions'),
+      run: () => api.turn(firstMessage(st.steer), 'Surface open decisions'),
     }), choice(h, api, {
       title: 'Skip to Draft & issues', opens: 'Opens 3. Draft & Review', label: 'Draft plan & issues →', id: 'plan-spec-draft', cls: 'btn-ok', kind: 'draft',
       text: 'If the spec settles every choice, draft the plan and its GitHub issues now.',
@@ -347,5 +356,5 @@
     return [st?.open ?? null, Boolean(st?.save), r ? [r.asked, r.sha, r.error, r.markdown !== null] : null,
       d ? [d.rev, d.turn, Boolean(d.file), d.reading, d.error, d.saving] : null];
   }
-  window.PLAN_SPEC = { view, nextEl, seeded, snap, readFile };
+  window.PLAN_SPEC = { view, nextEl, seeded, snap, stateOf, FILE_TYPES, hasType, readText, readFile, nameChip, firstMessage, notesMax };
 })();

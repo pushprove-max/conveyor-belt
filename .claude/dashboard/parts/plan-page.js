@@ -63,17 +63,18 @@
       && (!document.hidden || draftOf(view.repo).notifyWhenDone)
       && shownRepos(view).some(running));
   };
-  let paste;
-  function bindPaste(handler) {
-    if (paste) document.removeEventListener('paste', paste);
-    paste = handler;
-    if (paste && inView()) document.addEventListener('paste', paste);
+  // What 1. Brief & Plans takes anywhere on the page, its tabs too, while Plan is in view: listeners by event name.
+  let taken = {};
+  function bindPage(handlers) {
+    for (const [name, fn] of Object.entries(taken)) document.removeEventListener(name, fn);
+    taken = handlers;
+    if (inView()) for (const [name, fn] of Object.entries(taken)) document.addEventListener(name, fn);
   }
   const halt = () => window.PLAN_POLL.halt();
   const tick = () => window.PLAN_POLL.tick(() => view, () => inView() || watchAway(), load);
   // Plan left, or the document hidden: stop unless watchAway() keeps polling. Back in view or watching away again: read now so the timer restarts.
   function seenAgain() {
-    bindPaste(paste);
+    bindPage(taken);
     if (view) followLive(view.repo);
     if (!inView() && !watchAway()) return halt();
     if (window.PLAN_POLL.active()) return;
@@ -228,7 +229,7 @@
   }
   function arm(a) {
     const dr = draftOf(view.repo);
-    const r = readOf(view.repo);
+    const r = readOf(a.repo || view.repo);
     if (dr.busy || r.readOnly || r.failed || view?.missingHost) return;
     a.from = document.activeElement.id;
     dr.armed = a; dr.note = null;
@@ -510,10 +511,15 @@
     const target = id ? view : view.target;
     return window.PLAN_START.plannerEl(h, ctx, dr, seat, id, { role: roleOf('builder', target.d), view: target, select, paint });
   }
-  // Start planning runs the same revision check as confirmed actions.
+  // Start planning runs the same revision check as confirmed actions. With a spec it asks for the confirmation too.
   function start() {
     const dr = draftOf(view.repo), { repo, d, r, problem } = view.target;
-    window.PLAN_START.armStart({ targetRepo: repo, dr, role: roleOf('builder', d), r, problem, paint, confirm });
+    window.PLAN_START.armStart({ targetRepo: repo, dr, role: roleOf('builder', d), r, problem, paint, confirm, arm });
+  }
+  // Save the spec of Import spec as a plan with no run. It is free, so it asks for no confirmation.
+  function saveSpec(btn) {
+    const dr = draftOf(view.repo);
+    send(view.repo, window.PLAN_START.seedAction(dr, view.target.repo), { brief: dr.brief, record: dr.record }, undefined, btn);
   }
   function screen(name, id = null, stage, repo = view.repo) {
     if (name === 'list' && view?.missingHost && view.global && view.hostRepos.includes(view.global)) return view.choose(view.global);
@@ -529,7 +535,7 @@
     followLive(view.repo);
     paint();
     const tab = dr.sections[id] === 'document' ? 'plan-document' : dr.sections[id] === 'file' ? 'plan-file-step' : `plan-stage-${dr.sections[id]}`;
-    view.ctx.focusInto(document.getElementById(id ? tab : dr.source === 'issue' ? 'gh-search' : 'plan-brief'));
+    view.ctx.focusInto(document.getElementById(id ? tab : dr.source === 'issue' ? 'gh-search' : dr.source === 'spec' ? 'plan-import-choose' : 'plan-brief'));
   }
   function reviewDrawer(h, ctx, api) {
     const { dr } = api;
@@ -664,9 +670,10 @@
       runDiscard();
     });
     const { problem, running } = view.target;
-    form.append(window.PLAN_START.el(h, ctx, { saved, workspace: view.el, discard, dr, seat, src: sourceOf(dr), bindPaste,
+    form.append(window.PLAN_START.el(h, ctx, { saved, workspace: view.el, discard, dr, seat, src: sourceOf(dr), bindPage,
       select, projectRepos: view.steering ? view.repos : null, loadIssues: () => { loadIssues(dr, dr.targetRepo); paint(); },
-      problem, blocked: Boolean(problem), running, button, paint, edited, start, refresh: () => redraw(repo) }));
+      problem, blocked: Boolean(problem), running, button, paint, edited, start, saveSpec,
+      read: view.target.r?.list ? view.target.r : readOf(repo), refresh: () => redraw(repo) }));
     if (dr.discardConfirm) form.append(window.PLAN_ACTIONS.discardDialog(h, dr, runDiscard, button, paint, ctx));
     if (running) window.PLAN_LIST.lockRun(form);
     return form;
@@ -759,7 +766,7 @@
     const list = Array.isArray(r.list) ? r.list.map((p) => planSnap(p, true)) : null;
     return { last: dr.last || null, missing: dr.missing || null, listNotice: dr.listNotice || null, source: dr.source || 'prompt',
       record: dr.record || '', startRepo: dr.startRepo || '', discardConfirm: Boolean(dr.discardConfirm), issues: issuesSnap(dr), shots, shotError: dr.shotError || '',
-      prefillSeq: dr.prefillSeq || 0,
+      prefillSeq: dr.prefillSeq || 0, imported: window.PLAN_START?.importSnap(dr) ?? null,
       listFilter: listFilterSnap(dr.list || {}), selected: selected?.id || null, list };
   }
   const rulesSnap = (d, reviewOpen) => (d ? [d.modelSettings?.builder || null, reviewOpen ? (d.modelSettings?.reviewer || null) : null, d.prices || null,
@@ -860,7 +867,7 @@
     const savedFocus = patch.captureFocus(el);
     const restoreIssues = window.PLAN_FILE.hold(el), restoreActivity = patch.holdActivity(el), restoreDrawer = patch.holdDrawer(el);
     const savedScroll = window.DASH_APP.holdScroll?.();
-    bindPaste(null);
+    bindPage({});
     inPaint = true;
     try {
       window.PLAN_ACTIONS?.syncFilingFb?.(repo, plan, dr, () => redrawFb(repo));
@@ -926,7 +933,7 @@
     const { repo, d, drawnRepos: drawn, drawnLocalPicker } = view;
     if (!d) {
       window.DASH_APP.planTabs?.(null);
-      bindPaste(null);
+      bindPage({});
       const why = ctx.askRules(repo, Boolean(choice));
       const items = [ctx.state(why ? 'error' : 'loading', why ? 'Could not read plans' : 'Reading plans…', why || '')];
       if (view.localPicker) items.unshift(window.PLAN_LIST.picker(ctx.h, view, select));

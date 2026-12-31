@@ -114,7 +114,7 @@
         spinner.setAttribute('aria-hidden', 'true');
         sec.classList.add('plan-starting');
         sec.setAttribute('role', 'status');
-        row.append(spinner, h('strong', 'plan-title', 'Starting plan…'));
+        row.append(spinner, h('strong', 'plan-title', dr.waitSaved ? 'Opening plan…' : 'Starting plan…'));
         const preview = briefPreview(dr.waitBrief, BRIEF_PREVIEW_MAX, ctx.text);
         if (preview) sec.append(ctx.text.fill(h('p', 'board-from plan-start-brief'), preview, '', new Set(), 'reason'));
         return sec;
@@ -213,7 +213,7 @@
     const actions = h('div', 'plan-bar-row');
     actions.append(api.button(h, 'Cancel', 'btn', 'plan-cancel', false, api.disarm),
       api.button(h, file || a.act === 'update-issue' ? 'Confirm action' : 'Confirm and run', 'btn btn-primary', 'plan-confirm', false, api.confirm));
-    dialog.append(head, fill('small', null, plan ? `${repo} · ${titleOf(plan)}` : repo), detail, actions);
+    dialog.append(head, fill('small', null, plan ? `${repo} · ${titleOf(plan)}` : a.repo || repo), detail, actions);
     return dialog;
   }
   const issueNumber = (url) => /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/issues\/([1-9]\d*)$/.exec(url)?.[1];
@@ -412,6 +412,7 @@
     resend: ['Asking', 'Asked'],
     repair: ['Starting fix', 'Fix started'],
     choice: ['Saving', 'Saved'],
+    seed: ['Saving', 'Saved'],
     spec: ['Updating', 'Updated'],
     'spec-sync': ['Syncing', 'Synced'],
   };
@@ -711,6 +712,7 @@
     bindDismiss(dialog, close);
     const parts = [];
     if (info.hasBrief || info.hasIdea) parts.push('the plan brief');
+    parts.push(...CT().planImportHeld(dr));
     if (info.hasIssue) parts.push(`issue ${dr.record}`);
     if (info.shotCount) parts.push(`${info.shotCount} screenshot${info.shotCount === 1 ? '' : 's'}`);
     const what = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0] || 'this draft';

@@ -154,8 +154,9 @@ const SEEDED = { id: LINKED.id, title: 'Auth redesign', planRev: 1, planusd: 5, 
   reason: null, spent: 0, spec: BARE, decisions: [], batch: null, saved: saved() };
 // The Board open on plan, a host that keeps it (w.host.plan) and the text of its spec (w.host.text). w.host.spec, when
 // set, answers a read of the spec; w.host.post answers a POST, which w.sent keeps.
-async function openSpec(plan, access = 'write') {
-  const w = v2({ query: `?repo=b&plan=${plan.id}#plan/decisions` }), { fetch } = w;
+const openSpec = (plan, access) => openHost(`?repo=b&plan=${plan.id}#plan/decisions`, plan, access);
+async function openHost(query, plan, access = 'write') {
+  const w = v2({ query }), { fetch } = w;
   w.TextDecoder = TextDecoder;  // jsdom has none
   w.host = { plan, text: '## Settled choices\n\nUse **passkeys**.\n', reads: 0 };
   w.sent = [];
@@ -184,12 +185,15 @@ const respec = (w, spec = NEXT) => () => {
   return [200, { plan: LINKED.id, rev: 2, changed: true, message: 'Spec updated · rev 2' }];
 };
 const file = (w, name, parts) => new w.File(parts, name);
-async function drop(w, ...files) {
+// Whether the page took the drop of files on the element at sel.
+async function dropOn(w, sel, ...files) {
   const e = new w.Event('drop', { bubbles: true, cancelable: true });
   e.dataTransfer = { files };
-  $(w, '#plan-spec-dialog').dispatchEvent(e);
+  $(w, sel).dispatchEvent(e);
   await settle(); await settle();
+  return e.defaultPrevented;
 }
+const drop = (w, ...files) => dropOn(w, $(w, '#plan-spec-dialog') ? '#plan-spec-dialog' : '.saved-card', ...files);
 const chips = (w) => Array.from(w.document.querySelectorAll('.plan-spec-head .chip')).map((x) => x.textContent);
 
 // Bug it catches: a failed read looks like an empty spec, or Retry shows the old failure again.
@@ -478,4 +482,197 @@ test('Draft plan & issues is off until the host says the choices are settled', a
   const w = await openSpec({ ...SEEDED, saved: saved({ decision: false }) });
   assert.equal($(w, '#plan-spec-draft').disabled, true);
   assert.equal($(w, '#plan-spec-surface').disabled, false);
+});
+
+// ---- Import spec on 1. Brief & Plans ----
+const openBrief = (plan = SEEDED) => openHost('?repo=b#plan/brief', plan);
+const SPEC_TEXT = '\uFEFF```\n# Not this\n```\n\n# Auth *redesign* #\n\nUse **passkeys**.\n';
+const specFile = (w) => file(w, 'auth.md', [SPEC_TEXT]);
+const png = (w) => new w.File(['p'], 'shot.png', { type: 'image/png' });
+const source = (w) => $(w, '[aria-label="New plan source"] [aria-pressed=true]').textContent;
+const off = (w) => ['seed', 'start'].map((id) => $(w, `#plan-${id}`).disabled);
+function type(w, id, text) {
+  $(w, id).value = text;
+  $(w, id).dispatchEvent(new w.Event('input', { bubbles: true }));
+}
+async function choose(w, id, ...files) {
+  Object.defineProperty($(w, id), 'files', { value: files });
+  $(w, id).dispatchEvent(new w.Event('change'));
+  await settle(); await settle();
+}
+// The host's side of a seed: planseed() saves a plan at revision 1, and a launch gives it run 1.
+const seeds = (w, run) => () => {
+  w.host.plan = { ...SEEDED, id: 'cccccccccccc', ...(run ? { state: 'running', run: 1, live: { kind: 'chat', run: 1, alive: true, startedAt: PLAN.updated } } : {}) };
+  return run ? [202, { plan: 'cccccccccccc', run: 1, repo: 'b', url: '/' }] : [201, { plan: 'cccccccccccc', rev: 1, repo: 'b', url: '/' }];
+};
+
+// Bug it catches: a chosen spec shows no preview or facts, its title is a heading of a code block, or the tab loses the New idea brief.
+test('Import spec previews a chosen file and prefills its title from the H1', async () => {
+  const w = await openBrief();
+  assert.deepEqual(Array.from(w.document.querySelectorAll('[aria-label="New plan source"] button'), (b) => b.textContent),
+    ['New idea', 'Import spec', 'Load GitHub issue']);
+  type(w, '#plan-brief', 'My idea');
+  await click(w, '#plan-src-spec');
+  assert.equal($(w, '#plan-import-spec-file').accept, '.md,.markdown,.txt');
+  assert.match($(w, '.plan-spec-drop').textContent, /up to 1,000 bytes/);
+  assert.deepEqual(off(w), [true, true]);
+  await choose(w, '#plan-import-spec-file', specFile(w));
+  assert.match($(w, '.plan-spec-head').textContent, /auth\.md.*62 B · 7 lines/);
+  assert.equal($(w, '.plan-spec-body strong').textContent, 'passkeys');
+  assert.equal($(w, '#plan-import-title').value, 'Auth *redesign*');
+  assert.deepEqual(off(w), [false, false]);
+  await click(w, '#plan-src-prompt');
+  assert.equal($(w, '#plan-brief').value, 'My idea');
+  await click(w, '#plan-src-spec');
+  assert.equal($(w, '#plan-import-title').value, 'Auth *redesign*', 'the import stays too');
+});
+
+// Bug it catches: a Markdown file dropped outside the composer opens in the browser, or the drop loses its mockup or image.
+test('a drop of a spec on the saved plans opens Import spec with its mockup and screenshot', async () => {
+  const w = await openBrief();
+  await drop(w, png(w));
+  assert.equal(source(w), 'New idea', 'an image alone is a screenshot');
+  assert.equal(w.document.querySelectorAll('.plan-thumb').length, 1);
+  await drop(w, file(w, 'plan.markdown', ['No heading\n']), file(w, 'look.html', ['<p>Look</p>']), png(w));
+  assert.equal(source(w), 'Import spec');
+  assert.match($(w, '.plan-spec-head').textContent, /plan\.markdown.*Mockup: look\.html/);
+  assert.equal($(w, '#plan-import-title').value, 'plan', 'with no H1 the title is the file name');
+  assert.equal(w.document.querySelectorAll('.plan-thumb').length, 2);
+});
+
+// Bugs it catches: a drop on the step tabs, outside the Plan panel, opens the file in the browser, or Brief still takes
+// drops after the user left it.
+test('a drop of a spec on the Brief & Plans tab opens Import spec, and one on another step does not', async () => {
+  const w = await openBrief();
+  await dropOn(w, '#subribbon [data-sub=brief]', specFile(w));
+  assert.equal(source(w), 'Import spec');
+  assert.equal($(w, '#plan-import-title').value, 'Auth *redesign*');
+  await click(w, '#plan-import-clear');
+  await click(w, '#subribbon [data-sub=decisions]');
+  assert.equal(await dropOn(w, '#subribbon [data-sub=brief]', specFile(w)), false);
+  await click(w, '#subribbon [data-sub=brief]');
+  assert.equal($(w, '#plan-import-title'), null);
+});
+
+// Bug it catches: the title comes from a line that the preview draws as text, not as a heading, or keeps closing hashes.
+test('the title prefill takes the same H1 as the preview', async () => {
+  const w = await openBrief();
+  await drop(w, file(w, 'a.md', ['    # Indented code\n\n# Roadmap ##   \n']));
+  assert.equal($(w, '#plan-import-title').value, 'Roadmap');
+  assert.equal($(w, '.plan-spec-body .plan-md-h').textContent, 'Roadmap');
+});
+
+// Bug it catches: a plan saved from another tab redraws the form and drops the keyboard focus from the preview.
+test('the spec preview keeps the focus when the plan list changes', async () => {
+  const w = await openBrief();
+  await drop(w, specFile(w));
+  const before = $(w, '.plan-spec-body');
+  before.focus();
+  w.host.plan = { ...SEEDED, title: 'Renamed in another tab', planRev: 2 };
+  advance(w, 30000); await settle(); await settle();
+  assert.equal(before.isConnected, false, 'the form was drawn again');
+  assert.equal(w.document.activeElement, $(w, '.plan-spec-body'));
+});
+
+// Bug it catches: a file the host refuses can be sent, or its refusal gives no reason.
+test('Import spec refuses a file that is no Markdown text the host takes', async () => {
+  const w = await openBrief();
+  await click(w, '#plan-src-spec');
+  for (const [name, part, why] of [
+    ['a.pdf', 'x', /a\.pdf is not a \.md/],
+    ['a.md', 'x'.repeat(MOST + 1), /a\.md has 1,001 bytes\. A spec can have up to 1,000\./],
+    ['a.txt', new Uint8Array([0xff, 0xfe]), /a\.txt is not UTF-8 text/],
+  ]) {
+    await drop(w, file(w, name, [part]));
+    assert.match($(w, '.plan-spec-drop [role=alert]').textContent, why);
+    assert.deepEqual(off(w), [true, true]);
+  }
+  await drop(w, file(w, 'a.txt', ['x'.repeat(MOST)]));
+  assert.deepEqual(off(w), [false, false]);
+});
+
+// Bug it catches: Save asks to confirm, starts a paid run, sends the first title, or loses the notes that no run read.
+test('Save to plans sends the spec with no confirmation and opens the plan with the notes', async () => {
+  const w = await openBrief();
+  await drop(w, specFile(w), file(w, 'look.html', ['<p>Look</p>']));
+  for (const bad of [' ', 'x'.repeat(81)]) {
+    type(w, '#plan-import-title', bad);
+    assert.deepEqual(off(w), [true, true]);
+    assert.match($(w, '#plan-start-error').textContent, /1 to 80 characters/);
+  }
+  type(w, '#plan-import-title', ' Passkeys ');
+  type(w, '#plan-import-notes', 'Focus on section 4.');
+  w.host.post = seeds(w);
+  await click(w, '#plan-seed');
+  assert.deepEqual(w.sent, [{ url: 'api/plans/seed', body: { repo: 'b', title: 'Passkeys',
+    spec: { name: 'auth.md', markdown: SPEC_TEXT }, mockup: { name: 'look.html', html: '<p>Look</p>' } } }]);
+  assert.equal(step(w), 'decisions');
+  assert.equal($(w, '.plan-head .plan-id-chip').textContent, 'cccccccccccc');
+  assert.match($(w, '#plan-bar').textContent, /Saved auth\.md as plan cccccccccccc\. No run started\./);
+  assert.equal($(w, '#plan-spec-steer').value, 'Focus on section 4.');
+  await click(w, '#plan-back');
+  assert.equal($(w, '.plan-import-title'), null, 'the saved import leaves the composer');
+});
+
+// Bug it catches: the paid run starts with no confirmation, or its seed has no launch, seat or notes.
+test('Start planning confirms, then seeds the plan with its first run', async () => {
+  const w = await openBrief();
+  await drop(w, specFile(w));
+  type(w, '#plan-import-notes', 'Focus on section 4.');
+  assert.match($(w, '#plan-start').textContent, /Start planning → Paid run/);
+  w.host.post = seeds(w, true);
+  await click(w, '#plan-start');
+  assert.equal(w.sent.length, 0);
+  assert.match($(w, '.plan-confirm').textContent, /Import auth\.md and start planning on claude/);
+  await click(w, '#plan-cancel');
+  assert.equal($(w, '#plan-import-notes').value, 'Focus on section 4.', 'Cancel keeps the import');
+  await click(w, '#plan-start');
+  await click(w, '#plan-confirm');
+  assert.equal(w.sent.length, 1);
+  const { url, body } = w.sent[0];
+  assert.equal(url, 'api/plans/seed');
+  assert.equal(body.launch, 'step');
+  assert.ok(body.seat.cli && body.seat.model && body.seat.effort);
+  assert.match(body.message, /^Plan from the attached spec\..*\n\nFocus on section 4\.$/);
+  assert.equal($(w, '.plan-head .plan-id-chip').textContent, 'cccccccccccc');
+  assert.match($(w, '#plan-bar').textContent, /Started plan cccccccccccc, run 1\./);
+});
+
+// Bug it catches: a file still being read comes back after Clear, or Remove mockup drops the spec too.
+test('Remove mockup keeps the spec, and Clear drops a file that is still being read', async () => {
+  const w = await openBrief();
+  await drop(w, specFile(w));
+  await choose(w, '#plan-import-mockup-file', file(w, 'look.html', ['<p>Look</p>']));
+  await click(w, '#plan-import-unmock');
+  assert.doesNotMatch($(w, '.plan-spec-head').textContent, /look\.html/);
+  assert.deepEqual(off(w), [false, false]);
+  let give;
+  const text = new TextEncoder().encode('<p>Late</p>');
+  await drop(w, { name: 'late.html', type: 'text/html', size: text.length, arrayBuffer: () => new Promise((done) => { give = () => done(text); }) });
+  assert.deepEqual(off(w), [true, true], 'nothing is sent without the mockup that is on its way');
+  await click(w, '#plan-import-clear');
+  give();
+  await settle(); await settle();
+  assert.equal($(w, '.plan-spec'), null);
+  assert.deepEqual(off(w), [true, true]);
+});
+
+// Bug it catches: a reply that never came drops the import, or says that the host refused it.
+test('Save keeps the import after a lost reply and says to check Saved plans', async () => {
+  const w = await openBrief();
+  await drop(w, specFile(w));
+  w.host.post = () => [502, 'the host did not answer'];
+  await click(w, '#plan-seed');
+  assert.match($(w, '#plan-bar').textContent, /unknown.*Check Saved plans before you retry\./);
+  assert.equal($(w, '#plan-import-title').value, 'Auth *redesign*');
+  assert.deepEqual(off(w), [false, false]);
+});
+
+// Bug it catches: a seeded plan reads as Decisions 0/0 on its card, or a plan with decisions still reads as imported.
+test('a saved plan made from a spec shows Spec imported with its file and size', async () => {
+  const w = await openBrief();
+  assert.match($(w, '.saved-card-meta').textContent, /Spec imported.*spec: auth-redesign-spec\.md \(18\.4 KiB\)/);
+  const later = await openBrief({ ...SEEDED, decisions: [{ id: 'D-01', title: 'Store', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }] });
+  assert.match($(later, '.saved-card-meta').textContent, /Decisions 1\/1/);
+  assert.doesNotMatch($(later, '.saved-card-meta').textContent, /Spec imported/);
 });

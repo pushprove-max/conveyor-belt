@@ -2070,7 +2070,7 @@ On wider screens it returns to the state it had before you opened **Plan**.
 ## Plan page
 
 **Plan** opens on **1. Brief & Plans**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, click the project name in the heading to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
-To the right of **Start a Plan**, choose **New idea** or **Load GitHub issue**.
+To the right of **Start a Plan**, choose **New idea**, **Import spec** or **Load GitHub issue**.
 When you see all projects, use the project menu beside these buttons to choose where to start the plan.
 If you have saved plans, click **Start a Plan** to fold or reopen the form.
 The highlighted card shows which plan the steps open.
@@ -2083,8 +2083,8 @@ the list shows **No active plans yet** and offers **View Archived** when archive
 and **Trash** lists show **No archived plans** and **Trash is empty**.
 
 Each card shows the project beside the plan name. Below the name and description, you can see the CLI and model,
-total spend and budget cap, stage (**Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**) and time of the last change. The card also shows the issue number
-and screenshot count when present. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
+total spend and budget cap, stage (**Spec imported**, **Decisions 0/3**, **Decisions 3/3**, **Draft ready**, **Preflight passed**, **Filed**, **Running**, **Archived** or **Trash**) and time of the last change. The card also shows the issue number
+and screenshot count when present. A plan with an attached spec also shows the spec's file name and size. A plan with no name shows the drafted plan heading, the first line of the brief, or **Plan** and the id.
 Click **Open →** to read **2. Decisions** for free. **1. Brief & Plans** keeps your search and filter. On a phone or touch screen, a card's buttons are larger, and on a narrow screen they wrap onto more lines.
 If the plan disappears, the Board takes you back to the list. Your unsent text stays with that plan.
 
@@ -2114,8 +2114,8 @@ In **Trash**, click **Restore** to return the plan to its previous list.
 When **Trash** holds plans, a note reminds you that **Trash** does not auto-expire, and **Empty Trash** opens a confirmation dialog with the number of plans to delete permanently. Only admins can empty **Trash**.
 Saved-plan buttons (**Rename**, **Duplicate**, **Move to…**, **Archive**, **Unarchive**, **Delete**, **Restore**, **Delete forever**, **Empty Trash**, **Edit limit**, and **Save draft**) show a ring and their action word while the request runs. When a dialog closes or a row leaves on success, the result, **Undo** (for **Archive** and **Delete**), and any server reply stay in the toast. On failure, the dialog stays open with your entered values and shows the reason beside the button.
 
-Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue. **Discard draft** stays off while the brief, issue choice and screenshots are empty.
-When you have text or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
+Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue. **Discard draft** stays off while the brief, imported files, steering notes, issue choice and screenshots are empty.
+When you have text, imported files or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
 If the read fails, click **Retry list**.
 If one automatic check times out or the host is busy, the Board marks the last list as stale.
 You can still change plans. If the next check also fails, you can only read plans or click **Stop** until a check succeeds.
@@ -2146,6 +2146,24 @@ If the link cannot open the plan, **1. Brief & Plans** shows an amber **Not open
 - `The plan ID in this link is not valid.` Use the 12-character ID, with only digits and the lowercase letters `a` to `f`.
 - `The project <repo> in this link is not on this Board.` Check the project name, or open the link on the Board that has the project.
 
+To make a plan from a Markdown spec, choose **Import spec** and click **Choose .md spec file**. You can pick a `.md`, `.markdown` or `.txt` file.
+You can also drop a `.md` or `.markdown` file anywhere on **1. Brief & Plans**. The Board then opens **Import spec** for you.
+The file must be UTF-8 text. The drop area shows the size limit. If the Board refuses a file, it shows the reason there.
+
+- **Plan title** starts with the first `#` heading of the spec, or with the file name when there is no such heading. You can change it. Enter 1 to 80 characters on one line.
+- The preview under the title shows the spec as formatted Markdown.
+- **+ Attach .html mockup** adds a starting mockup. You can also drop an `.html` file while **Import spec** is open. **Remove mockup** removes only the mockup.
+- **Steering notes** tell the planner what to focus on. You can leave them empty.
+- **Clear** removes the spec and the mockup. It keeps your steering notes and screenshots.
+
+Images that you drop or paste are added as screenshots.
+
+- **Save to plans ($0)** saves the spec as a plan and opens it. No run starts, so the Board does not ask you to confirm. Your steering notes move to the open plan, ready for its first run. Reloading the page clears them.
+- **Start planning →** is a paid run and asks you to confirm. The Board saves the plan, then the planner reads the spec and your notes and asks about the open choices.
+
+If the first run cannot start, the message gives the ID of the saved plan. Open that plan to start it, so that you do not import the spec twice.
+If the Board loses the reply, check **Saved Plans** before you try again.
+
 A plan with an attached spec shows a **Source spec** card in **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**.
 The card gives the file name, the size, the first 8 characters of the file's SHA-256 hash and the newest mockup, if there is one.
 
@@ -2165,7 +2183,7 @@ After a change, the Board reads the plans again and refreshes an open preview.
 The card shows **Draft outdated** or **Review stale** when the draft or review no longer matches the plan.
 If the spec is the reason, a banner above the card says so. When the draft is outdated, click **Re-draft plan & issues** in the banner to use the new spec.
 
-A plan made from a spec with `conveyor.sh plan seed` has no run and no decisions at first. Its title row shows the revision and **Spec imported**. **2. Decisions** opens with the preview shown and two ways to continue.
+A plan made with **Save to plans ($0)** or `conveyor.sh plan seed` has no run and no decisions at first. Its title row shows the revision and **Spec imported**. **2. Decisions** opens with the preview shown and two ways to continue.
 You can type **Steering notes** first. The Board sends them with the run you choose.
 
 - **Surface open decisions →** asks the planner for decisions only on the choices that the spec leaves open.
@@ -2230,7 +2248,7 @@ Enter any changes in **Refinement notes**, then click **Refine #3341 →** (for 
 The plan brief or notes can have up to 20,000 characters including the source line.
 
 On **1. Brief & Plans**, click **+ Attach image** to add a screenshot to the plan brief.
-You can also drop screenshots on the form or paste them anywhere on **1. Brief & Plans** with **⌘V** or **Ctrl+V**.
+You can also drop screenshots or paste them anywhere on **1. Brief & Plans** with **⌘V** or **Ctrl+V**.
 You can attach up to eight PNG, JPEG or WebP images of up to 5 MiB each. Click a thumbnail to enlarge it.
 Click **×** to remove it. **1. Brief & Plans** keeps the draft. **Discard draft** clears the plan brief and images after you confirm, and keeps your Planner choice and loaded issues.
 

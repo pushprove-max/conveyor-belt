@@ -497,6 +497,8 @@
     if (rec.filing?.state === 'done' || planSaved(rec).filed) return { text: 'Filed', tone: 'ok' };
     if (window.PLAN_FILE?.currentPreflight?.(rec, o.pre)?.ok === true) return { text: 'Preflight passed', tone: 'ok' };
     if (Array.isArray(rec.batch) && rec.batch.length > 0 && rec.batchFresh !== false) return { text: 'Draft ready', tone: 'ok' };
+    const { list, bad } = window.PLAN_DEC.decisionsOf(rec);
+    if (rec.spec && !list.length && !bad && !rec.batch && !rec.filing) return { text: 'Spec imported', tone: 'info' };
     return planDecisionBadge(rec);
   }
   // The settled spend of plan plus live in-flight planner spend, or null when settled spend is not priced.
@@ -570,15 +572,33 @@
     const hasIdea = typeof dr?.idea === 'string' && dr.idea.trim().length > 0;
     const hasIssue = typeof dr?.record === 'string' && dr.record.trim().length > 0;
     const shotCount = Array.isArray(dr?.shots) ? dr.shots.length : 0;
-    return { hasBrief, hasIdea, hasIssue, shotCount, hasDraft: hasBrief || hasIdea || hasIssue || shotCount > 0, needsConfirm: hasBrief || hasIdea || shotCount > 0 };
+    const needsConfirm = hasBrief || hasIdea || shotCount > 0 || planImportHeld(dr).length > 0;
+    return { hasBrief, hasIdea, hasIssue, shotCount, hasDraft: needsConfirm || hasIssue, needsConfirm };
+  }
+  // What Import spec of draft dr holds, in words.
+  function planImportHeld(dr) {
+    const { spec, mockup, notes } = obj(dr?.imported) || {};
+    return [spec?.file && 'the imported spec', mockup?.file && 'the mockup', notes?.trim() && 'the steering notes'].filter(Boolean);
+  }
+  // Whether title is one the host takes for a plan (plannameread() of conveyor/lib/planrename.sh).
+  function planTitleOk(title) {
+    const n = Array.from(title.trim()).length;
+    return n >= 1 && n <= 80 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(title);
+  }
+  function planImportGate({ spec, title } = {}) {
+    if (!spec?.file) return { disabled: true, reason: 'spec', title: 'Choose a spec file first.' };
+    if (!planTitleOk(title)) return { disabled: true, reason: 'title', title: 'Enter a plan title of 1 to 80 characters on one line.' };
+    return { disabled: false, reason: '', title: '' };
   }
   function planStartGate(dr, opts) {
     const { selected, blocked, running, needProject, project } = obj(opts) || {};
     const d = obj(dr) || {}, issue = d.source === 'issue';
-    const reading = Array.isArray(d.shots) && d.shots.some((shot) => !shot?.src);
+    const files = d.source === 'spec' ? d.imported : null;
+    const reading = Array.isArray(d.shots) && d.shots.some((shot) => !shot?.src) || files?.spec.reading || files?.mockup.reading;
     if (running) return { disabled: true, reason: 'running', title: 'This plan is running.' };
     if (blocked || d.busy || reading) return { disabled: true, reason: 'blocked', title: '' };
     if (needProject && !project) return { disabled: true, reason: 'project', title: 'Choose a project before starting.' };
+    if (d.source === 'spec') return planImportGate(d.imported || undefined);
     if (!issue && !planDraftState(d).hasBrief) return { disabled: true, reason: 'brief', title: 'Write a plan brief before starting.' };
     if (issue && !selected) return { disabled: true, reason: 'issue', title: 'Pick a GitHub issue before starting.' };
     return { disabled: false, reason: '', title: '' };
@@ -589,7 +609,7 @@
     return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : text;
   }
   // A GitHub issue adds its number before the brief. A new idea needs only the brief.
-  const PLAN_SOURCES = Object.freeze([['prompt', 'New idea', null], ['issue', 'GitHub issue', 'open issue']]);
+  const PLAN_SOURCES = Object.freeze([['prompt', 'New idea', null], ['spec', 'Import spec', null], ['issue', 'GitHub issue', 'open issue']]);
   // The model family of seat ({cli, model}), by the rule of the mockup's M539-549: by its model's name (claude, gpt,
   // gemini, and the OpenCode families of the mockup's model list: deepseek, qwen), else by its CLI's own models
   // (Claude's, Codex's); 'unknown' for any other.
@@ -967,6 +987,6 @@
   }
   window.CT_SHELL = { singlePanels, pageTitle, DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shouldAutoOpenTerm, termCapability, termRefreshDue, termWaiting, termKeepOpen, termOpenParams, termFrameSrc, termOpenMessage, shownPanels, healthTab, testsParts, landing, tileHref, badges, healthCounts, healthSaid, subFigures, droppedCount: heals?.droppedCount, weekly, weeklyGuard, projectAct, steered,
     needsCount, navLeft, navOverflow, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, autopilotOf, autopilotLabel, autopilotLog, rulingProvenance, keywordsAfter, canUndoAuto, safeControls, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections, auditRegistry: heals?.auditRegistry, auditSummary: heals?.auditSummary, auditKeys,
-    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planRunResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
+    destByKey, dockMove, planSaved, PLAN_SOURCES, planFamily, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planDraftBody, planStartLeft, planEmptyState, planDraftState, planImportHeld, planStartGate, planShortTitle, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planResumable, planRunResumable, planStopRound, planStops, planBusy, planCopyReady, planCopyName, planShowLocalPicker, planSameSeat,
     planDeadRun, planRetryOnly, planDraftInFlight, planRunLabel, planRunTime, planActivitySummary, planActivityItems, planReviewState, planCompletedRuns, planRecords, planProject, planInView, planStageBadge, planSpendAmount, planCardMeta, planIssueCount, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts, modelEncodesEffort, planEffortLock, activeTestFile, historicalTestFile };
 })();

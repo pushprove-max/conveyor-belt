@@ -413,16 +413,18 @@
     const v = MOCKUP.exec(String(s ?? '').split('\n').pop());
     return v ? Number(v[1].slice(1)) : 0;
   };
-  // Non-blank trimmed lines of Markdown text outside top-level fenced code blocks, using FENCE and fenceEnd().
-  function unfencedLines(text) {
+  // The lines of Markdown text outside top-level fenced code blocks, as written, using FENCE and fenceEnd().
+  function outsideFences(text) {
     const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n'), out = [];
     for (let i = 0; i < lines.length; i++) {
-      if (FENCE.test(lines[i])) { i = fenceEnd(lines, i)[0]; continue; }
-      const line = lines[i].trim();
-      if (line) out.push(line);
+      if (FENCE.test(lines[i])) i = fenceEnd(lines, i)[0];
+      else out.push(lines[i]);
     }
     return out;
   }
+  const unfencedLines = (text) => outsideFences(text).map((line) => line.trim()).filter(Boolean);  // the non-blank ones, trimmed
+  // The text of each "# " heading of Markdown text, read by the HEAD that el() draws headings with.
+  const topHeadings = (text) => outsideFences(text).map((line) => HEAD.exec(line)).filter((m) => m?.[1] === '#').map((m) => m[2]);
   function planPayload(value) {
     if (Array.isArray(value)) return value.some((issue) => typeof issue?.title === 'string');
     return value && typeof value === 'object' && ('issues' in value || 'plan' in value ||
@@ -484,5 +486,5 @@
     }
     return turns;
   }
-  window.PLAN_MD = { el, inline, mockupTurn, unfencedLines, proseTurns };
+  window.PLAN_MD = { el, inline, mockupTurn, unfencedLines, topHeadings, proseTurns };
 })();

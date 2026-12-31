@@ -173,6 +173,7 @@
     }
     if (spend) meta.append(spendChip(ctx, spend));
     meta.append(ctx.chip(item.badge, item.tone));
+    if (p.spec) meta.append(ctx.text.fill(h('span', 'saved-card-spec'), `spec: ${p.spec.name} (${window.BELT_RULES.diffBytes(p.spec.bytes, 1)})`, '', new Set(), 'title'));
     if (shots) meta.append(ctx.chip(`🖼 ${shots} screenshot${shots === 1 ? '' : 's'}`, 'quiet'));
     meta.append(label, ctx.since(when, ' ago'));
     foot.append(acts);
