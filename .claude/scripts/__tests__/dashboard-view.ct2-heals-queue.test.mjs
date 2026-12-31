@@ -1016,3 +1016,45 @@ test('Batch sheet: unchecking an entry after unknown() clears stale lost state',
   assert.equal(w.document.querySelector('.sh-sheet .af-sum'), null, 'changing kept selection clears stale .af-sum');
   assert.equal(w.document.querySelector('.sh-sheet-row .af-state'), null, 'changing kept selection clears stale Waiting chips');
 });
+
+// Bug it catches (h41f9000e4323): leave(true) kept both sheet feedback keys after File and queue succeeded (or
+// judgeList confirmed), so a prior File held failure leaked and spawned a stale .toast.bad after closing.
+test('Batch sheet: succeeding on File and queue clears prior File held error without spawning a stale error toast', async () => {
+  const w = show(v2({ query: '?tab=selfheals' }));
+  await settle();
+  w.document.querySelector('.sh-area[data-area="area:board"] [data-act="heals-batch"]').click();
+  await settle();
+  w.replies = { control: { ok: false, status: 409, text: () => Promise.resolve('held refused') } };
+  const heldBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-held"]');
+  const queueBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  heldBtn().click(); heldBtn().click();
+  await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:held')?.phase, 'bad');
+  w.replies = { control: { ok: true, status: 200, text: () => Promise.resolve('queued 3') } };
+  queueBtn().click(); queueBtn().click();
+  await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:held'), null, 'prior File held error cleared on close');
+  assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, 'no stale error toast after File and queue succeeded');
+});
+
+// Bug it catches (h41f9000e4323): judgeList confirmation path at line 589 also called leave(true), leaking a prior
+// File held failure after an unanswered File and queue was confirmed filed.
+test('Batch sheet: judgeList confirming File and queue clears prior File held error without spawning a stale error toast', async () => {
+  const w = show(v2({ query: '?tab=selfheals&sheet=batch%7Csample%7Carea%3Aboard' }));
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('2') }) };
+  await settle(); await settle(); await settle();
+  const heldBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-held"]');
+  const queueBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  w.replies.control = Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('held refused') });
+  heldBtn().click(); heldBtn().click();
+  await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:held')?.phase, 'bad');
+  listAgain(w, [], { bug1: 101, bug2: 101, cln: 101 }, SEEN, false);
+  const base = w.fetch;
+  w.fetch = (url, opt) => base(url, opt).then((r) => (/^part\?/.test(url) ? { ...r, headers: { get: (n) => (n === 'X-Answered-At' ? String(SEEN) : null) } } : r));
+  w.replies.control = Promise.reject(new Error('network error'));
+  queueBtn().click(); queueBtn().click();
+  await settle(); await settle(); await settle();
+  assert.equal(w.ACT_FEEDBACK.stateOf('heals-sheet:batch:sample:area:board:held'), null, 'prior File held error cleared after judgeList confirms');
+  assert.equal(w.document.querySelector('#toast-stack .toast.bad'), null, 'no stale error toast after judgeList confirms');
+});

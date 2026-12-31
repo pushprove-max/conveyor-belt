@@ -7,9 +7,11 @@ import re
 import stat
 import sys
 
+_RUNTIME_PREFIXES = (b"/sys/", b"/run/", b"/var/run/")
+
 
 def version(kind: bytes, path: bytes, info: os.stat_result) -> bytes:
-    if kind == b"f" and path.startswith((b"/sys/", b"/run/")):
+    if kind == b"f" and path.startswith(_RUNTIME_PREFIXES):
         return str(info.st_mode).encode()
     sec, ns = divmod(info.st_ctime_ns, 1_000_000_000)
     return f"{info.st_mode}:{info.st_dev}:{info.st_ino}:{info.st_size}:{sec}:{ns}".encode()
@@ -40,7 +42,7 @@ def fingerprint(kind: bytes, path: bytes, observed: bytes) -> bytes:
 
 def file_digest(path: bytes, mode: int) -> bytes:
     digest = hashlib.sha256(str(mode).encode() + b"\0")
-    if not path.startswith((b"/sys/", b"/run/")):
+    if not path.startswith(_RUNTIME_PREFIXES):
         if stat.S_ISLNK(mode):
             digest.update(os.readlink(path))
         elif stat.S_ISREG(mode):

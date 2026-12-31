@@ -270,5 +270,49 @@ check_has "reassigned variable path scans all written files" \
 check_shells "shells mode does not leak cd from a child script into the next script" \
   $'conveyor/privacy:cd /tmp\n ;; conveyor/privacy:bash check.sh' \
   $'cat > /tmp/c1.sh <<\x27EOF\x27\ncd /tmp\nEOF\ncat > /tmp/c2.sh <<\x27EOF\x27\nbash check.sh\nEOF\ncd conveyor/privacy && bash /tmp/c1.sh && bash /tmp/c2.sh'
+# Bug (h4037730199b7): pushd, bare cd, cd -P/-L/--, and ~ from a non-empty cwd gave wrong heredoc cwd in shells mode.
+check_shells "shells mode tracks pushd" \
+  "conveyor/privacy:bash check.sh" \
+  $'pushd conveyor/privacy && bash <<\x27EOF\x27\nbash check.sh\nEOF'
+check_shells "shells mode ignores pushd -n" \
+  "conveyor/privacy:bash check.sh" \
+  $'cd conveyor/privacy && pushd -n /tmp && bash <<\x27EOF\x27\nbash check.sh\nEOF'
+check_shells "shells mode tracks cd -P" \
+  "conveyor/privacy:bash check.sh" \
+  $'cd -P conveyor/privacy && bash <<\x27EOF\x27\nbash check.sh\nEOF'
+check_shells "shells mode tracks cd -L" \
+  "conveyor/privacy:bash check.sh" \
+  $'cd -L conveyor/privacy && bash <<\x27EOF\x27\nbash check.sh\nEOF'
+check_shells "shells mode tracks cd --" \
+  "conveyor/privacy:bash check.sh" \
+  $'cd -- conveyor/privacy && bash <<\x27EOF\x27\nbash check.sh\nEOF'
+check_shells "shells mode tracks bare cd as ~" \
+  "~:grep -rn x ." \
+  $'cd conveyor/lib && cd && bash <<\x27EOF\x27\ngrep -rn x .\nEOF'
+check_shells "shells mode does not join ~ onto non-empty cwd" \
+  "~:grep -rn x ." \
+  $'cd conveyor/lib && pushd ~ && bash <<\x27EOF\x27\ngrep -rn x .\nEOF'
+# Bug (E1/E2): popd was ignored (leaving cwd stuck), and cd - / pushd index / bare pushd cleared cwd to "" instead of "-".
+check_shells "shells mode marks cwd unknown on cd -" \
+  "-:bash check.sh" \
+  $'cd conveyor/privacy && cd - && bash <<\x27EOF\x27\nbash check.sh\nEOF'
+check_shells "shells mode marks cwd unknown on popd" \
+  "-:grep -rn x ." \
+  $'pushd conveyor/lib && popd && bash <<\x27EOF\x27\ngrep -rn x .\nEOF'
+check_shells "shells mode ignores popd -n" \
+  "conveyor/privacy:bash check.sh" \
+  $'pushd conveyor/privacy && popd -n && bash <<\x27EOF\x27\nbash check.sh\nEOF'
+check_shells "shells mode marks cwd unknown on pushd stack index" \
+  "-:grep -rn x ." \
+  $'pushd conveyor/privacy && pushd +1 && bash <<\x27EOF\x27\ngrep -rn x .\nEOF'
+check_shells "shells mode marks cwd unknown on bare pushd" \
+  "-:grep -rn x ." \
+  $'cd conveyor/privacy && pushd && bash <<\x27EOF\x27\ngrep -rn x .\nEOF'
+check_shells "shells mode keeps cwd unknown across relative cd after cd -" \
+  "-:grep -rn x ." \
+  $'cd - && cd sub && bash <<\x27EOF\x27\ngrep -rn x .\nEOF'
+check_shells "shells mode restores cwd on absolute cd after cd -" \
+  "/tmp:grep -rn x ." \
+  $'cd - && cd /tmp && bash <<\x27EOF\x27\ngrep -rn x .\nEOF'
 
 echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

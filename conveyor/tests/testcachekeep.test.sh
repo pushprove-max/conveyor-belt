@@ -450,3 +450,96 @@ t_tcreviewboxouter() {
   fx_in "tc_complete ${outer@Q}"
   [ "$RC" = 0 ] || fail "outer trace from t_tcreviewbox incomplete: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug caught (self-heals h1bed6077a540, E3/E4): /var/run is a symlink to /run on Linux, so sockets like
+# /var/run/example/socket failed testdeps.file_digest() with "expected a regular file or link".
+# Uses a $TMPDIR Unix socket and CONVEYOR_DEPS_BINDS instead of any host /var/run file so the test is hermetic.
+t_tcvarrunsocket() {
+  local sockdir sock real_sockdir
+  sockdir=$(mktemp -d "${TMPDIR:-/tmp}/tcsock.XXXXXX") || fail "cannot create socket dir"
+  real_sockdir=$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$sockdir") || { rm -rf "$sockdir"; fail "cannot resolve socket dir"; }
+  sock=$real_sockdir/s.sock
+  local m_cli=$T/$CASE/cli-bad.manifest m_ok=$T/$CASE/cli-ok.manifest out_cli
+  mkdir -p "$T/$CASE" || { rm -rf "$sockdir"; fail "cannot create case dir"; }
+  PYTHONPATH="$SRC/pylib" python3 - "$sock" "$m_cli" "$m_ok" "$SRC/pylib/testdeps.py" "$SRC" <<'PY' || { rm -rf "$sockdir"; fail "testdeps /var/run socket check failed"; }
+import os, runpy, socket, sys, io
+import testdeps
+sock_str, m_bad, m_ok, script, root = sys.argv[1:6]
+sock_path = os.fsencode(sock_str)
+s = socket.socket(socket.AF_UNIX)
+try:
+    s.bind(sock_str)
+    st = os.lstat(sock_path)
+    p = b"/var/run/example/socket"
+    assert testdeps.version(b"f", p, st) == str(st.st_mode).encode(), "expected mode-only version for /var/run/"
+    testdeps.file_digest(p, st.st_mode)
+    # /var/run itself (without trailing slash), /var/runx/..., and sockets outside /sys/, /run/, /var/run/ stay non-runtime.
+    for non_rt in (b"/var/run", b"/var/runx/socket", sock_path):
+        assert testdeps.version(b"f", non_rt, st) != str(st.st_mode).encode(), f"expected full version for {non_rt!r}"
+        try:
+            testdeps.file_digest(non_rt, st.st_mode)
+            raise AssertionError(f"socket outside runtime prefixes should fail: {non_rt!r}")
+        except ValueError as exc:
+            assert "expected a regular file or link" in str(exc), (non_rt, exc)
+    sec, ns = divmod(st.st_ctime_ns, 1_000_000_000)
+    full_ver = f"{st.st_mode}:{st.st_dev}:{st.st_ino}:{st.st_size}:{sec}:{ns}"
+    with open(m_bad, "w", encoding="utf-8") as fh:
+        fh.write(f"f {sock_str}\t{full_ver}\n")
+    with open(m_ok, "w", encoding="utf-8") as fh:
+        fh.write(f"f /var/run/example/socket\t{st.st_mode}\n")
+    # Exercise testdeps.py __main__ store path hermetically for /var/run/example/socket without reading host /var/run.
+    orig_lstat = os.lstat
+    def fake_lstat(path, *a, **kw):
+        if path == p:
+            return st
+        if isinstance(path, (bytes, str)) and os.fsencode(path).startswith(b"/var/run"):
+            raise AssertionError(f"unexpected host /var/run lstat: {path!r}")
+        return orig_lstat(path, *a, **kw)
+    buf = io.BytesIO()
+    orig_stdout, orig_argv = sys.stdout, sys.argv
+    class _BufOut:
+        def __init__(self, b): self.buffer = b
+    try:
+        os.lstat = fake_lstat
+        sys.stdout = _BufOut(buf)
+        sys.argv = [script, m_ok, "store", "", root, "", ""]
+        runpy.run_path(script, run_name="__main__")
+    finally:
+        os.lstat = orig_lstat
+        sys.stdout, sys.argv = orig_stdout, orig_argv
+    out_line = buf.getvalue().decode("utf-8").strip()
+    assert out_line.startswith("f /var/run/example/socket\t") and len(out_line.split("\t")[1]) == 64, out_line
+finally:
+    s.close()
+PY
+  # Exercise the real testdeps.py CLI store rejection path against the $TMPDIR Unix socket.
+  if out_cli=$(PYTHONPATH="$SRC/pylib" python3 "$SRC/pylib/testdeps.py" "$m_cli" store "" "$SRC" "" "" 2>&1); then
+    rm -rf "$sockdir"
+    fail "testdeps.py store accepted socket outside runtime prefixes: $out_cli"
+  fi
+  [[ $out_cli == *"expected a regular file or link"* ]] || { rm -rf "$sockdir"; fail "unexpected testdeps.py store error: $out_cli"; }
+  if [[ $OSTYPE == linux* ]] && command -v gcc >/dev/null; then
+    local so m_in=$T/$CASE/varrun-in.manifest m_exact=$T/$CASE/varrun-exact.manifest m_pref=$T/$CASE/varrun-pref.manifest
+    local py_sock
+    py_sock='import os, socket, sys; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); os.lstat(sys.argv[1]); s.close()'
+    setup '[]'
+    fx_in 'cachedeps'
+    [ "$RC" = 0 ] && so=$(cat "$T/$CASE/run.out") && [ -s "$so" ] || { rm -rf "$sockdir"; fail "could not build tracer"; }
+    rm -f "$sock" && : > "$m_in" && : > "$m_exact" && : > "$m_pref"
+    env -u LD_PRELOAD -u CONVEYOR_DEPS_LAUNCH -u CONVEYOR_DEPS_BINDS \
+      CONVEYOR_DEPS_ROOT=$SRC CONVEYOR_DEPS_OUT=$m_in CONVEYOR_DEPS_BINDS="$real_sockdir"$'\t'"/var/run"$'\n' \
+      LD_PRELOAD=$so python3 -c "$py_sock" "$sock" || { rm -rf "$sockdir"; fail "lstat under /var/run/ bind failed"; }
+    grep -qE '^f /var/run/s\.sock	[0-9]+$' "$m_in" || { rm -rf "$sockdir"; fail "tracer did not emit mode-only for /var/run/ socket: $(cat "$m_in")"; }
+    rm -f "$sock"
+    env -u LD_PRELOAD -u CONVEYOR_DEPS_LAUNCH -u CONVEYOR_DEPS_BINDS \
+      CONVEYOR_DEPS_ROOT=$SRC CONVEYOR_DEPS_OUT=$m_exact CONVEYOR_DEPS_BINDS="$sock"$'\t'"/var/run"$'\n' \
+      LD_PRELOAD=$so python3 -c "$py_sock" "$sock" || { rm -rf "$sockdir"; fail "lstat under /var/run bind failed"; }
+    grep -qE '^f /var/run	[0-9]+:[0-9]+:' "$m_exact" || { rm -rf "$sockdir"; fail "tracer treated /var/run without trailing slash as runtime: $(cat "$m_exact")"; }
+    rm -f "$sock"
+    env -u LD_PRELOAD -u CONVEYOR_DEPS_LAUNCH -u CONVEYOR_DEPS_BINDS \
+      CONVEYOR_DEPS_ROOT=$SRC CONVEYOR_DEPS_OUT=$m_pref CONVEYOR_DEPS_BINDS="$real_sockdir"$'\t'"/var/runx"$'\n' \
+      LD_PRELOAD=$so python3 -c "$py_sock" "$sock" || { rm -rf "$sockdir"; fail "lstat under /var/runx/ bind failed"; }
+    grep -qE '^f /var/runx/s\.sock	[0-9]+:[0-9]+:' "$m_pref" || { rm -rf "$sockdir"; fail "tracer treated /var/runx/ as runtime: $(cat "$m_pref")"; }
+  fi
+  rm -rf "$sockdir"
+}

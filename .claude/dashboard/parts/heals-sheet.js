@@ -46,12 +46,12 @@
   }
   // The sheet ends: its own Back takes its address away when the sheet opened it, else the address loses it in place.
   // With no sheet (the list is empty), an address that still names one loses it too: a later entry must not open it.
-  function leave(keepFb = false) {
+  function leave(keepKey = null) {
     const at = S.sheet ? addrOf(S.sheet) : S.ctx.param('sheet'), af = window.ACT_FEEDBACK;
-    if (S.sheet && !keepFb) {
+    if (S.sheet) {
       for (const held of [true, false]) {
         const k = sheetFbKey(S.sheet, held), st = af?.stateOf?.(k);
-        if (st && (st.phase === 'bad' || (st.phase === 'lost' && !S.busy))) af.clear(k);
+        if (k !== keepKey && st && (st.phase === 'bad' || (st.phase === 'lost' && !S.busy))) af.clear(k);
       }
     }
     S.sheet = null;
@@ -392,7 +392,7 @@
     const detail = out.said.join('; ');
     const allCount = v.trackedCount || out.filedItems.length;
     sh.filedRows = [];
-    if (S.sheet === sh) leave(true);
+    if (S.sheet === sh) leave(sh.fbKey);
     S.note = out.total > 1 ? `Filed (${out.total} waves): ${detail}` : `Filed: ${detail}`;
     ctx.redraw();
     ctrl?.ok({ count: allCount, refs: allRefs, note: detail, doneText: `${plural(allCount, 'entry', 'entries')} filed` });
@@ -586,7 +586,7 @@
     }
     const allCount = v.trackedCount || filed.length;
     sh.filedRows = [];
-    if (S.sheet === sh) leave(true);
+    if (S.sheet === sh) leave(sh.fbKey);
     S.note = prior ? `${prior} ${wavePrefix}${confirmed}` : `Filed: ${confirmed}`;
     ctx.redraw();
     v.ctrl?.ok({ count: allCount, refs: mergedRefs, note: S.note, doneText: `${plural(allCount, 'entry', 'entries')} filed` });

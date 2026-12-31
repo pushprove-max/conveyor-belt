@@ -140,15 +140,15 @@ search_bounded() {
 # nesting deeper than the self-test covers.
 _st_open() {
   BUF+=("$OUT"); RET+=("$MODE"); DEP+=("$D"); KIND+=("$1"); HELD+=("$PEND")
-  ST_TAG+=("$TAG"); ST_TQ+=("$TQ"); ST_DASH+=("$DASH"); ST_BASE+=("$BASE")
+  ST_TAG+=("$TAG"); ST_TQ+=("$TQ"); ST_DASH+=("$DASH"); ST_BASE+=("$BASE"); ST_BD+=("$BD")
   ST_HDN+=("${#HD_TAGS[@]}")
   ST_HD_TAGS+=("${HD_TAGS[@]}"); ST_HD_TQS+=("${HD_TQS[@]}"); ST_HD_DASHS+=("${HD_DASHS[@]}")
-  OUT=""; PEND=""; D=0; TAG=""; TQ=""; DASH=""; BASE=0; HD_TAGS=(); HD_TQS=(); HD_DASHS=(); MODE=code
+  OUT=""; PEND=""; D=0; TAG=""; TQ=""; DASH=""; BASE=0; BD=0; HD_TAGS=(); HD_TQS=(); HD_DASHS=(); MODE=code
 }
 _st_close() {
   case "$MODE" in sq|asq) OUT+="'" ;; dq) OUT+='"' ;; esac
   PEND=${HELD[-1]}$SUB_OPEN$NL$OUT$NL$PEND$SUB_CLOSE$NL; OUT=${BUF[-1]}'$()'; MODE=${RET[-1]}; D=${DEP[-1]}
-  TAG=${ST_TAG[-1]}; TQ=${ST_TQ[-1]}; DASH=${ST_DASH[-1]}; BASE=${ST_BASE[-1]}
+  TAG=${ST_TAG[-1]}; TQ=${ST_TQ[-1]}; DASH=${ST_DASH[-1]}; BASE=${ST_BASE[-1]}; BD=${ST_BD[-1]}
   local _n=${ST_HDN[-1]} _len=${#ST_HD_TAGS[@]}
   if (( _n > 0 )); then
     HD_TAGS=("${ST_HD_TAGS[@]:_len-_n:_n}")
@@ -160,7 +160,7 @@ _st_close() {
   else
     HD_TAGS=(); HD_TQS=(); HD_DASHS=()
   fi
-  unset 'BUF[-1]' 'RET[-1]' 'DEP[-1]' 'KIND[-1]' 'HELD[-1]' 'ST_TAG[-1]' 'ST_TQ[-1]' 'ST_DASH[-1]' 'ST_BASE[-1]' 'ST_HDN[-1]'
+  unset 'BUF[-1]' 'RET[-1]' 'DEP[-1]' 'KIND[-1]' 'HELD[-1]' 'ST_TAG[-1]' 'ST_TQ[-1]' 'ST_DASH[-1]' 'ST_BASE[-1]' 'ST_BD[-1]' 'ST_HDN[-1]'
 }
 _st_sub() { # opens or closes a substitution at I; fails when none starts or ends there
   if [ "$C$N" = '$(' ]; then I=$((I+1)); _st_open p
@@ -173,7 +173,7 @@ search_text() {
   local TEXT=$1
   [[ $TEXT != *'$(('* ]] || TEXT=$(sed -E 's/\$\(\([A-Za-z0-9_ +*\/%()<>-]*\)\)/0/g' <<<"$TEXT")
   local OUT="" PEND="" MODE=code NL=$'\n' C N I T R D=0 LS=0 TAG="" TQ="" DASH="" BASE=0 BD=0 RUN HTAG="" HTQ="" HDASH="" CONT="" BS="" _HL _CMP _POS
-  local -a BUF=() RET=() DEP=() KIND=() HELD=() ST_TAG=() ST_TQ=() ST_DASH=() ST_BASE=() HD_TAGS=() HD_TQS=() HD_DASHS=() ST_HDN=() ST_HD_TAGS=() ST_HD_TQS=() ST_HD_DASHS=()
+  local -a BUF=() RET=() DEP=() KIND=() HELD=() ST_TAG=() ST_TQ=() ST_DASH=() ST_BASE=() ST_BD=() HD_TAGS=() HD_TQS=() HD_DASHS=() ST_HDN=() ST_HD_TAGS=() ST_HD_TQS=() ST_HD_DASHS=()
   for ((I=0; I<${#TEXT}; I++)); do
     # Text up to the next character its mode acts on (a line end in each) is one step, as in strip_quoted.
     RUN=""; [ "$MODE" = code ] || RUN=${TEXT:I}

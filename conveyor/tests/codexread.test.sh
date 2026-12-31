@@ -549,3 +549,41 @@ EOF
       || fail "caller $tag missing cli_auth_credentials_store=file: $args"
   done
 }
+
+# Bug it catches (E8, h7e5cf959133d): session1(), apirun(), and codexreview() must record CXACCT in .start.account
+# when a named Codex account fails sign-in or hits 5 API refusals.
+t_codexstartaccount() {
+  export HOME=$T/$CASE/home XDG_CONFIG_HOME=$T/$CASE/config
+  mkdir -p -m 700 "$HOME" "$HOME/.codex-second" "$XDG_CONFIG_HOME/conveyor"
+  cxroundsetup
+  printf '{"tokens":{"account_id":"acct-2"}}\n' > "$HOME/.codex-second/auth.json" && chmod 600 "$HOME/.codex-second/auth.json"
+  jq -n '{codexAccounts: [{name: "second", home: "~/.codex-second"}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  fx_wt 'echo x > f.txt' a.txt base
+  # stub: returns login error or API 500 error according to MODE without invoking real Codex.
+  cat > "$STUB/codex" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-} ${2:-}" in "exec --help") echo "      --dangerously-bypass-hook-trust"; exit 0 ;; debug) exit 1 ;; esac
+if [ "${MODE:-login}" = api ]; then
+  echo '{"type":"error","message":"API Error: 500 Internal server error"}'
+else
+  echo '{"type":"error","message":"Not logged in. Please sign in again."}'
+fi
+exit 1
+EOF
+  chmod +x "$STUB/codex"
+  fx_in 'mkdir -p "$FXWT.briefs" "$FXWT.rv"; echo "{}" > "$FXWT.settings"
+    export ASKSEAT="{\"agent\":\"codex\",\"model\":\"cx-1\",\"effort\":\"low\"}"
+    # 1. session1() login refusal records .start.account == "second".
+    rm -f "$FXWT.spent"
+    CXACCT=second MODE=login session1 "$FXWT" "brief" build builder
+    [ "$(jq -r ".start.account // \"\"" "$FXWT.spent")" = second ] || { echo "session1: $(cat "$FXWT.spent")"; exit 1; }
+    # 2. apirun() 5th API refusal on session1() records .start.account == "second".
+    rm -f "$FXWT.spent"
+    API_PAUSE=0 CXACCT=second MODE=api apirun "$FXWT" build "$FXWT.out" session1 "$FXWT" "brief" build builder
+    [ "$(jq -r ".start.account // \"\"" "$FXWT.spent")" = second ] || { echo "apirun: $(cat "$FXWT.spent")"; exit 2; }
+    # 3. codexreview() login refusal records .start.account == "second".
+    rm -f "$FXWT.spent"
+    CXACCT=second MODE=login REVIEW_TIMEOUT=60 codexreview "$FXWT" "brief" "instructions" cx-1 low
+    [ "$(jq -r ".start.account // \"\"" "$FXWT.spent")" = second ] || { echo "codexreview: $(cat "$FXWT.spent")"; exit 3; }'
+  [ "$RC" = 0 ] || fail "codex .start.account check failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+}

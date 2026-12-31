@@ -110,6 +110,13 @@ t_acctpoolguard() {
   ctl model codex gpt-6.2-sol >/dev/null && ctl reviewer claude claude-opus-5-6 >/dev/null && ctl review-account second >/dev/null || fail "setup for E6 failed"
   fx_in 'c=$(ctl); [ "$(poolorder "$c" review | sed -n 1p)" = second ] && acctmark claude "" limit "$(($(date +%s) + 3600))" && acctmark claude second limit "$(($(date +%s) + 3600))" && acctseatblocked "$c"'
   [ "$RC" = 0 ] || fail "E6 reviewer pool block or role normalization failed: $(cat "$T/$CASE/run.out")"
+  # Bug it catches (hd4c6b018c715): pool_preselect() guard-blocked fallback loop did not skip account-state marks,
+  # picking login-failed default instead of guard-blocked second.
+  ctl model claude claude-opus-5-6 >/dev/null && ctl review-account >/dev/null && ctl guard 80 >/dev/null && ctl guard-5h off >/dev/null || fail "setup for pool_preselect failed"
+  jq -cn --arg now "$now" --arg fut "$fut" \
+    '({account:null,pct:20,time:$now,resetsAt:$fut}, {account:"second",pct:85,time:$now,resetsAt:$fut})' > "$ST/limit.jsonl"
+  fx_in 'rm -f "${HOST%/*}/machine/account-state.json"; pctl=$(ctl); prole=builder; acct=""; ACCT=""; acctmark claude "" login 0; pool_preselect session1 claude && [ "$acct" = second ] && [ "$ACCT" = second ]'
+  [ "$RC" = 0 ] || fail "pool_preselect picked login-failed default over guard-blocked second: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: planacct() consumed a non-primary account inside accountOrder.claude even when a spare existed.

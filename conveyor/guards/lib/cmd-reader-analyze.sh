@@ -279,9 +279,16 @@ sub analyze_cmd {
     }
   }
 
-  # Track simple directory changes for written-then-run scripts.
-  if ($head eq "cd" && @argv >= 2 && $argv[1] !~ /[\$`]/) {
-    $CWD = norm_path($argv[1]);
+  # Track simple directory changes for written-then-run scripts (mirrors cd_target() in cd-dir.sh).
+  my ($cd_moved, $cd_dest) = cd_target(@argv);
+  if ($cd_moved) {
+    if ($cd_dest eq "" || $cd_dest eq "-" || $cd_dest =~ /[\$`]/) {
+      $CWD = "-";
+    } elsif ($CWD eq "-" && $cd_dest !~ m{^[/~]}) {
+      $CWD = "-";
+    } else {
+      $CWD = norm_path($cd_dest);
+    }
   }
 
   # Unwrap and analyze the command invocation itself.
@@ -295,6 +302,28 @@ sub analyze_cmd {
     emit_paths("path", @{$cmd->{in_files}}, @{$cmd->{out_files}});
   }
   return @cmd_outs;
+}
+
+sub cd_target {
+  my (@argv) = @_;
+  return (0, "") unless @argv;
+  my $how = basename_of($argv[0]);
+  return (0, "") unless $how eq "cd" || $how eq "pushd" || $how eq "popd";
+  my $i = 1;
+  my $keep = 0;
+  while ($i < @argv && $argv[$i] =~ /^-.+/ && $argv[$i] !~ /^-[0-9]/) {
+    if ($argv[$i] eq "--") { $i++; last }
+    $keep = 1 if $how ne "cd" && index($argv[$i], "n") >= 0;
+    $i++;
+  }
+  return (0, "") if $keep;
+  return (1, "-") if $how eq "popd";
+  if ($i >= @argv) {
+    return $how eq "cd" ? (1, "~") : (1, "-");
+  }
+  my $target = $argv[$i];
+  return (1, "-") if $target eq "-" || $target =~ /^[+-][0-9]+$/;
+  return (1, $target);
 }
 
 sub is_launcher {

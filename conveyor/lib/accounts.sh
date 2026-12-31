@@ -554,6 +554,7 @@ pool_preselect() { # <fn> <cli>
   # All rungs were guard-blocked (not account-state blocked): let an in-flight card use the first listed rung.
   while IFS= read -r a; do
     if [ -n "$a" ] && ! acctdir "$a" >/dev/null 2>&1; then continue; fi
+    acctfresh claude "$a" && continue
     acct=$a
     if [ "$1" = claudereview ]; then RACCT=$a; else ACCT=$a; fi
     return 0
