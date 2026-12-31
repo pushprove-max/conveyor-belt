@@ -190,6 +190,20 @@
     return parts.join(' · ');
   }
 
+  // Mirror of conveyor/pylib/retrynotes.py _fmt_pct() for 0..10000 normalized shot coordinates.
+  function fmtPct(val) {
+    if (typeof val !== 'number' || !Number.isFinite(val)) return String(val ?? '');
+    const text = (Math.round(val) / 100).toFixed(2).replace(/\.?0+$/, '');
+    return `${text}%`;
+  }
+  const sideWord = (side) => (side === 'before' ? 'Before' : 'After');
+  function noteChip(note) {
+    if (note.kind === 'diff') return [`#${note.id} · ${shortPath(note.path)}:${rangeLabel(note)}`, 'info'];
+    if (note.kind === 'pin') return [`#${note.id} · Pin · ${sideWord(note.side)} (${fmtPct(note.x)}, ${fmtPct(note.y)})`, 'purple'];
+    if (note.kind === 'box') return [`#${note.id} · Box · ${sideWord(note.side)} (${fmtPct(note.x)}, ${fmtPct(note.y)}, ${fmtPct(note.w)}×${fmtPct(note.h)})`, 'warn'];
+    return [`#${note.id} · Custom note`, 'info'];
+  }
+
   // Strict retrynotes.py-compatible note array (strips UI-only metadata).
   function notePayload(notes) {
     return (Array.isArray(notes) ? notes : []).map((n) => {
@@ -197,6 +211,12 @@
         const out = { kind: 'diff', path: String(n.path), line: n.line, side: n.side, text: String(n.text).trim() };
         if (Number.isInteger(n.endLine) && n.endLine > n.line) out.endLine = n.endLine;
         return out;
+      }
+      if (n.kind === 'pin') {
+        return { kind: 'pin', file: String(n.file), side: n.side, x: Math.round(n.x), y: Math.round(n.y), text: String(n.text).trim() };
+      }
+      if (n.kind === 'box') {
+        return { kind: 'box', file: String(n.file), side: n.side, x: Math.round(n.x), y: Math.round(n.y), w: Math.round(n.w), h: Math.round(n.h), text: String(n.text).trim() };
       }
       return { kind: 'text', text: String(n.text).trim() };
     });
@@ -226,6 +246,14 @@
       }
       const parts = [target, note.side ? `(${note.side})` : ''].filter(Boolean);
       loc = parts.length ? ` ${parts.join(' ')}` : '';
+    } else if (note.kind === 'pin' || note.kind === 'box') {
+      const target = note.caption || note.file || '';
+      const meta = [];
+      if (note.side) meta.push(note.side);
+      if (Number.isFinite(note.x) && Number.isFinite(note.y)) meta.push(`${fmtPct(note.x)}, ${fmtPct(note.y)}`);
+      if (note.kind === 'box' && Number.isFinite(note.w) && Number.isFinite(note.h)) meta.push(`${fmtPct(note.w)}x${fmtPct(note.h)}`);
+      const parts = [target, meta.length ? `(${meta.join(', ')})` : ''].filter(Boolean);
+      loc = parts.length ? ` ${parts.join(' ')}` : '';
     }
     const lines = String(note.text || '').split('\n');
     const out = [`> [${note.kind}${loc}] ${lines[0]}`];
@@ -236,7 +264,11 @@
   }
 
   function renderBriefPreview(notes) {
-    const list = notePayload(notes);
+    const raw = Array.isArray(notes) ? notes : [];
+    const list = notePayload(raw).map((n, i) => {
+      const cap = raw[i] && typeof raw[i].caption === 'string' && raw[i].caption.trim();
+      return (cap && (n.kind === 'pin' || n.kind === 'box')) ? { ...n, caption: cap } : n;
+    });
     if (!list.length) return '';
     return `${BRIEF_HEADER}\n\n${list.map(formatNoteBrief).join('\n')}`;
   }
@@ -286,11 +318,19 @@
       const tag = fromSha ? `${ref} @ ${shortSha(fromSha)}` : ref;
       return `[${tag}] ${note.text}`;
     }
+    if (note.kind === 'pin' || note.kind === 'box') {
+      const coords = note.kind === 'box'
+        ? `${note.side} ${fmtPct(note.x)}, ${fmtPct(note.y)}, ${fmtPct(note.w)}×${fmtPct(note.h)}`
+        : `${note.side} ${fmtPct(note.x)}, ${fmtPct(note.y)}`;
+      const ref = `${note.caption || note.file} (${coords})`;
+      const tag = fromSha ? `${ref} @ ${shortSha(fromSha)}` : ref;
+      return `[${tag}] ${note.text}`;
+    }
     return note.text;
   }
 
   // ---- rendering ----
-  function renderShotsTab(ctx, card) {
+  function renderShotsTab(ctx, card, rerender) {
     const h = ctx.h;
     const NS = window.DASH_APP.use('needs-shots', {});
     const { base, list } = NS.shotsOf ? NS.shotsOf(card) : { base: null, list: [] };
@@ -306,6 +346,7 @@
     const ul = h('ul', 'shots');
     const srcOf = (file) => `shot?${new URLSearchParams({ repo: card.repo, card: card.card, file })}`;
     const pairs = NS.pairShots ? NS.pairShots(list) : list.map((shot) => ({ pair: false, shot }));
+    const anchor = () => wrap.closest('.dn-host') || wrap;
     for (const g of pairs) {
       if (g.pair) {
         const li = h('li', 'shot shot-pair');
@@ -313,6 +354,12 @@
         const side = h('div', 'shot-side');
         head.append(h('code', 'shot-name', g.name), ctx.chip('Before / After', 'info'));
         if (g.same) head.append(ctx.chip('No visible change', 'warn'));
+        if (window.CT_OVERLAYS && NS.compare) {
+          const open = h('button', 'btn btn-quiet', 'Compare');
+          open.type = 'button'; open.setAttribute('aria-haspopup', 'dialog');
+          open.addEventListener('click', () => NS.compare(h, card, ctx, g, srcOf, anchor(), open, rerender));
+          head.append(open);
+        }
         for (const [label, s] of [['Before', g.before], ['After', g.after]]) {
           const fig = h('figure');
           const a = h('a');
@@ -423,8 +470,10 @@
     if (body) body.replaceChildren(...wrapped);
     col.append(pane);
 
-    // Inline note editor (when a line/range is selected or editing an existing diff note).
-    const editing = draft.editingId !== null ? draft.notes.find((n) => n.id === draft.editingId) : null;
+    // Inline note editor (when a line/range is selected or editing an existing diff/text note; pin/box edit inline in the tray).
+    const editing = draft.editingId !== null
+      ? draft.notes.find((n) => n.id === draft.editingId && n.kind !== 'pin' && n.kind !== 'box')
+      : null;
     if (draft.sel || editing) {
       const editor = h('div', 'dn-editor');
       const head = h('div', 'dn-between');
@@ -549,9 +598,7 @@
       rec.append(h('span', 'dn-stale-msg', `Preserved ${oldCount} draft ${oldCount === 1 ? 'note' : 'notes'} from ${fromLabel}. Copy them as custom notes to review them on this patch, or discard them.`));
       for (const oldNote of old.draft.notes) {
         const item = h('div', 'dn-note dn-recovered-note');
-        const label = oldNote.kind === 'diff'
-          ? `#${oldNote.id} · ${shortPath(oldNote.path)}:${rangeLabel(oldNote)}`
-          : `#${oldNote.id} · Custom note`;
+        const [label] = noteChip(oldNote);
         const body = h('div', 'dn-note-body');
         ctx.text.fill(body, oldNote.text, repoUrl, new Set(), 'why');
         item.append(ctx.chip(label, 'quiet'), body);
@@ -581,12 +628,11 @@
     }
 
     for (const note of draft.notes) {
+      const isVisual = note.kind === 'pin' || note.kind === 'box';
       const item = h('div', 'dn-note');
       item.dataset.noteId = String(note.id);
       const top = h('div', 'dn-between');
-      const label = note.kind === 'diff'
-        ? `#${note.id} · ${shortPath(note.path)}:${rangeLabel(note)}`
-        : `#${note.id} · Custom note`;
+      const [label, tone] = noteChip(note);
       const btns = h('div', 'dn-row');
       const editBtn = h('button', 'btn btn-quiet dn-note-edit', 'Edit');
       editBtn.type = 'button';
@@ -594,7 +640,7 @@
         draft.editingId = note.id;
         draft.editorText = note.text;
         draft.sel = null;
-        TABS.set(tabKey(card.repo, card.card), 'diff');
+        if (!isVisual && !opts.visual) TABS.set(tabKey(card.repo, card.card), 'diff');
         rerender();
       });
       const rmBtn = h('button', 'btn btn-quiet dn-note-rm', 'Remove');
@@ -605,10 +651,35 @@
         rerender();
       });
       btns.append(editBtn, rmBtn);
-      top.append(ctx.chip(label, 'info'), btns);
-      const body = h('div', 'dn-note-body');
-      ctx.text.fill(body, note.text, repoUrl, new Set(), 'why');
-      item.append(top, body);
+      top.append(ctx.chip(label, tone), btns);
+      if (isVisual && opts.onSelectMark) {
+        top.classList.add('dn-clickable');
+        top.addEventListener('click', (e) => { if (!e.target.closest('button')) opts.onSelectMark(note.id); });
+      }
+      if ((isVisual || opts.visual) && draft.editingId === note.id) {
+        const ta = h('textarea', 'field dn-editor-text');
+        ta.rows = 2; ta.maxLength = NOTE_TEXT_MAX;
+        ta.setAttribute('aria-label', 'Edit note text');
+        ta.value = draft.editorText !== '' ? draft.editorText : note.text;
+        ta.addEventListener('input', () => { draft.editorText = ta.value; });
+        const row = h('div', 'dn-row');
+        const saveBtn = h('button', 'btn btn-primary dn-save', 'Save note');
+        saveBtn.type = 'button';
+        saveBtn.addEventListener('click', () => {
+          const text = ta.value.trim();
+          if (!text) { draft.status = { tone: 'bad', text: 'Enter note text first.' }; rerender(); return; }
+          note.text = text; draft.editingId = null; draft.editorText = ''; draft.status = null; rerender();
+        });
+        const cancelBtn = h('button', 'btn btn-quiet dn-btn', 'Cancel');
+        cancelBtn.type = 'button';
+        cancelBtn.addEventListener('click', () => { draft.editingId = null; draft.editorText = ''; rerender(); });
+        row.append(saveBtn, cancelBtn);
+        item.append(top, ta, row);
+      } else {
+        const body = h('div', 'dn-note-body');
+        ctx.text.fill(body, note.text, repoUrl, new Set(), 'why');
+        item.append(top, body);
+      }
       tray.append(item);
     }
 
@@ -646,8 +717,8 @@
     pubLabel.append(pubChk, h('span', null, issue > 0 ? 'Post a text summary to the issue tracker' : 'Public comment unavailable (no GitHub issue)'));
     tray.append(pubLabel);
 
-    const hasDiffNote = draft.notes.some((x) => x.kind === 'diff');
-    const missingSha = hasDiffNote && !SHA_RE.test(meta.patchSha || '');
+    const hasAnchoredNote = draft.notes.some((x) => x.kind !== 'text');
+    const missingSha = hasAnchoredNote && !SHA_RE.test(meta.patchSha || '');
     const acts = h('div', 'dn-row dn-actions');
     const submitBtn = h('button', 'btn btn-primary dn-submit', `Request changes · Retry (${n})`);
     submitBtn.type = 'button';
@@ -785,7 +856,7 @@
       }
       const grid = h('div', 'dn-grid');
       const left = active === 'screenshots'
-        ? renderShotsTab(ctx, card)
+        ? renderShotsTab(ctx, card, render)
         : active === 'brief'
           ? renderBriefTab(ctx, draft)
           : renderDiffTab(ctx, meta, parsed, draft, render);
@@ -802,9 +873,9 @@
   }
 
   window.DIFF_NOTES_RULES = {
-    draftKey, shortSha, shortPath, parseDiff, coordsOfRows, selectionFromClick,
+    draftKey, shortSha, shortPath, fmtPct, noteChip, parseDiff, coordsOfRows, selectionFromClick,
     rangeLabel, coordDetail, notePayload, feedbackPayload, formatNoteBrief,
     renderBriefPreview, lineNumberText, noteCoversRow,
   };
-  window.DASH_APP.part('diff-notes', () => ({ mount, getDraft, rules: window.DIFF_NOTES_RULES }));
+  window.DASH_APP.part('diff-notes', () => ({ mount, getDraft, renderTray, rules: window.DIFF_NOTES_RULES }));
 })();

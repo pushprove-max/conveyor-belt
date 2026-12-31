@@ -189,6 +189,36 @@
 .shot-tag-before { right: var(--sp-2); }
 .shot-range { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); font-family: var(--mono); }
 .shot-range input { flex: 1; }
+.shot-col { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.shot-hint { margin: 0; font-size: var(--fs-xs); color: var(--muted); }
+.shot-mismatch { margin: 0; border-left-color: var(--warn); background: var(--warn-bg); color: var(--warn); font-size: var(--fs-xs); }
+.shot-stage img { object-fit: contain; user-select: none; -webkit-user-drag: none; }
+.shot-opacity-stage > .shot-layer { grid-area: 1 / 1; }
+.shot-marks { position: absolute; inset: 0; pointer-events: none; }
+.shot-stage[data-tool="pin"] { cursor: crosshair; }
+.shot-stage[data-tool="box"] { cursor: crosshair; }
+.shot-pin { position: absolute; transform: translate(-50%, -50%); width: 24px; height: 24px; padding: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center; border: 2px solid #fff; pointer-events: auto; cursor: pointer; }
+.shot-pin.is-selected { outline: 2px solid var(--warn); outline-offset: 2px; }
+.shot-pin.is-pending { opacity: .82; pointer-events: none; }
+.shot-box { position: absolute; border: 2px solid var(--warn); background: rgba(243, 196, 108, .16); border-radius: 4px; pointer-events: auto; cursor: pointer; }
+.shot-box.is-selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.shot-box.shot-ghost { border-style: dashed; pointer-events: none; }
+.shot-box-tag { position: absolute; top: -11px; left: -2px; background: var(--warn); color: var(--on-accent); font-size: 10px; font-weight: 800; padding: 0 6px; border-radius: 999px; line-height: 16px; white-space: nowrap; }
+.shot-corner-dot { position: absolute; transform: translate(-50%, -50%); width: 10px; height: 10px; border-radius: 50%; background: var(--warn); border: 2px solid #fff; pointer-events: none; }
+/* 44px corner hit areas centered on each box corner with a smaller visual dot. */
+.shot-handle { position: absolute; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; pointer-events: auto; cursor: nwse-resize; display: flex; align-items: center; justify-content: center; }
+.shot-handle::after { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--warn); border: 2px solid #fff; }
+.shot-handle.h-nw { top: 0; left: 0; transform: translate(-50%, -50%); cursor: nwse-resize; }
+.shot-handle.h-ne { top: 0; right: 0; transform: translate(50%, -50%); cursor: nesw-resize; }
+.shot-handle.h-sw { bottom: 0; left: 0; transform: translate(-50%, 50%); cursor: nesw-resize; }
+.shot-handle.h-se { bottom: 0; right: 0; transform: translate(50%, 50%); cursor: nwse-resize; }
+.shot-pending-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.shot-tray-host { min-width: 0; }
+.shot-modes .rules-tog[aria-pressed="true"], .shot-tools .rules-tog[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.shot-modes .rules-tog:disabled { opacity: .5; cursor: not-allowed; }
+@media (pointer: coarse), (max-width: 660px) {
+  .shot-modes .rules-tog, .shot-tools .rules-tog, .shot-cancel, .shot-save { min-height: 44px; min-width: 44px; }
+}
 /* The output a blocked card failed on, under its sentence: closed until asked for, its failures first. */
 .output { margin-top: var(--sp-1); font-size: var(--fs-sm); }
 .output > summary { cursor: pointer; color: var(--muted); }

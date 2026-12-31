@@ -2595,13 +2595,26 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   `before/` and `after/` with the same name. The Board shows each pair as one item with its name, Before first.
   When the two images are the same, the item shows "No visible change". On the
   [Control Tower v2 page](#control-tower-v2), click **Compare** or one of the two images to open the pair in
-  a large view. In it, click **Curtain slider** to show the After image over the Before image, and move the slider to
-  change how much of each shows. Click **Side by side** to go back, and **Done** to close the view. The view closes
+  a large view. Switch between **Side by side**, **Curtain**, and **Opacity**. **Curtain** places the After image over
+  the Before image and uses the slider to control how much of each shows. **Opacity** blends the After image over the
+  Before image from 0% to 100%. When the two images have different dimensions, the Board disables **Opacity** and
+  shows both sizes in a note. Use **Pan**, **Pin**, or **Box** to view or mark screenshots. **Pan** is the default and
+  keeps native scrolling and pinch zoom active. **Pin** disables touch panning on the image so you can tap to place a
+  numbered pin. **Box** disables touch panning so you can drag with a mouse or pen, or tap two opposite corners on
+  touch screens. A dashed preview shows the box while you draw, and **Cancel** drops the first corner. Drag any 44px
+  corner handle to resize a box. Focus a pin or box and press the arrow keys to move it (hold **Shift** for larger
+  steps), or press **Delete** to remove it. Press **Escape** to cancel an unfinished mark, then to clear selection,
+  and again to close the dialog. Coordinates save on a 0 to 10000 scale inside the drawn image, excluding letterbox
+  space. Screenshot notes share **Review Notes** with diff notes for the same project, card, and patch, and stay in
+  place across refreshes. Remove marks from the tray or send diff and screenshot notes together with
+  **Request changes · Retry**. Marked images stay private on the build host and are copied to
+  `.shots.d/feedback/` for the next build session. Click **Done** to close the view. The view closes
   when the Board no longer shows the pair. A file that has no pair shows alone. On the Control Tower v2 page, click
-  it to open it in a large view, with the issue, the project and the file name. Click **Done** to close the view. The
-  images stay on the machines of the Board and Conveyor. When `review.screenshots` sets a `command`, Conveyor runs it to
-  take screenshots (and with `before: true`, runs it on the base commit for Before images); without a `command`,
-  Conveyor only keeps screenshots written by the project's own run, so a project without them shows none.
+  it to open it in a large view with the issue, the project, the annotation tools, and the file name. Click **Done**
+  to close the view. The images stay on the machines of the Board and Conveyor. When `review.screenshots` sets a
+  `command`, Conveyor runs it to take screenshots (and with `before: true`, runs it on the base commit for Before
+  images); without a `command`, Conveyor only keeps screenshots written by the project's own run, so a project
+  without them shows none.
 - **Held Intake.** Each held card with no GitHub issue adds one to **Needs you**. Its row shows the title,
   where the card came from and why it waits. Click **Release** to queue it or **Shut** to drop it.
   For a pipeline change that Conveyor filed, click **Close as stale noise** to close it,
