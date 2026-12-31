@@ -6,6 +6,7 @@ a host command fails here. The terminal sessions are real ones of an isolated tm
 second server, the build host's, whose files are at their paths only while an ssh command runs (machines())."""
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -213,6 +214,26 @@ class PlanSpecRoutes(PlanSpecCase):
         # A seed asks the host for its mockup limit alone.
         self.assertNotIn('conveyor.sh', dh.read(os.path.join(F, 'ssh-calls')), 'a refused payload reached the engine')
         self.assertEqual(self.read(self.seed(full))['bytes'], most, 'a spec at the limit was not saved whole')
+
+    def test_a_seed_refused_before_its_body_is_read_ends_the_connection(self):
+        # Bug it catches: the unread seed body parsed as the next request of the connection, when the host gives no mockup limit.
+        dh.write(os.path.join(F, 'ssh-down'), '')
+        body = json.dumps({'repo': 'sample', 'spec': spec()}).encode()
+        cookie, plans = ('Cookie', self.adm.header()), '/api/plans?repo=sample'
+        raw = b''
+        for line, head, sent in (('POST /api/plans/seed', [*dh.page(), cookie, ('Content-Length', str(len(body)))], body),
+                                 (f'GET {plans}', [('Host', dh.H), cookie], b'')):
+            raw += (f'{line} HTTP/1.1\r\n' + ''.join(f'{k}: {v}\r\n' for k, v in head) + '\r\n').encode() + sent
+        h = ds.Handler.__new__(ds.Handler)
+        h.server, h.client_address, h.directory, h.request = dh.SERVER, ('127.0.0.1', 50000), dh.OUT, None
+        h.rfile, h.wfile, h.close_connection = io.BytesIO(raw), io.BytesIO(), True
+        h.handle()
+        head, _, rest = h.wfile.getvalue().decode().partition('\r\n\r\n')
+        self.assertRegex(head, r'\AHTTP/1\.1 502 ')
+        self.assertIn('\r\nConnection: close', head)
+        self.assertEqual(rest, 'buildhost did not answer', 'the unread body was answered as a request')
+        os.remove(os.path.join(F, 'ssh-down'))
+        self.assertEqual(dh.get(plans, self.adm).status, 200, 'the Plan GET fails on a new connection too')
 
     def test_seed_can_start_the_first_run(self):
         # Bugs it catches: a launch at the wrong revision or with no message, and a failed launch that hides the plan it left.
