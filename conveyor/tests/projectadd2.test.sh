@@ -416,10 +416,11 @@ t_projectaddfolderretrymach() {
   pa_wait_terminal "$id"
   jq -e '.state == "failed" and (.steps[] | select(.name == "check") | .state == "done") and (.steps[] | select(.name == "setup") | .state == "failed")' <<<"$PA_ST" >/dev/null \
     || fail "E20: expected failure in setup after check passed: $PA_ST"
+  cp "$S/.conveyor/project.json" "$T/$CASE/pack.before"
   PA_RELEASE_TAG=v1.2.0 PA_RELEASE_SHA="$rel_b" PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "E20: retry did not start"
   pa_wait_terminal "$id"
-  jq -e '.state == "failed" and (.steps[] | select(.name == "setup") | .state == "failed" and (.reason | test("update Conveyor")))' <<<"$PA_ST" >/dev/null \
-    || fail "E20: folder retry did not stop with update Conveyor message: $PA_ST"
+  jq -e '.state == "failed" and (.steps[] | select(.name == "setup") | .state == "failed" and (.reason | test("update Conveyor") and (contains("\n") | not)))' <<<"$PA_ST" >/dev/null && cmp -s "$T/$CASE/pack.before" "$S/.conveyor/project.json" \
+    || fail "E20: folder retry did not stop with one update Conveyor line and unchanged pack: $PA_ST"
   p_alive "$loop_pid" "$loop_start" || fail "E20: running loop lost its pid $loop_pid"
 }
 

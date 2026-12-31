@@ -245,26 +245,14 @@ t_projectaddcheckrefuse() {
   [ ! -e "$S/.conveyor/project.json" ] || fail "pack created despite failed checks"
 }
 
-# Bug caught: check step did not detect a running machine loop on an older Conveyor commit, or restarted it.
+# Bug caught: check step refused a compatible older parent, restarted it on an absent target, or did not refuse an incompatible one with one line.
 t_projectaddoldmachine() {
-  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_CHK_OUT PA_CHK_RC ans loop_pid loop_start old_sha
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_CHK_OUT PA_CHK_RC ans
   pa_fresh_sample "$CASE"
-  old_sha=0000000000000000000000000000000000000001
-  mkdir -p "$PA_MACH"
-  # sleep: long-lived stand-in loop process kept alive so p_alive sees a live running loop PID.
-  sleep 60 & # sleep: keeps a stand-in loop PID alive until the case finishes and kills it
-  loop_pid=$!
-  trap 'pa_stop_pid "${loop_pid:-}"; chmod -R u+w "$T/$CASE" 2>/dev/null || :' EXIT
-  loop_start=$(p_started "$loop_pid") || fail "could not read loop process start time"
-  jq -n --argjson p "$loop_pid" --arg s "$loop_start" --arg c "$old_sha" \
-    '{pid: $p, started: $s, commit: $c}' > "$PA_MACH/loop.json"
   ans=$T/$CASE/answers.json
   pa_answers_github "$ans"
-  pa_check_add "$S" --answers "$ans"
-  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"update Conveyor"* ]] \
-    || fail "stale machine loop did not fail check with update message (rc=$PA_CHK_RC): $PA_CHK_OUT"
-  p_alive "$loop_pid" "$loop_start" || fail "running loop process did not keep its pid $loop_pid"
-  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "folder changed despite stale machine loop"
+  jq '.setupArgs -= ["--pin"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" || fail "could not take --pin out of the answers"
+  pa_check_oldmachine_matrix "$ans"
 }
 
 # Declining project commands lost setup's pack checkpoint when label lookup failed, blocking retry.

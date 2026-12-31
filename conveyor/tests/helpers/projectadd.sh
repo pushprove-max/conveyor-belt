@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Shared fixture, stub, and assertion helpers for projectadd.test.sh, projectadd2.test.sh, and projectadd3.test.sh.
+# Shared fixture, stub, and assertion helpers for projectadd.test.sh, projectadd2.test.sh, projectadd3.test.sh, and
+# projectaddcompat.test.sh.
 . "$(dirname "${BASH_SOURCE[0]}")/doctor.sh"
 
 # Prepare an un-setup sample repo with a bare origin.git, default GitHub remote, and private job dirs.
@@ -446,4 +447,148 @@ pa_check_create() { # <project create args...>
   spec=$(HERE=$SRC PATH="$PA_BIN:$PATH" pymod_run project pylib.project _validate-create "$@" 2>&1) \
     || fail "could not validate project create ($*): $spec"
   pa_check_step "$spec"
+}
+
+# Make a bare repo of this engine with commit PA_OLD_SHA, whose pack schema does not know the jira tracker, and its child
+# PA_NEW_SHA, which does. Installs both read-only in $PA_VERSIONS.
+pa_seed_compat_versions() { # <bare_out>
+  local src=$T/$CASE/compat-src bare=$1 schema c d
+  schema=$src/conveyor/schema/pack.schema.json
+  mkdir -p "$src/.claude/scripts" "$PA_VERSIONS" || fail "could not create compat fixture dirs"
+  copy_engine "$src/conveyor" || fail "copy_engine compat failed"
+  cp "$SRC/../.claude/scripts/"{hostfile.sh,dashboard.sh,requirements.txt} "$src/.claude/scripts/" \
+    || fail "could not copy Board scripts into compat fixture"
+  mv "$schema" "$T/$CASE/schema.new" && jq '.properties.tracker.properties.type.enum -= ["jira"]' "$T/$CASE/schema.new" > "$schema" \
+    || fail "could not make the older schema"
+  git -C "$src" init -q -b main && git -C "$src" add -A && git -C "$src" commit -q -m "old" \
+    || fail "could not commit old compat version"
+  PA_OLD_SHA=$(git -C "$src" rev-parse HEAD)
+  mv "$T/$CASE/schema.new" "$schema" && git -C "$src" commit -q -a -m "new" \
+    || fail "could not commit new compat version"
+  PA_NEW_SHA=$(git -C "$src" rev-parse HEAD)
+  git init -q --bare -b main "$bare" && git -C "$src" push -q "$bare" main \
+    || fail "could not push compat bare repo"
+  for c in "$PA_OLD_SHA" "$PA_NEW_SHA"; do
+    d=$PA_VERSIONS/$c
+    pa_clone_at "$bare" "$c" "$d" && chmod -R a-w "$d" || fail "could not install compat version $c"
+  done
+}
+pa_clone_at() { # <bare> <commit> <dst>
+  git clone -q --no-checkout "file://$1" "$3" && git -C "$3" -c advice.detachedHead=false checkout -q --detach "$2"
+}
+
+# Run the real machine's Conveyor of <conveyor.sh> on a host file with no projects yet, from a checkout of its own.
+# Sets PA_LOOP_PID once it has written its loop.json.
+pa_start_machine() { # <conveyor.sh>
+  local served=$T/$CASE/served
+  [ -d "$served" ] || git clone -q "$T/$CASE/origin.git" "$served" || fail "could not clone the machine's own checkout"
+  jq '.records = []' "$PA_HOST" > "$PA_HOST.new" && mv "$PA_HOST.new" "$PA_HOST" || fail "could not empty the host records"
+  # loop: only a running machine's Conveyor writes its real loop.json, has a real command line and starts a new project's loop.
+  ( cd "$served" && CONVEYOR_MAIN=$served PATH=$PA_BIN:$PATH exec bash "$1" machine ) > "$T/$CASE/machine.out" 2>&1 &
+  PA_LOOP_PID=$!
+  wait_until "jq -e '.pid == $PA_LOOP_PID' '$PA_MACH/loop.json' >/dev/null 2>&1" \
+    || fail "the machine's Conveyor did not start: $(tail -n 20 "$T/$CASE/machine.out")"
+}
+pa_refused_once() { # <text> <what was asked>
+  [ "$PA_CHK_RC" != 0 ] && [[ $PA_CHK_OUT == *"$1"* ]] && [ "$(wc -l <<<"$PA_CHK_OUT")" -eq 1 ] \
+    || fail "$2 did not refuse with one line that has '$1' (rc=$PA_CHK_RC): $PA_CHK_OUT"
+}
+
+# Start a stand-in live machine loop PID and record it in $PA_MACH/loop.json on <commit>.
+pa_seed_live_loop() { # <commit>
+  mkdir -p "$PA_MACH"
+  sleep 60 & # sleep: keeps stand-in loop PID alive until the case finishes and kills it
+  PA_LOOP_PID=$!
+  PA_LOOP_START=$(p_started "$PA_LOOP_PID") || fail "could not read loop process start time"
+  jq -n --argjson p "$PA_LOOP_PID" --arg s "$PA_LOOP_START" --arg c "$1" \
+    '{pid: $p, started: $s, commit: $c}' > "$PA_MACH/loop.json"
+}
+
+# Run the machine check for $S with a stand-in Board loop of commit PA_OLD_SHA. Sets PA_CHK_OUT and PA_CHK_RC.
+pa_check_old_board() { # <tracker type>
+  PA_CHK_RC=0
+  mkdir -p "$PA_MACH/project-jobs"
+  PA_CHK_OUT=$(HERE=$SRC PA_OWN=$PA_NEW_SHA PA_RAN=$PA_NEW_SHA bash -c '
+    . "$HERE/lib/portable.sh"; . "$HERE/lib/pymod.sh"; . "$HERE/lib/projectadd.sh"
+    _BD=$1
+    p_procs() { printf "99999 1 bash %s/.claude/scripts/dashboard.sh --loop\n" "$_BD"; }
+    _pa_check_machine "$2" "$3"
+  ' _ "$PA_VERSIONS/$PA_OLD_SHA" "$S" "{\"setupArgs\":[\"--pin\"],\"tracker\":{\"type\":\"$1\"}}" 2>&1) || PA_CHK_RC=$?
+}
+
+# Exercise older parent service compatibility checks for t_projectaddoldmachine.
+pa_check_oldmachine_matrix() {
+  local ans=$1 PA_OLD_SHA='' PA_NEW_SHA='' PA_LOOP_PID='' PA_LOOP_START='' rc=0 out='' run_sh target
+  local PA_VERSIONS=$XDG_DATA_HOME/conveyor/versions bare=$T/$CASE/compat-origin.git restart_log=$T/$CASE/restarts.log
+  trap 'pa_stop_pid "${PA_LOOP_PID:-}"; chmod -R u+w "$T/$CASE" 2>/dev/null || :' EXIT
+  pa_seed_compat_versions "$bare"
+  target=$PA_VERSIONS/$PA_NEW_SHA
+  # With no --pin the target is the newest release, which the git and gh stand-ins give as PA_NEW_SHA.
+  local -x PA_RELEASE_TAG=v2.0.0 PA_RELEASE_SHA=$PA_NEW_SHA
+  # 1. Bug caught: a parent whose version folder is gone, so it cannot start any loop, passed the check.
+  pa_seed_live_loop 0000000000000000000000000000000000000001
+  pa_check_add "$S" --answers "$ans"
+  pa_refused_once "cannot start a loop on commit ${PA_NEW_SHA:0:7}: update Conveyor first" "a missing parent version"
+  p_alive "$PA_LOOP_PID" "$PA_LOOP_START" || fail "running loop process lost its pid $PA_LOOP_PID"
+  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "folder changed despite missing parent version"
+  pa_stop_pid "$PA_LOOP_PID"; PA_LOOP_PID=''
+  # 2. Bug caught: a parent whose run.sh cannot restart a loop on another commit passed the check.
+  run_sh=$PA_VERSIONS/$PA_OLD_SHA/conveyor/lib/run.sh
+  cp -p "$run_sh" "$T/$CASE/run.sh.kept" && chmod u+w "$run_sh" && printf '# no cross-commit launch\n' > "$run_sh" \
+    || fail "could not make the incapable parent"
+  pa_seed_live_loop "$PA_OLD_SHA"
+  pa_check_add "$S" --answers "$ans"
+  pa_refused_once "cannot start a loop on commit ${PA_NEW_SHA:0:7}: update Conveyor first" "an incapable parent service"
+  p_alive "$PA_LOOP_PID" "$PA_LOOP_START" || fail "incapable parent service loop was stopped"
+  cat "$T/$CASE/run.sh.kept" > "$run_sh" && chmod a-w "$run_sh" || fail "could not restore the capable parent"
+  # 3. Bug caught: a capable older parent was refused, or passed for a tracker that its own schema refuses, so the loop
+  # it starts ends before it can go on to the target commit.
+  pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" = 0 ] || fail "capable older parent with installed target failed check (rc=$PA_CHK_RC): $PA_CHK_OUT"
+  jq '.tracker = {type:"jira",host:"example.atlassian.net",project:"EX"}' "$ans" > "$ans.jira"
+  pa_check_add "$S" --answers "$ans.jira"
+  pa_refused_once "cannot read this project's pack to start its loop: update Conveyor first" "a parent whose schema has no jira tracker"
+  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "folder changed despite a parent that cannot read the pack"
+  # 4. Bug caught: a clean target folder that can be written was refused, though setup makes it read-only, or a changed
+  # one gave advice (install-service) that does not repair it.
+  chmod -R u+w "$target"
+  pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" = 0 ] || fail "a writable clean target failed check (rc=$PA_CHK_RC): $PA_CHK_OUT"
+  echo changed >> "$target/conveyor/README.md"
+  pa_check_add "$S" --answers "$ans"
+  pa_refused_once "move that folder away, then try again" "a changed target folder"
+  # 5. Bug caught: an absent target was refused, or the real setup() that installs it restarted the parent or the Board.
+  rm -rf "$target"
+  pa_check_add "$S" --answers "$ans"
+  [ "$PA_CHK_RC" = 0 ] || fail "capable older parent with absent target failed check (rc=$PA_CHK_RC): $PA_CHK_OUT"
+  : > "$restart_log"
+  mkdir -p "$S/.conveyor" "$T/$CASE/data/conveyor"
+  jq '.plugin = {follow:"releases"}' "$DOCTORTPL/sample/.conveyor/project.json" > "$S/.conveyor/project.json"
+  rm -f "$S/.git/conveyor-engine.json"
+  rc=0
+  out=$(cd "$S" && CONVEYOR_SETUP_JOB=pa-no-restart CONVEYOR_MAIN=$S PATH="$PA_BIN:$PATH" \
+    bash -c '
+      HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/paths.sh"; . "$HERE/lib/records.sh"; . "$HERE/lib/prompts.sh"; . "$HERE/lib/control.sh"
+      . "$HERE/lib/issues.sh"; . "$HERE/lib/pick.sh"; . "$HERE/lib/session.sh"; . "$HERE/lib/survey.sh"; . "$HERE/lib/run.sh"
+      . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/push.sh"; . "$HERE/lib/testmap.sh"
+      . "$HERE/lib/testrun.sh"; . "$HERE/lib/setup.sh"; . "$HERE/lib/lint.sh"
+      VERSIONS=$2; HOST=$3; MACH=$4; OWN=$5; DEFAULT_VERSION=$6/default-version; USES=$6/uses; FOLLOWERS=$6/followers
+      _RLOG=$7; _BARE=$8; _NEW=$9
+      headof() { printf "file://%s\t%s\trelease v2.0.0\n" "$_BARE" "$_NEW"; }
+      servicerenew() { echo servicerenew >> "$_RLOG"; return 1; }
+      boardrenew() { echo boardrenew >> "$_RLOG"; return 1; }
+      setup_save_pack_state() { return 0; }
+      boardvenv_sync() { return 0; }
+      autoupdate() { return 0; }
+      setup --owner Dana --product src/ --test t --fast-lane no --research-lane no --spine no --survey no --start-held
+    ' _ "$SRC" "$PA_VERSIONS" "$PA_HOST" "$PA_MACH" "$PA_OLD_SHA" "$T/$CASE/data/conveyor" "$restart_log" "$bare" "$PA_NEW_SHA" 2>&1) || rc=$?
+  rm -rf "$S/.conveyor" "$S/conveyor" "$S/.git/conveyor-engine.json"
+  [ "$rc" = 0 ] && [ ! -s "$restart_log" ] \
+    || fail "setup did not install absent target without restarting parent/Board (rc=$rc restarts=$(cat "$restart_log")): $out"
+  local w=''
+  w=$(find "$PA_VERSIONS/$PA_NEW_SHA" ! -type l -perm /222 -print -quit 2>/dev/null) || w=missing
+  [ -d "$PA_VERSIONS/$PA_NEW_SHA" ] && [ -z "$w" ] \
+    || fail "setup did not install read-only target version $PA_NEW_SHA (writable: $w)"
+  p_alive "$PA_LOOP_PID" "$PA_LOOP_START" || fail "absent-target setup stopped parent loop PID"
+  pa_stop_pid "$PA_LOOP_PID"; PA_LOOP_PID=''
 }

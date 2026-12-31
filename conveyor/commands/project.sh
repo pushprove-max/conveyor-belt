@@ -16,7 +16,32 @@ project_usage() {
 # shellcheck source=../lib/pymod.sh
 . "$HERE/lib/pymod.sh"
 
+# A Board left on an older install runs these commands from it. They run on the machine's default version instead, when
+# this install's commit is in its history, so an older copy's checks and pin never decide for a newer Conveyor.
+# Returns to run here from a checkout, with no default version, and on that version or one its history does not have.
+project_handoff() { # <project args...>
+  local ptr dv
+  _pa_init_commits
+  ptr=${PA_VERSIONS%/*}/default-version
+  [ -n "$PA_OWN" ] && [ -e "$ptr" ] || return 0
+  # shellcheck source=../lib/selfupdate.sh
+  . "$HERE/lib/selfupdate.sh" || return 1
+  dv=$(DEFAULT_VERSION=$ptr _su_default_ver)
+  [ -n "$dv" ] || { echo "conveyor: project: $ptr names no Conveyor version; run conveyor.sh install <commit>" >&2; return 1; }
+  [ "$dv" != "$PA_OWN" ] || return 0
+  [ -f "$PA_VERSIONS/$dv/conveyor/conveyor.sh" ] \
+    || { echo "conveyor: project: the default Conveyor version ${dv:0:7} is not in $PA_VERSIONS; run conveyor.sh install $dv" >&2; return 1; }
+  git -C "$PA_VERSIONS/$dv" merge-base --is-ancestor "$PA_OWN" "$dv" 2>/dev/null || return 0
+  exec bash "$PA_VERSIONS/$dv/conveyor/conveyor.sh" project "$@"
+}
+
 shift
+case ${1:-} in
+  add|create|retry)
+    # shellcheck source=../lib/projectadd.sh
+    . "$HERE/lib/projectadd.sh"
+    project_handoff "$@" || exit 1 ;;
+esac
 case ${1:-} in
   --help|-h)
     project_usage 2>&1

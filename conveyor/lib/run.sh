@@ -51,11 +51,6 @@ packturn() {
   [ -z "${inpushworker:-}" ] || return 0
   [ "$nopack" = "$told" ] || { told=$nopack; [ -z "$nopack" ] || printf '%s\n' "$nopack" >&2; }
 }
-# <conveyor.sh>: true when that script has the machine's Conveyor (its machine command, and room() under it). A pin older
-# than that would start cards past the machine's cap, pause and room: no loop restarts on it, and install-service
-# refuses it. The command is its line of the command table (`cmd machine `), or in a commit from before the table, its
-# arm of the dispatch case (`  machine) `).
-machined() { grep -qE '^(cmd machine |  machine\) )' "$1" 2>/dev/null; }
 # The issues, as a JSON list, of the cards a card on the belt waits on now (its live record's waits, at settle()) that
 # `retry` gave back: their lines are out of the card records. Nothing when there are none. The loop picks one of them
 # first, even with every slot taken: the cap counts every card that waits on it, and with the belt full of such cards
