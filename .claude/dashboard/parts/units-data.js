@@ -121,6 +121,11 @@
     line.append('Now: ', h('code', null, p.file), ', ', age);
     return line;
   }
+  function pushMerge(h, { text, url, auto }) {
+    const label = h('span', null, text), el = h('span');
+    el.append(url ? window.DASH_APP.text.linkTo(label, url) : label, auto && ' · ' + auto);
+    return el;
+  }
   function tickPush(root, offline) {
     offlinePush = offline;
     for (const el of root.querySelectorAll('[data-push-updated]')) {
@@ -262,6 +267,16 @@
     return { tag, text, facts, file: files.now, fileStarted: files.started,
       bar: done < chosen ? { done, chosen, progress: text } : null };
   }
+  const landsAsPr = b => (b.control?.landAs ?? b.packLandAs) === 'pr';
+  // The open pull request that waits for its merge, or null.
+  function toMerge(b) {
+    const pr = b.landingPr;
+    if (!landsAsPr(b) || !Number.isInteger(pr?.number) || pr.merged) return null;
+    const rule = b.control?.prMerge ?? b.packPrMerge;
+    return { text: '#' + pr.number + ', ' + (pr.cards ?? unknown) + (pr.cards === 1 ? ' card' : ' cards'),
+      url: /^https:\/\//.test(pr.url) ? pr.url : null,
+      auto: rule === 'release' ? 'Release' : rule === 'idle' ? 'Idle' : '' };
+  }
   function pushInfo(b, error, landed, unpushed, timeLabel) {
     if (b.pushing?.unknown) return { current: [], waiting: [], facts: [], head: unknown,
       tag: unknown, tone: 'warn', text: b.pushing.unknown, unknown: true };
@@ -288,7 +303,8 @@
     }
     const n = undivided ? unpushed?.length : run ? carried.size : current.length;
     const size = n + (n === 1 ? ' landing' : ' landings');
-    const info = { current: current.reverse(), waiting: waiting.reverse(), facts };
+    const merge = toMerge(b);
+    const info = { current: current.reverse(), waiting: waiting.reverse(), facts, merge };
     if (run) {
       const files = run.files;
       const testing = run.stage ? ['tests', 'retry', 'search'].includes(run.stage) : !!files;
@@ -337,18 +353,12 @@
       return { ...info, head: 'no push is running', tag: 'Waiting', tone: 'warn',
         text: waiting.length + (waiting.length === 1 ? ' landing waits' : ' landings wait') + ' for the next push' };
     }
-    if ((b.control?.landAs ?? b.packLandAs) === 'pr') {
-      const pr = b.landingPr, merged = b.landingMerged;
-      if (Number.isInteger(pr?.number) && !pr.merged) {
-        const rule = b.control?.prMerge ?? b.packPrMerge;
-        const auto = rule === 'release' ? 'Release' : rule === 'idle' ? 'Idle' : '';
-        return { ...info, head: join('1 pull request waits', auto), tag: 'Waits for merge', tone: 'warn',
-          pr: true, url: /^https:\/\//.test(pr.url) ? pr.url : null,
-          text: '#' + pr.number + ', ' + (pr.cards ?? unknown) + (pr.cards === 1 ? ' card' : ' cards') };
-      }
-      if (merged?.merged) return { ...info, head: 'nothing waits', tag: 'Merged', tone: 'ok',
-        pr: true, text: '#' + merged.number, at: merged.merged };
-    }
+    // The pull request is the head here, so it gets no row of its own.
+    if (merge) return { ...info, merge: null, head: join('1 pull request waits', merge.auto), tag: 'Waits for merge',
+      tone: 'warn', pr: true, url: merge.url, text: merge.text };
+    const merged = b.landingMerged;
+    if (landsAsPr(b) && merged?.merged) return { ...info, head: 'nothing waits', tag: 'Merged', tone: 'ok',
+      pr: true, text: '#' + merged.number, at: merged.merged };
     const last = b.pushLast;
     if (!unpushed || last?.ok !== true || last.started === false)
       return { ...info, head: unpushed ? 'nothing waits' : unknown, tag: unknown, tone: 'subdued', text: unknown };
@@ -482,5 +492,5 @@
       c.track?.reason?.startsWith('GitHub did not close the issue')).concat(pushes);
   }
   window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn, pushAge, pushProgress,
-    pushWarning, pushFile, pushFileLabel, tickPush, beltRows, fixedName, pushState };
+    pushWarning, pushFile, pushMerge, pushFileLabel, tickPush, beltRows, fixedName, pushState };
 })();

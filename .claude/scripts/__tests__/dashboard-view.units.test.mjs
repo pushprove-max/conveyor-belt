@@ -1922,6 +1922,29 @@ test('/pulse Pick order omits project tags when one project is shown and live pu
   }
 });
 
+// Bug it catches (#4788): one waiting landing took the pull request and its link out of the Push section.
+test('/pulse Push section links the pull request to merge in the last row before the folds', () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const doc = w.document;
+    let feed;
+    mockFeed(w, s => { feed = s; });
+    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    const snapshot = full(), url = 'https://example.com/pull/4701';
+    Object.assign(snapshot.panels.board.data, { pushing: null, unpushed: [{ card: 'c1', title: 'One' }],
+      packLandAs: 'pr', packPrMerge: 'release', landingPr: { number: 4701, cards: 58, url } });
+    feed.emit('snapshot', snapshot);
+    assert.match(doc.querySelector('.pb-head').textContent, /1 landing waits for the next push/);
+    const last = doc.querySelector('.pb-fold').previousElementSibling;
+    assert.equal(last.className, 'row pb-fact');
+    assert.equal(last.textContent, 'To merge#4701, 58 cards · Release');
+    assert.equal(last.querySelector('a').href, url);
+    assert.equal(last.querySelector('a').textContent, '#4701, 58 cards');
+  } finally {
+    w.close();
+  }
+});
+
 // Bug it catches (#4510 E1, E15): pulse.html did not load belt-rules.js or board-seats.js (Weekly drew only Claude),
 // and a failed Antigravity refresh showed percentage and error without Old reading or age.
 test('/pulse Weekly field renders Claude, Codex and Antigravity limits in order', () => {
