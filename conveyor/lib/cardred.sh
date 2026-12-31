@@ -27,12 +27,14 @@ redproofFix() {
   checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" testFix "$prompt"
 }
 
-# A landed card cannot be picked again. Leave cases outside its proof for the next pick.
+# A landed card cannot be picked again. Leave cases outside its proof for the next pick. The entry's fixed names the
+# card with the file of each case it landed: a push that failed the file before then needs no new card (redcovered()).
 redpending() (
   local rec sha
   exec 9>>"$MAINRED.lock" && flock 9 || return 1
   rec=$(jq -ce --arg c "$1" --slurpfile ran <(printf '%s' "$2") '.reds | map(
-    if .card == $c then .cases |= map(select(.case | IN($ran[0][].name) | not)) else . end)' "$MAINRED") || return 1
+    if .card == $c then .fixed = ((.fixed // []) + [.cases[] | select(.case | IN($ran[0][].name)) | {card: $c, file}] | unique)
+      | .cases |= map(select(.case | IN($ran[0][].name) | not)) else . end)' "$MAINRED") || return 1
   sha=$(jq -r --arg c "$1" '.[] | select(.card == $c and .cases != []) | .sha' <<<"$rec") || return 1
   [ -z "$sha" ] || redassign "$sha" "" "$rec"
 )

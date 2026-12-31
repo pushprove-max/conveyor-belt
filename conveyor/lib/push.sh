@@ -1125,15 +1125,18 @@ PUSHMATCH='def pushmatch($p):
 # (pushtests()) holds it while the push check is on (pushcheck()) or a landing still owes deferred checks. One of
 # every test file (PUSHALL) holds it only while that run is still the one that runs (pushall()): once the owner picks
 # changed and failed files, those run. Bug: that failure held the commit, so the run the owner picked never started.
-checkheld() { # [batchcheck: a later tip also waits for open fixes while the failed commit is unpushed]
+# On a later tip, while the failed commit is unpushed, a fix card for a failed file or check that is on the belt holds
+# the push too, and heldfix names it. Bug: an unrelated landing had the push run again beside that card (issue 4793).
+checkheld() { # [batchcheck: a later tip waits for each open fix, one not picked yet or blocked too]
   local tip on=true all=true
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
   pushcheck || on=false
   pushall || all=false
   local held disabled='' cards c
   pushbatch || disabled=$PUSHBATCHFAIL
-  held=$(recordask "${1:-checkheld}" "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" "$disabled" </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
-  if [ "${1:-checkheld}" != batchcheck ] || [ "$held" = true ] || [ "$held" = false ]; then
+  heldfix=''
+  held=$(recordask batchcheck "$tip" "$PUSHRAN " "$PUSHALL: " "$on" "$all" "$disabled" </dev/null) || { [ "$?" != 69 ] || return 69; return 2; }
+  if [[ $held != "{"* ]]; then
     [ "$held" = true ]
     return
   fi
@@ -1145,11 +1148,17 @@ checkheld() { # [batchcheck: a later tip also waits for open fixes while the fai
   # A later failure may share an earlier entry, even when it has no entry of its own.
   if [ -e "$MAINRED" ]; then
     local entry landed changes paths=()
+    redprune >/dev/null || return 2 # a failure main has dealt with since holds nothing (redpushdrop(), lib/redfix.sh)
     cards=$(jq -c --argjson p "$held" "$PUSHMATCH"'.reds[] | select(pushmatch($p))
       | {card, paths: [.cases[]? | select({cases:[.]} | pushmatch($p)) | .file, .files[]?, (.links // {} | keys[])]}' "$MAINRED") || return 2
     while IFS= read -r entry; do
       [ -n "$entry" ] || continue
       c=$(jq -r '.card // ""' <<<"$entry") || return 2
+      if [ "${1:-}" != batchcheck ]; then
+        [ -n "$c" ] && redlive "$c" </dev/null || continue
+        heldfix=$c
+        return 0
+      fi
       redopen "$c" </dev/null || continue
       redlive "$c" </dev/null && return 0
       # Record order distinguishes a landing in the same second from one before the block.
@@ -1164,7 +1173,7 @@ checkheld() { # [batchcheck: a later tip also waits for open fixes while the fai
     done <<<"$cards"
   fi
   # A hand commit changes the tip without changing the last landing (the retry key).
-  [ -n "${triedwhy:-}" ] || batchretry=1
+  [ "${1:-}" != batchcheck ] || [ -n "${triedwhy:-}" ] || batchretry=1
   return 1
 }
 # Verify files outside the run against the pushed commit, even if main has moved again.
@@ -1430,7 +1439,7 @@ batchdue() {
 # The worker's push: with the pack read (nopack), no
 # push running (pusher) and no restart wait left (new), the owed push (owed) is started beside the cards as a job, its pid
 # in pusher, at once when it is not the one last tried (tried), else once PUSH_RETRY seconds have passed since that
-# try (triedat); never while it failed its check on main's commit (checkheld()).
+# try (triedat); never while it failed its check on main's commit or a fix card for that failure runs (checkheld()).
 # An owed push that it does not start, with no push running, is held: pushheld() records why, on each check. A last
 # try that did not start (triedwhy, pushended(): a release run under way, the push lock) is named as that, not as a
 # failure. With the pack unread no push is held: health reads the same pack and fails, saying why (commands/health.sh).
@@ -1477,7 +1486,7 @@ pushrestart() {
   if (( SECONDS >= restartlimit )); then new=''; else deadline=$restartlimit; fi
 }
 pushturn() {
-  local why='' c n batchdelay='' attempt='' status push_event check=checkheld batchretry=''
+  local why='' c n batchdelay='' attempt='' status push_event check=checkheld batchretry='' heldfix=''
   batchheld=''
   if [ -n "$pusher" ] || [ -n "$nopack" ]; then pushheld ""; return; fi
   readowed || { status=$?; pushstep=owed; return "$status"; }
@@ -1488,6 +1497,7 @@ pushturn() {
       why="$PUSHBATCHWAIT"
     elif checkheld "$check"; then
       why="its last push failed its check on main's commit; no push starts until main moves"
+      [ -z "$heldfix" ] || why="its last push failed its check, and fix card $heldfix for it is running; no push starts until that card lands, closes or blocks"
       [ "$check" != batchcheck ] || why="the batch waits for main to move and each fix card to close or land. A landing that changes a failed test or a linked file also clears a blocked card's hold"
     elif status=$? && [ "$status" != 1 ]; then
       pushstep=checkheld

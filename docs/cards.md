@@ -2279,7 +2279,12 @@ on the same commit. It still runs files that failed in the last merge attempt.
 After all searches finish, Conveyor files one main-fix card that names the failed tests and the landings
 it found. If Conveyor refuses a file, such as a shared helper, it reports why and records the other tests.
 If the search stops early, the next push tests the files again.
-After it files the card, Conveyor holds the push until main changes. With Push after a combined test run on,
+Before Conveyor starts a fix card for a failed push, it checks main again. It makes no new card for a test file that
+a later commit changed, or that a fix card landed for after the failed commit. The next push runs that file again.
+While another fix card for the file runs, Conveyor starts no second one. If that card closes or blocks and the file
+is still not repaired, the failure gets its own fix card.
+After it files the card, Conveyor holds the push until main changes. If a fix card for a failed check or test file is
+running then, the push also waits for that card to land, close or block. With Push after a combined test run on,
 the batch also waits while any fix card for a failed check or test file is open. A blocked fix card stops
 holding the batch if a later landing changes a failed test file or a file that the failure record links to it.
 An unrelated landing leaves the hold in place.

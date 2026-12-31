@@ -523,9 +523,11 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
   mainredbatch "$1" "$4" "$2" "$3" "${5:-}"
 }
 # Only a push (serialized by the push lock) reports several distinct cases. Keep their attribution
-# locks until publication. The subshell releases them on every exit.
+# locks until publication. The subshell releases them on every exit. PUSHRED=1 (pushtests()) marks each case as a push's
+# (push: true), which redpushdrop() (lib/redfix.sh) checks against main before a fix card starts.
 mainredbatch() ( # <card> <commit> (<case> <file> <landing>)...
   local card=$1 commit=$2 lock rec pending=() changed='' i skip k rc=0
+  export -n PUSHRED # not for the test runs of blamed()
   [ -n "$commit" ] || return 1
   shift 2
   while [ "$#" -gt 0 ]; do
@@ -555,6 +557,7 @@ mainredread() {
   rec='[]'
   [ -e "$MAINRED" ] || return 0
   rec=$(jq -ce '.reds | arrays' "$MAINRED") || { echo "conveyor: cannot read reds from $MAINRED" >&2; return 1; }
+  redpushdrop # else an old entry that gets no card would keep a new failure of its file out
 }
 # Check before discovery and again under the publication lock, against the latest record.
 mainredcheck() { # <case> <file>
@@ -616,7 +619,8 @@ mainredprepare() {
   if [ -z "${5:-}" ] && [ ${#fs[@]} = 1 ]; then
     by=$(brokeby "${fs[0]}" "$4" "$3" "$k" | jq -ce 'select(.sha)' 2>/dev/null) && blamed "$1" "$2" "$3" "$k" "$4" "$(jq -r .sha <<<"$by")" "${fs[@]}" || by=null
   fi
-  item=$(jq -cn --arg c "$2" --arg f "$3" --arg by "$1" --arg t "$t" --slurpfile b <(printf '%s' "$by") --args '$b[0] as $b | {case: $c, file: $f, by: $by, files: $ARGS.positional, last: $t}
+  item=$(jq -cn --arg c "$2" --arg f "$3" --arg by "$1" --arg t "$t" --arg p "${PUSHRED:-}" --slurpfile b <(printf '%s' "$by") --args '$b[0] as $b | {case: $c, file: $f, by: $by, files: $ARGS.positional, last: $t}
+      + (if $p == "" then {} else {push: true} end)
       + if $b == null then {} else {landing: ($b | {sha, card, issue}), links: $b.links} end' \
     "${fs[@]}") || return 1
   pending+=("$2" "$3" "$item")
@@ -789,7 +793,7 @@ redassign() { # <commit> <card> <reds array> [first card of a hand landing]
 # record names the card; with the lanes (LANEOF, pick()), the line names its kind, red, and lane. Prints "<card> 0 false", `wait` when the machine holds it back, nothing when
 # no commit waits for a card. With REDPROBE set, prints red when it would pick one and takes no card.
 redpick() {
-  local lock tl rec s c l p card='' o=() seen
+  local lock tl rec s c l p card='' o=() seen redheld=()
   [ -s "$MAINRED" ] || return 0
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null || { echo "conveyor: the main-is-red record could not be locked; its fix card waits" >&2; return 1; }
   flock "$lock" || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be locked; its fix card waits" >&2; return 1; }
@@ -803,16 +807,18 @@ redpick() {
   while IFS= read -r l; do
     c=$(cardall "$l" 2>/dev/null) && ! jq -se 'length > 0 and (any(.step | IN("landed", "closed")) | not)' <<<"$c" >/dev/null || o+=("$l")
   done < <(jq -r '.[] | select(any(.cases[]?; .file // "" | test("\\.(md|txt|rst)$"; "i"))) | .card | strings | select(. != "")' <<<"$rec")
-  s=$(jq -c --args 'map(if .card | IN($ARGS.positional[]) then . else .cases |= map(select(.file // "" | test("\\.(md|txt|rst)$"; "i") | not)) | select(.cases != [] or .push != null or .post != null) end)' "${o[@]}" <<<"$rec") || s=$rec
+  l=$rec # the record as read
+  redpushdrop || { exec {lock}>&-; echo "conveyor: the push's failed files could not be checked against main; its fix card waits" >&2; return 1; }
+  s=$(jq -c --args "$REDKEEP"'map(if .card | IN($ARGS.positional[]) then . else .cases |= map(select(.file // "" | test("\\.(md|txt|rst)$"; "i") | not)) | redkeep end)' "${o[@]}" <<<"$rec") || s=$rec
   # The record goes to jq on its input, not as an argument: Linux refuses one over 128 KiB (issue 369).
-  [ "$s" = "$rec" ] || { jq -c '{reds: .}' <<<"$s" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" && rec=$s; } \
+  [ "$s" = "$l" ] || { jq -c '{reds: .}' <<<"$s" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" && rec=$s; } \
     || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; its fix card waits" >&2; return 1; }
   seen=$(jq -r '.[] | .card | strings | select(. != "")' <<<"$rec" | cardsseen) || { exec {lock}>&-; return 0; } # failed, as a failed cardall() did, no pick
   while IFS=$'\t' read -r s p c; do # The card goes last: read drops an empty tab-separated field between two others.
     # A push block (pushred()) whose commit origin holds now (pushed by hand) is none: its entry loses it, and goes with no case.
-    [ "$p" != true ] || ! atorigin "$s" || { jq -c --arg s "$s" '{reds: map(if .sha == $s then del(.push) else . end | select(.cases != [] or .push != null or .post != null))}' <<<"$rec" > "$MAINRED.new" \
+    [ "$p" != true ] || ! atorigin "$s" || { jq -c --arg s "$s" "$REDKEEP"'{reds: map(if .sha == $s then del(.push) else . end | redkeep)}' <<<"$rec" > "$MAINRED.new" \
       && mv -f "$MAINRED.new" "$MAINRED" && rec=$(jq -c .reds "$MAINRED") || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; its fix card waits" >&2; return 1; }
-      jq -e --arg s "$s" 'any(.[]; .sha == $s)' <<<"$rec" >/dev/null || continue; }
+      jq -e --arg s "$s" 'any(.[]; .sha == $s and (.cases != [] or .post != null))' <<<"$rec" >/dev/null || continue; }
     # The machine's yes (room()), as for any card: held back, the loop asks again at its next check.
     [ -z "${REDPROBE:-}" ] || { exec {lock}>&-; echo red; return 0; }; roomwait 0 || { exec {lock}>&-; echo wait; return 0; }
     # A card id is its second, its project and its issue: a card of issue 0 takes an id no card, retried line or entry of
@@ -828,7 +834,7 @@ redpick() {
         + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: "red"} + ($of.red // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") \
       && append "$(lockstamp "$l")" || { exec {tl}>&- {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be picked" >&2; return 1; }
     exec {tl}>&- {lock}>&-; echo "$card 0 false"; return 0
-  done < <(jq -r --arg o "${REDONLY:-}" --argjson seen "$seen" '.[] | select(($o == "" or .sha == $o) and (.card // "" | . == "" or (IN($seen[]) | not))) | [.sha, .push != null, .card // ""] | @tsv' <<<"$rec")
+  done < <(jq -r --arg o "${REDONLY:-}" --argjson seen "$seen" --args '.[] | select(($o == "" or .sha == $o) and (.sha | IN($ARGS.positional[]) | not) and (.card // "" | . == "" or (IN($seen[]) | not))) | [.sha, .push != null, .card // ""] | @tsv' "${redheld[@]}" <<<"$rec")
   exec {lock}>&-
 }
 # Whether the main-red record (mainred()) holds main red for any of <case>...: an entry of any commit lists one, and

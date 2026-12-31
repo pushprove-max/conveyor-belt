@@ -6,7 +6,7 @@ PICKENTRIES='to_entries | map(if (.value | has("id") | not) and (.value.file | t
 # Send large lists on stdin, never in argv.
 pickrequest() { # <open issues> <mode> <control> [issue view]
   local c=$3 sh gd n lv='{}' reds='[]' pushed='' sha run=null saved=/dev/null defblk=0
-  local cover='{}'
+  local cover='{}' redheld
   if [ -e "$OVLWAITS" ]; then cover=$(<"$OVLWAITS") || return 1; fi
   packget test.surveyHour sh || return 1
   if [ "${DEFGUARD:-0}" = 1 ] || acctseatblocked "$c"; then
@@ -22,7 +22,9 @@ pickrequest() { # <open issues> <mode> <control> [issue view]
     [ -z "${issuequeue:-}" ] || saved=$ISSUES
     lv=$(live) || return 1
     if [ "$defblk" = 0 ] && [ -e "$MAINRED" ]; then
-      reds=$(jq -ce '.reds | arrays' "$MAINRED") || return 1
+      # A commit whose failed file another fix card repairs now would be the first choice, and redpick() starts nothing for it.
+      redheld=$(redprune) || return 1
+      reds=$(jq -ce --argjson h "$redheld" '.reds | arrays | map(select(.sha | IN($h[]) | not))' "$MAINRED") || return 1
       while read -r sha; do
         [ -z "$sha" ] || ! atorigin "$sha" || pushed+="$sha"$'\n'
       done < <(jq -r '.[] | select(.push != null) | .sha' <<<"$reds")
