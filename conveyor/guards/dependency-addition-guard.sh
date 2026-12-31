@@ -164,31 +164,49 @@ has_option_value() {
 }
 
 check_npm_cmd() { # <ci_only> <argv...>
-  local ci_only=$1 prog=${2##*/} i d to ci_dirs prefix='' sub='' global=0
+  local ci_only=$1 prog=${2##*/} i d ed dm to ci_dirs prefix='' sub='' global=0
+  local dest_dirs=() dest_metas=() has_dest=0 META_OFF=0
   shift 2
   case "$prog" in
     cd|pushd)
-      for i in "$@"; do
-        case "$i" in --|-L|-P|-e|-n) continue ;; *) d=$i; break ;; esac
+      [ "$IS_RESEARCH" = 1 ] && [ "${cmd_chain:-}" = r ] && return 0
+      for ((i = 1; i <= $#; i++)); do
+        case "${!i}" in --|-L|-P|-e|-n) continue ;; *) d=${!i}; dm=${CMD_META[$i]-}; break ;; esac
       done
       if [ -z "${d+x}" ]; then
         INSTALL_DIR=""
-        [ "$prog" = cd ] && NPM_DIRS+=("$HOME")
-      elif to=$(folders "$d"); then
-        # Only the successful cd reaches the install in a plain && chain.
-        # Keep every possible destination for the independent npm ci check.
-        if [ "$prog" = cd ] && [ -n "$INSTALL_DIR" ] && cd_resolve "$INSTALL_DIR" "$d" 1 "$HOME"; then
-          INSTALL_DIR=$CD_RESOLVED
-        else
-          INSTALL_DIR=""
+        cd_active=0
+        if [ "$prog" = cd ]; then
+          if [ "$IS_RESEARCH" = 1 ] && { research_home_tainted || [ -z "${HOME:-}" ] || [ ! -d "$HOME" ]; }; then
+            UNREAD='~'
+          else
+            NPM_DIRS+=("$HOME")
+          fi
+        elif [ "$IS_RESEARCH" = 1 ]; then
+          UNREAD=pushd
         fi
-        while IFS= read -r d; do [ ! -d "$d" ] || NPM_DIRS+=("$d"); done <<<"$to"
+      elif [ "$IS_RESEARCH" = 1 ]; then
+        research_cd_cmd "$prog" "$d" "$dm"
       else
-        UNREAD=$d
+        if to=$(folders "$d"); then
+          # Only the successful cd reaches the install in a plain && chain.
+          # Keep every possible destination for the independent npm ci check.
+          if [ "$prog" = cd ] && [ -n "$INSTALL_DIR" ] && cd_resolve "$INSTALL_DIR" "$d" 1 "$HOME"; then
+            INSTALL_DIR=$CD_RESOLVED
+          else
+            INSTALL_DIR=""
+          fi
+          while IFS= read -r d; do [ ! -d "$d" ] || NPM_DIRS+=("$d"); done <<<"$to"
+        else
+          UNREAD=$d
+        fi
       fi
       return 0 ;;
     popd)
+      [ "$IS_RESEARCH" = 1 ] && [ "${cmd_chain:-}" = r ] && return 0
       UNREAD=popd
+      INSTALL_DIR=""
+      cd_active=0
       return 0 ;;
     npm) ;;
     *) return 0 ;;
@@ -199,8 +217,9 @@ check_npm_cmd() { # <ci_only> <argv...>
       -g|--global|--global=true|--location=global) global=1; continue ;;
       --location) i=$((i + 1)); [ "${!i-}" != global ] || global=1; continue ;;
       --no-global|--global=false) global=0; continue ;;
-      --prefix|-C) i=$((i + 1)); prefix=${!i-}; continue ;;
-      --prefix=*|-C=*) prefix=${a#*=}; continue ;;
+      --prefix|-C) i=$((i + 1)); [ "$IS_RESEARCH" = 1 ] && research_record_flag npm "$a" "" "${!i-}" "${CMD_META[$i]-}" || prefix=${!i-}; continue ;;
+      --prefix=*|-C=*) [ "$IS_RESEARCH" = 1 ] && research_record_flag npm "$a" "${CMD_META[$i]-}" "" "" || prefix=${a#*=}; continue ;;
+      -C?*) [ "$IS_RESEARCH" = 1 ] && research_record_flag npm "$a" "${CMD_META[$i]-}" "" "" || prefix=${a#-C}; continue ;;
       --workspace|-w|--registry|--loglevel|--cache|--userconfig|--omit|--include|--tag|--install-strategy|--access|--globalconfig|--script-shell|--before|--os|--cpu|--libc)
         i=$((i + 1)); continue ;;
       --) i=$((i + 1)); [ $i -le $# ] && sub=${!i}; break ;;
@@ -212,6 +231,7 @@ check_npm_cmd() { # <ci_only> <argv...>
   done
   case "$sub" in
     install|i|add)
+      META_OFF=$i
       collect_pkg_args npm "$global" "${@:$((i + 1))}"
       return 0 ;;
   esac
@@ -341,13 +361,17 @@ install_value_flag() {
     yarn:--cwd|yarn:--network-timeout|yarn:--network-concurrency|yarn:--mode|yarn:--cache-folder|yarn:--modules-folder|\
     yarn:--mutex|bun:--omit|bun:--network-concurrency|\
     bun:--cwd|bun:--filter|bun:--backend|bun:--linker|bun:--cache-dir|bun:--concurrent-scripts|\
+    uv:--directory|uv:--project|\
     npm:--registry|pnpm:--registry|yarn:--registry|bun:--registry) return 0 ;;
   esac
   return 1
 }
 
 collect_pkg_args() { # <manager> <global> <args...>
-  local kind=$1 global=$2 i=3 a name eof=0 upgrade=0 pkgs=()
+  local kind=$1 global=$2 i=3 a m nm name eof=0 upgrade=0 pkgs=()
+  local dest_dirs=(${dest_dirs[@]+"${dest_dirs[@]}"}) dest_metas=(${dest_metas[@]+"${dest_metas[@]}"})
+  local uv_dirs=(${uv_dirs[@]+"${uv_dirs[@]}"}) uv_metas=(${uv_metas[@]+"${uv_metas[@]}"}) uv_proj_dirs=(${uv_proj_dirs[@]+"${uv_proj_dirs[@]}"}) uv_proj_metas=(${uv_proj_metas[@]+"${uv_proj_metas[@]}"})
+  local has_dest=${has_dest:-0} has_uv_dir=${has_uv_dir:-0} has_uv_proj=${has_uv_proj:-0} pip_bad_dest=${pip_bad_dest:-0} is_uv_pip=${is_uv_pip:-0}
   while [ "$i" -le $# ]; do
     a=${!i}
     if [ "$eof" = 0 ]; then
@@ -375,18 +399,40 @@ collect_pkg_args() { # <manager> <global> <args...>
         -r=*|--requirement=*|-r?*)
           i=$((i + 1)); continue ;;
         -*)
+          m=${CMD_META[$((META_OFF + i - 2))]-}
+          nm=${CMD_META[$((META_OFF + i - 1))]-}
           i=$((i + 1))
-          case "$kind:$a" in
-            npm:--prefix|npm:-C) prefix=${!i-} ;;
-            npm:--prefix=*|npm:-C=*) prefix=${a#*=} ;;
-          esac
-          if install_value_flag "$kind" "$a"; then i=$((i + 1)); fi
+          if [ "$IS_RESEARCH" = 1 ]; then
+            if [ "$is_uv_pip" = 1 ] && [[ $a == --directory || $a == --directory=* || $a == --project || $a == --project=* ]]; then
+              research_record_flag uv "$a" "$m" "${!i-}" "$nm" || true
+            else
+              research_record_flag "$kind" "$a" "$m" "${!i-}" "$nm" || true
+            fi
+          else
+            case "$kind:$a" in
+              npm:--prefix|npm:-C) prefix=${!i-} ;;
+              npm:--prefix=*|npm:-C=*) prefix=${a#*=} ;;
+              npm:-C?*) prefix=${a#-C} ;;
+            esac
+          fi
+          if install_value_flag "$kind" "$a" || { [ "$is_uv_pip" = 1 ] && [[ $a == --directory || $a == --project ]]; }; then i=$((i + 1)); fi
           continue ;;
       esac
     fi
     pkgs+=("$a"); i=$((i + 1))
   done
-  [ "$global" = 0 ] || return 0
+  if [ "$global" != 0 ]; then
+    if [ "$IS_RESEARCH" = 1 ]; then
+      echo "BLOCKED: global install is not allowed in a Research session." >&2
+      echo "Install into CONVEYOR_RESEARCH_REPORTS or TMPDIR instead (for example: npm --prefix \"\$CONVEYOR_RESEARCH_REPORTS/<folder>\" install <pkg>)." >&2
+      exit 2
+    fi
+    return 0
+  fi
+  if [ "$IS_RESEARCH" = 1 ]; then
+    research_check_install "$kind"
+    return 0
+  fi
   if [ "$kind" = npm ]; then
     local NPM_DIRS=("${NPM_DIRS[@]}") dirs UNREAD=$UNREAD
     [ -z "$INSTALL_DIR" ] || NPM_DIRS=("$INSTALL_DIR")
@@ -413,7 +459,8 @@ collect_pkg_args() { # <manager> <global> <args...>
 }
 
 check_install_cmd() { # <argv...>
-  local prog=${1##*/} i=1 a global=0 direct=1
+  local prog=${1##*/} i=1 a global=0 direct=1 META_OFF=0
+  local dest_dirs=() dest_metas=() uv_dirs=() uv_metas=() uv_proj_dirs=() uv_proj_metas=() has_dest=0 has_uv_dir=0 has_uv_proj=0 pip_bad_dest=0 is_uv_pip=0
   shift
   case "$prog" in
     yarn|pnpm|bun)
@@ -423,22 +470,27 @@ check_install_cmd() { # <argv...>
           --) return 0 ;;
           -g|--global|--global=true) global=1 ;;
           --no-global|--global=false) global=0 ;;
-          global) if [ "$prog" = yarn ] && [ "$i" = 1 ]; then global=1; fi ;;
+          global) if [ "$prog" = yarn ] && [ "$direct" = 1 ]; then global=1; fi ;;
           workspace) i=$((i + 1)) ;;
           add|install|i)
             [ "$direct" = 1 ] || [ "$a" = add ] || return 0
+            META_OFF=$i
             collect_pkg_args "$prog" "$global" "${@:$((i + 1))}"
             return 0 ;;
           -*)
             local next=$((i + 1))
-            case "$prog:$a" in
-              pnpm:-w|pnpm:--workspace-root|pnpm:-r|pnpm:--recursive|pnpm:--parallel|pnpm:--stream|pnpm:--aggregate-output|\
-              pnpm:--ignore-workspace|pnpm:--if-present|pnpm:--ignore-scripts|pnpm:--offline|pnpm:--prefer-offline|pnpm:--frozen-lockfile|\
-              yarn:--offline|yarn:--prefer-offline|yarn:--non-interactive|yarn:--ignore-scripts|yarn:--ignore-engines|\
-              yarn:--frozen-lockfile|yarn:--pure-lockfile|yarn:--ignore-optional|yarn:--json|\
-              bun:--bun|bun:-b|bun:--watch|bun:--hot|bun:--smol|bun:--if-present|bun:--prefer-offline|bun:--prefer-latest) ;;
-              *) if install_value_flag "$prog" "$a" || has_option_value "$a" "${!next-}"; then i=$next; fi ;;
-            esac ;;
+            if [ "$IS_RESEARCH" = 1 ] && research_record_flag "$prog" "$a" "${CMD_META[$i]-}" "${!next-}" "${CMD_META[$next]-}"; then
+              if install_value_flag "$prog" "$a"; then i=$next; fi
+            else
+              case "$prog:$a" in
+                pnpm:-w|pnpm:--workspace-root|pnpm:-r|pnpm:--recursive|pnpm:--parallel|pnpm:--stream|pnpm:--aggregate-output|\
+                pnpm:--ignore-workspace|pnpm:--if-present|pnpm:--ignore-scripts|pnpm:--offline|pnpm:--prefer-offline|pnpm:--frozen-lockfile|\
+                yarn:--offline|yarn:--prefer-offline|yarn:--non-interactive|yarn:--ignore-scripts|yarn:--ignore-engines|\
+                yarn:--frozen-lockfile|yarn:--pure-lockfile|yarn:--ignore-optional|yarn:--json|\
+                bun:--bun|bun:-b|bun:--watch|bun:--hot|bun:--smol|bun:--if-present|bun:--prefer-offline|bun:--prefer-latest) ;;
+                *) if install_value_flag "$prog" "$a" || has_option_value "$a" "${!next-}"; then i=$next; fi ;;
+              esac
+            fi ;;
           *) direct=0 ;;
         esac
         i=$((i + 1))
@@ -447,7 +499,7 @@ check_install_cmd() { # <argv...>
       while [ "$i" -le $# ]; do
         a=${!i}
         [ "$a" = -- ] && return 0
-        [ "$a" = install ] && { collect_pkg_args pip 0 "${@:$((i + 1))}"; return 0; }
+        [ "$a" = install ] && { META_OFF=$i; collect_pkg_args pip 0 "${@:$((i + 1))}"; return 0; }
         i=$((i + 1))
       done ;;
     uv)
@@ -456,17 +508,23 @@ check_install_cmd() { # <argv...>
         case "$a" in
           --) return 0 ;;
           --directory|--project|--config-file|--cache-dir|--python|-p|--color|--index|--default-index|--index-url|--extra-index-url)
+            local next=$((i + 1))
+            [ "$IS_RESEARCH" != 1 ] || research_record_flag uv "$a" "${CMD_META[$i]-}" "${!next-}" "${CMD_META[$next]-}" || true
             i=$((i + 2)) ;;
+          --directory=*|--project=*)
+            [ "$IS_RESEARCH" != 1 ] || research_record_flag uv "$a" "${CMD_META[$i]-}" "" "" || true
+            i=$((i + 1)) ;;
           -*) i=$((i + 1))
               if has_option_value "$a" "${!i-}"; then i=$((i + 1)); fi ;;
-          add) collect_pkg_args uv 0 "${@:$((i + 1))}"; return 0 ;;
+          add)
+            [ "$is_uv_pip" = 0 ] || return 0
+            META_OFF=$i; collect_pkg_args uv 0 "${@:$((i + 1))}"; return 0 ;;
           pip)
-            for ((i = i + 1; i <= $#; i++)); do
-              a=${!i}
-              [ "$a" = -- ] && return 0
-              [ "$a" = install ] && { collect_pkg_args pip 0 "${@:$((i + 1))}"; return 0; }
-            done
-            return 0 ;;
+            [ "$is_uv_pip" = 0 ] || return 0
+            is_uv_pip=1; i=$((i + 1)) ;;
+          install)
+            [ "$is_uv_pip" = 1 ] || return 0
+            META_OFF=$i; collect_pkg_args pip 0 "${@:$((i + 1))}"; return 0 ;;
           *) return 0 ;;
         esac
       done ;;
@@ -529,14 +587,21 @@ check_raw_text() {
 }
 
 scan_cmd_records() { # <cmd_text> <ci_only:0|1>
-  local ci_only=${2:-0} kind argc ri word INSTALL_DIR="" CD_RESOLVED
-  # Resolve only a literal path assigned immediately before the first cd.
-  local move='^[[:space:]]*([a-zA-Z_][a-zA-Z_0-9]*)=([a-zA-Z0-9_./-]+)[[:space:]]*(;|&&)[[:space:]]*cd[[:space:]]+"\$([a-zA-Z_][a-zA-Z_0-9]*)"[[:space:]]*&&'
-  if [[ $1 =~ $move && ${BASH_REMATCH[1]} = "${BASH_REMATCH[4]}" ]]; then
-    set -- "cd ${BASH_REMATCH[2]} &&${1:${#BASH_REMATCH[0]}}"
-  fi
-  if [[ $1 =~ ^[[:space:]]*cd[[:space:]] && ${1//&&/} != *[';&|()'$'\n']* ]]; then
+  local ci_only=${2:-0} kind argc ri word INSTALL_DIR="" CD_RESOLVED RESEARCH_STATE=""
+  local cmd_chain=x cd_active=0 read_mode=""
+  local -a RESEARCH_TAINTS=() RESEARCH_VARS=() CMD_META=()
+  if [ "$IS_RESEARCH" = 1 ]; then
     INSTALL_DIR=$NPM_CWD
+    read_mode=research
+  else
+    # Resolve only a literal path assigned immediately before the first cd.
+    local move='^[[:space:]]*([a-zA-Z_][a-zA-Z_0-9]*)=([a-zA-Z0-9_./-]+)[[:space:]]*(;|&&)[[:space:]]*cd[[:space:]]+"\$([a-zA-Z_][a-zA-Z_0-9]*)"[[:space:]]*&&'
+    if [[ $1 =~ $move && ${BASH_REMATCH[1]} = "${BASH_REMATCH[4]}" ]]; then
+      set -- "cd ${BASH_REMATCH[2]} &&${1:${#BASH_REMATCH[0]}}"
+    fi
+    if [[ $1 =~ ^[[:space:]]*cd[[:space:]] && ${1//&&/} != *[';&|()'$'\n']* ]]; then
+      INSTALL_DIR=$NPM_CWD
+    fi
   fi
   local -a argv
   if ! declare -F cmd_read >/dev/null; then
@@ -550,11 +615,28 @@ scan_cmd_records() { # <cmd_text> <ci_only:0|1>
       argv+=("$word")
     done
     case "$kind" in
+      taint)
+        [ ${#argv[@]} -gt 0 ] && RESEARCH_TAINTS+=("${argv[0]}") ;;
+      var)
+        [ ${#argv[@]} -gt 0 ] && { RESEARCH_VARS+=("${argv[0]}"); RESEARCH_STATE=""; } ;;
+      brk)
+        [ "$IS_RESEARCH" = 1 ] && { INSTALL_DIR=""; cd_active=0; [ "${argv[0]-}" != cwd ] || UNREAD=${UNREAD:-"unknown cwd"}; } ;;
+      meta)
+        cmd_chain=${argv[0]:-x}
+        CMD_META=("${argv[@]:1}") ;;
       cmd)
-        [ ${#argv[@]} -gt 0 ] || continue
-        check_npm_cmd "$ci_only" "${argv[@]}"
-        [ "$ci_only" = 1 ] || check_install_cmd "${argv[@]}" ;;
+        if [ "$IS_RESEARCH" = 1 ] && [ -z "$RESEARCH_STATE" ]; then
+          research_load_state
+        fi
+        if [ ${#argv[@]} -gt 0 ]; then
+          check_npm_cmd "$ci_only" "${argv[@]}"
+          [ "$ci_only" = 1 ] || check_install_cmd "${argv[@]}"
+        fi
+        cmd_chain=x
+        CMD_META=() ;;
       code)
+        cmd_chain=x
+        CMD_META=()
         local CMD_INVOKE_RE line code
         cmd_invoke_re "${argv[0]}"
         # Python logical lines keep multiline strings and adjacent literals in
@@ -620,9 +702,11 @@ for kind, text, start, end, _ in tokenize.generate_tokens(sys.stdin.readline):
           check_raw_text "${line//,/ }" "$ci_only"
         done <<<"$code" ;;
       raw)
+        cmd_chain=x
+        CMD_META=()
         [ ${#argv[@]} -ge 2 ] && check_raw_text "${argv[1]}" "$ci_only" ;;
     esac
-  done < <(cmd_read "$1")
+  done < <(cmd_read "$1" "$read_mode")
 }
 
 . "${BASH_SOURCE[0]%/*}/lib/fast-screen.sh" 2>/dev/null
@@ -637,6 +721,15 @@ if [ "$TOOL" = "Bash" ]; then
   PROJECT_ROOT=$(git -C "$NPM_CWD" rev-parse --show-toplevel 2>/dev/null) || PROJECT_ROOT=${CONVEYOR_PROJECT_DIR:-${CLAUDE_PROJECT_DIR:-$NPM_CWD}}
   WAY_OUT="Run it from the folder itself, or name the folder: npm --prefix <folder> ci"
   NPM_DIRS=("$NPM_CWD"); UNREAD=""
+  IS_RESEARCH=0
+  if [ -z "${CONVEYOR_CARD:-}" ] && {
+    [ "${CONVEYOR_LANE:-}" = research ] || [ -n "${CONVEYOR_RESEARCH_REPORTS:-}" ]
+  }; then
+    . "${BASH_SOURCE[0]%/*}/lib/research-install.sh" || { echo "BLOCKED: could not load conveyor/guards/lib/research-install.sh." >&2; exit 2; }
+    if [ "${CONVEYOR_LANE:-}" = research ] || research_is_reports_in_root "${PROJECT_ROOT:-}" "${CONVEYOR_RESEARCH_REPORTS:-}"; then
+      IS_RESEARCH=1
+    fi
+  fi
   # Anchored: approval must be the documented prefix of THE command, exactly
   # =1 -- `=10`, a token quoted mid-command, or a second command chained after
   # an approved one must NOT inherit approval. Approval covers ONE simple

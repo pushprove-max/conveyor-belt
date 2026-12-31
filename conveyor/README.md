@@ -2817,8 +2817,10 @@ string `tool_name`, an object `tool_input`, a string `command` and `file_path` (
 `file_path`, runs every hook. A skipped hook writes no row to the hook fire log.
 
 `dependency-addition-guard.sh` refuses a package new to the project until the owner approves it.
-Global tools and their updates, paths in the checkout, packages in the project manifest and updates to
-`pip` itself pass without approval. The guard blocks a local `npm install` if `node_modules` links to a
+Outside a Research lane session, global tools and their updates, paths in the checkout, packages in the project manifest and updates to
+`pip` itself pass without approval. In a Research lane session (when `CONVEYOR_CARD` is unset and either
+`CONVEYOR_LANE=research` or `CONVEYOR_RESEARCH_REPORTS` resolves inside the project root), installs into
+`CONVEYOR_RESEARCH_REPORTS` or `TMPDIR` pass without approval after symlinks are followed. Global installs, checkout paths and any other installs are refused there. The guard blocks a local `npm install` if `node_modules` links to a
 shared copy, even for a package in the manifest. The same rule applies over SSH. In a card session, only the
 owner's Yes to a picker headed `Dep <package>` in the main checkout approves it. The `CONVEYOR_DEP_APPROVED`
 setting (in the `env` of `.claude/settings.local.json`) and the `CONVEYOR_DEP_APPROVED=1` command prefix work only

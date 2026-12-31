@@ -30,6 +30,17 @@ sub split_env_s {
   return @out;
 }
 
+sub env_s_subs {
+  return map {
+    my $s = [];
+    if ($research) {
+      my $m = (index($_, "\$") >= 0 ? "v" : "") . (index($_, "~") >= 0 ? "t" : "");
+      $arg_meta{$s} = $m if $m ne "";
+    }
+    $s;
+  } @_;
+}
+
 my %active;
 my @SHELL_BODIES;
 our (%spec_pipe, %exact_pipe);
@@ -93,7 +104,11 @@ sub analyze_pipelines {
     my $in_pipe = (@$cmds > 1) ? 1 : 0;
     my $pipe_cond = $pipe->{cond} || 0;
     my $pipe_bg = $pipe->{bg} || 0;
+    my $prev_op = $pipe->{prev_op} || 0;
+    my $next_and = $pipe->{next_and} || 0;
     my $top = ($depth == 0 && !$in_group && !$in_pipe && !$pipe_cond && !$pipe_bg && !$in_nested) ? 1 : 0;
+    my $chain_ok = ($depth == 0 && !$in_group && !$in_pipe && !$pipe_bg && !$in_nested && $prev_op != 2) ? 1 : 0;
+    local $cmd_chain = $in_remote ? "r" : ($chain_ok ? ($next_and ? "a" : "e") : "x");
     my @pipe_data = $stdin ? @$stdin : ();
     for my $idx (0 .. $#$cmds) {
       my @outs = analyze_cmd($cmds->[$idx], \@pipe_data, $depth, $top);
@@ -101,6 +116,9 @@ sub analyze_pipelines {
       if ($idx == $#$cmds) {
         push @outputs, @outs;
       }
+    }
+    if ($research && $depth == 0 && !$in_group && !$in_nested && (!$next_and || $in_pipe || $pipe_bg || $prev_op == 2)) {
+      emit("brk");
     }
   }
   return @outputs;
@@ -130,7 +148,15 @@ my %SPECIAL_VARS = map { $_ => 1 } qw(
   BASH_LINENO BASH_COMMAND GROUPS
 );
 
-our ($cmd_line, %patterns, %shell_text);
+our ($cmd_line, $cmd_chain, %patterns, %shell_text);
+sub emit_cmd {
+  my ($args, $subs) = @_;
+  if ($research) {
+    my @m = map { $arg_meta{$_} // "" } @$subs;
+    emit("meta", $cmd_chain // "x", @m);
+  }
+  emit("cmd", @$args);
+}
 sub analyze_cmd {
   my ($cmd, $pipe_data, $depth, $top) = @_;
   local $cmd_line = $cmd->{line};
@@ -189,6 +215,7 @@ sub analyze_cmd {
   my $stdin = [@hd_bodies, @hs_bodies, @$pipe_data];
   if ($cmd->{group}) {
     push @produced, analyze_pipelines($cmd->{group}, $depth, $stdin, 1);
+    emit("brk") if $research && $depth == 0 && !$in_group && !$in_nested;
   } else {
     push @produced, @hd_bodies, @hs_bodies;
   }
@@ -229,7 +256,7 @@ sub analyze_cmd {
   push @cmd_outs, @produced;
 
   # Record standalone top-level plain assignments once; taint all other writes.
-  if ($paths && @argv) {
+  if ($track_vars && @argv) {
     my $aa = $cmd->{arg_assign} // [];
     for my $i (0 .. $#argv) {
       last unless $aa->[$i];
@@ -243,7 +270,9 @@ sub analyze_cmd {
       elsif (@argv == 1 && $top && !$VAR_TAINT{$name} && !exists $VAR_SEEN{$name}
              && !@{$cmd->{subs}} && !@{$cmd->{heredocs}} && !@{$cmd->{herestrings}}) {
         $VAR_SEEN{$name} = 1;
-        push @PATH_OUT, "var:$name=" . ($aa->[$i] eq "ok" ? "u:" : "q:") . $val;
+        my $entry = "$name=" . ($aa->[$i] eq "ok" ? "u:" : "q:") . $val;
+        if ($research) { emit("var", $entry) }
+        else { push @PATH_OUT, "var:$entry" }
       } else {
         taint_var($name);
       }
@@ -330,7 +359,7 @@ sub analyze_argv {
   my @rest = @argv[1..$#argv];
   my @rsubs = @asubs[1..$#asubs];
 
-  if ($paths) {
+  if ($track_vars) {
     if ($head =~ /^(?:cd|pushd|popd)$/) {
       $VAR_TAINT{PWD} = 1;
     } elsif ($head =~ /^(?:eval|source|\.)$/) {
@@ -391,6 +420,7 @@ sub analyze_argv {
 
   # Wrappers
   if ($head eq "env") {
+    my $dir_changed = 0;
     while (@rest) {
       my $o = $rest[0];
       if ($o eq "--") { shift @rest; shift @rsubs; last }
@@ -400,24 +430,32 @@ sub analyze_argv {
         my @sp = split_env_s($sv);
         if ($paths) { local $in_nested = 1; emit_paths("path", @sp) }
         unshift @rest, @sp;
-        unshift @rsubs, map { [] } @sp;
+        unshift @rsubs, env_s_subs(@sp);
         next;
       }
-      if ($o =~ /^--split-string=(.*)$/) {
+      if ($o =~ /^--split-string=(.*)$/s) {
         shift @rest; shift @rsubs;
         my @sp = split_env_s($1);
         if ($paths) { local $in_nested = 1; emit_paths("path", @sp) }
         unshift @rest, @sp;
-        unshift @rsubs, map { [] } @sp;
+        unshift @rsubs, env_s_subs(@sp);
         next;
       }
-      if ($o =~ /^(-[uCP]|--(?:unset|chdir|default-signal|ignore-signal|block-signal|argv0))$/) {
+      if ($o =~ /^(-(?:[i0v]*C|[uP])|--(?:unset|chdir|default-signal|ignore-signal|block-signal|argv0))$/) {
+        $dir_changed = 1 if $o =~ /^(?:--chdir|-[i0v]*C)$/;
         shift @rest; shift @rsubs; shift @rest; shift @rsubs; next;
       }
-      if ($o =~ /^-/) { shift @rest; shift @rsubs; next }
+      if ($o =~ /^-/) {
+        $dir_changed = 1 if $o =~ /^(?:--chdir=|-[i0v]*C.+)/;
+        shift @rest; shift @rsubs; next;
+      }
       last;
     }
-    analyze_argv(\@rest, \@rsubs, $depth, $stdin) if @rest;
+    if (@rest) {
+      local $cmd_chain = $cmd_chain;
+      $cmd_chain = "x" if $dir_changed && ($cmd_chain // "x") ne "r";
+      analyze_argv(\@rest, \@rsubs, $depth, $stdin);
+    }
     return;
   }
 
@@ -451,6 +489,7 @@ sub analyze_argv {
     my $sub = "";
     my $entrypoint;
     my $sudo_shell = 0;
+    my $dir_changed = 0;
     while (@rest) {
       if (!$sub && $container && $rest[0] eq "compose") {
         shift @rest; shift @rsubs;
@@ -470,10 +509,13 @@ sub analyze_argv {
       if ($o eq "--") { shift @rest; shift @rsubs; last }
       $sudo_shell = 1 if $head eq "sudo" && $o =~ /^(?:--(?:login|shell)$|-[AbEHkKnPSv]*[is])/;
       if ($head eq "command" && $o =~ /^-[vV]+$/) {
-        emit("cmd", @argv);
+        emit_cmd(\@argv, \@asubs);
         return;
       }
       if ($vr ne qr/^$/ && $o =~ $vr) {
+        $dir_changed = 1 if ($head eq "sudo" && $o =~ /^(?:--(?:chdir|chroot)|-[AbEHikKnPSsv]*[DR])$/)
+                         || ($head eq "uv" && $o eq "--directory")
+                         || ($head eq "poetry" && $o =~ /^(?:-C|--directory)$/);
         shift @rest; shift @rsubs; shift @rest; shift @rsubs; next;
       }
       # An unknown option may take a value before the subcommand or the image.
@@ -493,12 +535,17 @@ sub analyze_argv {
         run_shell_body($_, $depth + 1) for @$stdin;
         return;
       }
-      if ($o =~ /^-/) { shift @rest; shift @rsubs; next }
+      if ($o =~ /^-/) {
+        $dir_changed = 1 if ($head eq "sudo" && $o =~ /^(?:--(?:chdir|chroot)=|-[AbEHikKnPSsv]*[DR].+)/)
+                         || ($head eq "uv" && $o =~ /^--directory=/)
+                         || ($head eq "poetry" && $o =~ /^(?:-C.+|--directory=)/);
+        shift @rest; shift @rsubs; next;
+      }
       last;
     }
     if ((($container || $head =~ /^(uv|poetry)$/) && !$sub) ||
         ($head eq "corepack" && (@rest == 0 || $rest[0] !~ /^(?:npm|pnpm|yarn)(?:@.*)?$/))) {
-      emit("cmd", @argv);
+      emit_cmd(\@argv, \@asubs);
       return;
     }
     $rest[0] =~ s/\@.*// if $head eq "corepack";
@@ -519,6 +566,8 @@ sub analyze_argv {
       analyze_argv([$entrypoint, @rest], [[], @rsubs], $depth, $stdin);
     }
     if (@rest) {
+      local $cmd_chain = $cmd_chain;
+      $cmd_chain = "x" if $dir_changed && ($cmd_chain // "x") ne "r";
       analyze_argv(\@rest, \@rsubs, $depth, $head eq "xargs" ? [] : $stdin);
     } elsif ($sudo_shell) {
       run_shell_body($_, $depth + 1) for @$stdin;
@@ -528,7 +577,7 @@ sub analyze_argv {
 
   # find ... -exec/-execdir/-ok/-okdir <cmd> ;|+
   if ($head eq "find") {
-    emit("cmd", @argv);
+    emit_cmd(\@argv, \@asubs);
     my $i = 0;
     while ($i < @rest) {
       if ($rest[$i] =~ /^-(?:exec|execdir|ok|okdir)$/) {
@@ -548,6 +597,7 @@ sub analyze_argv {
 
   # eval <args...>
   if ($head eq "eval") {
+    emit("brk", "cwd") if $research && $depth == 0 && !$in_nested;
     return unless @rest;
     local $in_nested = 1;
     analyze_shell_args(\@rest, \@rsubs, $depth, undef, 1);
@@ -558,7 +608,8 @@ sub analyze_argv {
   if ($head eq "source" || $head eq ".") {
     run_script_if_written($rest[0], "shell", $depth, $rsubs[0]) if @rest;
     analyze_launcher(\@rest, \@rsubs, 1, $depth, $stdin);
-    emit("cmd", @argv);
+    emit_cmd(\@argv, \@asubs);
+    emit("brk", "cwd") if $research && $depth == 0 && !$in_nested;
     return;
   }
 
@@ -579,6 +630,7 @@ sub analyze_argv {
       if ($pass == 1) { shift @rest; shift @rsubs } # destination host
     }
     local $in_nested = 1;
+    local $in_remote = 1;
     if (@rest) {
       analyze_shell_args(\@rest, \@rsubs, $depth, $stdin);
     } else {
@@ -602,7 +654,7 @@ sub analyze_argv {
       $i++;
     }
     run_shell_body($_, $depth + 1) for @$stdin;
-    emit("cmd", @argv);
+    emit_cmd(\@argv, \@asubs);
     return;
   }
 
@@ -640,7 +692,7 @@ sub analyze_argv {
       last;
     }
     if ($noexec) {
-      emit("cmd", @argv);
+      emit_cmd(\@argv, \@asubs);
       return;
     }
     if ($has_c) {
@@ -658,7 +710,7 @@ sub analyze_argv {
     } else {
       run_shell_body($_, $depth + 1) for @$stdin;
     }
-    emit("cmd", @argv);
+    emit_cmd(\@argv, \@asubs);
     return;
   }
 
@@ -671,7 +723,7 @@ sub analyze_argv {
       if ($head =~ /^python/) {
         if ($o =~ /^-m(.*)$/ && ($1 ne "" || $i + 1 < @rest)) {
           my $module = $1 ne "" ? $1 : $rest[++$i];
-          emit("cmd", $module, @rest[($i + 1)..$#rest]);
+          emit_cmd([$module, @rest[($i + 1)..$#rest]], [$rsubs[$i], @rsubs[($i + 1)..$#rsubs]]);
           analyze_launcher(\@rest, \@rsubs, $i + 1, $depth, $stdin);
           return;
         }
@@ -703,7 +755,7 @@ sub analyze_argv {
     } else {
       emit("code", $head, $_) for @$stdin;
     }
-    emit("cmd", @argv);
+    emit_cmd(\@argv, \@asubs);
     return;
   }
 
@@ -724,7 +776,7 @@ sub analyze_argv {
 
   # Direct execution of a script written earlier in the same command
   run_script_if_written($argv[0], "shell", $depth, $asubs[0]);
-  emit("cmd", @argv);
+  emit_cmd(\@argv, \@asubs);
 
   # Search terms, file names and issue labels are data. Unknown launchers may forward stdin.
   return if $DATA_PRODUCERS{$head} || $head =~ /^(?:[ef]?grep|rg|cat|tee)$/;
@@ -772,6 +824,10 @@ if ($shells) {
     print $b->[0], "\0", $b->[1], "\0";
   }
   exit 0;
+}
+if ($research) {
+  print "taint\x001\x00*\x00" if $TAINT_ALL;
+  print "taint\x001\x00$_\x00" for sort keys %VAR_TAINT;
 }
 for my $rec (@RECORDS) {
   my $kind = shift @$rec;

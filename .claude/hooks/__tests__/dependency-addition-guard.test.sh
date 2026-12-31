@@ -464,4 +464,287 @@ dispatch_first=${dispatch_out%%$'\n'*}
 check "guard-dispatch.sh blocks MultiEdit per-edit package.json dep addition ($dispatch_first)" \
   "rc=2 match=1" "rc=$dispatch_rc match=$dispatch_match"
 
+# Bug (#4687, D4): Research lane installs into CONVEYOR_RESEARCH_REPORTS or TMPDIR were refused, including
+# --prefix "$BENCH/cg-pkg" where BENCH is assigned a plain path in the same command.
+R=$T/reports/research
+mkdir -p "$R/bench/cg-pkg" "$R/bench/has-pkg" "$R/bench/py-pkg" "$R/bench/sym-pkg" "$R/bench/sym-py" "$R/bench/sym-lock" \
+  "$T/reports/research-evil" "$T/tmp/scratch" "$T/checkout-sub" "$T/r-linked"
+printf '{}\n' > "$R/bench/has-pkg/package.json"
+printf '[project]\nname = "r"\n' > "$R/bench/py-pkg/pyproject.toml"
+printf '[project]\nname = "root"\n' > "$T/pyproject.toml"
+printf '{}\n' > "$T/package-lock.json"
+ln -s "$T/package.json" "$R/bench/sym-pkg/package.json"
+ln -s "$T/pyproject.toml" "$R/bench/sym-py/pyproject.toml"
+ln -s "$T/package-lock.json" "$R/bench/sym-lock/package-lock.json"
+ln -s "$T" "$R/to-checkout"
+ln -s "$T/../outside-reports" "$T/sym-outside-reports"
+ln -s "$T/real_nm" "$T/r-linked/node_modules"
+ln -s "$T/r-linked" "$R/to-shared-nm"
+run_research() {
+  CONVEYOR_LANE=research CONVEYOR_RESEARCH_REPORTS="${2:-$R}" TMPDIR="${3:-$T/tmp}" run "$1" "${4:-$T}"
+}
+# Accepted Research destinations: absolute, env vars, plain-path vars, cd, quoted heredoc noise.
+for cmd in \
+  "npm install --prefix $R/bench/cg-pkg left-pad" \
+  "npm --prefix $R/bench/new-pkg install left-pad" \
+  "npm --prefix=$R/bench/eq-pkg i left-pad" \
+  "npm -C $R/bench/c-pkg add left-pad" \
+  "npm install --prefix $T/tmp/scratch left-pad" \
+  "npm install --prefix $T/tmp/new-scratch left-pad" \
+  "npm install --prefix \"\$CONVEYOR_RESEARCH_REPORTS/bench/cg-pkg\" left-pad" \
+  "npm --prefix \"\$TMPDIR/scratch\" install left-pad" \
+  "BENCH=$R/bench; npm install --prefix \"\$BENCH/cg-pkg\" left-pad" \
+  "BENCH=\"$R/bench\" && mkdir -p \"\$BENCH/new-pkg\" && npm --prefix \"\$BENCH/new-pkg\" install left-pad" \
+  "BENCH=\"\$CONVEYOR_RESEARCH_REPORTS/bench\"; npm install --prefix \"\$BENCH/cg-pkg\" left-pad" \
+  "BENCH=\"\${TMPDIR}/scratch\"; npm --prefix \"\$BENCH/cg-pkg\" install left-pad" \
+  "BENCH=$R/bench; cd \"\$BENCH/has-pkg\" && npm install left-pad" \
+  "cd \"$R/bench/has-pkg\" && pnpm add left-pad" \
+  $'BENCH='"$R"$'/bench\ncat <<\\EOF\nBENCH='"$T"$'\nEOF\nnpm install --prefix "$BENCH/cg-pkg" left-pad' \
+  $'BENCH='"$R"$'/bench\ncat > "$BENCH/note.md" <<\x27EOF\x27\nBENCH=/nonexistent\nEOF\nnpm install --prefix "$BENCH/cg-pkg" left-pad'; do
+  check "research allows: $cmd" rc=0 "$(run_research "$cmd")"
+done
+# Bug (#4687, E3): non-npm managers accept explicit destinations inside CONVEYOR_RESEARCH_REPORTS.
+for cmd in \
+  "pip install --target $R/bench/cg-pkg flask" \
+  "pip install -t $R/bench/cg-pkg flask" \
+  "pip install -t$R/bench/cg-pkg flask" \
+  "uv pip install --target $R/bench/cg-pkg flask" \
+  "pnpm --dir $R/bench/has-pkg add left-pad" \
+  "yarn --cwd $R/bench/has-pkg add left-pad" \
+  "bun --cwd $R/bench/has-pkg add left-pad" \
+  "uv --project $R/bench/py-pkg add flask" \
+  "uv --project $R/bench/py-pkg pip install --target $R/bench/cg-pkg flask" \
+  "uv --directory $R/bench/py-pkg add flask"; do
+  check "research allows non-npm from report cwd: $cmd" rc=0 "$(run_research "$cmd" "$R" "$T/tmp" "$R/bench/cg-pkg")"
+done
+# Refused Research destinations: checkout, sibling prefix, .. escape, symlinks to checkout (existing & new child),
+# symlinked node_modules, unknown/reassigned/substitution vars, env override, unset TMPDIR, global installs.
+for cmd in \
+  "npm install left-pad" \
+  "npm install existing" \
+  "npm install" \
+  "npm install --prefix $T left-pad" \
+  "npm install --prefix $T/checkout-sub left-pad" \
+  "npm install --prefix $T/reports/research-evil left-pad" \
+  "npm install --prefix $R/../.. left-pad" \
+  "npm install --prefix $R/to-checkout left-pad" \
+  "npm install --prefix $R/to-checkout/checkout-sub/new-pkg left-pad" \
+  "BENCH=$R/to-checkout; npm install --prefix \"\$BENCH/cg-pkg\" left-pad" \
+  "BENCH=$R/to-checkout; cd \"\$BENCH\" && npm install left-pad" \
+  "BENCH=$R/bench; cd \"\$BENCH/cg-pkg\" && npm install left-pad" \
+  "cd \"$R/bench/sym-pkg\" && npm install left-pad" \
+  "cd \"$R/bench/has-pkg\" && echo x; npm install left-pad" \
+  "cd \"$R/bench/cg-pkg\" && pnpm add left-pad" \
+  "npm install --prefix $R/to-shared-nm left-pad" \
+  "npm install --prefix \"\$UNSET_BENCH/cg-pkg\" left-pad" \
+  "BENCH=$R/bench; BENCH=$T/checkout-sub; npm install --prefix \"\$BENCH\" left-pad" \
+  "export BENCH=$R/bench; npm install --prefix \"\$BENCH/cg-pkg\" left-pad" \
+  "BENCH=\"\$(echo $R/bench)\"; npm install --prefix \"\$BENCH/cg-pkg\" left-pad" \
+  "CONVEYOR_RESEARCH_REPORTS=$T; npm install --prefix \"\$CONVEYOR_RESEARCH_REPORTS/checkout-sub\" left-pad" \
+  "npm install --prefix $R/bench/cg-pkg left-pad && npm install --prefix $T/checkout-sub left-pad" \
+  "npm install --prefix '\$CONVEYOR_RESEARCH_REPORTS/bench/cg-pkg' left-pad" \
+  "npm install --prefix \"\\\$CONVEYOR_RESEARCH_REPORTS/bench/cg-pkg\" left-pad" \
+  "npm install --prefix='\$CONVEYOR_RESEARCH_REPORTS/bench/cg-pkg' left-pad" \
+  "BENCH=$R/bench; npm install --prefix '\$BENCH/cg-pkg' left-pad" \
+  "BENCH=$R/bench; cd '\$BENCH/has-pkg' && npm install left-pad" \
+  "BENCH=$R/bench; BENCH+=/../../..; npm install --prefix \"\$BENCH\" left-pad" \
+  "BENCH=$R/bench; for BENCH in \"$T\"; do :; done; npm install --prefix \"\$BENCH\" left-pad" \
+  "BENCH=$R/bench; declare -x BENCH=$T; npm install --prefix \"\$BENCH\" left-pad" \
+  "BENCH=$R/bench; read BENCH <<< \"$T\"; npm install --prefix \"\$BENCH\" left-pad" \
+  "BENCH=$R/bench; printf -v BENCH %s \"$T\"; npm install --prefix \"\$BENCH\" left-pad" \
+  "BENCH=$R/bench; eval \"BENCH=$T\"; npm install --prefix \"\$BENCH\" left-pad" \
+  "BENCH=$R/bench; ((1<<EOF)); BENCH=$T/checkout-sub; npm install --prefix \"\$BENCH\" left-pad" \
+  $'BENCH='"$R"$'/bench; echo $\x27a\\\x27b\x27; BENCH='"$T"$'/checkout-sub; npm install --prefix "$BENCH" left-pad' \
+  "npm install -g typescript" \
+  "npm --global install typescript" \
+  "npm install --location=global typescript" \
+  "npm install --location global typescript" \
+  "npm install --prefix $R/bench/cg-pkg -g typescript" \
+  "pnpm --global add tool" \
+  "yarn global add tool" \
+  "yarn --cwd $R/bench/has-pkg global add tool" \
+  "yarn --silent global add tool" \
+  "bun add -g tool"; do
+  check "research refuses: $cmd" rc=2 "$(run_research "$cmd")"
+done
+# Bug (#4687, E6): npm --prefix/-C and uv --project must check manifest/lock symlinks and uv walk-up.
+for cmd in \
+  "npm install --prefix $R/bench/sym-pkg left-pad" \
+  "npm --prefix $R/bench/sym-pkg install left-pad" \
+  "npm install --prefix $R/bench/sym-lock left-pad" \
+  "uv --project $R/bench/sym-py add flask" \
+  "uv --project $R/bench/cg-pkg add flask"; do
+  check "research refuses symlink or walk-up escape (E6): $cmd" rc=2 "$(run_research "$cmd")"
+done
+# Bug (#4687, E7): uv --project must not satisfy pip's --target requirement.
+for cmd in \
+  "uv --project $R/bench/cg-pkg pip install flask" \
+  "uv --project=$R/bench/cg-pkg pip install flask"; do
+  check "research refuses uv --project without pip --target (E7): $cmd" rc=2 "$(run_research "$cmd")"
+done
+# Bug (#4687, E8): remote ssh commands and broken/non-emitting top-level chains must not inherit INSTALL_DIR.
+check "research refuses remote ssh install from report cwd (E8)" rc=2 \
+  "$(run_research 'ssh devhost "npm install left-pad"' "$R" "$T/tmp" "$R/bench/has-pkg")"
+for cmd in \
+  "cd $R/bench/has-pkg && ssh devhost \"npm install left-pad\"" \
+  "ssh devhost \"npm install --prefix $R/bench/cg-pkg left-pad\"" \
+  "cd $R/bench/has-pkg && echo \$(npm install left-pad)" \
+  "false && cd $R/bench/has-pkg && x=1; npm install left-pad" \
+  "false && cd $R/bench/has-pkg && >$T/out; npm install left-pad" \
+  "false && cd $R/bench/has-pkg && eval \"\"; npm install left-pad" \
+  "cd $R/bench/has-pkg && eval \"cd $T\" && npm install left-pad"; do
+  check "research refuses remote or broken-chain install (E8): $cmd" rc=2 "$(run_research "$cmd")"
+done
+# Bug (#4687, E9): a variable assigned later in the command must not authorize an earlier install.
+for cmd in \
+  "cd \"\$BENCH\" && npm install left-pad; BENCH=$R/bench/has-pkg" \
+  "npm install --prefix \"\$BENCH\" left-pad; BENCH=$R/bench/cg-pkg"; do
+  check "research refuses forward-referenced var (E9): $cmd" rc=2 "$(run_research "$cmd")"
+done
+# Bug (#4687, E14): cmd-reader-analyze.sh must not redefine unescape_bt or decode_ansi from cmd-reader-scan.sh.
+check "cmd-reader has no duplicate unescape_bt or decode_ansi (E14)" 0 \
+  "$(bash -c 'set -e; . "$1"; out=$(perl -cw -e "${_SHELL_LEX_PL}${_CMD_READER_PL}${_CMD_READER_SCAN_PL}${_CMD_READER_ANALYZE_PL}" -- research 2>&1); grep -qF "syntax OK" <<<"$out"; ! grep -q "redefined" <<<"$out"' _ "$SRC/conveyor/guards/lib/cmd-reader.sh"; echo $?)"
+# Bug (#4687, E15): wrapper directory-changing flags must invalidate the Research working directory.
+for cmd in \
+  "env -C $T npm install left-pad" \
+  "env --chdir $T npm install left-pad" \
+  "env --chdir=$T npm install left-pad" \
+  "env -iC $T npm install left-pad" \
+  "sudo -D $T npm install left-pad" \
+  "sudo --chdir=$T npm install left-pad" \
+  "uv --directory $T run npm install left-pad" \
+  "uv --directory=$T run npm install left-pad" \
+  "poetry -C $T run npm install left-pad" \
+  "poetry --directory=$T run npm install left-pad" \
+  "cd $R/bench/has-pkg && env -C $T npm install left-pad"; do
+  check "research refuses wrapper chdir install (E15): $cmd" rc=2 \
+    "$(run_research "$cmd" "$R" "$T/tmp" "$R/bench/has-pkg")"
+done
+check "research allows wrapper chdir with explicit report prefix (E15)" rc=0 \
+  "$(run_research "env -C $T npm install --prefix $R/bench/cg-pkg left-pad" "$R" "$T/tmp" "$R/bench/has-pkg")"
+# Bug (#4687, E16): uv pip must honor --directory after pip or after install.
+for cmd in \
+  "uv pip --directory $T install --target ./sub flask" \
+  "uv pip --directory=$T install --target ./sub flask" \
+  "uv pip install --directory $T --target ./sub flask" \
+  "uv pip install --directory=$T --target ./sub flask" \
+  "uv pip install --target $R/bench/cg-pkg --directory $T flask"; do
+  check "research refuses uv pip --directory escape (E16): $cmd" rc=2 \
+    "$(run_research "$cmd" "$R" "$T/tmp" "$R/bench/cg-pkg")"
+done
+check "research allows uv pip install --directory inside reports (E16)" rc=0 \
+  "$(run_research "uv pip install --directory $R/bench/cg-pkg --target ./sub flask" "$R" "$T/tmp" "$R/bench/cg-pkg")"
+# Bug (#4687, E17): brk from eval/source/. must mark cwd unread so report cwd does not authorize checkout installs.
+printf 'cd %s\n' "$T" > "$R/bench/has-pkg/go.sh"
+for cmd in \
+  "source ./go.sh && npm install left-pad" \
+  ". ./go.sh && npm install left-pad" \
+  "eval \"\$GO\" && npm install left-pad" \
+  "{ eval \"\$GO\"; } && npm install left-pad" \
+  "if true; then source ./go.sh; fi; npm install left-pad"; do
+  check "research refuses install after source/dot/eval brk (E17): $cmd" rc=2 \
+    "$(run_research "$cmd" "$R" "$T/tmp" "$R/bench/has-pkg")"
+done
+# Bug (#4687, E19): semicolon/newline brk must clear INSTALL_DIR without marking cwd unread.
+for cmd in \
+  "echo hi; npm ci" \
+  "npm init -y; npm install left-pad"; do
+  check "research allows multi-statement command from report cwd (E19): $cmd" rc=0 \
+    "$(run_research "$cmd" "$R" "$T/tmp" "$R/bench/has-pkg")"
+done
+check "research allows relative --prefix after semicolon from report cwd (E19)" rc=0 \
+  "$(run_research "mkdir -p ./sub; npm install --prefix ./sub left-pad" "$R" "$T/tmp" "$R/bench")"
+check "research allows chained cd after var assignment (E19)" rc=0 \
+  "$(run_research "BENCH=$R/bench; cd \"\$BENCH\" && cd has-pkg && npm install left-pad")"
+check "research refuses npm ci after semicolon into shared node_modules (E19)" rc=2 \
+  "$(run_research "echo hi; npm ci" "$R" "$T/tmp" "$R/to-shared-nm")"
+check "research refuses install after semicolon cd to checkout (E19)" rc=2 \
+  "$(run_research "cd $T; npm install left-pad" "$R" "$T/tmp" "$R/bench/has-pkg")"
+# Bug (#4687, E20): non-existent cd/pushd targets and bare pushd must mark UNREAD instead of staying at report cwd.
+for cmd in \
+  "mkdir -p \"$T/new-dir\"; cd \"$T/new-dir\"; npm install left-pad" \
+  "mkdir -p \"$T/new-dir\" && cd \"$T/new-dir\" && npm install left-pad" \
+  "ln -s \"$T\" \"$R/bench/has-pkg/link\"; cd \"$R/bench/has-pkg/link\"; npm install left-pad" \
+  "ln -s \"$T\" \"$R/bench/has-pkg/link\" && cd \"$R/bench/has-pkg/link\" && npm install left-pad" \
+  "ln -s \"$T/r-linked\" \"$R/bench/has-pkg/nm-link\"; cd \"$R/bench/has-pkg/nm-link\"; npm ci" \
+  "mkdir -p \"$T/new-dir\"; pushd \"$T/new-dir\"; npm install left-pad" \
+  "pushd; npm install left-pad" \
+  "cd \"\"; npm install left-pad"; do
+  check "research refuses install after unresolved cd/pushd (E20): $cmd" rc=2 \
+    "$(run_research "$cmd" "$R" "$T/tmp" "$R/bench/has-pkg")"
+done
+check "research refuses install after bare cd with missing HOME (E20)" rc=2 \
+  "$(HOME="$T/no-such-home" run_research "cd; npm install left-pad" "$R" "$T/tmp" "$R/bench/has-pkg")"
+# Bug (#4687, E18): env -S/--split-string must keep v/t metadata so literal $VAR and ~ are not expanded.
+for cmd in \
+  "BENCH=$R/bench; env -S 'npm install --prefix \$BENCH/cg-pkg left-pad'" \
+  "env -S 'npm install --prefix ~/reports/research/bench/cg-pkg left-pad'" \
+  "BENCH=$R/bench; env --split-string='npm install --prefix \$BENCH/cg-pkg left-pad'" \
+  "env --split-string='npm install --prefix=~/reports/research/bench/cg-pkg left-pad'"; do
+  check "research refuses env -S literal var or tilde (E18): $cmd" rc=2 \
+    "$(HOME="$T" run_research "$cmd")"
+done
+check "research allows env -S with already-expanded report path (E18)" rc=0 \
+  "$(run_research "env -S \"npm install --prefix $R/bench/cg-pkg left-pad\"")"
+# Bug (#4687, E2/E3): from an empty report cwd, npm walks up to checkout package.json and non-npm flags escape.
+for cmd in \
+  "npm install left-pad" \
+  "pip install flask" \
+  "pip install --target $T flask" \
+  "pip install --target=$T flask" \
+  "pip install --target $R/bench/cg-pkg --target $T flask" \
+  "pip install --target $R/bench/cg-pkg --prefix $T flask" \
+  "pip install --target $R/bench/cg-pkg --user flask" \
+  "uv pip install flask" \
+  "uv pip install --target $T flask" \
+  "pnpm --dir $T add left-pad" \
+  "pnpm add --dir $T left-pad" \
+  "yarn --cwd $T add left-pad" \
+  "bun --cwd $T add left-pad" \
+  "uv --project $T add flask" \
+  "uv --directory $T add flask" \
+  "uv add --project $T flask"; do
+  check "research refuses from report cwd: $cmd" rc=2 "$(run_research "$cmd" "$R" "$T/tmp" "$R/bench/cg-pkg")"
+done
+# Bug (#4687, E4): quoted or flag-embedded ~ is not expanded as HOME, and tainted HOME disables ~ expansion.
+check "research allows unquoted ~/ reports destination" rc=0 \
+  "$(HOME="$T" run_research 'npm install --prefix ~/reports/research/bench/cg-pkg left-pad')"
+for cmd in \
+  'npm install --prefix "~/reports/research/bench/cg-pkg" left-pad' \
+  "npm install --prefix '~/reports/research/bench/cg-pkg' left-pad" \
+  'npm install --prefix=~/reports/research/bench/cg-pkg left-pad' \
+  'BENCH="~/reports/research/bench"; npm install --prefix "$BENCH/cg-pkg" left-pad' \
+  "HOME=$T/fake; npm install --prefix ~/reports/research/bench/cg-pkg left-pad"; do
+  check "research refuses literal or tainted tilde: $cmd" rc=2 "$(HOME="$T" run_research "$cmd")"
+done
+# Bug (#4687, D4): empty TMPDIR must not fall back to /tmp.
+check "research refuses /tmp when TMPDIR is unset" rc=2 \
+  "$(CONVEYOR_LANE=research CONVEYOR_RESEARCH_REPORTS="$R" env -u TMPDIR jq -cn --arg c "npm install --prefix /tmp/cg-pkg left-pad" --arg d "$T" '{tool_name:"Bash", tool_input:{command:$c}, cwd:$d}' | CONVEYOR_PROJECT_DIR="$T" CONVEYOR_LANE=research CONVEYOR_RESEARCH_REPORTS="$R" env -u TMPDIR bash "$HOOK" >"$T/output" 2>&1; echo "rc=$?")"
+# Bug (#4687, D4): global install refusal in Research tells the user what works there.
+check "research global refusal names CONVEYOR_RESEARCH_REPORTS" 0 \
+  "$(run_research 'npm install -g typescript' >/dev/null; grep -qF 'CONVEYOR_RESEARCH_REPORTS' "$T/output"; echo $?)"
+# Bug (#4687, E1): Claude Code Research sets CONVEYOR_RESEARCH_REPORTS under PROJECT_ROOT without CONVEYOR_LANE.
+check "Claude Code Research session (no CONVEYOR_LANE) allows report-folder install" rc=0 \
+  "$(unset CONVEYOR_LANE; CONVEYOR_RESEARCH_REPORTS="$R" TMPDIR="$T/tmp" run "npm install --prefix $R/bench/cg-pkg left-pad")"
+check "Claude Code Research session (no CONVEYOR_LANE) refuses global install" rc=2 \
+  "$(unset CONVEYOR_LANE; CONVEYOR_RESEARCH_REPORTS="$R" TMPDIR="$T/tmp" run 'npm install -g typescript')"
+# Bug (#4687, D4): card and non-Research sessions keep existing rules (global allowed, report install refused).
+check "card session keeps report-folder install refusal even with CONVEYOR_LANE=research" rc=2 \
+  "$(CONVEYOR_CARD=c1 run_research "npm install --prefix $R/bench/cg-pkg left-pad")"
+check "card session keeps global install allowance even with CONVEYOR_LANE=research" rc=0 \
+  "$(CONVEYOR_CARD=c1 run_research 'npm install -g typescript')"
+check "non-Research session refuses unapproved install in report folder" rc=2 \
+  "$(unset CONVEYOR_LANE CONVEYOR_RESEARCH_REPORTS; TMPDIR="$T/tmp" run "npm install --prefix $R/bench/cg-pkg left-pad")"
+check "non-Research session with CONVEYOR_RESEARCH_REPORTS outside checkout keeps report-folder refusal" rc=2 \
+  "$(unset CONVEYOR_LANE; CONVEYOR_RESEARCH_REPORTS="$T/../outside-reports" TMPDIR="$T/tmp" run "npm install --prefix $R/bench/cg-pkg left-pad")"
+# Bug (#4687, E10): unnormalized .. or symlink in CONVEYOR_RESEARCH_REPORTS outside PROJECT_ROOT must not enable Research mode.
+check "non-Research session with .. outside checkout keeps global install allowance (E10)" rc=0 \
+  "$(unset CONVEYOR_LANE; CONVEYOR_RESEARCH_REPORTS="$T/../outside-reports" TMPDIR="$T/tmp" run 'npm install -g typescript')"
+check "non-Research session with .. outside checkout refuses TMPDIR install (E10)" rc=2 \
+  "$(unset CONVEYOR_LANE; CONVEYOR_RESEARCH_REPORTS="$T/../outside-reports" TMPDIR="$T/tmp" run "npm install --prefix $T/tmp/scratch left-pad")"
+check "non-Research session with symlink outside checkout keeps global install allowance (E10)" rc=0 \
+  "$(unset CONVEYOR_LANE; CONVEYOR_RESEARCH_REPORTS="$T/sym-outside-reports" TMPDIR="$T/tmp" run 'npm install -g typescript')"
+check "non-Research session keeps global install allowance" rc=0 \
+  "$(unset CONVEYOR_LANE CONVEYOR_RESEARCH_REPORTS; TMPDIR="$T/tmp" run 'npm install -g typescript')"
+
 echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

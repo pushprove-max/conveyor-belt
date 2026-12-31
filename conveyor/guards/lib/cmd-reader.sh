@@ -20,6 +20,7 @@
 # Arithmetic << inside $((...)), ((...)) or $[...] is a shift, not a heredoc.
 # cmd_read <command> paths <search flags JSON> prints NUL-separated taint:, var:, path:, subpath:, pattern: and code: records, including redirects.
 # cmd_read <command> shells prints NUL-separated <cwd>\0<body>\0 pairs for heredoc and written-script bodies run by a shell.
+# cmd_read <command> research prints taint records followed by inline var, brk, meta+cmd, code and raw records (preserving literal $/~ quoting and top-level && chain state).
 
 . "${BASH_SOURCE[0]%/*}/strip-quoted.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cmd-reader-scan.sh" || return 1
@@ -54,15 +55,19 @@ my %DATA_PRODUCERS = map { $_ => 1 } qw(echo printf);
 
 my $paths = ($ARGV[0] // "") eq "paths";
 my $shells = ($ARGV[0] // "") eq "shells";
+my $research = ($ARGV[0] // "") eq "research";
+my $track_vars = $paths || $research;
+our %arg_meta;
 my $search_flags;
 if ($paths) {
   require JSON::PP;
   $search_flags = JSON::PP::decode_json($ARGV[1]);
 }
 our @RECORDS;
-our (@PATH_OUT, %VAR_TAINT, %VAR_SEEN, $TAINT_ALL, $in_nested);
+our (@PATH_OUT, %VAR_TAINT, %VAR_SEEN, $TAINT_ALL, $in_nested, $in_remote);
 $TAINT_ALL = 0;
 $in_nested = 0;
+$in_remote = 0;
 sub taint_var {
   my ($name) = @_;
   if ($name eq "IFS") { $TAINT_ALL = 1 }
@@ -218,9 +223,12 @@ sub parse_shell {
   my $word_assign = "";
   my $word_rhs_sq = 0;
   my $word_rhs_dq_prefix = 0;
+  my $word_lit_var = 0;
+  my $word_lit_tilde = 0;
   my $reset_word = sub {
     $word = ""; $have_word = 0; $word_quoted = 0; $word_arg_subs = [];
     $word_assign = ""; $word_rhs_sq = 0; $word_rhs_dq_prefix = 0;
+    $word_lit_var = 0; $word_lit_tilde = 0;
   };
   my $clear_time_prefix = sub {
     @{$cur_cmd->{argv}} = (); @{$cur_cmd->{arg_subs}} = (); @{$cur_cmd->{arg_assign}} = ();
@@ -240,6 +248,8 @@ sub parse_shell {
     my $quoted = $word_quoted;
     my $assign = $word_assign;
     my $rhs_sq = $word_rhs_sq || ($word_rhs_dq_prefix && $w =~ /=~/);
+    my $lit_var = $word_lit_var;
+    my $lit_tilde = $word_lit_tilde;
     $reset_word->();
 
     if ($cur_cmd->{skip_redir}) {
@@ -337,17 +347,18 @@ sub parse_shell {
     }
     if ($cur_cmd->{is_for_hdr}) {
       if ($cur_cmd->{is_loop_var}) {
-        taint_var($w) if $paths && !$quoted && $w =~ /^[A-Za-z_][A-Za-z0-9_]*\z/;
+        taint_var($w) if $track_vars && !$quoted && $w =~ /^[A-Za-z_][A-Za-z0-9_]*\z/;
         $cur_cmd->{is_loop_var} = 0;
       }
       emit_paths("path", $w) if $paths;
       return;
     }
 
-    taint_var($1) if $paths && $assign =~ /^taint:(.+)\z/;
+    taint_var($1) if $track_vars && $assign =~ /^taint:(.+)\z/;
     $cur_cmd->{line} //= $line_no;
     push @{$cur_cmd->{argv}}, $w;
     push @{$cur_cmd->{arg_subs}}, $as;
+    $arg_meta{$as} = ($lit_var ? "v" : "") . ($lit_tilde ? "t" : "") if $research && ($lit_var || $lit_tilde);
     my $aa_val = $assign eq "ok" ? ($rhs_sq ? "sq" : "ok")
                : ($assign =~ /^taint:/ && $w =~ /^[A-Za-z_][A-Za-z0-9_]*(?:\[.*?\])?\+?=/s) ? "taint"
                : "";
@@ -363,11 +374,12 @@ sub parse_shell {
     } else {
       $after_pipe = 0;
       if (@cur_pipe) {
-        push @pipelines, { cmds => [@cur_pipe], cond => ($pipe_cond || $in_loop_cond > 0 ? 1 : 0), bg => $bg || 0 };
+        push @pipelines, { cmds => [@cur_pipe], cond => ($pipe_cond || $in_loop_cond > 0 ? 1 : 0), bg => $bg || 0,
+                           prev_op => $pipe_cond, next_and => (($sets_cond || 0) == 1 ? 1 : 0) };
         @cur_pipe = ();
         $pipe_cond = $sets_cond || 0;
       } elsif ($sets_cond) {
-        $pipe_cond = 1;
+        $pipe_cond = $sets_cond;
       }
     }
   };
@@ -404,7 +416,12 @@ sub parse_shell {
         $word .= substr($text, $i);
         last;
       }
-      $word .= substr($text, $i, $p - $i);
+      my $chunk = substr($text, $i, $p - $i);
+      if ($research) {
+        $word_lit_var = 1 if index($chunk, "\$") >= 0;
+        $word_lit_tilde = 1 if ($word eq "" || $word =~ /^-/) && substr($chunk, 0, 1) eq "~";
+      }
+      $word .= $chunk;
       $i = $p;
       $mode = "code";
       $prev = "\x27";
@@ -415,12 +432,18 @@ sub parse_shell {
       if ($c eq "\\") {
         $word_rhs_sq = 1 if $word_assign eq "ok";
         if ($n eq "\n") { $line_no++; $i++; next }
-        if ($n =~ /^[\\\$`"]$/) { $word .= $n; $i++ }
+        if ($n =~ /^[\\\$`"]$/) {
+          $word_lit_var = 1 if $research && $n eq "\$";
+          $word .= $n; $i++;
+        }
         elsif ($i + 1 < $len) { $word .= $c . $n; $i++ }
         else { emit("raw", "trailing backslash in double quote at line $line_no", substr($text, $i)) }
         next;
       }
-      if ($c eq "~" && $word_assign eq "ok") { $word_rhs_sq = 1 }
+      if ($c eq "~") {
+        $word_rhs_sq = 1 if $word_assign eq "ok";
+        $word_lit_tilde = 1 if $research && ($word eq "" || $word =~ /^-/);
+      }
       if ($c eq "\"") { $mode = "code"; $prev = "\""; next }
       if ($c eq "\n") { $word .= $c; $line_no++; next }
       if ($c eq "\$" && $n eq "(") {
@@ -485,7 +508,13 @@ sub parse_shell {
       $word_quoted = 1;
       if ($word_assign eq "") { $word_assign = "no" }
       elsif ($word_assign eq "ok") { $word_rhs_sq = 1 }
-      if ($i + 1 < $len) { $word .= $n; $i++; $prev = $n }
+      if ($i + 1 < $len) {
+        if ($research) {
+          $word_lit_var = 1 if $n eq "\$";
+          $word_lit_tilde = 1 if ($word eq "" || $word =~ /^-/) && $n eq "~";
+        }
+        $word .= $n; $i++; $prev = $n;
+      }
       else { emit("raw", "trailing backslash at line $line_no", substr($text, $i)) }
       next;
     }
@@ -527,7 +556,12 @@ sub parse_shell {
       }
       $have_word = 1;
       $word_quoted = 1;
-      $word .= decode_ansi($raw);
+      my $dec = decode_ansi($raw);
+      if ($research) {
+        $word_lit_var = 1 if index($dec, "\$") >= 0;
+        $word_lit_tilde = 1 if ($word eq "" || $word =~ /^-/) && substr($dec, 0, 1) eq "~";
+      }
+      $word .= $dec;
       $i = $j;
       $prev = "\x27";
       next;
@@ -646,7 +680,7 @@ sub parse_shell {
       }
       if ($c eq "|") {
         if ($n eq "|") {
-          $end_cmd->(0, 0, 1);
+          $end_cmd->(0, 0, 2);
           $i++;
         } elsif ($n eq "&") {
           $end_cmd->(1);
@@ -792,6 +826,7 @@ sub parse_shell {
       }
     }
     $have_word = 1;
+    $word_lit_tilde = 1 if $research && $c eq "~" && (($word eq "" && $word_quoted) || $word =~ /^-/);
     $word .= $c;
     $prev = $c;
   }
