@@ -558,5 +558,6 @@ button:disabled { cursor: default; opacity: .55; }
 }
 @media (pointer: coarse) {
   .tab, .dock-btn, .cbtn, .ico-btn, .unit-drawer button { min-height: 36px; }
+  .cbtn:is([data-act="push-now"], [data-act="merge-pr"]) { min-height: 44px; }
   .ico-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; }
 }

@@ -12,6 +12,7 @@ import threading
 import types
 
 import dashboard_server_base as _base
+import dashboard_server_push as _push
 
 BUNDLE_ROUTES = {
     '/bundle/limits.js': 'text/javascript',
@@ -246,6 +247,18 @@ def _bundle_format(route, items):
                    + tag + b' + ":", e);\n} finally {\n  window.__DASH_LOADED[' + tag + b'] = true;\n}\n')
     out.append(b'}\n')
     return b''.join(out)
+
+
+def serve_member_actions(handler):
+    """Pulse binds its buttons from this list. Only admins get push and merge controls."""
+    try:
+        with _DirReader(handler.directory) as reader:
+            _, raw = reader.read('actions.json')
+        actions = [a for a in json.loads(raw) if a['id'] not in _push.ADMIN_ACTIONS]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        handler.send_error(500, f'Cannot read actions.json: {e}')
+        return None
+    return io.BytesIO(handler.reply_head(200, 'application/json', json.dumps(actions).encode()))
 
 
 def serve_bundle(handler, route):

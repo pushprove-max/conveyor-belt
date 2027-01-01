@@ -15,7 +15,8 @@ On desktop, choose the **Open Pulse** icon between **Preferences** and **Keys** 
 It looks like a window with a shaded pane on the right.
 At 1380 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
 You can also open Pulse at `/pulse`, `/pulse/` or `/pulse.html`.
-The pane shows all projects. The controls act on the primary project unless you select a project.
+The pane shows all projects. **Pause** acts on the primary project unless you select a project.
+Its tooltip names the project when the pane shows more than one.
 The header adds the hourly rates for the projects in view and shows today's spend for the same projects.
 A project with no running hours in the last 24 hours adds zero to the combined rates.
 If the Board could not read a project's rate, the header shows a dash for that rate.
@@ -85,14 +86,21 @@ Its count leaves out the landings that wait for the next push.
 In card titles and section headings, the pane shows text between backticks as code.
 Choose **Ready** or **Wait** to see Pick order. When Pulse shows more than one project, each Pick order row shows its
 project tag. You can undo Pause or resume a paused project and undo that.
-You cannot undo Resume on a stopped project. To push now, press **Push**
-twice within five seconds. When a landing pull request is open, **Merge PR #\<number\>** appears beside **Push**.
+You cannot undo Resume on a stopped project.
+
+Only admins can push landed cards or merge a landing pull request from the Board.
+In Pulse, this also applies to the dock on `/terminal`.
+With more than one project, look under **Push** for the project you want.
+**Push now** shows how many landed cards wait for a push. With one project, use **Push** in the bottom bar.
+Press the button, then **Confirm push** within five seconds.
+When a landing pull request is open, **Merge PR #\<number\>** appears in the same section or bar.
 To merge it, press that button, then **Confirm merge** within five seconds.
 When remote checks are not green, the button tooltip and the confirmation notice show the check status and the note
 "GitHub blocks this only if the check is required there."
 The pane reads `data.js` every 15 seconds if the live feed stops.
 
-On the actions tab, press **p** to pause or resume the selected project and **a** for all projects.
+The **Actions** tab groups push and merge buttons by project. The page's project comes first if it has work to do.
+Press **p** to pause or resume the selected project and **a** for all projects.
 Press **s** to stop. Check how many cards will return to the queue. If the count changes, confirm again.
 Press **l** to test and push, **n** to push now, **t** to run the full suite or **g** to merge the pull request.
 When a button asks you to confirm, press it again within five seconds. Press **u** while **Undo** shows.

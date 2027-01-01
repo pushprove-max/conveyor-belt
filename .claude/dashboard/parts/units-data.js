@@ -72,7 +72,8 @@
     const count = key => groups.every(g => Array.isArray(g[key])) ? groups.reduce((n, g) => n + g[key].length, 0) : undefined;
     return {
       repo: board.repo, ...header(panels, board, groups),
-      ...dock(board.repo ? board : {}), groups, belt, needs, landed, total, foremen, faults, limit: data('health')?.limit,
+      ...groups.find(g => g.repo === board.repo)?.dock, groups, belt, needs, landed, total, foremen, faults, limit: data('health')?.limit,
+      multi: groups.length > 1,
       weeklyMeters: window.BELT_RULES?.weeklyMeters?.(machine, primary, data('health'), data('belt')?.cards, project, window.DASH_APP?.use?.('seat-menus', {}) || {}) || null,
       counts: [belt.length, count('queue'), count('waits'), needs.length, total],
       pushCount: count('unpushed') ?? unknown,
@@ -439,7 +440,7 @@
     const health = rows(data('health')?.records).find(here);
     const unpushed = b.unpushed ?? health?.unpushed;
     const push = pushInfo(b, health?.pushError, day.landed, unpushed, time => time + ' UTC');
-    return { repo, belt, paused, mode, requeue: belt.filter(c => !c.stays).length,
+    return { repo, belt, paused, mode, dock: dock(b), requeue: belt.filter(c => !c.stays).length,
       debug: projectTests?.testSummary?.debug ?? rows(projectTests?.testActions?.actions).filter(a => a.action === 'debug' && a.round),
       ...stoppedCards(b, p, data('needs')), ...day,
       slots: (p?.used ?? belt.length) + '/' + (p?.cap ?? b.cap ?? '—'),

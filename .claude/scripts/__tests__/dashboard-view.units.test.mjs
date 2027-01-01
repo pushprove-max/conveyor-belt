@@ -27,6 +27,12 @@ function startPulse(w) {
   for (const script of [...w.document.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
 }
 
+function singleProjectActions() {
+  const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+  delete data.panels.board.data.others;
+  return data;
+}
+
 // Bug it catches (#4414): a trailing project name looked like the owner of the next Foreman's fault.
 test('/pulse groups each Foreman fault with its project and keeps a single Foreman unlabelled', () => {
   const w = pulseDom('https://example.com/pulse');
@@ -302,6 +308,36 @@ test('/pulse guards the current target and count, and reopens evidence without s
     press('a');
     await check('resume', [], null);
     await twice('Merge the pull request g', 'g', 'merge-pr', ['12']);
+    // Equal PR numbers must not share a confirmation. The second Push must post its own repo.
+    $('.tab[data-tab=board]').click();
+    const sectionButtons = id => [...doc.querySelectorAll('main [data-act="' + id + '"]')];
+    assert.equal(sectionButtons('push-now').length, 1, 'idle project has no push button');
+    Object.assign(board.data.others.widgetshop, {
+      unpushed: [{}], landingPr: { number: 12 }, remoteCi: { mode: 'on', state: 'red' },
+    });
+    update();
+    assert.ok($('#dock [data-act="push-now"]').hidden && $('#dock [data-act="merge-pr"]').hidden);
+    assert.match($('#pause').title, /sample/);
+    const pushes = sectionButtons('push-now');
+    assert.deepEqual(pushes.map(b => b.textContent), ['Push now (2)', 'Push now (1)']);
+    pushes[1].click();
+    assert.equal(pushes[1].textContent, 'Confirm push');
+    pushes[1].click();
+    await check('push-now', [], 'widgetshop');
+    const merges = sectionButtons('merge-pr');
+    assert.equal(merges[0].title, '');
+    assert.match(merges[1].title, /Remote checks failed/);
+    merges[0].click();
+    assert.deepEqual(merges.map(b => b.textContent), ['Confirm merge', 'Merge PR #12']);
+    merges[1].click();
+    assert.equal(posts.length, 0);
+    assert.equal(merges[1].textContent, 'Confirm merge');
+    assert.match($('#notice').textContent, /widgetshop · Merge PR #12 · Remote checks failed/);
+    $('.tab[data-tab=actions]').click();
+    assert.equal(sectionButtons('push-now').length, 2);
+    assert.equal(sectionButtons('merge-pr').length, 2);
+    delete board.data.others;
+    update();
     // A new landing PR must not inherit the previous dock confirmation or replace Push.
     const merge = $('#dock [data-act="merge-pr"]');
     merge.click();
@@ -1829,15 +1865,18 @@ test('/pulse Pick order tags every row with its own project when more than one p
 
 // A running push used to sit under Pick order and replace each landing's cost.
 // When Pulse shows only one project, Pick order rows must carry no project tag.
-test('/pulse Pick order omits project tags when one project is shown and live push progress keeps the open fold', () => {
+test('/pulse Pick order omits project tags when one project is shown and live push progress keeps the open fold', async () => {
   const w = pulseDom('https://example.com/pulse');
   try {
     const doc = w.document;
-    w.intervals = [];
-    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
     let feed;
     mockFeed(w, s => { feed = s; });
-    for (const script of [...doc.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    w.fetch = async url => {
+      assert.equal(url, '/actions.json');
+      return { ok: true, json: () => JSON.parse(read('actions.json')) };
+    };
+    startPulse(w);
+    await settle();
     const snapshot = full();
     const cards = Array.from({ length: 8 }, (_, i) => ({
       repo: 'sample', card: 'c' + i, time: new Date().toISOString(), name: 'Main is red (8780ccf)',
@@ -2172,7 +2211,7 @@ test('/pulse keeps active dock feedback when snapshot changes while POST /contro
   const w = pulseDom('https://example.com/pulse/');
   try {
     const doc = w.document, $ = (s) => doc.querySelector(s);
-    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    const data = singleProjectActions();
     const timers = new Map();
     let tid = 1;
     w.setTimeout = (fn, ms) => { const id = tid++; timers.set(id, { fn, ms }); return id; };
@@ -2254,7 +2293,7 @@ test('/pulse uses shared ACT_FEEDBACK.verbs labels for Land it and Merge PR', as
   const w = pulseDom('https://example.com/pulse/');
   try {
     const doc = w.document, $ = (s) => doc.querySelector(s);
-    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    const data = singleProjectActions();
     data.panels.board.data.landingPr = { number: 418, url: 'https://github.com/example/app/pull/418', cards: 2 };
     data.panels.needs.data.cards.blocked[0].canLand = true;
     let feed, finish;
@@ -2299,7 +2338,7 @@ test('/pulse dismisses replaced or expired off-tab refusal notices so later resu
   const w = pulseDom('https://example.com/pulse/');
   try {
     const doc = w.document, $ = (s) => doc.querySelector(s);
-    const data = JSON.parse(read('../scripts/__tests__/units-actions.json'));
+    const data = singleProjectActions();
     const timers = new Map();
     let tid = 1;
     w.setTimeout = (fn, ms) => { const id = tid++; timers.set(id, { fn, ms }); return id; };

@@ -454,7 +454,8 @@ class Pages:
             return self.file_head()
         if path in _base.LOGIN_FILES:
             return self.file_head()
-        if not self.authed():
+        user = self.authed()
+        if not user:
             # The address asked for goes with the login (next=: its path and query; the browser keeps its anchor), so
             # signing in opens it, not the Board's start (login.js backTo()).
             where = asked.path + (f'?{asked.query}' if asked.query else '')
@@ -463,6 +464,8 @@ class Pages:
             self.send_header('Content-Length', '0')
             self.end_headers()
             return None
+        if path == '/actions.json' and not _auth.is_admin(user):
+            return _bundle.serve_member_actions(self)
         return self.send_authed_head(asked, path)
 
     def send_authed_head(self, asked, path):
