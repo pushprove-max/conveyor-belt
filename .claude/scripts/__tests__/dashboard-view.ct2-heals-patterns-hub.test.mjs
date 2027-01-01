@@ -209,12 +209,14 @@ test('Commit Patterns keeps stopped evidence separate from earlier proposals and
   assert.match($(w, '.tests-patterns-mark').textContent, /Last completed scan.*Evidence coverage unknown/);
   const b = $(w, '[data-act="audit-continue"]');
   w.posts.splice(0);
+  w.replies = { control: Promise.reject(new Error('connection lost')) };
   b.click();
   assert.equal(w.posts.length, 0);
   b.click();
   await settle();
   assert.deepEqual(w.posts.map(p => p.body), [{ action: 'pattern-scan', args: ['--continue', status.id], repo: 'sample' }]);
-  const next = { ...status, id: RUN, action: 'pattern-scan', state: 'running', activeWindow: 3, start: AT };
+  assert.match($(w, '.tests-patterns-live').textContent, /The audit may have started\./);
+  const next = { ...status, id: RUN, action: 'pattern-scan', state: 'running', activeWindow: 3, start: new Date(w.Date.now()).toISOString() };
   snap(w, makeSnap({ patternScan: makePatternScan({ running: next }) }));
   assert.match($(w, '.audit-coverage').textContent, /Reviewing window 3/);
   assert.equal($(w, '[data-act="audit-continue"]'), null);
@@ -345,9 +347,11 @@ test('Checks & Auto-Fix Open results routes directly to Self-heals › Code Audi
 test('Commit Patterns hub: running scan with hasText shows Show output, loads log, and renders Copy log', async () => {
   const rid = 'abcdef012345';
   const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap({
-    patternScan: makePatternScan({ running: { id: rid, action: 'pattern-scan', state: 'running', start: AT, hasText: true } }),
+    patternScan: makePatternScan({ running: { id: rid, action: 'pattern-scan', state: 'running', start: AT, hasText: true,
+      total: 3, reviewed: null } }),
   }));
   await settle();
+  assert.equal($(w, '.tests-patterns-live progress').hasAttribute('value'), false, 'unknown reviewed count must not show zero progress');
   const origFetch = w.fetch;
   const requested = [];
   w.fetch = (url, opts) => {

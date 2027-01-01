@@ -139,32 +139,5 @@ window.DASH_APP.part('heals-coverage', () => {
     return box;
   }
 
-  // Run scan sent and not yet shown in the data: runBox()'s look, with a bar that goes on, and the build machine's answer.
-  function sentBox(s, { S, NAME, progress, SENDING, filled }) {
-    const h = S.ctx.h, el = h('div', 'vfy-scanlive tests-patterns-live'), head = h('div', 'tests-box-head');
-    head.append(h('span', 'board-label', NAME), progress(`${s.state === 'sending' ? 'Sending' : 'Started'}: ${NAME}`));
-    if (s.state === 'sending') head.append(h('span', 'board-from', SENDING));
-    el.append(head);
-    if (s.state === 'started') el.append(h('pre', 'tests-out', 'Started. Select Show output when the log is ready.'), ...(s.text ? [filled('p', 'board-from', s.text, null)] : []));
-    return el;
-  }
-  // A scan that runs or waits: a bar of its time used, Show output, Stop and Copy.
-  function runBox(a, { S, NAME, actNow, button, copy, send }) {
-    const h = S.ctx.h, el = h('div', 'vfy-scanlive tests-patterns-live'), head = h('div', 'tests-box-head'), btns = h('div', 'tests-box-btns');
-    const text = S.texts.get(a.id) || '';
-    el.dataset.id = a.id;
-    head.append(S.ctx.chip(a.state === 'queued' ? 'Queued' : 'Running', 'info'), h('span', 'board-label', NAME), ...actNow(a, false));
-    const out = a.hasText && !text ? S.showOutput(a) : h('pre', 'tests-out', text || 'Started. No output yet.');
-    out.setAttribute('aria-live', 'polite');
-    if (text) btns.append(button('Copy log', 'btn-quiet', 'pattern-copy', `Copy the text: ${NAME}`, () => copy(text)));
-    const stop = button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop scan', 'btn-armed', 'pattern-stop', `Stop: ${NAME}`,
-      () => send('pattern-scan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => S.stopping.add(a.id)));
-    stop.dataset.focus = `pattern-stop:${S.d.repo}:${a.id}`;
-    btns.append(stop);
-    head.append(btns);
-    el.append(head, out);
-    return el;
-  }
-
-  return { stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable, runBox, sentBox };
+  return { stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable };
 });

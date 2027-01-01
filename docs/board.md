@@ -5605,9 +5605,10 @@ On a Board with no list of CLIs, leave **CLI** on the Tests model. When you clic
 shows a bar at once, with "sent to the build machine, waiting for its answer." When the build machine starts the scan,
 the box shows "Started." with its answer, until the scan shows as running. If you show another project and then come
 back, the box is still there, also when you started a scan in the other project. If the build machine refuses the scan,
-**Run scan** comes back with "Not started:" and the reason under it. If the scan does not show as running 5 minutes
-after it started, **Run scan** comes back with a line that gives the time the build machine took the scan. While the scan runs, the box shows a
-bar of the time used. Select **Show output** to read the scan log. Only an admin can start or stop a
+**Run scan** comes back with "Not started:" and the reason under it. If the Board loses the reply to **Run scan**
+or **Continue**, it shows "The audit may have started." Select **Check status** to check the scan.
+While the scan runs, the bar shows how many evidence windows the scan has reviewed. If the count is unknown,
+the bar shows activity only. Select **Show output** to read the scan log. Only an admin can start or stop a
 scan.
 
 The scan box gives the last scan time and the pattern and card counts. It leaves out closed and landed patterns.

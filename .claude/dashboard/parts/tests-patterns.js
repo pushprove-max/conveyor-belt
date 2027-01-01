@@ -222,9 +222,10 @@
   }
   const start = () => window.DASH_APP.auditStart;
   const clearStart = repo => window.ACT_FEEDBACK?.clear(`tests:${repo}:pattern-run:${repo}`);
+  const isWaiting = s => s && s.state !== 'refused' && s.state !== 'ended';
   function sent(a, l) {
     const repo = S.d.repo, s = S.psSent.get(repo);
-    if (!s || s.state === 'refused' || s.state === 'ended') return s;
+    if (!isWaiting(s)) return s;
     const matches = window.DASH_APP.auditRun.matches;
     if (matches(s, ps().status || l)) {
       S.psSent.delete(repo);
@@ -248,25 +249,16 @@
     const h = S.ctx.h, row = h('div', 'vfy-scan-row'), can = !!(S.psForm.cli || tmodel());
     const repo = S.d.repo;
     const b = button('Run scan', 'btn-primary', 'pattern-run', 'Run scan', null);
-    const start = (args) => {
-      if (args === undefined) return scanStartControls();
-      if (S.d?.repo !== repo || S.busy) return;
-      const pending = S.psSent.get(repo);
-      if (pending?.state === 'sending' || pending?.state === 'started') return;
-      const at = S.ctx.now();
-      const back = (state, text, runId) => {
-        S.psSent.set(repo, { at, state, text, runId, took: S.ctx.now() });
-        if (S.d?.repo === repo) draw();
-      };
-      if (typeof args === 'string') { back('refused', args); return; }
-      back('sending', '');
-      send('pattern-scan', args, (t) => `Started: ${NAME}. ${t.replace(/^conveyor: /, '')}`.trim(), (t) => {
-        const text = t.replace(/^conveyor: /, '').trim();
-        back('started', text, text.match(/\b[0-9a-f]{12}\b/)?.[0]);
-      }, (no, lost, came) => {
-        back(came ? 'started' : 'refused', no);
-        return '';
-      }, true, repo, { running: 'Starting', done: 'Scan started' });
+    const refuse = text => S.psSent.set(repo, { state: 'refused', text });
+    const launch = args => {
+      if (S.d?.repo !== repo || isWaiting(S.psSent.get(repo))) return;
+      const pending = start().begin(S.psSent, repo, ps().status?.id ?? latest()?.id);
+      send('pattern-scan', args, () => '', t => start().answer(pending, t.replace(/^conveyor: /, ''), false),
+        (no, lost, came) => {
+          if (lost || came) start().answer(pending, came ? CAME : no, !came);
+          else refuse(no);
+          return '';
+        }, true, repo, { focus: b.dataset.focus, running: 'Starting', done: 'Scan started' });
     };
     b.dataset.focus = `pattern-run:${S.d.repo}`;
     b.disabled = !can;
@@ -277,7 +269,7 @@
     const r = ps().status;
     if (window.DASH_APP.use('heals-coverage').resumable(r)) {
       const more = act2('Continue', 'audit-continue', 'Continue', () => {
-        if (ps().status?.id === r.id && !running() && !S.busy) start(['--continue', r.id]);
+        if (ps().status?.id === r.id && !running() && !S.busy) launch(['--continue', r.id]);
       }, `Confirm paid review at ${r.commit.slice(0, 7)}`, 'spend', `continue:${S.d.repo}`, r.id);
       more.classList.add('audit-continue');
       row.append(more);
@@ -291,24 +283,14 @@
       const source = SOURCES.find(([v]) => v === sourceOf(f))[1];
       return `${mode} ${scope} · ${source} · ${window.DASH_APP.use('model-picker').formatSpec(f.cli ? f : tmodel())}`;
     };
-    const refuse = text => S.psSent.set(repo, { state: 'refused', text });
     start().confirm(S.ctx, S, b, bar, details, () => {
       const args = scanArgs();
       if (typeof args === 'string' || S.busy) { refuse(typeof args === 'string' ? args : WAIT); draw(); return; }
-      const pending = start().begin(S.psSent, repo, latest()?.id);
-      send('pattern-scan', args, () => '', t => start().answer(pending, t.replace(/^conveyor: /, ''), false),
-        (no, lost, came) => {
-          if (lost || came) start().answer(pending, came ? CAME : no, !came);
-          else refuse(no);
-          return '';
-        }, true, repo, { focus: b.dataset.focus, running: 'Starting', done: 'Scan started' });
+      launch(args);
     });
     if (!s) return [bar];
     const message = s.state === 'ended' ? s.text : `Not started: ${s.text}`;
     return [bar, filled('p', 'tests-fact tests-refused', message, null)];
-  }
-  function scanStartControls() {
-    return start();
   }
   function sentBox() {
     const el = S.ctx.h('div', 'vfy-scanlive tests-patterns-live');
@@ -930,7 +912,7 @@
 
   function patternsPart(chips) {
     const h = S.ctx.h, el = h('section', 'tests-patterns vfy-panel'), a = running(), l = latest(), s = sent(a, l);
-    const waiting = s && s.state !== 'refused' && s.state !== 'ended';
+    const waiting = isWaiting(s);
     const repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
     if (S.psRepo !== S.d.repo) {
       S.auditConfirm?.reset();
