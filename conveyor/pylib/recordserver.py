@@ -174,7 +174,7 @@ def pickhistory(folder, cache):
                     if os.path.exists(name):
                         with open(name, "rb"):
                             pass
-                    history[source] = [json.loads(line) for line in pickhist.query_lines(db, source)]
+                    history[source] = pickhist.query_records(db, source)
                     progress()
     for source in pickhist.SOURCES:
         if source not in history:

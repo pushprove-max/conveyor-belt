@@ -75,9 +75,15 @@ def waitsof(x, fc, opn, done, now):
 
 
 def graph(cards, issues):
-    opn, done, now = [x.get("number") for x in issues], landed(cards), filingnow(cards, readat(issues))
+    return _dependencies(cards, issues)[0]
+
+
+def _dependencies(cards, issues):
+    opn = [x.get("number") for x in issues]
+    done, filing = queue.landed_filing(cards, readat(issues))
+    now = list(filing)
     fc = [x for x in cards if x.get("followups")]
-    return {str(x.get("number")): waitsof(x, fc, opn, done, now) for x in issues}
+    return {str(x.get("number")): waitsof(x, fc, opn, done, now) for x in issues}, done, now
 
 
 def reach(g, n):
@@ -193,8 +199,7 @@ class Ctx:
         both = cards + retried
         self.takenk = {str(x.get("issue")) for x in cards}
         self.open = [x.get("number") for x in issues]
-        self.g = graph(cards, issues)
-        self.done, self.now = landed(cards), filingnow(cards, readat(issues))
+        self.g, self.done, self.now = _dependencies(cards, issues)
         # $splitc, $entryof, $issueof, $carddone and $issuedone: the cards split, the entry each picked card was picked
         # with, the issue (over 0) of each card, the cards done (TADONE, not split) with their entries, and the newest
         # done card's time of each issue.
@@ -593,16 +598,21 @@ def pickanswer(lines, old, o, reds, priority):
     if "eligible" in o:
         eligible = set(o["eligible"])
         issues = [x for x in issues if x["number"] in eligible]
-    allowed = expanded(only, iss, lines) if only is not None else None
-    back = set(o.get("back", ()))
-    rows = [r for r in card_rows(lines) if r["card"] not in back]
-    progress()
-    tc = queue.tcqueue(entries, rows, iss, o["far"], o["parents"], o["shuts"], o["fu"],
-                       ctl.get("rules"), o["prio"], filingnow(lines, readat(iss) if iss else o.get("readAt")), o["off"],
-                       replaced(lines + old, iss, o["ow"]), unrecorded(lines + old), allowed)
+    tc = []
+    if entries:
+        allowed = expanded(only, iss, lines) if only is not None else None
+        back = set(o.get("back", ()))
+        rows = [r for r in card_rows(lines) if r["card"] not in back]
+        progress()
+        tc = queue.tcqueue(entries, rows, iss, o["far"], o["parents"], o["shuts"], o["fu"],
+                           ctl.get("rules"), o["prio"], filingnow(lines, readat(iss) if iss else o.get("readAt")), o["off"],
+                           replaced(lines + old, iss, o["ow"]), unrecorded(lines + old), allowed)
     pause = pickpause(ctl, o["release"], o.get("releaseRun"), lambda: time.strftime("%H:%M", time.gmtime(o["now"])))
     answer = pickorder(issues, tc, reds, ctl, o["fu"], o["release"], o["cap0"], o["lmax"],
                        nobenefit=o["nobenefit"], retried=o["mode"] == "retried", pause=pause, **priority)
+    if any(row.get("now") for row in answer["ready"]):
+        from ...releaseoverlap import now_waits
+        now_waits(answer, iss, o.get("overlapEntries", entries), lines, set(o["own"]).union(o.get("others", ())))
     if o.get("queueChanged"):
         answer["onlyWait"] = True
     return answer

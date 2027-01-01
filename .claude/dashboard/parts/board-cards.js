@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
-  let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
+  let S, relSuiteOn, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
     unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
     ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox, facts, areaName, openBy;
 
@@ -94,6 +94,8 @@
     return Number.isFinite(at) ? `Starting, asked ${Math.max(0, Math.floor((now - at) / 1000))} s ago` : 'Starting, request time unknown';
   }
   function startingChip(issue) {
+    const run = S.d.releaseRun;
+    if (relSuiteOn(run) && run.version) return S.ctx.chip(`Waits for the release tests of ${run.version}`, 'info');
     const since = ctl().nowSince?.[issue];
     const chip = S.ctx.chip(startingText(since, Date.now()), 'info');
     if (since) chip.lastElementChild.dataset.askedAt = since;
@@ -925,7 +927,7 @@
     if (t) el.append(S.ctx.h('p', 'board-from board-split', t));
   }
   window.DASH_APP.part('board-cards', function (shared) {
-    ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
+    ({ S, relSuiteOn, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox, facts, areaName, openBy } = shared);
     return { chipsOf, splitChip, splitWaits, splitHold, sliceList, heldWhy, depList, depForm, dependsOnOf, changeView,

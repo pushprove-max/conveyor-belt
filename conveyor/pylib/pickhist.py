@@ -400,17 +400,22 @@ def _row_items(source, row):
     extras = json.loads(extra) if extra else []
     items = []
     if picked_t is not None or entry is not None or main_red is not None:
-        items.append((first_n, dumps(_compact(base, (("step", "picked"), ("time", picked_t), ("entry", entry), ("mainRed", main_red))))))
+        items.append((first_n, _compact(base, (("step", "picked"), ("time", picked_t), ("entry", entry), ("mainRed", main_red)))))
     elif not extras:
-        items.append((first_n, dumps(_compact(base, (("step", step), ("result", result), ("time", tm))))))
+        items.append((first_n, _compact(base, (("step", step), ("result", result), ("time", tm)))))
     elif source == "ended" and extras[0][0] > first_n:
-        items.append((first_n, dumps(base)))
-    items.extend((ev_n, dumps(ev_obj)) for ev_n, ev_obj in extras)
+        items.append((first_n, base))
+    items.extend(extras)
     return items
 
 
 def query_lines(db, source):
     """Projected pick history lines for source in original sequence order."""
+    return [dumps(record) for record in query_records(db, source)]
+
+
+def query_records(db, source):
+    """Keep the picker's records in memory without a JSON round trip per event."""
     q = db.execute(
         "SELECT issue, card, first_n, step, result, time, picked_time, entry, main_red, extra "
         "FROM pickhist WHERE source = ?",
@@ -420,7 +425,7 @@ def query_lines(db, source):
     for row in q:
         items.extend(_row_items(source, row))
     items.sort(key=lambda x: x[0])
-    return [line for _, line in items]
+    return [record for _, record in items]
 
 
 def has_card(db, source, card):

@@ -944,7 +944,7 @@
       new window.MutationObserver(() => { if (S.count && (root.dataset.ctDest !== 'queue' || root.dataset.ctSub !== 'board')) pickCount(null); })
         .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
-    return { suiteSummary, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, pushResult, mergeHold, mergeHeld, mergeFree, guarded, splitNote, statusChip, countMap, counted, colShown, countLine, countPressed: pressed,
+    return { relSuiteOn, suiteSummary, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, pushResult, mergeHold, mergeHeld, mergeFree, guarded, splitNote, statusChip, countMap, counted, colShown, countLine, countPressed: pressed,
       revealCard, slicesOf, sliceState, partChip, partsDone, partState, umbrellaPart, parents, lastHead, newestRun, pushBusy, earlierOf, countNow, tilesOf };
   });
 })();

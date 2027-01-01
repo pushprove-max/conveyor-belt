@@ -415,6 +415,15 @@ test('Issue Inspector: Start now arms on first click and sends POST control now 
   assert.equal(loop.closest('[data-ct-off]'), null);
   tick(w, 1000);
   assert.match(loop.textContent, /#20\s*Starting, asked 4 s ago/, 'Live Floor must count on with Queue hidden');
+  const d = studioData(), board = d.panels.board.data;
+  board.control.now = [20];
+  board.control.nowSince = { 20: new Date(T0 - 3000).toISOString() };
+  board.releaseRun = { kind: 'release', version: '2.4.1', state: 'running', ended: null, suiteStarted: new Date(T0).toISOString() };
+  next(w, d);
+  tick(w, 1000);
+  assert.match(loop.textContent, /#20\s*Waits for the release tests of 2\.4\.1/, 'the timer hid the release hold');
+  w.CT_OVERLAYS.go('queue', 'board');
+  assert.match(bcard(w, 20).textContent, /Waits for the release tests of 2\.4\.1/, 'Queue hid the release hold');
 });
 
 // Bug it catches (issue 3940): .btn-cost follows .btn-primary with the same specificity, so the unarmed Inspector

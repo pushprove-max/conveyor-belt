@@ -4773,7 +4773,9 @@ Click it. It shows "Click again to start #N now". Click it again: the Board send
 issue. Queue replaces the button with **Starting, asked 5 s ago** until the first step appears.
 Live Floor shows the same message beside the issue number at the top of **On the Belt**.
 The seconds count from the time Conveyor accepted the request. A second request leaves the time and place unchanged.
-Conveyor takes ready requests in the order you made them. Split parts and follow-ups wait their turn too.
+While release tests hold the card, both pages show **Waits for the release tests of 1.70.0**
+with the version under test. Conveyor starts ready requests side by side in the order you made them
+while slots are free. Split parts and follow-ups wait their turn too.
 
 Conveyor releases the issue and builds it at the first pick with room for it, before the queue order. Room is
 a free slot under **Cards at once**, or else a slot beyond it. Only a few **Start now** cards run beyond **Cards at

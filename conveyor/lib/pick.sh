@@ -597,7 +597,34 @@ drypick() { # <open issues file> <state folder>
   STATE=$2/${STATE##*/} upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
 }
 
-# Recount between starts. A missing now issue can wait for the next list while other cards start.
+# Start all the cards committed by turnpick before doing queued retry maintenance.
+turnlaunch() {
+  local choice=${EPOCHREALTIME/[.,]/} kind at c n again deferred=''
+  if [[ $picked == tcback$'\n'* ]]; then
+    deferred=1
+    picked=${picked#*$'\n'}
+  fi
+  # The pick may have written the control record (adopt()): read again in this shell, so the card starts with it kept and does not check it again at each of its reads (#1542).
+  local CTL_V on
+  ctlread 2>/dev/null || :
+  on=$(cardon)
+  while read -r c n again; do
+    read -r kind at _ <<<"${releases[0]:-}"
+    releases=("${releases[@]:1}")
+    DAYSPENT='' TURNBUILDING='' TURNOTHER='' CARDCTL=$ctl CARDNEW=$([ "$on" = "$RAN" ] && [ -z "${RANCOPY:-}" ] || echo "$on") cardrun "$c" "$n" "$left" & mine[$!]="$c $n"; ranon[$!]=$on # DAYSPENT: the picks held the day's spend (turnopen()); the card reads its own, as the loop's is old long before it ends
+    dispatchlog start "$c" "${kind:-${eventkind:-pick}}" "${at:-${eventat:-$pickat}}" "$choice"
+    [ "$again" = true ] || left=$((left - 1)); started=$((started + 1))
+    choice=${EPOCHREALTIME/[.,]/}
+  done <<<"$picked"
+  if [ -n "$deferred" ]; then
+    issuesfirst=''
+    { [ -n "$pickentries" ] || pickentries "$issues"; } && picklocked tcback null "$pickentries" >/dev/null ||
+      echo "conveyor: could not update queued retries after the start" >&2
+  fi
+  return 0
+}
+
+# Recount between picks. A missing now issue can wait for the next list while other cards start.
 turnpicks() {
   local -I building
   local r s k f inuse woke='' NOWCTL='' picktries=0
@@ -620,12 +647,16 @@ turnpicks() {
 }
 # Each fresh plan and each locked re-query costs one try. Keep the original guard reading for pickstart.
 turnchoice() { # <mode> <guard percent> <running count>
-  local plan=${NOWCTL:-${ctl:-}} current
+  local plan=${NOWCTL:-${ctl:-}} current fullqueue=''
   local -I building cap othercards
   [[ -v picktries ]] || local picktries=0
   while [ "$picktries" -lt 3 ]; do
     picktries=$((picktries + 1))
     NOWSEEN=$(nowof "$plan") || return 1
+    issuesfirst=''
+    if [[ -s $TACARDS && -z $fullqueue$1 && $NOWSEEN != '[]' && $NOWSEEN != *'"'* && -z ${urgent:-} && $building -lt $cap ]]; then
+      issuesfirst=1
+    fi
     : "$NOWSEEN" # nowjoined() in control.sh compares the latest list with this attempt's list.
     if [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ]; then
       [ -n "$pickentries" ] || pickentries "$issues" || { echo "conveyor: could not read queued cards for the pick" >&2; return 1; }
@@ -636,6 +667,7 @@ turnchoice() { # <mode> <guard percent> <running count>
       return 1
     }
     case $picked in
+      full-queue) fullqueue=1; picktries=$((picktries - 1)) ;;
       recheck-now) echo "conveyor: an entry joined the now list during the pick." >&2 ;;
       recheck-locked) picktries=$((picktries + 1)) ;;
       recheck) ;;
@@ -669,7 +701,7 @@ turnpicked() {
   # A lane refusal before the locked pick lasts only for this attempt.
   if [ "${asking:-}" = 1 ] && [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ] && [ "${left?}" != 0 ]; then
     lanes=$(lanekey "$control") || return 1
-    if [ "$lanes" != null ]; then
+    if [ "$lanes" != null ] && [ "$(nowof "$control")" = '[]' ]; then
       TURNWHY=none
       if [ -e "$TACARDS" ]; then
         pickentries "$issues" && pickbacks ||

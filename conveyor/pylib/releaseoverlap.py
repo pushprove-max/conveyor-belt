@@ -17,7 +17,7 @@ from .snapshot.growwaits import slicefiles
 from .snapshot.jqv import capture
 from .snapshot.records import adopted, landedissues
 from .snapshot.timesplan import globsrx
-from .snapshot.upnext import END, ownlines, repair_title
+from .snapshot.upnext import END, ownbody, ownlines, repair_title
 
 SLICE_IDX = re.compile(r": slice ([1-9][0-9]*) of [0-9]+")
 FILES_HEAD = "## Files"
@@ -326,6 +326,32 @@ def _overlap_kind(a, b):
     if not shared:
         return None, []
     return ("large" if len(shared) * 2 >= min(len(a), len(b)) else "small"), shared
+
+
+def now_waits(answer, issues, entries, lines, active):
+    """Reserve the files of running and earlier ready Start now cards in list order."""
+    items = {x["number"]: x for x in issues}
+    items.update((x["id"], x) for x in entries)
+
+    def files(key):
+        item = items.get(key, {})
+        # ownlines reads only split notes. Ordinary issues can have a Files section too.
+        listed = _section_files(ownbody(item.get("body") or "").splitlines(), FILES_HEAD)
+        return _part_files(item, listed, set(), set(), None)
+
+    taken = [(r["card"], files(r.get("issue") or r.get("entry"))) for r in lines
+             if r.get("step") == "picked" and r.get("now") and r["card"] in active]
+    ready = []
+    for row in answer["ready"]:
+        if row.get("now"):
+            paths = files(row["id"])
+            blocker = next((key for key, other in taken if _overlap_kind(paths, other)[0] == "large"), None)
+            if blocker is not None:
+                answer["waiting"].append({**row, "reason": "dependencies", "waitsFor": [blocker]})
+                continue
+            taken.append((row["id"], paths))
+        ready.append(row)
+    answer["ready"] = ready
 
 
 def split_order(main, state, cards, tacards, payload, issues_list, control, err=sys.stderr):

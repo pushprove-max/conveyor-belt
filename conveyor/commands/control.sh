@@ -107,4 +107,17 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | relnotes:*
   # command that holds the lock while GitHub answers (control start).
   # A pause takes the control record's own lock alone (ctllocked(), lib/control.sh), not the card records' one that a
   # pick holds while it commits. The pause is saved at once, even between picks.
-  if [ $# = 0 ]; then control; elif [ "${1:-}" = pause ]; then ctllocked control "$@"; else locked control "$@"; fi; fi
+  if [ $# = 0 ]; then control
+  elif [ "$1" = pause ]; then ctllocked control "$@"
+  else
+    locked control "$@" || exit $?
+    if [ "$1" = now ] && [ -e "$CARDS/release/run.json" ]; then
+      suite=$(jq -r 'select(.ended == null and .state == "running" and (.suiteStarted | type == "string")
+        and .suiteResult != "passed" and .suiteResult != "failed") | [.pid, .version] | @tsv' "$CARDS/release/run.json") || exit 1
+      if [ -n "$suite" ]; then
+        read -r pid version <<<"$suite"
+        if relalive "$pid"; then echo "Waits for the release tests of $version"; fi
+      fi
+    fi
+  fi
+fi

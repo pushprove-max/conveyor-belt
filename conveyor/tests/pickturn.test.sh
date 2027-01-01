@@ -160,12 +160,10 @@ t_pickturnnowappend() {
     recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 8
     CONVEYOR_STDB_SOCK=$recorddir/sock
     recordstart || exit 8
-    cap=2 left=2 runcards="" nudged=0 ISSUESWOKE=0
-    locked control cap 2 >/dev/null || exit 8
-    cardsbusy() { building=$started inuse=$started; }
-    turnsay() { :; }
-    locked control now 8 >/dev/null || exit 8
+    cap=3 left=3 runcards="" nudged=0 ISSUESWOKE=0
+    locked control cap 3 >/dev/null || exit 8
     eventat=${EPOCHREALTIME/[.,]/}
+    locked control now 8 >/dev/null && locked control now 9 >/dev/null || exit 8
     picktrace=$recorddir/pick.times
     echo "start $eventat" > "$picktrace"
     ctl=$(ctl)
@@ -184,16 +182,57 @@ t_pickturnnowappend() {
       fi
       saved_picklocked "$@"
     }
-    turnpicks
+    turnpick
     jq -c "{elapsed: ((.choice - .event) / 1000000), seconds}" "$DISPATCHLOG"
     recordend; wait'
-  jq -se --slurpfile second "$STUB/second" 'length == 2 and (.[0].choice - .[0].event <= 20000000)
-    and (.[1].choice - $second[0] <= 20000000)' "$ST/dispatch.jsonl" >/dev/null &&
-    jq -e '.now == [8,7] and .nowSince["8"] != null' "$STUB/requests" >/dev/null &&
-    [ "$(st 'select(.step == "picked") | .issue')" = $'8\n7' ] &&
+  jq -se --slurpfile second "$STUB/second" 'length == 3 and all(.[]; .started - .event <= 20000000)
+    and (.[2].choice - $second[0] <= 20000000)' "$ST/dispatch.jsonl" >/dev/null &&
+    jq -e '.now == [8,9,7] and .nowSince["8"] != null' "$STUB/requests" >/dev/null &&
+    [ "$(st 'select(.step == "picked") | .issue')" = $'8\n9\n7' ] &&
+    [ "$(grep -c '^started ' "$T/$CASE/run.out")" = 3 ] &&
     ! grep -Eq 'Dropped|duplicate|early|joined the now list' "$T/$CASE/run.out" &&
     jq -e '.now == [] and .nowSince == {}' "$ST/control.json" >/dev/null \
     || fail "adding #7 or repeating #8 delayed the pick past 20 s, restarted it, woke the loop or let the archive run: $(cat "$T/$CASE/run.out")"
+}
+
+# With one free slot a batch must leave the next requests in order. On the next
+# pick a dependency and a large file overlap must both let a later card pass.
+t_pickturnnowroom() {
+  latepick 'issues=$(jq -c "map(if .number == 7 then .body += \"\\nDepends on: #10\"
+    elif .number == 8 or .number == 9 then .body += \"\\n## Files\\n- same.js\" else . end)" <<<"$issues")
+    for id in 9 7 8 10; do locked control now "$id" >/dev/null || exit 8; done
+    ctl=$(ctl)
+    turnpick; wait
+    echo "left $(nowof "$(ctl)")"
+    runcards=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)
+    locked control cap 4 >/dev/null || exit 8
+    cap=4 building=1 ctl=$(ctl)
+    turnpick; wait'
+  grep -qxF 'left [7,8,10]' "$T/$CASE/run.out" &&
+    [ "$(st 'select(.step == "picked") | .issue')" = $'9\n10' ] &&
+    jq -e '.now == [7,8]' "$ST/control.json" >/dev/null ||
+    fail "a full slot lost requests or a waiting card blocked #10: $(cat "$T/$CASE/run.out")"
+}
+
+# An issue-only pick lost the files of a running no-issue card. Neither that
+# overlap nor a held Start now request may block the next ready issue.
+t_pickturnnowentry() {
+  latepick 'id=c20261201T000001-t-0
+    mkdir -p "${TACARDS%/*}" || exit 8
+    jq -cn --arg id "$id" "{cards:[{id:\$id,card:null,title:\"Local card\",body:\"## Files\\n- same.js\",label:\"Card\",time:\"2026-12-01T00:00:01Z\"}]}" > "$TACARDS" || exit 8
+    locked control now "$id" >/dev/null || exit 8
+    ctl=$(ctl)
+    turnpick; wait
+    runcards=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)
+    issues=$(jq -c "map(if .number == 8 then .body += \"\\n## Files\\n- same.js\" else . end)" <<<"$issues")
+    locked control cap 4 >/dev/null || exit 8
+    for id in 7 8 9; do locked control now "$id" >/dev/null || exit 8; done
+    locked control hold 7 >/dev/null || exit 8
+    cap=4 building=1 ctl=$(ctl)
+    turnpick; wait'
+  [ "$(st 'select(.step == "picked" and .now) | .issue')" = $'0\n9' ] &&
+    jq -e '.held == [7] and .now == [7,8]' "$ST/control.json" >/dev/null ||
+    fail "held #7 and overlapping #8 must wait while #9 starts: $(cat "$T/$CASE/run.out")"
 }
 
 # At capacity the old empty now list could prevent the turn from asking at all.

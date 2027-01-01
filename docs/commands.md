@@ -64,10 +64,13 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   runs on if it has. Otherwise the hold does not stop the card, and the line says it runs on. Split parts start held
   only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
-  `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
-  ready entry of `now` in request order, before the queue order, with no lane. Repeating a request already
-  on the list changes nothing and does not wake the loop. If the loop has chosen a card from `now`,
-  a new request waits for the next pick. If the current issue list lacks a `now` issue, the loop
+  `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick
+  starts ready entries side by side in request order while slots are free. They go before the queue order
+  and need no lane. If two cards share at least half the code files on the shorter list, the second waits.
+  Repeating a request already on the list changes nothing and does not wake the loop.
+  If release tests hold the cards, the command prints
+  `Waits for the release tests of 1.70.0` after `saved`, with the version under test.
+  If the current issue list lacks a `now` issue, the loop
   keeps picking other ready issues. The usual `now` order applies when the issue appears.
   A main-red fix goes first only if
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
