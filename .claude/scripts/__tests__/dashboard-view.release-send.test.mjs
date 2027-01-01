@@ -2,7 +2,7 @@
 // The Release panel in jsdom (panels/release.js): what a release-run request whose answer never arrives whole leaves
 // behind. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle } from './dashboard-view.helpers.mjs';
+import { deliver, full, cases, act, advance, settle } from './dashboard-view.helpers.mjs';
 import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -22,5 +22,7 @@ test('Release: a lost body keeps the successful status and enables Release witho
   await settle(); await settle();
   assert.deepEqual(w.posts.map((x) => x.body.args[0]), ['skip'], 'Release without tests sent');
   assert.match(p().textContent, /Release 1\.3\.0 started without the test suite/, 'a lost body cannot undo the 200');
+  assert.match(act(p(), 'release-skip').textContent, /✓ Started/);
+  advance(w, 2500);
   assert.equal(act(p(), 'release-skip').disabled, false, 'body read failed: Release without tests is on again');
 });

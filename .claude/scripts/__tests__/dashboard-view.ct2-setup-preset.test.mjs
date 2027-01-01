@@ -113,9 +113,9 @@ test('Setup preset: Finish sends no lanes, account, review-account or suite-mach
     if (last) break;
   }
   assert.ok(sends.some((p) => p.action === 'onboarded'), `the setup (${input}) reached Finish: ${JSON.stringify(sends)}`);
-  // The accounts keep their default (no args, as with None: the record holds null); none is the preset's second.
-  assert.deepEqual(sends.filter((p) => ['lanes', 'account', 'review-account', 'suite-machine'].includes(p.action)).map((p) => [p.action, p.args]),
-    [['account', []], ['review-account', []]], `the setup (${input}) sends no lanes, suite-machine or account of the preset: ${JSON.stringify(sends)}`);
+  // Accounts are saved in Rules. Setup must not reset them either.
+  assert.deepEqual(sends.filter((p) => ['lanes', 'account', 'review-account', 'suite-machine'].includes(p.action)),
+    [], `the setup (${input}) sends no lanes, suite-machine or account of the preset: ${JSON.stringify(sends)}`);
   assert.deepEqual(sends.filter((p) => p.action === 'cap').map((p) => p.args[0]), ['2'], `the setup (${input}) sends the preset's cap 2: ${JSON.stringify(sends)}`);
 });
 

@@ -1640,7 +1640,8 @@ test('New Idea brief submits on Cmd+Enter and Ctrl+Enter when valid and shows a 
   assert.equal(w.planPosts[0].url, 'api/plans');
   assert.equal(w.planPosts[0].body.message, 'Add keyboard shortcuts to Plan');
 
-  // Return to 1. Brief and confirm Cmd+Enter also submits.
+  // Start ignores presses while it shows Started. Try Cmd+Enter after that interval.
+  advance(w, 2500);
   $(w, '#plan-back').click();
   const brief2 = $(w, '#plan-brief');
   brief2.value = 'Second brief via Cmd+Enter';
