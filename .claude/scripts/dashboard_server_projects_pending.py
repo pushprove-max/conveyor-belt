@@ -40,6 +40,7 @@ _PENDING_ENTRY_KEYS = frozenset({'job', 'host', 'at'})
 
 _HOST_RECORD_LOCK = threading.Lock()
 _PENDING_LOCK = threading.Lock()
+_REGISTER_LOCK = threading.Lock()  # one press of Add it to the Board at a time: see handle_register()
 POLLER = [None]
 
 COPY_RUNNING = {'state': 'running', 'reason': None}
@@ -256,6 +257,11 @@ def read_pending(path=None):
     return _read_pending_unlocked(target)
 
 
+def _is_pending(job_id):
+    """Whether the job has an entry: it waits to be registered, or its copy is not made yet or failed."""
+    return any(e['job'] == job_id for e in read_pending())
+
+
 def _mutate_pending(fn, path=None):
     target = PENDING_PROJECTS_FILE if path is None else path
     os.makedirs(os.path.dirname(target), mode=0o700, exist_ok=True)
@@ -421,7 +427,7 @@ def _copy_state(target_dir, job_id):
     fault = None
     queued = False
     try:
-        queued = any(e['job'] == job_id for e in read_pending())
+        queued = _is_pending(job_id)
     except (OSError, ValueError) as e:
         fault = f'could not read pending registrations: {e}'
     last = _last_copy(job_id)
@@ -497,7 +503,7 @@ def handle_copy(handler, job_id, user):
         return handler._projects_reply_err(409, data.get('registrationError') or 'the project is not on the Board yet')
     try:
         # A copy that is not made has an entry, so that the next server makes it and has its reason.
-        if not any(e['job'] == job_id for e in read_pending()):
+        if not _is_pending(job_id):
             enqueue_pending(job_id, host, copy=data['targetDir'])
     except (OSError, ValueError) as e:
         return handler._projects_reply_err(500, f'the copy did not start: it could not be saved: {e}')
@@ -508,8 +514,10 @@ def handle_copy(handler, job_id, user):
 
 def handle_register(handler, job_id, user):
     """POST /api/projects/register {id}: put the finished job's project on the Board, then start the Board's own last
-    step, as the poller does. When the project is on the Board already, it only starts that step, if the step is failed:
-    an earlier press that could not save the step leaves it so."""
+    step, as the poller does. When the project is on the Board already, it only starts that step, if the step is failed
+    and the job has no entry: an earlier press that could not save the step leaves it so. A step that was saved and then
+    failed keeps its entry, and waits for Try again. _REGISTER_LOCK: a second press must not come between the first one's
+    record and its entry, where the step looks like one that could not be saved."""
     info = handler._projects_host()
     if info is None:
         return None
@@ -519,24 +527,27 @@ def handle_register(handler, job_id, user):
         return handler._projects_reply_err(*err)
     if data.get('state') != 'done':
         return handler._projects_reply_err(409, f'the setup of the project is not done: {data.get("state")}')
-    try:
-        added = _register(job_id, data, handler.directory)
-    except HostRecordConflictError as e:
-        return handler._projects_reply_err(409, str(e))
-    except (ValueError, TypeError, OSError) as e:
-        return handler._projects_reply_err(500, f'could not add the project to the Board: {e}')
-    if added:
-        print(f'dashboard: project register {job_id} by {user} from {handler.client_address[0]}', file=sys.stderr, flush=True)
-    try:
-        start = added or _copy_state(data['targetDir'], job_id)['state'] == 'failed'
-    except _project_checkout.BuildHostSilent as e:
-        return handler._projects_reply_err(502, f'the project is on the Board, but its last step could not be checked: {e}')
-    if start:
+    with _REGISTER_LOCK:
         try:
-            enqueue_pending(job_id, host, copy=data['targetDir'])
+            added = _register(job_id, data, handler.directory)
+        except HostRecordConflictError as e:
+            return handler._projects_reply_err(409, str(e))
+        except (ValueError, TypeError, OSError) as e:
+            return handler._projects_reply_err(500, f'could not add the project to the Board: {e}')
+        if added:
+            print(f'dashboard: project register {job_id} by {user} from {handler.client_address[0]}', file=sys.stderr, flush=True)
+        try:
+            start = added or (not _is_pending(job_id) and _copy_state(data['targetDir'], job_id)['state'] == 'failed')
+        except _project_checkout.BuildHostSilent as e:
+            return handler._projects_reply_err(502, f'the project is on the Board, but its last step could not be checked: {e}')
         except (OSError, ValueError) as e:
-            return handler._projects_reply_err(500, f'the project is on the Board, but its last step did not start: it could not be saved: {e}')
-        start_copy(job_id, data['targetDir'])
+            return handler._projects_reply_err(500, f'the project is on the Board, but its last step could not be checked: {e}')
+        if start:
+            try:
+                enqueue_pending(job_id, host, copy=data['targetDir'])
+            except (OSError, ValueError) as e:
+                return handler._projects_reply_err(500, f'the project is on the Board, but its last step did not start: it could not be saved: {e}')
+            start_copy(job_id, data['targetDir'])
     return handler.json_reply(200, {'id': job_id, 'registered': True}, {'Cache-Control': 'no-store'})
 
 
@@ -582,7 +593,8 @@ class PendingProjects:
         start_copy(job_id, data['targetDir'])
         _mark_registered(entry, data['targetDir'], path=self.path)
 
-    def _check_entry(self, entry, now):
+    def _check_entry(self, entry, clock):
+        """clock() gives the time now: the host lookup, a write and the read can each take long."""
         job_id, host, at = entry['job'], entry['host'], entry['at']
         if _last_copy(job_id) is not None:
             return  # this server's copy runs or ended: a failed one waits for Try again or for the next server
@@ -591,6 +603,7 @@ class PendingProjects:
         except ValueError as e:
             self._log(f'pending project {job_id} deferred: {e}')
             return
+        now = clock()
         elsewhere = cur_host != host
         # A copy of a project on the Board has no time limit: its entry is what gives the next server the reason.
         if (elsewhere or 'copy' not in entry) and (now - _parse_utc(at)).total_seconds() > PENDING_MAX_AGE_SEC:
@@ -607,20 +620,23 @@ class PendingProjects:
                 return
             start_copy(job_id, entry['copy'])
             return
-        # failedRead: the last read of a failed job, in the file so that the next server keeps the interval too. A retry
-        # from the Board makes a new entry without it, so its job is read at once.
+        # failedRead: when the last read of a failed job started, in the file so that the next server keeps the interval
+        # too. A retry from the Board makes a new entry without it, so its job is read at once.
         if 'failedRead' in entry:
             if 0 <= (now - _parse_utc(entry['failedRead'])).total_seconds() < FAILED_POLL_SEC:
                 return
-            # Before the read: one that gets no answer counts too.
+            # Before the read: one that the end of this server cuts off counts too.
             entry = _replace_entry(entry, {**entry, 'failedRead': _format_utc(now)}, path=self.path)
+        read_at = _format_utc(clock())  # after the lookup and the write, so that it is not earlier than the read
         data, err = run_project_status(cur_host, target, engine, job_id)
         if err:
             self._log(f'pending project {job_id} status check failed ({err[0]}): {err[1]}')
+            if 'failedRead' in entry:
+                _replace_entry(entry, {**entry, 'failedRead': read_at}, path=self.path)
             return
         state = data.get('state')
         if state == 'failed':
-            _replace_entry(entry, {**entry, 'failedRead': _format_utc(now)}, path=self.path)
+            _replace_entry(entry, {**entry, 'failedRead': read_at}, path=self.path)
             return
         entry = _replace_entry(entry, {k: v for k, v in entry.items() if k != 'failedRead'}, path=self.path)
         if state == 'done':
@@ -635,13 +651,12 @@ class PendingProjects:
             return False
         if not entries:
             return False
-        cur_now = _now_utc() if now is None else now
         for entry in entries:
             with self.cond:
                 if self.stopped:
                     return True
             try:
-                self._check_entry(entry, cur_now)
+                self._check_entry(entry, _now_utc if now is None else lambda: now)
             except (OSError, ValueError) as e:
                 # The pending file could not be changed. This thread is the only one that registers the other jobs.
                 self._log(f'could not save the state of pending project {entry["job"]}: {e}')

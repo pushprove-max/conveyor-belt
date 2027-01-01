@@ -849,6 +849,59 @@ class RemoteProjects(RemoteProjectsCase):
             self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
             self.assertEqual(ds.read_pending(), [])
 
+    def test_failed_job_behind_a_slow_read_waits_five_minutes_from_its_own_read(self):
+        # Bug: each job got the start of the whole round as its read time. With a slow job before it, a restarted Board
+        # read the later job again too early.
+        later = 'pa-20261231T010000Z-102-1'
+        start = ds._now_utc()
+        clock, reads = [0], []
+        with self._finished_job():
+            ds.enqueue_pending(later, 'buildbox')
+            self.addCleanup(ds.remove_pending, later)
+
+            def run(args, timeout, env=None, stdin=None):
+                job = later if later in args[-1] else JOB
+                reads.append((job, clock[0]))
+                if job == JOB:
+                    clock[0] += 25 if clock[0] == 0 else 1  # how long the first job takes to answer
+                return subprocess.CompletedProcess(args, 0, json.dumps({'id': job, 'state': 'failed'}), '')
+
+            with mock.patch.object(ds, 'run_script', side_effect=run), \
+                    mock.patch.object(ds._projects_pending, '_now_utc', side_effect=lambda: start + datetime.timedelta(seconds=clock[0])):
+                for sec, expected in ((0, [(JOB, 0), (later, 25)]), (301, [(JOB, 301)]), (325, [(later, 325)])):
+                    clock[0] = sec
+                    reads.clear()
+                    self.assertTrue(ds.PendingProjects(dh.OUT).poll_once())  # a new one each time: the Board restarts
+                    self.assertEqual(reads, expected, f'reads of the round at {sec} s')
+
+    def test_failed_job_waits_five_minutes_from_the_start_of_its_read_not_of_the_work_before_it(self):
+        # Bug: the read time was taken before the host lookup and the write that come before the read. When those were
+        # slow, a restarted Board read the job again too early, also after a read with no answer.
+        pending, start = ds._projects_pending, ds._now_utc()
+        clock, slow, reads = [0], {}, []
+
+        def slowed(name, real):
+            def call(*args, **kw):
+                clock[0] += slow.pop(name, 0)
+                return real(*args, **kw)
+            return call
+
+        def run(args, timeout, env=None, stdin=None):
+            reads.append(clock[0])
+            rc = 255 if clock[0] == 304 else 0
+            return subprocess.CompletedProcess(args, rc, json.dumps({'id': JOB, 'state': 'failed'}), 'no answer' if rc else '')
+
+        with self._finished_job(), mock.patch.object(ds, 'run_script', side_effect=run), \
+                mock.patch.object(pending, '_now_utc', side_effect=lambda: start + datetime.timedelta(seconds=clock[0])), \
+                mock.patch.object(pending._control, 'conveyor_host', side_effect=slowed('lookup', pending._control.conveyor_host)), \
+                mock.patch.object(pending, '_write_json_atomic', side_effect=slowed('write', pending._write_json_atomic)):
+            for sec, late, expected in ((0, 'lookup', [2]), (301, '', []), (302, 'write', [304]), (603, '', []), (604, '', [604])):
+                clock[0] = sec
+                slow.update({late: 2})
+                reads.clear()
+                self.assertTrue(ds.PendingProjects(dh.OUT).poll_once())  # a new one each time: the Board restarts
+                self.assertEqual(reads, expected, f'reads of the round at {sec} s')
+
     def test_add_it_to_the_board_registers_an_unqueued_job_once(self):
         # Bug: a finished job that no longer waited could get on the Board only by an edit of host.json. Also: a second
         # press added a second record, or ran the copy step again.
