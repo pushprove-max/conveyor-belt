@@ -29,7 +29,11 @@ envof() {
   eval "envof() { local ${d#declare }
 printf %s \"\${e[\$1]-}\"; }"; export -nf envof
 }
-envof < <(env -0)
+# Match p_bashok before portable.sh sets any variables. macOS bash 3.2 lacks local -A, so let the
+# bash that p_bash starts below take the snapshot.
+if [ "${BASH_VERSINFO[0]}" -gt 5 ] || { [ "${BASH_VERSINFO[0]}" -eq 5 ] && [ "${BASH_VERSINFO[1]}" -ge 1 ]; }; then
+  envof < <(env -0)
+fi
 # This script's folder, by bash's own text handling, not a dirname program (one started per command adds up); a path
 # with no slash is in the current folder.
 HERE=.; [[ ${BASH_SOURCE[0]} != */* ]] || HERE=${BASH_SOURCE[0]%/*}; HERE=$(cd "$HERE" && pwd -P)

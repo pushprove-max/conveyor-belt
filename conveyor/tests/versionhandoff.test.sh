@@ -461,6 +461,45 @@ t_preinitsource() {
   _vh_assert_clean_iso
 }
 
+# An old bash in tmux ran envof before it could restart in the newer bash.
+t_preinitoldbash() {
+  local nogit iso out rc want_ver want_head
+  local -a ie=()
+  _vh_iso
+  want_ver=$(jq -er '.version' "$SRC/../.claude-plugin/plugin.json") || fail "could not read plugin.json version"
+  want_head=$(git -C "$SRC/.." rev-parse HEAD) || fail "could not read repo HEAD"
+  # Simulate an old bash for both version checks and flag a premature snapshot even on a modern host.
+  # Keep p_path from adding the host's Homebrew bash to the fixture.
+  cat > "$iso/old" <<'EOF'
+function [ {
+  case "$1:$2:${3-}:$#" in
+    "${BASH_VERSINFO[0]}:-gt:5:4"|"${BASH_VERSINFO[1]}:-ge:1:4") return 1 ;;
+  esac
+  builtin [ "$@"
+}
+uname() { echo Linux; }
+env() { echo "old bash tried to snapshot the environment" >&2; command env "$@"; }
+EOF
+  cat > "$iso/new" <<'EOF'
+unset BASH_ENV
+trap 'envof manifest > "$SNAP"' EXIT
+EOF
+  cat > "$iso/bash" <<'EOF'
+#!/bin/sh
+export BASH_ENV="$NEW_ENV"
+exec "$REAL_BASH" "$@"
+EOF
+  chmod +x "$iso/bash"
+  ie+=(TERM_PROGRAM=tmux manifest=original BASH_ENV="$iso/old" NEW_ENV="$iso/new" REAL_BASH="$BASH" SNAP="$iso/snap")
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" PATH="$iso:$PATH" "$BASH" "$SRC/conveyor.sh" version 2>"$iso/err"); rc=$?
+  [ "$rc" = 0 ] && [ "$out" = "conveyor $want_ver ($want_head)" ] && [ ! -s "$iso/err" ] \
+    || fail "old bash restart in tmux: rc=$rc out=$out stderr=$(cat "$iso/err")"
+  [ "$(cat "$iso/snap")" = original ] || fail "restarted bash lost the caller's manifest"
+  out=$(cd "$nogit" && env -u CONVEYOR_MAIN "${ie[@]}" PATH="${BASH%/*}:$PATH" "$BASH" "$SRC/conveyor.sh" version 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$out" = "conveyor: needs bash 5.1 or newer; this is $BASH $BASH_VERSION (/conveyor-belt:setup installs it)" ] \
+    || fail "old bash without replacement: rc=$rc out=$out"
+}
+
 # Bug caught: a plain plugin copy without .git failed version or ignored a malformed plugin.json instead of failing loudly.
 t_preinitplaincopy() {
   local nogit iso plain out rc want_ver
