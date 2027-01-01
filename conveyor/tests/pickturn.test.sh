@@ -235,6 +235,26 @@ t_pickturnlowercap() {
     || fail "the retry did not count #8 beyond the lower cap: $(cat "$T/$CASE/run.out")"
 }
 
+# Five parked cards are off a cap of 3, but only four are off a cap of 1. A cap lowered to 1 during the pick still
+# compared the old count of 0, and #7 started beside the fifth parked card.
+t_pickturnparkedcap() {
+  local i pids=()
+  for i in 1 2 3 4 5; do sleep 60 & pids+=($!); done # sleep: live stand-ins for the parked cards' processes
+  latepick 'locked control cap 3 >/dev/null || exit 8
+    declare -A took=(); cap=3 ctl=$(ctl); mkdir -p "$CARDS"
+    for p in '"${pids[*]}"'; do mine[$p]="c$p 0" took[$p]=1; echo decision > "$CARDS/c$p.nocap"; : > "$CARDS/c$p.idle"; done
+    cardsbusy; echo "building $building"
+    eval "saved_$(declare -f pickentries)"
+    pickentries() {
+      saved_pickentries "$@" || return 1
+      locked control cap 1 >/dev/null || exit 8
+    }
+    turnpick; wait %% 2>/dev/null'
+  kill "${pids[@]}" 2>/dev/null; wait "${pids[@]}" 2>/dev/null
+  grep -qx 'building 0' "$T/$CASE/run.out" && [ "$(grep -c 'Dropped #7 .*cap' "$T/$CASE/run.out")" = 1 ] && [ -z "$(st 'select(.step == "picked")')" ] \
+    || fail "a card started beside the parked card that fills the lower cap: $(cat "$T/$CASE/run.out")"
+}
+
 # A locked re-query after a hold must count toward the same limit as a lost slot.
 t_pickturnholdcap() {
   latepick 'others=0

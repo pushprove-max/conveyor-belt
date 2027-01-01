@@ -29,7 +29,9 @@ landed or already-fixed card keeps its card record as it is.
 `conveyor.sh control cap <1-100|off>` sets the card cap: the most cards on the belt at once (Cards at once on the Rules
 tab). A lower cap removes the lanes past it. With `keep` after the value, a cap that would remove a lane with kinds
 changes nothing and names that lane. The cap counts every card of the project on the belt, a card of `conveyor.sh land-branch` too, in any step: its brief, build, fix, review (with the
-judge), Test step or any wait. The only cards it leaves out are those that land or push, or have landed or pushed. A
+judge), Test step or any wait. The only cards it leaves out are those that land or push, or have landed or pushed, and those that wait
+for your answer to [a decision](../docs/cards.md#a-decision-the-build-asks-you), up to `max(4, cap * 2)` of them. When
+you answer, the card waits until the count is under the cap before its build session goes on. A
 card that waits at its landing claim on another card still counts. A card whose landing fails
 counts again at once. Before it runs its checks or a session again, it waits until the count is under the cap and
 prints that it waits for room. The fix card of a red main does not wait: it goes on at once. `conveyor.sh shut`
@@ -46,7 +48,8 @@ Each card lands alone, with its own commit on main ([One card at a time](../docs
 A card that waits for its seat's CLI counts against the cap too. The loop picks a new card only while the count is
 under the cap, so waiting cards use up its space. Two picks go past a full cap: a card that others wait on, once
 `retry` has given it back, and the fix card of a red main. The machine's cap (`cap` in the host file) counts every card of
-each project that builds, reviews, tests or lands, and leaves out the waiting cards. `conveyor.sh foreman status`,
+each project that builds, reviews, tests or lands, and leaves out the waiting cards. A card that waits for room under
+the card cap goes on only when the machine's cap has room too. `conveyor.sh foreman status`,
 `/pulse` and the Board give the count of cards against the cap.
 
 `conveyor.sh control lanes '<lanes>'` sets the kinds of card that each card at once can start (Lanes on the Rules tab;

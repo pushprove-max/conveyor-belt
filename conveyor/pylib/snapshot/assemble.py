@@ -718,7 +718,11 @@ def inputs(f, err, *, live=False):
             allrows = arch + rows
             apushes, ajudged = rowsio.archpush(archive), rowsio.judgedline(archive)
             keep = {r["card"] for r in allrows if r.get("issue") in opened}
-    aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards)
+    # The parked cards' limit is at the cap the running loop counts at (turnsay(), lib/run.sh), which a run's own limit
+    # can set below the control record's. With no loop, or none that has counted yet, it is at the control record's; with
+    # no control record that reads, health says so and has no cap: the parked cards then get the least limit.
+    says = (healthin.says(f) if h.get("loop") is True else None) or {}
+    aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards, says.get("cap") or h.get("builderCap") or 0)
     redtitles = livefiles.redtitles(k.reds)
     movedout = f.o.get("movedout") or ""
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)

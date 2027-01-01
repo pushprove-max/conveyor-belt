@@ -187,7 +187,8 @@ right-aligned and the title is what gives way.
   card records, the count is the one the loop gives now. When the snapshot is older and a loop runs but has not given
   a count yet (after it restarts), the count is `?` (`bookstore · ?/4 slots`). When no loop runs there, the heading gives the
   snapshot's count, or else the cards on the belt that the cap counts. The cap does not count a card that lands or
-  has landed: with a cap, `1 landing not counted` follows the slots. When follow-up cards are on the belt, their count
+  has landed: with a cap, `1 landing not counted` follows the slots. It also leaves out cards that wait for your answer
+  to a decision, up to a limit ([A decision the build asks you](cards.md#a-decision-the-build-asks-you)). When follow-up cards are on the belt, their count
   comes last: `bookstore · 6/8 slots · 1 follow-up`. A follow-up card that landed and waits for its push is not in that
   count. When the pane is too narrow for all of it, the parts that do not fit go on dim lines under the heading, and
   none is left out. The session's own project comes first, and a blank line comes between two projects. Under each heading are

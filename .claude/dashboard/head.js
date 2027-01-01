@@ -333,7 +333,7 @@
       { key: 'per', label: 'Cost per landed card', panel: 'cost', drop: 2,
         read: (part, ctx) => cost(part('cost') && part('cost').cards, 'perLandedUsd', 'perLandedLeftOut', 'perLandedEstimate', ctx) },
       // Cards on the belt of the card cap (the Belt part's cap: dashboard_panels.sh, cardcap), in any step and waiting
-      // or not; a card that lands (offCap), or has landed and waits for its push, does not count against the card cap
+      // or not; a card that lands or is parked on a decision (offCap), or has landed and waits for its push, does not count against the card cap
       // (belt.js), though a landing card still holds a machine slot.
       { key: 'belt', label: 'Cards building', panel: 'belt', drop: 5,
         read: (part) => {

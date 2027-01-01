@@ -856,14 +856,20 @@ answers again. The same limits apply: once for each issue, red main commit or en
 With either build prompt, a Claude Code, Codex, OpenCode or Antigravity build can ask you a question when the issue and the rules
 do not settle a product or design choice. It writes `.conveyor/decision.json` in its worktree with the question and
 2 to 4 options, then ends its turn.
-The card then gets a `decision` line in the card records, with the question and the options. It keeps its builder
-slot and its worktree, and it waits for your answer with no time limit. `conveyor.sh foreman status` shows it as
+The card then gets a `decision` line in the card records, with the question and the options. It waits for your answer with no time limit.
+While it waits, the card keeps its worktree and frees its builder slot, so another ready card can start. At most
+`max(4, cap * 2)` such cards are left out of the card cap: 4 when the cap is 1 or 2, and 8 when the cap is 4. Each card
+above that limit keeps its slot until you answer or shut a card that waits. With [Lanes](configuration.md#lanes) set, the
+card also keeps its lane. `conveyor.sh foreman status` shows it as
 "waits for your decision". On the Board, Needs you shows the card's question with one button for each option
 ([Needs you](board.md#needs-you)). The **Needs you** tile and the count on the Overview tab include the card, and the
 Foreman is told the card's question. Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
-same session goes on, on the model it asked from, with the option you chose as its next message. The card leaves
+same session goes on, on the model it asked from, with the option you chose as its next message. Before the session goes on, the card waits for room
+under the card cap when other cards have filled it. It also waits while the cards of all projects fill the machine's cap
+(`cap` in the host file). The fix card of a red main does not wait. The card leaves
 Needs you as soon as `decide` takes the answer. `conveyor.sh foreman status` then shows it as "answered 2m ago,
-resumes", with the time since `decide` took the answer, until it shows its build step again. The start line of that build in the card records has `answerAt`, with three times:
+resumes", with the time since `decide` took the answer, until the card starts to wait for room or its session goes on.
+From then it shows the build step, also while the card waits for room. The start line of that build in the card records has `answerAt`, with three times:
 `decided`, when `decide` took the answer; `read`, when the card's process read it; and `kept`, when the answer was
 kept for the card's later sessions. A time that is not known is null. Use these times to find the step that delayed
 the build.

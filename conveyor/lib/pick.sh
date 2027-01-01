@@ -104,11 +104,13 @@ slotturn() { # <running> [asking]
 # read (PICKMODE, pick()) fails, with nothing on stdout. A `control pause` or stop takes the control record's lock
 # alone, so it can be saved while this waits up to 30 s for the machine's lock; the next pick reads it. Bug: a pick
 # that waited for another project's hold of that lock claimed a card after the pause was saved.
-room() { # <issue>
+# held: for a card already running that waited for room under the card cap (capfree(), lib/cardland.sh). A pause or a
+# restart that waits does not hold it, as neither stops a running card; the cap and the turn do.
+room() { # <issue> [held]
   local h; [ -n "$RUNNING" ] && ! nohost || { rm -f "$ROOMF"; return 0; }
   h=$(mhost); [ -n "$h" ] || h='{"cap":null,"paused":false}'
   # The machine's lock not taken: no gate was read, so no card starts.
-  local why; why=$(mlocked roomed "$h") || why=${why:-"waiting for a machine slot: the machine's lock could not be taken"}
+  local why; why=$(mlocked roomed "$h" "${2:-}") || why=${why:-"waiting for a machine slot: the machine's lock could not be taken"}
   if [ -z "$why" ]; then
     rm -f "$ROOMF"
     [ -z "${PICKMODE:-}" ] || [ "$(ctl 2>/dev/null | jq -r '.mode // "run"' 2>/dev/null)" = "$PICKMODE" ] \
@@ -134,9 +136,10 @@ roomwait() { # <issue>
   fi
   return "$rc"
 }
-roomed() { # <machine settings>; under the machine lock: prints why not, else takes the slot
+roomed() { # <machine settings> [held]; under the machine lock: prints why not, else takes the slot
   local h=$1 r why='' used s p t mine f c
   if [ "$(jq -r .unread <<<"$h")" = true ]; then why="waiting for a machine slot: the host file could not be read, so the machine's cap and pause are not known"
+  elif [ -n "${2:-}" ]; then :
   elif [ "$(jq -r .paused <<<"$h")" = true ]; then why="the machine's Conveyor is paused (the host file's mode)"
   elif restarting >/dev/null; then why=$RESTARTWHY
   fi
@@ -529,15 +532,33 @@ pickfields() { # <issue> <the open issues>
       + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$is" 2>/dev/null
 }
 # The cap as pick() reads it again, on <the control record> it read and <the one the loop's reading was taken for>
-# (or none): returns 3 when the slot is gone. Not a pick beyond the cap (BEYOND).
+# (or none): returns 3 when the slot is gone. Not a pick beyond the cap (BEYOND). A lower cap also lowers the limit on
+# the parked cards, so those past it count now (turnparks()), and cardsother() counts at the cap as it is now.
 pickcap() { # <the control record now> [the control record the loop read]
-  local ob
-  [ -z "${2:-}" ] || [ "$1" = "$2" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$2" --argjson b "$1" --argjson d "$CAP0" --arg n "${TURNBUILDING:-}" '($b.cap // $d) as $k | $k >= ($a.cap // $d) or ($n != "" and $k > ($n | tonumber))' >/dev/null || return 3
+  local ob cap was
+  [ -z "${BEYOND:-}" ] || return 0
+  read -r cap was < <(jq -rn --argjson a "${2:-$1}" --argjson b "$1" --argjson d "$CAP0" '"\($b.cap // $d) \($a.cap // $d)"') && [ -n "$was" ] || return 1
+  [ -z "${lim:-}" ] || { cap=$((cap < lim ? cap : lim)) was=$((was < lim ? was : lim)); } # a run's own limit, as the loop counts
+  if [ "$cap" -lt "$was" ]; then
+    [ -n "${TURNBUILDING:-}" ] || return 3
+    turnparks "$cap"
+    [ "$TURNBUILDING" -lt "$cap" ] || return 3
+  fi
   # The loop's pick (TURNOTHER set, turnpick(), lib/run.sh): a `land-branch` card started since its count (cardsother(), lib/run.sh, read anew; TURNOWN: the loop's own cards) takes a slot too, seen here under the records' lock in the commit pass, so one that starts during queue preparation is not missed.
-  [ -n "${TURNOTHER:-}" ] && [ -z "${BEYOND:-}" ] || return 0
+  [ -n "${TURNOTHER:-}" ] || return 0
   ob=$(cardsother "${TURNOWN:-}") || return 1
   ob=$(grep -c . <<<"$ob") || ob=0
   [ "$ob" -le "$TURNOTHER" ] || jq -en --argjson b "$1" --argjson d "$CAP0" --argjson n "$((${TURNBUILDING:-0} + ob - TURNOTHER))" '($b.cap // $d) > $n' >/dev/null || return 3
+}
+# The turn's count (TURNBUILDING; TURNOFF: the loop's cards it left out) at a <cap> lowered since: each card parked on its
+# decision past that cap's limit (parkfree(), lib/runwake.sh) goes out of TURNOFF and counts. Again at the same cap, it
+# changes nothing.
+turnparks() { # <cap>
+  local c s off='' parked=0
+  for c in ${TURNOFF:-}; do
+    if read -r s 2>/dev/null < "$CARDS/$c.nocap" && [ "$s" = decision ] && ! parkfree "$1"; then TURNBUILDING=$((TURNBUILDING + 1)); else off+=" $c"; fi
+  done
+  TURNOFF=$off
 }
 
 # `pick --dry` (plan section 13, A7: the shadow-comparison contract): the issue pick would take now, from frozen inputs:
@@ -629,7 +650,8 @@ turnchoice() { # <mode> <guard percent> <running count>
     plan=$current
     if [ -n "$TURNOTHER" ]; then
       othercards=$(cardsother "$TURNOWN") || return 1
-      building=$((building - TURNOTHER))
+      turnparks "$cap"
+      building=$((TURNBUILDING - TURNOTHER))
       TURNOTHER=$(grep -c . <<<"$othercards") || TURNOTHER=0
       building=$((building + TURNOTHER))
       TURNBUILDING=$building

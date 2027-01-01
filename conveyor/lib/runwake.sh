@@ -74,7 +74,8 @@ pushwake() {
 # How many of the loop's cards in progress only wait now: alive, with <worktree>.idle standing. A card stands it while
 # it sleeps out a wait on a same-file card (settle()), or for main to change on a
 # red main (mainred.sh mainwait()), or for the machine hold to go (mainred.sh holdwait()), or for its seat's CLI to come back (seatwait()); never while it runs its checks or tests. The machine's count (room()) leaves
-# them out; the cap on the loop's cards counts them.
+# them out; the cap on the loop's cards counts them. A card that waits for the answer to its decision (askowner(),
+# lib/decision.sh) stands it too, and the cap leaves it out up to a limit (parkfree()).
 idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
   local p c n=0
   while read -r p c; do [ -n "$c" ] && [ -e "$CARDS/$c.idle" ] && kill -0 "$p" 2>/dev/null && n=$((n + 1)); done <<<"$1"
@@ -83,33 +84,45 @@ idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 # The mark of a card that runs no builder session now: <worktree>.nocap, holding the step, from the start of its
 # review (with the judge), test or land step (began(), lib/card.sh) to the start of its next build, fix, rebase or file
 # step. Only a card in its land step, not waiting on another card or on main, or in its GitHub step, waiting or not
-# (cardghchecks(), lib/cardchecks.sh), is left out of the loop's count against the cap (offcap()): every other card on the belt counts; one that files its follow-ups after its landing (landfile()) is in its land step.
+# (cardghchecks(), lib/cardchecks.sh), or parked on its decision within the limit (decision: askowner(), lib/decision.sh; parkfree()), is left out of the loop's count against the cap (offcap()): every other card on the belt counts; one that files its follow-ups after its landing (landfile()) is in its land step.
 # A card that wakes from a wait at its claim (settle(), lib/claim.sh) to run its lint, checks or tests takes the mark
 # away until its next step begins: those run before the landing.
 # A card whose mark becomes land frees its place under the cap, so the mark, once written, wakes the loop (wakeloop(),
 # lib/control.sh) to fill it: once, not again while the mark stays land. Bug: the loop slept on to its timer.
+# So does a mark that becomes decision.
 capmark() { # <card> <the step it begins>
-  local o=''
+  local o='' w=land
   case $2 in
-    land|github) read -r o 2> /dev/null < "$CARDS/$1.nocap" || :; printf '%s\n' "$2" > "$CARDS/$1.nocap" && { [ "$o" = "$2" ] || wakeloop land; } ;;
+    land|github|decision)
+      [ "$2" != decision ] || w=decision
+      read -r o 2> /dev/null < "$CARDS/$1.nocap" || :; printf '%s\n' "$2" > "$CARDS/$1.nocap" && { [ "$o" = "$2" ] || wakeloop "$w"; } ;;
     review|test) printf '%s\n' "$2" > "$CARDS/$1.nocap" ;;
     *) rm -f "$CARDS/$1.nocap" ;;
   esac
 }
+# Whether one more card parked on its decision (mark decision) is off the cap: the first max(4, 2 x cap) are, and each
+# further one counts against it, so waiting questions cannot fill the disk with worktrees. It counts the card in the
+# caller's `parked`. offcaps() (pylib/snapshot/livefiles.py) keeps the same limit for the Board.
+parkfree() { # <the cap>
+  parked=$((parked + 1))
+  [ "$parked" -le $(($1 > 2 ? $1 * 2 : 4)) ]
+}
 # How many of the loop's cards in progress run no builder session: alive, with <worktree>.nocap standing (capmark()).
-# Prints "<those in their land or github step, not waiting (github stays off-cap even with .idle)> <those that wait
-# (<worktree>.idle)> <in their review step, not waiting> <in their test step, not waiting> [landing card ids]|[waiting land ids]".
+# Prints "<those off the cap: in their land step, not waiting, in their github step or parked on a decision (both stay
+# off-cap with .idle)> <those that wait (<worktree>.idle)> <in their review step, not waiting> <in their test step, not
+# waiting> [off-cap card ids]|[ids of waiting land cards and of decision cards past parkfree()'s limit]".
+# A card of the second list that goes off the cap later is no new release (slotrecount()): its mark's time is old.
 offcap() { # <the loop's own cards in progress, "<pid> <card>" one a line>
-  local p c s n=0 w=0 r=0 t=0 landing='' waiting=''
+  local p c s n=0 w=0 r=0 t=0 landing='' waiting='' parked=0
   while read -r p c; do
     [ -n "$c" ] && kill -0 "$p" 2>/dev/null || continue
     read -r s 2>/dev/null < "$CARDS/$c.nocap" || continue
-    if [ "$s" = github ]; then
+    if [ "$s" = github ] || { [ "$s" = decision ] && parkfree "$cap"; }; then
       n=$((n + 1)); landing+=" $c"
       [ ! -e "$CARDS/$c.idle" ] || w=$((w + 1))
     elif [ -e "$CARDS/$c.idle" ]; then
       w=$((w + 1))
-      [ "$s" != land ] || waiting+=" $c"
+      case $s in land|decision) waiting+=" $c" ;; esac
     else
       case $s in land) n=$((n + 1)); landing+=" $c" ;; review) r=$((r + 1)) ;; test) t=$((t + 1)) ;; esac
     fi
@@ -142,9 +155,9 @@ dispatchmarks() {
 }
 
 # Check the cards even when a different job or signal ended the wait first.
-dispatchready() { # <pid to card map> <cards already landing> <file marks>
+dispatchready() { # <pid to card map> <cards already off the cap> <file marks>
   local -n owned=$1
-  local pid card
+  local pid card cards='' marks
   dispatchclock && return 0
   [ -z "$dispatch" ] || return 0
   # Any writer can send URG before the record server sees the write.
@@ -154,8 +167,11 @@ dispatchready() { # <pid to card map> <cards already landing> <file marks>
     card=${owned[$pid]% *}
     # cardrun signals just before exiting. cardsbusy still counts any live process.
     [ ! -s "$CARDS/$card.exit" ] || return 0
-    if [[ " $2 " != *" $card "* && -e "$CARDS/$card.nocap" && $(offcap "$pid $card") == "1 "* ]]; then return 0; fi
+    cards+="$pid $card"$'\n'
   done
+  # All cards in one count: alone, a card past the parked limit (parkfree()) looks off the cap at each check.
+  read -r _ _ _ _ marks <<<"$(offcap "$cards")"
+  for card in ${marks%%|*}; do [[ " $2 " == *" $card "* ]] || return 0; done
   return 1
 }
 

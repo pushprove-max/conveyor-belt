@@ -45,8 +45,17 @@ class CardChecksSnapshotTest(unittest.TestCase):
             with open(os.path.join(d, "c2.nocap"), "w") as f:
                 f.write("land\n")
             open(os.path.join(d, "c2.idle"), "w").close()
-            got = livefiles.offcaps(d)
+            got = livefiles.offcaps(d, 1)
             self.assertEqual(got, {"c1": True})
+
+    def test_offcaps_limits_parked_decisions_as_the_loop(self):
+        # Bug caught: the Board left every parked card out of the cap, or none, while the loop leaves out max(4, 2 x cap).
+        with tempfile.TemporaryDirectory() as d:
+            for n in range(1, 8):
+                with open(os.path.join(d, f"c{n}.nocap"), "w") as f:
+                    f.write("decision\n")
+                open(os.path.join(d, f"c{n}.idle"), "w").close()
+            self.assertEqual([len(livefiles.offcaps(d, cap)) for cap in (1, 2, 3)], [4, 4, 6])
 
     def test_rowsview_and_track_github_step(self):
         # Bug caught: rowsview/track crashed or mislabelled cards in or after step github.

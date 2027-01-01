@@ -512,7 +512,7 @@
     projects: true,  // filtered to one project, cap is that project's own (the part's byRepo)
     rows: 5,  // a card is four lines: five of them fill the panel's default length
     help: document.getElementById('overlay-bg') ? [] : HELP.map((line) => ['.panel-head', 'afterend', line]),
-    // Every card on the belt counts against the cap, in any step and waiting or not, but one that lands (offCap)
+    // Every card on the belt counts against the cap, in any step and waiting or not, but one that lands or is parked on a decision (offCap)
     // or has landed and waits for its push or for its issue to close, as the Cards building tile of the head counts them
     // (head.js). While a project's snapshot is behind its card records, the count is the loop's own now (the part's building, from
     // loop.json: dashboard.sh), not the cards it shows.

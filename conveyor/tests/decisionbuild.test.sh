@@ -3,6 +3,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/askfiling.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/revive.sh" # gonecard(), wtchange()
 
 # A non-Claude question blocked the card instead of sending the answer to the saved conversation.
 decisionresume() {
@@ -122,4 +123,198 @@ t_dwbuildanswer() {
     cardbuild; exit 3'
   [ "$RC" = 0 ] && grep -q "D2 met: withdrawn: accepted as not met by the owner" "$T/$CASE/run.out" \
     || fail "cardbuild missed a live answer or trusted a forged choice (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# A question held the only slot until the owner answered, so no other ready card started at cap 1.
+t_decisionslot() {
+  dkfollow 7
+  jq -cs . <(issue 7 2026-01-01 'type: bug' 'area: engine') <(issue 9 2026-01-02) > "$STUB/issues.json"
+  loop control cap 1 > /dev/null || fail "cap 1 was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'c='"$DKC"' wt=$CARDS/'"$DKC"' ran=$T/$CASE/ran
+    declare -A mine=([$$]="$c 7") took=([$$]=1)
+    asking=1 urgent="" red="" redtc="" building=0 others=0 cap=1 left=5 pct="" now=running inuse=0 running=0
+    serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(<"$STUB/issues.json") ONLY=""
+    self= why= blockrun=0 bhold="" idles=0 rev=0 tst=0 said= nudged=0 ISSUESWOKE=0
+    cardrun() { echo "start $2" >> "$ran"; }
+    wakeloop() { echo "wake ${1:-}" >> "$ran"; }
+    session() { echo resume >> "$ran"; echo "{\"model\":\"m\",\"sec\":2}"; }
+    cardsbusy; echo "build: building=$building" >> "$ran"
+    # The turn of the loop runs at each look of the wait for the answer.
+    sleep() {
+      [ ! -e "$ran.looked" ] || exit 5
+      : > "$ran.looked"
+      local asked=$c c n # the pick sets c and n
+      cardsbusy wake; echo "parked: building=$building idles=$idles inuse=$inuse" >> "$ran"
+      turnpicks; wait
+      decideanswer "$asked" 2 >&2
+    }
+    askowner "$c" 7 "$wt" "{\"model\":\"m\",\"sec\":1}"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran")" = $'build: building=1\nwake decision\nparked: building=0 idles=1 inuse=0\nstart 9\nresume' ] \
+    || fail "the card that asked did not free its slot for #9 (exit $RC): $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
+
+# With no limit, each question let one more worktree start. A parked card past the limit also looked newly off the cap
+# at each check, so the loop never slept (dispatchready()).
+t_decisionbound() {
+  local i pids=()
+  setup '[]'
+  for i in 1 2 3 4 5 6 7; do sleep 60 & pids+=($!); done # sleep: live stand-ins for the cards' processes
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'declare -A mine=() took=(); pid=(0 '"${pids[*]}"')
+    cap=1 dispatch="" ghblocked="" ruleat="" releases=(); printf -v pickday "%(%F)T" "${CONVEYOR_NOW:-$EPOCHSECONDS}"
+    wakeloop() { :; }
+    mkdir -p "$CARDS"
+    add() { mine[${pid[$1]}]="c$1 $1"; took[${pid[$1]}]=1; : > "$CARDS/c$1.idle"; }
+    end() { kill "${pid[$1]}"; unset "mine[${pid[$1]}]" "took[${pid[$1]}]"; rm -f "$CARDS/c$1.nocap" "$CARDS/c$1.idle"; }
+    for i in 1 2 3 4 5; do add $i; capmark c$i decision; done
+    add 6; : > "$CARDS/c6.capheld"
+    say() { echo "$1: building=$building idles=$idles others=$others held=$([ -e "$CARDS/c6.capheld" ] && echo yes || echo no)"; }
+    cardsbusy wake; say five
+    dispatchready mine "$landingcards" "$(dispatchmarks)" && echo "five: ready again"
+    # The order of the process ids picks the card past the limit. Only the end of a card off the cap moves it off.
+    read -r i _ <<<"$landingcards"; end "${i#c}"
+    dispatchready mine "$landingcards" "$(dispatchmarks)" && echo "four: ready"
+    cardsbusy wake; say four
+    # A card of another process shares the limit.
+    record c7 7 picked ok; record c7 7 worktree ok "$(jq -cn --argjson p "${pid[7]}" --arg s "$(p_started "${pid[7]}")" "{pid: \$p, started: \$s}")"
+    : > "$CARDS/c7.idle"; capmark c7 decision
+    cardsbusy; say other
+    read -r i _ <<<"$landingcards"; end "${i#c}"; cardsbusy; say last'
+  kill "${pids[@]}" 2>/dev/null; wait "${pids[@]}" 2>/dev/null
+  [ "$(cat "$T/$CASE/run.out")" = 'five: building=2 idles=6 others=0 held=yes
+four: ready
+four: building=1 idles=4 others=0 held=no
+other: building=2 idles=4 others=1 held=no
+last: building=1 idles=3 others=0 held=no' ] || fail "the limit of 4 parked cards at cap 1 did not hold: $(cat "$T/$CASE/run.out")"
+}
+
+# The answered card resumed beside the card that took its slot. Its line on the wait for room must not join the fields
+# askowner() prints, and the wait must neither ask the owner again nor look stuck.
+t_decisionhold() {
+  local p9
+  dkfollow 7
+  sleep 60 & p9=$! # sleep: a live stand-in for the card that took the slot
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'c='"$DKC"' wt=$CARDS/'"$DKC"' ran=$T/$CASE/ran n=0 p9='$p9'
+    LOOPCARD=1 STUCK=-100 REVIEW_PAUSE=0 cap=1
+    wakeloop() { :; }
+    record "$c" 7 worktree ok "$(jq -cn --argjson p "$$" --arg s "$(p_started $$)" "{pid: \$p, started: \$s}")"
+    declare -A mine=([$$]="$c 7" [$p9]="c9 9") took=([$$]=1 [$p9]=1)
+    asks() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$CARDS bash "$HERE/conveyor.sh" snapshot --fresh | jq -c "[(.needsYou.asks | length), .belt[0].offCap]"; }
+    session() { echo "resume $([ -e "$CARDS/c9.gone" ] && echo alone || echo beside) $(ls "$CARDS" | grep -Ec "^$c\.(nocap|idle|capheld|answered)$")" >> "$ran"; echo "{\"model\":\"m\",\"sec\":2}"; }
+    sleep() {
+      n=$((n + 1))
+      case $n in
+        1) echo "parked $(asks)" >> "$ran"; decideanswer "$c" 2 >&2 ;;
+        2)
+          cardsbusy wake
+          # The first look keeps the time, so only the second can find the card stuck.
+          stuckcard "$c" turn fresh >> "$ran"; stuckcard "$c" turn fresh >> "$ran"
+          echo "held $([ -e "$wt.capheld" ] && [ -e "$wt.answered" ] && echo yes) building=$building $(asks)" >> "$ran"
+          unset "mine[$p9]" "took[$p9]"; : > "$CARDS/c9.gone"; cardsbusy wake ;;
+        *) exit 5 ;;
+      esac
+    }
+    f=$(askowner "$c" 7 "$wt" "{\"model\":\"m\",\"sec\":1}") && jq -es "length == 1 and .[0].model == \"m\"" <<<"$f"'
+  kill $p9; wait $p9 2>/dev/null
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran")" = $'parked [1,true]\nheld yes building=2 [0,false]\nresume alone 0' ] \
+    || fail "the answered card did not wait for room (exit $RC): $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
+
+# The answered card resumed while another project had taken the only machine slot, so two cards built at a machine cap
+# of 1. A pause of the machine must not hold it: it is a running card.
+t_decisionmachine() {
+  dkfollow 7
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'c='"$DKC"' wt=$CARDS/'"$DKC"' ran=$T/$CASE/ran n=0
+    LOOPCARD=1 REVIEW_PAUSE=0 cap=1
+    wakeloop() { :; }
+    mkdir -p "${HOST%/*}" && echo "{\"cap\":1}" > "$HOST" || exit 3
+    declare -A mine=([$$]="$c 7") took=([$$]=1)
+    session() { echo resume >> "$ran"; echo "{\"model\":\"m\",\"sec\":2}"; }
+    other() { ( MSLOT=$MACH/slots/other.json RUNNING=0; "$@" ); }
+    turn() { cardsbusy wake; slotupdate; echo "$1: $(jq -c "[.running, .wants]" "$MSLOT") held=$([ -e "$wt.capheld" ] && echo yes) room=$(jq .issue "$ROOMF" 2>/dev/null)" >> "$ran"; }
+    sleep() {
+      n=$((n + 1))
+      case $n in
+        1) turn parked; other room 9 >> "$ran" || exit 4; decideanswer "$c" 2 >&2 ;;
+        2) turn full; other slotturn 0; echo "{\"cap\":1,\"mode\":\"pause\"}" > "$HOST"; turn free ;;
+        *) exit 5 ;;
+      esac
+    }
+    askowner "$c" 7 "$wt" "{\"model\":\"m\",\"sec\":1}"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran")" = $'parked: [0,false] held= room=\nfull: [0,true] held=yes room=7\nfree: [1,false] held= room=\nresume' ] \
+    || fail "the answered card did not wait for the machine slot (exit $RC): $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
+
+# A run that builds one card at a time leaves 4 parked cards off the cap. The snapshot took the control record's cap, 3,
+# and showed all 5 off it.
+t_decisionlimit() {
+  setup '[]'
+  loop control cap 3 > /dev/null || fail "cap 3 was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'declare -A mine=() took=(); others=0 othercards="" said="" now=running why="" blockrun=null bhold="" cap=1 self=$(p_started $$)
+    wakeloop() { :; }
+    mkdir -p "$CARDS"
+    for i in 1 2 3 4 5; do
+      c=c20260101T00000$i-t-$i; record $c $i picked ok
+      record $c $i worktree ok "$(jq -cn --argjson p "$$" --arg s "$self" "{pid: \$p, started: \$s}")"
+      record $c $i decision ok "{\"decision\":{\"question\":\"Which?\",\"options\":[\"A\",\"B\"]}}"
+      : > "$CARDS/$c.idle"; capmark $c decision
+    done
+    exec 8>>"$STATE.run"; flock 8
+    cardsbusy; turnsay
+    CONVEYOR_MAIN=$R CONVEYOR_CARDS=$CARDS bash "$HERE/conveyor.sh" snapshot --fresh | jq -c "[.health.loop, .health.builderCap, (.belt | length), ([.belt[] | select(.offCap)] | length)]"
+    echo "loop: $building"'
+  [ "$(cat "$T/$CASE/run.out")" = $'[true,3,5,4]\nloop: 1' ] || fail "the snapshot and the loop count the parked cards differently: $(cat "$T/$CASE/run.out")"
+}
+
+# A failure after the answer left the park marks, so the count took the ended card as parked. With no mark of its wait
+# for room, the card resumed with no slot.
+t_decisionfail() {
+  dkfollow 7
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'c='"$DKC"' wt=$CARDS/'"$DKC"'; ask=$(<"$wt/$ASKFILE")
+    wakeloop() { :; }; record() { :; }; session() { echo resumed; }
+    sleep() {
+      echo "$how: $(<"$wt.nocap") $([ -e "$wt.idle" ] && echo idle)"
+      if [ "$how" = option ]; then echo 9; else echo 2; fi > "$wt.decided"
+    }
+    askfiling() { [ "$how" != filing ] || { echo "not filed"; return 1; }; }
+    answerkeep() { [ "$how" != keep ] || { echo "not kept"; return 1; }; }
+    for how in option filing keep mark; do
+      printf "%s\n" "$ask" > "$wt/$ASKFILE"
+      # A folder in its place: the mark of the wait for room cannot be written, as on a full disk.
+      [ "$how" != mark ] || { LOOPCARD=1; mkdir "$wt.capheld"; }
+      askowner "$c" 7 "$wt" "{\"model\":\"m\",\"sec\":1}" 2>/dev/null; echo "exit $? $(ls "$CARDS" | grep -Ec "^$c\.(nocap|idle|answered)$")"
+    done'
+  [ "$(cat "$T/$CASE/run.out")" = 'option: decision idle
+the answer to its decision, 9, is not one of its options
+exit 1 0
+filing: decision idle
+not filed
+exit 1 0
+keep: decision idle
+the answer to its decision could not be kept for its review and fix sessions: not kept
+exit 1 0
+mark: decision idle
+the answer to its decision is kept, but the mark of its wait for room under the card cap, '"$DKC"'.capheld, could not be written
+exit 1 0' ] || fail "a failure after the answer left a mark or went on: $(cat "$T/$CASE/run.out")"
+}
+
+# A shut that left the marks of a parked card, or its process, would keep a place under the parked limit.
+t_decisionshut() {
+  local p out c=c20260101T000000-t-7 w
+  setup "[$(issue 7 2026-01-01)]"; w=$T/$CASE/cards/$c
+  sleep 600 & p=$! # sleep: a live stand-in for the parked card's process
+  gonecard $c 7 $p "$(p_started $p)"; wtchange $c
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'record '$c' 7 decision ok "{\"decision\":{\"question\":\"Which?\",\"options\":[\"A\",\"B\"]}}"; : > "$CARDS/'$c'.idle"; capmark '$c' decision'
+  [ "$(cat "$w.nocap")" = decision ] || { kill $p; fail "the card was not parked: $(cat "$T/$CASE/run.out")"; }
+  out=$(loop shut 7 2>&1) || { kill $p; fail "shut 7 exited non-zero: $out"; }
+  ! kill -0 $p 2>/dev/null || { kill $p; fail "shut left the parked card's process running: $out"; }
+  wait $p 2>/dev/null
+  [ "$(st "select(.card == \"$c\") | .step" | tail -n 2)" = $'blocked\nclosed' ] && [ ! -e "$w.nocap" ] && [ ! -e "$w.idle" ] \
+    || fail "shut did not end the parked card cleanly: $out $(ls "$T/$CASE/cards")"
 }

@@ -163,7 +163,8 @@ export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; 
 // loop.json (it carries recordsNow: `conveyor.sh snapshot`), as the Foreman takes it; now: then the running loop's count
 // as loop.json gives it now, null when no loop process lives or the loop has not counted a turn yet (and when not
 // behind). onBelt: the record's
-// cards on the belt; landing: those of them landing or landed, in Push (the cap does not count them). waiting: the
+// cards on the belt; landing: those of them the cap does not count: landing or landed, in Push, or parked; parked: those
+// of landing that wait for the answer to a decision (absent with none). waiting: the
 // loop's count of its cards that wait and do no work, on another card or for main to change (health.waitingCount;
 // while behind, recordsNow's, the loop's count now, when it has one); null when the snapshot does not say. testSkip:
 // the project's rule Skip the Test step (the snapshot's testSkip), null when the snapshot does not say (an older
@@ -172,7 +173,7 @@ export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; 
 // count, never fewer than the cards prCardsOf() finds). Those cards are off the belt: the BUILD MATRIX has no row for them.
 // followups: the follow-up cards among its cards on the belt (followupsOf()), for its ON THE BELT head (projectHead()).
 export type RemoteCi = { mode: 'on' | 'off' | 'unconfigured' | 'unknown'; sha?: string; names?: string[]; state?: string; reason?: string; url?: string; unpushed?: number | null }
-export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; followups?: number; testSkip?: boolean | null; landingPr?: number; prWait?: number; machinePaused?: boolean | null
+export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; parked?: number; followups?: number; testSkip?: boolean | null; landingPr?: number; prWait?: number; machinePaused?: boolean | null
   mode?: 'run' | 'pause' | 'stop' | null; stays?: number
   full?: { command: boolean; running: boolean; suiteStarts?: boolean } | null
   remoteCi?: RemoteCi; repoUrl?: string }
@@ -587,7 +588,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [],
   const lp = landingPrOf(j.health), pr = lp && { ...lp, found: prCardsOf(j, lp) }
   const remoteCi = remoteCiOf(j)
   const repoUrl = repoUrlOf(j, fallbackRepoUrl)
-  const follow = followupsOf(j, repo)
+  const follow = followupsOf(j, repo), parked = j.belt.filter((x: any) => x?.offCap === true && x?.step === 'decision').length
   return {
     // machinePaused: the machine's pause (health.machine, the same in every record): none set (null) is not paused, a
     // host file that does not read ({unread: true}) or a snapshot that does not say is null.
@@ -604,6 +605,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [],
       ...(j.recordsNow && typeof j.recordsNow === 'object' ? { behind: true, now: num(j.recordsNow.building), waiting: num(j.recordsNow.waitingCount) ?? num(j.health?.waitingCount) }
         : { behind: false, now: null, waiting: num(j.health?.waitingCount) }), cap: num(j.health?.builderCap),
       onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length, followups: follow.belt,
+      ...(parked ? { parked } : {}),
       testSkip: typeof j.testSkip === 'boolean' ? j.testSkip : null, ...(pr ? { landingPr: pr.number, prWait: Math.max(pr.cards, pr.found) } : {}),
       remoteCi, ...(repoUrl ? { repoUrl } : {}) },
     needs: [
@@ -1723,8 +1725,8 @@ const beltTitle = (s: State, b: Belt, w: number): Line[] => {
   return [titled(b, [{ t: ' ' }], right, w), ...(right.at(-1)?.t === costOf(b).t ? [] : gapLine(b, 3, w))]
 }
 // ON THE BELT's head of a project, the right side of its section(): `bookstore · 1/7 slots` (slotsOf(), its waiting
-// parts where they fit), then `1 landing not counted` for its cards in Push when its loop gives a cap, then the
-// follow-up cards among its cards (Loop followups): `bookstore · 6/8 slots · 1 follow-up`. section() (spread) cuts
+// parts where they fit), then `1 landing not counted` for its cards in Push when its loop gives a cap (not for
+// those parked on a decision, Loop parked), then the follow-up cards among its cards (Loop followups): `bookstore · 6/8 slots · 1 follow-up`. section() (spread) cuts
 // `ON THE BELT` to make room for its right side and drops one too wide whole, so none of it is lost: where it does
 // not fit beside `ON THE BELT`, the project and its slots stay on the right, each later count (waiting parts, landing,
 // follow-ups, in that order) that still fits beside them stays there too, and the rest go on dim lines under the head;
@@ -1733,7 +1735,8 @@ const beltTitle = (s: State, b: Belt, w: number): Line[] => {
 const BELT_HEAD = 'ON THE BELT'
 const projectHead = (l: Loop, w: number): Line[] => {
   const room = w - cols(BELT_HEAD) - 2
-  const more = [...waitPartsOf(l), ...(l.cap !== null && l.landing ? [`${l.landing} landing not counted`] : []), ...(l.followups ? [count(l.followups, 'follow-up')] : [])]
+  const lands = l.landing - (l.parked ?? 0)
+  const more = [...waitPartsOf(l), ...(l.cap !== null && lands ? [`${lands} landing not counted`] : []), ...(l.followups ? [count(l.followups, 'follow-up')] : [])]
   let head = `${l.repo} · ${slotsOf(l, false)}`
   if (cols(head) > room) return [section(BELT_HEAD, '', w), ...wrapParts([l.repo, slotsOf(l, false), ...more], w, '  ')]
   const under: string[] = []

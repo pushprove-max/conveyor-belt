@@ -533,7 +533,7 @@ cardfailed() {
 }
 # A card of the loop (LOOPCARD, cardrun(), lib/run.sh) whose landing did not land, before it works again (its lint,
 # checks, tests or a session): its land step was off the cap, so the loop may have filled the cap with new cards
-# meanwhile. It sleeps, <worktree>.capheld and <worktree>.idle standing, until the loop finds room for it
+# meanwhile. So may it have for a card whose decision was answered, before its build session resumes (askowner(), lib/decision.sh). It sleeps, <worktree>.capheld and <worktree>.idle standing, until the loop finds room for it
 # under the cap and takes both marks away (capfree()). It wakes the loop (wakeloop(), lib/control.sh), so with room
 # already there the loop checks at once. Its start line marked waitFor: cap says so, and stop (halt(), lib/runjobs.sh)
 # and `shut` (shutopen(), lib/stuck.sh) end a card that waits here: no landing of it is under way.
@@ -543,7 +543,7 @@ cardfailed() {
 # wait for main (mainwait(), lib/mainred.sh), so for its fix, and the loop picks no other fix card while it is open
 # and does not itself wait for main (redfix(), redtests()). As it waits, its live record says so and is brought up to
 # date (as in releasewait(), lib/push.sh), so `health` and the loop's stuck check (turnended(), lib/run.sh) see a card
-# that waits.
+# that waits. Returns 1 when the mark of the wait cannot be written: the card then has no room, and askowner() blocks it.
 # The wait is the card's wait cap, from every caller: opened (waitopen(), lib/waits.sh) before the start line marked waitFor: cap is written, and ended (waitend()) in one write once the wait ends, or by endcard() (lib/stuck.sh) when `shut` kills the card in it. So a card that `shut` ends at any point of the wait has the wait on its blocked line, up to the kill (bug: shut could kill it in a gap where the wait was not kept).
 # Whether card $1 (issue $2) is a main-red fix card (an entry of MAINRED names it) or a Tests page card filed to
 # repair main (redfix.sh redtacard(), matching redhere(), lib/mainred.sh): caphold() never holds such
@@ -557,7 +557,7 @@ capred() { # <card> <issue>
 caphold() { # <card> <issue> <worktree> <the step it waits to work in> [why it waits, after "card <card>"] [more fields of the start line, a JSON object]
   local at m=${6:-'{}'}
   [ -n "${LOOPCARD:-}" ] && ! capred "$1" "$2" || { rm -f "$3.capheld"; return 0; }
-  : > "$3.capheld" || return 0
+  : > "$3.capheld" || { echo "conveyor: card $1 cannot wait for room under the card cap: $3.capheld could not be written" >&2; return 1; }
   waitopen "$1" cap || :
   record "$1" "$2" start ok "$(jq -cn --arg s "$4" --arg b "$([ "$4" != test ] || echo "${tbefore:-}")" --argjson m "$m" '{of: $s, waitFor: "cap"} + (if $b == "" then {} else {before: $b} end) + $m')" # before: in pretest()'s fit onto main (tstep())
   echo "conveyor: card $1 ${5:-did not land}; it waits for room under the card cap before it works again"; wakeloop
@@ -565,7 +565,9 @@ caphold() { # <card> <issue> <worktree> <the step it waits to work in> [why it w
   while [ -e "$3.capheld" ]; do
     jq -cn --arg s "$4" --arg at "$at" '{step: $s, at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null,
       action: "waiting for room under the card cap"}' > "$3.live.tmp" 2>/dev/null && mv -f "$3.live.tmp" "$3.live"
-    : > "$3.idle"; sleep "$LIVE"
+    # Let go since the look above: the machine's count must not take the card for a waiting one while this sleeps.
+    : > "$3.idle"; [ -e "$3.capheld" ] || break
+    sleep "$LIVE"
   done
   rm -f "$3.live" "$3.idle"
   waitend "$1" cap || :
@@ -587,24 +589,35 @@ capowed() { # <card> <issue> <worktree> <the step it waits to work in>
 # room when its wait ends (capowed()); one whose .idle is gone once the mark is written works already, so its mark goes
 # and it counts. A card marked "owed" in an earlier count that has no .idle counts, and its mark stays: its wait may have
 # ended before it read the mark. Every other waiting card counts: it works again with no look at the cap (one that
-# waits for its seat's CLI, cliwake(), lib/run.sh; for main or the machine hold, lib/mainred.sh).
+# waits for its seat's CLI, cliwake(), lib/run.sh; for main or the machine hold, lib/mainred.sh), but a card parked on its
+# decision within the limit (parkfree(), lib/runwake.sh), which waits here itself once it is answered (askowner()).
+# A held card gave its machine slot up too (.idle), and another project may have it: it is let go only with the machine's
+# yes (room(), lib/pick.sh), asked with the count of the loop's other cards that work. Refused, room() names the card
+# and why in ROOMF, and roomheld (run()'s own variable) keeps the project's place in the machine's turn (slotupdate()).
 capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the cap> [cards outside the loop]
-  local p c s n=${3:-0} held=() lent=()
+  local p c s n=${3:-0} held=() lent=() parked=0 RUNNING=0
+  roomheld=''
   while read -r p c; do
     [ -n "$c" ] && kill -0 "$p" 2>/dev/null || continue
+    [ -e "$CARDS/$c.idle" ] || { [ -e "$CARDS/$c.capheld" ] && [ ! -s "$CARDS/$c.capheld" ]; } || RUNNING=$((RUNNING + 1))
     if [ -s "$CARDS/$c.capheld" ]; then [ ! -e "$CARDS/$c.idle" ] || continue
-    elif [ -e "$CARDS/$c.capheld" ]; then held+=("$c"); continue
+    elif [ -e "$CARDS/$c.capheld" ]; then held+=("$p $c"); continue
     elif [ -e "$CARDS/$c.idle" ] && jq -e '(.waits.on | type) == "string" and (.waited | type) == "object"' "$CARDS/$c.live" >/dev/null 2>&1; then lent+=("$c"); continue; fi
-    read -r s 2>/dev/null < "$CARDS/$c.nocap" && { [ "$s" = land ] || [ "$s" = github ]; } && continue
+    read -r s 2>/dev/null < "$CARDS/$c.nocap" && { [ "$s" = land ] || [ "$s" = github ] || { [ "$s" = decision ] && parkfree "$2"; }; } && continue
     n=$((n + 1))
   done <<<"$1"
   [ ${#held[@]} != 0 ] && [ "$n" -lt "$2" ] || return 0
   for c in "${lent[@]}"; do
     [ -e "$CARDS/$c.capheld" ] || echo owed > "$CARDS/$c.capheld"
     [ ! -e "$CARDS/$c.idle" ] || continue
-    [ ! -s "$CARDS/$c.capheld" ] || rm -f "$CARDS/$c.capheld"; n=$((n + 1))
+    [ ! -s "$CARDS/$c.capheld" ] || rm -f "$CARDS/$c.capheld"; n=$((n + 1)) RUNNING=$((RUNNING + 1))
   done
-  for c in "${held[@]}"; do [ "$n" -lt "$2" ] || break; rm -f "$CARDS/$c.capheld" "$CARDS/$c.idle"; n=$((n + 1)); done
+  for c in "${held[@]}"; do
+    [ "$n" -lt "$2" ] || break
+    p=${c%% *} c=${c#* }
+    room "${mine[$p]#* }" held >/dev/null || { roomheld=1; break; }
+    rm -f "$CARDS/$c.capheld" "$CARDS/$c.idle"; n=$((n + 1)) RUNNING=$((RUNNING + 1))
+  done
 }
 keeplast() { # A full review replaces the file. Keep the last findings for filing even after a GO. Pass earlier unless cardland already merged it.
   [ -n "$last" ] && [ "$res" = NO-GO ] || return 0

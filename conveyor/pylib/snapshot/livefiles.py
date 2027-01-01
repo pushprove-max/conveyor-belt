@@ -73,13 +73,17 @@ def testouts(cards):
 
 
 
-def offcaps(cards):
-    """{<card>: true} of each card in its land or github step (github stays off-cap even with .idle)."""
-    out = {}
+def offcaps(cards, cap):
+    """{<card>: true} of each card in its land or github step (github stays off-cap even with .idle), and of the cards
+    parked on their decision, up to parkfree()'s limit (lib/runwake.sh) at the card cap `cap`. A card's end removes its
+    mark (block() and tidy(), lib/push.sh), so a mark here is a live card's."""
+    out, parked = {}, 0
     for p in sorted(glob.glob(os.path.join(glob.escape(cards), "*.nocap"))):
         c = os.path.basename(p).rsplit(".", 1)[0]
         s = (readtext(p) or "").split("\n", 1)[0]
-        if s == "github" or (s == "land" and not os.path.exists(os.path.join(cards, f"{c}.idle"))):
+        parked += s == "decision"
+        if s == "github" or (s == "land" and not os.path.exists(os.path.join(cards, f"{c}.idle"))) \
+                or (s == "decision" and parked <= max(4, cap * 2)):
             out[c] = True
     return out
 

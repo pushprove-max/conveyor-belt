@@ -174,7 +174,7 @@ cardsrun() {
 }
 # How many open cards of the project that are not the loop's own run in a process of their own, alive: a `land-branch`
 # card runs in that command's process (landbranch(), lib/lane.sh). Each counts against the cap (turncount()), as the
-# loop's own card does, but one in its land step and not waiting, or in its GitHub step (offcap()). One counts by its worktree line, or its
+# loop's own card does, but one in its land step and not waiting, in its GitHub step, or parked on its decision (offcap(); the loop's own parked cards use parkfree()'s limit first). One counts by its worktree line, or its
 # split check's start line, naming its process (pid and start), as revive() reads them. Bug: the loop left a
 # land-branch card out of the count, and with the cap full started another card beside it. The records are read anew,
 # not as the loop kept them (turncards()): the pick counts again under the records' lock (pick(), lib/pickserver.sh),
@@ -182,11 +182,12 @@ cardsrun() {
 # Prints the ids of the cards it counts, one a line: loop.json names them (turnsay()), so the snapshot does not count
 # one again as picked since its write (recordsnow(), commands/snapshot.sh).
 cardsother() { # <the loop's own cards, one a line>
-  local c n p t s rows
+  local c n p t s rows parked=0
   rows=$(recordask cardsother </dev/null) || return 1
+  for c in $1; do read -r s 2>/dev/null < "$CARDS/$c.nocap" && [ "$s" = decision ] && parked=$((parked + 1)); done
   while IFS=$'\t' read -r c n p t; do
     [ -n "$c" ] && ! grep -qxF -- "$c" <<<"$1" && p_alive "$p" "$t" || continue
-    { read -r s < "$CARDS/$c.nocap" && { [ "$s" = github ] || { [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; }; }; } 2>/dev/null || echo "$c"
+    read -r s 2>/dev/null < "$CARDS/$c.nocap" && { [ "$s" = github ] || { [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; } || { [ "$s" = decision ] && parkfree "$cap"; }; } || echo "$c"
   done <<<"$rows"
 }
 # Wait for the timer, one of the loop's cards (mine), the
@@ -461,7 +462,7 @@ cardsbusy() { # [wake: a card that waits for its seat's CLI or for room under th
   unreaped=$((${#mine[@]} - running))
   othercards=$(cardsother "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)") || return 1
   others=$(grep -c . <<<"$othercards")
-  # The cap counts unreaped cards and all running cards except those that land (offcap()).
+  # The cap counts unreaped cards and all running cards except those that land or are parked on a decision (offcap()).
   # A card that waits for its seat's CLI starts its step again once the host lists the CLI (cliwake()). A card whose landing did not land works again once there is room under the cap (caphold(), lib/cardland.sh), counting active `land-branch` cards (others) too.
   # A stopped loop lets it go too: stop (halt(), in turnended() before this) ended each held card but one that has filed slices, which it leaves to finish, and the stopped loop starts no card that could take its room.
   for p in "${!mine[@]}"; do c=${mine[$p]% *}; grep -qxF -- "$c" <<<"$runcards" || continue; if [ -e "$CARDS/$c.nocap" ]; then off+="$p $c"$'\n'; else on+="$p $c"$'\n'; fi; done
@@ -569,11 +570,12 @@ turnsay() { # Write loop.json when the counts or state change, including between
   # running: every card of the loop in progress, waiting or not, in whatever step (the Foreman's count on the belt); cards: their card ids (cardsrun()), so the snapshot tells one landed since this check from one landed before it.
   # others: the ids of the `land-branch` cards building counts (cardsother()), so the snapshot does not count one again (recordsnow(), commands/snapshot.sh).
   # only: the issues of a run limited by --only (ONLY), null for none: such a loop picks no fix card (pick(), lib/pick.sh), which health says.
+  # cap: the cap the loop counts at, which a run's own limit (lim) can set below the control record's: the snapshot takes the limit on parked cards from it (offcaps(), pylib/snapshot/livefiles.py).
   turnsleep
   say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "${why:-${issuewhy:-${nocli:-}}}" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$((building - ${unreaped:-0}))" --argjson w "$idles" \
     --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" --argjson br "$blockrun" --arg bp "$bhold" --argjson o "${ONLY:-null}" \
-    --arg oc "${othercards:-}" --argjson since "${restartsince:-null}" --arg wait "${restartwhy:-}" \
-    '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort), others: ($oc | split("\n") | map(select(. != "")) | sort), blockRun: $br, blockPause: (if $bp == "" then null else $bp end), only: $o}
+    --arg oc "${othercards:-}" --argjson since "${restartsince:-null}" --arg wait "${restartwhy:-}" --argjson k "${cap:-null}" \
+    '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort), others: ($oc | split("\n") | map(select(. != "")) | sort), blockRun: $br, blockPause: (if $bp == "" then null else $bp end), only: $o, cap: $k}
     + (if $wait == "" then {} else {restart: {since: $since, reason: $wait}} end)')
   [ "$say" = "$said" ] || { printf '%s\n' "$say" > "$SAYS.new" && mv -f "$SAYS.new" "$SAYS" && said=$say; }
 }
@@ -759,7 +761,8 @@ turneligible() {
   slotupdate "$([ "$asking" = 1 ] && { [ "$ask" = running ] || [ -n "$over" ]; } && echo 1)"
 }
 slotupdate() {
-  if ! slotturn "$inuse" "${1:-}"; then
+  # A card that waits for a machine slot to work again (roomheld, capfree()) asks for one also when no pick does.
+  if ! slotturn "$inuse" "${1:-${roomheld:-}}"; then
     echo "conveyor: could not update the machine slot. The loop will try again." >&2
     asking='' waits=1
   fi
@@ -927,7 +930,7 @@ run() { # [max-cards] [serve]
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f sorter='' nudged='' runcards='' runseen='' swept=''
   local dayspend='' blockrun='[]' bhold='' mhold htold='' swarn='' stold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000
   local landingcards='' others=0 othercards='' # the loop's count of the land-branch cards in building (turncount()), which its pick counts again (turnpick()), and their ids (loop.json's others)
-  local inuse hb rev tst unreaped=0
+  local inuse hb rev tst unreaped=0 roomheld='' # roomheld: a card waits for the machine's yes (capfree())
   local scanner='' reviver='' archiver='' surveyor='' checker='' scanat=0 lostat=0 archiveat=''
   : "$tester" "$surveyor" "$pushwoke" # Read by turnside in runjobs.sh and pushwake in runwake.sh.
   local -A stuck=()

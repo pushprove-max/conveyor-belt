@@ -4,9 +4,11 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # {"question": "<text>", "options": ["<text>", ...]} with 2 to 4 options, and ends its turn. Only the card's own build
 # session asks: cardbuild() takes its question, and session() removes any other session's file unread.
 # If the saved build cannot resume, askkept() keeps the checked question for decidekept() on the next build.
-# askowner() records a decision step with the question and options; the card keeps its slot and its
-# worktree and waits, with no time limit, for `conveyor.sh decide <card> <option number>` (decideanswer()), or for
-# `conveyor.sh shut`, which ends its process. The answer resumes the same session (the id of its
+# askowner() records a decision step with the question and options; the card keeps its worktree, frees its builder slot
+# (up to max(4, 2 x cap) such cards: parkfree(), lib/runwake.sh; each further one keeps its slot) and waits, with no
+# time limit, for `conveyor.sh decide <card> <option number>` (decideanswer()), or for
+# `conveyor.sh shut`, which ends its process. After the answer it waits for room under the card cap (caphold(),
+# lib/cardland.sh), then resumes the same session (the id of its
 # <worktree>.claudelast) with the chosen option as its next message. A card asks ASKMAX times at most: one more request
 # blocks it. Sourced by lib/card.sh.
 # ASKOMAX: the ledger's 500 characters an option (decision.sh add --options) less the "4. " its number takes there
@@ -291,7 +293,7 @@ askall() { # <card> <issue> <worktree> <fields>
 # resumes that session with it (ASKRESUME, session1(), lib/session.sh), on the seat it ran on (ASKSEAT: the model its
 # <worktree>.claudelast names, on its CLI, at its effort), not the builder's seat of the time of the answer. The answer
 # starts the build step again (began(), lib/card.sh: a start line), so the belt and health show the card building, not
-# waiting. Until that line, the answered mark (<worktree>.answered, decideanswer()) keeps the card out of health's and
+# waiting; with no room under the cap, the start line of its wait for room (caphold(), waitFor: cap) comes first. Until that line, the answered mark (<worktree>.answered, decideanswer()) keeps the card out of health's and
 # the snapshot's asks; it is removed after the start line and on each failure after the answer. The asking session is
 # not on a line yet, so the dollar limits read it as one more build line (SPENTMORE, spent(), lib/records.sh) before
 # the resumed session starts. Prints the resumed session's fields, the asking session's
@@ -329,7 +331,9 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   # The line holds the question and its options alone (the records' Decision shape): the follow-ups stay in $q.
   rm -f "$wt.decided" "$wt.answered"; record "$c" "$2" decision ok "$(jq -c '{decision: {question, options}}' <<<"$q")"
   # No time limit: the answer (decideanswer(): the owner's, auto decide's or a Foreman's) or the end of this process (shut) ends the wait. Looked for
-  # each LIVE seconds (the pack's tunables.live), as a running step's live record is written.
+  # each LIVE seconds (the pack's tunables.live), as a running step's live record is written. The card is parked
+  # meanwhile: idle and off the cap (capmark() wakes the loop to fill its slot), until the answer or a failure after it.
+  : > "$wt.idle"; capmark "$c" decision
   until [ -e "$wt.decided" ]; do sleep "$LIVE"; done
   # t: when decide took the answer (the answer file's mtime, which decideanswer() sets before its link, so it comes with
   # the answer) and when this wait read it, for the start line's answer times (anstimes()).
@@ -340,21 +344,25 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   # The resumed session is told who chose (who: empty for the owner), for any option, not only a won't-fix one.
   [[ $a != *$'\n'decision ]] || { a=${a%$'\n'decision}; w=$ASKNOTOWNER; who=$ASKNOTWHO; }
   o=$(jq -r --arg a "$a" '($a | tonumber? // 0) as $n | select($n >= 1) | .options[$n - 1] | strings' <<<"$q") && [ -n "$o" ] \
-    || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "the answer to its decision, $(printf '%q' "${a:0:20}"), is not one of its options"; return 1; }
+    || { rm -f "$wt.answered" "$wt.nocap" "$wt.idle"; askspent "$wt" "$4"; echo "the answer to its decision, $(printf '%q' "${a:0:20}"), is not one of its options"; return 1; }
   if [[ $o == "$ASKWONTFIX"*[![:space:]]* ]]; then w="${w}option $a: $o"; else w=''; fi
   # The filing first, then the keep: an answer kept before a filing that fails is built on by the retry's card, which
   # files nothing, so the card could land without the issue its answer asked for.
-  f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")" "$(jq -c --arg a "$a" '.filings[$a] // empty' <<<"$q")") || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "$f"; return 1; }
+  f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")" "$(jq -c --arg a "$a" '.filings[$a] // empty' <<<"$q")") || { rm -f "$wt.answered" "$wt.nocap" "$wt.idle"; askspent "$wt" "$4"; echo "$f"; return 1; }
   # ch: who chose which option, in the resumed session's message and in the decision kept for the card's later sessions.
   # Keep the choice first: dwaccepted reads only that line, as the session can put any lines in the question or option.
   ch=$(jq -rn --arg a "$a" --arg o "$o" --arg w "$who" '"\(if $w == "" then "The owner" else ($w | .[0:1] | ascii_upcase) + ($w | .[1:]) end) chose option \($a): \($o)"') \
     && f=$(answerkeep "$c" "$2" "$ch"$'\n'"$(jq -r '"The build session asked: \(.question)"' <<<"$q")" 2>&1) \
-    || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "the answer to its decision could not be kept for its review and fix sessions: ${f:0:400}"; return 1; }
+    || { rm -f "$wt.answered" "$wt.nocap" "$wt.idle"; askspent "$wt" "$4"; echo "the answer to its decision could not be kept for its review and fix sessions: ${f:0:400}"; return 1; }
   t=$t$'\n'${f##*$'\n'}
   # On stderr, the log's: what began() says (switchcode(): a card that takes a newer commit) is no part of the fields
   # this prints, which the build line is written from (dwfields(), lib/donewhen.sh). Its start line ends the decision
   # step, so the answered mark is no longer read. The issues a FILE option filed (askfiled()) go on the card's filed
   # line once it lands (askedfiled()).
+  # Before it, the card waits for room under the cap: the loop may have filled its slot while it was parked.
+  rm -f "$wt.nocap" "$wt.idle"
+  caphold "$c" "$2" "$wt" build "got the answer to its decision" >&2 \
+    || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "the answer to its decision is kept, but the mark of its wait for room under the card cap, ${wt##*/}.capheld, could not be written"; return 1; }
   began "$c" "$2" build "$(anstimes "$t")" >&2
   rm -f "$wt.answered"
   m=$(jq -c --arg c "$c" --argjson n "$2" --arg r "$REPO" 'del(.ok) + {card: $c, issue: $n, repo: $r, step: "build", time: (now | todate)}' <<<"$4")
