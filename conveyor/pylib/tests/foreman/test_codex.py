@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -526,38 +527,56 @@ class Chain(unittest.TestCase):
         pool = ThreadPoolExecutor(max_workers=3)
         cls.addClassCleanup(pool.shutdown)
         cls.starts = {case: pool.submit(cls.start, case, engine, *turns) for case, *turns in (
-            (Codex, (RESPONSES, "start\n2\n")),
-            (OpenCode, ('message({"reply":"Ready"})', "check\n")),
-            (Antigravity, ('assert not resume\nmessage({"reply":"Ready"})', "check\n"),
-             ('assert resume and "Check status" in prompt\nmessage({"reply":"Idle"})', None)))}
+            (Codex, (RESPONSES, "/clear\nstart\n2\n")),
+            (OpenCode, ("assert False, prompt", "")),
+            (Antigravity, ("assert False, prompt", ""),
+             ('assert resume and "Lane 2" in prompt\nmessage({"reply":"Idle"})', "")))}
 
     @staticmethod
     def start(case, engine, *turns):
-        """The Foreman folder of a new project and the output of its last start. A turn with no text answers a wake."""
+        """The Foreman folder of a new project and the output of its last start. Each start answers a wake, then takes the
+        owner's text. On the wake of a new conversation the CLI asks for an action, then replies Idle. A turn gives the
+        CLI's answer to all other prompts, and that text."""
         home = engine.parents[3] / case.cli
+        act = {"project": "alpha", "verb": "diag", "args": ["c20261212T063917-alpha-7"], "rulingId": None}
+        # A pitfalls check and a pick run hooks too: only the hooks between the CLI's request and its result count.
+        # CONVEYOR_FOREMAN_ASK below makes the action's result "Exit 1".
+        on_wake = f'''if "Lane 2" in prompt and not resume:
+    Path({str(home / "fires")!r}).write_text("")
+    message({{"act":{act}}})
+elif "Exit 1\\n" in prompt:
+    Path({str(home / "fires")!r}).rename({str(home / "action-fires")!r})
+    message({{"reply":{{"text":"Idle"}}}})
+else:
+'''
         root = home / "alpha"
         subprocess.run(["git", "init", "-q", str(root)], check=True)
         for name in (".conveyor", "../conveyor", "../bin"):
             (root / name).mkdir()
-        (root / ".conveyor/project.json").write_text(json.dumps({"plugin": {"commit": "a" * 40}}))
+        # The review gate logs its run only in a project that has guards.contract.
+        contract = {"deployScript": "deploy.sh", "contentPattern": "x", "paths": ["src/"]}
+        (root / ".conveyor/project.json").write_text(json.dumps({"plugin": {"commit": "a" * 40},
+                                                                 "guards": {"contract": contract}}))
         (home / "conveyor/host.json").write_text(json.dumps({"records": [{"repo": "alpha", "main": str(root)}]}))
         env = {"HOME": str(home), "PATH": str(home / "bin") + os.pathsep + os.environ["PATH"],
                "XDG_CONFIG_HOME": str(home), "XDG_DATA_HOME": str(home.parent),
                "CLAUDE_PLUGIN_OPTION_boardAutoOpen": "false", "CONVEYOR_FOREMAN_LOOK": "1",
-               "CONVEYOR_FOREMAN_WATCHERS": "exec sleep 120", "CONVEYOR_FOREMAN_ASK": "exit 1"}
+               "CONVEYOR_FOREMAN_WATCHERS": "exec sleep 120", "CONVEYOR_FOREMAN_ASK": "exit 1",
+               "CONVEYOR_HOOK_FIRE_LOG": str(home / "fires")}
         fd = root / "conveyor/state/foreman"
         binary = home / "bin" / ("agy" if case is Antigravity else case.cli)
         for answer, text in turns:
+            answer = on_wake + textwrap.indent(answer, "    ") + "\n"
             binary.write_text(f"#!{sys.executable}\n"
-                              + case.script.replace("VERSION", case.newer).replace(RESPONSES, answer + "\n"))
+                              + case.script.replace("VERSION", case.newer).replace(RESPONSES, answer))
             binary.chmod(0o700)
-            assert text or common.pending_put("Check status\n", directory=str(fd / "pending"))
+            assert common.pending_put("Lane 2\n", directory=str(fd / "pending"))
             with subprocess.Popen(["bash", engine / "conveyor.sh", "foreman", "--cli", case.cli], cwd=root, env=env,
                                   text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
                 try:
                     received = b""
-                    # EOF would race the listener. Wait for the terminal to report the batch result.
-                    while not text and b"Idle\n" not in received:
+                    # Text or EOF would race the listener. Wait for the terminal to report the batch result.
+                    while b"Idle\n" not in received:
                         assert proc.stdout and select.select([proc.stdout], [], [], 90)[0], received
                         chunk = os.read(proc.stdout.fileno(), 4096)
                         received += chunk
@@ -591,6 +610,26 @@ class Chain(unittest.TestCase):
         """A second start must pass the saved ID back to agy, also when the listener's wake opens the turn."""
         self.starts[Antigravity].result()
 
+    def guarded(self, case):
+        """Bug it catches (#4783): the CLI's own hooks are off, and Conveyor ran no guard or brought no wake instead.
+        The wake opens a new conversation: a guard missing only from the first wake must fail here."""
+        fd, _ = self.starts[case].result()
+        rows = [json.loads(line) for line in (fd.parents[3] / "action-fires").read_text().splitlines()]
+        self.assertEqual([r["hook"] for r in rows if r["event"] == "PreToolUse"], [
+            "git-safety.sh", "bash-guardrails.sh", "machine-service-guard.sh", "adversarial-review-gate.sh",
+            "dependency-addition-guard.sh"])
+        kinds = [json.loads(line)["kind"] for line in (fd / "turns.jsonl").read_text().splitlines()]
+        self.assertEqual((kinds.count("result"), os.listdir(fd / "pending")), (1, []))
+
+    def test_codex_guards_and_wake(self):
+        self.guarded(Codex)
+
+    def test_opencode_guards_and_wake(self):
+        self.guarded(OpenCode)
+
+    def test_antigravity_guards_and_wake(self):
+        self.guarded(Antigravity)
+
 
 class ChainRules(Base):
     """The rules of a launch that need no real start: main.launch() runs in this process, with one wake turn."""
@@ -606,11 +645,18 @@ class ChainRules(Base):
         fake = case()
         fake.t, fake.script = self.t, case.script.replace(RESPONSES, answer + "\n")
 
+        def wake():
+            # Only waiter.sh's answer, the filenames, is a stub: the real one costs seconds a call, and Chain runs it.
+            names = "".join(p.name + "\0" for p in sorted(Path(common.PENDING).glob("*.wake")))
+            answer = subprocess.CompletedProcess([], 0, names.encode())
+            with mock.patch.object(terminal.delivery.subprocess, "run", return_value=answer) as waiter:
+                batch = terminal.delivery.batch()
+            self.assertEqual(waiter.call_args.args[0][2:], ["--pending", common_claim.terminal_sid])
+            return batch
+
         def session(driver, reader, record):
-            # Chain.test_resume takes its wake through the real waiter.sh, which costs seconds a call.
-            texts = {p.name: p.read_text() for p in sorted(Path(common.PENDING).glob("*.wake"))}
             return 0 if step.turn(driver, "", reader, record["nativeId"], lambda value: terminal._save(record, value),
-                                  wake=lambda: {"files": list(texts), "text": "".join(texts.values())}) else 1
+                                  wake=wake) else 1
 
         with mock.patch.object(run, "MAIN", common.CONVEYOR_MAIN), mock.patch.object(terminal, "_session", session), \
                 mock.patch.object(main, "_launch_ok", return_value=fake.binary(case.newer)), \
@@ -654,39 +700,8 @@ class ChainRules(Base):
         """Agy init and step_update alone cannot acknowledge a wake."""
         self.refused(Antigravity)
 
-    def guarded(self, case):
-        """Bug it catches (#4783): the CLI's own hooks are off, and Conveyor ran no guard or brought no wake instead."""
-        # The review gate logs its run only in a project that has guards.contract.
-        contract = {"deployScript": "deploy.sh", "contentPattern": "x", "paths": ["src/"]}
-        (self.root / ".conveyor/project.json").write_text(json.dumps({"plugin": {"follow": "main"}, "guards": {"contract": contract}}))
-        (self.root / ".git/conveyor-engine.json").write_text(json.dumps({"commit": "a" * 40}))
-        subprocess.run(["bash", str(Path(common.FHERE) / "tell.sh"), "fast", "Lane 2"], cwd=self.root, env=self.env, check=True)
-        act = {"project": "alpha", "verb": "diag", "args": ["c20261212T063917-alpha-7"], "rulingId": None}
-        ran = self.root.parent / "fires"
-        self.env["CONVEYOR_HOOK_FIRE_LOG"] = str(ran)
-        # The start's own pitfalls check is guarded too: only the guards from the CLI's request on count.
-        self.launch(case, f'''if resume:
-    message({{"reply":{{"text":"Idle"}}}})
-else:
-    assert "Lane 2" in prompt
-    Path({str(ran)!r}).unlink(missing_ok=True)
-    message({{"act":{act}}})''', None, wait_for=b"Idle\n")
-        rows = [json.loads(line) for line in ran.read_text().splitlines()]
-        self.assertEqual([r["hook"] for r in rows if r["event"] == "PreToolUse"], [
-            "git-safety.sh", "bash-guardrails.sh", "machine-service-guard.sh", "adversarial-review-gate.sh",
-            "dependency-addition-guard.sh"])
-        self.assertEqual(([r["kind"] for r in self.turns()].count("result"), os.listdir(self.fd / "pending")), (1, []))
-
-    def test_codex_guards_and_wake(self):
-        self.guarded(Codex)
-
-    def test_opencode_guards_and_wake(self):
-        self.guarded(OpenCode)
-
-    def test_antigravity_guards_and_wake(self):
-        self.guarded(Antigravity)
-
     def takeover(self, age, answer):
+        """Bug it also catches: delivery.batch drops a wake after the takeover, so one of two saved wakes is lost."""
         pending = Path(common.PENDING)
         consumer = self.chat(age)
         for body in ("First saved wake", "Second saved wake"):
