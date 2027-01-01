@@ -65,6 +65,54 @@ t_promptspine() {
   [ "$RC" = 0 ] || fail "wrong Spine in review prompt: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug (#4813): with this repository's own card-rules.md and pack (Card Spine and core paths set), the lean brief of a card
+# with no matched area held nearly all of that file: 8.5 KB on rules of under 2 KB.
+t_leanownrules() {
+  setup '[]'
+  local own=$SRC/../.conveyor
+  cp "$own/card-rules.md" "$R/.conveyor/" && cp -r "$own/rules" "$R/.conveyor/" || fail "could not copy the project's rules"
+  tune --slurpfile p "$own/project.json" '.test.cardSpine = $p[0].test.cardSpine | .pipelineFiles = $p[0].pipelineFiles | .areas = $p[0].areas'
+  fx_in "$(declare -f promptcount)"'
+    CARDCTL="{}" names && rules=$(cardrules "{\"title\":\"plain\"}") && brief=$(cardprompt c7 header "$rules" body) && lean=$(leanprompt "$brief" "$T/$CASE/c7") || exit 1
+    printf "%s" "${lean%%"Conveyor card c7."*}" > "$T/$CASE/rules"
+    promptcount "$T/$CASE/rules" 1 "read the file \`$T/$CASE/c7.ownrules."
+    # The heading of the test-run paragraph is in the short rules too.
+    ! grep -vxF "$TESTRUNS" "$MAIN/.conveyor/card-rules.md" | grep . | grep -xF -f - "$T/$CASE/rules"'
+  [ "$RC" = 0 ] || fail "the lean brief holds the project's rules, or does not name their file: $(cat "$T/$CASE/run.out")"
+  # The short rules (2,500 at most), the rule on tests and the name of the file.
+  promptbytes "$T/$CASE/rules" 4096
+}
+
+# Bugs: a lean brief with long project rules lost the ruleFiles, gave one twice that the pack lists twice, lost the words
+# that the rules win, moved the rules of the card's area (long ones too) out of the brief with the shared rules, or let
+# the test paragraph of the rules it names stand against the rule Only the Test step runs tests.
+t_leanlongrules() {
+  setup '[]'
+  tune '.ruleFiles = ["more.md", "more.md"] | .areas = {"area.txt": ".conveyor/area.md"}'
+  echo 'More rules' > "$R/more.md"
+  { echo 'Area only'; for i in {1..40}; do echo "- Area rule $i: each control of this area keeps its name."; done; } > "$R/.conveyor/area.md"
+  { echo; for i in {1..120}; do echo "- Long rule $i: each feature of this project needs two tests, one of them a limit."; done
+    printf '\nYour own test runs, in a build or fix session:\n- Own test run\n'; } >> "$R/.conveyor/card-rules.md"
+  fx_in "$(declare -f promptcount)"'
+    dir=$T/$CASE
+    for step in false true; do
+      CARDCTL="{\"rules\":{\"teststeponly\":$step}}"
+      for area in none area; do
+        rules=$(cardrules "{\"title\":\"$area.txt\"}") && brief=$(cardprompt c7 header "$rules" body) && leanprompt "$brief" "$dir/c7" > "$dir/$area-$step" || exit 1
+        promptcount "$dir/$area-$step" 0 "Long rule" "More rules"
+        promptcount "$dir/$area-$step" 1 "which win over \`Tests a change needs\`:" "read the file \`$dir/c7.ownrules."
+        own=$(grep -o "$dir/c7\.ownrules\.[0-9a-f]*\.md" "$dir/$area-$step") && cp "$own" "$dir/own-$area-$step" || exit 1
+        promptcount "$dir/own-$area-$step" 1 "Long rule 120:" "More rules"
+        promptcount "$dir/own-$area-$step" 0 "Area only" "Area rule"
+      done
+      promptcount "$dir/none-$step" 0 "Area only"
+      promptcount "$dir/area-$step" 1 "Area only" "Area rule 40:"
+    done
+    promptcount "$dir/own-none-false" 1 "Own test run"
+    promptcount "$dir/own-none-true" 0 "Own test run"'
+  [ "$RC" = 0 ] || fail "wrong long project rules in the lean brief: $(cat "$T/$CASE/run.out")"
+}
+
 # Catch rule growth, duplicate instructions and rules sent to the wrong role.
 t_promptbudget() {
   ckpt after_nogo

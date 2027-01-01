@@ -83,7 +83,7 @@ t_buildpromptappend() {
     core=$(cardrulesout "$(cat "$RULES")")
     [[ $sys == "$(printf "# Rules\n\n%s\n\n%s" "$core" "$(cat "$SRC/lib/test-card-rules.md")")" && $sys == *"$TESTSTEP"* ]] || exit 6
     # Removing the pack test paragraph can leave a blank line before the area rule.
-    [[ $(cat "$STUB/brief") =~ ^[[:space:]]*"Area only".*"Conveyor card c7. header".*"private brief" ]] || exit 7'
+    [[ $(cat "$STUB/brief") =~ ^[[:space:]]*"$AREAHEAD"[[:space:]]*"Area only".*"Conveyor card c7. header".*"private brief" ]] || exit 7'
   [ "$RC" = 0 ] || fail "Claude system rules (6 content, 7 stdin), exit $RC: $(cat "$T/$CASE/run.out")"
 }
 
@@ -117,6 +117,40 @@ t_buildpromptswitch() {
     buildargs claude "$FXWT" "$p" && [[ $SYSRULES == *"Changed pack rule"* ]] || exit 13
     [ -z "$(fixresume "$FXWT" m "" claude "$(cltools "$FXWT")")" ]'
   [ "$RC" = 0 ] || fail "Claude rules (8 hash, 6 ping, 7 warm resume, 12 switch, 13 new rules, 1 stale resume), exit $RC: $(cat "$T/$CASE/run.out")"
+}
+# Bug: another card landed a change to long rules that a lean brief only names, and the fix told its warm session the
+# delta alone, so the builder kept the old rules. Must stay true: a fix gets the delta alone only while the card's rules
+# are those its session was told. The other writer is the card that lands; each brief here goes through session().
+t_leanfixnewrules() {
+  bpsetup
+  G=$STUB sandboxstubs
+  : > "$STUB/build"
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-build"}' \
+    '{"type":"assistant","session_id":"s-build","message":{"model":"m","usage":{"input_tokens":3,"cache_read_input_tokens":50,"cache_creation_input_tokens":7}}}' \
+    '{"type":"result","session_id":"s-build","is_error":false,"result":"done","usage":{"input_tokens":3,"output_tokens":1}}' > "$STUB/claude-usage"
+  for i in {1..40}; do echo "- Long rule $i of this project, which each builder obeys."; done >> "$R/.conveyor/card-rules.md"
+  fx_in 'CARDCTL=$(ctl | jq -c ".buildPrompt = \"lean\"") issue="{\"title\":\"area.txt\"}" vrule="" hdr="header"
+    rules=$(cardrules "$issue") && cardsettings "$FXWT.settings" || exit 3
+    p=$(cardprompt c7 "$hdr" "$rules" "private brief")
+    path() { grep -o "$FXWT\.ownrules\.[0-9a-f]*\.md" "$STUB/brief"; }
+    fixit() { rm -f "$STUB/sessions"; session "$FXWT" "$p"$'"'\n\n'"'"$1" fix "$2" "$1" "$p" && grep -q -- "--resume s-build" "$STUB/sessions"; }
+    session "$FXWT" "$p" && told=$(path) && ! grep -q "Long rule" "$STUB/brief" || exit 4
+    echo "- Landed rule" >> "$MAIN/.conveyor/card-rules.md"
+    # Bug: after that landing, before the card takes the new rules, a fix held all of its long rules again, or the file
+    # its brief names got the new rules while the reviews judge by the old ones.
+    fixit "first finding" fix && grep -q "first finding" "$STUB/brief" && ! grep -q "private brief" "$STUB/brief" || exit 5
+    [[ $(<"$told") == *"Long rule 40 "* && $(<"$told") != *"Landed rule"* ]] || exit 6
+    RAN=old OWN=1
+    noengine() { return 0; }
+    echo "{\"pid\":$$,\"commit\":\"new\"}" > "$SAYS"
+    switchcode c7 fix
+    [[ $rules == *"Landed rule"* ]] || exit 7
+    fixit "second finding" testFix && grep -q "second finding" "$STUB/brief" && now=$(path) || exit 8
+    grep -q "private brief" "$STUB/brief" && ! grep -q "Long rule" "$STUB/brief" || exit 9
+    [[ $(<"$now") == *"Landed rule"* && $(<"$told") != *"Landed rule"* ]] || exit 10
+    # Bug: the copies stayed in the cards folder after the card ended.
+    tidy "$FXWT"; [ ! -e "$told" ] && [ ! -e "$now" ] || exit 11'
+  [ "$RC" = 0 ] || fail "lean fix with long rules (4 build, 5 delta before the switch, 6 the named file has a rule landed since, 7 switch, 8 no new path in the fix after the switch, 9 not the whole brief, 10 the files, 11 copies left), exit $RC: $(cat "$T/$CASE/run.out" "$STUB/brief")"
 }
 # The rules a lean build gets: card-lean.md with the core's rule on tests in its <testneed> place, then the test pack's own
 # rules (lib/test-card-rules.md), whole.

@@ -38,7 +38,8 @@ Some pack settings that this site names:
   `..`, `.`, empty path segments, backslashes, control characters, local secret paths (such as `.env*`, `.git`, `.ssh`,
   `.aws`, `.pem`, `.key` and credential files), missing files, symlinks, FIFOs and non-regular files, and stops the
   card naming the path and reason. Builders with `buildPrompt` set to `lean` get these files too, with the short
-  rules in place of the core rules ([The lean build start](cards.md#the-lean-build-start)). When Claude Code accepts `--append-system-prompt`, Conveyor
+  rules in place of the core rules. When `.conveyor/card-rules.md` and these files are long together, these
+  builders get the path of a copy to read, not the text ([The lean build start](cards.md#the-lean-build-start)). When Claude Code accepts `--append-system-prompt`, Conveyor
   sends the core rules, `.conveyor/card-rules.md` and `ruleFiles` in the system prompt so cards share a prompt cache.
   If those assembled static rules exceed 65,536 bytes or no longer match the card prompt, Conveyor keeps all rules in
   the user message instead. Changing a file in `ruleFiles` changes the system-rule hash, so warm Claude sessions

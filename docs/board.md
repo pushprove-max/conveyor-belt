@@ -3808,7 +3808,7 @@ not filed: these actions use GitHub for every project. See
    - **Card seats**: the rows **Builder**, **Build prompt**, **Fix session**, **Reviewer**, **Judge** and **Release notes**, in that
      order. The two rules of the Builder's session are directly under the Builder's row:
      - **Build prompt** (`control build-prompt`): **Full** gives each builder all card rules. **Lean** gives each
-       builder the short rules and your project's own rules. Only Claude Code also gets a short system prompt and just the tools Bash, Read,
+       builder the short rules and your project's own rules, or the path of a copy of them when they are long. Area rules always stay in the text. Only Claude Code also gets a short system prompt and just the tools Bash, Read,
        Edit and Write. The default is Full. A click on the value
        that is not in force sends it. A card keeps the value it started with
        ([The lean build start](cards.md#the-lean-build-start)).

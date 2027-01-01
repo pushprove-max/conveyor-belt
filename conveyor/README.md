@@ -272,7 +272,8 @@ pack's `push.prMerge`; `default` clears it): who merges that pull request ([Merg
 
 `conveyor.sh control build-prompt full|lean` sets Build prompt (`buildPrompt` in the record; a record without it reads
 as `full`). With `full`, a Claude Code build session starts with all card rules and tools. With `lean`, it starts with
-the short rules, your project's own rules and the file and shell tools only ([The lean build start](../docs/cards.md#the-lean-build-start)). A
+the short rules, your project's own rules (when they are long, the path of a copy to read; area rules always stay in
+the text) and the file and shell tools only ([The lean build start](../docs/cards.md#the-lean-build-start)). A
 card reads the value of the record it started on, so a change applies to cards that start after it. Any other word is
 refused (exit 2) with the usage text, and the record does not change. The Rules tab's Build prompt row sends the same
 command.

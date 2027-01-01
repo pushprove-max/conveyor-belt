@@ -2223,7 +2223,7 @@ GitHub and releases:
   card's build session (`resume`, the default) or in a new session with the same prompt (`fresh`)
   ([The control record](configuration.md#the-control-record)).
 - `control build-prompt full` gives each builder all card rules by default. `control build-prompt lean` gives each
-  builder the short rules and your project's own rules. Only Claude Code also gets a short system prompt and just the file and shell tools.
+  builder the short rules and your project's own rules, or the path of a copy of them when they are long. Area rules always stay in the text. Only Claude Code also gets a short system prompt and just the file and shell tools.
   A card keeps the value it started with. Any other word is refused with the usage text
   ([The lean build start](cards.md#the-lean-build-start)).
 - `control suite-machine local` runs the release suite on this machine, the default.

@@ -221,7 +221,7 @@ issue asks for that change. It never adds to them otherwise, because each later 
 rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
 
 The card prompt starts with the card rules under `# Rules`: the core rules, then the pack's `.conveyor/card-rules.md`,
-then the files in `ruleFiles`, then each area rule file that the issue's paths match. The line
+then the files in `ruleFiles`, then each area rule file that the issue's paths match, under one line that says so. The line
 `Conveyor card <card id>. <header>` comes after the rules, then the issue and the rest of the brief. Builds, fixes and rebuilds get this prompt
 unless you choose the lean build start (below). The rules come first because the
 Claude and OpenAI prompt caches match a prompt from its start. So cards with the full build start share the same
@@ -257,9 +257,15 @@ With older versions of Claude Code, all the rules stay in the user message.
 
 With `lean`, each build, fix and rebuild gets the short rules from
 `conveyor/rules/card-lean.md` under `# Rules`. They replace the core rules and the Card Spine text, but the core rule on
-[which tests a change needs](#which-tests-a-change-needs) stays. Your project's own rules also stay, whole, with the
-words that they win over that rule: `.conveyor/card-rules.md`, `ruleFiles` and the area rules that the issue's paths
-match. The header, the issue and the rest of the brief stay the same.
+[which tests a change needs](#which-tests-a-change-needs) stays. Your project's own rules also apply, and the
+brief says that they win over that rule. These are `.conveyor/card-rules.md`, `ruleFiles` and the area rules that the
+issue's paths match. The area rules are always in the brief, whole. `.conveyor/card-rules.md` and `ruleFiles` are in
+the brief, whole, when they are short. When together they are long, Conveyor writes the text of these two that the card
+received to a file beside the worktree, `<worktree>.ownrules.<version>.md`. The
+brief gives the path of this file and tells the builder to read it before it edits. If another card changes your
+project's rules in the main checkout, this file stays the same, so the builder and the reviews use the same rules. When
+the card takes the new rules before a fix, the fix gets the whole brief with the path of a new file. Conveyor removes
+these files when the card ends. The header, the issue and the rest of the brief stay the same.
 
 Only Claude Code changes its tools and system prompt. It gets `Bash`, `Read`, `Edit` and `Write` only. It uses `conveyor/rules/lean-system.md` as its system prompt. The card settings file and its guard hooks
 stay the same. With the rule Only the Test step runs tests on, the test-run rule of the short rules is replaced, as it

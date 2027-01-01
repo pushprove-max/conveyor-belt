@@ -248,8 +248,8 @@ card after review when it needs the owner'"'"'s yes, and keeps the work.'
 # the one in force): off by default, and off when the record cannot be read.
 teststeponly() { [ "$(jq -r '.rules.teststeponly' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = true ]; }
 # The card rules (plan section 10): the core rules, then the pack's card-rules.md, then any trusted ruleFiles listed in
-# the pack (capped at RULEFILES_MAX bytes total, read via pylib/nofollow.py), then each area rule file the pack's
-# areas map, by path glob, to a path the issue's title or body names (as written, or by its tail: cardrulestail()), in the pack's order, each file once (seen_area)
+# the pack (capped at RULEFILES_MAX bytes total, read via pylib/nofollow.py), then, under the line AREAHEAD
+# (lib/buildprompt.sh), each area rule file the pack's areas map, by path glob, to a path the issue's title or body names (as written, or by its tail: cardrulestail()), in the pack's order, each file once (seen_area)
 # when two globs map to it; then, with test.cardSpine set, its text (spinetext(), lib/spine.sh). The pack's files are read from main's checkout, as the pack is; a pack with no card-rules.md adds none. With the rule Only the Test step runs tests on (teststeponly()), each paragraph that starts with the line TESTRUNS (up to its next empty line) is left out, and TESTSTEP stands in place of the first; off, the rules are the files' text. On failure, prints why.
 RULEFILES_MAX=32768
 cardstatic() {
@@ -280,6 +280,7 @@ cardrules() { # <issue json> [card]
     [ -z "${seen_area[$f]+x}" ] || continue; for x in "${ps[@]}"; do
       cardrulestail "$x" "$g" || continue
       t=$(cat "$MAIN/$f" 2>/dev/null) || { echo "the area rule file $f the pack maps to $g could not be read"; return 1; }
+      [ "${#seen_area[@]}" != 0 ] || r+=$'\n\n'$AREAHEAD # lib/buildprompt.sh
       r+=$'\n\n'$t; seen_area[$f]=1; break
     done
   done < <([ -z "$a" ] || printf '%s\n' "$a"); [ -z "$c" ] || r+=$'\n\n'$c
