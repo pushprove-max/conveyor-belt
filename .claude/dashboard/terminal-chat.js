@@ -477,6 +477,7 @@
         chat.streamInner.textContent = '';
         chat.streamInner.append(frag);
       }
+      window.DASH_TERM_CHAT_PLAN.refreshPlanCards(chat.streamInner);
       if (statusEl) chat.streamInner.prepend(statusEl);
       if (drawApi && typeof drawApi.observe === 'function') {
         drawApi.observe(chat.stream, entry);

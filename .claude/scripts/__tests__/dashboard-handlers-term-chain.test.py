@@ -181,6 +181,9 @@ class TerminalChainTests(unittest.TestCase):
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term.js'), os.path.join(dh.OUT, 'parts', 'ct-term.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'voice-mic-rules.js'), os.path.join(dh.OUT, 'parts', 'voice-mic-rules.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'voice-mic.js'), os.path.join(dh.OUT, 'parts', 'voice-mic.js'))
+        os.makedirs(os.path.join(dh.OUT, 'panels'), exist_ok=True)
+        for name in ('panels/index.js', 'parts/belt-rules.js', 'parts/ct-shell-rules.js'):
+            shutil.copy2(os.path.join(dh.VIEW, name), os.path.join(dh.OUT, name))
         dh.write(os.path.join(dh.OUT, 'data.js'), 'window.DASHBOARD_DATA = {"projects": []};\n')
 
     def setUp(self):

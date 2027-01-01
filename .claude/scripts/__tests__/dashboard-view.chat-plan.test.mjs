@@ -12,6 +12,8 @@ const LINK = `/?repo=web-app&plan=${PLAN}#plan/decisions`;
 
 // What research-file --plan prints (plan() in conveyor/pylib/foreman/lane_files.py).
 const PRINTED = `Plan ${PLAN} in web-app: created · rev 1\nCost: $0.00. No model ran.\nOpen in Plan: ${LINK}\n`;
+// What printed it, as the server sends it.
+const COMMAND = '"research-file" --plan spec.md --title "Review reports/mockup-demo.html" \\\n  --mockup "reports/login.html"';
 // The rows of GET /api/plans?repo=web-app, with the fields of `plan list` that the card reads.
 const rows = [{ id: PLAN, name: 'Auth redesign', title: 'Passkeys', spec: { name: 'spec.md', bytes: 4096 }, mockups: [{ name: 'v1' }], spent: 0 }];
 
@@ -19,6 +21,20 @@ const SPEC = 'reports/auth-spec.md';
 const REAL = `/work/web-app/${SPEC}`;
 const SHA = 'f'.repeat(64);
 const MOCKUP = { name: 'auth-mockup.html', path: '/work/web-app/reports/auth-mockup.html', bytes: 39117, oversize: false };
+const MOCKUP_PATH = 'reports/auth-mockup.html'; // MOCKUP, as an agent writes its path in Chat
+const COMMAND_PATH = 'reports/login.html'; // the mockup that COMMAND names
+// HTML files that no one names as a mockup: one that the spec names as a page, one with a mockup's name in another folder,
+// and one with "mockup" in its name that the spec and the title in COMMAND only mention.
+const PAGE_PATH = 'reports/auth.html';
+const OTHER_PATH = 'docs/auth-mockup.html';
+const MENTION_PATH = 'reports/mockup-demo.html';
+const SPEC_TEXT = '# Passkeys\n\nMockup: `auth-mockup.html`. Change `auth.html` to match the mockup. Ignore `mockup-demo.html`.\n';
+const SIZES = { [SPEC]: 18842, [MOCKUP_PATH]: MOCKUP.bytes, [COMMAND_PATH]: 1024, [PAGE_PATH]: 2048, [OTHER_PATH]: 3072,
+  [MENTION_PATH]: 4096 };
+// The text beside each file link of the page's Chat, with plan the text of the → Plan button.
+const chipsWith = (plan) => [`docs/old.markdownSize not read${plan}`, `${MOCKUP_PATH}38.2 KiB · HTML mockup`, `${SPEC}18.4 KiB${plan}`,
+  `${COMMAND_PATH}1.0 KiB · HTML mockup`, `${PAGE_PATH}2.0 KiB · HTML file`, `${OTHER_PATH}3.0 KiB · HTML file`,
+  `${MENTION_PATH}4.0 KiB · HTML file`];
 const match = (over = {}) => ({ id: PLAN, rev: 4, title: 'Auth redesign', state: 'ready', name: 'auth-spec.md', sourcePath: REAL, inSync: false, ...over });
 // A preview's answer, with the fields that _preview() in dashboard_server_term_plan.py gives.
 const preview = (over = {}) => ({ repo: 'web-app', repos: ['api', 'web-app'], title: 'Passkeys',
@@ -44,11 +60,12 @@ async function boot({ role = 'admin', dead = false, id = 'ct-plan' } = {}) {
     }],
   });
   const events = [
-    { id: 't1', kind: 'tool', stepKind: 'run', status: 'ok', label: 'research-file --plan spec.md', output: PRINTED },
+    { id: 't0', kind: 'tool', stepKind: 'read', status: 'ok', label: 'auth.md', output: 'x' },
+    { id: 't1', kind: 'tool', stepKind: 'run', status: 'ok', label: 'Send the spec to Plan', command: COMMAND, output: PRINTED },
     { id: 't2', kind: 'tool', stepKind: 'read', status: 'ok', label: 'notes.md', output: PRINTED.replaceAll(PLAN, 'b'.repeat(12)) },
     { id: 'a0', kind: 'assistant', text: 'Older notes: docs/old.markdown' },
     { id: 'a1', kind: 'assistant', text: `The plan is ready: ${LINK}` },
-    { id: 'a2', kind: 'assistant', text: `I wrote ${SPEC} and docs/run.txt.` },
+    { id: 'a2', kind: 'assistant', text: `I wrote ${MOCKUP_PATH}, ${SPEC}, ${COMMAND_PATH}, ${PAGE_PATH}, ${OTHER_PATH}, ${MENTION_PATH} and docs/run.txt.` },
   ];
   const page = await bootTerminalPage({
     width: 1280,
@@ -65,9 +82,10 @@ async function boot({ role = 'admin', dead = false, id = 'ct-plan' } = {}) {
       }
       if (String(url).endsWith('/handoff')) return jsonResp(host.brief);
       if (String(url).includes('/file?path=')) {
-        return new URL(url, ORIGIN).searchParams.get('path') === SPEC ? { ok: true, status: 200, blob: async () => ({ size: 18842 }) }
-          : jsonResp('File not found.', 404);
+        const size = SIZES[new URL(url, ORIGIN).searchParams.get('path')];
+        return size ? { ok: true, status: 200, blob: async () => ({ size, text: async () => SPEC_TEXT }) } : jsonResp('File not found.', 404);
       }
+      if (String(url).endsWith('/chat/send')) return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' });
       if (!String(url).startsWith('/api/plans?')) return chat(url, opts);
       return new URL(url, ORIGIN).searchParams.get('repo') === 'web-app' ? jsonResp([...rows])
         : jsonResp('conveyor/host.json has no record', 409);
@@ -132,6 +150,72 @@ test('a plan made after the last read of the list shows its details', async () =
   assert.deepEqual(await metaOnPage(LINK.replace(PLAN, id)), [id, 'web-app', 'Spend not priced yet']);
 });
 
+// Bug it catches: the card rounds the spec's size to 18 KiB, the command that made the plan hides in the closed fold or
+// behind the tool's description, or taking it out of the fold puts it after a step that ran later.
+test('the command that printed the plan shows directly above its card, and the spec size keeps one decimal', async () => {
+  const run = page.doc.querySelector('.chat-stream .chat-run');
+  assert.deepEqual([...run.children].map((el) => el.classList[0]), ['chat-run-fold', 'chat-step', 'chat-plan-card', 'chat-run-fold']);
+  assert.deepEqual([...run.querySelectorAll('.chat-step')].map((el) => el.dataset.stepId), ['t0', 't1', 't2']);
+  assert.deepEqual([...run.querySelectorAll('.chat-run-fold')].map((el) => el.dataset.runKey), ['run:t0', 'run:t2'], 'each fold opens by itself');
+  assert.equal(run.querySelector('.is-plan .chat-step-label').textContent, COMMAND);
+  const id = '5'.repeat(12);
+  rows.push({ id, name: 'Sized', spec: { name: 'spec.md', bytes: 18842 }, mockups: [], spent: 0 });
+  assert.equal((await metaOnPage(LINK.replace(PLAN, id))).at(-2), 'spec.md (18.4 KiB)');
+});
+
+// Bug it catches: during a planner turn the card leaves out the live spend that the Board's Saved Plan card adds.
+test('the spend of a plan in a planner turn has its live spend', async () => {
+  const id = '6'.repeat(12);
+  rows.push({ id, name: 'Live', spec: null, mockups: [], spent: 1, state: 'running', run: 2, live: { kind: 'chat', run: 2, usd: 0.5 } });
+  assert.equal((await metaOnPage(LINK.replace(PLAN, id))).at(-1), '$1.50 spent');
+});
+
+// Bug it catches: the card's button has link attributes of its own, which a change to Chat's safe links does not reach.
+test('the button of the card is a safe link of Chat with the button class', () => {
+  const real = page.w.DASH_TERM_CHAT_MD;
+  const made = [];
+  page.w.DASH_TERM_CHAT_MD = { ...real, makeSafeLink: (...args) => {
+    made.push(real.makeSafeLink(...args));
+    return made.at(-1);
+  } };
+  try {
+    const open = render(LINK).querySelector('.chat-plan-card a');
+    assert.equal(made.length, 1);
+    assert.ok(open === made[0], 'the button must be the link that makeSafeLink() made');
+    assert.equal(open.className, 'btn btn-primary');
+  } finally {
+    page.w.DASH_TERM_CHAT_MD = real;
+  }
+});
+
+// Bug it catches: a message sent a minute later leaves the old plan name on a card that Chat keeps on the page.
+test('a card on the page reads its plan again when Chat draws a new message after a minute', async () => {
+  const kept = page.doc.querySelector('.chat-stream [data-group-key="a:a1"] .chat-plan-card');
+  const name = () => kept.querySelector('strong').textContent;
+  const { now } = page.w.Date;
+  const was = rows[0].name;
+  const say = async (text) => {
+    const input = page.doc.querySelector('.chat-input');
+    input.value = text;
+    input.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    input.dispatchEvent(new page.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await settle();
+    assert.match(page.doc.querySelector('.chat-stream').textContent, new RegExp(text));
+  };
+  try {
+    rows[0].name = 'Renamed';
+    await say('within the minute');
+    assert.equal(name(), was);
+    page.w.Date.now = () => now() + 61000;
+    await say('after the minute');
+    assert.equal(name(), 'Renamed');
+    assert.ok(kept.isConnected, 'Chat must keep the card, or this case does not test the kept card');
+  } finally {
+    page.w.Date.now = now;
+    rows[0].name = was;
+  }
+});
+
 // Bug it catches: a read that failed leaves the card waiting, or shows nothing of why.
 test('a card whose details cannot be read says why', async () => {
   const gone = 'd'.repeat(12);
@@ -141,15 +225,22 @@ test('a card whose details cannot be read says why', async () => {
 
 // Bug it catches: a form of the link that agents write gets no card, or its card shows or opens another plan or repo.
 for (const [name, text, want, left] of [
-  ['absolute with a full stop', `See ${ORIGIN}${LINK}.`, card(), 'See .'],
-  ['relative in parentheses', `Ready (${LINK})`, card(), 'Ready ()'],
+  ['absolute in a sentence', `See ${ORIGIN}${LINK} now.`, card(), 'See  now.'],
+  ['relative on a line of its own', `Ready:\n${LINK}\nDone.`, card(), 'Ready:\n\nDone.'],
+  ['relative in a list', `- ${LINK}`, card(), ''],
   ['absolute with an uppercase scheme', `HTTPS${ORIGIN.slice(5)}${LINK}`, card(), ''],
-  ['relative in bold quotes', `"**${LINK}**"`, card(), '""'],
+  ['relative between spaces in bold text', `**Open ${LINK} now**`, card(), 'Open  now'],
+  ['relative after a space in a quote', `> Ready:\n> ${LINK}`, card(), 'Ready:\n'],
+  ['relative between spaces in a table cell', `| Plan |\n|---|\n| ${LINK} |`, card(), 'Plan'],
+  ['relative at the line edges of a table with no outer pipes', `Plan | Note\n---|---\n${LINK} | new`, card(), 'PlanNotenew'],
   ['encoded repo', LINK.replace('web-app', 'web%5Fapp%2E2'),
     card({ repo: 'web_app.2', href: ORIGIN + LINK.replace('web-app', 'web%5Fapp%2E2') }), ''],
   ['Markdown link, its label as the title', `[Passkey **auth**](${LINK})`, card({ title: 'Passkey auth' }), ''],
   ['Markdown link whose label repeats the button', `[Open in Plan →](${ORIGIN}${LINK})`, card(), ''],
   ['code span', `\`${LINK}\``, card(), ''],
+  ['code span with a space inside each backtick', `Plan: \` ${LINK} \``, card(), 'Plan: '],
+  ['code span after a file path in parentheses and a space', `See (docs/board.md) \`${LINK}\``, card(), 'See (docs/board.md) '],
+  ['absolute after a foreign address and a space', `https://example.com/path\`v<1\` ${ORIGIN}${LINK}`, card(), 'https://example.com/pathv<1 '],
 ]) {
   test(`Plan card: ${name}`, () => {
     const root = render(text);
@@ -168,6 +259,8 @@ for (const [name, url] of [
   ['another site, after an apostrophe', `https://evil.example.com/path'${LINK}`],
   ['another site, in emphasis after an apostrophe', `https://evil.example.com/path'**${LINK}**`],
   ['another site with this Board after an apostrophe', `https://evil.example.com/path'${ORIGIN}${LINK}`],
+  ['another site with no scheme but //, with this Board after an apostrophe', `//example.com/path'${ORIGIN}${LINK}`],
+  ['another site by its host name, with this Board after an apostrophe', `example.com/path'${ORIGIN}${LINK}`],
   ['text after an apostrophe', `${LINK}'/x`],
   ['repo the Board refuses', LINK.replace('web-app', 'acme%2Fweb-app')],
   ['protocol-relative', `//evil.example.com${LINK}`],
@@ -190,6 +283,59 @@ for (const [name, url] of [
     }
   });
 }
+
+// Bug it catches: Chat judges the text that touches an address, so the tail of another site's address gets a card.
+// The owner's rule: an address that any text touches gets no card, also where that text is only a mark.
+for (const [name, text] of [
+  ['parentheses', `Ready (${LINK})`],
+  ['a full stop', `See ${ORIGIN}${LINK}.`],
+  ['a full stop after a code span', `\`${LINK}\`.`],
+  ['curly quotes in bold text', `**“${LINK}”**`],
+  ['bold marks', `**${LINK}**`],
+  ['bold marks around a full address', `**${ORIGIN}${LINK}**`],
+  ['bold marks around a code span', `**\`${LINK}\`**`],
+  ['emphasis marks around a Markdown link', `*[Open](${LINK})*`],
+  ['strikethrough marks at the end', `~~See ${ORIGIN}${LINK}~~`],
+  ['angle brackets', `<${ORIGIN}${LINK}>`],
+  ['the > of a quote', `>${LINK}`],
+  ['the > of a quote before a code span', `>\`${LINK}\``],
+  ['the > of the second line of a quote', `> Ready:\n>${ORIGIN}${LINK}`],
+  ['the > of a quote inside a quote', `> >${LINK}`],
+  ['the > of a quote, in bold text from the line before', `> **Ready:\n>${LINK} now**`],
+  ['the > of a quote before a table with no outer pipes', `>${LINK} | new\n> ---|---`],
+  ['the pipe before a table cell', `| Plan |\n|---|\n|${LINK} |`],
+  ['the pipe after a table cell', `| Plan |\n|---|\n| ${LINK}|`],
+  ['the pipe between two cells', `Plan | Note\n---|---\n${LINK}| new`],
+  ['the pipe before a table heading', `|${LINK} |\n|---|`],
+  ['a word before a code span', `Plan:\`${LINK}\``],
+  ['a word after a Markdown link', `[Open](${LINK})now`],
+  ['a foreign path before a Markdown link', `https://example.com/path'[Open](${ORIGIN}${LINK})`],
+  ['a foreign address with one slash before a Markdown link', `http:/example.com/path'[Open](${ORIGIN}${LINK})`],
+  ['a foreign path before angle brackets', `https://example.com/path'<${ORIGIN}${LINK}>`],
+  ['a code span in the path', `https://example.com/path\`v1\`${ORIGIN}${LINK}`],
+  ['a code span with a space', `https://example.com/path\`v 1\`${ORIGIN}${LINK}`],
+  ['emphasis around the site and a code span with a space', `**https://example.com/path\`v 1\`**${ORIGIN}${LINK}`],
+  ['emphasis with a space in the path', `https://example.com/path'**v 1**${ORIGIN}${LINK}`],
+  ['a code span after the host name', `example.com\`/path\`${ORIGIN}${LINK}`],
+  ['the tail in a code span', `https://example.com/path\`${ORIGIN}${LINK}\``],
+  ['the tail after a path on a host with a one-word name', `intranet/path'${ORIGIN}${LINK}`],
+  ['a code span in the path, then emphasis', `https://example.com/path'**\`v1\`${ORIGIN}${LINK}**`],
+  ['the tail in the label of a link that does not open', `https://example.com/path'[${ORIGIN}${LINK}](nowhere)`],
+]) {
+  test(`no Plan card for an address that other text touches: ${name}`, () => {
+    const root = render(text);
+    assert.deepEqual(cardsIn(root), []);
+    assert.ok([root, ...root.querySelectorAll('a')].some((el) => el.textContent.includes(LINK) || el.href === ORIGIN + LINK), 'the address must stay');
+  });
+}
+
+// Bug it catches: a refused address takes the marks after it as its own text, or a refused full address is no link.
+test('text with an address that gets no card shows as it does for any other address', () => {
+  const root = render(`${LINK}**bold** (${ORIGIN}${LINK}).`);
+  assert.equal(root.textContent, `${LINK}bold (${ORIGIN}${LINK}).`);
+  assert.equal(root.querySelector('strong').textContent, 'bold');
+  assert.deepEqual([...root.querySelectorAll('a')].map((a) => [a.className, a.textContent]), [['chat-link', ORIGIN + LINK]]);
+});
 
 // ---- The → Plan button, the Send spec to Plan dialog and the Plan page of Continue in… ----
 
@@ -228,12 +374,26 @@ function type(id, text) {
 }
 
 // Bug it catches: a message drawn before the page knew the role never gets its button, a file that is not Markdown gets one,
-// the size of the file is not shown, or a size that could not be read looks like none.
-test('an admin sees the size and → Plan beside each Markdown file link of a running session', () => {
+// the size of the file is not shown, a size that could not be read looks like none, an HTML file that neither the spec nor
+// the plan's command names as a mockup is called one, or a mockup linked before its spec stays an HTML file.
+test('an admin sees the size and → Plan beside each Markdown file link of a running session, and which HTML file is a mockup', () => {
   const stream = page.doc.querySelector('.chat-stream');
-  assert.deepEqual(chips(stream), ['docs/old.markdownSize not read→ Plan', `${SPEC}18 KiB→ Plan`]);
+  assert.deepEqual(chips(stream), chipsWith('→ Plan'));
   assert.equal(stream.querySelector('.chat-spec-size').title, 'File not found.');
 });
+
+// Bug it catches: a word of the command that is not the plan's --mockup names a mockup, or a form of --mockup is missed.
+for (const [name, command, want] of [
+  ['only in the title', 'research-file --plan a.md --title "New --mockup x.html"', []],
+  ['of an issue, not of the plan', 'research-file "Tabs" --mockup x.html; research-file --plan a.md', []],
+  ['in a comment', 'research-file --plan a.md # --mockup x.html', []],
+  ['with = and a space in the path', "research-file --plan=a.md --mockup='my files/x.html'", ['my files/x.html']],
+  ['after a heredoc and a comment with an apostrophe', "cat > a.md <<'EOF'\nDon't --mockup y.html\nEOF\n# Don't wait\ncd . && research-file --plan a.md --mockup ./x.html", ['x.html']],
+]) {
+  test(`the mockup of a plan's command: ${name}`, () => {
+    assert.deepEqual([...page.w.DASH_TERM_CHAT_PLAN.commandMockups(command)], want, command);
+  });
+}
 
 // Bug it catches: one form of a file link gets no button, or its button sends another path than its link opens.
 for (const [name, text, path] of [
@@ -251,14 +411,15 @@ for (const [name, text, path] of [
   });
 }
 
-// Bug it catches: a member, or the user of a session that has ended, gets a button whose request the host refuses.
+// Bug it catches: a member, or the user of a session that has ended, gets a button whose request the host refuses, or does
+// not see the sizes and which HTML file is a mockup.
 for (const [name, opts] of [['a member', { role: 'member' }], ['a session that has ended', { dead: true }]]) {
   test(`no → Plan button for ${name}`, async () => {
     const other = await boot(opts);
     try {
       const stream = other.doc.querySelector('.chat-stream');
-      assert.ok([...stream.querySelectorAll('a.chat-file-link')].some((a) => a.textContent === SPEC), 'the link stays');
-      assert.deepEqual(chips(stream), []);
+      assert.deepEqual(chips(stream), chipsWith(''));
+      assert.equal(stream.querySelector('.chat-spec-plan'), null);
       if (!opts.role) return;
       other.doc.querySelector('.chat-handoff-btn').click();
       await settle();
@@ -275,7 +436,7 @@ test('the dialog previews the file, then makes a new plan with the edited title 
   await openSend(answers(preview()));
   assert.deepEqual(host.sent, [{ path: SPEC, preview: true }]);
   assert.equal($('plan-send-file').textContent, 'auth-spec.md');
-  assert.equal($('plan-send-facts').textContent, '18 KiB · 214 lines');
+  assert.equal($('plan-send-facts').textContent, '18.4 KiB · 214 lines');
   assert.equal($('plan-send-title').value, 'Passkeys');
   assert.equal($('plan-send-repo').value, 'web-app');
   assert.equal(shown('plan-send-target'), false, 'no plan to sync to');
@@ -366,7 +527,7 @@ test('an oversize mockup cannot be attached and says why', async () => {
   await openSend(answers(preview({ siblingMockups: [{ ...MOCKUP, oversize: true }] })));
   const box = $('plan-send-mockups').querySelector('input');
   assert.deepEqual([box.checked, box.disabled], [false, true]);
-  assert.match($('plan-send-mockups').textContent, /auth-mockup\.html \(38 KiB\) Too large/);
+  assert.match($('plan-send-mockups').textContent, /auth-mockup\.html \(38\.2 KiB\) Too large/);
   await send();
   assert.equal('includeMockupPath' in host.sent[1], false);
 });
@@ -545,7 +706,7 @@ test('the Spec source field shows its whole file and size in text that wraps', a
     await openPlanPage(answers(preview()));
     const select = $('handoff-plan-source');
     const text = select.parentElement.querySelector('.wrap-select-text');
-    assert.equal(text.textContent, `${SPEC} (18 KiB)`);
+    assert.equal(text.textContent, `${SPEC} (18.4 KiB)`);
     const css = page.w.getComputedStyle(text);
     assert.equal(css.getPropertyValue('overflow-wrap'), 'anywhere');
     assert.notEqual(css.whiteSpace, 'nowrap');
@@ -580,7 +741,7 @@ test('the Plan page lists the files of every page of the transcript', async () =
   try {
     await openPlanPage(answers(preview()));
     await settle();
-    assert.deepEqual(options(), [`${SPEC} (18 KiB)`, 'docs/old.markdown', 'docs/second.md', 'docs/first.md', 'Extracted session summary brief']);
+    assert.deepEqual(options(), [`${SPEC} (18.4 KiB)`, 'docs/old.markdown', 'docs/second.md', 'docs/first.md', 'Extracted session summary brief']);
     assert.equal(shown('handoff-plan-read'), false);
     $('handoff-cancel').click();
     host.older.b2 = jsonResp('the transcript is gone', 404);
@@ -625,7 +786,7 @@ test('a remote session sends a file and its brief from Continue in…, and no CL
 test('the Plan page of Continue in… sends a Markdown file of the transcript', async () => {
   await openPlanPage(answers(preview()));
   assert.deepEqual([...$('handoff-plan-source').options].map((o) => o.textContent),
-    [`${SPEC} (18 KiB)`, 'docs/old.markdown', 'Extracted session summary brief']);
+    [`${SPEC} (18.4 KiB)`, 'docs/old.markdown', 'Extracted session summary brief']);
   assert.equal($('handoff-target-chip').textContent, 'Target: Plan page');
   assert.equal($('handoff-plan-foot').textContent, 'web-app · SHA 39458ca7b');
   assert.match($('handoff-plan-mockups').textContent, /Attach sibling HTML mockup: auth-mockup\.html/);

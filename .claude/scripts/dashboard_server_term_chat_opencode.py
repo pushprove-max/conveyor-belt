@@ -33,6 +33,7 @@ from dashboard_server_term_chat_step import (
     extract_stopped_task_id,
     finalize_pending_steps,
     insert_cut_bg_fallbacks,
+    record_step_command,
     step_kind_and_label,
 )
 
@@ -139,6 +140,7 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
               'callId': call_id or bid, 'tool': name, 'stepKind': step_kind, 'label': label,
               'input': tin, 'output': out, 'isError': is_err, 'status': norm_st,
               'text': out if isinstance(out, str) else name}
+        record_step_command(ev)
         tinfo = state.get('time') if isinstance(state.get('time'), dict) else None
         if (tinfo and isinstance(tinfo.get('start'), (int, float)) and isinstance(tinfo.get('end'), (int, float))
                 and not isinstance(tinfo['start'], bool) and not isinstance(tinfo['end'], bool)

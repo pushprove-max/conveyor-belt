@@ -334,6 +334,32 @@ class TerminalChatParityTests(unittest.TestCase):
         for bad in ('Script completed', 'Wall time', 'Output:', '<permissions instructions>', 'cx-s1'):
             self.assertNotIn(bad, json.dumps(evs))
 
+    def test_a_run_step_has_its_whole_command_beside_a_label_that_is_not_the_command(self):
+        # Bug it catches: Chat has only the tool's description, or the first 120 characters, for the command above a Plan
+        # card. The quoted name is a form that a search for the command's name missed.
+        spec = 'reports/research/2026-12-31/auth-redesign'
+        cmd = f'"research-file" --plan {spec}-spec.md \\\n  --mockup {spec}-mockup.html'
+        desc = 'Send the spec to Plan'
+
+        def claude(tool_input):
+            return ds._term_chat_norm._normalize_claude(_raw([{'type': 'assistant', 'uuid': 'u1', 'message': {
+                'role': 'assistant', 'content': [{'type': 'tool_use', 'id': 'c1', 'name': 'Bash', 'input': tool_input}]}}]), [])[0]
+
+        def codex(script):
+            return ds._term_chat_norm._normalize_codex(_raw([{'type': 'response_item', 'payload': {
+                'type': 'custom_tool_call', 'call_id': 'e1', 'name': 'exec', 'input': script}}]), [])[0]
+        run = f'await tools.exec_command({{cmd:{json.dumps(cmd)}}});'
+        script = 'const spec = await tools.read_file({path:"spec.md"}); ' + run
+        opencode = ds._term_chat_norm._normalize_opencode_row('m1', 'assistant', 1, 0, 'tool', 'c1', 1, json.dumps(
+            {'tool': 'bash', 'state': {'status': 'completed', 'input': {'command': cmd, 'description': desc}, 'output': ''}}))
+        first = cmd.split('\n')[0]
+        for ev, label in ((claude({'command': cmd, 'description': desc}), desc), (codex(run), first),
+                          (codex(script), 'Script: read_file, exec_command'), (opencode, desc)):
+            self.assertEqual((ev['stepKind'], ev['label'], ev['command']), ('run', label, cmd))
+        # A command that is not a literal is not known: Chat must not show the others as all that ran.
+        self.assertNotIn('command', codex(script + ' await tools.exec_command({cmd:next});'))
+        self.assertNotIn('command', claude({'command': 'npm test'}))
+
     def test_step_labels_search_agent_steps_unknown_and_remote_script(self):
         # Bug (#4572): search/agent/steps/unknown tools lacked canonical kinds/labels,
         # and remote_script() must bundle all split CLI modules for standalone SSH stdin execution.

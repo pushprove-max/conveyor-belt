@@ -290,8 +290,22 @@ def _unescape_js_literal(double_q, single_q, tick_q):
     return tick_q if tick_q is not None else ''
 
 
+def _codex_commands(code):
+    """The commands of the exec_command calls in code, or [] when one of them is not a literal."""
+    cmds = []
+    for call in _TOOLS_CALL_RE.finditer(code):
+        if call.group(1) != 'exec_command':
+            continue
+        m = _EXEC_CMD_OBJ_RE.match(code, call.start()) or _EXEC_CMD_STR_RE.match(code, call.start())
+        cmd = _unescape_js_literal(*m.groups()).strip() if m else ''
+        if not cmd:
+            return []
+        cmds.append(cmd)
+    return cmds
+
+
 def parse_codex_exec_code(tool_input):
-    """Classify Codex exec JS code into (label, is_script, code_text)."""
+    """Classify Codex exec JS code into (command or script label, is_script, code_text)."""
     obj = _as_input_obj(tool_input)
     if obj is not None:
         code = _first_str(obj, ('code', 'input', 'cmd', 'command'))
@@ -301,12 +315,9 @@ def parse_codex_exec_code(tool_input):
         code = ''
     names = _TOOLS_CALL_RE.findall(code)
     unique = list(dict.fromkeys(names))
-    if len(names) == 1 and names[0] == 'exec_command':
-        m = _EXEC_CMD_OBJ_RE.search(code) or _EXEC_CMD_STR_RE.search(code)
-        if m:
-            cmd = _one_line(_unescape_js_literal(m.group(1), m.group(2), m.group(3)))
-            if cmd:
-                return cmd, False, code
+    cmds = _codex_commands(code)
+    if len(names) == 1 and cmds:
+        return cmds[0], False, code
     label = f"Script: {', '.join(unique)}" if unique else 'Script'
     return label, True, code
 
@@ -349,22 +360,37 @@ def clean_codex_exec_output(text):
     return cleaned, is_error
 
 
+def _step_command(low, tool_input):
+    """The whole command of a run step of the tool low (each command of a Codex script, in lines), or '' when it has none."""
+    if low == 'exec':
+        return '\n'.join(_codex_commands(parse_codex_exec_code(tool_input)[2]))
+    if low not in _RUN_TOOLS:
+        return ''
+    obj = _as_input_obj(tool_input)
+    cmd = _first_str(obj, ('command', 'CommandLine', 'cmd'))
+    if not cmd and isinstance(tool_input, str) and obj is None:
+        cmd = tool_input
+    return cmd.strip()
+
+
+def record_step_command(ev):
+    """Put a step's whole command on ev when its label is not that: the label can be a description or a cut line."""
+    cmd = _step_command(str(ev.get('tool') or '').strip().lower(), ev.get('input'))
+    if cmd and cmd != ev.get('label'):
+        ev['command'] = cmd
+
+
 def step_kind_and_label(tool_name, tool_input):
     """Return canonical (stepKind, label) for any CLI tool call."""
     raw_name = str(tool_name or '').strip()
     low = raw_name.lower()
     obj = _as_input_obj(tool_input)
     if low == 'exec':
-        label, _, _ = parse_codex_exec_code(tool_input)
-        return 'run', label
+        label, is_script, _ = parse_codex_exec_code(tool_input)
+        return 'run', label if is_script else _one_line(label)
     if low in _RUN_TOOLS:
         desc = _first_str(obj, ('description', 'Description', 'toolSummary', 'summary'))
-        if desc:
-            return 'run', _one_line(desc)
-        cmd = _first_str(obj, ('command', 'CommandLine', 'cmd'))
-        if not cmd and isinstance(tool_input, str) and obj is None:
-            cmd = tool_input
-        return 'run', (_one_line(cmd) or humanize_tool_name(raw_name) or 'Command')
+        return 'run', (_one_line(desc) or _one_line(_step_command(low, tool_input)) or humanize_tool_name(raw_name) or 'Command')
     if low in _READ_TOOLS:
         fp = _first_str(obj, ('file_path', 'filePath', 'AbsolutePath', 'Path', 'path', 'target_file', 'TargetFile', 'DirectoryPath', 'SearchPath'))
         return 'read', f'Read {_basename(fp)}' if fp else 'Read file'

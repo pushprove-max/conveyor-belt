@@ -210,7 +210,7 @@
     }
 
     function fillMockups() {
-      const { baseName, formatBytes } = window.DASH_TERM_CHAT_RUN;
+      const { baseName } = window.DASH_TERM_CHAT_RUN;
       const fits = found.siblingMockups.filter((m) => !m.oversize);
       if (mockup === undefined || (mockup && !fits.some((m) => m.path === mockup))) mockup = fits.length ? fits[0].path : null;
       els.mockups.replaceChildren(...found.siblingMockups.map((m) => {
@@ -221,7 +221,7 @@
         box.dataset.oversize = m.oversize ? '1' : '';
         box.addEventListener('change', () => { mockup = box.checked ? m.path : null; paint(); });
         const text = h('span', '', `${mockupLabel}: `);
-        text.append(h('code', '', m.name || baseName(m.path)), ` (${formatBytes(m.bytes)})`);
+        text.append(h('code', '', m.name || baseName(m.path)), ` (${window.BELT_RULES.diffBytes(m.bytes, 1)})`);
         if (m.oversize) text.append(h('span', 'plan-check-why', ' Too large: the file is over the Board’s limit for a mockup.'));
         row.append(box, text);
         return row;
@@ -443,7 +443,7 @@
         if (found) {
           els.planSendFile.textContent = found.spec.name;
           const lines = found.spec.lines;
-          els.planSendFacts.textContent = `${window.DASH_TERM_CHAT_RUN.formatBytes(found.spec.bytes)} · ${lines} line${lines === 1 ? '' : 's'}`;
+          els.planSendFacts.textContent = `${window.BELT_RULES.diffBytes(found.spec.bytes, 1)} · ${lines} line${lines === 1 ? '' : 's'}`;
         } else {
           els.planSendFacts.textContent = reading ? 'Reading…' : '';
         }
@@ -460,7 +460,7 @@
       mockupLabel: 'Attach sibling HTML mockup',
       onChange: ({ found, submitting: sending }) => {
         const option = els.handoffPlanSource.selectedOptions[0];
-        if (found && found.spec && option) option.textContent = `${option.value.slice('file:'.length)} (${window.DASH_TERM_CHAT_RUN.formatBytes(found.spec.bytes)})`;
+        if (found && found.spec && option) option.textContent = `${option.value.slice('file:'.length)} (${window.BELT_RULES.diffBytes(found.spec.bytes, 1)})`;
         els.handoffPlanSource.disabled = sending || !els.handoffPlanSource.options.length;
         syncSourceText();
         syncDest();

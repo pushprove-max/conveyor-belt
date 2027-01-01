@@ -3419,6 +3419,26 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .chat-step.is-now > .chat-step-sum {
   color: var(--chrome-text);
 }
+/* The command that printed the plan of the card below it */
+.chat-step.is-plan {
+  max-width: 830px;
+  margin: 4px 0;
+}
+.chat-step.is-plan > .chat-step-sum {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-3);
+  font-size: calc(12px * var(--chat-font-scale, 1));
+}
+.chat-step.is-plan > .chat-step-sum .chat-step-label {
+  max-height: 40vh;
+  overflow-y: auto;
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .chat-step.is-now > .chat-step-sum svg {
   color: var(--accent);
   animation: agent-spin 1s linear infinite;
