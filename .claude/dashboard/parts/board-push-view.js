@@ -126,7 +126,7 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     });
     return a;
   }
-  const { httpsUrl, sha7, ciNames, commitChecksUrl: sharedCommitChecksUrl } = window.DASH_REMOTE_CI;
+  const { httpsUrl, sha7, ciNames, redNames, repairRows, runButton, commitChecksUrl: sharedCommitChecksUrl } = window.DASH_REMOTE_CI;
   const appendCodes = (el, list) => list.forEach((n, i) => { if (i) el.append(', '); el.append(h('code', null, n)); });
   function unpushedCount(d, ci) {
     const n = num(ci.unpushed);
@@ -216,15 +216,24 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
       else if (isRelease && !ci.url) { const cu = commitChecksUrl(d, ci); if (cu) link = ciLink('Open commit checks', cu); }
     } else if (ci.state === 'red') {
       key = 'red'; label = 'Failed'; tone = 'bad';
-      if (names.length) appendCodes(detail, names); else detail.append('Checks');
-      detail.append(' failed');
-      if (s) detail.append(' on ', h('code', null, s));
+      const red = isRelease || !s ? [] : redNames(ci);
+      if (red.length) {
+        // Push & Checks: the chip names the check that failed, and the text the push and its landed cards.
+        label = red.length === 1 ? `${red[0]} failed` : `${red.length} checks failed`;
+        detail.append('On the last push, ', h('code', null, s));
+        if (num(ci.cards) > 0) detail.append(`, with ${ci.cards} landed ${ci.cards === 1 ? 'card' : 'cards'}`);
+        if (red.length > 1) { detail.append('. Failed: '); appendCodes(detail, red); }
+      } else {
+        if (names.length) appendCodes(detail, names); else detail.append('Checks');
+        detail.append(' failed');
+        if (s) detail.append(' on ', h('code', null, s));
+      }
       detail.append(context === 'release-prep'
         ? '. Fix the failure, or turn Checks after a push off in Rules to release with the local suite only.'
         : '. Idle merge and Release wait for a green commit.');
       appendUnpushed(detail, waiting);
       const u = httpsUrl(ci.url);
-      if (u) link = ciLink('View failed run', u);
+      if (u) link = isRelease ? ciLink('View failed run', u) : runButton(h, 'View failed run', u);
       else if (!ci.url || !isRelease) { const cu = commitChecksUrl(d, ci); if (cu) link = ciLink('Open commit checks', cu); }
     } else if (ci.state === 'green') {
       key = 'green'; label = 'Passed'; tone = 'ok';
@@ -259,9 +268,46 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
       if (cu) link = ciLink('Open commit checks', cu);
     }
     strip.dataset.ci = key;
-    strip.append(title, chip(label, tone), detail);
+    strip.append(title, ...(isRelease ? [chip(label, tone), detail] : [detail, chip(label, tone)]));
     if (link) strip.append(link);
     return strip;
+  }
+  // Under the strip of d's failed checks, a row Repair for each (DASH_REMOTE_CI.repairRows). Open the card opens the fix
+  // card's Inspector while it is on the belt, else its row on the Board, where a queued or held card is (revealCard: of
+  // parts/board-push.js). The Board has no row for a queued card that pick passes over (unlisted), so no button.
+  function repairStrips(d, revealCard) {
+    const app = window.DASH_APP, belt = (app.partData('belt')?.cards || []).filter((c) => c.repo === d.repo && !c.landed);
+    const onBelt = (id) => belt.find((c) => c.card === id || c.entry === id);
+    const queued = (id) => (Array.isArray(d.cards) ? d.cards : []).find((x) => x && x.card === id);
+    const cardOf = (id) => {
+      const c = onBelt(id), q = c ? null : queued(id);
+      if (c) return { title: c.title || '', chip: [].concat(app.beltCard.doing(c, S.ctx))[0], tone: c.githubFix ? 'warn' : 'info' };
+      return q ? { title: q.title || '', chip: q.held ? 'Held' : 'Queued', tone: q.held ? 'warn' : 'info', unlisted: !q.held && !window.DASH_FOLLOWUPS.ready(q) } : null;
+    };
+    return repairRows(d.remoteCi, cardOf).map((x) => {
+      const strip = h('div', 'ci-strip ci-repair');
+      strip.dataset.check = x.name;
+      strip.append(h('span', 'ci-title', 'Repair'), app.text.fill(h('span', 'ci-detail'), x.text, null, new Set(), 'title'), chip(x.chip, x.tone));
+      if (!x.card) return strip;
+      const open = h('button', 'btn btn-quiet', 'Open the card');
+      open.type = 'button';
+      open.dataset.act = 'open-fix-card';
+      open.dataset.focus = `repair:${d.repo}:${x.name}`;
+      open.addEventListener('click', () => {
+        const c = onBelt(x.card), col = queued(x.card)?.held ? 'held' : 'queue';
+        if (c) { app.beltCard.inspect(S.ctx, c, open); return; }
+        S.ctx.setTab('overview', true, { view: 'board', repo: d.repo });
+        revealCard(x.card, col, 'card');
+      });
+      strip.append(open);
+      return strip;
+    });
+  }
+  // The remote checks of Push & Checks, in the order drawn: the heading Last push while a check failed, the strip and the
+  // rows Repair (revealCard: repairStrips()); [] with no strip.
+  function remoteCiRows(d, revealCard) {
+    const strip = remoteCiStrip(d);
+    return strip ? [...(strip.dataset.ci === 'red' ? [h('h3', 'ci-head', 'Last push')] : []), strip, ...repairStrips(d, revealCard)] : [];
   }
   // Inline stop or waiting note for Release Step 2 ('prep-red', 'prep-pending') and Step 3 ('candidate-pending').
   function releaseCiNote(ci, kind) {
@@ -294,5 +340,5 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
     note.append(`. You can still merge if GitHub allows it. ${window.DASH_REMOTE_CI.REQUIRED_NOTE}`);
     return note;
   }
-  return { tiles, commit, progress, laneChip, redFiles, releaseLink, remoteCiStrip, mergeWarnNote, validLandingParent, releaseCiNote };
+  return { tiles, commit, progress, laneChip, redFiles, releaseLink, remoteCiStrip, remoteCiRows, mergeWarnNote, validLandingParent, releaseCiNote };
 });

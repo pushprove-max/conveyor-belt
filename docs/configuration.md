@@ -3132,7 +3132,8 @@ build and land. `cardChecksWait` sets how many cards run on GitHub at once. The 
   blocked, as above. The run keeps its place under `cardChecksWait`, and its branch, until it ends on GitHub, also when
   it goes past `testTimeout` while the loop is stopped.
 
-To land a card without its check, run `conveyor.sh github-checks skip <card>`. The card's records name who did it.
+To land a card without its check, run `conveyor.sh github-checks skip <card>`, or press **Land without it** on the card
+in **On the Belt** as an admin. The card's records name who did it.
 
 Conveyor deletes the branch when the card lands, is blocked or is shut. A card that stopped with the loop keeps its
 branch for the card that takes its work up. Each hour, Conveyor deletes the `conveyor/ci/` branches that no open card

@@ -42,7 +42,7 @@ def issuepick: .step == "seats" and .card == "seats-\(.issue)";
 def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
 def endline: {step, result, sha, reason, retriedWhy, tail, kept, time, retriedAt, followups, rollout, diff, paths, batch, limit, waitsOn, filing, open};
 def checkfailed: if (.step | IN("build", "fix", "rebase")) and ((.doneWhen.failed? // []) | length > 0) then true else null end;
-def stepname: if type == "string" then {build:"build", lint:"lint", review:"review", fix:"fix", test:"tests", fit:"fit", land:"landing"}[.] else null end;
+def stepname: if type == "string" then {build:"build", lint:"lint", review:"review", fix:"fix", test:"tests", github:"github", fit:"fit", land:"landing"}[.] else null end;
 # Keep a start through its own result, including calls beside the step. Also read by recordsnow.
 def lateststart:
   map(select(.step == "start" or (.step | IN("decision","brief","rebase","picked","blocked")) or (.step | stepname)))

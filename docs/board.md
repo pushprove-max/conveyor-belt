@@ -1334,6 +1334,8 @@ controls to read about the steps, the count and the pause buttons.
       rounds for failed tests, or whose failures repeat those of a run before an earlier fix round on the same base
       commit, main commit and staged tree, is blocked with
       them instead.
+    - **Land without it** shows to an admin while the card waits for its check on GitHub. It cancels the run, and
+      the card lands without it (`conveyor.sh github-checks skip <card id>`).
     - **Stop, keep work** stops the card and keeps its work (`conveyor.sh shut <card id>`). The loop does not pick
       the card again until you retry it.
     - **Start over** stops the card, then builds it again without its kept work (`conveyor.sh shut <card id>`, then
@@ -1343,6 +1345,11 @@ controls to read about the steps, the count and the pause buttons.
 
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
     can press the button again.
+  - A card that waits for its check on GitHub shows the chip **Waiting on GitHub**. Under its title, a line names the
+    workflow, the commit, the time so far and the jobs that are done. The card uses no place on the belt while it
+    waits. **Open on GitHub** opens the run, and an admin also sees **Land without it** on the card.
+    When the run fails and a session fixes the card, the chip is **Fixing**. The line then names the job and the step
+    that failed, and the number of the fix.
 - **3D View** opens the Factory Floor. Each crate moves along its lane from **Build** to **Push**. An amber arc
   shows a return to an earlier step or a review that sent a card to **Fix**. Stuck cards have red lanes.
   The four bays show up to three cards each. On a phone the bays form two rows.
@@ -4792,12 +4799,24 @@ When `.conveyor/project.json` sets `push.ci`, **Push & Checks** adds a compact *
 **Landing PR** card, or in its own row for projects that push directly to `main`. Projects without `push.ci` show no
 strip. Older remote snapshots that omit remote check data show **Unknown**, never **Passed**. The strip shows the state
 chip (**Passed**, **Running**, **Failed**, **Missing**, **Unavailable**, **Off (local only)** or **No push yet**),
-the short commit SHA, and any landed commits not pushed yet. It links to **View run**, **View failed run**,
-**Open commit checks**, or **Change in Rules** when **Checks after a push** is Off. A direct-main project with failed remote
+the short commit SHA, and any landed commits not pushed yet. It links to **View run**, **Open commit checks**, or
+**Change in Rules** when **Checks after a push** is Off. After a failed check, the button **View failed run** opens the
+run on GitHub in a new tab. A direct-main project with failed remote
 checks stays visible in the multi-project view. Manual **Merge the pull request** stays clickable in every state. When
 you arm it while remote checks are failed, running, missing or unavailable, an inline warning shows the commit SHA and
 notes that GitHub blocks the merge only if the check is required there. The Board updates the strip automatically when
 the feed refreshes.
+
+When a check fails after a push, the chip names the check, such as **build failed**. The text gives the commit and how
+many landed cards were in that push. Under it, the row **Repair** shows what Conveyor does about the failure:
+
+- It names the fix card, its title and its count, such as "Fix 1 of 2 for this check". A chip shows the step the card
+  is in. **Open the card** opens the Card Inspector, or goes to the card's row on the Board when it is queued or held.
+  A queued card that Conveyor does not pick, for example because of a rule, has no row and no button.
+- When the fix card lands, the row says that it waits for the next push.
+- When the last fix card in the count lands and the check still fails, the chip is **Needs you** and the row says that
+  it waits for you. **Needs You** then shows the check with the link to the run.
+- When Conveyor files no fix card, the row gives the reason.
 
 ## Release
 
@@ -4825,7 +4844,8 @@ The status chip shows the first of these that applies: Suite failed or Suite pas
 the coverage map or `release-prep` ends after its suite, Suite running (only while its tests run), Drafting notes (or Checking main when the version has
 notes, Setting up the suite while `release-prep` sets up the machine of its suite or uses a pass with no test run, or
 Release under way while `release` runs no tests), Suite failed, Main moved since the suite, Waits on its
-notes card, Released, Notes missing, Suite not run, Ready to release.
+notes card, Released, Notes missing, Suite not run, Deployment test failed (or another result that is not a pass),
+Ready to release.
 
 Below the version box and any Diff Scan warnings, three numbered steps each have a status chip. A project with a
 [deployment test](releases.md#the-deployment-test) has four: **Deployment test** is step 3, and **Release** is step 4.
@@ -4871,9 +4891,9 @@ run. While the test runs, the step also shows the jobs done, and **Stop** cancel
 failure, the step names the job and the step that failed, and **Release** waits. **Run it again** runs the release again
 with one new GitHub run. **File a fix card** files a release fix card with the link of the GitHub run and the failure.
 When the card lands, the test does not start by itself: click **Run it again**
-([After a failed deployment test](releases.md#after-a-failed-deployment-test)). With no workflow set,
-**Run it again** does not show, and the failed test does not block **Release**. When the suite failed, the second click
-of **Release anyway** says that the deployment test must still pass.
+([After a failed deployment test](releases.md#after-a-failed-deployment-test)). With no workflow set, **Release**
+shows three steps. A test that failed before does not block it, and its reason shows in step 3. When the suite failed,
+the second click of **Release anyway** says that the deployment test must still pass.
 
 Below the steps, **Open card** shows a fix card. Conveyor runs the suite again when the fixes have landed,
 their commits are on the branch it tests and no other card is open. With no fix card, click **Run full test suite**

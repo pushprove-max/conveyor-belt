@@ -45,7 +45,18 @@ def _normalize_repair(raw):
             "url": url if isinstance(url, str) else "",
             "reason": reason if isinstance(reason, str) else "",
         }
-    return {"enabled": enabled, "checks": checks}
+    return {"enabled": enabled, "checks": checks, **({"maxFixes": raw["maxFixes"]} if _count(raw.get("maxFixes")) else {})}
+
+
+def _count(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def withcards(ci, lines):
+    """ci with cards, how many landed cards went out in its push (lines: the card lines, one pushed line a
+    card); as it is when no line names that commit, as after a pull request merged on GitHub."""
+    n = len({x.get("card") for x in lines if x.get("step") == "pushed" and x.get("head") == ci["sha"]}) if ci.get("sha") else 0
+    return {**ci, "cards": n} if n else ci
 
 
 def normalize_remote_ci(raw):
@@ -99,6 +110,8 @@ def normalize_remote_ci(raw):
     rep = _normalize_repair(raw.get("repair"))
     if rep is not None:
         out["repair"] = rep
+    if _count(raw.get("cards")):
+        out["cards"] = raw["cards"]
     return out
 
 

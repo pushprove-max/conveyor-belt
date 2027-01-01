@@ -33,6 +33,37 @@ test('DASH_REMOTE_CI sanitizes URLs, SHAs, names, and commit checks fallback', (
   assert.equal(api.commitChecksUrl('http://example.com/r', ci({ url: '' })), '');
 });
 
+// Bugs caught: a check that needs the user, whose fix card landed or ended, or that got no card, read as a fix card in
+// work; a count that was not read showed as a number; two checks' rows did not say which is whose.
+test('DASH_REMOTE_CI repairRows says what was done about each failed check', () => {
+  const rows = (checks, repair = { maxFixes: 2 }, at = null) => Array.from(api.repairRows(ci({ repair: { enabled: true, checks, ...repair } }), () => at));
+  const check = (o) => ({ status: 'open', card: 'c-7f21', landedInRow: 0, needsYou: false, url: RUN_URL, reason: '', ...o });
+  const one = (o, ...more) => { const [r] = rows({ build: check(o) }, ...more); return [r.chip, r.tone, r.card, r.text]; };
+  const at = { title: 'build fails', chip: 'Building', tone: 'info' };
+  assert.deepEqual(one({}, undefined, at), ['Building', 'info', 'c-7f21', 'Fix card c-7f21: "build fails". Fix 1 of 2 for this check.']);
+  assert.deepEqual(one({ landedInRow: null }), ['Open', 'info', null, 'Fix card c-7f21.']);
+  assert.equal(one({ landedInRow: 1 }, {})[3], 'Fix card c-7f21. Fix 2 for this check.');
+  assert.deepEqual(one({ status: 'waiting-push' }, undefined, at),
+    ['Landed', 'info', null, 'Fix card c-7f21: "build fails". Fix 1 of 2 for this check. It landed and waits for the next push.']);
+  assert.deepEqual(one({ status: 'filed-before' }).slice(0, 3), ['Ended', 'warn', null]);
+  const limit = ['Needs you', 'warn', null, '2 fix cards landed and build still fails. It waits for you.'];
+  assert.deepEqual(one({ status: 'limit', card: null, landedInRow: 2, needsYou: true }), limit);
+  assert.deepEqual(one({ status: 'off', card: null, landedInRow: 2, needsYou: true }), limit);
+  assert.deepEqual(one({ status: 'off', card: null, reason: 'automatic check repair is off' }), ['Off', 'warn', null, 'automatic check repair is off.']);
+  assert.deepEqual(one({ status: 'error', card: null, reason: 'cannot lock x.' }), ['No fix card', 'warn', null, 'cannot lock x.']);
+  assert.deepEqual(rows({ build: check({ status: 'green', card: null }), lint: check({ status: 'pending', card: null }) }), []);
+  assert.deepEqual(rows({ build: check(), lint: check({ card: 'c-8' }) }).map((r) => r.text.split('.')[0]), ['build: Fix card c-7f21', 'lint: Fix card c-8']);
+  assert.deepEqual(Array.from(api.repairRows(ci(), () => null)), []);
+});
+
+// Bug caught: a green check beside the failed one was named as failed.
+test('DASH_REMOTE_CI redNames gives the failed checks alone', () => {
+  const names = ['build', 'smoke'], checks = [{ name: 'build', state: 'red' }, { name: 'smoke', state: 'green' }];
+  assert.deepEqual(Array.from(api.redNames(ci({ names, checks }))), ['build']);
+  assert.deepEqual(Array.from(api.redNames(ci({ names }))), []);
+  assert.deepEqual(Array.from(api.redNames(ci())), ['ci-gate']);
+});
+
 // Bug caught: green/off/unconfigured/none showed warnings, or red/pending/missing/unavailable/unknown lost their status, link, or required-check note.
 test('DASH_REMOTE_CI ciWarning suppresses non-warning states and formats non-green warnings', () => {
   for (const okCi of [null, undefined, { mode: 'unconfigured' }, { mode: 'off' }, ci({ state: 'green' }), ci({ state: 'none', sha: '' })]) {

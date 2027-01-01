@@ -184,7 +184,7 @@ def control_ok(body):
         result = check(a, v)
         if result is not None:
             return result
-    return a in _base.CARD_ACTS and n == 1 and _base.BELTCARD.fullmatch(v[0]) is not None
+    return (a in _base.CARD_ACTS or a == 'skip-github') and n == 1 and _base.BELTCARD.fullmatch(v[0]) is not None
 
 
 def _loop_ok(a, v):
@@ -735,8 +735,9 @@ def _run_script(action, args, conv, user, main='', record=''):
         # Only an admin pressing Check the box can lease a devbox.
         return (f'o=$({conv} suite-machine check --json{"" if not args and user and _auth.is_admin(user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
-    if action in ('build', 'dismiss', 'whole-dismiss', 'push-now'):
+    if action in ('build', 'dismiss', 'whole-dismiss', 'push-now', 'skip-github'):  # skip-github: a belt card's Land without it
         return (f'{conv} declined build {q(args[0])}' if action == 'build'
+                else f'{conv} github-checks skip {q(args[0])} --by {q(f"Board user {user}")}' if action == 'skip-github'
                 else f'{conv} declined dismiss --by {q(f"Board user {user}")} {" ".join(q(x) for x in args)}' if action == 'dismiss'
                 else f'{conv} whole dismiss --by {q(f"Board user {user}")} {q(args[0])}' if action == 'whole-dismiss'
                 else f'{conv} push-now')

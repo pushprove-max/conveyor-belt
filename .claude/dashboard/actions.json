@@ -21,6 +21,7 @@
   {"id": "release-skip", "presses": 2, "undo": null, "key": null},
   {"id": "skip-tests-land", "presses": 2, "undo": null, "key": null},
   {"id": "skip-tests-fix", "presses": 2, "undo": null, "key": null},
+  {"id": "skip-github", "presses": 2, "undo": null, "key": null},
   {"id": "stop-card", "presses": 2, "undo": null, "key": null},
   {"id": "start-over", "presses": 2, "undo": null, "key": null}
 ]

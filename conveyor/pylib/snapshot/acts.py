@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The commands each open card takes now (actsnap(), lib/snapshot.sh): {<card>: ["land", "fix", "shut"]}, the Board's
-buttons on a belt card. land and fix are skip-tests's (skipmodes(), skiprun() and ownfailed(), lib/skiptests.sh); shut
-is shut's (stuckcard() with any, lib/stuck.sh, then shutends()). An open card is one of the records with no landed,
-closed or blocked line. Each reads the card's lines of the snapshot's copy of the records, where the shell asks the
-state database for them again (stdb ask card): the copy is of the same records, taken under their lock just before.
+"""The commands each open card takes now (actsnap(), lib/snapshot.sh): {<card>: ["land", "fix", "github", "shut"]}, the
+Board's buttons on a belt card. github is `github-checks skip` (githubwait()). land and fix are skip-tests's
+(skipmodes(), skiprun() and ownfailed(), lib/skiptests.sh); shut is shut's (stuckcard() with any, lib/stuck.sh, then
+shutends()). An open card is one of the records with no landed, closed or blocked line. Each reads the card's lines of the
+snapshot's copy of the records, where the shell asks the state database for them again (stdb ask card): the copy
+is of the same records, taken under their lock just before.
 
 ownfailed() reads whether the Test step's run has a failure to fix so far, as testfails() (lib/testrun.sh) reads the
 run's output (<worktree>.test) and logs (<worktree>.testlog) with ownfails() and NOTPASSED, read only as far as the
@@ -122,6 +123,13 @@ def testbegun(ls):
     m = [x for x in ls if x.get("step") == "start" or x.get("step") in ENDED]
     z = m[-1] if m else {}
     return z.get("step") == "start" and z.get("of") == "test" and (z.get("before") if z.get("before") not in (None, False) else "") == ""
+
+
+def githubwait(ls):
+    """`github-checks skip` takes the card (cc_skip_cmd(), lib/cardchecks.sh): its last line is the start of its wait on
+    GitHub."""
+    z = ls[-1] if ls else {}
+    return z.get("step") == "start" and z.get("of") == "github"
 
 
 def skiprun(c, ls, cards):
@@ -449,6 +457,8 @@ def acts(f, cs):
             a.append("land")
             if ownfailed(f, os.path.join(f.cards, c)):
                 a.append("fix")
+        if githubwait(ls):
+            a.append("github")
         s = stuckstep(c, ls)
         if s is not None and shutends(c, s, ls):
             a.append("shut")
@@ -457,8 +467,9 @@ def acts(f, cs):
 
 
 def keptacts(cs):
-    """snapacts() (commands/snapshot.sh) of the card lines cs (objects): of each card, {shut, test, begun}, by the
+    """snapacts() (commands/snapshot.sh) of the card lines cs (objects): of each card, {shut, test, github, begun}, by the
     build's own rules. shut: stuckstep() gives a step and shutends() lets shut end it there. test: testbegun().
+    github: githubwait().
     begun: begun() (snapbelt.py) of its lines; a wait for its seat's CLI, which only its live record names, shows
     from the next build."""
     from .snapbelt import begun
@@ -469,7 +480,7 @@ def keptacts(cs):
     out = {}
     for c, ls in by.items():
         s = stuckstep(c, ls)
-        out[c] = {"shut": s is not None and shutends(c, s, ls), "test": testbegun(ls), "begun": begun({}, ls)}
+        out[c] = {"shut": s is not None and shutends(c, s, ls), "test": testbegun(ls), "github": githubwait(ls), "begun": begun({}, ls)}
     return out
 
 

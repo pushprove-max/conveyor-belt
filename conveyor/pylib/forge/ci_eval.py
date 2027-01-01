@@ -196,7 +196,6 @@ def summarize_ci(ref: str, checks: list[dict[str, Any]]) -> dict[str, Any]:
     bad = [c for c in checks if c["state"] != "green"]
     if overall == "green":
         reason = f"all {len(checks)} check(s) passed"
-        url = next((c["url"] for c in checks if c.get("url")), "")
     else:
         parts = []
         for c in bad:
@@ -206,5 +205,6 @@ def summarize_ci(ref: str, checks: list[dict[str, Any]]) -> dict[str, Any]:
             else:
                 parts.append(f"{c['name']} ({detail})")
         reason = ", ".join(parts) if parts else f"CI state is {overall}"
-        url = next((c["url"] for c in bad if c.get("url")), "")
+    link = [c for c in bad if c["state"] == "red"] or bad or checks  # the URL of a red result is never a pending run's
+    url = next((c["url"] for c in link if c.get("url")), "")
     return {"sha": ref, "state": overall, "checks": checks, "reason": reason, "url": url}

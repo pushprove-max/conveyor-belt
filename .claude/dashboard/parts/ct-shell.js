@@ -783,7 +783,9 @@
   const upd = CT_UPD.create({ app: () => app, R: UPD_R, OV, go, redraw: () => {
     if (!started) return;
     draw();
-    for (const id of ['health', 'machine-all', 'machine', 'tests', 'selfheals', 'bench', 'cost', 'rules']) {
+    // On the belt, only a card that waits on GitHub shows something by the user's role (Land without it).
+    const onBelt = app.partData('belt')?.cards, github = Array.isArray(onBelt) && onBelt.some((c) => Array.isArray(c.acts) && c.acts.includes('github'));
+    for (const id of [...(github ? ['belt'] : []), 'health', 'machine-all', 'machine', 'tests', 'selfheals', 'bench', 'cost', 'rules']) {
       const p = app.panels.get(id);
       if (!p?.ctx || p.body.hidden || p.el.hasAttribute('data-ct-off')) continue;
       if (p.state === 'ready' || (id === 'health' && cur.sub === 'clis')) p.ctx.redraw();

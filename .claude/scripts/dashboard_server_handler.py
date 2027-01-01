@@ -191,6 +191,9 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         # These settings gate what lands and releases, and a job writes to GitHub or starts an agent session: an admin's.
         if action in _ghchecks.ACTIONS and not _auth.is_admin(user):
             return _ghchecks.ADMIN_WHY
+        # It lands a card that no run on GitHub passed: an admin's.
+        if action == 'skip-github' and not _auth.is_admin(user):
+            return 'only an admin lands a card without its GitHub check'
         # A benchmark's run, preflight or Compare starts model sessions on the build machine: an admin's.
         if action == 'bench' and role_of(read_store(), user) != 'admin':
             return 'only an admin runs benchmarks'

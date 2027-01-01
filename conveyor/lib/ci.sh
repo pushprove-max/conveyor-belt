@@ -377,11 +377,11 @@ cifeedsync() { # <dir>
         '{sha: $p, state: "green", url: ($pci.url // ""), identicalTree: true}') || lp=null
     fi
   fi
-  json=$(jq -cn --arg s "$sha" --argjson n "$names" --argjson ci "$ci" --argjson u "$unp" --argjson lp "$lp" --argjson rep "$rep" \
+  json=$(jq -cn --arg s "$sha" --argjson n "$names" --argjson ci "$ci" --argjson u "$unp" --argjson lp "$lp" --argjson rep "$rep" --argjson max "$CI_REPAIR_MAX_FIXES" \
     '{mode: "on", sha: (if ($ci.sha // "") != "" then $ci.sha else $s end), names: $n,
       state: ($ci.state // "unavailable"), reason: ($ci.reason // ""), url: ($ci.url // ""),
       checks: ($ci.checks // []), unpushed: $u}
      + (if $lp != null then {landingParent: $lp} else {} end)
-     + (if $rep != null then {repair: $rep} else {} end)') || return 1
+     + (if $rep != null then {repair: ($rep + {maxFixes: $max})} else {} end)') || return 1
   _ci_write_feed "$d" "$json"
 }

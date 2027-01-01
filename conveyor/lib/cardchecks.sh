@@ -226,9 +226,9 @@ cc_save() { # <status: running, cancelling, passed, failed, skipped or ended>
     '{status: $st, runId: $rid, url: $u, commit: $s, branch: $b, patch: $p, prevRunId: $prev, startedAt: $sa, restarts: $rs}' \
     > "$wt.github.new" && mv -f "$wt.github.new" "$wt.github" || { rm -f "$wt.github.new"; return 1; }
 }
-cc_rec() { # <result> <reason> [who skipped it]
-  record "$c" "$n" github "$1" "$(jq -cn --arg rid "$gh_rid" --arg u "$gh_url" --arg s "$ci_sha" --arg b "$branch" --arg r "$2" --arg by "${3:-}" \
-    '{runId: $rid, url: $u, commit: $s, branch: $b, reason: $r, skippedBy: $by} | with_entries(select(.value != ""))')"
+cc_rec() { # <result> <reason> [who skipped it] [more fields, a JSON object]
+  record "$c" "$n" github "$1" "$(jq -cn --arg rid "$gh_rid" --arg u "$gh_url" --arg s "$ci_sha" --arg b "$branch" --arg r "$2" --arg by "${3:-}" --argjson more "${4:-"{}"}" \
+    '{runId: $rid, url: $u, commit: $s, branch: $b, reason: $r, skippedBy: $by} | with_entries(select(.value != "")) | . + $more')"
 }
 cc_over() { rm -f "$wt.idle" "$wt.live" "$CARDS/$c.github.slot"; }
 # Ends the time in which the owner can skip the check, before the card acts on its result: an empty mark takes the
@@ -242,12 +242,22 @@ cc_stop() { # <reason>
 }
 # Off the cap as a card that lands, from here to its landing (capmark(), lib/runwake.sh).
 cc_goon() { cc_over; capmark "$c" land; go=''; }
-# Stands off the cap for <seconds>, its live record saying why.
+# Stands off the cap for <seconds>, its live record saying why. github is what the Board shows of the run: commit is ""
+# before the push, url is "" before GitHub lists the run, startedAt is null before the push.
 cc_sleep() { # <seconds> <what it waits for>
   : > "$wt.idle"
-  jq -cn --arg at "$at" --arg a "$2" --arg u "$gh_url" '{step: "github", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null},
-    tests: null, action: $a} + (if $u == "" then {} else {url: $u} end)' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live"
+  # After a restart gh_url is still the run before, for the reason of a block, until GitHub lists the new one.
+  jq -cn --arg at "$at" --arg a "$2" --arg u "${gh_rid:+$gh_url}" --arg w "${cc_wf##*/}" --arg s "$ci_sha" --argjson sa "$started_at" --argjson j "$jobs" \
+    '{step: "github", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null, action: $a,
+      github: {workflow: $w, commit: $s, url: $u, startedAt: (if $sa > 0 then ($sa | todate) else null end), jobs: $j}}' \
+    > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live"
   sleep "$1" # sleep: GitHub gives no event to wait for
+}
+# The jobs of the run into cardghchecks()'s jobs: {done, of}, or null when GitHub did not give them, which the Board then
+# says. It is for show alone, so a failure is no failed read of the run.
+cc_jobs() { # <the seconds it may take>
+  jobs=$(cc_gh sa_api_pages "repos/$slug/actions/runs/$gh_rid/jobs?per_page=100" jobs "$1") \
+    && jobs=$(jq -ce '{done: (map(select(.status == "completed")) | length), of: length}' <<<"$jobs") || jobs=null
 }
 # The owner's `github-checks skip` (cc_skip_cmd()) of this card: the run ends, its branch goes, and the card lands. The
 # mark stays, so a second skip while GitHub cancels the run names who the record names; cc_land_cleanup() removes it, or
@@ -266,7 +276,7 @@ cc_skipped() { # 0 when it was asked for
 # new change goes round and runs again), else the card blocked.
 cardghchecks() {
   local cc_wf='' cc_paths='' cc_wait='' cc_repair='' r=0 cur='' slug='' branch=$CC_BRANCH_PREFIX$c ci_sha='' gh_rid='' gh_url=''
-  local prev_rid='' started_at=0 restarts=0 over=' ' asked=0 had='' at from=$EPOCHSECONDS lim=${TEST_TIMEOUT:-3600} poll=${CONVEYOR_CARDCHECKS_POLL_SEC:-20}
+  local prev_rid='' started_at=0 restarts=0 jobs=null over=' ' asked=0 had='' at from=$EPOCHSECONDS lim=${TEST_TIMEOUT:-3600} poll=${CONVEYOR_CARDCHECKS_POLL_SEC:-20}
   cc_cfg || r=$?
   case $r in 1) go=''; return ;; 2) block "$c" "$n" "$wt" "github: $CC_ERR; nothing landed"; return ;; esac
   cc_matches_paths "$wt" "$cc_paths" || r=$?
@@ -386,16 +396,23 @@ cc_poll() {
       cc_stop "${need:+$need, and }the run of $file went past the time limit of a test run, $lim s (testTimeout)"; return
     fi
     [ -z "$need" ] || continue
+    # The read of the jobs ends at the time limit, so the cancel is not late.
+    jobs=null
+    [ -z "$gh_rid" ] || { cc_jobs "$left"; left=$((started_at + lim - EPOCHSECONDS)); }
+    [ "$left" -gt 0 ] || continue # to its cancel
     cc_sleep "$((poll < left ? poll : left))" "waiting on GitHub checks ($file)" # the last one ends at the time limit
   done
 }
 # A failed run: one fix session on the testFix seat, within the same count of fix rounds as failed tests (cardfailed(),
 # lib/cardland.sh). The card then goes round again, and its new change runs on GitHub.
 cc_failed() {
-  local tp td sh
+  local tp td sh round=0
   cc_fetch_failure "$slug" "$gh_rid"
   cc_close || { cc_skipped; return; }
-  cc_rec fail "$CC_FAIL_JOB: $CC_FAIL_STEP failed"
+  # round: the fix round this failure gets, 0 when one of the three checks after the record blocks the card.
+  [ "$cc_repair" != true ] || [ "${rland:-}" = owner-land ] || [ "${tfix:-0}" -ge "$TESTFIXES" ] || round=$((${tfix:-0} + 1))
+  cc_rec fail "$CC_FAIL_JOB: $CC_FAIL_STEP failed" '' "$(jq -cn --arg w "${cc_wf##*/}" --arg j "$CC_FAIL_JOB" --arg s "$CC_FAIL_STEP" --argjson r "$round" --argjson of "$TESTFIXES" \
+    '{workflow: $w} + (if $j == "unknown job" then {} else {job: $j} end) + (if $s == "unknown step" then {} else {jobStep: $s} end) + (if $r > 0 then {fixRound: $r, fixRounds: $of} else {} end)')"
   [ "$cc_repair" = true ] || { cc_stop "the check failed ($CC_FAIL_JOB: $CC_FAIL_STEP), and the repair of a failed check is off (cardChecksRepair)"; return; }
   # A kept patch the owner lands gets no session, as with failed tests.
   [ "${rland:-}" != owner-land ] || { keepbody "$wt" "$issue"; cc_stop "the check failed ($CC_FAIL_JOB: $CC_FAIL_STEP) while landing the kept patch"; return; }

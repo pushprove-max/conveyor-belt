@@ -136,6 +136,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 '''
 # POST /control is {action, args, repo}: an action of `conveyor.sh control`, or record (no args: `conveyor.sh control`
 # alone, the record as it is now; no ruling row), decide, comment-retry, shut, skip-tests, undo-auto,
+# skip-github of a card that waits on GitHub (the belt's Land without it, an admin's alone: `conveyor.sh github-checks skip <card> --by <Board user>`),
 # or approve, decline, retry (also with --land, --usd or --no-decision; with --fresh:
 # a blocked card's Fix, by its issue, or a blocked split part's Retry fresh, by its card id), unblock (a blocked card's Hold: `conveyor.sh unblock <issue> --hold`) or close of a card, or close-issue of one issue (the Queue page's Close issue),
 # or build of a declined finding (the Declined panel's "File as issue": the id of its line in the record's declined list),

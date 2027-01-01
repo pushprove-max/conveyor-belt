@@ -1156,6 +1156,13 @@ export const bcard = (w, n) => board(w).querySelector(`.bcard[data-issue="${n}"]
 export const column = (w, k) => board(w).querySelector(`.board-col[data-col="${k}"]`);
 export const inCol = (w, k) => Array.from(column(w, k).querySelectorAll('.bcard'), (c) => Number(c.dataset.issue));
 export const act = (el, a) => el.querySelector(`[data-act="${a}"]`);
+// The pages that one click on button opens, each as window.open's arguments: jsdom itself opens none.
+export function openedBy(w, button) {
+  const was = w.open, opened = [];
+  w.open = (...args) => { opened.push(args); return null; };
+  try { button.click(); } finally { w.open = was; }
+  return opened;
+}
 // The setup's Step 0 (Starting preset or project, parts/rules-setup.js): Back from the step shown up to Step 0, the
 // starter card of `from` pressed ('' Factory defaults, 'preset:<id>' a preset, else a project's name), then Next to
 // the first step. Step 0 sends nothing.

@@ -10,14 +10,9 @@
   const safeHref = (u) => (typeof u === 'string' && window.DASH_APP && window.DASH_APP.text && window.DASH_APP.text.issueUrl && window.DASH_APP.text.issueUrl(u) ? u : null);
   const sha7 = (sha) => (typeof sha === 'string' ? sha.slice(0, 7) : '');
 
-  function openLink(h, url) {
+  function githubButton(h, url) {
     const href = safeHref(url);
-    if (!href) return null;
-    const a = h('a', 'btn btn-quiet', 'Open on GitHub');
-    a.href = href;
-    a.target = '_blank';
-    a.rel = 'noopener';
-    return a;
+    return href ? window.DASH_REMOTE_CI.runButton(h, 'Open on GitHub', href) : null;
   }
 
   function progressBar(h, pct, color) {
@@ -49,7 +44,7 @@
       ctx.chip(`${mFail} failed`, mFail > 0 ? 'bad' : 'quiet'),
     );
     const tools = h('div', 'release-tools');
-    const gh = openLink(h, m.url);
+    const gh = githubButton(h, m.url);
     if (gh) tools.append(gh);
     const stop = h('button', 'btn btn-final', 'Stop');
     stop.type = 'button';
@@ -94,7 +89,7 @@
     fix.dataset.focus = `release:${v.repo}:fixcards`;
     fix.title = 'File fix cards for the failed test files of this release run.';
     tools.append(ctx.twice(fix, 'spend', 'Click again to file fix cards', () => send(ctx, v.repo, ['fixcards', v.version], `Fix cards filed for ${v.version}.`, { btn: fix, focus: fix.dataset.focus })));
-    const gh = openLink(h, m.url);
+    const gh = githubButton(h, m.url);
     if (gh) tools.append(gh);
     return { line, extra: [count, bar, ul, tools].filter(Boolean) };
   }
@@ -119,7 +114,8 @@
   // ended run about the test; moved: main moved since the run; skipped: a release made without tests; workflow: the one
   // chosen now; released: the version is out. fix: File a fix card is offered; retry: Run it again is, which
   // `release-run deploy again` refuses with no workflow chosen, and Release then waits for it. With none chosen, a test
-  // that did not pass blocks nothing: the next release runs no deployment test.
+  // that did not pass blocks nothing: the next release runs no deployment test. chip: the release's own chip while a test
+  // that did not pass blocks it.
   function deployState(d, { why, moved, skipped, workflow, released }) {
     if (d && d.running) return { state: 'now', label: '', none: '', block: 'the deployment test is running' };
     if (d && d.status === 'passed') {
@@ -128,7 +124,7 @@
     if (d || why.length) {
       const said = d ? { failed: 'failed', cancelled: 'was cancelled', 'timed out': 'timed out' }[d.status] || 'has no result that counts' : 'did not start';
       const fix = !!d && Object.hasOwn(DEPLOY_SAID, d.status) && !released, retry = fix && !!workflow;
-      return { state: 'failed', label: d ? d.label : '', none: 'did not start', fix, retry,
+      return { state: 'failed', label: d ? d.label : '', none: 'did not start', fix, retry, chip: `Deployment test ${said}`,
         block: workflow ? `the deployment test ${said}${d && d.sha ? ` on ${d.sha}` : ''}${retry ? '' : '. The next release runs it again'}` : '' };
     }
     return { state: 'todo', label: '', none: skipped ? 'not run' : 'runs after the suite', block: '' };
@@ -149,7 +145,7 @@
       li.append(h('code', 'why-code', d.job), ` ${d.status === 'failed' ? 'failed' : 'stopped'}${d.step ? ` at "${d.step}"` : ''}`);
       at.append(li);
     }
-    const tools = h('div', 'release-tools'), gh = openLink(h, d.url);
+    const tools = h('div', 'release-tools'), gh = githubButton(h, d.url);
     tools.append(...acts);
     if (gh) tools.append(gh);
     if (stop) tools.append(stop);
@@ -196,5 +192,5 @@
     return handle ? { handle, done } : null;
   }
 
-  window.DASH_APP.part('release-actions', () => ({ isActions, runParts, failedParts, deployOf, deployState, deployParts, deployActs, sha7, startFb }));
+  window.DASH_APP.part('release-actions', () => ({ isActions, runParts, failedParts, deployOf, deployState, deployParts, deployActs, sha7, startFb, githubButton }));
 })();

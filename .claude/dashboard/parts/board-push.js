@@ -318,15 +318,15 @@
     el.setAttribute('aria-label', 'Push what landed, and the full test suite');
     const view = window.DASH_APP.use('board-push-view', { S, num, short, suiteSummary });
     const d = rec(), checks = issues(d.checkRuns).filter((r) => r && r.repo === d.repo);
-    const rel = releaseOf(), newest = newestRun(f, rel), merge = mergeCtl(), ciStrip = !merge && view.remoteCiStrip(d);
+    const rel = releaseOf(), newest = newestRun(f, rel), merge = mergeCtl(), ciRows = merge ? [] : view.remoteCiRows(d, revealCard);
     const landed = landedCtl(un, f, off, view, newest, merge), full = fullCtl(f, rel, newest);
     const box = full.querySelector('.failed-next'), rb = landed.querySelector('[data-act="full-test"]');
     if (box && rb) {
       if (box.querySelector('[data-act="full-test"]')) rb.remove();
       else box.append(rb);
     }
-    const ciRow = ciStrip ? h('div', 'board-ctl') : null;
-    if (ciRow) { ciRow.dataset.push = 'ci'; ciRow.append(ciStrip); }
+    const ciRow = ciRows.length ? h('div', 'board-ctl') : null;
+    if (ciRow) { ciRow.dataset.push = 'ci'; ciRow.append(...ciRows); }
     el.append(view.tiles(d, un, f, rel, newest, checks[0], merge), landed, ...(ciRow ? [ciRow] : []), ...checks.map(SHARED.checkTile), full);
     // One help line, under the first reason a button cannot work (none while each one can).
     const why = el.querySelector('.board-push-why');
@@ -666,8 +666,8 @@
     acts.append(merge);
     head.append(h('span', 'board-label', 'Landing PR'), link, h('span', 'board-value', `(${n} landed ${n === 1 ? 'card' : 'cards'})`), acts);
     const view = window.DASH_APP.use('board-push-view', { S, num, short, suiteSummary });
-    const ciStrip = view.remoteCiStrip(d), warn = merge.getAttribute('aria-pressed') === 'true' ? view.mergeWarnNote(d) : null;
-    box.append(head, ...(ciStrip ? [ciStrip] : []), ...(warn ? [warn] : []));
+    const warn = merge.getAttribute('aria-pressed') === 'true' ? view.mergeWarnNote(d) : null;
+    box.append(head, ...view.remoteCiRows(d, revealCard), ...(warn ? [warn] : []));
     return box;
   }
 
@@ -903,10 +903,11 @@
     const st = partState(`#${n}`, open && !open.some((x) => x && x.issue === n) ? [`#${n}`] : [], raw, issues(u && u.built));
     return { state: sliceStatus(st), step: st.step };
   }
-  // Search and umbrella links both need the live row after filters and paging change.
-  function revealCard(n, col) {
+  // Search, umbrella links and a check's fix card all need the live row after filters and paging change. key: what n is,
+  // an issue's number or, of a card with no issue, its card id ('card').
+  function revealCard(n, col, key = 'issue') {
     const column = elOf(PART).querySelector(`.board-col[data-col="${col}"]`);
-    const find = () => column.querySelector(`.bcard[data-issue="${n}"]`);
+    const find = () => column.querySelector(key === 'card' ? `li[data-card="${n}"]` : `.bcard[data-issue="${n}"]`);
     if (!find() && pressed()) pickCount(null);
     if (!find() && filtering()) clearFilters();
     if (!find()) column.querySelector('.show-more [data-act="list-all"]')?.click();

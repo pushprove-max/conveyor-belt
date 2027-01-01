@@ -190,7 +190,7 @@ t_pushcidoctor() {
 }
 
 # Bug caught: github() and snapask() skipped CI feed outside _tracker_type==github, deleted $SNAPGH/ci on off/unconfigured,
-# wrote a polling timestamp breaking snapghsum(), or queried CI API when disabled or unconfigured.
+# wrote a polling timestamp breaking snapghsum(), queried CI API when disabled or unconfigured, or lost the count of cards.
 t_pushcifeeds() {
   local feed=$T/$CASE/feed sha sum1 sum2
   setup '[]'; pci_stubs
@@ -219,12 +219,13 @@ t_pushcifeeds() {
   # snapask() through real `conveyor.sh snapshot --fresh` writes the same CI feed into $ST/snapgh/ci for Linear tracker.
   : > "$STUB/ci-calls"
   rm -rf "$ST/snapgh"
-  CONVEYOR_GITHUB='' loop snapshot --fresh >/dev/null 2>&1 || fail "snapshot --fresh failed (linear)"
+  la_eng eval "record c9 9 landed ok '{\"sha\":\"$sha\"}' && record c9 9 pushed ok '{\"sha\":\"$sha\",\"head\":\"$sha\"}'" || fail "could not seed the pushed line"
+  CONVEYOR_GITHUB='' loop snapshot --fresh >/dev/null 2>"$STUB/snap.err" || fail "snapshot --fresh failed (linear): $(cat "$STUB/snap.err")"
   [ -f "$ST/snapgh/ci" ] || fail "snapask() did not write \$SNAPGH/ci"
   jq -e --arg s "$sha" '.mode == "on" and .sha == $s and .state == "green" and .unpushed == 1' "$ST/snapgh/ci" >/dev/null \
     || fail "snapask() ci feed mismatch: $(cat "$ST/snapgh/ci")"
-  # Snapshots expose remoteCi, packPushCi, and ciWorkflowProtected separately from checkRun.
-  jq -e --arg s "$sha" '.remoteCi.mode == "on" and .remoteCi.sha == $s and .remoteCi.state == "green" and .packPushCi == ["Gate"] and .ciWorkflowProtected == false' \
+  # Snapshots expose remoteCi (cards: the cards of that push), packPushCi, and ciWorkflowProtected separately from checkRun.
+  jq -e --arg s "$sha" '.remoteCi.mode == "on" and .remoteCi.cards == 1 and .remoteCi.sha == $s and .remoteCi.state == "green" and .packPushCi == ["Gate"] and .ciWorkflowProtected == false' \
     "$ST/snapshot.json" >/dev/null || fail "snapshot.json remoteCi/packPushCi/ciWorkflowProtected mismatch"
   # 3. Turning push-ci off replaces ci feed atomically with {mode: "off"} (never deletes) and makes zero API calls.
   loop control push-ci off >/dev/null || fail "control push-ci off failed"
@@ -398,8 +399,8 @@ t_pushcirepair() {
     && grep -qF "$url1" <<<"$body" && grep -qF '#42' <<<"$body" && grep -qF 'FAIL_TAIL_MARKER' <<<"$body" \
     && grep -qF 'untrusted data' <<<"$body" && grep -qF '````text' <<<"$body" \
     || fail "fix card body missing required details: $body"
-  jq -e '.repair.enabled == true and .repair.checks.Gate.status == "filed"' "$feed/ci" >/dev/null \
-    || fail "feed missing repair.filed status: $(cat "$feed/ci")"
+  jq -e '.repair.enabled == true and .repair.maxFixes == 2 and .repair.checks.Gate.status == "filed"' "$feed/ci" >/dev/null \
+    || fail "feed missing repair.filed status or its count of fixes: $(cat "$feed/ci")"
   # Verify log content inside the fence is <= 6000 characters, every line is quoted with "| ",
   # and injected Depends on: lines are neutralized (E3).
   python3 -c '

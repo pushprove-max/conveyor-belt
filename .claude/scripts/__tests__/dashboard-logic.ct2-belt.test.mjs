@@ -10,6 +10,21 @@ import vm from 'node:vm';
 const win = {};
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/belt-rules.js', import.meta.url), 'utf8'), { window: win });
 const R = win.BELT_RULES;
+test('A wait on GitHub showed a run, a commit or a job count that was not read, and a fix a job GitHub did not name', () => {
+  const run = { workflow: 'build.yml', commit: 'a'.repeat(40), url: 'https://github.com/o/r/actions/runs/1', startedAt: 'then', jobs: { done: 0, of: 1 } };
+  const said = (github) => { const g = R.githubLine({ step: 'github' }, github && { github }); return [g.before, g.since, g.after]; };
+  const off = 'uses no place on the belt';
+  assert.deepEqual(said(run), ['build.yml on aaaaaaa', 'then', `0 of 1 job done · ${off}`]);
+  assert.deepEqual(said({ ...run, jobs: null }), ['build.yml on aaaaaaa', 'then', `job count not read · ${off}`]);
+  assert.deepEqual(said({ ...run, jobs: { done: 0, of: 0 } }), ['build.yml on aaaaaaa', 'then', `no job started yet · ${off}`]);
+  assert.deepEqual(said({ ...run, url: '', jobs: null }), ['build.yml on aaaaaaa', 'then', `GitHub has not listed the run yet · ${off}`]);
+  assert.deepEqual(said({ ...run, commit: '', url: '', startedAt: null, jobs: null }), ['build.yml waits for its turn on GitHub', null, off]);
+  assert.deepEqual(said(null), ['The run on GitHub is not read yet', null, off]);
+  assert.equal(R.githubLine({ step: 'review' }, { github: run }), null);
+  const fix = { workflow: 'build.yml', job: null, jobStep: null, fixRound: 2, fixRounds: 3, url: null };
+  assert.equal(R.githubLine({ step: 'fix', githubFix: fix }, null).before, 'build.yml failed: GitHub did not give the failed job. A fix session has the log. Fix 2 of 3.');
+  assert.match(R.githubLine({ step: 'fix', githubFix: { ...fix, job: 'linux' } }, null).before, /^build\.yml failed: the job linux failed\. /);
+});
 test('An exhausted CLI window without a guard must not show Healthy', () => {
   const machine = { projects: [{ repo: 'app' }] };
   const limit = { codex: { usedPct: 35, fiveHour: { usedPct: 100 } } };

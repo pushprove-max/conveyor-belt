@@ -3,7 +3,7 @@
 // Step 2 pre-suite red stop notice, Step 3 candidate status (pending, red, identical-tree landing parent,
 // unconfigured, unknown), non-https link safety, two-click Release action, and Release without tests copy/skip.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle, cssAt } from './dashboard-view.helpers.mjs';
+import { deliver, full, cases, act, settle, cssAt, openedBy } from './dashboard-view.helpers.mjs';
 import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -144,9 +144,10 @@ test('Release, Deployment test step: shows the test of the run, while it runs an
   const deploy = { workflow: '.github/workflows/deploy.yml', sha: PARENT_SHA, runId: '1002', url: RUN_URL, status: 'running', done: 1, of: 2, job: 'staging', step: 'Deploy', startedAt: Date.parse(T) / 1000, ended: null };
   const run = { kind: 'release', step: 'release', version: '1.24.0', since: T, ended: null, state: 'running', suiteResult: 'passed', sha: PARENT_SHA, machine: null, reasons: [] };
   const shown = (o, d) => {
-    const { p } = showRelease((r) => { r.deployWorkflow = deploy.workflow; r.suites = [{ ...run, ...o, deploy: { ...deploy, ...d } }]; });
+    const { w, p } = showRelease((r) => { r.deployWorkflow = deploy.workflow; r.suites = [{ ...run, ...o, deploy: { ...deploy, ...d } }]; });
     const sd = p().querySelector('[data-step="deployment-test"]');
-    return { p, sd, rel: p().querySelector('[data-step="release"]'), chip: sd.querySelector('.section-head .chip').textContent, link: sd.querySelector('.release-tools a') };
+    const github = [...sd.querySelectorAll('.release-tools button')].find((b) => b.textContent === 'Open on GitHub');
+    return { p, sd, rel: p().querySelector('[data-step="release"]'), chip: sd.querySelector('.section-head .chip').textContent, opened: openedBy(w, github) };
   };
   const on = shown({}, {});
   assert.deepEqual([...on.p().querySelectorAll('.release-steps .step-name')].map((x) => x.textContent),
@@ -156,10 +157,11 @@ test('Release, Deployment test step: shows the test of the run, while it runs an
   assert.match(on.sd.querySelector('.release-line').textContent, /^deploy\.yml · running on a3f9c21 · .* so far$/);
   assert.equal(on.sd.querySelector('.num').textContent, '1 of 2 jobs');
   assert.doesNotMatch(on.sd.textContent, /staging|1002/);
-  assert.equal(on.link.getAttribute('href'), RUN_URL);
+  assert.deepEqual(on.opened, [[RUN_URL, '_blank', 'noopener']]);
   assert.ok(on.sd.querySelector('[data-act="release-stop"]'), 'Stop is in the step');
   assert.equal(on.p().querySelectorAll('[data-act="release-stop"]').length, 1);
   assert.equal(on.p().querySelector('[data-step="full-suite"]').dataset.state, 'done');
+  assert.equal(on.p().querySelector('[data-step="full-suite"] .section-head .chip').textContent, 'Passed');
   assert.match(on.rel.textContent, /Blocked: the deployment test is running/);
 
   const reason = `the deployment test failed on a3f9c2100000 (job staging, step Deploy): ${RUN_URL}`;
@@ -168,9 +170,13 @@ test('Release, Deployment test step: shows the test of the run, while it runs an
   assert.match(red.sd.querySelector('.release-line').textContent, /^deploy\.yml · a3f9c21 · 7 min[^·]*$/);
   assert.equal(red.sd.querySelector('.num'), null);
   assert.equal(red.sd.querySelector('.release-reasons').textContent, 'staging failed at "Deploy"');
-  assert.equal(red.link.getAttribute('href'), RUN_URL);
+  assert.deepEqual(red.opened, [[RUN_URL, '_blank', 'noopener']]);
   assert.match(red.rel.textContent, /Blocked: the deployment test failed on a3f9c21/);
   assert.equal(red.p().querySelector('[data-step="full-suite"] .release-reasons'), null);
+  // Bug caught: the release said Ready to release, in green, over a Release that waits for the failed test.
+  const status = red.p().querySelector('[data-figure="status"]');
+  assert.equal(status.textContent, 'Deployment test failed');
+  assert.ok(status.classList.contains('chip-bad'));
 
   // A release that was killed leaves the record running: no result is known.
   assert.match(shown({ ended: T, state: 'stopped' }, {}).chip, /Not known/);
@@ -178,13 +184,15 @@ test('Release, Deployment test step: shows the test of the run, while it runs an
 
 // Bugs caught: a failed deployment test had no way on in its step; a press sent another command than its button names;
 // Run it again showed with no workflow chosen, where the host refuses it; Release stayed on beside it; File a fix card
-// did not name the test shown, so a late press filed cards of a later failure; with the workflow cleared, the panel said
-// that the test blocks Release and that the next release runs it again; the buttons had another order or emphasis than
+// did not name the test shown, so a late press filed cards of a later failure; with the workflow cleared, the panel kept
+// the fourth step, or said that the test blocks Release and that the next release runs it again, or hid why the last
+// release was refused; the buttons had another order or emphasis than
 // scene 7 of the approved mockup, "The deployment test fails".
 test('Release, Deployment test step: a failed test has File a fix card and Run it again', async () => {
   const failed = (workflow) => showRelease((r) => {
     r.deployWorkflow = workflow;
-    r.suites = [{ kind: 'release', step: 'release', version: '1.24.0', since: T, ended: T, state: 'refused', suiteResult: 'passed', sha: PARENT_SHA, machine: null, reasons: [],
+    r.suites = [{ kind: 'release', step: 'release', version: '1.24.0', since: T, ended: T, state: 'refused', suiteResult: 'passed', sha: PARENT_SHA, machine: null,
+      reasons: ['the deployment test failed on a3f9c2100000 (job staging, step Deploy)'],
       deploy: { workflow: '.github/workflows/deploy.yml', sha: PARENT_SHA, conveyorRun: 'release-1.24.0-4242-20261230T100000Z', runId: '1002', url: RUN_URL, status: 'failed', done: 2, of: 2, job: 'staging', step: 'Deploy', startedAt: Date.parse(T) / 1000, ended: T } }];
   });
   const { w, p } = failed('.github/workflows/deploy.yml');
@@ -217,10 +225,18 @@ test('Release, Deployment test step: a failed test has File a fix card and Run i
   }
 
   const cleared = failed(null).p();
-  assert.ok(act(cleared, 'deploy-fixcard'));
+  assert.deepEqual([...cleared.querySelectorAll('.release-steps .step-name')].map((x) => x.textContent), ['1. Release notes', '2. Full test suite', '3. Release']);
   assert.equal(cleared.querySelector('[data-act="deploy-again"]'), null);
+  assert.equal(cleared.querySelector('[data-figure="status"]').textContent, 'Ready to release');
+  assert.match(cleared.querySelector('[data-step="release"] .release-reasons').textContent, /^the deployment test failed on a3f9c2100000/);
   assert.equal(cleared.querySelector('[data-step="release"] [data-act="release"]').disabled, false);
   assert.doesNotMatch(cleared.textContent, /Blocked: the deployment test|The next release runs it again/);
+});
+
+// Bug caught: a project that chose no deployment test showed a fourth step.
+test('Release: with no deployment test chosen there are three steps', () => {
+  const { p } = showRelease(() => {});
+  assert.deepEqual([...p().querySelectorAll('.release-steps .step-name')].map((x) => x.textContent), ['1. Release notes', '2. Full test suite', '3. Release']);
 });
 
 // Bugs caught: a project with a workflow chosen showed no deployment test until a release ran one; Release anyway

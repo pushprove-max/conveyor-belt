@@ -93,7 +93,10 @@
 #   when the issues could not be read). testSkipped: true when its last test line has
 #   result skipped (testskip(), lib/testrun.sh, including teststep=solo, which still runs hidden tests),
 #   else false; a Test run started after that line leaves it true until its own line. acts: the commands its
-#   buttons send that take it now (actsnap(): land, fix, shut), [] on a card that has landed, closed or blocked.
+#   buttons send that take it now (actsnap(): land, fix, github, shut), [] on a card that has landed, closed or blocked.
+#   live.github, while it waits for its check on GitHub: {workflow, commit, url, startedAt, jobs ({done, of}, null when
+#   not read)}. githubFix, in the fix of a failed run only: {workflow, job, jobStep, fixRound, fixRounds, url}. entry,
+#   on a card with no GitHub issue only: its id in the queue.
 #   reviews and track are as below.
 # reviews (of a belt card and of a landed one): its finished reviews in order: round, verdict (GO, NO-GO, or none),
 #   counts (the findings by level; null for a review recorded before they were counted), sec, fixed (a fix round
