@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import zlib
 
 USAGE = "usage: check.sh [--terms <file>] [--json | --vendored | --vendored-emails] [<file>...] | check.sh --terms <file> --mask <key>..."
 _MEDIA_PICTURES = r"gif|png|jpe?g|webp"
@@ -681,10 +682,76 @@ def _scan_file_json(src, shown, terms, media):
     return unique
 
 
-def _scan_file_lines(src, shown, terms, media, *, vendored=False):
+_TEST_TOKEN = re.compile(TOKEN_RX.encode())
+_BASE62 = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+
+def _github_checksum(body):
+    """GitHub appends the CRC32 of the payload as six base62 digits."""
+    value = zlib.crc32(body)
+    digits = bytearray()
+    for _ in range(6):
+        value, digit = divmod(value, 62)
+        digits.append(_BASE62[digit])
+    return digits[::-1]
+
+
+def _real_token(token):
+    if token.startswith(b"-----BEGIN "):
+        return True
+    if token.startswith(b"gh"):
+        body = token[4:]
+        if len(body) != (76 if token.startswith(b"ghr_") else 36):
+            return False
+        return _github_checksum(body[:-6]) == body[-6:]
+    if token.startswith(b"github_pat_"):
+        body = token[len(b"github_pat_"):]
+        return (len(body) == 82 and body[22:23] == b"_"
+                and _github_checksum(body[:-6]) == body[-6:])
+    if token.startswith(b"AKIA"):
+        body = token[4:]
+    elif token.startswith(b"xox"):
+        body = token.rsplit(b"-", 1)[-1]
+        if len(body) < 24:
+            return False
+    else:
+        # The grep pattern includes the character before sk- at a word boundary.
+        body = token.partition(b"sk-")[2].removeprefix(b"proj-").removeprefix(b"svcacct-")
+        if len(body) < 48:
+            return False
+    if len(set(body)) < 10 or re.search(rb"012345|123456|987654|abcdef|fedcba", body, re.IGNORECASE):
+        return False
+    # AWS uses base32. A random ID can consist entirely of capitals.
+    if token.startswith(b"AKIA"):
+        return re.fullmatch(rb"[A-Z2-7]{16}", body) is not None
+    # A capital at the start of each word can mimic a random mix of cases.
+    compact = body.replace(b"-", b"").replace(b"_", b"")
+    if re.fullmatch(rb"[a-z]*(?:[A-Z][a-z]+)*[0-9]*", compact):
+        return False
+    runs = re.findall(rb"[A-Z]+|[a-z]+|[0-9]+", compact)
+    return len(runs) >= max(3, len(body) // 5)
+
+
+def _test_hits(src, shown, identities):
+    home, email = identities
+    with _open_src(src) as stream:
+        for n, line in enumerate(stream, 1):
+            if b"@" in line and email and email.search(line):
+                yield f"{shown}:{n}: email"
+            if home.search(line):
+                yield f"{shown}:{n}: home path"
+            if any(_real_token(m[0]) for m in _TEST_TOKEN.finditer(line)):
+                yield f"{shown}:{n}: token"
+
+
+def _scan_file_lines(src, shown, terms, media, *, vendored=False, identities=None):
     hits = []
     passed = 0
-    for name, rx in PATTERNS:
+    patterns = PATTERNS
+    if identities and not media:
+        hits.extend(_test_hits(src, shown, identities))
+        patterns = ()
+    for name, rx in patterns:
         if name == "email" and media:
             continue
         found = _scan_pattern(name, rx, src)
@@ -756,7 +823,7 @@ def run_mask(terms, keys):
     return 0 if proc.returncode == 0 else 2
 
 
-def _scan_inputs(files, terms, as_json=False, vendored=False):
+def _scan_inputs(files, terms, as_json=False, vendored=False, identities=None):
     hit = 0
     json_hits = []
     passed_notes = []
@@ -769,8 +836,9 @@ def _scan_inputs(files, terms, as_json=False, vendored=False):
                 return 2
             else:
                 src = f
-            if vendored:
-                out, passed = _scan_file_lines(src, f, terms, bool(MEDIA_RE.search(f)), vendored=vendored)
+            if vendored or identities:
+                out, passed = _scan_file_lines(src, f, terms, bool(MEDIA_RE.search(f)), vendored=vendored,
+                                               identities=identities)
                 if passed:
                     passed_notes.append((f, passed))
             else:
@@ -793,11 +861,25 @@ def _scan_inputs(files, terms, as_json=False, vendored=False):
 
 
 def _main(argv=None):
-    parsed = parse_args(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    # Internal to relprivtests: only the engine knows the original paths of a
+    # commit's added lines. Its pipe supplies the account followed by Git emails.
+    tests = argv[:1] == ["--test-files"]
+    parsed = parse_args(argv[1:] if tests else argv)
     if parsed is None:
         return _usage()
     terms_path, mask, as_json, vendored, files = parsed
     terms = read_terms(terms_path)
+    if tests:
+        if mask or as_json or vendored or not files or "-" in files:
+            return _usage()
+        user, *addresses = sys.stdin.buffer.read().split(b"\n")
+        if not user or not addresses or addresses[-1]:
+            raise PrivacyError("privacy: incomplete account or Git history input")
+        home = re.compile(rb"/(?:Users|home)/" + re.escape(user) + rb"(?![\w-]|\.\w)")
+        emails = [re.escape(a) for a in addresses if b"@" in a and b"noreply" not in a.lower()]
+        email = emails and re.compile(rb"(?<![\w.%+-])(?:" + b"|".join(emails) + rb")(?![\w-]|\.\w)", re.IGNORECASE)
+        return _scan_inputs(files, terms, identities=(home, email))
     if mask:
         return run_mask(terms, files)
     if not files:

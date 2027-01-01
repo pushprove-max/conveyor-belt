@@ -731,9 +731,28 @@ and continues. The owner must approve each one at release with `--allow-commit`.
 
 The privacy check reads each commit message since the last tag.
 It also reads the lines each commit adds, except in GIF, MP4, PNG, JPEG, WebM and WebP files.
+In commit messages, release notes, issue text and ordinary files, an email address, a home path or a key
+can stop the release by its form alone. The check also looks for private terms.
+
+Conveyor uses `tests.patterns` in `.conveyor/project.json` to find test files. Helpers and fixtures count
+only when their paths match those patterns. Suite runners and `.md`, `.txt` and `.rst` files always get
+the ordinary file check, even when their paths match. The same rules apply to tracked files and added lines
+when you release, push a card or use
+**Push anyway**. In a test file, these hits stop the check.
+
+- A private term from the terms file.
+- A home path for the account that runs the check or an account in the terms file.
+- An email address in the terms file or a Git author or committer address from the repository's history.
+  Conveyor skips noreply addresses from Git.
+- A private key block, a GitHub token with a valid checksum or another key with the full format and a
+  value that looks random. Words and sequences of digits can serve as samples.
+
+Conveyor reads the account and Git history each time. If it cannot read either, the check stops.
+Someone else's home path or address can pass in a test file. Add it to the terms file to stop it.
+
 For a path with the git attribute `linguist-vendored` in the commit being released (`.gitattributes` sets it for
 `.claude/dashboard/vendor/**` and `conveyor/vendor/**`), the check passes over email addresses and private terms in the
-added lines, and still refuses tokens, keys and home paths. Commit messages and all other paths are checked as usual.
+added lines, and still refuses tokens, keys and home paths. Test files keep the rules above.
 GitHub's bot sign-off address `support@github.com` (as in the
 `Signed-off-by` line of a Dependabot commit) is not a hit, so that line alone does not need naming. Any other hit in
 that commit still stops the release. A commit that is already

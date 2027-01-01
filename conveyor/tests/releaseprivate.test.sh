@@ -131,6 +131,39 @@ t_releditbeforevisibility() {
   [ "$(tail -n 1 "$R/docs/releases/1.1.0.md")" = "$edit" ] || fail "the edit saved while the visibility was asked is gone: $(cat "$R/docs/releases/1.1.0.md")"
 }
 
+# Samples in a test helper used to stop releases. A mixed commit must still expose product and message hits.
+t_reltestsamples() {
+  setup '[]'
+  # CamelCase words are samples, but an AWS key can be random even with no digits.
+  local at=@ home=/home sample key=AKIA words=FakeSecretForTestingOnly
+  sample="fixture${at}sample.invalid $home/invented/path ghp_$(printf '%036d' 7)"
+  mkdir -p "$R/tests/helpers" && echo 'privateword' > "$STUB/terms" \
+    && git -C "$R" tag samplebase \
+    && printf '%s\n' "$sample" "xoxb-1234567890-1234567890-$words" "sk-$words$words" > "$R/tests/helpers/data.js" \
+    && git -C "$R" add tests && git -C "$R" commit -qm samples \
+    && echo "$sample" >> "$R/tests/helpers/data.js" && echo "$sample" > "$R/app.js" \
+    && git -C "$R" add app.js tests && git -C "$R" commit -qm mixed \
+    && git -C "$R" commit -q --allow-empty -m "$sample" \
+    && printf '%s\n' privateword "$home/checkaccount/path" "writer${at}example.com" "${key}W7FCDX4RKM2LQ3VZ" "${key}QWRTYUPLKMJNHGFD" > "$R/live.test.js" \
+    && git -C "$R" add live.test.js && GIT_AUTHOR_EMAIL="writer${at}example.com" git -C "$R" commit -qm live \
+    || fail "could not make the test and product commits"
+  fx_in 'cd "$R" || exit 9
+    id() { if [ "$1" = -un ]; then echo checkaccount; else command id "$@"; fi; }
+    why=() allow=() passed=()
+    relprivacy "$(git rev-parse HEAD)" samplebase "$STUB/terms" samplebase
+    result=${why[*]}
+    echo "$result"
+    [[ $result != *"tests/helpers/data.js"* && $result != *"$(git rev-parse --short=12 HEAD~3)"* &&
+       $result == *"$(git rev-parse --short=12 HEAD~2) (app.js)"* &&
+       $result == *"$(git rev-parse --short=12 HEAD~1) (its message)"* &&
+       $result == *"$(git rev-parse --short=12 HEAD) (live.test.js)"* &&
+       $result == *"live.test.js:1: private term"* && $result == *"live.test.js:2: home path"* &&
+       $result == *"live.test.js:3: email"* && $result == *"live.test.js:4: token"* &&
+       $result == *"live.test.js:5: token"* &&
+       $result != *"checkaccount"* && $result != *"writer@"* ]]'
+  [ "$RC" = 0 ] || fail "sample refused, real hit missed or identity printed: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (#4603): release refused a public release for emails and private terms inside bundled third-party libraries.
 # With linguist-vendored set in the released commit's .gitattributes, email and private term hits in the vendored file
 # and the commit that added it (and its merge commit) are passed over, and the output reports the count and file name.
