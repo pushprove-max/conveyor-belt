@@ -395,6 +395,23 @@ for (const [name, command, want] of [
   });
 }
 
+// Bug it catches: the command's quoted path is split at its space, so the file it names is called an HTML file, or the file
+// whose name is only the part after the space is called the mockup.
+test("a file:// link to the mockup of a plan's command, with a space in its path, says HTML mockup", async () => {
+  const opts = { sessionId: 'ct-space' };
+  const command = 'research-file --plan reports/spec.md --mockup "reports/auth draft.html"';
+  const root = page.doc.body.appendChild(page.doc.createElement('div'));
+  root.append(
+    page.w.DASH_TERM_CHAT_RUN.renderToolGroup(page.doc, [{ id: 's1', kind: 'tool', stepKind: 'run', status: 'ok', label: command, output: PRINTED }], opts),
+    page.w.DASH_TERM_CHAT_MD.renderMarkdown(page.doc, '[the mockup](file:///work/web-app/reports/auth%20draft.html) and '
+      + '[a page](file:///work/web-app/reports/draft.html)', opts),
+  );
+  await settle();
+  const got = chips(root);
+  root.remove();
+  assert.deepEqual(got, ['the mockupSize not read · HTML mockup', 'a pageSize not read · HTML file']);
+});
+
 // Bug it catches: one form of a file link gets no button, or its button sends another path than its link opens.
 for (const [name, text, path] of [
   ['plain text with a line', `See ${SPEC}:12.`, SPEC],
