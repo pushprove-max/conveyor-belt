@@ -434,7 +434,7 @@ prompt_matches_clear() {
 
 write_state() {
   local state=$1 detail=${2:-} sid=${3:-} is_start=${4:-0} check_owner=${5:-0} note=${6:-} from_stop=${7:-0} transcript=${8:-} tmux_bin=${9:-}
-  local now owner='' cur_state='' cur_prompt='' cur_rev=0 next_rev=0 norm_prompt='' write_owner=0 done_at=''
+  local now owner='' cur_state='' cur_prompt='' cur_rev=0 next_rev=0 norm_prompt='' write_owner=0
   local prompt_op=''
   case $detail in
     permission | question | auth) ;;
@@ -495,7 +495,6 @@ write_state() {
   fi
   now=${EPOCHSECONDS:-$(date +%s 2>/dev/null)}
   [ -n "$now" ] || return 0
-  [ "$state" != done ] || done_at=$now
   if [ -n "$note" ]; then
     note=$(sanitize_note "$note")
     note=$(tmux_escape_semi "$note")
@@ -513,12 +512,19 @@ write_state() {
     set-option -p -t "$TMUX_PANE" @conveyor_agent_at "$now" \;
   )
   # done_at is the end of the turn just finished: idle keeps it, and a new turn or session empties it. last_done_at stays
-  # then too: the Board's unread mark needs it until the session is opened.
-  if [ "$state" != idle ] || [ "$is_start" = 1 ]; then
-    cmd+=( set-option -p -t "$TMUX_PANE" @conveyor_agent_done_at "$done_at" \; )
-  fi
+  # then too: the Board's unread mark needs it until the session is opened. A pane from before last_done_at has its end in
+  # done_at alone, so tmux copies it (-F) in the same call that empties it.
   if [ "$state" = done ]; then
-    cmd+=( set-option -p -t "$TMUX_PANE" @conveyor_agent_last_done_at "$done_at" \; )
+    cmd+=(
+      set-option -p -t "$TMUX_PANE" @conveyor_agent_done_at "$now" \;
+      set-option -p -t "$TMUX_PANE" @conveyor_agent_last_done_at "$now" \;
+    )
+  elif [ "$state" != idle ] || [ "$is_start" = 1 ]; then
+    cmd+=(
+      set-option -p -F -t "$TMUX_PANE" @conveyor_agent_last_done_at
+      '#{?@conveyor_agent_done_at,#{@conveyor_agent_done_at},#{@conveyor_agent_last_done_at}}' \;
+      set-option -p -t "$TMUX_PANE" @conveyor_agent_done_at '' \;
+    )
   fi
   cmd+=( set-option -p -t "$TMUX_PANE" @conveyor_agent_note "$note" )
   if [ "$write_owner" = 1 ]; then

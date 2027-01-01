@@ -236,6 +236,52 @@ t_termcmdsend() {
   trap - EXIT
 }
 
+# Bug it catches (#4762 E9): the hook before the update wrote only @conveyor_agent_done_at, so the first prompt that
+# `term send` gave Codex after the update erased the end of an unread turn, and the Board's unread mark went.
+t_termcmdsendunread() {
+  setup '[]'
+  local tcmd_d='' tcmd_sock='' out='' rc=0 pane='' prompt d=$T/$CASE
+  tcmd_start_tmux tcmd_d tcmd_sock
+  trap 'tcmd_stop_tmux "${tcmd_d:-}" "${tcmd_sock:-}"' EXIT
+  mkfifo "$d/hooked" || fail "mkfifo"
+  # stub: the real Codex needs an account. This one has its process name and calls the real hook for each prompt it reads.
+  cat > "$d/tui.sh" <<'EOF'
+export CONVEYOR_FOREMAN_SESSION_PID=$$
+while read -r text; do
+  jq -cn --arg cwd "$PWD" --arg text "$text" '{cwd:$cwd,session_id:"s-old",prompt:$text}' |
+    bash "$1" UserPromptSubmit >/dev/null 2>&1
+  echo "$text" > "$2"
+done
+EOF
+  pane=$(env -u TMUX tmux -N -S "$tcmd_sock" new-session -d -P -F '#{pane_id}' -s ct-old -x 80 -y 24 -c "$R" \
+    -e "CONVEYOR_TERM_SOCKET=$tcmd_sock" -e "CONVEYOR_FOREMAN_DIR=$d/foreman" \
+    "exec bash -c 'exec -a codex bash \"\$@\"' _ '$d/tui.sh' '$SRC/../hooks/codex-hook.sh' '$d/hooked'") || fail "new ct-old"
+  # All that the old hook left for a finished turn.
+  env -u TMUX tmux -N -S "$tcmd_sock" set-option -p -t "$pane" @conveyor_agent_state done \; \
+    set-option -p -t "$pane" @conveyor_agent_at 1700000000 \; \
+    set-option -p -t "$pane" @conveyor_agent_done_at 1700000000 \; \
+    set-option -p -t "$pane" @conveyor_agent_session s-old || fail "old hook options"
+
+  # The second prompt finds done_at empty, and must not erase the end that the first one saved.
+  for prompt in first second; do
+    out=$(tcmd_run "$tcmd_sock" send ct-old --text "$prompt" --enter 2>&1); rc=$?
+    [ "$rc" = 0 ] || fail "term send $prompt failed (rc=$rc): $out"
+    out=$(timeout "$(loadlimit 20)" cat "$d/hooked") && [ "$out" = "$prompt" ] || fail "Codex hook did not end for the $prompt prompt: $out"
+    # The read that the Board and `term list` share.
+    out=$(CONVEYOR_TERM_SOCKET=$tcmd_sock python3 -B -c '
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import dashboard_term_state as s
+row, = s._cli_batch_sessions(sys.argv[1] + "/dashboard_term_service.sh", time.monotonic() + 20)
+print(row.get("agentState"), s._term_iso_epoch(row.get("agentDoneAt")), row.get("agentLaterTurn"))
+' "$SRC/../.claude/scripts" 2>&1)
+    [ "$out" = "working 1700000000 True" ] || fail "the $prompt prompt lost the end of the unread turn: $out"
+  done
+
+  tcmd_stop_tmux "$tcmd_d" "$tcmd_sock"
+  trap - EXIT
+}
+
 # Bug it catches: `term wait` failed to exit 0 on matching state, did not exit 124 on timeout, hung instead of
 # failing when a session died/disappeared while waiting for a live state, or missed dead sessions on --for exit.
 t_termcmdwait() {

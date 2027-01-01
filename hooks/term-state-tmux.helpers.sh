@@ -43,6 +43,8 @@ while [ $# -gt 0 ]; do
   if [ "$1" = set-option ]; then
     shift
     [ "${1:-}" = -p ] && shift
+    expand=0
+    [ "${1:-}" = -F ] && { expand=1; shift; }
     if [ "${1:-}" = -u ]; then
       shift 3
       rm -f "$state_dir/$1"
@@ -51,6 +53,14 @@ while [ $# -gt 0 ]; do
       shift 2
       opt=$1 val=$2
       shift 2
+      if [ "$expand" = 1 ]; then
+        # The one format shape the hook uses: the first option if it is set, else the second.
+        [[ $val =~ ^'#{?'(@[a-z_]+)',#{'(@[a-z_]+)'},#{'(@[a-z_]+)'}}'$ ]] ||
+          { echo "tmux stub: unknown format $val" >&2; exit 1; }
+        src=${BASH_REMATCH[3]}
+        [ -z "$(cat "$state_dir/${BASH_REMATCH[1]}" 2>/dev/null)" ] || src=${BASH_REMATCH[2]}
+        val=$(cat "$state_dir/$src" 2>/dev/null) || val=''
+      fi
       printf '%s\n' "$val" > "$state_dir/$opt"
     fi
   else

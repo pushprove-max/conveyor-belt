@@ -279,7 +279,7 @@ eq "$(opt_get @conveyor_agent_done_at)" "1700000000" "idle_prompt after a finish
 last_done=$(opt_get @conveyor_agent_last_done_at)
 [[ $last_done =~ ^[0-9]{10,}$ ]] || fail "Stop after working missing @conveyor_agent_last_done_at"
 for event in UserPromptSubmit SessionStart; do
-  printf '1700000000\n' > "$T/opts/@conveyor_agent_done_at"
+  printf '%s\n' "$last_done" > "$T/opts/@conveyor_agent_done_at"
   CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
     bash "$script" claude "$event" <<<'{"session_id":"s-done"}'
   eq "$(opt_get @conveyor_agent_done_at)" "" "$event empties the end of the turn just finished"
