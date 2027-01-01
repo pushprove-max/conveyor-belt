@@ -6,16 +6,19 @@ import re
 import time
 from collections import deque
 
+from dashboard_server_term_chat_codex import codex_answer_focused
 from dashboard_term_state import (
     _AGENTS,
     _PERMISSION,
     _PROMPT,
+    _UNSAFE_TEXT_RE,
     TERM_QUIET_PANE_SEC,
     _sanitize_agent_text,
     _term_epoch,
     _term_permission_output,
 )
 
+TERM_PANE_ID_RE = re.compile(r'^%[0-9]+$')
 TERM_CHAT_PROMPT_ID_RE = re.compile(r'^[A-Za-z0-9._:-]{1,128}$')
 TERM_CHAT_CHOICE_ID_RE = re.compile(r'^[A-Za-z0-9._:-]{1,64}$')
 TERM_CHAT_PROMPT_MAX_BYTES = 16384
@@ -41,6 +44,76 @@ _CODEX_FOOTER_RE = re.compile(r'^(?:Press enter to confirm|Esc to cancel|Use arr
 _ALLOW_SESSION_RE = re.compile(r"\b(?:session|always|don'?t\s+ask|remember)\b", re.IGNORECASE)
 _ALLOW_ONCE_RE = re.compile(r'\b(?:yes|allow|approve|proceed|accept)\b', re.IGNORECASE)
 _DENY_LABEL_RE = re.compile(r'^\s*(?:no\b|deny\b|reject\b|cancel\b|decline\b)', re.IGNORECASE)
+
+
+def _parse_reply_choices_and_text(raw_choices, raw_text):
+    if not isinstance(raw_choices, list) or len(raw_choices) > TERM_CHAT_PROMPT_CHOICES_MAX:
+        return None
+    choices = []
+    seen = set()
+    for cid in raw_choices:
+        if not (isinstance(cid, str) and TERM_CHAT_CHOICE_ID_RE.fullmatch(cid)) or cid in seen:
+            return None
+        seen.add(cid)
+        choices.append(cid)
+    if not isinstance(raw_text, str):
+        return None
+    if raw_text and (len(raw_text.encode('utf-8')) > TERM_CHAT_PROMPT_TEXT_MAX_BYTES or _UNSAFE_TEXT_RE.search(raw_text)):
+        return None
+    return choices, raw_text.strip()
+
+
+def _parse_reply_body(body):
+    """Strict semantic allowlist parser for POST /api/terms/<id>/chat/reply (rejects raw keys)."""
+    if not isinstance(body, dict):
+        return None
+    if not (set(body) <= {'promptId', 'rev', 'action', 'choices', 'text', 'answers', 'paneId'}):
+        return None
+    prompt_id = body.get('promptId')
+    rev = body.get('rev')
+    action = body.get('action')
+    if not (isinstance(prompt_id, str) and TERM_CHAT_PROMPT_ID_RE.fullmatch(prompt_id)):
+        return None
+    if type(rev) is not int or rev < 1:
+        return None
+    if not (isinstance(action, str) and action in TERM_CHAT_PROMPT_ACTIONS):
+        return None
+    has_answers = 'answers' in body
+    if has_answers and ('choices' in body or 'text' in body):
+        return None
+    answers = None
+    choices = []
+    text = ''
+    if has_answers:
+        raw_answers = body.get('answers')
+        if not isinstance(raw_answers, list) or not (1 <= len(raw_answers) <= TERM_CHAT_PROMPT_QUESTIONS_MAX):
+            return None
+        answers = []
+        for item in raw_answers:
+            if not isinstance(item, dict) or not (set(item) <= {'choices', 'text'}):
+                return None
+            parsed_item = _parse_reply_choices_and_text(item.get('choices', []), item.get('text', ''))
+            if parsed_item is None:
+                return None
+            ic, it = parsed_item
+            answers.append({'choices': ic, 'text': it})
+    else:
+        parsed_ct = _parse_reply_choices_and_text(body.get('choices', []), body.get('text', ''))
+        if parsed_ct is None:
+            return None
+        choices, text = parsed_ct
+    pane_id = body.get('paneId')
+    if pane_id is not None and not (isinstance(pane_id, str) and TERM_PANE_ID_RE.fullmatch(pane_id)):
+        return None
+    return {
+        'promptId': prompt_id,
+        'rev': rev,
+        'action': action,
+        'choices': choices,
+        'text': text,
+        'answers': answers,
+        'paneId': pane_id,
+    }
 
 
 def parse_prompt_meta(line):
@@ -261,6 +334,38 @@ def _extract_codex_choices(lines):
     return [c for _, c in chosen], {i for i, _ in chosen}
 
 
+def codex_question_prompt(call):
+    """Convert both Codex question formats without dropping rows that count toward Down."""
+    pid = hashlib.sha256(json.dumps(call, sort_keys=True).encode()).hexdigest()
+    base = {'id': 'codex:q:' + pid, 'rev': 1, 'cli': 'codex', 'kind': 'question', 'choices': []}
+    raw = call.get('questions')
+    if not isinstance(raw, list) or not 1 <= len(raw) <= TERM_CHAT_PROMPT_QUESTIONS_MAX:
+        return normalize_prompt(base)
+    questions = []
+    for q in raw:
+        if not isinstance(q, dict):
+            return normalize_prompt(base)
+        body = q.get('title') or q.get('question')
+        options = q.get('options')
+        if (not _sanitize_agent_text(body) or q.get('multiSelect') or q.get('multiple') or q.get('is_multi_select')
+                or not isinstance(options, list) or not 1 <= len(options) <= TERM_CHAT_PROMPT_CHOICES_MAX):
+            return normalize_prompt(base)
+        choices = []
+        for i, opt in enumerate(options, 1):
+            if isinstance(opt, str):
+                opt = {'label': opt}
+            if not isinstance(opt, dict) or not _sanitize_agent_text(opt.get('label')):
+                return normalize_prompt(base)
+            choices.append({'id': str(i), 'label': opt['label'], 'description': opt.get('description', '')})
+        questions.append({'header': q.get('header', ''), 'body': body, 'choices': choices,
+                          'multiSelect': False, 'allowOther': True})
+    if len(questions) == 1:
+        base.update(questions[0])
+    else:
+        base['questions'] = questions
+    return normalize_prompt(base)
+
+
 def extract_codex_prompt(screen, prompt_rev=0):
     """Extract a canonical Codex approval prompt from a quiet pane screen, or None if not recognized."""
     if not isinstance(screen, str) or not screen:
@@ -453,6 +558,38 @@ def _submit_answers_screen_match(screen):
     return 'Submit answers' in _collapse_ws(screen)
 
 
+def _question_page(cli, q, idx, total):
+    label, matches = _question_screen_matcher(q)
+    if cli == 'antigravity':
+        marker = f'Question {idx + 1}/{total}:'
+        return marker, lambda screen: marker in screen and matches(screen.rsplit(marker, 1)[1])
+    if cli == 'opencode':
+        def selected_tab(screen):
+            page = screen.rsplit('Questions', 1)[-1]
+            return '↑↓' in page and matches(page.partition('Submit')[2])
+
+        return label, selected_tab
+    if cli == 'codex':
+        left = total - idx
+
+        def focused(screen):
+            page = screen.rsplit('Queued follow-up inputs', 1)[-1]
+            if not codex_answer_focused(page):
+                return False
+            title, cursor, _ = page.rpartition('› 1.')
+            counts = re.split(r'(?m)^\s*(\d+ of \d+)\s*$', title)
+            count = counts[-2] if len(counts) > 1 else ''
+            return bool(cursor and count == (f'1 of {left}' if left > 1 else '') and matches(counts[-1]))
+
+        return label, focused
+    return label, matches
+
+
+def _opencode_submit(screen):
+    page = screen.rsplit('Questions', 1)[-1]
+    return 'Submit' in page and 'enter submit' in page and '↑↓' not in page
+
+
 def _validate_question_answer(q, selected, text):
     choices = q['choices']
     multi = q['multiSelect']
@@ -479,44 +616,75 @@ def _plan_question_reply(prompt, action, selected, text):
     multi = prompt['multiSelect']
     allow_other = prompt['allowOther']
     idxs = _validate_question_answer(prompt, selected, text)
+    cli = prompt.get('cli')
+    if cli in ('antigravity', 'opencode'):
+        specs = []
+        pos = 1
+        for idx in sorted(idxs):
+            specs.extend([('named', 'Down')] * (idx - pos))
+            if multi:
+                specs.append(('named', 'Space' if cli == 'antigravity' else 'Enter'))
+            pos = idx
+        if text:
+            specs.extend([('named', 'Down')] * (len(choices) + 1 - pos))
+            specs.extend([('named', 'Enter'), ('lit', text), ('named', 'Enter')])
+        if multi and cli == 'opencode':
+            specs.append(('named', 'Tab'))
+        elif not text:
+            specs.append(('named', 'Enter'))
+        return specs, [v for _, v in specs]
+    if cli != 'claude' and (cli != 'codex' or multi):
+        raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
     if not multi:
         if text:
             specs = [('named', 'Down')] * len(choices) + [('lit', text), ('named', 'Enter')]
             return specs, [v for _, v in specs]
         specs = [('named', 'Down')] * (idxs[0] - 1) + [('named', 'Enter')]
         return specs, [v for _, v in specs]
-    if prompt.get('cli') == 'claude':
-        if len(choices) > 9:
-            raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
-        specs = [('lit', str(i)) for i in sorted(idxs)]
-        if text:
-            specs.extend([('named', 'Down')] * len(choices))
-            specs.append(('lit', text))
-            specs.append(('named', 'Down'))
-        else:
-            specs.extend([('named', 'Down')] * (len(choices) + (1 if allow_other else 0)))
-        specs.append(('named', 'Enter'))
-        return specs, [v for _, v in specs]
-    specs = []
-    pos = 1
-    for idx in sorted(idxs):
-        specs.extend([('named', 'Down')] * (idx - pos))
-        specs.append(('named', 'Space'))
-        pos = idx
+    if len(choices) > 9:
+        raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+    specs = [('lit', str(i)) for i in sorted(idxs)]
     if text:
-        specs.extend([('named', 'Down')] * ((len(choices) + 1) - pos))
+        specs.extend([('named', 'Down')] * len(choices))
         specs.append(('lit', text))
+        specs.append(('named', 'Down'))
+    else:
+        specs.extend([('named', 'Down')] * (len(choices) + (1 if allow_other else 0)))
     specs.append(('named', 'Enter'))
     return specs, [v for _, v in specs]
 
 
-def _plan_claude_multi_question_steps(prompt, action, answers):
+def _answer_steps(cli, q, specs, text, idx, total):
+    expect = _question_page(cli, q, idx, total) if total > 1 or cli == 'codex' else None
+    steps = []
+    if text and cli == 'codex':
+        # Codex groups an immediate Enter with pasted text and leaves the question open.
+        steps.append((specs[:-1], expect))
+        row = f'› {len(q["choices"]) + 1}. {_collapse_ws(text)}'
+        expect = ('Other', lambda s: codex_answer_focused(s) and row in _collapse_ws(s))
+        specs = specs[-1:]
+    if text and cli in ('opencode', 'antigravity'):
+        start = specs.index(('lit', text))
+        steps.append((specs[:start], expect))
+        specs = specs[start:]
+        if cli == 'antigravity':
+            expect = ('Your answer:', lambda s: 'Your answer:' in s)
+        else:
+            expect = ('answer field', lambda s: 'esc close' in s and 'enter' in s)
+    steps.append((specs, expect))
+    if cli == 'opencode' and idx + 1 == total and (total > 1 or q['multiSelect']):
+        steps.append(([('named', 'Enter')], ('Submit', _opencode_submit)))
+    return steps
+
+
+def _plan_multi_question_steps(prompt, action, answers):
     if action in ('cancel', 'deny'):
         return [([('named', 'Escape')], None)]
     if action != 'submit':
         raise PromptReplyError('unsupported question action', status=400, reason='bad-body')
     questions = prompt.get('questions')
-    if (prompt.get('cli') != 'claude' or not isinstance(questions, list)
+    cli = prompt.get('cli')
+    if (cli not in ('claude', 'opencode', 'antigravity', 'codex') or not isinstance(questions, list)
             or not (2 <= len(questions) <= TERM_CHAT_PROMPT_QUESTIONS_MAX)):
         raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
     for q in questions:
@@ -524,7 +692,7 @@ def _plan_claude_multi_question_steps(prompt, action, answers):
         if not choices:
             raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
         max_choices = 8 if q.get('allowOther') else 9
-        if len(choices) > max_choices:
+        if cli == 'claude' and len(choices) > max_choices:
             raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
     if not isinstance(answers, list) or len(answers) != len(questions):
         raise PromptReplyError('answer count does not match question count', status=400, reason='bad-body')
@@ -534,6 +702,10 @@ def _plan_claude_multi_question_steps(prompt, action, answers):
             raise PromptReplyError('invalid answer entry', status=400, reason='bad-body')
         selected = list(ans.get('choices') or ())
         text = ans.get('text') or ''
+        if cli != 'claude':
+            specs, _ = _plan_question_reply(dict(q, cli=cli), action, selected, text)
+            steps.extend(_answer_steps(cli, q, specs, text, idx, len(questions)))
+            continue
         idxs = _validate_question_answer(q, selected, text)
         n = len(q['choices'])
         if not q['multiSelect']:
@@ -546,7 +718,8 @@ def _plan_claude_multi_question_steps(prompt, action, answers):
                 specs.append(('named', 'Right'))
         expect = None if idx == 0 else _question_screen_matcher(q)
         steps.append((specs, expect))
-    steps.append(([('lit', '1')], ('Submit answers', _submit_answers_screen_match)))
+    if cli == 'claude':
+        steps.append(([('lit', '1')], ('Submit answers', _submit_answers_screen_match)))
     return steps
 
 
@@ -554,6 +727,8 @@ def plan_prompt_steps(prompt, *, action, choices=(), text='', answers=None):
     """Map a semantic Chat reply action to screen-verified keystroke steps, or raise PromptReplyError."""
     if not isinstance(prompt, dict):
         raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+    if prompt.get('cli') == 'codex' and prompt.get('kind') == 'question' and action != 'submit':
+        raise PromptReplyError('skip this question in Terminal', status=409, reason='ambiguous-prompt')
     if 'questions' in prompt:
         if action not in TERM_CHAT_PROMPT_ACTIONS:
             raise PromptReplyError('unsupported reply action', status=400, reason='bad-body')
@@ -561,10 +736,12 @@ def plan_prompt_steps(prompt, *, action, choices=(), text='', answers=None):
             raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
         if action == 'submit' and answers is None:
             raise PromptReplyError('answers list is required for multi-question prompts', status=400, reason='bad-body')
-        return _plan_claude_multi_question_steps(prompt, action, answers)
+        return _plan_multi_question_steps(prompt, action, answers)
     if answers is not None:
         raise PromptReplyError('answers list is only valid for multi-question prompts', status=400, reason='bad-body')
     specs, _ = plan_prompt_reply(prompt, action=action, choices=choices, text=text)
+    if prompt['kind'] == 'question' and action == 'submit':
+        return _answer_steps(prompt['cli'], prompt, specs, text, 0, 1)
     return [(specs, None)]
 
 

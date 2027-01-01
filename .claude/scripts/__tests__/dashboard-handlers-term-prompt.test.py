@@ -306,13 +306,14 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
         agy_multi = dict(q_multi, cli='antigravity')
         self.assertEqual(tp.plan_prompt_reply(agy_multi, action='submit', choices=['2'], text='C')[0],
                          [('named', 'Down'), ('named', 'Space'), ('named', 'Down'),
-                          ('lit', 'C'), ('named', 'Enter')])
+                          ('named', 'Enter'), ('lit', 'C'), ('named', 'Enter')])
 
         q_single = dict(q_multi, cli='antigravity', multiSelect=False)
         self.assertEqual(tp.plan_prompt_reply(q_single, action='submit', choices=['2'])[0],
                          [('named', 'Down'), ('named', 'Enter')])
         self.assertEqual(tp.plan_prompt_reply(q_single, action='submit', text='Custom')[0],
-                         [('named', 'Down'), ('named', 'Down'), ('lit', 'Custom'), ('named', 'Enter')])
+                         [('named', 'Down'), ('named', 'Down'), ('named', 'Enter'),
+                          ('lit', 'Custom'), ('named', 'Enter')])
 
         ambiguous = _prompt('claude-perm-1', 1, 'permission', 'claude', title='Permission', choices=[])
         with self.assertRaises(tp.PromptReplyError) as ctx:
@@ -489,6 +490,58 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
         ))
         self.assertEqual(perm['body'], 'a b')
 
+    def test_codex_async_acceptance_is_pending_and_stalled_answers_never_replay(self):
+        import os
+
+        import dashboard_server_term_chat_io as io
+        _, jar = dh.login()
+        self.addCleanup(io._CHAT_IO_STATES.clear)
+        path = self.tmp / 'sessions' / 'rollout.jsonl'
+        path.parent.mkdir()
+        qs = [{'title': title, 'options': ['A', 'B']} for title in ('Scope?', 'Colors?', 'Tags?')]
+        records = [
+            {'type': 'function_call', 'name': 'request_user_input_async', 'call_id': 'q1',
+             'arguments': json.dumps({'questions': qs})},
+            {'type': 'function_call_output', 'call_id': 'q1', 'output': '{"accepted":true}'},
+        ]
+        path.write_text(''.join(json.dumps({'type': 'response_item', 'payload': p}) + '\n' for p in records))
+        screen = 'Queued follow-up inputs\n? 3 questions\nshift+← to answer'
+        keys = []
+
+        def tmux(*args, stdin=None):
+            nonlocal screen
+            if args[0] == 'display-message':
+                line = _meta_out(cli='codex', cmd='codex', state='working', detail='', active='0')
+                if 'pane_pid' in args[4]:
+                    line = line.replace('0\nworking', '0\t\tcodex\t100\nworking')
+                return _ok_tmux(line.replace('/tmp/t.jsonl', str(path)))
+            if args[0] == 'capture-pane':
+                if keys == ['S-Left']:
+                    screen = '1 of 3\nScope?\n› 1. A\n2. B\n3. Other\nenter submit   ^] skip   shift+→ main prompt'
+                if keys and keys[-1] == 'Enter':
+                    return subprocess.CompletedProcess(args, 1, '', 'capture failed')
+                return _ok_tmux(screen)
+            if args[0] == 'send-keys':
+                keys.append(args[-1])
+            return _ok_tmux('')
+
+        url = '/api/terms/ct-cx/chat'
+        with mock.patch.dict(os.environ, CODEX_HOME=str(self.tmp)), mock.patch.object(ds, 'term_tmux_run', tmux):
+            page = dh.get(url, jar).json()
+            prompt = page['prompt']
+            self.assertEqual([q['body'] for q in prompt['questions']], [q['title'] for q in qs])
+            self.assertEqual(prompt['questions'][0]['choices'][1]['label'], 'B')
+            reply = {'promptId': prompt['id'], 'paneId': '%1', 'rev': prompt['rev'], 'action': 'submit',
+                     'answers': [{'choices': ['2']}, {'text': 'custom'}, {'choices': ['1']}]}
+            for _ in range(2):
+                result = dh.post(url + '/reply', reply, jar)
+                self.assertEqual(result.status, 409)
+                self.assertIn('already received answer 1', result.text)
+            self.assertEqual(keys, ['S-Left', 'Down', 'Enter'])
+            keys.clear()
+            screen = 'Ask Codex to do anything'
+            self.assertIsNone(dh.get(url, jar).json()['prompt'])
+
     def test_claude_multi_question_reply_steps_validation_screen_wait_and_remote(self):
         # Bug (#4698): multi-question AskUserQuestion calls must validate all questions before sending
         # any key, send Claude Code 2.1.358 keys per question while verifying each next screen and
@@ -541,6 +594,20 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
 
         # 3-question HTTP round trip: refusal before any key, screen mismatch stops cleanly, success consumes.
         mq3 = dict(mq, id='claude:tu-m3:12345678', rev=1, questions=mq['questions'][:3])
+
+        # Other CLIs must keep every choice and open the write-in field before sending text.
+        answers = [{'choices': ['2']}, {'choices': ['1', '2']}, {'text': 'hi'}]
+        agy = tp.plan_prompt_steps(dict(mq3, cli='antigravity'), action='submit', answers=answers)
+        self.assertEqual([[v for _, v in keys] for keys, _ in agy], [
+            ['Down', 'Enter'], ['Space', 'Down', 'Space', 'Enter'], ['Down', 'Down', 'Enter'], ['hi', 'Enter']])
+        self.assertTrue(agy[1][1][1]('Question 2/3: Pick colors?'))
+        self.assertFalse(agy[1][1][1]('Question 1/3: Pick colors?'))
+        oc = tp.plan_prompt_steps(dict(mq3, cli='opencode'), action='submit', answers=answers)
+        self.assertEqual([[v for _, v in keys] for keys, _ in oc], [
+            ['Down', 'Enter'], ['Enter', 'Down', 'Enter', 'Tab'], ['Down', 'Down', 'Enter'],
+            ['hi', 'Enter'], ['Enter']])
+        self.assertFalse(oc[-1][1][1]('Scope Colors Extra Submit\n↑↓ select enter submit'))
+        self.assertTrue(oc[-1][1][1]('Scope Colors Extra Submit\nExtra: hi\nenter submit esc dismiss'))
 
         def pane_pair(prompt_obj, pane='%7'):
             line1 = f'{pane}\tlane-fast\trepo\tclaude\ts1\t/tmp/t.jsonl\t\t\t\t/tmp/repo\t0\tmax\tclaude\t100'

@@ -715,14 +715,16 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
   **Other** field with **Submit answer**; on desktop, keys `1`–`9` select an option while the composer is empty and
-  focus is not in another input field. When Claude asks two to four questions in one call, the card shows one question
-  at a time with its place in the heading (such as `2 of 3 · Colors`), **Back** after the first question, **Next**
+  focus is not in another input field. When Claude, Antigravity, Codex or OpenCode asks two to four questions
+  in one call, the card shows one question at a time with its place in the heading (such as `2 of 3 · Colors`),
+  **Back** after the first question, **Next**
   until the last question, and **Submit answer** on the last question. Choosing an option does not advance the card on
   its own, **Next** stays off until the question has an answer, and all chosen answers stay when you move back, when
   the page redraws, or when you switch tabs while the same prompt stays open. Nothing goes to the terminal until
-  **Submit answer**, which sends all answers in one request. Before each next question's keys and before the final
-  submit key, the server waits for that page in the terminal; if the expected page does not show, it sends no more
-  keys, leaves the prompt open, and the card stays with your answers and the error. Question text and option
+  **Submit answer**. Chat waits for each new question and for the confirmation page if the CLI has one.
+  If the page does not appear, Chat stops and keeps your answers on the card with the error. Codex takes one answer
+  at a time. Chat waits for the question to have focus before it sends an answer. If it stops partway through,
+  the card tells you which answers Codex received. Select **Answer in Terminal** to finish. Question text and option
   descriptions show line breaks, Markdown, and clickable `http(s):` links that open in the page panel or a new tab by
   the same link rules; opening a link in an option description does not select the option. A numbered list keeps the
   number that it starts with. If a card is taller than the space it has, the messages above it give way first, and then

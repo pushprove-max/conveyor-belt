@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bootTerminalPage, jsonResp } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, cycleChat, jsonResp } from './dashboard-view.terminal-helpers.mjs';
 import { settle } from './dashboard-view.helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -356,13 +356,6 @@ test('late prompt reply after replacement prompt leaves newer prompt visible and
       w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
     },
   });
-  const cycleChat = async () => {
-    page.doc.querySelector('#view-toggle button[data-view-mode="terminal"]').click();
-    await settle();
-    page.doc.querySelector('#view-toggle button[data-view-mode="chat"]').click();
-    await settle();
-    await settle();
-  };
   try {
     await openChat(page, 'ct-r');
     const dock = page.doc.querySelector('.chat-prompt-dock');
@@ -373,7 +366,7 @@ test('late prompt reply after replacement prompt leaves newer prompt visible and
     await settle();
     assert.equal(deferreds.length, 1);
     prompt = perm('claude:p2', 2, 'Second');
-    await cycleChat();
+    await cycleChat(page);
     assert.equal(dock.querySelector('.chat-prompt-title').textContent, '⚠ Permission requested · Second');
     const fetchesBeforeLateOk = chatFetches;
     deferreds[0].resolve(jsonResp({ ok: true, consumed: true }));
@@ -389,7 +382,7 @@ test('late prompt reply after replacement prompt leaves newer prompt visible and
     await settle();
     assert.equal(deferreds.length, 2);
     prompt = perm('claude:p3', 3, 'Third');
-    await cycleChat();
+    await cycleChat(page);
     assert.equal(dock.querySelector('.chat-prompt-title').textContent, '⚠ Permission requested · Third');
     const fetchesBeforeLate409 = chatFetches;
     deferreds[1].resolve(new Response('prompt changed or is no longer active', { status: 409 }));
@@ -401,7 +394,7 @@ test('late prompt reply after replacement prompt leaves newer prompt visible and
     assert.equal(chatFetches, fetchesBeforeLate409, 'late 409 reply must not trigger an extra poll');
 
     // Subsequent poll returning the same p3:3 keeps the error hidden.
-    await cycleChat();
+    await cycleChat(page);
     assert.equal(dock.querySelector('.chat-prompt-err').hidden, true);
   } finally {
     page.close();
@@ -763,6 +756,10 @@ test('multi-question card steps with Back/Next, preserves answers, submits once,
     }
     if (String(url).endsWith('/chat/reply') && opts?.method === 'POST') {
       replies.push(JSON.parse(opts.body));
+      if (curPrompt?.cli === 'codex') {
+        curPrompt = null;
+        return new Response('Codex already received answer 1. Question 2 did not appear.', { status: 409 });
+      }
       if (failNext) {
         failNext = false;
         return new Response('expected screen "Pick colors" did not appear', { status: 409 });
@@ -867,6 +864,25 @@ test('multi-question card steps with Back/Next, preserves answers, submits once,
     await settle();
     assert.equal(replies.length, 2);
     assert.equal(dock.hidden, true);
+
+    // After a partial Codex reply, a null poll after Back must keep the error and both drafts.
+    curPrompt = { ...prompt, cli: 'codex', id: 'codex:ask', questions: [prompt.questions[0], prompt.questions[2]] };
+    await cycleChat(page);
+    dock.querySelector('.chat-prompt-opt-hit').click();
+    dock.querySelector('.chat-prompt-next').click();
+    dock.querySelector('.chat-prompt-opt-hit').click();
+    dock.querySelector('.chat-prompt-submit').click();
+    await settle();
+    dock.querySelector('.chat-prompt-back').click();
+    await cycleChat(page);
+    assert.ok(dock.querySelector('.chat-prompt-opt.sel'));
+    dock.querySelector('.chat-prompt-opt-hit').click();
+    dock.querySelector('.chat-prompt-next').click();
+    assert.ok(dock.querySelector('.chat-prompt-opt.sel'));
+    const draft = dock.querySelector('.chat-prompt-other');
+    draft.value = 'later';
+    draft.dispatchEvent(new page.w.Event('input', { bubbles: true }));
+    assert.match(dock.querySelector('.chat-prompt-err').textContent, /already received answer 1/);
   } finally {
     page.close();
   }

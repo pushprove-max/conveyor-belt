@@ -212,6 +212,14 @@ export function makePacket(seq, w = 1280, h = 800, targetId = undefined, pageSca
   return out.buffer;
 }
 
+export async function cycleChat(page) {
+  page.doc.querySelector('#view-toggle button[data-view-mode="terminal"]').click();
+  await settle();
+  page.doc.querySelector('#view-toggle button[data-view-mode="chat"]').click();
+  await settle();
+  await settle();
+}
+
 export function jsonResp(body, status = 200) {
   return {
     ok: status >= 200 && status < 300,

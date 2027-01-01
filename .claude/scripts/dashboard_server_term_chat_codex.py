@@ -43,6 +43,53 @@ from dashboard_server_term_chat_step import (
 )
 
 _TURN_END_EVENTS = frozenset({'task_complete', 'turn_complete', 'turn_aborted'})
+_INPUT_TOOLS = ('request_user_input_async', 'request_user_input')
+
+
+def codex_needs_focus(screen):
+    footer = '\n'.join([line for line in (screen or '').splitlines() if line.strip()][-12:])
+    return bool(re.search(r'(?im)^\s*shift\+(?:←|left)\s+to answer\s*$', footer))
+
+
+def codex_answer_focused(screen):
+    return bool(re.search(r'(?i)^\s*enter submit\b.*\bmain prompt\b', screen.rstrip().split('\n')[-1]))
+
+
+def codex_question_visible(screen):
+    # The call can stay accepted in the rollout after the user skips it in Term.
+    return bool(screen) and (codex_needs_focus(screen) or codex_answer_focused(screen))
+
+
+def open_codex_question(read_before, end):
+    """Read back from the live end, even on an empty incremental poll. Async acceptance is not an answer."""
+    closed = set()
+    while end:
+        records, _, _, end = read_before(end, 32)
+        for offset, raw in reversed(records):
+            try:
+                rec = json.loads(raw)
+            except ValueError as exc:
+                raise ValueError(f'Cannot read the Codex question at byte {offset}: {exc}') from exc
+            p = rec.get('payload') if isinstance(rec, dict) else None
+            if not isinstance(p, dict):
+                continue
+            kind = p.get('type')
+            if rec.get('type') == 'event_msg' and kind in (*_TURN_END_EVENTS, 'task_started'):
+                return None
+            cid = p.get('call_id')
+            if rec.get('type') != 'response_item' or not isinstance(cid, str) or not cid:
+                continue
+            if kind == 'function_call_output':
+                if (_as_input_obj(p.get('output')) or {}).get('accepted') is not True:
+                    closed.add(cid)
+            elif kind == 'function_call' and p.get('name') in _INPUT_TOOLS:
+                if cid in closed:
+                    return None
+                args = _as_input_obj(p.get('arguments')) or {}
+                return {'id': cid, 'questions': args.get('questions')}
+    return None
+
+
 _CODEX_EXEC_TOOLS = frozenset({'exec', 'exec_command', 'shell'})
 _CODEX_IMAGE_TAG_RE = re.compile(
     r'(<image\b(?=[^>]*\b(?:name|path)\s*=)(?:[^>]*?\bpath\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s/>]+)))?[^>]*>)'
@@ -400,7 +447,7 @@ def _normalize_codex(records, oversized, expected_sid=None, *, file_id='', max_m
                 call_id = payload.get('call_id') or f'call-{start}'
                 name = payload.get('name') or ''
                 tin = payload.get('arguments') if ptype == 'function_call' else payload.get('input')
-                if name in ('request_user_input', 'ask_question', 'ask'):
+                if name in (*_INPUT_TOOLS, 'ask_question', 'ask'):
                     qtext = extract_question_text(tin) or str(tin or '')
                     events.append(_prompt_ev(call_id, ts, name, qtext, input=_as_input_obj(tin) or tin))
                 elif name == 'wait':

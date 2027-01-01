@@ -250,7 +250,13 @@ eq "$(opt_get @conveyor_agent_prompt)" "$qp2" "late PostToolUse q1 preserved q2"
 run_agy PostToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q2",args:{questions:[]}},toolResponse:"A"}')" >/dev/null
 eq "$(opt_get @conveyor_agent_prompt)" "" "matching PostToolUse q2 cleared prompt"
 eq "$(opt_get @conveyor_agent_prompt_rev)" "2" "rev stayed monotonic after clear"
-run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q3",args:{questions:[{question:"Continue?",options:["Go"]}]}}}')" >/dev/null
+run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q3",args:{questions:[
+  {question:"Continue?",options:["Go"]}, {question:"Which?",options:["A","B"],is_multi_select:true},
+  {question:"When?",options:["Now","Later"]}]}}}')" >/dev/null
+qp3=$(opt_get @conveyor_agent_prompt)
+jq -e '(.questions | length) == 3 and .questions[0].choices[0].label == "Go" and
+  .questions[1].multiSelect and .questions[2].choices[1].label == "Later"' <<<"$qp3" >/dev/null ||
+  fail "Antigravity lost choices in a three-question call: $qp3"
 run_agy PreInvocation "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",invocationNum:0,lastUserInput:"stop"}')" >/dev/null
 eq "$(opt_get @conveyor_agent_prompt)" "" "PreInvocation(0) cleared prompt"
 run_agy PreToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"agy-p",cwd:$d,transcriptPath:"",toolCall:{name:"ask_question",id:"q4",args:{questions:[{question:"Retry?",options:["Go"]}]}}}')" >/dev/null
