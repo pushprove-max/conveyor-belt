@@ -125,7 +125,7 @@
   }
 
   function isRailSheetViewport(width) {
-    return Number(width) <= RAIL_SHEET_MAX_WIDTH;
+    return Number(width) <= RAIL_SHEET_MAX_WIDTH || isCoarsePointer(window);
   }
 
   function isPhoneViewport(width) {
@@ -623,7 +623,11 @@
     if (typeof window.matchMedia === 'function') {
       const mq = window.matchMedia('(pointer: coarse)');
       if (mq && typeof mq.addEventListener === 'function') {
-        const onPointerChange = () => syncTouchBar(ctx);
+        const onPointerChange = () => {
+          ctx.actions.syncViewportLayout();
+          ctx.actions.renderChrome();
+          ctx.actions.fitVisibleEntries();
+        };
         mq.addEventListener('change', onPointerChange);
         window.addEventListener('pagehide', () => mq.removeEventListener('change', onPointerChange), { once: true });
       }

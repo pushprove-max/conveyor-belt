@@ -176,6 +176,16 @@
     }
   }
 
+  function syncTabTitle(el, session) {
+    const sel = el.matches('.gtab') ? el.querySelector('.gtab-sel') : null;
+    if (!sel) return;
+    const name = session.label || session.id;
+    sel.title = el.title ? `${name} · ${el.title}` : name;
+    const short = sel.querySelector('.gtab-label').textContent;
+    const cli = sel.querySelector('.tab-cli').textContent;
+    sel.setAttribute('aria-label', [short, cli, short === name ? el.title : sel.title].filter(Boolean).join(' · '));
+  }
+
   function fillTabExtras(sel, session, markerObj) {
     const pill = panePill(markerObj.agent);
     if (pill) sel.append(pill);
@@ -898,6 +908,7 @@
   }
 
   window.DASH_TERM_STATUS = Object.freeze({
+    styles, syncTabTitle,
     marker, subtitle, fillTabExtras, fillRailExtras, syncElementExtras,
     panePill, liveTitleOf, ackVisibleDone, isDoneUnread, isSessionVisiblyViewed,
     activeProgress, syncElementProgress, forSessionNodes,

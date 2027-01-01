@@ -214,8 +214,8 @@ guard hooks stay active in both modes. **Mode** stays hidden and disabled for **
 **Build host (SSH)**) and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
 and accept only **Auto**. One summary box below the fields says what will start. A second box appears only when a
 Foreman already runs in another terminal or a check fails (such as no listed models for **Research lane** or a dirty
-registered folder). At 820 pixels
-wide or less, the rail opens as an overlay from the rail toggle button. When a Foreman
+registered folder). On tablets and at widths of 820 pixels or less, the rail toggle button opens the rail
+as an overlay. When a Foreman
 already runs in another terminal, the rail row displays **Running in another terminal** with a **Take over** button.
 Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh foreman --cli <cli>` in `conveyor-term`,
 transfers the Foreman claim and waiter to the new managed session, and leaves the old external shell untouched as an
@@ -286,6 +286,16 @@ shows the host name, **remote** or **local**.
   page at a time until it finds a match or reaches the start of the session.
 - **Display** opens a preferences popover stored in this browser under `conveyor-terminal-prefs-1`. Changes apply
   live to open panes and stay after a reload.
+  - **Tabs** sets the layout for this browser. A desktop starts with **Two rows**. Pick a project in the top row
+    to return to the session you last used there. Its sessions appear above the pane. Select **+** beside the
+    sessions to start one in that project. The **+** beside the projects opens **New terminal** without a project
+    selection. Drag projects or sessions in the left rail to change their order in the tabs.
+    **Groups** opens one project's sessions in the same row as the projects. **Menu** puts the projects under
+    one button. Type words to find a session that matches all of them. Select **3 waiting →**, for example, to go
+    to the next session that needs you in another project. A count such as **+2** opens the list when tabs do
+    not fit. It turns amber if a hidden tab needs you.
+    Tablets start in **Phone view** with the arrows and session list. You can choose any of the three other
+    layouts on a tablet. The browser saves the desktop and tablet choices separately. Phones always use the switcher.
   - **Default view** picks **Chat** or **Terminal** for sessions that open later in this browser, for every CLI.
     With nothing saved, it is **Terminal**. Sessions with no Chat open in Terminal, and `?view=` in the address still
     wins. Changing this choice does not switch open sessions.
@@ -307,10 +317,9 @@ shows the host name, **remote** or **local**.
   - **Copy on select** lets you drag with the left mouse button to select text, even when the program uses the mouse.
     Conveyor copies the text once when you release the button. Clicks still go to the program. **Option as Meta**
     maps macOS `Option` to `Meta` inside the terminal.
-- **More ▾** holds secondary actions so **Find**, **Upload**, **History**, **Split**, **Display**, and **Pulse**
-  (with **Pop out ↗** beside it inside the Board) stay one click away. Open **More ▾** for **Send key**, **Alerts**,
-  **Copy
-  session ID**, **Copy attach command**, **Rename session…**, **Reset terminal**, and **Policy**.
+- In **Two rows**, **Groups** and **Menu**, open **More ▾** for **Find**, **Upload**, **History** and **Display**.
+  **More ▾** also holds **Send key**, **Alerts**, **Copy session ID**, **Copy attach command**, **Rename session…**,
+  **Reset terminal** and **Policy**.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
@@ -781,7 +790,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   Row 2 has the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. At 600 pixels wide and wider,
   all 14 keys sit in one row. On touch screens under 500 pixels high, the top bar uses one row up to 32 pixels high,
   the bottom status row hides, and the touch bar puts all 14 keys in one 28-pixel row to leave room for the terminal.
-  On touch screens, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
+  On tablets, the tabs and their buttons are at least 44 pixels high.
+  On phones, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
   rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
   **Pulse**, and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
   status row hides the lock state (such as `Board session`), truncates long session names with an ellipsis, and keeps
@@ -820,7 +830,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   Opening **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns the on-screen keyboard off. Closing the system keyboard also turns it off so other buttons do not reopen it. On
   phones (700 pixels wide or less), the terminal also uses smaller text. When embedded in the Board, the terminal bars
   are more compact.
-- At 700 pixels wide or less, a switcher below the toolbar takes the place of the tabs. It shows the open project,
+- On a phone or a tablet in **Phone view**, a switcher below the toolbar takes the place of the tabs. It shows the open project,
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
   terminals need input. The arrows and desktop tabs follow the project order in the list.
   Tap **‹** or **›** to move between terminals, or **+** to start one.

@@ -806,7 +806,7 @@ test('tab switch clears external Foreman notice while clipboard error notice per
   try {
     const { doc, sockets } = page;
     const notice = doc.getElementById('term-notice');
-    const extTab = () => doc.querySelector('#tab-list .gtab[data-session-id="s-ext"]');
+    const otherProject = () => doc.querySelector('#project-tabs .project-tab[aria-selected="false"]');
     const shellTab = () => doc.querySelector('#tab-list .gtab[data-session-id="s-shell"]');
 
     // Connect shell tab first so switching back later hits connectSession's early return.
@@ -818,7 +818,7 @@ test('tab switch clears external Foreman notice while clipboard error notice per
     assert.equal(notice.textContent, '');
 
     // Launch external Foreman via New terminal modal -> stays connecting so EXTERNAL_NOTICE displays.
-    doc.getElementById('btn-new').click();
+    doc.getElementById('btn-rail-new').click();
     doc.getElementById('new-cli').value = 'codex';
     doc.getElementById('new-submit').click();
     await settle();
@@ -827,7 +827,7 @@ test('tab switch clears external Foreman notice while clipboard error notice per
     assert.match(notice.textContent, /Running in another terminal/);
 
     // Switch back to already-connected shell tab -> connectSession returns early, notice must clear.
-    shellTab().click();
+    otherProject().click();
     await settle();
     assert.equal(notice.hidden, true);
     assert.equal(notice.textContent, '');
@@ -840,7 +840,7 @@ test('tab switch clears external Foreman notice while clipboard error notice per
     assert.match(notice.textContent, /Clipboard write is unavailable/);
 
     // Switch to already-connected Foreman tab -> clipboard error notice persists instead of being wiped.
-    extTab().click();
+    otherProject().click();
     await settle();
     assert.equal(notice.hidden, false);
     assert.match(notice.textContent, /Clipboard write is unavailable/);
@@ -1195,14 +1195,14 @@ test('tabs expose role="tab" with synced aria-selected and #sendkey-summary trac
     sockets[0].open();
     await settle();
 
-    const tabBtns = () => [...doc.querySelectorAll('#tab-list .gtab-sel')];
+    const tabBtns = () => [...doc.querySelectorAll('#project-tabs .project-tab')];
     assert.equal(tabBtns().length, 2);
     assert.equal(tabBtns()[0].getAttribute('role'), 'tab');
     assert.equal(tabBtns()[0].getAttribute('aria-selected'), 'true');
     assert.equal(tabBtns()[1].getAttribute('role'), 'tab');
     assert.equal(tabBtns()[1].getAttribute('aria-selected'), 'false');
 
-    doc.querySelector('#tab-list .gtab[data-session-id="s-b"]').click();
+    tabBtns()[1].click();
     await settle();
     await settle();
     assert.equal(tabBtns()[0].getAttribute('aria-selected'), 'false');
@@ -3517,63 +3517,35 @@ test('visibilitychange refits visible non-passive terminals opened or resized wh
   }
 });
 
-// Bug it catches (#4551, D3): session tabs shrank to ~3 chars at 1280px instead of scrolling horizontally,
-// omitted the full session name from the tab button title, or failed to scroll a newly activated tab into view.
-test('session tabs keep full title, scroll horizontally inside tab-list, and reveal the newly active tab', async () => {
+test('session tabs keep full titles and reveal the last active tab when a project reopens', async () => {
   const sessions = [
     { id: 's-1', kind: 'foreman', cli: 'claude', repo: 'conveyor-belt', label: 'conveyor-belt foreman' },
     { id: 's-2', kind: 'lane-fast', cli: 'codex', repo: 'conveyor-belt', label: 'conveyor-belt fast lane' },
     { id: 's-3', kind: 'shell-local', repo: 'api', label: 'api shell long name' },
+    { id: 'host-ct-4', kind: 'shell-host', cli: 'shell-host', host: 'buildbox', repo: 'api', label: 'api (buildbox shell)' },
   ];
   const page = await bootLayoutPage({ width: 1280, sessions });
   try {
-    const { w, doc } = page;
-    const scrolled = [];
-    w.Element.prototype.scrollIntoView = function recordScroll(opts) {
-      scrolled.push({ id: this.dataset?.sessionId || null, opts: opts ? { ...opts } : opts });
-    };
-
-    const tabList = doc.getElementById('tab-list');
-    const tabBtn = (id) => doc.querySelector(`.gtab[data-session-id="${id}"] .gtab-sel`);
-
-    // Initial render: each tab button's title contains its full session name and labels use .gtab-label.
-    for (const s of sessions) {
-      const btn = tabBtn(s.id);
-      assert.ok(btn, `missing tab button for ${s.id}`);
-      assert.ok(btn.title.includes(s.label), `expected title "${btn.title}" to contain "${s.label}"`);
-      assert.equal(btn.querySelector('.gtab-label').textContent, s.label);
+    const { doc } = page;
+    const list = doc.querySelector('#session-row #tab-list');
+    const names = ['Foreman', 'Fast lane', 'api shell long name', 'Shell'];
+    for (const [index, session] of sessions.entries()) {
+      const button = list.querySelector(`[data-session-id="${session.id}"] .gtab-sel`);
+      assert.ok(button.title.includes(session.label));
+      assert.equal(button.querySelector('.gtab-label').textContent, names[index]);
     }
-
-    // Activating a session brings its tab into view.
-    doc.querySelector('#srail-list .sitem[data-session-id="s-1"]').click();
+    list.querySelector('[data-session-id="s-2"]').click();
     await settle();
-    await settle();
-    assert.deepEqual(scrolled.at(-1), { id: 's-1', opts: { block: 'nearest', inline: 'nearest' } });
-    assert.ok(tabBtn('s-1').title.includes('conveyor-belt foreman'));
-
-    // Background chrome re-render preserves horizontal scrollLeft and does not re-scroll the active tab.
-    const countAfterActivate = scrolled.length;
-    tabList.scrollLeft = 120;
     doc.getElementById('btn-rail').click();
-    assert.equal(tabList.scrollLeft, 120);
-    assert.equal(scrolled.length, countAfterActivate);
-
-    // Activating a different session scrolls that tab into view.
-    doc.querySelector('#srail-list .sitem[data-session-id="s-3"]').click();
-    await settle();
-    await settle();
-    assert.equal(scrolled.length, countAfterActivate + 1);
-    assert.deepEqual(scrolled.at(-1), { id: 's-3', opts: { block: 'nearest', inline: 'nearest' } });
-
-    // CSS rule check: jsdom has no layout engine, so check tab overflow/sizing rules in terminal.css directly.
-    const sheet = read('terminal.css');
-    const wide = cssAt(1280, sheet);
-    assert.match(wide, /\.tab-list\s*\{[^}]*overflow-x:\s*auto;/);
-    assert.match(wide, /\.gtab\s*\{[^}]*flex:\s*0 0 auto;/);
-    assert.match(wide, /\.gtab-label\s*\{[^}]*max-width:\s*14ch;/);
-    assert.match(wide, /\.gtab\.active\s+\.gtab-label\s*\{[^}]*max-width:\s*24ch;/);
-    assert.match(cssAt(700, sheet), /\.tab-list\s*\{[^}]*overflow-x:\s*visible;/);
-    assert.equal(tabList.contains(doc.getElementById('btn-new')), false);
+    for (const [index, expected] of [[1, 's-3'], [0, 's-2']]) {
+      doc.querySelectorAll('#project-tabs .project-tab')[index].click();
+      await settle();
+      const active = list.querySelector('.gtab.active');
+      assert.equal(active.dataset.sessionId, expected);
+      assert.equal(active.hidden, false);
+      assert.equal(active.querySelector('.gtab-sel').getAttribute('aria-selected'), 'true');
+    }
+    assert.equal(list.contains(doc.getElementById('btn-new')), false);
   } finally {
     page.close();
   }

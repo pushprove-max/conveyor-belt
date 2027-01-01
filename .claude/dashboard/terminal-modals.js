@@ -453,7 +453,9 @@
     const { els, state, actions } = ctx;
     const repo = els.newProject.value;
     const cli = activeTargetValue(state, els);
-    const summary = choiceSummaryFor(state, repo, cli);
+    const summary = els.newProject.selectedIndex === -1
+      ? { title: 'Choose a project', desc: 'Select a project to start a terminal.' }
+      : choiceSummaryFor(state, repo, cli);
     actions.setText(els.newChoiceTitle, summary.title);
     actions.setText(els.newChoiceDesc, summary.desc);
     let note = '';
@@ -511,6 +513,9 @@
     els.newSubmit.disabled = false;
     if (openSpec && openSpec.repo && seen.has(openSpec.repo)) {
       els.newProject.value = openSpec.repo;
+    } else if (openSpec && !('kind' in openSpec)) {
+      els.newProject.selectedIndex = -1;
+      if (openSpec.repo) ctx.actions.setErr(els.newError, `Project ${openSpec.repo} is not available.`);
     }
   }
 
@@ -554,7 +559,7 @@
     syncModeField(ctx);
     syncModelField(ctx);
     updateCliNote(ctx);
-    actions.setModalState(els.modalNew, true, els.newProject.value ? els.newProject : els.newCancel);
+    actions.setModalState(els.modalNew, true, els.newProject.selectedOptions[0]?.disabled ? els.newCancel : els.newProject);
     researchSetupMod().refreshModels(ctx, () => redrawNewModal(ctx));
   }
 

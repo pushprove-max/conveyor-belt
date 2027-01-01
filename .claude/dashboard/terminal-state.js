@@ -123,11 +123,12 @@
     return known.reduce((at, since) => (since > at ? since : at), now);
   }
 
+  const kindNames = { foreman: 'Foreman', 'lane-research': 'Research', 'lane-fast': 'Fast lane' };
+
   function phoneSessionLabel(session) {
     const { kind, cli } = session;
     if (kind === 'shell-host' || kind === 'shell-local') return 'Shell · ' + window.DASH_TERM_CHROME.railSectionTag([session]);
-    const names = { foreman: 'Foreman', 'lane-research': 'Research', 'lane-fast': 'Fast lane' };
-    return [names[kind] || kind, cli === 'shell-local' ? 'local' : cli].filter(Boolean).join(' · ');
+    return [kindNames[kind] || kind, cli === 'shell-local' ? 'local' : cli].filter(Boolean).join(' · ');
   }
 
   function orderedRows(state, order = state.railSave) {
@@ -179,6 +180,7 @@
     readHostTime,
     waitStamp,
     phoneSessionLabel,
+    kindNames,
     groupSessionsByRepo,
     orderedRows,
     moveInRail,

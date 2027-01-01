@@ -122,6 +122,7 @@
         </button>
         <button type="button" id="term-next" aria-label="Next terminal">›</button>
       </template>
+      <div class="tab-list" id="project-tabs" role="tablist" aria-label="Projects" hidden></div>
       <div class="tab-list" id="tab-list" role="tablist" aria-label="Open terminal tabs"></div>
       <button type="button" class="gtab-plus" id="btn-new" title="New terminal" aria-label="New terminal">+</button>
     </nav>
@@ -150,6 +151,7 @@
             <button type="button" class="mitem" id="btn-more-find" disabled><span>Find</span></button>
             <button type="button" class="mitem" id="btn-more-upload" disabled><span>Upload</span></button>
             <button type="button" class="mitem" id="btn-more-history" aria-pressed="false" disabled><span>History</span></button>
+            <button type="button" class="mitem" id="btn-more-display" aria-controls="display-popover"><span>Display</span></button>
             <button type="button" class="mitem" id="btn-more-pulse" aria-controls="pulse-pane" aria-expanded="false"><span>Pulse</span></button>
             <a class="mitem" id="btn-more-popout" href="/terminal" target="_blank" rel="noopener" hidden><span>Pop out ↗</span></a>
             <div class="msep"></div>
@@ -221,6 +223,11 @@
     <div class="srail-backdrop" id="srail-backdrop" hidden></div>
 
     <main class="panes" id="panes" tabindex="-1" aria-label="Terminal workspace">
+      <nav id="session-row" aria-label="Project terminals" hidden></nav>
+      <section id="project-menu" role="dialog" aria-label="Projects and sessions" hidden>
+        <input type="search" placeholder="Search projects and sessions" aria-label="Search projects and sessions">
+        <div></div>
+      </section>
       <div class="drop-ov" id="term-drop-ov" role="status" hidden></div>
       <div class="tbanner info" id="term-upload-bar" role="status" hidden>
         <span id="term-upload-text"></span>
@@ -280,6 +287,15 @@
       <div class="term-pop pane-menu" id="pane-menu" role="menu" aria-label="Pane options" hidden></div>
       <section class="term-pop display-pop" id="display-popover" aria-label="Display preferences" hidden>
         <h3>Display</h3>
+        <div class="pop-row" id="tabs-setting" hidden>
+          <span>Tabs</span>
+          <div class="seg" role="group" aria-label="Tabs">
+            <button type="button" data-tabs="phone">Phone view</button>
+            <button type="button" data-tabs="rows">Two rows</button>
+            <button type="button" data-tabs="groups">Groups</button>
+            <button type="button" data-tabs="menu">Menu</button>
+          </div>
+        </div>
         <div class="pop-row">
           <span>Default view</span>
           <div class="seg" role="group" aria-label="Default view">

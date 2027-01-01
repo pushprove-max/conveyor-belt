@@ -82,6 +82,8 @@
     copyOnSelect: false,
     macOptionIsMeta: false,
     splitRatio: SPLIT_RATIO_DEFAULT,
+    desktopTabs: 'rows',
+    tabletTabs: 'phone',
     splitOrientation: 'horizontal',
     mobileSizing: 'auto',
     viewMode: 'terminal',
@@ -110,6 +112,8 @@
     return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, Math.round(value)));
   }
 
+  const TAB_LAYOUTS = new Set(['rows', 'groups', 'menu']);
+
   function normalizePrefs(raw) {
     const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     return {
@@ -122,6 +126,8 @@
       copyOnSelect: obj.copyOnSelect === true,
       macOptionIsMeta: obj.macOptionIsMeta === true,
       splitRatio: clampSplitRatio(obj.splitRatio),
+      desktopTabs: TAB_LAYOUTS.has(obj.desktopTabs) ? obj.desktopTabs : DEFAULT_PREFS.desktopTabs,
+      tabletTabs: TAB_LAYOUTS.has(obj.tabletTabs) ? obj.tabletTabs : DEFAULT_PREFS.tabletTabs,
       splitOrientation: VALID_SPLIT_ORIENTATIONS.has(obj.splitOrientation) ? obj.splitOrientation : DEFAULT_PREFS.splitOrientation,
       mobileSizing: VALID_MOBILE_SIZING.has(obj.mobileSizing) ? obj.mobileSizing : DEFAULT_PREFS.mobileSizing,
       viewMode: VALID_VIEW_MODES.has(obj.viewMode) ? obj.viewMode : DEFAULT_PREFS.viewMode,
