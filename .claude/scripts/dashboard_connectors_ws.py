@@ -22,7 +22,6 @@ import urllib.request
 import dashboard_server_webpush as _webpush
 
 HTTP_TIMEOUT_SEC = 15.0
-POLL_HTTP_TIMEOUT_SEC = 35.0
 WS_CONNECT_TIMEOUT_SEC = 15.0
 WS_MAX_BYTES = 1024 * 1024
 OSASCRIPT_TIMEOUT_SEC = 15.0
