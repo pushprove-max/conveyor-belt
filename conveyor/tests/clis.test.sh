@@ -107,7 +107,9 @@ t_clislist() {
   [ ! -e "$ST/clis.json" ] || fail "the case did not start with no host's report"
   out=$(loop snapshot --fresh | jq -c '.modelSettings | [.builder.clis, .reviewer.clis.opencode, .judge.clis],
     [(.builder | has("allowed") | not), (.builder.models.claude | length > 0), (.builder.models.codex | index("gpt-a") == 0), (.judge.models | has("codex"))]') || fail "snapshot exited non-zero"
-  [ "$(sed -n 1p <<<"$out")" = '[{"claude":{"models":["claude-new","claude-a"],"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}},{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]},{"claude":{"models":["claude-new","claude-a"],"efforts":["low","medium","high","xhigh","max"]},"codex":{"models":["gpt-a","gpt-b"],"efforts":["minimal","low","medium","high","xhigh"]},"opencode":{"models":["prov/m-1","other/vendor/m-2"],"efforts":["minimal","low","medium","high","xhigh","max"]}}]' ] \
+  want=$(jq -ce 'def cli($c; $m): {models: $m, efforts: (.[$c] // error("no efforts for \($c)"))};
+    {claude: cli("claude"; ["claude-new", "claude-a"]), codex: cli("codex"; ["gpt-a", "gpt-b"]), opencode: cli("opencode"; ["prov/m-1", "other/vendor/m-2"])} | [., .opencode, .]' "$SRC/lib/efforts.json") || fail "lib/efforts.json does not list each CLI's efforts"
+  [ "$(sed -n 1p <<<"$out")" = "$want" ] \
     || fail "a snapshot on a host with no report does not offer each seat the installed CLIs and the models they list (the judge the reviewer's Codex too): $out"
   [ "$(sed -n 2p <<<"$out")" = '[true,true,true,true]' ] || fail "the seats did not expose models by CLI without allowed: $out"
   [ "$(jq -c .clis.codex "$ST/clis.json" 2>/dev/null)" = '["gpt-a","gpt-b"]' ] || fail "the snapshot did not keep the host's report: $(cat "$ST/clis.json" 2>&1)"
@@ -131,7 +133,7 @@ t_clislist() {
 import sys
 sys.path.insert(0, sys.argv[1] + "/../.claude/scripts")
 from dashboard_server import _term_foreman
-models, _, _ = _term_foreman.term_cli_catalog(sys.argv[2], {"stateDir": sys.argv[3], "stateOwner": None})
+models, _, _ = _term_foreman.term_cli_catalog(sys.argv[2], {"raw": {"local": True}, "stateDir": sys.argv[3], "stateOwner": None})
 assert models["claude"] == ["claude-new", "claude-a"], models
 assert models["codex"] == ["gpt-c"], models
 assert models["antigravity"] == [], models
