@@ -88,6 +88,48 @@ class TerminalChatBoxTests(unittest.TestCase):
                 self.assertEqual(dh.post(SEND, {**self.again, **wrong}, self.jar).status, 400, wrong)
         self.assertEqual(cli.keys(), ['Enter'] * 3)
 
+    def test_send_again_refuses_a_draft_that_differs_in_white_space(self):
+        # Bug (#4760): Send again submitted `a b`, typed in the terminal in place of the stuck `ab`, or `ab` with a
+        # no-break space at its end.
+        for name in ('claude', 'codex', 'antigravity', 'opencode'):
+            for draft in ('a b', 'a\nb', 'ab\u00a0'):
+                with self.subTest(cli=name, draft=draft):
+                    cli = _FakeCli(name, ignore=3)
+                    self.assertEqual(self._send(cli, {'text': 'ab'}), STUCK)
+                    cli.box = draft
+                    self.assertEqual(self._send(cli, self.again), UNCONFIRMED)
+                    self.assertEqual((cli.keys(), cli.said, cli.box), (['Enter'] * 3, [], draft))
+        # An Enter of Send again that only adds a line to the box did not submit the message: it must not show as sent.
+        cli = _FakeCli('claude', ignore=4)
+        self.assertEqual(self._send(cli, {'text': 'ab'}), STUCK)
+        cli.on_enter = lambda: setattr(cli, 'box', 'ab\n')
+        self.assertEqual(self._send(cli, self.again), UNCONFIRMED)
+
+    def test_send_again_after_the_terminal_changed_its_width(self):
+        # Bug (#4760): a new width wraps the same draft at other places, and Send again took it for another draft.
+        # A replacement draft must not pass because the width changed too.
+        text = f'alpha beta  gamma foo-bar-baz eta {"x" * 50} end'
+        others = (text.replace('beta  gamma', 'beta gamma'), text.replace('alpha beta', 'alpha\nbeta'),
+                  text.replace('foo-bar', 'foo- bar'), f'{text}\u00a0')
+        for name in ('claude', 'codex', 'antigravity', 'opencode'):
+            for before, after, earlier in ((110, 36, ''), (36, 110, 'an earlier draft of the owner ')):
+                with self.subTest(cli=name, widths=(before, after), earlier=earlier):
+                    cli = _FakeCli(name, ignore=3)
+                    cli.cols, cli.box = before, earlier
+                    self.assertEqual(self._send(cli, {'text': text}), STUCK)
+                    cli.cols = after
+                    cli.box = earlier + text
+                    unchanged, refused = cli.screen(), 0
+                    for other in others:
+                        cli.box = earlier + other
+                        if cli.screen() != unchanged:  # white space where a row wraps does not show
+                            refused += 1
+                            self.assertEqual(self._send(cli, self.again), UNCONFIRMED, other)
+                    self.assertGreaterEqual(refused, 2)
+                    self.assertEqual(len(cli.keys()), 3)
+                    cli.box = earlier + text
+                    self.assertEqual(self._send(cli, self.again), CONFIRMED)
+
     def test_presses_enter_once_when_another_enter_could_do_harm(self):
         # Bug (#4760): a second Enter that answers a prompt, or goes to another pane, does what nobody asked.
         for name in ('claude', 'codex', 'antigravity', 'opencode'):
@@ -143,6 +185,32 @@ class TerminalChatBoxTests(unittest.TestCase):
         self.assertEqual(len(limits), 2)
         self.assertTrue(limits[1] < limits[0] <= 0.2, limits)
 
+    def test_last_read_cut_short_after_the_last_enter(self):
+        # Bug (#4760): the CLI took the message after a read that saw it, and the next read was cut short at the limit.
+        # The answer came from the older read: Not sent, for a message that the CLI has.
+        late = 'conveyor-term tmux did not finish in time'
+        for name, taken, fails, want in (
+                ('taken', True, 1, CONFIRMED),
+                ('still there', False, 1, STUCK),
+                ('not readable', True, 2, {**UNCONFIRMED, 'checkError': late})):
+            with self.subTest(name):
+                cli, reads = _FakeCli('claude', ignore=3), []
+
+                def on_read(timeout, cli=cli, reads=reads, taken=taken, fails=fails):
+                    if len(cli.keys()) < 3:
+                        return
+                    reads.append(timeout)
+                    if len(reads) == 1:
+                        return
+                    if taken:
+                        cli.box = ''
+                    if len(reads) <= 1 + fails:
+                        threading.Event().wait(timeout)  # the real limit of the call, as the tmux runner keeps it
+                        raise ds._term_grants._term_refuse(late, 504, 'service-unavailable')
+                cli.on_read = on_read
+                self.assertEqual(self._send(cli, {'text': 'yes'}, wait=0.1), want)
+                self.assertEqual((cli.keys(), len(reads)), (['Enter'] * 3, 3))
+
     def test_stop_ends_the_extra_enters(self):
         # Bug (#4760): a Stop while the server waits, or while it reads the box for one more Enter, came too late for it.
         for name, wait in (('wait', 10), ('read', 0.02)):
@@ -157,8 +225,9 @@ class TerminalChatBoxTests(unittest.TestCase):
                 def on_read(timeout, cli=cli, stopper=stopper):
                     # Right after the check before one more Enter: this read and that Enter are one step.
                     if cli.calls[-2][0] == 'display-message' and ';' in cli.calls[-2]:
+                        cancel = ds._term_chat_io._session_chat_state('ct-1').cancel_event
                         stopper.start()
-                        cli.stop_marked.wait(timeout=5)
+                        cancel.wait(timeout=5)
 
                 if name == 'read':
                     cli.on_read = on_read
@@ -173,9 +242,11 @@ class TerminalChatBoxTests(unittest.TestCase):
                     stopper.join(timeout=10)
                 self.assertEqual(([r['reason'] for r in sent], stops, cli.keys()), (['still-in-box'], [True], ['Enter', 'Escape']))
 
-    def _build_host(self, run_hook=lambda stdin: None):
+    def _build_host(self, run_hook=lambda reply: None, on_enter=lambda: None):
         """Runs the real remote commands here, with a stub tmux in place of the host's. The second Enter empties the box.
-        A read of the box while the file `race` exists waits for the mark of Stop. Returns (folder, SSH calls)."""
+        A read of the box while the file `race` exists waits for a line in the FIFO `resume`. run_hook(reply) runs before
+        each call, with the answer function of a call that can press Enter. on_enter() runs while an Enter that the
+        server allowed is on its way to the host. Returns (folder, SSH calls)."""
         tmp = tempfile.mkdtemp(prefix='cb.')
         self.addCleanup(shutil.rmtree, tmp)
         cli = _FakeCli('claude')
@@ -183,19 +254,16 @@ class TerminalChatBoxTests(unittest.TestCase):
         cli.box = 'my secret text'
         dh.write(os.path.join(tmp, 'held'), cli.screen())
         dh.write(os.path.join(tmp, 'keys'), '')
-        os.mkfifo(os.path.join(tmp, 'marked'))
-        fifo = os.open(os.path.join(tmp, 'marked'), os.O_RDWR)  # open for the whole test, so the mark is not lost
-        self.addCleanup(os.close, fifo)
+        os.mkfifo(os.path.join(tmp, 'resume'))
+        self.fifo = os.open(os.path.join(tmp, 'resume'), os.O_RDWR)  # open for the whole test, so the line is not lost
+        self.addCleanup(os.close, self.fifo)
         stub = os.path.join(tmp, 'tmux')
         dh.write(stub, f'''#!/usr/bin/env bash
 cd {tmp} || exit 1
 case " $* " in
-  *" if-shell "*) cond=${{*: -2:1}}; cond=${{cond##*,}}
-    [ "$(cat stop 2>/dev/null)" = "${{cond%\\}}}}" ] || "$0" x ${{*: -1}} ;;
-  *" set-option "*) echo "${{*: -1}}" > stop; echo > marked ;;
   *" display-message "*agent_prompt*) printf 'idle\\n' ;;
   *" display-message "*) printf '%s' {shlex.quote(pane_line(cli='claude', command='claude'))} ;;
-  *" capture-pane "*) if [ -e race ]; then rm race; read -r -t 5 < marked; fi; cat now ;;
+  *" capture-pane "*) if [ -e race ]; then rm race; read -r -t 5 < resume; fi; cat now ;;
   *" load-buffer "*) cat > /dev/null ;;
   *" paste-buffer "*) cp held now ;;
   *" send-keys "*) echo "${{*: -1}}" >> keys; [ "$(wc -l < keys)" -lt 2 ] || cp empty now ;;
@@ -203,11 +271,19 @@ esac
 ''', mode=0o755)
         calls = []
 
-        def run_here(argv, timeout, label, *, stdin=None):
-            run_hook(stdin)
+        def run_here(argv, timeout, label, *, stdin=None, reply=None):
+            run_hook(reply)
             before = os.path.getsize(os.path.join(tmp, 'keys'))
-            run = subprocess.run(['bash', '-c', argv[-1]], input=stdin or '', capture_output=True, text=True, timeout=10,
-                                 check=False, env={'PATH': os.environ['PATH'], 'CONVEYOR_TERM_TMUX_BIN': stub})
+            if argv[-1].endswith(' Enter'):
+                on_enter()
+
+            def answer(line):
+                allowed = reply(line)
+                if allowed:
+                    on_enter()
+                return allowed
+            run = ds._control.run_script(['bash', '-c', argv[-1]], 10, stdin=stdin or '', reply=reply and answer,
+                                         env={'PATH': os.environ['PATH'], 'CONVEYOR_TERM_TMUX_BIN': stub})
             calls.append((argv[-1], timeout, os.path.getsize(os.path.join(tmp, 'keys')) != before))
             return run
 
@@ -238,22 +314,76 @@ esac
         self.assertFalse(any('secret' in cmd for cmd, _, _ in calls), 'the text must not show in a process list')
 
     def test_build_host_stop_during_the_read_forbids_its_enter(self):
-        # Bug (#4760): the SSH call that read the box pressed Enter after Stop cancelled the send.
-        stops = []
-        stopper = threading.Thread(target=lambda: stops.append(ds._term_host.term_host_chat_stop('host-ct-1', 'max')))
+        # Bug (#4760): the SSH call that read the box pressed Enter after Stop cancelled the send, when no other SSH call
+        # of Stop had reached the host yet. Here Stop makes none between its cancel and the end of the read.
+        stops, sent = [], threading.Event()
 
-        def stop_at_press(stdin):
-            # The last argument of _print_look() is the id of the send when the call can press Enter.
-            if stdin and '_print_look(' in stdin and not stdin.endswith(", '')\n") and not stopper.ident:
+        def stop_calls(reply):
+            if threading.current_thread() is stopper and cancel[0].is_set():
+                sent.wait(timeout=10)
+            elif reply and not stopper.ident:
                 dh.write(os.path.join(tmp, 'race'), '')
+                cancel.append(ds._term_chat_io._session_chat_state('host-ct-1').cancel_event)
                 stopper.start()
+                resumer.start()
 
-        tmp, _ = self._build_host(stop_at_press)
+        def resume():
+            cancel[0].wait(timeout=5)
+            os.write(self.fifo, b'\n')
+
+        cancel = []
+        stopper = threading.Thread(target=lambda: stops.append(ds._term_host.term_host_chat_stop('host-ct-1', 'max')))
+        resumer = threading.Thread(target=resume)
+        tmp, _ = self._build_host(stop_calls)
         res = ds._term_host.term_host_chat_send('host-ct-1', 'max', text='my secret text')
+        sent.set()
+        resumer.join(timeout=10)
         stopper.join(timeout=10)
+        self.assertEqual(self._keys(tmp), ['Enter', 'Escape'])
         self.assertEqual((res['submitted'], res['reason']), (False, 'still-in-box'))
         self.assertEqual([r['cancelledPendingEnter'] for r in stops], [True])
-        self.assertEqual(self._keys(tmp), ['Enter', 'Escape'])
+
+    def _stop_while_an_enter_is_on_its_way(self, number):
+        """Stop comes while Enter `number` is between the server and the host. Returns (whether Stop cancelled the send
+        before that Enter arrived, the keys)."""
+        enters, early, stopper_ready = [], [], threading.Event()
+
+        def run_hook(reply):
+            # Stop reads the pane in its first call, and cancels right after it.
+            if threading.current_thread() is stopper:
+                stopper_ready.set()
+
+        def on_enter():
+            enters.append(1)
+            if len(enters) == number:
+                cancel = ds._term_chat_io._session_chat_state('host-ct-1').cancel_event
+                stopper.start()
+                self.assertTrue(stopper_ready.wait(timeout=10))
+                # A Stop that does not wait cancels here at once. One that waits has no event to show it: hence the limit.
+                early.append(cancel.wait(timeout=1))
+
+        stopper = threading.Thread(target=ds._term_host.term_host_chat_stop, args=('host-ct-1', 'max'))
+        tmp, _ = self._build_host(run_hook, on_enter)
+        ds._term_host.term_host_chat_send('host-ct-1', 'max', text='my secret text')
+        stopper.join(timeout=10)
+        return early, self._keys(tmp)
+
+    def test_build_host_stop_waits_for_a_first_enter_on_its_way(self):
+        # Bug (#4760): Stop cancelled the send, and the Enter that was on its way then arrived at the host.
+        early, keys = self._stop_while_an_enter_is_on_its_way(1)
+        self.assertEqual((early, keys[0], keys[-1]), ([False], 'Enter', 'Escape'))
+
+    def test_build_host_stop_waits_for_a_retry_on_its_way(self):
+        # Bug (#4760): the same for the Enter of a retry, when Stop came after the server's `go` and before the key.
+        self.assertEqual(self._stop_while_an_enter_is_on_its_way(2), ([False], ['Enter', 'Enter', 'Escape']))
+
+    def test_a_host_that_never_asks_is_cut_off_at_the_time_limit(self):
+        # Bug: a build host that hangs before it asks for the Enter holds the send, and so Stop, for good; or the cleanup
+        # of the timeout fails on the closed input.
+        reply = mock.Mock()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            ds._control.run_script(['sleep', '30'], 0.05, stdin='x', reply=reply)
+        reply.assert_not_called()
 
 
 if __name__ == '__main__':

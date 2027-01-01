@@ -263,22 +263,23 @@ def _term_host_chat_ops(session_id):
         return run.stdout
 
     def _look(target_pane, cli, want, press, timeout):
-        """Read the input box, and with press send the Enter that depends on it, in one SSH call."""
+        """Read the input box, and with press send the Enter that depends on it, in one SSH call. The host asks for that
+        Enter after the read, so a Stop since the start of the call counts. A Stop after press() allowed it waits for the
+        end of the call (_enter_slot)."""
         if not _io.TERM_PANE_ID_RE.fullmatch(target_pane):
             raise _term_grants._term_refuse('invalid remote chat target', 400, 'bad-body')
-        argv = _host.term_ssh_argv(target, f'{_host._TERM_REMOTE_TMUX_RESOLVE} && python3 -IS - "$t"', tty=False)
+        script = _box.remote_script(remote_sock, target_pane, cli, want, press=press is not None)
+        argv = _host.term_ssh_argv(
+            target, f'{_host._TERM_REMOTE_TMUX_RESOLVE} && {_box.remote_command(script)} "$t"', tty=False)
+        answer = {'reply': lambda line: _box.GO if line == _box.ASK and press() else ''} if press else {}
         run = _host._term_run_isolated_ssh(argv, timeout or _host.TERM_SSH_TIMEOUT, 'remote conveyor-term chat input box',
-                                           stdin=_box.remote_script(remote_sock, target_pane, cli, want, press=press))
+                                           stdin=script, **answer)
         _host._term_host_check_rc(run, session_id, target, 'could not read the remote input box', cached_sock=remote_sock)
         try:
-            state, box_id, error = json.loads(run.stdout)
+            state, box_id, error = json.loads(run.stdout.removeprefix(_box.ASK))
         except ValueError:
             raise _term_grants._term_refuse('invalid remote input box response', 502, 'tmux-failed') from None
         return state, box_id, error
-
-    def _forbid_enter(target_pane, send_id):
-        run = _host.term_tmux_host_run(target, remote_sock, list(_box.stop_args(target_pane, send_id)))
-        _host._term_host_check_rc(run, session_id, target, 'could not stop the remote chat send', cached_sock=remote_sock)
 
     def _paste(target_pane, buf_name, payload):
         if not _io.TERM_PANE_ID_RE.fullmatch(target_pane) or not _io.TERM_CHAT_BUF_RE.fullmatch(buf_name):
@@ -321,13 +322,13 @@ def _term_host_chat_ops(session_id):
                                   cached_sock=remote_sock)
         return run.stdout
 
-    return _io, _inspect, _inspect_prompt, _procs, _capture, _paste, _send_keys, _look, _forbid_enter
+    return _io, _inspect, _inspect_prompt, _procs, _capture, _paste, _send_keys, _look
 
 
 def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None, box_id=''):
     """Send chat input to a remote build-host session via the shared transactional runner."""
     (io_mod, inspect_fn, inspect_prompt_fn, procs_fn, capture_fn, paste_fn, send_keys_fn,
-     look_fn, _) = _term_host_chat_ops(session_id)
+     look_fn) = _term_host_chat_ops(session_id)
     return io_mod._chat_send_with(
         session_id, actor, text=text, attachments=attachments, pane_id=pane_id, box_id=box_id,
         inspect_fn=inspect_fn, inspect_prompt_fn=inspect_prompt_fn, procs_fn=procs_fn, capture_fn=capture_fn,
@@ -337,10 +338,9 @@ def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=N
 
 def term_host_chat_stop(session_id, actor, *, pane_id=None):
     """Cancel pending Enter and send Stop keystroke to a remote build-host session."""
-    io_mod, inspect_fn, _, procs_fn, _, _, send_keys_fn, _, forbid_enter_fn = _term_host_chat_ops(session_id)
+    io_mod, inspect_fn, _, procs_fn, _, _, send_keys_fn, _ = _term_host_chat_ops(session_id)
     return io_mod._chat_stop_with(
         session_id, actor, pane_id=pane_id, inspect_fn=inspect_fn, procs_fn=procs_fn, send_keys_fn=send_keys_fn,
-        forbid_enter_fn=forbid_enter_fn,
     )
 
 
@@ -348,7 +348,7 @@ def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(
                          answers=None, pane_id=None):
     """Verify active prompt and revision on a remote build-host session, deliver mapped keys
     (verifying screens between multi-question steps), and consume on the final step."""
-    io_mod, _, inspect_prompt_fn, procs_fn, capture_fn, _, send_keys_fn, _, _ = _term_host_chat_ops(session_id)
+    io_mod, _, inspect_prompt_fn, procs_fn, capture_fn, _, send_keys_fn, _ = _term_host_chat_ops(session_id)
 
     def _deliver_step(target_pane, specs, is_last):
         send_keys_fn(target_pane, specs, consume_prompt=(prompt_id, rev) if is_last else None)

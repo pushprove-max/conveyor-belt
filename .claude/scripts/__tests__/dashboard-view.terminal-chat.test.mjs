@@ -2873,6 +2873,38 @@ test('an unconfirmed message shows Not confirmed after 10 s while the CLI does n
   }
 });
 
+// Bug it catches (#4760): another message in the transcript, also one that ends with the command, removed a slash command
+// that the CLI did not take, and the queue went on.
+for (const [name, answer, button] of [
+  ['unconfirmed', { submitted: true, confirmed: false }, 'Open terminal'],
+  ['stuck', STILL_IN_BOX, 'Send again'],
+]) {
+  test(`another message in the transcript does not clear a slash command that is ${name}`, async () => {
+    const p = await bootSendPage(`ct-cmd-${name}`, [answer]);
+    try {
+      await p.send('/model opus');
+      await p.send('next');
+      for (const t of p.timers.timers) if (!t.cleared && !t.ran && t.ms === 10000) { t.ran = true; t.fn(); }
+      await p.pause();
+      assert.equal(p.buttons()[0], button);
+
+      // The owner put another text in the terminal in place of the command, and sent it.
+      p.adapters[0].emitProgramStatus({ state: 'working' });
+      await p.say({ id: 'u0', kind: 'user', rev: 1, text: 'something else' });
+      await p.say({ id: 'u1', kind: 'user', rev: 1, text: 'Explain /model opus' });
+      p.adapters[0].emitProgramStatus({ state: 'done' });
+      await p.say();
+      assert.equal(p.buttons()[0], button, 'the command is not in the transcript, so its line stays');
+      assert.deepEqual([p.sent.length, p.queued()], [1, ['Queued: next']]);
+
+      await p.say({ id: 'u2', kind: 'user', rev: 1, text: '/model opus' });
+      assert.equal(p.note(), null);
+    } finally {
+      p.page.close();
+    }
+  });
+}
+
 // Bug it catches (#4567 D3): queue accepted only one item, skipped past an editing row,
 // lost order on failed Send now, or jumped ahead of waiting messages when idle.
 test('multi-message queue keeps 3 rows, sends one per ended turn in order, supports Send now on row 2 and failed restore', async () => {

@@ -3,9 +3,11 @@
 # interactive Board-to-host SSH calls.
 import os
 import re
+import selectors
 import shlex
 import stat
 import subprocess
+import time
 
 SSH_MUX_RE = re.compile(r'^[A-Za-z0-9/._-]+$')
 SSH_MUX_MAX = 45  # /%C (41) + OpenSSH temp suffix (17) + 45 = 103 < 104-byte Unix socket limit (macOS/Linux)
@@ -101,6 +103,28 @@ def ssh_mux_clear(argv, probe=False, env=None):
 
 def ssh_mux_options(sockd):
     return ['-o', 'ControlMaster=auto', '-o', 'ControlPersist=60', '-o', f'ControlPath={sockd}/%C']
+
+
+def answer_first_line(p, stdin, timeout, reply):
+    """Write stdin to the process p and give its first output line to reply(). Returns (that line, the rest of its input
+    from reply(), the rest of the timeout). Raises TimeoutExpired when no line comes in time."""
+    end = time.monotonic() + timeout
+    try:
+        p.stdin.write(stdin)
+        p.stdin.flush()
+    except BrokenPipeError:
+        pass  # it ended early, as communicate() also allows: its exit status and error output say why
+    with selectors.DefaultSelector() as sel:
+        sel.register(p.stdout, selectors.EVENT_READ)
+        if not sel.select(timeout):
+            try:
+                p.stdin.close()
+            except BrokenPipeError:
+                pass
+            p.stdin = None  # a later communicate() would flush the closed file
+            raise subprocess.TimeoutExpired(p.args, timeout)
+    line = p.stdout.readline()
+    return line, reply(line), max(end - time.monotonic(), 0)
 
 
 def host_argv(target, script):

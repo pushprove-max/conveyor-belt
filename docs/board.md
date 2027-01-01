@@ -613,8 +613,8 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   CLI. The bubble gets its normal look when your text left that box, or when the message is in the transcript. A message
   that starts with a slash command
   (one word after `/`, then a space or the end) shows `Command` with a small ring and leaves **Send** active. It clears
-  at the first matching transcript message, a new session or a newer user message. After the CLI took it, it also
-  clears at turn end or after 10 seconds. Reloading the page never brings a waiting command back. For other messages,
+  at the first matching transcript message or a new session. After the CLI took it, it also
+  clears at a newer user message, at turn end or after 10 seconds. Reloading the page never brings a waiting command back. For other messages,
   the page checks every 0.5 seconds for up to 10 seconds until a new transcript message ends with the text (including
   when consecutive sends are combined into one message), then replaces the bubble with the full transcript message. A
   message that the CLI took and that has no match clears after the next turn ends. If a send fails, the bubble
@@ -624,12 +624,14 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   while a question or a permission prompt is open. When the text is still there, the bubble stays with the line
   **Not sent: the text is still in the terminal's input box.** Select **Send again** to press `Enter` without a second
   paste, at most three times while the text stays there, or **Open terminal** to look. **Send again** presses nothing if
-  you changed the text in the input box, or if the session shows another pane now. When Conveyor cannot read the input
-  box and the message is not in the transcript after 10 seconds, the line is
+  you changed the text in the input box, also when only white space in the text changed, or if the session shows another
+  pane now. A plain space at the end of a line does not show on the screen, so it does not count. You can change the
+  terminal width before you select **Send again**, if the input box still shows the whole text. When Conveyor
+  cannot confirm that the CLI took the text and the message is not in the transcript after 10 seconds, the line is
   **Not confirmed: look at the terminal.** It does not show while the CLI works.
   Both lines go away when the message comes in the transcript, also when you press `Enter` in the terminal. Until then,
-  new messages wait in the queue, and **Send now** is off. If the message never reached the CLI, reload the page to
-  remove the line and the queue.
+  new messages wait in the queue, and **Send now** is off. If the message never reached the CLI, or if it is a command
+  that the CLI does not write in the transcript, reload the page to remove the line and the queue.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
   **Stop (Esc)** on desktop (which sends
   `POST /api/terms/<id>/chat/stop`). Right after a non-command send is accepted, Chat treats the agent as working until

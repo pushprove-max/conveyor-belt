@@ -315,9 +315,11 @@ def _term_require_remote_host():
     return host, target, engine, records
 
 
-def _term_run_isolated_ssh(argv, timeout, label, *, stdin=None):
+def _term_run_isolated_ssh(argv, timeout, label, *, stdin=None, reply=None):
     refuse = _term_grants._term_refuse
     try:
+        if reply is not None:
+            return _control.run_script(argv, timeout, stdin=stdin, reply=reply)
         if stdin is not None:
             return _control.run_script(argv, timeout, stdin=stdin)
         return _control.run_script(argv, timeout)

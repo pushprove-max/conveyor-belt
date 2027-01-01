@@ -69,9 +69,11 @@
     return Boolean(chat) && chat.pending.some((p) => p.sendState === 'stuck' || p.sendState === 'unconfirmed');
   }
 
+  // A command that the CLI took can be missing from the transcript, so a newer message ends its bubble. For a command that
+  // can still be in the input box, that message can be another text the owner sent, so only a match ends it.
   function isNewerUserEventForCommand(ev, pending) {
     if (!ev || ev.kind !== 'user' || !pending || !pending.isCommand) return false;
-    if (!pending.accepted && pending.sendState !== 'stuck') return false;
+    if (!pending.accepted || pending.sendState === 'unconfirmed') return false;
     if (ev.id && pending.knownUserIds && pending.knownUserIds.has(ev.id)) return false;
     const evMs = parseStateMs(ev.ts);
     if (Number.isFinite(evMs) && Number.isFinite(pending.sentAtMs)) {
@@ -201,7 +203,8 @@
         if (!atts.length || !eventHasAttachmentPath(ev, atts)) return false;
       }
     }
-    return true;
+    // A command is one only at the start of a message: `Explain /model opus` is another text.
+    return !(run[0].isCommand && pos > 0);
   }
 
   function userEventMatchesPending(ev, pending) {

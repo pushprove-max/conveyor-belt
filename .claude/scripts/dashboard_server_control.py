@@ -941,11 +941,15 @@ def dash_env(directory):
     return env
 
 
-def run_script(args, timeout, env=None, stdin=None):
+def run_script(args, timeout, env=None, stdin=None, reply=None):
     """subprocess.run for this server's scripts, in a process group of their own: a timeout kills the whole group, so
-    no child (a ledger write) carries on after the page has been answered. stdin: a text the script reads, else none."""
+    no child (a ledger write) carries on after the page has been answered. stdin: a text the script reads, else none.
+    reply: with stdin, a function that gets the script's first output line and returns the rest of its input."""
+    head = ''
     with (sp := subprocess).Popen(args, stdin=None if stdin is None else sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, encoding='utf-8', errors='replace', start_new_session=True, env=env) as p:
         try:
+            if reply is not None:
+                head, stdin, timeout = _ssh.answer_first_line(p, stdin, timeout, reply)
             out, err = p.communicate(stdin, timeout=timeout)
         except sp.TimeoutExpired as e:
             try:
@@ -968,7 +972,7 @@ def run_script(args, timeout, env=None, stdin=None):
             raise
     if p.returncode == 255:
         _ssh.ssh_mux_clear(args, probe=False, env=env)
-    return sp.CompletedProcess(args, p.returncode, out, err)
+    return sp.CompletedProcess(args, p.returncode, head + out, err)
 
 
 # Imported at end so circular callers (_pages, _auth, _notes, _patterns) see all _control definitions initialized.

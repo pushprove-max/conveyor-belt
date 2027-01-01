@@ -5,6 +5,7 @@
 # depends on it are one call. For that reason it uses the standard library and _ANSI_RE only.
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -18,8 +19,11 @@ RULE_MIN = 8
 TAIL_CHARS = 60
 # A paste longer than this, or of more than one line, can show as a placeholder ("[Pasted text #1 +7 lines]").
 FOLD_MIN_CHARS = 100
-# The pane option with the id of the send that Stop cancelled. tmux itself tests it in the command that presses Enter.
-STOP_OPTION = '@conveyor_chat_stop'
+# The cells at the right of a box that a CLI can leave empty when it wraps a row.
+WRAP_MARGIN = 2
+# The line with which the program on a build host asks to press Enter, and the server's answer that allows it.
+ASK = 'enter?\n'
+GO = 'go\n'
 # The numbers of a color or style change, in a match of _ANSI_RE.
 _SGR_RE = re.compile(r'\x1b\[([0-9;:]*)m')
 # A marked row of a list, such as a question's choices. A marked row that starts with `/` is a command menu.
@@ -39,7 +43,7 @@ def wanted(text, *, is_image=False, box_id=''):
     """What the end of the box shows while `text`, the last paste of a message, is still in it. With `box_id`, from an
     earlier look(), only a box with the same content counts: the owner can have put another text in it since."""
     fold = 'Image' if is_image else 'Pasted' if '\n' in text.strip() or len(text) > FOLD_MIN_CHARS else ''
-    return {'tail': _squeeze(text)[-TAIL_CHARS:], 'fold': fold, 'boxId': box_id}
+    return {'text': text, 'tail': _squeeze(text)[-TAIL_CHARS:], 'fold': fold, 'boxId': box_id}
 
 
 def _faint_after(sgr, faint):
@@ -56,7 +60,8 @@ def _faint_after(sgr, faint):
 
 
 def _screen_lines(screen):
-    """The lines of a `capture-pane -e` screen without faint text: the CLIs draw a suggestion in an empty box faint."""
+    """The lines of a `capture-pane -e` screen without faint text: the CLIs draw a suggestion in an empty box faint.
+    Only plain spaces at a line's end are padding: another white space there, such as U+00A0, was typed."""
     out, faint, at = [], False, 0
     for m in _ANSI_RE.finditer(screen):
         part = screen[at:m.start()]
@@ -67,7 +72,7 @@ def _screen_lines(screen):
             faint = _faint_after(sgr[1], faint)
     part = screen[at:]
     out.append('\n' * part.count('\n') if faint else part)
-    return [line.rstrip() for line in ''.join(out).split('\n')]
+    return [line.rstrip(' ') for line in ''.join(out).split('\n')]
 
 
 def _is_rule(line):
@@ -75,7 +80,7 @@ def _is_rule(line):
 
 
 def _ruled_box(lines, mark):
-    """The text between the last two rules of the screen, or None when they are not an input box."""
+    """(rows of text, cells in a row) between the last two rules of the screen, or None when they are not an input box."""
     rules = [i for i, line in enumerate(lines) if _is_rule(line)]
     if len(rules) < 2:
         return None
@@ -84,20 +89,25 @@ def _ruled_box(lines, mark):
         return None
     if any(map(_MARKED_ROW_RE.match, lines[rules[-1] + 1:])):
         return None  # a question is open below these rules
-    return '\n'.join([first[1:], *more])
+    return [row[2:] for row in (first, *more)], _cells(lines[rules[-1]]) - 2
+
+
+def _cells(text):
+    return sum(2 if unicodedata.east_asian_width(char) in 'WF' else 1 for char in text)
 
 
 def _cut(text, cells):
     """The start of the text, up to this number of terminal cells."""
     for i, char in enumerate(text):
-        cells -= 2 if unicodedata.east_asian_width(char) in 'WF' else 1
+        cells -= _cells(char)
         if cells < 0:
             return text[:i]
     return text
 
 
 def _opencode_box(lines):
-    """The text beside the last bar that ends in a corner, without its last row (agent and model), or None."""
+    """(rows of text, cells in a row) beside the last bar that ends in a corner, without its last row (agent and model),
+    or None. OpenCode 2.7.0 indents each row by 2 cells, or by 1 on a narrow screen: the last row shows which."""
     ends = [(i, m) for i, m in enumerate(map(_OPENCODE_END_RE.match, lines)) if m]
     if not ends:
         return None
@@ -106,44 +116,75 @@ def _opencode_box(lines):
     first = end
     while first > 0 and lines[first - 1][col:col + 1] == '┃':
         first -= 1
-    rows = [_cut(line[col + 1:], width) for line in lines[first:end]]
-    return '\n'.join(rows[:-1]) if len(rows) > 1 else None
+    rows = [_cut(line[col + 1:], width).rstrip(' ') for line in lines[first:end]]
+    if len(rows) < 2:
+        return None
+    indent = len(rows[-1]) - len(rows[-1].lstrip(' '))
+    return [row[indent:] for row in rows[:-1]], width - indent
+
+
+def _unwrap(rows, width, message):
+    """The text of the box without the row ends that only its width made. At such a row end, the next word has no room in
+    the row before, and the text has the white space that `message` has there, or one space in a text before the message."""
+    shown, gaps = _squeeze(''.join(rows)), re.findall(r'(\s*)\S', message)
+    same = len(os.path.commonprefix([shown[::-1], _squeeze(message)[::-1]]))
+    out, seen = rows[0], len(_squeeze(rows[0]))
+    for i, row in enumerate(rows[1:]):
+        before = rows[i]
+        text, left = row.lstrip(), len(shown) - seen
+        seen += len(_squeeze(row))
+        gap = gaps[-left] if 0 < left < same else ' '
+        start, end = before[len(before.rstrip()):], row[:len(row) - len(text)]
+        wrapped = (
+            before.strip() and text and '\n' not in gap and len(start + end) <= len(gap)
+            and gap.startswith(start) and gap.endswith(end)
+            and _cells(before.rstrip() + gap + text.split(' ')[0]) > width - WRAP_MARGIN)
+        out = f'{out.rstrip()}{gap}{text}' if wrapped else f'{out}\n{row}'
+    return out
+
+
+def _box_id(rows, width, message):
+    """64 hex digits: the width (4), the rows as drawn (28) and the text without its wraps (32)."""
+    drawn, text = (hashlib.sha256(part.encode('utf-8', 'replace')).hexdigest()
+                   for part in ('\n'.join(rows), _unwrap(rows, width, message)))
+    return f'{width:04x}{drawn[:28]}{text[:32]}'
+
+
+def _same_box(old, new):
+    """At one width the rows must be equal. At another width the box wraps its text at other places."""
+    return old == new if old[:4] == new[:4] else old[32:] == new[32:]
 
 
 def box_state(cli, screen, want):
     """(state, id of the box's content). The state is 'held' when the input box ends with the message's text, 'gone' when
-    it does not, and 'none' when no box shows. The id is '' unless the state is 'held'."""
+    it does not, and 'none' when no box shows. It is 'changed' when the box ends with the text but is not the box that
+    `want` names. The id is '' unless the state is 'held'."""
     if cli == 'opencode':
         # Spaces in place of the hint keep the columns to its right where they are.
-        text = _opencode_box(_screen_lines(_OPENCODE_HINT_RE.sub(lambda m: m[1] + ' ' * len(m[2]), screen)))
+        box = _opencode_box(_screen_lines(_OPENCODE_HINT_RE.sub(lambda m: m[1] + ' ' * len(m[2]), screen)))
     else:
-        text = _ruled_box(_screen_lines(screen), RULED_BOX_MARKS[cli]) if cli in RULED_BOX_MARKS else None
-    if text is None:
+        box = _ruled_box(_screen_lines(screen), RULED_BOX_MARKS[cli]) if cli in RULED_BOX_MARKS else None
+    if box is None:
         return 'none', ''
-    text = _squeeze(text)
-    if text.endswith(want['tail']) or (
-            want['fold'] and re.search(rf'\[{want["fold"]}[^\[\]]*\](?:#\d+)?$', text)):
-        box_id = hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()
-        if want['boxId'] in ('', box_id):
-            return 'held', box_id
-    return 'gone', ''
+    squeezed = _squeeze(''.join(box[0]))
+    if not squeezed.endswith(want['tail']) and not (
+            want['fold'] and re.search(rf'\[{want["fold"]}[^\[\]]*\](?:#\d+)?$', squeezed)):
+        return 'gone', ''
+    # The id keeps the white space: `ab` and `a b` are two messages.
+    box_id = _box_id(*box, want['text'])
+    return ('held', box_id) if not want['boxId'] or _same_box(want['boxId'], box_id) else ('changed', '')
 
 
-def stop_args(pane, send_id):
-    """The tmux arguments with which Stop forbids each later Enter of this send."""
-    return 'set-option', '-p', '-t', pane, STOP_OPTION, send_id
-
-
-def look(run, pane, cli, want, *, press=''):
-    """(state and id of box_state() of the pane now, error text). `press` is the id of a send: when the state is 'held',
-    also sends Enter, unless Stop cancelled that send. `run` takes tmux arguments and returns a CompletedProcess."""
+def look(run, pane, cli, want, *, press=None):
+    """(state and id of box_state() of the pane now, error text). `press` is a function: when the state is 'held', it is
+    called after the read, and Enter goes out if it returns true. `run` takes tmux arguments and returns a
+    CompletedProcess."""
     shot = run('capture-pane', '-p', '-e', '-t', pane)
     if shot.returncode != 0:
         return 'none', '', f'could not read the terminal screen: {(shot.stderr or "").strip()}'
     state, box_id = box_state(cli, shot.stdout, want)
-    if press and state == 'held':
-        # One tmux command tests the option and sends the key, so a Stop during the read above still counts.
-        sent = run('if-shell', '-F', '-t', pane, f'#{{!=:#{{{STOP_OPTION}}},{press}}}', f'send-keys -t {pane} Enter')
+    if press and state == 'held' and press():
+        sent = run('send-keys', '-t', pane, 'Enter')
         if sent.returncode != 0:
             return 'none', '', f'could not send Enter: {(sent.stderr or "").strip()}'
     return state, box_id, ''
@@ -151,7 +192,8 @@ def look(run, pane, cli, want, *, press=''):
 
 def remote_script(sock, pane, cli, want, *, press):
     """A Python program for SSH stdin that prints look() as JSON. Its one argument is the path of tmux. The message's
-    text is in the program, as an argument would show in the host's process list."""
+    text is in the program, as an argument would show in the host's process list. With press, it prints ASK before the
+    Enter and presses it only when GO comes on stdin."""
     with open(__file__, encoding='utf-8') as f:
         source = f.read()
     return (
@@ -161,9 +203,18 @@ def remote_script(sock, pane, cli, want, *, press):
     )
 
 
+def remote_command(script):
+    """The shell command that runs remote_script(). It reads the program by length, so stdin stays open for GO."""
+    return f"python3 -IS -c 'import sys; exec(sys.stdin.buffer.read({len(script.encode('utf-8'))}))'"
+
+
 def _print_look(sock, pane, cli, want, press):
+    def ask():
+        print(ASK, end='', flush=True)
+        return sys.stdin.readline() == GO
+
     def run(*args):
         # -u: without a UTF-8 locale, as over SSH, tmux can print `_` for each character of the box.
         return subprocess.run([sys.argv[1], '-u', '-N', '-S', sock, *args], stdin=subprocess.DEVNULL,
                               capture_output=True, encoding='utf-8', errors='replace', check=False)
-    print(json.dumps(look(run, pane, cli, want, press=press)))
+    print(json.dumps(look(run, pane, cli, want, press=ask if press else None)))
