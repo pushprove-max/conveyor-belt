@@ -245,15 +245,19 @@ cc_stop() { # <reason>
 }
 # Off the cap as a card that lands, from here to its landing (capmark(), lib/runwake.sh).
 cc_goon() { cc_over; capmark "$c" land; go=''; }
-# Stands off the cap for <seconds>, its live record saying why. github is what the Board shows of the run: commit is ""
-# before the push, url is "" before GitHub lists the run, startedAt is null before the push.
-cc_sleep() { # <seconds> <what it waits for>
-  : > "$wt.idle"
+# The card's live record, which says why it waits. github is what the Board shows of the run: commit is "" before the
+# push, url is "" before GitHub lists the run, startedAt is null before the push.
+cc_live() { # <what it waits for>
   # After a restart gh_url is still the run before, for the reason of a block, until GitHub lists the new one.
-  jq -cn --arg at "$at" --arg a "$2" --arg u "${gh_rid:+$gh_url}" --arg w "${cc_wf##*/}" --arg s "$ci_sha" --argjson sa "$started_at" --argjson j "$jobs" \
+  jq -cn --arg at "$at" --arg a "$1" --arg u "${gh_rid:+$gh_url}" --arg w "${cc_wf##*/}" --arg s "$ci_sha" --argjson sa "$started_at" --argjson j "$jobs" \
     '{step: "github", at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null, action: $a,
       github: {workflow: $w, commit: $s, url: $u, startedAt: (if $sa > 0 then ($sa | todate) else null end), jobs: $j}}' \
     > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live"
+}
+# Stands off the cap for <seconds>, its live record saying why.
+cc_sleep() { # <seconds> <what it waits for>
+  : > "$wt.idle"
+  cc_live "$2"
   sleep "$1" # sleep: GitHub gives no event to wait for
 }
 # The jobs of the run into cardghchecks()'s jobs: {done, of}, or null when GitHub did not give them, which the Board then
@@ -343,8 +347,9 @@ cc_poll() {
     if [ -n "$need" ]; then # no fault of the card: started again once
       [ "$restarts" = 0 ] || { cc_stop "$need, after it was started again once"; return; }
       echo "conveyor: card $c: $need; its GitHub check is started again" >&2
-      restarts=1 prev_rid=$gh_rid gh_rid='' fails=0 unseen=0 need='' going=''
+      restarts=1 prev_rid=$gh_rid gh_rid='' fails=0 unseen=0 need='' going='' jobs=null
       cc_save running || { cc_stop "the run could not be kept with the card"; return; }
+      cc_live "waiting on GitHub checks ($file)" # before the dispatch: the Board's link to the run before goes now
       cc_dispatch "$slug" "$cc_wf" "$branch" "$c" "$ci_sha" || { need=$CC_ERR; continue; }
     fi
     # A run that is going is cancelled as soon as its time is up, and read once more: it can have ended in time since the

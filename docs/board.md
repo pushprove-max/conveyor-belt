@@ -4937,8 +4937,9 @@ failure, the step names the job and the step that failed, and **Release** waits.
 with one new GitHub run. **File a fix card** files a release fix card with the link of the GitHub run and the failure.
 When the card lands, the test does not start by itself: click **Run it again**
 ([After a failed deployment test](releases.md#after-a-failed-deployment-test)). With no workflow set, **Release**
-shows three steps. A test that failed before does not block it, and its reason shows in step 3. When the suite failed,
-the second click of **Release anyway** says that the deployment test must still pass.
+shows three steps. A test that failed before does not block it, and its reason shows in step 3. If you clear the
+workflow while the test runs, step 3 shows the test with its jobs and **Open on GitHub**, and **Stop** is at the top.
+When the suite failed, the second click of **Release anyway** says that the deployment test must still pass.
 
 Below the steps, **Open card** shows a fix card. Conveyor runs the suite again when the fixes have landed,
 their commits are on the branch it tests and no other card is open. With no fix card, click **Run full test suite**

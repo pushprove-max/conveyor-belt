@@ -910,10 +910,11 @@
     return { state: sliceStatus(st), step: st.step };
   }
   // Search, umbrella links and a check's fix card all need the live row after filters and paging change. key: what n is,
-  // an issue's number or, of a card with no issue, its card id ('card').
+  // an issue's number or, of a card with no issue, its card id ('card'). Its pin (withPins(), panels/board.js) has the
+  // same id and is not its row.
   function revealCard(n, col, key = 'issue') {
     const column = elOf(PART).querySelector(`.board-col[data-col="${col}"]`);
-    const find = () => column.querySelector(key === 'card' ? `li[data-card="${n}"]` : `.bcard[data-issue="${n}"]`);
+    const find = () => column.querySelector(key === 'card' ? `li[data-card="${n}"]:not(.board-pin)` : `.bcard[data-issue="${n}"]`);
     if (!find() && pressed()) pickCount(null);
     if (!find() && filtering()) clearFilters();
     if (!find()) column.querySelector('.show-more [data-act="list-all"]')?.click();

@@ -155,6 +155,24 @@ test('Push & Checks: Repair goes to the row of a queued or held fix card, and sa
   assert.equal(stop.querySelector('button'), null);
 });
 
+// Bug caught: for a pinned fix card, Open the card stopped at its pin, which has the same data-card and stands first in
+// the Queue, and left the closed group with the card's row closed.
+test('Push & Checks: Repair goes to the row of a pinned fix card in its closed group, not to its pin', async () => {
+  const { w, el } = showPush((b) => { failed(b, {}); b.cards = [{ card: 'c-7f21', title: 'build fails', held: false }]; b.control.order = ['c-7f21']; });
+  const go = () => el.querySelector('.ci-repair button').click();
+  go();
+  await settle();
+  const group = () => w.document.querySelector('.board-col[data-col="queue"] details[data-group="cards-next"]');
+  assert.ok(w.document.querySelector('.board-col[data-col="queue"] .board-pin[data-card="c-7f21"]'), 'the Queue draws the pin');
+  group().open = false;
+  await settle();
+  go();
+  await settle();
+  assert.equal(group().open, true);
+  assert.equal(w.document.activeElement.closest('details'), group());
+  assert.equal(w.document.activeElement.dataset.card, 'c-7f21');
+});
+
 // Bug caught: Change in Rules link when Remote checks is off did not navigate to Rules -> Landing & push.
 test('Push & Checks: Change in Rules navigates to Rules -> Landing & push', async () => {
   const { w, el } = showPush((b, d) => {
