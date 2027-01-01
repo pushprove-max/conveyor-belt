@@ -377,6 +377,9 @@ The same second output starts with the rules on working with the owner. Every pr
    ids. "Recommended" marks the Foreman's own choice. What it did not check is tagged [likely]. When the owner is silent
    for 30 minutes or more, the questions wait and go together later.
 5. An approved mockup is the spec. Before done, the Foreman puts the live output beside it and lists every difference.
+   The Foreman and the Research lane save each mockup as one HTML file in the project's reports folder.
+   They give you a link to the full path. The Board opens the file and uses only the styles, scripts and pictures
+   in it. You get a claude.ai page only if you ask for one by name.
 6. Closing an issue does not stop its card: `conveyor.sh shut <issue>` does.
 7. A batch of cards is awaited by the idle wake ("Conveyor is idle"), not by one await line per card.
 8. A card blocked at the follow-up depth limit, or whose follow-ups repeat one kind of finding, goes to the owner, with
@@ -1176,7 +1179,8 @@ Before `control release`, the Foreman checks each UI issue filed without `planis
 The Foreman looks for a mockup in the issue body, including a reference to an `.html` or `.png` file or a local path.
 The build machine may have no access to that path.
 
-If the issue names a mockup, the Foreman runs `ask <project> mockup <issue> <file>` with the local HTML file.
+If the issue names a mockup, the Foreman runs `ask <project> mockup <issue> <file>` with the same HTML file you approved.
+Once Conveyor confirms storage, the Foreman adds `Mockup: stored` to the issue body.
 If the Foreman cannot find the HTML, the picker asks you for it.
 The issue stays on hold until Conveyor confirms that it stored the mockup on the build machine.
 
