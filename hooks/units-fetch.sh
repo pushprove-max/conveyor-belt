@@ -17,6 +17,8 @@
 #   with .conveyor/project.json here and when one is; then maphost <ssh target>: the machine whose feed carries it,
 #   empty for this machine
 #   engine <one line>: the project runs an old engine on this machine (below), only when it does
+#   recordat <repo> <ssh target> <main>: for every record whose snapshot is asked, where it is asked (the target empty for
+#   this machine), so that a press on that project's push block acts only there (act --from, below)
 #   host <name> <how> <exit> [<path looked at>...], then for every record of the host file, in its order: <repo> <its
 #   snapshot, or null>
 # The lanes are the worktrees the host file names for this checkout's record (the record whose main is this checkout,
@@ -221,8 +223,8 @@ recat() {
     || { echo "the row was read at ${2:-this computer} in $3, and the host file reads $1 at ${want:-this computer} in $m" >&2; return 1; }
 }
 # act [--from <ssh target> <main>] <repo> <action> [<arg>...]: one action of .claude/dashboard/actions.json, sent as
-# the Board sends it. With --from (a live feed's card: the machine, empty for this one, and the main its snapshot was
-# read at), it is sent only when those are the host file's for that record (recat); else exit 1, nothing sent.
+# the Board sends it. With --from (a live feed's card, or another project's push block: the machine, empty for this one,
+# and the main its snapshot was read at), it is sent only when those are the host file's for that record (recat); else exit 1, nothing sent.
 # .claude/scripts/control_cli.py, run with the Board's python (dashboard.sh's BOARD_PY) for this checkout's host file,
 # checks it and prints the command the Board's server runs for it; that command runs here or over ssh (rssh), as the
 # snapshots are asked. Exit 0 with the host's answer on stdout: done. Any other exit: refused or not done, with the
@@ -467,4 +469,5 @@ else out=$(rssh 50 "$tmcmd$cmd" -o ServerAliveInterval=15 -o ServerAliveCountMax
   # The build machine's testmap line comes first, and goes before the host line, as parseFetch reads it.
   if [ -n "$tmcmd" ] && [[ $out == testmap$'\t'* ]]; then printf '%s\n' "${out%%$'\n'*}"; [[ $out == *$'\n'* ]] && out=${out#*$'\n'} || out=''; fi
 fi
+jq -r --arg s "$mssh" '.records[] | "recordat\t\(.repo)\t\($s)\t\(.main)"' <<<"$got"
 printf 'host\t%s\t%s\t%s\n%s\n' "$host" "$how" "$rc" "$out"

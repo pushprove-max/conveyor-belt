@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The /pulse pane's Actions tab (hooks/units.tsx draws it): CONTROLS, PUSH AND TESTS and NEEDS YOU, each line with the
 // buttons the Board gives the same thing. A press runs `units-fetch.sh act [--from <ssh target> <main>] <repo> <action>
-// [<arg>...]` (--from: a live feed's card or held pipeline change, Act from), which sends the
+// [<arg>...]` (--from: a live feed's card, held pipeline change or push block of another project, Act from), which sends the
 // command the Board's server sends for that action (.claude/scripts/control_cli.py). Which actions take a second press,
 // what an action's Undo sends and its key are .claude/dashboard/actions.json's, read by parseActions; the labels are
 // the pane's own, as the Board keeps its own.
@@ -26,7 +26,7 @@ const { ciWarning, ciWarningText } = (globalThis as unknown as { DASH_REMOTE_CI:
 export type Def = { id: string; presses: 1 | 2; undo: string | null; key: string | null }
 // One button: its address (addr, unique in the tab), the action id and the arguments sent with it, the project it
 // acts on, what it reads before a press and after a first one (again), and the line a done press shows. from: on a
-// live feed's card, where its snapshot was read (Need from): the press is sent only there.
+// live feed's card or another project's push block, where its snapshot was read (Need from): the press is sent only there.
 export type Act = { addr: string; id: string; args: string[]; repo: string; label: string; again: string; done: string; from?: Need['from'] }
 // One line: its address, what it says, its buttons and a dim note after them. alone: the lead is a line of its own,
 // cut to the width, and the buttons go on the next (a blocked card).
@@ -44,6 +44,18 @@ export const sentenceOf = (text: string): string => {
   return firstSentence(t)
 }
 export type Section = { title: string; rows: Row[] }
+// The title of a project's push block, before its name.
+export const PUSH_TITLE = 'PUSH AND TESTS · '
+const NO_COUNT = 'landed, not pushed: not read'
+// The push block of the session's project when its snapshot did not read: no value, so no button.
+const unreadPush = (session: string): Section => ({ title: PUSH_TITLE + session, rows: [
+  { addr: 'push', lead: NO_COUNT, tail: '', acts: [] },
+  { addr: 'full-test', lead: 'full test suite', tail: 'not read', acts: [] }] })
+// The tab's sections when no project's snapshot read (State snap null): each says so, and none has a button.
+export const unreadSections = (session: string): Section[] => {
+  const unread = (title: string): Section => ({ title, rows: [{ addr: `unread:${title}`, lead: 'not read', tail: '', acts: [] }] })
+  return [unread('CONTROLS'), unreadPush(session), unread('NEEDS YOU')]
+}
 
 const FILE = '.claude/dashboard/actions.json'
 const NAME = /^[a-z]+(-[a-z]+)*$/
@@ -135,10 +147,21 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
     controls.push({ addr: 'machine', lead: 'every project', acts, tail: paused == null ? 'its state is not read' : '' })
   }
   const sections: Section[] = [{ title: 'CONTROLS', rows: controls }]
-  const loop = snap.loops.find(l => l.repo === own)
-  if (loop) {
-    const push = snap.pushes?.find(p => recOf(p.repo) === own)
+  // The session's project, whose block always shows. Only own says that a loop is this checkout's: own is '' when its
+  // snapshot did not read, or when the loop of its name is another checkout's, and the block then says not read.
+  const session = snap.session || own
+  // A project's PUSH AND TESTS. Another project than the session's has one only while it has something to act on (null:
+  // nothing); its rows' addresses and the words of its second press then name it, as every button's address does, so
+  // that an answer or a first press of one project never shows on another one's. Each of its
+  // buttons has its loop's from, so a press goes only to the checkout its snapshot was read at.
+  const pushBlock = (loop: Loop): Section | null => {
+    const repo = loop.repo, mine = repo === own
+    const rowAt = (row: string) => (mine ? row : `${row}:${repo}`)
+    const of = mine ? '' : ` of ${repo}`
+    const push = snap.pushes?.find(p => recOf(p.repo) === repo)
     const unpushed = push?.unpushed ?? 0
+    // Why the count is not known, '' when it is.
+    const unknown = push?.unknown || (!mine && loop.noPushCount ? NO_COUNT : '')
     // The newest whole-suite run of the project, a full test run or a release's suite; a release's names its version.
     // Every record ranks by its start (since), the newest wins: a release that publishes a kept pass keeps that pass's
     // since (relstart(), commands/release-prep.sh). A full test with no recorded start ranks by its end.
@@ -150,7 +173,7 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
     // A kept pass ages from its start. The record ends when the release publishes it.
     const ago = (t: number) => `${fmtSec(Math.max(0, Math.round((now - t) / 1000)))} ago`
     const old = loop.full?.suiteStarts !== true
-    const runs = (snap.suites ?? []).filter(x => recOf(x.repo) === own).flatMap(x => {
+    const runs = (snap.suites ?? []).filter(x => recOf(x.repo) === repo).flatMap(x => {
       const at = x.since ?? x.ended ?? 0
       if (x.kind !== 'release') return [{ at, text: x.ended === null ? 'running' : `${x.suiteResult || x.state} ${ago(x.ended)}` }]
       const ran = x.suiteResult !== '' ? !x.reusedWhole
@@ -159,44 +182,52 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
       const text = x.ended === null ? x.suiteResult || 'running' : `${x.suiteResult || x.state || 'state not read'} ${ago(kept ? x.since ?? x.ended : x.ended)}`
       return ran ? [{ at, text: `${text} · release ${x.version}` }] : []
     })
-    const result = runs.sort((a, b) => b.at - a.at)[0]?.text ?? 'no run yet'
+    const result = runs.sort((a, b) => b.at - a.at)[0]?.text ?? (!mine && loop.noSuites ? 'not read' : 'no run yet')
     // Push landed and Run full test suite start a full suite run: as on the Board (board-push.js fullOff), only when the
     // project has one (fullTest.command) and no run holds its lock, and never from an engine that does not say.
     const full = loop.full?.command === true && !loop.full.running
     // Release without tests for the project's release record (the snapshot keeps its newest release run), as the Board
     // offers it: skipOf(), with no typed version, as the pane has no version box. Offered only while a press can send it.
-    const rec = (snap.suites ?? []).find(x => recOf(x.repo) === own && x.kind === 'release')
+    const rec = (snap.suites ?? []).find(x => recOf(x.repo) === repo && x.kind === 'release')
     const sk = rec ? skipOf(rec, '', rec.tag) : null
     const rel = sk && !sk.why ? { version: sk.version, state: rec?.state ?? '' } : null
     // The release notes not released yet: the newest draft in the state folder above the newest release tag on main (a
     // draft stays there after its release, and the tag then holds it back). Its line links to them on the Board's
     // Release panel (#release-notes, panels/release.js), where they are read, edited and saved.
-    const dr = (snap.drafts ?? []).find(x => recOf(x.repo) === own)
+    const dr = (snap.drafts ?? []).find(x => recOf(x.repo) === repo)
     const notes = (dr?.versions ?? []).filter(v => VERSION.test(v) && !notAbove(v, dr?.tag ?? ''))
       .reduce((a, v) => (a && notAbove(v, `v${a}`) ? a : v), '')
+    if (!mine && !(unpushed > 0 || unknown || loop.landingPr || rel || notes)) return null
+    // A row of another project whose value did not read has no button.
+    const offer = (unread: boolean, acts: Act[]): Act[] => (!mine && unread ? [] : acts)
     const rows: Row[] = [
-      { addr: 'push', lead: push?.unknown || `${unpushed} landed, not pushed`, tail: '', acts: unpushed > 0 ? [
-        ...(full ? [act('push-landed', 'full-test-push', own, 'Push landed', 'run the full suite, then push', 'Push landed started: the full suite runs, then the push.')] : []),
-        act('push-now', 'push-now', own, 'Push now', 'push now, with no full suite run', 'Push now started.'),
-        ...(push?.anyway ? [act(`push-anyway:${push.anyway.at}`, 'push-anyway', own, 'Push anyway', push.anyway.ask, 'Push anyway started.', [push.anyway.at])] : [])] : [] },
-      { addr: 'full-test', lead: 'full test suite', tail: result, acts: full ? [act('full-test', 'full-test', own, 'Run full test suite', 'run the full suite', 'The full test suite started.')] : [] },
-      ...(loop.landingPr ? [{ addr: 'merge', lead: `pull request #${loop.landingPr} · ${loop.prWait ?? 0}`,
+      { addr: rowAt('push'), lead: unknown || `${unpushed} landed, not pushed`, tail: '', acts: offer(unknown !== '', unpushed > 0 ? [
+        ...(full ? [act(`push-landed:${repo}`, 'full-test-push', repo, 'Push landed', `run the full suite${of}, then push`, 'Push landed started: the full suite runs, then the push.')] : []),
+        act(`push-now:${repo}`, 'push-now', repo, 'Push now', `push now${mine ? '' : ` ${repo}`}, with no full suite run`, 'Push now started.'),
+        ...(push?.anyway ? [act(`push-anyway:${repo}:${push.anyway.at}`, 'push-anyway', repo, 'Push anyway', `${mine ? '' : `${repo}: `}${push.anyway.ask}`, 'Push anyway started.', [push.anyway.at])] : [])] : []) },
+      { addr: rowAt('full-test'), lead: 'full test suite', tail: result, acts: offer(result.includes('not read'), full ? [act(`full-test:${repo}`, 'full-test', repo, 'Run full test suite', `run the full suite${of}`, 'The full test suite started.')] : []) },
+      ...(loop.landingPr ? [{ addr: rowAt('merge'), lead: `pull request #${loop.landingPr} · ${loop.prWait ?? 0}`,
         tail: ciWarningText(ciWarning(loop.remoteCi, loop.repoUrl)),
         // The button's address names the pull request, so a first press for one never arms Merge for the next.
-        acts: [act(`merge-pr:${loop.landingPr}`, 'merge-pr', own, 'Merge the pull request', `merge pull request #${loop.landingPr}`, `Merge sent for pull request #${loop.landingPr}.`, [String(loop.landingPr)])] }] : []),
+        acts: [act(`merge-pr:${repo}:${loop.landingPr}`, 'merge-pr', repo, 'Merge the pull request', `merge pull request #${loop.landingPr}${of}`, `Merge sent for pull request #${loop.landingPr}.`, [String(loop.landingPr)])] }] : []),
       // Release without tests (rel, above). The version is checked again where the act runs (control_cli.py, the
       // server's control_ok), which refuses one it does not take.
-      ...(rel ? [{ addr: 'release', lead: `release ${rel.version} · ${rel.state || 'state not read'}`, tail: '',
+      ...(rel ? [{ addr: rowAt('release'), lead: `release ${rel.version} · ${rel.state || 'state not read'}`, tail: '',
         // The button's address names the version, so a first press for one never arms the release of the next.
-        acts: [act(`release-skip:${rel.version}`, 'release-skip', own, 'Release without tests', `release ${rel.version} without tests`, `Release ${rel.version} started without the test suite.`, [rel.version])] }] : []),
+        acts: offer(!rel.state, [act(`release-skip:${repo}:${rel.version}`, 'release-skip', repo, 'Release without tests', `release ${rel.version}${of} without tests`, `Release ${rel.version} started without the test suite.`, [rel.version])]) }] : []),
       // The link, uncut (a cut URL opens nothing), is the line's tail: the terminal opens it. It names the project and
       // the version (the Board's next release can be another version), and #release-notes, the notes on the Board's
       // Release panel.
-      ...(notes ? [{ addr: `notes:${notes}`, lead: `Release notes ${notes}`, acts: [],
-        tail: board ? `${board}?${new URLSearchParams(own ? { notesOf: own, notes } : { notes })}#release-notes` : 'on the Board' }] : []),
+      ...(notes ? [{ addr: rowAt(`notes:${notes}`), lead: `Release notes ${notes}`, acts: [],
+        tail: board ? `${board}?${new URLSearchParams(repo ? { notesOf: repo, notes } : { notes })}#release-notes` : 'on the Board' }] : []),
     ]
-    sections.push({ title: `PUSH AND TESTS · ${own}`, rows })
+    return { title: PUSH_TITLE + repo, rows: loop.from ? rows.map(r => ({ ...r, acts: r.acts.map(a => ({ ...a, from: loop.from })) })) : rows }
   }
+  // The session's own project first, then the others in the order of CONTROLS. Another checkout of the session's project
+  // has no block: the host file reads that project at this checkout, so a press there would be refused (units-fetch.sh recat).
+  const ownLoop = snap.loops.find(l => l.repo === own)
+  const blocks = [ownLoop ? pushBlock(ownLoop) : session ? unreadPush(session) : null, ...snap.loops.filter(l => l.repo !== session).map(pushBlock)]
+  sections.push(...blocks.filter((b): b is Section => !!b))
   // A card's buttons; the Needs you tab draws them under its card (hooks/units-actions.tsx needsEl). A live feed's card
   // gives each its from.
   const card = (x: Need): Row => {

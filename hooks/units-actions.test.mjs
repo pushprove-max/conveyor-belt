@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import './units-load.helpers.mjs'
+import { nodes } from './units-load.helpers.mjs'
 
 const { read, update } = await import('claude-code')
 const { boardOf, parseFetch } = await import('./sources.ts')
@@ -36,8 +36,6 @@ test('merging a blocked fix into Push keeps Retry and Close off landed cards and
   assert.equal(owned.needs.length, 0)
   assert.equal(owned.foremanHas[0].card, card)
 })
-// Every node of a drawn tree (globalThis.h's nodes), depth first.
-const nodes = el => (el && typeof el === 'object' ? (Array.isArray(el) ? el.flatMap(nodes) : [el, ...(el.children ?? []).flatMap(nodes)]) : [])
 const buttonsOf = el => nodes(el).filter(n => n.type === 'Button')
 // The fetch script the press runs: it reports all capabilities; acts: each non-capabilities argument list, as the fake runs it.
 const FETCH = '/w/units-fetch.sh'
@@ -419,4 +417,189 @@ test('Terminal Pulse validates remoteCi strictly, shows failed run warning besid
   confirm.props.onPress()
   for (let i = 0; i < 5; i++) await flush()
   assert.deepEqual(acts, [['act', 'bookstore', 'merge-pr', '418']])
+}))
+
+// PUSH AND TESTS of more than one project. recs: each record's part of its snapshot, in the host file's order; the
+// session's own project is bookstore. root: the folder of each record's main, as the fetch's recordat lines name it (null:
+// an older engine's fetch, with no such line).
+const multi = (recs, root = '/w') => boardOf(parseFetch(`paths\t/r/ws\t/r/home\tbookstore\nfast\tnone\n${
+  root ? Object.keys(recs).map(repo => `recordat\t${repo}\toven\t${root}/${repo}\n`).join('') : ''}host\tbuildbox\tssh\t0\n${
+  Object.entries(recs).map(([repo, x]) => `${repo}\t${JSON.stringify({ ...SNAP, ...x })}\n`).join('')}`)).snap
+const LANDED = { control: { mode: 'run' }, fullTest: { command: true, running: null },
+  health: { unpushed: [{ card: 'c1-1', issue: 1, sha: 'aaa' }], landingPr: { number: 418, url: 'https://github.com/example/app/pull/418', cards: 1 } } }
+const pushBlocks = async snap => (await import('./actions.ts')).actionsOf(snap, NOW).filter(s => s.title.startsWith('PUSH AND TESTS'))
+// The drawn Actions tab of two projects that both have landed cards and the pull request of the same number: button
+// finds a project's button by a part of its label, press presses it and waits for the act to end.
+// draw takes a later snapshot.
+const twoBlocks = async (load, snap = multi({ gadgetlab: LANDED, bookstore: LANDED })) => {
+  const { actionsEl } = load, acts = [], { $ } = fakeEngine(acts)
+  const draw = (s = snap) => actionsEl($, { Box: 'Box', Text: 'Text', Button: 'Button' }, s, NOW, 160, ctx)
+  const button = async (repo, text) => buttonsOf(nodes(await draw()).find(n => n.props.key === `PUSH AND TESTS · ${repo}`)).find(b => b.props.label.includes(text))
+  const press = async (repo, text) => {
+    const b = await button(repo, text)
+    assert.ok(b, `${repo} has no button "${text}"`)
+    b.props.onPress()
+    for (let i = 0; i < 5; i++) await flush()
+  }
+  return { $, acts, snap, draw, button, press }
+}
+
+// Bug it catches: only the session's project had a block, so another project's landed work had no Push now or Merge.
+test('each project with landed work has its own push block, and a press there acts on that project', () => keep(async () => {
+  const t = await twoBlocks(await import('./units-actions.tsx?case=two-push'))
+  assert.deepEqual((await pushBlocks(t.snap)).map(s => s.title), ['PUSH AND TESTS · bookstore', 'PUSH AND TESTS · gadgetlab'])
+  for (const repo of ['bookstore', 'gadgetlab']) for (const b of ['Push now', 'Merge the pull request']) assert.ok(await t.button(repo, b), `${repo} has no ${b}`)
+  await t.press('gadgetlab', 'Push now')
+  await t.press('gadgetlab', 'Click again: push now gadgetlab, with no full suite run')
+  assert.deepEqual(t.acts, [['act', '--from', 'oven', '/w/gadgetlab', 'gadgetlab', 'push-now']])
+  // The answer stands in the block of the press only: the other block's button still takes one.
+  assert.ok(nodes(await t.draw()).filter(n => n.props.key === 'push').every(n => !JSON.stringify(n).includes('Push now started')), 'the answer shows in the other block')
+}))
+
+// Bug it catches: the two buttons shared one address (the pull request's number), so one first press armed both.
+test('a first press on Merge arms it in its own block only, with the same pull request number in both', () => keep(async () => {
+  const t = await twoBlocks(await import('./units-actions.tsx?case=two-merge'))
+  await t.press('bookstore', 'Merge the pull request')
+  assert.ok(await t.button('bookstore', 'again: merge pull request #418'), 'the first press did not arm Merge')
+  assert.equal((await t.button('gadgetlab', 'erge')).props.label, 'Merge the pull request', 'it armed Merge of the other project')
+  await t.press('gadgetlab', 'Merge the pull request')
+  assert.deepEqual(t.acts, [], 'a first press merged')
+  await t.press('gadgetlab', 'Click again: merge pull request #418 of gadgetlab')
+  assert.deepEqual(t.acts, [['act', '--from', 'oven', '/w/gadgetlab', 'gadgetlab', 'merge-pr', '418']])
+}))
+
+// Bugs it catches: a quiet project that makes the tab long, a reason to act that gives no block, or a quiet session's
+// project with no block.
+test('another project has a push block only while it has something to act on; the session\'s has one always', async () => {
+  const blocks = async x => (await pushBlocks(multi({ gadgetlab: x, bookstore: {} }))).map(s => s.title.split(' · ')[1])
+  const quiet = { control: { mode: 'run' }, fullTest: { command: true, running: null }, health: { unpushed: [] }, release: { tag: 'v1.1.0', drafts: ['1.1.0'] } }
+  assert.deepEqual(await blocks(quiet), ['bookstore'])
+  const prep = { kind: 'release', version: '1.2.0', step: 'release-prep', state: 'passed', since: at(0.02), ended: at(0.01) }
+  for (const [why, x] of Object.entries({
+    'landed, not pushed': { health: { unpushed: LANDED.health.unpushed } },
+    'push count not read': { health: { unpushed: null, pushing: { unknown: 'Cannot read push records' } } },
+    'open pull request': { health: { unpushed: [], landingPr: LANDED.health.landingPr } },
+    'release without tests': { suites: [prep] },
+    'release notes': { release: { tag: 'v1.1.0', drafts: ['1.2.0'] } },
+  })) assert.deepEqual(await blocks({ ...quiet, ...x }), ['bookstore', 'gadgetlab'], why)
+})
+
+// Bug it catches: a push block of the live feed sent with no machine and checkout, so it acted on the session host
+// file's project of the same name, which can be another checkout.
+test('a push block of the live feed sends its acts only to the checkout the feed read', () => keep(async () => {
+  const { boardOfFeed, parseStream } = await import('./sources.ts')
+  const release = { tag: 'v1.1.0' }, suites = [{ kind: 'release', version: '1.2.0', step: 'release-prep', state: 'passed', since: at(0.02), ended: at(0.01) }]
+  const pushLast = { time: at(0.01), ok: false, started: true, sha: 'a'.repeat(40), check: 'unit' }
+  const snap = { ...SNAP, ...LANDED, release, suites, health: { ...LANDED.health, pushLast } }
+  const feed = parseStream(JSON.stringify({ host: 'buildbox', local: false, ssh: 'oven', stream: { live: true, heardAt: SNAP.time },
+    records: [{ repo: 'gadgetlab', main: '/feed/gadgetlab', snap }, { repo: 'bookstore', main: '/w/bookstore', snap }] }))
+  const board = boardOfFeed(feed, 'bookstore', '', null, { ssh: 'oven', main: '/w/bookstore' }).snap
+  const [mine, other] = (await pushBlocks(board)).map(s => s.rows.flatMap(r => r.acts))
+  assert.deepEqual(other.map(a => a.id).filter(id => id !== 'push-anyway'), ['full-test-push', 'push-now', 'full-test', 'merge-pr', 'release-skip'])
+  for (const a of other) assert.deepEqual(a.from, { ssh: 'oven', main: '/feed/gadgetlab' }, `${a.id} names no checkout`)
+  assert.ok(mine.length && mine.every(a => !a.from), 'the session\'s own buttons changed')
+  const t = await twoBlocks(await import('./units-actions.tsx?case=two-feed'), board)
+  await t.press('gadgetlab', 'Push now')
+  await t.press('gadgetlab', 'Click again: push now')
+  assert.deepEqual(t.acts, [['act', '--from', 'oven', '/feed/gadgetlab', 'gadgetlab', 'push-now']])
+  // A host read whose gadgetlab failed takes that project from the down feed: its buttons go there too.
+  const host = parseFetch(`paths\t/r/ws\t/r/home\tbookstore\nownat\toven\t/w/bookstore\nfast\tnone\nhost\tbuildbox\tssh\t0\nbookstore\t${JSON.stringify(snap)}\ngadgetlab\tnull\n`)
+  const kept = (await pushBlocks(boardOf(host, null, { ...feed, live: false }).snap))[1].rows.flatMap(r => r.acts)
+  assert.ok(kept.length && kept.every(a => a.from?.main === '/feed/gadgetlab'), 'a button of the kept feed names no checkout')
+}))
+
+// Bug it catches: the host file named another checkout of the project between two presses (or the board went from the
+// feed's checkout to the host file's), and the second press pushed that one, which the first press was not for.
+test('a first press for one checkout does not arm the button of another checkout of the same project', () => keep(async () => {
+  const load = await import('./units-actions.tsx?case=two-checkouts')
+  const recs = { bookstore: LANDED, gadgetlab: LANDED }
+  await (await twoBlocks(load, multi(recs, '/old'))).press('gadgetlab', 'Push now')
+  const t = await twoBlocks(load, multi(recs, '/new'))
+  assert.equal((await t.button('gadgetlab', 'ush now')).props.label, 'Push now', 'the button of the other checkout is armed')
+  await t.press('gadgetlab', 'Push now')
+  assert.deepEqual(t.acts, [], 'the first press for this checkout pushed')
+  await t.press('gadgetlab', 'Click again: push now')
+  assert.deepEqual(t.acts, [['act', '--from', 'oven', '/new/gadgetlab', 'gadgetlab', 'push-now']])
+}))
+
+// Bug it catches: with a fetch that names no checkout, the press went to whichever one the host file named by then.
+test('a push block whose fetch names no checkout sends nothing and says so', () => keep(async () => {
+  const t = await twoBlocks(await import('./units-actions.tsx?case=two-unnamed'), multi({ bookstore: LANDED, gadgetlab: LANDED }, null))
+  await t.press('gadgetlab', 'Push now')
+  await t.press('gadgetlab', 'Click again: push now')
+  assert.deepEqual(t.acts, [])
+  assert.match(JSON.stringify(await t.draw()), /Not done: the live feed or the project's engine \(an older one\) does not name the machine or checkout/)
+}))
+
+// Bug it catches: with the session's snapshot not read, its block was gone and the other project's stood alone.
+test('the session\'s project keeps its push block, with no button, when its snapshot cannot be read', async () => {
+  const snap = boardOf(parseFetch(`paths\t/r/ws\t/r/home\tbookstore\nfast\tnone\nhost\tbuildbox\tssh\t0\ngadgetlab\t${JSON.stringify({ ...SNAP, ...LANDED })}\nbookstore\tnull\n`)).snap
+  const [mine, other] = await pushBlocks(snap)
+  assert.deepEqual([mine.title, other?.title], ['PUSH AND TESTS · bookstore', 'PUSH AND TESTS · gadgetlab'])
+  assert.deepEqual(mine.rows.map(r => [`${r.lead} ${r.tail}`.trim(), r.acts.length]), [['landed, not pushed: not read', 0], ['full test suite not read', 0]])
+})
+
+// Bugs it catches: a live feed without the session's checkout left its project with no block, or filled the block with
+// the landed work and buttons of another checkout of the same name.
+for (const [why, records] of [
+  ['does not have its project', []],
+  ['has its project at another checkout', [{ repo: 'bookstore', main: '/feed/bookstore', snap: { ...SNAP, ...LANDED, suites: [] } }]],
+]) test(`the session's project keeps its push block, not read, when the live feed ${why}`, async () => {
+  const { boardOfFeed, parseStream } = await import('./sources.ts')
+  const feed = parseStream(JSON.stringify({ host: 'buildbox', local: false, ssh: 'oven', stream: { live: true, heardAt: SNAP.time },
+    records: [...records, { repo: 'gadgetlab', main: '/feed/gadgetlab', snap: { ...SNAP, ...LANDED } }] }))
+  const blocks = await pushBlocks(boardOfFeed(feed, 'bookstore', '', null, { ssh: 'oven', main: '/w/bookstore' }).snap)
+  assert.deepEqual(blocks.map(s => s.title), ['PUSH AND TESTS · bookstore', 'PUSH AND TESTS · gadgetlab'])
+  assert.deepEqual(blocks[0].rows.map(r => [`${r.lead} ${r.tail}`.trim(), r.acts.length]), [['landed, not pushed: not read', 0], ['full test suite not read', 0]])
+})
+
+// Bugs it catches: a list an older engine does not give read as an empty one (`no run yet`, `0 landed, not pushed`), and
+// a button on a row whose value did not read.
+test('another project\'s rows say not read, with no button, for a value its snapshot does not give', async () => {
+  const other = async x => (await pushBlocks(multi({ gadgetlab: x, bookstore: {} })))[1].rows
+  const rows = async x => (await other(x)).map(r => `${r.lead} ${r.tail}`.trim())
+  const ids = async (x, lead) => (await other(x)).find(r => r.lead.startsWith(lead)).acts.map(a => a.id)
+  assert.deepEqual(await ids(LANDED, 'full test suite'), [])
+  assert.deepEqual(await ids({ ...LANDED, suites: [] }, 'full test suite'), ['full-test'])
+  assert.deepEqual(await ids({ ...LANDED, health: { ...LANDED.health, pushing: { unknown: 'Cannot read push records' } } }, 'Cannot read'), [])
+  const prep = { kind: 'release', version: '1.2.0', step: 'release-prep', since: at(0.02), ended: at(0.01) }
+  assert.deepEqual(await ids({ suites: [prep] }, 'release 1.2.0 · state not read'), [])
+  assert.equal((await rows(LANDED))[1], 'full test suite not read')
+  assert.equal((await rows({ ...LANDED, suites: [] }))[1], 'full test suite no run yet')
+  assert.equal((await rows({ health: { landingPr: LANDED.health.landingPr } }))[0], 'landed, not pushed: not read')
+})
+
+// Bugs it catches: the answer to the press that cleared the project's last reason to act went with the block, or kept
+// the block of a project with nothing to act on.
+test('when a press clears the last reason of a block, the block goes and its answer shows under CONTROLS', () => keep(async () => {
+  const t = await twoBlocks(await import('./units-actions.tsx?case=two-gone'))
+  await t.press('gadgetlab', 'Merge the pull request')
+  await t.press('gadgetlab', 'Click again: merge pull request')
+  const titles = []
+  const after = nodes(await t.draw(multi({ gadgetlab: { health: { unpushed: [] } }, bookstore: LANDED })))
+  for (const n of after) if (/^(CONTROLS|PUSH|NEEDS)/.test(n.props?.key ?? '')) titles.push(n.props.key)
+  assert.deepEqual(titles, ['CONTROLS', 'PUSH AND TESTS · bookstore', 'NEEDS YOU'])
+  const row = nodes(after.find(n => n.props?.key === 'CONTROLS')).find(n => n.props?.key === 'merge:gadgetlab')
+  assert.match(JSON.stringify(row), /gadgetlab: pull request #418.*Merge sent for pull request #418/)
+  assert.deepEqual(buttonsOf(row), [], 'a button stays for a pull request that is gone')
+}))
+
+// Bug it catches: a key of the tab, or the named action, that pushes another project.
+test('the key n and the named Push now push the session\'s project only', () => keep(async () => {
+  const load = await import('./units-actions.tsx?case=two-key'), t = await twoBlocks(load)
+  const keyed = async () => buttonsOf(await t.draw()).filter(b => b.props.hotkey === 'n')
+  for (let i = 0; i < 2; i++) {
+    const hit = await keyed(), other = await t.button('gadgetlab', 'Push now')
+    assert.equal(hit.length, 1, 'n is not the key of one button')
+    assert.ok(other, 'gadgetlab has no Push now to click')
+    assert.equal(other.props.hotkey, undefined, 'the Push now of gadgetlab has a key')
+    hit[0].props.onPress()
+    for (let j = 0; j < 5; j++) await flush()
+  }
+  assert.deepEqual(t.acts, [['act', 'bookstore', 'push-now']])
+  // With nothing of its own to push, the named action does not take the other project's button.
+  const key = { at: NOW, armed: null }
+  const said = await load.pressNamed(t.$, { id: 'push-now', label: 'Push now' }, { snap: multi({ gadgetlab: LANDED, bookstore: {} }), now: NOW, ctx }, key)
+  assert.match(said, /not on the Actions tab for bookstore now; nothing was sent/)
+  assert.equal(t.acts.length, 1)
 }))

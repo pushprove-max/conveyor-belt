@@ -97,8 +97,22 @@ printf '%s\n' '#!/usr/bin/env bash' \
   '[ "$1 $2" = "snapshot --live" ] || exit 1' \
   "jq -cn '{metrics: {steps: [{issue: 7}], cards: [1]}, health: {landingPr: {number: 12, merged: null, carried: [\"old1\"]}}, fullTest: {command: true, running: null, runs: [{failed: [1]}], other: 1}, pushedCards: ([range(130) | {card: \"c\(.)\", issue: ., pr: 12, landed: {line: (\"x\" * 35000)}}] + [range(99) | {card: \"u\(.)\", pr: 11}] + [{card: \"old1\", pr: 9}])}'" \
   > "$M/clone/conveyor/conveyor.sh"
-snap=$(cd "$M/bakery" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH \
-  bash "$FETCH" 2>/dev/null | sed -n 's/^bakery\t//p')
+fetched() { # <checkout>: the whole fetch there, with no live feed
+  (cd "$1" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH bash "$FETCH" 2>/dev/null)
+}
+got=$(fetched "$M/bakery")
+snap=$(sed -n 's/^bakery\t//p' <<<"$got")
+# Bug it catches: the fetch did not say where it asked each record's snapshot, so a second press in Pulse pushed the
+# checkout the host file named by then, not the one the first press was for. What it names is what act --from takes.
+far=$(fetched "$M/other" | grep '^recordat')
+same 'a fetch with no live feed names where each snapshot was asked: here, then over ssh' \
+  "$(printf 'recordat\tbakery\t\t%s\nrecordat\tbakery\tlab\t%s' "$M/bakery" "$M/bakery")" "$(grep '^recordat' <<<"$got"; printf '%s\n' "$far")" record-at
+cp "$H/.config/conveyor/host.json" "$T/host.json"
+jq --arg b "$M/moved" '.records[0].main = $b' "$T/host.json" > "$H/.config/conveyor/host.json"
+same 'an act for the checkout the fetch named is refused once the host file names another one' \
+  "$(printf '\nERR the row was read at lab in %s, and the host file reads bakery at lab in %s\nexit 1' "$M/bakery" "$M/moved")" \
+  "$(act "$M/other" --from "$(cut -f3 <<<"$far")" "$(cut -f4 <<<"$far")" bakery push-now)" record-at-moved
+cp "$T/host.json" "$H/.config/conveyor/host.json"
 same 'a live fetch lost step rows or kept card history' '{"steps":[{"issue":7}]}' "$(jq -c '.metrics' <<<"$snap")" live-steps
 same 'a fetch with no live feed: pushedCards keeps the open pull request rows, cut to card and pr, and stays small' \
   '131 c0 12 null null old1 small' \

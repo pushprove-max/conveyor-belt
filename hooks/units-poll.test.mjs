@@ -5,6 +5,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { nodes } from './units-load.helpers.mjs'
 import { FEED, FETCH, MAIN, PATHS, ROOT, SNAP, T, feedOf, flush, load } from './units-poll.helpers.mjs'
 import { fetchedOf } from './units-fetch-lines.mjs'
 
@@ -90,6 +91,32 @@ test('/pulse replaces /units, prints the board and opens only the existing pane 
   assert.deepEqual(calls, [['close', 'units']])
   assert.match(await pulse('pane on'), /pulse pane: on for this session \(not drawn: too narrow\)/)
   assert.deepEqual(calls, [['close', 'units'], ['open', 'units']])
+})
+
+// The pane as drawn at 160 columns: every node, and the text of each.
+const paneOf = async ({ $, hook }) => {
+  $.ui.resolve = () => Object.fromEntries(['Box', 'Text', 'Button', 'Progress', 'Link', 'Image'].map(n => [n, n]))
+  return nodes(await hook('ui.render', { component: 'Pane' })($, { surface: 'terminal', props: { bodyColumns: 160 } }, assert.fail))
+}
+
+// Bug it catches: when no project's snapshot read, or the host did not answer, the pane had no Actions tab, so the
+// session's project lost its push block.
+for (const [why, answer, note] of [
+  ['every snapshot fails', 'host\tbox\tssh\t0\nbakery\tnull\noven\tnull\n', 'box gave no snapshot'],
+  ['the host is unreachable', 'host\tbox\tssh\t255\n', 'box is unreachable'],
+]) test(`the Actions tab keeps the push block of the session's project, not read, when ${why}`, async () => {
+  const t = await load({ fetch: mode => (mode === 'stamp' ? 'stamps\tssh\n' : `${PATHS}${answer}`) })
+  const press = async key => { await t.hook('ui.key', { component: 'Pane', key })(t.$, {}, () => undefined); await flush() }
+  try {
+    assert.deepEqual((await paneOf(t)).filter(n => n.type === 'Button').map(n => n.props.label), ['Actions'])
+    await press('2')
+    await press('4') // The key of a tab that is not drawn: the Actions tab stays.
+    const pane = await paneOf(t), block = pane.find(n => n.props.key === 'PUSH AND TESTS · bakery')
+    assert.ok(block, 'the session\'s project has no push block')
+    assert.match(JSON.stringify(block), /landed, not pushed: not read.*full test suite.*not read/)
+    assert.deepEqual(pane.filter(n => n.type === 'Button').map(n => n.props.label), ['Board'], 'a button to act with no snapshot')
+    assert.ok(JSON.stringify(pane[0]).includes(note), 'the tab does not say why')
+  } finally { await press('1') }
 })
 
 test('a record the host file no longer names is not fetched fresh again at each check', async () => {

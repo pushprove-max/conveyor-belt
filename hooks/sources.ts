@@ -178,7 +178,11 @@ export type RemoteCi = { mode: 'on' | 'off' | 'unconfigured' | 'unknown'; sha?: 
 export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; parked?: number; followups?: number; testSkip?: boolean | null; landingPr?: number; prWait?: number; machinePaused?: boolean | null
   mode?: 'run' | 'pause' | 'stop' | null; stays?: number
   full?: { command: boolean; running: boolean; suiteStarts?: boolean } | null
-  remoteCi?: RemoteCi; repoUrl?: string }
+  remoteCi?: RemoteCi; repoUrl?: string
+  // from: as a Need's, on each project but the session's own, also on the host's own board (boardOf, recordAt; an ssh of
+  // null there: the fetch names no place). noPushCount, noSuites: the snapshot gives no list of
+  // landed cards not pushed, or no suites (an older engine), so a count of 0 or no run is not what it says.
+  from?: Need['from']; noPushCount?: boolean; noSuites?: boolean }
 // machine: where a release's suite runs when that is not this machine ({kind: ssh or devbox, name, step: the step the run
 // is at (start, setup, checkout, run, map, results, done), given: a devbox's lease went back}), else null. coverage:
 // "running" while a release's run makes the coverage map after its suite; suiteResult: the suite's result (passed or
@@ -208,10 +212,12 @@ export type Push = {
   running: { since: number | null; sha: string; stage: string; pid: number | null; log: string; line: string; sec: number | null; stale: boolean; search: PushSearch | null } | null
   last: { at: number | null; by: string; started: boolean; why: string; sha: string; ok: boolean; ahead: number | null; check: string; log: string; stopped: { by: string; why: string } | null } | null
 }
-// own: the session's own project, whose cards carry no project name ('' or absent: none is). foremanHas: the blocked
+// own: the session's own project, whose cards carry no project name ('' or absent: none is). session: its name also when
+// own is '' because its snapshot did not read, or the live feed has it in another checkout or not at all ('' or absent:
+// this checkout is no record of the host file). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
 // the host file in its order, its snapshot read or not (the METRICS lines' by project; absent: those of loops).
-export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; readyMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number; why: string; every: number | null }[]; rates?: Rates[]; pipeline?: Pipeline[] }
+export type Snap = { projects?: string[]; own?: string; session?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; readyMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number; why: string; every: number | null }[]; rates?: Rates[]; pipeline?: Pipeline[] }
 // A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline). from: as a Need's.
 export type Pipeline = { repo: string; issue: number; title: string; from?: Need['from'] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' | 'config' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
@@ -252,7 +258,8 @@ export type PluginBugs = { n: number; path: string }
 export type TestMap = { state: 'running'; done: number; of: number; started: number | null } | { state: 'failed'; why: string } | { state: 'off' } | { state: 'none' }
   | { state: 'made'; sources: number; tests: number; age: number | null }
 // boardUrl: the Board's address on this machine (units.tsx nameBoardUrl), which the Actions tab's links start with.
-export type State = { now: number; snap: Snap | null; note: string; notes: string[]; host: string; limit: Limit | null; fast: Fast; research: Research; foreman?: Foreman | null; pluginBugs?: PluginBugs | null; testMap?: TestMap | null; engine?: string | null; boardUrl?: string }
+// session: the session's own project as the last fetch that answered named it, known also with no snap ('' or absent: not named).
+export type State = { now: number; snap: Snap | null; session?: string; note: string; notes: string[]; host: string; limit: Limit | null; fast: Fast; research: Research; foreman?: Foreman | null; pluginBugs?: PluginBugs | null; testMap?: TestMap | null; engine?: string | null; boardUrl?: string }
 
 const time = (v: unknown) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null }
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -274,11 +281,12 @@ const one = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim
 // same path): the ssh target the fetch reads the map at, empty for this machine; null with no such line, as a fetch of
 // an older engine prints none. ownAt: `ownat <ssh target> <main>`, where own holds (the target `act` runs at, empty for this machine):
 // a feed's board takes own only from a feed of that machine whose record of that name is on that main (boardOfFeed);
-// null with no such line, as a fetch of an older engine prints none.
+// null with no such line, as a fetch of an older engine prints none. recordAt: each `recordat <repo> <ssh target> <main>`,
+// where that record's snapshot was asked; a fetch of an older engine prints none.
 export type OwnAt = { ssh: string; main: string }
-export type Fetched = { research: string; home: string; own: string; ownAt: OwnAt | null; fast: Fast; foreman: string[] | null; foremanDir: string; pluginBugs: PluginBugs | null; testMap: TestMap | null; mapRec: string; mapHost: string | null; engine: string | null; host: { name: string; how: string; rc: number; looked: string[] } | null; records: { repo: string; json: unknown }[] }
+export type Fetched = { research: string; home: string; own: string; ownAt: OwnAt | null; fast: Fast; foreman: string[] | null; foremanDir: string; pluginBugs: PluginBugs | null; testMap: TestMap | null; mapRec: string; mapHost: string | null; engine: string | null; host: { name: string; how: string; rc: number; looked: string[] } | null; records: { repo: string; json: unknown }[]; recordAt: Map<string, OwnAt> }
 export const parseFetch = (stdout: string): Fetched | null => {
-  const out: Fetched = { research: '', home: '', own: '', ownAt: null, fast: { state: 'unread' }, foreman: null, foremanDir: '', pluginBugs: null, testMap: null, mapRec: '', mapHost: null, engine: null, host: null, records: [] }
+  const out: Fetched = { research: '', home: '', own: '', ownAt: null, fast: { state: 'unread' }, foreman: null, foremanDir: '', pluginBugs: null, testMap: null, mapRec: '', mapHost: null, engine: null, host: null, records: [], recordAt: new Map() }
   for (const line of stdout.split('\n')) {
     const f = line.split('\t')
     if (out.host) { if (f.length >= 2 && f[0]) out.records.push({ repo: f[0], json: f.slice(1).join('\t') }) }
@@ -292,6 +300,7 @@ export const parseFetch = (stdout: string): Fetched | null => {
     else if (f[0] === 'pluginbugs' && /^[1-9]\d*$/.test(f[1] ?? '') && f[2]) out.pluginBugs = { n: Number(f[1]), path: f[2] }
     else if (f[0] === 'testmap') out.testMap = testMapOf(f.slice(1).join('\t'))
     else if (f[0] === 'ownat' && f.length >= 3 && f[2]) out.ownAt = { ssh: f[1] ?? '', main: f.slice(2).join('\t') }
+    else if (f[0] === 'recordat' && f.length >= 4 && f[1] && f[3]) out.recordAt.set(f[1], { ssh: f[2] ?? '', main: f.slice(3).join('\t') })
     else if (f[0] === 'maprec') out.mapRec = f.slice(1).join('\t')
     else if (f[0] === 'maphost') out.mapHost = f[1] ?? ''
     else if (f[0] === 'engine' && one(f.slice(1).join(' '))) out.engine = one(f.slice(1).join(' '))
@@ -614,7 +623,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [],
       onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length, followups: follow.belt,
       ...(parked ? { parked } : {}),
       testSkip: typeof j.testSkip === 'boolean' ? j.testSkip : null, ...(pr ? { landingPr: pr.number, prWait: Math.max(pr.cards, pr.found) } : {}),
-      remoteCi, ...(repoUrl ? { repoUrl } : {}) },
+      remoteCi, ...(repoUrl ? { repoUrl } : {}),
+      ...(Array.isArray(j.health?.unpushed) ? {} : { noPushCount: true }), ...(Array.isArray(j.suites) ? {} : { noSuites: true }) },
     needs: [
       ...j.needsYou.waiting.map((x: any): Need => ({ ...card(x), ...timesOf(x), yes: true, text: one(x.sentence), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), ...shotsPart(x) })),
       ...blocked.filter((n: Need) => !n.foreman || n.foreman.ask),
@@ -708,7 +718,11 @@ export const boardOf = (f: Fetched | null, cut: string | null = null, kept: Feed
   if (rc === 124 || rc === 137) return none(`${name} did not answer in time`, name)
   const ssh = f.ownAt?.ssh ?? f.mapHost
   const matching = kept && (ssh === null ? kept.host === name && kept.local === (how === 'local') : sameMachine(kept, ssh))
-  return boardFrom(name, f.records, f.own, matching ? kept : null, f.ownAt)
+  const b = boardFrom(name, f.records, f.own, matching ? kept : null, f.ownAt)
+  // Another project's push block acts only where its snapshot was asked (boardFrom gives a kept feed's its own from). With
+  // no recordat line (an older engine's fetch) no place is known, and its press is refused (units-actions.tsx send).
+  if (b.snap) b.snap.loops = b.snap.loops.map(l => (l.repo === b.snap?.session || l.from ? l : { ...l, from: f.recordAt.get(l.repo) ?? { ssh: null, main: '' } }))
+  return b
 }
 
 // The dashboard collector's live feed: its units-feed.json (stream.json with each snapshot cut to what /pulse draws),
@@ -793,6 +807,10 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
   const from = (repo: string) => feedFrom(f, repo || mine)
   if (b.snap) b.snap.needs = b.snap.needs.map(n => ({ ...n, from: from(n.repo) }))
   if (b.snap?.pipeline) b.snap.pipeline = b.snap.pipeline.map(p => ({ ...p, from: from(p.repo) }))
+  // The own project's loop needs none: mine holds only when its record is on the machine and main its actions go to.
+  if (b.snap) b.snap.loops = b.snap.loops.map(l => (l.repo === mine ? l : { ...l, from: from(l.repo) }))
+  // The session's project keeps its push block also when this feed has it in another checkout, or not at all.
+  if (b.snap) b.snap.session = own
   if (own && !ownAt) b.notes.push(OLD_OWN_FETCH)
   // stream.rebuilding holds only records whose own stream is up: another record's feed that is down does not hide one.
   b.notes.unshift(...(f.rebuilding ?? []).filter(x => x.lag > 60).map(x => rebuildingNote(x.repo, x.lag)))
@@ -822,6 +840,7 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
 // every other record's carry its repo. With no own (this checkout is no record's), every card carries its name.
 const boardFrom = (name: string, records: ProjectRead[], own: string, kept: Feed | null = null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> => {
   const none = (why: string) => ({ snap: null, note: `${CANNOT} (${why})`, notes: [] as string[], host: name })
+  const session = own
   const read = records.map(r => ({ ...r, rec: parseRecord(own && r.repo === own ? '' : r.repo, r.json, r.retried, r.repoUrl) }))
   const failed = read.filter(r => !r.rec)
   if (failed.length === read.length) return none(`${name} gave no snapshot`)
@@ -834,7 +853,7 @@ const boardFrom = (name: string, records: ProjectRead[], own: string, kept: Feed
     const rec = parseRecord(r.repo === own ? '' : r.repo, old.json, old.retried, old.repoUrl)
     if (!rec) continue
     const from = feedFrom(kept, r.repo)
-    for (const row of [...rec.needs, ...rec.pipeline]) row.from = from
+    for (const row of [...rec.needs, ...rec.pipeline, ...(r.repo === own ? [] : [rec.loop])]) row.from = from
     Object.assign(r, old, { rec })
     notes.push(downNote(kept, `the ${r.repo} snapshot`))
   }
@@ -848,6 +867,7 @@ const boardFrom = (name: string, records: ProjectRead[], own: string, kept: Feed
     note: '', notes, host: name,
     snap: {
       own: own && read.some(r => r.rec && r.repo === own) ? own : '',
+      session,
       // The feed can be live while the snapshot stays old. Its readAt is on the Board's clock.
       kept: read.flatMap(r => {
         const read = r.readAt ?? r.rec?.snapshotAt
@@ -2661,7 +2681,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
 // open: Machine details is opened. top: the head and the count band, under which the pane draws its tabs (units.tsx);
 // rest: the Board tab under them; belt: the On the belt tab (paneBelt); needs: the Needs you tab, the Board tab's NEEDS
 // YOU lines (needsModel); landed: the Landed tab, LANDED TODAY with every landed card (landedTable). With no snapshot
-// there is no count band and no tab: top, belt, needs and landed are empty, and rest is the note.
+// there is no count band and no tab of cards: top, belt, needs and landed are empty, and rest is the note.
 export type PaneParts = { top: Line[]; rest: Line[]; belt: Line[]; needs: Line[]; landed: Line[] }
 export const paneParts = (s: State, w: number, frame: number, open = false): PaneParts =>
   (s.snap ? { ...paneBoard(s, s.snap, w, frame, open), needs: needsModel(s, s.snap, w, true), landed: landedTable(s.snap, w, true) }

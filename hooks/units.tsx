@@ -2,7 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { actionsEl, fetchCaps, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
+import { UNREAD_TABS, actionsEl, fetchCaps, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Load, Tab } from './units-actions'
 import { boardOf, boardOfFeed, confirmedAt, foremanOf, noteLines, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts, undatedMap } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
@@ -380,7 +380,7 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   // Under the board; with no board, the one line every view draws says them first.
   const over = [got && 'over' in got ? got.over : null, lim.over].filter((x): x is string => !!x)
   const st: State = {
-    now, ...board, notes: [...over, ...(feedDir ? [] : [NO_FEED_DIR]), ...board.notes],
+    now, ...board, session: own, notes: [...over, ...(feedDir ? [] : [NO_FEED_DIR]), ...board.notes],
     ...(board.snap || !over.length ? {} : { note: [...over, board.note].join('; ') }),
     limit: f ? lim.limit : null,
     fast: f ? f.fast : { state: 'unread' },
@@ -769,7 +769,7 @@ export const register: Register = (on, options) => {
     // narrow as 24 columns); a surface that leaves that out gives the pane's size as `viewport`. 56 only when neither
     // is given: a width wider than the dock's wraps every row.
     const w = Math.floor(Number(e.props.bodyColumns) || Number(e.viewport?.columns)) || 56
-    if (!s?.snap) noTabs() // No tab row is drawn: the keys 1 to 5 go on.
+    if (!s?.snap && !s?.session) noTabs() // No tab row is drawn: the keys 1 to 5 go on.
     if (!s) return <Box flexDirection="column">{noteLines(WAITING, w, { d: true }).map((l, i) => <Box key={`w${i}`} flexDirection="row">{draw(Text, l, `w${i}`)}</Box>)}</Box>
     const f = await read($, frame)
     const open = (await read($, details)) === true
@@ -779,9 +779,11 @@ export const register: Register = (on, options) => {
     // On Desktop a run with a Desktop form takes it (onDesktop): a belt card's step line is one native bar.
     const desktop = e.surface === 'desktop'
     const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, desktop ? onDesktop(l) : l, `${k}${i}`, Button, flip, Progress, Link) : <Text> </Text>}</Box>)
-    // The tabs, under the count band, only with a board: with no snapshot there is no count band and nothing to act on.
-    const snap = now.snap
-    const cur = snap ? await read($, tab) : 'board', terminal = e.surface === 'terminal'
+    // The tabs, under the count band. With no snapshot there is no count band, and only Board (the note) and Actions (the
+    // note and the session's project's push block, not read), or no tab while the session's project is not known.
+    const snap = now.snap, session = now.session ?? ''
+    const picked = await read($, tab), terminal = e.surface === 'terminal'
+    const cur = snap || (session && picked === 'actions') ? picked : 'board'
     // On the terminal a switch saves the row of the tab it leaves (tabAt) and asks for the place of the tab it opens.
     // Each tab but Actions and Needs you draws a keyed Box a line (`p<row>`, lines below): Claude Code moves to a key not drawn yet
     // after the tab's own layout, but clamps an offset to the layout on screen at the request (Actions, often 0).
@@ -792,7 +794,9 @@ export const register: Register = (on, options) => {
     const needsTab = snap && cur === 'needs' ? await needsEl($, { Box, Text, Button, Image }, now, snap, w, ctxOf($), needs.slice(0, 1), lines, now.boardUrl ?? '') : null
     const body: Record<Tab, Line[]> = { board: rest, actions: [], belt, needs: needsTab?.rows.lines ?? [], landed }
     const pick = (t: Tab) => {
-      if (!terminal || t === cur) return void update($, tab, () => t).catch(() => undefined)
+      // With no snapshot, the keys of the tabs not drawn pick nothing, and the rows saved for the board's tabs stay.
+      if (!snap && !UNREAD_TABS.includes(t)) return
+      if (!terminal || !snap || t === cur) return void update($, tab, () => t).catch(() => undefined)
       tabAt[cur] = rowAt(body[cur], at)
       if (cur === 'needs') needAt = needsTab?.rows.cards[tabAt[cur] ?? 0] ?? null
       const row = Math.min(tabAt[t] ?? 0, body[t].length - 1)
@@ -804,16 +808,17 @@ export const register: Register = (on, options) => {
         .catch(() => undefined)
     }
     // The head and the tab row stay put; everything under them is one Box. On the terminal it scrolls (PgUp, PgDn), and
-    // the line under it says so (with a snapshot: with none there are no tabs and no such line, and the pane is the
-    // note and its rows, paneParts); Desktop scrolls the whole pane, and its Box takes no overflowY and has no such line.
+    // the line under it says so (with a snapshot: with none there is no such line); Desktop scrolls the whole pane, and
+    // its Box takes no overflowY and has no such line.
     // Each tab draws into the same Box (one key, one place): the terminal allows one scroll Box in a pane.
     const scroll = terminal ? { overflowY: 'scroll' as const } : {}
     return (
       <Box flexDirection="column">
         {lines(top, 't')}
-        {snap ? await tabsRow($, { Box, Text, Button }, snap, cur, w, pick, desktop) : null}
+        {snap || session ? await tabsRow($, { Box, Text, Button }, snap, cur, w, pick, desktop) : null}
         <Box key="body" flexDirection="column" {...scroll}>
-          {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctxOf($), now.boardUrl ?? '') : needsTab ? needsTab.el : lines(snap ? body[cur] : rest, 'p')}
+          {!snap && cur === 'actions' ? lines(noteLines(now.note, w), 'n') : null}
+          {cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctxOf($), now.boardUrl ?? '', session) : needsTab ? needsTab.el : lines(body[cur], 'p')}
         </Box>
         {terminal && snap ? <Box key="foot" flexDirection="column">{lines(noteLines(SCROLL_FOOT, w, { d: true }), 'f')}</Box> : null}
       </Box>
