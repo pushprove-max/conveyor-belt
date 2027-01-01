@@ -3,7 +3,7 @@
 # Interactive Antigravity hooks are synchronous. Only the event reply goes to stdout.
 set -uo pipefail
 event=${1:-}
-agy_stop_idle=0
+agy_stop_mode=''
 agy_is_top_level() {
   jq -e --arg event "${1:-}" --arg root "${ANTIGRAVITY_ROOT_CONVERSATION_ID:-}" '
     ($event != "PreInvocation" or .invocationNum == 0 or
@@ -83,7 +83,11 @@ agy_question_prompt() {
 pass() {
   case $event in
     Stop)
-      [ "$agy_stop_idle" = 1 ] && agy_emit_state --stop idle
+      case $agy_stop_mode in
+        reactive) agy_emit_state --clear-prompt '*' --note "Running background task" working ;;
+        canceled) agy_emit_state --clear-prompt '*' idle ;;
+        normal|other) agy_emit_state --stop idle ;;
+      esac
       echo '{"decision":""}'
       ;;
     PreToolUse) echo '{"decision":"allow"}' ;;
@@ -282,19 +286,17 @@ PY
     pass
     ;;
   Stop)
-    agy_stop_idle=1
-    mode=$(jq -r '
-      select(.terminationReason == "NO_TOOL_CALL") |
-      if .continuationActive == false then "normal"
+    agy_stop_mode=$(jq -r '
+      if .terminationReason == "USER_CANCELED" then "canceled"
+      elif .terminationReason != "NO_TOOL_CALL" then "other"
+      elif .continuationActive == false then "normal"
       elif .continuationActive == true then "reactive"
-      else empty end
+      else "other" end
     ' <<<"$input") || pass
-    [ -n "$mode" ] || pass
-    if [ "$mode" = reactive ]; then
-      foreman "$sid" && repair=$(native_hook reactive) && [ -n "$repair" ] || pass
-    else
-      foreman "$sid" && repair=$(native_hook) && [ -n "$repair" ] || pass
-    fi
+    case $agy_stop_mode in
+      normal|reactive) foreman "$sid" && repair=$(native_hook "$agy_stop_mode") && [ -n "$repair" ] || pass ;;
+      *) pass ;;
+    esac
     agy_emit_state --clear-prompt '*' working
     jq -cn --arg reason "$repair" '{decision:"continue",reason:$reason}'
     ;;

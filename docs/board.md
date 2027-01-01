@@ -497,6 +497,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
 - The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
   A dim green dot means **Idle**, a blue ring means **Working**, a lavender dot means **Finished turn**, and an amber dot means **Waiting for input**.
+  While Antigravity waits for a background command, a subagent or a timer, the session shows **Working** with the note **Running background task**.
   One minute after the turn ends, **Finished turn** becomes **Idle**. This is the same for each CLI, and for sessions on a build host.
   When an agent finishes a turn after working, a small lavender unread dot appears on its tab and rail row.
   The dot stays when the session becomes **Idle** or starts a new turn, and when another pane of a split session works or waits. It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.

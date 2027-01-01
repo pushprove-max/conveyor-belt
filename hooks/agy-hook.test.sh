@@ -125,21 +125,32 @@ out=$(run_agy PostToolUse "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:
 eq "$out" '{}' "PostToolUse run_command reply"
 expect_state PostToolUse working ''
 
+# A reactive pass must not mark background work as a finished turn.
+expect_background() {
+  eq "$out" '{"decision":""}' "$1 reply"
+  expect_state "$1" working ''
+  eq "$(opt_get @conveyor_agent_note)" "Running background task" "$1 note"
+}
+normal_stop=$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",terminationReason:"NO_TOOL_CALL",continuationActive:false}')
+reactive_stop=$(jq -c '.continuationActive = true' <<<"$normal_stop")
 reset_log
-out=$(run_agy Stop "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",terminationReason:"NO_TOOL_CALL",continuationActive:false}')")
+out=$(run_agy Stop "$reactive_stop")
+expect_background Stop-reactive
+
+reset_log
+out=$(run_agy Stop "$normal_stop")
 eq "$out" '{"decision":""}' "Stop pass reply"
 expect_state Stop-pass done ''
 
 reset_log
-out=$(run_agy Stop "$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",terminationReason:"USER_CANCELED",continuationActive:false}')")
+out=$(run_agy Stop "$(jq -c '.terminationReason = "USER_CANCELED"' <<<"$normal_stop")")
 eq "$out" '{"decision":""}' "Stop non-NO_TOOL_CALL reply"
 expect_state Stop-other idle ''
 
 # A continuing Stop must restore working before the next tool call.
-# Stop returning empty decision from a foreman session must emit idle.
 printf 's1\n' > "$T/fd/session"
 stop_with_native() (
-  local native_out=$1
+  local native_out=$1 payload=$2
   bash() {
     if [[ ${1:-} == */foreman.sh && ${2:-} == native ]]; then
       printf '%s' "$native_out"
@@ -148,18 +159,27 @@ stop_with_native() (
     command bash "$@"
   }
   # shellcheck source=hooks/agy-hook.sh
-  . "$bridge" Stop <<<"$(jq -cn --arg d "$T/repo" '{conversationId:"s1",cwd:$d,transcriptPath:"",terminationReason:"NO_TOOL_CALL",continuationActive:false}')"
+  . "$bridge" Stop <<<"$payload"
 )
 reset_log
-out=$(stop_with_native 're-arm wait')
+out=$(stop_with_native 're-arm wait' "$normal_stop")
 jq -e '.decision == "continue" and .reason == "re-arm wait"' <<<"$out" >/dev/null || fail "Stop continue reply: $out"
 expect_state Stop-continue working ''
 
 reset_log
-out=$(stop_with_native '')
+out=$(stop_with_native '' "$normal_stop")
 eq "$out" '{"decision":""}' "Stop foreman pass reply"
 expect_state Stop-foreman-pass done ''
+reset_log
+out=$(stop_with_native '' "$reactive_stop")
+expect_background Stop-foreman-reactive
 rm -f "$T/fd/session"
+
+# Canceling background work must go straight to idle even from working.
+reset_log
+out=$(run_agy Stop "$(jq -c '.terminationReason = "USER_CANCELED"' <<<"$reactive_stop")")
+eq "$out" '{"decision":""}' "Stop canceled during background work reply"
+expect_state Stop-canceled-reactive idle ''
 
 # Bug caught (#4015 D1): subagent hooks (parentConversationId, rootConversationId != conversationId, or
 # ANTIGRAVITY_ROOT_CONVERSATION_ID), other conversation IDs, and headless agy -p/--print runs must leave
