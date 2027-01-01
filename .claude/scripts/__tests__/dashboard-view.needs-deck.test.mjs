@@ -1441,6 +1441,18 @@ test('A click on an answer of the Foreman’s question sends it one time, and a 
   }
 });
 
+// Bug it catches: a question whose since is no clock time (foremanwhy(), conveyor/lib/foremanfirst.sh) shows an age read
+// from it in place of the time it was asked, or its answer goes with that time, which the record refuses.
+test('A question of the Foreman shows the time it was asked, and its answer goes with its since', async () => {
+  const { c, w, row, body, emit } = asking();
+  Object.assign(c.foreman, { since: '2026-12-30T34:00:09Z', askedAt: '2026-12-30T10:00:09Z' }); emit();
+  assert.equal(row().querySelector('time').dataset.since, c.foreman.askedAt);
+  assert.doesNotMatch(row().textContent, /time not read|NaN/);
+  row().querySelector('.fm-answer').click();
+  await settle();
+  assert.deepEqual(w.posts, [body('Take it out')]);
+});
+
 // Bugs it catches: a question drawn again while its answer is on its way stays off for ever once the answer is refused;
 // typed words that read as an answer sent as that answer.
 test('A refusal gives back the controls of a question that new data drew again, and typed words go as typed', async () => {

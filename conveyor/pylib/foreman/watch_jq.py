@@ -456,7 +456,7 @@ STATUS_BODY = HELDWHY + r'''
   # Each question the Foreman put to the owner on a blocked card (foremanhas(), lib/foremanfirst.sh, read at each print of
   # the snapshot): after a note --ask that passed its time limit, this line says whether the host stored it (note.py LATE).
   (.needsYou | objects | .blocked | arrays | .[] | objects | select(.foreman | objects | .ask == true)
-    | "asked the owner on \(.card) at \(.foreman.since // "an unknown time"): \(.foreman.note)"),
+    | "asked the owner on \(.card) at \(.foreman | .askedAt // .since // "an unknown time"): \(.foreman.note)"),
   # Each such question whose answer's step worked in the last hour (FOREMANDONE, lib/foremanfirst.sh): that step took its
   # card off the blocked cards, so the line above no longer shows that the host stored it.
   (.needsYou | objects | .answered | arrays | .[] | objects

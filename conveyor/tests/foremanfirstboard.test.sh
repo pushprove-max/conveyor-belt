@@ -46,3 +46,25 @@ t_foremanboardswap() {
 t_foremanboardstale() { ffold; ffreopened; ffstale; }
 # Bug: the same, for a question that an engine from before the fix asked again: its row names no steps.
 t_foremanboardold() { ffold; ffreopened; ffrowset "$FFC" '.source |= sub(", steps of [^;]+"; "")'; ffstale; }
+# Bug: a question asked in the second of the card's block, and asked again by that engine at an earlier time as the clock
+# moved back, counted as older than the block, so the Board showed it with no answers.
+t_foremanboardblock() {
+  ffold; ffreopened; ffback
+  jq -c --arg at "$FFAT" '.time = $at' "$ST/cards.jsonl" > "$ST/cards.new" && mv "$ST/cards.new" "$ST/cards.jsonl" || fail "the time of the block could not be changed"
+  ffstale
+}
+# Bug: a question asked again after a failed step got the time of a question that it had replaced, so a tab that still
+# showed the replaced one could answer it. In the second case only the steps of the replaced one have that time: the clock
+# moved back before its row was written.
+t_foremanboardpast() { ffold; ffreplaced; ffstale; }
+t_foremanboardpaststep() { ffold; ffback; ffreplaced; ffstale; }
+# Bug: the same, for an engine whose rows name no steps: both rows have the time of the new question, so the ledger no
+# longer has the one the tab holds. And the fix for it changed the time the Board shows: that is the time of the step's
+# failure, 1 second after the new question's, which is FFAT.
+t_foremanboardpastold() {
+  local shown
+  ffold; ffreplaced '.askedAt = $at | .source |= sub(", steps of [^;]+"; "")'
+  shown=$(loop snapshot --fresh | jq -r '.needsYou.blocked[0].foreman.askedAt')
+  [ "$shown" = "$FFAT" ] || fail "the question asked again at $FFAT shows the time $shown"
+  ffstale
+}

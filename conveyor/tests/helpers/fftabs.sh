@@ -1,22 +1,36 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
 # Case helpers of foremanfirst.test.sh and foremanfirstboard.test.sh: a question of the Foreman open in two tabs of the
-# Board, asked again after its step failed. Uses ffcard, fftry and ffrow of helpers/foremanfirst.sh.
+# Board, asked again after its step failed. Uses ffcard, fftry and ffrow of helpers/foremanfirst.sh, and ev_date of
+# helpers/evhold.sh.
 
 # ffrowset <card> <jq filter>: the card's rows of the ledger changed, $at being FFAT.
 ffrowset() {
   local l=$R/.claude/metrics/decisions.jsonl
   jq -c --arg id "blocked-$1" --arg at "$FFAT" "if .id == \$id then $2 else . end" "$l" > "$l.new" && mv "$l.new" "$l" || fail "the row of $1 could not be changed"
 }
+# ffaged: FFC's question has the time FFAT, in its steps and in its rows of the ledger; an earlier question's rows stay.
+ffaged() {
+  local f=$ST/auto/asked/blocked-$FFC.ask.json was
+  was=$(jq -r .at "$f") && jq -c --arg at "$FFAT" '.at = $at' "$f" > "$f.new" && mv "$f.new" "$f" || fail "the time of the question could not be changed"
+  ffrowset "$FFC" "(if .source | contains(\"steps of $was\") then .askedAt = \$at | .source |= sub(\"steps of [^;]+\"; \"steps of \\(\$at)\") else . end)"
+}
 # ffold [<question>] [<seconds>]: card 7 in FFC, blocked, with fftry's question of 30 seconds ago (FFAT), so a time of now
 # differs from its; with 30, its time is 30 seconds ahead, as when the host clock moved back after it.
 ffold() {
-  local f
   setup '[]'; issue 7 2026-11-01 P2 > "$STUB/filed"; : > "$STUB/list-filed"
-  ffcard 7 60; fftry "$FFC" retry Try "${1:-}"; f=$ST/auto/asked/blocked-$FFC.ask.json
-  FFAT=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' $((EPOCHSECONDS + ${2:--30})))
-  jq -c --arg at "$FFAT" '.at = $at' "$f" > "$f.new" && mv "$f.new" "$f" || fail "the question could not be made older"
-  ffrowset "$FFC" '.askedAt = $at | .source |= sub("steps of [^;]+"; "steps of \($at)")'
+  ffcard 7 60; fftry "$FFC" retry Try "${1:-}"
+  FFAT=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' $((EPOCHSECONDS + ${2:--30}))); ffaged
+}
+# ffreplaced [<jq filter>]: an engine from before the fix put a new question with the same answers in place of FFC's, 1
+# second before FFAT as the clock moved back; a new tab answers it, and its step fails in its own second. FFAT stays the time a tab of the first
+# one holds. The filter changes the rows of both questions before the step, $at being the time of the new one.
+ffreplaced() {
+  local tab=$FFAT
+  fftry "$FFC" retry Try 'And now?'
+  FFAT=$(jq -rn --arg at "$tab" '$at | fromdateiso8601 - 1 | todateiso8601'); ffaged; ffrowset "$FFC" "(${1:-.})"
+  ev_date "$FFAT"; FFAT=$(loop snapshot --fresh | ffshown | jq -r '.[0]')
+  PATH=$T/$CASE/bin:$PATH ffreopened; FFAT=$tab
 }
 # ffback: the ledger's time of FFC's question is 2 seconds before FFAT, the time of its steps, which the source still names.
 ffback() { ffrowset "$FFC" '.askedAt = ($at | fromdateiso8601 - 2 | todateiso8601)'; }

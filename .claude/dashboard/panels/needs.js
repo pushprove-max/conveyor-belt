@@ -713,7 +713,7 @@ const needsPanel = {
       const wait = c.push ? askPart.pushWaitChip(c, ctx) : null;
       head.append(cardLink(c), fill(h('span', 'title'), c.title || 'untitled'), ...(wait ? [wait] : []), foremanChip());
       li.append(head);
-      if (f) { const p = fill(h('p', 'reason foreman-note'), `Foreman: ${f.note}`); p.append(' · ', ctx.since(f.since, ' ago')); li.append(p); }
+      if (f) { const p = fill(h('p', 'reason foreman-note'), `Foreman: ${f.note}`); p.append(' · ', ctx.since(window.DASH_APP.needActions.foremanAt(f), ' ago')); li.append(p); }
       const more = whyFold(c, c.push ? askPart.pushFailureRows(c, ctx, fill) : []), custom = askPart.customRow(c, ctx, sendChoice), meta = h('p', 'row-meta');
       keepFold(li, c, more);
       meta.append(ctx.tag(c.repo), ctx.since(c.since, ' ago'));

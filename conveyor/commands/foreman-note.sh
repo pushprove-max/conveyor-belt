@@ -11,7 +11,7 @@
 #   conveyor.sh foreman note <session> <card> --answer <text> --question <text>: the owner's answer from the Foreman's own
 #     picker, with its ruling id, and the question it answers, which must be the card's. When the question is answered already, by the Board, say, it changes nothing and says so (exit 3).
 #   conveyor.sh foreman note board <card> --answer <text> --asked <at> [--typed]: the owner's answer from the Board's
-#     Needs You, which runs it on this machine as any control. <at> is the time of the question the owner saw
+#     Needs You, which runs it on this machine as any control. <at> names the question the owner saw
 #     (foreman.since in the snapshot). --typed: the owner's own words, which go to the Foreman also when they read as one
 #     of the answers. A question put again since, closed or answered is refused, saying so (exit 3). Prints the question
 #     on line 1 and, on line 2, what the Board's server gives the Foreman's picker of that question.
@@ -101,8 +101,9 @@ noteask() {
 # are kept as typed before the answer is in the ledger: the engine's pass reads that answer without this lock, and must
 # never take the words for a label. An answer for the Foreman reaches it as a wake alone, so its picker only points there.
 boardanswer() {
-  local row e step at='' f=$ASKED/blocked-$card.ask.json pick=$text
-  row=$(foremanrow "$card") && { [ ! -e "$f" ] || at=$(jq -er --slurpfile r <(printf '%s' "$row") "$FOREMANWHYJQ"' foremanwhy($r) | .at | strings' "$f"); } \
+  local rows row e step at='' f=$ASKED/blocked-$card.ask.json pick=$text
+  rows=$(foremanrows --all) && row=$(jq -c --arg id "blocked-$card" 'map(select(.id == $id)) | last' <<<"$rows") \
+    && { [ ! -e "$f" ] || at=$(jq -er --slurpfile r <(printf '%s' "$rows") "$FOREMANWHYJQ"' foremanwhy($r[0]) | .token | strings' "$f"); } \
     || { echo "conveyor: the question on $card could not be read; nothing changed" >&2; return 1; }
   if jq -e '. != null and .answer != null' <<<"$row" >/dev/null; then
     e=$(foremandec said "blocked-$card") || { echo "conveyor: the decision ledger could not be read; nothing changed" >&2; return 1; }

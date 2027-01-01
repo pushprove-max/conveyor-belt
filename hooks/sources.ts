@@ -575,8 +575,9 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [],
   const listed = new Set((next ?? []).filter((x: any) => !one(x.release)).map((x: any) => groupOf({ issue: num(x.issue) ?? 0, umbrella: umbrellaOf(x) })))
   const readyMore = !!next && (Array.isArray(j.queue.order) ? order.some((x: { issue: number; umbrella: number | null }) => !listed.has(groupOf(x))) : next.length >= 10)
   // A blocked card with the Foreman's note: one it works on is the Foreman's (foremanHas), its note in place of the
-  // block reason; one that waits for the owner's answer stays in needs with its note.
-  const noteOf = (f: any): ForemanNote | null => (f && typeof f === 'object' && one(f.note) ? { note: one(f.note), ask: f.ask === true, since: time(f.since) } : null)
+  // block reason; one that waits for the owner's answer stays in needs with its note. A question's time is its askedAt:
+  // its since names it for an answer, and can be no clock time (foremanwhy(), conveyor/lib/foremanfirst.sh).
+  const noteOf = (f: any): ForemanNote | null => (f && typeof f === 'object' && one(f.note) ? { note: one(f.note), ask: f.ask === true, since: time(f.askedAt ?? f.since) } : null)
   const blocked = j.needsYou.blocked.map((x: any): Need => {
     const foreman = retried.includes(one(x.card)) ? null : noteOf(x.foreman)
     const pushFix = x.push === true && x.issue === 0 && x.card && x.fix?.state === 'blocked' && x.fix.card === x.card

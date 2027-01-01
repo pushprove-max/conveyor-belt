@@ -18,6 +18,9 @@ const FIXES = [
   // The Foreman's note on a blocked card (foreman/note.sh): a non-empty note while its session lives.
   // foremanHas: the Foreman works on the card (a note that is not a question to the owner).
   const foremanOf = (c) => (c && c.foreman && typeof c.foreman === 'object' && typeof c.foreman.note === 'string' && c.foreman.note.trim() ? c.foreman : null);
+  // The time to show for it. The since of a question is what its answer sends back, which can be no clock time
+  // (foremanwhy(), conveyor/lib/foremanfirst.sh). A note, and a question of a host with an older Conveyor, have since alone.
+  const foremanAt = (f) => f.askedAt ?? f.since;
   const foremanHas = (c) => { const f = foremanOf(c); return !!f && f.ask !== true; };
   const retriedOf = (d) => (Array.isArray(d?.retried) ? d.retried : []).filter((x) => x && typeof x.card === 'string');
   const givenOf = (d) => new Set(retriedOf(d).map((x) => `${x.repo}\n${x.card}`));
@@ -242,6 +245,6 @@ const FIXES = [
   // The standalone Terminal page has no app.js, and reads only the count.
   window.DASH_APP ||= {};
   window.DASH_APP.stoppedOf = stoppedOf;
-  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, answersOf, BLOCKED_SAYS, blockedState, reasonOpen, foremanLink, BY_REVIEW, byReview, answeredOf, answeredWhen, answerDid, sentPush, pushOwner, pushActions, pushFailures, poolAlertRow,
+  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanAt, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, answersOf, BLOCKED_SAYS, blockedState, reasonOpen, foremanLink, BY_REVIEW, byReview, answeredOf, answeredWhen, answerDid, sentPush, pushOwner, pushActions, pushFailures, poolAlertRow,
     stoppedOf, deckKinds, itemsOf, openedOf, openedRepos, countsOf, sumOf, othersOf, needsTotal, unreadOf };
 })();

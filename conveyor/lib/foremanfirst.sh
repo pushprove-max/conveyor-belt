@@ -34,13 +34,13 @@ NEEDSASK_RETRY='Retry keeping the work' NEEDSASK_FRESH='Fresh retry' NEEDSASK_HE
 # shellcheck disable=SC2034 # read by lib/needsask.sh
 NEEDSASK_GONE='Closed: the card is no longer blocked with its work kept' NEEDSASK_FOREMAN='Closed: the Foreman has the card'
 # foremanhas($f): a blocked card's row ({card, since}) with who has it, $f being foremanstate()'s object: foreman
-# {note, ask, since}, with question for a question that has answers and waits: true while the Foreman has not responded
-# yet; else foremanWhy, why the card needs the owner. A push that failed with no blocked fix is no blocked card.
+# {note, ask, since}, with question for a question that has answers (since is then what an answer to it names, and askedAt
+# the time it was asked: foremanwhy()) and waits: true while the Foreman has not responded yet; else foremanWhy, why the card needs the owner. A push that failed with no blocked fix is no blocked card.
 FOREMANJQ='def foremanhas($f):
     if (.card | type) != "string" or (.push == true and .fix.state? != "blocked" and $f.note[.card] == null) then . else
       .card as $c | (((if .push == true then .fix.since? // .since else .since end) | strings) // "") as $b | ([$b, ($f.back[$c] // "")] | max) as $s
       | $f.ask[$c] as $q | $f.note[$c] as $n
-      | if $q != null and $q.at >= $s then . + {foreman: {note: $q.question, ask: true, since: $q.at, question: ($q | del(.card, .at, .typed, .decided))}}
+      | if $q != null and ([$q.at, $q.stepsAt] | max) >= $s then . + {foreman: {note: $q.question, ask: true, since: $q.token, askedAt: $q.at, question: ($q | del(.card, .at, .token, .stepsAt, .typed, .decided))}}
         elif $n != null and (($n.since | strings) // "") >= $s then . + {foreman: {note: (($n.note | strings) // ""), ask: ($n.ask == true), since: (($n.since | strings) // null)}}
         elif $f.live | not then . + {foremanWhy: "no Foreman runs"}
         elif $f.now - ($s | try fromdateiso8601 catch 0) < $f.wait then . + {foreman: {note: "The Foreman has this card", ask: false, since: $s, waits: true}}
@@ -50,18 +50,28 @@ FOREMANJQ='def foremanhas($f):
 # owner typed on the Board (typed) are never a label, also when they read the same.
 # shellcheck disable=SC2016 # jq reads $l
 FOREMANSTEPJQ='(if .typed == $l then null else first(.answers[] | select(.label == $l)) end) // {step: "foreman"}'
-# FOREMANWHYJQ: foremanwhy($rows): ask.json's object, and when the step of its answer failed, why (failed) and the time
-# the question was asked again (at), from the ledger's open row. The snapshot and boardanswer() (commands/foreman-note.sh)
-# both read the time here, so an answer from before the failure is refused. The two files are read one after the other,
-# with no lock, so a row counts only for the steps it was asked with: its source names them by the at of ask.json
-# (foremanput()), which a failure does not change. Bugs: a snapshot between two writes gave the steps of one question
+# FOREMANWHYJQ: stepsof: the time of the steps that a row of the ledger names, none when it names none. foremanwhy($rows):
+# ask.json's object, and when the step of its answer failed, why (failed) and the time the question was asked again (at),
+# from the ledger's open row, with the time of its steps as stepsAt: an older engine could ask again at a time before
+# theirs, and foremanhas() then took the question for one from before the card's block. The snapshot and boardanswer()
+# (commands/foreman-note.sh) both read token here, so an answer from before the failure is refused. The two files are read
+# one after the other, with no lock, so a row counts only for the steps it was asked with: its source names them by the
+# at of ask.json (foremanput()), which a failure does not change. Bugs: a snapshot between two writes gave the steps of one question
 # the time of another. A row of an engine that named no steps counts when it is not older than the steps; one that names
 # them counts whatever its time, as an older engine could give it a time before theirs when the clock moved back.
+# $rows is each row ever written (foremanrows --all); the last one of the card is its row now. token is what an answer to
+# the question names, at unless a row of the card names no steps: the engine of that row kept the time a tab holds in
+# ask.json alone, which the next question replaced, so at can be a time such a tab holds. The token is then at with 24
+# added to its hour: the same form, one for each at, and no clock gives it, so no such tab holds it. It is never kept or
+# shown as a time. Bug: a time changed so in the ledger was also the age the Board showed.
 # shellcheck disable=SC2016 # jq reads $rows
-FOREMANWHYJQ='def foremanwhy($rows): . as $q | (first($rows[] | objects | select(.id == "blocked-" + $q.card and .answer == null)
-      | select(((.source | capture(" blocked, steps of (?<at>[^;]+);").at) // null) as $s | if $s then $s == $q.at else .askedAt >= $q.at end)
+FOREMANWHYJQ='def stepsof: .source | capture(" blocked, steps of (?<at>[^;]+);").at;
+  def foremanwhy($rows): . as $q | [$rows[] | objects | select(.id == "blocked-" + $q.card)] as $r
+    | (first($r | last | objects | select(.answer == null)
+      | select((stepsof // null) as $s | if $s then $s == $q.at else .askedAt >= $q.at end)
       | select(.question | startswith($q.question + " (The answer \""))
-      | {failed: .question[($q.question | length) + 2:-1], at: .askedAt}) // {}) as $w | . + $w;'
+      | {failed: .question[($q.question | length) + 2:-1], at: .askedAt, stepsAt: $q.at}) // {}) as $w | . + $w
+    | .token = if any($r[]; (.source | startswith("the Foreman: ")) and ([stepsof] == [])) then .at[:11] + (.at[11:13] | tonumber + 24 | tostring) + .at[13:] else .at end;'
 # foremanstate: FOREMANNOW, the object foremanhas() reads: {live, now, wait, note, ask, back, done}, note the notes whose
 # lease stands, done the lines of FOREMANDONE that are not over DONEKEEP, session also true where the session reported
 # its picker's end for that answer (shut.json, read first), and FOREMANRAW, line 2 of NOTES whatever its lease. No
@@ -83,7 +93,7 @@ foremanstate() {
   if [ -z "$j" ] && [ ${#files[@]} = 0 ]; then
     FOREMANNOW="{\"live\":$live,\"now\":$EPOCHSECONDS,\"wait\":$FOREMANWAIT,\"note\":{},\"ask\":{},\"back\":{},\"done\":[]}"; return 0
   fi
-  if [[ "${files[*]-}" == *.ask.json* ]]; then rows=$(foremanrows) || { echo "conveyor: the decision ledger could not be read, so the Foreman's questions are not shown" >&2; return 1; }; fi
+  if [[ "${files[*]-}" == *.ask.json* ]]; then rows=$(foremanrows --all) || { echo "conveyor: the decision ledger could not be read, so the Foreman's questions are not shown" >&2; return 1; }; fi
   FOREMANNOW=$({ [ ${#files[@]} = 0 ] || cat -- "${files[@]}"; } | jq -cn --argjson live "$live" --argjson now "$EPOCHSECONDS" --argjson wait "$FOREMANWAIT" --argjson keep "$DONEKEEP" --rawfile n <(printf '%s' "$j") --slurpfile rows <(printf '%s' "$rows") "$FOREMANWHYJQ"'
     reduce inputs as $x ({live: $live, now: $now, wait: $wait, note: (($n | try fromjson catch null | objects | map_values(objects)) // {}), ask: {}, back: {}, done: [], shut: {}};
       if $x.done == true then (if $now - ($x.at | fromdateiso8601) < $keep then .shut[$x.card] as $s
@@ -99,27 +109,31 @@ askput() {
   mkdir -p "$ASKED" && printf %s "$2" > "$f.$$.new" && mv "$f.$$.new" "$f" || { rm -f "$f.$$.new"; return 1; }
 }
 foremandec() { CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" "$@"; }
-# foremanrows: the rows of the ledger, a JSON array. Fails when it cannot be read.
-foremanrows() { if [ -e "${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}" ]; then foremandec list; else echo '[]'; fi; }
+# foremanrows [--all]: the rows of the ledger, a JSON array: the last of each decision, or with --all each one ever
+# written. Fails when it cannot be read.
+foremanrows() { if [ -e "${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}" ]; then foremandec list "$@"; else echo '[]'; fi; }
 # foremanrow <card>: the ledger's row of the card's decision, or null with none. Fails when the ledger cannot be read.
 foremanrow() {
   local rows
   rows=$(foremanrows) || return 1
   jq -c --arg id "blocked-$1" 'first(.[] | select(.id == $id)) // null' <<<"$rows"
 }
-# foremanat <card> <the ledger's row, or null>: the time of a new asking of the card's question: now, but at least one
-# second after each time a tab of the Board can hold, the row's and that of the kept steps (ask.json), which differ when
-# the clock moved between their writes. Each asking of it takes its time here, so no two have the same one. Bug: a clock
-# that moved back, or a second asking in one second, gave a time at which a tab of the earlier asking could still answer.
+# foremanat <card>: the time of a new asking of the card's question: now, but at least one second after each time a tab of
+# the Board can hold: of every row the ledger ever had for the card, of the steps each names, and of the kept steps
+# (ask.json). They differ when the clock moved between their writes, and with an older engine a question could replace one
+# of a later time. Each asking of it takes its time here, so no two have the same one. Bug: a clock that moved back, or a
+# second asking in one second, gave a time at which a tab of an earlier asking could still answer.
+# A time that only a replaced ask.json had is not known here: foremanwhy()'s token is for that.
 foremanat() {
-  local f=$ASKED/blocked-$1.ask.json; [ -e "$f" ] || f=/dev/null
-  jq -rn --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson r "$2" --slurpfile q "$f" \
-    '[$now, ($r.askedAt, $q[0].at | values | fromdateiso8601 + 1 | todateiso8601)] | max'
+  local rows f=$ASKED/blocked-$1.ask.json; [ -e "$f" ] || f=/dev/null
+  rows=$(foremanrows --all) || return 1
+  jq -r --arg id "blocked-$1" --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile q "$f" "$FOREMANWHYJQ"'
+    map(select(.id == $id)) as $r | [$now, (($r[] | .askedAt, stepsof), $q[0].at | values | fromdateiso8601 + 1 | todateiso8601)] | max' <<<"$rows"
 }
 # foremanreopen <card>: the answer to the card's question does not stand, so the question is open again.
 foremanreopen() {
-  local row at
-  row=$(foremanrow "$1") && at=$(foremanat "$1" "$row") && foremandec reopen "blocked-$1" --at "$at"
+  local at
+  at=$(foremanat "$1") && foremandec reopen "blocked-$1" --at "$at"
 }
 # foremanput <question: ask.json's object, with no at for a new one> <the row it replaces, or null>: the question becomes
 # the open decision of its card, its steps kept beside it, both with the time of foremanat(). decision.sh compares the
@@ -132,7 +146,7 @@ foremanreopen() {
 # stayed answered, with no reason.
 foremanput() {
   local id f d opts e at new failed
-  id=blocked-$(jq -r .card <<<"$1") && f=$ASKED/$id.ask.json && new=$(foremanat "${id#blocked-}" "$2") && failed=$(jq -r '.failed // ""' <<<"$1") \
+  id=blocked-$(jq -r .card <<<"$1") && f=$ASKED/$id.ask.json && new=$(foremanat "${id#blocked-}") && failed=$(jq -r '.failed // ""' <<<"$1") \
     && at=$(jq -er --arg new "$new" 'if .failed then .at else $new end' <<<"$1") \
     && d=$(jq -r 'if .failed then "none" else first(.answers[] | select(.recommended == true and (.step | IN("retry", "fresh"))) | .label) // "none" end' <<<"$1") \
     && opts=$(jq -c '[.answers[].label]' <<<"$1") \

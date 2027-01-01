@@ -4,7 +4,7 @@
 // step ran. The states, their words and the answers' order are rules of parts/needs-actions.js.
 (() => {
   'use strict';
-  const { answersOf, BLOCKED_SAYS, blockedState, foremanLink, byReview, answeredWhen, answerDid, foremanOf } = window.DASH_APP.needActions;
+  const { answersOf, BLOCKED_SAYS, blockedState, foremanLink, byReview, answeredWhen, answerDid, foremanOf, foremanAt } = window.DASH_APP.needActions;
   const af = () => window.ACT_FEEDBACK;
   const openNeeds = () => window.CT_OVERLAYS?.showDock?.(true, 'all');
   const fillFor = (ctx, c) => (el, s) => ctx.text.fill(el, s, ctx.text.repoOf(c), new Set(), 'why-said');
@@ -23,7 +23,7 @@
   }
 
   // The question, its answers and the field for the owner's own words. One press sends the answer, to the record that
-  // keeps the question, with the time of the question shown: that record refuses an answer to an earlier one. Typed words
+  // keeps the question, with the since of the question shown: that record refuses an answer to an earlier one. Typed words
   // go as typed: the record sends them to the Foreman, also when they read as one of the answers.
   function questionPart(c, ctx, controlSaid) {
     const { h } = ctx, fill = fillFor(ctx, c), f = foremanOf(c), q = f.question, id = `${c.repo}:${c.card}@${f.since}`;
@@ -92,7 +92,7 @@
     const { h } = ctx, f = foremanOf(c), p = h('p', 'reason');
     if (f && f.waits !== true) {
       p.classList.add('foreman-note');
-      fillFor(ctx, c)(p, `${state === 'asks' ? 'Waits for your answer' : 'Foreman'}: ${f.note}`).append(' · ', ctx.since(f.since, ' ago'));
+      fillFor(ctx, c)(p, `${state === 'asks' ? 'Waits for your answer' : 'Foreman'}: ${f.note}`).append(' · ', ctx.since(foremanAt(f), ' ago'));
       return p;
     }
     const review = byReview(c);
@@ -107,7 +107,7 @@
     const { h } = ctx, state = blockedState(c), li = h('li', 'row fm-item');
     li.append(itemHead(c, ctx, link, BLOCKED_SAYS[state]));
     if (state === 'question') {
-      li.append(...questionPart(c, ctx, controlSaid), why, metaLine(c, ctx, 'asked by the Foreman', foremanOf(c).since));
+      li.append(...questionPart(c, ctx, controlSaid), why, metaLine(c, ctx, 'asked by the Foreman', foremanAt(foremanOf(c))));
       return li;
     }
     li.append(sayPart(c, ctx, state), ...(lead ? [lead] : []));
