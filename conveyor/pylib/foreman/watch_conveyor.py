@@ -763,6 +763,7 @@ def status(want):
     for your decision" for step decision, a build session's question to the owner: lib/decision.sh; "answered, resumes"
     when its belt row is answered, its answer given and not yet read, "answered 2m ago, resumes" with its answeredAt), time in step,
     title cut to 60 characters), each question the Foreman put to the owner on a blocked card ("asked the owner on
+    <card> at <time>: <question>") or whose answer's step worked in the last hour ("the owner answered "<answer>" on
     <card> at <time>: <question>"), the cards waiting on other issues, each queued review follow-up its parent issue's
     `Depends on:` lines hold (queue.cards fromParent: "waiting: <card> on #<n> (from #<parent>)", or "<card> on the
     Depends on: lines of #<parent>, which do not read"), each queued kind no lane takes (queue.unserved: "no lane takes

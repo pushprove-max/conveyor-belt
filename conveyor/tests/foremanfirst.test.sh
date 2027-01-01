@@ -16,6 +16,11 @@ ffcard() {
 # ffask <card> <answers, a JSON array>: the Foreman's question, as foreman.sh note sends it (pylib/foreman/note.py).
 ffask() { jq -cn --argjson a "$2" '{does: "Adds a line.", wrong: "The build changed nothing.", answers: $a}' | loop foreman note s1 "$1" --ask "What now for $1?" --options -; }
 ffpass() { fx_in needsask; [ "$RC" = 0 ] || fail "needsask failed: $(cat "$T/$CASE/run.out")"; }
+# ffstatus: what `foreman status` prints of the snapshot in $T/$CASE/read.
+ffstatus() {
+  mkdir -p "$T/$CASE/xdg/conveyor" && jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}]}' > "$T/$CASE/xdg/conveyor/host.json" || fail "no host"
+  XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $T/$CASE/read" loop foreman status 2>&1
+}
 
 # Bugs: a card that blocked while a Foreman ran counted as the owner's at once, in the snapshot or as an open decision; a
 # card the Foreman never looked at waited for ever; and one with no Foreman gave no reason.
@@ -53,10 +58,24 @@ t_foremanstatusask() {
   ffask "$c-7" '[{"label":"Land it","does":"Lands.","step":"land","recommended":true},{"label":"Stop","does":"Closes the card.","step":"stop"}]' \
     && loop foreman note s1 "$c-8" --ask "Which table?" && loop foreman note s1 "$c-9" --does "Reading its log" || fail "a note failed"
   loop snapshot > "$T/$CASE/read" || fail "the kept snapshot failed"
-  mkdir -p "$T/$CASE/xdg/conveyor" && jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}]}' > "$T/$CASE/xdg/conveyor/host.json" || fail "no host"
-  out=$(XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $T/$CASE/read" loop foreman status 2>&1)
+  out=$(ffstatus)
   [ "$(grep '^asked the owner' <<<"$out" | sed -E 's/ at 20[0-9TZ:-]+:/:/' | sort)" = "asked the owner on $c-7: What now for $c-7?
 asked the owner on $c-8: Which table?" ] || fail "foreman status does not show the two stored questions alone: $out"
+}
+
+# Bug: `foreman status` left out a stored question once the owner's answer on the Board had given the card back, so a
+# Foreman whose note --ask passed its time limit read that the host had not stored it.
+t_foremanstatusanswered() {
+  local c=c20261101T000000-main-7 at out
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2))"
+  ffcard 7 5
+  ffask "$c" '[{"label":"Retry","does":"Builds again.","step":"retry","instruction":"Add a limit","recommended":true},{"label":"Stop","does":"Closes the card.","step":"stop"}]' || fail "the question was refused"
+  at=$(loop snapshot --fresh | jq -r '.needsYou.blocked[0].foreman.since') && loop foreman note board "$c" --answer Retry --asked "$at" > /dev/null || fail "the answer was refused"
+  ffpass
+  loop snapshot --fresh > "$T/$CASE/read" || fail "the snapshot after the answer failed"
+  jq -e '.needsYou.blocked == []' "$T/$CASE/read" > /dev/null || fail "the answer did not give the card back: $(jq -c .needsYou "$T/$CASE/read")"
+  out=$(ffstatus)
+  [ "$(grep 'the owner' <<<"$out" | sed -E 's/ at 20[0-9TZ:-]+:/:/')" = "the owner answered \"Retry\" on $c: What now for $c?" ] || fail "foreman status does not show the answered question once: $out"
 }
 
 # Bugs: an answer's instruction read by a shell, cut at a line break or run twice; a step run for the wrong card; two

@@ -457,6 +457,10 @@ STATUS_BODY = HELDWHY + r'''
   # the snapshot): after a note --ask that passed its time limit, this line says whether the host stored it (note.py LATE).
   (.needsYou | objects | .blocked | arrays | .[] | objects | select(.foreman | objects | .ask == true)
     | "asked the owner on \(.card) at \(.foreman.since // "an unknown time"): \(.foreman.note)"),
+  # Each such question whose answer's step worked in the last hour (FOREMANDONE, lib/foremanfirst.sh): that step took its
+  # card off the blocked cards, so the line above no longer shows that the host stored it.
+  (.needsYou | objects | .answered | arrays | .[] | objects
+    | "the owner answered \"\(.answer)\" on \(.card) at \(.at): \(.question)"),
   (.queue.waiting | arrays | select(length > 0) | "waiting: " + (map(objects | "\(.issue | num) on \(.waitsFor | arrays | map(num) | join(" "))") | join(", "))),
   ([.queue.cards | arrays | .[] | objects | select(.fromParent | objects | (.waitsFor | arrays | length > 0) or .unread == true)] | select(length > 0) | "waiting: " + (map("\(.card) on " + (.fromParent.parent as $p | if .fromParent.unread == true then "the Depends on: lines of \($p | num), which do not read" else .fromParent.waitsFor | map("\(num) (from \($p | num))") | join(" ") end)) | join(", "))),
   # Each queued kind no lane takes while laneLend is off (queue.unserved, snapshot.sh). Not "cannot start": the loop can still start one with no lane (a retried issue a card waits on, a main-red fix past the cap: lib/run.sh turnpick()).
