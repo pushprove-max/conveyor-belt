@@ -273,6 +273,85 @@ folder: outside file theirs
 EOF
 }
 
+# cardfix() while a process its fix session left running swaps the rounds folder for a symlink after the engine checked
+# it: at the write of the deferred findings (1), the diff (2), the findings (3) and the event (4), and at the last
+# rename; or puts a symlink where the diff's new file goes, to a file (link) or to a FIFO with a reader (fifo). Then a
+# round with no swap, and savedeferred() and healstree(), with a symlink left at a name each wrote through.
+# What must stay true: no file outside changes or goes, a FIFO is sent nothing, a round is recorded only where the next
+# review reads it, and only the owner can read its files. Bugs: each step resolved the path again, so the engine replaced
+# files of the same name in the linked folder; the diff went to the FIFO's reader; a swap at the last rename went on to
+# a review (go=next) that found no findings; the files had the umask's mode (644).
+t_roundswapped() {
+  nogo_onereview
+  mixedreview "$FXWT.review"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in "$LIMITSTATE"'
+    mkdir "$STUB/out"
+    for f in 1.diff findings.1.jsonl findings.jsonl events.jsonl told file; do echo "{\"id\":\"E9\"}" > "$STUB/out/$f"; done
+    cp -R "$STUB/out" "$STUB/before"
+    outside() { diff -r "$STUB/before" "$STUB/out" && echo "$1: outside as before"; rm -rf "$STUB/out"; cp -R "$STUB/before" "$STUB/out"; }
+    session() { echo fixed >> "$1/a.txt"; echo "{}"; }
+    checked() { :; }; block() { echo "block: $4"; }
+    swap() { command mv -- "$wt.rounds" "$wt.was" && ln -s "$STUB/out" "$wt.rounds" && : > "$STUB/swapped"; }
+    mktemp() {
+      case "$*" in *new.XXXXXX) ;; *) command mktemp "$@"; return ;; esac
+      echo >> "$STUB/writes"
+      [ "$(wc -l < "$STUB/writes")" != "$at" ] || swap
+      local p; p=$(command mktemp "$@") || return 1
+      case "$at $(wc -l < "$STUB/writes")" in
+        "link 2") ln -sfn "$STUB/out/file" "$p" && : > "$STUB/swapped" ;;
+        "fifo 2") ln -sfn "$STUB/fifo" "$p" && : > "$STUB/swapped" ;;
+      esac
+      echo "$p"
+    }
+    # The second pattern: a FIFO that was written and then renamed to 1.diff would hold the next read of it for ever.
+    mv() { case "$at $*" in "rename "*"/findings.jsonl") swap ;; "fifo "*"/1.diff") return 1 ;; esac; command mv "$@"; }
+    mkfifo "$STUB/fifo" && exec {reader}<>"$STUB/fifo" || exit 3
+    for at in 1 2 3 4 rename link fifo; do
+      rm -rf "$wt.rounds" "$wt.was" "$STUB/writes" "$STUB/swapped"
+      ( go=end; cardfix; echo "$at: go=$go" )
+      [ -e "$STUB/swapped" ] || echo "$at: no swap"
+      outside "$at"
+    done
+    read -t 0 -u "$reader" && echo "fifo: the reader was sent data"
+    exec {reader}>&-
+    at=""; rm -rf "$wt.rounds"
+    ( umask 022; go=end; cardfix; echo "plain: go=$go, $(find "$wt.rounds" -type f -perm 600 | wc -l) of $(find "$wt.rounds" -type f | wc -l) files mode 600" )
+    rm -rf "$wt.rounds"; mkdir "$wt.rounds"; ln -s "$STUB/out/file" "$wt.rounds/deferred.new"; ln -s "$STUB/out/file" "$wt.rounds/heals.jsonl"
+    earlier="[P2] a.txt:1 kept"; savedeferred && echo "deferred: $(cat "$wt.rounds/deferred")"
+    healstree "$wt" "[P3] a.txt:1 wrong" || echo "heals: refused"
+    rm "$wt.rounds/heals.jsonl"; healstree "$wt" "one" && healstree "$wt" "two" && echo "heals: $(wc -l < "$wt.rounds/heals.jsonl") lines"
+    outside others'
+  diff - <(sed "/^conveyor: /d; /^dd: failed to open .*File exists$/d; s|$FXWT|\$wt|g" "$T/$CASE/run.out") <<'EOF' || fail "a rounds folder or file swapped for a symlink let the engine write outside or lose the round, or its files are not the owner's only (diff above: < wanted, > got)"
+block: fix: could not separate the findings for follow-ups
+1: go=end
+1: outside as before
+block: fix: the engine could not record fix round 1 in $wt.rounds
+2: go=end
+2: outside as before
+block: fix: the engine could not record fix round 1 in $wt.rounds
+3: go=end
+3: outside as before
+block: fix: the engine could not record fix round 1 in $wt.rounds
+4: go=end
+4: outside as before
+block: fix: the engine could not record fix round 1 in $wt.rounds
+rename: go=end
+rename: outside as before
+block: fix: the engine could not record fix round 1 in $wt.rounds
+link: go=end
+link: outside as before
+block: fix: the engine could not record fix round 1 in $wt.rounds
+fifo: go=end
+fifo: outside as before
+plain: go=next, 4 of 4 files mode 600
+deferred: [P2] a.txt:1 kept
+heals: refused
+heals: 2 lines
+others: outside as before
+EOF
+}
+
 # A card with rounds kept before the ledger, killed in cardreview() as it writes the ledger's first event, then ended and
 # retried. What must stay true: the old empty files count until an event is there; the other reader is the retry. Bug:
 # the kill left an empty ledger, so a round a review had been told was told again, and its answer was lost.

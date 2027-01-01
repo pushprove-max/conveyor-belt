@@ -698,8 +698,8 @@ MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
 # nothing. Bug: a card ended there left the round with no findings, and its retry's review was told no finding ids.
 rounded() { # <worktree> <round> <numbered() lines> [<review line>]
   local f=findings.$2.jsonl
-  [ -n "$3" ] || { rm -f -- "$1.rounds/$f" && roundrecorded "$1" "$2"; return; }
-  roundput "$1" "$f" roundfindings "$@" && roundrecorded "$1" "$2" && mv -fT -- "$1.rounds/$f" "$1.rounds/findings.jsonl"
+  [ -n "$3" ] || { roundin "$1" rm -f -- "./$f" && roundrecorded "$1" "$2"; return; }
+  roundput "$1" "$f" roundfindings "$@" && roundrecorded "$1" "$2" && roundin "$1" mv -fT -- "./$f" ./findings.jsonl
 }
 # The lines of findings.jsonl, then those rounded() adds to it for that round.
 roundfindings() { # <worktree> <round> <numbered() lines> [<review line>]
@@ -734,7 +734,10 @@ roundno() { # <worktree> <pass + rounds>
 # or null when git cannot write it}, as its file:line is a place in that tree (fixedheals()).
 healstree() { # <worktree> <finding>
   local t; t=$(git -C "$1" write-tree 2>/dev/null) || t=''
-  mkdir -p "$1.rounds" && jq -cn --arg f "$2" --arg t "$t" "$HEALSONE"'{finding: ($f | one), tree: (if $t == "" then null else $t end)}' >> "$1.rounds/heals.jsonl"
+  mkdir -p "$1.rounds" && roundput "$1" heals.jsonl healslines "$1" "$2" "$t"
+}
+healslines() { # <worktree> <finding> <tree, or "">: heals.jsonl with the line healstree() adds
+  roundold "$1" heals.jsonl && jq -cn --arg f "$2" --arg t "$3" "$HEALSONE"'{finding: ($f | one), tree: (if $t == "" then null else $t end)}'
 }
 # The findings of the entries an earlier review of <card> wrote to the self-heals list or the docs list (from: review)
 # whose file:line the code changed since that review removed or replaced, as a JSON array. The line is followed

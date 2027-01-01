@@ -129,16 +129,40 @@ roundsettle() { # <worktree>: fails when the ledger cannot be read or the rename
   local s f
   [ -e "$1.rounds/events.jsonl" ] || return 0
   s=$(cat "$1.rounds/events.jsonl") && s=$(roundstate "$s") && s=$(jq '.round // empty' <<<"$s") || return 1
-  f=$1.rounds/findings.$s.jsonl
-  [ -z "$s" ] || [ ! -e "$f" ] || mv -fT -- "$f" "$1.rounds/findings.jsonl"
+  f=findings.$s.jsonl
+  [ -z "$s" ] || [ ! -e "$1.rounds/$f" ] || roundin "$1" mv -fT -- "./$f" ./findings.jsonl
+}
+# Runs <command>, which names its files there as ./<name>, in the rounds folder; fails, and runs nothing, when that is not
+# the real folder beside the worktree. A process a session left running can swap the folder for a symlink at any moment:
+# so the folder is entered first, then where that led is asked of the system (env pwd: bash's own pwd says what it
+# remembers), and a later swap changes nothing outside. Bug: a check of the path, then a write by it, wrote in the linked folder.
+# It is asked again after <command>: a folder moved away meanwhile has the work where no later reader of the path finds it, so
+# that fails too. It runs in this shell, not in a subshell, so a card ended in <command> ends here.
+roundin() { # <worktree> <command...>
+  local was=$PWD p r=1
+  p=$(cd "${1%/*}" && env pwd -P) && cd "$1.rounds" || return 1
+  p=${p%/}/${1##*/}.rounds
+  [ "$(env pwd -P)" = "$p" ] && "${@:2}" && [ "$(env pwd -P)" = "$p" ] && r=0
+  cd "$was" && return "$r"
 }
 # Writes what <command> prints to <name> in the rounds folder: whole to a new file, then renamed, or not at all. A session
-# can leave any name there, or the folder, as a symlink: a write through it overwrote a file outside (dwkeep(), lib/dwwhy.sh,
-# does the same). And a card ended in a plain write left an empty ledger, which hid what the old empty files say.
+# can leave any name there as a symlink: a write through it overwrote a file outside, and a rename replaces it (dwkeep(),
+# lib/dwwhy.sh, does the same). And a card ended in a plain write left an empty ledger, which hid what the old empty files say.
 roundput() { # <worktree> <name> <command...>
-  local f=''
-  [ ! -L "$1.rounds" ] && f=$(mktemp "$1.rounds/new.XXXXXX") && "${@:3}" > "$f" && mv -fT -- "$f" "$1.rounds/$2" \
-    || { [ -z "$f" ] || rm -f -- "$f"; return 1; }
+  roundin "$1" roundwrite "${@:2}"
+}
+# dd makes the new file, for its owner alone, and fails on a name that is there (conv=excl: O_EXCL), so it follows no symlink put
+# at it. Bash's set -C does not do: it opens a FIFO or a device there, through a symlink too. When dd fails, cat takes the
+# rest: <command> runs in this shell, which a closed pipe would end.
+roundwrite() { # <name> <command...>: roundput()'s, in the rounds folder
+  local f o w r=0
+  f=$(mktemp -u ./new.XXXXXX) || return 1
+  exec {o}> >(umask 077; dd of="$f" conv=excl status=none || { cat > /dev/null; exit 1; }) || return 1
+  w=$! # before <command>, which may start others
+  "${@:2}" >&"$o" || r=1
+  exec {o}>&-
+  wait "$w" || r=1
+  [ "$r" = 0 ] && mv -fT -- "$f" "./$1" || { rm -f -- "$f"; return 1; }
 }
 # The text <name> there has now, for the write that adds to it; nothing when it is not there. A symlink is not the engine's file: an error.
 roundold() { # <worktree> <name>
@@ -149,7 +173,7 @@ roundevents() { # <worktree> <new lines>: the ledger with them
 }
 # The two writes of it. Each fails when its line could not be written.
 roundrecorded() { # <worktree> <round>
-  roundput "$1" events.jsonl roundevents "$1" "{\"event\":\"round\",\"round\":$2}" && rm -f "$1.rounds/told" "$1.rounds/answered"
+  roundput "$1" events.jsonl roundevents "$1" "{\"event\":\"round\",\"round\":$2}" && roundin "$1" rm -f ./told ./answered
 }
 # A reused review that starts the ledger of a folder kept before it, whose last round a review session was told, says so first: alone it would say untold.
 roundreviewed() { # <worktree> <reused: true or false>
