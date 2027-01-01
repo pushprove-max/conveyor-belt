@@ -127,6 +127,23 @@ test('a finished turn gives one alert at its end and none when it becomes idle',
   assert.equal($(w, '#toast-stack').children.length, 1);
 });
 
+// Bug it catches: a turn that ended during a build-host outage gave an alert at the first good read, minutes later.
+test('a turn that ended during a host outage gives no alert when the host is back', async () => {
+  const { w, alerts, poll } = await terminalBoard('working', true);
+  w.sessionRow.id = 'host-a';
+  await poll('working');
+  w.pollOverrides = { sessions: [], hostError: 'Host timed out' };
+  await poll('working');
+  w.pollOverrides = {};
+  w.sessionRow.agentDoneAt = '2026-12-31T12:00:00Z';
+  await poll('idle');
+  assert.equal(alerts.created.length, 0);
+  // The next turn ends while the host answers, so its alert comes.
+  Object.assign(w.sessionRow, { agentDoneAt: '2026-12-31T12:30:00Z', agentJustDone: true });
+  await poll('done');
+  assert.deepEqual(alerts.created.map((a) => a.title), ['Agent finished its turn']);
+});
+
 // The page of #term-frame is loading, or loaded: jsdom loads no frame, so its page never gets there itself.
 function frameState(w, state) {
   const frame = $(w, '#term-frame');

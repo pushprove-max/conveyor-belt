@@ -372,6 +372,25 @@ class WebPushServerTest(unittest.TestCase):
         self.assertEqual(sorted((n['title'], n['body']) for n in notes),
                          [('Agent finished its turn', 'Build'), ('Agent waiting for input', 'Build · question')])
 
+    # Bug it catches: a turn that ended during a build-host outage gave a push at the first good read, minutes later.
+    def test_a_turn_that_ended_during_a_host_outage_gives_no_push(self):
+        self._subscribe()
+
+        def read(state, at, now):
+            row = ds.term_agent_state('lane-fast', state, '', str(at), 'codex', str(at), now=now,
+                                      done_at=str(at) if state == 'done' else '')
+            self.svc.on_sessions([{'id': 'host-a', 'label': 'Build', **row}])
+            _drain_service(self.svc)
+            return row['agentState']
+
+        read('working', 1000, 1000)
+        self.svc.on_sessions([], host_error='Host timed out')
+        self.assertEqual(read('done', 1100, 1161), 'idle')
+        self.assertEqual(len(self.standin.requests), 0)
+        # The next turn ends while the host answers, so its push comes.
+        self.assertEqual(read('done', 1200, 1210), 'done')
+        self.assertEqual(len(self.standin.requests), 1)
+
     # Bug it catches: Needs you, Suite finished, or Belt idle events fail to push, or a disabled category still pushes.
     def test_needs_suite_idle_events_and_disabled_choice_suppression(self):
         priv, auth, _keys, _sid = self._subscribe()
