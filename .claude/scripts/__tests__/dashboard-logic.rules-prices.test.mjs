@@ -133,6 +133,36 @@ test('priceFacts: the pack\'s alias wins over the machine\'s in its own project'
   assert.deepEqual(shown(facts('o/a')), ['m-neon', 3, 'm-neon']);
 });
 
+// Bug it catches: a pack that lists a built-in model's ID as an alias of another model showed that model's $7 on the
+// seat's tile and in Start plan, where the engine drops the alias and charges the built-in $3.
+test('priceFacts: a pack\'s alias does not re-price a built-in model', () => {
+  const p = { ...PRICES, builtIn: [{ model: 'gemini-4-neon', ...rate(3) }, { model: 'gemini-4-carbon', ...rate(2) }], seen: [{ model: 'gemini-4-neon', sessions: 2 }], repo: 'o/b' };
+  const P = api.priceFacts(p, {}, { builder: { model: 'gemini-4-neon' } }, {}, { 'o/b': { 'gemini-4-carbon': { ...rate(7), aliases: ['gemini-4-neon'] } } });
+  const at = (id) => { const x = api.seatPrice(P, P.priceAs(id)); return [x.r.input, x.from]; };
+  assert.deepEqual([at('gemini-4-neon'), at('gemini-4-neon-high'), at('gemini-4-carbon')], [[3, 'built'], [3, 'built'], [7, 'pack']]);
+  assert.deepEqual([P.seats.builder, [...P.ranAt][0]], ['gemini-4-neon', 'gemini-4-neon']);
+  assert.equal(P.packRow('gemini-4-neon'), null);
+});
+
+// Bug it catches: with the machine's own $9 for that built-in model, Start plan and the seat's tile showed $9 (its fast
+// mode $18), where the engine drops the machine's row with the alias and charges the built-in $3. Other projects keep $9.
+test('priceFacts: a pack\'s alias of a built-in model takes the machine\'s price of it away in that project alone', () => {
+  const builtIn = [{ model: 'gemini-4-neon', ...rate(3) }, { model: 'gemini-4-carbon', ...rate(2) }];
+  const packs = { 'o/b': { 'gemini-4-carbon': { ...rate(7), aliases: ['gemini-4-neon'] } } };
+  const at = (repo, id) => { const P = api.priceFacts({ ...PRICES, builtIn, repo }, { 'gemini-4-neon': rate(9) }, {}, {}, packs), x = api.seatPrice(P, P.priceAs(id)); return [x.r.input, x.from]; };
+  assert.deepEqual([at('o/b', 'gemini-4-neon'), at('o/b', 'gemini-4-neon:fast')], [[3, 'built'], [6, 'built']]);
+  assert.deepEqual([at('o/a', 'gemini-4-neon'), at('o/a', 'gemini-4-neon:fast')], [[9, 'mine'], [18, 'mine']]);
+});
+
+// Bug it catches: the built-in model of an ignored alias had the pack's "Set in" chip, and a "Use the machine's price"
+// that took the other model's entry out of the pack.
+test('packsOf: a pack\'s alias of a built-in model, or of one it names itself, sets nothing of that model', () => {
+  const packs = { 'o/b': { 'gemini-4-carbon': { ...rate(7), aliases: ['gemini-4-neon', 'm-own', 'm-alt'] }, 'm-own': rate(1) } };
+  const P = api.priceFacts({ ...PRICES, builtIn: [{ model: 'gemini-4-neon', ...rate(3) }, { model: 'gemini-4-carbon', ...rate(2) }], repo: 'o/b' }, {}, {}, {}, packs);
+  const of = (id) => Array.from(api.packsOf(P, id), (x) => x[1]);
+  assert.deepEqual(['gemini-4-neon', 'm-own', 'm-alt', 'gemini-4-carbon'].map(of), [[], ['m-own'], ['gemini-4-carbon'], ['gemini-4-carbon']]);
+});
+
 // Bug it catches: Use the machine's price went to the project in the header, not to the one whose pack sets the price,
 // or a saved price showed only in the project it was saved from until the next snapshot.
 test('useMachine and savePrices: the change goes to the pack\'s project, and what it left shows in every project', () => {

@@ -4266,7 +4266,7 @@ The token counts include cache writes and exclude cache reads. The Board reads C
 current and former Foreman sessions and lane work folders, including the Foreman's own Codex folder.
 A Foreman of a group counts once for the first project of its group. Card worktrees stay out of outside rows, and CLI runs outside Conveyor stay out.
 An Antigravity call with no model takes the model of the call before it in that session.
-An OpenCode call uses its reported cost when positive, or the price table when its cost is 0 or missing.
+If you set a price for the model of an OpenCode call, or mark the model as another one, the call uses that price from then on. Other OpenCode calls use their reported cost when it is positive. They use the price table when the cost is 0 or missing.
 If one call has no price, the row still shows the sum of the priced calls beside a chip counting the calls with no price.
 If one session cannot be read, only its own part shows a warning and the known sum stays visible.
 Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan, self-heal or test action call.

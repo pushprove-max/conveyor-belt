@@ -45,10 +45,10 @@ t_pricesshared() {
   [ "$(cat "$R/.conveyor/project.json" "$O/.conveyor/project.json")" = "$was" ] || fail "a save for the machine changed a pack"
 }
 
-# Bug caught: a price saved, or the pack's taken out, changed the cost of steps that had already run. The first price of a
-# model that had none still counts for the steps before it, and an Undo leaves no earlier price behind.
+# Bug caught: a price saved, the pack's taken out, or the Undo of either changed the cost of steps that had already run.
+# The first price of a model that had none still counts for the steps before it.
 t_priceskept() {
-  local was=2026-12-30T00:00:00Z
+  local was=2026-12-30T00:00:00Z mid
   local usd='[.. | objects | select(.step == "build" and has("usd")) | .usd + 0] | unique'
   twoprojects '{}' '{"gemini-4-argon":{"input":7,"output":7,"cacheRead":7}}'
   jq --argjson p '{}' '.prices = $p' "$H" > "$H.new" && mv "$H.new" "$H"
@@ -65,8 +65,15 @@ t_priceskept() {
   in_ "$O" prices machine gemini-4-argon || fail "the pack's price was not taken out"
   [ "$(costs "$O" gemini-4-argon "$was")" = '[7,0]' ] && [ "$(costs "$O" gemini-4-argon)" = '[4,0]' ] && [ "$(costs "$R" gemini-4-argon "$was")" = '[4,0]' ] \
     || fail "a step that ran at the pack's price lost it, or gave it to another project: $(host .pricesWas)"
-  in_ "$O" prices pack gemini-4-argon '{"input":7,"output":7,"cacheRead":7}' && in_ "$R" prices clear gemini-4-neon from '{"input":5,"output":5,"cacheRead":5}' || fail "the changes could not be undone"
-  [ "$(host .pricesWas)" = '[]' ] || fail "an Undo left an earlier price: $(host .pricesWas)"
+  # The Undo of each, 30 s on: a step between the change and its Undo keeps the price it ran at.
+  mid=$(jq -nr 'now + 5 | todate')
+  CONVEYOR_NOW=$((EPOCHSECONDS + 30)) in_ "$O" prices pack gemini-4-argon '{"input":7,"output":7,"cacheRead":7}' \
+    && CONVEYOR_NOW=$((EPOCHSECONDS + 30)) in_ "$R" prices clear gemini-4-neon from '{"input":5,"output":5,"cacheRead":5}' || fail "the changes could not be undone"
+  rm -f "$ST/snapshot.json"
+  CONVEYOR_NOW=$((EPOCHSECONDS + 60)) in_ "$R" snapshot | jq -c "$usd" > "$T/$CASE/usd"
+  [ "$(cat "$T/$CASE/usd")" = '[3,5]' ] && [ "$(costs "$R" gemini-4-neon)" = '[3,0]' ] || fail "an Undo changed the cost of a step that had run, or not that of a later one: $(cat "$T/$CASE/usd") $(host .pricesWas)"
+  [ "$(costs "$O" gemini-4-argon "$was")" = '[7,0]' ] && [ "$(costs "$O" gemini-4-argon "$mid")" = '[4,0]' ] && [ "$(costs "$O" gemini-4-argon)" = '[7,0]' ] \
+    || fail "the Undo of a pack's price changed what a step cost: $(host .pricesWas)"
   in_ "$R" prices set sample-7 2 2 2 && [ "$(costs "$R" sample-7 "$was")" = '[2,0]' ] || fail "a step with no price did not get the first one"
   in_ "$R" prices set sample-7 9 9 9 && [ "$(costs "$R" sample-7 "$was")" = '[2,0]' ] || fail "a later price changed what the first one priced"
 }

@@ -483,17 +483,34 @@ def _resolve_model(m):
     return m
 
 
+def _call_cost(row, reported):
+    """(dollars, whether an estimate) of a call: as `_pricing.priced()` gives it when OpenCode reported no cost (None).
+    Else, as a card's step (model_usd()), at the owner's price of its model, or of the model it is an alias of, in force
+    when it ran; with none, the cost reported."""
+    if reported is None:
+        return _pricing.priced(row, _resolve_model)
+
+    def now():
+        m, k = row[1], _pricing.known(row[1])
+        # The built-in table has no opencode: ID, so a row for one is the owner's.
+        if k and (m.startswith("opencode:") or k in _pricing.OVERRIDDEN):
+            return _pricing.priced(row, _pricing.known)
+        return reported, False
+
+    return _pricing.then(row[0], now, lambda got: got[0] is not None)
+
+
 def summarize_items(items, *, partial=False):
     """Sum priced calls, tokens, estimates, and unpriced call count without dropping known spend.
 
-    Each item is `(row, cost_override)` where `cost_override` is None to price via `_pricing.priced(row)`
-    or a positive float for OpenCode's reported cost; a third part is the tables of its project's own prices
-    (`_pricing.tables_of()`), None for the machine's.
+    Each item is `(row, reported)` where `reported` is None or OpenCode's reported cost, a positive float
+    (`_call_cost()`); a third part is the tables of its project's own prices (`_pricing.tables_of()`), None for the
+    machine's.
     """
     tokens, has_tokens, tok_unknown = 0, False, False
     usd, priced_n, left_out = 0.0, 0, 0
     estimate = False
-    for row, cost_override, *tables in items:
+    for row, reported, *tables in items:
         for x in _requests.model_calls([row]):
             for i in (2, 3, 4, 6):
                 v = x[i]
@@ -502,10 +519,8 @@ def summarize_items(items, *, partial=False):
                     has_tokens = True
                 else:
                     tok_unknown = True
-        c, guessed = cost_override, False
-        if c is None:
-            with _pricing.using(tables[0] if tables else None):
-                c, guessed = _pricing.priced(row, _resolve_model)
+        with _pricing.using(tables[0] if tables else None):
+            c, guessed = _call_cost(row, reported)
         if c is None:
             left_out += 1
         else:

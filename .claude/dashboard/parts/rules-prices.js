@@ -253,9 +253,12 @@
     // is, or that the pack names it an alias of (at the machine's price when the pack gives that model none); its fast
     // mode with no price of its own costs twice the pack's price of the model.
     const own = objectIn(packs[p.repo]);
+    // The model that pack says the ID x is: one it names itself, or one it names x an alias of, but for a built-in
+    // model, which no alias re-prices (use_prices); undefined when it says nothing of x.
+    const ownModel = (x) => (Object.hasOwn(own, x) ? x : built.has(x) ? undefined : Object.keys(own).sort().find((k) => list(own[k] && own[k].aliases).includes(x)));
     const packRow = (id) => {
       for (const x of formsOf(id)) {
-        const m = Object.hasOwn(own, x) ? x : Object.keys(own).sort().find((k) => list(own[k] && own[k].aliases).includes(x)) || x, r = priced(own[m]) ? own[m] : m === x ? null : rateOf(canon(m));
+        const m = ownModel(x) || x, r = priced(own[m]) ? own[m] : m === x ? null : rateOf(canon(m));
         if (r) return r;
       }
       const b = String(id).replace(/:fast$/, '');
@@ -265,19 +268,22 @@
     // whose model has no price of its own is a row of its own, as no row has it as its second line.
     const isModel = (m) => built.has(m) || priced(over[m]) || !!(over[m] && over[m].provider);
     const models = [...new Set([...built.keys(), ...Object.keys(over)])].filter((m) => isModel(m) && !(m.endsWith(':fast') && isModel(m.slice(0, -5))));
-    const rateOf = (m) => (priced(over[m]) ? over[m] : built.get(m) || null);
+    const rateIn = (rows) => (m) => (priced(rows[m]) ? rows[m] : built.get(m) || null), rateOf = rateIn(over);
+    // The machine's rows that count in project p.repo: merge() drops one whose ID that pack gives another model as an
+    // alias, for a built-in model too, which then costs its built-in price there.
+    const hereRows = Object.fromEntries(Object.entries(over).filter(([m]) => Object.hasOwn(own, m) || !Object.values(own).some((e) => list(e && e.aliases).includes(m))));
     // An alias whose model has no rate (none, or a pack model with only its provider left): known() gives it no price.
     // A fast mode with no rate of its own is priced at twice its model's rate (seatPrice), so it is rated when its model is.
     const unrated = (m) => { const c = aliasTo.has(m) ? canon(m) : null; return !!c && !rateOf(c) && !(c.endsWith(':fast') && rateOf(c.slice(0, -5))); };
     // An alias known() gives no price row, which Needs you counts (noprice()): unrated, or an alias of a fast mode with
     // no row of its own (priceRowOf), as known() reads price rows only and has no twice-its-model estimate.
     const noRow = (m) => { const c = aliasTo.has(m) ? canon(m) : null; return !!c && !priceRowOf(over, built, c); };
-    // The model the pack of project p.repo says id is: one it names itself, or one it names id an alias of, which wins
-    // there over the machine's alias, as merge() in conveyor/pylib/hostprices.py takes them; null when it says nothing of
-    // the first form of id that is a model or an alias.
+    // The model the pack of project p.repo says id is (ownModel), which wins there over the machine's alias, as merge()
+    // in conveyor/pylib/hostprices.py takes them; null when it says nothing of the first form of id that is a model or
+    // an alias.
     const ownAs = (id) => {
       for (const x of formsOf(id)) {
-        const m = Object.hasOwn(own, x) ? x : Object.keys(own).sort().find((k) => list(own[k] && own[k].aliases).includes(x));
+        const m = ownModel(x);
         if (m) return m;
         if (isModel(aliasTo.get(x) || x)) return null;
       }
@@ -289,6 +295,8 @@
     // The model of the list whose alias id is, or null (a built-in alias, or no alias): the model id means lists id as an alias.
     const packOf = (id) => { const m = aliasTo.get(id); return m && list(over[m] && over[m].aliases).includes(id) ? m : null; };
     const P = { p, over, packs, packRow, names, built, nameOf, aliasTo, canon, isModel, models, rateOf, unrated, noRow, ownAs, priceAs, packOf };
+    // P with those rows alone, for what an ID costs in this project. P itself is the machine's list, which Edit changes.
+    P.here = { ...P, over: hereRows, rateOf: rateIn(hereRows) };
     priceUse(P, ms && typeof ms === 'object' ? ms : {}, c || {});
     priceOffered(P);
     return P;
@@ -507,7 +515,7 @@
   // The model whose fast mode id is, when id is a fast mode of a model (a seat's tile shows it; no row does), else null.
   const fastBase = (P, id) => { const b = id.replace(/:fast$/, ''); return b !== id && P.isModel(b) ? b : null; };
   // The prices id is charged at in this project: its own pack's (from: pack), else the machine's.
-  const seatPrice = (P, id) => { const r = P.packRow(id); return r ? { r, from: 'pack' } : machinePrice(P, id); };
+  const seatPrice = (P, id) => { const r = P.packRow(id); return r ? { r, from: 'pack' } : machinePrice(P.here, id); };
   // The prices the machine charges a seat on id at, and where they are from (priceOf): a fast mode of a model at its model's
   // fast line's price (fastOf), else twice its model's price, as the engine prices a fast mode it has no price of.
   function machinePrice(P, id) {
@@ -519,9 +527,11 @@
   const SOURCE = { mine: ['Set here', 'info'], built: ['Built-in', 'quiet'], opencode: ['As OpenCode reports', 'quiet'], none: ['No price', 'bad'] };
   const source = (P, from) => (from === 'pack' ? S.ctx.chip(`Set in ${P.p.repo}`, 'info') : S.ctx.chip(...SOURCE[from]));
   // The pack entries that set something of id, [[project, model, entry]]: id's own, its fast mode's, and one that names
-  // id as an alias.
-  const packsOf = (P, id) => Object.keys(P.packs).sort().flatMap((repo) => Object.entries(objectIn(P.packs[repo]))
-    .filter(([m, e]) => m === id || m === `${id}:fast` || list(e && e.aliases).includes(id)).map(([m, e]) => [repo, m, e]));
+  // id as an alias (one of a built-in model, or of a model that pack names itself, is ignored: use_prices).
+  const packsOf = (P, id) => Object.keys(P.packs).sort().flatMap((repo) => {
+    const pack = objectIn(P.packs[repo]), aliased = !P.built.has(id) && !Object.hasOwn(pack, id);
+    return Object.entries(pack).filter(([m, e]) => m === id || m === `${id}:fast` || (aliased && list(e && e.aliases).includes(id))).map(([m, e]) => [repo, m, e]);
+  });
   // Under a tile or a line of id: one line for each of them, what the pack sets, with Use the machine's price.
   const packNotes = (P, id) => packsOf(P, id).map(([repo, m, e]) => {
     const h = S.ctx.h, l = h('div', 'rules-price-fastline rules-price-pack'), ids = list(e.aliases);
@@ -586,7 +596,7 @@
       output.append(bar);
     }
     row.insertCell().textContent = r ? `${usd(r.cacheRead)} / ${usd(writeOf(r))}` : '—';
-    const packFast = from === 'pack' && P.packRow(`${id}:fast`), fast = packFast ? [packFast] : kind === 'model' && fastOf(P, id, P.over[id], priced(P.over[id]));
+    const packFast = from === 'pack' && P.packRow(`${id}:fast`), fast = packFast ? [packFast] : kind === 'model' && fastOf(P.here, id, P.here.over[id], priced(P.here.over[id]));
     row.insertCell().textContent = fast ? `${usd(fast[0].input)} / ${usd(fast[0].output)}` : '—';
     row.insertCell().textContent = cost === null ? '—' : `~${usd(cost)}`;
     const actions = row.insertCell(), extra = [];
@@ -677,7 +687,7 @@
   function priceHead(P, also) {
     const h = S.ctx.h, top = h('div', 'rules-price-head');
     const none = new Set([...ROLES.map((k) => P.seats[k]).filter((id) => id && seatPrice(P, id).from === 'none'),
-      ...also.filter(([id, kind]) => !P.packRow(id) && priceOf(P, id, kind).from === 'none').map(([id]) => id)]);
+      ...also.filter(([id, kind]) => !P.packRow(id) && priceOf(P.here, id, kind).from === 'none').map(([id]) => id)]);
     top.append(h('h3', 'group-title', 'Models in use'), h('span', 'board-from', 'Dollars per million tokens. The example card uses 100,000 input and 10,000 output tokens without cache.'),
       none.size ? S.ctx.chip(`${plural(none.size, 'model', 'models')} in use with no price`, 'bad') : S.ctx.chip('Each model in use has a price', 'ok'));
     return top;

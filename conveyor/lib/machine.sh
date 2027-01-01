@@ -290,15 +290,14 @@ pricesmigrate() {
   local l
   if nohost || jq -e 'has("prices")' "$HOST" > /dev/null 2>&1; then return 0; fi
   l=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.hostprices shared "$HOST" "$MAIN") \
-    && hostset "$PRICESWAS"' if has("prices") then . else ($a | fromjson) as $l | .prices = $l | reduce ($l | keys[]) as $m (.; priceswas($m; null; false; $l[$m]; {})) end' "$l"
+    && hostset "$PRICESWAS"' if has("prices") then . else ($a | fromjson) as $l | .prices = $l | reduce ($l | keys[]) as $m (.; priceswas($m; null; $l[$m]; {})) end' "$l"
 }
 # jq: the host file with one change of a price entry kept in pricesWas (pylib/hostprices.py), so the cost of a step that
 # ran before it stays: model $m had the entry $was (null: none) until the end of this second, as a record's time has no
-# fraction. $at: {main: the checkout} for an entry of its pack, else {}. An Undo ($undo) whose entry ($new) is the one
-# the last change replaced takes that change out again: what it priced is as it was before.
+# fraction. $at: {main: the checkout} for an entry of its pack, else {}. $new: its entry now; the same one is no change.
+# An Undo is a change as any other: a step that ran at the price it takes back keeps its cost.
 # shellcheck disable=SC2016 # jq's variables
-PRICESWAS='def priceswas($m; $was; $undo; $new; $at): ([(.pricesWas // []) | to_entries[] | select(.value.model == $m and .value.main == $at.main) | .key] | last) as $i
-    | if $was == $new then . elif $undo and $i != null and .pricesWas[$i].was == $new then del(.pricesWas[$i])
+PRICESWAS='def priceswas($m; $was; $new; $at): if $was == $new then .
       else .pricesWas += [{until: ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | floor + 1 | todate), model: $m, was: $was} + $at] end;'
 # conveyor.sh machine daylimit <1-100000 | off>: the all-projects daily dollar limit, the host file's dayUsd (off
 # writes 0), written as the mode is (hostset(), above); machinedaywhy() (lib/records.sh) holds the picks to it.

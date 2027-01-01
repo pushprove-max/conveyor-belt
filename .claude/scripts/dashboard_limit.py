@@ -435,7 +435,7 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     own = project_prices or {}
     if not host.get("records") and len(own) == 1:
         own = {None: next(iter(own.values()))}  # the one project of a host file that names none
-    here = _lc.find_record(host, main=checkout) or {}
+    here = _lc.find_checkout_record(host, checkout) or {}
     with _pricing.using(own.get(here.get("repo"))):
         today = _requests.api_week(None, local(rows, places), now, local(cx, cx_places), bool(lost_cx), midnight)
     fm_all = [r for rs in got.fm.values() for r in rs if r[0] >= midnight]

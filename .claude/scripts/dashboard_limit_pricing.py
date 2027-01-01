@@ -313,7 +313,8 @@ def price(row):
 
 def _price(row):
     m = canon(row[1])
-    p = PRICES.get(m) or estimate(m)
+    # A dated price change counts from its day, as for a card's step.
+    p = rate_at(m, None if row[0] is None else _usage.iso(row[0])) if m in PRICES_FROM else PRICES.get(m) or estimate(m)
     if p is None:
         # Every count present and 0 costs $0 at any price; a missing count is unknown, so it stays unpriced.
         return 0.0 if row[2:7] == [0, 0, 0, 0, 0] and not row[7:] else None

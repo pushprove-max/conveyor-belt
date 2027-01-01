@@ -356,7 +356,8 @@ Some pack settings that this site names:
     on the Board. On the Board, a model with an entry here shows "Set in" with the name of this project, and **Use the
     machine's price** takes the entry out of the pack.
   - `aliases`: other model IDs for the same model, for example a proxy's ID. A session with one of these IDs is priced
-    as this model and shows its display name.
+    as this model and shows its display name. A model ID that has a built-in price keeps the built-in price when it is
+    only an alias here, and your machine's price for it does not apply in this project.
 
   For example: `{"claude-sonnet-4-6": {"aliases": ["anthropic/claude-sonnet-4-6"]}, "my-model": {"name": "My model",
   "provider": "other", "input": 1, "output": 2, "cacheRead": 0.1}}`.
@@ -2029,7 +2030,7 @@ For each model, Conveyor uses the first price that it finds: the one in the proj
 file, then the built-in price.
 
 A price that you save counts from that time on. A step that ran before keeps its cost. If the model had no price
-then, the step takes the first price that you save for it. Undo of a change also puts back the costs. Conveyor keeps the earlier
+then, the step takes the first price that you save for it. Undo of a change also counts from that time on: a step that ran at the price that you undo keeps its cost. Conveyor keeps the earlier
 prices in `pricesWas` in the host file, so do not remove that key. It does not see a price that you change by hand in the host file or in a
 pack: such a change also counts for earlier steps.
 

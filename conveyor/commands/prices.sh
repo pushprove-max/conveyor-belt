@@ -19,9 +19,9 @@
 # Each change but pack may end `from <entry>`, the model's entry as JSON (null: none) that the Board's Undo
 # expects: the change is made only while the entry is still that one, so an Undo never overwrites a save made
 # after the change it puts back (another tab's or project's); else it is refused with why and nothing is changed.
-# Each change is kept in the host file's pricesWas (PRICESWAS, lib/machine.sh), so a step that ran before it keeps its
-# cost; an Undo takes that record out again. An entry left with nothing is taken out. A bad value is refused with why,
-# and nothing is changed. Sourced by conveyor.sh.
+# Each change, an Undo too, is kept in the host file's pricesWas (PRICESWAS, lib/machine.sh), so a step that ran before
+# it keeps its cost. An entry left with nothing is taken out. A bad value is refused with why, and nothing is changed.
+# Sourced by conveyor.sh.
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/pick.sh" || exit 1
@@ -45,7 +45,7 @@ pricehost() { # <op> <from: JSON entry, null or none> <model> <jq filter> [jq --
   out=$(hostset "$PRICESWAS"' ($a | fromjson) as $x | $x.m as $m | .prices //= {} | .prices[$m] as $was
     | if $x.from != "none" and $was != $x.from then error("the entry of \($m) changed after the change this Undo puts back, so that save is kept") else . end
     | ('"$f"') | if .prices[$m] == null or .prices[$m] == {} then del(.prices[$m]) else . end
-    | priceswas($m; $was; $x.from != "none"; .prices[$m]; {})' "$a" 2>&1) && return 0
+    | priceswas($m; $was; .prices[$m]; {})' "$a" 2>&1) && return 0
   out=${out#jq: error (at *): }; out=${out#conveyor: }
   echo "conveyor: prices $op: ${out:-the host file $HOST could not be written}; nothing changed" >&2
   return 1
@@ -68,9 +68,9 @@ pricepack() { # <from: JSON entry, null or none> <model> [jq options] <jq filter
 # The entry of model m taken out of the pack (machine), or put back (pack, its Undo), with the change kept in the host
 # file, so what this project's steps cost before it stays. The two files have no lock in common. So a removal keeps the
 # entry it takes out first, and takes out only that one: a write of the pack that then fails leaves a record that says
-# what still holds. A put back takes that record out last, for the same reason.
+# what still holds. A put back is kept last: only the pack's own locked write shows that the pack had no entry till then.
 pricepackwas() { # <from: JSON entry, null or none> <model> <entry put back, or null>
-  local e a undo=false
+  local e a back=false
   a=$(jq -cn --arg main "$MAIN" --arg m "$2" --argjson now "$3" '{m: $m, now: $now, at: {main: $main}}') || return 1
   if [ "$3" = null ]; then
     e=$(jq -c --arg m "$2" '(.prices // {})[$m] // null' "$PACK") || { echo "conveyor: prices: the pack $PACK does not read; nothing changed" >&2; return 1; }
@@ -78,11 +78,11 @@ pricepackwas() { # <from: JSON entry, null or none> <model> <entry put back, or 
     if [ "$1" != none ] && ! jq -ne --argjson a "$1" --argjson b "$e" '$a == $b' > /dev/null; then pricepack "$1" "$2" .; return; fi
   else
     pricepack "$1" "$2" --argjson e "$3" '.prices[$m] = $e' || return 1
-    e=null undo=true
+    e=null back=true
   fi
-  hostset "$PRICESWAS"' ($a | fromjson) as $x | priceswas($x.m; $x.was; $x.undo; $x.now; $x.at)' "$(jq -c --argjson was "$e" --argjson undo "$undo" '. + {was: $was, undo: $undo}' <<<"$a")" \
-    || { echo "conveyor: prices: the change of $2 could not be kept in the host file $HOST; $([ "$undo" = true ] && echo 'the pack is changed' || echo 'nothing changed')" >&2; return 1; }
-  [ "$undo" = true ] || pricepack "$e" "$2" 'del(.prices[$m]) | if .prices == {} or .prices == null then del(.prices) else . end'
+  hostset "$PRICESWAS"' ($a | fromjson) as $x | priceswas($x.m; $x.was; $x.now; $x.at)' "$(jq -c --argjson was "$e" '. + {was: $was}' <<<"$a")" \
+    || { echo "conveyor: prices: the change of $2 could not be kept in the host file $HOST; $([ "$back" = true ] && echo 'the pack is changed' || echo 'nothing changed')" >&2; return 1; }
+  [ "$back" = true ] || pricepack "$e" "$2" 'del(.prices[$m]) | if .prices == {} or .prices == null then del(.prices) else . end'
 }
 priceset() {
   local why='' x n=0 names=(input output 'cache read' 'cache write') model='^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$' rates=() m=${2:-} w from=none

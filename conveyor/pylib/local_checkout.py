@@ -419,6 +419,31 @@ def find_record(host_cfg, *, main=None, repo=None):
     return None
 
 
+def find_checkout_record(host_cfg, main):
+    """find_record() of the checkout main. In remote-SSH mode also of a clone here at another path, by its git remote as
+    local_checkout() matches one: the record whose saved identity it is, else the only one with its repository's name,
+    when local_checkout() finds that repository for it (None with clones here of two repositories of that name). None
+    for a host file with no records: it names no project."""
+    rec = find_record(host_cfg, main=main)
+    if rec is not None or not is_remote_host(host_cfg) or not host_cfg.get("records"):
+        return rec
+    real = owned_main_checkout(main)
+    remote = checkout_remote(real) if real else None
+    if remote is None:
+        return None
+    named, recs = [], records_from_host(host_cfg)
+    for rec in recs:
+        want = cached_identity(ssh_target(host_cfg), rec["repo"], rec["main"])
+        if want == remote:
+            return rec
+        if want is None and remote[2] == rec["repo"].lower():
+            named.append(rec)
+    if len(named) != 1:
+        return None
+    found = local_checkout(named[0]["repo"], recs, host_cfg, fallback_main=real)
+    return named[0] if found and checkout_remote(found) == remote else None
+
+
 def lane_worktree_mains(rec):
     """Owned main checkouts resolved from rec's configured lane worktrees (in LANE_KEYS order)."""
     lanes = rec.get("lanes") if isinstance(rec, dict) else None
