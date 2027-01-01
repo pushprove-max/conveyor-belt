@@ -167,8 +167,14 @@
     return sessions[(start + step + sessions.length) % sessions.length];
   }
 
+  // What a started session must tell the user: the build machine gave no answer, or Claude Code will ask for trust.
+  function startFault(session) {
+    return [session?.hostFault, session?.trustFault].filter(Boolean).join(' ');
+  }
+
   window.DASH_TERM_STATE = Object.freeze({
     createState,
+    startFault,
     readHostTime,
     waitStamp,
     phoneSessionLabel,

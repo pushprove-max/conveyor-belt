@@ -9,6 +9,29 @@ session. Use Codex 0.177.0, OpenCode 2.4.0 or Antigravity 1.5.25 or later. Conve
 `X.Y.Z` in the output of `--version`. If the version is missing or too old, the current Foreman keeps the role.
 Use `conveyor.sh foreman --cli claude` to start Claude Code.
 
+When the project builds on another machine, each start first brings the clone on this machine up to date. Conveyor
+fetches the branch that `defaultBranch` names in `.conveyor/project.json` and moves the clone forward to it. It does not
+move the clone in these cases:
+
+- The clone is on another branch.
+- A file that Git tracks has changes.
+- The clone has commits of its own.
+- A file that Git does not track, or ignores, is in the way of a new one.
+- The fetch fails or takes more than 15 seconds.
+
+The Foreman then starts on the files that are there. One line gives the reason and how many commits the clone is behind.
+Conveyor never stashes, resets or merges your work. On the build machine it does not move the checkout, because the loop
+uses it.
+
+If the build machine does not answer, **+ New terminal** still starts a Foreman in a copy that is already here. The page
+shows why the build machine could not be read.
+
+The hooks of all four CLIs need the Conveyor commit that the project uses. If that commit is not on this machine,
+the start installs it. If a step of that fails, no Foreman starts, and the shell or the new terminal shows the reason.
+Your own Codex, OpenCode or Antigravity session in the project then runs its hooks. In a Foreman that
+`conveyor.sh foreman --cli` starts on one of these three, the CLI's hooks stay off. Conveyor itself runs the shell guards
+before each action and delivers the wakes.
+
 A Claude Code Foreman gets its role from the Conveyor plugin. Before the session starts, Conveyor asks Claude Code
 whether the plugin is on in the project's folder. If it is on, no file changes. If it is not, Conveyor turns on the
 plugin that the Board's own project uses on this machine. It writes the `enabledPlugins` entry in the main checkout's

@@ -310,6 +310,19 @@ class RemoteProjects(RemoteProjectsCase):
         self.remote_answer = (255, '', 'ssh: connect to host buildbox port 22: No route to host')
         self.assertIn('No route to host', self._refused(409))
 
+    def test_foreman_starts_in_the_copy_while_the_build_host_is_silent(self):
+        # Bug: with no network the start was refused before the launcher ran, also with the checkout here (#4783).
+        self.assertEqual(self._start().status, 201)
+        self.remote_answer = (255, '', 'ssh: connect to host buildbox port 22: No route to host')
+        r = self._start(cli='codex')
+        self.assertEqual(r.status, 201, r.body)
+        self.assertEqual(self.sessions[1]['cwd'], os.path.realpath(self.dest))
+        self.assertIn('No route to host', r.json()['hostFault'])
+        self.assertIn('git.example.com/acme/shop', r.json()['hostFault'])
+        # A fork in the place of the copy is not the project: it has another address than the saved one.
+        subprocess.run(['git', '-C', self.dest, 'remote', 'set-url', 'origin', URL.replace('acme', 'other')], check=True)
+        self.assertEqual((self._start(cli='codex').status, len(self.sessions)), (409, 2))
+
     def test_credentials_stay_on_the_build_machine(self):
         # Bug: a token in the build host's address went to git's arguments, the new .git/config and the dialog.
         self.remote_answer = (0, 'https://bot:s3cr3t-token@git.example.com/acme/shop.git\n', '')

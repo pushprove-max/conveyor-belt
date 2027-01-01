@@ -7,7 +7,7 @@
   'use strict';
 
   const { wsUrlForSession, cancelPendingConnect } = window.DASH_TERM_WS;
-  const { setEntryStatus, switchActive } = window.DASH_TERM_STATE;
+  const { setEntryStatus, startFault, switchActive } = window.DASH_TERM_STATE;
   const { parseOpenParam } = window.DASH_TERM_CHROME;
 
   function focusQuiet(el) {
@@ -174,7 +174,7 @@
       body: JSON.stringify(body),
     });
     if (url === '/api/terms') invalidate();
-    if (url === '/api/terms' && result?.trustFault && lockSeq === state.lockSeq && !state.unloading) showNotice(result.trustFault, result.id, true);
+    if (url === '/api/terms' && startFault(result) && lockSeq === state.lockSeq && !state.unloading) showNotice(startFault(result), result.id, true);
     return result;
   }
 

@@ -17,9 +17,15 @@ from pathlib import Path
 from unittest import mock
 
 from pylib.foreman import common, common_claim, common_local, main, run, start, step
-from pylib.tests.foreman.common_fixture import Base
+from pylib.tests.foreman.common_fixture import Base, install_engine
 
 PROC = os.path.join(common.FHERE, "procedures.md")
+
+
+def _take_engine(root, data):
+    """The engine of the project at root taken on this machine, whose data folder is data: a start needs one."""
+    install_engine(data, "a" * 40)
+    Path(root, ".git", "conveyor-engine.json").write_text(json.dumps({"commit": "a" * 40}), encoding="utf-8")
 
 
 class Words(Base):
@@ -385,6 +391,7 @@ sys.exit(int(os.environ.get('XDG_RUNTIME_DIR', '0')))
             os.mkdir(".conveyor")
             with open(".conveyor/project.json", "w", encoding="utf-8") as f:
                 json.dump({"plugin": {"follow": "main"}}, f)
+            _take_engine(root, tmp + "/.local/share")
             os.mkdir(tmp + "/conveyor")
             host = common.host_file()
             with open(host, "w", encoding="utf-8") as f:
@@ -635,6 +642,7 @@ class ClaudeTakeover(unittest.TestCase):
         subprocess.run(["git", "init", "-q", self.repo], check=True)
         Path(self.repo, ".conveyor", "project.json").write_text(
             json.dumps({"plugin": {"follow": "releases"}}), encoding="utf-8")
+        _take_engine(self.repo, self.home)
         Path(self.fd, "state.md").write_text("# Foreman: saved state\n", encoding="utf-8")
         Path(self.fd, "session").write_text("old-sid\n", encoding="utf-8")
         # Live session file so start.running("old-sid") treats the external Foreman as active.

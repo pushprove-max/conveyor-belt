@@ -345,6 +345,28 @@ class Codex(Base):
             self.assertEqual(common_claim.claim("", "claude-session"), 0)
             self.assertFalse(common.marked())
 
+    def test_first_start_runs_the_guards(self):
+        """Bug it catches (#4783): the CLI's hooks are off here, so Conveyor runs them, with the engine in place."""
+        self.host({"records": [{"repo": "alpha", "main": common.CONVEYOR_MAIN}]})
+        os.environ["CONVEYOR_LEDGER"] = self.t + "/decisions.jsonl"
+        record = Path(common.CONVEYOR_MAIN, ".git/conveyor-engine.json")
+        act = {"project": "alpha", "verb": "diag", "args": ["c20261212T063917-alpha-7"], "rulingId": None}
+
+        def session(driver, reader, _):
+            self.assertTrue(record.exists())
+            self.assertTrue(common.pending_put("Lane 2"))
+            (self.home() / "responses").write_text(json.dumps([{"act": act}, {"reply": {"text": "Idle"}}]))
+            return 0 if step.turn(driver, "", reader, wake=terminal.delivery.batch) else 1
+
+        with mock.patch.object(run, "MAIN", common.CONVEYOR_MAIN), mock.patch.object(terminal, "_session", session), \
+                mock.patch.object(main, "_launch_ok", return_value=self.binary(self.newer)), \
+                mock.patch.object(main.foremanclone, "take", lambda _: record.write_text("{}")), \
+                mock.patch.object(actions.common_filing, "ask", return_value=(0, "Error")) as ask, \
+                mock.patch.object(picker, "_call", wraps=picker._call) as hook:
+            self.assertEqual(main.launch(["--cli", self.cli]), 0)
+        guards = [c.args[0] for c in hook.call_args_list if c.kwargs.get("hook_event_name") == "PreToolUse"]
+        self.assertEqual((len(guards), ask.call_count, os.listdir(common.PENDING)), (5, 1, []), guards)
+
     def test_question_and_failure(self):
         """Only a completed question, even about reasoning tokens, may resume through the picker."""
         driver, reader = self.connect()

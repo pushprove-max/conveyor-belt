@@ -476,3 +476,43 @@ EOF
   [ "$rc" = 1 ] && [[ $out == *"cannot read default version pointer"* ]] && [ ! -s "$gitlog" ] \
     || fail "launcher triggered bootstrap on broken symlink default-version: rc=$rc out=$out gitlog=$(cat "$gitlog")"
 }
+
+# Bug it catches (#4783): a Codex, OpenCode or Antigravity Foreman, the first session in a new clone, had no hooks: they
+# read the engine's commit in .git/conveyor-engine.json, and no start of those CLIs took one. The real launcher and take.
+# The hook launchers run here as the CLI's own session in the clone runs them. In the Foreman that the launcher starts
+# those are off and Conveyor runs the guards: pylib/tests/foreman/test_codex.py (test_first_start_runs_the_guards).
+t_foremanengine() {
+  local d=$T/$CASE eng h out rc cli bin hook
+  setup '[]'; coderepo; eng=$R/.git/conveyor-engine.json; h=$d/data/conveyor
+  mkdir -p "$d/config/conveyor" "$d/bin" "$D/hooks"
+  for hook in codex opencode agy; do printf 'echo "%s hook ran"\n' "$hook" > "$D/hooks/$hook-hook.sh"; done
+  git -C "$D" add -A && git -C "$D" commit -qm hooks && git -C "$D" push -q origin main || fail "the hooks were not pushed"
+  B=$(git -C "$D" rev-parse HEAD)
+  jq 'del(.plugin.commit) | .plugin.follow = "main"' "$R/.conveyor/project.json" > "$d/p" \
+    && mv "$d/p" "$R/.conveyor/project.json" || fail "pack update failed"
+  jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}]}' > "$d/config/conveyor/host.json"
+  # stub: a CLI that notes its start and ends: how the Foreman's session goes on is not this case's.
+  for bin in codex opencode agy; do printf '#!/bin/sh\necho "%s" >> "%s"\nexit 1\n' "$bin" "$d/started" > "$d/bin/$bin"; done
+  chmod +x "$d/bin/"*
+  PYTHONPATH=$SRC python3 -S -c 'from pylib.foreman import common_claim as c
+for f in (c.codex_hook_launcher, c.opencode_hook_launcher, c.agy_hook_launcher): assert not f()[1]' || fail "the hook launchers were not written"
+  # CONVEYOR_SETUP_NO_RENEW: the take looks for no Board of the host that runs this test.
+  local env=(env XDG_CONFIG_HOME="$d/config" CONVEYOR_SETUP_NO_RENEW=1 PATH="$d/bin:$PATH")
+  mv "$D.git" "$D.off"
+  out=$(cd "$R" && "${env[@]}" bash "$D/conveyor/conveyor.sh" foreman --cli codex 2>&1 </dev/null); rc=$?
+  mv "$D.off" "$D.git"
+  [ "$rc" = 1 ] && [ ! -e "$d/started" ] && [[ $out == *"codex did not start: "*"the plugin's main could not be read from its remote"* ]] \
+    || fail "a Foreman with no engine to take started or gave no reason (rc=$rc, started: $(cat "$d/started" 2>&1)): $out"
+  for cli in codex opencode antigravity; do
+    bin=$cli; [ "$cli" != antigravity ] || bin=agy
+    # What a take that failed after it read the remote leaves: a record with no commit is no engine.
+    jq -n --arg c "$B" '{head: {commit: $c, name: "main"}}' > "$eng"
+    hook() { jq -n --arg cwd "$R" '{cwd: $cwd}' | "${env[@]}" "$h/$bin-hook.sh" SessionStart; }
+    [ "$(hook)" != "$bin hook ran" ] || fail "the $bin hook ran before the start: the case proves nothing"
+    out=$(cd "$R" && "${env[@]}" bash "$D/conveyor/conveyor.sh" foreman --cli "$cli" 2>&1 </dev/null)
+    [ "$(jq -r .commit "$eng")" = "$B" ] || fail "the $cli start took no engine: $(cat "$eng"); $out"
+    grep -qx "$bin" "$d/started" || fail "$cli did not start after the take: $out"
+    [ "$(hook)" = "$bin hook ran" ] || fail "the $bin hook does nothing after the $cli start: $(hook)"
+  done
+  unset -f hook
+}

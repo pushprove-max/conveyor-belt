@@ -2,8 +2,8 @@
 # Part of dashboard_server.py: persistent pending project registrations (0600 atomic JSON file beside AUTH),
 # background poller thread (30 s interval while pending, idle with no SSH calls when empty), shared `project status`
 # runner, locked idempotent host.json record updates, and the copy of a registered project to the Board's machine with
-# the Conveyor plugin on (on one machine the plugin alone). An entry stays in the file until that is done, so the next
-# server does it again when it failed or was cut off.
+# its engine and the Conveyor plugin on (on one machine the plugin alone). An entry stays in the file until that is done,
+# so the next server does it again when it failed or was cut off.
 import datetime
 import errno
 import fcntl
@@ -343,9 +343,10 @@ def _repo_at(records, main):
 
 def _board_checkout(main, *, copy):
     """Verify and return the checkout on the Board's machine of the project whose build host folder is main.
-    Verify that the Conveyor plugin is on there for a Claude Code Foreman that New terminal starts. copy makes the
-    checkout when there is none and turns the plugin on. On one machine the checkout is main itself. Refused, ValueError
-    or OSError gives the reason."""
+    Verify that the Conveyor plugin is on there for a Claude Code Foreman that New terminal starts, and that a copy has
+    the engine that the hooks of each CLI run from. copy makes the checkout when there is none, takes the engine and turns
+    the plugin on. On one machine the checkout is main itself. Refused, ValueError or OSError gives the reason."""
+    from pylib import claudeplugin, foremanclone
     meta = _term_foreman._term_host_meta()
     repo = _repo_at(meta['recordsMap'], main)
     if repo is None:
@@ -354,8 +355,14 @@ def _board_checkout(main, *, copy):
         checkout, _ = _project_checkout.remote_project_checkout(repo, meta, copy=copy, wizard=True)
     else:
         checkout = _term_foreman.term_own_checkout(repo, meta)
-    from pylib import claudeplugin
+    # That of New terminal's login shell: its data folder, where the engine goes, can be another than this service's.
     env = _project_checkout.terminal_claude_env(checkout)
+    if _term_foreman._term_is_remote(meta):
+        if copy:
+            # A take can start an old Board again, which would end this copy. The loop and the hooks do that later.
+            foremanclone.take(checkout, env={**env, 'CONVEYOR_SETUP_NO_RENEW': '1'})
+        else:
+            foremanclone.check(checkout, env=env)
     if copy:
         claudeplugin.turn_on(checkout, board=_control.board_main(), env=env)
     else:

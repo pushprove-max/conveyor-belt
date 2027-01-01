@@ -63,7 +63,7 @@ class ForemanClaudeGating(unittest.TestCase):
                 mock.patch("sys.stdout", io.StringIO()):
             rc = main.launch(["--cli", "codex"])
         self.assertEqual(rc, 0)
-        ok.assert_called_once_with("codex")
+        ok.assert_called_once_with("codex", update=True)
         # main._launch_cli() always passes model=model (None when --model is omitted) to terminal.launch().
         launch.assert_called_once_with("codex", "/bin/codex", False, model=None)
         self.assertTrue(os.path.isfile(os.path.join(self.fd, "state.md")))

@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Add a project wizard's last step turns the Conveyor plugin on for the Claude Code that New terminal starts."""
+"""The Add a project wizard's last step takes the engine for a copy, and turns the Conveyor plugin on for the Claude Code
+that New terminal starts."""
 import json
 import os
 import shutil
+import subprocess
 import unittest
 from unittest import mock
 
@@ -53,6 +55,32 @@ class RemoteProjectsPlugin(RemoteProjectsCase):
             self.assertEqual(self._start().status, 201)
         # A Board that no service runs gives its project to the start's own check.
         self.assertIn(f'CONVEYOR_BOARD_MAIN={self.board} ', self.sessions[0]['command'])
+
+    def test_copy_is_done_only_with_the_engine(self):
+        # Bug: the copy had no engine, so the hooks of the first Codex, OpenCode or Antigravity Foreman there did nothing.
+        source = os.path.join(os.path.dirname(self.parent), 'source')
+        dh.write(os.path.join(source, '.conveyor', 'project.json'), '{"plugin": {"follow": "main"}}')
+        for args in (['commit', '-qam', 'follow'], ['push', '-q', self.origin, 'main']):
+            subprocess.run(['git', '-C', source, *args], check=True)
+        # stub: `conveyor.sh take wait`, whose real run installbootstrap.test.sh has (foremanengine).
+        engine, commit = os.path.join(os.path.dirname(self.parent), 'conveyor.sh'), 'c' * 40
+        # New terminal's data folder is not the Board service's. Bug: the engine was taken into the service's own.
+        data = self.term_env['XDG_DATA_HOME'] = os.path.join(os.path.dirname(self.parent), 'terminal-data')
+        installed = os.path.join(data, 'conveyor', 'versions', commit, 'conveyor', 'conveyor.sh')
+        dh.write(engine, 'echo "the plugin\'s main could not be read" >&2\nexit 1\n')
+        with mock.patch('pylib.foremanclone.ENGINE_SH', engine), self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            # The step's own later check must not turn the failed take into a done copy.
+            self.assertIn("the plugin's main could not be read", self._failed(step))
+            versions = '$XDG_DATA_HOME/conveyor/versions'
+            dh.write(engine, f'[ "$*:$CONVEYOR_SETUP_NO_RENEW" = "take wait:1" ] || exit 1\n'
+                             f'mkdir -p "{versions}/{commit}/conveyor" && : > "{versions}/{commit}/conveyor/conveyor.sh"\n'
+                             f'echo \'{{"commit": "{commit}"}}\' > "$CONVEYOR_MAIN/.git/conveyor-engine.json"\n')
+            self._try_again()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+            self.assertEqual(self._json(os.path.join(self.dest, '.git', 'conveyor-engine.json')), {'commit': commit})
+            self.assertTrue(os.path.isfile(installed))
 
     def test_plugin_is_checked_in_the_account_of_the_login_profile(self):
         # Bug: the terminal service's Claude account had the plugin and the wizard was done, but New terminal starts the
