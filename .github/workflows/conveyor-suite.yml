@@ -127,11 +127,17 @@ jobs:
           echo "$rc" > "$out/wt.rc"
           exec 3>&-
           wait
+          echo 'Failed or unrun test files'
+          awk '/^-- (FAIL|notrun) .+/ { print; found = 1 } END { if (!found) print "none" }' "$out/wt.test"
           exit "$rc"
+      - name: Pack suite results
+        if: always()
+        run: |
+          tar -czf "$RUNNER_TEMP/conveyor-suite-out.tgz" -C "$RUNNER_TEMP/conveyor-suite-out" .
       - name: Upload suite results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: conveyor-suite-${{ inputs.run_id }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/conveyor-suite-out
+          path: ${{ runner.temp }}/conveyor-suite-out.tgz
           if-no-files-found: error
