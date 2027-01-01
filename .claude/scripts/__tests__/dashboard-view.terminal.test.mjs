@@ -8639,6 +8639,48 @@ test('a finished turn alerts once, becomes Idle at a poll, and keeps its unread 
     await w.activityTimer.fn();
     assert.deepEqual(shown('s-hook'), ['Idle', false, false]);
     assert.deepEqual(shown('s-live'), ['Idle', true, true]);
+
+    // Bug it catches: a pane finishes in the same second as one that the owner saw and that closed. The turn took the key
+    // of the closed pane's turn, so it gave no alert and no unread mark.
+    notes.length = 0;
+    const end = { agentState: 'done', agentDoneAt: '2026-12-29T12:20:00Z', agentJustDone: true };
+    sessions[0] = { ...sessions[0], ...end, agentDonePane: '%1' };
+    await w.activityTimer.fn();
+    assert.equal(notes.length, 1);
+    await open('s-hook');
+    await w.activityTimer.fn();
+    await open('s-other');
+    assert.deepEqual(shown('s-hook'), ['Finished turn', false, false]);
+    sessions[0] = { ...sessions[0], paneCount: undefined, agentDonePane: '%2' };
+    await w.activityTimer.fn();
+    assert.equal(notes.length, 2);
+    assert.deepEqual(shown('s-hook'), ['Finished turn', true, true]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches: v1.68.0 saved a turn that the owner saw with no pane id, so after the upgrade the same turn was unread.
+test('a finished turn that the owner saw before the upgrade stays read, and a later one is unread', async () => {
+  const end = '2026-12-29T12:00:00Z';
+  const done = { cli: 'codex', agentState: 'idle', agentDoneAt: end, agentDonePane: '%1' };
+  const sessions = [
+    { id: 's-other', cli: 'claude', label: 'other', agentState: 'idle' },
+    { ...done, id: 's-seen', label: 'seen' },
+    { ...done, id: 's-later', label: 'later', agentDoneAt: '2026-12-29T12:00:01Z' },
+  ];
+  const page = await bootTerminalPage({
+    width: 1280,
+    setup: (w) => {
+      w.localStorage.setItem('conveyor-terminal-unread-done-1', JSON.stringify([`s-seen|${end}`, `s-later|${end}`]));
+    },
+    fetchHandler: (url) => (url === '/api/terms'
+      ? jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] })
+      : jsonResp({})),
+  });
+  try {
+    const unread = id => Boolean(page.doc.querySelector(`.sitem[data-session-id="${id}"] .unread-pip`));
+    assert.deepEqual(['s-seen', 's-later'].map(unread), [false, true]);
   } finally {
     page.close();
   }

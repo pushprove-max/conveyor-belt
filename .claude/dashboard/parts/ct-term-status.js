@@ -201,7 +201,7 @@
       if (since !== undefined) row.waitingSince = since;
       else if (row.agentState === 'waiting' && session.waitingBy) row.waitingBy = session.waitingBy;
       // The end of each turn, for the alert: the server's own, then the one that only the program reported.
-      for (const key of ['dead', 'agentDoneAt', 'agentDoneSince', 'agentJustDone', 'agentMoreDone']) if (session[key]) row[key] = session[key];
+      for (const key of ['dead', 'agentDoneAt', 'agentDonePane', 'agentDoneSince', 'agentJustDone', 'agentMoreDone']) if (session[key]) row[key] = session[key];
       addProgramTurn(row, entry, session, hostAheadMs);
       rows.push(row);
       if (status === 'connected') attached.push(row);

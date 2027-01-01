@@ -104,12 +104,10 @@
   // One key for each finished turn. It is the same when the session becomes idle, so that change gives no alert.
   const doneKey = turn => `conveyor-term-done:${turn.id}:${turn.mark}`;
   // The finished turns of a session, the newest first: a split session can have one in each pane. mark names the turn: its
-  // end, with #2 and so on for more panes that finished in the same second.
+  // end and its pane's id, as two panes can finish in the same second, also when one of them closes between two reads.
   const doneTurns = s => (s.dead ? [] : [s, ...(s.agentMoreDone || [])]).filter(turn => turn.agentDoneAt)
-    .map(({ agentDoneAt, agentDoneSince, agentJustDone, onlyHere }, i, all) => {
-      const same = all.slice(0, i).filter(turn => turn.agentDoneAt === agentDoneAt).length;
-      return { id: s.id, agentDoneAt, agentDoneSince, agentJustDone, onlyHere, mark: same ? `${agentDoneAt}#${same + 1}` : agentDoneAt };
-    });
+    .map(({ agentDoneAt, agentDonePane = '', agentDoneSince, agentJustDone, onlyHere }) => (
+      { id: s.id, agentDoneAt, agentDoneSince, agentJustDone, onlyHere, mark: agentDoneAt + agentDonePane }));
 
   function terminalDiff(prevSessions, nextSessions, prefs, seen, activeSessionId) {
     const p = normalizePrefs(prefs);

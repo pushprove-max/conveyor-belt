@@ -176,7 +176,7 @@
       const beforeDone = window.DASH_TERM_STATUS.doneTimes(session).join();
       const row = rows.get(session.id);
       window.CT_TERM_STATUS.settleProgramDone(entry, row, state.doneSec, Date.now());
-      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentDoneSince', 'agentJustDone', 'agentMoreDone', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource', 'waitingSince', 'waitingBy', 'mode', 'model', 'effort', 'browserUrl']) {
+      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentDonePane', 'agentDoneSince', 'agentJustDone', 'agentMoreDone', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource', 'waitingSince', 'waitingBy', 'mode', 'model', 'effort', 'browserUrl']) {
         session[key] = row[key];
       }
       if (!sameProgramStatus(before, resolve(session, entry, status)) || beforeDone !== window.DASH_TERM_STATUS.doneTimes(session).join()) changed.push([session, entry]);

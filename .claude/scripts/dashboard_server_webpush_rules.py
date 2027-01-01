@@ -90,16 +90,12 @@ def _terminal_key(s):
 
 def _done_turns(s):
     """(key, turn) for each finished turn of a session: a split session can have one in each pane. The key is the same
-    when the session becomes idle, so that change gives no alert. Panes that finished in the same second get #2 and so on."""
+    when the session becomes idle, so that change gives no alert. It has the pane's id, as two panes can finish in the same
+    second, also when one of them closes between two reads."""
     if not _is_obj(s) or s.get('dead') or not isinstance(s.get('id'), str):
         return []
-    out, same = [], {}
-    for turn in (s, *_list_of(s.get('agentMoreDone'))):
-        at = turn.get('agentDoneAt')
-        if at:
-            same[at] = same.get(at, 0) + 1
-            out.append((f'conveyor-term-done:{s["id"]}:{at}' + (f'#{same[at]}' if same[at] > 1 else ''), turn))
-    return out
+    return [(f'conveyor-term-done:{s["id"]}:{turn["agentDoneAt"]}{turn.get("agentDonePane", "")}', turn)
+            for turn in (s, *_list_of(s.get('agentMoreDone'))) if turn.get('agentDoneAt')]
 
 
 def terminal_diff(prev_sessions, next_sessions, prefs, seen, active_session_id=None):

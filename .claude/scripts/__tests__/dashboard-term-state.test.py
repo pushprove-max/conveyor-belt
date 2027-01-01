@@ -100,9 +100,9 @@ class TerminalState(unittest.TestCase):
         for state in ('waiting', 'working'):
             self.assertEqual(self._row_at(state, 1000, 4600)['agentState'], state)
 
-    def _split_row(self, now, *panes):
+    def _split_row(self, now, *panes, ids=('%1', '%2', '%3')):
         """The session row for panes of (state, at, done_at)."""
-        rows = [['ct-1', '0', f'%{i}', str(i), '1', str(int(i == 1)), state, '', str(at), str(done_at), 'codex', '1000', '']
+        rows = [['ct-1', '0', ids[i - 1], str(i), '1', str(int(i == 1)), state, '', str(at), str(done_at), 'codex', '1000', '']
                 for i, (state, at, done_at) in enumerate(panes, 1)]
         session = {'id': 'ct-1', 'kind': 'lane-research'}
         with mock.patch.object(ds._term_state._core.time, 'time', return_value=now):
@@ -123,13 +123,34 @@ class TerminalState(unittest.TestCase):
                 self.assertEqual((session['agentState'], session['agentPaneIndex']), (state, 2), now)
                 turns = [{k: v for k, v in session.items() if k in ('agentDoneAt', 'agentJustDone')},
                          *session.get('agentMoreDone', [])]
-                self.assertEqual(turns, [{'agentDoneAt': ds.stamp(at), **just} for at in (1000, 990)], (state, now))
+                self.assertEqual(turns, [{'agentDoneAt': ds.stamp(1000), **just},
+                                         {'agentDoneAt': ds.stamp(990), 'agentDonePane': '%1', **just}], (state, now))
 
     def test_panes_that_finish_in_the_same_second_are_two_turns(self):
         # Bug it catches: the turns were kept by their end in whole seconds, so the second pane's alert never came.
         session = self._split_row(1030, ('done', 1000, 1000), ('working', 1020, ''), ('done', 1000, 1000))
         turn = {'agentDoneAt': ds.stamp(1000), 'agentJustDone': True}
-        self.assertEqual(({k: session[k] for k in turn}, session['agentMoreDone']), (turn, [turn]))
+        self.assertEqual(({k: session[k] for k in turn}, session['agentDonePane'], session['agentMoreDone']),
+                         (turn, '%1', [{**turn, 'agentDonePane': '%3'}]))
+
+    def test_a_pane_that_finishes_in_the_second_of_a_closed_one_gives_its_own_alert(self):
+        # Bug it catches: the key was the end and a place in the list, so the second pane's turn took the key of the closed
+        # pane's turn, and its alert never came.
+        prefs = {'enabled': True, 'events': {'terminal': True}}
+        for left in (1, 2):  # The panes that stay open: with one, its row replaces the session's own state.
+            seen, alerts, prev = set(), [], [self._split_row(1000, *[('working', 990, '')] * 3)]
+            reads = ((1000, [('%1', 'done', 1000), ('%2', 'working', ''), ('%3', 'working', '')]),
+                     (1001, [('%2', 'done', 1000), ('%3', 'working', '')][:left]),
+                     (1002, [('%2', 'done', 1000)]))
+            for now, panes in reads:
+                session = self._split_row(now, *[(state, 1000, done) for _, state, done in panes],
+                                          ids=[pane for pane, *_ in panes])
+                ds._webpush.rearm_terminal_seen([session], seen, prev)
+                events = ds._webpush.terminal_diff(prev, [session], prefs, seen)
+                seen.update(event['key'] for event in events)
+                alerts.append(len(events))
+                prev = [session]
+            self.assertEqual(alerts, [1, 1, 0], left)
 
     def test_a_new_turn_keeps_the_end_of_the_last_one(self):
         # Bug it catches: the next prompt took the unread mark away before the owner opened the session, and no alert came

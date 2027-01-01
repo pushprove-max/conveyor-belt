@@ -260,14 +260,14 @@
       "name": "two panes that finish in the same second give an alert each",
       "prev": [{ "id": "a", "agentState": "working" }],
       "next": [
-        { "id": "a", "agentState": "done", "agentDoneAt": "t4", "agentJustDone": true, "label": "a", "agentMoreDone": [
-          { "agentDoneAt": "t4", "agentJustDone": true }
+        { "id": "a", "agentState": "done", "agentDoneAt": "t4", "agentDonePane": "%1", "agentJustDone": true, "label": "a", "agentMoreDone": [
+          { "agentDoneAt": "t4", "agentDonePane": "%2", "agentJustDone": true }
         ] }
       ],
       "prefs": { "enabled": true, "events": { "needs": false, "suite": false, "idle": false, "terminal": true }, "sound": false },
       "seen": [],
       "active": null,
-      "expectedKeys": ["conveyor-term-done:a:t4", "conveyor-term-done:a:t4#2"],
+      "expectedKeys": ["conveyor-term-done:a:t4%1", "conveyor-term-done:a:t4%2"],
       "expectedBodies": ["a", "a"]
     }
   ]

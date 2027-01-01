@@ -11,13 +11,17 @@
     error: ['dot-bad', 'Error'],
   };
 
-  const UNREAD_DONE_KEY = 'conveyor-terminal-unread-done-1';
+  const UNREAD_DONE_KEY = 'conveyor-terminal-unread-done-2';
   const UNREAD_DONE_MAX = 200;
-  let ackedDone = readAckedDone();
+  let ackedDone = readAckedDone(UNREAD_DONE_KEY);
+  // The turns that the owner saw in v1.68.0 or earlier, which saved a turn's end with no pane. Nothing is added to them:
+  // a new end with no pane would hide the turn of another pane that finished in the same second. One of these old ends can
+  // still do that, as it does not tell which pane's turn the owner saw. To drop them would make each turn seen unread again.
+  const ackedWithoutPane = readAckedDone('conveyor-terminal-unread-done-1');
 
-  function readAckedDone() {
+  function readAckedDone(storageKey) {
     try {
-      const raw = window.localStorage.getItem(UNREAD_DONE_KEY);
+      const raw = window.localStorage.getItem(storageKey);
       if (!raw) return new Set();
       const arr = JSON.parse(raw);
       return Array.isArray(arr) ? new Set(arr.filter(v => typeof v === 'string' && v).slice(-UNREAD_DONE_MAX)) : new Set();
@@ -38,17 +42,22 @@
     return doneAt ? `${session.id}|${doneAt}` : '';
   }
 
-  // The marks of the server's finished turns (the end of each): a split session can have one in each pane.
+  // The marks of the server's finished turns (the end and the pane of each): a split session can have one in each pane.
   function doneTimes(session) {
     return rules.doneTurns(session).map(turn => turn.mark);
   }
+
+  // The end of a turn that the program itself reported, which has no pane. '' when agent.doneAt is the server's.
+  const programDone = (session, agent) => (agent.doneAt === session.agentDoneAt ? '' : agent.doneAt);
 
   // The mark stays when the finished turn becomes idle: it goes only when the owner opens the session.
   function isDoneUnread(session, agent) {
     if (!agent) return false;
     // With one pane, a time that the program reported is of the server's own turn, which can come after the owner left.
-    const times = session.paneCount > 1 ? [agent.doneAt, ...doneTimes(session)] : [agent.doneAt];
-    return times.some(at => at && !ackedDone.has(doneKey(session, at)));
+    const own = programDone(session, agent);
+    const times = own && !(session.paneCount > 1) ? [own] : [own, ...doneTimes(session)];
+    return times.some(at => at && !ackedDone.has(doneKey(session, at))
+      && !ackedWithoutPane.has(doneKey(session, at.split('%')[0])));
   }
 
   function isSessionVisiblyViewed(state, sessionId) {
@@ -73,7 +82,7 @@
       const agent = window.CT_TERM_STATUS.resolveSessionAgentStatus(session, entry, eff);
       // The program and the server can each give a time for the same turn. Both are seen, or a reconnect shows the mark
       // again. So is the turn of each pane, or the mark comes back when the pane with the newest one closes.
-      const keys = agent ? [agent.doneAt, ...doneTimes(session)].map(at => doneKey(session, at)) : [];
+      const keys = agent ? [programDone(session, agent), ...doneTimes(session)].map(at => doneKey(session, at)) : [];
       const fresh = keys.filter(key => key && !ackedDone.has(key));
       if (fresh.length) {
         for (const key of fresh) ackedDone.add(key);

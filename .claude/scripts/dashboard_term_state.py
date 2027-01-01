@@ -50,7 +50,7 @@ _TERM_TMUX_ABSENT = (
 )
 _AGENTS = ('foreman', 'lane-fast', 'lane-research')
 _SEVERITY = {'waiting': 4, 'working': 3, 'done': 2, 'idle': 1}
-_DONE_KEYS = ('agentDoneAt', 'agentDoneSince', 'agentJustDone', 'agentLaterTurn')
+_DONE_KEYS = ('agentDoneAt', 'agentDonePane', 'agentDoneSince', 'agentJustDone', 'agentLaterTurn')
 _AGENT_KEYS = ('agentState', 'agentDetail', 'agentUpdatedAt', *_DONE_KEYS, 'agentMoreDone', 'agentNote', 'agentPaneIndex', 'agentSource')
 _ANSI_RE = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]')
 _UNSAFE_TEXT_RE = re.compile(r'[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]')
@@ -237,7 +237,7 @@ def term_agent_state(kind, state, detail, at, command, activity, *, screen=None,
             there = _term_epoch(clock)
             if there is not None:
                 # The same end by this host's clock, for the time that Chat shows. It can differ by a second between
-                # reads, so agentDoneAt names the turn.
+                # reads, so agentDoneAt names the turn, with agentDonePane.
                 result['agentDoneSince'] = stamp(int(here) - there + done_ts)
             if (here if there is None else there) - done_ts > TERM_DONE_SEC:
                 if state == 'done':
@@ -294,7 +294,11 @@ def aggregate_session_panes(sessions, pane_rows, *, id_prefix='', active_overrid
         if len(live) == 1:
             row = live[0]
             s.pop('agentPaneIndex', None)
-            if len(row) < 13 or not row[6]:
+            if len(row) < 13:
+                continue
+            if 'agentDoneAt' in s:
+                s['agentDonePane'] = row[2]
+            if not row[6]:
                 continue
             p_state, p_detail, p_at, p_done, p_cmd, p_act, p_note = row[6:13]
             if raw_sid in overrides or (active_overrides is None and s.get('agentSource') == 'pane'):
@@ -305,6 +309,8 @@ def aggregate_session_panes(sessions, pane_rows, *, id_prefix='', active_overrid
                 for key in _AGENT_KEYS:
                     s.pop(key, None)
                 s.update(parsed)
+                if 'agentDoneAt' in parsed:
+                    s['agentDonePane'] = row[2]
             continue
         best_rank = (-1, -1)
         best_item = None
@@ -319,7 +325,8 @@ def aggregate_session_panes(sessions, pane_rows, *, id_prefix='', active_overrid
             cand = calc_state(s.get('kind', ''), p_state, p_detail, p_at, p_cmd, p_act,
                               done_at=p_done, note=p_note, clock=''.join(row[13:]))
             if 'agentDoneAt' in cand:
-                turns.append({key: cand[key] for key in _DONE_KEYS if key in cand})
+                # tmux gives a pane's id to no later pane, so with agentDoneAt it names the turn, also when other panes close.
+                turns.append({**{key: cand[key] for key in _DONE_KEYS if key in cand}, 'agentDonePane': row[2]})
             if is_active and raw_sid in overrides:
                 cand = dict(overrides[raw_sid])
                 if p_state == cand.get('agentState') and p_note:
