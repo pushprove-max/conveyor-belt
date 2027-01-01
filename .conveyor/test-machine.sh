@@ -43,7 +43,12 @@ utils=coreutils
 [ "$utils_source" != coreutils-from ] || utils=coreutils-from-gnu
 for p in curl ca-certificates xz-utils software-properties-common \
   "$utils" findutils grep ripgrep sed gawk diffutils gzip file sqlite3 tzdata gh; do
-  [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2> /dev/null)" = installed ] || packages+=("$p")
+  [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2> /dev/null)" = installed ] && continue
+  # apt must remove the conflicting essential provider in the same install.
+  if [ "$p" = coreutils-from-gnu ]; then
+    packages+=(--allow-remove-essential coreutils-from-uutils-)
+  fi
+  packages+=("$p")
 done
 if [ ${#packages[@]} != 0 ]; then
   apt update -qq

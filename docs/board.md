@@ -6752,59 +6752,14 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the group Automation & Foreman, is Off by default. When it is On, the loop also files docs sweep cards of at most `rules.batchsize` entries each for each area of the
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
-- **Code Audits** (`view=audits`) groups **Commit Patterns** (`audit=patterns`, or legacy `?tab=tests&view=patterns`), **SSOT Drift**, **Silent Fallbacks**, **Guard Conflicts**, **Dead Code**, **Contract Drift**, **Security** and any
-  added scanner under one permanent sub-tab. The ribbon badge shows **LIVE** while any scanner runs or waits in
+- **Code Audits** (`view=audits`) opens **Security** unless the link names an audit.
+  Above the buttons, the Board says “Recommended order, left to right. Land the fixes from one audit before you start the next.”
+  The ribbon badge shows **LIVE** while any scanner runs or waits in
   the queue, or the sum of open findings and open Commit Patterns proposals across all scanners. Switch scanners with the pills (`audit=<key>`).
   Each scanner keeps its own unsaved form choices, card edits, filters, expanded cards and selections when you switch pills.
   Each scanner keeps the scan bar, count tiles and tabs even with no findings. Use the tiles or tabs to see open,
   filed or dismissed findings. Filter open findings by condition or search their text. **Show 50 more** adds 50 rows.
   With all projects in **Show**, you can read findings across projects. Pick one project to run an audit or change a finding.
-- **SSOT Drift** (`audit=ssot`, or legacy `view=ssot`) compares copies with their source at one commit
-  ([Harm or self-heals](cards.md#harm-or-self-heals)). Enter a repository path such as `app/[slug]` to scan one area.
-  Click **Run SSOT Drift audit** twice. Step cards show progress above earlier results.
-  You can also stop the audit with **Stop** on the Tests tab.
-  The coverage banner counts the groups the judge reviewed and lists skipped file counts.
-  Filter by **Diverged**, **Bypass** or **Exact copy**.
-  Select two or more findings and click **File N selected as batch** to file held cards.
-  Conveyor groups findings by area up to `rules.batchsize` per card. Each card takes the highest priority in its group.
-  For one finding, open **Preview card spec** and select **File held** or **File & queue** twice.
-
-- **Silent Fallbacks** (`audit=fallbacks`, or legacy `view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
-  Choose one project and enter an optional area path. Select **Run Silent Fallbacks audit** twice to start a bounded scan.
-  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
-  Filter by **Hides failure**, **Masks missing** or **Silent degrade**.
-  Read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
-  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
-  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
-  Check **Filed & Landed** for verification results.
-
-- **Guard Conflicts** (`audit=guards`, or legacy `view=guards`) shows where a guard blocks a feature or conflicts with another guard.
-  Choose a project and select **Run Guard Conflicts audit** twice.
-  Filter by **Breaks feature**, **Contradicts guard** or **False positive**.
-  Read **Trigger** and **Broken functionality**, then compare the two verified quotes.
-  Edit the card or select several findings to file a held batch. If a fix relaxes a security guard or
-  adds an exception, Conveyor shows **Files held** and disables **File & queue**. Use **File held** for owner review.
-  For a deliberate restriction, give a reason and select **Dismiss as intentional**.
-  Use **Restore** under **Dismissed** to reopen it. Check **Filed & Landed** for verification results.
-
-- **Dead Code** (`audit=deadcode`, or legacy `view=deadcode`) finds test-only helpers, unreferenced production symbols and orphan modules at a pinned commit.
-  Choose one project and enter an optional area path to filter candidates. Select **Run Dead Code audit** twice to start a scan.
-  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
-  Filter by **Test-only** or **Unreferenced**.
-  Read **Checked** above the verified quotes. The test caller appears beside the dead site when one exists.
-  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
-  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
-  Check **Filed & Landed** for deletion verification results.
-
-- **Contract Drift** (`audit=contracts`, or legacy `view=contracts`) finds route, JSON payload, CLI flag and environment-name mismatches between producers and consumers at a pinned commit.
-  Choose one project and enter an optional area path to filter candidates. Select **Run Contract Drift audit** twice to start a scan.
-  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
-  Filter by **Breaks call**, **Missing requirement** or **Incompatible response**.
-  Read **Mismatch** and **Impact** above the verified **Producer** and **Consumer** quotes.
-  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
-  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
-  Check **Filed & Landed** for witness verification results.
-
 - **Security** (`audit=security`, or legacy `view=security`) checks a pinned commit for injection, access-control, path, URL, decoding, verification, CI privilege and exposed-secret issues.
   Choose one project and enter an optional area path. Select **Run Security audit** twice to start a scan.
   Hardcoded secrets and privileged CI configs report directly as **Direct · 0 LLM** findings with redacted quote spans.
@@ -6815,16 +6770,31 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Open **Edit card** to edit the title, priority and body, then select **File held** or **File & queue** twice.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for verification results.
-
-- **Resource Leaks** (`audit=leaks`, or legacy `view=leaks`) checks a pinned commit for undisposed listeners, unreleased handles, unreaped subprocesses, orphaned temp files and unbounded collections.
-  Choose one project and enter an optional area path to filter candidates. Select **Run Resource Leaks audit** twice to start a scan.
+- **Dead Code** (`audit=deadcode`, or legacy `view=deadcode`) finds test-only helpers, unreferenced production symbols and orphan modules at a pinned commit.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Dead Code audit** twice to start a scan.
   The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
-  Filter by **Never released**, **Error path leaks** or **Grows forever**.
-  Read **Trigger** and **Impact** above the verified **Acquire / growth site** quote. The **Lifecycle / teardown** quote appears when that evidence is present.
-  Open **Preview card spec** to edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Filter by **Test-only** or **Unreferenced**.
+  Read **Checked** above the verified quotes. The test caller appears beside the dead site when one exists.
+  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for deletion verification results.
+- **SSOT Drift** (`audit=ssot`, or legacy `view=ssot`) compares copies with their source at one commit
+  ([Harm or self-heals](cards.md#harm-or-self-heals)). Enter a repository path such as `app/[slug]` to scan one area.
+  Click **Run SSOT Drift audit** twice. Step cards show progress above earlier results.
+  You can also stop the audit with **Stop** on the Tests tab.
+  The coverage banner counts the groups the judge reviewed and lists skipped file counts.
+  Filter by **Diverged**, **Bypass** or **Exact copy**.
+  Select two or more findings and click **File N selected as batch** to file held cards.
+  Conveyor groups findings by area up to `rules.batchsize` per card. Each card takes the highest priority in its group.
+  For one finding, open **Preview card spec** and select **File held** or **File & queue** twice.
+- **Contract Drift** (`audit=contracts`, or legacy `view=contracts`) finds route, JSON payload, CLI flag and environment-name mismatches between producers and consumers at a pinned commit.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Contract Drift audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by **Breaks call**, **Missing requirement** or **Incompatible response**.
+  Read **Mismatch** and **Impact** above the verified **Producer** and **Consumer** quotes.
+  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for witness verification results.
-
 - **Concurrency** (`audit=concurrency`, or legacy `view=concurrency`) checks a pinned commit for missing timeouts, torn writes, lost updates, blocking calls inside locks or event loops and stale async writes.
   Choose one project and enter an optional area path to filter candidates. Select **Run Concurrency audit** twice to start a scan.
   The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
@@ -6833,7 +6803,30 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Open **Preview card spec** to edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for witness verification results.
-
+- **Silent Fallbacks** (`audit=fallbacks`, or legacy `view=fallbacks`) checks a pinned commit for code that hides failures or missing values.
+  Choose one project and enter an optional area path. Select **Run Silent Fallbacks audit** twice to start a bounded scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by **Hides failure**, **Masks missing** or **Silent degrade**.
+  Read **Trigger** and **Hidden effect** above the verified code. The caller appears when available.
+  Edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for verification results.
+- **Resource Leaks** (`audit=leaks`, or legacy `view=leaks`) checks a pinned commit for undisposed listeners, unreleased handles, unreaped subprocesses, orphaned temp files and unbounded collections.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Resource Leaks audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by **Never released**, **Error path leaks** or **Grows forever**.
+  Read **Trigger** and **Impact** above the verified **Acquire / growth site** quote. The **Lifecycle / teardown** quote appears when that evidence is present.
+  Open **Preview card spec** to edit the title, priority and body, then select **File held** or **File & queue** twice. Select several findings to file a batch.
+  Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for witness verification results.
+- **Guard Conflicts** (`audit=guards`, or legacy `view=guards`) shows where a guard blocks a feature or conflicts with another guard.
+  Choose a project and select **Run Guard Conflicts audit** twice.
+  Filter by **Breaks feature**, **Contradicts guard** or **False positive**.
+  Read **Trigger** and **Broken functionality**, then compare the two verified quotes.
+  Edit the card or select several findings to file a held batch. If a fix relaxes a security guard or
+  adds an exception, Conveyor shows **Files held** and disables **File & queue**. Use **File held** for owner review.
+  For a deliberate restriction, give a reason and select **Dismiss as intentional**.
+  Use **Restore** under **Dismissed** to reopen it. Check **Filed & Landed** for verification results.
 - **Performance** (`audit=perf`, or legacy `view=perf`) checks a pinned commit for repeated work that wastes CPU, RAM, disk I/O or startup time. It reads the code and never runs or times it.
   Choose one project and enter an optional area path to filter candidates. Select **Run Performance audit** twice to start a scan.
   The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
@@ -6852,6 +6845,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   A batch puts findings of one area and priority in one card, also when only some of them are **Automatic**. The card gets the highest priority of its findings.
   Open **Dismiss** and use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for verification results.
+- **Commit Patterns** (`audit=patterns`, or the older `?tab=tests&view=patterns`) looks for recurring bugs in commit history and self-heals.
 
 For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
 The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code

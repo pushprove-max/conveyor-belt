@@ -292,7 +292,9 @@
   const GROUPS = { terminal: 'Operate', live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure', plan: 'Plan' };
   const PALETTE = Object.freeze([
     ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).filter(([s]) => !(k === 'rules' && s === 'add-project')).map(([s, label, , more]) => ({ label: `${name} › ${label}${more ? ` ${more}` : ''}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
-    { label: 'Self-heals › Code Audits › Commit Patterns', group: GROUPS.selfheals, dest: 'selfheals', sub: 'audits', audit: 'patterns' },
+    ...(heals?.auditRegistry() || []).map(({ key, label }) => ({
+      label: `Self-heals › Code Audits › ${label}`, group: GROUPS.selfheals, dest: 'selfheals', sub: 'audits', audit: key,
+    })),
     { label: 'Open Pulse', group: 'Observe', act: 'pulse' },
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },
     { label: 'Toggle Comfortable / Compact Density', group: 'Prefs', act: 'density' },

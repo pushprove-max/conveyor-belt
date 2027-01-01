@@ -7,16 +7,16 @@ window.DASH_BENCH_PAGES = [['score', 'Scoreboard'], ['versions', 'Versions & Dri
 // The one ordered list of Self-heals code audit scanners ({key, label, part}). Adding a scanner is one config part
 // (parts/heals-<key>.js), one entry in DASH_PARTS, and one entry here; DASH_APP.codeAudits aliases this list.
 window.DASH_CODE_AUDITS = [
-  { key: 'patterns', label: 'Commit Patterns', part: 'heals-patterns' },
-  { key: 'ssot', label: 'SSOT Drift', part: 'heals-ssot' },
-  { key: 'fallbacks', label: 'Silent Fallbacks', part: 'heals-fallbacks' },
-  { key: 'guards', label: 'Guard Conflicts', part: 'heals-guards' },
-  { key: 'deadcode', label: 'Dead Code', part: 'heals-deadcode' },
-  { key: 'contracts', label: 'Contract Drift', part: 'heals-contracts' },
   { key: 'security', label: 'Security', part: 'heals-security', openTone: 'bad' },
-  { key: 'leaks', label: 'Resource Leaks', part: 'heals-leaks' },
+  { key: 'deadcode', label: 'Dead Code', part: 'heals-deadcode' },
+  { key: 'ssot', label: 'SSOT Drift', part: 'heals-ssot' },
+  { key: 'contracts', label: 'Contract Drift', part: 'heals-contracts' },
   { key: 'concurrency', label: 'Concurrency', part: 'heals-concurrency' },
+  { key: 'fallbacks', label: 'Silent Fallbacks', part: 'heals-fallbacks' },
+  { key: 'leaks', label: 'Resource Leaks', part: 'heals-leaks' },
+  { key: 'guards', label: 'Guard Conflicts', part: 'heals-guards' },
   { key: 'perf', label: 'Performance', part: 'heals-perf' },
+  { key: 'patterns', label: 'Commit Patterns', part: 'heals-patterns' },
 ];
 if (window.DASH_APP) window.DASH_APP.codeAudits = window.DASH_CODE_AUDITS;
 // The files split from the panel files (parts/), loaded after app.js's own parts (app.js, DASH_APP.parts) and before

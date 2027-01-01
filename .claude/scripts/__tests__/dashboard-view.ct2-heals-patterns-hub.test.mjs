@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Commit Patterns relocated into Self-heals › Code Audits hub (parts/heals-patterns.js, parts/heals-audits-hub.js,
 // parts/ct-shell-heals.js, parts/ct-shell-rules.js, parts/ct-shell-heals-keys.js, parts/heals-audit.js; issue 4683):
-// verifies Commit Patterns renders as the leading pill with open proposal count and live dot/LIVE state included in
+// verifies Commit Patterns renders as the last pill with open proposal count and live dot/LIVE state included in
 // the Code Audits badge, all Range/Source/Models/Proposals/History/Landed Impact/Self-Heal Triage controls work from
 // the Self-heals snapshot alone, switching pills preserves unsaved form/edit/triage state, Tests renders 6 subtabs
 // without Commit Patterns, legacy ?tab=tests&view=patterns redirects cleanly, and '/' focuses the filter input.
@@ -76,12 +76,13 @@ function makeSnap(overrides = {}) {
   return d;
 }
 
-// Bug it catches (#4683): Commit Patterns stayed on the Tests tab, was missing as the leading pill in Code Audits,
+// Bug it catches (#4683): Commit Patterns stayed on the Tests tab, appeared out of order in Code Audits,
 // omitted open proposal count / LIVE state from the pill and Code Audits tab badge, or failed without Tests data loaded.
-test('Commit Patterns hub: leading pill, badge count, LIVE dot, and full workspace controls without Tests data', async () => {
+test('Commit Patterns hub: recommended order, badge count, LIVE dot, and full workspace controls without Tests data', async () => {
   const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap());
   const pills = Array.from(w.document.querySelectorAll('.sh-audits-hub [data-audit]'), (b) => b.dataset.audit);
-  assert.equal(pills[0], 'patterns', 'Commit Patterns is the leading pill');
+  assert.deepEqual(pills, ['security', 'deadcode', 'ssot', 'contracts', 'concurrency',
+    'fallbacks', 'leaks', 'guards', 'perf', 'patterns']);
   assert.equal($(w, '.sh-audits-hub [data-audit="patterns"] .chip').textContent, '1', 'only open proposal p-open counts');
   assert.equal($(w, '#subribbon [data-sub="audits"] .sub-count').textContent, '2', 'tab badge sums 1 pattern + 1 SSOT open');
   assert.equal($(w, '.sh-audits-hub [data-audit="patterns"] .sh-audit-dot-live'), null);
