@@ -4487,6 +4487,95 @@ test('Chat counts from the finish that the hook gave, when the report came first
     assert.equal(t.chat(), 'Idle · 2m ago');
   }));
 
+// Bug it catches: in a split session, the end of a pane's turn that was already read and Idle was taken for the end of a
+// turn that another pane reported with "done" alone, so the rail stayed Idle and the new turn got no unread mark.
+test('a split session shows a turn that another pane reports only as done', () =>
+  withReportedTurns({ paneCount: 2, agentState: 'done', agentDoneAt: '2026-12-29T12:00:00Z' }, async (t) => {
+    await t.poll(); // The session is in view, so the first pane's turn is read.
+    t.clock.ms += 61_000;
+    t.session.agentState = 'idle';
+    await t.poll();
+    await t.open('ct-other');
+    assert.deepEqual([t.rail(), t.unread()], ['Idle', false]);
+    t.emit('done');
+    assert.deepEqual([t.rail(), t.unread()], ['Finished turn', true], 'at the report');
+    await t.poll();
+    assert.deepEqual([t.rail(), t.unread()], ['Finished turn', true], 'after the next poll');
+  }));
+
+// Bug it catches: with a hook finish known for each pane, a late report of a turn that was read and Idle brought
+// "Finished turn" back with a new unread mark.
+test('a late report in a split session keeps Idle and read when the hooks gave the finish of each pane', () =>
+  withReportedTurns({
+    paneCount: 2, agentState: 'done', agentDoneAt: '2026-12-29T12:00:00Z', agentMoreDone: [{ agentDoneAt: '2026-12-29T11:50:00Z' }],
+  }, async (t) => {
+    await t.poll(); // The session is in view, so both turns are read.
+    t.clock.ms += 61_000;
+    t.session.agentState = 'idle';
+    await t.poll();
+    await t.open('ct-other');
+    t.emit('done');
+    assert.deepEqual([t.rail(), t.unread()], ['Idle', false], 'at the late report');
+    await t.poll();
+    assert.deepEqual([t.rail(), t.unread()], ['Idle', false], 'after the next poll');
+  }));
+
+// A split session whose pane A finished at 12:00 and pane B at 11:59. closeA leaves B, with its older finish.
+const twoEnds = {
+  paneCount: 2, agentState: 'idle', agentDoneAt: '2026-12-29T12:00:00Z', agentMoreDone: [{ agentDoneAt: '2026-12-29T11:59:00Z' }],
+};
+const closeA = session => Object.assign(session, { paneCount: undefined, agentDoneAt: '2026-12-29T11:59:00Z', agentMoreDone: undefined });
+
+// Bug it catches: when a pane closed, the older hook finish of the pane that stayed was taken for the end of its newer
+// reported turn, so Chat's age went from 1m to 3m.
+test('Chat keeps the age of a reported turn when the other pane closes', () => withReportedTurns(twoEnds, async (t) => {
+  const start = t.clock.ms;
+  await t.poll();
+  t.emit('working');
+  t.clock.ms = start + 60_000;
+  t.emit('done');
+  t.emit('idle');
+  closeA(t.session);
+  t.clock.ms = start + 120_000;
+  await t.poll();
+  assert.equal(t.chat(), 'Idle · 1m ago');
+}));
+
+// Bug it catches: when a pane closed while the other one worked, the older hook finish of that one was taken for the end
+// of the turn that ran, so the rail showed Idle at the report or at the next poll, not "Finished turn".
+test('a reported turn shows as finished when the other pane closed while it ran', () => withReportedTurns(twoEnds, async (t) => {
+  await t.poll();
+  t.emit('working');
+  closeA(t.session);
+  await t.poll();
+  t.emit('done');
+  assert.equal(t.rail(), 'Finished turn', 'at the report');
+  await t.poll();
+  assert.equal(t.rail(), 'Finished turn', 'after the next poll');
+}));
+
+// Bug it catches: when the program reported Idle after its finished turn, Chat counted the age from the time the report
+// of the finish came, not from the hook's finish. The same after a next turn that was interrupted, so it has no finish.
+test('Chat keeps counting from the finish that the hook gave when the program reports Idle', () =>
+  withReportedTurns({}, async (t) => {
+    const start = t.clock.ms;
+    t.emit('working');
+    t.clock.ms = start + 4000;
+    t.emit('done');
+    t.session.agentState = 'done';
+    t.session.agentDoneAt = '2026-12-29T12:00:01Z';
+    t.clock.ms = start + 5000;
+    await t.poll();
+    t.emit('idle');
+    t.session.agentState = 'idle';
+    t.clock.ms = start + 121_000;
+    await t.poll();
+    assert.equal(t.chat(), 'Idle · 2m ago');
+    t.emit('working');
+    t.emit('idle');
+    assert.equal(t.chat(), 'Idle · 2m ago', 'after an interrupted turn');
+  }));
+
 // Bug it catches (#4630, #4661): empty incremental /chat polls wiped cached usage, absent usage rendered an empty bar,
 // warn/bad thresholds (>= 65% / >= 80%) failed to highlight the meter, or missing/exceeded windows still showed a red 100% bar.
 test('Option A caches usage across empty incremental polls, omits meter when absent, and applies warn/bad thresholds', async () => {

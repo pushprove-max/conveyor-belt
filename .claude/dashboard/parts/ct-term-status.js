@@ -82,23 +82,30 @@
     return null;
   }
 
+  const inTurn = status => status?.state === 'working' || status?.state === 'blocked';
+
+  // Whether the server's row has a turn end newer than `known`. When a pane of a split session closes, the row can go back
+  // to an older end: that is not a new turn's. Both are ISO times by the same host's clock.
+  const hasLaterEnd = (row, known) => Boolean(row?.agentDoneAt) && row.agentDoneAt > (known || '');
+
   // Whether the server's row has the end of the turn that the program reports here (OSC 7501). An end that was known when
-  // the program began to work is of the turn before.
+  // the program began to work is of the turn before. A report does not name its pane. So in a split session the end counts
+  // only when the hooks gave one for each pane and no turn was seen to run here: else it can be another pane's.
   function serverHasEnd(entry, session) {
-    return Boolean(session?.agentDoneAt) && ['done', 'idle'].includes(session.agentState)
-      && session.agentDoneAt !== entry.programPriorDoneAt;
+    const ends = 1 + (session?.agentMoreDone?.length || 0);
+    return hasLaterEnd(session, entry.programPriorDoneAt) && ['done', 'idle'].includes(session.agentState)
+      && !(session.paneCount > 1 && (ends < session.paneCount || inTurn(entry.programStatus)));
   }
 
   // Before the program's next report is stored: when the finished turn ended. A report can come after the server's row
-  // gave the end of the same turn. programDoneAt is then '', and the server's state and time hold. In a split session that
-  // end can be another pane's, so a turn that was seen to run here always gets its own time.
+  // gave the end of the same turn. programDoneAt is then '', and the server's state and time hold. Else the turn gets its
+  // own time, and the end that the server has by now (programDoneAfter) is of an earlier turn.
   function stampProgramDone(entry, session, next, nowMs) {
-    const inTurn = status => status?.state === 'working' || status?.state === 'blocked';
     if (!next) entry.programDoneAt = ''; // A new turn keeps it: the unread mark of the last one stays until the session is opened.
     else if (inTurn(next) && !inTurn(entry.programStatus)) entry.programPriorDoneAt = session?.agentDoneAt;
     else if (next.state === 'done' && entry.programStatus?.state !== 'done') {
-      const known = serverHasEnd(entry, session) && !(session.paneCount > 1 && inTurn(entry.programStatus));
-      entry.programDoneAt = known ? '' : new Date(nowMs).toISOString();
+      entry.programDoneAt = serverHasEnd(entry, session) ? '' : new Date(nowMs).toISOString();
+      entry.programDoneAfter = session?.agentDoneAt;
     }
   }
 
@@ -108,7 +115,8 @@
   // is idle when the session is split stays idle. programDoneAt itself stays: it names the turn for the unread mark.
   function settleProgramDone(entry, row, doneSec, nowMs) {
     if (entry?.programStatus?.state !== 'done' || !entry.programDoneAt) return;
-    const idle = (row.paneCount > 1 ? entry.programIdleDoneAt === entry.programDoneAt : row.agentDoneAt && row.agentState === 'idle')
+    const idle = (row.paneCount > 1 ? entry.programIdleDoneAt === entry.programDoneAt
+      : row.agentState === 'idle' && hasLaterEnd(row, entry.programDoneAfter))
       || nowMs - Date.parse(entry.programDoneAt) > doneSec * 1000;
     entry.programIdleDoneAt = idle ? entry.programDoneAt : '';
   }
@@ -137,8 +145,9 @@
       if (note) out.note = note;
       const doneAt = entry.programDoneAt || session.agentDoneAt || '';
       if (doneAt) out.doneAt = doneAt;
-      // The age counts from the server's end of the same turn: the report can have come after it.
-      if (entry.programDoneAt && live.state === 'done' && !paneCount && serverHasEnd(entry, session)) out.endByServer = true;
+      // The age counts from the server's end of the same turn: the report can have come after it. This holds in each later
+      // state, as the program can report idle, or a next turn that is interrupted and so has no end.
+      if (entry.programDoneAt && !paneCount && hasLaterEnd(session, entry.programDoneAfter)) out.endByServer = true;
       return out;
     }
     const state = session.agentState;
