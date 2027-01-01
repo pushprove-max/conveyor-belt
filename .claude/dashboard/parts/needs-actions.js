@@ -128,14 +128,21 @@ const FIXES = [
   // a group of the panel. A kind with a row of its own below reads its own part; any other (one added to the list later)
   // shows its entries (entries[kind]), so no kind is on the list and missing here.
   const kindsOf = (d) => (Array.isArray(d.kinds) ? d.kinds.filter((k) => k && typeof k.kind === 'string' && typeof k.title === 'string') : []);
+  // The full suite of Push landed runs before its push starts, so the row c of the failed push before it is still shown.
+  // A press then stops that suite, so pushActions() reads the offer of suiteRow, the suite's own row (pushRuns), not of the
+  // failed push. It is read only there, as /terminal counts these rows without parts/push-anyway.js.
+  const withRun = (c, cards) => {
+    const suiteRow = c.push && cards?.pushRuns?.find((x) => x.repo === c.repo && x.fullTest?.running?.how === 'push');
+    return suiteRow ? { ...c, suiteRow } : c;
+  };
   const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, unserved: unservedOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
     heldCards: heldCardsOf,
     waiting: (d) => (d.cards ? d.cards.waiting : []),
     blocked: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => !x.push && !foremanOwned(x, g) && !foremanAsking(x, g)); },
     foremanAsks: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => foremanAsking(x, g)); },
     foremanDone: (d) => answeredOf(d),
-    foremanHas: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => foremanOwned(x, g)); },
-    pushes: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => x.push && !foremanOwned(x, g)); },
+    foremanHas: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => foremanOwned(x, g)).map((x) => withRun(x, d.cards)); },
+    pushes: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => x.push && !foremanOwned(x, g)).map((x) => withRun(x, d.cards)); },
     // A push (or the full suite of Push landed) that runs, while Push anyway can stop it, and one that failed and waits
     // for nothing of the owner: ask is what the second press of Push anyway does, at the commit it pushes.
     pushRuns: (d) => (d.cards?.pushRuns || []).map((x) => {
@@ -191,7 +198,9 @@ const FIXES = [
   // The actions of a failed push's row: [id, name, key, args], and what the second press of Push anyway does.
   function pushActions(c) {
     // With no landed commit known (an older engine's row), there is none to confirm.
-    const anyway = c.landedAt ? [['push-anyway', 'Push anyway', 'w', [c.landedAt], globalThis.DASH_PUSH_ANYWAY.ask(c.landed, c.failedChecks, c.timedOut !== true)]] : [];
+    const press = c.suiteRow ? globalThis.DASH_PUSH_ANYWAY.offer(c.suiteRow)
+      : c.landedAt ? { at: c.landedAt, ask: globalThis.DASH_PUSH_ANYWAY.ask(c.landed, c.failedChecks, c.timedOut !== true) } : null;
+    const anyway = press ? [['push-anyway', 'Push anyway', 'w', [press.at], press.ask]] : [];
     if (c.fix?.state !== 'blocked') return [['push-now', 'Push now', 'n', []], ...anyway];
     return [['retry', 'Retry the fix', 'r', [c.fix.card]], ['retry-fresh', 'Start the fix over', 'f', [c.fix.card]],
       ['ask-push', 'Ask the Foreman', 'a', [c.fix.card]], ...anyway];
@@ -258,5 +267,5 @@ const FIXES = [
   window.DASH_APP ||= {};
   window.DASH_APP.stoppedOf = stoppedOf;
   window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanAt, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, answersOf, BLOCKED_SAYS, blockedState, reasonOpen, foremanLink, BY_REVIEW, byReview, answeredOf, answeredWhen, answerDid, sentPush, pushOwner, pushActions, pushFailures, poolAlertRow,
-    stoppedOf, deckKinds, itemsOf, openedOf, openedRepos, countsOf, sumOf, othersOf, needsTotal, unreadOf };
+    stoppedOf, withRun, deckKinds, itemsOf, openedOf, openedRepos, countsOf, sumOf, othersOf, needsTotal, unreadOf };
 })();

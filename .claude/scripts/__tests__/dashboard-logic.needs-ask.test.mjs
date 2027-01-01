@@ -101,6 +101,16 @@ test('needsTotal: a push that runs is counted as nothing, on a page with no push
   assert.equal(window.DASH_APP.needActions.needsTotal(needs), 1);
 });
 
+// Bug it catches: with a failed push sent to the Foreman as the only stopped item, the count of /terminal threw while the
+// full suite of Push landed ran, as it built the words of Push anyway, which that page does not load.
+test('needsTotal: a failed push that the Foreman was asked about is counted as nothing while the suite of Push landed runs, on a page with no push-anyway part', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/needs-actions.js', import.meta.url), 'utf8'), { window });
+  const failed = { repo: 'a', card: 'cP', push: true, fix: { card: 'cP', state: 'blocked' }, landedAt: 'bbb', pushAskedAt: '2026-12-19T09:00:00Z' };
+  const run = { repo: 'a', card: 'push 7.1', landed: 2, fullTest: { running: { how: 'push' } } };
+  assert.equal(window.DASH_APP.needActions.needsTotal({ cards: { waiting: [], blocked: [failed], pushRuns: [run] } }), 0);
+});
+
 test('A precedent that moves the second answer first must not renumber the answers', () => {
   const ask = { card: 'c3-16', options: ['One', 'Two'], triage: {
     recommended: { action: 'answer', args: ['c3-16'] }, ruling: { answer: 'Two' },

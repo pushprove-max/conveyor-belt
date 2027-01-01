@@ -5,8 +5,12 @@ wholeruns()). Run by conveyor/unit/unit.sh when the module below changes, or fro
 python3 -S -m unittest conveyor/pylib/tests/test_snapshot_partlists.py."""
 # unit: conveyor/pylib/snapshot/parts.py
 # unit: conveyor/pylib/snapshot/release.py
+# unit: conveyor/pylib/snapshot/panels.py
 import calendar
+import contextlib
+import fcntl
 import importlib
+import io
 import json
 import os
 import subprocess
@@ -19,6 +23,9 @@ CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 parts = importlib.import_module("pylib.snapshot.parts")
+panels = importlib.import_module("pylib.snapshot.panels")
+asmfix = importlib.import_module("pylib.tests.asmfix")
+snap_panels_fix = importlib.import_module("pylib.tests.snap_panels_fix")
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
 
@@ -125,6 +132,44 @@ class WholeRuns(unittest.TestCase):
             f = mock.Mock(cards=d, path=lambda k: os.path.join(d, "fulltest.jsonl"), get=lambda k: None)
             with mock.patch.object(parts, "pk", return_value=""):
                 self.assertEqual(parts.fulltest(f)["runs"], [])
+
+    def test_needs_you_gets_the_failures_of_a_running_suite_from_its_live_logs(self):
+        """Bugs: until the first pass ended, the record of a running suite had no counts, so Push anyway named none of
+        the files that had failed already; or, before its tests started, it named those in the logs of an earlier run.
+        The snapshot reads the state, and the Board's panels read its record."""
+        asmfix.putback(self)
+        with tempfile.TemporaryDirectory() as d:
+            st, args = asmfix.fixture(d)
+            head = subprocess.run(["git", "-C", os.path.join(d, "main"), "rev-parse", "HEAD"], check=True, capture_output=True,
+                                  text=True).stdout.strip()
+            with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as fh:
+                fh.write(asmfix.line(asmfix.UNPUSHED, 6, "picked", "04:00:00", title="six") + "\n"
+                         + asmfix.line(asmfix.UNPUSHED, 6, "landed", "05:00:00", sha=head, product=True) + "\n")
+            asmfix.write(os.path.join(d, "cards", "fulltest", "wt.testlog", "1.log"), "TESTRUN files=3\n-- ok a.test.sh\n-- FAIL b.test.sh\n")
+            conv, lim, dec, lanes, fm, _, _ = snap_panels_fix._rich_fixture()
+            argv = ["--mode", "full", "--at", snap_panels_fix.AT, "--local-day", snap_panels_fix.LOCAL_DAY,
+                    "--kinds", os.path.join(os.path.dirname(CONVEYOR), ".claude", "scripts", "dashboard_needs.json"),
+                    "--ctl0", os.path.join(CONVEYOR, "lib", "control-defaults.json"), "--conv", os.path.join(d, "conv.json")]
+            for name, value in (("lim", lim), ("dec", dec), ("lanes", lanes), ("fm", fm)):
+                asmfix.write(os.path.join(d, name + ".json"), json.dumps(value))
+                argv += ["--" + name, os.path.join(d, name + ".json")]
+            p, started = os.path.join(st, "fulltest.jsonl"), {"suiteStarted": "2026-11-10T11:00:00Z"}
+            got = []
+            with open(p + ".lock", "w", encoding="utf-8") as lk:
+                fcntl.flock(lk, fcntl.LOCK_EX)
+                for more in ({}, started, {**started, "counts": {"files": {"failed": ["kept.test.sh"]}}}):
+                    asmfix.write(p + ".running", json.dumps({"how": "push", "since": "2026-11-10T10:59:00Z", **more}))
+                    rc, out, err = asmfix.run_in(st, args)
+                    self.assertEqual(rc, 0, err)
+                    record = {**conv["records"][0], "snap": json.loads(out)}
+                    asmfix.write(os.path.join(d, "conv.json"), json.dumps({**conv, "records": [record]}))
+                    shown, why = io.StringIO(), io.StringIO()
+                    with contextlib.redirect_stdout(shown), contextlib.redirect_stderr(why):
+                        rc = panels.main(argv)
+                    self.assertEqual(rc, 0, why.getvalue())
+                    rows = json.loads(shown.getvalue())["panels"]["needs"]["data"]["cards"]["pushRuns"]
+                    got.append([((r["fullTest"]["running"]["counts"] or {}).get("files") or {}).get("failed") for r in rows])
+        self.assertEqual(got, [[None], [["b.test.sh"]], [["kept.test.sh"]]])
 
     def test_fulltest_counts_commits_behind_branch(self):
         """Bug: Push & Checks had no commit distance between the last full test run and main, so it could not show

@@ -40,6 +40,20 @@ test('Pulse counts a blocked push once, excludes it with the Foreman and restore
   assert.equal(read().counts[3], 1);
 });
 
+// Bug it catches: on /pulse, or in the Foreman's group of Needs you, Push anyway on the row of a failed push named that
+// push's failed tests while the full suite of Push landed ran.
+test('Push anyway on a failed push has the words of the suite under way on /pulse and with the Foreman', () => {
+  const repo = 'one', card = 'c20261219T090000-one-0', { pushActions, itemsOf } = window.DASH_APP.needActions;
+  const row = { repo, card, issue: 0, push: true, name: 'Push', fix: { card, state: 'blocked' }, failedChecks: ['old.test.sh'], landed: 2, landedAt: 'bbb' };
+  const run = (name, failed) => ({ repo: name, unpushed: [{ sha: 'aaa' }, { sha: 'bbb' }], fullTest: { running: { how: 'push', counts: { files: { failed: [failed] } } } } });
+  const cards = { waiting: [], blocked: [row], pushRuns: [run('two', 'other.test.sh'), run(repo, 'new.test.sh')] };
+  const words = (c) => pushActions(c).find(([id]) => id === 'push-anyway')[4];
+  const said = 'push 2 landed commits with no tests. Failed tests: new.test.sh. The tests did not end.';
+  assert.equal(words(window.UNITS.read({ board: { data: { repo } }, needs: { data: { cards } } }).needs[0]), said);
+  row.foreman = { ask: false, since: new Date().toISOString(), note: 'Checking' };
+  assert.equal(words(itemsOf({ cards }).foremanHas[0]), said);
+});
+
 test('Worker activity hides patterns, worktree paths and wrappers from all four session streams', () => {
   // Claude, Codex, OpenCode and Antigravity as watch emits them, including shared action names.
   const cases = [

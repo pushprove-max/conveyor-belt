@@ -191,7 +191,7 @@
     const stopped = data?.cards;
     const { repo } = b, here = c => c.repo === repo;
     const waiting = stopped?.waiting ? stopped.waiting.filter(here) : rows(b.waiting);
-    const blocked = stopped?.blocked ? stopped.blocked.filter(here) : rows(b.blocked);
+    const blocked = stopped?.blocked ? stopped.blocked.filter(here).map(c => window.DASH_APP.needActions.withRun(c, stopped)) : rows(b.blocked);
     const details = new Map([...waiting, ...blocked].map(c => [keyOf(c), c]));
     for (const c of rows(p?.needs)) {
       if (c.card && stopped?.waiting && stopped.blocked) continue;

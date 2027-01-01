@@ -33,6 +33,7 @@ from .facts import (
 )
 from .jqv import alt, fromdate_or, jcmp, loads, localmidnight, sort_by, todate, unique
 from .linesum import sha
+from .release import suiteprog
 from .rellimit import fixlist
 from .testhist import fromstart, jsonl
 
@@ -562,6 +563,10 @@ def fulltest(f, issues=None, read_at=None, card_lines=None, cards=None):
                 fr = v if isinstance(v, dict) else None
     except OSError:
         pass
+    # fulltest.sh keeps counts only as the first pass ends: until then they are in the live logs. Before suiteStarted,
+    # those logs can be of an earlier run that was cut.
+    if fr is not None and fr.get("counts") is None and fr.get("suiteStarted"):
+        fr = {**fr, "counts": suiteprog(os.path.join(f.cards, "fulltest", "wt"))}
     t = (readtext(p) or "").rstrip("\n").split("\n")[-1]
     try:
         last = loads(t) if t else None

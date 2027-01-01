@@ -160,6 +160,33 @@ test('Needs you: a redraw with another count or other failed files takes the fir
   }
 });
 
+// Bug it catches: with the fix of a failed push blocked and the full suite of Push landed under way, the failed row's
+// Push anyway named the failed test of the push before and did not say that the tests of this one did not end.
+test('Needs you: Push anyway on a failed push says what the suite under way found, as the row of that suite does', async () => {
+  const d = full(), data = d.panels.needs.data, repo = data.cards.blocked[0].repo, card = 'c20261219T090000-sample-0';
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  const send = (failed) => {
+    const push = { repo, issue: 0, name: 'Push', since: d.updatedAt, landed: 2 };
+    data.cards.blocked = [{ ...push, card, push: true, fix: { card, state: 'blocked' }, title: '1 test file failed, and the fix is blocked', reason: 'x',
+      failedChecks: ['old.test.sh'], timedOut: false, unpushed: [], landedAt: 'bbb' }];
+    data.cards.pushRuns = failed ? [{ ...push, card: 'push 1', unpushed: [{ sha: 'aaa' }, { sha: 'bbb' }], fullTest: { command: true, running: { how: 'push', counts: { files: { failed } } }, last: null } }] : [];
+    w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+  };
+  const button = (group) => [...w.document.querySelectorAll(`.needs-deck-canvas [data-group="${group}"] .act-row button`)].find((b) => /Push anyway|Click again/.test(b.textContent));
+  send(null);
+  button('pushes').click();
+  assert.equal(button('pushes').textContent, 'Click again: push 2 landed commits with no tests. Failed tests: old.test.sh.');
+  for (const [failed, said] of [[[], 'The tests did not end.'], [['new.test.sh'], 'Failed tests: new.test.sh. The tests did not end.']]) {
+    send(failed);
+    for (const group of ['pushes', 'pushRuns']) {
+      assert.equal(button(group).textContent, 'Push anyway', `${group}: the first click was for other words`);
+      button(group).click();
+      assert.equal(button(group).textContent, `Click again: push 2 landed commits with no tests. ${said}`, group);
+    }
+  }
+  assert.equal(w.posts.length, 0);
+});
+
 test('A refused retry shows the reason without exposing the origin guard’s HTML page', async () => {
   const d = full(), card = d.panels.needs.data.cards.blocked[0];
   for (const [status, type, text, shown] of [
