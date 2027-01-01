@@ -93,10 +93,13 @@ ccout() { grep -qxF -- "$1" "$T/$CASE/run.out" || fail "$2 (no line \"$1\"): $(c
 
 # Bugs: a card waiting on GitHub kept its place under the cap, so no other card built; a card outside the chosen
 # folders ran on GitHub; main moving under the wait gave a second run. The run of #7 ends only once #8 has landed.
-t_ccloop() {
+# It sets no testTimeout: that limit counts the whole of #8's card, so on a busy machine a short one blocks #7 (ccslowwait).
+ccloopsetup() {
   ccsetup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]" '.cap = 1 | .cardChecksPaths = ["apps/desktop/"]'
-  tune '.tunables.testTimeout = 90'
   ccset '.next = {status: "in_progress", conclusion: null}'
+}
+t_ccloop() {
+  ccloopsetup
   echo 'if grep -q "body of 7" "$STUB/brief"; then mkdir -p apps/desktop; echo seven > apps/desktop/x.txt; else echo eight > note.txt; fi' > "$STUB/build"
   echo "$GO" | tee "$STUB/review.1" > "$STUB/review.2"
   G=$STUB sandboxstubs
@@ -109,6 +112,14 @@ t_ccloop() {
     || fail "not one run, of the change of #7: $(cc .runs)"
   [ "$(git -C "$R" show main:apps/desktop/x.txt main:note.txt | paste -sd ' ' -)" = 'seven eight' ] || fail "main does not hold both changes"
   [ -z "$(branches)" ] && [ "$(cc .deleted)" = "[\"conveyor/ci/$c7\"]" ] || fail "the branch of the landed card is left: $(branches) $(cc .deleted)"
+}
+# Bug: ccloop's testTimeout of 90 s ended the run of #7 before a slow machine had landed #8. The clock is the case's: #8
+# lands 720 s after the start, the most that ccloop's own limit gives it (240 s times a load factor of at most 3).
+t_ccslowwait() {
+  ccloopsetup; ccset '.next.updated_at = (1720 | todate)'
+  ccstep apps/desktop/x.txt 'unset EPOCHSECONDS; EPOCHSECONDS=1000
+    sleep() { [ "$EPOCHSECONDS" = 1000 ] || record c8 8 landed ok; EPOCHSECONDS=1720; }; gh_step'
+  ccout go= "#7 did not go on to land after a slow #8"; [ "$(cc .cancelled)" = '[]' ] || fail "the run of #7 was cancelled: $(cc .)"
 }
 
 # Bug: `control stop` in the wait threw the card's work and its run away, so the card after `control resume` started a
