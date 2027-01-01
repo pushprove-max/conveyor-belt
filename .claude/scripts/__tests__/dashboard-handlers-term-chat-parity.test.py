@@ -360,6 +360,23 @@ class TerminalChatParityTests(unittest.TestCase):
         self.assertNotIn('command', codex(script + ' await tools.exec_command({cmd:next});'))
         self.assertNotIn('command', claude({'command': 'npm test'}))
 
+    def test_a_codex_command_joined_from_parts_is_not_shown_as_its_first_part(self):
+        # Bug it catches: Chat shows `research-file --plan` above the Plan card and drops the spec path, because the
+        # first literal of a joined command reads as the whole command. An end check that refuses a comment or the next
+        # property after a whole literal is the opposite bug: it drops a command that is known.
+        def codex(script):
+            ev = ds._term_chat_norm._normalize_codex(_raw([{'type': 'response_item', 'payload': {
+                'type': 'custom_tool_call', 'call_id': 'e1', 'name': 'exec', 'input': script}}]), [])[0]
+            return ev['label'], ev.get('command')
+        for value in ('"research-file --plan " + spec', "'research-file --plan ' /* the spec */ + spec",
+                      '`research-file --plan `.concat(spec)'):
+            with self.subTest(value=value):
+                self.assertEqual(codex(f'await tools.exec_command({{cmd: {value}}});'), ('Script: exec_command', None))
+        for end in ('', ', workdir: "/tmp"', ' // the spec\n', ' /* the spec */, workdir: "/tmp"'):
+            with self.subTest(end=end):
+                self.assertEqual(codex(f'await tools.exec_command({{cmd: "research-file --plan a.md"{end}}});'),
+                                 ('research-file --plan a.md', None))
+
     def test_step_labels_search_agent_steps_unknown_and_remote_script(self):
         # Bug (#4572): search/agent/steps/unknown tools lacked canonical kinds/labels,
         # and remote_script() must bundle all split CLI modules for standalone SSH stdin execution.

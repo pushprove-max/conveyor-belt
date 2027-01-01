@@ -45,16 +45,17 @@ _STEPS_TOOLS = frozenset({'update_steps', 'todowrite', 'update_plan'})
 
 _PATCH_FILE_RE = re.compile(r'^\*\*\* (Update|Add|Delete) File:\s*(.+)$', re.MULTILINE)
 _TOOLS_CALL_RE = re.compile(r'\btools\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+# A JavaScript string literal, then any spaces and comments. Each pattern below also matches the character that ends the
+# value: without it, the first part of `"a " + b` reads as the whole command.
+_JS_LITERAL = (
+    r'(?:"((?:\\.|[^"\\])*)"|\'((?:\\.|[^\'\\])*)\'|`([^`$]*)`)'
+    r'(?:\s|//[^\r\n]*[\r\n]|/\*(?:[^*]|\*(?!/))*\*/)*'
+)
 _EXEC_CMD_OBJ_RE = re.compile(
-    r'tools\.exec_command\s*\(\s*\{[^{}]*\b(?:cmd|command)\s*:\s*'
-    r'(?:"((?:\\.|[^"\\])*)"|\'((?:\\.|[^\'\\])*)\'|`([^`$]*)`)',
+    r'tools\.exec_command\s*\(\s*\{[^{}]*\b(?:cmd|command)\s*:\s*' + _JS_LITERAL + r'[,}]',
     re.DOTALL,
 )
-_EXEC_CMD_STR_RE = re.compile(
-    r'tools\.exec_command\s*\(\s*'
-    r'(?:"((?:\\.|[^"\\])*)"|\'((?:\\.|[^\'\\])*)\'|`([^`$]*)`)\s*[,)]',
-    re.DOTALL,
-)
+_EXEC_CMD_STR_RE = re.compile(r'tools\.exec_command\s*\(\s*' + _JS_LITERAL + r'[,)]', re.DOTALL)
 _CODEX_HDR_RE = re.compile(r'^(?:Script completed\b[^\r\n]*|Wall time(?:\s*:|\b)[^\r\n]*)$', re.IGNORECASE)
 _CODEX_SCRIPT_DONE_RE = re.compile(r'^\s*Script completed\b', re.IGNORECASE)
 _CODEX_OUT_HDR_RE = re.compile(r'^Output:\s*(.*)$', re.IGNORECASE)
