@@ -2,6 +2,8 @@
 """Tests for POST /api/terms/:id/chat/send, /chat/stop, and remote chat mutations."""
 import json
 import os
+import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -516,25 +518,27 @@ class TerminalChatTransportTests(unittest.TestCase):
             self.assertNotIn('could not be answered', r.text)
             self.assertEqual(dh.last_row(dh.L)['answer'], answer)
 
-    def _board_answer(self, who, question, answer, pickers, more=''):
+    def _board_answer(self, who, question, answer, pickers, more='', on_host=False):
         """The Board's answer to the project sample's decision CARD7 with that question, and the keys it sent: session n
         shows the picker n of pickers, (prompt id, question, the session's project), in the pane %n: a terminal Foreman's
         for an id "pick:...", else Claude's as hooks/term-state.sh writes it. The projects "first" and "bare", which names
-        no ledger, are in sample's Foreman group, and "other" is not. more: other rows of the ledger."""
-        rows = [{'id': f'ct-{n}', 'kind': 'foreman', 'repo': p[2], 'agentState': 'waiting', 'chatSupported': True}
+        no ledger, are in sample's Foreman group, and "other" is not. more: other rows of the ledger. on_host: the
+        sessions and the checkouts are on a build host, these at /on-host/<project>, where this machine has no file."""
+        import dashboard_server_term_prompt as tp_mod
+        rows = [{'id': f'host-ct-{n}' if on_host else f'ct-{n}', 'kind': 'foreman', 'repo': p[2], 'agentState': 'waiting', 'chatSupported': True}
                 for n, p in enumerate(pickers, 1)]
         keys = []
+        where = ({'host': 'buildhost', 'ssh': 'user@buildhost', 'main': '/on-host/engine'} if on_host
+                 else {'host': socket.gethostname(), 'main': dh.M})
         dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
-            'host': socket.gethostname(), 'main': dh.M, 'foreman': {'groups': [['first', 'sample', 'bare']]},
-            'records': [*({'repo': r, 'main': dh.M, 'ledger': dh.L} for r in ('first', 'sample', 'other')),
-                        {'repo': 'bare', 'main': BARE}]}))
+            **where, 'foreman': {'groups': [['first', 'sample', 'bare']]},
+            'records': [*({'repo': r, 'main': f'/on-host/{r}' if on_host else dh.M, 'ledger': dh.L}
+                          for r in ('first', 'sample', 'other')),
+                        {'repo': 'bare', 'main': '/on-host/bare' if on_host else BARE}]}))
 
-        def fake_tmux(*args, stdin=None):
-            if args[0] == 'send-keys':
-                keys.append(args[2:])
-            if args[0] != 'display-message':
-                return _ok_tmux('')
-            n = next(n for n, _ in enumerate(pickers, 1) if f'=ct-{n}:' in args)
+        def shown(target):
+            """The pane line and the prompt line of the session that the tmux words of target name."""
+            n = next(n for n, _ in enumerate(pickers, 1) if f'=ct-{n}:' in target)
             pid, asked, _ = pickers[n - 1]
             kind, cli, cmd = ('pick', 'foreman', 'python3') if pid.startswith('pick:') else ('question', 'claude', 'claude')
             pobj = {'id': pid, 'rev': 1, 'kind': kind, 'cli': cli, 'title': 'Card', 'command': '',
@@ -542,7 +546,22 @@ class TerminalChatTransportTests(unittest.TestCase):
                         {'id': '1', 'label': 'Try (Recommended)', 'description': ''}, {'id': '2', 'label': 'Stop', 'description': ''}]}
             pane = self._pane_line(pane=f'%{n}', kind='foreman', command=cmd, **(
                 {'cli': 'claude'} if cli == 'claude' else {'fm_dir': '/tmp/fm', 'fm_cli': 'codex'}))
-            return _ok_tmux(f'{pane}waiting\tquestion\t100\t100\t{cmd}\t1\t{json.dumps(pobj)}\n')
+            return pane, f'waiting\tquestion\t100\t100\t{cmd}\t1\t{json.dumps(pobj)}'
+
+        def fake_tmux(*args, stdin=None):
+            if args[0] == 'send-keys':
+                keys.append(args[2:])
+            return _ok_tmux(''.join(shown(args)) + '\n' if args[0] == 'display-message' else '')
+
+        def fake_host_ssh(argv, timeout, label, *, stdin=None):
+            cmd = argv[-1]
+            if 'display-message' in cmd:
+                pane, prompt = shown(cmd)
+                return _ok_tmux(pane + tp_mod.TERM_CHAT_PROMPT_SEP + json.dumps(
+                    {'pmeta': prompt, 'screen': None, 'now': 105.0, 'kind': 'foreman'}))
+            sent = [tuple(shlex.split(part)[1:]) for part in re.findall(r' send-keys (.*?)(?= && |$)', cmd)]
+            keys.extend(sent)
+            return _ok_tmux('') if sent else _ok_ps('33049 1 33049 33049 Ss+ python3\n')
 
         real_run = subprocess.run
 
@@ -552,7 +571,10 @@ class TerminalChatTransportTests(unittest.TestCase):
         ds._term_chat_io._CHAT_IO_STATES.clear()
         dh.write(dh.L, dh.dec(CARD7, dh.ASKED, question) + more)
         with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_tmux), \
-                mock.patch.object(ds, 'term_list_sessions', return_value=rows), \
+                mock.patch.object(ds, 'term_list_sessions', return_value=[] if on_host else rows), \
+                mock.patch.object(ds._term_host, 'term_host_status_sessions', return_value=(rows if on_host else [], None)), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', side_effect=fake_host_ssh), \
                 mock.patch.object(ds._term_chat_io.subprocess, 'run', side_effect=fake_run):
             return dh.post('/answer', dh.ans(CARD7, answer), who), keys
 
@@ -594,9 +616,51 @@ class TerminalChatTransportTests(unittest.TestCase):
             dh.write(os.path.join(BARE, '.claude', 'metrics', 'decisions.jsonl'), asks(both))
             self._own_picker_alone(jar, both, [('claude-ask-1', 'sample'), (mine, 'sample')], '')
 
-    def _own_picker_alone(self, who, question, pickers, more):
+    def test_board_answer_counts_the_questions_on_the_build_host(self):
+        # Bug: with a build host, the Board looked for a checkout's ledger on this machine, did not find it and took the
+        # card to be the only one that asked: its answer went to the old Claude picker of a card that had asked there.
+        # Bug: a ledger in a folder that the host's user cannot search counted as no ledger, with the same end.
+        _, jar = dh.login()
+        dh.ledgers()
+        host, card = os.path.join(dh.M, 'on-host'), CARD7.removeprefix('blocked-')
+        both, down = f'Should {card} wait for {card}7?', os.path.join(dh.F, 'ssh-down')
+        # stub: dh's ssh, with the host's checkouts at other paths here, so a look at a host path on this machine finds none.
+        dh.write(os.path.join(dh.BIN, 'ssh'), dh.SSH_STUB.replace('"F/', f'"{dh.F}/').replace(
+            'sh -c', f'cmd=${{@: -1}}; cmd=${{cmd//\\/on-host\\/engine/"{dh.ROOT}"}}; set -- "${{cmd//\\/on-host/"{host}"}}"\nsh -c'), 0o755)
+        asked = json.dumps(json.loads(dh.dec(CARD7 + '7', dh.ASKED, both)) | {'answer': 'Closed', 'answeredAt': dh.ASKED}) + '\n'
+        with self.subTest('no other card asked'):
+            self._own_picker_alone(jar, both, [('claude-ask-1', 'sample')], '', on_host=True)
+        for project in ('bare', 'first'):  # a record that names no ledger, and one that names this machine's
+            ledger = os.path.join(host, project, '.claude', 'metrics', 'decisions.jsonl')
+            with self.subTest('asked on the host', project=project):
+                dh.write(ledger, asked)
+                self._own_picker_alone(jar, both, [('claude-ask-1', 'sample'), ('pick:' + CARD7, 'sample')], '', on_host=True)
+                os.remove(ledger)
+
+        def unchecked(why):
+            r, keys = self._board_answer(jar, both, 'Try', [('claude-ask-1', both, 'sample')], on_host=True)
+            self.assertEqual((r.status, keys, dh.last_row(dh.L)['answer']), (200, [], 'Try'), r.text)
+            self.assertIn('could not be answered: ' + why, r.text)
+
+        ledger = os.path.join(host, 'bare', '.claude', 'metrics', 'decisions.jsonl')
+        dh.write(ledger, asked)
+        for folder in (os.path.dirname(ledger), os.path.dirname(os.path.dirname(ledger))):
+            if os.geteuid() == 0:  # root searches every folder
+                break
+            with self.subTest('the folder cannot be searched', folder=folder):
+                os.chmod(folder, 0o600)
+                try:
+                    unchecked(f'cannot look in {folder} for the decision ledger')
+                finally:
+                    os.chmod(folder, 0o700)
+        os.remove(ledger)
+        with self.subTest('the host does not answer'):
+            dh.write(down, '')
+            unchecked('buildhost did not answer')
+
+    def _own_picker_alone(self, who, question, pickers, more, on_host=False):
         """A Board answer Try sends keys to the last picker alone, each picker with that question."""
-        r, keys = self._board_answer(who, question, 'Try', [(pid, question, repo) for pid, repo in pickers], more)
+        r, keys = self._board_answer(who, question, 'Try', [(pid, question, repo) for pid, repo in pickers], more, on_host)
         pane, terminal = f'%{len(pickers)}', pickers[-1][0].startswith('pick:')
         self.assertEqual((r.status, keys), (200, [(pane, '-l', '--', '1')] * terminal + [(pane, 'Enter')]), r.text)
         self.assertNotIn('could not be answered', r.text)

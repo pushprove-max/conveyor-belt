@@ -2029,6 +2029,11 @@ For a question or decision, **Run** sends your text as the answer. Choose **Cust
 Keep your answer on one line. The Board accepts joined emoji and treats tabs and nonbreaking spaces as ordinary spaces.
 For a question, you can type the option number. If you reload the page, the Board shows your unfinished decision answer.
 
+When you answer a blocked card's question, the Board also answers the open Claude picker that asks it. The picker stays
+open if a different card of the same Foreman group asked the same question, now or before. It also stays open if the
+Board cannot read the questions of the other cards, for example when the build host does not answer. The Board then
+saves your answer and shows the reason. Give your answer in the picker too.
+
 When you record a decision with `decision.sh add`, use 1 to 500 printable characters on one line for the default
 answer and each option. If an answer breaks a limit, the command names the limit and leaves the decision out of the ledger.
 If a Claude picker recommends an answer that breaks a limit, the Board shows `none` as the default. You can type your answer.
