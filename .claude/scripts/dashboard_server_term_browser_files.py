@@ -158,9 +158,8 @@ def _fetch_local_downloads(port, timeout=3.0):
 def read_local_download(session_id, dl_id, *, resolver=None, fetcher=None, max_bytes=TERM_BROWSER_DL_LOCAL_MAX_BYTES):
     """Resolve and read a completed local browser download; returns (filename, bytes)."""
     refuse = _term_grants._term_refuse
-    res_fn = resolver or _term_browser.resolve_local_browser
     fetch_fn = fetcher or _fetch_local_downloads
-    info = res_fn(session_id)
+    info = resolver(session_id) if resolver else _term_browser.resolve_local_browser(session_id, require_current=False)
     if not info or not info.get('port'):
         raise refuse('No virtual browser reservation for this session.', 404, 'browser-not-reserved')
     try:

@@ -440,8 +440,7 @@ class TermBrowserWsTests(unittest.TestCase):
         # the server must deliver the reason in WS close frame 1011 without logging an ok close audit.
         import subprocess
         audits = []
-        with mock.patch.object(ds._term_browser, '_daemon_healthy', return_value=False), \
-                mock.patch.object(ds._term_browser, '_ensure_local_daemon_detail', return_value=(None, 'Python 3.9+ missing')):
+        with mock.patch.object(ds._term_browser, '_ensure_local_daemon_detail', return_value=(None, 'Python 3.9+ missing')):
             info, err = ds._term_browser.reserve_local_browser_detail(self.sid, 'my-repo', '/tmp/t.sock')
         self.assertIsNone(info)
         self.assertEqual(err, 'Python 3.9+ missing')

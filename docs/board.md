@@ -403,6 +403,9 @@ for that session and starts the browser service if it is not running. On a remot
 runs on that build host over an isolated `ssh -T` relay that never shares the terminal poll connection and never falls
 back to a local browser. If the relay drops or the Board restarts, the relay reconnects without closing remote Chromium.
 
+After a browser service update, the next use of **Browser** restarts the service on the machine that runs it.
+Open views reconnect to the same pages. If the service cannot start, the dock shows the reason.
+
 - Select **Browser** to open the dock. On a wide screen, drag the divider to resize it. Select **Full size**
   to fill the pane or **Restore size** to return to the dock. **Back to the terminal** and **Hide the browser**
   both hide the dock. Hiding the dock or switching terminal tabs pauses the live view.

@@ -3,13 +3,11 @@
 # remote conveyor-term sessions (never discovers or launches Chromium).
 import base64
 import http.client
-import json
 import os
 import shlex
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import dashboard_server_auth as _auth
@@ -18,16 +16,11 @@ import dashboard_server_term_create as _term_create
 import dashboard_server_term_host as _term_host
 import dashboard_term_state as _state
 
-_API_HEADER = 'X-Conveyor-Browser'
-_API_VALUE = '1'
-_CONNECT_TIMEOUT = 3.0
-_START_TIMEOUT = 5.0
 _ROOT = os.path.dirname(os.path.dirname(_base.HERE))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 from conveyor.browser import browserd as _cb_browserd
-from conveyor.browser import cli as _cb_cli
-from conveyor.browser import launch as _cb_launch
+from conveyor.browser import relay as _cb_relay
 from conveyor.browser import slots as _cb_slots
 
 _BROWSE_DAEMON = os.path.join(_ROOT, 'conveyor', 'browser', 'browserd.py')
@@ -68,99 +61,16 @@ def _find_python39():
     return None
 
 
-def _unix_request(sock_path, method, path, payload=None, timeout=_CONNECT_TIMEOUT):
-    if not _cb_slots.check_private_socket(Path(sock_path)):
-        raise FileNotFoundError(sock_path)
-    conn = _cb_cli.UnixHTTPConnection(str(sock_path), timeout=timeout)
-    try:
-        headers = {_API_HEADER: _API_VALUE}
-        body = None
-        if payload is not None:
-            body = json.dumps(payload).encode('utf-8')
-            headers['Content-Type'] = 'application/json'
-        conn.request(method, path, body=body, headers=headers)
-        resp = conn.getresponse()
-        raw = resp.read()
-        data = json.loads(raw.decode('utf-8')) if raw else {}
-        return resp.status, data if isinstance(data, dict) else {}
-    finally:
-        conn.close()
-
-
-def _daemon_healthy(sock_path):
-    try:
-        if not _cb_slots.check_private_socket(Path(sock_path)):
-            return False
-        status, data = _unix_request(sock_path, 'GET', '/health', timeout=1.5)
-        return status == 200 and bool(data.get('ok'))
-    except (OSError, ValueError, http.client.HTTPException):
-        return False
-
-
 def _ensure_local_daemon_detail(sock_path=None, *, daemon_script=None, popen=subprocess.Popen, scope_check=None):
-    env = dict(os.environ)
-    sock = sock_path or browser_control_socket(env)
-    rt_dir = os.path.dirname(sock) if sock_path else browser_runtime_dir(env)
-    if _daemon_healthy(sock):
-        return sock, ''
-    script = daemon_script or _BROWSE_DAEMON
-    if not os.path.isfile(script):
-        err = f'browser daemon script not found: {script}'
-        print(f'dashboard: {err}', file=sys.stderr, flush=True)
-        return None, err
-    py = _find_python39()
-    if not py:
-        err = 'browser daemon needs Python 3.9 or later on PATH'
-        print(f'dashboard: {err}', file=sys.stderr, flush=True)
-        return None, err
-    if len(os.fsencode(sock)) > _cb_slots.MAX_SOCKET_BYTES:
-        err = f'browser daemon socket path exceeds {_cb_slots.MAX_SOCKET_BYTES} bytes: {sock}'
-        print(f'dashboard: {err}', file=sys.stderr, flush=True)
-        return None, err
+    sock = sock_path or browser_control_socket()
     try:
-        _cb_slots.ensure_private_dir(Path(rt_dir))
-        _cb_slots.check_private_socket(Path(sock))
-    except OSError as exc:
-        err = f'unsafe browser runtime path {rt_dir}: {exc}'
+        _cb_relay.ensure_daemon(Path(sock), script=Path(daemon_script or _BROWSE_DAEMON),
+                                python=_find_python39, popen=popen, scope_check=scope_check)
+    except (OSError, RuntimeError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
+        err = _cb_relay.SERVICE_ERROR + str(exc)
         print(f'dashboard: {err}', file=sys.stderr, flush=True)
         return None, err
-    cmd = [py, '-B', script, '--runtime-dir', rt_dir]
-    profiles = (env.get('CB_BROWSER_PROFILES_DIR') or '').strip()
-    if profiles:
-        cmd.extend(['--profiles-dir', profiles])
-    if not (env.get('CB_BROWSER_STATE_DIR') or '').strip():
-        cmd, _ = _cb_launch.wrap_linux_scope(
-            cmd,
-            system='Linux' if sys.platform == 'linux' else 'Other',
-            scope_check=scope_check,
-        )
-    log_path = os.path.join(rt_dir, 'browserd.log')
-    try:
-        fd = _cb_slots.open_private_log(Path(log_path))
-        try:
-            popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=fd,
-                env=env,
-                start_new_session=True,
-                close_fds=True,
-            )
-        finally:
-            os.close(fd)
-    except (OSError, subprocess.SubprocessError) as exc:
-        err = f'could not start browser daemon: {exc}'
-        print(f'dashboard: {err}', file=sys.stderr, flush=True)
-        return None, err
-    deadline = time.monotonic() + _START_TIMEOUT
-    while time.monotonic() < deadline:
-        if _daemon_healthy(sock):
-            return sock, ''
-        time.sleep(0.05)
-    err = f'browser daemon did not become ready at {sock} (see {log_path})'
-    print(f'dashboard: {err}', file=sys.stderr, flush=True)
-    return None, err
+    return sock, ''
 
 
 def _ensure_local_daemon(sock_path=None, *, daemon_script=None, popen=subprocess.Popen, scope_check=None):
@@ -172,14 +82,12 @@ def _ensure_local_daemon(sock_path=None, *, daemon_script=None, popen=subprocess
 
 def reserve_local_browser_detail(session_id, repo, tmux_socket='', *, sock_path=None):
     """Reserve a fixed loopback browser endpoint on this host; returns (status_dict, '') or (None, reason)."""
-    sock = sock_path or browser_control_socket()
-    if not _daemon_healthy(sock):
-        sock, err = _ensure_local_daemon_detail(sock)
-        if not sock:
-            return None, err
+    sock, err = _ensure_local_daemon_detail(sock_path)
+    if not sock:
+        return None, err
     try:
-        status, data = _unix_request(
-            sock, 'POST', '/reserve',
+        status, data = _cb_relay._unix_req(
+            Path(sock), 'POST', '/reserve',
             {'sessionId': session_id, 'repo': repo or 'default', 'tmuxSocket': tmux_socket or ''},
         )
     except (OSError, ValueError, http.client.HTTPException) as exc:
@@ -202,18 +110,20 @@ def reserve_local_browser(session_id, repo, tmux_socket='', *, sock_path=None):
     return valid_browser_url(data.get('cdpUrl')) if data else None
 
 
-def resolve_local_browser(session_id, *, sock_path=None):
-    """Resolve the local browser reservation status dict for session_id, or None when absent."""
+def resolve_local_browser(session_id, *, sock_path=None, require_current=True):
+    """Resolve a reservation, requiring current service code for a new view."""
     sock = sock_path or browser_control_socket()
     try:
         if not _cb_slots.check_private_socket(Path(sock)):
             return None
+        if require_current and _cb_relay._health(Path(sock)) != _cb_slots.service_digest(Path(_BROWSE_DAEMON).resolve().parent):
+            return None
         from urllib.parse import quote
-        status, data = _unix_request(sock, 'GET', f'/resolve?sessionId={quote(session_id, safe="")}')
+        status, data = _cb_relay._unix_req(Path(sock), 'GET', f'/resolve?sessionId={quote(session_id, safe="")}')
         if status == 200 and isinstance(data, dict) and data.get('port'):
             return data
         return None
-    except (OSError, ValueError, http.client.HTTPException) as exc:
+    except (OSError, RuntimeError, ValueError, http.client.HTTPException) as exc:
         print(f'dashboard: browser resolve failed for {session_id}: {exc}', file=sys.stderr, flush=True)
         return None
 
@@ -224,7 +134,7 @@ def release_local_browser(session_id, *, sock_path=None):
     try:
         if not _cb_slots.check_private_socket(Path(sock)):
             return False
-        status, _ = _unix_request(sock, 'POST', '/release', {'sessionId': session_id})
+        status, _ = _cb_relay._unix_req(Path(sock), 'POST', '/release', {'sessionId': session_id})
         return status == 200
     except (OSError, ValueError, http.client.HTTPException) as exc:
         print(f'dashboard: browser release warning for {session_id}: {exc}', file=sys.stderr, flush=True)
@@ -233,15 +143,14 @@ def release_local_browser(session_id, *, sock_path=None):
 
 _REMOTE_BROWSER_PY = """
 import base64
-import http.client, json, os, socket, stat, subprocess, sys, time
+import http.client, json, os, socket, stat, sys
 from pathlib import Path
 op, script, sid, repo, tmux_sock = sys.argv[1:6]
 if script:
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(script))))
     if root not in sys.path:
         sys.path.insert(0, root)
-    from conveyor.browser import browserd, cli, launch, slots
-    state_dir = browserd.default_runtime_dir()
+    from conveyor.browser import browserd, cli, relay, slots
     sock_path = browserd.default_control_socket()
     max_bytes = slots.MAX_SOCKET_BYTES
     def check_sock():
@@ -298,14 +207,7 @@ def req(method, path, payload=None, timeout=3.0):
         return r.status, (json.loads(raw.decode('utf-8')) if raw else {})
     finally:
         c.close()
-def healthy():
-    try:
-        if not check_sock():
-            return False
-        st, data = req('GET', '/health', timeout=1.5)
-        return st == 200 and bool(data.get('ok'))
-    except Exception:
-        return False
+
 if op == 'release':
     try:
         if check_sock():
@@ -316,36 +218,10 @@ if op == 'release':
 if len(os.fsencode(str(sock_path))) > max_bytes:
     print(f'browserd socket path exceeds {max_bytes} bytes: {sock_path}', file=sys.stderr)
     sys.exit(1)
-if not healthy():
-    if not os.path.isfile(script):
-        sys.exit(0)
-    try:
-        slots.ensure_private_dir(state_dir)
-        check_sock()
-    except OSError as exc:
-        print(f'browserd unsafe runtime path {state_dir}: {exc}', file=sys.stderr)
-        sys.exit(1)
-    cmd = [sys.executable, '-B', script, '--runtime-dir', str(state_dir)]
-    prof = (os.environ.get('CB_BROWSER_PROFILES_DIR') or '').strip()
-    if prof:
-        cmd.extend(['--profiles-dir', prof])
-    if not (os.environ.get('CB_BROWSER_STATE_DIR') or '').strip():
-        cmd, _ = launch.wrap_linux_scope(cmd)
-    log_path = state_dir / 'browserd.log'
-    fd = slots.open_private_log(log_path)
-    try:
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fd,
-                         start_new_session=True, close_fds=True)
-    finally:
-        os.close(fd)
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline:
-        if healthy():
-            break
-        time.sleep(0.05)
-    else:
-        print(f'browserd did not become ready at {sock_path}', file=sys.stderr)
-        sys.exit(1)
+try:
+    relay.ensure_daemon(sock_path, script=Path(script))
+except (OSError, RuntimeError, ValueError, http.client.HTTPException) as exc:
+    sys.exit(relay.SERVICE_ERROR + str(exc))
 st, data = req('POST', '/reserve', {'sessionId': sid, 'repo': repo, 'tmuxSocket': tmux_sock})
 url = str(data.get('cdpUrl') or '').strip()
 if st != 200 or not url:

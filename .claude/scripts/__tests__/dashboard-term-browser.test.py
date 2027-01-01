@@ -137,7 +137,9 @@ class _DaemonHarness:
         )
 
     def restart_daemon(self) -> None:
+        from term_browser_lifecycle_helpers import verify_service_update
         self.call_async(self.daemon.stop(close_browsers=False))
+        verify_service_update(self, ROOT, cdp, cli)
         self.daemon = self._make_daemon()
         self.call_async(self.daemon.start())
 
@@ -811,7 +813,8 @@ class ActionsCLIScreencastTest(unittest.TestCase):
         self.assertIn('/srv/engine', rscript)
         self.assertIn('/opt/homebrew/bin:/usr/local/bin', rscript)
         self.assertIn('MAX_SOCKET_BYTES', rscript)
-        self.assertIn('wrap_linux_scope', rscript)
+        # Only the generated shell shows whether SSH delegates to the same scoped launcher.
+        self.assertIn('relay.ensure_daemon', rscript)
         self.assertNotIn('CONVEYOR_TERM_SOCKET', rscript)
 
         # E1: symlink runtime dir, loose-mode dir, non-socket entry, and symlink browserd.log are rejected.
@@ -898,16 +901,15 @@ class ActionsCLIScreencastTest(unittest.TestCase):
             env_clean = {k: v for k, v in os.environ.items() if k != 'CB_BROWSER_STATE_DIR'}
             env_clean['XDG_RUNTIME_DIR'] = td
             with mock.patch.dict(os.environ, env_clean, clear=True), \
-                    mock.patch.object(tb, '_daemon_healthy', side_effect=[False, False, True]), \
+                    mock.patch.object(tb._cb_relay, '_health', side_effect=[None, h.daemon.digest]), \
                     mock.patch.object(tb, '_find_python39', return_value=sys.executable), \
                     mock.patch.object(tb.sys, 'platform', 'linux'):
-                got = tb._ensure_local_daemon(sock, daemon_script=__file__, popen=fake_popen, scope_check=lambda: True)
+                got = tb._ensure_local_daemon(sock, popen=fake_popen, scope_check=lambda: True)
             self.assertEqual(got, sock)
             self.assertTrue(captured['kw'].get('start_new_session'))
             self.assertEqual(captured['cmd'][:4], ['systemd-run', '--user', '--scope', '--quiet'])
             captured.clear()
-            with mock.patch.object(tb, '_daemon_healthy', return_value=False):
-                self.assertIsNone(tb._ensure_local_daemon('/tmp/' + 'x' * 110 + '/browserd.sock', popen=fake_popen))
+            self.assertIsNone(tb._ensure_local_daemon('/tmp/' + 'x' * 110 + '/browserd.sock', popen=fake_popen))
             self.assertEqual(captured, {})
 
     def test_term_run_browser_lifecycle_direct_child_and_cleanup(self):
