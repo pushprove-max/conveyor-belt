@@ -153,7 +153,6 @@ class AntigravityUsage(unittest.TestCase):
                     mock.patch.object(limit._requests, "codex", return_value={"readAt": None, "usedPct": None, "resetsAt": None}), \
                     mock.patch.object(limit._requests, "codex_subscription", return_value=False), \
                     mock.patch.object(limit._requests, "codex_history", return_value=[]), \
-                    mock.patch.object(limit._requests, "outside_cost", return_value={"Foreman": {}}), \
                     redirect_stdout(out):
                 rc = limit.build("not-measured", str(Path(tmp, "missing")), MIDWEEK_NOW, tmp, tmp)
             self.assertEqual(rc, 0)
@@ -184,7 +183,6 @@ class AntigravityUsage(unittest.TestCase):
                     mock.patch.object(limit._requests, "codex", return_value={"readAt": None, "usedPct": None, "resetsAt": None}), \
                     mock.patch.object(limit._requests, "codex_subscription", return_value=False), \
                     mock.patch.object(limit._requests, "codex_history", return_value=[]), \
-                    mock.patch.object(limit._requests, "outside_cost", return_value={"Foreman": {}}), \
                     redirect_stdout(out):
                 rc = limit.build("not-measured", str(Path(tmp, "missing")), MIDWEEK_NOW, str(project_cache), tmp)
                 self.assertEqual(rc, 0)

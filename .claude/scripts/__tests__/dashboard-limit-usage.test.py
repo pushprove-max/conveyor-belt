@@ -305,7 +305,7 @@ class RequestCacheAndRows(unittest.TestCase):
                     child.return_value = json.dumps(event).encode()
                     step._run(driver, [], "prompt")
                     driver.cli, driver.model = "antigravity", "gemini-4-neon"
-            row = limit._requests.outside_cost([], {}, tmp, 0, time.time(), holders, None)["Foreman"]
+            row = limit.outside_cost([], {}, tmp, 0, time.time(), holders, None)["Foreman"]
             self.assertEqual(row["tokens"], 185)
             self.assertAlmostEqual(row["usd"], 0.2 + limit.price([0, "gemini-4-neon", 170, 0, 0, 30, 5]))
 
