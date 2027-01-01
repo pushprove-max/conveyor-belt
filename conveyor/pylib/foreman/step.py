@@ -194,7 +194,9 @@ jq -Rcen --arg m "$3" --arg e '' --argjson s 0 --argjson agyb "$base" "$reader"'
 
 def _run(driver, argv, prompt, image=None):
     env = client.profile(getattr(driver, "cli", None))
-    with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
+    # Codex records this folder in its rollout. The mark in the name tells Chat which Foreman the rollout belongs to
+    # (_codex_foreman_rollout() in dashboard_server_term_chat_norm.py).
+    with tempfile.TemporaryDirectory(prefix=common_claim.terminal_sid + ".", dir=client.scratch_root()) as cwd:
         # Only the engine driver can inspect the effective native policy, before any prompt.
         inspect = getattr(driver, "inspect", None)
         if not callable(inspect):

@@ -3,9 +3,14 @@
 # prompt inspection/consume, and transactional send/stop/reply over isolated SSH.
 import json
 import shlex
+import threading
+from concurrent.futures import Future
 
 import dashboard_term_chat_box as _box
 from dashboard_term_state import _AGENTS, TERM_PANE_PS_ARGV
+
+_OPENS_LOCK = threading.Lock()
+_OPENS = {}  # (session id, tail) -> the Future of the Chat open that runs now
 
 _PROMPT_NEED_SCR_PY = (
     'import sys;p=sys.argv[1].split("\\t");m=sys.argv[2].split("\\t");'
@@ -62,7 +67,33 @@ def _remote_prompt_capture_snippet(q_sock, q_target, prompt_fmt):
 
 
 def term_host_capture_chat(session_id, *, cursor=None, tail=False, before=None):
-    """Read normalized chat transcript and active pane prompt from a remote session in one isolated SSH call."""
+    """Read normalized chat transcript and active pane prompt from a remote session in one isolated SSH call.
+
+    An open (no cursor) that comes while the same open runs makes no call of its own: it gets that one's page or its
+    error. So the build host does not search a Codex Foreman's rollout twice, however long the first takes."""
+    if cursor is not None or before is not None:
+        return _capture_chat(session_id, cursor=cursor, tail=tail, before=before)
+    key = (session_id, bool(tail))
+    with _OPENS_LOCK:
+        read = _OPENS.get(key)
+        mine = read is None
+        if mine:
+            read = _OPENS[key] = Future()
+    if not mine:
+        return read.result()
+    try:
+        page = _capture_chat(session_id, tail=tail)
+        read.set_result(page)
+        return page
+    except BaseException as exc:
+        read.set_exception(exc)
+        raise
+    finally:
+        with _OPENS_LOCK:
+            del _OPENS[key]
+
+
+def _capture_chat(session_id, *, cursor=None, tail=False, before=None):
     import dashboard_server_term_chat as _term_chat
     import dashboard_server_term_chat_io as _io
     import dashboard_server_term_chat_norm as _term_chat_norm

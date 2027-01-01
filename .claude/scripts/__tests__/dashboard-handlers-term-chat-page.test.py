@@ -14,57 +14,11 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import ds
-
-
-def _jsonl(records):
-    return ''.join(json.dumps(r) + '\n' for r in records)
+from term_chat_page_helpers import _jsonl, _make_opencode_db, _opencode_answer, _running
 
 
 def _ok_tmux(stdout):
     return subprocess.CompletedProcess(['tmux'], 0, stdout, '')
-
-
-def _make_opencode_db(db_path, session_id, count, *, pad=''):
-    with closing(sqlite3.connect(db_path)) as db:
-        db.executescript(
-            'CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT, seq INTEGER, type TEXT, time_updated INTEGER);'
-            'CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, call_id TEXT, '
-            'time_updated INTEGER, data TEXT, PRIMARY KEY (session_id, message_id, ordinal));'
-        )
-        for i in range(count):
-            mid = f'm{i:04d}'
-            role = 'user' if i % 2 == 0 else 'assistant'
-            db.execute(
-                'INSERT INTO session_message VALUES (?, ?, ?, ?, ?)',
-                (mid, session_id, i, role, 1000 + i),
-            )
-            db.execute(
-                'INSERT INTO session_part VALUES (?, ?, ?, ?, ?, ?, ?)',
-                (mid, session_id, 0, 'text', None, 1000 + i, json.dumps({'text': f'ev-{i}{pad}'})),
-            )
-        db.commit()
-
-
-def _opencode_answer(db_path, session_id, seq, model, variant):
-    with closing(sqlite3.connect(db_path)) as db:
-        if not any(col[1] == 'data' for col in db.execute('PRAGMA table_info(session_message)')):
-            db.execute('ALTER TABLE session_message ADD COLUMN data TEXT')
-        db.execute('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)', (
-            f'{session_id}-{seq}', session_id, seq, 'assistant', 1000 + seq,
-            json.dumps({'model': {'id': model, 'providerID': 'openrouter', 'variant': variant}, 'content': []})))
-        db.commit()
-
-
-def _running(page):
-    return page.get('model'), page.get('effort')
-
-
-def _codex_turn(model, effort):
-    return {'type': 'turn_context', 'payload': {'model': model, 'effort': effort}}
-
-
-# A long turn: more records than the first window of the search back.
-_CODEX_TALK = [{'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': f'x{i}'}} for i in range(700)]
 
 
 class TerminalChatPagingTests(unittest.TestCase):
@@ -237,36 +191,6 @@ class TerminalChatPagingTests(unittest.TestCase):
                 f.write(json.dumps(dict(answer, uuid='new')) + '\n')
             self.assertEqual(running(tail=True), ('claude-opus-5-6', 'medium'))
 
-    def _foreman_env(self, name, cli, native):
-        fdir = self.tmp / name
-        fdir.mkdir()
-        mark = f'fm-{cli}-1'
-        (fdir / 'turns.jsonl').write_text(_jsonl([
-            {'seq': 1, 'kind': 'owner', 'turn': 1, 'mark': mark, 'data': {'text': 'hi'}}]), encoding='utf-8')
-        (fdir / 'client.json').write_text(json.dumps(
-            {'mark': mark, 'cli': cli, 'nativeId': native, 'root': '/tmp/repo'}), encoding='utf-8')
-        meta = {'paneId': '%5', 'kind': 'foreman', 'cli': cli, 'agentSessionId': mark,
-                'foremanDir': str(fdir), 'foremanCli': cli, 'foremanSession': mark}
-        memory = mock.patch.dict(ds._term_chat_norm._CODEX_FOREMAN_RUNNING, clear=True)
-        memory.start()
-        self.addCleanup(memory.stop)
-
-        def read(**kw):
-            return ds._term_chat.read_chat_from_meta('ct-f', dict(meta, **kw.pop('meta', {})), foreman_roots=[str(fdir)], **kw)
-        return fdir, read
-
-    def _codex_rollout(self, fdir, sid, recs, **head):
-        path = fdir / f'clients/codex/.codex/sessions/2026/12/31/rollout-2026-12-31T23-51-06-{sid}.jsonl'
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(_jsonl([{'type': 'session_meta', 'payload': {'id': sid, **head}}, *recs]), encoding='utf-8')
-        return path
-
-    def _far_codex(self, fdir, opts_json):
-        """The bundle's answer in a new process, as on a build host: stdout of the real script with the SSH call left out."""
-        pane_line = f'%5\tforeman\trepo\tcodex\tfm-codex-1\t\t{fdir}\tcodex\tfm-codex-1\t/tmp\t0'
-        return subprocess.run([sys.executable, '-IS', '-', pane_line, opts_json], input=ds._term_chat_norm.remote_script(),
-                              capture_output=True, text=True, check=True).stdout
-
     def _check_running(self, cli, rel, recs, first, changes):
         root = self.tmp / f'run-{cli}'
         path = root / rel
@@ -343,106 +267,6 @@ class TerminalChatPagingTests(unittest.TestCase):
         # The variant shows as OpenCode recorded it, "default" too.
         _opencode_answer(db_path, 'ses-a', 10000, 'big-pickle', 'default')
         self.assertEqual(_running(read(cursor=page['cursor'])), ('big-pickle', 'default'))
-
-    def test_opencode_foreman_running_model_comes_only_from_its_own_conversation(self):
-        # Bug (#4761): a read of the newest answer in the database would show the model of another conversation.
-        fdir, read = self._foreman_env('fm-oc', 'opencode', 'ses_own')
-        db_path = fdir / 'clients/opencode/data/opencode/opencode.db'
-        db_path.parent.mkdir(parents=True)
-        _make_opencode_db(db_path, 'ses_own', 0)
-        _opencode_answer(db_path, 'ses_other', 2, 'other/model-9', 'max')
-        page = read(tail=True)
-        self.assertEqual(_running(page), (None, None))
-        _opencode_answer(db_path, 'ses_own', 1, 'own/model-1', 'low')
-        page = read(cursor=page['cursor'])
-        self.assertEqual(_running(page), ('own/model-1', 'low'))
-        _opencode_answer(db_path, 'ses_own', 3, 'own/model-2', 'high')
-        _opencode_answer(db_path, 'ses_other', 4, 'other/model-9', 'max')
-        self.assertEqual(_running(read(cursor=page['cursor'])), ('own/model-2', 'high'))
-        # client.json of another pane's Foreman names a conversation this pane may not read.
-        self.assertEqual(_running(read(tail=True, meta={'foremanSession': 'fm-opencode-2'})), (None, None))
-
-    def test_codex_foreman_opened_late_in_a_long_turn_recovers_the_effort_once(self):
-        # Bug (#4761): the latest turn_context was outside the tail window, so Chat showed no effort for the whole turn.
-        sid = '01a2cf96-5a0c-7b80-9f5b-e8213dbfbee4'
-        fdir, read = self._foreman_env('fm-cx', 'codex', sid)
-        turn, talk = _codex_turn, _CODEX_TALK
-        path = self._codex_rollout(fdir, sid, [turn('gpt-6.1-sol', 'low'), turn('gpt-6.2-sol', 'medium'), *talk])
-
-        def append(*recs):
-            with open(path, 'a', encoding='utf-8') as f:
-                f.write(_jsonl(recs))
-
-        norm = ds._term_chat_norm
-        with mock.patch.object(norm, '_read_jsonl_lines_before', wraps=norm._read_jsonl_lines_before) as back:
-            page = read(tail=True)
-            self.assertEqual(_running(page), ('gpt-6.2-sol', 'medium'))
-            self.assertGreater(back.call_count, 1, 'the turn_context must be outside the first window')
-            # An unchanged file is not read again: a second open gets the pair from memory, a poll has no news.
-            back.reset_mock()
-            self.assertEqual(_running(read(tail=True)), ('gpt-6.2-sol', 'medium'))
-            self.assertEqual(_running(read(cursor=page['cursor'])), (None, None))
-            self.assertEqual(back.call_count, 0)
-            # The turn goes on: only the new part is read, not the 700 records before it.
-            append(talk[0])
-            page = read(cursor=page['cursor'])
-            self.assertEqual((_running(page), back.call_count), (('gpt-6.2-sol', 'medium'), 1))
-        append(turn('gpt-6.3-astra', 'high'), talk[0])
-        self.assertEqual(_running(read(cursor=page['cursor'])), ('gpt-6.3-astra', 'high'))
-
-        # A build host answers in a new process: after a restart of the Board, the cursor alone carries what was read.
-        def far(**opts):
-            return json.loads(self._far_codex(fdir, json.dumps({'sessionId': 'host-ct-f', 'foremanRoots': [str(fdir)], **opts})))
-
-        append(*talk)
-        page = far(tail=True)
-        self.assertEqual(_running(page), ('gpt-6.3-astra', 'high'))
-        append(talk[0])
-        page = far(cursor=page['cursor'])
-        self.assertEqual((_running(page), page['reset']), ((None, None), False))
-        append(turn('gpt-6.2-sol', 'low'))
-        self.assertEqual(_running(far(cursor=page['cursor'])), ('gpt-6.2-sol', 'low'))
-
-    def test_codex_foreman_first_long_turn_shows_its_own_model_before_the_id_is_saved(self):
-        # Bug (#4761): client.json gets the conversation ID only when the first step ends, so Chat showed nothing until then.
-        fdir, read = self._foreman_env('fm-first', 'codex', None)
-        os.utime(fdir / 'client.json', (1_700_000_000, 1_700_000_000))  # 2023-11-14T22:13:20Z
-        # Another conversation that is still written after the save, as at a takeover, is not this pane's.
-        self._codex_rollout(fdir, '01a2cf96-0000-7b80-9f5b-e8213dbfbee4', [_codex_turn('other-9', 'max')],
-                            timestamp='2023-11-14T22:13:19.000Z')
-        self.assertEqual(_running(read(tail=True)), (None, None))
-        sid = '01a2cf96-5a0c-7b80-9f5b-e8213dbfbee4'
-        self._codex_rollout(fdir, sid, [_codex_turn('gpt-6.2-sol', 'medium'), *_CODEX_TALK], timestamp='2023-11-14T22:13:27.000Z')
-        self.assertEqual(_running(read(tail=True)), ('gpt-6.2-sol', 'medium'))
-
-    def test_build_host_codex_foreman_reopened_does_not_search_an_unchanged_rollout_again(self):
-        # Bug (#4761): each SSH read is a new process with no memory, so each reload of the Board searched back again.
-        sid = '01a2cf96-5a0c-7b80-9f5b-e8213dbfbee4'
-        fdir, _ = self._foreman_env('fm-far', 'codex', sid)
-        path = self._codex_rollout(fdir, sid, [_codex_turn('gpt-6.2-sol', 'medium'), *_CODEX_TALK])
-        trailer = json.dumps({'pmeta': 'idle\t\t100\t100\tcodex\t0\t', 'screen': None, 'now': 105, 'kind': 'foreman'})
-
-        def ssh(argv, *_args, **_kw):
-            opts_json = next(a for a in shlex.split(argv[-1]) if a.startswith('{"sessionId"'))
-            return subprocess.CompletedProcess(argv, 0, self._far_codex(fdir, opts_json) + '\n\x1e\n' + trailer, '')
-
-        host = ds._term_host
-        with mock.patch.object(host, '_term_require_remote_host', return_value=('box', 'ops@box.example.com', '', {})), \
-                mock.patch.object(host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
-                mock.patch.object(ds._term_chat, '_allowed_foreman_roots', return_value=[str(fdir)]), \
-                mock.patch.object(host, '_term_run_isolated_ssh', side_effect=ssh):
-            self.assertEqual(_running(host.term_host_capture_chat('host-ct-f', tail=True)), ('gpt-6.2-sol', 'medium'))
-            # Another model of the same length, with the size and time of the file kept: only a second search can see it.
-            st = os.stat(path)
-            with open(path, 'r+b') as f:
-                raw = f.read().replace(b'gpt-6.2-sol', b'gpt-9.9-sol')
-                f.seek(0)
-                f.write(raw)
-            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
-            self.assertEqual(_running(host.term_host_capture_chat('host-ct-f', tail=True)), ('gpt-6.2-sol', 'medium'))
-            with open(path, 'a', encoding='utf-8') as f:
-                f.write(_jsonl([_codex_turn('gpt-6.3-astra', 'high')]))
-            self.assertEqual(_running(host.term_host_capture_chat('host-ct-f', tail=True)), ('gpt-6.3-astra', 'high'))
 
     def test_single_line_multi_event_before_skip_accumulates_without_gaps_or_dups(self):
         # Bug (#4552 D1): cutting mid-line across a 500-event assistant record must track skip offset cleanly.

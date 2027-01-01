@@ -397,6 +397,10 @@ def _read_foreman_file_rows(path, allowed_roots):
     return rows
 
 
+def _foreman_mark(meta):
+    return meta.get('foremanSession') or meta.get('agentSessionId')
+
+
 def _foreman_native_id(foreman_dir, allowed_roots, meta, cli):
     """The CLI's conversation that client.json names for the mark of this pane, and when the file was saved. The
     conversation is None before its first step ends, and both are None when the file is not of this pane."""
@@ -410,7 +414,7 @@ def _foreman_native_id(foreman_dir, allowed_roots, meta, cli):
             client = json.loads(f.read().decode('utf-8'))
         except ValueError as exc:
             raise ValueError(f'cannot read the Foreman conversation from {path}: {exc}') from exc
-    mark = meta.get('foremanSession') or meta.get('agentSessionId')
+    mark = _foreman_mark(meta)
     if not isinstance(client, dict) or not mark or (client.get('mark'), client.get('cli')) != (mark, cli):
         return None, None
     native = client.get('nativeId')
@@ -449,19 +453,54 @@ def codex_running_entry(session_id):
     return _CODEX_FOREMAN_RUNNING.get(session_id)
 
 
-def _codex_foreman_running(foreman_dir, allowed_roots, native, saved, session_id, seen):
-    """Return the rollout's [inode, size, mtime] and its running model and effort, {} when `seen` has no news.
+def _refused_mark(sids):
+    """The count and digest of the newest rollouts, all refused: a cursor has no room for every ID
+    (TERM_CHAT_CURSOR_RE)."""
+    return [len(sids), hashlib.sha256('\n'.join(sids).encode('utf-8')).hexdigest()[:16]]
 
-    `seen` is that list from the page's cursor. With no `native` yet (the first step still runs), the rollout is the
-    newest one, and only when its conversation started after client.json was `saved`: an older one is not this pane's."""
-    sessions = Path(foreman_dir, 'clients/codex/.codex/sessions')
-    name = f'rollout-*-{glob.escape(native)}.jsonl' if native else 'rollout-*.jsonl'
-    path = max((str(p) for p in sessions.glob(f'*/*/*/{name}')), default=None)
-    if path is None:
-        return None, {}
+
+def _codex_foreman_rollout(paths, allowed_roots, mark, saved, accepted, refused):
+    """While the first step still runs: the newest rollout of the Foreman `mark`, or None, and the _refused_mark() of the
+    newer ones, which are not its own.
+
+    The start time alone is no proof: a Foreman that lost the role can start Codex after client.json was `saved`. So the
+    step's folder, which Codex records, must have the mark in its name (_run() in conveyor/pylib/foreman/step.py).
+    The first line of a rollout never changes, so a refusal is final. A rollout is not opened again while `accepted`, the
+    [inode, size, mtime] of those found to be its own, has it, or while `refused`, the mark from the page's cursor, is
+    still that of the newest ones."""
+    live = []
+    for path in sorted(paths, reverse=True):
+        st = os.stat(path, follow_symlinks=False)
+        if st.st_mtime >= saved:
+            live.append((path, Path(path).stem[-36:], [st.st_ino, st.st_size, st.st_mtime_ns]))
+    sids = [sid for _, sid, _ in live]
+    known = refused[0] if refused and _refused_mark(sids[:refused[0]]) == refused else 0
+    found, others = None, known
+    for i, (path, sid, sig) in enumerate(live[known:], known):
+        if sig in accepted:
+            found = path
+            break
+        fd, _ = open_validated_regular(path, allowed_roots)
+        try:
+            head = _check_codex_session_meta(fd, sid)
+        finally:
+            os.close(fd)
+        if head is None:  # Codex still writes the first line: the next poll reads it.
+            continue
+        started, cwd = _iso_sec(head.get('timestamp')), head.get('cwd')
+        if (started is not None and started >= saved and isinstance(cwd, str)
+                and os.path.basename(cwd).startswith(f'{mark}.')):
+            found = path
+            break
+        if others == i:  # none before it is unread
+            others = i + 1
+    return found, _refused_mark(sids[:others])
+
+
+def _codex_foreman_running(path, allowed_roots, session_id, seen):
+    """Return the rollout's [inode, size, mtime] and its running model and effort, {} when `seen`, that list from the
+    page's cursor, has no news."""
     st = os.stat(path, follow_symlinks=False)
-    if native is None and st.st_mtime < saved:
-        return None, {}
     sig = [st.st_ino, st.st_size, st.st_mtime_ns]
     if sig == seen:
         return sig, {}
@@ -472,11 +511,7 @@ def _codex_foreman_running(foreman_dir, allowed_roots, native, saved, session_id
     fd, st = open_validated_regular(path, allowed_roots)
     try:
         sig = [st.st_ino, st.st_size, st.st_mtime_ns]
-        head = _check_codex_session_meta(fd, native or Path(path).stem[-36:])
-        if native is None:
-            started = _iso_sec(head.get('timestamp')) if head else None
-            if started is None or started < saved:
-                return None, {}
+        _check_codex_session_meta(fd, Path(path).stem[-36:])
         read = c_sig if cached else seen
         floor = read[1] if read and read[0] == sig[0] and read[1] < sig[1] else 0
         found = _codex_running_before(fd, _scan_jsonl_complete_eof(fd, st.st_size), floor)
@@ -491,23 +526,39 @@ def _codex_foreman_running(foreman_dir, allowed_roots, native, saved, session_id
     return sig, running
 
 
-def _foreman_running(foreman_dir, allowed_roots, meta, session_id, seen):
+def _foreman_running(foreman_dir, allowed_roots, meta, session_id, cur):
+    """Return what the next cursor must carry, and the running model and effort. `cur` is the page's own cursor."""
     cli = meta['foremanCli'] if meta.get('foremanCli') in TERM_CHAT_CLIS else meta.get('cli')
     if cli not in ('codex', 'opencode'):
-        return None, {}
+        return {}, {}
     native, saved = _foreman_native_id(foreman_dir, allowed_roots, meta, cli)
     if cli == 'codex' and saved is not None:
-        return _codex_foreman_running(foreman_dir, allowed_roots, native, saved, session_id, seen)
+        name = f'rollout-*-{glob.escape(native)}.jsonl' if native else 'rollout-*.jsonl'
+        paths = [str(p) for p in Path(foreman_dir, 'clients/codex/.codex/sessions').glob(f'*/*/*/{name}')]
+        seen, live = _cursor_run(cur), {}
+        if native:
+            path = max(paths, default=None)
+        else:
+            other = cur.get('other')
+            refused = other if isinstance(other, list) and len(other) == 2 and type(other[0]) is int and other[0] > 0 else None
+            accepted = [s for s in (seen, _CODEX_FOREMAN_RUNNING.get(session_id, (None,))[0]) if s]
+            path, others = _codex_foreman_rollout(paths, allowed_roots, _foreman_mark(meta), saved, accepted, refused)
+            if others[0]:
+                live['other'] = others
+        if path is None:
+            return live, {}
+        live['run'], running = _codex_foreman_running(path, allowed_roots, session_id, seen)
+        return live, running
     if native is None:
-        return None, {}
+        return {}, {}
     db_path = os.path.join(foreman_dir, 'clients/opencode/data/opencode/opencode.db')
     try:
         fd, _ = open_validated_regular(db_path, allowed_roots)
     except FileNotFoundError:
-        return None, {}
+        return {}, {}
     os.close(fd)
     with closing(_connect_opencode_db(db_path)) as db:
-        return None, _opencode_running(db, native) or {}
+        return {}, _opencode_running(db, native) or {}
 
 
 def _read_foreman_page(foreman_dir, allowed_roots, envelope, cursor_tok, tail, before_tok, *,
@@ -522,7 +573,7 @@ def _read_foreman_page(foreman_dir, allowed_roots, envelope, cursor_tok, tail, b
                 merged[seq] = row
     fdir_id = hashlib.sha256(os.path.realpath(foreman_dir).encode('utf-8')).hexdigest()[:16]
     reset, since_seq, before_seq, prev_skip, max_seq = False, None, None, 0, (max(merged) if merged else 0)
-    live, seen = {'v': 1, 's': 'foreman', 'id': fdir_id, 'seq': max_seq}, None
+    live, seen = {'v': 1, 's': 'foreman', 'id': fdir_id, 'seq': max_seq}, {}
     if before_tok is not None:
         cur = _decode_cursor(before_tok)
         skip = cur.get('skip', 0) if cur is not None else -1
@@ -536,14 +587,13 @@ def _read_foreman_page(foreman_dir, allowed_roots, envelope, cursor_tok, tail, b
         cur = _decode_cursor(cursor_tok)
         if (cur is not None and cur.get('s') == 'foreman' and cur.get('id') == fdir_id
                 and not cur.get('b') and type(cur.get('seq')) is int and 0 <= cur['seq'] <= max_seq):
-            since_seq, seen = cur['seq'], _cursor_run(cur)
+            since_seq, seen = cur['seq'], cur
         else:
             reset = True
     if running_fn is not None and before_seq is None:
-        sig, running = running_fn(seen)
+        carried, running = running_fn(seen)
         envelope = dict(envelope, **running)
-        if sig is not None:
-            live['run'] = sig
+        live.update(carried)
     events, by_id, ev_seqs = [], {}, {}
     for seq in sorted(merged):
         if since_seq is not None and seq <= since_seq:
