@@ -1247,6 +1247,10 @@ Conveyor cannot write it, the card stays blocked and the question shows the reas
 again, and the text gets the instruction one time only. When auto mode takes the answer, only
 the next build gets the instruction.
 
+A question from an older version of Conveyor can have an instruction that Conveyor now refuses, such as a blank one. Conveyor
+does not run that answer. The card stays blocked and the question shows the reason. Choose another answer, or answer in
+your own words.
+
 The question is on the Board and in the Foreman's session. The first answer counts, and closes the question in the
 other place. A second answer changes nothing, and tells you who answered and when. This is also true for an answer on a
 card that is no longer blocked. If a step fails, the question stays open and shows the reason. A long reason shows

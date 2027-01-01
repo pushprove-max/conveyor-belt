@@ -68,6 +68,18 @@ def _line(value, name):
     return text
 
 
+def instruction(step, text, answer):
+    """The one rule of an answer's instruction, None for none: ValueError says what breaks it, with <answer> as the
+    answer's name. Read when the question is put (options()) and again before its step runs (foremanstep(),
+    lib/foremanfirst.sh), as an older engine can have kept one that breaks it."""
+    if STEPS[step] and (not isinstance(text, str) or not text.strip()):
+        raise ValueError(f"{answer} has the step {step} and no instruction: say what removes the block")
+    if not STEPS[step] and text is not None:
+        raise ValueError(f"{answer} has an instruction, which the step {step} does not take")
+    if text is not None and (len(text) > NOTE_TEXT_MAX or "\0" in text):
+        raise ValueError(f"the instruction of {answer} takes at most {NOTE_TEXT_MAX} characters, none of them NUL")
+
+
 def options(value):
     """OPTIONS: {does, wrong, answers}. does: what the card does; wrong: what is wrong; answers: two to four of {label,
     does (one line), step (STEPS), instruction (of a retry step alone), adds (ADDS: what the instruction is, for the
@@ -86,12 +98,7 @@ def options(value):
         step, text, adds = row["step"], row.get("instruction"), row.get("adds")
         if not isinstance(step, str) or step not in STEPS:
             raise ValueError(f"answer {n} has an unknown step: a step is one of {', '.join(STEPS)}")
-        if STEPS[step] and (not isinstance(text, str) or not text.strip()):
-            raise ValueError(f"answer {n} has the step {step} and no instruction: say what removes the block")
-        if not STEPS[step] and text is not None:
-            raise ValueError(f"answer {n} has an instruction, which the step {step} does not take")
-        if text is not None and (len(text) > NOTE_TEXT_MAX or "\0" in text):
-            raise ValueError(f"the instruction of answer {n} takes at most {NOTE_TEXT_MAX} characters, none of them NUL")
+        instruction(step, text, f"answer {n}")
         if adds is not None and (text is None or adds not in ADDS):
             raise ValueError(f"adds of answer {n} is {' or '.join(ADDS)}, and goes with an instruction")
         first = row.get("recommended", False)

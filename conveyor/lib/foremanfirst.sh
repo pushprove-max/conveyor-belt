@@ -284,7 +284,10 @@ foremanstep() {
   case $s in
     retry | fresh) [ "$s" = retry ] || own+=(--fresh)
       e='' rc=0
-      if [ "$by" = owner ]; then
+      # The rule the question was put with (note.py), read again. Bug: a question an older engine had kept, with a blank
+      # instruction, gave the card back with a blank decision of the owner.
+      e=$(PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.foreman.answer_rule <<<"$a" 2>&1) || rc=$?
+      if [ "$rc" = 0 ] && [ "$by" = owner ]; then
         # Its last line is the decision's time; what comes before it is for the log.
         if e=$(foremandecide "$c" "$a" "$f" 2>&1 < /dev/null); then at=${e##*$'\n'} e=${e%"${e##*$'\n'}"} e=${e%$'\n'}; else rc=$? unkept=1; fi
       fi

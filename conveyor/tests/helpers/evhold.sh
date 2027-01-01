@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helper of foremanfirst.test.sh: a real command held at one of the programs it runs, with the event barriers of
+# Case helper of foremanfirstboard.test.sh: a real command held at one of the programs it runs, with the event barriers of
 # tests/lib.sh. Kept apart so that the case file stays under its size limit.
 
 # ev_hold <program> <bash condition>: a program of that name in $T/$CASE/bin that signals held and waits for go, once,
