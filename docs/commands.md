@@ -634,6 +634,9 @@ Tests:
     `ratchet: false`, the engine saved the base commit's complexity list for the current base commit and `lint` field,
     no trigger or `lint.policy` file changed (and the pack's `lint` field did not change), and the base list does not
     have the same finding in the lines the hunk replaced.
+  - Under the same conditions, a `complexity` finding on a line that the change did not touch, when the base list does
+    not have the same finding on that line. An example is a function header when the change pushed the body over the
+    limit.
   - Every finding of a command with `ratchet: false`.
   - In a card's worktree, any finding on any line that the card's lint gate reported on the change and that is still
     there.
@@ -642,7 +645,8 @@ Tests:
   does not change the exit code when the gate did not report it and the base list has the same finding, is missing,
   cannot be read, or is for another base commit or `lint` field, or a trigger or `lint.policy` file changed (or the
   pack's `lint` field changed). Other
-  findings on lines the change did not touch are only counted. It exits 2 when a command ends in an execution error and
+  findings on lines the change did not touch are only counted, as is a `complexity` finding on such a line in these
+  cases. It exits 2 when a command ends in an execution error and
   no finding made it exit 1.
 - `precheck [<issue> <reply file>]` runs the pack's `test.checkCommand` in the current worktree. It checks
   the commit trailers that the pack's `commit.trailers` requires of the

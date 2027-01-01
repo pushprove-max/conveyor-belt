@@ -2794,13 +2794,15 @@ findings at the card's base commit to `<worktree>.briefs/lint.base` and that bas
 `<worktree>.briefs/lint.base.hash`, cached in `$CARDS/lintbase/`. `conveyor.sh lint` fails a complexity finding in a
 new file with no list. On a changed line of an existing file, it fails a complexity finding when `lint.base.hash`
 matches the current base commit and `lint` field, no trigger or `lint.policy` file changed (and the pack's `lint` field
-did not change), and `lint.base` lacks the same finding in the lines the hunk replaced. The `Stop` hook keeps a
+did not change), and `lint.base` lacks the same finding in the lines the hunk replaced. Under the same conditions, it
+fails a complexity finding on an untouched line of an existing file when `lint.base` lacks the same finding on that
+line, such as on a function header when the change pushed the body over the limit. The `Stop` hook keeps a
 session going for those new complexity findings too. Each run of the review or landing gate writes the findings it
 reported to `<worktree>.briefs/lint.found` (`lintfound`), and the findings that main has too to
 `<worktree>.briefs/lint.old`, or removes those files when it reported none. `conveyor.sh lint` fails each reported
 finding still in the tree, so the `Stop` hook keeps a session going for a complexity finding that `lint.base` did not
-catch or a finding on a line the change did not touch, which it would otherwise let through. On a line the change did
-not touch, a finding that the gate found on such a line
+catch or another finding on a line the change did not touch, which it would otherwise let through. On a line the
+change did not touch, a finding that the gate found on such a line
 fails only at the line of main where the gate found it. A finding that the gate found on a changed line fails there
 too, but not at a line where `lint.old` has the same finding. Thus a finding that the session fixed does not fail an
 unchanged finding of the same text in the same file, and a finding whose line the session changed back still fails.

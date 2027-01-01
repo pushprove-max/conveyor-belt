@@ -194,6 +194,71 @@ t_lintbasestop() {
     || fail "Stop hook did not send session back (exit 2) with a.c:2 (got $RC): $(cat "$T/$CASE/hook" 2>&1)"
 }
 
+# Main has a.c, a function with its header on line 1, holding <text>. The linter reports <code> on that header when a.c
+# has over 2 lines, as ruff and ESLint report a long or complex function; only C901 is a complexity code.
+lb_header() { # <code> <text>
+  lintsetup
+  lintcmds '[{"files": ["*.c"], "triggers": ["tool"], "complexity": ["C901"],
+    "run": "n=$(($(wc -l < a.c))); [ $n -le 2 ] || { echo a.c:1: '"$1"' size $n; exit 1; }"}]'
+  lintwt a.c "$2" tool v1
+}
+
+# Bug it catches (#4790): a body-only edit that put a function over the limit passed `conveyor.sh lint` and the Stop
+# hook, as the finding is on the untouched header, so the gate started an extra fix session.
+t_lintbasebody() {
+  lb_header C901 $'fn()\nbody'
+  # shellcheck disable=SC2016 # expanded in lintin
+  lintin 'CARDCTL={} lintbrief "$W" > /dev/null && lintbaseprep "$W"'
+  [ "$RC" = 0 ] && [ -f "$W.briefs/lint.base" ] && [ ! -s "$W.briefs/lint.base" ] \
+    || fail "expected an empty lint.base: $(cat "$T/$CASE/out")"
+  printf 'fn()\nchanged\nmore\n' > "$W/a.c"
+  lb_lint
+  [ "$RC" = 1 ] && [ "$(grep -A1 '^Findings that fail the check' <<<"$OUT" | tail -n 1)" = '  a.c:1: C901 size 3' ] \
+    && [ "$(grep -c 'C901 size 3' <<<"$OUT")" = 1 ] && ! grep -q 'counted, not judged here' <<<"$OUT" \
+    || fail "new finding on the untouched header did not fail once (exit $RC): $OUT"
+  (cd "$W" && CONVEYOR_CARDS=$T/$CASE/cards CLAUDE_PROJECT_DIR=$W bash "$SRC/lintstop.sh" <<<'{"stop_hook_active":false}' 2> "$T/$CASE/hook"); RC=$?
+  [ "$RC" = 2 ] && grep -qxF '  a.c:1: C901 size 3' "$T/$CASE/hook" \
+    || fail "Stop hook let the session end with the finding on the untouched header (exit $RC): $(cat "$T/$CASE/hook")"
+}
+
+# Bug it catches (#4790): a function that main already has over the limit fails as new when its body grows.
+t_lintbasebodyold() {
+  lb_header C901 $'fn()\nbody\nmore'
+  lb_prep
+  grep -qF '"C901 size 3"' "$W.briefs/lint.base" || fail "lint.base lacks main's finding"
+  printf 'fn()\nchanged\nmore\nmore\n' > "$W/a.c"
+  lb_lint
+  [ "$RC" = 0 ] && grep -q '^1 finding(s) .* counted, not judged here' <<<"$OUT" \
+    || fail "main's own finding failed when its number grew (exit $RC): $OUT"
+}
+
+# Bug it catches (#4790): a finding on an untouched header fails with no usable list of main's findings to compare it with.
+t_lintbasebodyfallback() {
+  lb_header C901 $'fn()\nbody'
+  printf 'fn()\nchanged\nmore\n' > "$W/a.c"
+  lb_lint
+  [ "$RC" = 0 ] && grep -q '^1 finding(s) .* counted, not judged here' <<<"$OUT" || fail "missing lint.base (exit $RC): $OUT"
+  lb_prep
+  echo v2 > "$W/tool"
+  lb_lint
+  [ "$RC" = 0 ] && grep -q '^1 finding(s) .* counted, not judged here' <<<"$OUT" || fail "changed trigger (exit $RC): $OUT"
+  echo v1 > "$W/tool"
+  echo stale > "$W.briefs/lint.base.hash"
+  lb_lint
+  [ "$RC" = 0 ] && grep -q '^1 finding(s) .* counted, not judged here' <<<"$OUT" || fail "stale lint.base.hash (exit $RC): $OUT"
+}
+
+# Bug it catches (#4790): a finding of a code not in `complexity` fails on a line the change did not touch.
+t_lintbasebodyother() {
+  lb_header E501 $'fn()\nbody'
+  lb_prep
+  [ -f "$W.briefs/lint.base" ] || fail "no lint.base"
+  printf 'fn()\nchanged\nmore\n' > "$W/a.c"
+  lb_lint
+  [ "$RC" = 0 ] && grep -q '^1 finding(s) .* counted, not judged here' <<<"$OUT" \
+    || fail "E501 on an untouched line was not only counted (exit $RC): $OUT"
+}
+
 # Codex used to end with findings. A second block would loop, and a stale lint.cmd would run lint even with the rule off.
 t_codexlintstop() {
   cxsetup; lintstub
@@ -504,7 +569,12 @@ t_lintbasereuse() {
       command ln "$@" || return 1
       echo "$((${EPOCHREALTIME/[^0-9]/} - start))" > "$STUB/elapsed"
     }
-    lintbaseprep "$W"'
+    # A busy machine can delay one try. Slow code is over the limit in all five, each from the same lists as the first.
+    for try in 1 2 3 4 5; do
+      [ "$try" = 1 ] || { rm "$CARDS/lintbase/$(cat "$f.hash")" "$STUB/elapsed" && command ln "$STUB/pinned" "$prior"; } || exit 1
+      lintbaseprep "$W"
+      [ "$(cat "$STUB/elapsed")" -ge 50000 ] || break
+    done'
   [ "$(cat "$STUB/elapsed")" -lt 50000 ] || fail "clean comparison and link took $(cat "$STUB/elapsed") us"
   [ "$STUB/pinned" -ef "$T/$CASE/cards/lintbase/$(cat "$f.hash")" ] || fail "unrelated change did not hardlink the prior list"
   grep -q "^$(git -C "$W" rev-parse HEAD)-" "$f.hash" && cmp "$f" "$STUB/partial" || fail "clean commands needed a worktree"

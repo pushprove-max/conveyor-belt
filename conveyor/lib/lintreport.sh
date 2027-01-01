@@ -231,15 +231,16 @@ lintbaseprep() { # <worktree>
 # `conveyor.sh lint`: the pack's lint commands on <worktree>'s tree, the change being from <base>, with no base run:
 # each command's result, then its findings on lines the change added or changed (every line of a file <base> lacks,
 # complexity findings in such a new file included), and every finding of a `ratchet: false` command, which fail the
-# check (exit 1); a complexity finding on a changed line of a file <base> has is compared with main's complexity
-# findings at <base> (<worktree>.briefs/lint.base, lintbaseprep) using lintkind() and lintmatch() (LINTJQ, lib/lint.sh):
+# check (exit 1); a complexity finding on any other line, changed or not, of a file <base> has (an edit of a function's
+# body can put a finding on its untouched header) is compared with main's complexity findings at <base>
+# (<worktree>.briefs/lint.base, lintbaseprep) using lintkind() and lintmatch() (LINTJQ, lib/lint.sh):
 # when lint.base is present and valid, lint.base.hash matches <base>-<lint field hash> (and the pack's lint field did
 # not change during this run), and neither the command's triggers nor lint.policy (or the pack's lint field) changed,
-# a finding main lacks fails too, and a finding main has stays under "the gate decides these"; when lint.base or
-# lint.base.hash is missing, cannot be read, or is for another base commit or lint field, or a trigger or policy file
-# changed, it stays under "the gate decides these". Findings
-# on other lines are counted, not judged here. A finding that the card's lint gate reported (<worktree>.briefs/lint.found,
-# lintfoundread) fails too: the same command, file and code, and the same text, every number counting as equal in a
+# a finding main lacks fails too. A finding main has, and every such finding when lint.base or lint.base.hash is
+# missing, cannot be read, or is for another base commit or lint field, or a trigger or policy file changed, does not
+# fail: on a changed line it stays under "the gate decides these", on an untouched line it is counted. Findings of
+# other codes on untouched lines are counted, not judged here. A finding that the card's lint gate reported
+# (<worktree>.briefs/lint.found, lintfoundread) fails too: the same command, file and code, and the same text, every number counting as equal in a
 # complexity finding as the gate counts it (nt(), LINTJQ in lib/lint.sh), one to one. On a line the change did not touch,
 # base's line of it (baseat()) must be the entry's at or, for an entry the gate found on a line the change made (at null),
 # the at of no old finding of the same command, file, code and text (lint.old): so the stale entry of a fixed finding
@@ -290,7 +291,8 @@ lintreport() { # <worktree> <base>
       | .findings |= (map(lintkind($h; $c.complexity))
         | (if $usebase then lintmatch($bl; $c.complexity).each else map(. + {old: true}) end)
         | map(. + {made: (.kind == "card" or .kind == "range"),
-                   rule: ($c.ratchet == false or .kind == "card" or (.kind == "range" and (.old | not)))})
+                   grown: ($c.ratchet != false and .kind == "line" and $usebase and (.code | IN($c.complexity[])) and (.old | not))}
+          | . + {rule: ($c.ratchet == false or .kind == "card" or (.kind == "range" and (.old | not)) or .grown)})
         | reduce .[] as $f ({used: {}, out: []}; . as $s
           | (if $f.rule then null else ($f.at // ($f.line | baseat($h[$f.file].hunks | arrays // []))) as $a
             | first(range(0; $mine | length) as $i | $mine[$i] | select(($s.used["\($i)"] | not)
@@ -299,17 +301,19 @@ lintreport() { # <worktree> <base>
                 and nt($c.complexity) == ($f | nt($c.complexity))) | not else .at == $a end))) | $i) // null end) as $k
           | if $k == null then .out += [$f + {left: false}] else .used["\($k)"] = true | .out += [$f + {left: true}] end) | .out)
       | . + {
-      fail: [.findings[] | select(.rule)],
+      fail: [.findings[] | select(.rule and (.grown | not))],
+      grown: [.findings[] | select(.grown)],
       left: [.findings[] | select(.left)],
       gate: (if $c.ratchet == false then [] else [.findings[] | select(.made and (.rule | not) and (.left | not) and (.code | IN($c.complexity[])))] end),
-      other: (if $c.ratchet == false then 0 else [.findings[] | select((.made | not) and (.left | not))] | length end)}) as $cs
+      other: (if $c.ratchet == false then 0 else [.findings[] | select((.made | not) and (.rule | not) and (.left | not))] | length end)}) as $cs
     | ($cs[] | "lint command \(.n) (\(.run)): \(if .result == "findings" then "findings: \(.findings | length)"
         elif .result == "skipped" then "skipped: missing \(.why)" elif .result == "error" then "execution error: \(.why)" else .result end)"),
       ([$cs[].fail[]] | select(length > 0) | "Findings that fail the check (on lines this change made, and every finding of a ratchet: false command):", (.[] | loc)),
+      ([$cs[].grown[]] | select(length > 0) | "Findings that fail the check (a new size finding on a line this change did not touch, such as the header of a function whose body it changed):", (.[] | loc)),
       ([$cs[].left[]] | select(length > 0) | "Findings that fail the check (the card'"'"'s lint gate reported them on this change, and fails them again):", (.[] | loc)),
       ([$cs[].gate[]] | select(length > 0) | "The gate decides these (a size finding on a line this change made):", (.[] | loc)),
       ([$cs[].other] | add | select(. > 0) | "\(.) finding(s) on lines this change did not touch: counted, not judged here."),
-      "exit \(if [$cs[].fail[], $cs[].left[]] != [] then 1 elif any($cs[]; .result == "error") then 2 else 0 end)"' <<<"$out") \
+      "exit \(if [$cs[].fail[], $cs[].grown[], $cs[].left[]] != [] then 1 elif any($cs[]; .result == "error") then 2 else 0 end)"' <<<"$out") \
     || { rm -rf "$t"; echo "conveyor lint: the results could not be read" >&2; return 2; }
   rm -rf "$t"
   printf '%s\n' "${o%$'\n'exit *}"; rc=${o##*$'\n'exit }
