@@ -169,7 +169,14 @@ class VendorXterm(unittest.TestCase):
         for route in ('/', '/index.html', '/bundle/styles.css', '/bundle/core.js', '/bundle/panels.js'):
             reply = dh.get(route, self.jar)
             self.assertEqual(reply.status, 200, f'GET {route} failed: {reply.status}')
-            self.assertNotIn('vendor/xterm', reply.text, f'{route} must not reference vendor/xterm')
+            startup = reply.text
+            if route == '/bundle/core.js':
+                # OpenCode sign-in loads these URLs only when it opens a terminal.
+                loader = re.search(r'^  function loadXtermAssets\(\) \{.*?^  \}$', startup, re.MULTILINE | re.DOTALL)
+                if loader:
+                    body = re.sub(r'/vendor/xterm/(?:xterm\.css|xterm\.js|addon-fit\.js)(?=["\'])', '', loader[0])
+                    startup = startup[:loader.start()] + body + startup[loader.end():]
+            self.assertNotIn('vendor/xterm', startup, f'{route} must not load vendor/xterm at startup')
             self.assertNotIn('vendor/ghostty', reply.text, f'{route} must not reference vendor/ghostty')
             self.assertNotIn('ghostty-web', reply.text, f'{route} must not include ghostty-web')
             if route in ('/', '/index.html'):

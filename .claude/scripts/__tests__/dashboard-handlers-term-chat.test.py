@@ -95,9 +95,9 @@ class TerminalChatTests(unittest.TestCase):
         cases = [(k, c) for k in ('foreman', 'lane-fast', 'lane-research') for c in clis] + [('lane-fast', 'shell-local'), ('shell-local', None)]
         with mock.patch.object(ds, 'term_tmux_run', side_effect=tmux), mock.patch.object(ds._term_browser, 'reserve_local_browser', return_value=None), \
                 mock.patch.object(lane._term_foreman, '_term_resolve_foreman_checkout', return_value={'primaryRepo': 'project', 'projects': ['project'], 'group': False, 'cwd': repo, 'foremanDir': repo}), \
-                mock.patch.multiple(lane, _term_resolve_fast_lane=lambda _r: (repo, repo), _term_resolve_research_lane=lambda _r: (repo, repo), _term_read_research_cli=lambda *_a, **_k: ('claude', None)):
+                mock.patch.multiple(lane, _term_resolve_fast_lane=lambda _r, *, copy_cli=None: (repo, repo), _term_resolve_research_lane=lambda _r, cli, model, effort: (repo, repo), _term_read_research_cli=lambda *_a, **_k: ('claude', None)):
             for kind, cli in cases:
-                made = dh.post('/api/terms', {'kind': kind, 'repo': 'project', **({'cli': cli} if cli else {})}, jar).json()
+                made = dh.post('/api/terms', {'kind': kind, 'repo': f'project-{cli}' if kind == 'lane-fast' else 'project', **({'cli': cli} if cli else {})}, jar).json()
                 listed = {s['id']: s for s in dh.get('/api/terms', jar).json()['sessions']}[made['id']]
                 self.assertEqual((made.get('chatSupported'), listed['chatSupported']), (cli in clis,) * 2, (kind, cli))
 

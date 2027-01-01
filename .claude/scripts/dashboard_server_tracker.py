@@ -461,7 +461,7 @@ _PACKSET_SH = (
     '. "$HERE/lib/records.sh" || exit 1; '
     '. "$HERE/lib/prompts.sh" || exit 1; '
     '. "$HERE/lib/testfiles.sh" || exit 1; '
-    'packset --argjson t "$(cat)" ".tracker = \$t"'
+    r'packset --argjson t "$(cat)" ".tracker = \$t"'
 )
 
 def save_config(engine, root, payload):
