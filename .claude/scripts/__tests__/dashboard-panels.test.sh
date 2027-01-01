@@ -170,7 +170,7 @@ q '.panels.health.data.cliVersions' "$CLI_VER" "panels() passes cli-versions.jso
 rm -f "$OUT/cli-versions.json"
 q '.panels.health.data.cliVersions' 'null' "panels() returns null when cli-versions.json is absent"
 
-# Bug it catches (#3554): --history built all 15 panels and discarded 11, or drifted from full-build parity on Landed,
+# Bug it catches (#3554): --history built all panels, or drifted from full-build parity on
 # Metrics, Cost, or Declined across multiple projects, limit projections, and error states.
 H_LIM=$(jq -cn --arg reset "$(iso $((NOW + 7200)))" --arg at "$(iso $((NOW - 1800)))" \
   '{limit: {usedPct: 40, resetsAt: $reset, history: [{at: $at, pct: 38}], today: {spentUsd: 12.5, complete: true}, cost: {week: 55.25}}, error: null}')
@@ -200,7 +200,7 @@ H_S0=$(snap "$(jq -cn --arg b "$(iso $((NOW - 3600)))" --arg t1 "$(iso $((NOW - 
     rates: {h24: {buckets: [{start: $b, runningHours: 1}], cardsPerHour: 1.5, usdPerHour: 3.25}, d7: {runningHours: 10, landed: 5, usd: 20.5, cardsPerHour: 0.5, usdPerHour: 2.05}},
     limitReadings24h: [[($b | fromdate), "", 32], [($t1 | fromdate), "", 40]],
     projection: {limitPts24h: 8},
-    cards: [{card: "c1", issue: 10, title: "first", state: "landed", at: $t1, metrics: {leadSec: 1000}}],
+    cards: [{card: "c1", issue: 10, title: "first", state: "landed", at: $t1, metrics: {leadSec: 1000}}, {card: "c2", issue: 11, title: "second", state: "landed", at: $t2, metrics: {leadSec: 600}}],
     steps: [{card: "c1", issue: 10, steps: [{step: "build", sec: 30}]}]}
 }')")
 H_S1=$(snap "$(jq -cn --arg b "$(iso $((NOW - 7200)))" --arg t1 "$(iso $((NOW - 900)))" '{
@@ -220,34 +220,34 @@ H_S1=$(snap "$(jq -cn --arg b "$(iso $((NOW - 7200)))" --arg t1 "$(iso $((NOW - 
 }')")
 parts "$H_LIM" "$H_S0" "$H_S1"
 jq -c '.records[0].repoUrl = "https://example.com/org/p0" | .records[0].readAt = "'"$AT"'"' "$RUN/conveyor.json" > "$RUN/conveyor.tmp" && mv -f "$RUN/conveyor.tmp" "$RUN/conveyor.json"
-full_hist=$(panels | jq -c '{updatedAt, panels: (.panels | {landed, metrics, cost, declined})}')
+full_hist=$(panels | jq -c '{updatedAt, panels: (.panels | {metrics, cost, declined})}')
 sub_hist=$(panels history) || fail "panels history failed on rich fixture"
 jq -e '.panels.metrics.data.limitProjection == {ptsPerHour: 6, projectedPct: 52, hoursToReset: 2}' <<<"$sub_hist" >/dev/null \
   || fail "history and full panels can agree on a missing projection: $(jq -c '.panels.metrics.data.limitProjection' <<<"$sub_hist")"
-[ "$(jq -c '.panels | keys' <<<"$sub_hist")" = '["cost","declined","landed","metrics"]' ] || fail "panels history did not emit only the four historical panels: $(jq -c '.panels | keys' <<<"$sub_hist")"
+[ "$(jq -c '.panels | keys' <<<"$sub_hist")" = '["cost","declined","metrics"]' ] || fail "panels history did not emit only the three historical panels: $(jq -c '.panels | keys' <<<"$sub_hist")"
 [ "$sub_hist" = "$full_hist" ] || fail "panels history diverged from full-build output"
 
 # Parity when records could not be read ($R == null) and no limit part is present.
 printf '%s\n' '{"host":"devbox","reachable":false,"error":"host down","records":null}' > "$RUN/conveyor.json"
 printf '%s\n' '{"limit":null,"error":"no limit"}' > "$RUN/limit.json"
-full_err=$(panels | jq -c '{updatedAt, panels: (.panels | {landed, metrics, cost, declined})}')
+full_err=$(panels | jq -c '{updatedAt, panels: (.panels | {metrics, cost, declined})}')
 sub_err=$(panels history) || fail "panels history failed on error fixture"
 [ "$sub_err" = "$full_err" ] || fail "panels history diverged from full-build on error state"
 
-# Bug it catches (#3554): panels history must not evaluate the other 11 panels or read their inputs (decisions, lanes,
+# Bug it catches (#3554): panels history must not evaluate the other panels or read their inputs (decisions, lanes,
 # foremen, update.json, foreman_notes). Non-history snapshot fields are deliberately malformed so full panels() fails.
 parts "$H_LIM" "$H_S0"
 jq -c '.records[0].snap += {belt: "not-an-array", needsYou: "bad", health: "bad", queue: "bad"}' "$RUN/conveyor.json" > "$RUN/conveyor.tmp" && mv -f "$RUN/conveyor.tmp" "$RUN/conveyor.json"
 rm -f "$RUN/decisions.json" "$RUN/lanes.json" "$RUN/foremen.json" "$OUT/update.json"
 foreman_notes() { return 1; }
 sub_only=$(panels history) || fail "panels history failed when non-history parts were absent or malformed"
-[ "$(jq -c '[(.panels | keys), (.panels.landed.data.cards | map(.card))]' <<<"$sub_only")" = '[["cost","declined","landed","metrics"],["c20261209T114000-p0-10","c20261209T112000-p0-11"]]' ] \
+[ "$(jq -c '[(.panels | keys), (.panels.metrics.data.cards | map(.card))]' <<<"$sub_only")" = '[["cost","declined","metrics"],["c1","c2"]]' ] \
   || fail "panels history returned wrong panels when skipping non-history inputs: $sub_only"
 ! panels >/dev/null 2>&1 || fail "expected full panels() to fail on malformed non-history inputs"
 foreman_notes() { echo '{}'; }
 
 # Bug it catches (#3554): dashboard.sh --history still invoked full panels() and foreman_notes instead of building only
-# the four historical panels via dashboard_panels.sh.
+# the three historical panels via dashboard_panels.sh.
 HDIR=$T/hcmd
 mkdir -p "$HDIR/cfg/conveyor" "$HDIR/bin" "$HDIR/main" "$HDIR/out/cache"
 printf '%s\n' '{"host":"devbox","main":"/tmp/p0","ssh":"devbox","records":[{"repo":"p0","main":"/tmp/p0"}]}' > "$HDIR/cfg/conveyor/host.json"
@@ -260,15 +260,12 @@ printf '%s\n' "$H_LIM_LIVE" > "$HDIR/out/cache/part-limit.json"
 H_LIVE_SNAP=$(jq -cn --argjson s "$H_S0" --arg b "$(iso $((NOW_LIVE - 3600)))" --arg t1 "$(iso $((NOW_LIVE - 600)))" \
   --argjson shift "$((NOW_LIVE - NOW))" \
   '$s | .metrics.limitReadings24h[][0] += $shift
+   | .metrics.cards = .metrics.cards[:1]
    | .historySum = "1-1" | .landed = [{card: "c20261209T114000-p0-10", issue: 10, title: "first", step: "landed", time: $t1, totalSec: 900, usd: 1.5, reviews: 1}] | .metrics.rates.h24.buckets = [{start: $b, runningHours: 1}]')
 jq -cn --argjson s "$H_LIVE_SNAP" --arg at "$(iso "$NOW_LIVE")" \
   '{host: "devbox", reachable: true, error: null, records: [{repo: "p0", steered: true, repoUrl: "https://example.com/org/p0", readAt: $at, snap: $s}], stream: {live: true, heardAt: $at, since: null, error: null}}' > "$HDIR/out/stream.json"
 H_HIST_REC=$(jq -cn --arg day "$(jq -r .day <<<"$H_LIVE_SNAP")" --arg t1 "$(iso $((NOW_LIVE - 600)))" --arg t2 "$(iso $((NOW_LIVE - 1200)))" '{
   day: $day,
-  landed: [
-    {card: "c20261209T114000-p0-10", issue: 10, title: "first", step: "landed", time: $t1, totalSec: 900, usd: 1.5, reviews: 1},
-    {card: "c20261209T112000-p0-11", issue: 11, title: "second", step: "landed", time: $t2, usd: 2.25, reviews: 2}
-  ],
   metrics: {cards: [{card: "c1", issue: 10, title: "first", state: "landed", at: $t1, metrics: {leadSec: 1000}}, {card: "c2", issue: 11, title: "second", state: "landed", at: $t2, metrics: {leadSec: 600}}]},
   cost: {cards: [{card: "c1", issue: 10, title: "first", state: "landed", runs: 1, today: 1.5, week: 1.5}], unpriced: [{card: "c2", issue: 11, step: "build", time: $t2, why: "no price"}]},
   declinedRest: [{id: "d2", time: $t2, card: "c2", issue: 11, finding: "f2", by: "owner", why: "w2"}]
@@ -276,27 +273,27 @@ H_HIST_REC=$(jq -cn --arg day "$(jq -r .day <<<"$H_LIVE_SNAP")" --arg t1 "$(iso 
 printf '%s\n@@end\n' "$H_HIST_REC" > "$HDIR/ssh-out"
 cli_out=$(env -u CONVEYOR_HOOK_FIRE_LOG XDG_CONFIG_HOME="$HDIR/cfg" CONVEYOR_MAIN="$HDIR/main" CONVEYOR_DASHBOARD_DIR="$HDIR/out" PATH="$HDIR/bin:$PATH" bash "$HERE/dashboard.sh" --history) \
   || fail "dashboard.sh --history exited non-zero"
-[ "$(jq -c '.panels | keys' <<<"$cli_out")" = '["cost","declined","landed","metrics"]' ] || fail "dashboard.sh --history returned unexpected panel keys: $(jq -c '.panels | keys' <<<"$cli_out")"
+[ "$(jq -c '.panels | keys' <<<"$cli_out")" = '["cost","declined","metrics"]' ] || fail "dashboard.sh --history returned unexpected panel keys: $(jq -c '.panels | keys' <<<"$cli_out")"
 [ ! -e "$HDIR/out/cache/foreman-notes.json" ] || fail "dashboard.sh --history ran foreman_notes despite history subset mode"
 # Verify parity of dashboard.sh --history against full panels() on the exact merged conveyor.json and timestamp.
 OLD_NOW=$NOW
 NOW=$(date -u -d "$(jq -r .updatedAt <<<"$cli_out")" +%s)
-jq -c --argjson o "$H_HIST_REC" '.records[0].snap |= (.landed = $o.landed | .metrics.cards = $o.metrics.cards | .cost.cards = $o.cost.cards | .cost.unpriced = $o.cost.unpriced | .declinedRest = $o.declinedRest)' \
+jq -c --argjson o "$H_HIST_REC" '.records[0].snap |= (.metrics.cards = $o.metrics.cards | .cost.cards = $o.cost.cards | .cost.unpriced = $o.cost.unpriced | .declinedRest = $o.declinedRest)' \
   "$HDIR/out/stream.json" > "$RUN/conveyor.json"
 printf '%s\n' "$H_LIM_LIVE" > "$RUN/limit.json"
 echo '{"decisions": null, "unsent": []}' > "$RUN/decisions.json"
 echo '{"error": null, "records": []}' > "$RUN/lanes.json"
 echo '{"error": null, "foremen": []}' > "$RUN/foremen.json"
-cli_full=$(panels | jq -c '{updatedAt, panels: (.panels | {landed, metrics, cost, declined})}')
+cli_full=$(panels | jq -c '{updatedAt, panels: (.panels | {metrics, cost, declined})}')
 NOW=$OLD_NOW
 [ "$cli_out" = "$cli_full" ] || fail "dashboard.sh --history output diverged from full panels() build"
 
-# Verify dashboard.sh --history skips the other 11 panels when non-history snapshot fields are broken.
+# Verify dashboard.sh --history skips the other panels when non-history snapshot fields are broken.
 rm -f "$HDIR/out/cache/history.json" "$HDIR/out/cache/history.key"
 jq -c '.records[0].snap += {belt: "not-an-array", needsYou: "bad", health: "bad", queue: "bad"}' "$HDIR/out/stream.json" > "$HDIR/out/stream.tmp" && mv -f "$HDIR/out/stream.tmp" "$HDIR/out/stream.json"
 cli_sub=$(env -u CONVEYOR_HOOK_FIRE_LOG XDG_CONFIG_HOME="$HDIR/cfg" CONVEYOR_MAIN="$HDIR/main" CONVEYOR_DASHBOARD_DIR="$HDIR/out" PATH="$HDIR/bin:$PATH" bash "$HERE/dashboard.sh" --history) \
   || fail "dashboard.sh --history built non-history panels and failed on malformed non-history fields"
-[ "$(jq -c '[(.panels | keys), (.panels.landed.data.cards | map(.card))]' <<<"$cli_sub")" = '[["cost","declined","landed","metrics"],["c20261209T114000-p0-10","c20261209T112000-p0-11"]]' ] \
+[ "$(jq -c '[(.panels | keys), (.panels.metrics.data.cards | map(.card))]' <<<"$cli_sub")" = '[["cost","declined","metrics"],["c1","c2"]]' ] \
   || fail "dashboard.sh --history returned wrong cards on non-history-malformed input: $cli_sub"
 
 # panels() publishes IDLE_CYCLE as idleCycleSec so the Board reads the collector's idle wait from the snapshot.
@@ -333,13 +330,13 @@ SLICED_SNAP=$(snap '{
     {"card": "c20261209T112000-p0-13", "issue": 13, "title": "none", "step": "closed", "time": "2026-12-09T11:25:00Z", "split": {"result": "split", "filed": []}}
   ]
 }')
-parts '{"limit": null}' "$SLICED_SNAP"
+parts '{"limit": null}' "$(jq -c '.landedBrief = .landed' <<<"$SLICED_SNAP")"
 SLICED_FULL=$(panels) || fail "panels failed for sliced/suiteDefaults check"
-SLICED_HIST=$(panels history) || fail "panels history failed for sliced check"
+# The live snapshot supplies brief rows for the whole day.
 [ "$(jq -c '[(.panels.landed.data.cards | map(.sliced)), (.panels.board.data.landed | map(.sliced)), .panels.rules.data.suiteDefaults]' <<<"$SLICED_FULL")" = '[[true,true,false],[true,true,false],{"size":"4x8","idleStop":"15m","dir":"~/conveyor-suite"}]' ] \
   || fail "panels missing sliced or suiteDefaults: $(jq -c '{landed: (.panels.landed.data.cards | map(.sliced)), board: (.panels.board.data.landed | map(.sliced)), sd: .panels.rules.data.suiteDefaults}' <<<"$SLICED_FULL")"
-[ "$(jq -c '.panels.landed.data.cards | map(.sliced)' <<<"$SLICED_HIST")" = '[true,true,false]' ] \
-  || fail "panels history missing sliced: $(jq -c '.panels.landed.data.cards' <<<"$SLICED_HIST")"
+[ "$(jq -c '.panels.landed.data.brief | map(.sliced)' <<<"$SLICED_FULL")" = '[true,true,false]' ] \
+  || fail "brief landed rows missing sliced: $(jq -c '.panels.landed.data.brief' <<<"$SLICED_FULL")"
 
 # Bug it catches (haa1244d4784e): a kept pre-update snapshot without heal on selfheals entries left heal null instead
 # of applying heals.healof(), so the Board showed "kind not read" for "the next turn picks it up".
@@ -524,10 +521,11 @@ CONVEYOR_MAIN="$T" CONVEYOR_DASHBOARD_DIR="$PUBDIR/out" bash -c '
 [ "$(jq -c '{a: ."p-a", b: ."p-b", n: ."p-new"}' "$PUBDIR/out/cache/foreman-notes.json")" = '{"a":"2026-12-09T10:00:00Z","b":"2026-12-09T10:05:00Z","n":"2026-12-09T12:00:00Z"}' ] \
   || fail "foreman_notes_merge lost a concurrent project note: $(cat "$PUBDIR/out/cache/foreman-notes.json")"
 # mtime_ns_max returns 0 for missing files and strictly increases across distinct nanosecond writes.
-touch -d '2026-12-09 12:00:00.123456789 UTC' "$PUBDIR/t1"
-touch -d '2026-12-09 12:00:00.223456789 UTC' "$PUBDIR/t2"
+# Near the epoch all nine digits survive a runner's conversion to floating-point seconds.
+touch -d '1970-01-02 00:00:00.123456789 UTC' "$PUBDIR/t1"
+touch -d '1970-01-02 00:00:00.223456789 UTC' "$PUBDIR/t2"
 ns_res=$(HERE=$HERE bash -c 'set -euo pipefail; . "$HERE/../../conveyor/lib/portable.sh"; . "$HERE/dashboard_panels.sh"; printf "%s %s %s\n" "$(mtime_ns_max "$1/missing")" "$(mtime_ns_max "$1/t1")" "$(mtime_ns_max "$1/t1" "$1/t2")"' _ "$PUBDIR")
-[ "$ns_res" = "0 1796817600123456789 1796817600223456789" ] || fail "mtime_ns_max wrong: $ns_res"
+[ "$ns_res" = "0 86400123456789 86400223456789" ] || fail "mtime_ns_max wrong: $ns_res"
 
 # Bug it catches (#3816): panels() must run pylib.snapshot.panels without awk or jq and propagate failures.
 PYBIN=$T/pybin

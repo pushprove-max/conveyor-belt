@@ -282,20 +282,103 @@ sa_ready_actions() { # <machines>
   git -C "$R" update-ref refs/remotes/origin/main "$sha"
 }
 
-sa_make_zip() { # <zip_path> <rc> <wt_test> <test_full_log> [ok_cases_csv] [failed_cases_csv]
+# A valid wt.rc must not let an unsafe or incomplete shard through the artifact reader.
+sa_refuse_artifacts() {
+  local d="$STUB/sa" i reason
+  mkdir "$d/check.shards" || fail "cannot create shard folder"
+  python3 - "$d/artifacts" <<'PY' || fail "cannot make invalid artifacts"
+import io, struct, sys, tarfile, zipfile
+from pathlib import Path
+
+folder = Path(sys.argv[1])
+for aid, name in enumerate([str(folder / "absolute"), "dir/../parent", "link", "large"], 1):
+    packed = io.BytesIO()
+    with tarfile.open(fileobj=packed, mode="w:gz", format=tarfile.PAX_FORMAT) as tf:
+        rc = tarfile.TarInfo("wt.rc")
+        rc.size = 2
+        tf.addfile(rc, io.BytesIO(b"0\n"))
+        member = tarfile.TarInfo(name)
+        if name == "link":
+            member.type = tarfile.SYMTYPE
+            member.linkname = "../outside"
+        if name == "large":
+            # The two bytes in wt.rc put this header over the budget before any payload is read.
+            member.pax_headers["size"] = str(1024 ** 3)
+        tf.addfile(member)
+    with zipfile.ZipFile(folder / f"{aid}.zip", "w") as zf:
+        zf.writestr("conveyor-suite-out.tgz", packed.getvalue())
+
+# A short ZIP entry can still have a valid CRC. Inflate only its central directory size.
+short = folder / "5.zip"
+with zipfile.ZipFile(short, "w") as zf:
+    zf.writestr("wt.rc", b"0\n")
+data = bytearray(short.read_bytes())
+struct.pack_into("<I", data, data.index(b"PK\x01\x02") + 24, 3)
+short.write_bytes(data)
+PY
+  sa_cfg '.artifacts["99"] = [range(5) | {id: (. + 1), name: ("conveyor-suite-check-" + tostring)}]'
+  fx_in '. "$HERE/lib/suitehost.sh" && declare -a fetched=() rcs=() &&
+    sa_fetch_artifacts o/r 99 check 5 "$STUB/sa/check" fetched rcs'
+  [ "$RC" = 2 ] || fail "invalid artifacts returned $RC: $(cat "$T/$CASE/run.out")"
+  i=0
+  for reason in 'unsafe path' 'unsafe path' 'unsupported entry' 'exceeds 1 GiB' 'short artifact entry'; do
+    grep -Fq "ValueError: $reason" "$d/check.shards/$i.unpack.err" ||
+      fail "shard $i did not report $reason: $(cat "$d/check.shards/$i.unpack.err")"
+    i=$((i + 1))
+  done
+}
+
+# Only GitHub evaluates step conditions and the upload path. Check them before running the scripts locally.
+sa_pack_step() {
+  local wf d=$STUB/sa
+  wf=$(loop suite-machine workflow show) || fail "workflow show failed"
+  awk -v dir="$d" '/^      - name: / { run = 0; file = "" }
+    /: Run suite shard$/ { file = dir "/shard.sh" }
+    /: Pack suite results$/ { file = dir "/pack.sh" }
+    run { sub(/^          /, ""); print > file }
+    file && /^        run: \|$/ { run = 1 }' <<<"$wf" || fail "cannot read workflow steps"
+  [[ $wf == *$'Pack suite results\n        if: always()'* && $wf == *$'Upload suite results\n        if: always()'* ]] &&
+    grep -Fxq '          name: conveyor-suite-${{ inputs.run_id }}-${{ strategy.job-index }}' <<<"$wf" &&
+    grep -Fxq '          path: ${{ runner.temp }}/conveyor-suite-out.tgz' <<<"$wf" && [ -s "$d/pack.sh" ] \
+    || fail "the upload can expose colon-bearing case names"
+  # A redirected test log used to hide failed and unrun files. Printing them must preserve the suite status.
+  local rc status log expected list
+  list=$(printf 'a/b.test.sh\n' | gzip -nc | base64)
+  for rc in 7 0; do
+    mkdir "$d/run-$rc" || fail "cannot make runner folder"
+    expected=''
+    [ "$rc" = 0 ] || expected=$'-- FAIL a/b.test.sh\n-- notrun c.test.sh\n-- FAIL d.test.sh'
+    status=0
+    log=$(RUNNER_TEMP="$d/run-$rc" LIST_B64="$list" TEST_CMD='echo "-- ok ok.test.sh"; echo "$lines"; exit "$result"' \
+      lines="$expected" result="$rc" bash -e "$d/shard.sh") || status=$?
+    [ "$status" = "$rc" ] && [ "$log" = $'Failed or unrun test files\n'"${expected:-none}" ] \
+      || fail "shard exit $rc became $status with log: $log"
+  done
+}
+
+sa_make_zip() { # <zip_path> <rc> <wt_test> <test_full_log> [ok_cases_csv] [failed_cases_csv] [pack_step]
   python3 - "$@" <<'PY'
-import os, sys, zipfile
+import os, subprocess, sys, tempfile, zipfile
+from pathlib import Path
 zp, rc, wtest, tlog = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 oks = [x for x in (sys.argv[5].split(",") if len(sys.argv) > 5 else []) if x]
 fails = [x for x in (sys.argv[6].split(",") if len(sys.argv) > 6 else []) if x]
 os.makedirs(os.path.dirname(zp), exist_ok=True)
+files = {"wt.rc": rc + "\n", "wt.test": wtest, "testlog/test-full.log": tlog}
+files.update({f"testlog/cases/ok/{c}": "" for c in oks})
+files.update({f"testlog/cases/failed/{c}": "" for c in fails})
 with zipfile.ZipFile(zp, "w") as zf:
-    zf.writestr("wt.rc", str(rc) + "\n")
-    zf.writestr("wt.test", wtest)
-    zf.writestr("testlog/test-full.log", tlog)
-    for c in oks:
-        zf.writestr(f"testlog/cases/ok/{c}", "")
-    for c in fails:
-        zf.writestr(f"testlog/cases/failed/{c}", "")
+    if len(sys.argv) > 7:
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(zp)) as runner:
+            for name, data in files.items():
+                path = Path(runner, "conveyor-suite-out", name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(data)
+            subprocess.run(["bash", "-e", sys.argv[7]], env=dict(os.environ, RUNNER_TEMP=runner), check=True)
+            packed = Path(runner, "conveyor-suite-out.tgz")
+            zf.write(packed, packed.name)
+    else:
+        for name, data in files.items():
+            zf.writestr(name, data)
 PY
 }

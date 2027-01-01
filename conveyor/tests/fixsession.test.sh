@@ -121,7 +121,8 @@ fsround() { # <before: commands and ;, or none>
   echo 'echo fixed >> a.txt' > "$STUB/build"
   issue 7 2026-01-01 P1 > "$T/$CASE/issue7"
   # A build that resumes can export WARMRESUME. A regular review fix must read its own session rule.
-  fx_in "${FSWARM//@SEAT@/fix}"'; unset WARMRESUME; '"$1"' t=$(session "$w" "the fix brief" fix fix) \
+  # The simulated weekly limit has expired by the retry. apiPause alone cannot end an account hold.
+  fx_in "${FSWARM//@SEAT@/fix}"'; unset WARMRESUME; acctuntil() { return 1; }; '"$1"' t=$(session "$w" "the fix brief" fix fix) \
       && checked c7 7 "$w" "$(cat "$T/$CASE/issue7")" "the fix brief" fix "$t"; rc=$?; warmoff; exit $rc'
   [ "$RC" = 0 ] || fail "the fix round '$1' exited $RC (7: the warm record is not one fixresume() resumes): $(cat "$T/$CASE/run.out")"
   jq -c 'select(.card == "c7" and .step == "fix")' "$ST/cards.jsonl" > "$T/$CASE/line"

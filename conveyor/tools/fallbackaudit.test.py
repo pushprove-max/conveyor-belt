@@ -28,6 +28,7 @@ LABELS = [
     (False, '.claude/scripts/dashboard_server_auth.py', 'parse_store', 'return {}'),  # first use
     (False, '.claude/scripts/dashboard_server_auth.py', 'read_store', 'return {}'),  # no store yet
     (False, 'conveyor/conveyor.sh', '<module>', 'ol_h=$(jq'),  # checkout hint
+    (True, 'conveyor/lib/accounts.sh', 'acctsidecar_write', "|| cur='{}'"),  # next write loses other slots and used accounts
     (False, 'conveyor/lib/card.sh', 'switchcode', 's=$(jq'),  # no pending switch
     (False, 'conveyor/lib/control.sh', 'noprice_', "|| st='{}'"),  # prices recomputed
     (True, 'conveyor/lib/flaky.sh', 'flaky', "|| rec='{}'"),  # flakyput overwrites previous entries

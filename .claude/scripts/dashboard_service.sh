@@ -218,6 +218,8 @@ restart() {
 # to it needs no restart.
 RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh .claude/scripts/dashboard_service.sh .claude/scripts/dashboard_ssh.sh .claude/scripts/dashboard_limit.sh
   .claude/scripts/dashboard_hostcache.py .claude/scripts/dashboard_clis.py .claude/scripts/dashboard_stream_belt.py
+  .claude/scripts/dashboard_limit_usage.py conveyor/pylib/agymodel.py conveyor/pylib/tables.py
+  conveyor/pylib/foreman/__init__.py conveyor/pylib/foreman/tell.py
   .claude/scripts/dashboard_term_state.py .claude/scripts/dashboard_term_chat_box.py .claude/scripts/dashboard_server_term_chat_paste.py .claude/scripts/dashboard_server_term_state.py .claude/scripts/dashboard_server_term_suggest.py .claude/scripts/dashboard_server_term_command_menu.py .claude/scripts/dashboard_server_term_history.py .claude/scripts/dashboard_server_term_history_scan.py .claude/scripts/dashboard_server_term_handoff.py
   .claude/scripts/dashboard_server.py .claude/scripts/dashboard_server_base.py .claude/scripts/dashboard_server_feed.py .claude/scripts/dashboard_server_feedback.py .claude/scripts/dashboard_server_control.py
   .claude/scripts/dashboard_server_close.py .claude/scripts/dashboard_server_suite.py .claude/scripts/dashboard_server_ghchecks.py

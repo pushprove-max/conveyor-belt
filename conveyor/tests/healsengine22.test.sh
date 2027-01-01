@@ -175,7 +175,7 @@ t_h22realfile() {
   setup '[]'
   tune --arg c 'bash .conveyor/test-file.sh' --arg board "$board" '.test.cache = "manifest" | .test.fileCommand = $c
     | .tests.patterns = ["*.test.sh", "*.test.mjs"] | .test.cardSpine = [$board, "outside.test.mjs"]'
-  for f in "$board" .claude/dashboard/parts/app-{tabs,pins}.js; do
+  for f in "$board" .claude/dashboard/app-shared.js .claude/dashboard/parts/app-{tabs,pins}.js; do
     mkdir -p "$R/${f%/*}" && cp "$SRC/../$f" "$R/$f" && fs+=("$f") || fail "$f could not be copied"
   done
   mkdir -p "$R/conveyor/tests" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$R/.conveyor/" \

@@ -56,6 +56,8 @@ class PlanSpecCase(TmuxTestCase):
         dh.fresh()
         dh.control_setup()
         dh.fresh_control()
+        # stub: the launch checks for Claude on PATH before the test engine records the request.
+        dh.write(os.path.join(dh.BIN, 'claude'), '#!/bin/sh\nexit 1\n', 0o755)
         dh.write(os.path.join(HM, 'conveyor', 'conveyor.sh'), ENGINE.replace('"F/', f'"{F}/').replace('"ROOT/', f'"{dh.ROOT}/'), 0o755)
         self.addCleanup(dh.shutil.rmtree, PROJ, True)
         dh.pack(PROJ, 'Quinn')

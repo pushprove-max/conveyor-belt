@@ -19,15 +19,16 @@ splitline() { st 'select(.step == "split" and .card == "c7-7") | [.split.filed, 
 # The card whose process is in $STUB/cardpid is killed once, as gh files an issue while $STUB/filed holds <n>.
 killatfile() { # <n>
   # stub: the card's process and the subshells it runs gh in are killed as gh files the issue, as a restart would;
-  # only the processes from gh up to the card's are killed, and none when the card's is not among them.
-  printf '%s\n' '[ "$(cat "$STUB/filed" 2>/dev/null | wc -l | tr -d " ")" = '"$1"' ] && [ ! -e "$STUB/killed" ] && { touch "$STUB/killed"; c=$(cat "$STUB/cardpid"); p=$PPID; k=()
-    while [ "${p:-1}" -gt 1 ] && [ "$p" != "$c" ]; do k+=("$p"); p=$(ps -o ppid= -p "$p" | tr -d " "); done; [ "$p" != "$c" ] || kill -9 "${k[@]}" "$c"; exit 1; } || :' > "$STUB/create-cmd"
+  # Stop the card first so a dying child cannot wake it to record a failed split before the kill.
+  printf '%s\n' '[ "$(cat "$STUB/filed" 2>/dev/null | wc -l | tr -d " ")" = '"$1"' ] && [ ! -e "$STUB/killed" ] && { c=$(cat "$STUB/cardpid"); p=$PPID; k=()
+    while [ "${p:-1}" -gt 1 ] && [ "$p" != "$c" ]; do k=("$p" "${k[@]}"); p=$(ps -o ppid= -p "$p" | tr -d " "); done
+    [ "$p" = "$c" ] && touch "$STUB/killed" && kill -9 "$c" "${k[@]}"; exit 1; } || :' > "$STUB/create-cmd"
 }
 # Card c6 splits #7 and is killed as gh files its second slice: #100101 is filed and nothing else.
 stopfiling() {
   killatfile 1
   fx_in 'echo "$BASHPID" > "$STUB/cardpid"; splitcheck c6 7'
-  [ -e "$STUB/killed" ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101]' ] || fail "card c6 was not stopped after its first slice (exit $RC): $(cat "$STUB/filed" 2>/dev/null)"
+  [ "$RC" = 137 ] && [ -e "$STUB/killed" ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101]' ] || fail "card c6 was not stopped after its first slice (exit $RC): $(cat "$STUB/filed" 2>/dev/null)"
   restart
 }
 # Card c6 splits #7 and is killed as it writes its split line, after every slice is filed and placed.

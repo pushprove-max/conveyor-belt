@@ -286,6 +286,7 @@ t_roundswapped() {
   mixedreview "$FXWT.review"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in "$LIMITSTATE"'
+    export LC_ALL=C # The diff below reads the exclusive open error from dd.
     mkdir "$STUB/out"
     for f in 1.diff findings.1.jsonl findings.jsonl events.jsonl told file; do echo "{\"id\":\"E9\"}" > "$STUB/out/$f"; done
     cp -R "$STUB/out" "$STUB/before"

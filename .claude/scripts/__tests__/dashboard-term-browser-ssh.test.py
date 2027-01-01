@@ -340,8 +340,9 @@ class TermBrowserSshUnitTests(unittest.TestCase):
 
             bdir = eng / 'conveyor' / 'browser'
             bdir.mkdir(parents=True)
-            for src in (Path(ds.PLUGIN_ROOT) / 'conveyor' / 'browser').glob('*.py'):
-                (bdir / src.name).write_bytes(src.read_bytes())
+            for src in (Path(ds.PLUGIN_ROOT) / 'conveyor' / 'browser').iterdir():
+                if src.suffix in ('.py', '.js'):
+                    (bdir / src.name).write_bytes(src.read_bytes())
 
             th = threading.Thread(target=serve_unix, daemon=True)
             th.start()

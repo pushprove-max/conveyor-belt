@@ -514,7 +514,7 @@ t_plandraftrepair() {
     echo "edit_batch_rec=$(jq -r ".draftRepair // \"none\"" "$PLANS/$p/plan.json")"
     # Replacing decision/batch via plan artifact clears draftRepair; another decision keeps it.
     why=$(plandraftsave "$p" 2 "$(<"$kd/a_unesc")" 0.1) || exit 1
-    printf "keep\n" > "$kd/other_dec"
+    jq ".id = \"D-02\"" "$PLANS/$p/artifacts/decision/d1" > "$kd/other_dec" || exit 1
     plancmd artifact "$p" decision other "$kd/other_dec" > /dev/null || exit 1
     echo "other_dec_rec=$(jq -r ".draftRepair // \"none\"" "$PLANS/$p/plan.json")"
     jq -c ".issues[0].title = \"Plan stepper v2\"" "$PLANS/$p/artifacts/decision/batch" > "$kd/clean_batch" || exit 1

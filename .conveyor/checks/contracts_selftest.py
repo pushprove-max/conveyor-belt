@@ -12,6 +12,20 @@ def write_fx(root, rel, content):
         f.write(content)
 
 
+def write_term_fixture(d, snippet):
+    # Check 1 (F1/E3): SSH_WRAPPER_BASELINE exempts only the exact jq line in _term_expected_remote(),
+    # not a bare gh or second jq appended later in the same implicitly concatenated cmd tuple.
+    write_fx(d, '.claude/scripts/dashboard_server_term_foreman.py', f'''
+def _term_expected_remote(primary_main, target):
+    cmd = (
+        f'cd {{shlex.quote(primary_main)}} || exit 1; '
+        'r=$(jq -r \\'.remote // "origin" | strings\\' .conveyor/project.json 2>/dev/null); '
+        'git remote get-url -- "${{r:-origin}}"' {snippet}
+    )
+    return run_script(['ssh', '-o', 'BatchMode=yes', '--', target, cmd], 10)
+''')
+
+
 def _write_ssh_fixtures(d):
     # Check 1: bare mapfile, jq, gh, portable.sh without p_path, jq before portable_path,
     # and two jq calls on one line must all fail with file:line.
@@ -82,17 +96,7 @@ def good_raw_ssh(main, target, p):
     cmd = portable_path(main) + f'cd {p} && jq -r .remote .conveyor/project.json'
     return run_script(['ssh', '-o', 'BatchMode=yes', '--', target, cmd], 10)
 ''')
-    # Check 1 (F1/E3): SSH_WRAPPER_BASELINE exempts only the exact jq line in _term_expected_remote(),
-    # not a bare gh or second jq appended later in the same implicitly concatenated cmd tuple.
-    write_fx(d, '.claude/scripts/dashboard_server_term_foreman.py', '''
-def _term_expected_remote(primary_main, target):
-    cmd = (
-        f'cd {shlex.quote(primary_main)} || exit 1; '
-        'r=$(jq -r \\'.remote // "origin" | strings\\' .conveyor/project.json 2>/dev/null); '
-        'git remote get-url -- "${r:-origin}"' '; gh issue view 1; ' '; jq -r .x f; '
-    )
-    return run_script(['ssh', '-o', 'BatchMode=yes', '--', target, cmd], 10)
-''')
+    write_term_fixture(d, "'; gh issue view 1; ' '; jq -r .x f; '")
     # Check 1 (F1/E3): a bare 'gh issue view 1; ' added on its own line inside cmd also fails on its line.
     write_fx(d, '.claude/scripts/dashboard_server_term_multiline.py', '''
 def term_multiline_extra(primary_main, target):

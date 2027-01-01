@@ -50,6 +50,8 @@ status_build_local() {
   out=$(
     {
       export GITHUB=$gh_dir
+      # Status reports the unreadable host itself. Its local snapshot cannot load machine prices from that file.
+      [ "$ST_MHOST_UNREAD" != true ] || HOST=''
       names && snapfacts || exit 1
       PYTHONPATH=$HERE python3 -S -c "$PYMOD" pylib.snapshot "${STATE%/*}" "${SNAPARGS[@]}" < /dev/null
     } 2>"$err_f"
@@ -372,6 +374,7 @@ status_main() {
   status_load_libs || return 1
   status_load_needs_kinds || return 1
   names || return 1
+  status_host_pause
   if [ -s "$ST/snapshot.live.json" ] || [ -s "$ST/snapshot.json" ]; then
     snap=$(status_read_kept) || return 1
   else
@@ -379,7 +382,6 @@ status_main() {
   fi
   if [[ ${CONVEYOR_NOW:-} =~ ^[0-9]+$ ]]; then now_s=$CONVEYOR_NOW; else now_s=$EPOCHSECONDS; fi
   status_engine_meta || return 1
-  status_host_pause
   status_loop_state || return 1
   out=$(status_to_json "$snap" "$now_s") || return 1
   if [ "$want_json" = 1 ]; then

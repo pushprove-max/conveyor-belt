@@ -413,8 +413,9 @@ SEATNOW="$MODELCAT"'def ocmark: if .agent == "opencode" and (.model | startswith
          and ($o.cli != null or (($a | cliof($o.model)) as $og | $og != null and ($a | has($og))))
        then $o else {} end) as $o
     | ($o.model // $d.model) as $m
+    | select(($m | type) == "string")
     | ($o.cli // ($a | cliof($m))) as $g
-    | select(($m | type) == "string" and $g != null)
+    | select($g != null)
     | {model: $m, effort: ($o.effort // $d.effort), agent: $g} | ocmark
     | if .agent == "antigravity" or ($s == "builder" and .agent == "opencode") then .effort = ($o.effort // "") else . end
     | select((.model | type) == "string" and (.effort | type) == "string" and .agent != null);'

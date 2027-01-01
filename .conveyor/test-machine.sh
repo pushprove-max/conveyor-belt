@@ -14,9 +14,11 @@
 # needs: ruff 0.17.6
 # needs: shellcheck 0.11.0
 # needs: gh
-# needs: sort (coreutils)
+# needs: sort (GNU coreutils)
+# needs: timeout (GNU coreutils)
 # needs: find (findutils)
 # needs: grep
+# needs: rg (ripgrep)
 # needs: sed
 # needs: gawk
 # needs: diff (diffutils)
@@ -34,8 +36,13 @@ apt() { $SUDO env DEBIAN_FRONTEND=noninteractive apt-get "$@"; }
 
 # Only the packages that are not there: apt-get install also upgrades one that is.
 packages=()
+# On newer Ubuntu, coreutils is a choice of providers. Conveyor sends SIGALRM to GNU timeout.
+# The suite also compares GNU stat, sort and dd output and expects tail -f to sleep.
+utils_source=$(dpkg-query -W -f='${source:Package}' coreutils)
+utils=coreutils
+[ "$utils_source" != coreutils-from ] || utils=coreutils-from-gnu
 for p in curl ca-certificates xz-utils software-properties-common \
-  coreutils findutils grep sed gawk diffutils gzip file sqlite3 tzdata gh; do
+  "$utils" findutils grep ripgrep sed gawk diffutils gzip file sqlite3 tzdata gh; do
   [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2> /dev/null)" = installed ] || packages+=("$p")
 done
 if [ ${#packages[@]} != 0 ]; then

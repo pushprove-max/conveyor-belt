@@ -439,7 +439,6 @@ sa_start() { # <command name>
   err=$(sa_err_line "$(cat "$ef")")
   rm -f "$ef"
   if [ "$rc" = 0 ] && jq -e '.ok == true' <<<"$out" >/dev/null 2>&1; then
-    SH_SLOTS=2
     return 0
   fi
   if jq -e '.needs | type == "array"' <<<"$out" >/dev/null 2>&1; then
@@ -516,30 +515,62 @@ sa_api_pages() { # <endpoint with query> <array_key> [the seconds all pages may 
 
 sa_extract_zip() { # <zip> <dest>
   python3 - "$1" "$2" <<'PY'
-import os, stat, sys, zipfile
+import os, stat, sys, tarfile, zipfile
 zpath, dest = sys.argv[1], sys.argv[2]
 dest_abs = os.path.realpath(dest)
 os.makedirs(dest_abs, exist_ok=True)
-with zipfile.ZipFile(zpath, "r") as zf:
-    for info in zf.infolist():
-        name = info.filename
-        if name.startswith("/") or name.startswith("\\"):
-            raise ValueError(f"unsafe absolute path in artifact zip: {name}")
-        norm = os.path.normpath(name)
-        if norm == ".." or norm.startswith("../") or "/../" in norm:
-            raise ValueError(f"unsafe parent path in artifact zip: {name}")
-        mode = info.external_attr >> 16
-        if stat.S_ISLNK(mode):
-            raise ValueError(f"symlink entry refused in artifact zip: {name}")
-        target = os.path.realpath(os.path.join(dest_abs, norm))
-        if target != dest_abs and not target.startswith(dest_abs + os.sep):
+limit = 1024 ** 3
+
+def unpack(archive, entries):
+    total = 0
+    for name, size, directory, entry in entries:
+        if name.startswith(("/", "\\")) or ".." in name.split("/"):
+            raise ValueError(f"unsafe path in artifact: {name}")
+        target = os.path.realpath(os.path.join(dest_abs, name))
+        if os.path.commonpath([dest_abs, target]) != dest_abs:
             raise ValueError(f"path escapes artifact directory: {name}")
-        if info.is_dir() or name.endswith("/"):
+        if size < 0:
+            raise ValueError(f"negative artifact entry size: {name}")
+        if size > limit - total:
+            raise ValueError(f"exceeds 1 GiB artifact limit: {name}")
+        if directory:
+            if size:
+                raise ValueError(f"nonempty directory entry in artifact: {name}")
             os.makedirs(target, exist_ok=True)
         else:
             os.makedirs(os.path.dirname(target), exist_ok=True)
-            with zf.open(info, "r") as src, open(target, "wb") as dst:
-                dst.write(src.read())
+            with archive(entry) as src, open(target, "xb") as dst:
+                remaining = size
+                while True:
+                    chunk = src.read(min(65536, remaining + 1))
+                    if not chunk:
+                        break
+                    if len(chunk) > remaining:
+                        raise ValueError(f"artifact entry exceeds declared size: {name}")
+                    dst.write(chunk)
+                    remaining -= len(chunk)
+                    total += len(chunk)
+                if remaining:
+                    raise ValueError(f"short artifact entry: {name}")
+
+def zip_entries(zf):
+    for info in zf.infolist():
+        if stat.S_ISLNK(info.external_attr >> 16):
+            raise ValueError(f"symlink entry refused in artifact zip: {info.filename}")
+        yield info.filename, info.file_size, info.is_dir(), info
+
+def tar_entries(tf):
+    for member in tf:
+        if not (member.isfile() or member.isdir()):
+            raise ValueError(f"unsupported entry in artifact tar: {member.name}")
+        yield member.name, member.size, member.isdir(), member
+
+with zipfile.ZipFile(zpath, "r") as zf:
+    unpack(zf.open, zip_entries(zf))
+packed = os.path.join(dest_abs, "conveyor-suite-out.tgz")
+if os.path.exists(packed):
+    with tarfile.open(packed, "r:gz") as tf:
+        unpack(tf.extractfile, tar_entries(tf))
 PY
 }
 
@@ -662,11 +693,13 @@ sa_fetch_artifacts() { # <slug> <gh_run_id> <run_id> <count> <wt> <fetched_ref> 
     if {
       </dev/null gh_run --timeout 60 api "repos/$slug/actions/artifacts/$aid/zip"
     } > "$zpath" 2>/dev/null \
-      && sa_extract_zip "$zpath" "$odir" 2>/dev/null \
+      && sa_extract_zip "$zpath" "$odir" 2>"$wt.shards/$idx.unpack.err" \
       && src=$(sa_import_shard "$idx" "$odir" "$wt"); then
       _fetched[$idx]=1
       _rcs[$idx]=$src
       got_any=1
+    else
+      rm -rf "$odir"
     fi
     rm -f "$zpath"
   done < <(jq -c '.[]' <<<"$arts")
@@ -751,7 +784,7 @@ sa_tests() { # <worktree> <field> [alone]
     machines=${SH_MACHINES:-12}
     mode=${CONVEYOR_SUITE_MODE:-serial}
     at_once=1
-    [ "$mode" != parallel ] || at_once=${CONVEYOR_SUITE_AT_ONCE:-2}
+    [ "$mode" != parallel ] || at_once=$CONVEYOR_SUITE_AT_ONCE
   fi
 
   lists_json=$(sa_shard_files "$ftxt" "$machines" "${CONVEYOR_SUITE_RECORD:-${SUITERUNS:-}}" "$wt.shards") \
@@ -868,6 +901,7 @@ sa_tests() { # <worktree> <field> [alone]
       SH_MISSING=1
       overall_rc=1
       local why='no artifact'
+      [ ! -s "$wt.shards/$i.unpack.err" ] || why="cannot unpack artifact: $(sa_err_line "$(<"$wt.shards/$i.unpack.err")")"
       [ "$run_conc" != cancelled ] || why='cancelled'
       sa_missing_shard "$i" "$why" "$wt"
     elif [ "${rcs[$i]}" != 0 ]; then

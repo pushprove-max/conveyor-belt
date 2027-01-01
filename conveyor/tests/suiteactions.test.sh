@@ -343,14 +343,15 @@ EOF
     || fail "commit status not posted for GitHub Actions: $(cat "$STUB/sa/statuses.jsonl" 2>&1)"
 }
 
-# Bugs caught: a red file across shards not rerun alone in a second dispatch, or the record failing to name it.
+# Catch a lost colon-bearing case in a packed shard, a missing rerun or a record that omits the failed file.
 t_suiteactionsredalone() {
   sa_setup
   git -C "$R" rm -qf a.test.sh 2>/dev/null || :
-  mkdir -p "$R/t" && tee "$R/t/a.test.sh" "$R/t/b.test.sh" <<<'echo ok' >/dev/null \
-    && git -C "$R" add t && git -C "$R" commit -qm "add two tests" || fail "commit failed"
+  mkdir -p "$R/a" && tee "$R/a/a.test.sh" "$R/a/b.test.sh" <<<'echo ok' >/dev/null \
+    && git -C "$R" add a && git -C "$R" commit -qm "add two tests" || fail "commit failed"
   mkdir -p "$ST/release" && printf '# 1.0.0\n\n- Fix.\n' > "$ST/release/1.0.0.md"
   sa_ready_actions 2
+  sa_pack_step
   cat > "$STUB/sa/on_dispatch" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -366,18 +367,18 @@ for ((i = 0; i < n; i++)); do
   b64=$(jq -r --argjson i "$i" '.[$i]' <<<"$lists")
   f=$(printf '%s' "$b64" | base64 -d | gzip -dc)
   aid=$((gh_id * 10 + i))
-  if [ "$f" = t/b.test.sh ]; then
+  if [ "$f" = a/b.test.sh ]; then
     rc=1; conc=failure; jconc=failure
-    wt="== t/b.test.sh"$'\n'"FAIL [beta]: boom"$'\n'"-- FAIL t/b.test.sh"$'\n'
-    tl="TESTRUN files=1"$'\n'"== t/b.test.sh"$'\n'"-- FAIL t/b.test.sh"$'\n'
-    okc=''; failc='beta'
+    wt="== $f"$'\n'"FAIL [beta]: boom"$'\n'"-- FAIL $f"$'\n'
+    tl="TESTRUN files=1"$'\n'"== $f"$'\n'"-- FAIL $f"$'\n'
+    okc=''; failc=${f//\//:}
   else
     rc=0; jconc=success
     wt="== $f"$'\n'"ok alpha"$'\n'"-- ok $f"$'\n'
     tl="TESTRUN files=1"$'\n'"== $f"$'\n'"-- ok $f"$'\n'
     okc='alpha'; failc=''
   fi
-  sa_make_zip "$SA/artifacts/$aid.zip" "$rc" "$wt" "$tl" "$okc" "$failc"
+  sa_make_zip "$SA/artifacts/$aid.zip" "$rc" "$wt" "$tl" "$okc" "$failc" "$SA/pack.sh"
   jobs=$(jq -c --argjson j "$((i + 1))" --arg n "suite ($i)" --arg c "$jconc" '. + [{id: $j, name: $n, status: "completed", conclusion: $c}]' <<<"$jobs")
   arts=$(jq -c --argjson id "$aid" --arg n "conveyor-suite-${run_id}-${i}" '. + [{id: $id, name: $n}]' <<<"$arts")
 done
@@ -396,8 +397,9 @@ EOF
     || fail "expected 2 dispatches (suite + rerun alone), got $(wc -l < "$STUB/sa/dispatches.jsonl")"
   local rerun_files
   rerun_files=$(sed -n '2p' "$STUB/sa/dispatches.jsonl" | jq -r '.inputs.lists' | jq -r '.[]' | base64 -d | gzip -dc)
-  [ "$rerun_files" = t/b.test.sh ] || fail "rerun dispatch did not send only t/b.test.sh: $rerun_files"
-  jq -e '.state == "failed" and (.files.failed == ["t/b.test.sh"]) and (.alone | length == 1) and (.alone[0].case == "t/b.test.sh: beta") and (.alone[0].verdict == "failed")' "$rj" >/dev/null \
+  [ "$rerun_files" = a/b.test.sh ] || fail "rerun dispatch did not send only a/b.test.sh: $rerun_files"
+  jq -e '.state == "failed" and .cases == ["a:b.test.sh"] and (.files.failed == ["a/b.test.sh"])
+    and (.alone | length == 1) and (.alone[0].case == "a/b.test.sh: beta") and (.alone[0].verdict == "failed")' "$rj" >/dev/null \
     || fail "run.json missing red rerun record: $(cat "$rj")"
 }
 
@@ -436,6 +438,7 @@ EOF
     || fail "output did not name missing shard 1 and t/b.test.sh: $out"
   jq -e '.state == "failed" and (.files.failed == ["t/b.test.sh"]) and (.cases == ["t/b.test.sh"])' "$rj" >/dev/null \
     || fail "run.json did not record missing artifact shard files: $(cat "$rj")"
+  sa_refuse_artifacts
 }
 
 # Bugs caught: reused whole pass still dispatching a workflow on GitHub; not-ready check or missing commit not ending

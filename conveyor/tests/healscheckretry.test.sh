@@ -54,6 +54,7 @@ hcr_clis() {
     printf '%s\n' 'out=; while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done' \
       'if [ -e "$STUB/cxfail" ] && [ "$id" = h-2 ] && [ "$(wc -l < "$STUB/cxtries-$id")" = 1 ]; then echo "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"usage limit\"}}" >&2; exit 1; fi' \
       'if [ -e "$STUB/cxcut" ] && [ "$id" = h-2 ] && [ "$(wc -l < "$STUB/cxtries-$id")" = 1 ]; then echo "{\"type\":\"thread.started\",\"thread_id\":\"th-cut\"}"' \
+      '  mkdir -p "$CODEX_HOME/sessions/2026" || exit 1' \
       '  [ "$(cat "$STUB/cxcut")" = nofile ] || echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":100000,\"cached_input_tokens\":0,\"output_tokens\":1000}}}}" > "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-th-cut.jsonl"' \
       '  exit 124; fi' \
       'v=FIXED; [ "$id" != h-1 ] || v=OPEN; echo "$id $v: main shows it at a.sh:1" > "$out"' \
@@ -206,7 +207,7 @@ t_healscheckretrycodex() {
 t_healscheckcodexusage() {
   local u3 u4
   hcr_setup; hcr_clis
-  export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME/sessions/2026"
+  export CODEX_HOME=$T/$CASE/codex-home
   loop control heals check.first gpt-6.1-sol > /dev/null || fail "control heals check.first gpt-6.1-sol was refused"
   hcr_check
   u3=$(jq -r .models.first.usd "$ST/healscheck.json")
@@ -215,7 +216,9 @@ t_healscheckcodexusage() {
   u4=$(jq -r .models.first.usd "$ST/healscheck.json")
   [ "$(wc -l < "$STUB/cxtries-h-2")" = 2 ] && jq -en --argjson a "$u3" --argjson b "$u4" '$a > 0 and ($b - $a * 4 / 3 | fabs) < 0.00001' > /dev/null \
     || fail "the cost does not have the cut call's usage from its session file: 3 calls cost $u3, the check with 4 cost $u4"
-  rm -f "$STUB"/cxtries-* "$CODEX_HOME"/sessions/2026/*; echo nofile > "$STUB/cxcut"
+  fx_in 'rm "$(cxroll th-cut "")"'
+  [ "$RC" = 0 ] || fail "cannot remove the cut session: $(cat "$T/$CASE/run.out")"
+  rm -f "$STUB"/cxtries-*; echo nofile > "$STUB/cxcut"
   hcr_check
   [ "$(jq -c '[.state, .models.first.usd, .usd]' "$ST/healscheck.json")" = '["done",null,null]' ] \
     || fail "a call whose usage could not be read left the check a known cost: $(cat "$ST/healscheck.json")"

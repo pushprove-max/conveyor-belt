@@ -111,8 +111,10 @@ in chat. The release suite runs on the machine set by `control suite-machine` (t
    once** setting. The default is 2. Set it on the Board's Rules tab (Capacity), or with `conveyor.sh control atonce <n>`,
    a whole number from 1 to 999. A number above the pool's slots runs at the slots, and the Rules tab says so. On a
    box over ssh, the limit is the box's test slots, which can be fewer than its CPUs
-   ([Where the suite runs](#where-the-suite-runs)); the Rules tab shows this machine's slots, not the box's. The
-   next parallel run reads the setting. The run's record keeps the number it used as `atOnce`, beside `mode`, and
+   ([Where the suite runs](#where-the-suite-runs)); the Rules tab shows this machine's slots, not the box's.
+   Each GitHub Actions machine runs at most two files at once. If you set **Test files at once** to 1, each machine
+   runs one file at a time. The next parallel run reads the setting. The run's record keeps the number it used as
+   `atOnce`, beside `mode`, and
    `conveyor.sh release-run atonce` prints it. The output shows each file's
    lines together, with its `-- ok` or `-- FAIL` line, when the file ends. When a parallel run stops at its time
    limit, the suite waits for each running file to exit. It prints the output of those files before it removes the temp
@@ -436,7 +438,14 @@ workflow run only when tests must run, so a reused whole pass starts nothing on 
 failed and changed files. Files are split across at most as many machines as there are files, longest first from the
 last times in the suite record (files with no time use the median). Conveyor finds the run by its id in `run-name`,
 keeps the GitHub run id and link in `machine.run` and `machine.url`, polls the jobs every 20 s, and records how many
-machines are done, running, and failed. As each machine finishes, its artifact is brought back into `<worktree>.testlog`
+machines are done, running, and failed.
+
+At the end of each machine's suite step, the GitHub log shows **Failed or unrun test files**.
+It lists each `-- FAIL <file>` and `-- notrun <file>` line from `wt.test`, or `none` if there are no matches.
+The machine packs its results into `conveyor-suite-out.tgz` for upload, even when tests fail.
+Conveyor also reads older ZIP artifacts with loose files. Each archive can hold up to 1 GiB of uncompressed files.
+
+As each machine finishes, its artifact is brought back into `<worktree>.testlog`
 and its outputs become one `<worktree>.test`. The run passes only when every machine gives a result with exit 0; a
 machine with no result (cancelled, lost, or no artifact) makes the run red with that reason and names its files. Each
 failed file runs again alone in one more dispatch, and flaky results and fix cards follow the usual rules. Conveyor

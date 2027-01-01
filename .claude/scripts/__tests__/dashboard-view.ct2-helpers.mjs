@@ -214,6 +214,8 @@ function partText(id, data, each) {
   let text = '', own = null;
   for (const t of new Set(family(id).map(TAB))) {
     const w = v2({ tab: t });
+    // Health shows the account email only after the Board knows the viewer is an admin.
+    if (id === 'health') w.DASH_APP.update.setMe({ user: 'owner', role: 'admin' });
     deliver(w, data);
     for (const x of family(id).filter((y) => TAB(y) === t)) {
       const p = shown(w, x);

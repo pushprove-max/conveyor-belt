@@ -236,13 +236,13 @@ t_pushredtogether() {
   tune '.test.wholeCommands = []'
   loop control rules push=on pushbatch=on pushbatchtests=all >/dev/null || fail "batch rules"
   printf '%s\n' '{"reds":[]}' > "$ST/mainred.json"
-  # Both files fail twice at the tip and pass on its parent. Stop inside the second parent run.
+  # Search numbers span the batch. Stop on the first probe of a different file.
   printf '%s\n' 'grep -qx good lib/cart.js' > "$STUB/one"
   pushnow '
     eval "orig_$(declare -f pushfile)"
     first=""
     pushfile() {
-      if [ "${3:-}" = 1 ]; then
+      if [ -n "${3:-}" ]; then
         if [ -n "$first" ] && [ "$first" != "$2" ]; then
           jq -e ".reds == []" "$MAINRED" > /dev/null || exit 72
           exit 73
