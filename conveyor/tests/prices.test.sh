@@ -185,3 +185,16 @@ t_pricesaskedall() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["ran-archived","ran-build","ran-first","ran-lane","ran-safety","ran-split","ran-warm"]' ] \
     || fail "the models that ran are not those asked for ($RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug caught: the owner was asked for a price of codex-auto-review, the name Codex gives its own approval checks, from a
+# card's step or from a Codex session of the Foreman or a lane. Each source also names a model that is asked for, so a
+# source that is not read fails the case.
+t_pricesaskedauto() {
+  twoprojects '{}' '{}'
+  jq -cn '{card: "c1-5", step: "review", time: (now | todate), model: "gpt-6.3-astra", usage: {input: 1},
+    stats: {approvals: {checks: 5, parts: [{model: "codex-auto-review", checks: 4, usage: {input: 16356, read: 62418, write: 0, output: 341}},
+      {model: "ran-safety", checks: 1, usage: {input: 1, read: 0, write: 0, output: 1}}]}}}' > "$ST/cards.jsonl"
+  echo '["codex-auto-review","ran-lane"]' > "$ST/outside-models.json"
+  fx_in 'NOPRICE_CMD='"'"'python3 "$CODE/../.claude/scripts/dashboard_limit.py" unpriced'"'"'; noprice || exit 3; jq -c .missing "$NOPRICE"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["ran-lane","ran-safety"]' ] || fail "the models asked for are not all but Codex's own approval checker ($RC): $(cat "$T/$CASE/run.out")"
+}

@@ -3285,7 +3285,9 @@ model off the count. Conveyor does not file an issue in your repository for a mi
 model that has no built-in price, Conveyor also adds one note for it to the Plugin problems pane on the Overview tab. From
 that pane, you can file the note in the plugin's repository. After you file or dismiss the note, Conveyor does not add
 it again, from this project or from another project in its Foreman group. An OpenCode model does not need a price: the Board shows the cost
-that OpenCode reports.
+that OpenCode reports. Needs you does not count `codex-auto-review`, the name that Codex gives to its own approval checks.
+Codex does not say which model does these checks, so their cost is not known. Metrics shows their tokens with **no price**,
+and the cost totals do not include them.
 
 To use OpenCode for a seat:
 
