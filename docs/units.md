@@ -975,7 +975,8 @@ When neither the host nor the feed gives a snapshot, every view shows one note:
 `the fetch did not run` or `the fetch did not finish`, or
 `the fetch printed over the 4.2 MB cap and was cut short` (the engine keeps a command's first 4 MiB of output).
 In the pane, a note that is wider than the pane goes on to more lines at its spaces. A word wider than the pane, such
-as a long host file path, breaks between whole characters. The Foreman line still shows under it.
+as a long host file path, breaks between whole characters. The Foreman line still shows under the note on both
+Board and Actions.
 When Pulse knows the session's project from the host file, the pane keeps two tabs, Board and the actions tab. The
 actions tab then shows the note, and **CONTROLS**, the **PUSH AND TESTS** block of the session's project and
 **NEEDS YOU** say `not read`, with no buttons for a new action.

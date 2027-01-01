@@ -456,9 +456,11 @@ test('each project with landed work has its own push block, and a press there ac
   assert.ok(nodes(await t.draw()).filter(n => n.props.key === 'push').every(n => !JSON.stringify(n).includes('Push now started')), 'the answer shows in the other block')
 }))
 
-// Bug it catches: the two buttons shared one address (the pull request's number), so one first press armed both.
+// Different confirmation text can hide a shared Merge address when both projects have the same pull request number.
 test('a first press on Merge arms it in its own block only, with the same pull request number in both', () => keep(async () => {
   const t = await twoBlocks(await import('./units-actions.tsx?case=two-merge'))
+  const addresses = (await pushBlocks(t.snap)).map(s => s.rows.flatMap(r => r.acts).find(a => a.id === 'merge-pr').addr)
+  assert.equal(new Set(addresses).size, 2, 'both Merge buttons share an address')
   await t.press('bookstore', 'Merge the pull request')
   assert.ok(await t.button('bookstore', 'again: merge pull request #418'), 'the first press did not arm Merge')
   assert.equal((await t.button('gadgetlab', 'erge')).props.label, 'Merge the pull request', 'it armed Merge of the other project')

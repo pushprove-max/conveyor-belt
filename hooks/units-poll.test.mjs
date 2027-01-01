@@ -102,7 +102,7 @@ const paneOf = async ({ $, hook }) => {
 // Bug it catches: when no project's snapshot read, or the host did not answer, the pane had no Actions tab, so the
 // session's project lost its push block.
 for (const [why, answer, note] of [
-  ['every snapshot fails', 'host\tbox\tssh\t0\nbakery\tnull\noven\tnull\n', 'box gave no snapshot'],
+  ['every snapshot fails', 'foreman\tsession-1\t1\t\tsession-1\t1\t\tconveyor:up\nhost\tbox\tssh\t0\nbakery\tnull\noven\tnull\n', 'box gave no snapshot'],
   ['the host is unreachable', 'host\tbox\tssh\t255\n', 'box is unreachable'],
 ]) test(`the Actions tab keeps the push block of the session's project, not read, when ${why}`, async () => {
   const t = await load({ fetch: mode => (mode === 'stamp' ? 'stamps\tssh\n' : `${PATHS}${answer}`) })
@@ -116,6 +116,7 @@ for (const [why, answer, note] of [
     assert.match(JSON.stringify(block), /landed, not pushed: not read.*full test suite.*not read/)
     assert.deepEqual(pane.filter(n => n.type === 'Button').map(n => n.props.label), ['Board'], 'a button to act with no snapshot')
     assert.ok(JSON.stringify(pane[0]).includes(note), 'the tab does not say why')
+    if (answer.startsWith('foreman\t')) assert.match(JSON.stringify(pane[0]), /gave no snapshot.*Foreman listening.*PUSH AND TESTS/, 'Actions lost the Foreman line below the failure note')
   } finally { await press('1') }
 })
 

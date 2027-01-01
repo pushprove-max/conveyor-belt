@@ -779,8 +779,8 @@ export const register: Register = (on, options) => {
     // On Desktop a run with a Desktop form takes it (onDesktop): a belt card's step line is one native bar.
     const desktop = e.surface === 'desktop'
     const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, desktop ? onDesktop(l) : l, `${k}${i}`, Button, flip, Progress, Link) : <Text> </Text>}</Box>)
-    // The tabs, under the count band. With no snapshot there is no count band, and only Board (the note) and Actions (the
-    // note and the session's project's push block, not read), or no tab while the session's project is not known.
+    // With no snapshot, Board and Actions share the failure note and status lines. Actions adds the unread push block.
+    // Until the session's project is known there are no tabs.
     const snap = now.snap, session = now.session ?? ''
     const picked = await read($, tab), terminal = e.surface === 'terminal'
     const cur = snap || (session && picked === 'actions') ? picked : 'board'
@@ -817,7 +817,7 @@ export const register: Register = (on, options) => {
         {lines(top, 't')}
         {snap || session ? await tabsRow($, { Box, Text, Button }, snap, cur, w, pick, desktop) : null}
         <Box key="body" flexDirection="column" {...scroll}>
-          {!snap && cur === 'actions' ? lines(noteLines(now.note, w), 'n') : null}
+          {!snap && cur === 'actions' ? lines(rest, 'n') : null}
           {cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctxOf($), now.boardUrl ?? '', session) : needsTab ? needsTab.el : lines(body[cur], 'p')}
         </Box>
         {terminal && snap ? <Box key="foot" flexDirection="column">{lines(noteLines(SCROLL_FOOT, w, { d: true }), 'f')}</Box> : null}
