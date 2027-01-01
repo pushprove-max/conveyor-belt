@@ -1955,7 +1955,7 @@ routeask_nomodel() {
 }
 routeask() { # [nomodel|interactive]
   local c a r o t u k s x cs=() asked='' installed='' nomodel='' inter='' now fb look
-  local -A off=() pxok=() desc=() ifk=() open=()
+  local -A off=() pxok=() desc=() ifk=() open=() stays=()
   case ${1:-} in nomodel) nomodel=1 ;; interactive) inter=1 ;; esac
   # First setup needs the installed CLIs in seat order before any model probe.
   if [ ! -e "$PACK" ]; then installed=$(hostclis) || return 1; fi
@@ -1978,6 +1978,7 @@ routeask() { # [nomodel|interactive]
     elif [ $c = codex ] && ! command -v codex >/dev/null; then u="codex is not installed"
     elif [ -n "$now" ] && [[ $now != *'"kind":"subscription"'* ]]; then u="$c has a route already, which stays"; fi
     if [ -n "$u" ]; then
+      stays[$c]=$u
       if [ -n "$a" ]; then [ "$a" = none ] || [ -n "$nomodel" ] || echo "conveyor: --$c-key is not used: $u" >&2
       # A new project shows both key questions on each machine, but for a key that setup finds. A route to the API has one.
       elif [ ! -e "$PACK" ] && [[ $now != *'"kind":"api"'* ]]; then
@@ -2074,8 +2075,16 @@ routeask() { # [nomodel|interactive]
     elif [[ ", ${off[$c]}, " != *", $u, "* ]]; then echo "conveyor: --$r-route $u is not offered for the $r, which runs on $c (the routes offered: ${off[$c]}): ${desc[$c]}" >&2; return 2; fi
   done
   [ -z "$asked" ] || return 0
-  [ -z "$fr" ] || [ "$br" = fallback ] || [ "$rr" = fallback ] \
-    || echo "conveyor: --fallback-route $fr is not used: neither the builder nor the reviewer takes the fallback" >&2
+  if [ -n "$fr" ] && [ "$br" != fallback ] && [ "$rr" != fallback ]; then
+    # Why the answer is not used: a role's saved route, which setup leaves as it is, can take the fallback.
+    u=''
+    for r in builder reviewer; do
+      c=${rcli[$r]}
+      [ -n "$c" ] && [ -n "${stays[$c]:-}" ] && [ "$(PROXY_ROLE=$r proxyrole "$c")" = fallback ] || continue
+      [[ $u == *"${stays[$c]}"* ]] || u+="${u:+, and }${stays[$c]}"
+    done
+    echo "conveyor: --fallback-route $fr is not used: ${u:-neither the builder nor the reviewer takes the fallback}" >&2
+  fi
   s=("${clis[@]}") clis=()
   for c in "${s[@]}"; do [ -n "${open[$c]:-}" ] || clis+=("$c"); done
   for c in "${clis[@]}"; do

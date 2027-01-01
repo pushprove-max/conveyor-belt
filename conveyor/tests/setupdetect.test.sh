@@ -118,7 +118,7 @@ t_detecttty() {
 # the user did not choose, also when one role names the API and the other takes the fallback; and it dropped a key, a
 # second route or a proxy that it cannot use with no word.
 t_setupsecondroute() {
-  local okb=$T/$CASE/okcli key=$T/$CASE/api.key host=$XDG_CONFIG_HOME/conveyor/host.json PXPORT PXPID d p=() a=(--fast-lane no --research-lane no --claude-key none --reviewer-route subscription)
+  local okb=$T/$CASE/okcli key=$T/$CASE/api.key host=$XDG_CONFIG_HOME/conveyor/host.json PXPORT PXPID d saved p=() a=(--fast-lane no --research-lane no --claude-key none --reviewer-route subscription)
   doctor_sample
   sq_okcli "$okb"
   mapfile -d : -t p < <(printf '%s' "$PATH")
@@ -151,6 +151,19 @@ t_setupsecondroute() {
   [[ $ERR == *"--fallback-route proxy is not used: neither the builder nor the reviewer takes the fallback"* \
     && $ERR == *"--claude-proxy is not used: no route of claude goes through a proxy"* ]] \
     && jq -e '.claudeProxy.kind == "api"' "$host" >/dev/null || fail "setup dropped an answer with no word (rc=$RC): $OUT $ERR $(cat "$host")"
+
+  [ -e "$S/.conveyor/project.json" ] || fail "the last setup wrote no pack (rc=$RC): $OUT $ERR"
+  # Bug caught: with both saved roles on the API, setup took the builder's new answer for a saved fallback and warned.
+  sq_run env PATH="$d" bash "$X" setup --fast-lane no --research-lane no --builder-route fallback --fallback-route api
+  [[ $ERR != *"--fallback-route api is not used"* ]] && jq -e '.claudeProxy.roles == {builder: "api", reviewer: "api"}' "$host" >/dev/null \
+    || fail "setup --builder-route fallback --fallback-route api warned with no saved fallback (rc=$RC): $OUT $ERR $(cat "$host")"
+  # Bug caught: on an existing project whose builder has a saved fallback, setup said that no role takes the fallback.
+  jq '.claudeProxy = {kind: "proxy", baseUrl: "http://127.0.0.1:1", keyEnv: "CLAUDE_PROXY_KEY", roles: {builder: "fallback", reviewer: "subscription"}}' \
+    "$host" > "$host.tmp" && mv "$host.tmp" "$host" || fail "could not save the fallback route"
+  saved=$(jq -c .claudeProxy "$host")
+  sq_run env PATH="$d" bash "$X" setup --fast-lane no --research-lane no --fallback-route api
+  [[ $ERR == *"--fallback-route api is not used: claude has a route already, which stays"* && $ERR != *"neither the builder nor the reviewer takes the fallback"* ]] \
+    && [ "$(jq -c .claudeProxy "$host")" = "$saved" ] || fail "setup --fallback-route api gave the wrong reason for a saved fallback (rc=$RC): $OUT $ERR $(cat "$host")"
 }
 
 # Bug caught: setup at the terminal printed no key default and left a CLI whose login works with no route.

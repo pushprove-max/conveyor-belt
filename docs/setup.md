@@ -594,6 +594,8 @@ file (below).
 
 For a new project, setup does this for both CLIs, also for one that you do not have. If you name a key for a CLI that
 runs neither role, or that already has a route through a proxy or an API, setup says that it does not use the key.
+Setup keeps such a route. If a role on that CLI takes the fallback and you give only `--fallback-route`, setup says that
+it does not use the answer, because the route stays.
 
 With `none`, a CLI whose own login works gets the route `subscription`. Setup does not ask about its route, and makes no
 call through a local proxy. To use
