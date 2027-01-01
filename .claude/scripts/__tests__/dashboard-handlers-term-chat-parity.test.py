@@ -368,6 +368,9 @@ class TerminalChatParityTests(unittest.TestCase):
             ev = ds._term_chat_norm._normalize_codex(_raw([{'type': 'response_item', 'payload': {
                 'type': 'custom_tool_call', 'call_id': 'e1', 'name': 'exec', 'input': script}}]), [])[0]
             return ev['label'], ev.get('command')
+        # Bug it catches: this reported script shows `research-file --plan`, its command without the file.
+        self.assertEqual(codex('const file = "reports/spec.md"; await tools.exec_command({cmd: "research-file --plan " + file});'),
+                         ('Script: exec_command', None))
         for value in ('"research-file --plan " + spec', "'research-file --plan ' /* the spec */ + spec",
                       '`research-file --plan `.concat(spec)'):
             with self.subTest(value=value):
