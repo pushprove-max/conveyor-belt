@@ -38,19 +38,6 @@
     'admin-mfa': 'Allows remote HTTPS access on the exact origin below. Requires a named admin session and a fresh authenticator code.',
   });
 
-  function collectTakeoverEls(byId) {
-    return {
-      modalTakeover: byId('modal-takeover'),
-      formTakeover: byId('form-takeover'),
-      takeoverTitle: byId('takeover-title'),
-      takeoverClose: byId('takeover-close'),
-      takeoverCancel: byId('takeover-cancel'),
-      takeoverSubmit: byId('takeover-submit'),
-      takeoverCli: byId('takeover-cli'),
-      takeoverError: byId('takeover-error'),
-    };
-  }
-
   function collectPolicyEls(byId) {
     return {
       btnPolicy: byId('btn-policy'),
@@ -182,10 +169,11 @@
     return Array.isArray(list) ? list.filter((e) => typeof e === 'string' && e) : [];
   }
 
-  function buildNewPayload(newKind, repo, cli, mode, model, effort) {
+  function buildNewPayload(newKind, repo, cli, mode, model, effort, open) {
     const payload = NEW_LANE_KINDS.has(newKind)
       ? { kind: newKind, repo, cli }
       : (isShellCli(cli) ? { kind: cli, repo } : { kind: 'foreman', repo, cli });
+    if (payload.kind === 'foreman' && open && open.card && open.repo === repo) payload.card = open.card;
     if (supportsYoloMode(newKind, cli) && mode === 'yolo') payload.mode = 'yolo';
     if (!isShellCli(cli) && typeof model === 'string' && model) {
       payload.model = model;
@@ -481,7 +469,7 @@
       const fm = foremanForRepo(state, repo);
       if (fm && fm.external) {
         note = 'Running in another terminal. Use Take over in the session rail to move it here.';
-      }
+      } else if (state.newOpen && state.newOpen.card && state.newOpen.repo === repo) note = `The Foreman looks at card ${state.newOpen.card} first.`;
     }
     if (isCopying(state)) note = researchSetupMod().COPYING_NOTE;
     actions.setText(els.newCliNote, note);
@@ -528,6 +516,14 @@
 
   function openNewModal(ctx, openSpec) {
     const { els, state, actions } = ctx;
+    const live = openSpec && openSpec.card ? foremanForRepo(state, openSpec.repo) : null; // a card of Needs You opens the Foreman that runs
+    if (live && (live.sessionId || live.external)) {
+      actions.setModalState(els.modalNew, false);
+      if (live.sessionId) actions.activateSession(live.sessionId);
+      else window.DASH_TERM_TAKEOVER.openTakeoverModal(ctx, live, openSpec); // it runs in a terminal this page cannot show: only a takeover opens it here
+      return;
+    }
+    state.newOpen = openSpec || null;
     actions.setErr(els.newError, '');
     state.researchSetupError = false;
     state.researchSetupRunning = false;
@@ -835,30 +831,6 @@
     }
   }
 
-  function populateTakeoverCliOptions(ctx) {
-    const sel = ctx.els.takeoverCli;
-    sel.textContent = '';
-    for (const item of window.DASH_TERM_UI.CLI_OPTIONS) {
-      if (item.value === 'shell-local') continue;
-      const opt = document.createElement('option');
-      opt.value = item.value;
-      opt.textContent = item.label;
-      sel.appendChild(opt);
-    }
-  }
-
-  function openTakeoverModal(ctx, fm) {
-    const { els, state, actions } = ctx;
-    if (!fm || !fm.repo) return;
-    if (!els.takeoverCli.options.length) populateTakeoverCliOptions(ctx);
-    state.takeoverRepo = fm.repo;
-    const label = fm.group && Array.isArray(fm.projects) ? fm.projects.join(', ') : fm.repo;
-    actions.setText(els.takeoverTitle, `Take over ${label} Foreman?`);
-    actions.setErr(els.takeoverError, '');
-    els.takeoverSubmit.disabled = false;
-    actions.setModalState(els.modalTakeover, true, els.takeoverCli);
-  }
-
   function markForemanManaged(state, session) {
     for (const fm of state.foremen) {
       if (!fm) continue;
@@ -868,33 +840,6 @@
       fm.external = false;
       fm.sessionId = session.id;
     }
-  }
-
-  async function handleTakeoverSubmit(ctx, ev) {
-    ev.preventDefault();
-    const { els, state, actions } = ctx;
-    const repo = state.takeoverRepo;
-    if (!repo) return;
-    actions.setErr(els.takeoverError, '');
-    const cli = els.takeoverCli.value;
-    els.takeoverSubmit.disabled = true;
-    let session;
-    try {
-      session = await actions.postJson('/api/terms', { kind: 'foreman', repo, cli, takeover: true });
-    } catch (err) {
-      actions.setErr(els.takeoverError, err && err.message ? err.message : 'Could not take over Foreman.');
-      els.takeoverSubmit.disabled = false;
-      return;
-    }
-    els.takeoverSubmit.disabled = false;
-    if (!session || !session.id) {
-      actions.setErr(els.takeoverError, 'Server returned no terminal session.');
-      return;
-    }
-    if (!state.sessions.some((s) => s.id === session.id)) state.sessions.push(session);
-    markForemanManaged(state, session);
-    actions.setModalState(els.modalTakeover, false);
-    await actions.activateSession(session.id);
   }
 
   async function runResearchSetup(ctx, captured) {
@@ -956,8 +901,8 @@
     return {
       openUnlockModal: () => openUnlockModal(ctx),
       openNewModal: (openSpec) => openNewModal(ctx, openSpec),
-      openTakeoverModal: (fm) => openTakeoverModal(ctx, fm),
-      handleTakeoverSubmit: (ev) => handleTakeoverSubmit(ctx, ev),
+      openTakeoverModal: (fm) => window.DASH_TERM_TAKEOVER.openTakeoverModal(ctx, fm),
+      handleTakeoverSubmit: (ev) => window.DASH_TERM_TAKEOVER.handleTakeoverSubmit(ctx, ev),
       loadMe: () => loadMe(ctx),
       openPolicy: () => openPolicy(ctx),
       openPolicyModal: () => openPolicyModal(ctx),
@@ -975,7 +920,6 @@
 
   window.DASH_TERM_MODALS = Object.freeze({
     collectPolicyEls,
-    collectTakeoverEls,
     buildPolicyPayload,
     createTermModals,
     buildNewPayload,

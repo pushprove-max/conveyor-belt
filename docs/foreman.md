@@ -1189,6 +1189,9 @@ needs you in these cases:
 - The Foreman writes no note and no question in 10 minutes. The snapshot gives the reason `the Foreman did not
   respond`.
 
+When no Foreman runs, **Start the Foreman on this card** in Needs you starts one that looks at that card first. See
+[Needs you](board.md#needs-you).
+
 The automatic steps come before the Foreman: a review retry, the one retry of a card with no issue, and the answers
 that auto mode gives.
 
@@ -1222,9 +1225,9 @@ step of the answer that you choose:
 | `foreman` | Sends the answer to the Foreman. |
 
 `retry` and `fresh` need an `instruction`. An answer in your own words always goes to the Foreman. This is
-also true in the picker of a terminal Foreman when your words are the same as the text of an answer. Claude Code does not
+also true on the Board, and in the picker of a terminal Foreman, when your words are the same as the text of an answer. Claude Code does not
 always tell typed words from a selection. Thus an answer in its picker that has the step `land` or `stop` goes to the
-Foreman, which then does what the answer says. To have Conveyor run that step itself, answer on the Board. `retry` and
+Foreman, which then does what the answer says. To have Conveyor run that step itself, click the answer on the Board. `retry` and
 `fresh` run from the picker of Claude Code, also when you type the exact text of the answer.
 
 The question is on the Board and in the Foreman's session. The first answer counts, and closes the question in the
@@ -1234,7 +1237,8 @@ Foreman's own picker goes to the card at once. If the card's host did not answer
 `foreman.sh note <card> --answer <answer>`. An answer that you gave before the Foreman posted the question does not
 count. An answer in the picker of a session that no longer has the Foreman role does not count either: the question
 stays open on the Board. If you answer on the Board while terminals are unlocked there, the Board also answers that
-card's picker in the session of the project's Foreman. For a Claude Foreman, the question must contain the ID of that
+card's picker in the session of the project's Foreman. When your answer is for the Foreman, that picker gets only a
+note that you answered, and the Foreman reads your words in its next wake. For a Claude Foreman, the question must contain the ID of that
 card. It can also contain the ID of a related card. If a different card has a question with the same text, or had one
 before, the picker stays open, because it can be the old picker of that card. The picker also stays open in all other
 cases. Your answer there changes nothing, and tells you and the
@@ -1247,13 +1251,13 @@ section. `/pulse` then
 shows the card under `FOREMAN HAS IT`, with the note and its age, in place of the block reason, and not under
 `NEEDS YOU`. On the Board, the card (or a failed push with a work note) leaves the **Needs you** count and shows in
 **Foreman has it** after all other groups in Needs you, with a quiet count. Its row shows the card number and title,
-the note and its age, **Why it blocked** folded, and no **Recommended** button. A blocked card keeps its actions
-(with **Custom…** on a card with a GitHub issue) and keeps **Inspect diff** folded. A card whose work is already on
+the note and its age, and the folds **Why it blocked**, **Changes in this card** and **More**, which has the card's
+actions. A card whose work is already on
 main keeps **Shut card** (with `--done` for a split part), and a failed push keeps its push actions and failed-file
 list in **Why it blocked**. With only such cards, the dock shows **Nothing needs you** above the group, and
 **Blocked** stays openable. A card that waits for your answer to the
-Foreman's picker gets `foreman.sh note <card> --ask <the question>`: it stays under Needs you, with
-`waits for your answer` and the note. When the command saves either note, it tells you where to see it
+Foreman's picker gets `foreman.sh note <card> --ask <the question>`: it shows as a blocked card in
+Needs you, with `Waits for your answer`, the note and the block reason. When the command saves either note, it tells you where to see it
 in `/pulse` and on the Board. In Antigravity, run the command from a shell that the Foreman's session
 started. Only the Foreman's own session can write a note, and only on a card that is
 blocked: on a card that was retried, landed or was shut, the command fails and says so. It also fails on a card that

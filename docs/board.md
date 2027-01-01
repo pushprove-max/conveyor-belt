@@ -122,6 +122,8 @@ the active session (`?session=`). After a reload with no `session=` or `open=` q
 
 - **Open Foreman** switches to the in-Board **Terminal** tab with `open=foreman&repo=<project>` preselected (Shift-click
   or middle-click opens `/terminal?open=foreman&repo=<project>` in a new tab).
+- **Start the Foreman on this card** and **Open the Foreman** in Needs you add `card=<card id>` to that address. The
+  page opens the session of the project's Foreman when it runs. Else it opens **New terminal**, and the Foreman that you start there looks at that card first.
 - **Open in Terminal** on a Fast lane or Research lane card switches to the in-Board **Terminal** tab with
   `open=lane-fast&repo=<repo>` or `open=lane-research&repo=<repo>` preselected (Shift-click or middle-click opens a new
   tab).
@@ -2014,9 +2016,9 @@ On wider screens, the dock starts open on the right.
 
 Use `dock=closed` or `dock=open` in the page's address (`index.html?dock=closed`) to set how the dock starts.
 The page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
-panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
-**Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you**, **Held cards**, **Covered findings**,
-**Pipeline & System Alerts** and **Foreman has it**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
+panel, with the same rows and buttons. Its sections are **Issues from others**, **Questions from the Foreman**, **Active Asks**, **Open Decisions**,
+**Approve visible change**, **Approve before build**, **Blocked, no answer from the Foreman**, **Pipeline changes held for you**, **Held cards**, **Covered findings**,
+**Pipeline & System Alerts**, **Answered** and **Foreman has it**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
 count shows a dash. **Pipeline & System Alerts** holds the other kinds.
 The dock header shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
@@ -2029,8 +2031,8 @@ The tabs stay in view as you scroll.
 | Tab | What you see |
 | --- | --- |
 | **All** | All open items |
+| **Questions** | Questions from the Foreman, asks, decisions and your last answers |
 | **Blocked** | Blocked cards and Foreman has it |
-| **Questions** | Asks and decisions |
 | **Ops & Deps** | Push failures, dependencies and system alerts |
 | **Held Intake** | Approvals, held cards with no GitHub issue, held pipeline changes and issues from others |
 
@@ -2090,7 +2092,7 @@ The bar disappears when no safe actions remain and no failure needs attention.
 
 **Autopilot Log & Rulings drawer**
 
-**Autopilot** shows whether it is on and how many items it handled today. Choose **Autopilot** to open the drawer.
+**Autopilot** shows whether it is on and, when it handled items today, how many. Choose **Autopilot** to open the drawer.
 
 - **Handled Today Without Asking** counts actions Autopilot took on its own today. The list shows
   recent actions with their local times, when available. Neither the count nor the list includes
@@ -2711,27 +2713,49 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
   loop builds now (none when the loop does not run). When **Show** is set to that project, its row in **Projects and
   Foremen** on System shows the same count in its "cards building now" as On the belt.
-- **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence (a card its tests stopped
+- **A blocked card.** The Foreman gets each blocked card first, for 10 minutes. Needs you then shows the card in one
+  of these groups:
+
+  | Group | What it means | In the count |
+  | --- | --- | --- |
+  | **Questions from the Foreman** | The Foreman needs your answer. | Yes, under **Questions** |
+  | **Blocked, no answer from the Foreman** | No Foreman runs, or it did not respond in 10 minutes. | Yes, under **Blocked** |
+  | **Answered** | You answered, and Conveyor did the step. The item leaves the list after 1 hour. | No |
+  | **Foreman has it** | The Foreman reads the findings, or works on the card. | No |
+
+- **A question from the Foreman.** The item shows **What it does**, **What is wrong**, the question and two to four
+  answers. The **Recommended** answer is first. One click sends an answer, and Conveyor does the full step in about a
+  minute. To say something else, use **Or type your own answer** and **Send**: your words go to the Foreman, also
+  when they are the same as the text of an answer. The answers
+  are off until the build machine replies. If it refuses, the item says why and you can answer again. It refuses when
+  the card has a newer question, has an answer already or is not blocked now. If the step of your answer fails, the
+  question comes back with the reason. A question that came with no answers is not in this group. It is a blocked card,
+  which shows "Waits for your answer:", the question, the block reason and **Open the Foreman**.
+- **The way to the Foreman.** A card with no question has one main button. **Start the Foreman on this card** opens
+  [Terminal](#standalone-terminals) with the Foreman, your CLI for it and the card chosen. When you start the session, its first
+  task is that card. When a Foreman runs, the button is **Open the Foreman** and opens its session. When that session
+  is in a terminal outside the Board, **Take over** opens in its place. It moves the Foreman here, with this card as its
+  first task. A card from a Conveyor version that does not say who has the card shows **Blocked**, the block reason and
+  **Start the Foreman on this card**.
+- **Why it blocked.** Open this fold to read why the card failed, in one sentence (a card its tests stopped
   shows a red **Tests failed** chip, the count of failed tests, the count of fix rounds, and the first 3 test names as
-  code, with an **N more** button that shows the other names in the line); the first finding of its
+  code, with an **N more** button that shows the other names in the line). Then it shows the first finding of its
   review, the first failed test file with its first failure line, or, when a run of the project's checks failed before
-  any test ran, the output of those checks; the next step; what **Fix** does, when it has Fix; then its
-  buttons. Under the buttons, open **Inspect diag & logs** (or **The full reason and every step** on a card
-  without a recommendation) to read the other findings and
-  their full proof, what Retry does, the card's output, the step where it failed, its track, every step and its
-  reviews. It stays open or closed as you left it when the Board reads Conveyor again. A card that the project's
-  checks blocked a second time, after their one fix session, has no failed test run: the output of the checks is in
-  that closed part, not next to the one-sentence reason. The step where it failed shows as a red chip, such as
-  **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**. When the project has a repository address, the issue
-  that the Retry and Fix lines name is a link to its page. A blocked card or failed push with a Foreman note (not
-  `--ask`) leaves the **Needs you** count, **All** and **Blocked**, and each project's count. It shows in
-  **Foreman has it** after all other groups, with a quiet count, its number and title, the note and its age,
-  **Why it blocked** folded, and no **Recommended** button. A blocked card keeps its actions (**Retry**, **Land it**,
-  **Retry fresh**, **Fix**, **Hold**, **Close**, **Change Done-when** where eligible, and **Custom…** on a card with
-  a GitHub issue) and keeps **Inspect diff** folded. A card whose work is already on main keeps **Shut card** (with
-  `--done` for a split part). A failed push keeps its push actions and shows its failed files in **Why it blocked**.
-  With only such cards, the dock shows **Nothing needs you** above the group, and **Blocked** stays openable
-  so you can view them. A note with `--ask` stays under **Blocked cards** (or **Push**) and counts.
+  any test ran, the output of those checks. The other findings and
+  their full proof, the card's output, the step where it failed, its track, every step and its
+  reviews come after them. It stays open or closed as you left it when the Board reads Conveyor again. The step where it failed shows as a red chip, such as
+  **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**.
+  When a block needs you first, the fold says what to do, then "Then press Retry.". For example: sign in again on the
+  build machine, install a tool that is missing, set a model the account can run, make the project's dependencies reach
+  the card, finish or release an issue that it depends on, answer a decision or an approval, or add a missing model
+  price.
+- **More.** This fold of a blocked card with no question has **Retry** and **Stop this card**. Where the card permits it,
+  it also has **Land it**, a retry with a higher dollar limit, **Retry fresh**, **Fix**, **Hold**, **Change Done-when**, and, on a card with a
+  GitHub issue, **Custom…**. It also shows the card's models and Done-when items.
+- **Cards already on main, and failed pushes.** A card whose work is already on main keeps **Shut card** (with
+  `--done` for a split part). A failed push keeps its push actions, and shows its failed files in **Why it blocked**
+  while the Foreman has it. When nothing else waits, the dock shows **Nothing needs you** above **Foreman has it** and
+  **Answered**. **Blocked** stays openable so you can view the cards that the Foreman has.
 - **Push.** A failed push and its blocked fix share one row. It lists the failed files, the last failure
   line saved for each, why the fix stopped and how many landings wait. **Open the log** shows the output.
   **Retry the fix** (R) keeps the work. **Start the fix over** (F) drops it. **Ask the Foreman** (A)
@@ -2765,12 +2789,13 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   field and **Answer**. The button of the option that the decision proposes as its default has a **Default** chip.
   A button shows each space of its option: the spaces in a code span stay in it, and a space at the start or end of
   the option shows as ␣.
-- **Retry and Close.** Each blocked card has a **Retry** button (`conveyor.sh retry`) and a **Close** button. Close
-  asks once, then closes the card's issue with a comment and shuts the card (`conveyor.sh shut`).
-- **Land it** (`l`) sits beside **Retry** when Conveyor kept the patch and its review. Click twice to land the
+- **Retry and Stop this card.** **Retry** (`conveyor.sh retry`) starts the card again with the same instructions. A new
+  session gets what stopped the card, and builds on the kept work when there is some. The card can stop on the same finding.
+  **Stop this card** (`conveyor.sh shut`) keeps the work, and Conveyor does not build the card again until you retry it. Each asks once.
+- **Land it** (`l`) sits beside **Retry** under **More** when Conveyor kept the patch and its review. Click twice to land the
   patch and release the open findings as follow-ups, for example when a fix did not hold.
   Conveyor runs the Test step. If a test fails, the card stays blocked and the row tells you why.
-- **Hold.** Each blocked card of an issue has a **Hold** button (`conveyor.sh unblock <issue> --hold`). One click
+- **Hold.** Each blocked card of an issue has a **Hold** button under **More** (`conveyor.sh unblock <issue> --hold`). One click
   holds the issue and takes the card off the belt and out of Needs you. Conveyor keeps the card's work. **Undo**
   releases the issue. A released issue is built in its turn, from the kept work. A main-red fix card has no issue,
   so it has no Hold button.
@@ -2800,38 +2825,20 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   longer applies to main, Retry builds the issue from nothing. If the kept patch applies, Retry builds on it and
   reviews it again. A push that fails a check needs a fix on main first. When the fix card for it has landed, the card tells you to use **Push now**. A card that waits for your yes to a visible change has
   **Approve** and **Decline**.
-- **The next step.** The line above the buttons tells you the step to take for that kind of block:
-  - A review asked for changes again, the changed tests failed again, or the card's process ended without a result:
-    "Retry: a new session gets the open finding (or the failing tests) and starts from the kept work." Retry is the
-    fix. You do not have to do anything first.
-  - A review that says main does not do what the issue asks, after the card made no change (also after its second
-    session, told the reviewer's findings): "Retry: a new session
-    gets the reviewer's finding and builds the issue."
-  - A landing conflict: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
-    of what customers or staff will see changed since the review, and the kept change no longer applies to main, the
-    new card builds the issue from nothing." You
-    do not have to wait for the conflict to go.
-  - A block that needs you first says what to do, then "Then press Retry.". For example: sign in again on the build
-    machine, install a tool that is missing, set a model the account can run, make the project's dependencies reach
-    the card, finish or release an issue that it depends on, answer a decision or an approval, or add a missing model
-    price.
-  - Any other block names its reason, then what Retry does: "Blocked because: ... Retry starts a new card, from the
-    kept work if there is any."
-- **The Foreman has it.** The Foreman gets each blocked card first, for 10 minutes. The card is in this group from its
+- **The Foreman has it.** The card is in this group from its
   block while a Foreman runs. When the Foreman takes a blocked card, it writes a note on it (`foreman.sh note`, see
-  [The Foreman](foreman.md)). The card then shows "Foreman has it" in place of Blocked, and the note and its age
+  [The Foreman](foreman.md)). The card then shows the note and its age
   ("Foreman: traced run in progress, then hand land and retry · 5 min ago"). These cards come after the cards that
-  wait for you. A card that waits for your answer to the Foreman's picker
-  stays with the others and shows "Waits for your answer:" and the note. The Board reads the note from the
+  wait for you. The Board reads the note from the
   snapshot, as /pulse does. A retried card shows "Retried, waiting for its turn" with no note. A card that you hold
   shows Blocked with no note, and keeps the Undo of the Hold. A landed or shut
   card leaves Needs you. When the Foreman session that wrote the note ends or loses the role, the note goes away
-  within five minutes, and a card that is still blocked shows as Blocked again.
+  within five minutes, and a card that is still blocked needs you again.
 - **Remote checks beside Merge PR.** When a push failure row has an open landing pull request and remote checks are not
   green, Needs you shows the compact check status chip, the check name and short commit SHA, the note "GitHub blocks
   this only if the check is required there.", and a **View failed run**, **View run**, or **Open commit checks** link
   when available. **Merge PR #\<number\>** stays enabled and still merges the pull request when you click it.
-- **Inspect diff.** Blocked cards and visible-change approvals show a collapsed **Inspect diff** fold. Opening it
+- **Changes in this card, and Inspect diff.** A blocked card shows a collapsed **Changes in this card** fold, and a visible-change approval the same fold as **Inspect diff**. Opening it
   shows the same source badge, file-change summary, truncation notice, patch pane with **Copy diff**, **Diff** /
   **Screenshots** / **Brief preview** tabs, inline line and range annotations, and **Review Notes** tray as the Card
   Inspector **Diff** tab. **Request changes · Retry (N)** sends private notes to the next build through
@@ -4653,7 +4660,7 @@ issue are acted on as usual.
 ## Settings for one card
 
 Each issue that Conveyor can build in **Up Next, Build Order** and **Held Back** shows a compact model summary (**Project models**, **Custom models** or **Judge's pick**). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
-the project shown in On the belt and in Needs you shows its builder, reviewer and judge under its row. You can change a blocked card's settings before you
+the project shown in On the belt and in Needs you shows its builder, reviewer and judge under its row, or under **More** on a blocked card. You can change a blocked card's settings before you
 retry it. Some cards that the rule Auto-pick models by card group picked show the same list, with no buttons: a card that landed (in
 Landed Today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
 project. When you save from a card's row, the result shows under that card. The list has one row for each seat. A row shows the seat name, the model and effort (for example

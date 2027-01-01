@@ -210,10 +210,13 @@
       const assigned = c.push && window.DASH_APP.needActions.pushOwner(c);
       const owner = assigned || (c.foreman?.note && !c.foreman.ask);
       const yes = c.sentence || waiting.some(x => keyOf(x) === keyOf(c));
-      (owner ? has : needs).push({ ...c, repo, key: repo + '/' + keyOf(c), label: c.push ? 'Push' : yes ? 'YES?' : c.decision ? 'Decision' : 'BLOCKED',
-        kind: c.push ? 'Push' : yes ? 'Visible change' : c.decision ? 'Decision' : 'Blocked', waiting: !!yes,
+      // A blocked card has the words Needs you shows for its state; one given back, or already on main, is blocked alone.
+      const { blockedState, BLOCKED_SAYS } = window.DASH_APP.needActions;
+      const [says, tone] = BLOCKED_SAYS[c.onMain || retried.has(keyOf(c)) ? 'old' : blockedState(c)];
+      (owner ? has : needs).push({ ...c, repo, key: repo + '/' + keyOf(c), label: c.push ? 'Push' : yes ? 'YES?' : c.decision ? 'Decision' : says,
+        kind: c.push ? 'Push' : yes ? 'Visible change' : c.decision ? 'Decision' : says, waiting: !!yes,
         actionable: actionable(c, retried),
-        tone: yes || c.decision ? 'warn' : 'bad', note: assigned || c.foreman?.note || c.sentence || c.reason, age: duration(seconds(c.since)) });
+        tone: yes || c.decision ? 'warn' : c.push ? 'bad' : tone, note: assigned || c.foreman?.note || c.sentence || c.reason, age: duration(seconds(c.since)) });
     }
     return { needs, has };
   }

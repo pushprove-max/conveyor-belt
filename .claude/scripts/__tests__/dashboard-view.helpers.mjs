@@ -1113,7 +1113,7 @@ export const SAYS = {
     'Queue Forecast', 'Ready to build', 'Waiting on another card', 'Held', 'Skipped by rules', 'Next up', '#21', 'Later', 'Last', 'Second half', 'waits on #20', 'ready',
     'Forecast for the queue: about $2.85.', 'Skipped', 'Infra thing', 'Conveyor never builds area:infra'],
   empty: 'No rules to show', failed: 'The Board could not read the rules' },
-  needs: { title: 'Needs you', count: '3', data: ['Button copy', 'Staff see a new button.', 'Waiting for your yes', 'Broken build', 'tests failed twice', 'Blocked', 'Ship it?', 'Retry puts #13 back in the queue, and a new card builds it in its turn.', 'Blocked because: tests failed twice. Retry starts a new card, from the kept work if there is any.'], empty: 'Nothing needs you', failed: 'The Board could not read Needs you' },
+  needs: { title: 'Needs you', count: '3', data: ['Button copy', 'Staff see a new button.', 'Waiting for your yes', 'Broken build', 'tests failed twice', 'Blocked', 'Ship it?', 'Start the Foreman on this card', 'Why it blocked', 'Retry starts the card again with the same instructions.'], empty: 'Nothing needs you', failed: 'The Board could not read Needs you' },
   belt: { title: 'On the belt', count: '2 of 3', data: ['Rebuild the dashboard', '↳ #58', 'Review 2 of 3', '⏱ 5 min', 'Latest pick here: 11:20 AM', 'overall 40 min', 'gpt-x', '$1.25412ktokens', 'Plugin thing', 'Building', 'no reading yet',
     'Build', 'Fix', 'Test', 'Land'], empty: 'The belt is empty', failed: 'The Board could not read the belt' },
   belt3d: { title: 'Belt 3D', count: '', data: ['Running3', 'Build1', 'Review1', 'Test1', 'Stuck2', 'Waiting1', 'Held1', 'Queued2', 'Just landed2', '#63', 'Rebuild the dashboard', 'Review 2 · 5 min',

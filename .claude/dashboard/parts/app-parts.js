@@ -162,8 +162,9 @@
   // A Board card's open Depends on… form (.board-deps) lists other issues' titles. Replacing the whole form
   // when one is renamed would lose the caret in its text field. A blocked card's fold
   // (.block-more) holds its output (details.output, added after mark() by outputOf()): renewing its children keeps the
-  // fold and output in place when a filled-then-closed timeline shell differs on refresh.
-  const INNER = '.row-main, .queue-body, .board-deps, .block-more';
+  // fold and output in place when a filled-then-closed timeline shell differs on refresh. Its fold More (.fm-more) holds
+  // the card's seats and Done when in the same way.
+  const INNER = '.row-main, .queue-body, .board-deps, .block-more, .fm-more';
   // Normalized markup of n (live DOM is never mutated): strips <time> words/title and <details> open on a clone only
   // when n or a descendant is a time or details element.
   const plain = (n) => {

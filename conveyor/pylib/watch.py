@@ -56,7 +56,7 @@ ends). Every line has `type` and `at` (when it was printed):
             on, and the next change tries again.
 
 What it watches, by looking every POLL seconds (one way on every system; each look is a stat of a few files): the state folder (STATE_FILES: cards.jsonl, retried.jsonl, control.json, pushed, maintest.json,
-limit.jsonl, issues.json, declined.jsonl, flaky.json, release.hold, ghlimit, record.error, dispatch.jsonl, suiteruns.jsonl, foreman-notes: the Foreman's notes, snapshot.live.json: the kept snapshot, loop.json: what the running loop makes of the control record, and loop.wake: the loop's wake file), the cards folder (each *.live and *.answered), the
+limit.jsonl, issues.json, declined.jsonl, flaky.json, release.hold, ghlimit, record.error, dispatch.jsonl, suiteruns.jsonl, foreman-notes: the Foreman's notes, foreman-done.jsonl: what the owner's answers to its questions did, snapshot.live.json: the kept snapshot, loop.json: what the running loop makes of the control record, and loop.wake: the loop's wake file), the cards folder (each *.live and *.answered), the
 main checkout's .conveyor folder (MAP_FILES and project.json), the other snapinputs() files added in Stream.run() (except issuesread.json, which github_files() compares), and its own GitHub folder. GitHub is asked by `conveyor.sh github <folder>`
 every GITHUB_EVERY seconds, and at once when loop.wake is touched, in a thread of its own, and every snapshot runs with CONVEYOR_GITHUB naming that folder:
 the snapshot reads GitHub's last answers and never waits on GitHub. The first snapshot waits for the first answer, at
@@ -144,7 +144,7 @@ STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 're
                'flaky.json': 'record', 'release.hold': 'record', 'ghlimit': 'record',
                'issues.json': 'record', 'loop.json': 'record', 'declined.jsonl': 'record', 'snapshot.live.json': 'kept',
                # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.
-               'foreman-notes': 'record',
+               'foreman-notes': 'record', 'foreman-done.jsonl': 'record',
                # Suite timings (SUITERUNS, lib/testlist.sh) feed snapinputs() in commands/snapshot-inputs.sh.
                'suiteruns.jsonl': 'record',
                # The loop's wake file (waketouch(), wakeloop(), lib/control.sh): wakes githubs() without asking for a snapshot.

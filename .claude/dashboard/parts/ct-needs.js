@@ -47,7 +47,7 @@ window.CT_NEEDS = function drawNeeds(ctx) {
   function drawSections() {
     const groups = Array.from(p.body.querySelectorAll('section.group[data-group]')), box = groups.length ? groups[0].parentElement : p.body;
     const heads = new Map(Array.from(box.querySelectorAll(':scope > .dock-sec'), (x) => [x.dataset.dockSec, x])), want = [];
-    const secCounts = counts ? { ...counts, foremanHas: foreman } : counts;
+    const secCounts = counts ? { ...counts, foremanHas: foreman, foremanDone: p.body.querySelectorAll('section.group[data-group="foremanDone"] > .rows > li').length } : counts;
     CT.dockSections(groups.map((g) => g.dataset.group), secCounts).forEach((s) => {
       const head = heads.get(s.key) || h('h3', 'dock-sec'), gs = s.groups.map((k) => groups.find((g) => g.dataset.group === k));
       heads.delete(s.key);
@@ -84,7 +84,7 @@ window.CT_NEEDS.mount = function mountDock(ctx) {
   const btn = (id, fn) => { const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.id = id; b.addEventListener('click', fn); return b; };
   const head = h('div', 'dock-head needs-hero'), title = h('div', 'dock-title'), acts = h('div', 'dock-acts'), body = h('div', 'dock-body');
   const close = btn('dock-close-btn', () => showDock(false));
-  close.title = 'Close Needs You dock'; close.setAttribute('aria-label', 'Close Needs You dock');
+  close.title = 'Close Needs You dock'; close.setAttribute('aria-label', 'Close');
   close.append(app.icon('close'));
   title.append(h('span', 'dock-name', 'Needs You'), h('span', 'dock-count'), h('span', 'dock-scope'));
   acts.append(btn('dock-expand-btn', () => { dock.wide = !dock.wide; drawDock(); }), close);

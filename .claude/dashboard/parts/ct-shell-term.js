@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Terminal tab lifecycle (loaded before parts/ct-shell.js): /api/terms capability polling,
-// lazy #term-frame creation with allowlisted query forwarding (open, repo, session), postMessage forwarding when
+// lazy #term-frame creation with allowlisted query forwarding (open, repo, session, card), postMessage forwarding when
 // #term-frame is already mounted, delegated in-Board deep-link routing for Open Foreman / Open in Terminal,
 // Menu badge sync, alerts for the Terminal page's status line, and redrawing Lanes and Projects & Foremen when terminal
 // capability flips.
@@ -24,7 +24,7 @@
     try {
       const u = new URL(window.location.href);
       let changed = false;
-      for (const k of ['session', 'open']) {
+      for (const k of ['session', 'open', 'card']) {
         if (u.searchParams.has(k)) { u.searchParams.delete(k); changed = true; }
       }
       if (changed && window.history && typeof window.history.replaceState === 'function') {

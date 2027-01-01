@@ -285,3 +285,33 @@ t_foremananswers() {
     || fail "the snapshot does not show the failed step, or that the owner's words went to the Foreman"
   [ "$(loop foreman note s1 renew | jq -r '.card + " " + .answer')" = "$d Use the other table" ] || fail "the owner's own words did not go to the Foreman"
 }
+
+# Bugs: the Board's answer to a question the Foreman had put again since was taken for the new one, whose label can name
+# another step; a second answer was not told who answered first; and a card the answer gave back left Needs you with no
+# word of what was done. Words typed on the Board that read as an answer ran its step; and words for the Foreman went to
+# its picker and, as a wake, to its session again. Kept true: an old line of the answers, and a step that failed, show
+# nothing under Answered.
+t_foremanboardanswer() {
+  local c=c20261101T000000-main two at out n
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 8 2026-11-01 P2) <(issue 9 2026-11-01 P2))"
+  two='[{"label": "Retry with a limit", "does": "Builds.", "step": "retry", "instruction": "Add a limit", "recommended": true}, {"label": "Land it", "does": "Lands.", "step": "land", "recommended": false}]'
+  for n in 7 8; do ffcard "$n" 5; ffask "$FFC" "$two" > /dev/null || fail "the question on $FFC was refused"; done
+  ffcard 9 5; ffask "$FFC" '[{"label": "Stop it", "does": "Stops.", "step": "stop", "recommended": true}, {"label": "Land it", "does": "Lands.", "step": "land", "recommended": false}]' > /dev/null || fail "the question on $FFC was refused"
+  jq -cn --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' $((EPOCHSECONDS - 3700)))" \
+    '{done: true, card: "c20261101T000000-main-5", issue: 5, title: null, at: $at, question: "q", answer: "a", step: "stop", instruction: false}' > "$ST/foreman-done.jsonl"
+  at=$(loop snapshot --fresh | jq -r --arg c "$c-7" '.needsYou.blocked[] | select(.card == $c) | .foreman.since')
+  out=$(loop foreman note board "$c-7" --answer 'Retry with a limit' --asked 2026-11-01T00:00:00Z 2>&1); [ $? = 3 ] && [[ $out == *'changed or ended after you read it'* ]] && [ "$(ffrow "$c-7" | jq .answer)" = null ] \
+    || fail "an answer to an earlier question was taken: $out; $(ffrow "$c-7")"
+  loop foreman note board "$c-7" --answer 'Retry with a limit' --asked "$at" > /dev/null || fail "the answer to the question shown was refused"
+  out=$(loop foreman note board "$c-7" --answer 'Land it' --asked "$at" 2>&1); [ $? = 3 ] && [[ $out == *'"Retry with a limit", by the owner on the Board at 20'* ]] || fail "the second answer is not told who answered first: $out"
+  at=$(loop snapshot --fresh | jq -r --arg c "$c-8" '.needsYou.blocked[] | select(.card == $c) | .foreman.since')
+  out=$(loop foreman note board "$c-8" --answer 'Land it' --asked "$at") && [ "$(sed -n 2p <<<"$out")" = 'Land it' ] || fail "the answer on $c-8 was refused, or is not what its picker gets: $out"
+  at=$(loop snapshot --fresh | jq -r --arg c "$c-9" '.needsYou.blocked[] | select(.card == $c) | .foreman.since')
+  out=$(loop foreman note board "$c-9" --answer 'Stop it' --asked "$at" --typed) && [[ $(sed -n 2p <<<"$out") == 'I answered on the Board.'* && $out != *'Stop it'* ]] || fail "the typed answer on $c-9 was refused, or its picker gets the words the wake brings: $out"
+  ffpass
+  jq -se --arg c "$c-9" 'map(select(.card == $c)) | last | .step == "blocked"' "$ST/cards.jsonl" > /dev/null || fail "words typed on the Board stopped $c-9"
+  [ "$(loop foreman note s1 renew | jq -c '[.card, .answer]')" = "[\"$c-9\",\"Stop it\"]" ] || fail "the words typed on the Board do not reach the Foreman, once"
+  jq -se --arg c "$c-7" 'map(select(.card == $c and .retriedBy == "owner")) | length == 1' "$ST/retried.jsonl" > /dev/null || fail "the owner's answer did not give the card back once: $(cat "$T/$CASE/run.out")"
+  out=$(loop snapshot --fresh | jq -c '[.needsYou.answered[] | [.card, .issue, .answer, .step, .instruction, .question]]')
+  [ "$out" = "[[\"$c-7\",7,\"Retry with a limit\",\"retry\",true,\"What now for $c-7?\"]]" ] || fail "the snapshot does not say what the one answer that worked did: $out"
+}

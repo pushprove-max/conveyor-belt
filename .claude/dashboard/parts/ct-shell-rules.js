@@ -114,8 +114,8 @@
   }
   const AUTO_TERM_EXCLUDE = ['tab', 'view', 'notesOf', 'notes', 'declined', 'rule', 'group', 'list', 'dock', 'dockFilter'];
   const TERM_REFRESH_MS = 30000;
-  const TERM_QUERY_KEYS = ['open', 'repo', 'session'];
-  // Extract only allowlisted, trimmed non-empty string Terminal params (open, repo, session) from a URL, query string, or object.
+  const TERM_QUERY_KEYS = ['open', 'repo', 'session', 'card'];
+  // Extract only allowlisted, trimmed non-empty string Terminal params (TERM_QUERY_KEYS) from a URL, query string, or object.
   function termOpenParams(input) {
     const out = {};
     let has = false;
@@ -367,8 +367,8 @@
   // The Needs you Action Dock (the mockup's: M7350-7367): the panel it holds on every view (DOCKED: in no view's list)
   // and its filters, each [key, label]. Operations include push failures split from blocked cards by the panel.
   const DOCKED = 'needs';
-  const DOCK_FILTERS = Object.freeze([['all', 'All'], ['blocked', 'Blocked'], ['asks', 'Questions'], ['alerts', 'Ops & Deps'], ['held', 'Held Intake']]);
-  const DOCK_OF = Object.freeze({ asks: 'asks', decisions: 'asks', waiting: 'held', before: 'held', pipeline: 'held', heldCards: 'held', covered: 'held', blocked: 'blocked', opened: 'held', foremanHas: 'blocked' });
+  const DOCK_FILTERS = Object.freeze([['all', 'All'], ['asks', 'Questions'], ['blocked', 'Blocked'], ['alerts', 'Ops & Deps'], ['held', 'Held Intake']]);
+  const DOCK_OF = Object.freeze({ asks: 'asks', foremanAsks: 'asks', foremanDone: 'asks', decisions: 'asks', waiting: 'held', before: 'held', pipeline: 'held', heldCards: 'held', covered: 'held', blocked: 'blocked', opened: 'held', foremanHas: 'blocked' });
   const dockFilterOf = (group) => (Object.prototype.hasOwnProperty.call(DOCK_OF, group) ? DOCK_OF[group] : 'alerts');
   function safeControls(items, isGiven) {
     const controls = new Map();
@@ -394,7 +394,8 @@
   const handledCount = (a) => Number.isSafeInteger(a?.handledToday) && a.handledToday >= 0 ? a.handledToday : '—';
   function autopilotLabel(a) {
     if (typeof a?.on !== 'boolean') return 'Autopilot unavailable';
-    return `Autopilot ${a.on ? 'ON' : 'OFF'} · ${handledCount(a)} · Rules`;
+    const n = handledCount(a);
+    return `Autopilot ${a.on ? 'ON' : 'OFF'}${n === 0 ? '' : ` · ${n}`} · Rules`;
   }
   function canUndoAuto(r) {
     return !r.void && typeof r.id === 'string' && /^[A-Za-z0-9]+-\d{8}-\d{6}-[0-9a-z]+-[0-9a-z]+$/.test(r.id)
@@ -439,10 +440,10 @@
   // The dock's sections, in the mockup's order (M7401-7408), each [key, title, the tone of its count]: each section
   // holds the panel's group of its key, and Pipeline & System Alerts holds each other group (each kind with no section
   // here, one added to the list later too). The mockup's indigo and violet counts are info here: app.chip() has no such tone.
-  const DOCK_SECTIONS = Object.freeze([['opened', 'Issues from others', 'info'], ['asks', 'Active Asks', 'warn'], ['decisions', 'Open Decisions', 'info'],
-    ['waiting', 'Approve visible change', 'info'], ['before', 'Approve before build', 'info'], ['blocked', 'Blocked cards', 'bad'],
+  const DOCK_SECTIONS = Object.freeze([['opened', 'Issues from others', 'info'], ['foremanAsks', 'Questions from the Foreman', 'warn'], ['asks', 'Active Asks', 'warn'], ['decisions', 'Open Decisions', 'info'],
+    ['waiting', 'Approve visible change', 'info'], ['before', 'Approve before build', 'info'], ['blocked', 'Blocked, no answer from the Foreman', 'bad'],
     ['pipeline', 'Pipeline changes held for you', 'warn'], ['heldCards', 'Held cards', 'warn'],
-    ['covered', 'Covered findings', 'info'], ['alerts', 'Pipeline & System Alerts', 'bad'], ['foremanHas', 'Foreman has it', 'quiet']]);
+    ['covered', 'Covered findings', 'info'], ['alerts', 'Pipeline & System Alerts', 'bad'], ['foremanDone', 'Answered', 'ok'], ['foremanHas', 'Foreman has it', 'info']]);
   const dockSectionOf = (group) => (DOCK_SECTIONS.some(([k]) => k === group) ? group : 'alerts');
   // The sections of the panel's groups (their keys, in the panel's order) with each one's count (counts: {group: n},
   // panels/needs.js counts(); a count that is not a whole number above 0 counts nothing): [{key, title, tone, n,

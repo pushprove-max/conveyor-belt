@@ -154,8 +154,8 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   card stopped for your yes (a visible change or lint policy), waits for your decision or asks you a question, waits
   on a shut sibling, or stopped at a dollar limit, or when it is a `land-branch` card with no kept patch whose branch
   is gone. Those cards stay in Needs you right away. If a retried card blocks again, it stays in Needs you with its
-  reason. Retry and Close in Needs you use its card id, as `conveyor.sh retry <card id>` and
-  `conveyor.sh shut <card id>` do. Retry starts the card again from its kept work. Close ends the card, and the action
+  reason. **Retry** and **Stop this card** in Needs you use its card id, as `conveyor.sh retry <card id>` and
+  `conveyor.sh shut <card id>` do. Retry starts the card again from its kept work. Stop this card ends it, and
   starts no card again.
 - **On landing**: its commit message has its title, the text it came from and its card id. It has no `Closes` line,
   and a "Fixes #12" in the text goes in as "Fixes issue 12", so the push closes no issue. When the

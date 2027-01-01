@@ -273,6 +273,9 @@ def _blocked_ok(a, v):
         # A bare number selects an option and must carry the question's --asked time.
         return (_base.BELTCARD.fullmatch(v[0]) is not None and _base.said_ok(v, 1, 500)
                 and not re.fullmatch('[0-9]+', v[1]))
+    if a == 'answer-foreman':  # the Foreman's question on a blocked card: the card, the time of the question shown, the answer, and whether the owner typed it
+        return ((n == 3 or (n == 4 and v[3] == '--typed')) and _base.BELTCARD.fullmatch(v[0]) is not None and isinstance(v[1], str)
+                and _base.ASKED_AT.fullmatch(v[1]) is not None and _base.said_ok(v, 2, 500))
     if a in ('shut', 'skip-tests'):
         return n > 0 and _base.BELTCARD.fullmatch(v[0]) is not None and (
             (n == 1 or (n == 2 and v[1] == '--done')) if a == 'shut' else n == 2 and v[1] in ('land', 'fix'))
@@ -658,6 +661,8 @@ def direct_script(action, args, conv, record):
         if len(args) == 3 and args[2] == '--public':
             return f'cd {q(record)} || exit 1; {conv} gh-write issue comment {issue} --body {q(args[1])} && {retry}'
         return retry
+    if action == 'answer-foreman':  # the card's own record keeps the question, so the answer goes there
+        return f'{conv} foreman note board {q(args[0])} --answer {q(args[2])} --asked ' + ' '.join(q(x) for x in [args[1], *args[3:]])
     if action == 'retry' and args[1:] in (['--fresh'], ['--land']):
         args = [_base.retry_target(args[0]), args[1]]
     return f'{conv} {action} ' + ' '.join(q(x) for x in args)
@@ -698,7 +703,7 @@ for log in "$rl" "$state/auto/rulings.jsonl"; do
   [ -f "$log" ] || continue
   jq -Rc --arg id {q(args[0])} 'fromjson? | objects | select(.id == $id)' "$log" || exit 1
 done'''
-    if action in ('comment-retry', 'retry', 'decide', 'shut', 'skip-tests', 'foreman', 'standing', 'reserved'):
+    if action in ('answer-foreman', 'comment-retry', 'retry', 'decide', 'shut', 'skip-tests', 'foreman', 'standing', 'reserved'):
         return direct_script(action, args, conv, record or main)
     if action in ('unblock', 'close-issue'):  # one branch for both, so this function stays within ruff's statement limit
         # Hold on a blocked card of Needs you: its issue held and its card given back, its kept work kept.

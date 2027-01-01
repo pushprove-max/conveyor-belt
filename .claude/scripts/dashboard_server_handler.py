@@ -317,6 +317,10 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             if err:
                 return self.reply(*err)
             said = (run.stdout.strip().splitlines() or ['done'])[-1]
+            if action == 'answer-foreman':  # the question as the Foreman's picker shows it, what that picker gets, and what was done
+                lines = run.stdout.split('\n')
+                said += (self._answer_picker(user, {'id': f'blocked-{args[0]}', 'repo': body['repo'], 'answer': lines[1]}, lines[0]) if len(lines) > 2
+                         else "; a session's picker could not be answered: the host did not name its question")
         return self._control_reply(action, args, user, said, run, results, body.get('repo'), via=via)
 
     def _control_reply(self, action, args, user, said, run, results, repo, *, via=None):
@@ -886,6 +890,9 @@ class _ConnectorControlSink:
 
     def _execute_control(self, body, action, args, user, files, script, on_host, build, *, via=None):
         return Handler._execute_control(self, body, action, args, user, files, script, on_host, build, via=via)
+
+    def _answer_picker(self, _user, _body, _question):
+        return ''  # a connector's user has no terminal grant, without which a picker stays open
 
     def _control_reply(self, action, args, user, said, run, results, repo, *, via=None):
         return Handler._control_reply(self, action, args, user, said, run, results, repo, via=via)

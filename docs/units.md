@@ -169,7 +169,9 @@ right-aligned and the title is what gives way.
   step it stopped in is said here: `failed at Build (step 1 of 6) after 12m`, then its six steps and one line for each
   finished review (`R1 NO-GO  1 P1, 2 P2`; a review recorded with no counts shows its verdict alone), and its
   measurements (below). A blocked card that waits for your answer to the Foreman's picker shows
-  `waits for your answer: <the Foreman's note>` in place of the reason.
+  `waits for your answer: <the Foreman's note>` in place of the reason. When no Foreman looks at a blocked card, the
+  reason starts with `Foreman not running:` or `no response from the Foreman:`, the states that Needs you shows on the
+  Board.
 - **FOREMAN HAS IT**: the blocked cards that the Foreman works on, under their own heading and not under `NEEDS YOU`.
   A card that blocks while a Foreman runs leaves `NEEDS YOU` at once, and gets this heading when the Foreman writes its
   note. Each card shows the Foreman's note in place of the block reason (`Foreman: traced run in progress, then hand land

@@ -290,7 +290,7 @@ def handle_create(handler, user, store, max_bytes, create_local_shell):
         if kind == 'foreman':
             takeover, new = body.get('takeover') is True, body.get('new') is True
             session = _term_foreman.term_create_foreman(repo, cli, grant['user'], takeover=takeover, new=new,
-                                                        mode=perm_mode, model=model, effort=effort)
+                                                        mode=perm_mode, model=model, effort=effort, card=body.get('card'))
         elif lane is not None:
             session = lane[1](repo, cli, grant['user'], mode=perm_mode, model=model, effort=effort)
         elif kind == 'shell-host':

@@ -1113,6 +1113,62 @@ test('?open=foreman&repo= preselects without spawning, shows external Foreman no
   }
 });
 
+// Bugs it catches (#4811): the Foreman started from a blocked card is not told the card; another project's Foreman is
+// told it; a second Foreman is started while one runs; a card id in the address that is none reaches the host.
+const FM_CARD = 'c20270101T000000-api-13';
+for (const [name, card, live] of [['starts with that card', FM_CARD, false], ['opens the one that runs', FM_CARD, true], ['drops a card id that is none', '../x', false]]) {
+  test(`open=foreman with a card: the Foreman ${name}`, async () => {
+    const running = { id: 's-live', kind: 'foreman', repo: 'api', cli: 'claude', label: 'api foreman' };
+    const targets = [{ kind: 'shell-local', repo: 'web', label: 'web' }, { kind: 'shell-local', repo: 'api', label: 'api' }];
+    const foremen = live ? [{ repo: 'api', projects: ['api'], group: false, external: false, managed: true, sessionId: running.id }] : [];
+    const posted = [];
+    const page = await bootPage(`https://localhost:8443/terminal?open=foreman&repo=api&card=${encodeURIComponent(card)}`, (url, opts) => {
+      if (url === '/api/terms' && opts.method === 'POST') { posted.push(JSON.parse(opts.body)); return jsonResp({ ...running, repo: posted.at(-1).repo }, 201); }
+      if (url === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: live ? [running] : [], targets, foremen });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tok-fm' });
+      throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+    });
+    try {
+      const { doc, w } = page, dialog = doc.getElementById('modal-new');
+      assert.equal(dialog.hidden, live);
+      assert.deepEqual(posted, [], 'the link alone starts nothing');
+      if (live) { assert.match(doc.querySelector('#tab-list .gtab.active').textContent, /api foreman/); return; }
+      const note = doc.getElementById('new-cli-note'), project = doc.getElementById('new-project');
+      assert.equal(note.textContent.includes(`The Foreman looks at card ${FM_CARD} first`), card === FM_CARD);
+      project.value = 'web'; project.dispatchEvent(new w.Event('change'));
+      assert.doesNotMatch(note.textContent, /looks at card/, 'the card is of the project api');
+      project.value = 'api'; project.dispatchEvent(new w.Event('change'));
+      findButton(doc, 'Start terminal').click();
+      await settle(); await settle();
+      assert.deepEqual(posted, [{ kind: 'foreman', repo: 'api', cli: 'claude', ...(card === FM_CARD ? { card } : {}) }]);
+    } finally {
+      page.close();
+    }
+  });
+}
+
+// Bug it catches (#4811): with the Foreman in a terminal outside the Board, its link offered to start a second one.
+test('open=foreman with a card: a Foreman in another terminal is taken over, and looks at that card first', async () => {
+  const posted = [], taken = { id: 's-taken', kind: 'foreman', repo: 'api', cli: 'claude', label: 'api foreman' };
+  const page = await bootPage(`https://localhost:8443/terminal?open=foreman&repo=api&card=${FM_CARD}`, (url, opts) => {
+    if (url === '/api/terms' && opts.method === 'POST') { posted.push(JSON.parse(opts.body)); return jsonResp(taken, 201); }
+    if (url === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets: [{ kind: 'shell-local', repo: 'api', label: 'api' }],
+      foremen: [{ repo: 'api', projects: ['api'], group: false, external: true, managed: false, sessionId: null }] });
+    if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tok-fm' });
+    throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+  });
+  try {
+    const { doc } = page;
+    assert.deepEqual([doc.getElementById('modal-new').hidden, doc.getElementById('modal-takeover').hidden], [true, false]);
+    assert.deepEqual(posted, [], 'the link alone takes nothing over');
+    doc.getElementById('takeover-submit').click();
+    await settle(); await settle();
+    assert.deepEqual(posted, [{ kind: 'foreman', repo: 'api', cli: 'claude', card: FM_CARD, takeover: true }]);
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches (F1, #3710 follow-up): showNotice('') restored stale external notice from state.sessions[].external
 // on WebSocket open, reconnect, or switching to another tab and back after takeover.
 test('external Foreman notice clears on open, tab switch back, and reconnect instead of sticking', async () => {

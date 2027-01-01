@@ -1844,7 +1844,7 @@ Each failure gets a verdict:
   Board, and the reviews and fix sessions after it, name the case); a case an open fix card of an earlier commit
   holds starts nothing more. `retry <card id>` gives the card back when it blocks (built again from a fresh worktree,
   with its build and fix briefs still carrying the earlier attempts history and why they stopped), and
-  `shut <card id>` shuts it; the Board's Retry and Close in Needs you send its card id. `mainred.json` in the state folder keeps the commits,
+  `shut <card id>` shuts it; the Board's Retry and Stop this card in Needs you send its card id. `mainred.json` in the state folder keeps the commits,
   their cases and their cards. When the run on main fails or runs out of time, its output goes to the state folder,
   to `mainprobe-out/<commit>/<card>.test` and `<card>.testlog`. A later run of the same card on that commit goes to
   `<card>.1.test`, `<card>.2.test` and so on, so the first output stays. It stays there at least while main is at that commit,

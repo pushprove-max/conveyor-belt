@@ -1602,6 +1602,7 @@ details[open] > :is(.board-parent-head, .board-group-head)::before { content: "â
 .action-dock #btn-autopilot-drawer { margin: 0; border-radius: var(--radius-sm); }
 .action-dock .needs-subbar { background: var(--surface-2); }
 .action-dock .dock-filters { min-width: 0; max-width: 100%; flex-wrap: wrap; gap: 2px; }
+.action-dock :is(.dock-fbtn, .dock-acts .btn) { justify-content: center; min-width: 44px; min-height: 44px; }
 .action-dock .dock-fbtn { flex: none; white-space: nowrap; padding-inline: 5px; gap: 2px; }
 .action-dock .dock-fbtn:focus-visible { outline-offset: -2px; }
 .action-dock .needs-deck-canvas .rows > .ops-item { border-radius: 10px; border-left: 4px solid var(--accent); }

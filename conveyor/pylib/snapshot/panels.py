@@ -222,6 +222,7 @@ def _panel_needs(records, cerr, dec, kinds, belt, waiting, blocked, behind):
                 "pipeline": [_tag(x, r) for r in records for x in each(g(r, "snap", "needsYou", "pipeline"), True)],
                 "farDeps": [_tag(x, r) for r in records for x in each(g(r, "snap", "needsYou", "farDeps"), True)],
                 "asks": [_tag(x, r) for r in records for x in each(g(r, "snap", "needsYou", "asks"), True)],
+                "answered": [_tag(x, r) for r in records for x in each(g(r, "snap", "needsYou", "answered"), True)],
                 "opened": _opened_rows(records),
             },
             "cardsError": cerr,

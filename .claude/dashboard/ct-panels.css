@@ -56,7 +56,7 @@
 .row .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .row .chip > * { min-width: 0; }
 .row { position: relative; min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); contain: layout; }
-/* Needs you: the blocked cards the Foreman has come after the owner's, set apart by a gap and their border. */
+/* Needs you: a row the Foreman has is set apart from the owner's by a gap and its border. */
 .row.is-foreman { border-color: var(--info); }
 .rows > .row:not(.is-foreman) + .row.is-foreman { margin-top: var(--sp-3); }
 .rows.compact .row, .costly-rows .row { padding: var(--sp-2) var(--sp-3); }
@@ -145,6 +145,41 @@
 .field { flex: 1 1 14ch; min-width: 0; min-height: 36px; padding: var(--sp-1) var(--sp-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .answer-note { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .answer-note:empty { display: none; }
+/* A blocked card's item (parts/needs-foreman.js): the Foreman's question and its answers, or the way to the Foreman.
+   Each control is a 44px tap target. */
+.fm-item { padding: var(--sp-1); border: 0; }
+.fm-item + .fm-item { padding-top: var(--sp-3); border-top: 1px solid var(--border); border-radius: 0; }
+.fm-head { align-items: center; justify-content: space-between; }
+.fm-head > a.issue { display: inline-block; margin: -14px -8px; padding: 14px 8px; }
+.fm-head > .title { flex-basis: 100%; margin: 4px 0 8px; font-size: 17px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.fm-item > .reason { margin: 0 0 12px; font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.fm-facts { display: grid; gap: 2px; margin: 0 0 6px; overflow-wrap: anywhere; }
+.fm-facts dt { font-size: 12.5px; color: var(--muted); }
+.fm-facts dd { margin: 0 0 8px; font-size: 14.5px; line-height: 1.5; }
+.fm-question { margin: 0 0 10px; font-size: 15.5px; font-weight: 650; line-height: 1.45; overflow-wrap: anywhere; }
+.fm-failed { margin: 0 0 10px; font-size: var(--fs-sm); color: var(--bad); overflow-wrap: anywhere; }
+.fm-answers { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.fm-answer { display: block; width: 100%; min-height: 44px; padding: 11px 13px; text-align: left; font: inherit; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 9px; cursor: pointer; overflow-wrap: anywhere; }
+.fm-answer.rec { border-color: var(--ok); }
+.fm-answer:is(:hover, :focus-visible) { border-color: var(--accent); }
+.fm-answer:disabled { opacity: .45; cursor: not-allowed; }
+.fm-answer-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; font-size: 14.5px; font-weight: 600; }
+.fm-answer-top > * { min-width: 0; }
+.fm-answer-top b { font-size: 12.5px; font-weight: 600; color: var(--ok); }
+.fm-answer-does { display: block; margin-top: 3px; font-size: 13.5px; line-height: 1.45; color: var(--muted); }
+.fm-own { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+.fm-own .field { min-height: 44px; font-size: 16px; color: var(--text); }
+.fm-own :is(.af-why, .af-sum), .fm-answers :is(.af-why, .af-sum) { flex-basis: 100%; overflow-wrap: anywhere; }
+.fm-item .btn { min-height: 44px; }
+.fm-main { width: 100%; justify-content: center; text-align: center; }
+.fm-item .hint { margin: 8px 0 12px; font-size: 13.5px; line-height: 1.45; color: var(--muted); }
+.fm-item > details { margin: 0; border-top: 1px solid var(--border); font-size: 14px; }
+.fm-item > details > summary { padding: 11px 0; font-size: 14px; line-height: 22px; color: var(--muted); cursor: pointer; }
+.fm-item > details[open] { padding-bottom: 10px; }
+.fm-more > .answer { margin-top: 0; }
+.fm-item > .row-meta { margin-top: 8px; font-size: 13px; }
+.fm-did { margin: 0 0 12px; padding-left: 20px; font-size: 14.5px; line-height: 1.7; list-style: disc; }
 /* A card's buttons (belt.js cardActs) are an .answer row, which wraps; in the Card Inspector on a phone each button is a 44px tap target. */
 @media (max-width: 700px) {
   .card-acts .btn { min-height: 44px; }

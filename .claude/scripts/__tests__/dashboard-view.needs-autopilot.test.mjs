@@ -323,13 +323,11 @@ test('Needs You and Autopilot show connector user and via provider badge only wh
       recommended: { label: 'Approve', action: 'decide', args: ['c3-42', 1] },
     },
   };
-  part.data.cards.asks = [ask];
-  const blocked = part.data.cards.blocked[0];
-  blocked.triage = {
+  part.data.cards.asks = [ask, { ...ask, issue: 9, card: 'c3-9', triage: {
     diag: 'Retry?',
     ruling: { utc: d.updatedAt, question: 'Retry #9?', answer: 'No', user: 'owner' },
-    recommended: { label: 'Retry', action: 'retry', args: [blocked.issue] },
-  };
+    recommended: { label: 'Approve', action: 'decide', args: ['c3-9', 1] },
+  } }];
   const recentRulings = [
     { id: 'r-20261231-090001-1-aaa111', source: 'standing', utc: d.updatedAt, question: 'Hold #11?', answer: 'hold 11', user: 'alice', via: 'Telegram' },
     { id: 'r-20261231-090002-1-bbb222', source: 'dashboard', utc: d.updatedAt, question: 'Which route?', answer: 'Use `/new`', user: 'bob', via: 'Slack' },
@@ -342,12 +340,11 @@ test('Needs You and Autopilot show connector user and via provider badge only wh
   const w = live({ open: ['needs'], query: '?dock=open' }, d);
 
   // Needs You precedent rows: Telegram ruling shows user + badge; ruling without via shows neither.
-  const askPrec = $(w, '[data-group="asks"] .precedent');
+  const [askPrec, plainPrec] = w.document.querySelectorAll('[data-group="asks"] .precedent');
   assert.match(askPrec.textContent, /Answered by owner/);
   assert.equal(askPrec.querySelector('.chip.chip-info.ruling-via')?.textContent, 'via Telegram');
-  const blockedPrec = $(w, '[data-group="blocked"] .precedent');
-  assert.equal(blockedPrec.querySelector('.ruling-via'), null);
-  assert.doesNotMatch(blockedPrec.textContent, /Answered by|via /);
+  assert.equal(plainPrec.querySelector('.ruling-via'), null);
+  assert.doesNotMatch(plainPrec.textContent, /Answered by|via /);
 
   // Autopilot drawer: Handled Today + Recent Rulings rows show user + matching provider badge.
   $(w, '#btn-autopilot-drawer').click();

@@ -14,10 +14,14 @@
 #   NOTELEASE     how long, in seconds, each of the two counts after its last renewal.
 #   ASKED         the folder of what goes with a decision of the ledger. blocked-<card>.ask.json: the steps of the
 #                 Foreman's question, {card, at, does, wrong, question, answers: [{label, does, step, instruction,
-#                 recommended}], failed}. The question and its answer are the ledger's row blocked-<card>, whose readers
+#                 recommended}], failed, typed}, typed the words the owner typed on the Board. The question and its answer are the ledger's row blocked-<card>, whose readers
 #                 refuse a key they do not know, so the steps are kept beside it. blocked-<card>.back.json: the owner's
 #                 answer that goes to the Foreman, {card, back: true, at, question, answer, seen}.
+#   FOREMANDONE   the owner's answers whose step worked, for DONEKEEP seconds, one JSON object a line: {done: true, card,
+#                 issue, title, at, question, answer, step, instruction}, instruction true when the card got one. The
+#                 step takes the card off the blocked cards, so the snapshot's needsYou.answered says what was done.
 NOTES=$ST/foreman-notes NOTELEASE=300 FOREMANLIVE=$ST/foreman-live FOREMANWAIT=600 ASKED=$ST/auto/asked
+FOREMANDONE=$ST/foreman-done.jsonl DONEKEEP=3600
 # shellcheck disable=SC2034 # read by lib/needsask.sh
 NEEDSASK_RETRY='Retry keeping the work' NEEDSASK_FRESH='Fresh retry' NEEDSASK_HELD='Leave it held'
 # shellcheck disable=SC2034 # read by lib/needsask.sh
@@ -29,15 +33,20 @@ FOREMANJQ='def foremanhas($f):
     if (.card | type) != "string" or (.push == true and .fix.state? != "blocked" and $f.note[.card] == null) then . else
       .card as $c | (((if .push == true then .fix.since? // .since else .since end) | strings) // "") as $b | ([$b, ($f.back[$c] // "")] | max) as $s
       | $f.ask[$c] as $q | $f.note[$c] as $n
-      | if $q != null and $q.at >= $s then . + {foreman: {note: $q.question, ask: true, since: $q.at, question: ($q | del(.card, .at))}}
+      | if $q != null and $q.at >= $s then . + {foreman: {note: $q.question, ask: true, since: $q.at, question: ($q | del(.card, .at, .typed))}}
         elif $n != null and (($n.since | strings) // "") >= $s then . + {foreman: {note: (($n.note | strings) // ""), ask: ($n.ask == true), since: (($n.since | strings) // null)}}
         elif $f.live | not then . + {foremanWhy: "no Foreman runs"}
         elif $f.now - ($s | try fromdateiso8601 catch 0) < $f.wait then . + {foreman: {note: "The Foreman has this card", ask: false, since: $s, waits: true}}
         else . + {foremanWhy: "the Foreman did not respond"} end
     end;'
-# foremanstate: FOREMANNOW, the object foremanhas() reads: {live, now, wait, note, ask, back}, note the notes whose lease
-# stands, and FOREMANRAW, line 2 of NOTES whatever its lease. No program runs while there is no note and no question.
-# Fails, saying which, when a kept question or answer cannot be read.
+# FOREMANSTEPJQ: of ask.json, what the answer $l does: the answer of that label, else the Foreman's step. Words the
+# owner typed on the Board (typed) are never a label, also when they read the same.
+# shellcheck disable=SC2016 # jq reads $l
+FOREMANSTEPJQ='(if .typed == $l then null else first(.answers[] | select(.label == $l)) end) // {step: "foreman"}'
+# foremanstate: FOREMANNOW, the object foremanhas() reads: {live, now, wait, note, ask, back, done}, note the notes whose
+# lease stands, done the lines of FOREMANDONE that are not over DONEKEEP, and FOREMANRAW, line 2 of NOTES whatever its
+# lease. No program runs while there is no note, no question and no answer. Fails, saying which, when a kept question or
+# answer cannot be read.
 foremanstate() {
   local s='' t='' j='' live=false f files=()
   FOREMANNOW='' FOREMANRAW=''
@@ -49,13 +58,14 @@ foremanstate() {
   else j=''; fi
   t=''; { read -r s t < "$FOREMANLIVE"; } 2>/dev/null
   [[ ! $t =~ ^[0-9]+$ ]] || [ $((EPOCHSECONDS - t)) -gt "$NOTELEASE" ] || live=true
-  for f in "$ASKED"/blocked-*.ask.json "$ASKED"/blocked-*.back.json; do [ ! -e "$f" ] || files+=("$f"); done
+  for f in "$ASKED"/blocked-*.ask.json "$ASKED"/blocked-*.back.json "$FOREMANDONE"; do [ ! -e "$f" ] || files+=("$f"); done
   if [ -z "$j" ] && [ ${#files[@]} = 0 ]; then
-    FOREMANNOW="{\"live\":$live,\"now\":$EPOCHSECONDS,\"wait\":$FOREMANWAIT,\"note\":{},\"ask\":{},\"back\":{}}"; return 0
+    FOREMANNOW="{\"live\":$live,\"now\":$EPOCHSECONDS,\"wait\":$FOREMANWAIT,\"note\":{},\"ask\":{},\"back\":{},\"done\":[]}"; return 0
   fi
-  FOREMANNOW=$({ [ ${#files[@]} = 0 ] || cat -- "${files[@]}"; } | jq -cn --argjson live "$live" --argjson now "$EPOCHSECONDS" --argjson wait "$FOREMANWAIT" --rawfile n <(printf '%s' "$j") '
-    reduce inputs as $x ({live: $live, now: $now, wait: $wait, note: (($n | try fromjson catch null | objects | map_values(objects)) // {}), ask: {}, back: {}};
-      if $x.back == true then .back[$x.card] = $x.at else .ask[$x.card] = $x end)') \
+  FOREMANNOW=$({ [ ${#files[@]} = 0 ] || cat -- "${files[@]}"; } | jq -cn --argjson live "$live" --argjson now "$EPOCHSECONDS" --argjson wait "$FOREMANWAIT" --argjson keep "$DONEKEEP" --rawfile n <(printf '%s' "$j") '
+    reduce inputs as $x ({live: $live, now: $now, wait: $wait, note: (($n | try fromjson catch null | objects | map_values(objects)) // {}), ask: {}, back: {}, done: []};
+      if $x.done == true then (if $now - ($x.at | fromdateiso8601) < $keep then .done += [$x | del(.done)] else . end)
+      elif $x.back == true then .back[$x.card] = $x.at else .ask[$x.card] = $x end)') \
     || { echo "conveyor: the Foreman's questions or the answers to them in $ASKED could not be read" >&2; return 1; }
 }
 # askput <file name> <text>: the text in $ASKED/<file name>, written to a new file, then renamed: auto decide and the
@@ -169,6 +179,20 @@ foremanback() {
   foremanclear "$1"
   echo "conveyor: the answer to decision blocked-$1 goes to the Foreman" >&2
 }
+# foremandoing <card> <issue> <answer's label> <its object in ask.json> <ask.json>: the line of FOREMANDONE for the step
+# about to run, with no time yet, read now: the step takes the question and the card's lines (its title) away.
+foremandoing() {
+  { grep -F "\"$1\"" "$STATE" || [ $? = 1 ]; } | jq -sc --arg c "$1" --argjson n "$2" --arg l "$3" --argjson a "$4" --slurpfile q "$5" '
+    {done: true, card: $c, issue: $n, title: ([.[] | select(.card == $c) | .title | strings] | last), at: null,
+      question: $q[0].question, answer: $l, step: $a.step, instruction: (($a.instruction // "") != "")}'
+}
+# foremandid <foremandoing()'s line>: the step worked. The needsask pass alone writes the file.
+foremandid() {
+  local t; t=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)
+  { [ ! -e "$FOREMANDONE" ] || cat -- "$FOREMANDONE"; printf '%s\n' "$1"; } \
+    | jq -c --arg t "$t" --argjson keep "$DONEKEEP" '.at //= $t | select(($t | fromdateiso8601) - (.at | fromdateiso8601) < $keep)' > "$FOREMANDONE.$$" \
+    && mv -f "$FOREMANDONE.$$" "$FOREMANDONE" || { rm -f "$FOREMANDONE.$$"; echo "conveyor: the step of your answer ran, but $FOREMANDONE could not be written, so Needs you does not show it under Answered" >&2; }
+}
 # foremanstep <card> <issue> <answer> <owner | decision> <answered at>: the step of the answer to the Foreman's question,
 # once: a step that worked leaves the card not blocked. An answer that is none of its labels is the owner's own text and
 # goes to the Foreman. The instruction is JSON on the retry's input, never a word of a command line. An owner's answer
@@ -177,13 +201,13 @@ foremanback() {
 # the ledger's default was: another's leaves the question open. A label that may be typed never lands or stops one
 # either: it goes to the Foreman with a wake, as the owner's own words do.
 foremanstep() {
-  local c=$1 ref=$2 ans by f=$ASKED/blocked-$1.ask.json a s e rc row own=()
+  local c=$1 ref=$2 ans by f=$ASKED/blocked-$1.ask.json a s e rc row own=() did=''
   foremansaid "$3" "$4"; ans=$FSAID by=$FSAIDBY
   if foremanended; then
     [[ $ans != 'Closed: '* ]] || { foremanclear "$c"; return; }
     s=reopen # the question is still the owner's
   else
-    a=$(jq -c --arg l "$ans" 'first(.answers[] | select(.label == $l)) // {step: "foreman"}' "$f") && s=$(jq -r .step <<<"$a") \
+    a=$(jq -c --arg l "$ans" "$FOREMANSTEPJQ" "$f") && s=$(jq -r .step <<<"$a") \
       || { echo "conveyor: the steps of decision blocked-$c in $f could not be read" >&2; return 1; }
     [ "$by" = owner ] || case $s in
       land | stop) echo "conveyor: decision blocked-$c is answered \"$ans\", but not by the owner: only the owner's answer can $s a card, so it is asked again" >&2; s=reopen ;;
@@ -193,6 +217,9 @@ foremanstep() {
   if [ "$s" = reopen ]; then
     e=$(foremandec reopen "blocked-$c" 2>&1 >/dev/null) || echo "conveyor: decision blocked-$c could not be reopened: ${e//$'\n'/ }" >&2
     return
+  fi
+  if [ "$by" = owner ] && [ "$s" != foreman ]; then
+    did=$(foremandoing "$c" "$ref" "$ans" "$a" "$f") || { echo "conveyor: the records or the question of $c could not be read; its answer waits for the next pass" >&2; return 1; }
   fi
   [ "$ref" != 0 ] || ref=$c
   [ "$by" != owner ] || own=(--no-decision)
@@ -207,6 +234,7 @@ foremanstep() {
     *) e="the step \"$s\" is not known" rc=1 ;;
   esac
   [ -z "$e" ] || printf '%s\n' "$e" >&2
+  [ "$rc" != 0 ] || [ -z "$did" ] || foremandid "$did"
   # The retry or the shut took the question away with the block (foremanclosing()), also when it then failed.
   [ "$rc" != 0 ] && [ -e "$f" ] || return 0
   e=${e##*$'\n'}; e=${e#conveyor: }

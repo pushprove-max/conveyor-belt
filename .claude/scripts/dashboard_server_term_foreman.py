@@ -567,9 +567,11 @@ def _term_foreman_script():
 
 def term_foreman_body_ok(body):
     """Validate POST /api/terms fields for kind='foreman': required kind/repo/cli and optional
-    takeover/new/mode/model/effort. The POST handler validates mode, model, and effort values once."""
+    takeover/new/mode/model/effort/card. The POST handler validates mode, model, and effort values once."""
     keys = set(body)
-    if not ({'kind', 'repo', 'cli'} <= keys <= {'kind', 'repo', 'cli', 'takeover', 'new', 'mode', 'model', 'effort'}):
+    if not ({'kind', 'repo', 'cli'} <= keys <= {'kind', 'repo', 'cli', 'takeover', 'new', 'mode', 'model', 'effort', 'card'}):
+        return False
+    if 'card' in body and not (isinstance(body['card'], str) and _base.CARD.fullmatch(body['card'])):
         return False
     if 'takeover' in body and not isinstance(body['takeover'], bool):
         return False
@@ -584,7 +586,7 @@ def term_board_env(cli):
     return [f'CONVEYOR_BOARD_MAIN={_control.board_main()}'] if cli == 'claude' else []
 
 
-def _term_foreman_argv(conv_sh, cwd, cli, mode, *, takeover=False, new=False, model=None, effort=None, raw_agy=()):
+def _term_foreman_argv(conv_sh, cwd, cli, mode, *, takeover=False, new=False, model=None, effort=None, raw_agy=(), prompt=None):
     env_args = [f'CONVEYOR_MAIN={cwd}', *term_board_env(cli)]
     if takeover:
         env_args.append('CONVEYOR_FOREMAN_TAKEOVER=1')
@@ -598,17 +600,26 @@ def _term_foreman_argv(conv_sh, cwd, cli, mode, *, takeover=False, new=False, mo
         argv.extend(['--effort', e_flag])
     if cli == 'claude':
         argv.extend(_term_mode_mod().cli_mode_args('claude', mode))
+        if prompt:
+            argv.extend(['--', prompt])
     return argv
 
 
-def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='auto', model=None, effort=None):
+def term_foreman_card_prompt(repo, card):
+    """The first prompt of a Foreman the owner starts on a blocked card in Needs You. The Foreman reads the findings."""
+    return (f'Board request for {repo}: card {card} is blocked and needs you first. Read its block reason and its findings '
+            'in the current snapshot. Then fix the card, or ask the owner about it with note --ask and its answers.')
+
+
+def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='auto', model=None, effort=None, card=None):
     """Validate cli, model, effort, and repo, resolve verified local checkout (or group's first project),
     detect external Foremen (refusing with 409 when external and takeover is False), and start the
     official `foreman --cli <cli>` (with `--new`, `--model <m>`, `--effort <e>`, and `--permission-mode <...>` for
     Claude) inside conveyor-term tmux. Non-Claude Foremen run terminal.launch (deny_all) with no interactive CLI
     permission prompts and accept only mode='auto' (the POST handler validates mode once and refuses mode='yolo').
     When takeover is True, sets CONVEYOR_FOREMAN_TAKEOVER=1 so the official launcher transfers the active claim under
-    claim.lock."""
+    claim.lock. card: the blocked card to look at first. Claude takes it as its first prompt; the other CLIs accept no
+    prompt and take it from the Foreman's wake queue, which the session reads when it starts."""
     refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
         raise refuse('invalid foreman cli: expected claude, codex, opencode, or antigravity', 400, 'bad-body')
@@ -619,8 +630,9 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='au
     primary = info['primaryRepo']
     raw_agy = term_validate_model(primary, cli, model, info['cwd'], _term_host_meta(), effort=effort)
     label = f'{primary} foreman ({cli})'
+    prompt = term_foreman_card_prompt(repo, card) if card else None
     cmd = shlex.join(_term_foreman_argv(
-        conv_sh, info['cwd'], cli, mode, takeover=takeover, new=new, model=model, effort=effort, raw_agy=raw_agy,
+        conv_sh, info['cwd'], cli, mode, takeover=takeover, new=new, model=model, effort=effort, raw_agy=raw_agy, prompt=prompt,
     ))
     extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', mode))
     extra_fields = {'cli': cli, 'mode': mode, 'group': info['group'], 'projects': info['projects'],
@@ -647,6 +659,10 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='au
                 409,
                 'foreman-external',
             )
+        if prompt and cli != 'claude':
+            from pylib.foreman import common
+            if not common.pending_put(prompt + '\n', directory=os.path.join(info['foremanDir'], 'pending')):
+                raise refuse(f'could not write card {card} to the Foreman wake queue, so the Foreman was not started', 503, 'card-not-queued')
         return {'external': external}
 
     return _term._term_create_session(

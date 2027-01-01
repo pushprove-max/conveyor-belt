@@ -365,6 +365,7 @@ export async function bootTerminalPage({
   w.eval(read('terminal-display.js'));
   w.eval(read('terminal-context.js'));
   w.eval(read('terminal-research-setup.js'));
+  w.eval(read('terminal-takeover.js'));
   w.eval(read('terminal-modals.js'));
   w.eval(read('terminal-pulse.js'));
   w.eval(read('terminal-page.js'));

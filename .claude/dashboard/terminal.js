@@ -23,7 +23,7 @@
       window.DASH_TERM_UPLOAD.collectUploadEls(byId),
       window.DASH_TERM_PASTEBOX.collectPasteBoxEls(byId),
       window.DASH_TERM_MODALS.collectPolicyEls(byId),
-      window.DASH_TERM_MODALS.collectTakeoverEls(byId),
+      window.DASH_TERM_TAKEOVER.collectTakeoverEls(byId),
       window.DASH_TERM_PULSE.collectPulseEls(byId),
       window.DASH_TERM_SPLIT.collectSplitEls(byId),
       window.DASH_TERM_EXITED.collectExitedEls(byId),
@@ -552,7 +552,7 @@
       if (!ok) return;
     }
     const payload = window.DASH_TERM_MODALS.buildNewPayload(
-      kind, repo, cli, mode, model, effort,
+      kind, repo, cli, mode, model, effort, state.newOpen,
     );
     const startDone = termModals.beginStart(kind, repo);
     let session;

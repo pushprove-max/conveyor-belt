@@ -671,8 +671,8 @@
     return box;
   }
   // Collapsed <details> fold for Needs you rows: fetches /diff only when the operator opens it.
-  function diffFold(ctx, c) {
-    const h = ctx.h, det = h('details', 'diff-fold'), sum = h('summary', null, 'Inspect diff');
+  function diffFold(ctx, c, label = 'Inspect diff') {
+    const h = ctx.h, det = h('details', 'diff-fold'), sum = h('summary', null, label);
     const view = diffView(ctx, c.repo, c.card, false, undefined, c);
     det.ctx = ctx;
     det.card = c;
@@ -688,8 +688,8 @@
     });
     return det;
   }
-  // Insert or retain a Needs you row's collapsed Inspect diff fold outside ctx.renew()'s made nodes (as shotsIn does).
-  function diffIn(li, c, ctx) {
+  // Insert or retain a Needs you row's collapsed diff fold (label: its name) outside ctx.renew()'s made nodes (as shotsIn does).
+  function diffIn(li, c, ctx, label) {
     const old = li.querySelector(':scope > details.diff-fold');
     if (!c || !hasCardId(c.repo, c.card)) { if (old) old.remove(); return; }
     if (old && old.dataset.repo === c.repo && old.dataset.card === c.card) {
@@ -700,7 +700,7 @@
       return;
     }
     if (old) old.remove();
-    const det = diffFold(ctx, c), before = li.querySelector(':scope > .yes, :scope > .row-meta');
+    const det = diffFold(ctx, c, label), before = li.querySelector(':scope > .fm-more, :scope > .yes, :scope > .row-meta');
     if (before) before.before(det);
     else li.append(det);
   }
