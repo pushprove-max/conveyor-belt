@@ -323,6 +323,10 @@ class Heals(unittest.TestCase):
             **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
                      "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None}
                for key in ("ssot", "fallbacks", "guards", "deadcode", "contracts", "leaks", "concurrency")},
+            "perf": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
+                     "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None,
+                     "resourceCounts": {"CPU": 0, "RAM": 0, "Disk I/O": 0, "Responsiveness": 0},
+                     "signalCounts": {"hot": 0, "stale": 0, "disputed": 0}},
             "security": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
                          "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None,
                          "repoVisibility": "public"}})
@@ -402,7 +406,8 @@ class Heals(unittest.TestCase):
                       ("contracts", "contract-audit", "producer", "consumer"),
                       ("security", "security-audit", "site", "context"),
                       ("leaks", "leak-audit", "acquire", "lifecycle"),
-                      ("concurrency", "concurrency-audit", "site", "contender"))
+                      ("concurrency", "concurrency-audit", "site", "contender"),
+                      ("perf", "perf-audit", "site", "context"))
             body = "b" * 3001
             quote = "q" * 1024
             for n, (folder, action, left, right) in enumerate(audits, 1):
@@ -417,7 +422,8 @@ class Heals(unittest.TestCase):
                     "skipped": [{"line": i} for i in range(201)], "filed": {str(i): "ref" for i in range(201)}}))
                 write(os.path.join(root, rid + ".facts"), json.dumps({"scannedFiles": n}))
                 findings = [{"pairId": "opaque", "scanId": rid, "status": "Open", "writtenAt": T,
-                             left: {"quote": quote}, right: {"quote": quote + "x"}, "card": {"body": body}}]
+                             left: {"quote": quote}, right: {"quote": quote + "x"}, "card": {"body": body},
+                             "measured": {"state": "hot", "text": "1 s", "freshUntil": "2026-11-10T11:59:59Z"}}]
                 # Filing an old finding must move it ahead of the filed cap.
                 findings.append({"pairId": "just-filed", "status": "Filed", "writtenAt": "2026-09-01T00:00:00Z",
                                  "filedAt": T})
@@ -441,6 +447,8 @@ class Heals(unittest.TestCase):
                     self.assertEqual((len(part[key]), part[key + "Total"]), (cap, cap + 1))
                 first = part["open"][0]
                 self.assertEqual((first["pairId"], first["cardN"]), ("opaque", 201))
+                # The snapshot's clock, one second later, makes the cost stale. Only perf reads it.
+                self.assertEqual(first.get("profileState"), "stale" if folder == "perf" else None)
                 self.assertEqual(first[left]["quote"], quote)
                 self.assertEqual(first[right]["quote"], quote[:-1] + "…")
                 self.assertEqual(first["card"]["body"], body[:2999] + "…")

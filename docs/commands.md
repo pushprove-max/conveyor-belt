@@ -932,8 +932,9 @@ Tests:
   A profile that names another commit, or no commit, cannot make a finding hot. If the file of the finding is the same in the other commit, the card shows the cost as context only. If the file changed, or the profile is more than 7 days old, the card says `Profile is out of date`.
   If the profile is missing, is not valid, is over 64 MiB, is outside the folder (also through a symbolic link), or has a path or function name that the privacy check refuses, the audit runs without it and prints a warning. The warning does not repeat the name.
   A profile never changes a pair ID or the result of `perf-audit verify`.
-- `perf-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+- `perf-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3 [--auto <n>[,<n>...]]] [--held | --queue]`
   files the proposed cards. Each card gets the priority of its finding: **Measured hot** (P1), **Repeated work** (P2), **Startup work** (P2) or **Large input** (P3). With `--batch`, Conveyor groups findings by area, and each batch gets the highest priority of its findings. `--prio` replaces these priorities.
+  `--auto` names the cards of `--cards` that `--prio` does not change: each keeps the priority of its finding when you file it. A batch that holds such a card and a card with your priority gets the higher of the two.
   The text you give with `--edit` must pass the same checks for its finding. If it does not, Conveyor files nothing.
 - `perf-audit dismiss <pair id> --why <reason>` dismisses a finding. `perf-audit restore <pair id>` opens it again.
   A pair ID belongs to the code it was found in. When the code of the site or its loop changes, the next audit can propose it again under a new ID. A change to a comment keeps the ID.

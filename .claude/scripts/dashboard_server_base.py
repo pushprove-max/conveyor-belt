@@ -850,9 +850,10 @@ def suite_file_rest_ok(args, ssot=False, start=0):
     """Check args[start:] and normalize each edited title in args as it is checked.
     Allow --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
     as a test-issue's, a text of printable lines (tabs allowed) with a character that is not a space. With ssot, also
-    allows --batch once, --held or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
+    allows --batch once, --held or --queue once, --prio P0..P3 once, --auto <n>,... once
+    (spfileargs() checks which audit takes it, and with what), and bounds each edited body to TEST_ISSUE_BODY characters."""
     import dashboard_server_control as _control
-    cards, edited, held, prio, batch = False, set(), False, False, False
+    cards, edited, held, prio, batch, auto = False, set(), False, False, False, False
     while start < len(args):
         v = args[start:]
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
@@ -872,6 +873,9 @@ def suite_file_rest_ok(args, ssot=False, start=0):
             start += 1
         elif ssot and v[0] == '--prio' and not prio and len(v) >= 2 and v[1] in ('P0', 'P1', 'P2', 'P3'):
             prio = True
+            start += 2
+        elif ssot and v[0] == '--auto' and not auto and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
+            auto = True
             start += 2
         else:
             return False

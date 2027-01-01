@@ -258,7 +258,7 @@ cmd contract-audit testaction.sh 'contract-audit file <id> [--cards <n>[,<n>...]
 cmd security-audit testaction.sh 'security-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue] | security-audit dismiss <pair id> --why <reason> | security-audit restore <pair id> | security-audit verify [<pair id>]'
 cmd leak-audit testaction.sh 'leak-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue] | leak-audit dismiss <pair id> --why <reason> | leak-audit restore <pair id> | leak-audit verify [<pair id>]'
 cmd concurrency-audit testaction.sh 'concurrency-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue] | concurrency-audit dismiss <pair id> --why <reason> | concurrency-audit restore <pair id> | concurrency-audit verify [<pair id>]'
-cmd perf-audit testaction.sh 'perf-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue] | perf-audit dismiss <pair id> --why <reason> | perf-audit restore <pair id> | perf-audit verify [<pair id>]'
+cmd perf-audit testaction.sh 'perf-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3 [--auto <n>[,<n>...]]] [--held | --queue] | perf-audit dismiss <pair id> --why <reason> | perf-audit restore <pair id> | perf-audit verify [<pair id>]'
 cmd perf-export perf-export.sh 'perf-export <prof> <out>'
 cmd cardissue testaction.sh 'cardissue <card id>'
 cmd cardyes testaction.sh 'cardyes <card id> <line>'

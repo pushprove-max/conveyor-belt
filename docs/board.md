@@ -6347,7 +6347,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - **Sub-views**: the view ribbon splits **Self-heals** into six views with live counts: **Overview &
   Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **Code Audits** (`view=audits`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
-  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards`, `view=deadcode`, `view=contracts`, `view=security`, `view=leaks` or `view=concurrency` maps to `view=audits` with
+  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards`, `view=deadcode`, `view=contracts`, `view=security`, `view=leaks`, `view=concurrency` or `view=perf` maps to `view=audits` with
   `audit=<scanner>`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
   message; **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Overview & Areas** has six tiles. **Active** opens all entries. **Ready to batch** counts areas
@@ -6585,9 +6585,28 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for witness verification results.
 
+- **Performance** (`audit=perf`, or legacy `view=perf`) checks a pinned commit for repeated work that wastes CPU, RAM, disk I/O or startup time. It reads the code and never runs or times it.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Performance audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by one resource: **CPU**, **RAM**, **Disk I/O** or **Responsiveness**. **Measured hot** and **Disputed** narrow the list further, and **All** removes these filters. Disputed findings are in the list from the start.
+  Each chip counts all open findings. If the Board shows only part of them, the chip reads, for example, `200 of 250`.
+  Each card shows the cost before and after the fix, such as `O(n*m) → O(n+m)`, and one of these measured costs:
+  - The cost of the function and its share of the profile, such as `480 ms CPU in this function · 24% of profile`. The finding is **Measured hot** and P1 only if it meets [all the conditions](commands.md): for example, the profile must name the audited commit. In all other cases, the finding keeps the priority of its condition.
+  - **Profile is out of date**: the profile is more than 7 days old, or the file changed since. It makes no finding P1.
+  - **Static only**: no profile gave a cost for this finding.
+
+  The line above the tabs says what the profile did in the latest audit. To use a profile, run [`testaction perf-audit --profile <name>`](commands.md) in a terminal. The Board takes no profile name or path.
+  **Cost & Safety Invariant** shows what makes the cost grow (**Amplifier**), the cost (**Measured**) and the behavior that the fix must keep (**Keep invariant**). Click it to close or open it.
+  Read the **Site** quote. The **Context** quote appears when that evidence is present.
+  Open **Edit proposed card** to edit the title, priority and body. **File held** and **File & queue** are on each card. Select one twice. Select several findings to file a batch.
+  **Priority** of a **Measured hot** finding starts at **Automatic (P1)**: if the profile expires before you file the finding, the card gets the priority of its condition. To keep P1, pick **P1**.
+  A batch puts findings of one area and priority in one card, also when only some of them are **Automatic**. The card gets the highest priority of its findings.
+  Open **Dismiss** and use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for verification results.
+
 For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
 The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
-as you type. **Reset** clears the search and the priority or condition filter.
+as you type. **Reset** clears the search and the other filters.
 
 Compare the verified quotes side by side. **Copy** copies the code without the line numbers.
 If an audit view warns that a quote may be cut, open the source file to copy the full code.
@@ -6608,7 +6627,7 @@ one read-only session in the same worktree). When **Skeptic** is on, the collaps
 and saving sends `--skeptic <cli>:<model>:<effort>` (or `--skeptic off` when you turn it off).
 Cards show **2/2 Confirmed** (green), **Disputed by Skeptic** (amber, with the verified counter-evidence quote), or
 **Not cross-checked** (when the Skeptic refuses, times out or fails). When disputed findings exist, use
-**Show Disputed (N)** in the filter bar to show or hide them. Disputed findings stay in **Open** so you can dismiss,
+**Show Disputed (N)** (**Disputed** in **Performance**) in the filter bar to show or hide them. Disputed findings stay in **Open** so you can dismiss,
 **File held** or **File & queue** them.
 If a model refuses or cannot finish a candidate, the amber **Review incomplete · N unjudged (model refused)** banner lists each
 `path:line`, detector, models tried, and a **Watermark held** badge. Pick an alternate model and select **Retry with model** to rerun

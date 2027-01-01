@@ -20,10 +20,10 @@ perfprivate() {
 
 # Match the named profile of $ST/perf/profiles with the code of the pinned commit and write it to <out file>, only after
 # perfprivate() approves it: a command that is cancelled before that leaves no refused text. Prints the record's
-# `profile`, {used, warning}. A profile that cannot be used, or can rank nothing first, gives a warning on stderr too.
-# The warning never holds the name, which can be a private path.
+# `profile`, {used, warning}, with the `freshUntil` of a used one. A profile that cannot be used, or can rank nothing
+# first, gives a warning on stderr too. The warning never holds the name, which can be a private path.
 ca_profile() { # <name> <commit> <out file>
-  local out json why bad used=true
+  local out json='' why bad used=true
   if ! out=$(python3 "$CODE/tools/perfprofile.py" prepare "$1" "$ST/perf/profiles" "$MAIN" "$2" "$(clock)" 2>/dev/null); then
     used=false why=${out:-it could not be read}
   else
@@ -36,12 +36,13 @@ ca_profile() { # <name> <commit> <out file>
     fi
   fi
   if [ "$used" = false ]; then
-    why="the profile is not used: $why. The audit ranks its findings by the code alone"
+    why="the profile is not used: $why. The audit ranks its findings by the code alone" json=''
   elif [ -n "$why" ]; then
     why="the profile cannot rank a finding first: $why"
   fi
   [ -z "$why" ] || echo "conveyor: $why" >&2
-  jq -cn --argjson u "$used" --arg w "$why" '{used: $u, warning: (if $w == "" then null else $w end)}'
+  printf '%s\n' "$json" | jq -cn --argjson u "$used" --arg w "$why" '{used: $u, warning: (if $w == "" then null else $w end)}
+    + if $u then input | {freshUntil} else {} end'
 }
 
 # Remove what the pre-scan of an audit reads and writes for itself: its prepared profile, code scan and exclude lists.

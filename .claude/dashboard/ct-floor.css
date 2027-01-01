@@ -765,7 +765,37 @@ li.sh-ssot-fold-row { padding: var(--sp-2); border: 1px solid var(--border); bor
 .sh-sec-co-label { color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
 .sh-sec-co-text > span, .sh-sec-co-text p { display: inline; margin: 0; }
 .sh-redacted { background: var(--bad-bg); color: var(--bad); padding: 0 4px; border-radius: 4px; font-weight: 700; }
+/* Performance code audit pane (parts/heals-perf.js): profile banner, complexity chip, Cost & Safety Invariant fold. */
+.sh-pane-perf { --hot: color-mix(in srgb, var(--warn) 50%, var(--bad)); --hot-bg: color-mix(in srgb, var(--warn-bg) 50%, var(--bad-bg)); }
+.sh-pane-perf .sh-perf-hot { background: var(--hot-bg); color: var(--hot); }
+.sh-perf-banners { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sh-perf-banner { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: var(--fs-sm); }
+.sh-perf-banner.is-hot { border-color: color-mix(in srgb, var(--hot) 45%, var(--border)); background: linear-gradient(90deg, var(--hot-bg), var(--surface) 45%); }
+.sh-perf-banner.is-warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); background: linear-gradient(90deg, var(--warn-bg), var(--surface) 45%); }
+.sh-perf-banner-text { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.sh-pane-perf .sh-detail-lead { flex: 1 1 480px; min-width: 0; }
+.sh-pane-perf .sh-detail-title { min-width: 0; margin: 0; font-size: var(--fs-md); overflow-wrap: anywhere; }
+.sh-perf-cx { padding: 2px 7px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-2); color: var(--ok); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.sh-pane-perf .sh-perf-cx .why-code { padding: 0; background: none; color: inherit; font-size: inherit; font-style: normal; }
+.sh-perf-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); color: var(--muted); font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.sh-perf-cost.is-hot { color: var(--hot); }
+.sh-perf-cost.is-warn { color: var(--warn); }
+.sh-perf-inv { padding: 9px 11px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: var(--fs-sm); }
+.sh-perf-inv > summary { cursor: pointer; font-weight: 600; }
+.sh-perf-inv-grid { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 5px 10px; margin-top: var(--sp-2); overflow-wrap: anywhere; }
+.sh-perf-inv-k { color: var(--muted); font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.sh-pane-perf .sh-perf-cx .declined-line, .sh-pane-perf .sh-perf-meta .declined-line, .sh-pane-perf .sh-perf-inv-v .declined-line, .sh-pane-perf .sh-perf-banner .declined-line { display: inline; }
+.sh-pane-perf .vfy-card.sev-P1 { border-left-color: var(--hot); }
+.sh-pane-perf .sh-ssot-quote-head > strong { text-transform: uppercase; }
+.sh-pane-perf .sh-ssot-filters .sh-search { flex-basis: 290px; }
+.sh-card-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.sh-card-acts > .sh-acts { margin: 0 0 0 auto; }
+.sh-card-acts > .vfy-drawer { padding: 0; border: 0; background: none; }
+.sh-card-acts > .vfy-drawer[open] { flex: 1 1 100%; order: 1; }
+.sh-card-acts > .vfy-drawer > summary { display: inline-flex; align-items: center; min-height: 36px; padding: var(--sp-1) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-size: var(--fs-sm); font-weight: 600; }
+.sh-card-acts > .vfy-drawer[open] > summary { margin-bottom: var(--sp-2); }
 @media (max-width: 660px) {
+  .sh-perf-inv-grid { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .mp-row { grid-template-columns: 1fr 1fr; }
   .mp-row-label { grid-column: 1 / -1; }
   .mp-badge, .mp-remove-btn { justify-self: start; }
