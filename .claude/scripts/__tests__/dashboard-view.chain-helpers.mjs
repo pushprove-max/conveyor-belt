@@ -22,7 +22,7 @@ setup_main() {
   mkdir -p "$STUB" "$R/.conveyor" && git init -q -b main "$R" && git -C "$R" commit -q --allow-empty -m init \\
     && cp "$SRC/lib/test-pack.json" "$R/.conveyor/project.json"
 }
-. "$SRC/lib/gitfence.sh" && gitfence "$T" || exit 1`;
+. "$SRC/tests/helpers/gitfence.sh" && gitfence "$T" || exit 1`;
 
 export const runEngine = (script, dir, args = [], opts = {}) =>
   spawnSync('bash', ['-c', `${ENGINE_PREAMBLE}\n${script}`, 'bash', dir, ...args], {

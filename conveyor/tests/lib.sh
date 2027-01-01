@@ -40,11 +40,11 @@ BOARDPY=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv/bin/python3
 unset XDG_DATA_HOME
 export HOME=$T/home; mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconfig" || { echo "lib.sh: the cases' git config $T/gitconfig could not be made" >&2; exit 1; }
-# Git reaches only the scratch folder's repos (lib/gitfence.sh): under the GIT_DIR `git bisect run` exports, the
+# Git reaches only the scratch folder's repos (tests/helpers/gitfence.sh): under the GIT_DIR `git bisect run` exports, the
 # fixture's `git -C "$R" init`, `commit -qm init` and `git init --bare .../origin` (fixture(), below) worked on the
 # checkout the run was started in. Each case starts in its own folder, $T/$CASE (case_keep). With no fence (gitfence()
 # failed), no case runs.
-. "$SRC/lib/gitfence.sh" && gitfence "$T" || exit 1
+. "$SRC/tests/helpers/gitfence.sh" && gitfence "$T" || exit 1
 # The private /tmp would hide the fixture's CLIs and HOME. In a read-only review only the
 # CLI stubs need to write their call counts and arguments, even when T is outside /tmp.
 if realbox=$(command -v bwrap); then
