@@ -511,7 +511,7 @@ retryagain() { # <issue | card id> [fresh]
   # The card it was asked to give back (CONVEYOR_REVIEWRETRY holds its card id) already given back by review-retry: the
   # other of its two runners came first. Nothing failed, and the act is logged once, by that one: status 3, which both
   # read as done. Bug (#1601): it failed, and the watcher woke the Foreman with a failed retry of a card building again.
-  # That card is found among all its issue's lines, as an owner's retry or a landed card after it drops it from
+  # That card is found among all its issue's lines, as a landed card after it drops it from
   # reviewretried(). And a card review-retry did not give back is retried only while it is blocked in the records and
   # not given back: retry() gives back every blocked card of the issue. Bug: a late review-retry of a card given back
   # before (its replacement landed, or the owner retried it) gave back a newer blocked card of the issue, logged with
@@ -554,7 +554,7 @@ retryagain() { # <issue | card id> [fresh]
       gave) echo "conveyor: review-retry already gave back card ${c#*$'\t'}$of; nothing changed" >&2; return 3 ;;
       replaced) echo "conveyor: a later card took over the work of card ${c#*$'\t'}$of, so review-retry does not give it back; nothing changed" >&2; return 1 ;;
       held) echo "conveyor: review-retry left $what for the owner: its block reason names ${c#*$'\t'}, which waits for the owner (auto.reserved or the owner's profile); nothing changed" >&2; return 1 ;;
-      once) echo "conveyor: $by already gave $what back once (its card ${c#*$'\t'} was blocked by its review), and neither the owner's retry nor a landed card came after; nothing changed: it waits for the owner" >&2; return 1 ;;
+      once) echo "conveyor: $by already gave $what back once (its card ${c#*$'\t'} was blocked by its review). The work has not landed since that retry. It waits for the owner." >&2; return 1 ;;
       shut) echo "conveyor: the owner shut card ${c#*$'\t'}$of, so review-retry does not give it back; nothing changed: a retry by the owner or the Foreman does" >&2; return 1 ;;
       gone) echo "conveyor: card ${c#*$'\t'}$of is not blocked now (it was given back${of:+, or is not a card of the issue}), so review-retry gives back no other card; nothing changed" >&2; return 1 ;;
     esac
@@ -718,13 +718,11 @@ STUCKALIVE=$(stuckalive "$2") SHUTLEAVES=$(shutleaves "$2")
 # review-retry's (CONVEYOR_REVIEWRETRY, the card id it gives back: the watcher's, over ssh too, and needsretry()'s);
 # review-land for the legacy CONVEYOR_REVIEWLAND flag; CONVEYOR_RETRYBY when set
 # (needsask()'s answer to a decision, lib/needsask.sh; a Foreman's command, foreman/lib.sh ask()). Else the owner's
-# (the command line, the Board's Retry and Fix): only the owner's own retry lets review-retry give the issue back once
-# more (REVIEWAGAIN, lib/views.sh). The Board clears CONVEYOR_FOREMAN for owner actions.
+# (the command line, the Board's Retry and Fix). The Board clears CONVEYOR_FOREMAN for owner actions.
 if [ -n "${CONVEYOR_REVIEWRETRY:-}" ]; then RETRYBY=review-retry; elif [ -n "${CONVEYOR_REVIEWLAND:-}" ]; then RETRYBY=review-land; else RETRYBY=${CONVEYOR_RETRYBY:-owner}; fi
 # The owner's answer to a card waiting for their yes (CONVEYOR_RETRYYES: the Board's Approve and Decline, the decision's
 # "Approve and retry", yescards(), lib/needsask.sh) is kept as retriedBy yes (RETRYREC, read by retry(), lib/issues.sh),
-# so it is no reset of review-retry's count; RETRYBY stays owner, so it still releases a hold as the owner's retry.
-# Bug: it was kept as owner, and review-retry gave the issue back a second time.
+# while RETRYBY stays owner, so it still releases a hold as the owner's retry.
 # shellcheck disable=SC2034 # read by retry() in lib/issues.sh
 if [ -n "${CONVEYOR_RETRYYES:-}" ] && [ "$RETRYBY" = owner ]; then RETRYREC=yes; else RETRYREC=$RETRYBY; fi
 if [ -n "$OWNERLAND" ]; then

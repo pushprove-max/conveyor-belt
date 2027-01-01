@@ -19,7 +19,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #   - A decision answered NEEDSASK_RETRY or NEEDSASK_FRESH whose card is still blocked has the step taken, as
 #     `conveyor.sh retry <issue>` (with --fresh for the second) does; the card then leaves the blocked cards, so a
 #     later pass takes no second step. NEEDSASK_HELD takes none. The retry is the owner's own (CONVEYOR_RETRYBY owner,
-#     commands/retry.sh), which lets review-retry give the issue back once more and releases a held issue, only for an
+#     commands/retry.sh), which releases a held issue, only for an
 #     answer decision.sh marked as the owner's (the Board's). Another answer (auto decide's, a Foreman's, or one that
 #     names no one, to a question asked as RRAGAIN says too) is the engine's (decision): its retry leaves a held issue held,
 #     but for the hold of its card's question once the owner answered it in the issue (askhold(), lib/control.sh).

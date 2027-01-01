@@ -413,10 +413,12 @@ t_noreviewland() {
     sha:"", tokens:{claude:0,codex:0}, time:"2026-12-01T00:00:00Z",
     reason:"the fix for [P1] a.txt did not hold after 3 rounds"}' > "$ST/cards.jsonl"
   jq -c '. + {card:"c20261101T000000-main-7", time:"2026-11-01T00:01:00Z", retriedAt:"2026-11-01T00:02:00Z",
-    retriedBy:"review-retry", kept:"kept/c1"}' "$ST/cards.jsonl" > "$ST/retried.jsonl"
+    retriedBy:"review-retry", kept:"kept/c1"}
+    | ., (. + {card:"c20261101T000200-main-7", time:"2026-11-01T00:02:30Z", retriedAt:"2026-11-01T00:02:45Z",
+      retriedBy:"owner", kept:"kept/owner"})' "$ST/cards.jsonl" > "$ST/retried.jsonl"
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in 'export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl; needsjob'
-  jq -es --arg c "$c" 'all(.card != $c)' "$ST/retried.jsonl" >/dev/null || fail "auto retried $c to land"
+  jq -es --arg c "$c" 'all(.card != $c)' "$ST/retried.jsonl" >/dev/null || fail "the owner's retry let auto retry $c again"
   CONVEYOR_LEDGER=$ledger CONVEYOR_MAIN=$R bash "$SRC/../.claude/scripts/decision.sh" list | jq -e --arg id "blocked-$c" \
     'any(.[]; .id == $id and (.question | contains("blocked by its review again")))' >/dev/null \
     || fail "no second review decision for $c: $(cat "$T/$CASE/run.out")"

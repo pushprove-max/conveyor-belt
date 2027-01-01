@@ -26,7 +26,6 @@ def partlines($old; $ks): retrylines($old) | map(.issue = retrykey($ks));
 # lib/partwait.sh). Bug: only the lines marked review-retry counted, so the second review block of a part the pick had
 # given back was retried again.
 def reviewretried($n; $l): ([$l[] | select(.issue == $n and (.step | IN("landed", "pushed"))) | .time] | max // "") as $land
-  | [$l[] | select(.issue == $n and .step == "blocked" and (.retriedAt | type) == "string" and .retriedAt > $land)] as $r
-  | ([$r[] | select(.retriedBy == "owner") | .retriedAt] | max // "") as $own
-  | [$r[] | select(.retriedAt > $own and (.retriedBy == "review-retry"
-      or ($n | type) == "string" and (.reason | strings | test(reviewblock))))] | max_by(.retriedAt);
+  | [$l[] | select(.issue == $n and .step == "blocked" and (.retriedAt | type) == "string" and .retriedAt > $land
+      and (.retriedBy == "review-retry" or (($n | type) == "string" and .retriedBy != "owner" and (.reason | strings | test(reviewblock)))))]
+  | max_by(.retriedAt);

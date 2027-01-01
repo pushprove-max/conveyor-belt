@@ -1587,7 +1587,9 @@ kinds, and **Autopilot** in Needs You shows all but `push-stop`. The pack keeps 
   ruling log. For a card with no GitHub issue, such as a split part or a review follow-up, it runs
   `conveyor.sh retry <card>`, and the log gives the name of the card. Each retry gives such a part a new card ID, but
   the part still gets only one retry. If the belt or the Foreman already retried a review block of that part, that was
-  its one retry. Your own retry starts the count again. A card whose work a later card took over is not retried. If you
+  its one retry. You or the Foreman can still retry the work by hand. Only a landing starts the count again.
+  If you reopen the issue after it lands, the watcher can retry it once again.
+  A card whose work a later card took over is not retried. If you
   turn the kind off, or add a word to `auto.reserved`, the change holds for each retry after it, also when the watcher
   already has a list of cards. The same is true on a build host after it gets a new item of your profile. A retry made just before you turn the kind off still goes in the ruling log. The log gets one entry for each retried card, and only after the retry. If a line of the log is damaged, the engine does not add the entry. The message names the line to repair or remove. While auto is on, the engine on the host does this step too, also when the watcher is not running. The
   Foreman gets no wake for that card and does not tell you. If the retry fails, the blocked card wakes the Foreman, and

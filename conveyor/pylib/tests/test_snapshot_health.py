@@ -190,6 +190,15 @@ class Health(unittest.TestCase):
         after it, the refusals and flaky pushes of the 24 hours alone, untimed, split and unchecked."""
         self.assertEqual(enc(health.lineparts(REC, OLD, AHEAD, NOW, CTL, YES, LINTYES)), EXPECT["lineparts"])
 
+    def test_only_landing_renews_review_retry(self):
+        """The watcher offered a second retry after an owner retry, before the issue landed."""
+        old = [ln("first", 3, "blocked", "01:00:00", retriedAt=f"{DAY0}01:10:00Z", retriedBy="review-retry"),
+               ln("second", 3, "blocked", "02:00:00", retriedAt=f"{DAY0}02:10:00Z", retriedBy="owner")]
+        rec = [ln("current", 3, "blocked", "04:00:00", reason="the fix for [P1] a.txt did not hold after 1 round")]
+        self.assertTrue(health.blocks(health.cards(rec), rec, old, {})[0]["reviewRetried"])
+        rec.insert(0, ln("land", 3, "landed", "03:00:00"))
+        self.assertNotIn("reviewRetried", health.blocks(health.cards(rec), rec, old, {})[0])
+
     def test_review_retry_is_counted_for_a_part(self):
         """Bug caught: health gave no reviewRetried on a card of issue 0, so a part's second block looked like its first.
         p2 follows p1, given back by review-retry; q1 is another part; r2 fixes the main-red commit of r1. The review
@@ -203,6 +212,9 @@ class Health(unittest.TestCase):
                                     ("b1", {"branch": "b"}, {"retriedBy": "review-retry"}), ("g1", {"entry": "g1"}, {}),
                                     ("h1", {"entry": "h1"}, {"reason": "the build failed"}), ("o1", {"entry": "o1"}, {"retriedBy": "owner"}))
                for x in (ln(c, 0, "picked", "01:00:00", **kw), ln(c, 0, "blocked", "01:30:00", **{**back, **end}))]
+        # The owner's retry must leave the pick's earlier retry of g1 counted against g2.
+        old.extend([ln("gm", 0, "picked", "02:10:00", entry="g1"),
+                    ln("gm", 0, "blocked", "02:20:00", reason=why, retriedAt=f"{DAY0}02:30:00Z", retriedBy="owner")])
         rec = [x for c, kw in (("p2", {"entry": "p1"}), ("q1", {"entry": "q1"}), ("r2", {"mainRed": "abc"}),
                                ("b2", {"noIssue": "Branch: b", "entry": "e9"}), ("c", {"branch": "b"}),
                                ("p3", {"branch": "p1", "entry": "p1"}), ("n", {}), ("g2", {"entry": "g1"}), ("h2", {"entry": "h1"}), ("o2", {"entry": "o1"}))
