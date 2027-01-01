@@ -138,6 +138,8 @@ def tests(f):
         ("now", lambda c: now(c["now"], f)),
         ("nowAsked", lambda c: nullor(c.get("nowAsked"), lambda v: within(v, 1, step=True))),
         ("nowAt", lambda c: nullor(c.get("nowAt"), lambda v: counts(v, 1))),
+        ("nowSince", lambda c: nullor(c.get("nowSince"), lambda v: all(
+            (test(ISSUEKEY, k) or (test(f["cardidre"], k) and k.endswith("-0"))) and utc(t) for k, t in v.items()))),
         ("order", lambda c: all(isnum(x) or test(f["cardidre"], x) for x in c["order"])),
         ("startHeld", startheld),
         ("rules", lambda c: rulesok(c["rules"]) is None),

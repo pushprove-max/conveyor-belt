@@ -4741,12 +4741,17 @@ in **Up Next, Build Order** and **Held Back** also has **Start now** at the end 
 If quiet hours, low disk space or the daily limit for all projects stops picks, the pause line and the reply to
 **Start now** tell you why.
 Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
-issue. Conveyor releases the issue and builds it at the first pick with room for it, before the queue order. Room is
+issue. Queue replaces the button with **Starting, asked 5 s ago** until the first step appears.
+Live Floor shows the same message beside the issue number at the top of **On the Belt**.
+The seconds count from the time Conveyor accepted the request. A second request leaves the time and place unchanged.
+Conveyor takes ready requests in the order you made them. Split parts and follow-ups wait their turn too.
+
+Conveyor releases the issue and builds it at the first pick with room for it, before the queue order. Room is
 a free slot under **Cards at once**, or else a slot beyond it. Only a few **Start now** cards run beyond **Cards at
 once** at a time. When that many already run and no slot under **Cards at once** is free, the issue waits for a slot to free. The line above the Held and Queue
 columns says this rule. It does not promise a pick, because the Board cannot see each slot that is in use. When the
 Board shows that many **Start now** cards beyond **Cards at once**, the line also says that the issue starts ahead of the
-queue, in queue order among **Start now** items, and what frees room: fewer running cards than **Cards at once** (for
+queue, in the order you asked for **Start now**, and what frees room: fewer running cards than **Cards at once** (for
 example after you raise it or enough cards end), or one of those **Start now** cards ending. The
 umbrella of a split has no **Start now**. An issue that waits on
 an open issue in its `Depends on:` lines has none either, unless `control force` sent it past them. When Conveyor

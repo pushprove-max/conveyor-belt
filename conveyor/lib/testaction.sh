@@ -382,14 +382,15 @@ tcback() { # <keep: tcfirst()'s, a json list or null> [entries with parent depen
   local lock rec have c k l p
   [ -s "$TACARDS" ] || return 0
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards due to be given back wait for a later pick" >&2; return 1; }
-  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && l=$(stdb ask issue cards 0) && have=$l$'\n'$(pickended) || { exec {lock}>&-; return 1; }
+  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && l=$(recordask queuedwas <<<"$rec") &&
+    have=$(recordask queued <<<"$rec") || { exec {lock}>&-; return 1; }
   while read -r c k; do
     [ -n "$c" ] || continue
     if [ -z "$k" ]; then tcretry "$c"; elif DEPBACK=1 retry "$c" > /dev/null 2>&1; then partfreed "$c"; fi
   done < <(printf '%s\n%s\n' "$rec" "$l" | jq -Rrn "$CARDENDS"'input | fromjson as $r | cardends as $end
     | $r[] | (.depBlocks // []) as $d | (.was // [])[] | strings | select($end[.].step == "blocked") | if IN($d[]) then "\(.) dep" else . end')
   [ -n "${ONLY:-}" ] || for c in $(tcfirst "$rec" "$have" "$1"); do tcretry "$c"; done
-  [ "$1" != null ] || { have=$(stdb ask issue cards 0 && echo && pickended) && have=$(partfree "$rec" "$have") \
+  [ "$1" != null ] || { have=$(recordask queued <<<"$rec") && have=$(partfree "$rec" "$have") \
     && { p=$(printf '%s\n%s\n' "$rec" "${2:-}" | jq -cen "$PARENTDEPS"'input as $r | input | arrays
         | (map(objects | select(.pdeps != null or .punread != null) | {key: (.parent | tostring), value: ({pdeps, punread} | with_entries(select(.value != null)))}) | from_entries) as $s
         | $r | parentdeps($s; .)' 2>/dev/null) \

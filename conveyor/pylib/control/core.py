@@ -598,10 +598,11 @@ def dated(c, v, o):
 
 def nowlist(c, v, o):
     """control now: the issue or card id joins now, which keeps only its open issues and the card ids that count (o's
-    open: a shut card's leaves), in jq's order (numbers, then strings), asked once more; an issue's ask is kept in nowAt."""
-    if o.get("open") is None:
-        raise Refused("conveyor: control now needs the open issues (open=); nothing changed", 2)
-    c["now"] = sorted({*(x for x in c["now"] if x in o["open"]), *v}, key=lambda x: (type(x) is str, x))
+    open: a shut card's leaves). Keep request order and the issue read cutoff separately from the Board clock."""
+    c["now"] = [x for x in c["now"] if x in o["open"]] + list(v)
+    since = c.get("nowSince") or {}
+    c["nowSince"] = {str(x): since[str(x)] for x in c["now"] if str(x) in since}
+    c["nowSince"][str(v[0])] = clock(o.get("clock"))
     c["nowAsked"] = (c.get("nowAsked") or 0) + 1
     at = {k: x for k, x in (c.get("nowAt") or {}).items() if int(k) in c["now"]}
     c["nowAt"] = {**at, **{str(n): c["nowAsked"] for n in v if type(n) is not str}}
@@ -611,12 +612,18 @@ def release(c, a, args, o):
     """release <issue>..., and now <issue>: the owner's (no releaseby) dated (dated()); each issue unheld and seen,
     but o's umbrellas, which the split still holds (lib/control.sh: control() releases their parts).
     now <card id> (a card with no GitHub issue: cardidre, ending in -0) only joins now."""
+    if a == "now" and o.get("open") is None:
+        raise Refused("conveyor: control now needs the open issues (open=); nothing changed", 2)
     if a == "now" and len(args) == 1 and "\n" not in args[0] and re.search(o["cardidre"], args[0]) and args[0].endswith("-0"):
+        if args[0] in c["now"]:
+            return
         nowlist(c, args, o)
         return
     v = issues(a, args)
     if a == "now" and len(v) != 1:
         bad(a, args)
+    if a == "now" and v[0] in c["now"]:
+        return
     if not o.get("releaseby"):
         dated(c, v, o)
     keep = o.get("umbrellas") or []

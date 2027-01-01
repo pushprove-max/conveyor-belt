@@ -160,11 +160,11 @@ test('pickState: a Run with limits the snapshot did not judge is resuming, not r
 // Bug it catches (h8e5427ff03e0, h9e679f854002, hd569be2c2e12): with nowMax Start now cards beyond the cap, Start now
 // promised that the next pick or the first regular card ending would start the issue, or said the issue "starts in queue
 // order" (contradicting docs/board.md "before the queue order"), while nowroom() (lib/control.sh) counts every running
-// card against Cards at once and pick.sh takes Start now issues ahead of the queue, in queue order among Start now items.
+// card against Cards at once and pick.sh takes Start now issues ahead of the queue, in request order.
 test('nowSaid: with nowMax Start now cards beyond the cap, the line states ahead-of-queue Start now order and the slot rule without promising a pick', () => {
   const now = { beyond: 'control now' }, d = { repo: 'r', loop: true, state: 'running', control: { mode: 'run' }, nowMax: 3, guard: null };
   const full = picking({ ...d, building: [{}, {}, now, now], review: [now] }, null).nowSaid('7');
-  assert.match(full, /^#7 starts ahead of the queue, in queue order among Start now items, when a pick has room for it\. 3 Start now cards already run beyond the cap, the most Conveyor runs there\./);
+  assert.match(full, /^#7 starts ahead of the queue, in the order you asked for Start now, when a pick has room for it\. 3 Start now cards already run beyond the cap, the most Conveyor runs there\./);
   assert.match(full, /Room is a free slot under Cards at once \(fewer running cards than Cards at once, as after you raise Cards at once or enough cards end\), or a slot beyond the cap after one of those Start now cards ends\./);
   assert.doesNotMatch(full, /starts in queue order|next pick|pick after it|card under the cap ends first|waits for/, `full: ${full}`);
 });

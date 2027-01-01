@@ -305,7 +305,9 @@ The loop also removes it if a list of open issues read after the latest `control
 omits it but includes a higher issue number.
 The loop checks this even when all 10 extra slots are full. If you run `control now` for the issue while the
 loop reads the list, the issue stays in `now` until the next check or pick.
-When `control now` adds an issue during a pick, the loop checks the list again before it waits.
+The loop takes ready entries in list order, including split parts and follow-ups. A new request
+leaves a card already chosen from `now` in place. A repeat request for an entry still on the list
+keeps its place and its request time in `nowSince`. It does not wake the loop.
 If the issue list lacks that issue, the loop can still start another ready card.
 A paused loop, a paused project and the daily dollar limit still stop the pick. `control now` refuses (exit 2), and
 changes nothing, when the issue is the umbrella of a split or when the queue would not pick it once released. The
@@ -320,7 +322,7 @@ projects, a paused loop or project or the daily dollar limit stops the pick.
 
 `conveyor.sh control now <card id>` adds a card with no GitHub issue (a review follow-up, a split part) to `now` by its
 card id, as `control release <card id>` names it. It releases a held card and wakes the loop. The next pick starts the
-card before the pinned cards and the queue order, beyond the cap when all slots are full. A card id takes one of the 3
+card before the pinned cards and the queue order, beyond the cap when all slots are full. A card id takes one of the 10
 places in `now`, and the record and the snapshot's `control.now` show it by its id. It leaves `now` when its card is
 picked, when you shut it, or when it leaves the queue. `control now` refuses (exit 2), and changes nothing, a card id
 that names no waiting card, a card already picked (running or ended), a card that waits on an open issue or on a card
@@ -4437,6 +4439,11 @@ The three times are in microseconds since the Unix epoch. `event` gives the time
 time Conveyor chose the card or push, and `started` the time the card started or the push took the lock.
 For a push that carries several landings, the line names the last landing the loop chose. The landing record
 gives its time to the second. `time` gives the start in UTC for the archive.
+
+For a start, `seconds` shows how long the loop took to open the turn, process cards that ended and check
+which cards can start. It also shows the time to read queued entries, check the records, holds and guards,
+check queued retries, prepare the request, get the server answer, take the lock, record the choice and
+finish the pick. Each time includes retries of that part.
 
 `conveyor.sh history turns --last <n>` shows the last `<n>` starts and pushes in the live log, or the last 100
 without `--last`. Each row gives the seconds from the event to the choice, from the choice to the start

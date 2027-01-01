@@ -151,6 +151,51 @@ t_pickturnlate() {
     || fail "late #8 did not start before #7: $(cat "$T/$CASE/run.out")"
 }
 
+# A second writer used to discard the ready now choice and sort the lower issue number ahead of it.
+t_pickturnnowappend() {
+  latepick 'mkdir -p "${ENDED%/*}" "${TACARDS%/*}" || exit 8
+    # Enough ended cards to expose a full history transfer at each queued retry check.
+    jq -cn "range(40000) | {card:(\"c-old-\" + tostring),issue:0,step:\"landed\",time:\"2026-01-01T00:00:00Z\",reason:(\"x\" * 350)}" > "$ENDED" || exit 8
+    echo "{\"cards\":[]}" > "$TACARDS"
+    recorddir=$(mktemp -d /tmp/conveyor-records.XXXXXXXX) || exit 8
+    CONVEYOR_STDB_SOCK=$recorddir/sock
+    recordstart || exit 8
+    cap=2 left=2 runcards="" nudged=0 ISSUESWOKE=0
+    locked control cap 2 >/dev/null || exit 8
+    cardsbusy() { building=$started inuse=$started; }
+    turnsay() { :; }
+    locked control now 8 >/dev/null || exit 8
+    eventat=${EPOCHREALTIME/[.,]/}
+    picktrace=$recorddir/pick.times
+    echo "start $eventat" > "$picktrace"
+    ctl=$(ctl)
+    eval "saved_$(declare -f picklocked)"
+    picklocked() {
+      if [ "$1" = pickstart ] && [ ! -e "$STUB/added" ]; then
+        locked control now 7 > "$STUB/added" || exit 8
+        echo "${EPOCHREALTIME/[.,]/}" > "$STUB/second"
+        before=$(ctl)
+        wakeloop() { echo duplicate >&2; }
+        locked control now 8 >/dev/null && [ "$(ctl)" = "$before" ] || exit 9
+        echo "$before" > "$STUB/requests"
+        archiveat=0 archiver="" new=""
+        archiverun() { echo early >&2; }
+        archivejob || exit 10
+      fi
+      saved_picklocked "$@"
+    }
+    turnpicks
+    jq -c "{elapsed: ((.choice - .event) / 1000000), seconds}" "$DISPATCHLOG"
+    recordend; wait'
+  jq -se --slurpfile second "$STUB/second" 'length == 2 and (.[0].choice - .[0].event <= 20000000)
+    and (.[1].choice - $second[0] <= 20000000)' "$ST/dispatch.jsonl" >/dev/null &&
+    jq -e '.now == [8,7] and .nowSince["8"] != null' "$STUB/requests" >/dev/null &&
+    [ "$(st 'select(.step == "picked") | .issue')" = $'8\n7' ] &&
+    ! grep -Eq 'Dropped|duplicate|early|joined the now list' "$T/$CASE/run.out" &&
+    jq -e '.now == [] and .nowSince == {}' "$ST/control.json" >/dev/null \
+    || fail "adding #7 or repeating #8 delayed the pick past 20 s, restarted it, woke the loop or let the archive run: $(cat "$T/$CASE/run.out")"
+}
+
 # At capacity the old empty now list could prevent the turn from asking at all.
 t_pickturnlateask() {
   latepick 'building=1 running=1 inuse=1 mine[1]="cBusy 6" now=running old="" nopack="" nocli="" mhold="" bhold="" guard="" waits=""
@@ -272,7 +317,7 @@ t_pickturnholdcap() {
     || fail "hold and lost slot did not stop the third choice: $(cat "$STUB/choices" "$T/$CASE/run.out")"
 }
 
-# Three additions to now must exhaust one budget, even if the loop wakes.
+# An addition during each plan used to exhaust the retry budget without starting the first ready request.
 t_pickturnlatelimit() {
   latepick 'tries=0 nudged=1 ISSUESWOKE=0 runcards=""
     eval "saved_$(declare -f pickentries)"
@@ -281,10 +326,12 @@ t_pickturnlatelimit() {
       tries=$((tries + 1))
       locked control now "$((tries + 6))" >/dev/null || exit 8
     }
+    cardsbusy() { building=$started inuse=$started; }
+    turnsay() { :; }
     turnpicks; wait
     echo "tries $tries"'
-  grep -qx 'tries 3' "$T/$CASE/run.out" && grep -q 'joined the now list' "$T/$CASE/run.out" && ! grep -q '^started ' "$T/$CASE/run.out" \
-    && grep -qF 'No card started after 3 tries. The loop checks again at the next pick.' "$T/$CASE/run.out" || fail "expected three tries and the now reason: $(cat "$T/$CASE/run.out")"
+  grep -qx 'tries 2' "$T/$CASE/run.out" && grep -qx 'started 7' "$T/$CASE/run.out" &&
+    jq -e '.now == [8]' "$ST/control.json" >/dev/null || fail "a second request discarded the first ready one: $(cat "$T/$CASE/run.out")"
 }
 
 # Each now pick must leave the next card available.

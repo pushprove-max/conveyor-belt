@@ -145,6 +145,8 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
       and (.now | type == "array" and length <= $nm and all((type == "number" and . >= 1 and . == floor) or (type == "string" and test($cid) and endswith("-0"))) and length == (unique | length))
       and (.nowAsked == null or (.nowAsked | type == "number" and . >= 1 and . == floor))
       and (.nowAt == null or (.nowAt | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "number" and . >= 1 and . == floor))))
+      and (.nowSince == null or (.nowSince | type == "object" and all(to_entries[];
+        (.key | test("^[1-9][0-9]{0,8}$") or (test($cid) and endswith("-0"))) and (.value | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")))))
       and (.order | type == "array" and all(type == "number" or (type == "string" and test($cid))))
       and (.pushCheck == null or (.pushCheck | type == "boolean"))
       and (.pushCi == null or (.pushCi | type == "boolean"))
@@ -2327,6 +2329,10 @@ control() { # [action [arguments]]
     # release clears the count of the cards blocked in a row, blockclear(), as commands/control.sh does for it); no
     # issue changes.
     now) [ $# = 1 ] && { nums "$1" || [[ $1 =~ $CARDIDRE && $1 == *-0 ]]; } || { bad; return; }
+      if jq -e --arg id "$1" 'any(.now[]; tostring == $id)' <<<"$c" >/dev/null; then
+        printf '%s\n' "$said"
+        return 0
+      fi
       o=$(nowrefuse "$c" "$1") || return
       [[ $1 != c* ]] || ! jq -e --arg c "$1" 'any(.cards[]?; (.id == $c or .card == $c) and .held == true)' "$TACARDS" >/dev/null 2>&1 \
         || { testcardact release "$1" >&2 && { [ -n "${CONVEYOR_RELEASEBY:-}" ] || blockclear; }; } || return ;&
@@ -3171,7 +3177,8 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
         | .order |= map(select(type == "string" or IN($fp[]) or ((IN($open[]) or (if $s != null then (IN(($s.order // [])[]) | not) else . > $top end)) and (IN($landed[]) | not)))) else . end
     | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or . > $top or ($at[tostring] // 0) > $cut))
         | .now as $n | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($n[]))) end end
-    | if $tc == null then . else .now |= map(select(type != "string" or IN($tc[]))) end' <<<"$2"
+    | if $tc == null then . else .now |= map(select(type != "string" or IN($tc[]))) end
+    | if .nowSince == null then . else (.now | map(tostring)) as $ids | .nowSince |= with_entries(select(.key | IN($ids[]))) end' <<<"$2"
 }
 # The names (each entry's id, card and cards given back, was) of the entries of TACARDS, a JSON list, while <the
 # control record>'s now lists a card id: a card id of now that it does not name was shut or left the queue (adopted(),
@@ -3317,13 +3324,13 @@ pickedput() { # <picked line> <issue> <card>
   local c n new left='' at l=$1
   c=$(ctl) && n=$(nowof "$c") && { [[ ,${n:1:-1}, != *",$2,"* ]] \
     || { l=$(jq -c '.now = true' <<<"$1") || return 1
-      at=$(jq -c --arg n "$2" '.nowAt[$n]' <<<"$c") && new=$(jq -c --argjson n "$2" '.now -= [$n] | if .nowAt == null then . else .nowAt |= del(.[$n | tostring]) end' <<<"$c") \
+      at=$(jq -c '{now} + (if .nowAt then {nowAt} else {} end) + (if .nowSince then {nowSince} else {} end)' <<<"$c") &&
+      new=$(jq -c --argjson n "$2" '.now -= [$n] | del(.nowAt[$n | tostring], .nowSince[$n | tostring])' <<<"$c") \
       && [ -n "$new" ] && ctlput "$c" "$new" && left=1; }; } \
     || echo "conveyor: #$2 stays in the control record's now list, though card $3 of it was picked" >&2
   append "$(lockstamp "$l")" && return 0
   # Put back with its nowAt (the ask's number), so adopted() does not take the request as older than every read.
-  [ -z "$left" ] || { c=$(ctl) && new=$(jq -c --argjson n "$2" --argjson at "$at" 'if ((.now // []) | index($n)) != null then . else .now = (.now // []) + [$n] end
-      | if $at == null then . else .nowAt = ((.nowAt // {}) + {($n | tostring): $at}) end' <<<"$c") \
+  [ -z "$left" ] || { c=$(ctl) && new=$(jq -c --argjson at "$at" '. + $at' <<<"$c") \
     && [ -n "$new" ] && ctlput "$c" "$new"; } \
     || echo "conveyor: card $3 of #$2 could not be recorded, and #$2 could not be put back in the control record's now list" >&2
   return 1
@@ -3335,7 +3342,7 @@ nowpicked() { # <names, a JSON list> <card> <picked line>
   local c new='' l=$3
   c=$(ctl) || return 1
   if [[ $(nowof "$c") == *'"'* ]]; then
-    new=$(jq -c --argjson k "$1" '.now -= $k' <<<"$c") || return 1
+    new=$(jq -c --argjson k "$1" '.now -= $k | del(.nowSince[$k[]])' <<<"$c") || return 1
     if [ "$(nowof "$new")" != "$(nowof "$c")" ]; then l=$(jq -c '.now = true' <<<"$l") || return 1; fi
   fi
   append "$(lockstamp "$l")" || return 1
@@ -3456,6 +3463,7 @@ LANDEDLINE='fromjson? | objects | select(.step == "landed") | .issue'
 landedissues() {
   local d rc=0
   if [ -n "${DRYPICK:-}" ]; then jq -cR "$LANDEDLINE" "$READ" && landedtsv; return; fi
+  if [ -n "${recorddir:-}" ] && pickhist_live; then recordask landedissues </dev/null; return; fi
   d=$(mktemp -d) || return 1
   { recs > "$d/rec" && linesum "$d/rec" "$STATE.landed" "$d/l" "$LANDEDLINE" && cat "$d/l" && landedtsv; } || rc=1
   rm -rf "$d"; return "$rc"
@@ -3469,6 +3477,7 @@ FILINGLINE='fromjson? | objects | select((.issue | type) == "number" and (.step 
 filingissues() {
   local d rc=0 last='reduce .[] as [$i, $f] ({}; .[$i | tostring] = $f) | [to_entries[] | select(.value) | .key | tonumber]'
   if [ -n "${DRYPICK:-}" ]; then jq -cR "$FILINGLINE" "$READ" | jq -cs "$last"; return; fi
+  if [ -n "${recorddir:-}" ] && pickhist_live; then recordask filingissues </dev/null; return; fi
   d=$(mktemp -d) || return 1
   { recs > "$d/rec" && linesum "$d/rec" "$STATE.filing" "$d/l" "$FILINGLINE" && jq -cs "$last" "$d/l"; } || rc=1
   rm -rf "$d"; return "$rc"

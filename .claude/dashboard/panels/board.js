@@ -403,6 +403,12 @@
     const mode = c ? c.mode : null;
     const el = h('div', 'board-bar');
     el.append(projectState(d, h));
+    // Live Floor can hide the running state when the belt guide is closed.
+    for (const issue of issues(c?.now)) {
+      const pending = h('div', 'board-tags');
+      pending.append(h('span', 'board-label', shared.nowName(issue)), shared.startingChip(issue));
+      el.append(pending);
+    }
     // Each control names the project it acts on, and Stop now its cost: how many cards in progress it sends back to
     // the queue (the snapshot's building and review cards). A card the engine's stop leaves running (stays, from the server: landed, filing
     // its follow-ups, the slices of a split or landing, or filed them) is not counted.
@@ -973,6 +979,12 @@
     // times count on (a snapshot equal to the last one is not drawn again).
     tick(el, ctx) {
       if (el.closest('[data-ct-off]')) return;
+      // The narrow inspector lives in the overlay outside the panel.
+      const scope = id === PART ? document : el;
+      scope.querySelectorAll('[data-asked-at]').forEach((n) => {
+        const text = shared.startingText(n.dataset.askedAt, Date.now());
+        if (n.textContent !== text) n.textContent = text;
+      });
       el.querySelectorAll('.board-checkrun [data-from]').forEach((n) => {
         const text = ctx.took((Date.now() - Date.parse(n.dataset.from)) / 1000);
         if (n.textContent !== text) n.textContent = text;

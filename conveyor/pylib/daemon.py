@@ -374,7 +374,7 @@ def recordsrun(folder, args):
     return recordserver.run(folder, args, stdin())
 
 
-register("records", recordsrun, lambda args: args and args[0] in ("urgent", "redfix", "upnext", "ovlended", "dayspent"))
+register("records", recordsrun, lambda args: args and args[0] in ("urgent", "redfix", "upnext", "ovlended", "dayspent", "queued", "queuedwas"))
 
 
 def claimrun(folder, args):

@@ -112,14 +112,14 @@ pickentries() { # Read parent and remote dependencies before taking the records 
   local have
   endedwaits "$1" || return 1
   [ -e "$TACARDS" ] || return 0
-  have=$(stdb ask issue cards 0 && echo && pickended) && pickentries=$(jq -ce ".cards | arrays | $PICKENTRIES" "$TACARDS") &&
+  pickentries=$(jq -ce ".cards | arrays | $PICKENTRIES" "$TACARDS") && have=$(recordask queued <<<"$pickentries") &&
     pickentries=$(tcparents "$pickentries" "$1" "$have") || return 1
   tcparentskeep "$pickentries"
   pickfarrows=$(tcfar "$pickentries" "$have") || return 1
 }
 pickbacks() {
   local have free
-  have=$(stdb ask issue cards 0 && echo && pickended) || return 1
+  have=$(recordask queued <<<"$pickentries") || return 1
   free=$have retryids=''
   [ -n "$ONLY" ] || retryids=$(tcfirst "$pickentries" "$have" "$keep") || return 1
   [ -n "${PAUSEONLY:-}" ] || free=$(partfree "$pickentries" "$have" look) || return 1
@@ -140,13 +140,12 @@ pickholds() { adopt "$1" "${2:-}" && rehold "$1" "${3:-}"; } # <open issues json
 # writes the issue list anew each minute: with the file keys of both, a pick that took 20 s was given up nearly each
 # time while cards ran. So only the card lines that can change the choice count (by a line's own step, not one nested
 # in it), and the issue list by its content.
-PICKINERT='^\{"card":"[^"]*","issue":[0-9]+,"step":"((lint|test|review|judge|fix|rebase|fit|build|brief|worktree|deps|proof|relnotes)"|start",.*"of":"(lint|test|review|fix|rebase|fit|build|land)")'
 pickstamp() {
   local f
   for f in "$RETRIED" "$ENDED" "$TACARDS" "$MAINRED" "$CARDS/release/run.json"; do
     [ ! -e "$f" ] || p_filekey "$f" || return 1
   done
-  [ ! -e "$STATE" ] || { grep -vE "$PICKINERT" "$STATE" || [ $? = 1 ]; } | cksum || return 1
+  [ ! -e "$STATE" ] || recordask pickstamp </dev/null || return 1
   # Each read gives every issue a new readAt (openissues(), lib/issues.sh), so it is left out, as pickinputs() does.
   [ ! -e "$ISSUES" ] || jq -c 'map(del(.readAt))' "$ISSUES" | cksum
 }
@@ -155,9 +154,11 @@ pickquery() { # <issues> <mode> <control>
   local req start
   [ ! -e "$OVLWAITS" ] || picklocked pickwaits || return 1
   req=$(pickrequest "$@") || { echo "conveyor: could not read the record server's pick inputs" >&2; return 1; }
+  pickmark request
   start=${EPOCHREALTIME/[.,]/}
   answer=$(recordask upnext <<<"$req") || { echo "conveyor: record server pick failed" >&2; return 1; }
   SERVER_US=$(( ${EPOCHREALTIME/[.,]/} - start ))
+  pickmark server
   jq -se --argjson kinds "$LANEKINDS" 'length == 1 and (.[0] | (.ready | type == "array") and (.waiting | type == "array") and
     all(.ready[]; (.kind | IN($kinds[])) and (.again | type == "boolean") and
     (if has("now") then (.now | type == "boolean") else true end) and
@@ -198,8 +199,13 @@ pickask() { # <mode> <guard percent> [recheck under lock]
     RELONLY=$(rellimit "$issues") || return 1
   fi
   ! ghwait >/dev/null && [ -z "$(blocknow "$c")" ] || { [ -n "$PAUSEONLY" ] || echo wait; return 0; }
-  if nowjoined "$c"; then echo recheck-now; return 0; fi
+  if [ -z "${3:-}" ] && nowjoined "$c"; then
+    if [ "$NOWSEEN" = '[]' ]; then echo recheck-now; return 0; fi
+    # This query will already see the additional requests. Keep the earlier entries ahead of them.
+    NOWSEEN=$(nowof "$c")
+  fi
   [ -n "${3:-}" ] || stamp=$(pickstamp) || return 1
+  pickmark guards
   back='[]' retryids=''
   if [ -s "$TACARDS" ]; then
     # Parent and remote reads belong to the unlocked plan.
@@ -209,6 +215,7 @@ pickask() { # <mode> <guard percent> [recheck under lock]
       ($p[0] | INDEX(.id)) as $by | map(select($refresh != "" or $by[.id] != null) |
         del(.pdeps,.punread) + ($by[.id] | {pdeps,punread} | with_entries(select(.value != null))))') || return 1
     [ -n "${1:-}" ] || pickbacks || return 1
+    pickmark retries
   else
     pickentries='[]'
   fi
@@ -221,6 +228,7 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
   local back='[]' retryids='' result='' reasked='' n=''
   : >> "$STATE" || return 1
   check && c=$(ctl) || return 1
+  pickmark check
   if [ -n "$issues" ]; then
     [ -n "${issuequeue:-}" ] || relrevs "$issues" "$c" read
     k=$(picklocked pickholds "$issues" "${issueseen-${4:-}}" put) || return 1
@@ -228,6 +236,7 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
     c=$(ctl) || return 1
   fi
   local original=$c openissues=$issues redfile=$MAINRED
+  pickmark holds
   pickask "${1:-}" "${2:-}" || return 1
   [ -n "$answer" ] || return 0
   : "$SERVER_US" "$PICKMODE" # Used by lockstamp and room under the lock.
@@ -241,6 +250,7 @@ pick() { # [mode] [guard percent] [issues] [control at the guard reading]
     elif [ -n "${PICKEMPTY:-}" ] && ! jq -e 'any(.waiting[]; .reason == "no free lane")' <<<"$answer" >/dev/null; then echo empty; fi
   else
     result=$(DAYSPENT='' picklocked pickstart "${2:-}" "${4:-}" "${1:-}") || return 1
+    pickmark commit
     # The locked question can change which queued cards tcback may retry.
     if [[ $result == *$'\t'* ]]; then
       keep=${result%%$'\t'*}
@@ -274,7 +284,11 @@ pickstart() { # <guard percent> <control at the guard reading> <mode>
     keys=$(pickstamp) || return 1
   fi
   current=$(ctl) || return 1
-  if nowjoined "$current"; then pickdrop "an entry joined the now list"; return; fi
+  pickmark lock
+  # A later request cannot displace an earlier ready one. Still check the new control under the lock below.
+  if nowjoined "$current" && ! jq -e '.ready[0].now' <<<"$answer" >/dev/null; then
+    pickdrop "an entry joined the now list"; return
+  fi
   [ -z "$2" ] || [ "$current" = "$2" ] || [ "$(acctkey "$current")" = "$(acctkey "$2")" ] || { echo wait; return 0; }
   if [ "$keys" != "$stamp" ] || [ "$current" != "$original" ]; then
     if [ "${picktries:-0}" -ge 3 ]; then pickdrop "the records changed before the start"; return; fi

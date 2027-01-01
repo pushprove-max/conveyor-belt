@@ -236,7 +236,9 @@ t_jobclocks() {
 t_dispatchend() {
   dispatchcase end
   jq -es 'map(select(.action == "start" and (.card | endswith("-8")))) |
-    length == 1 and (.[0] | .kind == "end" and .event > 0 and .event <= .choice and .choice <= .started)' "$ST/dispatch.jsonl" >/dev/null \
+    length == 1 and (.[0] | .kind == "end" and .event > 0 and .event <= .choice and .choice <= .started
+      and (.seconds | [.open,.ended,.eligible,.entries,.check,.holds,.guards,.request,.server,.lock,.commit,.finish]
+        | all(type == "number" and . >= 0)))' "$ST/dispatch.jsonl" >/dev/null \
     || fail "missing or unordered start after #7 ended: $(cat "$ST/dispatch.jsonl" 2>&1)"
 }
 t_dispatchland() { dispatchcase land; }

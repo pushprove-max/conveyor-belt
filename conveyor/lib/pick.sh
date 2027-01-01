@@ -514,7 +514,7 @@ declare -F acctseatblocked >/dev/null || . "${BASH_SOURCE[0]%/*}/accounts.sh" ||
 pickslices() { # <issue> <the open issues>
   jq -e --argjson n "$1" "$GROWSLICE"'map(select(.number == $n))[0] |
     (.body // "" | tostring | split("\n") | sliceby("[0-9]+")) != null' <<<"$2" >/dev/null 2>&1 || { echo '[]'; return 0; }
-  { pickended; recs; pickretried; } 2>/dev/null | jq -cRn '[inputs | fromjson? | objects | select(.step == "split") | .split.filed? | arrays | .[] | numbers] | unique'
+  recordask slices </dev/null
 }
 # The fields of <issue>'s picked line (pick()), from <the open issues>: its title, created time, origin
 # (cardorigin(), with the slices pickslices() reads), what it depends on, key (when non-empty), url (when
@@ -523,7 +523,7 @@ pickslices() { # <issue> <the open issues>
 pickfields() { # <issue> <the open issues>
   local sp is
   is=$(jq -c --argjson n "$1" 'map(select(.number == $n))' <<<"$2") && is=$(ownbodied "$is") || return 1
-  sp=$(pickslices "$1" "$is") || sp='[]'
+  sp=$(pickslices "$1" "$is") || return 1
   jq -c --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" --argjson sp "${sp:-[]}" "$DEPS$CARDKIND"'.[0] | cardkind($fu) as $k
     | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu; $sp), dependsOn: ('"$DEPSON"' | unique)}
       + (if has("readAt") then {queueReadAt: .readAt} else {} end)
@@ -612,7 +612,7 @@ turnpicks() {
     [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || ! relunder || { TURNEND=wake; break; }
     [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || woke=1
     # A waiting entry already offered on a retry must not cost another retry on each later pick.
-    if [ -n "$woke" ] || [ "$picktries" -gt 1 ]; then NOWCTL=$f; fi
+    NOWCTL=$f
     [ "$r" != 0 ] || picktries=0
     turnpicked; r=$?; case $r in 0) [ "$s" = 2 ] || s=0 ;; 2) s=2 ;; esac
   done
@@ -630,6 +630,7 @@ turnchoice() { # <mode> <guard percent> <running count>
     if [ "$building" -lt "$cap" ] && [ -n "${issues:-}" ]; then
       [ -n "$pickentries" ] || pickentries "$issues" || { echo "conveyor: could not read queued cards for the pick" >&2; return 1; }
     fi
+    pickmark entries
     picked=$(DAYSPENT=${dayspend:-} PICKEMPTY=1 fresh pick "$1" "$2" "${issues:-}" "${ctl:-null}") || {
       [ "$3" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || { pushjoin finish; askend; exit 1; }
       return 1

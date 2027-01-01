@@ -91,7 +91,7 @@ recordend() {
   # Keep the direct-read signal until a busy push has finished its last check.
   if [ -e "$recorddir/direct" ]; then pushjoin finish; fi
   recordstop
-  rm -f "$recorddir/sock" "$recorddir/failed" "$recorddir/stuck"
+  rm -f "$recorddir/sock" "$recorddir/failed" "$recorddir/stuck" "$recorddir/pick.times"
   rm -f "$recorddir/pushturn" "$recorddir/pushturn.new" "$recorddir/direct"
   rmdir "$recorddir"
   recorddir=''
@@ -147,6 +147,9 @@ archivejob() {
     fi
   fi
   if [ -z "$archiver$new${restartsince:-}" ] && (( SECONDS >= archiveat )); then
+    local current
+    current=$(ctl) || return 1
+    [ "$(nowof "$current")" = '[]' ] || return 0
     archiveat=$((SECONDS + ARCHEVERY))
     archiverun 8>&- </dev/null & jobmark archiver "$!" || return 1
   fi

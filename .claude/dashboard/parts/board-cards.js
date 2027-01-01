@@ -88,8 +88,21 @@
     && !(S.depSaid.get(item.issue) || {}).adds;
   // How Start now names what it starts: an issue by #N, a card with no issue by its card id.
   const nowName = (n) => (/^[0-9]+$/.test(String(n)) ? `#${n}` : String(n));
-  // Start now on an issue-less card's row (Held's and Queue's groups of them), or null where startable() says no.
-  const startOn = (item) => (startable(item) ? startNow(item) : null);
+  // The same status replaces Start now in the row and the inspector, including cards without an issue.
+  function startingText(since, now) {
+    const at = Date.parse(since);
+    return Number.isFinite(at) ? `Starting, asked ${Math.max(0, Math.floor((now - at) / 1000))} s ago` : 'Starting, request time unknown';
+  }
+  function startingChip(issue) {
+    const since = ctl().nowSince?.[issue];
+    const chip = S.ctx.chip(startingText(since, Date.now()), 'info');
+    if (since) chip.lastElementChild.dataset.askedAt = since;
+    return chip;
+  }
+  function startOn(item) {
+    if (issues(ctl()?.now).includes(item.issue)) return startingChip(item.issue);
+    return startable(item) ? startNow(item) : null;
+  }
   function startNow(item) {
     const n = String(item.issue), t = nowName(n);
     return guarded(`now:${S.d.repo}:${n}`, 'spend', 'Start now', `Click again to start ${t} now`, 'now',
@@ -155,7 +168,7 @@
     if (ps.st === 'resuming') return `${ps.why} ${go}`;
     const own = ownCols(S.d), beyond = own.building.concat(own.review).filter((x) => x && x.beyond === 'control now').length;
     if (num(S.d.nowMax) === null || beyond < S.d.nowMax) return go;
-    return `${t} starts ahead of the queue, in queue order among Start now items, when a pick has room for it. ${beyond} Start now cards already run beyond the cap, the most`
+    return `${t} starts ahead of the queue, in the order you asked for Start now, when a pick has room for it. ${beyond} Start now cards already run beyond the cap, the most`
       + ' Conveyor runs there. Room is a free slot under Cards at once (fewer running cards than Cards at once, as after you'
       + ' raise Cards at once or enough cards end), or a slot beyond the cap after one of those Start now cards ends.'
       + ' The Board shows its card when it starts.';
@@ -176,12 +189,12 @@
       acts.append(mk('Move up', 'up', `Move ${t} up`, () => shift(item, -1)),
         mk('Move down', 'down', `Move ${t} down`, () => shift(item, 1)));
     }
-    if (startable(item)) {
-      const sn = startNow(item);
+    const sn = startOn(item);
+    if (sn?.dataset.act === 'now') {
       sn.dataset.focus = fk('now');
       sn.classList.add('btn-primary');
       acts.append(sn);
-    }
+    } else if (sn) card.append(sn);
     card.append(acts);
     card.tabIndex = 0;
     card.setAttribute('aria-label', `${t} ${item.title || ''}: ${col === 'held' ? `held (${chipsOf(item).join(', ')})${mine ? '; the right arrow queues it' : heldWait ?'; the left arrow holds it' : ''}` : ordered ? 'queued; the up and down arrows move it, the left arrow holds it' : waiting(item) ? 'waits for another issue; the left arrow holds it' : 'queued; the left arrow holds it'}; Enter opens the inspector`);
@@ -915,8 +928,8 @@
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox, facts, areaName, openBy } = shared);
-    return { chipsOf, splitChip, splitWaits, splitHold, sliceList, heldWhy, depList, depForm, dependsOnOf, startNow, changeView,
+    return { chipsOf, splitChip, splitWaits, splitHold, sliceList, heldWhy, depList, depForm, dependsOnOf, changeView,
       queueStatusTags, statusNotices, metaChip, heldChip, refOf, rulesLink, issueCards, foot, footItem, footChanged, footNote, pickState, stateRecord, nowSaid,
-      startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
+      startOn, startingText, startingChip, nowName, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
   });
 })();

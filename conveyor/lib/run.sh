@@ -688,7 +688,7 @@ turnask() {
   # about to end (runends()) with no job running sweeps the docs (healssweep(), which checks then whatever
   # the minute), so it does not end with a docs sweep ready that a card's drift made after the last job started.
   fudepthcap
-  if ! upkeeps; then
+  if [ "$(nowof "$ctl")" = '[]' ] && ! upkeeps; then
     if [ -z "${restartsince:-}${due:-}${new:-}" ] && [ $((SECONDS - ${ktried:--1000000})) -ge "$UPKEEPGAP" ]; then
       ktried=$SECONDS
       ( turnupkeep ) 8>&- < /dev/null & jobmark keeper "$!" || return 1

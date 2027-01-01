@@ -935,6 +935,7 @@ class Parity(Base):
         self.assertEqual(p.returncode, 0, p.stderr)
         written = set()
         got = []
+        since = None
         for x in p.stdout.splitlines():
             line, rc, out, ctl, holds = x.split("\t")
             raw = json.loads(ctl)
@@ -948,6 +949,10 @@ class Parity(Base):
             for key in defaults.keys() - written:
                 if core.dump(rules[key]) == core.dump(defaults[key]):
                     del rules[key]
+            # The old jq record had no request clock. Check it separately on every write.
+            if line == "now 7":
+                since = {"7": "2026-01-01T00:00:00Z"}
+            self.assertEqual(record.pop("nowSince", None), since, line)
             got.append((line, rc, sha(rc, json.loads(out), core.dump(record), json.loads(holds))))
         return got
 

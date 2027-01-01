@@ -3,7 +3,7 @@
 // and CT_OVERLAYS.focusQueuedCard() (slice 2 of #3908). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cases, cssAt, cssBlock, cssVars, full, next, settle, advance, bcard, column, inCol, dragTo, clone, record, OPEN, P, T0, CONTROL } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, cssBlock, cssVars, full, next, settle, advance, tick, bcard, column, inCol, dragTo, clone, record, OPEN, P, T0, CONTROL } from './dashboard-view.helpers.mjs';
 import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -396,16 +396,25 @@ test('Issue Inspector: Release hold names the remaining label instead of promisi
 
 // D17: Start now arms on first click and sends POST control now on second click.
 test('Issue Inspector: Start now arms on first click and sends POST control now on second click', async () => {
-  const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
+  const w = v2({ list: ['board', 'belt'], query: '?tab=overview&view=board' });
   next(w, studioData());
   const btn = () => insp(w).querySelector('[data-act="now"]');
   btn().click();
   assert.equal(w.posts.length, 0, 'first click only arms guard');
   assert.equal(btn().dataset.armed, '', 'Start now button armed');
-  w.reply = record({ ...CONTROL, held: [77] }, T0 + 1000);
+  w.reply = record({ ...CONTROL, held: [77], now: [20], nowSince: { 20: new Date(T0 - 3000).toISOString() } }, T0 + 1000);
   btn().click();
   await settle(); await settle();
   assert.deepEqual(w.posts[0].body, { action: 'now', args: ['20'], repo: 'sample' });
+  for (const box of [insp(w), bcard(w, 20)]) {
+    assert.equal(box.querySelector('[data-act="now"]'), null, 'an accepted request still offered Start now');
+    assert.match(box.textContent, /Starting, asked 3 s ago/);
+  }
+  w.CT_OVERLAYS.go('live', 'active');
+  const loop = w.document.querySelector('#panel-board-loop');
+  assert.equal(loop.closest('[data-ct-off]'), null);
+  tick(w, 1000);
+  assert.match(loop.textContent, /#20\s*Starting, asked 4 s ago/, 'Live Floor must count on with Queue hidden');
 });
 
 // Bug it catches (issue 3940): .btn-cost follows .btn-primary with the same specificity, so the unarmed Inspector

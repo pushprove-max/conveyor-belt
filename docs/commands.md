@@ -65,8 +65,9 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
-  ready issue of `now` before the queue order, with no lane. If you press **Start now** during
-  a pick, the loop checks the new list before it waits. If the current issue list lacks a `now` issue, the loop
+  ready entry of `now` in request order, before the queue order, with no lane. Repeating a request already
+  on the list changes nothing and does not wake the loop. If the loop has chosen a card from `now`,
+  a new request waits for the next pick. If the current issue list lacks a `now` issue, the loop
   keeps picking other ready issues. The usual `now` order applies when the issue appears.
   A main-red fix goes first only if
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
@@ -85,7 +86,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
   second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
   If Conveyor splits a card that you started with `control now`, it adds the parts that can start to `now`
-  in order until the list has 3 entries. Parts that wait for another part or do not fit go first in the
+  after the waiting requests until the list is full. Parts that wait for another part or do not fit go first in the
   pick order. If you use `control now` to resume a split, the parts keep that priority even if the loop
   stops again. If you hold the parent before the split ends, Conveyor holds all its parts instead.
 - `conveyor.sh control now <card id>` does the same for a card with no GitHub issue, such as a review follow-up. Name

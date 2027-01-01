@@ -130,16 +130,18 @@ t_h19badoptpinclosed() {
 
 # Bug it catches: pickedput() took #5 out of now and nowAt, and when its picked line could not be appended put #5 back
 # in now with no nowAt, so adopted() took the request as older than every read and a list read before it dropped it.
-# Here the records cannot be written: #5 is back in now with its nowAt 1, and #6 keeps its own.
+# A failed write must also keep #5 ahead of #6 with both request times intact.
 t_h19bpickrestore() {
   setup '[]'
-  ctlset '.now = [5, 6] | .nowAsked = 2 | .nowAt = {"5": 1, "6": 2}'
+  ctlset '.now = [5, 6] | .nowAsked = 2 | .nowAt = {"5": 1, "6": 2} | .nowSince = {"5":"2026-01-01T00:00:00Z","6":"2026-01-01T00:00:01Z"}'
+  local before
+  before=$(jq -cS '[.now, .nowAt, .nowSince]' "$ST/control.json")
   touch "$ST/cards.jsonl" && chmod a-w "$ST/cards.jsonl" || fail "the card records could not be made read-only"
   # shellcheck disable=SC2016 # expanded in the engine's shell
   fx_in 'pickedput "{\"card\":\"c5-5\",\"issue\":5,\"step\":\"picked\"}" 5 c5-5; echo "rc=$?"'
   chmod u+w "$ST/cards.jsonl"
-  grep -qx 'rc=1' "$T/$CASE/run.out" && [ "$(jq -c '[(.now | sort), .nowAt]' "$ST/control.json")" = '[[5,6],{"6":2,"5":1}]' ] \
-    || fail "pickedput of #5 with the records not writable did not put #5 back in now with its nowAt 1 (want [[5,6],{\"6\":2,\"5\":1}]): $(cat "$ST/control.json" "$T/$CASE/run.out")"
+  grep -qx 'rc=1' "$T/$CASE/run.out" && [ "$(jq -cS '[.now, .nowAt, .nowSince]' "$ST/control.json")" = "$before" ] \
+    || fail "pickedput of #5 with the records not writable did not restore request order and times (want $before): $(cat "$ST/control.json" "$T/$CASE/run.out")"
 }
 
 # Bug it catches: filingissues() read only each issue's newest card through landstate() instead of the issue's last

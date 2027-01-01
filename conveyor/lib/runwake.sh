@@ -219,7 +219,11 @@ restartcheck() {
 }
 
 dispatchpick() {
-  local hb=1 job born
+  local hb=1 job born picktrace=''
+  if [ -n "${eventat:-}" ]; then
+    picktrace=$recorddir/pick.times
+    printf 'start %s\n' "$eventat" > "$picktrace" || return 1
+  fi
   for job in checker batcher reviver archiver keeper; do
     [ -n "${!job:-}" ] || continue
     born=${job}start
@@ -244,11 +248,13 @@ dispatchpick() {
       pickcontrol ;;
   esac
   # Apply blocks before a released slot can be used.
+  pickmark open
   failed=ended
   if [ "$eventkind" != wake ] || { [ -n "$scanner" ] && ! kill -0 "$scanner" 2>/dev/null; }; then
     cardchecks mine stuck || return 1
   fi
   turnended || return 1
+  pickmark ended
   failed=count
   case $eventkind in
     run|timer)
@@ -281,6 +287,7 @@ dispatchpick() {
   esac
   [ ! -e "$recorddir/failed" ] || return 1
   if [ -n "$asking" ]; then
+    pickmark eligible
     turnpickstep; hb=$?
     [ ! -e "$recorddir/failed" ] || return 1
   fi
