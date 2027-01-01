@@ -137,10 +137,10 @@ It records the path, size and time of a read. It leaves the file contents out of
 
 Ask for status across the group or name a project and a blocked card to check. The terminal Foreman
 can also check an issue draft, show repeated findings and check whether the pack needs a commit.
-For release prep or a release, choose **One by one** or **In parallel**. The picker shows how many
-files can run at once when the machine reports a count. For a pack commit, check the changes in the
-question. If they change, choose again. When you land a branch, give consent for its lint policy
-files only if you ordered those changes too.
+For release prep or a release, the terminal Foreman asks you to approve the command. You can
+choose **Approve** or **Decline**. The project rules set how and where the tests run.
+For a pack commit, check the changes in the question. If they change, choose again. When you land
+a branch, give consent for its lint policy files only if you ordered those changes too.
 
 For a blocked push, the terminal checks the named fix card. You can approve a retry, resume the
 loop or use **Push now**. At startup and once a day the waiter checks the date of each project's
@@ -580,16 +580,14 @@ see only that project. It shows:
 The Foreman uses this command for its status checks. Its rules also tell it to run short commands in the foreground,
 to put several checks into one command, and to read an image only when you ask or a check needs it.
 
-Before the Foreman starts a release's suite (`conveyor.sh release-run prep <version>` or `conveyor.sh release-run
-<version>`), it asks you by the picker: "Run the test files one by one or in parallel?". **One by one** is slower and
-puts the least load on the build machine. **In parallel** (for example **In parallel (2 at once)**, with the number
-of files that run at once for that project) is faster, but puts more load on the build machine, and the
-belt is slower while the suite runs. The Foreman adds your answer to the command: `--serial` or `--parallel`.
+For release prep and releases, the Foreman uses the project's test rules without asking you to
+choose a mode or a machine. It reads `suiteMode` from `ask <project> control`. If the rule is unset,
+the files run one by one. It checks the machine with `ask <project> suite-machine check --json`.
 
-When the control record sets a suite machine other than this one, the Foreman also asks "Run the suite on which
-machine?". The first option is the machine of the rule, marked Recommended. The second is **This machine** (the belt
-is slower meanwhile), which adds `--machine local` to the command, so that this one suite runs here and the rule stays
-as it is. With the rule on this machine, the Foreman does not ask this question.
+You can name a different mode or machine in your order for this release alone. If the project's
+machine fails its check, the Foreman tells you what failed and asks how to proceed in the picker.
+When the release starts, the Foreman tells you where the tests run and whether the files run
+one by one or in parallel.
 
 A watcher wakes the Foreman when something needs it. The wake holds the outcome, so the Foreman does not have to look
 it up. The Conveyor watcher reads each project every 60 seconds. While the Board on the same machine is idle (see

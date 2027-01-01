@@ -5,10 +5,10 @@ import re
 import sys
 from datetime import date
 
-from . import common, common_claim, context, files, note, picker, step, stop
+from . import common, common_claim, context, files, note, step, stop
 
-PICKERS = ("pack-commit", "release-run", "land-branch")
-WRITES = (*PICKERS, "resume", "push-now", "push-stop", "push-anyway")
+PICKERS = ("pack-commit", "land-branch")
+WRITES = (*PICKERS, "release-run", "resume", "push-now", "push-stop", "push-anyway")
 
 
 def valid(verb, args):
@@ -30,8 +30,6 @@ def valid_preview(p):
     value = p.get("preview")
     if verb == "pack-commit":
         return isinstance(value, str) and value.startswith("ask: ") and not files.PRIVATE.search(value)
-    if verb == "release-run":
-        return isinstance(value, str) and bool(re.fullmatch("(serial|parallel) ([1-9][0-9]*|)", value))
     return value == "" if verb == "land-branch" else "preview" not in p
 
 
@@ -49,15 +47,6 @@ def preview(p, check):
         if rc or not text.startswith("ask: "):
             return rc, text
         p["preview"] = text
-    elif verb == "release-run":
-        rc, count = read(verb, "atonce")
-        count = count.strip() if not rc else ""
-        rc, control = read("control")
-        try:
-            parallel = not rc and json.loads(control)["suiteMode"] == "parallel"
-        except (ValueError, TypeError, KeyError):
-            parallel = False
-        p["preview"] = ("parallel " if parallel else "serial ") + (count if re.fullmatch("[1-9][0-9]*", count) else "")
     else:
         p["preview"] = ""
     if not valid_preview(p):
@@ -66,11 +55,6 @@ def preview(p, check):
 
 def answers(p):
     verb = p["act"]["verb"]
-    if verb == "release-run":
-        mode, count = p["preview"].split(" ")
-        parallel = "In parallel" + (f" ({count} at once)" if count else "")
-        return {label + (f" {picker.MARK}" if flag == mode else ""): ["--" + flag]
-                for label, flag in (("One by one", "serial"), (parallel, "parallel"))}
     if verb == "pack-commit":
         return {"Yes": ["yes"], "No": ["no"]}
     if verb == "land-branch":
@@ -85,9 +69,6 @@ def question(p):
     if verb == "pack-commit":
         text = json.dumps(p["preview"][5:].rstrip(), ensure_ascii=False)
         descriptions = ["Commit these changes", "Leave the pack here"]
-    elif verb == "release-run":
-        text = f'{verb} {" ".join(act["args"])}. Run the test files one by one or in parallel?'
-        descriptions = ["Slower, the least load", "Faster, more load on the machine"]
     else:
         text = f'Land {act["args"][0]}?'
         descriptions = ["Keep the lint policy check", "Give consent for those files too"]
