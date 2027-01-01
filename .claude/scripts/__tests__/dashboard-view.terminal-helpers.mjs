@@ -202,8 +202,8 @@ export function makeFakeTermAdapter(adapters) {
 }
 
 /** One screencast frame as the browser service packs it: metadata length, metadata, JPEG bytes. */
-export function makePacket(seq, w = 1280, h = 800, targetId = undefined) {
-  const meta = new TextEncoder().encode(JSON.stringify({ deviceWidth: w, deviceHeight: h, targetId, seq }));
+export function makePacket(seq, w = 1280, h = 800, targetId = undefined, pageScaleFactor) {
+  const meta = new TextEncoder().encode(JSON.stringify({ deviceWidth: w, deviceHeight: h, targetId, seq, pageScaleFactor }));
   const body = new TextEncoder().encode(`jpeg-${seq}`);
   const out = new Uint8Array(4 + meta.byteLength + body.byteLength);
   new DataView(out.buffer).setUint32(0, meta.byteLength, false);

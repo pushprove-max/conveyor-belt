@@ -359,7 +359,10 @@
         const devH = Number(meta && meta.deviceHeight) || 800;
         const inputApi = window.DASH_TERM_BROWSER_INPUT;
         if (inputApi && typeof inputApi.mapCanvasCoords === 'function') {
-          const pt = inputApi.mapCanvasCoords(ev.clientX || 0, ev.clientY || 0, rect, meta);
+          // Marks belong to the captured picture, independent of the page zoom.
+          const pt = inputApi.mapCanvasCoords(ev.clientX || 0, ev.clientY || 0, rect, {
+            deviceWidth: devW, deviceHeight: devH,
+          });
           return { x: pt.x / devW, y: pt.y / devH };
         }
         const w = rect.width || 1000;

@@ -355,6 +355,7 @@ test('focus/paste/copy/Esc isolation, Split click guard, reconnect guard, and F6
 test('OAuth popup tabs, JS dialog, 401 auth, native select picker, polite auto-open, cursor, and link routing', async () => {
   // Bug: popup close losing opener, native UI bridges missing, auto-open failing or stealing focus, agent cursor hidden, or /pulse/ hitting browser.
   const local = makeSession();
+  let restoreCanvas;
   let fakeTimers = null;
   const page = await bootTerminalPage({
     width: 1280,
@@ -389,10 +390,35 @@ test('OAuth popup tabs, JS dialog, 401 auth, native select picker, polite auto-o
     assert.equal(pane.classList.contains('has-browser'), true, 'polite auto-open should open dock on idle first navigation');
     assert.equal(doc.activeElement, focusBeforeAuto, 'polite auto-open must not steal focus');
 
+    // A 1120px page shrunk to 560px used to receive a click halfway to the target.
+    const canvas = pane.querySelector('.browser-canvas');
+    canvas.getBoundingClientRect = canvas.parentElement.getBoundingClientRect =
+      () => ({ left: 10, top: 20, width: 640, height: 400 });
+    Object.assign(w, { ArrayBuffer, TextDecoder });
+    restoreCanvas = installCanvas2dStub(w, []);
+    w.createImageBitmap = async () => ({ width: 560, height: 400 });
+    const center = { clientX: 330, clientY: 220 };
+    for (const [seq, zoom, x, y] of [[1, 1, 280, 200], [2, 2, 140, 100], [3, undefined, 280, 200], [4, 0.5, 560, 400]]) {
+      bws.receive(makePacket(seq, 560, 400, undefined, zoom));
+      await settle();
+      const start = bws.sent.length;
+      for (const type of ['pointerdown', 'pointerup']) canvas.dispatchEvent(new w.MouseEvent(type, center));
+      canvas.dispatchEvent(Object.assign(new w.Event('touchstart'), { touches: [center] }));
+      canvas.dispatchEvent(Object.assign(new w.Event('touchend'), { touches: [], changedTouches: [center] }));
+      const clicks = bws.sent.slice(start).map((s) => JSON.parse(s)).filter((m) => m.type === 'mouse');
+      assert.deepEqual(clicks.map((m) => [m.event, m.x, m.y]), [
+        ['down', x, y], ['up', x, y], ['down', x, y], ['up', x, y],
+      ], `mouse and tap at page scale ${zoom}`);
+    }
+
     // E3: Agent click coordinates display cursor and click ripple overlays.
     sendWsJson(bws, { type: 'agentAction', action: 'click', x: 320, y: 200 });
     assert.equal(doc.querySelector('.browser-agent-cursor').hidden, false);
     assert.equal(doc.querySelector('.browser-click-ripple').hidden, false);
+    for (const el of pane.querySelectorAll('.browser-agent-cursor, .browser-click-ripple')) {
+      assert.equal(el.style.left, '31.25%');
+      assert.equal(el.style.top, '25%');
+    }
 
     // OAuth popup tab renders and returns to opener when closed.
     sendWsJson(bws, {
@@ -446,6 +472,8 @@ test('OAuth popup tabs, JS dialog, 401 auth, native select picker, polite auto-o
     });
     const sel = doc.querySelector('.browser-native-picker select');
     assert.ok(sel);
+    assert.equal(sel.parentElement.style.left, '21.875%');
+    assert.equal(sel.parentElement.style.top, '18.75%');
     sel.value = 'eu';
     sel.dispatchEvent(new w.Event('change', { bubbles: true }));
     assert.ok(bws.sent.some((s) => {
@@ -462,6 +490,7 @@ test('OAuth popup tabs, JS dialog, 401 auth, native select picker, polite auto-o
       return m.type === 'nav' && m.action === 'open' && m.url === 'http://localhost:5173/docs';
     }));
   } finally {
+    if (restoreCanvas) restoreCanvas();
     page.close();
   }
 });
