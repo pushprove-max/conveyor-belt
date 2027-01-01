@@ -764,18 +764,8 @@ def _resolve_cli_binary(cli, engine_main=None):
 
 
 def _check_fast_lane_free(repo, exclude_sid=None):
-    """Refuse when another live lane-fast session already holds the Fast lane writer slot for repo."""
-    sessions = _term.term_list_sessions(require_service=False)
-    for s in sessions:
-        if s.get('dead'):
-            continue
-        if s.get('kind') == 'lane-fast' and s.get('repo') == repo:
-            if exclude_sid and s.get('id') == exclude_sid:
-                continue
-            raise _term_grants._term_refuse(
-                f"Fast lane for {repo} already has an active session ({s['id']})",
-                409, 'pane-busy',
-            )
+    """Refuse early when another live lane-fast session holds repo's Fast lane. The launch checks again under the lock."""
+    _term_lane.check_fast_lane_free_in(_term.term_list_sessions(require_service=False), repo, exclude_sid)
 
 
 def handle_history_resume(handler, path):
@@ -909,6 +899,8 @@ def handle_history_resume(handler, path):
             cwd=launch_cwd,
             command=cmd,
             extra_options=extra_options,
+            before_create=(lambda existing: _term_lane.check_fast_lane_free_in(existing, repo))
+            if kind == 'lane-fast' else None,
             extra_fields=extra_fields,
             engine_main=engine_main,
         )

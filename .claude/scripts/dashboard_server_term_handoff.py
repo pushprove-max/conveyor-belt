@@ -314,6 +314,7 @@ def handle_handoff(handler, path):
         else:
             new_session = _term_lane.term_create_lane_fast(
                 repo, target_cli, grant['user'], mode=perm_mode, model=model, effort=effort,
+                exclude_sid=session_id if source_is_fast else None,
             )
         staged, stage_err = _stage_brief_in_composer(new_session, brief)
     except _auth.Refused as exc:

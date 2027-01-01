@@ -222,6 +222,9 @@ transfers the Foreman claim and waiter to the new managed session, and leaves th
 ordinary terminal or chat. Orca structured chats are not raw PTYs and can only be replaced by a CLI Foreman in
 `conveyor-term`. The external row disappears once the managed session is active.
 
+Each project can have one live **Fast lane** session. While one is live, a new start or a **Resume** in that lane is
+refused, and the message names the live session. Open that session, or end it and start again.
+
 When a project has no `lanes.research` setting in either the host file or `.conveyor/project.json`, and its main
 checkout is on this machine, **Research lane** shows **Set up Research lane** in place of the unconfigured notice.
 **CLI**, **Model** and **Effort** default to **Claude Code** and the default Research lane model and effort

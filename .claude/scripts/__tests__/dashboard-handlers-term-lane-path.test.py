@@ -118,6 +118,49 @@ class TerminalLaneLoginPathTests(unittest.TestCase):
         self.assertIn('Fast self-check list failed: cannot list', result.stderr)
         self.assertNotIn('started', result.stdout)
 
+    def _fast_start(self, existing):
+        """Start a Fast lane for api while existing sessions are listed; returns the session and the tmux verbs run."""
+        import dashboard_server_term_lane as lane
+
+        _init_repo_with_lanes(dh.M, 'api')
+        self._write_host()
+        verbs = []
+
+        def tmux(*args, **_kw):
+            verbs.append(args[0] if args else 'socket-path')
+            return subprocess.CompletedProcess(['tmux'], 0, '', '')
+
+        def listed(**_kw):
+            self.assertTrue(ds.TERM_LOCAL_SESSIONS_LOCK.locked(), 'the sessions must be read under the create lock')
+            return existing
+
+        with mock.patch.object(ds, 'term_list_sessions', side_effect=listed), \
+                mock.patch.object(ds, 'term_tmux_run', side_effect=tmux):
+            try:
+                return lane.term_create_lane_fast('api', 'codex', 'owner'), verbs
+            except ds.Refused as exc:
+                return exc, verbs
+
+    def test_fast_start_refuses_a_second_live_writer_under_the_create_lock(self):
+        # Bug (#4822): a fresh Fast lane start never looked for a live writer, so two sessions wrote in one worktree.
+        got, verbs = self._fast_start([{'id': 'ct-live', 'kind': 'lane-fast', 'repo': 'api'}])
+        self.assertIsInstance(got, ds.Refused)
+        self.assertEqual((got.code, got.reason), (409, 'pane-busy'))
+        self.assertEqual(str(got), 'Fast lane for api already has an active session (ct-live)')
+        self.assertEqual(verbs, [], 'a refused start must run no tmux command')
+
+    def test_fast_start_ignores_dead_other_repo_and_other_kind_sessions(self):
+        # Bug (#4822): a check that ignores dead, repo or kind would block a free Fast lane.
+        got, verbs = self._fast_start([
+            {'id': 'ct-dead', 'kind': 'lane-fast', 'repo': 'api', 'dead': True},
+            {'id': 'ct-web', 'kind': 'lane-fast', 'repo': 'web'},
+            {'id': 'ct-res', 'kind': 'lane-research', 'repo': 'api'},
+            {'id': 'ct-sh', 'kind': 'shell-local', 'repo': 'api'},
+        ])
+        self.assertNotIsInstance(got, ds.Refused, got)
+        self.assertEqual((got['kind'], got['repo']), ('lane-fast', 'api'))
+        self.assertIn('new-session', verbs)
+
     def test_fast_and_research_lanes_resolve_login_zsh_path_with_engine_bin_first(self):
         # Bug (#3880): Fast lane and Research lane CLI commands ran under non-login `sh -c`, omitting login profile
         # PATH entries (so codex/orca were missing) and not keeping pinned engine bin/ first after profile rewrites.

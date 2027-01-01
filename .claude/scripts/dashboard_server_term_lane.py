@@ -347,10 +347,23 @@ def _term_fast_model_effort_args(cli, model, effort, raw_agy):
     return args
 
 
-def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=None):
+def check_fast_lane_free_in(existing, repo, exclude_sid=None):
+    """Refuse when a live lane-fast session in existing, other than exclude_sid, holds repo's Fast lane. A launch calls
+    it from before_create, so the list cannot change before the new session starts."""
+    for s in existing:
+        if s.get('dead') or s.get('kind') != 'lane-fast' or s.get('repo') != repo or s['id'] == exclude_sid:
+            continue
+        raise _term_grants._term_refuse(
+            f"Fast lane for {repo} already has an active session ({s['id']})",
+            409, 'pane-busy',
+        )
+
+
+def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=None, exclude_sid=None):
     """Validate cli, model, effort, and repo, verify repo's Fast lane worktree via conveyor/lib/lane.sh, and start the
     selected CLI (claude, codex, opencode, antigravity, or shell-local) inside conveyor-term tmux. The POST handler
-    validates mode, model, and effort once (and refuses them on shell-local)."""
+    validates mode, model, and effort once (and refuses them on shell-local). exclude_sid is the live Fast lane
+    session that a handoff replaces; any other one refuses the start."""
     refuse = _term_grants._term_refuse
     mode_mod = _term_foreman._term_mode_mod()
     if not (isinstance(cli, str) and cli in TERM_LANE_FAST_CLIS):
@@ -395,6 +408,7 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
         cwd=lane_real,
         command=command,
         extra_options=extra_options,
+        before_create=lambda existing: check_fast_lane_free_in(existing, repo, exclude_sid),
         extra_fields=extra_fields,
         engine_main=main_real,
     )

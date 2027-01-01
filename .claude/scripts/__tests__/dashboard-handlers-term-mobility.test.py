@@ -579,6 +579,134 @@ class TerminalMobilityTests(unittest.TestCase):
         kill_call = next(c for c in tmux_calls if c[0] and c[0][0] == 'kill-session')
         self.assertIn('=ct-src1', kill_call[0])
 
+    def _post_with_fast_writers(self, path, body, jar, *, early, locked, pane=''):
+        """POST path while the early check lists the sessions early and the create under its lock lists locked.
+        Returns the response and the tmux verbs run."""
+        verbs = []
+
+        def tmux(*args, **_kw):
+            verbs.append(args[0] if args else 'socket-path')
+            return _ok_tmux(pane if verbs[-1] == 'display-message' else '')
+
+        def listed(**_kw):
+            return locked if ds.TERM_LOCAL_SESSIONS_LOCK.locked() else early
+
+        with (
+            mock.patch.object(ds, 'term_tmux_run', side_effect=tmux),
+            mock.patch.object(ds, 'term_list_sessions', side_effect=listed),
+            mock.patch.object(_hist.shutil, 'which', return_value='/usr/bin/cli'),
+        ):
+            return dh.post(path, body, jar), verbs
+
+    def _add_fast_lane(self):
+        fast_wt = self.tmp / 'repo-fast-lane'
+        subprocess.run(['git', '-C', str(self.repo), 'worktree', 'add', '-q', '-b', 'fast-lane', str(fast_wt), 'HEAD'], check=True)
+        return fast_wt
+
+    def _assert_one_fast_writer(self, jar, first, second, *, live=(), pane=''):
+        """POST first and hold it at its tmux new-session, then POST second. first goes on once second waits for the
+        create lock, or once second spawns or ends, which is the bug. One new session must be live at the end."""
+        sessions = list(live)
+        spawning, moved = threading.Event(), threading.Event()
+        waited_at_spawn = []
+
+        class WatchedLock:
+            """The create lock, which also says when a request has to wait for it."""
+            def __init__(self):
+                self.lock, self.waited = threading.Lock(), threading.Event()
+
+            def __enter__(self):
+                if not self.lock.acquire(blocking=False):
+                    self.waited.set()
+                    moved.set()
+                    self.lock.acquire()
+
+            def __exit__(self, *_exc):
+                self.lock.release()
+
+        lock = WatchedLock()
+
+        def tmux(*args, **_kw):
+            verb = args[0] if args else 'socket-path'
+            if verb == 'new-session':
+                if spawning.is_set():
+                    moved.set()
+                else:
+                    spawning.set()
+                    moved.wait(10)
+                    waited_at_spawn.append(lock.waited.is_set())
+                sessions.append({'id': args[args.index('-s') + 1], 'kind': 'lane-fast', 'repo': 'sample'})
+            elif verb == 'kill-session':
+                sessions[:] = [s for s in sessions if f"={s['id']}" not in args]
+            return _ok_tmux(pane if verb == 'display-message' else '')
+
+        with (
+            mock.patch.object(_hist._term, 'TERM_LOCAL_SESSIONS_LOCK', lock),
+            mock.patch.object(ds, 'term_tmux_run', side_effect=tmux),
+            mock.patch.object(ds, 'term_list_sessions', side_effect=lambda **_kw: list(sessions)),
+            mock.patch.object(_hist.shutil, 'which', return_value='/usr/bin/cli'),
+            ThreadPoolExecutor(2) as pool,
+        ):
+            one = pool.submit(dh.post, *first, jar)
+            self.assertTrue(spawning.wait(10), 'the first start did not reach tmux new-session')
+            two = pool.submit(dh.post, *second, jar)
+            two.add_done_callback(lambda _done: moved.set())
+            r1, r2 = one.result(), two.result()
+        self.assertEqual(r1.status, 201, r1.text)
+        new_id = (r1.json().get('session') or r1.json())['id']
+        self.assertEqual([s['id'] for s in sessions], [new_id], 'two starts must leave one live Fast lane session')
+        self.assertEqual((r2.status, r2.text), (409, f'Fast lane for sample already has an active session ({new_id})'))
+        self.assertEqual(waited_at_spawn, [True], 'the second start must wait for the create lock while the first spawns')
+
+    def test_two_fresh_fast_starts_at_once_leave_one_writer(self):
+        # Bug (#4822): with the create lock released before the spawn, two fresh starts read the same empty list and both launch.
+        _, jar = dh.login()
+        self._add_fast_lane()
+        start = ('/api/terms', {'kind': 'lane-fast', 'repo': 'sample', 'cli': 'codex'})
+        self._assert_one_fast_writer(jar, start, start)
+
+    def test_resume_during_a_fresh_fast_start_leaves_one_writer(self):
+        # Bug (#4822): resume checked the Fast lane before the create lock only, so it missed a writer that was starting.
+        _, jar = dh.login()
+        fast_wt = self._add_fast_lane()
+        ref = _hist.record_session(
+            {'id': 'ct-old', 'kind': 'lane-fast', 'repo': 'sample', 'cli': 'claude', 'agentSessionId': 'cl-old', 'label': 'Old'},
+            owner='max', worktree=str(fast_wt), status='dead',
+        )
+        self._assert_one_fast_writer(
+            jar, ('/api/terms', {'kind': 'lane-fast', 'repo': 'sample', 'cli': 'codex'}),
+            (f'/api/terms/history/{ref}/resume', {}))
+
+    def test_two_handoffs_of_one_fast_source_at_once_leave_one_writer(self):
+        # Bug (#4822): both handoffs exclude the same source, so without one lock over check and spawn both replace it.
+        _, jar = dh.login()
+        fast_wt = self._add_fast_lane()
+        pane = _mutate_meta_line(agent_sid='cl-src', cwd=str(fast_wt)) + '\nidle\t\n'
+        handoff = ('/api/terms/ct-src1/handoff', {'targetCli': 'codex', 'targetLane': 'lane-fast', 'brief': 'Go on'})
+        self._assert_one_fast_writer(
+            jar, handoff, handoff, live=[{'id': 'ct-src1', 'kind': 'lane-fast', 'repo': 'sample'}], pane=pane)
+
+    def test_fast_handoff_replaces_its_source_and_refuses_a_later_third_writer(self):
+        # Bug (#4822): the locked check must let a Fast to Fast handoff replace its live source, and must still refuse
+        # a third writer that started after the early check, with the source left open.
+        _, jar = dh.login()
+        fast_wt = self._add_fast_lane()
+        pane = _mutate_meta_line(agent_sid='cl-src', cwd=str(fast_wt)) + '\nidle\t\n'
+        source = {'id': 'ct-src1', 'kind': 'lane-fast', 'repo': 'sample'}
+        third = {'id': 'ct-third', 'kind': 'lane-fast', 'repo': 'sample'}
+        body = {'targetCli': 'codex', 'targetLane': 'lane-fast', 'brief': 'Go on'}
+        r, verbs = self._post_with_fast_writers(
+            '/api/terms/ct-src1/handoff', body, jar, early=[source], locked=[source, third], pane=pane)
+        self.assertEqual((r.status, r.text), (409, 'Fast lane for sample already has an active session (ct-third)'))
+        self.assertNotIn('new-session', verbs)
+        self.assertNotIn('kill-session', verbs)
+
+        r, verbs = self._post_with_fast_writers(
+            '/api/terms/ct-src1/handoff', body, jar, early=[source], locked=[source], pane=pane)
+        self.assertEqual(r.status, 201, r.text)
+        self.assertTrue(r.json()['sourceClosed'])
+        self.assertLess(verbs.index('new-session'), verbs.index('kill-session'))
+
     def test_restart_files_includes_mobility_modules(self):
         # Bug: dashboard_service.sh RESTART_FILES omitting new server modules imported by dashboard_server_handler.py.
         svc = os.path.join(dh.SCRIPTS, 'dashboard_service.sh')
