@@ -80,7 +80,7 @@ SELECT * FROM (SELECT id, ts FROM events ORDER BY ts DESC LIMIT 10) s LIMIT 10;
 """,
         # Bug: a cut of a stored array was reported although the only write already cuts the array to the same limit.
         'app/stored.js': STORED,
-        # Bug it catches: the late-limit report on readAckedDone in the Board's own file, whose only write cuts the array.
+        # The Board also reads an older key. A capped write to the current key cannot prove both reads bounded.
         BOARD_STATUS: board_status,
         # Bug it catches: a write that does not cut, or cuts to another limit, taken as proof that the array is small.
         'app/uncut.js': STORED.replace('[...acked].slice(-DONE_MAX)', '[...acked]'),
@@ -93,14 +93,13 @@ SELECT * FROM (SELECT id, ts FROM events ORDER BY ts DESC LIMIT 10) s LIMIT 10;
     assert {c['symbol'] for c in hits(res, 'late-limit', 'app/l.rs')} == {'bad_rs'}, res
     assert len(hits(res, 'late-limit', 'app/l.sql')) == 1, res
     assert not hits(res, 'late-limit', 'app/stored.js'), res
-    assert 'function readAckedDone()' in board_status, f'{BOARD_STATUS} no longer has readAckedDone: point this case at its new place'
-    assert not hits(res, 'late-limit', BOARD_STATUS), res
+    assert [c['symbol'] for c in hits(res, 'late-limit', BOARD_STATUS)] == ['readAckedDone'], res
     for path in ('app/uncut.js', 'app/othercut.js'):
         assert {c['symbol'] for c in hits(res, 'late-limit', path)} == {'readAcked', 'readInTwoSteps'}, (path, res)
     assert all(c['resource'] == 'RAM' and c['fix'] == 'LIMIT-EARLY' for c in hits(res, 'late-limit'))
 
 
-# The shape of .claude/dashboard/terminal-status.js: the read and the only write of one browser store.
+# Reads and the only write of a single browser storage key.
 STORED = """
 (() => {
   const DONE_KEY = 'unread-done';

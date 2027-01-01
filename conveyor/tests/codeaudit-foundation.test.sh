@@ -162,6 +162,7 @@ t_caparseprivacy() {
   local fields=(summary trigger hiddenEffect impact checked mismatch effect) f pids='[]' i=0
   sha=$(git -C "$R" rev-parse HEAD)
   mkdir -p "$tcode/tools"
+  ln -s "$SRC/lib" "$tcode/lib" || fail "cannot link the audit rules"
   cat > "$tcode/tools/privcheck.py" <<'PY'
 import json, sys
 fields = ['summary', 'trigger', 'hiddenEffect', 'impact', 'checked', 'mismatch', 'effect']

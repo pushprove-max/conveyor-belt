@@ -120,7 +120,8 @@ pl_serverstart() {
 t_plancodexgone() {
   local id d
   pl_serverstart live
-  rm "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-th-live.jsonl" || fail "missing first rollout"
+  fx_in 'rm "$(cxroll th-live "")"'
+  [ "$RC" = 0 ] || fail "missing first rollout: $(cat "$T/$CASE/run.out")"
   echo 'next turn' > "$STUB/pl-msg"
   loop plan step "$id" "$STUB/pl-msg" || fail "plan step"
   pl_wait "$id" done

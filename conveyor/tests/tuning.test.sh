@@ -10,6 +10,11 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+# Loading paths.sh would also set up the engine. Load just the login path functions used by tn_claude.
+tnpaths() {
+  eval "$(sed -n '/^claudedefault_norm() {/,/^}/p; /^claudejson() {/,/^}/p' "$SRC/lib/paths.sh")"
+}
+
 # The scan in a subshell, with Node.js there, an empty Claude Code settings folder and NODE_COMPILE_CACHE=<value>
 # exported when one is given. The probes that start a program (curl, du, bash -ic, the shell probe) and the checks
 # that read this machine's files are defined again, so only tuning()'s own order and the cache check run. The shell
@@ -20,8 +25,7 @@ tnncc() { # [<value>]
   ( unset NODE_COMPILE_CACHE; [ -z "${1-}" ] || export NODE_COMPILE_CACHE=$1
     export CLAUDE_CONFIG_DIR=$T/$CASE/claude CODEX_HOME=$T/$CASE/codex CONVEYOR_TUNING_ROOT=$T/$CASE/root
     . "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
-    # tn_claude() reads claudejson() of lib/paths.sh, which conveyor.sh loads; that file sets the engine up as it loads, so its one line alone.
-    eval "$(grep '^claudejson() ' "$SRC/lib/paths.sh")"
+    tnpaths || exit 1
     uname() { echo Other; }
     tn_has() { [ "$1" = node ]; }
     tn_connect() { echo none; }; tn_kb() { echo 0; }
@@ -56,7 +60,7 @@ t_tuningclaudejson() {
   echo '{"mcpServers":{"other":{"command":"o"}}}' > "$T/$CASE/other/.claude.json"
   for d in "$h/.claude" "$T/$CASE/other"; do
     out=$(export HOME=$h CLAUDE_CONFIG_DIR=$d TNC=$d; . "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
-      eval "$(grep '^claudejson() ' "$SRC/lib/paths.sh")"
+      tnpaths || exit 1
       tn_claude && printf '%s\n' "${TN_MCP[@]}") 2>&1 || fail "tn_claude with CLAUDE_CONFIG_DIR=$d failed: $out"
     case $d in "$h/.claude") want=$'home\th' ;; *) want=$'other\to' ;; esac
     [ "$out" = "$want" ] || fail "tn_claude with HOME=$h and CLAUDE_CONFIG_DIR=$d read the MCP servers '$out', want '$want'"

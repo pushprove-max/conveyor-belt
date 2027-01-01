@@ -43,7 +43,7 @@ cleanup() {
   if [ -n "$scanners" ]; then
     # Follow children even across sessions. Give all trees the same TERM grace period.
     # Keep TESTACTS bound across sourced helpers when an older read tracer wraps source.
-    local TESTACTS=''
+    local TESTACTS='' ST='' # trimtests.sh also builds its paths at load time.
     source conveyor/lib/testaction.sh
     for p in $scanners; do taend "$p" & done
   fi
