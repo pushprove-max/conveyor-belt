@@ -1147,27 +1147,59 @@ for (const [name, card, live] of [['starts with that card', FM_CARD, false], ['o
   });
 }
 
-// Bug it catches (#4811): with the Foreman in a terminal outside the Board, its link offered to start a second one.
-test('open=foreman with a card: a Foreman in another terminal is taken over, and looks at that card first', async () => {
-  const posted = [], taken = { id: 's-taken', kind: 'foreman', repo: 'api', cli: 'claude', label: 'api foreman' };
+// Bugs it catches (#4811): with the Foreman in a terminal outside the Board, its link offered to start a second one, or
+// to replace that session with a new one here.
+test('open=foreman with a card: a Foreman in another terminal stays there, and the page says where it is', async () => {
   const page = await bootPage(`https://localhost:8443/terminal?open=foreman&repo=api&card=${FM_CARD}`, (url, opts) => {
-    if (url === '/api/terms' && opts.method === 'POST') { posted.push(JSON.parse(opts.body)); return jsonResp(taken, 201); }
+    assert.ok(url !== '/api/terms' || opts.method !== 'POST', 'the link starts or takes over a session');
     if (url === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets: [{ kind: 'shell-local', repo: 'api', label: 'api' }],
       foremen: [{ repo: 'api', projects: ['api'], group: false, external: true, managed: false, sessionId: null }] });
-    if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tok-fm' });
     throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
   });
   try {
-    const { doc } = page;
-    assert.deepEqual([doc.getElementById('modal-new').hidden, doc.getElementById('modal-takeover').hidden], [true, false]);
-    assert.deepEqual(posted, [], 'the link alone takes nothing over');
-    doc.getElementById('takeover-submit').click();
-    await settle(); await settle();
-    assert.deepEqual(posted, [{ kind: 'foreman', repo: 'api', cli: 'claude', card: FM_CARD, takeover: true }]);
+    const { doc } = page, notice = doc.getElementById('term-notice');
+    assert.deepEqual([doc.getElementById('modal-new').hidden, doc.getElementById('modal-takeover').hidden, notice.hidden], [true, true, false]);
+    assert.match(notice.textContent, new RegExp(`The Foreman of api runs in another terminal.*card ${FM_CARD}.*Take over in the session rail`));
   } finally {
     page.close();
   }
 });
+
+// Bug it catches (#4811): after Take over moved that Foreman here, or after it stopped, the notice still says that it
+// runs in another terminal.
+for (const end of ['Take over moves it here', 'a refresh finds it stopped']) {
+  test(`The notice of a Foreman in another terminal closes when ${end}`, async () => {
+    const taken = { id: 's-taken', kind: 'foreman', repo: 'api', cli: 'claude', label: 'api foreman' };
+    let foremen = [{ repo: 'api', projects: ['api'], group: false, external: true, managed: false, sessionId: null }];
+    const page = await bootPage(`https://localhost:8443/terminal?open=foreman&repo=api&card=${FM_CARD}`, (url, opts) => {
+      if (url === '/api/terms' && opts.method === 'POST') return jsonResp(taken, 201);
+      if (url === '/api/terms') return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [], targets: [{ kind: 'shell-local', repo: 'api', label: 'api' }], foremen });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 'tok-fm' });
+      throw new Error(`unexpected fetch: ${opts.method || 'GET'} ${url}`);
+    });
+    try {
+      const { doc, w, sockets } = page, notice = doc.getElementById('term-notice');
+      let now = 0;
+      w.performance.now = () => { now += 5000; return now; }; // the page reads again one time a second at most
+      const refresh = async () => { w.dispatchEvent(new w.Event('focus')); await settle(); await settle(); };
+      assert.equal(notice.hidden, false);
+      if (end.startsWith('Take over')) {
+        doc.querySelector('.srail-ext .srail-ext-btn[data-repo="api"]').click();
+        doc.getElementById('takeover-submit').click();
+        await settle(); await settle();
+        sockets[0].open();
+      } else {
+        await refresh();
+        assert.equal(notice.hidden, false, 'it stays while that Foreman runs there');
+        foremen = [];
+        await refresh();
+      }
+      assert.equal(notice.hidden, true, notice.textContent);
+    } finally {
+      page.close();
+    }
+  });
+}
 
 // Bug it catches (F1, #3710 follow-up): showNotice('') restored stale external notice from state.sessions[].external
 // on WebSocket open, reconnect, or switching to another tab and back after takeover.

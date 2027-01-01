@@ -45,23 +45,43 @@ if [ "${5:-}" = --options ]; then
 fi
 # The forms of a block for the owner's yes, from the pack's owner (as recordsnow() reads it); none when it names none.
 YES='' LINTYES='' o=$(jq -er '.owner.name | strings' "$MAIN/.conveyor/project.json" 2>/dev/null) && yesforms "$o"
-# noteanswered: that the question on the card has its answer, by whom and when. 3, or 1 when the ledger cannot be read.
+# notesaid <the ledger's row>: foremansaid() of its answer. Fails when the mark file cannot be read.
+notesaid() {
+  local by
+  by=$(askedby "${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}" "[$1]" | jq -er '.[0]._by') && foremansaid "$(jq -r '.answer // ""' <<<"$1")" "$by"
+}
+# noteanswered <the ledger's row>: that the question on the card has its answer, by whom and when. 3, or 1 when the
+# ledger or the question cannot be read. An answer that reaches the Foreman as a wake (foremanback()) is not quoted: the
+# owner's words would come to it twice. It is one of the Board's that is no answer of the Foreman's question; one that
+# went there already; or, to noteask(), the owner's own words to the engine's question.
 noteanswered() {
-  local w; w=$(foremandec said "blocked-$card") || return 1
+  local w step='' f=$ASKED/blocked-$card
+  notesaid "$1" && w=$(foremandec said "blocked-$card") || return 1
+  if [ -e "$f.ask.json" ]; then
+    [ "$FSAIDBY:$FSAIDSEEN" != owner:false ] || step=$(jq -r --arg l "$FSAID" "$FOREMANSTEPJQ | .step" "$f.ask.json") || return 1
+  else
+    # back.json can be that of an earlier answer on the card.
+    [ ! -e "$f.back.json" ] || step=$(jq -r --argjson r "$1" 'if .at == $r.answeredAt and .seen != true then "foreman" else "" end' "$f.back.json") || return 1
+    if [ "$kind:$FSAIDBY:$FSAIDSEEN" = --ask:owner:false ]; then
+      case $FSAID in "$NEEDSASK_RETRY" | "$NEEDSASK_FRESH") ;; *) step=foreman ;; esac
+    fi
+  fi
+  if [ "$step" = foreman ]; then
+    echo "conveyor: the question on $card is answered already, ${w#"\"$(jq -r .answer <<<"$1")\", "}. The answer comes to you one time, as a wake. Do nothing on that question before that wake" >&2
+    return 3
+  fi
   echo "conveyor: the question on $card is answered already: $w. The engine takes that answer. Do nothing else on that question" >&2
   return 3
 }
 # noteask: the question with its answers, put to the owner. An answer the engine has not taken yet stands: one to the
 # Foreman's question while its steps are kept, else any but NEEDSASK_HELD that did not go to the Foreman.
 noteask() {
-  local row ans at by back='' f=$ASKED/blocked-$card.back.json
-  row=$(foremanrow "$card") && ans=$(jq -r '.answer // ""' <<<"$row") && at=$(jq -r '.answeredAt // ""' <<<"$row") \
-    && by=$(askedby "${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}" "[$row]" | jq -er '.[0]._by') \
+  local row ans at back='' f=$ASKED/blocked-$card.back.json
+  row=$(foremanrow "$card") && ans=$(jq -r '.answer // ""' <<<"$row") && at=$(jq -r '.answeredAt // ""' <<<"$row") && notesaid "$row" \
     || { echo "conveyor: the decision ledger could not be read; nothing changed" >&2; return 1; }
   [ ! -e "$f" ] || back=$(jq -r .at "$f") || { echo "conveyor: $f could not be read; nothing changed" >&2; return 1; }
-  foremansaid "$ans" "$by"
   if [ -n "$ans" ] && ! foremanended && { [ -e "$ASKED/blocked-$card.ask.json" ] || [[ $FSAID != "$NEEDSASK_HELD" && $at != "$back" ]]; }; then
-    noteanswered; return
+    noteanswered "$row"; return
   fi
   foremanput "$(jq -c --arg c "$card" --arg q "$text" --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" \
     '{card: $c, at: $at, does, wrong, question: $q, answers}' <<<"$opts")" "$row"
@@ -96,7 +116,7 @@ noteanswer() {
   [ "$row" != null ] || { echo "conveyor: this record has no question on $card; nothing changed" >&2; return 4; }
   # The hook of a session on this machine recorded this same answer already.
   ! jq -e --arg a "$text" '.answer == $a' <<<"$row" >/dev/null || return 0
-  jq -e '.answer == null' <<<"$row" >/dev/null || { noteanswered; return; }
+  jq -e '.answer == null' <<<"$row" >/dev/null || { noteanswered "$row"; return; }
   e=$(foremandec answer "blocked-$card" "$text" --asked-at "$(jq -r .askedAt <<<"$row")" --question "$asks" 2>&1 >/dev/null) \
     || { echo "conveyor: ${e//$'\n'/ }. Do nothing else on that question" >&2; return 3; }
 }

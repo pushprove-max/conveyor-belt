@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { compare, inert, items, load } from '../mockup-diff.mjs';
 import { cases, contrast, cssBlock, cssVars, frames, full, settle } from './dashboard-view.helpers.mjs';
 import { live, $, key } from './dashboard-view.ct2-helpers.mjs';
 
@@ -1512,3 +1514,66 @@ test('A blocked card with no question has one main button to the Foreman, and an
   assert.equal(done.querySelector('button'), null);
   assert.equal($(w, '.needs-hero .dock-count').textContent, '0 open');
 });
+
+// Bugs it catches (#4811): More closed on a card that no Foreman looks at, which hides Retry and Stop this card; new data
+// that opens it again after the owner closed it; More open while the Foreman has the card.
+for (const [foreman, foremanWhy, open] of [[null, 'no Foreman runs', true], [null, 'the Foreman did not respond', true], [{ note: 'Reads it', ask: false, since: '2026-12-30T10:00:00Z' }, undefined, false]]) {
+  test(`More starts ${open ? 'open' : 'closed'} on a blocked card: ${foremanWhy || 'the Foreman has it'}`, () => {
+    const { c, w, emit } = asking(), group = foreman ? 'foremanHas' : 'blocked', more = () => $(w, `[data-group="${group}"] .fm-more`);
+    Object.assign(c, { foreman, foremanWhy });
+    emit(); frames(w);
+    assert.equal(more().open, open);
+    more().open = false;
+    c.title = 'A new title';
+    emit(); frames(w);
+    assert.match($(w, `[data-group="${group}"] .title`).textContent, /A new title/);
+    assert.equal(more().open, false);
+  });
+}
+
+// The four states of #4811's approved mockup (needs-mockup.html), in its order: what Needs you holds in each. The card's
+// number and title, the question and its answers are the mockup's own, so each state is compared with all its controls.
+const HTML = (name) => fileURLToPath(new URL(name, import.meta.url)), textOf = (root, sel) => root.querySelector(sel).textContent;
+const STATES = {
+  'a question': (mock, at) => {
+    const [does, wrong] = [...mock.querySelectorAll('dd')].map((x) => x.textContent), question = textOf(mock, '.mk-q');
+    const [first, second, ...rest] = [...mock.querySelectorAll('.mk-opt')].map((x) => ({ label: x.querySelector('.mk-ot').firstChild.data, does: textOf(x, '.mk-od'), recommended: x.classList.contains('rec') }));
+    return { blocked: { foreman: { note: question, ask: true, since: at, question: { does, wrong, question, answers: [second, first, ...rest] } } } };
+  },
+  'an answer': (mock, at) => ({ answered: { at, question: 'One install?', answer: 'No, retry with one install for each computer', step: 'retry', instruction: true } }),
+  'the Foreman has it': (mock, at) => ({ blocked: { foreman: { note: 'Reading the findings', ask: false, since: at } } }),
+  'no Foreman': () => ({ blocked: { foreman: null, foremanWhy: 'no Foreman runs' } }),
+};
+// seen(root): what a reader sees of it: a closed fold shows its summary alone, and an accessible name is not a label.
+function seen(root) {
+  const copy = root.cloneNode(true);
+  copy.querySelectorAll('details:not([open]) > :not(summary)').forEach((x) => x.remove());
+  copy.querySelectorAll('[aria-label]').forEach((x) => x.removeAttribute('aria-label'));
+  return copy;
+}
+// Bugs it catches (#4811): a heading, button, chip or fold of the mockup that the dock lacks in that state, or has in
+// another order: Close as an icon alone, Autopilot with a 0 while it is off, a count or a group of another state,
+// Retry and Stop this card in a closed fold where the mockup shows them.
+for (const [i, [name, dataOf]] of Object.entries(STATES).entries()) {
+  test(`Needs You has each control of the approved mockup, in its order: ${name}`, async () => {
+    const mock = inert(HTML('./needs-mockup.html')).window.document.querySelectorAll('.mk-dock')[i];
+    const d = full(), { data } = d.panels.needs, [base] = data.cards.blocked, at = new Date().toISOString(), { blocked, answered } = dataOf(mock, at);
+    const shown = { issue: Number(textOf(mock, '.mk-num').slice(1)), title: textOf(mock, 'h3') };
+    for (const lists of [data.cards, data.entries]) for (const k of Object.keys(lists)) if (Array.isArray(lists[k])) lists[k] = [];
+    Object.assign(data, { decisions: [], autopilot: { ...data.autopilot, on: false, handledToday: 0 } });
+    if (blocked) data.cards.blocked = [{ ...base, ...shown, since: at, ...blocked }];
+    if (answered) data.cards.answered = [{ repo: base.repo, card: base.card, ...shown, ...answered }];
+    const dom = await load(`${HTML('../../dashboard/index.html')}?tab=live&view=active&dock=needs`, `window.DASH = ${JSON.stringify(d)};`);
+    try {
+      const dock = dom.window.document.getElementById('action-dock');
+      for (const of of [(x) => x, seen]) {
+        const page = items({ body: of(dock) });
+        // The Board's own (Expand dock, each section's heading, Hold) stays: the issue keeps it.
+        assert.deepEqual(compare(items({ body: of(mock) }), page).filter((l) => !l.startsWith('only in page: ')), [], JSON.stringify(page));
+      }
+      const groups = [...dock.querySelectorAll('.dock-sec:not([hidden])')].map((x) => x.firstChild.textContent);
+      assert.deepEqual(groups, [textOf(mock, 'header strong')]);
+      assert.equal(textOf(dock, '.fm-item .issue'), textOf(mock, '.mk-num'));
+    } finally { dom.window.close(); }
+  });
+}

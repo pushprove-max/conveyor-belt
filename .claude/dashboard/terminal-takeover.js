@@ -29,13 +29,11 @@
     }
   }
 
-  // open: the blocked card of Needs You ({repo, card}) that the Foreman looks at first.
-  function openTakeoverModal(ctx, fm, open = null) {
+  function openTakeoverModal(ctx, fm) {
     const { els, state, actions } = ctx;
     if (!fm || !fm.repo) return;
     if (!els.takeoverCli.options.length) populateTakeoverCliOptions(ctx);
-    state.takeoverRepo = open ? open.repo : fm.repo;
-    state.takeoverOpen = open;
+    state.takeoverRepo = fm.repo;
     const label = fm.group && Array.isArray(fm.projects) ? fm.projects.join(', ') : fm.repo;
     actions.setText(els.takeoverTitle, `Take over ${label} Foreman?`);
     actions.setErr(els.takeoverError, '');
@@ -54,7 +52,7 @@
     els.takeoverSubmit.disabled = true;
     let session;
     try {
-      session = await actions.postJson('/api/terms', { ...buildNewPayload('foreman', repo, cli, 'auto', '', '', state.takeoverOpen), takeover: true });
+      session = await actions.postJson('/api/terms', { ...buildNewPayload('foreman', repo, cli, 'auto'), takeover: true });
     } catch (err) {
       actions.setErr(els.takeoverError, err && err.message ? err.message : 'Could not take over Foreman.');
       els.takeoverSubmit.disabled = false;

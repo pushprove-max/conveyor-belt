@@ -1,0 +1,75 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- The approved mockup of Needs You (#4811): its four states with all their text and controls. Its captions, styles,
+     icons and the classes that only style are left out. dashboard-view.needs-deck.test.mjs compares the Board with it. -->
+<!doctype html><html lang="en"><body>
+<div class="mk-dock">
+<div><span>Needs You</span> <span class="chip">1 open</span></div>
+<button>Autopilot OFF · Rules</button> <button>Close</button>
+<div><button>All (1)</button> <button>Questions (1)</button> <button>Blocked (0)</button> <button>Ops &amp; Deps (0)</button> <button>Held Intake (0)</button></div>
+<header><strong>Questions from the Foreman</strong> <span class="chip">1</span></header>
+<article>
+<span class="mk-num">#4792</span> <span class="chip">Waits for your answer</span>
+<h3>The / Commands button in Chat</h3>
+<dl>
+<dt>What it does</dt><dd>Adds a button in Chat that lists the slash commands of the CLI you use.</dd>
+<dt>What is wrong</dt><dd>It can show the wrong list when one computer has two installs of the same CLI. The review stopped it two times on this.</dd>
+</dl>
+<p class="mk-q">Must it support two installs of the same CLI on one computer?</p>
+<button class="mk-opt rec"><span class="mk-ot">No, retry with one install for each computer<b>Recommended</b></span> <span class="mk-od">Adds this limit to the card and starts it again from its kept work.</span></button>
+<button class="mk-opt"><span class="mk-ot">Yes, retry and support both</span> <span class="mk-od">Starts it again with this as a requirement.</span></button>
+<button class="mk-opt"><span class="mk-ot">Land it now</span> <span class="mk-od">Lands the kept work. The open findings become follow-up cards.</span></button>
+<button class="mk-opt"><span class="mk-ot">Stop this card</span> <span class="mk-od">Keeps the work. The card does not come back until you retry it.</span></button>
+<input type="text" aria-label="Your own answer" placeholder="Or type your own answer"> <button>Send</button>
+<details><summary>Why it blocked</summary></details>
+<details><summary>Changes in this card</summary></details>
+<p>conveyor-belt · asked by the Foreman 2 min ago</p>
+</article>
+</div>
+
+<div class="mk-dock">
+<div><span>Needs You</span> <span class="chip">0 open</span></div>
+<button>Autopilot OFF · Rules</button> <button>Close</button>
+<div><button>All (0)</button> <button>Questions (0)</button> <button>Blocked (0)</button> <button>Ops &amp; Deps (0)</button> <button>Held Intake (0)</button></div>
+<header><strong>Answered</strong> <span class="chip">1</span></header>
+<article>
+<span class="mk-num">#4792</span> <span class="chip">Done</span>
+<h3>The / Commands button in Chat</h3>
+<p><strong>You answered: No, retry with one install for each computer.</strong></p>
+<ul><li>Limit added to the card</li><li>Card started again from its kept work</li><li>Question closed in the Foreman session too</li></ul>
+<p>conveyor-belt · answered just now · leaves this list in 1 hour</p>
+</article>
+</div>
+
+<div class="mk-dock">
+<div><span>Needs You</span> <span class="chip">0 open</span></div>
+<button>Autopilot OFF · Rules</button> <button>Close</button>
+<div><button>All (0)</button> <button>Questions (0)</button> <button>Blocked (0)</button> <button>Ops &amp; Deps (0)</button> <button>Held Intake (0)</button></div>
+<header><strong>Foreman has it</strong> <span class="chip">1</span></header>
+<article>
+<span class="mk-num">#4718</span> <span class="chip">Foreman has it</span>
+<h3>Profile export for Code Audits</h3>
+<p>Blocked by its review. The Foreman is reading the findings. It fixes the card or asks you here.</p>
+<details><summary>Why it blocked</summary></details>
+<details><summary>More</summary><button>Retry</button> <button>Stop this card</button></details>
+<p>conveyor-belt · blocked 3 min ago</p>
+</article>
+</div>
+
+<div class="mk-dock">
+<div><span>Needs You</span> <span class="chip">1 open</span></div>
+<button>Autopilot OFF · Rules</button> <button>Close</button>
+<div><button>All (1)</button> <button>Questions (0)</button> <button>Blocked (1)</button> <button>Ops &amp; Deps (0)</button> <button>Held Intake (0)</button></div>
+<header><strong>Blocked, no answer from the Foreman</strong> <span class="chip">1</span></header>
+<article>
+<span class="mk-num">#4726</span> <span class="chip">Foreman not running</span>
+<h3>Board routes for Markdown plans</h3>
+<p>The review stopped this card 12 minutes ago, and no Foreman session is running to look at it.</p>
+<button>Start the Foreman on this card</button>
+<p>Opens a Foreman session with the card and its findings filled in. Its question then shows here.</p>
+<details><summary>Why it blocked</summary></details>
+<details open><summary>More</summary><button>Retry</button> <button>Stop this card</button>
+<p>Retry starts the card again with the same instructions. It can stop on the same finding.</p></details>
+<p>conveyor-belt · blocked 12 min ago</p>
+</article>
+</div>
+</body></html>

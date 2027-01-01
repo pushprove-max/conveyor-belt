@@ -99,7 +99,7 @@
 
   function restoreLastingError() { return termChrome.restoreLastingError(); }
 
-  function showNotice(text, sessionId, sticky) { termChrome.showNotice(text, sessionId, sticky); }
+  function showNotice(text, sessionId, sticky, foreman) { termChrome.showNotice(text, sessionId, sticky, foreman); }
 
   function clearNotice() { termChrome.clearNotice(); }
 

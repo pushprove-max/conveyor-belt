@@ -658,6 +658,8 @@
 
   function syncNotice(ctx) {
     const { els, state, actions } = ctx;
+    // The notice of a Foreman in another terminal ends when that Foreman moves here or stops.
+    if (state.noticeForeman && !window.DASH_TERM_MODALS.foremanForRepo(state, state.noticeForeman)?.external) state.noticeText = state.noticeForeman = '';
     const msg = state.noticeText || state.loadError || state.pollError || state.foremenError || state.hostError || '';
     const wasHidden = els.notice.hidden;
     actions.setText(els.noticeText || els.notice, msg);
@@ -666,8 +668,10 @@
     if (wasHidden !== els.notice.hidden) actions.fitVisibleEntries();
   }
 
-  function showNotice(ctx, text, sessionId, sticky) {
+  // foreman: the project whose Foreman runs in another terminal, when the notice says that.
+  function showNotice(ctx, text, sessionId, sticky, foreman) {
     ctx.state.noticeText = text || '';
+    ctx.state.noticeForeman = foreman || '';
     ctx.state.noticeSessionId = ctx.state.noticeText ? (sessionId || null) : null;
     ctx.state.noticeSticky = Boolean(ctx.state.noticeText && sticky);
     syncNotice(ctx);
@@ -680,8 +684,8 @@
   function clearExternalNotice(ctx, sessionId) {
     if (ctx.state.noticeText === EXTERNAL_NOTICE && (!sessionId || ctx.state.noticeSessionId === sessionId)) {
       showNotice(ctx, '');
-    } else {
-      restoreLastingError(ctx);
+    } else if (!restoreLastingError(ctx)) {
+      syncNotice(ctx);
     }
   }
 
@@ -951,7 +955,7 @@
       watchFonts: (onRefit) => watchFonts(ctx, onRefit),
       restoreLastingError: () => restoreLastingError(ctx),
       syncNotice: () => syncNotice(ctx),
-      showNotice: (text, sessionId, sticky) => showNotice(ctx, text, sessionId, sticky),
+      showNotice: (text, sessionId, sticky, foreman) => showNotice(ctx, text, sessionId, sticky, foreman),
       clearNotice: () => clearNotice(ctx),
       clearExternalNotice: (sessionId) => clearExternalNotice(ctx, sessionId),
       EXTERNAL_NOTICE,

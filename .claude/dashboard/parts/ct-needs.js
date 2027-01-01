@@ -84,8 +84,7 @@ window.CT_NEEDS.mount = function mountDock(ctx) {
   const btn = (id, fn) => { const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.id = id; b.addEventListener('click', fn); return b; };
   const head = h('div', 'dock-head needs-hero'), title = h('div', 'dock-title'), acts = h('div', 'dock-acts'), body = h('div', 'dock-body');
   const close = btn('dock-close-btn', () => showDock(false));
-  close.title = 'Close Needs You dock'; close.setAttribute('aria-label', 'Close');
-  close.append(app.icon('close'));
+  close.title = 'Close Needs You dock'; close.textContent = 'Close';
   title.append(h('span', 'dock-name', 'Needs You'), h('span', 'dock-count'), h('span', 'dock-scope'));
   acts.append(btn('dock-expand-btn', () => { dock.wide = !dock.wide; drawDock(); }), close);
   head.append(title, acts);

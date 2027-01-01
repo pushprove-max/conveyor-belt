@@ -520,7 +520,8 @@
     if (live && (live.sessionId || live.external)) {
       actions.setModalState(els.modalNew, false);
       if (live.sessionId) actions.activateSession(live.sessionId);
-      else window.DASH_TERM_TAKEOVER.openTakeoverModal(ctx, live, openSpec); // it runs in a terminal this page cannot show: only a takeover opens it here
+      // This page cannot show that terminal, and a takeover would replace its session: say where the Foreman is.
+      else actions.showNotice(`The Foreman of ${openSpec.repo} runs in another terminal, which this page cannot show. Go to that terminal to work on card ${openSpec.card}. To move the Foreman here, use Take over in the session rail.`, null, true, openSpec.repo);
       return;
     }
     state.newOpen = openSpec || null;
@@ -928,6 +929,7 @@
     researchDirtySummary,
     isValidAgentCli,
     supportsYoloMode,
+    foremanForRepo,
     markForemanManaged,
     choiceSummaryFor,
     isResearchSetupEligible,

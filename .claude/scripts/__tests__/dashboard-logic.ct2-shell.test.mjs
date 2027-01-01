@@ -61,6 +61,12 @@ test('missing Autopilot data cannot claim OFF or zero handled', () => {
   assert.equal(CT.autopilotLabel(null), 'Autopilot unavailable');
   assert.equal(CT.autopilotLabel({ on: false }), 'Autopilot OFF · — · Rules');
 });
+// Bug it catches (#4811): with Autopilot on before it handled any item, the button dropped its 0. Off with none, it has the mockup's text.
+test('Autopilot ON shows its count at 0, and OFF leaves out a 0 alone', () => {
+  assert.equal(CT.autopilotLabel({ on: true, handledToday: 0 }), 'Autopilot ON · 0 · Rules');
+  assert.equal(CT.autopilotLabel({ on: false, handledToday: 0 }), 'Autopilot OFF · Rules');
+  assert.equal(CT.autopilotLabel({ on: false, handledToday: 4 }), 'Autopilot OFF · 4 · Rules');
+});
 // Bug it catches (#3790): reading needs.autopilot directly leaked the steered project's data into non-steered views;
 // autopilotOf selects byRepo[repo].autopilot, refuses unknown/prototype keys with null, and falls back only without byRepo.
 test('autopilotOf selects per-repo data and never leaks steered autopilot when byRepo is present', () => {

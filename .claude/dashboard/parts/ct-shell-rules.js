@@ -397,7 +397,7 @@
   function autopilotLabel(a) {
     if (typeof a?.on !== 'boolean') return 'Autopilot unavailable';
     const n = handledCount(a);
-    return `Autopilot ${a.on ? 'ON' : 'OFF'}${n === 0 ? '' : ` · ${n}`} · Rules`;
+    return `Autopilot ${a.on ? 'ON' : 'OFF'}${!a.on && n === 0 ? '' : ` · ${n}`} · Rules`; // OFF with none: the mockup's text
   }
   function canUndoAuto(r) {
     return !r.void && typeof r.id === 'string' && /^[A-Za-z0-9]+-\d{8}-\d{6}-[0-9a-z]+-[0-9a-z]+$/.test(r.id)

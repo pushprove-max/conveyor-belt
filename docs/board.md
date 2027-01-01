@@ -123,7 +123,8 @@ the active session (`?session=`). After a reload with no `session=` or `open=` q
 - **Open Foreman** switches to the in-Board **Terminal** tab with `open=foreman&repo=<project>` preselected (Shift-click
   or middle-click opens `/terminal?open=foreman&repo=<project>` in a new tab).
 - **Start the Foreman on this card** and **Open the Foreman** in Needs you add `card=<card id>` to that address. The
-  page opens the session of the project's Foreman when it runs. Else it opens **New terminal**, and the Foreman that you start there looks at that card first.
+  page opens the session of the project's Foreman when it runs on the Board. When that Foreman runs in another terminal, the
+  page says so and starts nothing. With no Foreman, it opens **New terminal**, and the Foreman that you start there looks at that card first.
 - **Open in Terminal** on a Fast lane or Research lane card switches to the in-Board **Terminal** tab with
   `open=lane-fast&repo=<repo>` or `open=lane-research&repo=<repo>` preselected (Shift-click or middle-click opens a new
   tab).
@@ -2105,7 +2106,8 @@ The bar disappears when no safe actions remain and no failure needs attention.
 
 **Autopilot Log & Rulings drawer**
 
-**Autopilot** shows whether it is on and, when it handled items today, how many. Choose **Autopilot** to open the drawer.
+**Autopilot** shows whether it is on and how many items it handled today. When it is off and handled none, it shows no
+count. Choose **Autopilot** to open the drawer.
 
 - **Handled Today Without Asking** counts actions Autopilot took on its own today. The list shows
   recent actions with their local times, when available. Neither the count nor the list includes
@@ -2747,8 +2749,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
 - **The way to the Foreman.** A card with no question has one main button. **Start the Foreman on this card** opens
   [Terminal](#standalone-terminals) with the Foreman, your CLI for it and the card chosen. When you start the session, its first
   task is that card. When a Foreman runs, the button is **Open the Foreman** and opens its session. When that session
-  is in a terminal outside the Board, **Take over** opens in its place. It moves the Foreman here, with this card as its
-  first task. A card from a Conveyor version that does not say who has the card shows **Blocked**, the block reason and
+  is in a terminal outside the Board, the page cannot show it. It says so, names the card and changes nothing. Go to that
+  terminal, or use **Take over** in the session rail to move the Foreman here. The message closes when the Foreman moves here or stops. A card from a Conveyor version that does not say who has the card shows **Blocked**, the block reason and
   **Start the Foreman on this card**.
 - **Why it blocked.** Open this fold to read why the card failed, in one sentence (a card its tests stopped
   shows a red **Tests failed** chip, the count of failed tests, the count of fix rounds, and the first 3 test names as
@@ -2762,8 +2764,8 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   build machine, install a tool that is missing, set a model the account can run, make the project's dependencies reach
   the card, finish or release an issue that it depends on, answer a decision or an approval, or add a missing model
   price.
-- **More.** This fold of a blocked card with no question has **Retry** and **Stop this card**. Where the card permits it,
-  it also has **Land it**, a retry with a higher dollar limit, **Retry fresh**, **Fix**, **Hold**, **Change Done-when**, and, on a card with a
+- **More.** This fold of a blocked card with no question has **Retry** and **Stop this card**. It starts open when no
+  Foreman runs or the Foreman did not respond, and closed for other cards. Where the card permits it, it also has **Land it**, a retry with a higher dollar limit, **Retry fresh**, **Fix**, **Hold**, **Change Done-when**, and, on a card with a
   GitHub issue, **Custom…**. It also shows the card's models and Done-when items.
 - **Cards already on main, and failed pushes.** A card whose work is already on main keeps **Shut card** (with
   `--done` for a split part). A failed push keeps its push actions, and shows its failed files in **Why it blocked**

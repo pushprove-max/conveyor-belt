@@ -117,6 +117,7 @@
         : state === 'asks' ? 'Opens the Foreman session, where you can answer it.' : 'Opens the Foreman session. Its question then shows here.'));
     }
     const more = h('details', 'fm-more');
+    more.open = state === 'none' || state === 'late'; // no Foreman looks at the card: its other actions show at once
     more.append(h('summary', null, 'More'), ...acts);
     li.append(why, more, metaLine(c, ctx, 'blocked', c.since));
     return li;
