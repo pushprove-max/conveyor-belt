@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Pure rules for reconciling optimistic pending Chat bubbles against transcript user events
-// and clearing unmatched accepted bubbles after the next agent turn ends.
+// Pure rules for reconciling optimistic pending Chat bubbles against transcript user events,
+// clearing unmatched accepted bubbles after the next agent turn ends, and the line under a message the CLI did not take.
 // Loaded before terminal-chat-composer.js (which re-exports the matching helpers on DASH_TERM_CHAT_COMPOSER).
 (() => {
   'use strict';
@@ -10,6 +10,7 @@
   const SLASH_COMMAND_RE = /^\/[^\s/]+(?:\s|$)/;
   const SESSION_RESET_CMD_RE = /^\/(?:clear|new)(?:\s|$)/;
   const PENDING_COMMAND_TTL_MS = 10000;
+  const CONFIRM_WAIT_MS = 10000;
 
   function isSlashCommand(text) {
     if (typeof text !== 'string') return false;
@@ -43,8 +44,36 @@
     return NaN;
   }
 
+  // The line under a message, from its sendState: 'sending' while the server checks, 'confirmed' when the text left the
+  // CLI's input box, 'unconfirmed' when the server could not see that, 'stuck' when the text is still in the box.
+  // confirmDue: CONFIRM_WAIT_MS passed since the send.
+  function sendNotice(p, working) {
+    if (p.sendState === 'stuck') return 'stuck';
+    return p.sendState === 'unconfirmed' && p.confirmDue && !working ? 'unconfirmed' : '';
+  }
+
+  // Sets the line of each message. True when one changed.
+  function updateSendNotices(chat, working) {
+    let changed = false;
+    for (const p of chat.pending) {
+      const notice = sendNotice(p, working);
+      if (notice === (p.notice || '')) continue;
+      p.notice = notice;
+      changed = true;
+    }
+    return changed;
+  }
+
+  // True when the next message must wait: an earlier one can still be in the CLI's input box, so a paste would join it.
+  function holdsQueue(chat) {
+    return Boolean(chat) && chat.pending.some((p) => p.sendState === 'stuck' || p.sendState === 'unconfirmed');
+  }
+
+  // A command that the CLI took can be missing from the transcript, so a newer message ends its bubble. For a command that
+  // can still be in the input box, that message can be another text the owner sent, so only a match ends it.
   function isNewerUserEventForCommand(ev, pending) {
-    if (!ev || ev.kind !== 'user' || !pending || !pending.isCommand || !pending.accepted) return false;
+    if (!ev || ev.kind !== 'user' || !pending || !pending.isCommand) return false;
+    if (!pending.accepted || pending.sendState === 'unconfirmed') return false;
     if (ev.id && pending.knownUserIds && pending.knownUserIds.has(ev.id)) return false;
     const evMs = parseStateMs(ev.ts);
     if (Number.isFinite(evMs) && Number.isFinite(pending.sentAtMs)) {
@@ -174,7 +203,8 @@
         if (!atts.length || !eventHasAttachmentPath(ev, atts)) return false;
       }
     }
-    return true;
+    // A command is one only at the start of a message: `Explain /model opus` is another text.
+    return !(run[0].isCommand && pos > 0);
   }
 
   function userEventMatchesPending(ev, pending) {
@@ -228,7 +258,7 @@
     // Check newer user events for accepted commands before adding newly matched usedIds to knownUserIds.
     const finalKept = [];
     for (const p of kept) {
-      if (p && p.isCommand && p.accepted && chat.events.some((ev) => isNewerUserEventForCommand(ev, p))) {
+      if (p && chat.events.some((ev) => isNewerUserEventForCommand(ev, p))) {
         clearPendingTimer(p, clearTimerFn);
         continue;
       }
@@ -282,7 +312,8 @@
     if (!chat || !chat.pending.length) return false;
     let needsPoll = false;
     for (const p of chat.pending) {
-      if (!p.accepted) continue;
+      // The end of a turn does not show that the CLI took an unconfirmed message: only the transcript does.
+      if (!p.accepted || p.sendState === 'unconfirmed') continue;
       if (working) {
         p.sawWorking = true;
       } else if (settled && !p.expireAfterPoll) {
@@ -363,6 +394,9 @@
   window.DASH_TERM_CHAT_PENDING = Object.freeze({
     SEND_WORKING_WINDOW_MS,
     PENDING_COMMAND_TTL_MS,
+    CONFIRM_WAIT_MS,
+    updateSendNotices,
+    holdsQueue,
     isSlashCommand,
     isSessionResetCommand,
     clearPendingTimer,

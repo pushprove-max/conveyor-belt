@@ -2,15 +2,14 @@
 """One agy stream per Foreman step, with no inherited tools."""
 import json
 import os
-import re
 import tempfile
 from pathlib import Path
 
 from .. import nofollow
+from ..agymodel import EFFORT_SUFFIX
 from . import client, step
 
 MIN_VERSION = (1, 5, 25)
-_EFFORT_SUFFIX = re.compile(r".+-(minimal|low|medium|high|xhigh|max)$")
 _STEPS = {
     "user_input": ("RUNNING", "DONE"),
     "thinking": ("RUNNING", "DONE"),
@@ -108,7 +107,7 @@ class Antigravity:
         model = ["--model", self.model] if self.model else []
         effort = []
         if self.effort:
-            match = _EFFORT_SUFFIX.match(self.model or "")
+            match = EFFORT_SUFFIX.match(self.model or "")
             if not (match and match.group(1) != self.effort):
                 effort = ["--effort", self.effort]
         return [*self.command, *_ARGS, *model, *effort] + (["--conversation", native] if native else [])

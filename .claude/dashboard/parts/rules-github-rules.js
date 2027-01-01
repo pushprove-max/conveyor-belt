@@ -94,10 +94,15 @@
   const pushStuck = (c, inForce) => Boolean(c) && c.pushCi === true && !inForce.length;
   // The engine reads one word clear as no value, and a name given twice as one: a check or file of that name goes twice.
   const names = (v) => (!v.length ? ['clear'] : v.length === 1 && v[0] === 'clear' ? ['clear', 'clear'] : v);
-  // The items that a search finds, with those picked that the list has not (gone from the project) first.
-  function found(all, picked, query) {
+  // The engine reads a saved path as a Git glob, and one with each sign of a glob escaped as that name alone
+  // (cc_matches_paths(), conveyor/lib/cardchecks.sh). globOf: a picked file or folder in that form. nameOf: its name as
+  // the user knows it; any other glob stays as it is.
+  const globOf = (path) => path.replace(/[\\*?[]/g, '\\$&');
+  const nameOf = (glob) => { const path = glob.replace(/\\(.)/g, '$1'); return globOf(path) === glob ? path : glob; };
+  // The items whose name a search finds, with those picked that the list has not (gone from the project) first.
+  function found(all, picked, query, name = (x) => x) {
     const have = new Set(all), q = query.trim().toLowerCase();
-    return picked.filter((x) => !have.has(x)).concat(all).filter((x) => !q || x.toLowerCase().includes(q));
+    return picked.filter((x) => !have.has(x)).concat(all).filter((x) => !q || name(x).toLowerCase().includes(q));
   }
 
   const values = (a) => (a.every((x) => x === 'clear') && a.length === 1 ? [] : Array.from(new Set(a)));
@@ -105,7 +110,7 @@
     if (action === 'push-checks') { const v = values(a); return v.length ? `checks after a push: ${v.join(', ')}` : 'no checks chosen after a push'; }
     if (action === 'deploy-checks') return a[1] === 'clear' ? 'deployment test before a release off' : `deployment test before a release: ${base(a[1])}`;
     if (a[0] === 'workflow') return a[1] === 'clear' ? 'check of each card on GitHub off' : `check of each card on GitHub: ${base(a[1])}`;
-    if (a[0] === 'paths') { const v = values(a.slice(1)); return v.length ? `GitHub check only for cards that change ${v.join(', ')}` : 'GitHub check for every card'; }
+    if (a[0] === 'paths') { const v = values(a.slice(1)); return v.length ? `GitHub check only for cards that change ${v.map(nameOf).join(', ')}` : 'GitHub check for every card'; }
     return a[0] === 'wait' ? `cards waiting on GitHub at once: ${a[1]}` : `repair of a failed check ${a[1]}`;
   }
   // The record r with the action done, and the row it is in.
@@ -127,5 +132,5 @@
     return a[0] === 'wait' ? [action, ['wait', String(c.cardChecksWait)]] : [action, ['repair', c.cardChecksRepair === false ? 'off' : 'on']];
   }
 
-  window.DASH_GITHUB_RULES = { base, known, steps, rowOf, ready, againArgs, redrafted, options, costs, startArgs, keyWords, pushNames, pushStuck, names, found, words, guess, undo, WF_KEY, ACTION };
+  window.DASH_GITHUB_RULES = { base, known, steps, rowOf, ready, againArgs, redrafted, options, costs, startArgs, keyWords, pushNames, pushStuck, names, globOf, nameOf, found, words, guess, undo, WF_KEY, ACTION };
 })();

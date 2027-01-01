@@ -14,7 +14,7 @@ import sys
 import time
 import types
 
-from .. import daycost, summaries, views
+from .. import daycost, hostprices, summaries, views
 from ..control.checks import quietok, utc
 from ..tracker import get_tracker
 from ..tracker.base import TrackerError
@@ -61,12 +61,18 @@ def capnow(f, c):
     return v if v is not None and v is not False else f.cap0
 
 
-def prices(f):
+def packprices(f):
     try:
         p = f.get("prices")
     except PackError:
         return {}
     return p if p is not None and p != "" else {}
+
+
+def prices(f):
+    """The model prices in force in the project: its pack's over the machine's list (pricesget(), lib/packread.sh), with
+    those in force before (hostprices.HISTORY)."""
+    return hostprices.inforce(f.host, packprices(f), f.main)
 
 
 def dayspent(f, lines):
@@ -129,8 +135,8 @@ def dayfile(st, n):
 
 
 def otherspent(f, repo, m, st):
-    """dayspent() of another record of the host file: its own lines, priced with its own pack; None when it cannot be
-    read."""
+    """dayspent() of another record of the host file: its own lines, at the prices in force in it; None when it cannot
+    be read."""
     if not os.path.isdir(st):
         return None
     try:

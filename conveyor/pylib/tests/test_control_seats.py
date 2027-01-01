@@ -352,6 +352,29 @@ class Routes(Base):
         self.assertEqual(routes.route(h, '{"roles": {"builder": "subscription"}}', "claude", "builder", ""), "subscription")
         self.assertEqual(routes.route(h, "", "claude", "builder", ""), "")
 
+    def test_an_antigravity_route_is_its_proxy_else_its_own_key_as_the_fallback(self):
+        """Bug caught: the move of cliproxy() here sent a role with no route of its own through the proxy before the
+        login failed, took the CLI's own key over a proxy or a subscription set for it, or read a bad proxy, or bad
+        roles of one, as no proxy, so the session ran on the login."""
+        def now(r=""):
+            return [routes.route(self.host, "", "antigravity", role, r) for role in ("builder", "reviewer")]
+        key = os.path.join(self.dir, "keys", "antigravity.key")
+        self.assertEqual((routes.cliproxy(self.host, "antigravity"), now()), ("", ["", ""]))
+        os.mkdir(os.path.dirname(key))
+        self.put("k", key)
+        self.assertEqual(json.loads(routes.cliproxy(self.host, "antigravity")), {"kind": "api", "keyFile": key})
+        self.assertEqual((now(), now("1")), (["subscription"] * 2, ["proxy"] * 2))
+        self.put_host({"antigravityProxy": {"baseUrl": "https://p.example.com", "roles": {"reviewer": "proxy"}}})
+        self.assertNotIn("keyFile", json.loads(routes.cliproxy(self.host, "antigravity")))
+        self.assertEqual(now(), ["subscription", "proxy"])
+        self.put_host({"antigravityProxy": {"kind": "subscription"}})
+        self.assertEqual((routes.cliproxy(self.host, "antigravity"), now("1")), ("", ["", ""]))
+        for cli in routes.KEYCLIS:
+            for bad in ("bad", {"baseUrl": "https://p.example.com", "roles": "bad"}):
+                with self.subTest(cli=cli, bad=bad):
+                    self.put_host({cli + "Proxy": bad})
+                    self.assertRaisesRegex(routes.Fails, cli + "Proxy", routes.route, self.host, "", cli, "builder", "")
+
     def test_a_route_key_is_read_from_settings_then_its_file_then_named_for_the_environment(self):
         """Bug caught: routekey()'s port read the key file before the settings' env, read a file others may read,
         or did not name the variable the shell reads in the environment Conveyor started in (none for a service)."""

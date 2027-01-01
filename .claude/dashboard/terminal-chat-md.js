@@ -35,8 +35,8 @@
     + '|(?<![\\w/\\\\.])_([^\\s_](?:[^_]*?[^\\s_])?)_(?![\\w/\\\\]|\\.\\w)'
     + '|(?<!~)~~(?!~)(\\S(?:(?:(?!~~)[\\s\\S])*?\\S)?)(?<!~)~~(?!~)'
     + '|([Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s<>"\'`]+)'
-    // A relative plan address. wordBefore() keeps out the tail of another site's address.
-    + '|(?<![^\\s("\'])(\\/\\?repo=[^\\s<>"\'`]+)',
+    // A whole word that can be a relative plan address: CT_TERM.planLink() decides.
+    + '|(?<!\\S)(\\/\\?\\S+)',
     'g',
   );
 
@@ -316,12 +316,26 @@
     return window.DASH_TERM_CHAT_PLAN.buildPlanCard(doc, link, title);
   }
 
-  // The part of the word at s[i] that is before i, with what came before s (opts.wordBefore) when s starts inside that
-  // word. An apostrophe or emphasis ends a URL match, but the address goes on: its tail is no address of its own.
-  function wordBefore(s, i, opts) {
-    let at = i;
-    while (at > 0 && /\S/.test(s[at - 1])) at -= 1;
-    return (at === 0 ? opts.wordBefore || '' : '') + s.slice(at, i);
+  // The plan that address, from the match m in s, opens. Null when it opens none, or when the match does not stand alone:
+  // text that touches it can make it part of another site's address. Chat takes some of that text away before it draws s:
+  // opts.touched: [whether a mark touches the start of s, its end]; opts.tight: the lines that a quote's > touches.
+  function planAt(s, m, address, opts) {
+    const [start, end] = opts.touched || [false, false];
+    const prev = s[m.index - 1];
+    const next = s[m.index + m[0].length];
+    const quoted = (prev === undefined || prev === '\n') && opts.line !== undefined && opts.tight?.has(lineAt(s, m, opts));
+    const touches = quoted || (prev === undefined ? start : /\S/.test(prev)) || (next === undefined ? end : /\S/.test(next));
+    return opts.insideLink || touches ? null : window.CT_TERM.planLink(address);
+  }
+
+  // The line of the match m in s. opts.line: the line on which s starts, set where s can have more than one.
+  function lineAt(s, m, opts) {
+    return opts.line + s.slice(0, m.index).split('\n').length - 1;
+  }
+
+  // The options for the text inside the marks of the match m in s (emphasis, a link's label).
+  function insideMarks(s, m, opts) {
+    return { ...opts, touched: [true, true], line: opts.line === undefined ? undefined : lineAt(s, m, opts) };
   }
 
   function appendPlainWithFileLinks(doc, node, text, opts) {
@@ -393,12 +407,19 @@
   function appendInline(doc, node, text, opts) {
     const s = String(text || '');
     let at = 0;
-    INLINE_TOKEN_RE.lastIndex = 0;
-    for (const m of s.matchAll(INLINE_TOKEN_RE)) {
+    const tokens = new RegExp(INLINE_TOKEN_RE);
+    for (let m = tokens.exec(s); m; m = tokens.exec(s)) {
+      const planHere = m[16] === undefined ? null : planAt(s, m, m[16], opts);
+      if (m[16] !== undefined && !planHere) {
+        tokens.lastIndex = m.index + 1; // the word is ordinary text, which can have marks in it
+        continue;
+      }
       if (m.index > at) appendPlainWithFileLinks(doc, node, s.slice(at, m.index), opts);
-      if (m[2] !== undefined) {
+      if (planHere) {
+        node.append(planCard(doc, planHere));
+      } else if (m[2] !== undefined) {
         const codeText = unpad(m[2]);
-        const plan = opts.insideLink ? null : window.CT_TERM.planLink(codeText);
+        const plan = planAt(s, m, codeText, opts);
         const fm = !opts.insideLink && opts.sessionId ? singleFileMatch(codeText) : null;
         if (plan) {
           node.append(planCard(doc, plan));
@@ -473,7 +494,7 @@
           appendInline(doc, node, label, opts);
         } else {
           const innerOpts = Object.assign({}, opts, { insideLink: true });
-          const plan = window.CT_TERM.planLink(target);
+          const plan = planAt(s, m, target, opts);
           const safeUrl = safeHttpUrl(target);
           if (plan) {
             node.append(planCard(doc, plan, label));
@@ -499,30 +520,26 @@
               appendInline(doc, a.firstChild, label, innerOpts);
               node.append(withPlanButton(doc, a, filePath, opts));
             } else {
-              appendInline(doc, node, label, opts);
+              appendInline(doc, node, label, insideMarks(s, m, opts));
               node.append(` (${target})`);
             }
           }
         }
       } else if (m[10] !== undefined || m[11] !== undefined) {
         const el = h(doc, 'strong');
-        appendInline(doc, el, m[10] ?? m[11], { ...opts, wordBefore: wordBefore(s, m.index, opts) });
+        appendInline(doc, el, m[10] ?? m[11], insideMarks(s, m, opts));
         node.append(el);
       } else if (m[12] !== undefined || m[13] !== undefined) {
         const el = h(doc, 'em');
-        appendInline(doc, el, m[12] ?? m[13], { ...opts, wordBefore: wordBefore(s, m.index, opts) });
+        appendInline(doc, el, m[12] ?? m[13], insideMarks(s, m, opts));
         node.append(el);
       } else if (m[14] !== undefined) {
         const el = h(doc, 'del');
-        appendInline(doc, el, m[14], { ...opts, wordBefore: wordBefore(s, m.index, opts) });
+        appendInline(doc, el, m[14], insideMarks(s, m, opts));
         node.append(el);
-      } else if (m[15] !== undefined || m[16] !== undefined) {
-        const [cleanUrl, punct] = trimTrailingUrlPunct(m[15] ?? m[16]);
-        const before = wordBefore(s, m.index, opts);
-        const end = m.index + m[0].length;
-        const whole = (m[16] === undefined ? !before.includes('://') : /^["'(]*$/.test(before))
-          && !/^["'][\w/?#&%=-]/.test(s.slice(end, end + 2));
-        const plan = !opts.insideLink && whole ? window.CT_TERM.planLink(cleanUrl) : null;
+      } else if (m[15] !== undefined) {
+        const plan = planAt(s, m, m[15], opts);
+        const [cleanUrl, punct] = plan ? [m[15], ''] : trimTrailingUrlPunct(m[15]);
         const safeUrl = !opts.insideLink ? safeHttpUrl(cleanUrl) : null;
         if (plan) node.append(planCard(doc, plan));
         else if (safeUrl) node.append(makeSafeLink(doc, safeUrl, cleanUrl, false));
@@ -535,8 +552,14 @@
     return node;
   }
 
-  function cells(line) {
-    return line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+  // {text, touched} of each cell of a table's line. touched: as in planAt(). tight: a quote's > touches the line.
+  function cells(line, tight = false) {
+    const row = line.trim();
+    const closed = /(?<!\\)\|$/.test(row);
+    return row.replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((raw, k, all) => ({
+      text: raw.trim().replace(/\\\|/g, '|'),
+      touched: [(k > 0 || tight || row.startsWith('|')) && /^\S/.test(raw), (k < all.length - 1 || closed) && /\S$/.test(raw)],
+    }));
   }
 
   function isTable(lines, i) {
@@ -575,8 +598,8 @@
   }
 
   function buildTableEl(doc, lines, i, opts) {
-    const head = cells(lines[i]);
-    const aligns = cells(lines[i + 1]).map(cellAlign);
+    const head = cells(lines[i], opts.tight?.has(i));
+    const aligns = cells(lines[i + 1]).map((cell) => cellAlign(cell.text));
     const wrap = h(doc, 'div', 'chat-table-wrap');
     const table = h(doc, 'table', 'chat-table');
     const thead = h(doc, 'thead');
@@ -585,17 +608,17 @@
     for (let k = 0; k < head.length; k += 1) {
       const th = h(doc, 'th');
       if (aligns[k]) { th.style.textAlign = aligns[k]; th.dataset.align = aligns[k]; }
-      hr.append(appendInline(doc, th, head[k], opts));
+      hr.append(appendInline(doc, th, head[k].text, { ...opts, touched: head[k].touched }));
     }
     thead.append(hr);
     let j = i + 2;
     while (j < lines.length && lines[j].trim() && lines[j].includes('|') && !opensBlock(lines, j)) {
-      const row = cells(lines[j]);
+      const row = cells(lines[j], opts.tight?.has(j));
       const tr = h(doc, 'tr');
       for (let k = 0; k < head.length; k += 1) {
         const td = h(doc, 'td');
         if (aligns[k]) { td.style.textAlign = aligns[k]; td.dataset.align = aligns[k]; }
-        tr.append(appendInline(doc, td, row[k] ?? '', opts));
+        tr.append(row[k] ? appendInline(doc, td, row[k].text, { ...opts, touched: row[k].touched }) : td);
       }
       tbody.append(tr);
       j += 1;
@@ -682,12 +705,14 @@
       }
       if (QUOTE.test(line)) {
         const qlines = [];
+        const tight = new Set();
         while (i < lines.length && QUOTE.test(lines[i])) {
+          if (/^ *>\S/.test(lines[i])) tight.add(qlines.length);
           qlines.push(QUOTE.exec(lines[i])[1]);
           i += 1;
         }
         const bq = h(doc, 'blockquote', 'chat-quote');
-        bq.append(renderMarkdown(doc, qlines.join('\n'), opts));
+        bq.append(renderMarkdown(doc, qlines.join('\n'), { ...opts, tight }));
         root.append(bq);
         continue;
       }
@@ -698,13 +723,14 @@
         continue;
       }
       const plines = [line];
+      const first = i;
       i += 1;
       while (i < lines.length && lines[i].trim() && !opensBlock(lines, i) && !isTable(lines, i)) {
         plines.push(lines[i]);
         i += 1;
       }
       const p = h(doc, 'p', 'chat-p');
-      appendInline(doc, p, plines.join('\n'), opts);
+      appendInline(doc, p, plines.join('\n'), { ...opts, line: first });
       root.append(p);
     }
     return root;
@@ -860,16 +886,17 @@
       if (ev.kind === 'user') {
         if (ev.pending) {
           const el = renderUserBubble(doc, ev, opts);
-          el.classList.add('chat-ububble-pending');
+          if (ev.sendState !== 'confirmed') el.classList.add('chat-ububble-pending');
           if (ev.isCommand) {
             el.classList.add('chat-ububble-command');
             el.dataset.pendingKind = 'command';
             el.prepend(renderPendingCommandHead(doc));
           }
-          el.setAttribute('aria-busy', 'true');
+          if (ev.sendState !== 'confirmed' && !ev.notice) el.setAttribute('aria-busy', 'true');
           const wrapped = wrapMsgEl(doc, 'ct-u', el, ev, opts);
           wrapped.dataset.pendingId = ev.id;
-          frag.append(tagGroup(wrapped, `up:${ev.id}`, `p:${ev.id}:${ev.sig}`));
+          if (ev.notice) wrapped.append(opts.sendNoteEl(ev));
+          frag.append(tagGroup(wrapped, `up:${ev.id}`, `p:${ev.id}:${ev.sig}:${ev.sendState}:${ev.notice}`));
         } else {
           const wrapped = wrapMsgEl(doc, 'ct-u', renderUserBubble(doc, ev, opts), ev, opts);
           frag.append(tagGroup(wrapped, `u:${ev.id || idx}`, sigOf(ev)));
@@ -954,6 +981,7 @@
     isPdfPath,
     mediaKindForPath,
     formatBytes,
+    makeSafeLink,
     extractUploadedImages,
     renderMediaPics,
     parseDiffLines,

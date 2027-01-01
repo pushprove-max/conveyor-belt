@@ -771,6 +771,14 @@ DELREVIEW='# The Delete it check
 This issue deletes one test file that has never run, so no test must fail on main'"'"'s code without the change. Each
 case of it that matters must be proved by another test. Its result:'
 # shellcheck disable=SC2034 # used in lib/card.sh
+TRIMREVIEW='# The Trim Tests check
+This issue removes and rewrites the test cases in its list, as the owner chose, or puts one removed case back. No test
+must fail on main'"'"'s code without the change, and a listed case that is gone is no finding by itself. Conveyor compared
+the cases of each changed test file with the list. Judge the rest: each risk that a kept or rewritten case of the list
+protects must still have a case that proves it. These are findings: a rewritten case that no longer proves it, a changed
+case that the list keeps, a removed case whose line names a case that does not make the same check, and a change to
+product code. Its result:'
+# shellcheck disable=SC2034 # used in lib/card.sh
 RUNREVIEW='# The Make it run check
 This issue makes one test file run: the test command or the pack'"'"'s tests.patterns now take it, or what stopped it
 loading is fixed. After this review, the card'"'"'s test step must run the file, and it must pass, or the card is

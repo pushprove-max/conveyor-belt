@@ -228,7 +228,8 @@ class SnapshotTrackerTest(unittest.TestCase):
                                  **quiet), \
                 mock.patch.multiple(snap_healthrun.procs, snaphook=mock.Mock(), dfk=mock.Mock(return_value=None)), \
                 mock.patch.multiple(snap_healthrun.hostcli, inforce=mock.Mock(return_value={"models": {}, "efforts": {}}),
-                                    homes=mock.Mock(return_value=[]), routesnow=mock.Mock(return_value={})), \
+                                    homes=mock.Mock(return_value=[]), routesnow=mock.Mock(return_value={}),
+                                    guardaccts=mock.Mock(return_value=[])), \
                 mock.patch.object(snap_healthrun, "timesadd", side_effect=lambda _f, d: d):
             m = snap_healthrun.Machine(fake_f, {}, None, lambda: None, NOW)
             k = mock.Mock(redpush=[], cards="", unknown=None)

@@ -24,7 +24,8 @@ Conveyor never stashes, resets or merges your work. On the build machine it does
 uses it.
 
 If the build machine does not answer, **+ New terminal** still starts a Foreman in a copy that is already here. The page
-shows why the build machine could not be read.
+shows why the build machine could not be read. If the Board has no saved Git address for the project, it first asks you to
+confirm the address of the copy.
 
 The hooks of all four CLIs need the Conveyor commit that the project uses. If that commit is not on this machine,
 the start installs it. If a step of that fails, no Foreman starts, and the shell or the new terminal shows the reason.
@@ -457,6 +458,9 @@ see only that project. It shows:
   once only, so this line is the one place it shows
 - the number of cards on the belt, followed by `no tests yet` when `test.command` in `.conveyor/project.json` is empty
 - each card on the belt, one a line: its issue, step, time in that step and title
+- each question that the Foreman asked you on a blocked card, as `asked the owner on <card> at <time>: <question>`
+- for one hour after Conveyor does the step of your answer, that question as
+  `the owner answered "<answer>" on <card> at <time>: <question>`
 - when the card records changed after the last snapshot was made, "as of <time>, the belt has changed since" after the
   count of cards on the belt. The cards building and the blocked cards then come from the card records and
   `loop.json`, which are up to date. While the loop runs, the count on the belt comes from them too. The line says
@@ -544,7 +548,7 @@ see only that project. It shows:
   problem of the engine.
   A `dependency cannot land` line also wakes the Foreman. Retry the dependency's shut card to clear the line.
   If the dependency is held, you can also release it to clear the line.
-  The models with no price are one line: first how to add
+  The models that ran with no price are one line: first how to add
   them (on the Board, or with `conveyor.sh prices add` or `prices alias`), then as many names as fit, then
   `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
 - `<project> waits for a lane: <count> <kind> card(s); Card <n>, ... take <kind> and are busy; lending is off` for
@@ -1189,6 +1193,9 @@ needs you in these cases:
 - The Foreman writes no note and no question in 10 minutes. The snapshot gives the reason `the Foreman did not
   respond`.
 
+When no Foreman runs, **Start the Foreman on this card** in Needs you starts one that looks at that card first. See
+[Needs you](board.md#needs-you).
+
 The automatic steps come before the Foreman: a review retry, the one retry of a card with no issue, and the answers
 that auto mode gives.
 
@@ -1200,11 +1207,17 @@ The Foreman asks with `foreman.sh note <card> --ask <question> --options <file>`
   "wrong": "The build changed nothing: the issue names a table that is gone.",
   "answers": [
     {"label": "Use the orders table", "does": "Builds again on the orders table.", "step": "retry",
-     "instruction": "Read from the orders table.", "recommended": true},
+     "instruction": "Read from the orders table.", "adds": "requirement", "recommended": true},
     {"label": "Stop the card", "does": "Closes the card.", "step": "stop"}
   ]
 }
 ```
+
+If the card's host does not answer before the time limit, the command fails and tells you that the question may be stored
+already. Run `conveyor.sh foreman status` before you ask again. A stored question shows there as
+`asked the owner on <card> at <time>: <question>`.
+If Conveyor did the step of your answer in the last hour, the question shows as
+`the owner answered "<answer>" on <card> at <time>: <question>`.
 
 Two cards cannot have an open question with the same text, so that your answer goes to one card alone. The command
 refuses the second question. Put the card's ID in the question to make it different. When the first question ends, a
@@ -1215,26 +1228,35 @@ step of the answer that you choose:
 
 | Step | What Conveyor does |
 | --- | --- |
-| `retry` | Gives the card back with its work, and gives the instruction to the next build. |
-| `fresh` | Starts the card over, and gives the instruction to the next build. |
+| `retry` | Gives the card back with its work. The next build and its reviews get the instruction. |
+| `fresh` | Starts the card over. The next build and its reviews get the instruction. |
 | `land` | Lands the kept work. The open findings become follow-ups. |
 | `stop` | Closes the card. |
 | `foreman` | Sends the answer to the Foreman. |
 
-`retry` and `fresh` need an `instruction`. An answer in your own words always goes to the Foreman. This is
-also true in the picker of a terminal Foreman when your words are the same as the text of an answer. Claude Code does not
+`retry` and `fresh` need an `instruction`. With it, `adds` can be `limit` or `requirement`. Needs you then says which of
+the two your answer added to the card. An answer in your own words always goes to the Foreman. This is
+also true on the Board, and in the picker of a terminal Foreman, when your words are the same as the text of an answer. Claude Code does not
 always tell typed words from a selection. Thus an answer in its picker that has the step `land` or `stop` goes to the
-Foreman, which then does what the answer says. To have Conveyor run that step itself, answer on the Board. `retry` and
+Foreman, which then does what the answer says. To have Conveyor run that step itself, click the answer on the Board. `retry` and
 `fresh` run from the picker of Claude Code, also when you type the exact text of the answer.
+
+When you choose an answer with the step `retry` or `fresh`, Conveyor first adds its instruction to the card's text under
+`## Owner decisions`, as `conveyor.sh decide` does. For a card of an issue, that text is the issue's body in your tracker. If
+Conveyor cannot write it, the card stays blocked and the question shows the reason. You can then give the same answer
+again, and the text gets the instruction one time only. When auto mode takes the answer, only
+the next build gets the instruction.
 
 The question is on the Board and in the Foreman's session. The first answer counts, and closes the question in the
 other place. A second answer changes nothing, and tells you who answered and when. This is also true for an answer on a
-card that is no longer blocked. If a step fails, the question stays open and shows the reason. An answer in the
+card that is no longer blocked. If a step fails, the question stays open and shows the reason. A long reason shows
+only its start and its end, and the loop's log has all of it. An answer in the
 Foreman's own picker goes to the card at once. If the card's host did not answer, the Foreman sends it again with
 `foreman.sh note <card> --answer <answer>`. An answer that you gave before the Foreman posted the question does not
 count. An answer in the picker of a session that no longer has the Foreman role does not count either: the question
 stays open on the Board. If you answer on the Board while terminals are unlocked there, the Board also answers that
-card's picker in the session of the project's Foreman. For a Claude Foreman, the question must contain the ID of that
+card's picker in the session of the project's Foreman. When your answer is for the Foreman, that picker gets only a
+note that you answered, and the Foreman reads your words in its next wake. For a Claude Foreman, the question must contain the ID of that
 card. It can also contain the ID of a related card. If a different card has a question with the same text, or had one
 before, the picker stays open, because it can be the old picker of that card. The picker also stays open in all other
 cases. Your answer there changes nothing, and tells you and the
@@ -1247,13 +1269,13 @@ section. `/pulse` then
 shows the card under `FOREMAN HAS IT`, with the note and its age, in place of the block reason, and not under
 `NEEDS YOU`. On the Board, the card (or a failed push with a work note) leaves the **Needs you** count and shows in
 **Foreman has it** after all other groups in Needs you, with a quiet count. Its row shows the card number and title,
-the note and its age, **Why it blocked** folded, and no **Recommended** button. A blocked card keeps its actions
-(with **Custom…** on a card with a GitHub issue) and keeps **Inspect diff** folded. A card whose work is already on
+the note and its age, and the folds **Why it blocked**, **Changes in this card** and **More**, which has the card's
+actions. A card whose work is already on
 main keeps **Shut card** (with `--done` for a split part), and a failed push keeps its push actions and failed-file
 list in **Why it blocked**. With only such cards, the dock shows **Nothing needs you** above the group, and
 **Blocked** stays openable. A card that waits for your answer to the
-Foreman's picker gets `foreman.sh note <card> --ask <the question>`: it stays under Needs you, with
-`waits for your answer` and the note. When the command saves either note, it tells you where to see it
+Foreman's picker gets `foreman.sh note <card> --ask <the question>`: it shows as a blocked card in
+Needs you, with `Waits for your answer`, the note and the block reason. When the command saves either note, it tells you where to see it
 in `/pulse` and on the Board. In Antigravity, run the command from a shell that the Foreman's session
 started. Only the Foreman's own session can write a note, and only on a card that is
 blocked: on a card that was retried, landed or was shut, the command fails and says so. It also fails on a card that

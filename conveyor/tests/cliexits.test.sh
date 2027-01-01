@@ -265,6 +265,14 @@ t_cliexitapiclaude() { ce_api claude; }
 t_cliexitapicodex() { ce_api codex; }
 t_cliexitapiopencodev2() { ce_api opencode-v2; }
 t_cliexitapiagy() { ce_api agy; }
+# Bug (#4732): a 429 that agy names on its AGY_ERROR line alone, with no reset time, was not tried again. Its reason now
+# holds that line, whose token must not show. Only agy writes one, so this case has one row.
+t_cliexitapiagyerror() {
+  local e CE_STEP=build
+  ce_row agy model
+  e=$(cr_payload() { jq -cn --arg m "$CR_MARK" '{status: "RESOURCE_EXHAUSTED", error_code: 429, short_error: $m}' | sed 's/^/AGY_ERROR: /'; }
+    cr_check ce_apirun "$T/$CASE/table" agy 2>&1) || fail "the build on agy refused on its AGY_ERROR line: $(tr '\n' ' ' <<<"$e")"
+}
 # Bug: a Claude review (claudereview()) or an agy review (antigravityreview(), lib/agy.sh) that failed put the CLI's
 # raw stderr, with its bearer token, in its reason, so in the card's line and the comment on its issue. A case for each
 # CLI of the table, as each has a review of its own.

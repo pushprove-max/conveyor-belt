@@ -48,10 +48,12 @@ q '.panels.needs.data.entries.heldCards | map([.repo,.card,.label])' '[["p0","a"
 parts '{"limit": null}' "$(snap '{"autopilot":{"on":false,"standing":["first-test-retry"]},
   "needsYou":{"blocked":[{"card":"a","triage":{"safe":false}}],
     "engine":{"triage":{"diag":"update"}},"testRules":{"triage":{"diag":"cap"}},
-    "prices":{"models":["m"],"triage":{"diag":"price"}}}}')" "$(snap '{"autopilot":{"on":true}}')"
+    "prices":{"models":["m","n"]}}}')" "$(snap '{"autopilot":{"on":true},"needsYou":{"prices":{"models":["a","m"]}}}')"
 q '.panels.needs.data | [.autopilot, .cards.blocked[0].triage, .entries.blocked[0].triage,
-   .engines[0].triage.diag, .testRules[0].triage.diag, .prices[0].triage.diag]' \
-  '[{"on":false,"standing":["first-test-retry"]},{"safe":false},{"safe":false},"update","cap","price"]' "Needs You lost snapshot data"
+   .engines[0].triage.diag, .testRules[0].triage.diag]' \
+  '[{"on":false,"standing":["first-test-retry"]},{"safe":false},{"safe":false},"update","cap"]' "Needs You lost snapshot data"
+# Bug it catches (#4730): each project that ran one model with no price asked for its price again, under its own name.
+q '.panels.needs.data.prices' '[{"models":["a","m","n"]}]' "a model two projects ran with no price is not one item with no project"
 # Bug it catches (#3790): needs.data only carried the steered record's autopilot, so viewing a non-steered project
 # read the steered project's rules and rulings; byRepo must carry each record's own autopilot (null when absent).
 q '.panels.needs.data.byRepo' '{"p0":{"autopilot":{"on":false,"standing":["first-test-retry"]}},"p1":{"autopilot":{"on":true}}}' "Needs You byRepo missing per-project autopilot"

@@ -300,19 +300,18 @@
   function readyDialog(draft, act) {
     const h = S.ctx.h, repo = S.d.repo;
     const go = button('Set it up', 'btn-primary', 'gh-confirm', 'Set it up', () => { shut(); start('deploy', G.startArgs('deploy', 'draft', draft.hash), repo); });
-    const other = button('Choose again', 'btn-quiet', 'gh-other', 'Choose again', () => { shut(); setupDialog('deploy', null, act).show(); });
     const keys = keyBox(repo, (ok) => { go.disabled = !ok; });
     const file = fileFold(() => Promise.resolve(draft.workflow));
     const cost = h('div', 'gh-cost');
     const priced = () => cost.replaceChildren(...G.costs('deploy', { value: 'draft', change: true }, of(repo).list ? of(repo).list.private : null).map((t) => h('p', 'row-meta', t)));
     priced();
-    const { dlg, shut, show } = dialog(NAME.deploy, 'Ready to add', 'ok', act, [said(h('p', 'row-meta'), draft.summary), keys.box, file.fold, cost], [other, go]);
+    const { dlg, shut, show } = dialog(NAME.deploy, 'Ready to add', 'ok', act, [said(h('p', 'row-meta'), draft.summary), keys.box, file.fold, cost], [go]);
     keys.check('');
     // GitHub's list says whether the repository is private, for the cost.
     return { dlg, show: () => { show(); loadList(repo).then(priced, (e) => { cost.append(alertLine(`Could not read whether the repository is private: ${e.message}`)); }); } };
   }
-  // A list to pick from with checkboxes and a search. all() gives the items; put(picked) saves them.
-  function pickDialog(title, act, { what, find, none, picked, all, put }) {
+  // A list to pick from with checkboxes and a search. all() gives the items; name(item) is its text; put(picked) saves them.
+  function pickDialog(title, act, { what, find, none, picked, all, put, name = (x) => x }) {
     if (!isAdmin() || S.probe) return;
     const h = S.ctx.h, on = new Set(picked), field = h('input', 'field gh-find'), ul = h('ul', 'rules-spine-files gh-list'), more = h('p', 'rules-spine-more board-from', 'Reading the list…');
     let items = null, shown = PAGE;
@@ -321,12 +320,12 @@
     const save = button('Save', 'btn-primary', 'gh-save', `Save: ${title}`, () => { shut(); put(now()); });
     const fresh = () => { save.disabled = !items || (on.size === picked.length && picked.every((x) => on.has(x))); };
     const fill = () => {
-      const hit = G.found(items, picked, field.value);
+      const hit = G.found(items, picked, field.value, name);
       ul.replaceChildren(...hit.slice(0, shown).map((x) => {
         const li = h('li'), lab = h('label', 'rules-check'), b = h('input');
-        b.type = 'checkbox'; b.checked = on.has(x); b.setAttribute('aria-label', x);
+        b.type = 'checkbox'; b.checked = on.has(x); b.setAttribute('aria-label', name(x));
         b.addEventListener('change', () => { if (b.checked) on.add(x); else on.delete(x); fresh(); });
-        lab.append(b, h('code', 'rules-spine-name', x));
+        lab.append(b, h('code', 'rules-spine-name', name(x)));
         li.append(lab);
         return li;
       }));
@@ -351,7 +350,7 @@
     const repo = S.d.repo;
     pickDialog('Choose folders', act, { find: 'Find a folder or file', picked: paths, none: 'The project has no folder and no file.',
       what: ['Only a card that changes one of these runs on GitHub. With none chosen, every card does.'],
-      all: () => read(repo, 'paths').then((d) => d.paths), put: (v) => send('card-checks', ['paths', ...G.names(v)]) });
+      name: G.nameOf, all: () => read(repo, 'paths').then((d) => d.paths.map(G.globOf)), put: (v) => send('card-checks', ['paths', ...G.names(v)]) });
   }
 
   // ---- rows ----
@@ -433,7 +432,7 @@
     if (ok && c.cardChecksWorkflow) {
       const paths = c.cardChecksPaths, n = c.cardChecksWait;
       put(ghRow('card-checks-paths', 'Only for cards that change', 'A card that changes no other file lands without a GitHub run.', '', 'card-checks',
-        paths.length ? pills(paths) : S.ctx.chip('Every card', 'quiet'),
+        paths.length ? pills(paths.map(G.nameOf)) : S.ctx.chip('Every card', 'quiet'),
         button('Choose folders', 'btn-quiet', 'card-checks-paths-pick', 'Only for cards that change: choose folders', () => foldersDialog(paths, 'card-checks-paths-pick'))));
       put(ghRow('card-checks-wait', 'Cards waiting on GitHub at once', 'More cards wait their turn. A waiting card uses no place on the belt.', '', 'card-checks',
         stepper('Cards waiting on GitHub at once', String(n), () => send('card-checks', ['wait', String(n - 1)]), () => send('card-checks', ['wait', String(n + 1)]), n > 1, n < 20)));

@@ -8,12 +8,12 @@
 # of suite runs ($SUITERUNS), the total, and whether cards run it; it changes no project or pack file (lib/records.sh
 # initializes empty state files and the cards folder if absent). `tests spine core` prints the
 # core paths. `tests spine add | remove | clear` change the list (below). `tests reset report | plan |
-# replay | apply`: commands/tests-reset.sh. Sourced by conveyor.sh.
+# replay | apply`: commands/tests-reset.sh. `tests trim ...`: commands/tests-trim.sh. Sourced by conveyor.sh.
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/testlist.sh" || exit 1
 packget defaultBranch BRANCH || { echo "conveyor: tests: the project pack's defaultBranch could not be read" >&2; exit 1; }
-usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [core] | tests spine (add <test file>... [remove <test file>...] | remove <test file>... | clear) [--commit yes|no] | tests reset report [--board] | tests reset plan | tests reset save <plan json> | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay] [--plan <blob id>]" >&2; exit 2; }
+usage() { echo "usage: conveyor.sh tests record <results file> [--sha <commit>] [--note <text>] | tests run <test file>... | tests spine [core] | tests spine (add <test file>... [remove <test file>...] | remove <test file>... | clear) [--commit yes|no] | tests reset report [--board] | tests reset plan | tests reset save <plan json> | tests reset replay [--last <n>] | tests reset apply [--large] [--no-replay] [--plan <blob id>] | tests trim scan <test file>... | tests trim stop | tests trim (save | cards) <choices json> | tests trim back <card entry id> <test file> <case>" >&2; exit 2; }
 # The jq def spineadd($f): each file of $f put in test.cardSpine once and in pipelineFiles as its own entry unless that
 # entry is there, each pipelineFiles entry it writes also in test.spinePipelineFiles (which `tests spine remove` and
 # `clear` read). Used by `tests spine add` below.
@@ -22,6 +22,7 @@ SPINEADD='def spineadd($f): reduce $f[] as $x (.; .test.cardSpine = ((.test.card
     else .pipelineFiles = ((.pipelineFiles // []) + [$x]) | .test.spinePipelineFiles = ((.test.spinePipelineFiles // []) + [$x]) end);'
 # `tests reset report | plan | replay | apply`: commands/tests-reset.sh.
 [ "${2:-}" != reset ] || { . "$HERE/commands/tests-reset.sh"; exit; }
+[ "${2:-}" != trim ] || { . "$HERE/commands/tests-trim.sh"; exit; }
 # `tests spine add <test file>... [remove <test file>...]`, `tests spine remove <test file>...`, `tests spine clear` [--commit yes|no]: the one
 # writer of test.cardSpine. add refuses, writing nothing, a path main's checkout does not track or that is no test file
 # (spinebad(), lib/cardlist.sh, as a card's list reads the Spine), or that is not in the tip of the branch; remove refuses a path the list does not name. Each

@@ -109,15 +109,20 @@ def climodels(f, c, account=""):
     return list(dict.fromkeys(out))
 
 
-def proxyset(f, cli):
-    """codexproxyset() (codex) or claudeproxy() (claude): the proxy as an object, None with none."""
+def _proxytext(f, cli):
+    """routes.proxy() of cli on this host and pack: the proxy as JSON text, "" with none."""
     pack = ""
     if cli == "claude":
         try:
             pack = f.text("models.claudeProxy")
         except PackError:
             pack = ""
-    t = routes.proxy(f.host, pack, cli)
+    return routes.proxy(f.host, pack, cli)
+
+
+def proxyset(f, cli):
+    """codexproxyset() (codex) or claudeproxy() (claude): the proxy as an object, None with none."""
+    t = _proxytext(f, cli)
     return loads(t) if t else None
 
 
@@ -353,12 +358,15 @@ def routesnow(f):
 
 
 def subroles(f, cli="claude"):
-    """Subscription roles (builder/reviewer) for cli: both when no proxy is set, else those marked subscription/fallback."""
-    p = proxyset(f, cli)
-    if p is None:
-        return ["builder", "reviewer"]
-    rs = p.get("roles") if isinstance(p.get("roles"), dict) else {}
-    return [k for k in ("builder", "reviewer") if rs.get(k) in ("subscription", "fallback")]
+    """Subscription roles (builder/reviewer) for cli: both when no proxy is set, else those marked subscription/fallback.
+    Both too, with the cause on stderr, when the proxy does not read, as acctseatblocked() of lib/accounts.sh has it: the
+    session that would use it stops with that cause (clifallback())."""
+    try:
+        p = _proxytext(f, cli)
+    except Fails as e:
+        print(f"conveyor: {e}", file=sys.stderr)
+        p = ""
+    return [k for k in ("builder", "reviewer") if not p or routes.role(p, k, cli) in ("subscription", "fallback")]
 
 
 def _acct_cli(acct):
@@ -457,6 +465,10 @@ def _acctstate_sig(f, cli, alias):
         doc = readjson(os.path.join(d, "auth.json"))
         tok = doc.get("tokens") if isinstance(doc, dict) and isinstance(doc.get("tokens"), dict) else {}
         raw = tok.get("account_id") if isinstance(tok.get("account_id"), str) else (doc.get("account_id") if isinstance(doc, dict) else None)
+    elif cli == "antigravity":
+        d = f.o.get("agydata") or os.path.join(f.home, ".gemini", "antigravity-cli")
+        doc = readjson(os.path.join(d, "antigravity-oauth-token"))
+        raw = doc.get("id_token_email") if isinstance(doc, dict) else None
     else:
         return ""
     norm = raw.strip().lower() if isinstance(raw, str) else ""
@@ -520,19 +532,17 @@ def acctseatblocked(h):
     cx_pool = _pool_list(c, "codex") is not None
     b = seat(h, "builder")
     agent = b.get("agent") if isinstance(b, dict) else None
-    if isinstance(agent, str) and agent:
-        on_proxy = agent in ("claude", "codex") and "builder" not in subroles(f, agent)
-        if not on_proxy:
-            if agent == "codex" and not cx_pool:
-                if _acctstate_entry(f, "codex", "") is not None:
-                    return True
-            elif agent not in ("claude", "codex"):
-                if _acctstate_entry(f, agent, "") is not None:
-                    return True
-            elif agent == "claude" and not cl_pool:
-                acct = c.get("account") if isinstance(c.get("account"), str) else ""
-                if _acctstate_entry(f, "claude", acct) is not None:
-                    return True
+    if isinstance(agent, str) and agent and "builder" in subroles(f, agent):
+        if agent == "codex" and not cx_pool:
+            if _acctstate_entry(f, "codex", "") is not None:
+                return True
+        elif agent not in ("claude", "codex"):
+            if _acctstate_entry(f, agent, seats.acctgroup(agent, b.get("model"))) is not None:
+                return True
+        elif agent == "claude" and not cl_pool:
+            acct = c.get("account") if isinstance(c.get("account"), str) else ""
+            if _acctstate_entry(f, "claude", acct) is not None:
+                return True
     roles_by_cli = []
     if cl_pool:
         roles_by_cli.append(("claude", sorted({"reviewer" if s == "review" else "builder" for s, _ in subaccts(h)})))

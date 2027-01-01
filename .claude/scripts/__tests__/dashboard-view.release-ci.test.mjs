@@ -3,7 +3,7 @@
 // Step 2 pre-suite red stop notice, Step 3 candidate status (pending, red, identical-tree landing parent,
 // unconfigured, unknown), non-https link safety, two-click Release action, and Release without tests copy/skip.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle, cssAt, openedBy } from './dashboard-view.helpers.mjs';
+import { deliver, next, full, cases, act, settle, cssAt, openedBy } from './dashboard-view.helpers.mjs';
 import { telemetryPage } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -18,15 +18,19 @@ const ci = (o = {}) => ({
   reason: 'ci-gate failed', url: RUN_URL, checks: [], unpushed: 0, ...o,
 });
 
-function showRelease(mutate) {
+function releaseData(mutate) {
   const d = full();
   const r = d.panels.release.data.records[0];
   r.url = 'https://github.com/example/app';
   Object.assign(r.release, { releases: true, tag: 'v1.23.0', next: '1.24.0', head: PARENT_SHA, written: ['1.24.0'], drafts: [] });
   r.suites = [];
   mutate(r, d);
+  return d;
+}
+
+function showRelease(mutate) {
   const w = telemetryPage('release');
-  deliver(w, d);
+  deliver(w, releaseData(mutate));
   return { w, p: () => w.document.getElementById('panel-release') };
 }
 
@@ -238,6 +242,47 @@ test('Release: with no deployment test chosen there are three steps', () => {
   const { p } = showRelease(() => {});
   assert.deepEqual([...p().querySelectorAll('.release-steps .step-name')].map((x) => x.textContent), ['1. Release notes', '2. Full test suite', '3. Release']);
 });
+
+// Bugs caught: a workflow cleared while its test ran left the project with four steps; with three, the running test lost
+// its GitHub link and its count of jobs. The release still waits for that test, so Release shows it and one Stop stays.
+test('Release: a workflow cleared while its deployment test runs leaves three steps, its link, its jobs and one Stop', () => {
+  const { w, p } = showRelease((r) => {
+    r.deployWorkflow = null;
+    r.suites = [{ kind: 'release', step: 'release', version: '1.24.0', since: T, ended: null, state: 'running', suiteResult: 'passed', sha: PARENT_SHA, machine: null, reasons: [],
+      deploy: { workflow: '.github/workflows/deploy.yml', sha: PARENT_SHA, runId: '1002', url: RUN_URL, status: 'running', done: 1, of: 2, job: '', step: '', startedAt: Date.parse(T) / 1000, ended: null } }];
+  });
+  assert.deepEqual([...p().querySelectorAll('.release-steps .step-name')].map((x) => x.textContent), ['1. Release notes', '2. Full test suite', '3. Release']);
+  assert.equal(p().querySelectorAll('[data-act="release-stop"]').length, 1);
+  const rel = p().querySelector('[data-step="release"]');
+  assert.match(rel.textContent, /Blocked: the deployment test is running/);
+  assert.match(rel.querySelector('[data-figure="deploy"]').textContent, /^deploy\.yml · running on a3f9c21 · .* so far$/);
+  assert.equal(rel.querySelector('.num').textContent, '1 of 2 jobs');
+  const github = [...rel.querySelectorAll('.release-tools button')].find((b) => b.textContent === 'Open on GitHub');
+  assert.deepEqual(openedBy(w, github), [[RUN_URL, '_blank', 'noopener']]);
+});
+
+// Bug caught: Stop and Open on GitHub stand in another step once the workflow is cleared, or chosen again, while the test
+// runs; the refresh took the focused one out of the page and left the keyboard on no button, or on another one.
+for (const label of ['Stop', 'Open on GitHub']) {
+  test(`Release: ${label} keeps the keyboard focus when the workflow is cleared and chosen again while the test runs`, () => {
+    const workflow = '.github/workflows/deploy.yml';
+    const draw = (chosen) => (r) => {
+      r.deployWorkflow = chosen;
+      r.suites = [{ kind: 'release', step: 'release', version: '1.24.0', since: T, ended: null, state: 'running', suiteResult: 'passed', sha: PARENT_SHA, machine: null, reasons: [],
+        deploy: { workflow, sha: PARENT_SHA, runId: '1002', url: RUN_URL, status: 'running', done: 1, of: 2, job: '', step: '', startedAt: Date.parse(T) / 1000, ended: null } }];
+    };
+    const { w, p } = showRelease(draw(workflow));
+    const button = () => [...p().querySelectorAll('button')].find((b) => b.textContent === label);
+    const inTest = () => !!button().closest('[data-step="deployment-test"]');
+    assert.ok(inTest());
+    button().focus();
+    for (const chosen of [null, workflow]) {
+      next(w, releaseData(draw(chosen)));
+      assert.equal(inTest(), chosen !== null);
+      assert.equal(w.document.activeElement, button());
+    }
+  });
+}
 
 // Bugs caught: a project with a workflow chosen showed no deployment test until a release ran one; Release anyway
 // promised no new run, though it starts the deployment test.

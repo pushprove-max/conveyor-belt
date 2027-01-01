@@ -105,6 +105,11 @@ class ForemanControls(unittest.TestCase):
             (['retry', '42', '--no-decision'], None),
             (['decide', card, note], None),
             (['decide', card, pasted], ['decide', card, clean]),
+            # An answer to the Foreman's question: the host that keeps the question compares the time the owner saw.
+            (['answer-foreman', card, '2025-01-01T00:00:00Z', note], ['foreman', 'note', 'board', card, '--answer', note, '--asked', '2025-01-01T00:00:00Z']),
+            (['answer-foreman', split, '2025-01-01T00:00:00Z', pasted], ['foreman', 'note', 'board', split, '--answer', clean, '--asked', '2025-01-01T00:00:00Z']),
+            (['answer-foreman', card, '2025-01-01T00:00:00Z', 'Land it', '--typed'],
+             ['foreman', 'note', 'board', card, '--answer', 'Land it', '--asked', '2025-01-01T00:00:00Z', '--typed']),
             (['comment-retry', '42', pasted], ['retry', '42', '--notes', '-']),
             (['comment-retry', '42', note], ['retry', '42', '--notes', '-']),
             # Bug it catches (#3790): multiline/long (>500 char) first-test-failure blocks returned HTTP 400.
@@ -149,6 +154,15 @@ class ForemanControls(unittest.TestCase):
                 self.assertEqual(rows[-1]['question'], 'Board control: ' + ' '.join(logged))
                 self.assertEqual(len(h.lines(log)), len(rows))
 
+        # Bug it catches (#4811): the Foreman's open picker got the typed words, which its wake brings too. The host says
+        # what the picker gets.
+        h.fresh_control()
+        with patch.object(h.ds.Handler, '_answer_picker', return_value='') as picker:
+            reply = h.ctl(h.act('answer-foreman', card, '2025-01-01T00:00:00Z', 'Land it', '--typed'), jar)
+        self.assertEqual(reply.status, 200, reply)
+        self.assertEqual(picker.call_args.args[1:], ({'id': f'blocked-{card}', 'repo': 'sample', 'answer': 'the text for the picker'}, 'the question'))
+        rows.append(json.loads(h.lines(log)[-1]))
+
         # A rejected opt-in public comment must prevent the retry, even when the host would accept it.
         h.fresh_control()
         (folder / 'gh-fails').touch()
@@ -176,6 +190,8 @@ class ForemanControls(unittest.TestCase):
             ('reserved', 'add', '   '), ('reserved', 'add', 'two\nlines'),
             ('undo-auto', 'bad'), ('decide', card, '2'),
             *[('decide', card, text) for text in ('', ' padded', 'two\nlines', note + '!')],
+            *[('answer-foreman', card, '2025-01-01T00:00:00Z', text) for text in ('', 'two\nlines', note + '!')],
+            ('answer-foreman', card, '2025-01-01T00:00:00Z', note, '--public'), ('answer-foreman', card, note), ('answer-foreman', card, 'now', note), ('answer-foreman', '42', '2025-01-01T00:00:00Z', note),
             ('comment-retry', '42', note, '--private'),
             *[('comment-retry', '42', text)
               for text in ('', '   ', '\n\n', 'a\x00b', '\t', 'a\rb', 'x' * (h.ds.TEST_ISSUE_BODY + 1))],

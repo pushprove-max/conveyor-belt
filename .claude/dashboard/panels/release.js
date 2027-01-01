@@ -679,8 +679,9 @@
       ? why[1].find((r) => /^refused before the suite; remote CI\b/i.test(String(r))) || '' : '';
     const ciPrepKind = /remote CI .*is red:/i.test(ciPrep) ? 'red' : /remote CI .*is pending:/i.test(ciPrep) ? 'pending' : '';
     const go = h('div', 'release-go');
-    // four: the step Deployment test shows, of a project with a workflow chosen for it, or while a test runs (its Stop).
-    const dep = ACTIONS.deployOf(s.cur), four = !!(rec.deployWorkflow || (dep && dep.running));
+    // four: the step Deployment test shows, of a project with a workflow chosen for it. With none, also once it is cleared
+    // while a test runs, Release shows that test, for which it waits, and Stop stands where a release's other steps have it.
+    const dep = ACTIONS.deployOf(s.cur), four = !!rec.deployWorkflow, depStep = !!(four && dep && dep.running);
     const done = four ? 'Passed' : ''; // beside a deployment test, which passes or fails too
     let s2, depStop = null; // depStop: Stop, in the step Deployment test while that test runs
     if (s.going && s.suite && ACTIONS.isActions(run)) {
@@ -691,7 +692,7 @@
         : s.suite ? `Running on ${short(run.sha) || 'main\'s head'} · `
         : dep && dep.running ? `${s.openSuiteState === 'failed' ? 'Failed' : 'Passed'} on ${short(run.sha)} · ` : `${run.step} of ${run.version} ${s.doing.said} · `);
       if (typeof run.since === 'string') line.append(ctx.since(run.since, ' so far'));
-      const stop = h('button', dep && dep.running ? 'btn btn-final' : 'btn', 'Stop');
+      const stop = h('button', depStep ? 'btn btn-final' : 'btn', 'Stop');
       stop.type = 'button'; stop.dataset.act = 'release-stop'; stop.dataset.focus = `release:${rec.repo}:stop`;
       stop.title = inDeploy(run) ? 'Cancel the deployment test on GitHub and end this release run.' : 'End this run\'s processes. Nothing else of Conveyor stops.';
       const moved = s.suite && run.moved === true ? h('p', 'warn-note', 'Main moved while the suite runs: a card landed, so the suite does not test the new main.') : null;
@@ -705,7 +706,7 @@
         stopBox.append(other);
       }
       const stopTwice = ctx.twice(stop, 'final', 'Click again to stop the run', () => send(ctx, rec.repo, ['stop', String(run.version)], 'The run is stopped.', { btn: stop, focus: stop.dataset.focus }));
-      if (dep && dep.running) depStop = stopTwice;
+      if (depStep) depStop = stopTwice;
       else go.append(stopTwice);
       if (lines.length) {
         const sl = h('span', 'board-from', run.machine.kind === 'devbox' ? 'Stops the run on the devbox and gives the box back.' : 'Stops the run on the box.');
@@ -786,7 +787,12 @@
     const chip = summary && open && !run.waitStopped ? ctx.chip(`Waits for ${open} ${open === 1 ? 'fix' : 'fixes'}`, 'bad')
       : s.chip === READY && depSt.chip && depSt.block && !relDone ? ctx.chip(depSt.chip, 'bad') : ctx.chip(...s.chip);
     chip.dataset.figure = 'status';
-    let sd = null;
+    let sd = null, depLive = []; // depLive: the running test, in the step Release of a project with no step for it
+    if (!four && dep && dep.running) {
+      const dp = ACTIONS.deployParts(h, ctx, dep, '', depSt, null, null, []), p = h('p', 'row-meta');
+      p.append(dp.line);
+      depLive = [p, ...dp.extra];
+    }
     if (four) {
       const acts = ACTIONS.deployActs(h, ctx, depSt, { repo: rec.repo, version: v, release: dep && dep.release, closing: s.closing }, send);
       const dp = ACTIONS.deployParts(h, ctx, dep, rec.deployWorkflow, depSt, reasonsList(h, why[3], repoUrl), depStop, acts);
@@ -806,7 +812,7 @@
         : ctx.text.fill(h('span'), `Conveyor creates the tag \`v${v}\` and publishes the GitHub release with the notes from step 1.`, null, new Set(), 'why'),
       ciPending ? ciView.releaseCiNote(ci, 'candidate-pending') : null, ciStrip3,
       depSt.block && !relDone ? h('p', 'row-meta', `Blocked: ${depSt.block}`) : waits && !relDone && (!summary || !notes || actFail || s.going || s.closing) ? h('p', 'row-meta', `Blocked: ${actFail && ACTIONS.sha7(s.cur.sha) ? `the suite failed on ${ACTIONS.sha7(s.cur.sha)}` : waits}`) : null,
-      reasonsList(h, sd ? why[2] : why[2].concat(why[3]), repoUrl)); // with no step for it, why the last run's test refused it
+      ...depLive, reasonsList(h, sd ? why[2] : why[2].concat(why[3]), repoUrl)); // with no step for it, why the last run's test refused it
     // What Release does with the suite: uses the green suite run, or runs it first (about as long as the last run took).
     let suiteSaid = '';
     if (notes && s.passed) {
@@ -973,7 +979,14 @@
       markNotes(ul, ctx);
       // Drawn in place (#1940, ctx.patch): each project's row stays the node it is, with its new text; a button drawn
       // otherwise comes anew (its press acts on this draw), with the focus it had.
+      // A button that stands in another step now (Stop and Open on GitHub, as the step Deployment test comes or goes) has
+      // the focus there: data-focus names it, or data-url, the run it opens.
+      const name = (b) => b.dataset.focus || b.dataset.url, was = document.activeElement, held = el.contains(was) ? name(was) : '';
       ctx.patch(el, [ul]);
+      if (held && name(document.activeElement) !== held) {
+        const to = [...el.querySelectorAll('button')].find((b) => name(b) === held);
+        if (to) ctx.focusQuiet(to);
+      }
       window.ACT_FEEDBACK?.sync?.(el);
       scrollToNotes(el, ctx);
     },

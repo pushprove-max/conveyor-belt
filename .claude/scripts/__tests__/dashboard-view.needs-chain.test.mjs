@@ -74,8 +74,10 @@ test('Switching Needs You filters and opening Autopilot must not misroute contro
   filter('Questions (1)', 'asks');
   await send(deck.querySelector('[data-group="asks"] .rec-btn'), post('decide', 'c3-17', '2', '--asked', since));
   filter('Blocked (3)', 'blocked', 'blocked', 'blocked');
-  const [retry, custom] = deck.querySelectorAll('[data-group="blocked"] .triage');
-  await send(retry.querySelector('.rec-btn'), post('retry', '13', '--usd', '30'));
+  const [retry, custom] = deck.querySelectorAll('[data-group="blocked"] .fm-more');
+  const raise = button(retry, 'Retry with $30');
+  await send(raise);  // The first click only asks for a second one.
+  await send(raise, post('retry', '13', '--usd', '30'));
   button(custom, 'Custom…').click();
   const field = custom.querySelector('.custom-wrap input');
   field.value = 'Limit the export to CSV';

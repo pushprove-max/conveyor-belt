@@ -11,6 +11,23 @@ usdrows() { # <jq program>
     '"$1"
 }
 
+# A flock in the case's bin folder that writes "blocked" on the pipe of the event race (ev_pipe, lib.sh) before a
+# `flock 5` that has to wait. It keeps that write open until the event go. Then it closes the pipe, signals the event
+# gap, and goes on to the lock only after a second go: between the two, nothing writes race, and the case can read it.
+raceflock() {
+  local bin=$T/$CASE/bin
+  mkdir -p "$bin" || fail "the stand-in's folder could not be made"
+  { printf '#!/usr/bin/env bash\nT=%q CASE=%q real=%q\ndeclare -gA EV_FD=()\n' "$T" "$CASE" "$(type -P flock)"
+    declare -f p_devino p_fdis ev_pipe ev_open ev_signal ev_wait
+    cat <<'EOF'
+if [ "$*" = 5 ] && ! "$real" -n 5; then
+  ev_pipe race && { echo blocked; ev_wait go; } > "$evp" && ev_signal gap && ev_wait go || exit
+fi
+exec "$real" "$@"
+EOF
+  } > "$bin/flock" && chmod +x "$bin/flock" || fail "the flock stand-in could not be written"
+}
+
 # Runs <commands> in the engine's shell with a python3 of its own for each call (into <case folder>/direct), then
 # through the slot's daemon with python3 refused (into <case folder>/served), and fails when the two differ. A host
 # with no daemon client (stdb_rpc: Linux with gcc) makes the first alone, which the case checks against literal values.

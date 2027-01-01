@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,6 +39,23 @@ def _run_build(status, usage_path, now, cache_dir, projects, sessions, roots, en
         rc = limit.build(status, str(usage_path), now, str(cache_dir), str(projects),
                          str(sessions) if sessions else None, roots or [])
     return rc, json.loads(buf.getvalue())
+
+
+def _build_at_prices(root, host, prices, checkout):
+    """What `dashboard_limit.py build` prints for the Board's checkout, with PP_PRICES prices, all under root."""
+    (root / "host.json").write_text(json.dumps(host))
+    (root / "cache").mkdir()
+    (root / "home/.claude/projects").mkdir(parents=True, exist_ok=True)
+    env = {"HOME": str(root / "home"), "PP_HOST": str(root / "host.json"), "PP_PRICES": json.dumps(prices),
+           "CONVEYOR_SCRATCH": str(root), "CONVEYOR_CODEX_REVIEW_HOME": str(root / "no-review"),
+           "ANTIGRAVITY_APP_DATA_DIR": "", "XDG_DATA_HOME": str(root / "share"), "XDG_STATE_HOME": str(root / "state")}
+    buf = io.StringIO()
+    # using(): the prices do not reach the next test.
+    with mock.patch.dict(os.environ, env), mock.patch.object(limit._requests, "antigravity", return_value=None), \
+            limit._pricing.using(limit._pricing.tables_of({})), redirect_stdout(buf):
+        limit.main(["", "build", "missing", str(root / "usage"), str(MIDWEEK_NOW), str(root / "cache"),
+                    str(root / "home/.claude/projects"), str(root / "sessions"), str(checkout)])
+    return json.loads(buf.getvalue())
 
 
 class OutsideCostTotals(unittest.TestCase):
@@ -442,6 +460,127 @@ class OutsideCostTotals(unittest.TestCase):
                 part7 = [r for r in r7 if r[0][0] == (ms + 600) / 1000.0]
                 self.assertEqual((len(part7), part7[0][1], part7[0][0][2], part7[0][0][6]), (1, 4.00, 500, 50))
                 self.assertAlmostEqual(sum(r[1] for r in r7 if r[1] is not None), 7.75)
+
+    def test_each_project_counts_at_its_own_prices_in_force(self):
+        # Bug it catches (#4730): the prices of the Board's own checkout counted the lanes of every project, so the $7 of
+        # one pack priced a project at the machine's $5; and a price saved later priced the calls made before it.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            projects, cache, run = root / "home/.claude/projects", root / "cache", root / "run"
+            mains = {r: root / r for r in ("proj-a", "proj-b")}
+            lanes = {r: root / f"lanes/{r}" for r in mains}
+            for d in (projects / "p", cache, run, *mains.values(), *lanes.values()):
+                d.mkdir(parents=True)
+            call = {"model": "gemini-4-neon", "inp": 1_000_000, "w5": 0, "read": 0, "out": 0}
+            (projects / "p/s.jsonl").write_text(
+                _claude_line(MIDWEEK_NOW - 5, "r-a", str(lanes["proj-a"]), **call)
+                + _claude_line(MIDWEEK_NOW - 100, "r-b1", str(lanes["proj-b"]), **call)
+                + _claude_line(MIDWEEK_NOW - 5, "r-b2", str(lanes["proj-b"]), **call))
+            os.utime(projects / "p/s.jsonl", (MIDWEEK_NOW, MIDWEEK_NOW))
+            host = root / "host.json"
+            host.write_text(json.dumps({"records": [
+                {"repo": r, "main": str(mains[r]), "lanes": {"fast": {"worktree": str(lanes[r])}}} for r in mains]}))
+            rate = {n: {"gemini-4-neon": {"input": n, "output": n, "cacheRead": n}} for n in (3, 5, 7)}
+            was = [{"until": limit.iso(MIDWEEK_NOW - 50), "prices": rate[3]}]
+            (run / "conveyor.json").write_text(json.dumps({"records": [
+                {"repo": "proj-a", "snap": {"prices": {"overrides": rate[7], "machine": rate[5], "machineWas": was}}},
+                {"repo": "proj-b", "snap": {"prices": {"overrides": rate[5], "was": was}}}]}))
+            script = Path(__file__).parents[1] / "dashboard_limit.sh"
+            prices = subprocess.run(["bash", "-c", '. "$1" && limit_prices', "_", str(script)], check=True, text=True,
+                                    capture_output=True, env={**os.environ, "RUN": str(run)}).stdout
+            env = {"HOME": str(root / "home"), "PP_HOST": str(host), "PP_PRICES": prices, "CONVEYOR_SCRATCH": str(root),
+                   "CONVEYOR_CODEX_REVIEW_HOME": str(root / "no-review"), "ANTIGRAVITY_APP_DATA_DIR": "",
+                   "XDG_DATA_HOME": str(root / "share"), "XDG_STATE_HOME": str(root / "state")}
+            buf = io.StringIO()
+            # using(): the saved prices do not reach the next test.
+            with mock.patch.dict(os.environ, env), mock.patch.object(limit._requests, "antigravity", return_value=None), \
+                    limit._pricing.using(limit._pricing.tables_of({})), redirect_stdout(buf):
+                limit.main(["", "build", "missing", str(root / "usage"), str(MIDWEEK_NOW), str(cache), str(projects),
+                            str(root / "sessions"), str(mains["proj-a"])])
+            out = json.loads(buf.getvalue())
+            self.assertEqual({r: out["outsideByRepo"][r]["today"]["Lanes"]["usd"] for r in mains}, {"proj-a": 7.0, "proj-b": 8.0})
+            self.assertEqual(out["outside"]["Lanes"]["usd"], 15.0)
+            self.assertEqual(out["machineToday"]["spentUsd"], 13.0)
+
+    def test_opencode_lane_call_counts_at_the_projects_price_over_the_reported_cost(self):
+        # Bug it catches: the $2 OpenCode reported for a lane's call counted in the project's daily spend in place of the
+        # $7 its pack sets. A call before the price was set, and one of a model with no price, keep the reported cost.
+        # Also: a call of an alias of Gemini 4 Carbon, its cost reported or not, counted at the $2 of before December 1,
+        # 2026 in place of $4.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            main, lane, db_path = root / "proj-a", root / "lane", root / "share/opencode/opencode.db"
+            for d in (main, lane, db_path.parent):
+                d.mkdir(parents=True)
+            with contextlib.closing(sqlite3.connect(db_path)) as db:
+                db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT)")
+                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, time_updated INT, data TEXT)")
+                db.execute("INSERT INTO session_v2 VALUES (?,?,?)", ("s1", None, str(lane)))
+                for mid, ago, model, cost in (("new", 5, "custom", 2), ("old", 100, "custom", 0.25), ("other", 5, "free", 0.5),
+                                              ("dated", 5, "carbon", 1), ("dated0", 5, "carbon", 0)):
+                    at = (MIDWEEK_NOW - ago) * 1000
+                    db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", (mid, "s1", at, at, json.dumps({
+                        "tokens": {"input": 1_000_000, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+                        "cost": cost, "model": {"providerID": "acme", "id": model}})))
+                db.commit()
+            host = {"records": [{"repo": "proj-a", "main": str(main), "lanes": {"fast": {"worktree": str(lane)}}}]}
+            own = {"opencode:acme/custom": {"input": 7, "output": 7, "cacheRead": 7},
+                   "gemini-4-carbon": {"aliases": ["opencode:acme/carbon"]},
+                   "": {"was": [{"until": limit.iso(MIDWEEK_NOW - 50), "prices": {"opencode:acme/custom": None}}]}}
+            out = _build_at_prices(root, host, {"machine": {}, "projects": {"proj-a": own}}, main)
+            self.assertEqual(out["outsideLimit"]["proj-a"]["usd"]["Lanes"], 15.75)
+
+    def _ssh_today(self, host, projects, *remotes):
+        """Today's dollars of 1M input tokens run in the clone of the first of remotes (each cloned into one folder), the
+        build machine over SSH: $3 at the machine's price. projects: {project: its pack's price}."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clones, logs = [root / f"code/c{i}" for i in range(len(remotes))], root / "home/.claude/projects/p"
+            logs.mkdir(parents=True)
+            for clone, remote in zip(clones, remotes):
+                (clone / ".conveyor").mkdir(parents=True)
+                (clone / ".conveyor/project.json").write_text("{}")
+                for args in (["init", "-q"], ["remote", "add", "origin", f"https://github.com/{remote}.git"]):
+                    subprocess.run(["git", "-C", str(clone), *args], check=True)
+            (logs / "s.jsonl").write_text(
+                _claude_line(MIDWEEK_NOW - 5, "r1", str(clones[0]), model="gemini-4-neon", inp=1_000_000, w5=0, read=0, out=0))
+            os.utime(logs / "s.jsonl", (MIDWEEK_NOW, MIDWEEK_NOW))
+
+            def rate(n):
+                return {"gemini-4-neon": {"input": n, "output": n, "cacheRead": n}}
+            out = _build_at_prices(root, {"host": "build", "ssh": "build.example.com", "local": False, **host},
+                                   {"machine": rate(3), "projects": {r: rate(n) for r, n in projects.items()}}, clones[0])
+            return out["today"]["spentUsd"]
+
+    def test_today_counts_a_local_clone_of_an_ssh_project_at_the_projects_price(self):
+        # Bug it catches: with the build machine over SSH, the Board's checkout is a clone at a path no record has, so
+        # Today counted it at the machine's $3 in place of its project's $7.
+        recs = [{"repo": r, "main": f"/srv/none/{r}"} for r in ("proj-b", "proj-a")]
+        self.assertEqual(self._ssh_today({"records": recs}, {"proj-b": 5, "proj-a": 7}, "example/proj-a"), 7.0)
+
+    def test_today_takes_no_projects_price_when_clones_of_two_repositories_have_its_name(self):
+        # Bug it catches: a clone of org1/alpha counted at the $7 of the record alpha, which can be org2/alpha.
+        recs = [{"repo": "alpha", "main": "/srv/none/alpha"}]
+        self.assertEqual(self._ssh_today({"records": recs}, {"alpha": 7}, "org1/alpha", "org2/alpha"), 3.0)
+
+    def test_today_counts_at_the_sole_projects_price_with_no_records(self):
+        # Bug it catches: a clone whose repository is named project, the name of the one project of a host file with no
+        # records, counted at the machine's $3 in place of its pack's $7.
+        self.assertEqual(self._ssh_today({"main": "/srv/none/project"}, {"project": 7}, "example/project"), 7.0)
+
+    def test_outside_models_are_those_the_lanes_ran(self):
+        # Bug it catches: the alert of a model with no price asked for a price of no model (<synthetic>, an agy call that
+        # names none), or for one named with its speed, which no price in the list can answer.
+        with tempfile.TemporaryDirectory() as tmp:
+            lane = Path(tmp) / "lane"
+            lane.mkdir()
+            host = {"records": [{"repo": "p", "main": str(Path(tmp) / "p"), "lanes": {"fast": {"worktree": str(lane)}}}]}
+            names = ["new-x:fast", "new-y" + limit.UNKNOWN_TIER, "<synthetic>", "unknown Antigravity model", "claude-opus-5-5"]
+            rows = [[MIDWEEK_NOW - 10, m, 0, 0, 0, 0, 5] for m in names]
+            ran = {}
+            limit.outside_totals([(rows, [(str(lane), "s1")] * len(rows))], host, str(Path(tmp) / "p"), MIDWEEK_NOW - 60, MIDWEEK_NOW - 60,
+                                 MIDWEEK_NOW, {}, models_out=ran)
+            self.assertEqual(ran, {"p": ["claude-opus-5-5", "new-x", "new-y"]})
 
     def test_outside_limit_separates_local_and_remote_foreman_ledgers_and_skips_lost_reads(self):
         # Bug it catches (#4639): including local Foreman ledgers on a 1-machine setup double-counts them,

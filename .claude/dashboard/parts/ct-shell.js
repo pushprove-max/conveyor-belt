@@ -498,8 +498,9 @@
     app.setText(byId('page-area'), cur.dest.toUpperCase());
     app.setHidden(pick, !s);
     app.setHidden(label, Boolean(s));
-    // Rules shows one project, so with one project on the Board its name is the scope.
-    const repos = app.repoNames(), only = repos.length === 1 && ids.length === 1 && ids[0] === 'rules' ? repos[0] : null;
+    // Rules and Trim Tests show one project, so with one project on the Board its name is the scope.
+    const repos = app.repoNames(), one = ids.length === 1 && (ids[0] === 'rules' || (cur.dest === 'tests' && activeSub() === 'trim'));
+    const only = repos.length === 1 && one ? repos[0] : null;
     app.setText(s ? pick : label, s ? s.now : app.projectOnly() || only || 'All projects');
     if (!keyed(pop, [cur.dest, cur.sub, s])) return;
     if (OV.shows(pop)) OV.close(true);

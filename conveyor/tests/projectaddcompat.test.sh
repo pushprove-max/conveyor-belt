@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Tests for `conveyor.sh project add|retry` on a machine whose service or Board runs an older Conveyor commit than the
-# new project's, and for the lines a job keeps for the wizard's last page (t_projectaddtodo). The checks of an installed
-# older service are t_projectaddoldmachine (projectadd.test.sh).
+# new project's, and for the lines a job keeps for the wizard's last page (t_projectaddtodo).
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/projectadd.sh"

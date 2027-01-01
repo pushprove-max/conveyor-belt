@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 
 import dashboard_limit_usage as _limit_usage
 import dashboard_server_auth as _auth
@@ -59,6 +60,36 @@ class BuildHostSilent(_auth.Refused):
 
     def __init__(self, why):
         super().__init__(NO_ADDRESS + why)
+
+
+class CheckoutUnconfirmed(_auth.Refused):
+    """The build host gave no answer and the Board has no saved address. An older Board did not save each address that it
+    verified, and nothing on this machine tells its copy from the user's clone of a fork. So the user says whether the
+    checkout is the project's. New terminal sends the header's value back as the start's confirmedCheckout."""
+    reason = 'invalid-repo'
+
+    def __init__(self, silent, checkout, identity):
+        super().__init__(f'{silent}. The Board has no saved address for this project. The checkout in {checkout} has the '
+                         f"address {'/'.join(identity)}. If that is this project's repository, select Start in this "
+                         'checkout in New terminal.')
+        self.headers = {'X-Confirm-Checkout': _checkout_key(checkout, identity)}
+
+
+def _checkout_key(checkout, identity):
+    """The folder and the repository of a checkout as one header value: what the user confirms."""
+    return urllib.parse.quote(os.fsencode(f'{"/".join(identity or ())} {checkout}'))
+
+
+def require_confirmed(checkout, identity, confirmed):
+    """Refuse a start that the user confirmed for another checkout than this one. confirmed is None for a start with no
+    confirmation, and checkout is None when this machine has none."""
+    if confirmed is None or (checkout and _checkout_key(checkout, identity) == confirmed):
+        return
+    now = f"The project's address is now {'/'.join(identity)}. " if identity else ''
+    raise _term_grants._term_refuse(
+        f"The checkout that you confirmed is not the project's checkout now, so no Foreman started. {now}To start in the "
+        "project's own checkout, select Start terminal in New terminal. If this machine has none, the Board makes a copy.",
+        409, 'invalid-repo')
 
 
 def _run_git(args, url):
@@ -542,11 +573,16 @@ def save_project_identities(meta):
         list(pool.map(save, meta['recordsMap']))
 
 
-def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude', silent=None):
+def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude', silent=None,
+                            confirmed=None):
     """Return (checkout, remote identity) for repo when the build host is another machine.
 
     silent is the BuildHostSilent of a call before this one. The checkout is then the one that has the identity saved for
-    repo, with no ssh and no new copy, and with none the same fault is raised. The caller tells the user.
+    repo, with no ssh and no new copy. With none saved it is the one found by the project's name, which the user must
+    confirm (CheckoutUnconfirmed). With no such checkout the same fault is raised. The caller tells the user.
+
+    confirmed is the _checkout_key() that the user confirmed. Such a start uses that checkout or none, and makes no copy,
+    also when the build host answers again or its address was saved since the question.
 
     cli is the CLI that a copy is for. A fault with the trust that Claude Code has stops only a start of Claude Code.
 
@@ -558,19 +594,23 @@ def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude
     main = meta['recordsMap'][repo]
     board = _control.board_main()
     saved = lc.cached_identity(meta['target'], repo, main)
-    if silent and saved is None:
-        raise silent
-    expected, url, why = (saved, '', '') if silent else _term_foreman._term_expected_remote(main, meta['target'])
-    if expected is None:
-        text = why if copy or wizard else f'could not verify git remote identity for {repo}'
-        raise refuse(text, 409, 'invalid-repo')
 
-    def find(identity=expected):
+    def find(identity):
         return lc.local_checkout(repo, _term_foreman._term_host_records(meta), meta['raw'],
                                  fallback_main=board, expected=identity)
 
+    if silent:
+        named = None if saved else find(None)
+        expected, url, why = saved or (named and lc.checkout_remote(named)), '', ''
+        if not expected:
+            raise silent
+    else:
+        expected, url, why = _term_foreman._term_expected_remote(main, meta['target'])
+    if expected is None:
+        text = why if copy or wizard else f'could not verify git remote identity for {repo}'
+        raise refuse(text, 409, 'invalid-repo')
     if not copy:
-        real = find()
+        real = find(expected)
         if real is None:
             raise refuse(
                 f'no verified local checkout for {repo} matches remote {expected[0]}/{expected[1]}/{expected[2]}',
@@ -579,10 +619,13 @@ def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude
         return real, expected
     # A copy is in its place before Claude Code trusts it, so each start waits here until both are done.
     with _COPY_LOCKS.setdefault(repo, threading.Lock()):
-        real = find()
+        real = find(expected)
+        if silent and real is None:
+            raise silent
+        if silent and not saved and _checkout_key(real, expected) != confirmed:
+            raise CheckoutUnconfirmed(silent, real, expected)
+        require_confirmed(real, expected, confirmed)
         if real is None:
-            if silent:
-                raise silent
             real = _copy_project(repo, url, expected, board)
         try:
             take_trust_back(real)  # also for a folder that replaced the copy, which has no mark below
@@ -596,8 +639,8 @@ def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude
             print(f'dashboard: {real}: {e}', file=sys.stderr, flush=True)  # the next start of Claude Code gives it
     # GET /api/terms and the Foreman's own launcher look without ssh, by the repository's name. Where that misses this
     # checkout (the project has another name, or a fork is beside it), the saved identity finds it. So does a start while
-    # the build host gives no answer.
-    if saved != expected:
+    # the build host gives no answer. Only an address from the build host is saved, never one that the user confirmed.
+    if not silent and saved != expected:
         _save_identity(repo, meta, expected)
     return real, expected
 

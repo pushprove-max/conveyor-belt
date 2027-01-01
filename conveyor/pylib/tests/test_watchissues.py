@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 
+from pylib import watchissues
 from pylib.tests import snapfix
 from pylib.watchissues import IssuesNow
 
@@ -167,7 +168,8 @@ class TestIssuesNow(unittest.TestCase):
         self.write_issues([issue(7)])
         self.tracker.note_snapshot(snapshot(holding=[7]))
 
-        for bad in ('{not json', '[]', {'held': 'not-a-list'}, {'held': [True, '1', 7]}, {'now': [1, 2, 3, 4]}):
+        over = list(range(1, watchissues._ctl_facts()['nowmax'] + 2))  # one more than NOWMAX (lib/control.sh)
+        for bad in ('{not json', '[]', {'held': 'not-a-list'}, {'held': [True, '1', 7]}, {'now': over}):
             self.write_control(bad)
             self.assertIsNone(self.tracker.changed(), f'expected invalid control {bad!r} to be refused')
 

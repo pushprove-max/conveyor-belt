@@ -877,6 +877,24 @@ test('Model prices seat tiles sharing a model keep feedback on the clicked seat'
   assert.equal(tile('builder').querySelector('.af-why'), null, 'Builder tile stays clean on Reviewer refusal');
 });
 
+// Bug it catches: a price that another project's pack sets was not named on the page, or its button posted to the project
+// in the header.
+test('Model prices names the project whose pack sets a price, and its button posts to that project', async () => {
+  const w = v2({ query: '?tab=rules&view=prices&repo=sample' });
+  deliver(w, twoRules((r) => {
+    const own = { input: 7, output: 9, cacheRead: 1 };
+    r.modelSettings = { builder: { cli: 'claude', model: 'custom-model' } };
+    r.prices = { builtIn: [], aliases: {}, names: {}, seen: [], missing: [], repo: 'sample',
+      overrides: { 'custom-model': { input: 1, output: 2, cacheRead: 0.1, provider: 'other' } }, packs: { widgetshop: { 'custom-model': own } } };
+  }));
+  const tile = pricesP(w).querySelector('[data-seat="builder"]');
+  assert.match(tile.querySelector('.rules-price-pack').textContent, /Set in widgetshop: \$7 in · \$9 out/);
+  assert.equal(act(tile, 'price-machine').textContent, "Use the machine's price");
+  act(tile, 'price-machine').click();
+  await settle();
+  assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'prices', args: ['machine', 'custom-model', 'from', '{"input":7,"output":9,"cacheRead":1}'], repo: 'widgetshop' }]);
+});
+
 // Bug it catches (E6): price-remove, price-fast-remove, price-unalias, price-oc-unalias, price-oc-back, and lanes-add
 // fell back to Saving/Saved instead of action-specific verbs.
 test('Rules price removal, reset and lane add buttons use action-specific ACT_FEEDBACK verbs', async () => {

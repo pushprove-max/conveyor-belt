@@ -23,8 +23,9 @@ note takes card (ID), ask (true only while waiting for the owner's answer), answ
 question), options.
 You get each blocked card first. Look at each one at once. Fix what the owner's standing yes allows, else note it with ask
 true and options: does (what the card does), wrong (what is wrong), answers (2-4 objects with label, does, step,
-instruction, recommended). One answer is recommended. step is retry, fresh, land, stop or foreman. retry and fresh
-need an instruction that names what removes the block. A plain retry is no answer. Name the card's ID in the text: a
+instruction, adds, recommended). One answer is recommended. step is retry, fresh, land, stop or foreman. retry and fresh
+need an instruction that names what removes the block. adds says what the instruction puts on the card: limit,
+requirement, or null for neither and for no instruction. A plain retry is no answer. Name the card's ID in the text: a
 text that another card's question has is refused. Then ask the same question with the same labels. The owner's answer goes
 to the card at once, and the engine runs the step of the first answer. The pick says taken, or notTaken with the reason.
 When the question was answered already, do nothing else on it. When the host did not answer, send a note with answer true

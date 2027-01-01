@@ -31,6 +31,28 @@
     return state.remoteBuildHost && sameContext && prev && !list.includes(prev) ? [...list, prev] : list;
   }
 
+  // With the build host silent and no saved address, the server refuses a Foreman's start and names the checkout that is
+  // here. The next start sends that checkout back: the user confirms it with the button's new name. state.newConfirm is
+  // {repo, checkout}, and null when the dialog opens, its project or session changes, or the server refuses for another
+  // reason.
+  function startLabel(state, repo) {
+    return !state.newKind && state.newConfirm?.repo === repo ? 'Start in this checkout' : 'Start terminal';
+  }
+
+  function confirmFields(state, payload) {
+    const ask = state.newConfirm;
+    return payload.kind === 'foreman' && ask?.repo === payload.repo ? { confirmedCheckout: ask.checkout } : {};
+  }
+
+  function startFailed(ctx, err, repo) {
+    const { els, state, actions } = ctx;
+    const reason = err?.message || 'Could not start terminal.';
+    state.newConfirm = err?.confirmCheckout ? { repo, checkout: err.confirmCheckout } : null;
+    els.newSubmit.textContent = startLabel(state, els.newProject.value);
+    actions.setErr(els.newError, reason);
+    if (state.openModal !== els.modalNew) actions.showNotice(reason);
+  }
+
   function modelFault(state, cli) {
     const faults = state.modelFaults || {};
     return Object.prototype.hasOwnProperty.call(faults, cli) ? faults[cli] : '';
@@ -277,6 +299,9 @@
     parseRemoteFields,
     needsCopy,
     keepChoice,
+    startLabel,
+    confirmFields,
+    startFailed,
     offersDefault,
     modelNote,
     refreshModels,

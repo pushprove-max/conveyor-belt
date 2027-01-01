@@ -2552,7 +2552,7 @@ test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (m
     await settle();
     bubbles = [...doc.querySelectorAll('.chat-ububble')];
     assert.equal(bubbles.length, 2, 'real u1 must replace pending bubble with never two');
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0);
     assert.equal(bubbles[1].closest('.ct-u').dataset.evId, 'u1');
 
     // E1: Sending "ok" twice before either reaches the transcript must keep the second pending bubble
@@ -2572,7 +2572,7 @@ test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (m
       input.value = 'ok';
       input.dispatchEvent(new w.Event('input', { bubbles: true }));
       doc.querySelector('.chat-submit-btn').click();
-      assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 2, 'both identical pending sends must appear');
+      assert.equal(doc.querySelectorAll('[data-pending-id]').length, 2, 'both identical pending sends must appear');
 
       pendingResolvers[0](jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' }));
       await settle();
@@ -2586,13 +2586,13 @@ test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (m
       timers.flush(500);
       await settle();
       await settle();
-      assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'second pending send must remain after first matches u2');
+      assert.equal(doc.querySelectorAll('[data-pending-id]').length, 1, 'second pending send must remain after first matches u2');
 
       // Poll 2 delivers empty events: u2 must not be reused for the second pending send.
       timers.flush(500);
       await settle();
       await settle();
-      assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'second pending send must not reuse already-consumed u2');
+      assert.equal(doc.querySelectorAll('[data-pending-id]').length, 1, 'second pending send must not reuse already-consumed u2');
       const midTimer = [...timers.timers].reverse().find((t) => !t.cleared && !t.ran);
       assert.equal(midTimer.ms, 500, 'fast polling must stay active while second pending send awaits u3');
 
@@ -2601,7 +2601,7 @@ test('Send shows a dimmed bubble before the server replies, polls every 0.5 s (m
       timers.flush(500);
       await settle();
       await settle();
-      assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'u3 must replace the second pending bubble');
+      assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0, 'u3 must replace the second pending bubble');
       assert.equal(doc.querySelectorAll('.chat-ububble').length, 4, 'transcript must show u0, u1, u2, u3 with no duplicates');
     } finally {
       w.fetch = origFetch;
@@ -2687,7 +2687,7 @@ test('failed Send removes the pending bubble, restores text before new draft and
     rejectSend(new Error('pane disappeared'));
     await settle();
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'failed send must remove pending bubble');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0, 'failed send must remove pending bubble');
     assert.equal(input.value, 'First failed\nTyped next', 'failed text must precede newly typed text on its own line');
     assert.equal(doc.querySelectorAll('.chat-pill').length, 1, 'failed attachment pill must return');
     assert.match(doc.querySelector('.chat-comp-err').textContent, /pane disappeared/);
@@ -2696,6 +2696,233 @@ test('failed Send removes the pending bubble, restores text before new draft and
     page.close();
   }
 });
+
+// A Chat page with one idle session. answers: what each /chat/send gives, in order. say() puts events in the next poll.
+async function bootSendPage(id, answers) {
+  const sent = [];
+  let events = [];
+  let paneId = '%1';
+  let timers;
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeInteractiveChatRouter({
+      sessions: [sessionRow({ id, cli: 'antigravity', label: id, agentState: 'idle' })],
+      chatReplies: [() => {
+        const out = events;
+        events = [];
+        return jsonResp({ source: 'antigravity', paneId, cursor: 'c1', reset: false, events: out });
+      }],
+      onSend: (_url, body) => {
+        sent.push(body);
+        return jsonResp({ ok: true, cancelled: false, paneId: '%1', ...answers.shift() });
+      },
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  const { w, doc, sockets, adapters } = page;
+  const pause = async () => { await settle(); await settle(); };
+  doc.querySelector(`#srail-list .sitem[data-session-id="${id}"]`).click();
+  await pause();
+  sockets[0].open();
+  return {
+    page,
+    doc,
+    sent,
+    adapters,
+    timers,
+    pause,
+    note: () => doc.querySelector('.chat-send-note'),
+    buttons: () => [...doc.querySelectorAll('.chat-send-note button')].map((b) => b.textContent),
+    queued: () => [...doc.querySelectorAll('.chat-queue-text')].map((el) => el.textContent),
+    send: async (text) => {
+      const input = doc.querySelector('.chat-input');
+      input.value = text;
+      input.dispatchEvent(new w.Event('input', { bubbles: true }));
+      doc.querySelector('.chat-submit-btn').click();
+      await pause();
+    },
+    say: async (...next) => {
+      events = next;
+      timers.flush(5000);
+      await pause();
+    },
+    // The next poll finds another pane in the session.
+    replacePane: async (id2) => {
+      paneId = id2;
+      timers.flush(5000);
+      await pause();
+    },
+  };
+}
+
+const BOX_ID = 'a'.repeat(64);
+const STILL_IN_BOX = { submitted: false, reason: 'still-in-box', boxId: BOX_ID };
+
+// Bug it catches (#4760): Chat showed a message as sent while its text was still in the terminal's input box. Also: a
+// second paste of the text, its return to the text box, and a later message pasted onto the text in the terminal.
+test('a message still in the terminal input box shows Not sent; Send again sends Enter alone; the queue waits for it', async () => {
+  const p = await bootSendPage('ct-stuck', [STILL_IN_BOX, STILL_IN_BOX, { submitted: true, confirmed: true }, { submitted: true, confirmed: true }]);
+  try {
+    const { doc, sent } = p;
+    await p.send('yes');
+    assert.equal(p.note().textContent, 'Not sent: the text is still in the terminal\'s input box.Send againOpen terminal');
+    assert.equal(p.note().classList.contains('bad'), true);
+    assert.deepEqual(p.buttons(), ['Send again', 'Open terminal']);
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'the bubble stays, and does not look sent');
+    assert.equal(doc.querySelector('.chat-input').value, '', 'the text does not go back in the text box');
+    assert.equal(doc.querySelector('.chat-comp-err').hidden, true);
+
+    await p.send('next');
+    assert.deepEqual(p.queued(), ['Queued: next']);
+    assert.equal(doc.querySelector('.chat-queue-send').disabled, true, 'Send now would paste onto the text in the terminal');
+    assert.equal(sent.length, 1);
+
+    // Send again names the pane and the box that hold the text, also when the session shows another pane now.
+    await p.replacePane('%2');
+    doc.querySelector('.chat-send-again').click();
+    await p.pause();
+    assert.deepEqual(sent[1], { text: 'yes', attachments: [], paneId: '%1', boxId: BOX_ID });
+    assert.deepEqual(p.buttons(), ['Send again', 'Open terminal'], 'still in the box: the line comes back');
+    await p.replacePane('%1');
+
+    doc.querySelector('.chat-send-again').click();
+    await p.pause();
+    assert.equal(p.note(), null);
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 1);
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'a confirmed message looks normal');
+    assert.equal(sent.length, 3, 'the queue waits for the turn of the message before it');
+
+    await p.say({ id: 'u1', kind: 'user', rev: 1, text: 'yes' });
+    assert.equal(doc.querySelectorAll('.chat-ububble').length, 1, 'the text is in the conversation one time');
+    p.adapters[0].emitProgramStatus({ state: 'working' });
+    p.adapters[0].emitProgramStatus({ state: 'done' });
+    await p.pause();
+    assert.deepEqual(sent[3], { text: 'next', attachments: [], paneId: '%1' });
+  } finally {
+    p.page.close();
+  }
+});
+
+// Bug it catches (follow-up of #4760): after a new terminal width, Send again pressed nothing and did not say what to
+// check, or the next one named the old box and was refused again.
+test('Send again at a new width asks to check the line breaks, and the next one names the box as it shows now', async () => {
+  const nowId = 'b'.repeat(64);
+  const p = await bootSendPage('ct-unsure', [
+    STILL_IN_BOX, { ...STILL_IN_BOX, boxId: nowId, unsure: true }, { submitted: true, confirmed: true }]);
+  try {
+    await p.send('yes');
+    p.doc.querySelector('.chat-send-again').click();
+    await p.pause();
+    assert.match(p.note().textContent, /^Not sent: the terminal width changed\. Check the line breaks/);
+    p.doc.querySelector('.chat-send-again').click();
+    await p.pause();
+    assert.equal(p.sent[2].boxId, nowId);
+  } finally {
+    p.page.close();
+  }
+});
+
+// Bug it catches (#4760): the line stays after the owner pressed Enter in the terminal, or Open terminal does nothing.
+test('the Not sent line goes away when the message comes in the transcript, and Open terminal shows the terminal', async () => {
+  const p = await bootSendPage('ct-term-enter', [STILL_IN_BOX]);
+  try {
+    // The second message is sent before the server answers the first: it goes in the queue, not in the terminal.
+    await Promise.all([p.send('yes'), p.send('next')]);
+    assert.deepEqual([p.sent.length, p.queued()], [1, ['Queued: next']]);
+    p.doc.querySelector('.chat-send-term').click();
+    await p.pause();
+    assert.equal(p.doc.querySelector('.pane-chat').hidden, true);
+    p.doc.querySelector('#mobile-view-toggle button[data-view-mode="chat"]').click();
+    await p.pause();
+    assert.ok(p.note(), 'still not sent');
+    await p.say({ id: 'u1', kind: 'user', rev: 1, text: 'yes' });
+    assert.equal(p.note(), null);
+    assert.equal(p.doc.querySelectorAll('.chat-ububble').length, 1);
+    assert.equal(p.sent.length, 1);
+  } finally {
+    p.page.close();
+  }
+});
+
+// Bug it catches (#4760): a send that the server could not check looks sent for good, or warns while the CLI works.
+test('an unconfirmed message shows Not confirmed after 10 s while the CLI does not work, and holds the queue', async () => {
+  const p = await bootSendPage('ct-unconf', [{ submitted: true, confirmed: false }]);
+  try {
+    const { doc } = p;
+    await p.send('yes');
+    assert.equal(p.note(), null, 'no line before 10 s');
+    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'an unconfirmed message does not look sent');
+    await p.send('next');
+    p.adapters[0].emitProgramStatus({ state: 'working' });
+    for (const t of p.timers.timers) if (!t.cleared && !t.ran && t.ms === 10000) { t.ran = true; t.fn(); }
+    await p.pause();
+    assert.equal(p.note(), null, 'no line while the CLI works');
+  } finally {
+    p.page.close();
+  }
+
+  const idle = await bootSendPage('ct-unconf2', [{ submitted: true, confirmed: false }]);
+  try {
+    await idle.send('yes');
+    await idle.send('next');
+    assert.equal(idle.doc.querySelector('.chat-queue-send').disabled, true);
+    for (const t of idle.timers.timers) if (!t.cleared && !t.ran && t.ms === 10000) { t.ran = true; t.fn(); }
+    await idle.pause();
+    assert.equal(idle.note().textContent, 'Not confirmed: look at the terminal.Open terminal');
+    assert.deepEqual([idle.sent.length, idle.queued()], [1, ['Queued: next']], 'the queue waits for the confirmation');
+    assert.equal(idle.doc.querySelector('.chat-queue-send').disabled, true, 'Send now would paste onto the text in the terminal');
+
+    // The owner put another text in the terminal and sent it. The end of its turn says nothing about this message.
+    idle.adapters[0].emitProgramStatus({ state: 'working' });
+    await idle.say({ id: 'u1', kind: 'user', rev: 1, text: 'something else' });
+    idle.adapters[0].emitProgramStatus({ state: 'done' });
+    await idle.say();
+    await idle.say();
+    assert.ok(idle.note(), 'the message is not in the transcript, so its line stays');
+    assert.deepEqual([idle.sent.length, idle.queued()], [1, ['Queued: next']]);
+
+    await idle.say({ id: 'u2', kind: 'user', rev: 1, text: 'yes' });
+    assert.equal(idle.note(), null);
+  } finally {
+    idle.page.close();
+  }
+});
+
+// Bug it catches (#4760): another message in the transcript, also one that ends with the command, removed a slash command
+// that the CLI did not take, and the queue went on.
+for (const [name, answer, button] of [
+  ['unconfirmed', { submitted: true, confirmed: false }, 'Open terminal'],
+  ['stuck', STILL_IN_BOX, 'Send again'],
+]) {
+  test(`another message in the transcript does not clear a slash command that is ${name}`, async () => {
+    const p = await bootSendPage(`ct-cmd-${name}`, [answer]);
+    try {
+      await p.send('/model opus');
+      await p.send('next');
+      for (const t of p.timers.timers) if (!t.cleared && !t.ran && t.ms === 10000) { t.ran = true; t.fn(); }
+      await p.pause();
+      assert.equal(p.buttons()[0], button);
+
+      // The owner put another text in the terminal in place of the command, and sent it.
+      p.adapters[0].emitProgramStatus({ state: 'working' });
+      await p.say({ id: 'u0', kind: 'user', rev: 1, text: 'something else' });
+      await p.say({ id: 'u1', kind: 'user', rev: 1, text: 'Explain /model opus' });
+      p.adapters[0].emitProgramStatus({ state: 'done' });
+      await p.say();
+      assert.equal(p.buttons()[0], button, 'the command is not in the transcript, so its line stays');
+      assert.deepEqual([p.sent.length, p.queued()], [1, ['Queued: next']]);
+
+      await p.say({ id: 'u2', kind: 'user', rev: 1, text: '/model opus' });
+      assert.equal(p.note(), null);
+    } finally {
+      p.page.close();
+    }
+  });
+}
 
 // Bug it catches (#4567 D3): queue accepted only one item, skipped past an editing row,
 // lost order on failed Send now, or jumped ahead of waiting messages when idle.
@@ -3042,7 +3269,7 @@ test('prefixed user event with picture replaces pending bubble, respects knownUs
     doc.querySelector('.chat-submit-btn').click();
     await settle();
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'prior u0 logged before send must not match');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 1, 'prior u0 logged before send must not match');
 
     // New user event with prefix + picture replaces the pending bubble and keeps the full prefixed text.
     emitNext = [{
@@ -3058,7 +3285,7 @@ test('prefixed user event with picture replaces pending bubble, respects knownUs
     doc.dispatchEvent(new w.Event('visibilitychange'));
     await settle();
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'prefixed user event must clear pending bubble');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0, 'prefixed user event must clear pending bubble');
     const bubbles = [...doc.querySelectorAll('.chat-ububble')];
     assert.equal(bubbles.length, 2, 'must leave u0 and one transcript bubble u1');
     assert.equal(bubbles[1].closest('.ct-u').dataset.evId, 'u1');
@@ -3179,11 +3406,11 @@ test('combined consecutive sends clear all matching pending bubbles without over
     }
     await settle();
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 2);
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 2);
 
     emitNext = [{ id: 'u1', kind: 'user', rev: 1, text: 'draft first\nsecond' }];
     await pollNow();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'combined event must clear both pending bubbles');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0, 'combined event must clear both pending bubbles');
     assert.equal(doc.querySelectorAll('.chat-ububble').length, 1);
 
     // Pure rule checks for 3-send combine with attachments, duplicate ok/ok, and knownUserIds boundary.
@@ -3310,22 +3537,22 @@ test('unmatched accepted bubble clears after next turn ends and post-turn poll r
     adapters[0].emitProgramStatus({ state: 'done' });
     await settle();
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'unaccepted send must not clear on turn end');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 1, 'unaccepted send must not clear on turn end');
 
     // Accept after that turn ended -> stays until the NEXT turn ends.
     resolveSend();
     await settle();
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'send accepted after turn end must stay while idle');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 1, 'send accepted after turn end must stay while idle');
 
     // Subcase B: next turn starts (still visible) then ends with no match -> clears after post-turn poll.
     adapters[0].emitProgramStatus({ state: 'working' });
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'accepted send must stay while turn is working');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 1, 'accepted send must stay while turn is working');
     adapters[0].emitProgramStatus({ state: 'done' });
     await settle();
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'unmatched accepted send must clear after next turn ends');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0, 'unmatched accepted send must clear after next turn ends');
 
     // Subcase C: matching event delivered in the post-turn poll replaces the pending bubble instead of dropping it.
     sendText('arrives-at-end');
@@ -3337,7 +3564,7 @@ test('unmatched accepted bubble clears after next turn ends and post-turn poll r
     adapters[0].emitProgramStatus({ state: 'done' });
     await settle();
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0);
     assert.equal(doc.querySelectorAll('.ct-u[data-ev-id="u1"]').length, 1, 'event delivered with turn end must reconcile');
 
     // Subcase D: turn end while a poll is already in flight waits for a fresh post-turn poll before clearing.
@@ -3361,12 +3588,12 @@ test('unmatched accepted bubble clears after next turn ends and post-turn poll r
     const resolvePostTurnPoll = resolvePoll;
     resolvePoll = null;
     assert.ok(resolvePostTurnPoll, 'post-turn poll must be in flight after stale poll finishes');
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'pending bubble must stay visible after stale poll finishes');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 1, 'pending bubble must stay visible after stale poll finishes');
     assert.equal(doc.querySelectorAll('.ct-u[data-ev-id="u2"]').length, 0, 'u2 must not appear before post-turn poll completes');
     resolvePostTurnPoll();
     await settle();
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0);
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0);
     assert.equal(doc.querySelectorAll('.ct-u[data-ev-id="u2"]').length, 1, 'must wait for post-turn poll before clearing');
 
     // Subcase E: unmatched accepted bubble clears even when a queued follow-up dispatches on the same turn ending.
@@ -3381,7 +3608,7 @@ test('unmatched accepted bubble clears after next turn ends and post-turn poll r
     adapters[0].emitProgramStatus({ state: 'done' });
     await settle();
     await settle();
-    const pendingBubbles = [...doc.querySelectorAll('.chat-ububble-pending')];
+    const pendingBubbles = [...doc.querySelectorAll('[data-pending-id]')];
     assert.equal(pendingBubbles.length, 1, 'ghost must clear while newly dispatched next-queued stays pending');
     assert.match(pendingBubbles[0].textContent, /next-queued/);
   } finally {
@@ -3551,7 +3778,7 @@ test('normalized multiline Claude transcript replaces matching pending sent bubb
     doc.querySelector('.chat-submit-btn').click();
     await settle();
     await settle();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'sent multiline message starts pending');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 1, 'sent multiline message starts pending');
 
     // Normalize a real Claude 2.1.358 <pasted_content> record through dashboard_server_term_chat_norm.py.
     const scriptsDir = path.join(HERE, '..');
@@ -3591,7 +3818,7 @@ test('normalized multiline Claude transcript replaces matching pending sent bubb
     await settle();
     await settle();
 
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'normalized multiline event must clear pending bubble');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0, 'normalized multiline event must clear pending bubble');
     const bubbles = [...doc.querySelectorAll('.chat-ububble')];
     assert.equal(bubbles.length, 1, 'must leave one transcript bubble');
     assert.equal(bubbles[0].closest('.ct-u').dataset.evId, 'p1:0');
@@ -3909,7 +4136,7 @@ test('temporary post-send working state ignores pre-send reports, yields to newe
     assert.equal(sent.length, 3, 'expiry must not falsely trigger auto-send of queued follow-up');
     await clock.advance(5000);
     assert.equal(sent.length, 3, 'stale idle poll after 10 s expiry must not falsely auto-send queued follow-up');
-    assert.ok(doc.querySelector('.chat-ububble-pending'), 'expiry must not clear unmatched pending bubble');
+    assert.ok(doc.querySelector('[data-pending-id]'), 'expiry must not clear unmatched pending bubble');
     doc.querySelector('.chat-queue-cancel').click();
     assert.equal(submitBtn.textContent, 'Send', 'button reverts to Send after expiry with empty queue');
   } finally {
@@ -4156,9 +4383,8 @@ test('Option A caches usage across empty incremental polls, omits meter when abs
     await settle();
     await settle();
 
-    // Absent usage omits context meter and falls back to CLI label when model is empty.
-    assert.equal(sbar.querySelector('.sbar-chat-model').textContent, 'Antigravity');
-    assert.equal(sbar.querySelector('.sbar-chat-effort').hidden, true);
+    // Absent usage omits context meter; with no known model or effort, that part is hidden.
+    assert.equal(sbar.querySelector('.sbar-chat-model-wrap').hidden, true);
     assert.equal(sbar.querySelector('.sbar-chat-mode').hidden, true);
     assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, true, 'meter must be omitted when usage is absent');
 
@@ -4233,6 +4459,65 @@ test('Option A caches usage across empty incremental polls, omits meter when abs
   }
 });
 
+// Bug it catches (#4761): the line read only the launch picks, so a default session had no model, a new answer's model did
+// not show, and an old effort stayed beside a model that has none.
+test('Chat status line shows the running model and effort, in full and short, with the launch picks before the first answer', async () => {
+  const session = sessionRow({ id: 'ct-run', cli: 'claude', model: 'claude-sonnet-5-6', effort: 'high', agentState: 'working', chatSupported: true });
+  const reply = (cursor, extra) => ({ source: 'claude', cursor, reset: false, events: [], ...extra });
+  let timers;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({
+      sessions: [session],
+      chatReplies: [
+        reply('c1'),
+        reply('c2', { model: 'claude-opus-5-6', effort: 'medium' }),
+        reply('c3'),
+        reply('c4', { model: 'claude-haiku-5-5' }),
+        reply('c5', { reset: true }),
+      ],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-run"]').click();
+    await settle();
+    await settle();
+    const wrap = doc.querySelector('#sbar .sbar-chat-model-wrap');
+    const textOf = (kind) => ['model', 'effort'].map((part) => wrap.querySelector(`.sbar-chat-${part}${kind}`).textContent).join('');
+    const firePoll = async () => {
+      const t = timers.timers.find((r) => !r.cleared && !r.ran && r.ms === 1500);
+      assert.ok(t, 'working poll timer must be scheduled');
+      t.ran = true;
+      t.fn();
+      await settle();
+      await settle();
+    };
+    const shows = (full, short, why) => {
+      assert.deepEqual([textOf(''), textOf('-short')], [full, short], why);
+      assert.deepEqual([wrap.title, wrap.getAttribute('aria-label')], [full, full], `${why}: tooltip and label`);
+      assert.equal(wrap.hidden, false, why);
+    };
+
+    shows('claude-sonnet-5-6 · high', 'Sonnet 5.6 · high', 'launch picks before the first answer');
+    await firePoll();
+    shows('claude-opus-5-6 · medium', 'Opus 5.6 · med', 'the running pair replaces the launch picks');
+    await firePoll();
+    shows('claude-opus-5-6 · medium', 'Opus 5.6 · med', 'a poll with no answer keeps the pair');
+    await firePoll();
+    shows('claude-haiku-5-5', 'Haiku 5.5', 'a model with no effort shows alone');
+    await firePoll();
+    shows('claude-sonnet-5-6 · high', 'Sonnet 5.6 · high', 'a reset with no answer goes back to the launch picks');
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches (#4630): wrong breakpoints hid effort/Live at 721-820px via global .hide-phone,
 // dropped .sbar-hide-phone/.sbar-hide-tablet from rendered Option A items, or pushed files over 1000 lines.
 // jsdom does not evaluate CSS media queries, so apply cssAt(width, sheet) in a <style> element and check computed display on rendered nodes.
@@ -4241,8 +4526,8 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
   const session = sessionRow({
     id: 'ct-resp',
     cli: 'claude',
-    model: 'Opus 5.6',
-    effort: 'high',
+    model: '',
+    effort: '',
     mode: 'read-only',
     agentState: 'working',
     agentNote: 'Checking layout',
@@ -4252,7 +4537,7 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
     width: 1280,
     fetchHandler: makeChatRouter({
       sessions: [session],
-      chatReplies: [{ source: 'claude', cursor: 'c1', reset: false, usage: { tokens: 76_000, limit: 200_000, pct: 38 }, events: [] }],
+      chatReplies: [{ source: 'claude', cursor: 'c1', reset: false, model: 'claude-opus-5-6', effort: 'medium', usage: { tokens: 76_000, limit: 200_000, pct: 38 }, events: [] }],
     }),
     setup: (w) => {
       loadLinksHelper(w);
@@ -4273,6 +4558,8 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
     const mode = sbar.querySelector('.sbar-chat-mode');
     const ctxDetail = sbar.querySelector('.sbar-chat-ctx-detail');
     const model = sbar.querySelector('.sbar-chat-model');
+    const modelShort = sbar.querySelector('.sbar-chat-model-short');
+    const effortShort = sbar.querySelector('.sbar-chat-effort-short');
     const ctx = sbar.querySelector('.sbar-chat-ctx');
     const ctxPct = sbar.querySelector('.sbar-chat-ctx-pct');
     const endBtn = doc.getElementById('btn-sbar-end');
@@ -4285,11 +4572,13 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
     };
 
     for (const width of [390, 660]) {
-      assert.equal(displayAt(width, effort), 'none', `${width}px must hide effort`);
+      assert.equal(displayAt(width, model), 'none', `${width}px must hide the full model`);
+      assert.equal(displayAt(width, effort), 'none', `${width}px must hide the full effort`);
       assert.equal(displayAt(width, sync), 'none', `${width}px must hide Live chip`);
       assert.equal(displayAt(width, mode), 'none', `${width}px must hide mode chip`);
       assert.equal(displayAt(width, ctxDetail), 'none', `${width}px must hide token totals`);
-      assert.notEqual(displayAt(width, model), 'none', `${width}px must keep model visible`);
+      assert.notEqual(displayAt(width, modelShort), 'none', `${width}px must show the short model`);
+      assert.notEqual(displayAt(width, effortShort), 'none', `${width}px must show the short effort`);
       assert.notEqual(displayAt(width, ctx), 'none', `${width}px must keep context meter visible`);
       assert.notEqual(displayAt(width, ctxPct), 'none', `${width}px must keep context percent visible`);
       assert.notEqual(displayAt(width, endBtn), 'none', `${width}px must keep End visible`);
@@ -4303,6 +4592,18 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
     for (const el of [effort, sync, mode, ctxDetail, model, ctx, ctxPct, endBtn]) {
       assert.notEqual(displayAt(1280, el), 'none', `1280px must show ${el.className || el.id}`);
     }
+    for (const el of [modelShort, effortShort]) assert.equal(displayAt(1280, el), 'none', `1280px must hide ${el.className}`);
+
+    // Bug (#4761): a touch screen under 500 px high hid the whole line at 390 px. An alert then lies over the line, not at
+    // the top of the page, and the phone's keyboard still hides the line.
+    style.textContent = cssAt(390, sheet.replaceAll('(pointer: coarse) and (max-height: 499px)', '(min-width: 0px)'));
+    const shown = (el) => w.getComputedStyle(el).display;
+    for (const el of [sbar, modelShort, effortShort, ctx]) assert.notEqual(shown(el), 'none', `390px short touch must show ${el.className}`);
+    const alertLine = w.getComputedStyle(doc.getElementById('sbar-alert'));
+    assert.deepEqual([w.getComputedStyle(sbar.parentElement).position, alertLine.top, alertLine.width], ['relative', '0px', 'auto']);
+    doc.getElementById('term-shell').classList.add('keyboard-open');
+    style.textContent = cssAt(390, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)').replaceAll('(max-height: 499px)', '(min-width: 0px)'));
+    assert.equal(shown(sbar), 'none', 'an open keyboard hides the line');
   } finally {
     page.close();
   }
@@ -4745,7 +5046,7 @@ test('Chat reconciles /clear and immediate follow-up on reset, expires /model at
       events: [{ id: 'u-new', kind: 'user', rev: 1, text: 'other question', ts: '2026-12-30T15:00:02.000Z' }],
     };
     await triggerPoll();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, '/clear must disappear on reset even while working');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0, '/clear must disappear on reset even while working');
     assert.match(doc.querySelector('.chat-stream').textContent, /other question/);
 
     // D2: /clear followed immediately by a second message sends directly (not queued), survives reset, then reconciles.
@@ -4756,10 +5057,10 @@ test('Chat reconciles /clear and immediate follow-up on reset, expires /model at
     assert.equal(doc.querySelector('.chat-submit-btn').textContent, 'Send', 'slash command must not block immediate follow-up send');
     await sendText('follow up after clear');
     assert.equal(doc.querySelectorAll('.chat-queue-row').length, 0);
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 2);
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 2);
     nextPoll = { source: 'antigravity', paneId: '%1', cursor: 'c3', reset: true, events: [] };
     await triggerPoll();
-    const afterResetPending = [...doc.querySelectorAll('.chat-ububble-pending')];
+    const afterResetPending = [...doc.querySelectorAll('[data-pending-id]')];
     assert.equal(afterResetPending.length, 1, 'only follow-up should stay pending after reset');
     assert.match(afterResetPending[0].textContent, /follow up after clear/);
     nextPoll = {
@@ -4767,13 +5068,13 @@ test('Chat reconciles /clear and immediate follow-up on reset, expires /model at
       events: [{ id: 'u-fu', kind: 'user', rev: 1, text: 'follow up after clear', ts: '2026-12-30T15:00:03.000Z' }],
     };
     await triggerPoll();
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 0, 'matching event must replace pending follow-up');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 0, 'matching event must replace pending follow-up');
     assert.equal(doc.querySelectorAll('.ct-u[data-ev-id="u-fu"]').length, 1);
 
     // D4: ordinary waiting message stands above a transcript event dated later.
     await clock.advance(10000);
     await sendText('wait before later');
-    assert.equal(doc.querySelectorAll('.chat-ububble-pending').length, 1, 'ordinary message must send directly into pending');
+    assert.equal(doc.querySelectorAll('[data-pending-id]').length, 1, 'ordinary message must send directly into pending');
     nextPoll = {
       source: 'antigravity', paneId: '%1', cursor: 'c5', reset: false,
       events: [{ id: 'a-later', kind: 'assistant', rev: 1, text: 'later assistant note', ts: new Date(clock.now + 5000).toISOString() }],

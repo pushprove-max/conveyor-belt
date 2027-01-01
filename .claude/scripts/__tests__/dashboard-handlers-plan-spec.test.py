@@ -503,6 +503,24 @@ class TerminalPlanBridge(PlanSpecCase):
         host.start('ct-ana', owner='ana')
         self.assert_refused(dh.post('/api/terms/host-ct-ana/handoff', body, self.adm), 403, 'only the session owner')
 
+    def test_a_failed_git_status_is_not_zero_changed_files(self):
+        # Bug it catches: a repository whose index Git cannot read looks like one with no changed files, so the brief goes to
+        # Plan with no file list and no warning; or a folder that is no repository gets that warning.
+        body = {'targetCli': 'codex', 'targetLane': 'lane-fast', 'preview': True}
+        for m in self.machines():
+            with self.subTest(m.sid):
+                packet = dh.post(f'/api/terms/{m.sid}/handoff', body, self.adm).json()['packet']
+                self.assertEqual((packet['changedFiles'], packet['warnings']), ([], []), 'no repository')
+                subprocess.run(['git', '-C', m.disk, 'init', '-q'], check=True)
+                dh.write(os.path.join(m.disk, 'login.md'), SPEC)
+                dh.write(os.path.join(m.disk, '.git', 'index'), 'not an index, and longer than its header')
+                r = dh.post(f'/api/terms/{m.sid}/handoff', body, self.adm)
+                self.assertEqual(r.status, 200, r)
+                got = r.json()
+                self.assertIsNone(got['packet']['changedFiles'])
+                self.assertEqual(got['warnings'], ['Git could not read the changed files, so their list is missing: fatal: index file corrupt'])
+                self.assertIn(f"Warnings:\n- {got['warnings'][0]}", got['brief'])
+
     def test_unsafe_files_and_requests_make_no_plan(self):
         # Bugs it catches: a link, folder, device, large, binary or missing file taken as a spec, a mockup read past its checks,
         # an update that drops a title in silence, and a session of another user read.

@@ -20,8 +20,8 @@
     const day = (ms) => stamp(ms, { date: true, time: false });
     return stamp(t, { date: showZone || day(t) !== day(now()), showZone });
   }
-  // A model ID as the Board shows it: an alias in a project's pack (Rules, Model prices) is the display name of the
-  // model it means, and a model the pack gives a display name, or names aliases of, has that name; ":fast" stays on. Any other ID is shown
+  // A model ID as the Board shows it: an alias in a project's prices in force (Rules, Model prices) is the display name of the
+  // model it means, and a model those prices give a display name, or names aliases of, has that name; ":fast" stays on. Any other ID is shown
   // as it is. Read from the Rules part's prices, the project steered first, then each other project's the page holds
   // (the live feed's snapshot holds the steered one's alone; GET part adds another's as it is shown).
   function allPrices() {

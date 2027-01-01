@@ -302,6 +302,41 @@ test('A start whose copy could not be trusted opens its terminal and shows the r
   }
 });
 
+// Bugs it catches: the dialog had no way to confirm the checkout that the silent build machine could not verify, or a
+// start for another project sent the address that the user confirmed for this one.
+test('A refused start names its checkout, and only the next start of that project confirms it', async () => {
+  const address = 'git.example.com/acme/shop';
+  const checkout = `${address}%20/checkouts/shop`;
+  const sent = [];
+  const page = await boot({
+    models: () => jsonResp(READ),
+    start: (body) => {
+      sent.push([body.repo, body.confirmedCheckout]);
+      if (body.confirmedCheckout) return jsonResp({ id: 's-1', kind: 'foreman', repo: 'shop', cli: 'claude', label: 'shop foreman' }, 201);
+      const headers = new Map([['X-Confirm-Checkout', body.repo === 'shop' ? checkout : '']]);
+      return { ...jsonResp(`The checkout has the address ${address}.`, 409), headers };
+    },
+  }, { copyRepos: [] });
+  const submit = async () => { page.el('new-submit').click(); await settle(); };
+  try {
+    page.open();
+    await settle();
+    await submit();
+    assert.equal(page.el('new-error').textContent, `The checkout has the address ${address}.`);
+    assert.equal(page.el('new-submit').textContent, 'Start in this checkout');
+    change(page.w, page.el('new-project'), 'site');
+    assert.equal(page.el('new-submit').textContent, 'Start terminal');
+    await submit();
+    change(page.w, page.el('new-project'), 'shop');
+    await submit();
+    await submit();
+    assert.deepEqual(sent, [['shop', undefined], ['site', undefined], ['shop', undefined], ['shop', checkout]]);
+    assert.equal(page.el('modal-new').hidden, true);
+  } finally {
+    page.close();
+  }
+});
+
 // Bugs it catches: an answer after a lock put the model list and the new session back on the locked page, or showed the
 // path of Claude Code's settings there.
 test('Answers that come after a lock change nothing', async () => {

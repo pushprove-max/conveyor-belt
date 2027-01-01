@@ -6,14 +6,21 @@
 #   2. Usage-endpoint HTTP 429 and idle probe 401 backoffs stay in ${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/accounts/.
 #   3. Confirmed runtime subscription limits and login refusals write account-state.json.
 # Entries are keyed by "<cli>:<account>" (empty suffix for the native default login, e.g. "claude:", "claude:second",
-# "codex:") and hold {sig, why, until, observedAt, count} — never emails, tokens, or raw provider error strings.
+# "codex:"; on Antigravity the account part is the models group, acctgroup(): "antigravity:third-party")
+# and hold {sig, why, until, observedAt, count} — never emails, tokens, or raw provider error strings.
 ACCTSTATE=${HOST:+${HOST%/*}/machine/account-state.json}
 
 # Classifier for confirmed subscription quota exhaustion vs transient API outages (HTTP 429/5xx, Cloudflare, overload,
 # connection reset). Model-specific Codex "usage limit for <limit_name>" messages are excluded so they never quarantine
 # the whole account. Spliced into APISTATUS (lib/session.sh) so perf.sh and claudelast.sh share the same definition.
+# For Antigravity (--arg cli antigravity) its input is that CLI's own error alone (APISAID). A RESOURCE_EXHAUSTED that
+# names no reset time is a refused call, not a usage limit.
 SUBLIMIT='def sublimit($codex):
-  if test("(^|\\n)You.ve hit your\\b[^\\n]{0,40}\\blimit\\b") and ($codex | not) then "claude"
+  if $ARGS.named.cli == "antigravity" then
+    (if test("RESOURCE_EXHAUSTED") then test("Resets in [0-9]+[dhms]"; "i")
+     else test("usage limit reached|^(API Error: [0-9]+ )?Third-party quota reached"; "i") end)
+    | if . then "antigravity" else empty end
+  elif test("(^|\\n)You.ve hit your\\b[^\\n]{0,40}\\blimit\\b") and ($codex | not) then "claude"
   elif $codex and (test("usage limit for\\s+[^\\s.,;!?()]+"; "i") | not)
     and (test("usage_limit_reached"; "i")
       or test("usage limit"; "i")
@@ -41,6 +48,17 @@ acctstate_key() { # <cli> [account]
   printf '%s:%s\n' "$cli" "$acct"
 }
 
+# The account part of the key of a model's usage limit, as acctgroup() of pylib/control/seats.py gives it: empty, the
+# default login, but on Antigravity the models group: gemini or third-party.
+acctgroup() { [ "$1" != antigravity ] || ctlask acctgroup cli="$1" model="$2"; } # <cli> <model>
+# The models group that an Antigravity usage limit names before "reached", else <group>, that of the refused model.
+# Words after it name the other group ("Switch to Gemini models").
+limitgroup() { # <words> <group>
+  local re='([^."]*)(usage limit|quota) reached' w=''
+  [[ ! ${1,,} =~ $re ]] || w=${BASH_REMATCH[1]}
+  case $w in *third-party*) echo third-party ;; *gemini*) echo gemini ;; *) echo "$2" ;; esac
+}
+
 # 16-hex sha256 identity of the current login for <cli> [account], or empty when unavailable. Never prints an email.
 acctstate_sig() { # <cli> [account]
   local id
@@ -55,6 +73,12 @@ acctstate_sig() { # <cli> [account]
       fi
       id=$(jq -r '(.tokens.account_id // .account_id // empty) | strings | ascii_downcase | gsub("^ +| +$"; "")' \
         "$d/auth.json" 2>/dev/null) || return 0
+      [ -n "$id" ] || return 0
+      printf '%s' "$id" | p_sha256 | cut -c1-16
+      ;;
+    antigravity) # one login, whose models groups (acctgroup()) share its identity; none when agy keeps it in no file
+      id=$(jq -r '.id_token_email | strings | ascii_downcase | gsub("^ +| +$"; "")' \
+        "${ANTIGRAVITY_APP_DATA_DIR:-$HOME/.gemini/antigravity-cli}/antigravity-oauth-token" 2>/dev/null) || return 0
       [ -n "$id" ] || return 0
       printf '%s' "$id" | p_sha256 | cut -c1-16
       ;;
@@ -416,7 +440,7 @@ acctseatblocked() { # [control] [issue]
     if [ "$agent" = codex ] && ! codex_poolhas "$c"; then
       acctfresh codex "" && return 0
     elif [ "$agent" != claude ] && [ "$agent" != codex ]; then
-      acctfresh "$agent" "" && return 0
+      acctfresh "$agent" "$(acctgroup "$agent" "$(jq -r '.model // ""' <<<"$s")")" && return 0
     elif [ "$agent" = claude ] && ! poolhas "$c"; then
       acctfresh claude "$(ctlacct "$c")" && return 0
     fi
@@ -628,11 +652,13 @@ acctqueueblocked() { # [control] [open issues json]
 #   - Codex dated: "Try again at <Mon D(st|nd|rd|th)?, YYYY h[:mm] AM|PM>" in the build host's local timezone
 #   - Codex undated: "Try again at <h[:mm] AM|PM>" in the build host's local timezone (rolls forward 1 calendar day via
 #     p_date when already passed today, respecting DST transitions)
+#   - Antigravity: "Resets in <n>d<n>h<n>m<n>s" from now, each part optional
 # Prints nothing on "Try again later." or unparseable reset text so acctmark() applies escalating bounded cooldowns.
 limitreset() { # <words>
   local re_claude='You.ve hit your [^(]{0,80}resets (([A-Z][a-z]{2}) ([0-9]{1,2}), )?([0-9]{1,2}(:[0-9]{2})?[ap]m) \(([^)]+)\)'
   local re_cx_dated='[Tt]ry again at ([A-Z][a-z]{2}) ([0-9]{1,2})(st|nd|rd|th)?,? ([0-9]{4}) ([0-9]{1,2}(:[0-9]{2})? ?[AaPp][Mm])'
   local re_cx_time='[Tt]ry again at ([0-9]{1,2}(:[0-9]{2})? ?[AaPp][Mm])'
+  local re_agy='[Rr]esets in (([0-9]{1,6})d)?(([0-9]{1,6})h)?(([0-9]{1,6})m)?(([0-9]{1,6})s)?'
   local t m y now today tom tm
   if [[ $1 =~ $re_claude ]]; then
     m=("${BASH_REMATCH[@]}"); p_zone "${m[6]}" || return 0 # m: the matches, kept before p_zone's own match clears them
@@ -653,6 +679,10 @@ limitreset() { # <words>
       t=$(LC_ALL=C p_date "$tom $tm" +%s 2>/dev/null) || return 0
     fi
     echo "$t"
+  elif [[ $1 =~ $re_agy ]]; then
+    m=("${BASH_REMATCH[@]}")
+    t=$((10#0${m[2]} * 86400 + 10#0${m[4]} * 3600 + 10#0${m[6]} * 60 + 10#0${m[8]}))
+    [ "$t" = 0 ] || echo $(($(date +%s) + t))
   fi
 }
 

@@ -21,6 +21,18 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # The settings agy is given (AGYSETTINGS, lib/agy.sh), written out so a change to them fails here.
 AGYSET='{"artifactReviewPolicy":"always-proceed","notifications":false,"showTips":false,"showFeedbackSurvey":false,"historySize":0}'
 
+# Bug (#4732): with an antigravityProxy or opencodeProxy that does not read, the CLI ran on the subscription login and
+# nothing said that the setting was not used.
+t_agybadproxy() {
+  agywarm; mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  echo '{"antigravityProxy": "bad", "opencodeProxy": "bad"}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'KEEP=(); (agyexec 60 gem-1 "" <<<brief) 2>&1; echo "agy=$?"; (ocexec "$FXWT" 60 opencode:vendor/model "" <<<brief) 2>&1; echo "oc=$?"'
+  [ ! -s "$STUB/calls" ] && grep -qx 'agy=1' "$T/$CASE/run.out" && grep -qx 'oc=1' "$T/$CASE/run.out" \
+    && grep -q 'check antigravityProxy in ' "$T/$CASE/run.out" && grep -q 'check opencodeProxy in ' "$T/$CASE/run.out" \
+    || fail "a proxy setting that does not read was not reported, or the CLI ran: $(cat "$STUB/calls" "$T/$CASE/run.out")"
+}
+
 # Bugs: antigravity cannot be set as the builder, or is set with an effort agy does not take, or is not offered in
 # each seat's picker on the Board; `conveyor.sh clis` does not list it, or its models (`agy models`), with agy installed; an agy build runs
 # on Claude Code, outside the worktree, not headless, with no stream-JSON, without the card's prompt on stdin, its

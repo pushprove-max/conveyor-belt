@@ -23,7 +23,7 @@
       window.DASH_TERM_UPLOAD.collectUploadEls(byId),
       window.DASH_TERM_PASTEBOX.collectPasteBoxEls(byId),
       window.DASH_TERM_MODALS.collectPolicyEls(byId),
-      window.DASH_TERM_MODALS.collectTakeoverEls(byId),
+      window.DASH_TERM_TAKEOVER.collectTakeoverEls(byId),
       window.DASH_TERM_PULSE.collectPulseEls(byId),
       window.DASH_TERM_SPLIT.collectSplitEls(byId),
       window.DASH_TERM_EXITED.collectExitedEls(byId),
@@ -99,7 +99,7 @@
 
   function restoreLastingError() { return termChrome.restoreLastingError(); }
 
-  function showNotice(text, sessionId, sticky) { termChrome.showNotice(text, sessionId, sticky); }
+  function showNotice(text, sessionId, sticky, foreman) { termChrome.showNotice(text, sessionId, sticky, foreman); }
 
   function clearNotice() { termChrome.clearNotice(); }
 
@@ -160,6 +160,7 @@
       const text = await readErrorText(res, `Request failed (${res.status})`);
       const err = new Error(text);
       err.status = res.status;
+      err.confirmCheckout = res.headers?.get?.('X-Confirm-Checkout') || '';
       err.reason = res.headers && typeof res.headers.get === 'function' ? (res.headers.get('X-Chat-Error-Reason') || '') : '';
       throw err;
     }
@@ -552,8 +553,9 @@
       if (!ok) return;
     }
     const payload = window.DASH_TERM_MODALS.buildNewPayload(
-      kind, repo, cli, mode, model, effort,
+      kind, repo, cli, mode, model, effort, state.newOpen,
     );
+    Object.assign(payload, window.DASH_TERM_RESEARCH_SETUP.confirmFields(state, payload));
     const startDone = termModals.beginStart(kind, repo);
     let session;
     try {
@@ -561,9 +563,7 @@
     } catch (err) {
       startDone();
       if (!state.unlocked || state.unloading) return;
-      const reason = err && err.message ? err.message : 'Could not start terminal.';
-      setErr(els.newError, reason);
-      if (state.openModal !== els.modalNew) showNotice(reason);
+      termModals.startFailed(err, repo);
       return;
     }
     startDone();

@@ -10,6 +10,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
 # A Codex status error before thread.started used to send the next fix try to a fresh thread.
 t_fixapicodex() {
@@ -307,6 +308,123 @@ t_acctstatepick() {
     || fail "turneligible/turnpicks stalled per-card Codex override on limited default Claude: $(cat "$T/$CASE/run.out")"
   grep -qx 'elig_no=no/1' "$T/$CASE/run.out" && grep -qx 'tp_no=api:1' "$T/$CASE/run.out" \
     || fail "turneligible/turnpicks did not stop when no unblocked override exists: $(cat "$T/$CASE/run.out")"
+}
+
+# agylimitfx: card c7's worktree, the builder on the Gemini model gemini-1 and the reviewer on claude-x, both on a stub
+# agy that ends its first $STUB/agy-busy runs (none when it is not there) on a 429 with no reset time, prints
+# $STUB/agy-err on stderr and $STUB/agy-res as its last event and ends on exit 3 once, when $STUB/agy-res is there, then
+# ends well.
+agylimitfx() {
+  setup '[]'; tune '.tunables.apiPause = 0 | .tunables.live = 60'
+  G=$STUB sandboxstubs
+  jq -c '.rules.cardusd = 0 | .rules.issueusd = 0 | .model = {cli: "antigravity", model: "gemini-1"} | .reviewer = {cli: "antigravity", model: "claude-x"}' \
+    "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  fx_wt 'echo two >> a.txt' b.txt one; echo '{}' > "$FXWT.settings"; : > "$STUB/calls"; : > "$STUB/holds"
+  # stub: agy is not installed where the tests run, and a real one would call Google's API
+  cat > "$STUB/agy" <<'SH'
+#!/usr/bin/env bash
+[ "$1" != models ] || { printf '%s\n' 'gemini-1    Gemini 1' 'claude-x    Claude X'; exit 0; }
+[ "$1" != conversations ] || exit 0
+cat > /dev/null; echo "$*" >> "$STUB/calls"
+echo '{"event":"init","conversation_id":"cv-1","init":{}}'
+if [ -e "$STUB/agy-busy" ] && [ "$(wc -l < "$STUB/calls")" -le "$(cat "$STUB/agy-busy")" ]; then
+  echo 'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","error_code":429}' >&2; exit 3
+fi
+if [ -e "$STUB/agy-res" ]; then cat "$STUB/agy-err" >&2; cat "$STUB/agy-res"; rm "$STUB/agy-res"; exit 3; fi
+echo '{"event":"result","result":{"status":"SUCCESS","response":"VERDICT: GO","num_turns":1,"usage":{"input_tokens":30,"output_tokens":4}}}'
+SH
+  chmod +x "$STUB/agy"
+}
+# One review that agy's usage limit ends, its error as <stderr> and <last event>: it waits once, about <seconds> long,
+# on the third-party mark alone, and then gives its verdict.
+agylimitreview() { # <stderr> <last event> <seconds>
+  agylimitfx; printf '%s\n' "$1" > "$STUB/agy-err"; printf '%s\n' "$2" > "$STUB/agy-res"
+  fx_in "$AGYCLOCK"'review "$FXWT" "Review the change."; echo "rc=$? $(verdict "$FXWT.review") apierr=$([ -e "$APIERR" ] && echo yes || echo no)"'
+  grep -qx 'rc=0 GO apierr=no' "$T/$CASE/run.out" && [ "$(wc -l < "$STUB/calls")" = 2 ] \
+    || fail "a review that hit the agy limit ($1 $2) did not go on after the reset: $(cat "$T/$CASE/run.out" "$STUB/calls")"
+  jq -se --argjson s "$3" 'length == 1 and (.[0] | .s > $s - 30 and .s <= $s and .marks == {"antigravity:third-party": "limit"}
+    and (.say | startswith("waiting: the antigravity (third-party) account hit its limit; starting at ")))' "$STUB/holds" > /dev/null \
+    || fail "the review did not wait ${3}s for the third-party limit to reset: $(cat "$STUB/holds")"
+}
+# Bug they catch (#4732): a review that the 5-hour limit of agy's third-party models ended (an AGY_ERROR line on stderr,
+# no result), or the weekly one (a result event's error), was blocked as a CLI that stopped before any work.
+t_agylimitfivehour() {
+  agylimitreview 'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","error_code":429,"short_error":"5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 3h31m1s."}' '' 12661
+}
+t_agylimitweekly() {
+  agylimitreview '' '{"event":"result","result":{"status":"ERROR","error":"Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 140h51m28s."}}' 507088
+}
+
+# Bug it catches (#4732): a usage limit that the fifth try of a review met, after four 429s with no reset time, blocked
+# the card at once, its reset time already read; or the card first waited a fifth
+# backoff (16 times API_PAUSE), or its live line named the time of a retry that this backoff no longer makes.
+t_agylimitfifth() {
+  agylimitfx; echo 4 > "$STUB/agy-busy"; : > "$STUB/agy-err"
+  echo '{"event":"result","result":{"status":"ERROR","error":"Third-party quota reached. Resets in 140h51m28s."}}' > "$STUB/agy-res"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in "$AGYCLOCK"'eval "kepterr0() $(declare -f kepterr | tail -n +2)"
+    kepterr() { jq -r .action "$FXWT.live" >> "$STUB/says"; kepterr0 "$@"; } # apirun() calls it right after it writes the live line of a refused try
+    apimark() { :; }; review "$FXWT" "Review the change."; echo "rc=$? $(verdict "$FXWT.review")"' # apimark: the project's own pause after a 429 is not under test
+  grep -qx 'rc=0 GO' "$T/$CASE/run.out" && [ "$(wc -l < "$STUB/calls")" = 6 ] && [ "$(wc -l < "$STUB/backoffs")" = 4 ] \
+    && [ "$(grep -c 'trying again at' "$STUB/says")" = 4 ] && [ "$(tail -n 1 "$STUB/says")" = 'waiting: the model API refused (429)' ] \
+    && jq -se 'length == 1 and .[0].s > 507000 and .[0].marks == {"antigravity:third-party": "limit"}' "$STUB/holds" > /dev/null \
+    || fail "a review that hit the agy limit on its fifth try did not wait for the reset alone: $(cat "$T/$CASE/run.out" "$STUB/calls" "$STUB/backoffs" "$STUB/says" "$STUB/holds")"
+}
+
+# Bug it catches (#4732): with the agy limit no longer one of the five tries, a Codex usage limit was none either, so a
+# review that met it at each try ran on without end. The stub answers at its seventh try, so that bug ends the case.
+t_codexlimitfifth() {
+  setup '[]'; fx_wt : b.txt one; : > "$STUB/calls"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'sleep() { [ "${FUNCNAME[1]}" != apihold ] || rm -f "$ACCTSTATE"; } # sleep: each wait ends at once, a limit at its reset
+    codexreview() { echo try >> "$STUB/calls"; : > "$FXWT.err"; echo "{\"cli\":\"codex\"}" > "$FXWT.spent"
+      [ "$(wc -l < "$STUB/calls")" -lt 7 ] || return 0
+      echo "{\"type\":\"turn.failed\",\"error\":{\"message\":\"last status: 429 Too Many Requests: You'\''ve hit your usage limit. Try again later.\"}}" > "$FXWT.events"; return 2; }
+    apitries "$FXWT" review "$FXWT.events" codexreview "$FXWT"; echo "rc=$? apierr=$([ -e "$APIERR" ] && echo yes || echo no)"'
+  grep -qx 'rc=1 apierr=no' "$T/$CASE/run.out" && [ "$(wc -l < "$STUB/calls")" = 5 ] \
+    && grep -q '^the model API refused (429) at each of 5 tries' "$T/$CASE/run.out" \
+    || fail "a Codex review that met its usage limit at each try did not end at the fifth: $(cat "$T/$CASE/run.out" "$STUB/calls")"
+}
+
+# Bugs it catches (#4732): the reset time of an agy limit read wrong when a part is missing; the limit of one models
+# group held the other one (the build session, and the pick); the words of a limit in a review's own text, or on
+# a stderr line that is not agy's error, read as a limit; and a RESOURCE_EXHAUSTED with no reset time read as a limit.
+t_agylimitgroups() {
+  local u='usage limit reached'
+  agylimitfx
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in "$AGYCLOCK"'( date() { echo 1000; }; for w in 3h31m1s. 12m 2d4h soon; do echo "$w=$(limitreset "Resets in $w")"; done )
+    acctmark antigravity third-party limit "$(($(date +%s) + 9000))"
+    c=$(<"$ST/control.json"); acctseatblocked "$c" && echo pick_gemini=held || echo pick_gemini=free
+    acctseatblocked "$(jq -c ".model.model = \"claude-x\"" <<<"$c")" && echo pick_claude=held || echo pick_claude=free
+    session "$FXWT" "Build the issue." > /dev/null; echo "build=$? holds=$(wc -l < "$STUB/holds")"
+    rm -f "$ACCTSTATE"; acctmark antigravity gemini limit "$(($(date +%s) + 9000))"
+    acctseatblocked "$c" && echo own_gemini=held || echo own_gemini=free
+    echo "named=$(limitgroup "5-hour Gemini usage limit reached. Switch to third-party models." third-party)"
+    rd() { printf "%s\n" "$2" > "$STUB/o"; printf "%s\n" "$3" > "$STUB/e"
+      echo "$1=$(jq -rRn --argjson codex false --arg cli antigravity --rawfile e "$STUB/e" "$APIERROR" "$STUB/o"):$(jq -rRn --argjson codex false --arg cli antigravity --rawfile e "$STUB/e" "$APISUB" "$STUB/o")"; }
+    rd text "{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"internal\",\"response\":\"[P1] a.txt:1 '"$u"'. Resets in 3h\"}}" ""
+    rd stderr "{\"event\":\"init\"}" "tool output: '"$u"'. Resets in 3h"
+    rd notime "{\"event\":\"init\"}" "AGY_ERROR: {\"status\":\"RESOURCE_EXHAUSTED\",\"error_code\":429}"'
+  for w in 3h31m1s.=13661 12m=1720 2d4h=188200 soon= pick_gemini=free pick_claude=held 'build=0 holds=0' own_gemini=held named=gemini text=: stderr=: notime=429:; do
+    grep -qxF -- "$w" "$T/$CASE/run.out" || fail "agy limit: no line '$w' in: $(cat "$T/$CASE/run.out")"
+  done
+}
+
+# Bug it catches (#4732): a limit of one Google account held the work of the next one that agy was signed in to.
+t_agylimitlogin() {
+  agylimitfx; mkdir "$STUB/agydata"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in "$AGYCLOCK"'export ANTIGRAVITY_APP_DATA_DIR=$STUB/agydata
+    login() { jq -cn --arg e "$1" "{id_token_email: \$e}" > "$ANTIGRAVITY_APP_DATA_DIR/antigravity-oauth-token"; }
+    c=$(<"$ST/control.json"); login one@example.com
+    acctmark antigravity gemini limit "$(($(date +%s) + 9000))"; grep -c example "$ACCTSTATE"
+    acctseatblocked "$c" && echo same=held || echo same=free
+    login two@example.com
+    acctseatblocked "$c" && echo next=held || echo next=free
+    session "$FXWT" "Build the issue." > /dev/null; echo "build=$? holds=$(wc -l < "$STUB/holds")"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 0 same=held next=free 'build=0 holds=0')" ] \
+    || fail "an agy limit of one Google account, then a sign-in to another: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches (E3): apihold() and apirun() ignored proxyroute(), so a subscription limit in account-state.json

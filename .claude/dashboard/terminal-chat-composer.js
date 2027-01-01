@@ -16,7 +16,7 @@
   const {
     normalizeUserTextForMatch,
     userEventMatchesPending,
-    reconcilePending,
+    holdsQueue,
   } = window.DASH_TERM_CHAT_PENDING;
 
   function isCoarsePointerNow() {
@@ -161,7 +161,7 @@
   function createTermChatComposer(deps) {
     const {
       state, actions, sessionOf, isChatOpen, agentStateOf, isSendWorking, openLightbox,
-      onSendStart, onSendAccepted, onSendFailed, onAfterSend, onInputResize, onAgentTurnState, onQueueChange,
+      onSendStart, onSendAccepted, onSendStuck, onSendFailed, onAfterSend, onInputResize, onAgentTurnState, onQueueChange,
     } = deps;
 
     function isEffectivelyWorking(entry) {
@@ -555,7 +555,7 @@
         }
         rec.labelText.textContent = queueSummaryText(q);
         rec.editBtn.disabled = c.sendingQueued;
-        rec.sendNowBtn.disabled = c.sendingQueued || !writable;
+        rec.sendNowBtn.disabled = c.sendingQueued || !writable || holdsQueue(entry.chat);
         rec.cancelBtn.disabled = c.sendingQueued;
       }
 
@@ -604,7 +604,7 @@
       dom.stopBtn.hidden = !working;
       dom.stopBtn.disabled = !writable || c.stopping;
 
-      const shouldQueue = working || c.queued.length > 0;
+      const shouldQueue = working || c.queued.length > 0 || holdsQueue(entry.chat);
       dom.submitBtn.textContent = shouldQueue ? 'Queue' : 'Send';
       const canSubmit = canSubmitDraft({ text: c.draftText, attachments: c.attachments, uploading: c.uploading });
       dom.submitBtn.disabled = !writable || !canSubmit;
@@ -701,20 +701,29 @@
       });
     }
 
-    async function sendPayload(entry, item) {
-      const c = entry.chat.composer;
-      const body = buildSendBody({ text: item.text, attachments: item.attachments, paneId: c.paneId });
+    async function sendPayload(entry, item, enterOnly) {
+      // Send again goes to the pane and the box that hold the text, also when the session shows another pane now.
+      const paneId = enterOnly ? item.paneId : entry.chat.composer.paneId;
+      const body = buildSendBody({ text: item.text, attachments: item.attachments, paneId });
+      if (enterOnly) body.boxId = item.boxId;
       return actions.postJson(`/api/terms/${encodeURIComponent(entry.id)}/chat/send`, body);
     }
 
-    function enqueueSend(entry, item, label) {
+    // The outcome is one of: ok (Enter was sent), stuck (the text is still in the CLI's input box), held (not sent, an
+    // earlier message must go first), or an error. enterOnly: Send again.
+    function enqueueSend(entry, item, label, { enterOnly = false } = {}) {
       const c = entry.chat.composer;
       const run = async () => {
+        if (!enterOnly && holdsQueue(entry.chat)) return { ok: false, held: true };
         let res;
         try {
-          res = await sendPayload(entry, item);
+          res = await sendPayload(entry, item, enterOnly);
         } catch (err) {
           return { ok: false, error: err && err.message ? err.message : `Could not send ${label}.` };
+        }
+        const checkError = (res && res.checkError) || '';
+        if (res && res.reason === 'still-in-box') {
+          return { ok: false, stuck: true, checkError, box: { paneId: res.paneId, boxId: res.boxId, unsure: res.unsure === true } };
         }
         if (!res || res.submitted === false || res.cancelled) {
           const why = res && res.reason ? ` (${res.reason})` : '';
@@ -725,7 +734,7 @@
               : `${label[0].toUpperCase()}${label.slice(1)} was not submitted${why}.`,
           };
         }
-        return { ok: true, res };
+        return { ok: true, confirmed: res.confirmed !== false, checkError };
       };
       const next = c.sendChain ? c.sendChain.then(run, run) : run();
       const tail = next.then(() => {}, () => {});
@@ -745,6 +754,37 @@
       }
     }
 
+    // Gives the outcome to the message's bubble. False when the message is not in the terminal, so its text must go back.
+    function settleSend(entry, pendingId, outcome) {
+      if (outcome.ok) onSendAccepted(entry, pendingId, outcome);
+      else if (outcome.stuck) onSendStuck(entry, pendingId, outcome);
+      else {
+        onSendFailed(entry, pendingId);
+        entry.chat.composer.error = outcome.held ? '' : outcome.error;
+      }
+      return outcome.ok || Boolean(outcome.stuck);
+    }
+
+    function queueItem(c, item) {
+      c.queueSeq += 1;
+      c.queued.push({ id: c.queueSeq, text: item.text, attachments: item.attachments, editing: false });
+    }
+
+    // Sends Enter alone for a message that is still in the CLI's input box. After an error it is still there.
+    async function sendAgain(entry, pending) {
+      const c = entry.chat.composer;
+      c.error = '';
+      render(entry);
+      const outcome = await enqueueSend(entry, pending, 'message', { enterOnly: true });
+      if (entry.disposed) return;
+      if (outcome.ok) onSendAccepted(entry, pending.id, outcome);
+      else {
+        onSendStuck(entry, pending.id, { checkError: outcome.checkError || '', box: outcome.box });
+        c.error = outcome.error || '';
+      }
+      render(entry);
+    }
+
     async function submitTextNow(entry, text) {
       const c = entry.chat.composer;
       if (!isSessionWritable(entry) || isEffectivelyWorking(entry) || c.sendingQueued) return;
@@ -752,17 +792,12 @@
       if (!clean.trim()) return;
       const item = { text: clean, attachments: [] };
       c.error = '';
-      const pendingId = typeof onSendStart === 'function' ? onSendStart(entry, item) : null;
+      const pendingId = onSendStart(entry, item);
       render(entry);
       const outcome = await enqueueSend(entry, item, 'command');
       if (entry.disposed) return;
-      if (!outcome.ok) {
-        if (typeof onSendFailed === 'function') onSendFailed(entry, pendingId);
-        c.error = outcome.error;
-        render(entry);
-        return;
-      }
-      if (typeof onSendAccepted === 'function') onSendAccepted(entry, pendingId);
+      settleSend(entry, pendingId, outcome);
+      if (outcome.held) c.error = 'Command was not sent: the message before it is not confirmed.';
       render(entry);
     }
 
@@ -772,44 +807,35 @@
       if (!canSubmitDraft({ text: c.draftText, attachments: c.attachments, uploading: c.uploading })) return;
       const realWorking = isWorkingState(agentStateOf(entry));
       const working = realWorking || Boolean(typeof isSendWorking === 'function' && isSendWorking(entry));
-      if (working || c.queued.length > 0) {
-        c.queueSeq += 1;
-        c.queued.push({
-          id: c.queueSeq,
-          text: c.draftText,
-          attachments: c.attachments.slice(),
-          editing: false,
-        });
-        c.draftText = '';
-        c.attachments = [];
-        c.error = '';
-        if (realWorking) c.wasWorking = true;
-        render(entry);
-        return;
-      }
+      const held = holdsQueue(entry.chat);
       const item = { text: c.draftText, attachments: c.attachments.slice() };
       c.draftText = '';
       c.attachments = [];
       c.error = '';
-      const pendingId = typeof onSendStart === 'function' ? onSendStart(entry, item) : null;
-      render(entry);
-      const outcome = await enqueueSend(entry, item, 'message');
-      if (entry.disposed) return;
-      if (!outcome.ok) {
-        if (typeof onSendFailed === 'function') onSendFailed(entry, pendingId);
-        restoreFailedDraft(c, item);
-        c.error = outcome.error;
+      if (working || c.queued.length > 0 || held) {
+        queueItem(c, item);
+        // wasWorking lets the next settled state send the queue.
+        if (realWorking || held) c.wasWorking = true;
         render(entry);
         return;
       }
-      if (typeof onSendAccepted === 'function') onSendAccepted(entry, pendingId);
+      const pendingId = onSendStart(entry, item);
+      render(entry);
+      const outcome = await enqueueSend(entry, item, 'message');
+      if (entry.disposed) return;
+      if (!settleSend(entry, pendingId, outcome)) {
+        if (outcome.held) {
+          queueItem(c, item);
+          c.wasWorking = true;
+        } else restoreFailedDraft(c, item);
+      }
       render(entry);
     }
 
     async function dispatchQueued(entry, itemId) {
       const c = entry.chat.composer;
       // Atomic single-flight claim: prevents duplicate send from concurrent polls, settle hooks, or double-click.
-      if (!c.queued.length || c.sendingQueued || !isSessionWritable(entry)) return;
+      if (!c.queued.length || c.sendingQueued || !isSessionWritable(entry) || holdsQueue(entry.chat)) return;
       const idx = itemId !== undefined ? c.queued.findIndex((q) => q.id === itemId) : 0;
       if (idx < 0) return;
       const item = c.queued[idx];
@@ -817,20 +843,16 @@
       c.queued.splice(idx, 1);
       c.sendingQueued = true;
       c.error = '';
-      const pendingId = typeof onSendStart === 'function' ? onSendStart(entry, item) : null;
+      const pendingId = onSendStart(entry, item);
       render(entry);
       const outcome = await enqueueSend(entry, item, 'queued follow-up');
       if (entry.disposed) return;
       c.sendingQueued = false;
-      if (!outcome.ok) {
-        if (typeof onSendFailed === 'function') onSendFailed(entry, pendingId);
-        c.queued.splice(Math.min(idx, c.queued.length), 0, item);
-        c.error = outcome.error;
-        render(entry);
-        return;
-      }
       c.error = '';
-      if (typeof onSendAccepted === 'function') onSendAccepted(entry, pendingId);
+      if (!settleSend(entry, pendingId, outcome)) {
+        c.queued.splice(Math.min(idx, c.queued.length), 0, item);
+        if (outcome.held) c.wasWorking = true;
+      }
       render(entry);
     }
 
@@ -866,7 +888,7 @@
       if (typeof onAgentTurnState === 'function') onAgentTurnState(entry, st, healthy);
       const canSettleSend = c.wasWorking && isSettledState(st) && !sendWorking && healthy;
       const head = c.queued[0] || null;
-      if (canSettleSend && head && !head.editing && !c.sendingQueued && isSessionWritable(entry)) {
+      if (canSettleSend && head && !head.editing && !c.sendingQueued && isSessionWritable(entry) && !holdsQueue(entry.chat)) {
         c.wasWorking = false;
         dispatchQueued(entry, head.id);
         return;
@@ -917,6 +939,7 @@
       openAttach,
       stageFiles,
       submitDraft,
+      sendAgain,
       dispatchQueued,
       stopActive,
       syncAgentState,
@@ -934,7 +957,6 @@
     normalizeClipboardFiles,
     normalizeUserTextForMatch,
     userEventMatchesPending,
-    reconcilePending,
     createComposerState,
     createTermChatComposer,
   });

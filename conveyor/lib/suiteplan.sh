@@ -170,7 +170,7 @@ spstopok() { # <id> <plan | other>
   case $2:$a in
     other:suite-plan) echo "conveyor: the test action $1 is a suite plan, stopped with testaction suite-plan stop $1; nothing stopped" >&2; return 2 ;;
     other:pattern-scan) echo "conveyor: the test action $1 is a pattern scan, stopped with testaction pattern-scan stop $1; nothing stopped" >&2; return 2 ;;
-    optimize:optimize | other:optimize | plan:suite-plan | other:judge | other:explain | other:run | other:debug) return 0 ;;
+    optimize:optimize | other:optimize | plan:suite-plan | other:judge | other:explain | other:run | other:debug | other:trim) return 0 ;;
     optimize:*) echo "conveyor: $1 is not an optimize plan" >&2; return 2 ;;
     other:*)
       if ca_is_audit "$a"; then

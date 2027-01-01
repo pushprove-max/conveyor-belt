@@ -502,26 +502,26 @@ t_splitusdparts() {
 # Bug caught: a retry of an archived follow-up between usdparts()'s read of the live and retried picks and its read of
 # the ended list moved the pick from the second to the first, so neither read held it and its spend was not counted.
 # The hook starts the real `conveyor.sh retry` after the first read, and reads the ended list once the retry has ended
-# or waits at the lock. The flock stand-in tells of that wait on the FIFO. The retry gets no lock of usdparts() (fd 5).
+# or waits at the lock. The flock stand-in tells of that wait on the pipe race. The retry gets no lock of usdparts() (fd 5).
+# ev_open keeps that pipe open. Bug: each read opened it anew; the second could open it before the stand-in closed its
+# write, and that close ended the read with no line. `read -t 0` looks in that gap: it succeeds only at such an end.
 t_splitusdretryrace() {
   local s=$T/$CASE c=c20261101T000000-x-0
-  setup '[]'; mkdir -p "$ST/archive" "$s/bin" && mkfifo "$s/ev" || fail "the stand-in's folder or FIFO could not be made"
+  setup '[]'; mkdir -p "$ST/archive" || fail "the archive folder could not be made"
+  raceflock
   usdrows 'picked("'"$c"'"; {parent: 5, rootIssue: 5, noIssue: "Review follow-up of #5", title: "fu"}),
     row("'"$c"'"; 0;"closed"; {result: "closed", reason: "shut by the owner"})' > "$ST/archive/ended.jsonl"
-  cat > "$s/bin/flock" <<'EOF' || fail "the flock stand-in could not be written"
-#!/usr/bin/env bash
-if [ "$*" = 5 ] && ! "$RACE_FLOCK" -n 5; then echo blocked > "$RACE_DIR/ev"; fi
-exec "$RACE_FLOCK" "$@"
-EOF
-  chmod +x "$s/bin/flock" || fail "the stand-in could not be made runnable"
-  RACE_CARD=$c RACE_DIR=$s RACE_FLOCK=$(type -P flock) RACE_SRC=$SRC RACE_MAIN=$R fx_in '
+  RACE_CARD=$c RACE_DIR=$s RACE_SRC=$SRC RACE_MAIN=$R fx_in 'ev_open go && ev_open race || exit 8
     endedrecs() {
       ( PATH=$RACE_DIR/bin:$PATH CONVEYOR_MAIN=$RACE_MAIN CONVEYOR_CARDS=$RACE_DIR/cards bash "$RACE_SRC/conveyor.sh" retry "$RACE_CARD" > "$RACE_DIR/retry.out" 2>&1
-        echo "end $?" > "$RACE_DIR/ev" ) < /dev/null > /dev/null 2>&1 5>&- 9>&- &
-      read -r ev < "$RACE_DIR/ev"; echo "$ev" > "$RACE_DIR/first"; cat -- "$ENDED"
+        echo "end $?" > "$evp" ) < /dev/null > /dev/null 2>&1 5>&- 9>&- &
+      read -r ev <&"${EV_FD[$evp]}"; echo "$ev" > "$RACE_DIR/first"; cat -- "$ENDED"
     }
     usdparts 5; rc=$?
-    ev=$(< "$RACE_DIR/first"); [ "$ev" != blocked ] || read -r ev < "$RACE_DIR/ev"
+    ev=$(< "$RACE_DIR/first"); [ "$ev" != blocked ] || {
+      ev_signal go && ev_wait gap || exit 8; ev=; ! read -t 0 || ev="the FIFO ended between its writers"
+      ev_signal go; [ -n "$ev" ] || read -r ev
+    } <&"${EV_FD[$evp]}"
     echo "$ev" > "$RACE_DIR/last"; exit "$rc"'
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$s/run.out")" = '{"cards":["'"$c"'"],"issues":[5]}' ] \
     || fail "usdparts 5 lost the follow-up a retry moved (exit $RC): $(cat "$s/run.out")"

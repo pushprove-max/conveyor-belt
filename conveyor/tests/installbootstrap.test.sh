@@ -480,7 +480,7 @@ EOF
 # Bug it catches (#4783): a Codex, OpenCode or Antigravity Foreman, the first session in a new clone, had no hooks: they
 # read the engine's commit in .git/conveyor-engine.json, and no start of those CLIs took one. The real launcher and take.
 # The hook launchers run here as the CLI's own session in the clone runs them. In the Foreman that the launcher starts
-# those are off and Conveyor runs the guards: pylib/tests/foreman/test_codex.py (test_first_start_runs_the_guards).
+# those are off and Conveyor runs the guards: pylib/tests/foreman/test_codex.py (Chain.guarded).
 t_foremanengine() {
   local d=$T/$CASE eng h out rc cli bin hook
   setup '[]'; coderepo; eng=$R/.git/conveyor-engine.json; h=$d/data/conveyor

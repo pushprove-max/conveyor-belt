@@ -10,6 +10,11 @@
 #     blocked-<card>. Refused, naming who answered and when, while an answer waits for its step (exit 3).
 #   conveyor.sh foreman note <session> <card> --answer <text> --question <text>: the owner's answer from the Foreman's own
 #     picker, with its ruling id, and the question it answers, which must be the card's. When the question is answered already, by the Board, say, it changes nothing and says so (exit 3).
+#   conveyor.sh foreman note board <card> --answer <text> --asked <at> [--typed]: the owner's answer from the Board's
+#     Needs You, which runs it on this machine as any control. <at> is the time of the question the owner saw
+#     (foreman.since in the snapshot). --typed: the owner's own words, which go to the Foreman also when they read as one
+#     of the answers. A question put again since, closed or answered is refused, saying so (exit 3). Prints the question
+#     on line 1 and, on line 2, what the Board's server gives the Foreman's picker of that question.
 #   conveyor.sh foreman note <session> <card> --asks: prints open while the engine keeps the steps of the Foreman's
 #     question on the card, else ended, so note.py knows when another card's question can have the same text.
 #   conveyor.sh foreman note <session> renew: the Foreman runs (FOREMANLIVE), and its notes stand. Prints each answer of
@@ -31,43 +36,106 @@ sid=${1:-} card=${2:-} kind=${3:-} opts=''
     || { [[ $card =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+$ ]] && [ "$kind" = --asks ] && [ $# = 3 ]; } \
     || { [[ $card =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+$ ]] && [ -n "${4:-}" ] \
       && { { [[ $kind =~ ^--(does|ask)$ ]] && [ $# = 4 ]; } || { [ "$kind" = --ask ] && [ $# = 6 ] && [ "$5 $6" = '--options -' ]; } \
-        || { [ "$kind" = --answer ] && [ $# = 6 ] && [ "$5" = --question ] && [ -n "$6" ]; }; }; }; }; } \
-  || { echo "usage: conveyor.sh foreman note <session> <card> --does | --ask <text> | conveyor.sh foreman note <session> <card> --answer <text> --question <text> | conveyor.sh foreman note <session> <card> --ask <question> --options - | conveyor.sh foreman note <session> <card> --asks | conveyor.sh foreman note <session> renew" >&2; exit 2; }
-text=${4:-} asks=${6:-}
+        || { [ "$kind" = --answer ] && [ -n "${6:-}" ] && { { [ $# = 6 ] && [[ $5 =~ ^--(question|asked)$ ]]; } || { [ $# = 7 ] && [ "$5 $7" = '--asked --typed' ]; }; }; }; }; }; }; } \
+  || { echo "usage: conveyor.sh foreman note <session> <card> --does | --ask <text> | conveyor.sh foreman note <session> <card> --answer <text> --question <text> | --asked <at> [--typed] | conveyor.sh foreman note <session> <card> --ask <question> --options - | conveyor.sh foreman note <session> <card> --asks | conveyor.sh foreman note <session> renew" >&2; exit 2; }
+text=${4:-} how=${5:-} asks=${6:-} typed=${7:-}
 if [ "${5:-}" = --options ]; then
-  opts=$(jq -ce 'select((.does | type) == "string" and (.wrong | type) == "string" and (.answers | type) == "array")') \
-    || { echo "conveyor: --options - takes one JSON object {does, wrong, answers} on stdin; nothing changed" >&2; exit 2; }
+  # The rules of `foreman.sh note`, read again here, as this command can be run with no foreman.sh. Bug: a blank
+  # instruction was kept as the owner's decision of the card.
+  opts=$(PYTHONPATH="$HERE" python3 -S -c 'import json, sys
+from pylib.foreman.note import options
+try:
+    print(json.dumps(options(json.load(sys.stdin))))
+except ValueError as e:
+    sys.exit(f"conveyor: --options - takes one JSON object {{does, wrong, answers}} on stdin: {e}; nothing changed")') || exit 2
 fi
 # The forms of a block for the owner's yes, from the pack's owner (as recordsnow() reads it); none when it names none.
 YES='' LINTYES='' o=$(jq -er '.owner.name | strings' "$MAIN/.conveyor/project.json" 2>/dev/null) && yesforms "$o"
-# noteanswered: that the question on the card has its answer, by whom and when. 3, or 1 when the ledger cannot be read.
+# notesaid <the ledger's row>: foremansaid() of its answer. Fails when the mark file cannot be read.
+notesaid() {
+  local by
+  by=$(askedby "${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}" "[$1]" | jq -er '.[0]._by') && foremansaid "$(jq -r '.answer // ""' <<<"$1")" "$by"
+}
+# noteanswered <the ledger's row>: that the question on the card has its answer, by whom and when. 3, or 1 when the
+# ledger or the question cannot be read. An answer that reaches the Foreman as a wake (foremanback()) is not quoted: the
+# owner's words would come to it twice. It is one of the Board's that is no answer of the Foreman's question; one that
+# went there already; or, to noteask(), the owner's own words to the engine's question.
 noteanswered() {
-  local w; w=$(foremandec said "blocked-$card") || return 1
+  local w step='' f=$ASKED/blocked-$card
+  notesaid "$1" && w=$(foremandec said "blocked-$card") || return 1
+  if [ -e "$f.ask.json" ]; then
+    [ "$FSAIDBY:$FSAIDSEEN" != owner:false ] || step=$(jq -r --arg l "$FSAID" "$FOREMANSTEPJQ | .step" "$f.ask.json") || return 1
+  else
+    # back.json can be that of an earlier answer on the card.
+    [ ! -e "$f.back.json" ] || step=$(jq -r --argjson r "$1" 'if .at == $r.answeredAt and .seen != true then "foreman" else "" end' "$f.back.json") || return 1
+    if [ "$kind:$FSAIDBY:$FSAIDSEEN" = --ask:owner:false ]; then
+      case $FSAID in "$NEEDSASK_RETRY" | "$NEEDSASK_FRESH") ;; *) step=foreman ;; esac
+    fi
+  fi
+  if [ "$step" = foreman ]; then
+    echo "conveyor: the question on $card is answered already, ${w#"\"$(jq -r .answer <<<"$1")\", "}. The answer comes to you one time, as a wake. Do nothing on that question before that wake" >&2
+    return 3
+  fi
   echo "conveyor: the question on $card is answered already: $w. The engine takes that answer. Do nothing else on that question" >&2
   return 3
 }
 # noteask: the question with its answers, put to the owner. An answer the engine has not taken yet stands: one to the
 # Foreman's question while its steps are kept, else any but NEEDSASK_HELD that did not go to the Foreman.
 noteask() {
-  local row ans at by back='' f=$ASKED/blocked-$card.back.json
-  row=$(foremanrow "$card") && ans=$(jq -r '.answer // ""' <<<"$row") && at=$(jq -r '.answeredAt // ""' <<<"$row") \
-    && by=$(askedby "${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}" "[$row]" | jq -er '.[0]._by') \
+  local row ans at back='' f=$ASKED/blocked-$card.back.json
+  row=$(foremanrow "$card") && ans=$(jq -r '.answer // ""' <<<"$row") && at=$(jq -r '.answeredAt // ""' <<<"$row") && notesaid "$row" \
     || { echo "conveyor: the decision ledger could not be read; nothing changed" >&2; return 1; }
   [ ! -e "$f" ] || back=$(jq -r .at "$f") || { echo "conveyor: $f could not be read; nothing changed" >&2; return 1; }
-  foremansaid "$ans" "$by"
   if [ -n "$ans" ] && ! foremanended && { [ -e "$ASKED/blocked-$card.ask.json" ] || [[ $FSAID != "$NEEDSASK_HELD" && $at != "$back" ]]; }; then
-    noteanswered; return
+    noteanswered "$row"; return
   fi
-  foremanput "$(jq -c --arg c "$card" --arg q "$text" --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" \
-    '{card: $c, at: $at, does, wrong, question: $q, answers}' <<<"$opts")" "$row"
+  # The times of the decisions of its earlier question stay (decided, foremandecide()): the card keeps each one once.
+  f=$ASKED/blocked-$card.ask.json; [ -e "$f" ] || f=/dev/null
+  ans=$(jq -c --arg c "$card" --arg q "$text" --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" --slurpfile was "$f" \
+    '{card: $c, at: $at, does, wrong, question: $q, answers} + ($was[0] // {} | {decided} | map_values(values))' <<<"$opts") \
+    || { echo "conveyor: the question on $card could not be read; nothing changed" >&2; return 1; }
+  foremanput "$ans" "$row"
+}
+# boardanswer: the owner's answer from the Board, marked as the owner's (--by owner). Held by the records' lock, as
+# noteask() is, so the question the owner saw (its time) cannot be replaced between the check and the answer. Typed words
+# are kept as typed before the answer is in the ledger: the engine's pass reads that answer without this lock, and must
+# never take the words for a label. An answer for the Foreman reaches it as a wake alone, so its picker only points there.
+boardanswer() {
+  local row e step at='' f=$ASKED/blocked-$card.ask.json pick=$text
+  row=$(foremanrow "$card") && { [ ! -e "$f" ] || at=$(jq -er '.at | strings' "$f"); } \
+    || { echo "conveyor: the question on $card could not be read; nothing changed" >&2; return 1; }
+  if jq -e '. != null and .answer != null' <<<"$row" >/dev/null; then
+    e=$(foremandec said "blocked-$card") || { echo "conveyor: the decision ledger could not be read; nothing changed" >&2; return 1; }
+    echo "conveyor: the question on $card is answered already: $e; nothing changed" >&2; return 3
+  fi
+  [ "$row" != null ] && [ -n "$at" ] && [ "$at" = "$asks" ] \
+    || { echo "conveyor: the question on $card changed or ended after you read it; nothing changed. Read the card again" >&2; return 3; }
+  e=$(jq -c --arg a "$text" --arg t "$typed" 'del(.typed) | if $t != "" then .typed = $a else . end' "$f") && askput "blocked-$card.ask.json" "$e" \
+    && step=$(jq -r --arg l "$text" "$FOREMANSTEPJQ | .step" <<<"$e") \
+    || { echo "conveyor: the question on $card could not be read or kept in $ASKED; nothing changed" >&2; return 1; }
+  [ "$step" != foreman ] || pick='I answered on the Board. My answer comes to you as a wake. Do nothing on this question until then.'
+  e=$(foremandec answer "blocked-$card" "$text" --asked-at "$(jq -r .askedAt <<<"$row")" --by owner 2>&1 >/dev/null) \
+    || { echo "conveyor: ${e//$'\n'/ }; nothing changed" >&2; return 3; }
+  jq -r --arg p "$pick" '.question, $p | gsub("[\r\n]+"; " ")' <<<"$row"
+  echo "conveyor: your answer on $card is recorded; the belt takes it in its next pass"
+}
+# noteshut <the ledger's row>: the session's picker of that question ended after the question had its answer, so the
+# Board can say that it closed in the session too. The end of a picker of an earlier question does not count. A mark that
+# cannot be kept changes no answer: the Board then says only that the question closed.
+noteshut() {
+  local at
+  at=$(jq -r --arg q "$asks" 'select(.question == $q) | .answeredAt' <<<"$1") || return 1
+  [ -z "$at" ] || askput "blocked-$card.shut.json" "$(jq -cn --arg c "$card" --arg at "$at" '{card: $c, shut: true, at: $at}')" \
+    || echo "conveyor: the end of the session's question on $card could not be kept in $ASKED, so Needs you does not show it" >&2
 }
 noteanswer() {
   local row e
+  [ "$how" != --asked ] || { boardanswer; return; }
   row=$(foremanrow "$card") || { echo "conveyor: the decision ledger could not be read; nothing changed" >&2; return 1; }
   [ "$row" != null ] || { echo "conveyor: this record has no question on $card; nothing changed" >&2; return 4; }
   # The hook of a session on this machine recorded this same answer already.
   ! jq -e --arg a "$text" '.answer == $a' <<<"$row" >/dev/null || return 0
-  jq -e '.answer == null' <<<"$row" >/dev/null || { noteanswered; return; }
+  jq -e '.answer == null' <<<"$row" >/dev/null || { noteshut "$row" || return; noteanswered "$row"; return; }
   e=$(foremandec answer "blocked-$card" "$text" --asked-at "$(jq -r .askedAt <<<"$row")" --question "$asks" 2>&1 >/dev/null) \
     || { echo "conveyor: ${e//$'\n'/ }. Do nothing else on that question" >&2; return 3; }
 }

@@ -12,6 +12,7 @@ below changes, or from the repository's root: python3 -S -m unittest conveyor/py
 # unit: conveyor/pylib/snapshot/testmap.py
 # unit: conveyor/pylib/snapshot/testkeys.py
 # unit: conveyor/pylib/snapshot/testsreset.py
+# unit: conveyor/pylib/snapshot/teststrim.py
 import calendar
 import contextlib
 import importlib
@@ -835,6 +836,45 @@ class Reset(unittest.TestCase):
                 report = {"at": at, "whole": whole, "need": 3, "rows": [], "plan": None}
                 write(os.path.join(st, "testsreset.json"), json.dumps(report))
                 self.assertEqual(self.build(main, st, d)["reset"], report)
+
+    def test_a_trim_result_ends_with_its_file_and_leaves_the_action_list(self):
+        """Bugs caught: the review showed the verdicts of a file that changed after its scan; the scans of many files
+        took the places of the other test actions in the list; a running scan was not in the progress."""
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, False)
+            old = {"draft": None, "cards": [], "areas": {}, "areasError": None}
+            self.assertNotIn("trim", self.build(main, st, d), "nothing was scanned")
+            blob = snapfix.gitdo(main, "rev-parse", "main:t/a.test.sh")
+            case = {"case": "one", "verdict": "keep", "reason": "why"}
+            rec = {"action": "trim", "batch": "b", "whole": False, "cases": [case], "start": "2026-11-09T02:00:00Z", "end": None}
+
+            def put(i, **x):
+                write(os.path.join(st, "testactions", f"{i:012x}.json"), json.dumps({**rec, "id": f"{i:012x}", "asked": i, **x}))
+            put(1, file="t/a.test.sh", state="done", blob=blob)
+            put(2, file="t/b.test.mjs", state="done", blob="0" * 40)
+            put(3, file="t/whole.test.sh", state="running", pid=os.getpid(), blob=None, cases=None)
+            put(4, file="t/p.test.sh", action="optimize", state="done", profile={"cases": []})
+            put(5, file="t/a.test.sh", action="optimize", state="done", profile={"cases": [{"case": "t_one", "sec": 7.5}]})
+            t = self.build(main, st, d)["trim"]
+            self.assertEqual({p: (x["state"], x["fresh"], x["cases"]) for p, x in t["files"].items()}, {
+                "t/a.test.sh": ("done", True, [{**case, "sec": 7.5}]), "t/b.test.mjs": ("done", False, []),
+                "t/whole.test.sh": ("running", False, [])})
+            self.assertEqual(t["progress"], {"done": 2, "total": 3})
+            self.assertEqual({k: t[k] for k in old}, old)
+            write(os.path.join(st, "teststrim-press.json"), json.dumps({"time": "2026-11-09T02:00:00Z", "files": ["t/b.test.mjs"]}))
+            self.assertEqual([t["scanned"], self.build(main, st, d)["trim"]["scanned"]], [[], ["t/b.test.mjs"]])
+            acts = importlib.import_module("pylib.snapshot.acts").actrecords(os.path.join(st, "testactions")).actions
+            listed = tests.testacts(st, [x for x in acts if x["asked"] != 4])
+            self.assertEqual(sorted(x["id"][-1] for x in listed), ["3", "5"])
+
+    def test_trim_areas_keep_each_label_apart(self):
+        """Bug caught: area:engine/tests and area:engine both read Engine, so files of two areas went in one card."""
+        teststrim = importlib.import_module("pylib.snapshot.teststrim")
+        pack = {"labels.areaPrefix": "area:", "labels.areaPaths": {"paths": {"c/tests/": "area:engine/tests", "c/": "area:engine"}}}
+        f = type("F", (), {"get": lambda _, k: pack[k], "text": lambda _, k: pack[k]})()
+        with mock.patch.object(teststrim, "keyed", lambda _f, _name, _key, make: make()):
+            self.assertEqual(teststrim.areas(f, ["c/tests/a.test.sh", "c/b.test.sh", "d.test.sh"]),
+                             ({"c/tests/a.test.sh": "engine/tests", "c/b.test.sh": "engine"}, None))
 
     def test_mutation_runs_projected(self):
         """Bug caught (h43a65c3d8451): snapshot tests.py dropped mutation.runs, so a check that resumed and paused

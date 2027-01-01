@@ -365,7 +365,7 @@ PROBLEMS_BODY = r'''
         elif $k == "engines" and .packNotice then ["pack\($id)", "unknown pack fields", "", .reason | one]
         elif $k == "engines" then ["engines\($id)", "engine update not taken", "", "the plugin commit \(.commit // "") was not taken: \(.reason // "")" | one]
         elif $k == "testRules" then ["testRules\($id)", "test issues held", "", "the test rules matched \(.matched) files, over the cap of \(.cap) a day, so they filed none" | one]
-        elif $k == "prices" then (.models | arrays | map(tostring) | select(. != [])) as $m | ($m | length) as $c | "\($c) models the belt runs or offers have no price; add them on the Board (Rules, Model prices) or with conveyor.sh prices add or prices alias" as $h | " (conveyor.sh prices missing lists them)" as $w
+        elif $k == "prices" then (.models | arrays | map(tostring) | select(. != [])) as $m | ($m | length) as $c | "\($c) models the belt ran have no price; add them on the Board (Rules, Model prices) or with conveyor.sh prices add or prices alias" as $h | " (conveyor.sh prices missing lists them)" as $w
           | def names($i): if $i == 0 then $h + $w elif $i == $c then "\($h): \($m | join(", "))" else "\($h): \($m[0:$i] | join(", ")) and \($c - $i) more\($w)" end; ([range(1; $c + 1) | select(names(.) | squeeze | length <= onecap)] | last // 0) as $n | ["prices:\($m | join(","))", "models with no price", "", names($n) | one] # advice first, then whole names that fit in 240 characters (#2008)
         elif $k == "asks" then ["asks\($id)", "card asks you", $n, "\(if $n == "" then who else "\($n) (card \(.card // ""))" end) asks you: \(.question // "")" | one] elif $k == "unserved" then ["unserved:\(.kind)", "kind no lane takes", "", "no lane takes \(.kind) cards: \(.count) queued (Rules, Lanes)" | one]
         elif $k == "tests" then ["tests:\(.issue)", "tests failing on main", $n,
@@ -453,6 +453,14 @@ STATUS_BODY = HELDWHY + r'''
   # with its answeredAt, how long ago decide took the answer, so a slow resume shows apart from a late answer.
   (.belt | arrays | .[] | objects | "  \(ref) \(if .step != "decision" then .step elif .answered == true then "answered\((.answeredAt | strings | fromdate? | " \($now - . | if . < 0 then 0 else . end | took) ago") // ""), resumes" else "waits for your decision" end)\((.waitsOn | objects | select(.issue | numbers) | " on \(ref)") // "")"
     + " \((.stepAt | fromdate? | $now - .) // null | if . == null then "?" else took end) \(.title // "" | tostring | gsub("\\s+"; " ") | .[0:60] | sub(" $"; ""))"),
+  # Each question the Foreman put to the owner on a blocked card (foremanhas(), lib/foremanfirst.sh, read at each print of
+  # the snapshot): after a note --ask that passed its time limit, this line says whether the host stored it (note.py LATE).
+  (.needsYou | objects | .blocked | arrays | .[] | objects | select(.foreman | objects | .ask == true)
+    | "asked the owner on \(.card) at \(.foreman.since // "an unknown time"): \(.foreman.note)"),
+  # Each such question whose answer's step worked in the last hour (FOREMANDONE, lib/foremanfirst.sh): that step took its
+  # card off the blocked cards, so the line above no longer shows that the host stored it.
+  (.needsYou | objects | .answered | arrays | .[] | objects
+    | "the owner answered \"\(.answer)\" on \(.card) at \(.at): \(.question)"),
   (.queue.waiting | arrays | select(length > 0) | "waiting: " + (map(objects | "\(.issue | num) on \(.waitsFor | arrays | map(num) | join(" "))") | join(", "))),
   ([.queue.cards | arrays | .[] | objects | select(.fromParent | objects | (.waitsFor | arrays | length > 0) or .unread == true)] | select(length > 0) | "waiting: " + (map("\(.card) on " + (.fromParent.parent as $p | if .fromParent.unread == true then "the Depends on: lines of \($p | num), which do not read" else .fromParent.waitsFor | map("\(num) (from \($p | num))") | join(" ") end)) | join(", "))),
   # Each queued kind no lane takes while laneLend is off (queue.unserved, snapshot.sh). Not "cannot start": the loop can still start one with no lane (a retried issue a card waits on, a main-red fix past the cap: lib/run.sh turnpick()).

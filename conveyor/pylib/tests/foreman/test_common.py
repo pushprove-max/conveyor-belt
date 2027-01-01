@@ -9,6 +9,7 @@ import json
 import multiprocessing
 import os
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -761,6 +762,28 @@ class AskRun(Base):
         rc, _ = common.askrun("sleep 30 & sleep 30", limit=0.3)
         self.assertEqual(rc, 124)
         self.assertLess(time.monotonic() - t, 10)
+
+    def test_kill_not_permitted(self):
+        # Bug caught: macOS's EPERM for a group that has ended left _limited as a traceback, with no exit code.
+        send = os.killpg
+
+        def killpg(pgid, sig):
+            send(pgid, sig)
+            if sig == signal.SIGKILL:
+                raise PermissionError(1, "Operation not permitted")
+
+        with mock.patch.object(os, "killpg", side_effect=killpg):
+            self.assertEqual(common._limited(["bash", "-c", "trap '' TERM; echo out; sleep 30"], 0.2), (137, "out\n"))
+
+    def test_pipe_held_after_kill(self):
+        # Bug caught: a child out of the killed group held stdout and stderr, and the caller waited until it ended.
+        # set -m gives the child a process group of its own.
+        said, t = [], time.monotonic()
+        rc, out = common._limited(["bash", "-c", "trap '' TERM; set -m; sleep 20 & echo $!; echo err >&2; wait"], 0.5, err=said.append)
+        took = time.monotonic() - t
+        os.kill(int(out), signal.SIGKILL)
+        self.assertEqual((rc, said), (137, ["err"]))
+        self.assertLess(took, 5.5)
 
 
 class Ask(Base):

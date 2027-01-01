@@ -122,6 +122,9 @@ the active session (`?session=`). After a reload with no `session=` or `open=` q
 
 - **Open Foreman** switches to the in-Board **Terminal** tab with `open=foreman&repo=<project>` preselected (Shift-click
   or middle-click opens `/terminal?open=foreman&repo=<project>` in a new tab).
+- **Start the Foreman on this card** and **Open the Foreman** in Needs you add `card=<card id>` to that address. The
+  page opens the session of the project's Foreman when it runs on the Board. When that Foreman runs in another terminal, the
+  page says so and starts nothing. With no Foreman, it opens **New terminal**, and the Foreman that you start there looks at that card first.
 - **Open in Terminal** on a Fast lane or Research lane card switches to the in-Board **Terminal** tab with
   `open=lane-fast&repo=<repo>` or `open=lane-research&repo=<repo>` preselected (Shift-click or middle-click opens a new
   tab).
@@ -247,6 +250,16 @@ and the Board does not change it. A project with no remote that this machine can
 the build machine, so a Foreman cannot start here." If Git gave a reason, it follows that text. Claude Code trusts the
 new copy without asking ([Add a project](setup.md#adding-a-project-from-the-board)). If the Board cannot save that
 trust, the terminal opens, a notice shows the reason, and Claude Code asks.
+
+If the build machine does not answer, a **Foreman** can still start in a checkout on this machine. The checkout must have
+the Git address that the build machine gave the Board before, and a notice shows that address. If the Board has no such
+address, the dialog shows the connection problem with the folder and Git address of the checkout that has the project's
+name. Make sure that the address is the project's and not a fork's, then select **Start in this checkout**. The Board
+does not save your answer, so it asks again at the next start until the build machine answers. The Foreman starts in the
+checkout that you confirmed or does not start. If the build machine answers in the meantime with a different Git address,
+the dialog shows that address, and **Start terminal** then starts in the project's own checkout. If there is no such
+checkout, or checkouts of different repositories have that name, no Foreman starts. Connect to the build machine, then
+try again.
 
 For a project with only a remote build-host target, **+ New terminal** defaults to **Shell** and **Build host (SSH)**
 and hides **This machine**. For a project without a remote build-host target, **Build host (SSH)** stays hidden. Active
@@ -573,15 +586,23 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
 - In Chat mode, the bottom status line replaces the terminal size and `xterm.js` readout. The left side shows the status
   dot and state word (`Done`, `Working`, `Waiting`, `Disconnected`, `Exited`, or `Ready`), the current note or
   relative age (with a live elapsed timer while the agent works), and a queued message count when follow-ups wait. The
-  right side shows the model (or CLI name) and effort, the permission mode chip, a context meter when usage data is
-  present (amber from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. For Claude
-  sessions, the context window comes from the newest `cache/model-catalog/*-cc.json` file under `CLAUDE_CONFIG_DIR` or
-  `~/.claude` on the session's machine (a model ending in `[1m]` keeps 1,000,000). For Codex sessions, it comes from
+  right side shows the model and effort, the permission mode chip, a context meter when usage data is present (amber
+  from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. The model and
+  effort are those the session last recorded, so a change with `/model` or `/effort` shows from the next answer on. An
+  Antigravity effort comes from the end of the model name, and an OpenCode effort is the variant of the model, when it
+  has one. A Codex or OpenCode Foreman shows those of its own conversation. The line shows the model and effort picked
+  at the launch before the first answer, for an Antigravity Foreman, and when the messages that Chat loads on opening
+  name no model. A model with no effort shows alone, and with neither value this part is hidden. For Claude sessions, the context window comes from the newest
+  `cache/model-catalog/*-cc.json` file under `CLAUDE_CONFIG_DIR` or `~/.claude` on the
+  session's machine (a model ending in `[1m]` keeps 1,000,000). For Codex sessions, it comes from
   `model_context_window` in the session log. When no window is known (including OpenCode sessions, or when the model
   list cannot be read or has no entry) or when the token count is above the window, the line shows only the token
-  count (for example, `246k tokens`) with no bar and no percentage. On screens
-  960 px wide or less, the permission mode chip and token totals hide. On screens 720 px wide or less, the effort and
-  sync chip also hide. The terminal passive resize note stays hidden in Chat mode.
+  count (for example, `246k tokens`) with no bar and no percentage. On screens 960 px wide or less, the permission
+  mode chip and token totals hide. On screens 720 px wide or less, the sync chip also hides, and the model and effort
+  are short (`claude-opus-5-6 · medium` shows as `Opus 5.6 · med`). The tooltip and the screen reader label keep the
+  full text. When the row is too narrow, the detail of the state gets shorter first, then the model name. The effort
+  always shows in full. An upright phone keeps this line when the screen is short. It hides while the phone keyboard is
+  open and on a phone on its side. The terminal passive resize note stays hidden in Chat mode.
 - Attach files with the paper clip button (**Attach a file**, or **Attach a photo or file** on phones), drag-and-drop
   onto the Chat pane, or clipboard image paste. Chat stages attachments as removable pills (with whole previews
   up to 96 px high for images and videos) and sends them through `/api/terms/<id>/chat/send`. Each picture path is
@@ -589,14 +610,32 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   stay in the text. Between two pastes, Conveyor waits until the pane screen changes, for up to 1 second, before it
   continues. Uploads in **Terminal** mode still paste paths directly into the prompt.
 - On **Send**, your message appears at once in a dimmer bubble with its files, placed before transcript messages dated
-  after its send, and the text box clears right away so you can keep typing. A message that starts with a slash command
+  after its send, and the text box clears right away so you can keep typing. Conveyor then looks at the input box of the
+  CLI. The bubble gets its normal look when your text left that box, or when the message is in the transcript. A message
+  that starts with a slash command
   (one word after `/`, then a space or the end) shows `Command` with a small ring and leaves **Send** active. It clears
-  at the first matching transcript message, a new session, a newer user message, turn end, or 10 seconds after
-  acceptance. Reloading the page never brings a waiting command back. For other messages, the page checks every
-  0.5 seconds for up to 10 seconds until a new transcript message ends with the text (including when consecutive sends
-  are combined into one message), then replaces the dimmer bubble with the full transcript message. An accepted
-  message with no match clears after the next turn ends. If a send fails, the bubble disappears, your text and files
-  return to the text box (before any new text you typed, on their own lines), and the error line shows.
+  at the first matching transcript message or a new session. After the CLI took it, it also
+  clears at a newer user message, at turn end or after 10 seconds. Reloading the page never brings a waiting command back. For other messages,
+  the page checks every 0.5 seconds for up to 10 seconds until a new transcript message ends with the text (including
+  when consecutive sends are combined into one message), then replaces the bubble with the full transcript message. A
+  message that the CLI took and that has no match clears after the next turn ends. If a send fails, the bubble
+  disappears, your text and files return to the text box (before any new text you typed, on their own lines), and the
+  error line shows.
+- If your text stays in the CLI's input box, Conveyor presses `Enter` again, at most two more times. It never does this
+  while a question or a permission prompt is open. When the text is still there, the bubble stays with the line
+  **Not sent: the text is still in the terminal's input box.** Select **Send again** to press `Enter` without a second
+  paste, at most three times while the text stays there, or **Open terminal** to look. **Send again** presses nothing if
+  you changed the text in the input box, also when only white space in the text changed, or if the session shows another
+  pane now. A plain space at the end of a line does not show on the screen, so it does not count. You can change the
+  terminal width before you select **Send again**, if the input box still shows the whole text. If you typed text in the
+  box before the message, a line break in it can look the same as a row that wraps. At a new width, **Send again** then
+  first shows **Not sent: the terminal width changed. Check the line breaks in its input box, then select Send again.**
+  It presses `Enter` only when you select it again. When Conveyor
+  cannot confirm that the CLI took the text and the message is not in the transcript after 10 seconds, the line is
+  **Not confirmed: look at the terminal.** It does not show while the CLI works.
+  Both lines go away when the message comes in the transcript, also when you press `Enter` in the terminal. Until then,
+  new messages wait in the queue, and **Send now** is off. If the message never reached the CLI, or if it is a command
+  that the CLI does not write in the transcript, reload the page to remove the line and the queue.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
   **Stop (Esc)** on desktop (which sends
   `POST /api/terms/<id>/chat/stop`). Right after a non-command send is accepted, Chat treats the agent as working until
@@ -611,14 +650,29 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   join the end of the queue so the order holds. If a queued send fails, the message returns to its place with the error.
 - A Markdown link to a `file://` address shows its label as a link to that file through the terminal file route, with
   no address visible.
-- When an agent runs `research-file --plan`, Chat shows a green card for the plan below the agent's steps. Chat also
-  shows the card when an agent puts a plan's address in its message. The card shows the plan's title, its ID, its repo,
-  the spec file and its size, the newest mockup, and the spend. If Chat cannot read these details, the card gives the
-  reason and still opens the plan. Select **Open in Plan →** on the card to open that plan on the Board in a new tab.
-  The card shows for an address that starts with `/?repo=` and for a full address on this Board. An address on another
-  site stays a normal link, and a relative address that is not complete stays text.
-- When you are an admin and the session still runs, a link to a `.md` or `.markdown` file in Chat shows the file's size
-  and a **→ Plan** button. If Chat cannot read the size, it shows **Size not read**, with the reason in its tooltip.
+- When an agent runs `research-file --plan`, Chat shows the full command with a green card for the plan below it, between
+  the steps that ran before and after it. If a Codex script makes the command while it runs, Chat shows the script's
+  label instead. Chat also shows the card when an agent puts a plan's address in its message. The card's title is the
+  plan's name. If the address is in a Markdown link, the title is the link's label, unless the label is a plan address or
+  starts with "Open in Plan". The card also shows the plan's ID, its repo, the spec file and its size, the newest mockup,
+  and the spend, with the live spend of a planner turn. When Chat gets a new message, a card with details more than a
+  minute old reads them again. If Chat cannot read these details, the card gives the reason and still opens the plan.
+  Select **Open in Plan →** on the card to open that plan on the Board in a new tab.
+  - The address starts with `/?repo=` or is a full address on this Board. It can be plain text, the address of a Markdown
+    link, or the only text in a code span.
+  - The card shows only when the address, link or code span stands alone, with a space, a line start or a line end directly
+    before and after it. If other text touches it, such as a full stop, a parenthesis, a quotation mark, bold marks, the `>`
+    of a quote or the `|` of a table, Chat shows no card. A full address or a link to one then stays a normal link, and a
+    relative address stays text.
+- A link to a `.md` or `.markdown` file in Chat shows the file's size. If Chat cannot read the size, it shows
+  **Size not read**, with the reason in its tooltip. A link to an `.html` mockup shows its size and **HTML mockup**. Any
+  other `.html` file is a normal link. Chat shows a file as a mockup only if one of these names it as a mockup:
+  - The `research-file --plan` command that made a plan in that Chat gives the file to `--mockup`.
+  - A spec that the same Chat links has the word "mockup" directly before the file, as in `Mockup: auth.html`.
+
+  If Chat must read the two files to compare them and cannot, the link shows **HTML file**, with the reason in its
+  tooltip.
+- When you are an admin and the session still runs, a link to a `.md` or `.markdown` file also has a **→ Plan** button.
   Select the button to open **Send spec to Plan**. The dialog shows the file's name, its size and its number of lines. It
   writes nothing before you confirm, and it runs no model.
   - Change the **Plan title** (1 to 80 characters) or the **Project** if necessary. The title comes from the spec.
@@ -632,6 +686,7 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
     file, and you confirm again.
   - If you close the dialog before the plan is saved and then open it again for the same file, the dialog waits. It then
     shows a card for the saved plan, so that you do not make a second plan.
+    If the file or the brief changed after you sent it, you can send the new text.
   - Select **Open in Plan →** or **Update & open Plan →** to save the plan and open it on the Board in a new tab. If the
     browser blocks the tab, the dialog shows a card that opens the plan. Errors show in the dialog, which stays open.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
@@ -860,7 +915,9 @@ displays the refusal text inline. **Continue in… → Plan page** works for loc
   of the dialog, select **Another CLI** or **Plan page**. **Another CLI** is the default. Use it to hand
   off an idle local session to another CLI (`claude`, `codex`, `opencode`, or `antigravity`). The dialog loads an
   editable context brief (`POST /api/terms/<id>/handoff` with `preview: true`) showing the project, git SHA, changed
-  file count, and warnings (for example, when Research startup moves to a newer `main`). **Open in …** refuses while
+  file count, and warnings (for example, when Research startup moves to a newer `main`). If Git cannot read the changed
+  files, the dialog shows **changed files not read**, and a warning in the dialog and the brief gives the reason. The
+  **Plan page** shows the same warning when you select the brief. **Open in …** refuses while
   the source turn is running or when the Fast lane already has an active writer. After launch, the brief is staged in
   the target composer without pressing Enter; if staging fails, a notice explains why.
 - **Continue in… → Plan page:** An admin can make a plan from the session at $0.00, with no model run. In **Spec source**,
@@ -1436,7 +1493,7 @@ Keys on the page:
 - `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, System and Benchmarks.
 - `n` shows or hides the Needs you dock.
 - On **Tests**, `/` goes to the search field of the open view (**File Explorer**, **Diff Scan**, **Edits, Removed &
-  Actions** or **Suite Reset**).
+  Actions**, **Suite Reset** or **Trim Tests**).
   On Self-heals, `/` puts the cursor in the search field of the open view when it has one.
   In **Entries**, press `j` for the next row or `k` for the previous row. These keys leave you in a field while you type.
   Elsewhere, `/` goes to the Queue filter.
@@ -1864,7 +1921,7 @@ panel, with no tab bar of the panel's own. AI CLIs, Performance and Machine Tuni
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
 own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
 view of the edits shows Test edits by cards, Removed by Optimize, Historical Deleted and Recent actions. **Suite Reset** shows the
-[Suite reset](#suite-reset) view alone. The **Diff Scan** view shows the
+[Suite reset](#suite-reset) view alone, and **Trim Tests** shows the [Trim tests](#trim-tests) view alone. The **Diff Scan** view shows the
 [Diff Scan](#diff-scan) panel, and **Test Settings & Auto-file** shows the Test settings panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
 On the right of the strip:
@@ -1979,6 +2036,11 @@ On a phone (700 pixels wide or less), the strip has two rows. The first row hold
 **Needs you** and **Menu** (the button with three lines). The second row holds the destinations, which scroll
 sideways. At 480 pixels wide or less, **Machine Pulse** shows a colored dot. Tap it to read the state.
 
+On a closed iPhone Duo, the Board on your Home Screen fills the whole screen. Only the top right corner, where the
+system shows the clock and the battery, stays free of text and buttons until you scroll. Below it, **Chat**, **Term**
+and **Pulse** use the full width. In a Safari tab, the browser keeps the strip on the right for its own controls, so
+the Board is narrower there.
+
 On a phone, swipe the page tabs sideways to see more tabs. A faded edge shows where more tabs lie.
 When you open a page, its tab scrolls into view. If you swipe to other tabs, the row stays where you left it
 when a count changes. Swipe the line of figures to see all the tiles, the feed's
@@ -2014,9 +2076,9 @@ On wider screens, the dock starts open on the right.
 
 Use `dock=closed` or `dock=open` in the page's address (`index.html?dock=closed`) to set how the dock starts.
 The page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
-panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
-**Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you**, **Held cards**, **Covered findings**,
-**Pipeline & System Alerts** and **Foreman has it**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
+panel, with the same rows and buttons. Its sections are **Issues from others**, **Questions from the Foreman**, **Active Asks**, **Open Decisions**,
+**Approve visible change**, **Approve before build**, **Blocked, no answer from the Foreman**, **Pipeline changes held for you**, **Held cards**, **Covered findings**,
+**Pipeline & System Alerts**, **Answered** and **Foreman has it**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
 count shows a dash. **Pipeline & System Alerts** holds the other kinds.
 The dock header shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
@@ -2029,8 +2091,8 @@ The tabs stay in view as you scroll.
 | Tab | What you see |
 | --- | --- |
 | **All** | All open items |
+| **Questions** | Questions from the Foreman, asks, decisions and your last answers |
 | **Blocked** | Blocked cards and Foreman has it |
-| **Questions** | Asks and decisions |
 | **Ops & Deps** | Push failures, dependencies and system alerts |
 | **Held Intake** | Approvals, held cards with no GitHub issue, held pipeline changes and issues from others |
 
@@ -2090,7 +2152,8 @@ The bar disappears when no safe actions remain and no failure needs attention.
 
 **Autopilot Log & Rulings drawer**
 
-**Autopilot** shows whether it is on and how many items it handled today. Choose **Autopilot** to open the drawer.
+**Autopilot** shows whether it is on and how many items it handled today. When it is off and handled none, it shows no
+count. Choose **Autopilot** to open the drawer.
 
 - **Handled Today Without Asking** counts actions Autopilot took on its own today. The list shows
   recent actions with their local times, when available. Neither the count nor the list includes
@@ -2711,27 +2774,53 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   the cards that the card records hold blocked or waiting for your yes now, and On the belt counts the cards that the
   loop builds now (none when the loop does not run). When **Show** is set to that project, its row in **Projects and
   Foremen** on System shows the same count in its "cards building now" as On the belt.
-- **A blocked card.** A blocked card shows, in this order: why it failed, in one sentence (a card its tests stopped
+- **A blocked card.** The Foreman gets each blocked card first, for 10 minutes. Needs you then shows the card in one
+  of these groups:
+
+  | Group | What it means | In the count |
+  | --- | --- | --- |
+  | **Questions from the Foreman** | The Foreman needs your answer. | Yes, under **Questions** |
+  | **Blocked, no answer from the Foreman** | No Foreman runs, or it did not respond in 10 minutes. | Yes, under **Blocked** |
+  | **Answered** | You answered, and Conveyor did the step. The item leaves the list after 1 hour. | No |
+  | **Foreman has it** | The Foreman reads the findings, or works on the card. | No |
+
+- **A question from the Foreman.** The item shows **What it does**, **What is wrong**, the question and two to four
+  answers. The **Recommended** answer is first. One click sends an answer, and Conveyor does the full step in about a
+  minute. To say something else, use **Or type your own answer** and **Send**: your words go to the Foreman, also
+  when they are the same as the text of an answer. The answers
+  are off until the build machine replies. If it refuses, the item says why and you can answer again. It refuses when
+  the card has a newer question, has an answer already or is not blocked now. If the step of your answer fails, the
+  question comes back with the reason. Under **Answered**, "Limit added to the card" or "Requirement added to the card" means
+  that the next build gets the instruction of your answer. The line says "Instruction added to the card" when the
+  Foreman did not say which of the two it is. "Question closed in the Foreman session too" means that the
+  session no longer asks. "Question closed" alone means that the session did not report this: if it still asks, answer
+  there too. That answer does not change the first one. A question that came with no answers is not in this group. It is a blocked card,
+  which shows "Waits for your answer:", the question, the block reason and **Open the Foreman**.
+- **The way to the Foreman.** A card with no question has one main button. **Start the Foreman on this card** opens
+  [Terminal](#standalone-terminals) with the Foreman, your CLI for it and the card chosen. When you start the session, its first
+  task is that card. When a Foreman runs, the button is **Open the Foreman** and opens its session. When that session
+  is in a terminal outside the Board, the page cannot show it. It says so, names the card and changes nothing. Go to that
+  terminal, or use **Take over** in the session rail to move the Foreman here. The message closes when the Foreman moves here or stops. A card from a Conveyor version that does not say who has the card shows **Blocked**, the block reason and
+  **Start the Foreman on this card**.
+- **Why it blocked.** Open this fold to read why the card failed, in one sentence (a card its tests stopped
   shows a red **Tests failed** chip, the count of failed tests, the count of fix rounds, and the first 3 test names as
-  code, with an **N more** button that shows the other names in the line); the first finding of its
+  code, with an **N more** button that shows the other names in the line). Then it shows the first finding of its
   review, the first failed test file with its first failure line, or, when a run of the project's checks failed before
-  any test ran, the output of those checks; the next step; what **Fix** does, when it has Fix; then its
-  buttons. Under the buttons, open **Inspect diag & logs** (or **The full reason and every step** on a card
-  without a recommendation) to read the other findings and
-  their full proof, what Retry does, the card's output, the step where it failed, its track, every step and its
-  reviews. It stays open or closed as you left it when the Board reads Conveyor again. A card that the project's
-  checks blocked a second time, after their one fix session, has no failed test run: the output of the checks is in
-  that closed part, not next to the one-sentence reason. The step where it failed shows as a red chip, such as
-  **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**. When the project has a repository address, the issue
-  that the Retry and Fix lines name is a link to its page. A blocked card or failed push with a Foreman note (not
-  `--ask`) leaves the **Needs you** count, **All** and **Blocked**, and each project's count. It shows in
-  **Foreman has it** after all other groups, with a quiet count, its number and title, the note and its age,
-  **Why it blocked** folded, and no **Recommended** button. A blocked card keeps its actions (**Retry**, **Land it**,
-  **Retry fresh**, **Fix**, **Hold**, **Close**, **Change Done-when** where eligible, and **Custom…** on a card with
-  a GitHub issue) and keeps **Inspect diff** folded. A card whose work is already on main keeps **Shut card** (with
-  `--done` for a split part). A failed push keeps its push actions and shows its failed files in **Why it blocked**.
-  With only such cards, the dock shows **Nothing needs you** above the group, and **Blocked** stays openable
-  so you can view them. A note with `--ask` stays under **Blocked cards** (or **Push**) and counts.
+  any test ran, the output of those checks. The other findings and
+  their full proof, the card's output, the step where it failed, its track, every step and its
+  reviews come after them. It stays open or closed as you left it when the Board reads Conveyor again. The step where it failed shows as a red chip, such as
+  **Failed at Test**, then **Step** (such as "4 of 6", with a bar) and, when Conveyor knows how long the step ran, **Ran for**.
+  When a block needs you first, the fold says what to do, then "Then press Retry.". For example: sign in again on the
+  build machine, install a tool that is missing, set a model the account can run, make the project's dependencies reach
+  the card, finish or release an issue that it depends on, answer a decision or an approval, or add a missing model
+  price.
+- **More.** This fold of a blocked card with no question has **Retry** and **Stop this card**. It starts open when no
+  Foreman runs or the Foreman did not respond, and closed for other cards. Where the card permits it, it also has **Land it**, a retry with a higher dollar limit, **Retry fresh**, **Fix**, **Hold**, **Change Done-when**, and, on a card with a
+  GitHub issue, **Custom…**. It also shows the card's models and Done-when items.
+- **Cards already on main, and failed pushes.** A card whose work is already on main keeps **Shut card** (with
+  `--done` for a split part). A failed push keeps its push actions, and shows its failed files in **Why it blocked**
+  while the Foreman has it. When nothing else waits, the dock shows **Nothing needs you** above **Foreman has it** and
+  **Answered**. **Blocked** stays openable so you can view the cards that the Foreman has.
 - **Push.** A failed push and its blocked fix share one row. It lists the failed files, the last failure
   line saved for each, why the fix stopped and how many landings wait. **Open the log** shows the output.
   **Retry the fix** (R) keeps the work. **Start the fix over** (F) drops it. **Ask the Foreman** (A)
@@ -2765,12 +2854,13 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   field and **Answer**. The button of the option that the decision proposes as its default has a **Default** chip.
   A button shows each space of its option: the spaces in a code span stay in it, and a space at the start or end of
   the option shows as ␣.
-- **Retry and Close.** Each blocked card has a **Retry** button (`conveyor.sh retry`) and a **Close** button. Close
-  asks once, then closes the card's issue with a comment and shuts the card (`conveyor.sh shut`).
-- **Land it** (`l`) sits beside **Retry** when Conveyor kept the patch and its review. Click twice to land the
+- **Retry and Stop this card.** **Retry** (`conveyor.sh retry`) starts the card again with the same instructions. A new
+  session gets what stopped the card, and builds on the kept work when there is some. The card can stop on the same finding.
+  **Stop this card** (`conveyor.sh shut`) keeps the work, and Conveyor does not build the card again until you retry it. Each asks once.
+- **Land it** (`l`) sits beside **Retry** under **More** when Conveyor kept the patch and its review. Click twice to land the
   patch and release the open findings as follow-ups, for example when a fix did not hold.
   Conveyor runs the Test step. If a test fails, the card stays blocked and the row tells you why.
-- **Hold.** Each blocked card of an issue has a **Hold** button (`conveyor.sh unblock <issue> --hold`). One click
+- **Hold.** Each blocked card of an issue has a **Hold** button under **More** (`conveyor.sh unblock <issue> --hold`). One click
   holds the issue and takes the card off the belt and out of Needs you. Conveyor keeps the card's work. **Undo**
   releases the issue. A released issue is built in its turn, from the kept work. A main-red fix card has no issue,
   so it has no Hold button.
@@ -2800,38 +2890,20 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   longer applies to main, Retry builds the issue from nothing. If the kept patch applies, Retry builds on it and
   reviews it again. A push that fails a check needs a fix on main first. When the fix card for it has landed, the card tells you to use **Push now**. A card that waits for your yes to a visible change has
   **Approve** and **Decline**.
-- **The next step.** The line above the buttons tells you the step to take for that kind of block:
-  - A review asked for changes again, the changed tests failed again, or the card's process ended without a result:
-    "Retry: a new session gets the open finding (or the failing tests) and starts from the kept work." Retry is the
-    fix. You do not have to do anything first.
-  - A review that says main does not do what the issue asks, after the card made no change (also after its second
-    session, told the reviewer's findings): "Retry: a new session
-    gets the reviewer's finding and builds the issue."
-  - A landing conflict: "Retry: a new session brings the kept change onto main as it is now. If the issue's section
-    of what customers or staff will see changed since the review, and the kept change no longer applies to main, the
-    new card builds the issue from nothing." You
-    do not have to wait for the conflict to go.
-  - A block that needs you first says what to do, then "Then press Retry.". For example: sign in again on the build
-    machine, install a tool that is missing, set a model the account can run, make the project's dependencies reach
-    the card, finish or release an issue that it depends on, answer a decision or an approval, or add a missing model
-    price.
-  - Any other block names its reason, then what Retry does: "Blocked because: ... Retry starts a new card, from the
-    kept work if there is any."
-- **The Foreman has it.** The Foreman gets each blocked card first, for 10 minutes. The card is in this group from its
+- **The Foreman has it.** The card is in this group from its
   block while a Foreman runs. When the Foreman takes a blocked card, it writes a note on it (`foreman.sh note`, see
-  [The Foreman](foreman.md)). The card then shows "Foreman has it" in place of Blocked, and the note and its age
+  [The Foreman](foreman.md)). The card then shows the note and its age
   ("Foreman: traced run in progress, then hand land and retry · 5 min ago"). These cards come after the cards that
-  wait for you. A card that waits for your answer to the Foreman's picker
-  stays with the others and shows "Waits for your answer:" and the note. The Board reads the note from the
+  wait for you. The Board reads the note from the
   snapshot, as /pulse does. A retried card shows "Retried, waiting for its turn" with no note. A card that you hold
   shows Blocked with no note, and keeps the Undo of the Hold. A landed or shut
   card leaves Needs you. When the Foreman session that wrote the note ends or loses the role, the note goes away
-  within five minutes, and a card that is still blocked shows as Blocked again.
+  within five minutes, and a card that is still blocked needs you again.
 - **Remote checks beside Merge PR.** When a push failure row has an open landing pull request and remote checks are not
   green, Needs you shows the compact check status chip, the check name and short commit SHA, the note "GitHub blocks
   this only if the check is required there.", and a **View failed run**, **View run**, or **Open commit checks** link
   when available. **Merge PR #\<number\>** stays enabled and still merges the pull request when you click it.
-- **Inspect diff.** Blocked cards and visible-change approvals show a collapsed **Inspect diff** fold. Opening it
+- **Changes in this card, and Inspect diff.** A blocked card shows a collapsed **Changes in this card** fold, and a visible-change approval the same fold as **Inspect diff**. Opening it
   shows the same source badge, file-change summary, truncation notice, patch pane with **Copy diff**, **Diff** /
   **Screenshots** / **Brief preview** tabs, inline line and range annotations, and **Review Notes** tray as the Card
   Inspector **Diff** tab. **Request changes · Retry (N)** sends private notes to the next build through
@@ -2885,9 +2957,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   wait does not show here. A parent issue whose card was shut does not show here while the loop can pick one of its
   open parts now, builds one on the belt, or will pick one when the issues it waits on are built: the loop closes the
   parent when each of its parts lands.
-- **Models with no price.** One line for each project counts the models that the belt runs or offers with no price.
-  **View in Model prices** shows only that project on the Board and opens its list on the Rules tab, where you add
-  each price ([Models](configuration.md#models)).
+- **Models with no price.** One line for the machine counts the models that ran with no price, in a step of a card, a
+  lane or the Foreman of any project. It names no project. A model that a CLI only offers is not counted.
+  **View in Model prices** opens the list on the Rules tab, where you add each price ([Models](configuration.md#models)).
 - **Nightly run off.** One line shows when the loop starts for the first time in a project whose pack sets
   `test.main` and whose control record has no `rules.nightly`. It says that the whole test on main runs only when you
   start it. Choose **Enable nightly** to turn the rule on. The line goes when you set the rule, on or off, with
@@ -3994,14 +4066,16 @@ The other rules save when you change them. A setting changed there shows its new
 refuses goes back, with the refusal beside it.
 
 **Model prices** shows what each model in use costs, in dollars per million tokens, where each price comes from, and
-how to change it. Conveyor prices each step of a card with these prices. Each release updates the built-in prices.
+how to change it. It is one list for all projects on the machine, whichever project the header shows. Conveyor prices
+each step of a card with the prices in force when it ran. So a price that you save does not change the cost of earlier
+steps, unless the model had no price then. Each release updates the built-in prices.
 With no cache write price, a 5-minute cache write costs 1.25 times the input price. A 1-hour cache write costs twice
 the input price. A price shows up to 4 decimal places.
 
 - One tile for each seat: **Builder**, **Reviewer** and **Judge**. A tile shows the model of that seat, its ID, its
   input and output price in large figures ("$4 in", "$20 out"), and its cache read and cache write prices. A chip
-  shows where the price comes from: "Built-in", "Set here" (your price, in the pack) or "No price" (each figure is
-  a dash). Two seats on one model show that model in both tiles. A seat with no model says "no model set".
+  shows where the price comes from: "Built-in", "Set here" (your price, for every project), "Set in" with the name of
+  the project (the price in the pack of the project that you see, which wins there) or "No price" (each figure is a dash). Two seats on one model show that model in both tiles. A seat with no model says "no model set".
 - **Models in use** lists the seat models and says how many models in use have no price. In each price table,
   the bar shows the output price. **Est. card** compares models for a card with 100,000 input tokens,
   10,000 output tokens and no cache. A dash means the price is unknown.
@@ -4019,16 +4093,15 @@ the input price. A price shows up to 4 decimal places.
   `claude-opus-5-5`. When Google changes a model's price on a given day, a step has the price of the day it ran, and
   the Board shows today's price.
 - A model ID that card sessions used and that no model or alias prices is a line under **Also ran**, with "No price"
-  and its session count. Needs you counts it ([Models](configuration.md#models)). So does a model with no price that a
-  seat runs, or that Needs you counts and no other line shows, such as the Codex model that a family name (`sol`)
-  runs. Its tile or line has **This is…**, which marks the ID as a known model: pick the model (the Board picks the
+  and its session count. Needs you counts it ([Models](configuration.md#models)). A model that a seat is set to, or that
+  ran in another project, a lane or the Foreman, shows "No price" too. Its tile or line has **This is…**, which marks the ID as a known model: pick the model (the Board picks the
   likely one first). **Add as new model** opens Add model with the ID filled in. An alias of a model with no price,
   or of a model with only its provider, has no price too. A seat on that alias, or card sessions that used it, show
   the alias, not its model. An alias of a fast mode with no price of its own counts as unpriced when offered. A
   built-in fast mode price counts only while its model has no price of yours. When that fast mode's model has a
   price, a seat on the alias shows the fast mode at twice its model's price, and card sessions that used it count on
   that model. When its model also has no price, the seat or sessions show the alias. When an unpriced alias is in
-  your pack, its tile or line has **Not <model>** in place of these buttons. It takes the alias off that model. If the ID has a built-in priced mapping, removing your alias restores
+  your list, its tile or line has **Not <model>** in place of these buttons. It takes the alias off that model. If the ID has a built-in priced mapping, removing your alias restores
   that mapping and prices the ID, so its unpriced line goes away. If the ID still has no price, its tile or line then
   shows **This is…** and **Add as new model**.
 - A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
@@ -4038,6 +4111,10 @@ the input price. A price shows up to 4 decimal places.
 - An OpenCode model says where its price comes from: "As OpenCode reports" (the default), "Set here" (**Set my
   price**; **Back to OpenCode's** undoes it), or the price of a known model, when you mark the ID with **This is…**.
   An OpenCode model that you add with **Add model** is like any added model.
+- A model with an entry in a project's pack has the note "Set in" with the name of that project and the prices in that
+  pack. That price counts for that project alone. **Use the machine's price** takes the entry out of that pack, and
+  Undo puts it back. **Edit** and the other buttons change the list for all projects. When a pack does not read, a line
+  at the top says so.
 
 **Edit** opens the price in place, in its tile or line: the display name, other IDs, and the four prices
 (Input, Output, Cache read and Cache write, each "$ per 1M"). **Save** saves the changes and **Cancel** drops them. A
@@ -4059,7 +4136,7 @@ days, has no price.
 
 **+ Add model** adds a model that the Board does not know: its ID as sessions report it, a display name, a provider,
 and its prices. "Same price as…" copies the prices of a known model. **Save model** saves it. You cannot add an ID that is an alias of
-a model in your pack: first open **Edit** on that model and remove the ID from its Other IDs. When the ID
+a model in your list: first open **Edit** on that model and remove the ID from its Other IDs. When the ID
 belongs to a model with no line of its own (a fast mode, or a model with no price), there is no **Edit**
 and no Other IDs: remove the ID with `conveyor.sh prices alias <model> remove <id>`. An added model is priced like a built-in one, has
 an "added" mark when its line is open, and has **Remove**.
@@ -4069,9 +4146,9 @@ provider (`anthropic/claude-sonnet-4-6`). A session with an alias is priced as i
 name on the Board. A new display name does not change the model's ID. When two projects give one ID different
 display names, a card shows the name from its own project.
 
-Your prices, added models and aliases are saved in the pack (`prices` in `.conveyor/project.json`), so you commit them
-with the project. Each change has Undo. Undo puts back the old value only when the pack still holds the value your
-change left. When another save, for example from another tab, changed it after your change, Undo keeps that save and
+Your prices, added models and aliases are saved in the host file (`prices` in `~/.config/conveyor/host.json`,
+[Model prices for the machine](configuration.md#model-prices-for-the-machine)). Each project uses a change at its next
+snapshot. Each change has Undo. Undo puts back the old value only when the list still holds the value your change left. When another save, for example from another tab, changed it after your change, Undo keeps that save and
 tells you why it did nothing.
 
 **Approve visible changes** is a switch per project, Off by default. On, a card whose change customers or staff
@@ -4120,7 +4197,8 @@ no field asks for a path, a check name or YAML. Only an admin can change these r
 - When the check is set up, the row has a menu to use another workflow or turn the check off. If
   the workflows could not be read on GitHub, the row shows the error, and **Read again** repeats the read. **Only for cards that
   change** limits the check to the folders you pick with **Choose folders**; a card that changes no file there lands
-  with no GitHub run. **Cards waiting on GitHub at once** sets how many cards wait for GitHub at the same time.
+  with no GitHub run. A file or folder that you pick matches by its exact name, also when the name has `*`, `?` or `[` in
+  it. **Cards waiting on GitHub at once** sets how many cards wait for GitHub at the same time.
 - **Checks after a push** lists the checks that must pass on GitHub before a release and before an automatic merge.
   **Choose checks** opens a list of the checks that GitHub reported on the last commits. Your choice replaces `push.ci`
   from `.conveyor/project.json`. When checks are chosen, the row also has **On** and **Off**. **Off** makes this machine
@@ -4197,7 +4275,7 @@ The token counts include cache writes and exclude cache reads. The Board reads C
 current and former Foreman sessions and lane work folders, including the Foreman's own Codex folder.
 A Foreman of a group counts once for the first project of its group. Card worktrees stay out of outside rows, and CLI runs outside Conveyor stay out.
 An Antigravity call with no model takes the model of the call before it in that session.
-An OpenCode call uses its reported cost when positive, or the price table when its cost is 0 or missing.
+If you set a price for the model of an OpenCode call, or mark the model as another one, the call uses that price from then on. Other OpenCode calls use their reported cost when it is positive. They use the price table when the cost is 0 or missing.
 If one call has no price, the row still shows the sum of the priced calls beside a chip counting the calls with no price.
 If one session cannot be read, only its own part shows a warning and the known sum stays visible.
 Conveyor records usage after each OpenCode or Antigravity Foreman call and each plan, self-heal or test action call.
@@ -4653,7 +4731,7 @@ issue are acted on as usual.
 ## Settings for one card
 
 Each issue that Conveyor can build in **Up Next, Build Order** and **Held Back** shows a compact model summary (**Project models**, **Custom models** or **Judge's pick**). Select a row to see and edit its builder, reviewer and judge in the **Issue Inspector**. Each card of
-the project shown in On the belt and in Needs you shows its builder, reviewer and judge under its row. You can change a blocked card's settings before you
+the project shown in On the belt and in Needs you shows its builder, reviewer and judge under its row, or under **More** on a blocked card. You can change a blocked card's settings before you
 retry it. Some cards that the rule Auto-pick models by card group picked show the same list, with no buttons: a card that landed (in
 Landed Today, or on the belt for its push), a retried card, a push that fails in Needs you, and a card of another
 project. When you save from a card's row, the result shows under that card. The list has one row for each seat. A row shows the seat name, the model and effort (for example
@@ -4916,8 +4994,9 @@ failure, the step names the job and the step that failed, and **Release** waits.
 with one new GitHub run. **File a fix card** files a release fix card with the link of the GitHub run and the failure.
 When the card lands, the test does not start by itself: click **Run it again**
 ([After a failed deployment test](releases.md#after-a-failed-deployment-test)). With no workflow set, **Release**
-shows three steps. A test that failed before does not block it, and its reason shows in step 3. When the suite failed,
-the second click of **Release anyway** says that the deployment test must still pass.
+shows three steps. A test that failed before does not block it, and its reason shows in step 3. If you clear the
+workflow while the test runs, step 3 shows the test with its jobs and **Open on GitHub**, and **Stop** is at the top.
+When the suite failed, the second click of **Release anyway** says that the deployment test must still pass.
 
 Below the steps, **Open card** shows a fix card. Conveyor runs the suite again when the fixes have landed,
 their commits are on the branch it tests and no other card is open. With no fix card, click **Run full test suite**
@@ -5229,13 +5308,14 @@ When `test.command` in `.conveyor/project.json` is empty, the Tests tab shows **
 Conveyor records the Test step as skipped and gives the reason. It skips the push checks at landing and
 the release suite. Git still runs the project's pre-push hook at the push.
 
-The Tests tab splits into six views in its ribbon:
+The Tests tab splits into seven views in its ribbon:
 
 - **File Explorer**: the figures and the table of active tracked test files.
 - **Diff Scan**: the [Diff Scan](#diff-scan) panel.
 - **Test Map & Suite Speed**: the Test map with the Suite speed box beside it.
 - The view of the edits: Test edits by cards, Removed by Optimize, Historical Deleted, and Recent actions.
 - **Suite Reset**: the [Suite reset](#suite-reset) view.
+- **Trim Tests**: the [Trim tests](#trim-tests) view.
 - **Test Settings & Auto-file**: the Test settings panel.
 
 **Test Map & Suite Speed** shows map coverage, wall time and CPU time for the last whole run, and how many
@@ -5535,7 +5615,7 @@ cached passes). A card, a run of chosen files by hand or a nightly whole run can
 moving that date, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
 ([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
 
-When the search box is visible in **File Explorer**, **Diff Scan**, the view of the edits or **Suite Reset**,
+When the search box is visible in **File Explorer**, **Diff Scan**, the view of the edits, **Suite Reset** or **Trim Tests**,
 press `/` to search. In **File Explorer**, **Reset filters** clears the search and shows all statuses.
 **Timed Files** clears the status filter and keeps your search. **Slot Wait (7d)** and **Run Time (7d)**
 show how long card Test steps waited for a slot and ran tests. Each gives its share of the total.
@@ -6044,6 +6124,47 @@ changes or reverts the plan file. Then open the view again to get a new report.
 When fewer than 3 whole-suite runs are on record, the view shows the reason, "Not enough runs on record to judge the
 test files", and no tiles and no plan. Run the whole suite, or wait for the next release.
 
+### Trim tests
+
+The **Trim Tests** view of Tests finds the test cases that nobody needs, lets you review them, and makes cards that
+remove them. Nothing changes in the project until such a card lands. Only an admin can press its buttons. Three steps
+at the top show where you are: **1. Choose**, **2. Review** and **3. Trim**. Press a step to go back to it.
+
+**1. Choose** picks the test files to look at. **Slow files** groups the files that took 60 seconds or more in their
+last run. **By area** groups all the files, and **Files I choose** lists them one by one with a search box. The
+groups are the project's areas. A project with no areas shows the folders of its test files. The slowest groups
+are chosen first, up to 40 files. The line at the end shows how many files you chose, their time, and the number of
+model calls. **Find unneeded tests** starts the scan. Without a Tests model, the button is off and the view says where
+to set one.
+
+The scan asks the Tests model about one file at a time, in a session that can only read. While it runs, the view shows
+how many files it has read. **Stop** ends it, and the files that are done keep their result. A result stays valid until
+its test file changes, so a second scan of the same files makes no call. When the scan cannot read a file, or the
+model's answer does not fit the file, the file shows **Not read** with the reason and no verdict. Scan it again.
+
+**2. Review** shows the files of your last scan. To see a file of an earlier scan again, choose it and scan again: it
+makes no call if the file did not change. Each case has a reason in one line, its time when it is known, and what it protects. Each case has
+one of three choices:
+
+- **Keep**: the case protects something real, such as a secret, your files, money, an approval, or the way a card is
+  built, reviewed, landed or pushed.
+- **Direct check**: the case protects something real, but it runs steps it does not need. The card writes it again as
+  a short check.
+- **Remove**: another case makes the same check, or the case checks a wording or one more input of the same kind.
+
+The scan never marks a case with a real risk as Remove, and it picks Keep when it is not sure. A file whose cases the Board cannot
+list gets one choice for the complete file. You can change each choice, show one kind only, and search by test or
+file. **Save for later** keeps your choices on the build machine. **Trim tests** makes the cards.
+
+**3. Trim** shows the cards. One card holds the files of one area, three at most. Each card can only remove or rewrite
+the cases on its list. In other files, it can only take out a line that holds a removed file or case alone. If it
+changes more, Conveyor blocks the card. Its review checks the list, and checks that each risk you kept still has its case. **Before**
+and **Now** compare the time of the files. A file counts with its new time after its card lands and the file runs
+again. **Removed tests** lists the cases that landed cards removed, with the reason for each. **Put back** makes a card that
+restores one case.
+
+The same steps are in the shell commands `tests trim` ([Commands](commands.md)).
+
 ### Diff Scan
 
 The Diff Scan panel, in the **Diff Scan** view of the Tests tab, shows the last diff scan of `release-prep` for each project that releases with
@@ -6338,7 +6459,7 @@ refused check shows no report, and the report goes when you change the question 
 under the buttons says why. The cost is an estimate: each session costs the mean of
 this project's own priced card sessions, or of those on the arm's model when the arm has a model. When no session of
 the project ran on the arm's model, the tokens of those sessions are priced at the model's list price, with your
-`prices` in the pack first, and the cost of the arm shows "estimate, list rate" under it. With no price for the
+own prices first, and the cost of the arm shows "estimate, list rate" under it. With no price for the
 model, it shows "not priced".
 
 **Archive**, **Restore** and **Delete** are in the run history of **Scoreboard**.

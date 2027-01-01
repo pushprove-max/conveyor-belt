@@ -848,6 +848,35 @@ class TerminalForemanLauncher(unittest.TestCase):
             self.assertIn('@conveyor_mode auto', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
 
+    def test_foreman_started_on_a_card_gets_the_card(self):
+        # Bug: "Start the Foreman on this card" started a Foreman that did not know which card the owner meant: Claude
+        # without the card in its prompt, or another CLI, which takes no prompt, without a wake that names it.
+        _, _, log = self._start_tmux_fixture()
+        api = init_git_repo(os.path.join(dh.M, 'card-api'), 'git@github.com:org/card-api.git', with_conveyor=True)
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': socket.gethostname().split('.')[0], 'main': api, 'records': [{'repo': 'card-api', 'main': api}],
+        }))
+        self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
+        _, jar = dh.login()
+        self.assertEqual(unlock_local(jar).status, 200)
+        card = 'c20261101T000000-card-api-7'
+        for bad in ('', '7', 'c1-7', f'{card}; id', None, 7):
+            r = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'card-api', 'cli': 'claude', 'card': bad}, jar)
+            self.assertEqual(r.status, 400, f'should reject card {bad!r}')
+        pending = os.path.join(api, 'conveyor', 'state', 'foreman', 'pending')
+        for cli in ('claude', 'codex'):
+            r = dh.post('/api/terms', {'kind': 'foreman', 'repo': 'card-api', 'cli': cli, 'card': card}, jar)
+            self.assertEqual(r.status, 201, r.body)
+            launch = next((ln for ln in dh.lines(log) if f'-s {r.json()["id"]} ' in ln), '')
+            wakes = [dh.read(os.path.join(pending, f)) for f in os.listdir(pending)] if os.path.isdir(pending) else []
+            if cli == 'claude':
+                self.assertRegex(launch, rf'foreman --cli claude --permission-mode auto -- .*card {card} is blocked')
+                self.assertEqual(wakes, [])
+            else:
+                self.assertNotIn(card, launch)
+                self.assertEqual([card in w for w in wakes], [True], wakes)
+            self.assertEqual(dh.post('/api/terms/kill', {'sessionId': r.json()['id']}, jar).status, 200)
+
 
 if __name__ == '__main__':
     unittest.main()

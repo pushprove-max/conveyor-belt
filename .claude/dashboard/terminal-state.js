@@ -81,6 +81,7 @@
       noticeText: '',
       noticeSessionId: null,
       noticeSticky: false,
+      noticeForeman: '',
       researchClis: {},
       researchModels: {},
       researchSetup: {},

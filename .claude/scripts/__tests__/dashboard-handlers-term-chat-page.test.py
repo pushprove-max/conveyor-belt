@@ -2,6 +2,7 @@
 """Tests for older-message paging, 4 MiB cap accuracy, and empty/unsupported headers on GET /api/terms/:id/chat."""
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -42,6 +43,28 @@ def _make_opencode_db(db_path, session_id, count, *, pad=''):
                 (mid, session_id, 0, 'text', None, 1000 + i, json.dumps({'text': f'ev-{i}{pad}'})),
             )
         db.commit()
+
+
+def _opencode_answer(db_path, session_id, seq, model, variant):
+    with closing(sqlite3.connect(db_path)) as db:
+        if not any(col[1] == 'data' for col in db.execute('PRAGMA table_info(session_message)')):
+            db.execute('ALTER TABLE session_message ADD COLUMN data TEXT')
+        db.execute('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)', (
+            f'{session_id}-{seq}', session_id, seq, 'assistant', 1000 + seq,
+            json.dumps({'model': {'id': model, 'providerID': 'openrouter', 'variant': variant}, 'content': []})))
+        db.commit()
+
+
+def _running(page):
+    return page.get('model'), page.get('effort')
+
+
+def _codex_turn(model, effort):
+    return {'type': 'turn_context', 'payload': {'model': model, 'effort': effort}}
+
+
+# A long turn: more records than the first window of the search back.
+_CODEX_TALK = [{'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': f'x{i}'}} for i in range(700)]
 
 
 class TerminalChatPagingTests(unittest.TestCase):
@@ -139,6 +162,283 @@ class TerminalChatPagingTests(unittest.TestCase):
         self.assertEqual([ev['id'] for ev in rep['events']], [f'n{i:04d}:0' for i in range(5)])
         self.assertEqual(rep['hasMore'], False)
         self.assertIsNone(rep['beforeCursor'])
+
+    def test_claude_running_model_and_effort_come_from_the_newest_answer(self):
+        # Bug (#4761 D1): Chat gave no running model, so a session started with no picked model showed none.
+        def answer(uid, model, **extra):
+            return {'type': 'assistant', 'uuid': uid, 'message': {'model': model, 'content': uid}, **extra}
+
+        def running(page):
+            return page.get('model'), page.get('effort')
+
+        recs = [answer(f'a{i:03d}', 'claude-haiku-5-5', effort='low') for i in range(250)]
+        recs += [
+            answer('new', 'claude-opus-5-6', effort='medium', perTurnEffort='medium'),
+            answer('side', 'claude-sonnet-5-6', effort='high', isSidechain=True),
+            answer('syn', '<synthetic>'),
+            {'type': 'user', 'uuid': 'u1', 'message': {'content': 'next'}},
+        ]
+        roots, tpath, meta = self._claude_env('running', recs)
+
+        def read(**kw):
+            return ds._term_chat.read_chat_from_meta('ct-1', meta, claude_roots=roots, **kw)
+
+        def append(rec):
+            with open(tpath, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(rec) + '\n')
+
+        tail = read(tail=True)
+        self.assertEqual(running(tail), ('claude-opus-5-6', 'medium'))
+        # An older page must not give an old model as the running one; a stale token gets the newest page and its model.
+        self.assertEqual(running(read(before=tail['beforeCursor'])), (None, None))
+        stale = read(before=tail['cursor'])
+        self.assertEqual((stale['reset'], running(stale)), (True, ('claude-opus-5-6', 'medium')))
+        # A poll with no new answer gives neither, so the page keeps the last pair.
+        append({'type': 'user', 'uuid': 'u2', 'message': {'content': 'more'}})
+        poll = read(cursor=tail['cursor'])
+        self.assertEqual(running(poll), (None, None))
+        # An effort only in perTurnEffort counts; a model with no effort must not take the effort of the answer before it.
+        append(answer('turn', 'claude-opus-5-6', effort=None, perTurnEffort='high'))
+        poll = read(cursor=poll['cursor'])
+        self.assertEqual(running(poll), ('claude-opus-5-6', 'high'))
+        append(answer('plain', 'claude-haiku-5-5'))
+        self.assertEqual(running(read(cursor=poll['cursor'])), ('claude-haiku-5-5', None))
+
+    def test_claude_running_model_on_a_build_host_comes_only_from_the_records_the_page_reads(self):
+        # Bug: opening Chat searched back through the whole transcript for the model, again on each open of a build-host
+        # session. The real reader runs in its own process, as over SSH, so the pair also crosses that boundary.
+        answer = {'type': 'assistant', 'uuid': 'old', 'effort': 'medium', 'message': {'model': 'claude-opus-5-6', 'content': 'hi'}}
+        users = [{'type': 'user', 'uuid': f'u{i:04d}', 'message': {'content': f'm{i}'}} for i in range(700)]
+        roots, tpath, _ = self._claude_env('far-host', [answer] + users)
+        pane_line = f'%1\tlane-fast\trepo\tclaude\tc1\t{tpath}\t\t\t\t/tmp/repo\t0'
+        trailer = '\n\x1e\n' + json.dumps({'pmeta': 'idle\t\t100\t100\tclaude\t0\t', 'screen': None, 'now': 105, 'kind': 'lane-fast'})
+
+        def ssh(argv, _timeout, _what, stdin=None):
+            opts = next(a for a in shlex.split(argv[-1]) if a.startswith('{"sessionId"'))
+            run = subprocess.run([sys.executable, '-IS', '-', pane_line, opts], input=stdin, capture_output=True, text=True, check=True)
+            return subprocess.CompletedProcess(argv, 0, run.stdout + trailer, '')
+
+        def running(**kw):
+            page = ds._term_chat.term_capture_chat('host-ct-far', **kw)
+            return page.get('model'), page.get('effort')
+
+        with mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(Path(roots[0]).parent)}), \
+                mock.patch.object(ds._term_host, '_term_require_remote_host', return_value=('box', 'ops@box.example.com', '', {})), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_chat, '_allowed_foreman_roots', return_value=[]), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', side_effect=ssh):
+            # The only answer is 700 records back, outside the 200 events of the page.
+            self.assertEqual(running(tail=True), (None, None))
+            with open(tpath, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(dict(answer, uuid='new')) + '\n')
+            self.assertEqual(running(tail=True), ('claude-opus-5-6', 'medium'))
+
+    def _foreman_env(self, name, cli, native):
+        fdir = self.tmp / name
+        fdir.mkdir()
+        mark = f'fm-{cli}-1'
+        (fdir / 'turns.jsonl').write_text(_jsonl([
+            {'seq': 1, 'kind': 'owner', 'turn': 1, 'mark': mark, 'data': {'text': 'hi'}}]), encoding='utf-8')
+        (fdir / 'client.json').write_text(json.dumps(
+            {'mark': mark, 'cli': cli, 'nativeId': native, 'root': '/tmp/repo'}), encoding='utf-8')
+        meta = {'paneId': '%5', 'kind': 'foreman', 'cli': cli, 'agentSessionId': mark,
+                'foremanDir': str(fdir), 'foremanCli': cli, 'foremanSession': mark}
+        memory = mock.patch.dict(ds._term_chat_norm._CODEX_FOREMAN_RUNNING, clear=True)
+        memory.start()
+        self.addCleanup(memory.stop)
+
+        def read(**kw):
+            return ds._term_chat.read_chat_from_meta('ct-f', dict(meta, **kw.pop('meta', {})), foreman_roots=[str(fdir)], **kw)
+        return fdir, read
+
+    def _codex_rollout(self, fdir, sid, recs, **head):
+        path = fdir / f'clients/codex/.codex/sessions/2026/12/31/rollout-2026-12-31T23-51-06-{sid}.jsonl'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_jsonl([{'type': 'session_meta', 'payload': {'id': sid, **head}}, *recs]), encoding='utf-8')
+        return path
+
+    def _far_codex(self, fdir, opts_json):
+        """The bundle's answer in a new process, as on a build host: stdout of the real script with the SSH call left out."""
+        pane_line = f'%5\tforeman\trepo\tcodex\tfm-codex-1\t\t{fdir}\tcodex\tfm-codex-1\t/tmp\t0'
+        return subprocess.run([sys.executable, '-IS', '-', pane_line, opts_json], input=ds._term_chat_norm.remote_script(),
+                              capture_output=True, text=True, check=True).stdout
+
+    def _check_running(self, cli, rel, recs, first, changes):
+        root = self.tmp / f'run-{cli}'
+        path = root / rel
+        path.parent.mkdir(parents=True)
+        path.write_text(_jsonl(recs), encoding='utf-8')
+        meta = {'paneId': '%2', 'kind': 'lane-fast', 'cli': cli, 'agentSessionId': 's1'}
+
+        def read(**kw):
+            return ds._term_chat.read_chat_from_meta('ct-1', meta, codex_root=root, agy_roots=[str(root)], **kw)
+
+        page = read(tail=True)
+        self.assertEqual(_running(page), first)
+        # An older page must not give its old model as the running one.
+        self.assertEqual(_running(read(before=page['beforeCursor'])), (None, None))
+        for rec, want in changes:
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(rec) + '\n')
+            page = read(cursor=page['cursor'])
+            self.assertEqual(_running(page), want)
+        self.assertEqual(_running(read(cursor=page['cursor'])), (None, None))
+
+    def test_codex_running_model_and_effort_follow_the_newest_turn(self):
+        # Bug (#4761 D2/D3): Chat gave no model for Codex, so a change in the session never showed.
+        def turn(model, **fields):
+            return {'type': 'turn_context', 'payload': {'turn_id': 't', 'model': model, **fields}}
+
+        talk = [{'type': 'event_msg', 'payload': {'type': 'agent_message', 'message': f'x{i}'}} for i in range(250)]
+        self._check_running(
+            'codex', 'sessions/2026/12/31/rollout-1-s1.jsonl',
+            [{'type': 'session_meta', 'payload': {'id': 's1'}}, turn('gpt-6.1-sol', effort='low'), *talk,
+             turn('gpt-6.2-sol', effort='medium', reasoning_effort=None), talk[0]],
+            ('gpt-6.2-sol', 'medium'),
+            [(turn('gpt-6.3-astra', reasoning_effort='high'), ('gpt-6.3-astra', 'high')),
+             # A model with no effort must not keep the effort of the turn before it.
+             (turn('gpt-6.1-sol', effort=None), ('gpt-6.1-sol', None))])
+
+    def test_antigravity_running_effort_comes_from_the_end_of_the_newest_model_name(self):
+        # Bug (#4761 D2/D3): Chat gave no model for Antigravity, and its effort is only in the name of the model.
+        def planner(i, model):
+            return {'step_index': i, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'model': model, 'content': f'a{i}'}
+
+        self._check_running(
+            'antigravity', 'brain/s1/.system_generated/logs/transcript.jsonl',
+            [planner(i, 'gemini-helium-low') for i in range(250)] + [
+                planner(250, 'gemini-4-neon-xhigh'), {'step_index': 251, 'source': 'MODEL', 'type': 'GENERIC', 'content': 'ok'}],
+            ('gemini-4-neon', 'xhigh'),
+            [(planner(252, 'claude-opus-5-5-medium'), ('claude-opus-5-5', 'medium')),
+             (planner(253, 'gemini-helium'), ('gemini-helium', None))])
+
+    def test_opencode_running_model_is_the_newest_answers_own(self):
+        # Bug (#4761 D2/D3): OpenCode gave no model; and a late update of an old row must not bring its old model back.
+        root = self.tmp / 'oc-run'
+        root.mkdir()
+        db_path = root / 'opencode.db'
+        _make_opencode_db(db_path, 'ses-a', 0)
+        _opencode_answer(db_path, 'ses-a', 1, 'old/model-1', 'low')
+        _opencode_answer(db_path, 'ses-a', 2, 'deepseek/deepseek-v4.1', 'high')
+        _opencode_answer(db_path, 'ses-b', 3, 'other/model-9', 'max')
+        meta = {'paneId': '%3', 'kind': 'lane-fast', 'cli': 'opencode', 'agentSessionId': 'ses-a'}
+
+        def read(**kw):
+            return ds._term_chat.read_chat_from_meta('ct-o', meta, opencode_root=root, **kw)
+
+        page = read(tail=True)
+        self.assertEqual(_running(page), ('deepseek/deepseek-v4.1', 'high'))
+        with closing(sqlite3.connect(db_path)) as db:
+            db.execute("UPDATE session_message SET time_updated = 9000 WHERE session_id = 'ses-a' AND seq = 1")
+            db.commit()
+        page = read(cursor=page['cursor'])
+        self.assertEqual(_running(page), ('deepseek/deepseek-v4.1', 'high'))
+        # This poll's rows hold the old answer alone. Its model is no news, and no query looks for the newest one.
+        page = read(cursor=page['cursor'])
+        self.assertEqual(_running(page), (None, None))
+        # The variant shows as OpenCode recorded it, "default" too.
+        _opencode_answer(db_path, 'ses-a', 10000, 'big-pickle', 'default')
+        self.assertEqual(_running(read(cursor=page['cursor'])), ('big-pickle', 'default'))
+
+    def test_opencode_foreman_running_model_comes_only_from_its_own_conversation(self):
+        # Bug (#4761): a read of the newest answer in the database would show the model of another conversation.
+        fdir, read = self._foreman_env('fm-oc', 'opencode', 'ses_own')
+        db_path = fdir / 'clients/opencode/data/opencode/opencode.db'
+        db_path.parent.mkdir(parents=True)
+        _make_opencode_db(db_path, 'ses_own', 0)
+        _opencode_answer(db_path, 'ses_other', 2, 'other/model-9', 'max')
+        page = read(tail=True)
+        self.assertEqual(_running(page), (None, None))
+        _opencode_answer(db_path, 'ses_own', 1, 'own/model-1', 'low')
+        page = read(cursor=page['cursor'])
+        self.assertEqual(_running(page), ('own/model-1', 'low'))
+        _opencode_answer(db_path, 'ses_own', 3, 'own/model-2', 'high')
+        _opencode_answer(db_path, 'ses_other', 4, 'other/model-9', 'max')
+        self.assertEqual(_running(read(cursor=page['cursor'])), ('own/model-2', 'high'))
+        # client.json of another pane's Foreman names a conversation this pane may not read.
+        self.assertEqual(_running(read(tail=True, meta={'foremanSession': 'fm-opencode-2'})), (None, None))
+
+    def test_codex_foreman_opened_late_in_a_long_turn_recovers_the_effort_once(self):
+        # Bug (#4761): the latest turn_context was outside the tail window, so Chat showed no effort for the whole turn.
+        sid = '01a2cf96-5a0c-7b80-9f5b-e8213dbfbee4'
+        fdir, read = self._foreman_env('fm-cx', 'codex', sid)
+        turn, talk = _codex_turn, _CODEX_TALK
+        path = self._codex_rollout(fdir, sid, [turn('gpt-6.1-sol', 'low'), turn('gpt-6.2-sol', 'medium'), *talk])
+
+        def append(*recs):
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(_jsonl(recs))
+
+        norm = ds._term_chat_norm
+        with mock.patch.object(norm, '_read_jsonl_lines_before', wraps=norm._read_jsonl_lines_before) as back:
+            page = read(tail=True)
+            self.assertEqual(_running(page), ('gpt-6.2-sol', 'medium'))
+            self.assertGreater(back.call_count, 1, 'the turn_context must be outside the first window')
+            # An unchanged file is not read again: a second open gets the pair from memory, a poll has no news.
+            back.reset_mock()
+            self.assertEqual(_running(read(tail=True)), ('gpt-6.2-sol', 'medium'))
+            self.assertEqual(_running(read(cursor=page['cursor'])), (None, None))
+            self.assertEqual(back.call_count, 0)
+            # The turn goes on: only the new part is read, not the 700 records before it.
+            append(talk[0])
+            page = read(cursor=page['cursor'])
+            self.assertEqual((_running(page), back.call_count), (('gpt-6.2-sol', 'medium'), 1))
+        append(turn('gpt-6.3-astra', 'high'), talk[0])
+        self.assertEqual(_running(read(cursor=page['cursor'])), ('gpt-6.3-astra', 'high'))
+
+        # A build host answers in a new process: after a restart of the Board, the cursor alone carries what was read.
+        def far(**opts):
+            return json.loads(self._far_codex(fdir, json.dumps({'sessionId': 'host-ct-f', 'foremanRoots': [str(fdir)], **opts})))
+
+        append(*talk)
+        page = far(tail=True)
+        self.assertEqual(_running(page), ('gpt-6.3-astra', 'high'))
+        append(talk[0])
+        page = far(cursor=page['cursor'])
+        self.assertEqual((_running(page), page['reset']), ((None, None), False))
+        append(turn('gpt-6.2-sol', 'low'))
+        self.assertEqual(_running(far(cursor=page['cursor'])), ('gpt-6.2-sol', 'low'))
+
+    def test_codex_foreman_first_long_turn_shows_its_own_model_before_the_id_is_saved(self):
+        # Bug (#4761): client.json gets the conversation ID only when the first step ends, so Chat showed nothing until then.
+        fdir, read = self._foreman_env('fm-first', 'codex', None)
+        os.utime(fdir / 'client.json', (1_700_000_000, 1_700_000_000))  # 2023-11-14T22:13:20Z
+        # Another conversation that is still written after the save, as at a takeover, is not this pane's.
+        self._codex_rollout(fdir, '01a2cf96-0000-7b80-9f5b-e8213dbfbee4', [_codex_turn('other-9', 'max')],
+                            timestamp='2023-11-14T22:13:19.000Z')
+        self.assertEqual(_running(read(tail=True)), (None, None))
+        sid = '01a2cf96-5a0c-7b80-9f5b-e8213dbfbee4'
+        self._codex_rollout(fdir, sid, [_codex_turn('gpt-6.2-sol', 'medium'), *_CODEX_TALK], timestamp='2023-11-14T22:13:27.000Z')
+        self.assertEqual(_running(read(tail=True)), ('gpt-6.2-sol', 'medium'))
+
+    def test_build_host_codex_foreman_reopened_does_not_search_an_unchanged_rollout_again(self):
+        # Bug (#4761): each SSH read is a new process with no memory, so each reload of the Board searched back again.
+        sid = '01a2cf96-5a0c-7b80-9f5b-e8213dbfbee4'
+        fdir, _ = self._foreman_env('fm-far', 'codex', sid)
+        path = self._codex_rollout(fdir, sid, [_codex_turn('gpt-6.2-sol', 'medium'), *_CODEX_TALK])
+        trailer = json.dumps({'pmeta': 'idle\t\t100\t100\tcodex\t0\t', 'screen': None, 'now': 105, 'kind': 'foreman'})
+
+        def ssh(argv, *_args, **_kw):
+            opts_json = next(a for a in shlex.split(argv[-1]) if a.startswith('{"sessionId"'))
+            return subprocess.CompletedProcess(argv, 0, self._far_codex(fdir, opts_json) + '\n\x1e\n' + trailer, '')
+
+        host = ds._term_host
+        with mock.patch.object(host, '_term_require_remote_host', return_value=('box', 'ops@box.example.com', '', {})), \
+                mock.patch.object(host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_chat, '_allowed_foreman_roots', return_value=[str(fdir)]), \
+                mock.patch.object(host, '_term_run_isolated_ssh', side_effect=ssh):
+            self.assertEqual(_running(host.term_host_capture_chat('host-ct-f', tail=True)), ('gpt-6.2-sol', 'medium'))
+            # Another model of the same length, with the size and time of the file kept: only a second search can see it.
+            st = os.stat(path)
+            with open(path, 'r+b') as f:
+                raw = f.read().replace(b'gpt-6.2-sol', b'gpt-9.9-sol')
+                f.seek(0)
+                f.write(raw)
+            os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+            self.assertEqual(_running(host.term_host_capture_chat('host-ct-f', tail=True)), ('gpt-6.2-sol', 'medium'))
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(_jsonl([_codex_turn('gpt-6.3-astra', 'high')]))
+            self.assertEqual(_running(host.term_host_capture_chat('host-ct-f', tail=True)), ('gpt-6.3-astra', 'high'))
 
     def test_single_line_multi_event_before_skip_accumulates_without_gaps_or_dups(self):
         # Bug (#4552 D1): cutting mid-line across a 500-event assistant record must track skip offset cleanly.

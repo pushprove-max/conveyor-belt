@@ -764,6 +764,16 @@ Tests:
   - `remove` holds a file that `test.cardSpine`, `test.spineHelpers`, `pipelineFiles` or `test.control` names.
   - there is no replay file, the plan changed after the replay, or main added, deleted or changed a file other than
     the plan file after the replay: "run tests reset replay first, or give --no-replay". With the replay file, the command first prints the number of past bugs that the plan misses.
+- `tests trim scan <test file>...` asks the Tests seat which cases of these test files nobody needs, one call for each
+  file. Each case gets **keep**, **direct** (write it again as a short check) or **remove**, with a reason. A file that
+  did not change since its last scan keeps its result and makes no call. `tests trim stop` ends the scan that runs.
+- `tests trim save <choices json>` keeps your choices for later. `tests trim cards <choices json>` makes one card for
+  each group in the choices. The choices are
+  `{"groups": [{"name": "<words>", "files": [{"file": "<test file>", "id": "<scan id>", "sec": <seconds or null>, "picks": {"<case>": "keep | direct | remove"}}]}]}`.
+  `picks` names only the cases where your choice is not the scan's. The command refuses a result whose test file changed
+  after the scan, and a case that the result does not hold.
+- `tests trim back <card entry id> <test file> <case>` makes a card that restores a case that a trim card removed.
+  The Board's **Trim Tests** view has the same steps ([Trim tests](board.md#trim-tests)).
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
@@ -1057,7 +1067,8 @@ Tests:
   For Board pictures, `shots` turns on reduced motion so panels appear at full contrast as soon as they open. For a page that runs
   scripts, `--data` gives the page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. For Tests, include `panels.tests.data.tests` with its `files` list.
-  Suite Reset also needs the report in `panels.tests.data.tests.reset`. For Self-heals, include the
+  Suite Reset also needs the report in `panels.tests.data.tests.reset`.
+  Trim Tests reads its results and cards from `panels.tests.data.tests.trim`. For Self-heals, include the
   list of projects and their rows in `panels.declined.data.heals`.
   You can also give either command the installed Board's `data.js` with `--data`. Both commands
   read the Tests and Self-heals rows it refers to from the projects on that host.
@@ -1145,15 +1156,19 @@ Tests:
   `partFiles`), and `split-limits files=default` takes it out, so the default counts again. `partFiles` limits the
   files of each slice. It does not decide when an issue is split. A value under 1 is refused, and the pack
   does not change ([Split large issues](configuration.md#split-large-issues)).
-- `prices` changes the model prices in the pack ([Configuration](configuration.md#the-pack)):
+- `prices` changes the model prices of the machine, which every project uses, in the host file
+  ([Configuration](configuration.md#model-prices-for-the-machine)). You can run it from any project.
+  A change counts for the steps that run after it:
   - `prices set <model> <input> <output> <cache read> [<cache write>]` saves your price of one model, and
     `prices clear <model>` removes it.
   - `prices add <model> <claude|openai|opencode|antigravity|other> <name> <input> <output> <cache read> [<cache write>]` adds a
     model that the Board does not know, and `prices remove <model>` removes it.
   - `prices name <model> [<name>]` sets or removes the model's display name.
   - `prices alias <model> add|remove <id>` adds or removes another model ID for the model.
+  - `prices machine <model>` takes the model's entry out of this project's pack, so the machine's price counts here.
+    `prices pack <model> <entry>` puts an entry (a JSON object) in the pack when the pack has none for the model.
   - `prices missing` prints the models that had no price at the loop's last check, one a line. These are the models
-    that Needs you counts. A price that you add shows in this list only after the loop's next check, but Rules, Model
+    of this project that Needs you counts. A price that you add shows in this list only after the loop's next check, but Rules, Model
     prices can show the price before then. It prints nothing when no model was missing a price at that check.
 - `testrules` sets the test rules that file issues about test files (`conveyor/README.md`, Test rules).
 
@@ -2219,7 +2234,8 @@ Admin-only control actions for GitHub checks:
 
 - `control card-checks workflow <path|clear>` sets or clears the card checks workflow path under `.github/workflows/`.
 - `control card-checks paths <path>...` or `control card-checks paths clear` limits card checks to matching paths
-  (empty means every card).
+  (empty means every card). Each path is a Git glob. Put `\` before a `*`, `?`, `[` or `\` that is part of a name, as in
+  `release\[1].md` for the file `release[1].md`.
 - `control card-checks wait <1-20>` sets how many cards wait on checks at once (default 3).
 - `control card-checks repair <on|off>` turns automatic check repair on or off (default on).
 - `control deploy-checks workflow <path|clear>` sets or clears the deployment test workflow path under

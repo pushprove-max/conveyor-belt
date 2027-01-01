@@ -15,7 +15,7 @@
 #           session asked the owner a decision, as the snapshot's needsYou.asks, with repo; and opened: each held issue a
 #           collaborator or someone outside the project opened: repo, url, issue, title, priority, by, from), tests (for each record whose whole
 #           test on main fails now: the issue filed for it, the failing cases and the commits it failed between), prices
-#           (for each record whose loop found models it runs or offers with no price: repo, models), decisions (null when no named ledger
+#           (one item for the machine, {models}, when a loop found models it ran with no price), decisions (null when no named ledger
 #           read; decisionsError names each record whose ledger did not read, beside the decisions of those that did),
 #           retrying (each landed card whose push of main failed and is tried again, not one whose issue GitHub kept open: repo, card, issue, title, url, and fix, the
 #           issue of a card on the belt whose parent it is, else null), retried (the cards the live feed says

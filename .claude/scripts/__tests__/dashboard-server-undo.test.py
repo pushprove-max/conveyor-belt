@@ -16,6 +16,13 @@ class Undo(unittest.TestCase):
         dh.control_setup()
         self.ct = dh.login(trust=True, label='control-test')[1]
 
+    def test_prices_of_a_pack_are_taken(self):
+        # Bug it catches: the server refused Use the machine's price or its Undo, or took an Undo whose entry is no object.
+        from dashboard_server_control import _settings_ok
+        entry = '{"input":7,"output":9,"cacheRead":1}'
+        for args, ok in ((['machine', 'm-1', 'from', entry], True), (['pack', 'm-1', entry], True), (['pack', 'm-1', '7'], False), (['pack', 'm-1'], False)):
+            self.assertIs(bool(_settings_ok('prices', args)), ok, args)
+
     def test_undoes_reaches_the_engine(self):
         # Bug it catches: a Rules Undo wrote its value over a newer save from another tab (45 to 14 days, Undo, 60 saved
         # elsewhere, Undo again sent 14 over the 60). The change it undoes goes to the engine's write as CONVEYOR_UNDOES,

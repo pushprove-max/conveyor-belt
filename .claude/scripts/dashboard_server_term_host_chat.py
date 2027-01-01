@@ -4,6 +4,7 @@
 import json
 import shlex
 
+import dashboard_term_chat_box as _box
 from dashboard_term_state import _AGENTS, TERM_PANE_PS_ARGV
 
 _PROMPT_NEED_SCR_PY = (
@@ -82,6 +83,9 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False, before=None):
             'maxMediaBytes': _base.TERM_MEDIA_MAX_BYTES}
     if before is not None:
         opts['before'] = before
+    known_running = _term_chat_norm.codex_running_entry(session_id)
+    if known_running is not None:
+        opts['codexRunning'] = known_running
     opts_json = json.dumps(opts, separators=(',', ':'))
     q_sock = shlex.quote(remote_sock)
     q_target = shlex.quote('=' + raw_sid + ':')
@@ -121,6 +125,7 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False, before=None):
         if msg == 'chat transcript is not supported for this session':
             raise refuse(msg, 400, 'chat-unsupported')
         raise refuse(msg, 400, 'bad-transcript')
+    _term_chat_norm.remember_codex_running(session_id, data, opened=cursor is None and before is None)
     pinfo = _unpack_prompt_info(prompt_raw, _prompt)
     pmeta = _prompt.parse_prompt_meta(pinfo['pmeta'])
     active_prompt = _prompt.resolve_active_prompt(
@@ -261,6 +266,25 @@ def _term_host_chat_ops(session_id):
             return None
         return run.stdout
 
+    def _look(target_pane, cli, want, press, timeout):
+        """Read the input box, and with press send the Enter that depends on it, in one SSH call. The host asks for that
+        Enter after the read, so a Stop since the start of the call counts. A Stop after press() allowed it waits for the
+        end of the call (_enter_slot)."""
+        if not _io.TERM_PANE_ID_RE.fullmatch(target_pane):
+            raise _term_grants._term_refuse('invalid remote chat target', 400, 'bad-body')
+        script = _box.remote_script(remote_sock, target_pane, cli, want, press=press is not None)
+        argv = _host.term_ssh_argv(
+            target, f'{_host._TERM_REMOTE_TMUX_RESOLVE} && {_box.remote_command(script)} "$t"', tty=False)
+        answer = {'reply': lambda line: _box.GO if line == _box.ASK and press() else ''} if press else {}
+        run = _host._term_run_isolated_ssh(argv, timeout or _host.TERM_SSH_TIMEOUT, 'remote conveyor-term chat input box',
+                                           stdin=script, **answer)
+        _host._term_host_check_rc(run, session_id, target, 'could not read the remote input box', cached_sock=remote_sock)
+        try:
+            state, box_id, error = json.loads(run.stdout.removeprefix(_box.ASK))
+        except ValueError:
+            raise _term_grants._term_refuse('invalid remote input box response', 502, 'tmux-failed') from None
+        return state, box_id, error
+
     def _paste(target_pane, buf_name, payload):
         if not _io.TERM_PANE_ID_RE.fullmatch(target_pane) or not _io.TERM_CHAT_BUF_RE.fullmatch(buf_name):
             raise _term_grants._term_refuse('invalid remote chat target', 400, 'bad-body')
@@ -302,21 +326,23 @@ def _term_host_chat_ops(session_id):
                                   cached_sock=remote_sock)
         return run.stdout
 
-    return _io, _inspect, _inspect_prompt, _procs, _capture, _paste, _send_keys
+    return _io, _inspect, _inspect_prompt, _procs, _capture, _paste, _send_keys, _look
 
 
-def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None):
+def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None, box_id=''):
     """Send chat input to a remote build-host session via the shared transactional runner."""
-    io_mod, inspect_fn, _, procs_fn, capture_fn, paste_fn, send_keys_fn = _term_host_chat_ops(session_id)
+    (io_mod, inspect_fn, inspect_prompt_fn, procs_fn, capture_fn, paste_fn, send_keys_fn,
+     look_fn) = _term_host_chat_ops(session_id)
     return io_mod._chat_send_with(
-        session_id, actor, text=text, attachments=attachments, pane_id=pane_id,
-        inspect_fn=inspect_fn, procs_fn=procs_fn, capture_fn=capture_fn, paste_fn=paste_fn, send_keys_fn=send_keys_fn,
+        session_id, actor, text=text, attachments=attachments, pane_id=pane_id, box_id=box_id,
+        inspect_fn=inspect_fn, inspect_prompt_fn=inspect_prompt_fn, procs_fn=procs_fn, capture_fn=capture_fn,
+        paste_fn=paste_fn, send_keys_fn=send_keys_fn, look_fn=look_fn,
     )
 
 
 def term_host_chat_stop(session_id, actor, *, pane_id=None):
     """Cancel pending Enter and send Stop keystroke to a remote build-host session."""
-    io_mod, inspect_fn, _, procs_fn, _, _, send_keys_fn = _term_host_chat_ops(session_id)
+    io_mod, inspect_fn, _, procs_fn, _, _, send_keys_fn, _ = _term_host_chat_ops(session_id)
     return io_mod._chat_stop_with(
         session_id, actor, pane_id=pane_id, inspect_fn=inspect_fn, procs_fn=procs_fn, send_keys_fn=send_keys_fn,
     )
@@ -326,7 +352,7 @@ def term_host_chat_reply(session_id, actor, *, prompt_id, rev, action, choices=(
                          answers=None, pane_id=None):
     """Verify active prompt and revision on a remote build-host session, deliver mapped keys
     (verifying screens between multi-question steps), and consume on the final step."""
-    io_mod, _, inspect_prompt_fn, procs_fn, capture_fn, _, send_keys_fn = _term_host_chat_ops(session_id)
+    io_mod, _, inspect_prompt_fn, procs_fn, capture_fn, _, send_keys_fn, _ = _term_host_chat_ops(session_id)
 
     def _deliver_step(target_pane, specs, is_last):
         send_keys_fn(target_pane, specs, consume_prompt=(prompt_id, rev) if is_last else None)

@@ -273,6 +273,9 @@ def _blocked_ok(a, v):
         # A bare number selects an option and must carry the question's --asked time.
         return (_base.BELTCARD.fullmatch(v[0]) is not None and _base.said_ok(v, 1, 500)
                 and not re.fullmatch('[0-9]+', v[1]))
+    if a == 'answer-foreman':  # the Foreman's question on a blocked card: the card, the time of the question shown, the answer, and whether the owner typed it
+        return ((n == 3 or (n == 4 and v[3] == '--typed')) and _base.BELTCARD.fullmatch(v[0]) is not None and isinstance(v[1], str)
+                and _base.ASKED_AT.fullmatch(v[1]) is not None and _base.said_ok(v, 2, 500))
     if a in ('shut', 'skip-tests'):
         return n > 0 and _base.BELTCARD.fullmatch(v[0]) is not None and (
             (n == 1 or (n == 2 and v[1] == '--done')) if a == 'shut' else n == 2 and v[1] in ('land', 'fix'))
@@ -385,7 +388,8 @@ def _settings_ok(a, v):
     if a == 'prices':  # the Rules tab's Model prices: one model's price, added model, display name or alias; an Undo's ends `from <the entry it expects: null or a JSON object>`
         v, n = ((v[:-2], n - 2) if v[-1] == 'null' or preset_json(v[-1]) else ([], 0)) if n >= 4 and v[-2] == 'from' else (v, n)
         return n >= 2 and MODEL.fullmatch(v[1]) is not None and (
-            (n in (5, 6) and v[0] == 'set' and all(PRICE.fullmatch(x) for x in v[2:])) or (n == 2 and v[0] in ('clear', 'remove'))
+            (n in (5, 6) and v[0] == 'set' and all(PRICE.fullmatch(x) for x in v[2:])) or (n == 2 and v[0] in ('clear', 'remove', 'machine'))
+            or (n == 3 and v[0] == 'pack' and preset_json(v[2]))
             or (n in (7, 8) and v[0] == 'add' and v[2] in PROVIDERS and NAME.fullmatch(v[3]) is not None and all(PRICE.fullmatch(x) for x in v[4:]))
             or (n in (2, 3) and v[0] == 'name' and all(NAME.fullmatch(x) for x in v[2:]))
             or (n == 4 and v[0] == 'alias' and v[2] in ('add', 'remove') and MODEL.fullmatch(v[3]) is not None))
@@ -442,8 +446,8 @@ def _filing_ok(a, v):
         return True
     if a == 'preset':  # the Rules tab's presets (conveyor.sh preset; the host checks each value again)
         return preset_ok(v)
-    if a in ('part', 'spine', 'tests-reset') or a.startswith(('suite-plan', 'pattern-scan', 'release-scan-')) or _patterns.is_audit_action(a) or _patterns.is_control_audits(a):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part), pattern scan, Diff Scan and code audit actions (pattern_scan_ok(), the patterns part) and the Rules tab's Card Spine (spine_ok(), the spine part)
-        ok_map = {'part': _base.part_ok, 'spine': _spine.spine_ok, 'tests-reset': _testsreset.tests_reset_ok}
+    if a in ('part', 'spine', 'tests-reset', 'tests-trim') or a.startswith(('suite-plan', 'pattern-scan', 'release-scan-')) or _patterns.is_audit_action(a) or _patterns.is_control_audits(a):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part), pattern scan, Diff Scan and code audit actions (pattern_scan_ok(), the patterns part) and the Rules tab's Card Spine (spine_ok(), the spine part)
+        ok_map = {'part': _base.part_ok, 'spine': _spine.spine_ok, 'tests-reset': _testsreset.tests_reset_ok, 'tests-trim': _teststrim.tests_trim_ok}
         return ok_map[a](v) if a in ok_map else (_base.suite_plan_ok if a.startswith('suite-plan') else _patterns.pattern_scan_ok)(a, v)
 
 
@@ -658,6 +662,8 @@ def direct_script(action, args, conv, record):
         if len(args) == 3 and args[2] == '--public':
             return f'cd {q(record)} || exit 1; {conv} gh-write issue comment {issue} --body {q(args[1])} && {retry}'
         return retry
+    if action == 'answer-foreman':  # the card's own record keeps the question, so the answer goes there
+        return f'{conv} foreman note board {q(args[0])} --answer {q(args[2])} --asked ' + ' '.join(q(x) for x in [args[1], *args[3:]])
     if action == 'retry' and args[1:] in (['--fresh'], ['--land']):
         args = [_base.retry_target(args[0]), args[1]]
     return f'{conv} {action} ' + ' '.join(q(x) for x in args)
@@ -698,7 +704,7 @@ for log in "$rl" "$state/auto/rulings.jsonl"; do
   [ -f "$log" ] || continue
   jq -Rc --arg id {q(args[0])} 'fromjson? | objects | select(.id == $id)' "$log" || exit 1
 done'''
-    if action in ('comment-retry', 'retry', 'decide', 'shut', 'skip-tests', 'foreman', 'standing', 'reserved'):
+    if action in ('answer-foreman', 'comment-retry', 'retry', 'decide', 'shut', 'skip-tests', 'foreman', 'standing', 'reserved'):
         return direct_script(action, args, conv, record or main)
     if action in ('unblock', 'close-issue'):  # one branch for both, so this function stays within ruff's statement limit
         # Hold on a blocked card of Needs you: its issue held and its card given back, its kept work kept.
@@ -707,8 +713,8 @@ done'''
                 f'cd {q(record or main)} || exit 1; w=$({conv} shut {q(args[0])} 2>&1); r=$?; case $r:$w in 0:*) printf "%s\\n" "$w"; s=", after its card was shut" ;; 4:*"has no card; nothing changed"|4:*"has a card that landed, or that closed it as already fixed; nothing changed"|4:*"has a card that was shut already"*) s="" ;; *) printf "%s\\n" "$w" >&2; exit 1 ;; esac; {conv} gh-write issue close {q(args[0])} --comment {q("Closed from the Board by the owner.")} >/dev/null && echo "conveyor: issue #{args[0]} closed on GitHub$s"')
     if action == 'close':
         return _close_script(args, conv, record or main)
-    if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file') or _patterns.is_audit_action(action) or _patterns.is_control_audits(action):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and code audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, imported from those modules; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
-        script_map = {'preset': _base.preset_script, 'part': _base.part_script, 'spine': _spine.spine_script, 'tests-reset': _testsreset.tests_reset_script}
+    if action in ('preset', 'part', 'spine', 'tests-reset', 'tests-trim', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file') or _patterns.is_audit_action(action) or _patterns.is_control_audits(action):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and code audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, imported from those modules; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
+        script_map = {'preset': _base.preset_script, 'part': _base.part_script, 'spine': _spine.spine_script, 'tests-reset': _testsreset.tests_reset_script, 'tests-trim': _teststrim.tests_trim_script}
         return script_map[action](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and _auth.is_admin(user)) else '') + conv) if action in script_map else (_base.suite_plan_script if action.startswith('suite-plan') else _patterns.pattern_scan_script)(action, args, conv, record or main, main)
     script = _run_script(action, args, conv, user, main, record)
     if script is not None:
@@ -935,11 +941,15 @@ def dash_env(directory):
     return env
 
 
-def run_script(args, timeout, env=None, stdin=None):
+def run_script(args, timeout, env=None, stdin=None, reply=None):
     """subprocess.run for this server's scripts, in a process group of their own: a timeout kills the whole group, so
-    no child (a ledger write) carries on after the page has been answered. stdin: a text the script reads, else none."""
+    no child (a ledger write) carries on after the page has been answered. stdin: a text the script reads, else none.
+    reply: with stdin, a function that gets the script's first output line and returns the rest of its input."""
+    head = ''
     with (sp := subprocess).Popen(args, stdin=None if stdin is None else sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE, text=True, encoding='utf-8', errors='replace', start_new_session=True, env=env) as p:
         try:
+            if reply is not None:
+                head, stdin, timeout = _ssh.answer_first_line(p, stdin, timeout, reply)
             out, err = p.communicate(stdin, timeout=timeout)
         except sp.TimeoutExpired as e:
             try:
@@ -962,7 +972,7 @@ def run_script(args, timeout, env=None, stdin=None):
             raise
     if p.returncode == 255:
         _ssh.ssh_mux_clear(args, probe=False, env=env)
-    return sp.CompletedProcess(args, p.returncode, out, err)
+    return sp.CompletedProcess(args, p.returncode, head + out, err)
 
 
 # Imported at end so circular callers (_pages, _auth, _notes, _patterns) see all _control definitions initialized.
@@ -971,6 +981,7 @@ import dashboard_server_auth as _auth
 import dashboard_server_patterns as _patterns
 import dashboard_server_spine as _spine
 import dashboard_server_testsreset as _testsreset
+import dashboard_server_teststrim as _teststrim
 from dashboard_server_notes import (  # noqa: F401
     NOTE_CARDS,
     NOTE_CAUSE,

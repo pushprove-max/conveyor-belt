@@ -76,7 +76,7 @@ export type ForemanNote = { note: string; ask: boolean; since: number | null }
 // does not name it) and the record's main; absent on the host's own board, which the host file names. Its files are
 // read, and its actions sent, only there. shots: a card waiting for a yes to a visible change, its Before and After
 // pictures (shotsPart).
-export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; waitsOn?: string | null; push?: boolean; pushFix?: boolean; check?: string; fixLanded?: string; shots?: Shots; from?: { ssh: string | null; main: string } }
+export type Need = Card & Times & { yes: boolean; text: string; since: number | null; parent: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; foreman?: ForemanNote | null; noForeman?: string; waitsOn?: string | null; push?: boolean; pushFix?: boolean; check?: string; fixLanded?: string; shots?: Shots; from?: { ssh: string | null; main: string } }
 // The Before and After pictures of a card waiting for a yes to a visible change (Shots), from the snapshot's
 // needsYou.waiting shots (yesshots(), conveyor/pylib/snapshot/parts.py) as the Board's shotsOf() reads them: only while
 // they were kept for the card's patch as it is now (shots.patch is its patch), of the first screenshot whose name is of
@@ -581,6 +581,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [],
     const pushFix = x.push === true && x.issue === 0 && x.card && x.fix?.state === 'blocked' && x.fix.card === x.card
     return { ...card(x), ...timesOf(x), yes: false, text: one(x.reason), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), foreman,
       ...(pushFix ? { pushFix: true } : {}),
+      ...(NO_FOREMAN[one(x.foremanWhy)] && !x.push && !x.onMain && !retried.includes(one(x.card)) ? { noForeman: NO_FOREMAN[one(x.foremanWhy)] } : {}),
       ...(x.waitsOn === null || typeof x.waitsOn === 'string' ? { waitsOn: x.waitsOn } : {}), ...(x.push === true ? { push: true, ...(one(x.check) ? { check: one(x.check), ...(isObj(x.fix) && x.fix.state === 'landed' ? { fixLanded: one(x.fix.card) } : {}) } : {}) } : {}) }
   })
   const lp = landingPrOf(j.health), pr = lp && { ...lp, found: prCardsOf(j, lp) }
@@ -1037,7 +1038,10 @@ export const nameOf = (c: Ref) => (c.issue || c.name ? `${ref(c)}${titleOf(c) ? 
 // The round in progress, as the track names it ("review 2 of 3", "fix after review 1", "tests", "landing"). A review
 // past the rule's count (after a landing conflict or a test fix) is named by its number alone.
 export const stepOf = (b: Belt) => b.track?.label || (b.step === 'review' && b.review ? `review ${b.review}${b.of && b.review <= b.of ? ` of ${b.of}` : ''}` : b.step || 'step unknown')
-const whatOf = (n: Need) => (n.yes ? `your yes: ${n.text || 'a visible change'}` : n.foreman?.ask ? `waits for your answer: ${n.foreman.note}` : `blocked: ${n.text || 'no reason recorded'}`)
+// Why a blocked card has no Foreman (the snapshot's foremanWhy), in the words the Board shows for it (BLOCKED_SAYS,
+// .claude/dashboard/parts/needs-actions.js).
+const NO_FOREMAN: Record<string, string> = { 'no Foreman runs': 'Foreman not running', 'the Foreman did not respond': 'no response from the Foreman' }
+const whatOf = (n: Need) => (n.yes ? `your yes: ${n.text || 'a visible change'}` : n.foreman?.ask ? `waits for your answer: ${n.foreman.note}` : `${n.noForeman || 'blocked'}: ${n.text || 'no reason recorded'}`)
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 // Dollars priced, `~` before them when a step is priced as an estimate, and the steps left out for having no price
 // after them: `$4.12`, `~$4.12`, `$4.10 + 1 step not priced`. The priced part is never shown as the whole. short, for

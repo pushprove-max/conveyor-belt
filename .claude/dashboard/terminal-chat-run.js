@@ -336,16 +336,43 @@
     if (!visible.length) return doc.createDocumentFragment();
     const wrap = h(doc, 'div', 'chat-run');
     if (visible[0] && visible[0].id) wrap.dataset.evId = visible[0].id;
+    const plans = window.DASH_TERM_CHAT_PLAN;
+    const printed = plans.printedPlans(visible);
+    // A command that printed a plan is outside the folds, with the plan's card, so both show with the steps closed. The
+    // steps before it and after it are in folds of their own: the order stays the order in which they ran.
+    let steps = [];
+    for (const ev of visible) {
+      const links = printed.get(ev);
+      if (!links) {
+        steps.push(ev);
+        continue;
+      }
+      appendSteps(doc, wrap, steps, opts);
+      steps = [];
+      const step = renderStepEl(doc, ev, Object.assign({}, opts, { stepShowDate: true }));
+      step.classList.add('is-plan');
+      // The server gives command when the label is a description, a cut line or the name of a Codex script.
+      const command = ev.command || stepLabel(ev);
+      step.querySelector('.chat-step-label').textContent = command;
+      plans.noteMockups(doc, opts.sessionId, ev.id, plans.commandMockups(command));
+      wrap.append(step, ...links.map((link) => plans.buildPlanCard(doc, link)));
+    }
+    appendSteps(doc, wrap, steps, opts);
+    return wrap;
+  }
+
+  // Adds steps to wrap: a fold with the completed ones, then the active ones.
+  function appendSteps(doc, wrap, steps, opts) {
     const completed = [];
     const active = [];
-    for (const ev of visible) {
+    for (const ev of steps) {
       if (ev.kind === 'tool' && ev.status === 'pending' && !opts.turnEnded) active.push(ev);
       else completed.push(ev);
     }
     if (completed.length) {
       const summaryInfo = computeToolSummary(completed);
       const details = h(doc, 'details', 'chat-run-fold chat-tools');
-      const runKey = visible[0] && visible[0].id ? `run:${visible[0].id}` : '';
+      const runKey = steps[0].id ? `run:${steps[0].id}` : '';
       if (runKey) details.dataset.runKey = runKey;
       if (opts.defaultOpen || (runKey && opts.openKeys && opts.openKeys.has(runKey))) details.open = true;
 
@@ -370,9 +397,6 @@
     }
     const activeOpts = Object.assign({}, opts, { stepShowDate: completed.length === 0 });
     for (const ev of active) wrap.append(renderStepEl(doc, ev, activeOpts));
-    // Outside the fold, so the plan an agent made shows with the steps closed.
-    wrap.append(...window.DASH_TERM_CHAT_PLAN.printedPlanCards(doc, visible));
-    return wrap;
   }
 
   function renderThinking(doc, ev, opts = {}) {

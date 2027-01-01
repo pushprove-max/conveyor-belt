@@ -1622,10 +1622,19 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   color: var(--chrome-text);
 }
 .sbar.sbar-chat > .sbar-group { display: none; }
-.sbar.sbar-chat .sbar-g { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.sbar.sbar-chat .sbar-g.right { flex-shrink: 0; gap: 8px; }
+/* One row: when the room is too small, the left group gives way first (its detail shrinks), then the name of the model.
+   min-width: min-content counts a minmax(0, auto) column as 0, so the state word, the effort and the meter stay whole. */
+.sbar.sbar-chat .sbar-g { display: flex; align-items: center; gap: 7px; flex: 0 100000 auto; min-width: min-content; }
+.sbar.sbar-chat .sbar-g.right { flex-shrink: 1; gap: 8px; }
+.sbar.sbar-chat .sbar-chat-state { display: grid; grid-template-columns: auto minmax(0, auto); min-width: min-content; }
+.sbar.sbar-chat .sbar-chat-model-wrap { display: grid; grid-template-columns: minmax(0, auto) auto; min-width: min-content; }
+.sbar.sbar-chat .sbar-chat-model-wrap > * { grid-row: 1; white-space: pre; }
+.sbar.sbar-chat .sbar-chat-effort,
+.sbar.sbar-chat .sbar-chat-effort-short { grid-column: 2; }
+.sbar.sbar-chat .sbar-chat-model-short,
+.sbar.sbar-chat .sbar-chat-effort-short { display: none; }
 .sbar.sbar-chat .dot { width: 8px; height: 8px; }
-.sbar.sbar-chat .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sbar.sbar-chat .trunc { white-space: pre; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .sbar.sbar-chat .mono { font-family: var(--mono); }
 .sbar.sbar-chat .muted { color: var(--chrome-muted); }
 .sbar.sbar-chat .chip { padding: 1px 6px; font-size: 10.5px; font-weight: 600; flex-shrink: 0; }
@@ -1646,7 +1655,11 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 @media (max-width: 720px) {
   .sbar.sbar-chat .sbar-hide-phone,
-  .sbar.sbar-chat .sbar-hide-tablet { display: none; }
+  .sbar.sbar-chat .sbar-hide-tablet,
+  .sbar.sbar-chat .sbar-chat-model,
+  .sbar.sbar-chat .sbar-chat-effort { display: none; }
+  .sbar.sbar-chat .sbar-chat-model-short,
+  .sbar.sbar-chat .sbar-chat-effort-short { display: block; }
 }
 
 .chip {
@@ -1750,7 +1763,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { font-size: 11.5px; font-weight: 600; color: var(--chrome-muted); }
 
-.field input, .field select, .field textarea {
+.field input, .field select, .field textarea, .wrap-select-text {
   padding: 7px 10px;
   border-radius: 6px;
   border: 1px solid var(--chrome-border);
@@ -1760,6 +1773,33 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 
 .field textarea { resize: vertical; min-height: 68px; }
+/* A closed select cuts a long option. The text below it wraps and gives the field its height; the select lies over it, transparent. */
+.wrap-select { position: relative; }
+.wrap-select-text {
+  display: block;
+  padding-right: 28px;
+  overflow-wrap: anywhere;
+}
+.wrap-select-text:empty::before { content: '\200b'; }
+.wrap-select-text::after {
+  content: '▾';
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  color: var(--chrome-muted);
+}
+.field .wrap-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.field .wrap-select select:disabled { cursor: not-allowed; }
+.wrap-select:has(select:disabled) .wrap-select-text { opacity: 0.7; }
+.wrap-select:has(select:focus-visible) .wrap-select-text { outline: 2px solid var(--accent); outline-offset: 1px; }
 .modal-note { margin: 0; font-size: 12.5px; color: var(--chrome-text); }
 .modal-small { margin: 0; font-size: 11.5px; color: var(--chrome-muted); overflow-wrap: anywhere; }
 
@@ -2123,6 +2163,12 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   }
 }
 
+/* A closed iPhone Duo (parts/ct-side-strip.js): the frame goes to the bottom edge, so the bars keep above the home bar. */
+[data-side-strip] .shell-app { border-bottom: var(--side-strip-bottom) solid var(--chrome-bg); }
+[data-side-strip] .srail { padding-bottom: calc(12px + var(--side-strip-bottom)); }
+[data-side-strip] .ov-bg { padding-bottom: calc(20px + var(--side-strip-bottom)); }
+[data-side-strip] .ov-bg > * { max-height: min(90dvh, 100%); }
+
 @media (min-width: 600px) {
   .touch-bar { grid-template-columns: repeat(14, minmax(0, 1fr)); }
 }
@@ -2196,6 +2242,15 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     min-height: 28px;
   }
   .gcanvas { padding: 4px 8px; }
+}
+
+/* A short upright phone keeps the Chat status line (the model and effort), so an alert lies over that line again. A phone
+   on its side is wider than this. An open keyboard still hides the line (.shell-app.keyboard-open .sbar). */
+@media (pointer: coarse) and (max-height: 499px) and (max-width: 499px) {
+  .sbar.sbar-chat { display: flex; }
+  .sbar-slot:has(> .sbar-chat) { position: relative; }
+  .sbar-slot:has(> .sbar-chat) > .sbar-alert { inset: 0; width: auto; height: auto; z-index: auto; }
+  .sbar-slot.alerting:has(> .sbar-chat) > .sbar-alert { border-top: 1px solid var(--chrome-border); border-bottom: 0; }
 }
 
 @media (pointer: coarse) and (max-height: 499px) and (max-width: 700px) {
@@ -2603,6 +2658,11 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 .chat-ububble-pending {
   opacity: 0.65;
+}
+.chat-send-note {
+  max-width: 86%;
+  padding: 6px 10px;
+  border-radius: 6px;
 }
 .chat-pending-cmd {
   display: inline-flex;
@@ -3268,6 +3328,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   /* iOS zooms the page in when a focused field has a font below 16px. */
   #handoff-plan-panel .field input,
   #handoff-plan-panel .field select,
+  #handoff-plan-panel .wrap-select-text,
   #form-plan-send .field input,
   #form-plan-send .field select { font-size: 16px; }
 }
@@ -3390,6 +3451,26 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 .chat-step.is-now > .chat-step-sum {
   color: var(--chrome-text);
+}
+/* The command that printed the plan of the card below it */
+.chat-step.is-plan {
+  max-width: 830px;
+  margin: 4px 0;
+}
+.chat-step.is-plan > .chat-step-sum {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-3);
+  font-size: calc(12px * var(--chat-font-scale, 1));
+}
+.chat-step.is-plan > .chat-step-sum .chat-step-label {
+  max-height: 40vh;
+  overflow-y: auto;
+  font-family: var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .chat-step.is-now > .chat-step-sum svg {
   color: var(--accent);

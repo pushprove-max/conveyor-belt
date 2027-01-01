@@ -158,9 +158,9 @@ class TerminalChainTests(unittest.TestCase):
         for name in ('terminal.html', 'terminal.css', 'terminal-browser.css', 'terminal-mobility.css', 'voice-mic.css', 'terminal.js', 'terminal-state.js', 'terminal-ws.js', 'terminal-upload.js', 'terminal-paste.js', 'terminal-pastebox.js',
                      'terminal-find.js', 'terminal-touchbar.js', 'terminal-history.js', 'terminal-ui.js', 'terminal-rail.js', 'terminal-status.js', 'terminal-chrome.js',
                      'terminal-display.js', 'terminal-context.js',
-                     'terminal-research-setup.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-page.js', 'terminal-split.js', 'terminal-exited.js', 'terminal-viewport.js', 'terminal-panes.js',
+                     'terminal-research-setup.js', 'terminal-takeover.js', 'terminal-modals.js', 'terminal-pulse.js', 'terminal-page.js', 'terminal-split.js', 'terminal-exited.js', 'terminal-viewport.js', 'terminal-panes.js',
                      'terminal-pickers.js', 'terminal-history-search.js', 'terminal-handoff.js',
-                     'terminal-chat-time.js', 'terminal-chat-run.js', 'terminal-chat-plan.js','terminal-chat-draw.js', 'terminal-chat-md.js', 'terminal-chat-prompt.js', 'terminal-chat-pending.js', 'terminal-chat-input.js', 'terminal-chat-composer.js', 'terminal-chat-lightbox.js', 'terminal-chat-status.js', 'terminal-chat-mode.js', 'terminal-chat.js',
+                     'terminal-chat-time.js', 'terminal-chat-run.js', 'terminal-chat-plan.js','terminal-chat-draw.js', 'terminal-chat-md.js', 'terminal-chat-prompt.js', 'terminal-chat-pending.js', 'terminal-chat-input.js', 'terminal-chat-composer.js', 'terminal-chat-lightbox.js', 'terminal-chat-status.js', 'terminal-chat-mode.js', 'terminal-chat-sends.js', 'terminal-chat.js',
                      'terminal-browser-input.js', 'terminal-browser-annot.js', 'terminal-browser-touch.js', 'terminal-browser.js', 'terminal-alert.js',
                      'terminal-touchselect.js',
                      'focus.js', 'app-shared.js', 'pulse.html', 'actions.json', 'icon.svg'):
@@ -181,6 +181,9 @@ class TerminalChainTests(unittest.TestCase):
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'ct-term.js'), os.path.join(dh.OUT, 'parts', 'ct-term.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'voice-mic-rules.js'), os.path.join(dh.OUT, 'parts', 'voice-mic-rules.js'))
         shutil.copy2(os.path.join(dh.VIEW, 'parts', 'voice-mic.js'), os.path.join(dh.OUT, 'parts', 'voice-mic.js'))
+        os.makedirs(os.path.join(dh.OUT, 'panels'), exist_ok=True)
+        for name in ('panels/index.js', 'parts/belt-rules.js', 'parts/ct-shell-rules.js'):
+            shutil.copy2(os.path.join(dh.VIEW, name), os.path.join(dh.OUT, name))
         dh.write(os.path.join(dh.OUT, 'data.js'), 'window.DASHBOARD_DATA = {"projects": []};\n')
 
     def setUp(self):

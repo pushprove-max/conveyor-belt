@@ -61,6 +61,12 @@ test('missing Autopilot data cannot claim OFF or zero handled', () => {
   assert.equal(CT.autopilotLabel(null), 'Autopilot unavailable');
   assert.equal(CT.autopilotLabel({ on: false }), 'Autopilot OFF · — · Rules');
 });
+// Bug it catches (#4811): with Autopilot on before it handled any item, the button dropped its 0. Off with none, it has the mockup's text.
+test('Autopilot ON shows its count at 0, and OFF leaves out a 0 alone', () => {
+  assert.equal(CT.autopilotLabel({ on: true, handledToday: 0 }), 'Autopilot ON · 0 · Rules');
+  assert.equal(CT.autopilotLabel({ on: false, handledToday: 0 }), 'Autopilot OFF · Rules');
+  assert.equal(CT.autopilotLabel({ on: false, handledToday: 4 }), 'Autopilot OFF · 4 · Rules');
+});
 // Bug it catches (#3790): reading needs.autopilot directly leaked the steered project's data into non-steered views;
 // autopilotOf selects byRepo[repo].autopilot, refuses unknown/prototype keys with null, and falls back only without byRepo.
 test('autopilotOf selects per-repo data and never leaks steered autopilot when byRepo is present', () => {
@@ -386,7 +392,7 @@ test('SUBS.selfheals: six views, legacy ?list=docs and ?view=<scanner> routing, 
     assert.equal(CT.addressOf(`https://dash.test/index.html?tab=selfheals&view=${key}&project=sample`, 'selfheals', 'audits'),
       `https://dash.test/index.html?tab=selfheals&view=audits&project=sample&audit=${key}`);
   }
-  assert.deepEqual(plain(CT.subsOf('tests')).map(([k]) => k), ['explorer', 'diffscan', 'map', 'history', 'reset', 'settings']);
+  assert.deepEqual(plain(CT.subsOf('tests')).map(([k]) => k), ['explorer', 'diffscan', 'map', 'history', 'reset', 'trim', 'settings']);
   assert.deepEqual(plain(CT.route('tests', 'patterns', '', { ids: ['tests'] })), { dest: 'selfheals', sub: 'audits', audit: 'patterns' });
   assert.equal(CT.destAddress('https://dash.test/index.html?tab=tests&view=patterns&project=sample'),
     'https://dash.test/index.html?tab=selfheals&view=audits&project=sample&audit=patterns');
@@ -631,15 +637,20 @@ test('paletteHits matches hint text with backticks stripped', () => {
   assert.deepEqual(plain(CT.paletteHits(entries, 'drift').map((e) => e.label)), ['Open Conveyor Update details']);
 });
 
-// Bug it catches (#4512): foremanHas must be ordered last with quiet tone and stay visible under All and Blocked filters.
-test('dockSections places foremanHas last with quiet tone and dockShows shows it under All and Blocked', () => {
-  const secs = plain(CT.dockSections(['foremanHas', 'blocked', 'alerts', 'asks'], { foremanHas: 2, blocked: 1, alerts: 1, asks: 0 }));
+// Bug it catches (#4512): foremanHas must be ordered last, in a tone that asks for nothing, and stay visible under All and Blocked filters.
+// Bug it catches (#4811): the Foreman's question fell under Pipeline & System Alerts and the Ops & Deps filter.
+test('dockSections places the Foreman’s questions first and foremanHas last, and dockShows shows each under its filter', () => {
+  const secs = plain(CT.dockSections(['foremanHas', 'foremanDone', 'blocked', 'alerts', 'asks', 'foremanAsks'], { foremanHas: 2, foremanDone: 1, blocked: 1, alerts: 1, asks: 0, foremanAsks: 1 }));
   assert.deepEqual(secs.map((s) => [s.key, s.title, s.tone, s.n]), [
+    ['foremanAsks', 'Questions from the Foreman', 'warn', 1],
     ['asks', 'Active Asks', 'warn', 0],
-    ['blocked', 'Blocked cards', 'bad', 1],
+    ['blocked', 'Blocked, no answer from the Foreman', 'bad', 1],
     ['alerts', 'Pipeline & System Alerts', 'bad', 1],
-    ['foremanHas', 'Foreman has it', 'quiet', 2],
+    ['foremanDone', 'Answered', 'ok', 1],
+    ['foremanHas', 'Foreman has it', 'info', 2],
   ]);
+  assert.equal(CT.dockShows('asks', 'foremanAsks'), true);
+  assert.equal(CT.dockShows('blocked', 'foremanAsks'), false);
   assert.equal(CT.dockShows('all', 'foremanHas'), true);
   assert.equal(CT.dockShows('blocked', 'foremanHas'), true);
   assert.equal(CT.dockShows('asks', 'foremanHas'), false);

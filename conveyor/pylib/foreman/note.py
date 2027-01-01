@@ -37,10 +37,12 @@ MAX = 300
 MARK = "(Recommended)"
 ASKED = "/cards-asked.json"  # _asked()
 NORULING = "the ruling log has no picker answer of the owner's with that text since you put the card's question to them"
+LATE = "the question may be stored already"  # the start of _put()'s reason when the time limit passed
 LABEL_MAX = 500  # decision.sh's limit of an option
 CARD_RE = re.compile(r"c[0-9]{8}T[0-9]{6}-[A-Za-z0-9-]+-[0-9]+")
 # The steps an answer can take (foremanstep(), lib/foremanfirst.sh), each true when it needs an instruction.
 STEPS = {"retry": True, "fresh": True, "land": False, "stop": False, "foreman": False}
+ADDS = ("limit", "requirement")
 USAGE = ("usage: foreman.sh note <card> <what you do about it> | foreman.sh note <card> --ask <question> "
          "[--options <file>] | foreman.sh note <card> --answer <the owner's answer>")
 
@@ -68,8 +70,8 @@ def _line(value, name):
 
 def options(value):
     """OPTIONS: {does, wrong, answers}. does: what the card does; wrong: what is wrong; answers: two to four of {label,
-    does (one line), step (STEPS), instruction (of a retry step alone), recommended}. Gives what the engine keeps;
-    ValueError names the rule the value breaks."""
+    does (one line), step (STEPS), instruction (of a retry step alone), adds (ADDS: what the instruction is, for the
+    Board's receipt), recommended}. Gives what the engine keeps; ValueError names the rule the value breaks."""
     if not isinstance(value, dict) or value.keys() != {"does", "wrong", "answers"}:
         raise ValueError("the file takes one JSON object with does, wrong and answers")
     out = {"does": _line(value["does"], "does"), "wrong": _line(value["wrong"], "wrong"), "answers": []}
@@ -79,9 +81,9 @@ def options(value):
     for n, row in enumerate(rows, 1):
         # A terminal CLI's schema gives each key, null where it has none.
         row = {k: v for k, v in row.items() if v is not None} if isinstance(row, dict) else {}
-        if not {"label", "does", "step"} <= row.keys() <= {"label", "does", "step", "instruction", "recommended"}:
-            raise ValueError(f"answer {n} takes label, does, step, and instruction or recommended where it has one")
-        step, text = row["step"], row.get("instruction")
+        if not {"label", "does", "step"} <= row.keys() <= {"label", "does", "step", "instruction", "adds", "recommended"}:
+            raise ValueError(f"answer {n} takes label, does, step, and instruction, adds or recommended where it has one")
+        step, text, adds = row["step"], row.get("instruction"), row.get("adds")
         if not isinstance(step, str) or step not in STEPS:
             raise ValueError(f"answer {n} has an unknown step: a step is one of {', '.join(STEPS)}")
         if STEPS[step] and (not isinstance(text, str) or not text.strip()):
@@ -90,11 +92,14 @@ def options(value):
             raise ValueError(f"answer {n} has an instruction, which the step {step} does not take")
         if text is not None and (len(text) > NOTE_TEXT_MAX or "\0" in text):
             raise ValueError(f"the instruction of answer {n} takes at most {NOTE_TEXT_MAX} characters, none of them NUL")
+        if adds is not None and (text is None or adds not in ADDS):
+            raise ValueError(f"adds of answer {n} is {' or '.join(ADDS)}, and goes with an instruction")
         first = row.get("recommended", False)
         if first is not True and first is not False:
             raise ValueError(f"recommended of answer {n} is true or false")
         out["answers"].append({"label": _line(row["label"], f"the label of answer {n}"), "does": _line(row["does"], f"does of answer {n}"),
-                               "step": step, "recommended": first, **({} if text is None else {"instruction": text})})
+                               "step": step, "recommended": first, **({} if text is None else {"instruction": text}),
+                               **({} if adds is None else {"adds": adds})})
     count = sum(a["recommended"] for a in out["answers"])
     if count != 1:
         raise ValueError(f"one answer is the recommended one, not {count or 'none'}")
@@ -238,6 +243,8 @@ def _put(sid, card, kind, text, recs, opts):
             out = out.rstrip("\n")
             if rc != 4:
                 break
+    if kind == "--ask" and rc in (124, 137):
+        return f"{LATE}: {repo} did not answer within the time limit. Before you ask again, see whether `conveyor.sh foreman status` shows it"
     if rc != 0:
         return f"nothing is kept: {out or 'the host of the record did not answer'}"
     return ""
@@ -272,8 +279,10 @@ def dispatch(value):
         except ValueError as e:
             return f"No question kept: {e}."
         if write(common_claim.terminal_sid, value["card"], "--ask", text, opts, refused):
-            return f"No question kept: {refused[0]}."
-    elif write(common_claim.terminal_sid, value["card"], "--ask" if value["ask"] else "--does", text):
+            return f"{'Not confirmed' if refused[0].startswith(LATE) else 'No question kept'}: {refused[0]}."
+    elif write(common_claim.terminal_sid, value["card"], "--ask" if value["ask"] else "--does", text, None, refused):
+        if refused[0].startswith(LATE):
+            return f"Not confirmed: {refused[0]}."
         return "No note kept. Check the blocked card and who holds the role."
     return "The card waits for the owner's answer." if value["ask"] else "The Board shows the Foreman's action."
 

@@ -35,6 +35,14 @@ HEALSTEPS = {"check.first": "reviewer", "check.second": "reviewer", "fix.fixer":
              "fix.second": "builder"}
 
 
+def acctgroup(cli, model):
+    """The account part of the key of a model's usage limit: "", the default login, but on Antigravity, whose account
+    has one limit for its Gemini models and one for its third-party models (Claude and GPT): gemini or third-party."""
+    if cli != "antigravity":
+        return ""
+    return "gemini" if isinstance(model, str) and model.lower().startswith("gemini") else "third-party"
+
+
 def need(o, a, *keys):
     """o's values of keys; Refused (2) naming the first key o has not."""
     for k in keys:

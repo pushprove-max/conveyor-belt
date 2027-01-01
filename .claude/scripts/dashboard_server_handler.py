@@ -44,6 +44,7 @@ import dashboard_server_term_history as _term_history
 import dashboard_server_term_state as _term_state
 import dashboard_server_term_suggest as _term_suggest
 import dashboard_server_testsreset as _testsreset
+import dashboard_server_teststrim as _teststrim
 import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
 import dashboard_server_users as _users
@@ -140,7 +141,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         files = None if machine else test_files(body['action'], body['args'])
         action = '' if machine else body['action']
         most = {'suite-plan-file': _base.SUITE_FILE_BODY, 'pattern-scan-file': _patterns.PS_FILE_BODY,
-                'spine': _spine.SPINE_BODY, 'tests-reset': _testsreset.RESET_BODY}.get(action, _base.MAX_CONTROL_BODY)
+                'spine': _spine.SPINE_BODY, 'tests-reset': _testsreset.RESET_BODY, 'tests-trim': _teststrim.TRIM_BODY}.get(action, _base.MAX_CONTROL_BODY)
         most = _patterns.AUDIT_FILE_BODY if _patterns.is_audit_file_action(action) else most
         if int(length) > (MAX_TEST_LIST_BODY if files else most):
             return self.send_error(413)
@@ -175,6 +176,9 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return ('only an admin saves or applies a suite reset plan' if action == 'tests-reset'
                               else 'only an admin stops a suite plan, a pattern scan or a code audit' if args[:1] == ['stop'] or _patterns.is_audit_stop_action(action)
                               else 'only an admin plans the suite, scans commit patterns or runs code audits, applies or dismisses their results or files their cards')
+        # Trim Tests starts a session for each file, or makes the cards that remove test cases: an admin's.
+        if action == 'tests-trim' and not _auth.is_admin(user):
+            return 'only an admin uses Trim Tests'
         # Record CPU time and Record test times change the pack's test command or report, or file a card: an admin's.
         if action == 'test-settings' and args[0] in ('cpu-time', 'record-times') and not _auth.is_admin(user):
             return 'only an admin changes the test command'
@@ -317,6 +321,10 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             if err:
                 return self.reply(*err)
             said = (run.stdout.strip().splitlines() or ['done'])[-1]
+            if action == 'answer-foreman':  # the question as the Foreman's picker shows it, what that picker gets, and what was done
+                lines = run.stdout.split('\n')
+                said += (self._answer_picker(user, {'id': f'blocked-{args[0]}', 'repo': body['repo'], 'answer': lines[1]}, lines[0]) if len(lines) > 2
+                         else "; a session's picker could not be answered: the host did not name its question")
         return self._control_reply(action, args, user, said, run, results, body.get('repo'), via=via)
 
     def _control_reply(self, action, args, user, said, run, results, repo, *, via=None):
@@ -886,6 +894,9 @@ class _ConnectorControlSink:
 
     def _execute_control(self, body, action, args, user, files, script, on_host, build, *, via=None):
         return Handler._execute_control(self, body, action, args, user, files, script, on_host, build, via=via)
+
+    def _answer_picker(self, _user, _body, _question):
+        return ''  # a connector's user has no terminal grant, without which a picker stays open
 
     def _control_reply(self, action, args, user, said, run, results, repo, *, via=None):
         return Handler._control_reply(self, action, args, user, said, run, results, repo, via=via)

@@ -33,6 +33,7 @@ from dashboard_server_term_chat_step import (
     extract_stopped_task_id,
     finalize_pending_steps,
     insert_cut_bg_fallbacks,
+    record_step_command,
     step_kind_and_label,
 )
 
@@ -47,6 +48,43 @@ def _usage_entry(tokens, limit=None):
     lim = limit if type(limit) is int and limit > 0 and tokens <= limit else None
     pct = round(tokens * 100 / lim) if lim is not None else None
     return {'tokens': tokens, 'limit': lim, 'pct': pct}
+
+
+def _running_entry(model, *efforts):
+    """The running model of a record with the first effort that is set, or None when the record names no model."""
+    if not isinstance(model, str) or not model.strip():
+        return None
+    running = {'model': model.strip()}
+    for effort in efforts:
+        if isinstance(effort, str) and effort.strip():
+            running['effort'] = effort.strip()
+            break
+    return running
+
+
+def _connect_opencode_db(db_path):
+    return sqlite3.connect(Path(os.path.realpath(db_path)).as_uri() + '?mode=ro', uri=True, timeout=1.0)
+
+
+def _opencode_running_from_data(raw):
+    """The model and variant that an assistant session_message.data JSON payload records, or None."""
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None
+    model = data.get('model') if isinstance(data, dict) else None
+    return _running_entry(model.get('id'), model.get('variant')) if isinstance(model, dict) else None
+
+
+def _opencode_running(db, session_id):
+    """The model and variant of the newest answer of this session, for a page that does not read its messages."""
+    for (raw,) in db.execute(
+        "SELECT data FROM session_message WHERE session_id = ? AND type = 'assistant' ORDER BY seq DESC", (session_id,),
+    ):
+        running = _opencode_running_from_data(raw)
+        if running is not None:
+            return running
+    return None
 
 
 def _opencode_usage_from_data(raw_data):
@@ -139,6 +177,7 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
               'callId': call_id or bid, 'tool': name, 'stepKind': step_kind, 'label': label,
               'input': tin, 'output': out, 'isError': is_err, 'status': norm_st,
               'text': out if isinstance(out, str) else name}
+        record_step_command(ev)
         tinfo = state.get('time') if isinstance(state.get('time'), dict) else None
         if (tinfo and isinstance(tinfo.get('start'), (int, float)) and isinstance(tinfo.get('end'), (int, float))
                 and not isinstance(tinfo['start'], bool) and not isinstance(tinfo['end'], bool)
@@ -225,6 +264,7 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
     fd, st = open_validated_regular(db_path, allowed_roots)
     os.close(fd)
     reset, since_ts, before_key = False, None, None
+    answer_seq, running = -1, {}  # The newest answer whose model the page has: an older one never replaces it.
     if before_tok is not None:
         cur = decode_cursor_fn(before_tok)
         if (cur is not None and cur.get('s') == 'opencode' and cur.get('id') == session_id
@@ -241,10 +281,11 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
                 and type(cur.get('dev')) is int and cur['dev'] == st.st_dev
                 and type(cur.get('ino')) is int and cur['ino'] == st.st_ino):
             since_ts = cur['ts']
+            if type(cur.get('ans')) is int:
+                answer_seq = cur['ans']
         else:
             reset = True
-    uri = Path(os.path.realpath(db_path)).as_uri() + '?mode=ro'
-    with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as db:
+    with closing(_connect_opencode_db(db_path)) as db:
         has_msg_data = any(col[1] == 'data' for col in db.execute('PRAGMA table_info(session_message)').fetchall())
         msg_data_col = 'm.data' if has_msg_data else 'NULL'
         row = db.execute(
@@ -255,7 +296,7 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
         ).fetchone()
         max_updated = max(int(row[0] or 0), int(row[1] or 0)) if row else 0
         if since_ts is not None and max_updated < since_ts:
-            reset, since_ts = True, None
+            reset, since_ts, answer_seq = True, None, -1
         sql = (
             f'SELECT m.id, m.type, m.seq, m.time_updated, {msg_data_col}, '
             'p.ordinal, p.type, p.call_id, p.time_updated, p.data '
@@ -318,9 +359,12 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
         for tid in extract_bg_task_ids(None, pout or ''):
             bg_tasks[tid] = cid
     for m_id, m_type, m_seq, m_upd, m_data, p_ord, p_type, call_id, p_upd, p_data in rows:
-        if before_tok is None and m_type == 'assistant' and m_id != last_usage_msg and m_data:
+        if before_key is None and m_type == 'assistant' and m_id != last_usage_msg and m_data:
             last_usage_msg = m_id
-            found_usage = _opencode_usage_from_data(m_data)
+            found_running = _opencode_running_from_data(m_data) if int(m_seq) >= answer_seq else None
+            if found_running is not None:
+                answer_seq, running = int(m_seq), found_running
+            found_usage = _opencode_usage_from_data(m_data) if before_tok is None else None
             if found_usage is not None:
                 usage = found_usage
         ev_ts = max(int(p_upd or 0), int(m_upd or 0))
@@ -362,10 +406,11 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
         elif ev['rev'] >= dedup[bid]['rev']:
             dedup[bid] = ev
     events = [dedup[bid] for bid in order]
+    envelope = dict(envelope, **running)
     if since_ts is not None:
         new_ts = row_max_ts if row_max_ts is not None else since_ts
         live_cur = encode_cursor_fn({'v': 1, 's': 'opencode', 'id': session_id, 'ts': int(new_ts),
-                                     'dev': st.st_dev, 'ino': st.st_ino})
+                                     'dev': st.st_dev, 'ino': st.st_ino, 'ans': answer_seq})
         res_env = dict(envelope, cursor=live_cur, reset=False)
         if usage is not None:
             res_env['usage'] = usage
@@ -373,7 +418,7 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
     live_cur = '' if before_key is not None else encode_cursor_fn({
         'v': 1, 's': 'opencode', 'id': session_id,
         'ts': int(row_max_ts if row_max_ts is not None else max_updated),
-        'dev': st.st_dev, 'ino': st.st_ino,
+        'dev': st.st_dev, 'ino': st.st_ino, 'ans': answer_seq,
     })
     apply_tail = tail or before_key is not None or reset
     base_cut = max(0, len(events) - tail_events) if apply_tail else 0

@@ -153,6 +153,20 @@ swe_armkey() { # <arm json> <engine commit, conveyor kind> <model>
 swe_root() {
   if [ -n "${SWE_FZ:-}" ]; then o=$SWE_FZ/main; PACK=$o/.conveyor/project.json; else o=${MAIN-}; fi
 }
+# The model prices a run or a check uses for each of its arms: those in force when it started, kept in <folder>
+# (frozen, or a check's own), so a price saved while it goes prices none of its tasks. swe_pricesget sets <variable> to
+# them, or outside a run and a check to those in force now. A run ended by another process (swe_endcost) finds them
+# beside the arm's copy (SWE_FZ).
+swe_keepprices() { # <folder>
+  local p; SWE_PR=$1/prices.json
+  pricesget p && mkdir -p "$1" && printf '%s\n' "$p" > "$SWE_PR" || { echo "conveyor: the model prices could not be kept for the benchmark" >&2; return 1; }
+}
+swe_pricesget() { # <variable>
+  local f=${SWE_PR:-${SWE_FZ:+${SWE_FZ%/*}/prices.json}} v_
+  [ -n "$f" ] || { pricesget "$1"; return; }
+  v_=$(jq -ce objects "$f") || { echo "conveyor: the prices the benchmark started with, $f, do not read" >&2; return 1; }
+  printf -v "$1" %s "$v_"
+}
 # A run's copy of what a conveyor arm's sandbox reads of the project, taken once at the run's start, so every task of
 # the run builds on the same seats, policy and rules, even when the project's change while it runs (a check's too,
 # taken at its admission, so its preflight tests the seats and logins its record holds): the sandbox's
@@ -161,7 +175,9 @@ swe_root() {
 # too: swe_taskrules and swe_pack refuse the arm when a task's card reads it.
 swe_freeze() { # <arm json> <folder>
   local SWE_FZ='' r=$2/main a g f
-  rm -rf "$2" && mkdir -p "$r/.conveyor" && swe_ctl "$1" > "$2/control.json" && cp -- "$PACK" "$r/.conveyor/project.json" || return 1
+  rm -rf "$2" && mkdir -p "$r/.conveyor" && swe_ctl "$1" > "$2/control.json" && swe_pricesget a && a=$(jq -c 'del(.[""])' <<<"$a") || return 1
+  # The sandbox reads no host file, so the copy of the pack holds the prices in force, without the earlier ones.
+  if [ "$a" = '{}' ]; then cp -- "$PACK" "$r/.conveyor/project.json"; else jq --argjson p "$a" '.prices = $p' "$PACK" > "$r/.conveyor/project.json"; fi || return 1
   [ "$(jq -r '.rules // "engine"' <<<"$1")" = project ] || return 0
   [ ! -f "$MAIN/.conveyor/card-rules.md" ] || cp -- "$MAIN/.conveyor/card-rules.md" "$r/.conveyor/card-rules.md" 2>/dev/null || :
   packget areas a || return 1
@@ -511,10 +527,10 @@ swe_trialrun() { # <task json> <sb> <arm json> <engine's conveyor.sh, conveyor k
      + (if $lf == "" or (.tokens // 0) > 0 then {} else {loginFailed: true} end)' <<<"$b"
 }
 # An agent arm's cost: it reports no usage by model, so its tokens (one figure, with no split) are priced as input tokens
-# at its model's list price (the table and the pack's prices, as swe_cost uses them), and the cost has state "estimate".
+# at its model's list price (the table and the prices in force, as swe_cost uses them), and the cost has state "estimate".
 # With no model or no tokens it is unknown, never $0. Prints {usd, state, unpriced, basis}.
 swe_estimate() { # <model> <tokens> <sessions>
-  local pp k; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  local pp k; swe_pricesget pp || pp='{}'
   if [ -n "$1" ] && jq -e 'type == "number" and . > 0' <<<"$2" > /dev/null 2>&1; then
     k=$(jq -nc --arg m "$1" --argjson n "$2" --argjson p "$pp" '{steps: [{step: "build", model: $m, usage: {input: $n, write: 0, write1h: 0, read: 0, output: 0}}], prices: $p}' \
       | python3 "$HERE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null) \
@@ -717,6 +733,7 @@ swe_arms() { # [check [--settings <json>] <arm>... | save <name> <spec json> | s
     # taken at its admission (zs, swe_freeze), whose seats give its request's logins. A request canceled (Ctrl+C, a
     # TERM) removes those copies before it ends, as its end does.
     local ot; ot=$(trap -p TERM INT); trap 'rm -rf "$z"; exit 130' INT; trap 'rm -rf "$z"; exit 143' TERM
+    local SWE_PR; swe_keepprices "$z" || { rm -rf "$z"; trap - TERM INT; eval "$ot"; return 1; }
     since=$(date +%s)
     for n in "${names[@]}"; do
       a=$(swe_arm "$n") || { echo "conveyor: no arm $n: \`conveyor.sh bench swe arms\` lists them" >&2; bad=1; continue; }

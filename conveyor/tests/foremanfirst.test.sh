@@ -16,6 +16,11 @@ ffcard() {
 # ffask <card> <answers, a JSON array>: the Foreman's question, as foreman.sh note sends it (pylib/foreman/note.py).
 ffask() { jq -cn --argjson a "$2" '{does: "Adds a line.", wrong: "The build changed nothing.", answers: $a}' | loop foreman note s1 "$1" --ask "What now for $1?" --options -; }
 ffpass() { fx_in needsask; [ "$RC" = 0 ] || fail "needsask failed: $(cat "$T/$CASE/run.out")"; }
+# ffstatus: what `foreman status` prints of the snapshot in $T/$CASE/read.
+ffstatus() {
+  mkdir -p "$T/$CASE/xdg/conveyor" && jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}]}' > "$T/$CASE/xdg/conveyor/host.json" || fail "no host"
+  XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $T/$CASE/read" loop foreman status 2>&1
+}
 
 # Bugs: a card that blocked while a Foreman ran counted as the owner's at once, in the snapshot or as an open decision; a
 # card the Foreman never looked at waited for ever; and one with no Foreman gave no reason.
@@ -43,12 +48,43 @@ t_foremanhasfirst() {
   [ "$(ffrow "$new" | jq .answer),$(ffrow "$old" | jq .answer)" = null,null ] || fail "with no Foreman, a card is not put to the owner: $(ffdec list)"
 }
 
+# Bug: `foreman status`, which a note --ask past its time limit names, showed only why the card blocked, not whether the
+# host stored the question.
+t_foremanstatusask() {
+  local c=c20261101T000000-main out n
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 8 2026-11-01 P2) <(issue 9 2026-11-01 P2))"
+  for n in 7 8 9; do ffcard "$n" 5; done
+  loop foreman note s1 renew && loop snapshot --fresh > /dev/null || fail "the snapshot before the questions failed"
+  ffask "$c-7" '[{"label":"Land it","does":"Lands.","step":"land","recommended":true},{"label":"Stop","does":"Closes the card.","step":"stop"}]' \
+    && loop foreman note s1 "$c-8" --ask "Which table?" && loop foreman note s1 "$c-9" --does "Reading its log" || fail "a note failed"
+  loop snapshot > "$T/$CASE/read" || fail "the kept snapshot failed"
+  out=$(ffstatus)
+  [ "$(grep '^asked the owner' <<<"$out" | sed -E 's/ at 20[0-9TZ:-]+:/:/' | sort)" = "asked the owner on $c-7: What now for $c-7?
+asked the owner on $c-8: Which table?" ] || fail "foreman status does not show the two stored questions alone: $out"
+}
+
+# Bug: `foreman status` left out a stored question once the owner's answer on the Board had given the card back, so a
+# Foreman whose note --ask passed its time limit read that the host had not stored it.
+t_foremanstatusanswered() {
+  local c=c20261101T000000-main-7 at out
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2))"
+  ffcard 7 5
+  ffask "$c" '[{"label":"Retry","does":"Builds again.","step":"retry","instruction":"Add a limit","recommended":true},{"label":"Stop","does":"Closes the card.","step":"stop"}]' || fail "the question was refused"
+  at=$(loop snapshot --fresh | jq -r '.needsYou.blocked[0].foreman.since') && loop foreman note board "$c" --answer Retry --asked "$at" > /dev/null || fail "the answer was refused"
+  ffpass
+  loop snapshot --fresh > "$T/$CASE/read" || fail "the snapshot after the answer failed"
+  jq -e '.needsYou.blocked == []' "$T/$CASE/read" > /dev/null || fail "the answer did not give the card back: $(jq -c .needsYou "$T/$CASE/read")"
+  out=$(ffstatus)
+  [ "$(grep 'the owner' <<<"$out" | sed -E 's/ at 20[0-9TZ:-]+:/:/')" = "the owner answered \"Retry\" on $c: What now for $c?" ] || fail "foreman status does not show the answered question once: $out"
+}
+
 # Bugs: an answer's instruction read by a shell, cut at a line break or run twice; a step run for the wrong card; two
 # answers at one time both taken, or the second refused with no word of the first.
 t_foremansteps() {
-  local n c evil answers out ok=0 i
+  local n c evil said body answers out ok=0 i
   setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 8 2026-11-01 P2) <(issue 9 2026-11-01 P2) <(issue 10 2026-11-01 P2) <(issue 11 2026-11-01 P2))"
-  evil=$'Say "it\'s" done;\n$(touch '"$T/$CASE"$'/evil) `id` \\ $HOME'
+  { issue 7 2026-11-01 P2; issue 8 2026-11-01 P2; } > "$STUB/filed" # the stub writes the body of an issue edit here
+  evil=$'Say "it\'s" done;\n$(touch '"$T/$CASE"$'/evil) `id` \\ $HOME'; said="> ${evil/$'\n'/$'\n'> }"
   answers=$(jq -cn --arg i "$evil" '[{label: "Do it", does: "Does it.", step: "stop", recommended: true}, {label: "Other", does: "Other.", step: "foreman", recommended: false}] | .[0].i = $i')
   for n in 7:retry 8:fresh 9:land 10:stop 11:foreman; do
     ffcard "${n%:*}" 5 NO-GO
@@ -70,13 +106,153 @@ t_foremansteps() {
   ffpass; ffpass
   [ ! -e "$T/$CASE/evil" ] || fail "a shell ran the instruction"
   for n in 7 8; do
-    [ "$(jq -r '.notes[0].text' "$ST/kept/$c-$n/feedback/$c-$n.notes.json")" = "$evil" ] || fail "the next card of #$n does not get the exact instruction: $(cat "$T/$CASE/run.out")"
+    # The issue's body has it, each line quoted, and the build's note names that decision by its time.
+    body=$(jq -r --argjson n "$n" 'select(.number == $n).body' "$STUB/filed")
+    [[ $body =~ "### The owner's decision of "([0-9TZ:-]+)$'\n\n'(.*)$ ]] && [ "${BASH_REMATCH[2]}" = "$said" ] \
+      && [[ $(jq -r '.notes[0].text' "$ST/kept/$c-$n/feedback/$c-$n.notes.json") == *"their decision of ${BASH_REMATCH[1]}, under"* ]] || fail "the next card of #$n does not get the exact instruction: $body $(cat "$T/$CASE/run.out")"
     [ "$(jq -s --arg c "$c-$n" 'map(select(.card == $c and .step == "blocked" and .retriedBy == "owner")) | length' "$ST/retried.jsonl")" = 1 ] || fail "#$n was not given back once: $(cat "$ST/retried.jsonl")"
   done
   [ -s "$ST/kept/$c-7/$c-7.patch" ] && [ ! -e "$ST/kept/$c-8/$c-8.patch" ] || fail "retry dropped the kept work, or start over kept it"
   jq -se --arg c "$c-9" 'map(select(.card == $c and .retriedBy == "owner-land")) | length == 1' "$ST/retried.jsonl" >/dev/null || fail "the kept work of $c-9 was not given back to land: $(cat "$T/$CASE/run.out")"
   jq -se --arg c "$c-10" 'map(select(.card == $c and .step == "closed")) | length == 1' "$ST/cards.jsonl" >/dev/null || fail "$c-10 was not shut once"
   out=$(loop foreman note s1 renew) && [ "$(jq -c '[.card, .answer]' <<<"$out")" = "[\"$c-11\",\"Do it\"]" ] || fail "the answer for the Foreman does not reach it alone: $out"
+}
+
+FFSAID=$'Set the rule.\n\nNo fix round and no block for it.'
+# fftry <card> <step> [<label>]: the Foreman's question, whose answer Try, or <label>, takes <step> with the instruction FFSAID.
+fftry() {
+  ffask "$1" "$(jq -cn --arg s "$2" --arg i "$FFSAID" --arg l "${3:-Try}" '[{label: $l, does: "Builds.", step: $s, instruction: $i, recommended: true}, {label: "Stop", does: "Stops.", step: "stop", recommended: false}]')" > /dev/null \
+    || fail "the question on $1 was refused"
+}
+# ffnext <card>: it was given back with its notes, its next card is built and reviewed, and the prompts of the build and
+# the review ($STUB/brief and $STUB/review-prompt) each have FFSAID once, as the owner's decision.
+ffnext() {
+  local f n
+  ! grep -qF "\"$1\"" "$ST/cards.jsonl" && [ -s "$ST/kept/$1/feedback/$1.notes.json" ] || fail "$1 was not given back with its notes: $(cat "$T/$CASE/run.out")"
+  # stub: the shared codex stub, but it keeps the review's prompt.
+  sed 's|^cat > /dev/null; echo x|cat > "$STUB/review-prompt"; echo x|' "$STUB/codex" > "$STUB/codex.new" && chmod +x "$STUB/codex.new" && mv "$STUB/codex.new" "$STUB/codex"
+  echo 'echo three >> a.txt' > "$STUB/build"; echo "$GO" > "$STUB/review.1"
+  # The real pick, build and review of the card, which ends before its tests and its landing.
+  G=$STUB sandboxstubs
+  fx_in 'cardready() { go=end; }
+    locked pick "" "" "$(asked)" >"$T/$CASE/picked" && read -r c n _ < "$T/$CASE/picked" && card "$c" "$n"'
+  for f in brief review-prompt; do
+    n=$(grep -c 'No fix round and no block for it' "$STUB/$f") || fail "the $f of the next card does not have the instruction: $(cat "$T/$CASE/run.out" "$ST/cards.jsonl")"
+    [ "$n" = 1 ] && [[ $(tr -d '\r' < "$STUB/$f") == *$'\n## Owner decisions\n'*"### The owner's decision of 20"*$'\n\n> Set the rule.\n>\n> No fix round and no block for it.\n'* ]] \
+      || fail "the $f of the next card has the instruction $n times, or not as the owner's decision: $(grep -n -B6 'No fix round' "$STUB/$f")"
+  done
+}
+
+# Bug (#4835): the instruction of the owner's answer went to the next build alone, so its review blocked the card again for
+# what the owner had accepted. Here a card with no GitHub issue, given back with its work.
+t_foremandecided() {
+  local c k
+  setup '[]'
+  fx_in 'tcadd "" "Add a line" "Add a line to a.txt." "" "Suite plan"'; fx_in 'locked pick "" "" "[]"'; c=$(cut -d' ' -f1 "$T/$CASE/run.out"); k=$ST/kept/$c
+  [[ $c =~ -0$ ]] || fail "the pick took no card: $(cat "$T/$CASE/run.out")"
+  ffcard 7 5 NO-GO # its kept work and its blocked line, moved to the card with no issue
+  mv "$ST/kept/$FFC" "$k" && mv "$k/$FFC.patch" "$k/$c.patch" && mv "$k/$FFC.review" "$k/$c.review" || fail "the kept work could not be moved"
+  jq -c --arg o "$FFC" --arg c "$c" 'if .card != $o then . elif .step == "blocked" then .card = $c | .issue = 0 | .kept = "kept/\($c)" else empty end' "$ST/cards.jsonl" > "$T/$CASE/lines" && cp "$T/$CASE/lines" "$ST/cards.jsonl"
+  fftry "$c" retry; ffdec answer "blocked-$c" Try --by owner > /dev/null || fail "the answer was refused"
+  ffpass; ffnext "$c"
+}
+
+# Bug (#4835): as above, for a card of a GitHub issue that starts over: the instruction is in the issue's body. It has CRLF
+# line ends, and the body shows a later decision in a fenced example: for each, the brief had it a second time, as a note.
+t_foremandecidedissue() {
+  local FFSAID=${FFSAID//$'\n'/$'\r\n'}
+  setup '[]'; : > "$STUB/list-filed"
+  issue 7 2026-11-01 P2 | jq -c --arg b $'Add a line.\n\n```\n### The owner\'s decision of 2099-01-01T00:00:00Z\n\n> An example.\n```' '.body = $b' > "$STUB/filed"
+  ffcard 7 5; fftry "$FFC" fresh; ffdec answer "blocked-$FFC" Try --by owner > /dev/null || fail "the answer was refused"
+  ffpass; ffnext "$FFC"
+}
+
+# ffagain <card> <text>: the pass took the owner's answer, and its step failed: the card is still blocked, with its
+# question open and a reason with <text>, in the snapshot that the Board shows too. The owner then gives the answer again.
+ffagain() {
+  local s
+  s=$(loop snapshot --fresh) || fail "the snapshot failed: $s"
+  grep -qF "\"$1\"" "$ST/cards.jsonl" && ffrow "$1" | jq -e --arg t "$2" '.answer == null and (.question | contains($t))' > /dev/null \
+    && jq -e --arg c "$1" --arg t "$2" '.needsYou.blocked[] | select(.card == $c) | .foreman.question.failed | contains($t)' <<<"$s" > /dev/null \
+    || fail "$1 is not blocked with its question open and the reason \"$2\": $(ffrow "$1") $(jq -c .needsYou.blocked <<<"$s") $(cat "$T/$CASE/run.out")"
+  ffdec answer "blocked-$1" Try --by owner > /dev/null || fail "the answer was refused the second time"
+}
+
+# Bugs (#4835): with the folder of the question not writable, the question stayed answered, and the Board gave no reason;
+# and a write that GitHub saved, whose end came after the time limit, was added a second time by the same answer.
+t_foremandecideonce() {
+  setup '[]'; issue 7 2026-11-01 P2 > "$STUB/filed"; : > "$STUB/list-filed"
+  ffcard 7 5; fftry "$FFC" retry; ffdec answer "blocked-$FFC" Try --by owner > /dev/null || fail "the answer was refused"
+  chmod 555 "$ST/auto/asked"; fx_in needsask
+  [ "$(jq -r .body "$STUB/filed")" = 'body of 7' ] || fail "the decision was written with its time not kept: $(jq -r .body "$STUB/filed")"
+  ffagain "$FFC" 'could not be written, so the instruction is not kept'; chmod 755 "$ST/auto/asked"
+  echo "trap 'echo timed out >&2; exit 124' EXIT" > "$STUB/edit-cmd" # stub: GitHub saves the edit, and its client fails
+  ffpass; ffagain "$FFC" 'its write was not confirmed'
+  rm "$STUB/edit-cmd"; ffpass; ffnext "$FFC"
+}
+
+# Bug (#4835): the issue got the decision, but the released text that the next card reads did not, and the same answer
+# given again gave the card back with no decision in its review.
+t_foremandecidereleased() {
+  local b
+  setup '[]'; : > "$STUB/list-filed"; issue 7 2026-11-01 P2 > "$STUB/filed"; b=$ST/released-bodies
+  ffcard 7 5; fftry "$FFC" retry
+  mkdir -p "$b" && printf 'body of 7' > "$b/7.md" && jq -j .title "$STUB/filed" > "$b/7.title" \
+    && jq -n --arg s "$(printf 'body of 7' | p_sha256)" '{released: {"7": {at: "2026-11-01T00:00:00Z", sum: $s}}}' > "$ST/control.json" || fail "the release could not be written"
+  ffdec answer "blocked-$FFC" Try --by owner > /dev/null || fail "the answer was refused"
+  chmod 555 "$b"; ffpass; chmod 755 "$b"
+  ffagain "$FFC" 'its released text could not be kept with it'
+  ffpass; ffnext "$FFC"
+}
+
+# Bugs (#4835): the question asked again was cut before the reason when the answer's label was long; and a reason over the
+# length Linux takes in one argument left the question answered, with no reason. Here the privacy check of a public
+# repository refuses the decision, with a hit for each line of the issue's body.
+t_foremandecidedlong() {
+  local H=/home l # the home path is put together here, so this file holds none itself
+  l=$(printf 'x%.0s' {1..300})
+  setup '[]'; issue 7 2026-11-01 P2 | jq -c --arg p "$H/user/a" '.body = ([range(6500) | $p] | join("\n"))' > "$STUB/filed"
+  : > "$STUB/list-filed"; echo PUBLIC > "$STUB/visibility"
+  ffcard 7 5; fftry "$FFC" retry "$l"; ffdec answer "blocked-$FFC" "$l" --by owner > /dev/null && ffpass || fail "the answer was refused"
+  [ "$(wc -c < "$T/$CASE/run.out")" -gt 131072 ] || fail "the reason is not over 128 KiB: $(wc -c < "$T/$CASE/run.out")"
+  ffrow "$FFC" | jq -e '.answer == null and (.question | test("privacy: nothing posted.*home path.*\\[cut here: .*home path.*the body of issue #7 could not be written"))' > /dev/null \
+    || fail "the question is not open with the privacy check's reason: $(ffrow "$FFC") $(tail -c 1500 "$T/$CASE/run.out")"
+}
+
+# Bug (#4835): a blank instruction, sent with no foreman.sh, gave the card back with a blank decision of the owner.
+t_foremanblank() {
+  local out i
+  setup "$(issue 7 2026-11-01 P2 | jq -s .)"; ffcard 7 5
+  for i in '" "' null; do
+    out=$(ffask "$FFC" "[{\"label\": \"Try\", \"does\": \"Builds.\", \"step\": \"retry\", \"instruction\": $i, \"recommended\": true}, {\"label\": \"Stop\", \"does\": \"Stops.\", \"step\": \"stop\"}]" 2>&1) \
+      && fail "a retry with the instruction $i was put to the owner"
+    [[ $out == *"answer 1 has the step retry and no instruction"* ]] && [ -z "$(ffrow "$FFC")" ] || fail "the instruction $i is not refused with its reason: $out $(ffrow "$FFC")"
+  done
+}
+
+# Bugs (#4835): a card given back with no decision kept, when GitHub did not take it; a question asked again that did not say
+# what refused the write; a second copy of the decision when the retry failed after it, the Foreman asked again and the
+# owner gave the same answer; and an answer of auto mode kept as the owner's decision.
+t_foremandecidefails() {
+  local c q=$T/$CASE/q
+  setup '[]'; issue 7 2026-11-01 P2 > "$STUB/filed"; issue 8 2026-11-01 P2 >> "$STUB/filed"; : > "$STUB/list-filed"
+  ffcard 7 5; c=$FFC; fftry "$c" retry
+  echo 'echo "HTTP 502: Bad Gateway" >&2; exit 1' > "$STUB/edit-cmd"
+  ffdec answer "blocked-$c" Try --by owner > /dev/null && ffpass || fail "the answer was refused"
+  jq -se --arg c "$c" 'last(.[] | select(.card == $c)).step == "blocked"' "$ST/cards.jsonl" > /dev/null || fail "the card was given back with no decision kept: $(cat "$T/$CASE/run.out")"
+  ffrow "$c" > "$q"; jq -e '.answer == null and (.question | contains("The answer \"Try\" failed: HTTP 502: Bad Gateway; the body of issue #7 could not be written"))' "$q" > /dev/null \
+    || fail "the question is not open with the reason: $(cat "$q")"
+  # The decision is kept now, and then the retry fails: the kept work is not one it can store notes in.
+  rm "$STUB/edit-cmd"; mv "$ST/kept/$c" "$ST/kept/was" && : > "$ST/kept/$c"
+  ffdec answer "blocked-$c" Try --by owner > /dev/null && ffpass || fail "the second answer was refused"
+  ffrow "$c" | jq -e '.answer == null and (.question | contains("failed"))' > /dev/null || fail "the retry did not fail: $(cat "$T/$CASE/run.out")"
+  rm "$ST/kept/$c" && mv "$ST/kept/was" "$ST/kept/$c"; fftry "$c" retry
+  ffdec answer "blocked-$c" Try --by owner > /dev/null && ffpass || fail "the third answer was refused"
+  ! grep -qF "\"$c\"" "$ST/cards.jsonl" || fail "the third answer did not give the card back: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -r 'select(.number == 7).body' "$STUB/filed" | grep -c "^### The owner's decision of ")" = 1 ] || fail "the decision is not kept once: $(jq -r .body "$STUB/filed")"
+  ffcard 8 5; fftry "$FFC" retry; ffdec answer "blocked-$FFC" Try > /dev/null && ffpass || fail "auto mode's answer was refused"
+  [ -s "$ST/kept/$FFC/feedback/$FFC.notes.json" ] && [ "$(jq -r 'select(.number == 8).body' "$STUB/filed")" = 'body of 8' ] \
+    || fail "auto mode's answer is not for the build alone: $(jq -r 'select(.number == 8).body' "$STUB/filed") $(cat "$T/$CASE/run.out")"
 }
 
 # ffhook <hook> <event> <question> [<answer> [typed]]: a hook of a Claude Foreman's picker, in main's session s1.
@@ -229,6 +405,8 @@ t_foremanwhosaid() {
   ffask "$c-8" "$two" > /dev/null 2>&1 && fail "a question replaced the owner's own words before the Foreman got them"
   ffpass; ffpass
   jq -se --arg c "$c-7" 'any(.[]; .card == $c and .retriedBy == "owner")' "$ST/retried.jsonl" > /dev/null || fail "the picker's answer did not run its step: $(cat "$T/$CASE/run.out")"
+  # Bug: an answer given in the session was not said to be closed there.
+  out=$(loop snapshot --fresh | jq -c '[.needsYou.answered[] | [.card, .session]]'); [ "$out" = "[[\"$c-7\",true]]" ] || fail "the picker's answer is not closed in its session: $out"
   [ "$(jq -r .card "$ST/retried.jsonl" | sort -u)" = "$c-7" ] || fail "a typed answer retried its card: $(cat "$ST/retried.jsonl")"
   out=$(loop foreman note s1 renew | jq -r '.card + " " + .answer' | sort)
   [ "$out" = "$(printf '%s\n' "$c-10 declined: ask me tomorrow" "$c-8 Closed: use the other table" "$c-9 Retry keeping the work" | sort)" ] || fail "the owner's own words did not all go to the Foreman once: $out"
@@ -284,4 +462,60 @@ t_foremananswers() {
   loop snapshot --fresh | jq -e --arg c "$c" --arg d "$d" '(.needsYou.blocked[] | select(.card == $c) | .foreman.question.failed | contains("no kept review")) and (.needsYou.blocked[] | select(.card == $d) | .foreman.ask == false)' > /dev/null \
     || fail "the snapshot does not show the failed step, or that the owner's words went to the Foreman"
   [ "$(loop foreman note s1 renew | jq -r '.card + " " + .answer')" = "$d Use the other table" ] || fail "the owner's own words did not go to the Foreman"
+}
+
+# Bugs: the Board's answer to a question the Foreman had put again since was taken for the new one, whose label can name
+# another step; a second answer was not told who answered first; and a card the answer gave back left Needs you with no
+# word of what was done. Words typed on the Board that read as an answer ran its step; and words for the Foreman went to
+# its picker and, as a wake, to its session again. Kept true: an old line of the answers, and a step that failed, show
+# nothing under Answered. Also a bug: the answer was said to be closed in the session too before the session reported the
+# end of its picker, after the end of an earlier question's picker, or never, also when that report came after the step.
+t_foremanboardanswer() {
+  local c=c20261101T000000-main two at out n q
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 8 2026-11-01 P2) <(issue 9 2026-11-01 P2))"
+  two='[{"label": "Retry with a limit", "does": "Builds.", "step": "retry", "instruction": "Add a limit", "adds": "limit", "recommended": true}, {"label": "Land it", "does": "Lands.", "step": "land", "recommended": false}]'
+  for n in 7 8; do ffcard "$n" 5; ffask "$FFC" "$two" > /dev/null || fail "the question on $FFC was refused"; done
+  ffcard 9 5; ffask "$FFC" '[{"label": "Stop it", "does": "Stops.", "step": "stop", "recommended": true}, {"label": "Land it", "does": "Lands.", "step": "land", "recommended": false}]' > /dev/null || fail "the question on $FFC was refused"
+  jq -cn --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' $((EPOCHSECONDS - 3700)))" \
+    '{done: true, card: "c20261101T000000-main-5", issue: 5, title: null, at: $at, question: "q", answer: "a", step: "stop", instruction: false}' > "$ST/foreman-done.jsonl"
+  at=$(loop snapshot --fresh | jq -r --arg c "$c-7" '.needsYou.blocked[] | select(.card == $c) | .foreman.since')
+  out=$(loop foreman note board "$c-7" --answer 'Retry with a limit' --asked 2026-11-01T00:00:00Z 2>&1); [ $? = 3 ] && [[ $out == *'changed or ended after you read it'* ]] && [ "$(ffrow "$c-7" | jq .answer)" = null ] \
+    || fail "an answer to an earlier question was taken: $out; $(ffrow "$c-7")"
+  loop foreman note board "$c-7" --answer 'Retry with a limit' --asked "$at" > /dev/null || fail "the answer to the question shown was refused"
+  out=$(loop foreman note board "$c-7" --answer 'Land it' --asked "$at" 2>&1); [ $? = 3 ] && [[ $out == *'"Retry with a limit", by the owner on the Board at 20'* ]] || fail "the second answer is not told who answered first: $out"
+  at=$(loop snapshot --fresh | jq -r --arg c "$c-8" '.needsYou.blocked[] | select(.card == $c) | .foreman.since')
+  out=$(loop foreman note board "$c-8" --answer 'Land it' --asked "$at") && [ "$(sed -n 2p <<<"$out")" = 'Land it' ] || fail "the answer on $c-8 was refused, or is not what its picker gets: $out"
+  at=$(loop snapshot --fresh | jq -r --arg c "$c-9" '.needsYou.blocked[] | select(.card == $c) | .foreman.since')
+  out=$(loop foreman note board "$c-9" --answer 'Stop it' --asked "$at" --typed) && [[ $(sed -n 2p <<<"$out") == 'I answered on the Board.'* && $out != *'Stop it'* ]] || fail "the typed answer on $c-9 was refused, or its picker gets the words the wake brings: $out"
+  ffpass
+  jq -se --arg c "$c-9" 'map(select(.card == $c)) | last | .step == "blocked"' "$ST/cards.jsonl" > /dev/null || fail "words typed on the Board stopped $c-9"
+  [ "$(loop foreman note s1 renew | jq -c '[.card, .answer]')" = "[\"$c-9\",\"Stop it\"]" ] || fail "the words typed on the Board do not reach the Foreman, once"
+  jq -se --arg c "$c-7" 'map(select(.card == $c and .retriedBy == "owner")) | length == 1' "$ST/retried.jsonl" > /dev/null || fail "the owner's answer did not give the card back once: $(cat "$T/$CASE/run.out")"
+  out=$(loop snapshot --fresh | jq -c '[.needsYou.answered[] | [.card, .issue, .answer, .step, .instruction, .adds, .question]]')
+  # Bug: the record dropped what the instruction is, so the receipt could not tell a limit from a requirement.
+  [ "$out" = "[[\"$c-7\",7,\"Retry with a limit\",\"retry\",true,\"limit\",\"What now for $c-7?\"]]" ] || fail "the snapshot does not say what the one answer that worked did: $out"
+  for q in none "An earlier question" "What now for $c-7?"; do
+    [ "$q" = none ] || { loop foreman note s1 "$c-7" --answer 'Retry with a limit (may be typed, main-20261101-000000-1-abcdef)' --question "$q" > /dev/null 2>&1; [ $? = 3 ] || fail "the end of the picker of \"$q\" was not told of the first answer"; }
+    out=$(loop snapshot --fresh | jq -c '[.needsYou.answered[].session]')
+    [ "$out" = "[$([ "$q" = "What now for $c-7?" ] && echo true || echo false)]" ] || fail "after the end of the picker of \"$q\", the answer's session is $out"
+  done
+}
+
+# Bug: the step of an answer ran hours after the session's picker ended (the loop was stopped), and the pass deleted the
+# mark of that end by its age before it wrote the answer's line, so the Board said that the question can still be open.
+# Kept true: a mark goes once its card has no question and no line, so the marks do not pile up.
+t_foremanlateshut() {
+  local c=c20261101T000000-main-7 at out
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2))"
+  ffcard 7 5
+  ffask "$c" '[{"label": "Try", "does": "Builds.", "step": "retry", "instruction": "Add a limit", "recommended": true}, {"label": "Land it", "does": "Lands.", "step": "land", "recommended": false}]' > /dev/null || fail "the question was refused"
+  at=$(loop snapshot --fresh | jq -r '.needsYou.blocked[0].foreman.since')
+  loop foreman note board "$c" --answer Try --asked "$at" > /dev/null || fail "the answer was refused"
+  loop foreman note s1 "$c" --answer 'Try (may be typed, main-20261101-000000-1-abcdef)' --question "What now for $c?" > /dev/null 2>&1; [ $? = 3 ] || fail "the end of the picker was not told of the first answer"
+  jq -c '.card = "c20261101T000000-main-5"' "$ST/auto/asked/blocked-$c.shut.json" > "$ST/auto/asked/blocked-c20261101T000000-main-5.shut.json" || fail "the end of the picker left no mark"
+  touch -t 202611010000 "$ST/auto/asked/"*.shut.json || fail "the age of the marks could not be set"
+  ffpass
+  out=$(loop snapshot --fresh | jq -c '[.needsYou.answered[] | [.card, .session]]')
+  [ "$out" = "[[\"$c\",true]]" ] || fail "an answer whose step ran late is not closed in its session: $out"
+  out=$(cd "$ST/auto/asked" && echo *.shut.json); [ "$out" = "blocked-$c.shut.json" ] || fail "the marks left are not that of the one answer shown: $out"
 }

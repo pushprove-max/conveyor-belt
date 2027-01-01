@@ -517,7 +517,7 @@ cardbuild() {
   elif [ -z "$br" ] && [ -z "$sf" ] && jq -e --arg t "$TYPE" 'any(.labels[]?; .name == $t)' <<<"$issue" >/dev/null 2>&1; then
     # A retry with no build (land, review: its kept patch, after the owner's yes) of one of the Board's fix issues (#189) is checked as after a build: the kept change lands only on the proof of what lands (pk, pt), and a Make it run card only when its test step ran its file (mk).
     if { pk=$WAITFIX sk=$WAITREVIEW; sf=$(speedfile "$issue" "$pk"); } || { pk=$HOLLOWFIX sk=$HOLLOWREVIEW; sf=$(speedfile "$issue" "$pk"); } \
-      || { pk=$DELFILE sk=$DELREVIEW; sf=$(speedfile "$issue" "$pk"); } || { pk=$ALONEFIX sk=$ALONEREVIEW; sf=$(alonefile "$issue"); } || { pk='' sk=''; false; }; then
+      || { pk=$DELFILE sk=$DELREVIEW; sf=$(speedfile "$issue" "$pk"); } || { sk=$TRIMREVIEW; pk=$TRIMFIX; sf=$(speedfile "$issue" "$pk"); } || { pk=$TRIMBACK; sf=$(speedfile "$issue" "$pk"); } || { pk=$ALONEFIX sk=$ALONEREVIEW; sf=$(alonefile "$issue"); } || { pk='' sk=''; false; }; then
       fixproof "$c" "$wt" "$issue" "$sf" "$pk" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "$mode: $(<"$wt.unfixed")"; return; }
       ! cardhung "$c" "$n" "$wt" "$mode" || return 0; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "$mode" || return 0
     elif sf=$(speedfile "$issue" "$MAKERUN"); then
@@ -624,7 +624,7 @@ cardreview() {
     # settle() below), and a card is reviewed again there only when an earlier landing changed the lines it changed,
     # or when an ordered card went past it and main moved meanwhile (then even when its patch still applies).
     [ -n "$br" ] || [ "$n" = 0 ] || growbeside "$c" "$n" "$wt" || return
-    # A fix or rebase session changed a Fix the waiting, Fix hollow cases, Delete it or Make it run alone card (pk), or an Optimize, Rewrite or Split one (its STABILISED lines too, ps): its check runs again on what this review reads (speedproof.sh rechecked()), and the card is blocked when it no longer holds.
+    # A fix or rebase session changed a Fix the waiting, Fix hollow cases, Delete it, Make it run alone, Trim Tests or Put back card (pk), or an Optimize, Rewrite or Split one (its STABILISED lines too, ps): its check runs again on what this review reads (speedproof.sh rechecked()), and the card is blocked when it no longer holds.
     if [ -n "$pk$pt" ] && rechecked "$wt" "$pt" "$pk" "$ps"; then
       ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; if [ -n "$pk" ]; then fixproof "$c" "$wt" "$issue" "$sf" "$pk"; else optproof "$c" "$wt" "$issue" "$sf"; fi || { SPEEDCHECKED=$([ -n "$pk" ] || echo "$SPEEDCHECK") BLOCKCLASS='proof check' block "$c" "$n" "$wt" "review $pass: $(<"$wt.unfixed")"; return; }
       ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; [ -n "$pk" ] || ps=$(stabilised "$wt")

@@ -872,7 +872,7 @@ fixlost() { # <worktree> <resumed: 1 or ""> <exit> [agent: claude (the default),
   local again='run once more fresh'; [ -z "${wo:-}" ] || again=$P2COLDSAY # wo: session1()'s warm-only fix round, which runs no fresh session
   if [ "${4:-claude}" = antigravity ]; then
     ! jq -enR 'any(inputs | fromjson? | objects; .event == "result" and (.result | objects | .status == "SUCCESS" or ((.num_turns | numbers) // 0) > 0))' "$1.out" >/dev/null 2>&1 || return 1
-    [ -z "$(jq -rRn --argjson codex false --arg e '' "$APIERROR" "$1.out" 2>/dev/null)" ] || return 1
+    [ -z "$(jq -rRn --argjson codex false --arg cli antigravity --rawfile e "$([ -f "$1.err" ] && echo "$1.err" || echo /dev/null)" "$APIERROR" "$1.out" 2>/dev/null)" ] || return 1
     # shellcheck disable=SC2034 # lost is session1()'s, read there
     lost=1; echo "conveyor: card ${1##*/}: its try resumed an agy conversation (--conversation) and gave no result, or an error of no turns (agy found no such conversation): $again" >&2; return 0
   fi
@@ -928,8 +928,8 @@ cachemisses() { # <the step's fields> <output file> <worktree> <account folder, 
 # from the failed step's fields it keeps (spent, block() in lib/push.sh), each cause with usd, the dollars its tokens
 # cost to write to the cache again. With a card: {card, steps: [{step, time, model, misses}]}, each of its steps with
 # misses, oldest first. With none: {since, cards, misses}, each cause summed over the steps with misses of the last 7
-# days (CONVEYOR_NOW when set), cards the cards they are of. usd is priced by dashboard_limit.py cards (the pack's
-# prices over the built-in table) at the model it prices the step at (its stats, else the model it asked for), at the
+# days (CONVEYOR_NOW when set), cards the cards they are of. usd is priced by dashboard_limit.py cards (the owner's
+# prices, pricesget(), over the built-in table) at the model it prices the step at (its stats, else the model it asked for), at the
 # 5-minute or 1-hour write price when the step's usage has its cache writes all of that one time; 0 for no tokens; null
 # when the step wrote at both cache times or none (which time the misses wrote at is not known), its misses are of
 # tries on more than one model (missModels, addmisses() in jq/tryfold.jq), or the pricing code does not price the
@@ -937,7 +937,7 @@ cachemisses() { # <the step's fields> <output file> <worktree> <account folder, 
 # null, never the priced part. The lists go to jq and python on stdin: a week of steps is over the size of one argument.
 missdetail() { # [<card>]
   local pp s p
-  packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  pricesget pp || pp='{}'
   s=$({ allrecs && olds; } 2>/dev/null | jq -cRn --arg c "${1:-}" '((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 7 * 86400 | todate) as $since
     | {since: $since, lines: ([inputs | fromjson? | objects | if .step == "blocked" then (.spent | objects) + {card, time} else . end
       | select((.misses | type) == "object" and (if $c == "" then (.time | type) == "string" and .time >= $since else .card == $c end))]

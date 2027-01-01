@@ -119,13 +119,20 @@ class Detectors(unittest.TestCase):
     def test_a_match_that_never_ends_is_stopped_at_the_time_limit_and_the_test_ends(self):
         # Bug caught: a test with no time limit of its own holds the scan's end until the scan's limit fails it. The
         # limit is cut to 1 second: the test runs that long. The match after it is still tested.
-        out = io.StringIO()
+        out, limits, limited = io.StringIO(), [], dt.limited
         ms = [{'id': 'slow', 'match': '^(a|aa)+$', 'glob': '*.sh', 'proofs': [self.sha['P7'], self.sha['P6']]},
               {'id': 'date', 'match': DATE, 'glob': '*.sh', 'proofs': [self.sha['P1'], self.sha['P2']]}]
+
+        def roomy(argv, sec):
+            # On a busy machine the good match's own test (--prove) can take over 1 second: only it gets more time.
+            limits.append(sec)
+            return limited(argv, 60 if argv[-2] == '--prove' and DATE in json.loads(argv[-1]) else sec)
+
         with mock.patch.object(dt, 'COUNTSEC', 1), mock.patch('sys.stdin', io.StringIO(json.dumps(ms))), \
-                mock.patch('sys.stdout', out):
+                mock.patch.object(dt, 'limited', roomy), mock.patch('sys.stdout', out):
             rc = dt.main(['--repo', self.repo, '--head', self.head, '--tests', TESTRX])
         self.assertEqual(rc, 0)
+        self.assertEqual(set(limits), {1})
         self.assertEqual([(x['id'], x['matched'], x['why']) for x in json.loads(out.getvalue())],
                          [('slow', False, 'its test ran over the 1-second time limit'), ('date', True, None)])
 

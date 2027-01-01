@@ -428,7 +428,13 @@
     actions.setText(els.sbarDims, entry.cols && entry.rows ? (entry.passive ? `Wide · ${entry.cols}×${entry.rows} (passive)` : `${entry.cols}×${entry.rows}`) : '—');
   }
 
+  // card: the blocked card a Foreman opened from Needs You looks at first.
   function parseOpenParam(search) {
+    const spec = parseOpenTarget(search), card = (new URLSearchParams(search).get('card') || '').trim();
+    return spec && spec.kind === 'foreman' && /^c\d{8}T\d{6}-[\w.-]{1,200}$/.test(card) ? { ...spec, card } : spec;
+  }
+
+  function parseOpenTarget(search) {
     const params = new URLSearchParams(search);
     const raw = (params.get('open') || '').trim();
     const repoParam = (params.get('repo') || '').trim();
@@ -469,7 +475,7 @@
   function parseOpenMessage(data) {
     if (!data || typeof data !== 'object' || Array.isArray(data) || data.type !== 'conveyor-term-open') return null;
     const sp = new URLSearchParams();
-    for (const k of ['open', 'repo', 'session']) {
+    for (const k of ['open', 'repo', 'session', 'card']) {
       if (!Object.prototype.hasOwnProperty.call(data, k)) continue;
       const v = data[k];
       if (typeof v === 'string' && v.trim()) sp.set(k, v.trim());
@@ -652,6 +658,8 @@
 
   function syncNotice(ctx) {
     const { els, state, actions } = ctx;
+    // The notice of a Foreman in another terminal ends when that Foreman moves here or stops.
+    if (state.noticeForeman && !window.DASH_TERM_MODALS.foremanForRepo(state, state.noticeForeman)?.external) state.noticeText = state.noticeForeman = '';
     const msg = state.noticeText || state.loadError || state.pollError || state.foremenError || state.hostError || '';
     const wasHidden = els.notice.hidden;
     actions.setText(els.noticeText || els.notice, msg);
@@ -660,8 +668,10 @@
     if (wasHidden !== els.notice.hidden) actions.fitVisibleEntries();
   }
 
-  function showNotice(ctx, text, sessionId, sticky) {
+  // foreman: the project whose Foreman runs in another terminal, when the notice says that.
+  function showNotice(ctx, text, sessionId, sticky, foreman) {
     ctx.state.noticeText = text || '';
+    ctx.state.noticeForeman = foreman || '';
     ctx.state.noticeSessionId = ctx.state.noticeText ? (sessionId || null) : null;
     ctx.state.noticeSticky = Boolean(ctx.state.noticeText && sticky);
     syncNotice(ctx);
@@ -674,8 +684,8 @@
   function clearExternalNotice(ctx, sessionId) {
     if (ctx.state.noticeText === EXTERNAL_NOTICE && (!sessionId || ctx.state.noticeSessionId === sessionId)) {
       showNotice(ctx, '');
-    } else {
-      restoreLastingError(ctx);
+    } else if (!restoreLastingError(ctx)) {
+      syncNotice(ctx);
     }
   }
 
@@ -945,7 +955,7 @@
       watchFonts: (onRefit) => watchFonts(ctx, onRefit),
       restoreLastingError: () => restoreLastingError(ctx),
       syncNotice: () => syncNotice(ctx),
-      showNotice: (text, sessionId, sticky) => showNotice(ctx, text, sessionId, sticky),
+      showNotice: (text, sessionId, sticky, foreman) => showNotice(ctx, text, sessionId, sticky, foreman),
       clearNotice: () => clearNotice(ctx),
       clearExternalNotice: (sessionId) => clearExternalNotice(ctx, sessionId),
       EXTERNAL_NOTICE,

@@ -938,6 +938,7 @@ run() { # [max-cards] [serve]
   # first check still has its review and tests ended before its worktree goes.
   local -A mine=() took=() ranon=() kids=() shuts=(); local -a RUNWAIT=(); RANCOPY=$(copyon) # RANCOPY: the cards' copies of RAN (lib/install.sh)
   runlock || return 1
+  pricesmigrate || echo "conveyor: the machine's list of model prices was not made from the projects' packs: each pack's prices still count, and the next start tries again" >&2
   # The cards in flight of the loop this one restarted from, as "<pid> <card> <issue> <commit>" lines: still this
   # process's children, running the code they started on. They are this loop's own cards from here on.
   while read -r p c n k; do [ -z "$p" ] || { mine[$p]="$c $n"; took[$p]=$k; }; done <<<"$adopt"

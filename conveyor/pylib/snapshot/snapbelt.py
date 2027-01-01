@@ -79,7 +79,7 @@ def stepof(c, ld, w):
 
 def activity(lv):
     """The same action, step and clocks on a snapshot and its live updates; github: the run on GitHub that the card waits
-    on (cc_sleep(), lib/cardchecks.sh)."""
+    on (cc_live(), lib/cardchecks.sh)."""
     return {"turns": lv.get("turns"), "lastOutputAt": lv.get("last"), "action": lv.get("action"),
             "step": STEPOF.get(lv.get("step")), "actionAt": lv.get("actionAt") or lv.get("at"),
             **({"github": lv["github"]} if isinstance(lv.get("github"), dict) else {})}

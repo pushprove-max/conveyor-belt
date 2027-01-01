@@ -706,7 +706,8 @@ snapprint() {
   jf+=' | ($r.pushRows // []) as $pushes
     | (.needsYou | objects | .blocked | arrays) |=
         (map(select(.push != true and (.card | IN($pushes[].card) | not))) + $pushes)'
-  [ -z "$nf" ] || jf+=' | (.needsYou | objects | .blocked | arrays) |= map(if .push == true then foremanhas($ff[0]) else . end)'
+  # answered: the owner's answers to the Foreman's questions whose step worked in the last hour (FOREMANDONE).
+  [ -z "$nf" ] || jf+=' | (.needsYou | objects | .blocked | arrays) |= map(if .push == true then foremanhas($ff[0]) else . end) | (.needsYou | objects | .answered) = $ff[0].done'
   [ -z "$am" ] || jf+=$ANSNOW; [[ $r != *'"acts":{"'* ]] || jf+=$ACTSNOW
   # Release and Shut change the waiting cards before the next build replaces the Board's snapshot.
   local heldargs=()

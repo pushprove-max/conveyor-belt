@@ -491,7 +491,7 @@ perf_series() { # <since> <now> <step> <streams> <hooks> < card records
 # review fix and test fix line (step fix) that names the session it ran in, fixSession (session1(), lib/session.sh:
 # resume, fresh, or lost when a resume was wanted and no session was found), as one JSON object {<that value>: {rounds,
 # usdP50, aiSecP50}}: the count of rounds, the median dollars of the priced ones at list price (the Board's pricer,
-# dashboard_limit.py cards, with the pack's prices, as stepswork() of lib/records.sh prices a step; null when none is
+# dashboard_limit.py cards, with the prices in force, as stepswork() of lib/records.sh prices a step; null when none is
 # priced) and the median seconds with the model (a Claude line's apiSec, else its seconds, as perf_pipe's aiWait).
 # Prints nothing when the range has no such line.
 perf_fixrounds() { # <since> < card records
@@ -504,11 +504,11 @@ perf_fixrounds() { # <since> < card records
     group_by(.fixSession) | map({key: .[0].fixSession, value: {rounds: length, usdP50: usdmed, aiSecP50: aisecmed}}) | from_entries' <<<"$p"
 }
 # The JSON array of step lines <lines>, each with usd, its price at list price (the Board's pricer, dashboard_limit.py
-# cards, with the pack's prices, as stepswork() of lib/records.sh prices a step), or <lines> as they are when the
+# cards, with the prices in force, as stepswork() of lib/records.sh prices a step), or <lines> as they are when the
 # pricer fails, each then unpriced.
 perf_priced() { # <lines>
   local pp p
-  packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  pricesget pp || pp='{}'
   p=$(jq -c --argjson p "$pp" '{cards: map({steps: [.]}), prices: $p}' <<<"$1" | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null \
     | jq -ce '[.cards[] | .steps[0] + {usd}] | select(length > 0)' 2>/dev/null) || p=$1
   printf '%s\n' "$p"

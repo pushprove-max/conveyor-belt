@@ -315,9 +315,11 @@ def _term_require_remote_host():
     return host, target, engine, records
 
 
-def _term_run_isolated_ssh(argv, timeout, label, *, stdin=None):
+def _term_run_isolated_ssh(argv, timeout, label, *, stdin=None, reply=None):
     refuse = _term_grants._term_refuse
     try:
+        if reply is not None:
+            return _control.run_script(argv, timeout, stdin=stdin, reply=reply)
         if stdin is not None:
             return _control.run_script(argv, timeout, stdin=stdin)
         return _control.run_script(argv, timeout)
@@ -780,9 +782,10 @@ def term_host_capture_chat_media(session_id, ref):
     return _host_chat.term_host_capture_chat_media(session_id, ref)
 
 
-def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None):
+def term_host_chat_send(session_id, actor, *, text='', attachments=(), pane_id=None, box_id=''):
     import dashboard_server_term_host_chat as _host_chat
-    return _host_chat.term_host_chat_send(session_id, actor, text=text, attachments=attachments, pane_id=pane_id)
+    return _host_chat.term_host_chat_send(
+        session_id, actor, text=text, attachments=attachments, pane_id=pane_id, box_id=box_id)
 
 
 def term_host_chat_stop(session_id, actor, *, pane_id=None):

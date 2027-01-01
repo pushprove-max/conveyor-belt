@@ -85,18 +85,12 @@
     return p;
   }
 
-  const foremanHref = (repo) => `/terminal?open=foreman&repo=${encodeURIComponent(String(repo))}`;
   function openForemanLink(ctx, repo, groupNames) {
-    const a = ctx.h('a', 'btn btn-quiet', groupNames ? `Open Foreman (${repo})` : 'Open Foreman');
-    a.href = foremanHref(repo);
-    a.dataset.act = 'open-foreman';
-    a.dataset.repo = String(repo);
+    const a = window.DASH_APP.needActions.foremanLink(ctx.h('a', 'btn btn-quiet', groupNames ? `Open Foreman (${repo})` : 'Open Foreman'), repo);
     if (groupNames) {
       a.dataset.projects = groupNames.join(' ');
       a.title = `Open group Foreman (${groupNames.join(', ')})`;
     }
-    a.target = '_blank';
-    a.rel = 'noopener';
     return a;
   }
 

@@ -6,10 +6,11 @@ the caller names as the key host (HOST, lib/paths.sh; pylib/control/__init__.py)
 
 The routes and accounts a session runs on, as lib/control.sh and lib/paths.sh work them out, each from what its caller
 gives (the questions of pylib/control/__init__.py): route() is proxyroute()'s (with proxyrole(), claudeproxy() and
-codexproxyset()), routekey() is routekey()'s and keyfile()'s, codexroute() is the route codexargs() gives a Codex
-session, and folder() is acctdir()'s, which acctenv() names. A key is read here only from where routekey() reads it
-first (the env of Claude Code's settings file, then the key file): the environment Conveyor started in (envof,
-conveyor.sh) is the shell's alone, so routekey() names the variable for the shell to read there.
+codexproxyset()), role() is proxyrole()'s and cliproxy() that helper's, routekey() is routekey()'s and keyfile()'s,
+codexroute() is the route codexargs() gives a Codex session, and folder() is acctdir()'s, which acctenv() names. A key
+is read here only from where routekey() reads it first (the env of Claude Code's settings file, then the key file): the
+environment Conveyor started in (envof, conveyor.sh) is the shell's alone, so routekey() names the variable for the
+shell to read there.
 """
 import json
 import os
@@ -21,6 +22,7 @@ from .jq import Fails, alt, dot, same, text
 
 NAME = re.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 VAR = re.compile("[A-Za-z_][A-Za-z0-9_]*")
+KEYCLIS = ("antigravity", "opencode")  # the CLIs whose fallback route can be an API key of their own (cliproxy())
 CODEX_RESERVED = frozenset(("default", "review"))
 
 
@@ -322,9 +324,29 @@ def strfield(text, k):
     return v.rstrip("\n") if isinstance(v, str) else ""
 
 
+def cliproxy(host, cli):
+    """The fallback route of cli (antigravity or opencode), as JSON text; "" with none: the host file's proxy, which
+    comes before the CLI's own API key (keys/<cli>.key beside that file). Fails when the host file does not read or
+    its proxy, or the proxy's roles, is not an object."""
+    h = alt(dot(readjson(host), cli + "Proxy"), None) if os.path.isfile(host) else None
+    key = os.path.join(os.path.dirname(host), "keys", cli + ".key")
+    if h is None:
+        return dump({"kind": "api", "keyFile": key}) if os.path.isfile(key) else ""
+    if not isinstance(h, dict):
+        raise Fails(f"{cli}Proxy in {host} is not an object")
+    if not isinstance(alt(h.get("roles"), {}), dict):
+        raise Fails(f"the roles of {cli}Proxy in {host} are not an object")
+    if same(h.get("kind"), "subscription"):
+        return ""
+    return dump({**h, "keyFile": key} if same(h.get("kind"), "api") and h.get("keyFile") is None else h)
+
+
 def proxy(host, pack, cli):
-    """claudeproxy() (cli claude) or codexproxyset() (codex): the proxy set for cli, as JSON text; "" with none.
-    pack is the pack's models.claudeProxy as packget gives it ("": none)."""
+    """claudeproxy() (cli claude), codexproxyset() (codex) or cliproxy() (antigravity, opencode): the proxy set for
+    cli, as JSON text; "" with none. pack is the pack's models.claudeProxy as packget gives it ("": none). Fails where
+    cliproxy() does."""
+    if cli in KEYCLIS:
+        return cliproxy(host, cli)
     try:
         h = dot(readjson(host), "claudeProxy" if cli == "claude" else "codexProxy")
     except Fails:
@@ -335,20 +357,23 @@ def proxy(host, pack, cli):
     return "" if p == "null" or '"kind":"subscription"' in p else p
 
 
-def role(p, r):
-    """proxyrole()'s jq of the proxy p (JSON text) for the role r: subscription, fallback or proxy; "" when it fails."""
+def role(p, r, cli):
+    """proxyrole()'s route of cli's proxy p (JSON text) for the role r: subscription, fallback or proxy; "" when its
+    roles do not read. A role that p does not name is proxy, but fallback for antigravity and opencode."""
     try:
         v = dot(alt(dot(json.loads(p), "roles"), {}), r)
     except (ValueError, Fails):
         return ""
+    if v is None and cli in KEYCLIS:
+        return "fallback"
     return v if v in ("subscription", "fallback") else "proxy"
 
 
 def route(host, pack, cli, r, now):
     """proxyroute() of cli for the role r (PROXY_ROLE), now being PROXY_NOW: proxy, subscription, or "" when no
-    proxy is set for cli."""
+    proxy is set for cli. Fails where cliproxy() does."""
     p = proxy(host, pack, cli)
-    w = role(p, r) if p else ""
+    w = role(p, r, cli) if p else ""
     if not w:
         return ""
     return "proxy" if w == "proxy" or (w == "fallback" and now) else "subscription"

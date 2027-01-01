@@ -666,7 +666,8 @@
     doc.querySelectorAll('time[data-since]').forEach((el) => {
       if (el.dataset.showParentAfter) setHidden(el.parentElement, t <= Number(el.dataset.showParentAfter));
       const off = Number(el.dataset.offset) || 0;
-      const text = ago(t - sinceMs(el) + off * 1000) + (el.dataset.suffix || '');
+      const text = el.dataset.answered ? window.DASH_APP.needActions.answeredWhen(sinceMs(el), t)
+        : ago(t - sinceMs(el) + off * 1000) + (el.dataset.suffix || '');
       if (el.textContent !== text) el.textContent = text;
     });
     if (app.timedPause && typeof app.timedPause.tick === 'function') app.timedPause.tick(doc, t);

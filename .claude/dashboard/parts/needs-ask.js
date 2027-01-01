@@ -266,20 +266,21 @@
     };
   }
   function syncRowAttrs(li, fresh) {
-    li.classList.toggle('ops-item', fresh.classList.contains('ops-item'));
+    for (const kind of ['ops-item', 'fm-item']) li.classList.toggle(kind, fresh.classList.contains(kind));
     if (fresh.tabIndex === 0) li.tabIndex = 0;
     else if (li.getAttribute('tabindex') === '0') li.removeAttribute('tabindex');
   }
-  // Keep a pending row's Undo bar and disable any triage controls drawn during a redraw or group move.
+  // Keep a pending row's Undo bar (in a blocked card's fold More, parts/needs-foreman.js) and disable any triage controls drawn during a redraw or group move.
   function renewRow(li, fresh, ctx, keepPending) {
-    const answer = keepPending && (li.classList.contains('is-pending') || li.classList.contains('is-sending')) ? li.querySelector(':scope > .answer') : null;
+    const bar = ':scope > .answer, :scope > .fm-more > .answer';
+    const answer = keepPending && (li.classList.contains('is-pending') || li.classList.contains('is-sending')) ? li.querySelector(bar) : null;
     ctx.renew(li, fresh);
     syncRowAttrs(li, fresh);
     if (!answer) return;
-    const now = li.querySelector(':scope > .answer');
+    const now = li.querySelector(bar);
     if (now && now !== answer) now.replaceWith(answer);
     else if (!now) li.insertBefore(answer, li.querySelector(':scope > .row-meta'));
-    li.querySelectorAll(':scope > .triage').forEach((el) => el.querySelectorAll(actionControls).forEach((x) => { x.disabled = true; }));
+    li.querySelectorAll('.triage').forEach((el) => el.querySelectorAll(actionControls).forEach((x) => { x.disabled = true; }));
   }
   function shutCardButton(x, button, cls) {
     return button('Shut card', 'shut', x.part ? [x.card, '--done'] : [x.card], cls);
@@ -314,6 +315,7 @@
     form.append(toggle);
     box.append(form, wrap);
     syncCustom();
+    if (x.triage) standingControls(x, ctx, sent, form, (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why-said'));
     return box;
   }
   function opsDiagnostic(x, ctx, fill, kind) {

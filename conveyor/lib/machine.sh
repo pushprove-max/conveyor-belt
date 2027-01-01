@@ -281,6 +281,24 @@ hostset() { # <jq filter, given $a> <a>
     jq --arg a "$2" "$1" "$HOST" > "$t" && mv "$t" "$HOST" || { rm -f "$t"; exit 1; }
   ) 9>>"$HOST.lock"
 }
+# The machine's list of model prices (the host file's prices), made once from the packs of its projects: at a loop's
+# start (run(), lib/run.sh), and before the first save of conveyor.sh prices. pylib/hostprices.py shared() says which
+# entries; no pack is changed. The key there, {} too, is the mark that it was made: looked at again under the lock, so
+# a price another project saved meanwhile stays. A price copied counts in the other projects from now on, not for the
+# steps they ran before (PRICESWAS).
+pricesmigrate() {
+  local l
+  if nohost || jq -e 'has("prices")' "$HOST" > /dev/null 2>&1; then return 0; fi
+  l=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.hostprices shared "$HOST" "$MAIN") \
+    && hostset "$PRICESWAS"' if has("prices") then . else ($a | fromjson) as $l | .prices = $l | reduce ($l | keys[]) as $m (.; priceswas($m; null; $l[$m]; {})) end' "$l"
+}
+# jq: the host file with one change of a price entry kept in pricesWas (pylib/hostprices.py), so the cost of a step that
+# ran before it stays: model $m had the entry $was (null: none) until the end of this second, as a record's time has no
+# fraction. $at: {main: the checkout} for an entry of its pack, else {}. $new: its entry now; the same one is no change.
+# An Undo is a change as any other: a step that ran at the price it takes back keeps its cost.
+# shellcheck disable=SC2016 # jq's variables
+PRICESWAS='def priceswas($m; $was; $new; $at): if $was == $new then .
+      else .pricesWas += [{until: ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | floor + 1 | todate), model: $m, was: $was} + $at] end;'
 # conveyor.sh machine daylimit <1-100000 | off>: the all-projects daily dollar limit, the host file's dayUsd (off
 # writes 0), written as the mode is (hostset(), above); machinedaywhy() (lib/records.sh) holds the picks to it.
 machinedaylimit() { # <1-100000 | off>

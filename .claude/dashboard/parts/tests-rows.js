@@ -11,7 +11,7 @@
     failKinds, mutDone, mutQueued, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, stepButtons, judged, rowActions, actionsHead,
     selBar, optsOf, gainOf, helpedChip, optParts, optRuns, optRunSaid, historyParts,
-    weakened, editsOf, editSaid, editIssue, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, placed, viewHas, headChips;
+    weakened, editsOf, editSaid, editIssue, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, suitePart, resetPart, trimPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, placed, viewHas, headChips;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -905,8 +905,9 @@
     // The Suite speed box, beside the Test map (ct-board.css): parts/tests-suite.js
     if (has('map')) parts.push(...suitePart(obj(S.d.testMap) ? mapPart(S.d.testMap) : null));
     if (has('reset') && !has('table')) parts.push(resetPart());
+    if (has('trim') && !has('table')) parts.push(trimPart());
     if (!t) {
-      if (has('table') || has('map') || has('history')) parts.push(S.ctx.h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
+      if (has('table') || has('map') || has('history') || has('trim')) parts.push(S.ctx.h('p', 'warn-note', 'Conveyor could not read the test figures of this project. Its pack does not read, or the build machine runs an older Conveyor.'));
       return parts;
     }
     if (has('table')) {
@@ -964,7 +965,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, stepButtons, judged, rowActions,
       actionsHead, selBar, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, historyParts, weakened, editsOf, editSaid, editIssue, surveyPart, autofile, anyIssueUrl,
-      COUNT, debugBtn, debugBox, debugRun, suitePart, resetPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, viewHas, headChips } = shared);
+      COUNT, debugBtn, debugBox, debugRun, suitePart, resetPart, trimPart, headRow, sortPick, draw, cancelSearch, flushSearch, scheduleSearch, viewHas, headChips } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { drawSet, drawTests };
   });

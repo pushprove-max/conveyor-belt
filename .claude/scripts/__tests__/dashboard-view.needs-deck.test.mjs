@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, contrast, cssBlock, cssVars, frames, full, settle } from './dashboard-view.helpers.mjs';
+import { fileURLToPath } from 'node:url';
+import { compare, inert, items, load } from '../mockup-diff.mjs';
+import { cases, contrast, cssBlock, cssVars, frames, full, settle, tick } from './dashboard-view.helpers.mjs';
 import { live, $, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+const btn = (root, label) => [...root.querySelectorAll('button')].find((b) => b.textContent === label);
+// A blocked card's row, and a press of an action in its fold More that asks for a second click.
+const blockedRow = (w, issue) => [...w.document.querySelectorAll('[data-group="blocked"] .rows > li')].find((li) => li.querySelector('.issue').textContent === `#${issue}`);
+const twice = async (b) => { b.click(); b.click(); await settle(); };
 
 test('Every Needs you kind offers an action and Retry the fix targets the blocked fix alone', async () => {
   const d = full(), data = d.panels.needs.data, { cards, entries } = data;
@@ -19,7 +25,7 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   data.tests = [base];
   data.engines = [{ ...base, commit: 'abcd123' }];
   data.testRules = [{ ...base, time: since, matched: 4, cap: 3 }];
-  data.prices = [{ repo, models: ['sample'] }];
+  data.prices = [{ models: ['sample'] }];
   data.unserved = [{ repo, kind: 'feature', count: 1 }];
   for (const kind of ['stopped', 'nightly', 'whole', 'pick']) entries[kind] = [base];
   entries.remoteCi = [{ ...base, reason: 'Failed run: https://github.com/o/r/actions/runs/1', url: 'https://github.com/o/r/actions/runs/1' }];
@@ -88,17 +94,14 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
 
 test('A refused retry shows the reason without exposing the origin guard’s HTML page', async () => {
   const d = full(), card = d.panels.needs.data.cards.blocked[0];
-  card.triage = { recommended: { action: 'retry', label: 'Retry', args: [card.issue] } };
-  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
-  const retry = $(w, '[data-group="blocked"] .rec-btn');
   for (const [status, type, text, shown] of [
     [400, 'text/plain', 'Check the action and its arguments.', 'Check the action and its arguments.'],
     [403, 'text/html', '<h1>Forbidden</h1>', 'The server refused the request (HTTP 403).'],
   ]) {
+    const w = live({ query: '?tab=overview', open: ['needs'] }, d), retry = btn(blockedRow(w, card.issue), 'Retry');
     w.reply = new Response(text, { status, headers: { 'Content-Type': `${type}; charset=utf-8` } });
-    retry.click();
-    await settle();
-    assert.equal(retry.closest('.triage').querySelector('.af-why').textContent, `Not done: ${shown}`);
+    await twice(retry);
+    assert.equal(retry.closest('.answer').querySelector('.af-why').textContent, `Not done: ${shown}`);
   }
 });
 
@@ -126,7 +129,6 @@ test('Triage sends the clicked action for its own card and question, then marks 
   decisions[0].triage.alwaysRule = { kind: 'first-test-retry' };
   const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   const deck = $(w, '.needs-deck-canvas');
-  assert.equal(deck.querySelector('[data-group="blocked"] .diag-strip code').textContent, 'USD');
   assert.match(deck.querySelector('[data-group="asks"] .precedent').textContent, /Limit by route\? · Yes/);
   const decision = deck.querySelector('[data-group="decisions"]');
   assert.equal(decision.querySelector('.diag-strip').textContent, 'Choose a release.');
@@ -152,9 +154,16 @@ test('Triage sends the clicked action for its own card and question, then marks 
     assert.ok(button.classList.contains('is-ok'), label);
     assert.match(button.textContent, /^✓ /);
   }
-  await click('blocked', 0, bump, 'retry', ['13', '--usd', '30']);
-  await click('blocked', 1, 'Retry fresh', 'retry', ['14', '--fresh']);
-  await click('blocked', 2, 'Hold', 'unblock', ['15']);
+  // A blocked card's own actions are in its fold More: the higher cap its triage offers, and Hold with one click.
+  async function act(issue, label, action, args, clicks) {
+    const b = btn(blockedRow(w, issue).querySelector('.fm-more'), label);
+    for (let i = 0; i < clicks; i += 1) { assert.equal(w.posts.length, 0, label); b.click(); }
+    await settle();
+    assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo: 'sample', action, args } }]);
+  }
+  await act(13, bump, 'retry', ['13', '--usd', '30'], 2);
+  await act(14, 'Retry fresh', 'retry', ['14', '--fresh'], 2);
+  await act(15, 'Hold', 'unblock', ['15'], 1);
   await click('asks', 0, 'Option 1: Per-IP + route (60/min) · Isolates noisy IPs', 'decide', ['c3-16', '1', '--asked', since]);
   await click('asks', 1, 'Option 2: Global pool (300/min)', 'decide', ['c3-17', '2', '--asked', since]);
   await click('asks', 2, 'Shut card', 'shut', ['c3-18']);
@@ -179,7 +188,7 @@ test('Triage sends the clicked action for its own card and question, then marks 
     assert.deepEqual(w.posts.splice(0), [expected]);
     assert.ok(run.classList.contains('is-ok'), group);
     assert.match(run.textContent, /^✓ /);
-    assert.equal(row.querySelector('.rec-btn').disabled, true);
+    if (group !== 'blocked') assert.equal(row.querySelector('.rec-btn').disabled, true);
   }
   await custom('blocked', 'Only fix tests', { url: 'control', body: { repo: 'sample', action: 'comment-retry', args: ['20', 'Only fix tests'] } });
   await custom('asks', 'Per user', { url: 'control', body: { repo: 'sample', action: 'decide', args: ['c3-21', 'Per user'] } });
@@ -200,19 +209,18 @@ test('Triage sends the clicked action for its own card and question, then marks 
   cards.blocked.push({ ...cards.blocked[0], card: 'c4-19', issue: 19,
     triage: { safe: true, diag: 'Tests failed.', recommended: { action: 'retry', label: 'Retry', args: [19] } } });
   w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
-  const slice = [...deck.querySelectorAll('[data-group="blocked"] .triage')].at(-2);
+  const slice = [...deck.querySelectorAll('[data-group="blocked"] .rows > li')].at(-2);
   assert.doesNotMatch(slice.textContent, /Custom…/);
   assert.equal(slice.querySelector('.custom-wrap'), null);
-  slice.querySelector('.rec-btn').click();
-  await settle();
+  await twice(btn(slice, 'Retry'));
   assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { repo: 'sample', action: 'retry', args: ['c4-0'] } }]);
   // A refusal must leave the other choices available without a false Handled badge.
   w.replies = { control: { ok: false, status: 409, text: async () => 'Already queued' } };
-  const retry = [...deck.querySelectorAll('[data-group="blocked"] .rec-btn')].at(-1);
-  retry.click();
-  await settle();
+  const last = blockedRow(w, 19), retry = btn(last, 'Retry');
+  await twice(retry);
   assert.equal(retry.disabled, false);
-  assert.equal(retry.closest('.triage').querySelector('.af-why').textContent, 'Not done: Already queued');
+  assert.equal(btn(last, 'Stop this card').disabled, false);
+  assert.equal(retry.closest('.answer').querySelector('.af-why').textContent, 'Not done: Already queued');
   assert.equal(deck.querySelector('.batch-bar').hidden, false);
 });
 
@@ -232,25 +240,22 @@ test('Saving a standing rule emits open-drawer without handling the card or leav
   await settle();
   assert.deepEqual(w.posts, [{ url: 'control', body: { repo: card.repo, action: 'standing', args: ['first-test-retry', 'on'] } }]);
   assert.equal(trigger, save);
-  assert.equal(row().querySelector('.rec-btn').disabled, false);
+  const retry = btn(row(), 'Retry');
+  assert.equal(retry.disabled, false);
   // A refused retry must not allow a second POST for the saved rule.
   w.replies = { control: { ok: false, status: 409, text: async () => 'Already queued' } };
-  row().querySelector('.rec-btn').click();
-  await settle();
+  await twice(retry);
   assert.match(row().querySelector('.af-why').textContent, /Already queued/);
   assert.ok(save.disabled);
   const more = row().querySelector('.block-more'), summary = more.querySelector('summary');
-  assert.equal(summary.textContent, 'Inspect diag & logs');
+  assert.equal(summary.textContent, 'Why it blocked');
   summary.click();
   assert.ok(more.open);
-  assert.equal(more.querySelector('.why-block code').textContent, 'step two');
   assert.match(more.querySelector('.output').textContent, /step two failed/);
   summary.click();
   assert.equal(more.open, false);
-  card.triage.diag = 'Tests failed again.';
   card.triage.alwaysRule = null;
   w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
-  assert.equal(row().querySelector('.diag-strip').textContent, card.triage.diag);
   assert.doesNotMatch(row().textContent, /Always do this/);
 });
 
@@ -273,21 +278,16 @@ test('Run 3 Safe Recommended skips guarded and unsafe cards and hides the bar af
   const run = $(w, '#btn-run-safe');
   assert.equal(bar.hidden, false);
   // Running the batch must not post a second issue comment for a handled row.
-  const retry = $(w, '[data-group="blocked"] .rec-btn');
-  retry.click();
-  await settle();
-  assert.match(retry.closest('.triage').textContent, /✓ Retried/);
+  await twice(btn(blockedRow(w, 19), 'Retry'));
   assert.equal(run.textContent, 'Run 3 Safe Recommended');
   run.click();
   await settle();
-  // The row must not repeat a comment already sent by the batch either.
-  const sent = [...w.document.querySelectorAll('[data-group="blocked"] .rec-btn')]
-    .find((b) => b !== retry && b.textContent.includes('comment-retry'));
-  sent.click();
-  await settle();
-  assert.equal(sent.closest('.triage').querySelector('.af-why').textContent, 'Not done: Already sent');
+  // The row must not repeat a retry already sent by the batch either.
+  const sent = btn(blockedRow(w, 16), 'Retry');
+  await twice(sent);
+  assert.equal(sent.closest('.answer').querySelector('.af-why').textContent, 'Not done: Already sent');
   assert.deepEqual(w.posts, [
-    { url: 'control', body: { repo: 'sample', action: 'comment-retry', args: ['19', 'First failure'] } },
+    { url: 'control', body: { repo: 'sample', action: 'retry', args: ['19'] } },
     { url: 'control', body: { repo: 'sample', action: 'shut', args: ['c3-14'] } },
     { url: 'control', body: { repo: 'sample', action: 'comment-retry', args: ['16', 'Tests failed'] } },
     { url: 'control', body: { repo: 'sample', action: 'push-now', args: [] } },
@@ -515,9 +515,9 @@ test('Needs You keeps untriaged cards, separates push failures and refreshes the
   const w = live({ query: '?tab=overview', open: ['needs'] }, d);
   const deck = $(w, '.needs-deck-canvas');
   const tabs = () => Array.from(deck.querySelectorAll('.needs-subbar .tab'));
-  const labels = ['All (6)', 'Blocked (2)', 'Questions (1)', 'Ops & Deps (2)', 'Held Intake (1)'];
+  const labels = ['All (6)', 'Questions (1)', 'Blocked (2)', 'Ops & Deps (2)', 'Held Intake (1)'];
   const blocked = ['blocked', 'blocked'], questions = ['decisions'], ops = ['pushes', 'stopped'], held = ['waiting'];
-  const groups = [[...blocked, ...questions, ...ops, ...held], blocked, questions, ops, held];
+  const groups = [[...blocked, ...questions, ...ops, ...held], questions, blocked, ops, held];
   assert.deepEqual(tabs().map((b) => b.textContent), labels);
   labels.forEach((label, i) => {
     tabs()[i].click();
@@ -538,7 +538,7 @@ test('Needs You keeps untriaged cards, separates push failures and refreshes the
   data.autopilot.handledToday++;
   w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
   assert.equal(deck.querySelector('.needs-hero .dock-count').textContent, '5 open');
-  assert.deepEqual(tabs().map((b) => b.textContent), ['All (5)', 'Blocked (1)', ...labels.slice(2)]);
+  assert.deepEqual(tabs().map((b) => b.textContent), ['All (5)', 'Questions (1)', 'Blocked (1)', ...labels.slice(3)]);
   assert.ok(tabs()[4].classList.contains('active'));
   assert.equal(pilot.textContent, 'Autopilot ON · 5 · Rules');
   assert.ok(pilot.classList.contains('active'));
@@ -616,7 +616,7 @@ test('A blocked card the Foreman has leaves Needs you counts and moves to Forema
   assert.ok(sec && !sec.hidden && !sec.hasAttribute('data-dock-off'), 'Foreman has it section is visible under Blocked filter');
   assert.equal(sec.firstElementChild.textContent, 'Foreman has it');
   assert.equal(sec.lastElementChild.textContent, '1');
-  assert.ok(sec.lastElementChild.classList.contains('chip-quiet'), 'Foreman has it count chip uses quiet tone');
+  assert.ok(sec.lastElementChild.classList.contains('chip-info'), 'Foreman has it count chip asks for nothing');
   const row = deck.querySelector('[data-group="foremanHas"] .rows > li');
   assert.ok(row, 'card is in Foreman has it group');
   assert.match(row.querySelector('.row-main').textContent, new RegExp(`#${base.issue}`));
@@ -647,15 +647,20 @@ test('A blocked card the Foreman has leaves Needs you counts and moves to Forema
   assert.ok(deck.querySelector('[data-group="blocked"] .rows > li'));
   assert.equal(deck.querySelector('[data-group="foremanHas"]').hidden, true);
   data.retried = [];
-  // Switching the note to --ask puts the card back under Blocked cards and counts it as 1.
+  // A note that asks with no answers to choose is a blocked card with its block reason in the open, and counts as 1.
   data.cards.blocked[0] = { ...data.cards.blocked[0], foreman: { note: 'Retry now?', ask: true, since: base.since } };
   w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
   frames(w);
   assert.equal(pill.getAttribute('aria-label'), 'Needs you: 1');
   assert.equal(pill.classList.contains('zero'), false);
-  assert.ok(deck.querySelector('[data-group="blocked"] .rows > li'));
+  const noAnswers = deck.querySelector('[data-group="blocked"] .rows > li');
+  assert.match(noAnswers.querySelector('.reason').textContent, /^Waits for your answer: Retry now\?/);
+  const openReasons = [...noAnswers.querySelectorAll(':scope > .reason')].slice(1);
+  assert.ok(openReasons.length && openReasons.every((x) => x.textContent.trim()), 'the block reason shows outside the folds');
+  assert.equal(noAnswers.querySelector('.fm-main').textContent, 'Open the Foreman');
+  assert.equal(deck.querySelector('[data-group="foremanAsks"]').hidden, true);
   assert.equal(deck.querySelector('[data-group="foremanHas"]').hidden, true);
-  // With no note (Foreman session ended), it stays under Blocked cards and counts as 1.
+  // With no note (Foreman session ended), it goes to Blocked cards and counts as 1.
   data.cards.blocked[0] = { ...data.cards.blocked[0], foreman: null };
   w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
   frames(w);
@@ -675,12 +680,13 @@ test('A blocked card the Foreman has leaves Needs you counts and moves to Forema
   assert.equal(deck.querySelector('[data-group="foremanHas"] .rows > li > details.diff-fold'), openDiff, 'Inspect diff node survives move to Foreman has it');
   assert.equal(openDiff.open, true, 'Inspect diff stays open in Foreman has it');
   assert.equal(w.document.activeElement, openSum, 'focus stays on Inspect diff summary in Foreman has it');
-  data.cards.blocked[0] = { ...data.cards.blocked[0], foreman: { note: 'Retry now?', ask: true, since: base.since } };
+  data.cards.blocked[0] = { ...data.cards.blocked[0], foreman: { note: 'Retry now?', ask: true, since: base.since,
+    question: { question: 'Retry now?', answers: [{ label: 'Yes', recommended: true }, { label: 'No' }] } } };
   w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
   frames(w);
-  assert.equal(deck.querySelector('[data-group="blocked"] .rows > li > details.diff-fold'), openDiff, 'Inspect diff node survives move back to Blocked');
-  assert.equal(openDiff.open, true, 'Inspect diff stays open back in Blocked');
-  assert.equal(w.document.activeElement, openSum, 'focus stays on Inspect diff summary back in Blocked');
+  assert.equal(deck.querySelector('[data-group="foremanAsks"] .rows > li > details.diff-fold'), openDiff, 'Inspect diff node survives move to the questions');
+  assert.equal(openDiff.open, true, 'Inspect diff stays open in the questions');
+  assert.equal(w.document.activeElement, openSum, 'focus stays on Inspect diff summary in the questions');
   // Bug it catches (#4512 E6): non-push Foreman-owned card without a GitHub issue keeps non-Recommended actions.
   data.cards.blocked = [{ ...base, card: 'c4-0', issue: 0, name: 'Main is red (abc1234)',
     foreman: { note: 'Tracing red main', ask: false, since: base.since } }];
@@ -688,7 +694,7 @@ test('A blocked card the Foreman has leaves Needs you counts and moves to Forema
   frames(w);
   const noIssueRow = deck.querySelector('[data-group="foremanHas"] .rows > li');
   assert.equal(noIssueRow.querySelector('.rec-btn'), null, 'no Recommended button on Foreman-owned card without issue');
-  assert.deepEqual([...noIssueRow.querySelectorAll('.answer button')].map((b) => b.textContent), ['Retry', 'Close']);
+  assert.deepEqual([...noIssueRow.querySelectorAll('.answer button')].map((b) => b.textContent), ['Retry', 'Stop this card']);
   // Bug it catches (#4512 E1): Foreman-owned blocked GitHub card keeps Land it, Fix, Hold and Custom… without Recommended.
   data.cards.blocked = [{
     ...base,
@@ -703,7 +709,7 @@ test('A blocked card the Foreman has leaves Needs you counts and moves to Forema
   frames(w);
   const fullRow = deck.querySelector('[data-group="foremanHas"] .rows > li');
   assert.equal(fullRow.querySelector('.rec-btn'), null, 'no Recommended button on Foreman-owned blocked card');
-  assert.deepEqual([...fullRow.querySelectorAll('.answer:not(.custom-wrap) button')].map((b) => b.textContent), ['Retry', 'Land it', 'Fix', 'Hold', 'Close', 'Custom…']);
+  assert.deepEqual([...fullRow.querySelectorAll('.answer:not(.custom-wrap) button')].map((b) => b.textContent), ['Retry', 'Stop this card', 'Land it', 'Fix', 'Hold', 'Custom…']);
   assert.equal(fullRow.querySelector('.custom-wrap').hidden, true);
   // Bug it catches (#4512 E5): updating surrounding title text keeps focus on a file link whose href stays the same.
   const titleLink = fullRow.querySelector('.row-main > .title a');
@@ -729,7 +735,7 @@ test('A blocked card the Foreman has leaves Needs you counts and moves to Forema
   w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt });
   frames(w);
   const partRow = deck.querySelector('[data-group="foremanHas"] .rows > li');
-  assert.deepEqual([...partRow.querySelectorAll('.answer button')].map((b) => b.textContent), ['Retry', 'Retry fresh', 'Close', 'Change Done-when']);
+  assert.deepEqual([...partRow.querySelectorAll('.answer button')].map((b) => b.textContent), ['Retry', 'Stop this card', 'Retry fresh', 'Change Done-when']);
 });
 
 // Bug it catches (fm-has follow-ups F1, F2, F3, F4):
@@ -1125,9 +1131,7 @@ test('Run Safe Recommended counts answered actions, shows outcomes and reasons, 
   await settle();
   assert.match(run.textContent, /Running 1 of 3/);
   // Pressing the in-flight row's button must not send a second POST.
-  const rowBtn = [...deck.querySelectorAll('[data-group="blocked"] .rec-btn')].find((b) => b.textContent.includes('comment-retry'));
-  rowBtn.click();
-  await settle();
+  await twice(btn(blockedRow(w, 21), 'Retry'));
   assert.equal(w.posts.length, 1, 'batch and row press did not double-send the in-flight item');
   // Item 1 succeeds: count advances to 2 of 3.
   pending.shift().resolve({ ok: true, status: 200, text: async () => 'ok' });
@@ -1397,3 +1401,193 @@ test('taken 500 omits Not done/dismissed/undone prefix on amend, wholeDismiss, s
   assert.doesNotMatch(warnToast.textContent, /Not undone:/);
   assert.match(warnToast.textContent, /held #77; ruling NOT logged/);
 });
+
+// Issue 4811: the Foreman's question on a blocked card, its only item.
+function asking(question = {}) {
+  const d = full(), part = d.panels.needs, { data } = part, since = '2026-12-30T10:00:00Z';
+  Object.assign(data.cards, { waiting: [], asks: [], before: [], pipeline: [] });
+  data.decisions = [];
+  const c = data.cards.blocked[0] = { ...data.cards.blocked[0], foreman: { note: 'Take the sound out?', ask: true, since, question: {
+    does: 'Plays a sound.', wrong: 'The file is missing.', question: 'Take the sound out?',
+    answers: [{ label: 'Keep it', does: 'Fixes the file.' }, { label: 'Take it out', does: 'Lands the rest.', recommended: true }], ...question } } };
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  const row = () => $(w, '[data-group="foremanAsks"] .rows > li');
+  const body = (text, ...typed) => ({ url: 'control', body: { repo: c.repo, action: 'answer-foreman', args: [c.card, c.foreman.since, text, ...typed] } });
+  return { d, c, w, row, body, emit: () => w.sources[0].emit('panel', { id: 'needs', part, updatedAt: d.updatedAt }) };
+}
+
+// Bugs it catches: a second click, or a click on another answer, sends a second answer while the first is on its way; the
+// recommended answer not first; a refused answer that leaves the question with no reason and no button.
+test('A click on an answer of the Foreman’s question sends it one time, and a refusal gives the answers back', async () => {
+  for (const [i, label] of [[0, 'Take it out'], [1, 'Keep it']]) {
+    const { w, row, body } = asking(), answers = [...row().querySelectorAll('.fm-answer')];
+    assert.match(answers[0].textContent, /^Take it out.*Recommended/);
+    let reply;
+    w.reply = new Promise((resolve) => { reply = resolve; });
+    answers[i].click(); answers[i].click(); answers[1 - i].click();
+    assert.ok([...answers, btn(row(), 'Send')].every((b) => b.disabled), 'off until the reply');
+    await settle();
+    assert.deepEqual(w.posts, [body(label)]);
+    reply(new Response('The card has a newer question.', { status: 409, headers: { 'Content-Type': 'text/plain' } }));
+    await settle(); await settle();
+    assert.match(row().textContent, /Not sent: The card has a newer question\./);
+    assert.ok(answers.every((b) => !b.disabled), 'the answers can be used again');
+    w.reply = undefined;
+    answers[1 - i].click();
+    await settle(); await settle();
+    assert.equal(w.posts.length, 2);
+    assert.match(row().textContent, /You answered: /);
+    assert.ok(answers.every((b) => b.disabled), 'an answer taken is final');
+  }
+});
+
+// Bugs it catches: a question drawn again while its answer is on its way stays off for ever once the answer is refused;
+// typed words that read as an answer sent as that answer.
+test('A refusal gives back the controls of a question that new data drew again, and typed words go as typed', async () => {
+  const { c, w, row, body, emit } = asking(), field = () => row().querySelector('.fm-own input');
+  let reply;
+  w.reply = new Promise((resolve) => { reply = resolve; });
+  field().value = 'Keep it'; field().dispatchEvent(new w.Event('input', { bubbles: true }));
+  const sent = btn(row(), 'Send');
+  sent.click();
+  c.foreman.question.answers = c.foreman.question.answers.map((a) => ({ ...a, does: 'New words.' }));
+  emit(); frames(w);
+  const controls = () => [...row().querySelectorAll('.fm-answer, .fm-own button, .fm-own input')];
+  assert.match(row().textContent, /New words\./);
+  assert.ok(controls().every((x) => x.disabled), 'off while the answer is on its way');
+  reply(new Response('The card is not blocked now.', { status: 409, headers: { 'Content-Type': 'text/plain' } }));
+  await settle(); await settle();
+  assert.ok(controls().every((x) => !x.disabled), 'on again after the refusal');
+  assert.match(row().textContent, /Not sent: The card is not blocked now\./);
+  assert.equal(field().value, 'Keep it');
+  assert.deepEqual(w.posts, [body('Keep it', '--typed')]);
+});
+
+// Bugs it catches: markup in a question, its card or an answer drawn as HTML; new data that drops the typed answer, the
+// focus or an open fold.
+test('The Foreman’s question shows its text as text and keeps the typed answer, the focus and the folds through new data', async () => {
+  const bad = '<img src=x onerror=alert(1)>';
+  const { c, w, row, body, emit } = asking({ question: `Take ${bad} out?`, does: bad, wrong: bad, answers: [{ label: bad, does: bad }, { label: 'No' }] });
+  assert.equal(row().querySelector('img'), null);
+  assert.ok(row().querySelector('.fm-question').textContent.includes(bad));
+  assert.ok(row().querySelector('.fm-answer').textContent.includes(bad));
+  const field = row().querySelector('.fm-own input'), why = row().querySelector('.block-more');
+  field.focus(); field.value = 'Use the old file'; field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  why.open = true;
+  c.title = 'A new title';
+  emit(); frames(w);
+  assert.match(row().querySelector('.title').textContent, /A new title/);
+  const now = row().querySelector('.fm-own input');
+  assert.equal(now.value, 'Use the old file');
+  assert.equal(w.document.activeElement, now);
+  assert.ok(row().querySelector('.block-more').open);
+  btn(row(), 'Send').click();
+  await settle();
+  assert.deepEqual(w.posts, [body('Use the old file', '--typed')]);
+  // A question put again is a new one: it can be answered, and its answer names its own time.
+  c.foreman = { ...c.foreman, since: '2026-12-30T11:00:00Z' };
+  emit(); frames(w);
+  w.posts.length = 0;
+  [...row().querySelectorAll('.fm-answer')].at(-1).click();
+  await settle();
+  assert.deepEqual(w.posts, [body('No')]);
+});
+
+// Bugs it catches: the main button starts a second Foreman for a card whose Foreman runs, or names no card; Retry or
+// Recommended back in the open; an answered card that asks for something.
+test('A blocked card with no question has one main button to the Foreman, and an answered one has none', () => {
+  const { d, c, w, emit } = asking(), item = () => blockedRow(w, c.issue);
+  const href = `/terminal?open=foreman&repo=${encodeURIComponent(c.repo)}&card=${encodeURIComponent(c.card)}`;
+  for (const [foremanWhy, label] of [['no Foreman runs', 'Start the Foreman on this card'], ['the Foreman did not respond', 'Open the Foreman'], [undefined, 'Start the Foreman on this card']]) {
+    Object.assign(c, { foreman: null, foremanWhy });
+    emit(); frames(w);
+    const open = [...item().querySelectorAll('button, a[role="button"]')].filter((b) => !b.closest('details'));
+    assert.deepEqual(open.map((b) => [b.textContent, b.getAttribute('href')]), [[label, href]]);
+    assert.ok(btn(item().querySelector('.fm-more'), 'Retry') && btn(item().querySelector('.fm-more'), 'Stop this card'));
+  }
+  const { cards } = d.panels.needs.data;
+  cards.answered = [{ repo: c.repo, issue: 40, card: 'c1-40', title: 'Sound', at: new Date(w.clock).toISOString(), answer: 'Keep it', step: 'retry' }];
+  cards.blocked = [];
+  emit(); frames(w);
+  const done = $(w, '[data-group="foremanDone"] .rows > li');
+  assert.match(done.textContent, /You answered: Keep it.*Card started again from its kept work/);
+  // Bug: a question that can still be open in the session (no session: true in its record) was said to be closed there.
+  assert.equal(done.querySelector('.fm-did li:last-child').textContent, 'Question closed');
+  // Bug: the page's clock wrote a plain age over the line, or left "in 1 hour" there for the whole hour.
+  tick(w, 10 * 60e3);
+  assert.match($(w, '[data-group="foremanDone"] .row-meta').textContent, /answered 10 min ago · leaves this list in 50 min$/);
+  assert.equal(done.querySelector('button'), null);
+  assert.equal($(w, '.needs-hero .dock-count').textContent, '0 open');
+});
+
+// Bugs it catches (#4811): More closed on a card that no Foreman looks at, which hides Retry and Stop this card; new data
+// that opens it again after the owner closed it; More open while the Foreman has the card.
+for (const [foreman, foremanWhy, open] of [[null, 'no Foreman runs', true], [null, 'the Foreman did not respond', true], [{ note: 'Reads it', ask: false, since: '2026-12-30T10:00:00Z' }, undefined, false]]) {
+  test(`More starts ${open ? 'open' : 'closed'} on a blocked card: ${foremanWhy || 'the Foreman has it'}`, () => {
+    const { c, w, emit } = asking(), group = foreman ? 'foremanHas' : 'blocked', more = () => $(w, `[data-group="${group}"] .fm-more`);
+    Object.assign(c, { foreman, foremanWhy });
+    emit(); frames(w);
+    assert.equal(more().open, open);
+    more().open = false;
+    c.title = 'A new title';
+    emit(); frames(w);
+    assert.match($(w, `[data-group="${group}"] .title`).textContent, /A new title/);
+    assert.equal(more().open, false);
+  });
+}
+
+// The four states of #4811's approved mockup (needs-mockup.html), in its order: what Needs you holds in each. The card's
+// number and title, the question and its answers are the mockup's own, so each state is compared with all its controls.
+const HTML = (name) => fileURLToPath(new URL(name, import.meta.url)), textOf = (root, sel) => root.querySelector(sel).textContent;
+const STATES = {
+  'a question': (mock, at) => {
+    const [does, wrong] = [...mock.querySelectorAll('dd')].map((x) => x.textContent), question = textOf(mock, '.mk-q');
+    const [first, second, ...rest] = [...mock.querySelectorAll('.mk-opt')].map((x) => ({ label: x.querySelector('.mk-ot').firstChild.data, does: textOf(x, '.mk-od'), recommended: x.classList.contains('rec') }));
+    return { blocked: { foreman: { note: question, ask: true, since: at, question: { does, wrong, question, answers: [second, first, ...rest] } } } };
+  },
+  'an answer': (mock, at) => ({ answered: { at, question: 'One install?', answer: 'No, retry with one install for each computer', step: 'retry', instruction: true, adds: 'limit', session: true } }),
+  'the Foreman has it': (mock, at) => ({ blocked: { foreman: { note: 'Reading the findings', ask: false, since: at } } }),
+  'no Foreman': () => ({ blocked: { foreman: null, foremanWhy: 'no Foreman runs' } }),
+};
+// seen(root): what a reader sees of it: a closed fold shows its summary alone, and an accessible name is not a label.
+function seen(root) {
+  const copy = root.cloneNode(true);
+  copy.querySelectorAll('details:not([open]) > :not(summary)').forEach((x) => x.remove());
+  copy.querySelectorAll('[aria-label]').forEach((x) => x.removeAttribute('aria-label'));
+  return copy;
+}
+// fieldsOf(root): each text field it shows, with the control after it. items() reads no text field.
+const fieldsOf = (root) => [...root.querySelectorAll('input[type="text"], input:not([type]), textarea')].filter((x) => !x.closest('[hidden]'))
+  .map((x) => [x.getAttribute('aria-label'), x.placeholder, x.nextElementSibling?.textContent]);
+// receiptOf(root): the lines of its answer receipt: the answer, each thing done, and its times, whole after the project.
+const receiptOf = (root) => [...root.querySelectorAll('p > strong, li li, article li')].map((x) => x.textContent)
+  .concat([...root.querySelectorAll('article > p:last-child, .fm-item > .row-meta')].map((x) => x.textContent.slice(x.textContent.indexOf('answered '))));
+// Bugs it catches (#4811): a heading, button, chip or fold of the mockup that the dock lacks in that state, or has in
+// another order: Close as an icon alone, Autopilot with a 0 while it is off, a count or a group of another state,
+// Retry and Stop this card in a closed fold where the mockup shows them; the field for a typed answer gone, renamed or
+// away from Send; a line of the answer's receipt gone, added or in other words than the mockup's.
+for (const [i, [name, dataOf]] of Object.entries(STATES).entries()) {
+  test(`Needs You has each control of the approved mockup, in its order: ${name}`, async () => {
+    const mock = inert(HTML('./needs-mockup.html')).window.document.querySelectorAll('.mk-dock')[i];
+    const d = full(), { data } = d.panels.needs, [base] = data.cards.blocked, at = new Date().toISOString(), { blocked, answered } = dataOf(mock, at);
+    const shown = { issue: Number(textOf(mock, '.mk-num').slice(1)), title: textOf(mock, 'h3') };
+    for (const lists of [data.cards, data.entries]) for (const k of Object.keys(lists)) if (Array.isArray(lists[k])) lists[k] = [];
+    Object.assign(data, { decisions: [], autopilot: { ...data.autopilot, on: false, handledToday: 0 } });
+    if (blocked) data.cards.blocked = [{ ...base, ...shown, since: at, ...blocked }];
+    if (answered) data.cards.answered = [{ repo: base.repo, card: base.card, ...shown, ...answered }];
+    const dom = await load(`${HTML('../../dashboard/index.html')}?tab=live&view=active&dock=needs`, `window.DASH = ${JSON.stringify(d)};`);
+    try {
+      const dock = dom.window.document.getElementById('action-dock');
+      for (const of of [(x) => x, seen]) {
+        const page = items({ body: of(dock) });
+        // The Board's own (Expand dock, each section's heading, Hold) stays: the issue keeps it.
+        assert.deepEqual(compare(items({ body: of(mock) }), page).filter((l) => !l.startsWith('only in page: ')), [], JSON.stringify(page));
+      }
+      assert.deepEqual(fieldsOf(dock), fieldsOf(mock));
+      if (answered) assert.deepEqual(receiptOf(dock), receiptOf(mock));
+      const groups = [...dock.querySelectorAll('.dock-sec:not([hidden])')].map((x) => x.firstChild.textContent);
+      assert.deepEqual(groups, [textOf(mock, 'header strong')]);
+      assert.equal(textOf(dock, '.fm-item .issue'), textOf(mock, '.mk-num'));
+    } finally { dom.window.close(); }
+  });
+}

@@ -24,6 +24,58 @@ const FIXES = [
   const isGiven = (given, c) => given.has(`${c.repo}\n${c.card}`);
   // A blocked card (including a failed push row) belongs to Foreman has it while it has a work note and was not given back.
   const foremanOwned = (c, given) => !isGiven(given, c) && foremanHas(c);
+  // The answers of the Foreman's question on a card (foreman.question, conveyor/lib/foremanfirst.sh), the recommended
+  // one first; none for a note that only says it waits for the owner, or a question of any other shape.
+  const answersOf = (c) => {
+    const q = foremanOf(c)?.question, xs = q && typeof q === 'object' && Array.isArray(q.answers) ? q.answers : [];
+    if (xs.length < 2 || xs.length > 4 || !xs.every((a) => a && typeof a.label === 'string' && a.label.trim())) return [];
+    return [...xs.filter((a) => a.recommended === true), ...xs.filter((a) => a.recommended !== true)];
+  };
+  // The state of a blocked card that was not given back, and the words and the tone each view shows for it (Needs you
+  // here, and /pulse; the Pulse pane has the same words, hooks/sources.ts). question: the Foreman asks, with answers;
+  // asks: it waits for the owner, with none; has: it works on the card; late: it did not respond; none: none runs;
+  // old: a record of an older Conveyor, which does not say who has the card.
+  const BLOCKED_SAYS = Object.freeze({ question: ['Waits for your answer', 'warn'], asks: ['Waits for your answer', 'warn'], has: ['Foreman has it', 'info'],
+    late: ['No response from the Foreman', 'bad'], none: ['Foreman not running', 'bad'], old: ['Blocked', 'bad'] });
+  const blockedState = (c) => {
+    const f = foremanOf(c);
+    if (f) return f.ask !== true ? 'has' : answersOf(c).length ? 'question' : 'asks';
+    return c?.foremanWhy === 'the Foreman did not respond' ? 'late' : c?.foremanWhy === 'no Foreman runs' ? 'none' : 'old';
+  };
+  // Whether an item shows its block reason at once, not in its fold: its record has no question data to show in its place.
+  const reasonOpen = (c) => ['asks', 'old'].includes(blockedState(c));
+  // The link a to a project's Foreman on the Terminal page, for a card when one is given: that page opens the session of
+  // the Foreman that runs, or New terminal. In the Board it opens the Terminal tab (parts/ct-shell-term.js).
+  function foremanLink(a, repo, card = '') {
+    a.href = `/terminal?open=foreman&repo=${encodeURIComponent(String(repo))}${card ? `&card=${encodeURIComponent(card)}` : ''}`;
+    a.dataset.act = 'open-foreman';
+    a.dataset.repo = String(repo);
+    a.target = '_blank';
+    a.rel = 'noopener';
+    return a;
+  }
+  // Whether the card's review stopped it: read from the first line of its reason.
+  const BY_REVIEW = /^(the fix for |review \d+ ended without one clear verdict|the review ended without one clear verdict|review: .*NO-GO)/;
+  const byReview = (c) => typeof c.reason === 'string' && BY_REVIEW.test(c.reason.trim().split('\n')[0]);
+  // A card whose question, with its answers, waits under Questions from the Foreman: a note that asks with no answers is a
+  // blocked card. A push that failed, and a card already on main, keep their own rows.
+  const foremanAsking = (c, given) => !c.push && c.onMain !== true && !isGiven(given, c) && blockedState(c) === 'question';
+  // The owner's answers of the last hour (cards.answered) and what each did, a line for each part of it.
+  const DONE_MS = 3600000;
+  const answeredOf = (d, now = Date.now()) => (Array.isArray(d.cards?.answered) ? d.cards.answered
+    .filter((x) => x && typeof x.card === 'string' && typeof x.answer === 'string' && now - Date.parse(x.at) < DONE_MS) : []);
+  const DID = { retry: ['Card started again from its kept work'], fresh: ['Card started again from nothing'],
+    land: ['Kept work goes to land', 'Open findings become follow-up cards'], stop: ['Card stopped, its work kept'] };
+  // answeredWhen: when an answer given at (ms) was given, and when it leaves the list, as the clock reads now (ms).
+  const answeredWhen = (at, now) => {
+    const ago = Math.max(0, Math.floor((now - at) / 60000)), left = Math.max(1, Math.ceil((at + DONE_MS - now) / 60000));
+    return `${ago ? `${ago} min ago` : 'just now'} · leaves this list in ${left < 60 ? `${left} min` : '1 hour'}`;
+  };
+  // adds: what the Foreman said the answer's instruction is; with no word of it, the line names neither.
+  // session: the Foreman's session reported the end of its question; with no report it can still be open there.
+  const ADDS = { limit: 'Limit', requirement: 'Requirement' };
+  const answerDid = (x) => [...(x.instruction === true ? [`${Object.hasOwn(ADDS, x.adds) ? ADDS[x.adds] : 'Instruction'} added to the card`] : []), ...(Object.hasOwn(DID, x.step) ? DID[x.step] : []),
+    x.session === true ? 'Question closed in the Foreman session too' : 'Question closed'];
   // Cover the interval between POST acceptance and the next shared panel.
   const sending = new Map();
   const pushKey = (repo, card) => repo + '/' + card;
@@ -76,19 +128,28 @@ const FIXES = [
   const OWN = { tests: testsOf, engines: enginesOf, testRules: testRulesOf, prices: pricesOf, unserved: unservedOf, before: beforeOf, pipeline: pipelineOf, farDeps: farDepsOf,
     heldCards: heldCardsOf,
     waiting: (d) => (d.cards ? d.cards.waiting : []),
-    blocked: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => !x.push && !foremanOwned(x, g)); },
+    blocked: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => !x.push && !foremanOwned(x, g) && !foremanAsking(x, g)); },
+    foremanAsks: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => foremanAsking(x, g)); },
+    foremanDone: (d) => answeredOf(d),
     foremanHas: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => foremanOwned(x, g)); },
     pushes: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => x.push && !foremanOwned(x, g)); },
     asks: asksOf };
-  const deckKinds = (d) => [...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'foremanHas', title: 'Foreman has it' }];
+  const deckKinds = (d) => [{ kind: 'foremanAsks', title: 'Questions from the Foreman' }, ...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'foremanDone', title: 'Answered' }, { kind: 'foremanHas', title: 'Foreman has it' }];
+  // The groups that do not count: nothing in them waits for the owner.
+  const QUIET = ['foremanDone', 'foremanHas'];
+  // The ledger's row of a question shown with its card is the same question: it is not listed again as an open decision.
+  const decisionsOf = (d) => {
+    const shown = new Set(OWN.foremanAsks(d).map((c) => `${c.repo}\nblocked-${c.card}`));
+    return (d.decisions || []).filter((x) => !shown.has(`${x.repo}\n${x.id}`));
+  };
   const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
-    : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
+    : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', decisionsOf(d)]]);
   const openedOf = (d) => (d.cards && Array.isArray(d.cards.opened) ? d.cards.opened.filter((x) => x && Number.isInteger(x.issue) && x.issue > 0 && typeof x.repo === 'string') : []);
   const openedRepos = (d) => Array.from(new Set(openedOf(d).map((x) => x.repo)));
-  // Each group's count ({kind: n, decisions, opened}); the cards the Foreman has are in none.
+  // Each group's count ({kind: n, decisions, opened}); the cards the Foreman has and the answered ones are in none.
   const countsOf = (d) => {
     const g = givenOf(d);
-    return { ...Object.fromEntries(Object.entries(itemsOf(d)).filter(([k]) => k !== 'foremanHas').map(([k, xs]) => [k, Array.isArray(xs) ? xs.filter((x) => !pushSince(x, g)).length : 0])), opened: openedRepos(d).length };
+    return { ...Object.fromEntries(Object.entries(itemsOf(d)).filter(([k]) => !QUIET.includes(k)).map(([k, xs]) => [k, Array.isArray(xs) ? xs.filter((x) => !pushSince(x, g)).length : 0])), opened: openedRepos(d).length };
   };
   const sumOf = (counts) => Object.values(counts).reduce((n, size) => n + size, 0);
   // The projects with held issues a collaborator or someone outside opened: one item a project.
@@ -181,6 +242,6 @@ const FIXES = [
   // The standalone Terminal page has no app.js, and reads only the count.
   window.DASH_APP ||= {};
   window.DASH_APP.stoppedOf = stoppedOf;
-  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, sentPush, pushOwner, pushActions, pushFailures, poolAlertRow,
+  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, answersOf, BLOCKED_SAYS, blockedState, reasonOpen, foremanLink, BY_REVIEW, byReview, answeredOf, answeredWhen, answerDid, sentPush, pushOwner, pushActions, pushFailures, poolAlertRow,
     stoppedOf, deckKinds, itemsOf, openedOf, openedRepos, countsOf, sumOf, othersOf, needsTotal, unreadOf };
 })();

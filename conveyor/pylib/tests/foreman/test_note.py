@@ -30,7 +30,7 @@ CARD3 = "c20261212T063917-beta-77"
 ASK, ASK2 = f"Which table for {CARD}?", f"Which table for {CARD2}?"
 ASK23 = f"Should {CARD2} wait for {CARD3}?"
 GOOD: dict[str, Any] = {"does": "Adds a report.", "wrong": "The build changed nothing.", "answers": [
-    {"label": "Use the old table", "does": "Builds again.", "step": "retry", "instruction": 'Say "x";\n$(id)', "recommended": True},
+    {"label": "Use the old table", "does": "Builds again.", "step": "retry", "instruction": 'Say "x";\n$(id)', "adds": "requirement", "recommended": True},
     {"label": "Stop", "does": "Closes the card.", "step": "stop"}]}
 
 
@@ -64,6 +64,8 @@ class Question(unittest.TestCase):
                                (dict(GOOD, answers=[dict(a, recommended=True) for a in GOOD["answers"]]), "recommended one, not 2"),
                                (bad(step="deploy"), "unknown step"), (bad(instruction=" \n"), "no instruction"),
                                (bad(step="fresh", instruction=None), "no instruction"), (bad(label="Stop"), "same label"),
+                               (bad(adds="Limit"), "adds of answer 1 is limit or requirement"),
+                               (bad(step="land", instruction=None), "goes with an instruction"),
                                (bad(label="Go (Recommended)"), "does not end with (Recommended)")):
                 with self.subTest(why):
                     path.write_text(json.dumps(value))
@@ -88,10 +90,39 @@ class Question(unittest.TestCase):
             (args, sent), = seen
             self.assertEqual(args, (CARD, "--ask", ASK, "--options", "-"))
             self.assertEqual(sent["answers"][0]["instruction"], GOOD["answers"][0]["instruction"])
+            # Bug: the kind of the instruction did not reach the engine, so the Board's receipt could not name it.
+            self.assertEqual(sent["answers"][0]["adds"], "requirement")
             Path(common.FD, "rulings.jsonl").write_text(json.dumps(
                 {"id": "r-1", "source": "ask", "question": ASK, "answer": "Stop"}) + "\n")
             self.assertIn("is kept", note.dispatch(answer))
             self.assertEqual(seen[-1][0], (CARD, "--answer", "Stop (r-1)", "--question", ASK))
+
+    def test_ask_past_its_limit(self):
+        """Bug: a slow host ended note --ask with a traceback, or with "nothing is kept" for a question it may have stored."""
+        askrun, send = common.askrun, os.killpg
+
+        def slow(cmd, limit, *a, host=None, **kw):
+            self.assertEqual(limit, 20)
+            return askrun("sleep 30", 0.1, *a, host="", **kw)
+
+        def killpg(pgid, sig):
+            send(pgid, sig)
+            raise PermissionError(1, "Operation not permitted")
+
+        path = Path(common.FD, "options.json")
+        path.write_text(json.dumps(GOOD))
+        sid = common_claim.terminal_sid
+        with mock.patch.dict(os.environ), mock.patch.object(common, "init"), mock.patch.object(common, "askrun", side_effect=slow), \
+                mock.patch.object(os, "killpg", side_effect=killpg), mock.patch.object(common, "cc_pid", return_value=1), \
+                mock.patch.object(note, "session_of", return_value=sid), mock.patch.object(common, "terminal", return_value=False):
+            os.environ.pop("CONVEYOR_FOREMAN_ASK", None)
+            self.assertEqual(note.main([CARD, "--ask", ASK, "--options", str(path)]), 1)
+            said = self.err.getvalue()
+            self.assertIn("the question may be stored already", said)
+            self.assertIn("`conveyor.sh foreman status`", said)
+            for more in ({"options": GOOD}, {}):
+                out = note.dispatch({"card": CARD, "ask": True, "text": ASK, **more})
+                self.assertRegex(out, "^Not confirmed: the question may be stored already.*`conveyor.sh foreman status`")
 
     def belt(self):
         """The record of the project beta, whose blocked cards CARD2 and CARD3 are: common.ask runs the engine's own foreman-note.sh there."""
@@ -119,7 +150,8 @@ class Question(unittest.TestCase):
         return json.loads(r.stdout)
 
     def post(self, does="retry", card=CARD2, text=ASK2, said="waits for the owner"):
-        answers = [dict(GOOD["answers"][0], step=does, instruction="Go" if does == "retry" else None), GOOD["answers"][1]]
+        go = {"instruction": "Go", "adds": "limit"} if does == "retry" else {"instruction": None, "adds": None}
+        answers = [dict(GOOD["answers"][0], step=does, **go), GOOD["answers"][1]]
         self.assertIn(said, note.dispatch({"card": card, "ask": True, "text": text, "options": dict(GOOD, answers=answers)}))
 
     def pick(self, first=lambda: None, choice=(["Use the old table (Recommended)"], ""), question=ASK2):
@@ -236,6 +268,51 @@ class Question(unittest.TestCase):
         self.assertRegex(out["notTaken"], said)
         self.assertEqual(self.decide("list")[0]["answer"], "Stop")
         self.assertRegex(note.dispatch({"card": CARD2, "ask": False, "text": "Use the old table", "answer": True}), said)
+
+    def test_typed_board_answer_is_not_quoted(self):
+        """Bug: the Board's note in the open picker was refused with the words the owner typed on the Board, which the wake
+        brings too, before the engine's pass took the answer and after it. So was a question posted again meanwhile."""
+        self.belt()
+        beta = str(Path(common.FD, "beta"))
+
+        def typed(passed):
+            asked = json.loads(Path(beta, "auto/asked", f"blocked-{CARD2}.ask.json").read_text())
+            rc, out = common.ask("beta", beta, "foreman", "note", "board", CARD2, "--answer", "Stop", "--asked", asked["at"], "--typed")
+            self.assertEqual(rc, 0, out)
+            words[1] = out.split("\n")[1]
+            if passed:  # what the engine's pass runs for an answer that goes to the Foreman
+                row, = self.decide("list")
+                subprocess.run(["bash", "-c", 'ST=$1 MAIN=$1 HERE=$2; . "$HERE/lib/foremanfirst.sh"; foremanstep "$3" 7 "$4" owner "$5"',
+                                "_", beta, common.CODE, CARD2, row["answer"], row["answeredAt"]], check=True,
+                               env=dict(os.environ, CONVEYOR_LEDGER=self.ledger))
+
+        for passed in (False, True):
+            with self.subTest(passed=passed):
+                self.post()
+                words: list[Any] = [[], ""]
+                out = self.pick(lambda passed=passed: typed(passed), words)
+                self.assertRegex(out["notTaken"], r"already, by the owner on the Board at 20[0-9TZ:-]+\. The answer comes to you one time, as a wake")
+                self.assertNotIn("Stop", json.dumps(out))
+                if not passed:
+                    self.post(said="The answer comes to you one time, as a wake")
+                    self.assertNotIn('"Stop"', self.err.getvalue())
+                    self.decide("reopen", "blocked-" + CARD2)
+
+    def test_words_to_the_engines_question_are_not_quoted(self):
+        """Bug: a Foreman that asked while the owner's own words to the engine's question waited got them in the refusal and
+        again as the wake, also with an earlier answer's file there. Kept true: an answer whose step the engine runs is named."""
+        self.belt()
+        earlier = Path(common.FD, "beta/auto/asked", f"blocked-{CARD2}.back.json")
+        earlier.parent.mkdir(parents=True)
+        earlier.write_text(json.dumps({"card": CARD2, "back": True, "at": "2026-01-01T00:00:00Z", "question": "q", "answer": "a", "seen": False}))
+        for answer, said in (("Use mine", "already, by the owner on the Board at 20"), ("Fresh retry", 'already: "Fresh retry", by the owner')):
+            with self.subTest(answer):
+                subprocess.run(["bash", common.CODE + "/../.claude/scripts/decision.sh", "add", "blocked-" + CARD2, "Retry?", "Fresh retry", "engine",
+                                "--options", '["Retry keeping the work", "Fresh retry"]', "--reask", "again"], check=True, capture_output=True,
+                               env=dict(os.environ, CONVEYOR_MAIN=str(Path(common.FD, "beta")), CONVEYOR_LEDGER=self.ledger))
+                self.decide("answer", "blocked-" + CARD2, answer, "--by", "owner")
+                self.post(said=said)
+                self.assertNotIn("Use mine", self.err.getvalue())
 
     def test_owner_words_wake_once(self):
         """Bug: the owner's own words woke the Foreman at each poll, or never reached the next holder of the role."""

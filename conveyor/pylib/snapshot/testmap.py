@@ -184,9 +184,11 @@ def mapboard(f, tool=None):
 
 
 def testacts(st, records):
-    """Test actions, newest first. Read the log only on a detail or full export request."""
+    """Test actions, newest first. Read the log only on a detail or full export request. An ended trim is left out: a
+    scan of many files would take the places of the others, and tests.trim (teststrim.py) has its result."""
     d = os.path.join(st, "testactions")
-    a = markdead(sort_by(records, lambda x: x.get("start"))[::-1])
+    a = [x for x in markdead(sort_by(records, lambda x: x.get("start"))[::-1])
+         if x.get("action") != "trim" or x.get("state") in ("queued", "running")]
     top, old = a[:SHOWN], a[SHOWN:]
     rs = [x["round"] for x in top if x.get("action") == "debug" and isinstance(x.get("round"), str)]
     for grp in group_by([x for x in old if x.get("action") == "debug" and isinstance(x.get("round"), str)], lambda x: x.get("file")):

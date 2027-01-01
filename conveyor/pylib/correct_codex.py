@@ -11,7 +11,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
-from . import codex_checks, locks, nofollow, schema, state, tables, views
+from . import codex_checks, hostprices, locks, nofollow, schema, state, tables, views
+from .login_common import host_paths
 from .snapshot import healthin, metrics, parts, records, rowsio, snapdefs
 
 ENGINE_REPO = Path(__file__).resolve().parents[2]
@@ -400,7 +401,8 @@ def main(argv=None):
     reviewers = codex_checks.history(Path(args.models).parent / "sessions")
     for directory, pack in args.project:
         folder = Path(directory).resolve()
-        prices = json.loads(Path(pack).read_text()).get("prices", {})
+        # The pack is <checkout>/.conveyor/project.json: the checkout names which pack changes of the host file are its own.
+        prices = hostprices.inforce(host_paths().host, json.loads(Path(pack).read_text()).get("prices", {}), str(Path(pack).resolve().parents[1]))
         if not (folder / "cards.jsonl").is_file():
             parser.error(f"{folder}: missing cards.jsonl")
         with locks.held(folder / "cards.jsonl", wait=False):

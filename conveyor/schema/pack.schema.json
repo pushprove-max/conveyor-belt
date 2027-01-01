@@ -364,7 +364,7 @@
       }
     },
     "prices": {
-      "description": "Your model prices, added models and aliases, by model ID. Prices are $ per million tokens: input, output and cacheRead together, and cacheWrite (a 5-minute cache write; with none, 1.25 times input); they win over the Board's built-in price of that model, and price a model it has not got. name is the model's display name, provider the group an added model shows in, aliases the other model IDs that mean the model. Set on the Board (Rules, Model prices) or with conveyor.sh prices.",
+      "description": "Model prices, added models and aliases of this project alone, by model ID, over the machine's list (the host file's prices, in this shape). Prices are $ per million tokens: input, output and cacheRead together, and cacheWrite (a 5-minute cache write; with none, 1.25 times input); they win over the Board's built-in price of that model, and price a model it has not got. name is the model's display name, provider the group an added model shows in, aliases the other model IDs that mean the model. The Board (Rules, Model prices) and conveyor.sh prices save for the machine; conveyor.sh prices machine takes an entry out of here.",
       "type": "object",
       "default": {},
       "additionalProperties": {

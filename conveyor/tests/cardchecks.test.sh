@@ -38,6 +38,8 @@ case $ep in
       || printf 'name: ci\nrun-name: ours\non:\n  workflow_dispatch:\n    inputs:\n      conveyor_run: {type: string}\n      commit: {type: string}\njobs:\n  b:\n    runs-on: x\n    steps: []\n'; } | base64 | jq -Rsc '{content: .}' ;;
   /actions/workflows/ci.yml/dispatches)
     in=$(p=''; for x; do [ "$p" != --input ] || cat "${x/#%-//dev/stdin}"; p=$x; done); sha=$(git --git-dir="$STUB/../origin" rev-parse "refs/heads/$(jq -r .ref <<<"$in")") || exit 1
+    # A start of a run first does what $STUB/ondispatch says, once.
+    [ ! -e "$STUB/ondispatch" ] || { mv "$STUB/ondispatch" "$STUB/ondispatch.done"; bash "$STUB/ondispatch.done"; }
     put --argjson in "$in" --arg sha "$sha" '(501 + (.runs | length)) as $id | .runs = [{updated_at: (now | floor | todate)} + .next + {id: $id, html_url: "https://github.com/o/r/actions/runs/\($id)",
       display_title: "ours", event: "workflow_dispatch", head_sha: $sha, in: $in}] + .runs' ;;
   /actions/workflows/ci.yml/runs* | /actions/runs/[0-9]* | /actions/runs\?*)
@@ -139,6 +141,23 @@ t_ccoff() {
   ! grep -qx on "$T/$CASE/run.out" || fail "the check is on with no workflow chosen"
   ccout go= "a card did not go on with no workflow chosen"; ccout swept "the hourly pass failed with no workflow chosen"
   [ "$(cc '.runs')" = '[]' ] || fail "a run started with no workflow chosen"
+}
+
+# Bugs: with release[1].md, build[old].sh or the folder app/[slug]/ picked on the Board, a card that changed release1.md,
+# buildo.sh or app/s/p.js alone ran on GitHub, as the gate reads a saved path as a Git glob; so did one that changed
+# release\[1].md, the spelling the Board saves for release[1].md; a pattern (docs/*.md) read as a file name matches nothing.
+t_ccliteralpath() {
+  local globs
+  globs=$(node -e 'globalThis.window = {}; require(process.argv[1]); process.stdout.write(JSON.stringify(["release[1].md", "build[old].sh", "app/[slug]/"].map(window.DASH_GITHUB_RULES.globOf).concat("docs/*.md")))' \
+    "$SRC/../.claude/dashboard/parts/rules-github-rules.js") || fail "the Board's rules gave no paths"
+  ccsetup '[]' ".cardChecksPaths = $globs"
+  fx_wt : other.txt old
+  ccrun 'for f in release1.md buildo.sh app/s/p.js "release\\[1].md" "release[1].md" "build[old].sh" "app/[slug]/p.js" docs/a.md; do
+      git -C "$wt" reset -q --hard; mkdir -p "$wt/$(dirname "$f")"; echo seven > "$wt/$f"; git -C "$wt" add -A
+      gh_step; echo "$f: $(jq ".runs | length" "$STUB/cc.json")"
+    done'
+  [ "$(grep -E ': [0-9]+$' "$T/$CASE/run.out" | paste -sd ';' -)" = 'release1.md: 0;buildo.sh: 0;app/s/p.js: 0;release\[1].md: 0;release[1].md: 1;build[old].sh: 2;app/[slug]/p.js: 3;docs/a.md: 4' ] \
+    || fail "the paths $globs did not run the picked files alone on GitHub (<changed file>: <runs so far>): $(cat "$T/$CASE/run.out")"
 }
 
 # Bugs: the fix session was not given the failed step, or got the job that GitHub cancelled with the failed one, or the
@@ -405,6 +424,26 @@ t_ccunlisted() {
   [ "$RC" = 7 ] && [ "$(jq -c '[.prevRunId, .restarts]' "$T/$CASE/cards/c7.github")" = '["501",1]' ] \
     || fail "the card does not wait for the run started again (exit $RC): $(cat "$T/$CASE/run.out")"
   [ "$(jq -r .github.url "$T/$CASE/cards/c7.live")" = '' ] || fail "the Board has the link of the run before: $(cat "$T/$CASE/cards/c7.live")"
+}
+# Bug: a snapshot taken while the replacement of a cancelled run was sent to GitHub still had the cancelled run's link.
+# What must stay true: no snapshot links a cancelled run once its replacement is being sent. The other reader is the
+# snapshot command: it runs inside the real request for the second run, before GitHub takes it. The first wait shows run
+# 501, which is then cancelled; the card's process ends in its next wait, which shows run 502.
+t_ccrestartlink() {
+  local s
+  ccsetup '[]'
+  ccset '.next = {status: "in_progress", conclusion: null}'
+  printf 'jq -c "[.runs[].id]" "$STUB/cc.json" > "$STUB/sent"\nbash %q snapshot --fresh > "$STUB/snap" 2> "$STUB/snap.err"\n' "$SRC/conveyor.sh" > "$STUB/snapshot"
+  ccstep src/a.js 'record c7 7 picked ok; record c7 7 build ok
+    sleep() { [ ! -e "$STUB/first" ] || exit 7; cp "$wt.live" "$STUB/first"; mv "$STUB/snapshot" "$STUB/ondispatch"
+      jq -c ".runs[0] += {status: \"completed\", conclusion: \"cancelled\", updated_at: (now | floor | todate)}" "$STUB/cc.json" > "$STUB/cc.new" && mv "$STUB/cc.new" "$STUB/cc.json"; }
+    gh_step'
+  [ "$RC" = 7 ] && [ "$(jq -r .github.url "$STUB/first")" = https://github.com/o/r/actions/runs/501 ] && [ "$(cat "$STUB/sent")" = '[501]' ] \
+    && [ "$(cc '[.runs[].id]')" = '[502,501]' ] || fail "the card did not show its first run, then send the next with a snapshot in the request (exit $RC): $(cc .runs) $(cat "$T/$CASE/run.out")"
+  s=$(jq -c '.belt[] | select(.card == "c7") | .live.github | [.url, .jobs]' "$STUB/snap")
+  [ "$s" = '["",null]' ] || fail "the Board has the link or the jobs of the cancelled run while the next is sent: $s $(cat "$STUB/snap.err")"
+  s=$(jq -r .github.url "$T/$CASE/cards/c7.live")
+  [ "$s" = https://github.com/o/r/actions/runs/502 ] || fail "the Board does not have the link of the next run once GitHub lists it: $s"
 }
 t_ccreads() {
   ccsetup '[]'

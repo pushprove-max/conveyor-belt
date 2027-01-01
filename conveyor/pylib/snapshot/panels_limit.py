@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from ..control.seats import resolve_cli
+from ..control.seats import acctgroup, resolve_cli
 from .jqv import each, g, isnum, iso_epoch
 from .panels_hist import _codex_limit_summary
 
@@ -79,7 +79,7 @@ def _seat_uses_cli(doc, cli):
 
 def _ag_uses_non_gemini(doc):
     return any(
-        c == "antigravity" and isinstance(m, str) and m and not m.lower().startswith("gemini")
+        c == "antigravity" and isinstance(m, str) and m and acctgroup(c, m) != "gemini"
         for c, m in _configured_seats(doc)
     )
 

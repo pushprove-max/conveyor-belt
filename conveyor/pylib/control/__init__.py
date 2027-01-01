@@ -66,6 +66,11 @@ and lib/paths.sh have to work it out, its texts as they have them:
   catalog report=                        modelcatalog()'s per-CLI catalogue, as JSON; exit 1 where it fails
   settings a= c= e= h=                    modelsettings()'s answer, as JSON; null where it fails
   route host= pack= cli= role= now=       proxyroute(): proxy, subscription, or nothing
+  cliproxy host= cli=                     cliproxy(): the fallback route of antigravity or opencode, as JSON, or
+                                          nothing; exit 1 where the host file or its proxy does not read
+  proxyrole proxy= role= cli=             proxyrole() of that proxy: subscription, fallback or proxy; exit 1 where its
+                                          roles do not read
+  acctgroup cli= model=                   acctgroup(): gemini or third-party for antigravity, else nothing
   routekey route= settings= service= cwd= routekey(): the key, where it was found, and the variable for the shell to
                                           read in the environment Conveyor started in, each ended by a NUL
   codexroute host= role= now=             codexargs()'s route: its base URL, key variable, kind and proxy, each ended by
@@ -207,6 +212,9 @@ QUESTIONS = {
     "settings": (("a", "c", "e", "h"), lambda q, mine: (settings(q), 0)),
     "route": (("host", "pack", "cli", "role", "now"),
               lambda q, mine: (line(routes.route(mine(q["host"]), q["pack"], q["cli"], q["role"], q["now"])), 0)),
+    "cliproxy": (("host", "cli"), lambda q, mine: (line(p) if (p := routes.cliproxy(mine(q["host"]), q["cli"])) else "", 0)),
+    "proxyrole": (("proxy", "role", "cli"), lambda q, mine: (line(w := routes.role(q["proxy"], q["role"], q["cli"])), 0 if w else 1)),
+    "acctgroup": (("cli", "model"), lambda q, mine: (line(seats.acctgroup(q["cli"], q["model"])), 0)),
     "routekey": (("route", "settings", "service", "cwd"),
                  lambda q, mine: (nul(routes.routekey(q["route"], q["settings"], q["service"], mine(q["cwd"]), mine)), 0)),
     "codexroute": (("host", "role", "now"), lambda q, mine: (nul(routes.codexroute(mine(q["host"]), q["role"], q["now"]) or []), 0)),
