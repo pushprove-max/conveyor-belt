@@ -201,6 +201,7 @@
         newSessionAt: '',
         pendingSessionResetAt: 0,
         usage: null,
+        running: null,
         sendWorking: null,
         fastPollUntil: 0,
         fastPollsLeft: 0,
@@ -438,7 +439,7 @@
             applyChatReset(chat, data, prevEvents, chat.events);
             sends.reconcile(entry);
             sends.clearExpired(chat, chat.pollSeq);
-            chat.usage = data.usage && typeof data.usage === 'object' ? data.usage : null;
+            window.DASH_TERM_CHAT_STATUS.applyChatInfo(chat, data, true);
             if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
             chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
             chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
@@ -506,7 +507,7 @@
             chat.olderSeq += 1;
             chat.olderLoading = false;
             chat.olderError = false;
-            chat.usage = null;
+            window.DASH_TERM_CHAT_STATUS.applyChatInfo(chat, {}, true);
             chat.tailFollow = true;
             if (chat.openFolds) chat.openFolds.clear();
             applyChatReset(chat, {}, prevEvents, []);
@@ -537,9 +538,7 @@
         }
         const isReset = Boolean(data.reset);
         const prevEvents = chat.events;
-        const prevUsage = chat.usage;
-        if (data.usage && typeof data.usage === 'object') chat.usage = data.usage;
-        else if (isReset) chat.usage = null;
+        const infoChanged = window.DASH_TERM_CHAT_STATUS.applyChatInfo(chat, data, isReset);
         const nextEvents = mergeChatEvents(chat.events, data.events, isReset);
         if (isReset || !hadCursor) {
           if (isReset) {
@@ -567,7 +566,7 @@
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
         chatRunApi().updateActiveTimes(chat.streamInner, Date.now());
-        if (isReset || prevErr || prevUsage !== chat.usage) actions.onChatStatusChange?.(entry);
+        if (isReset || prevErr || infoChanged) actions.onChatStatusChange?.(entry);
         if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
           promptDock.applyPrompt(entry, data.prompt);
         }

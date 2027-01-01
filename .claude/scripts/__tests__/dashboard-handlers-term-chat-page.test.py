@@ -2,6 +2,7 @@
 """Tests for older-message paging, 4 MiB cap accuracy, and empty/unsupported headers on GET /api/terms/:id/chat."""
 import json
 import os
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -139,6 +140,76 @@ class TerminalChatPagingTests(unittest.TestCase):
         self.assertEqual([ev['id'] for ev in rep['events']], [f'n{i:04d}:0' for i in range(5)])
         self.assertEqual(rep['hasMore'], False)
         self.assertIsNone(rep['beforeCursor'])
+
+    def test_claude_running_model_and_effort_come_from_the_newest_answer(self):
+        # Bug (#4761 D1): Chat gave no running model, so a session started with no picked model showed none.
+        def answer(uid, model, **extra):
+            return {'type': 'assistant', 'uuid': uid, 'message': {'model': model, 'content': uid}, **extra}
+
+        def running(page):
+            return page.get('model'), page.get('effort')
+
+        recs = [answer(f'a{i:03d}', 'claude-haiku-5-5', effort='low') for i in range(250)]
+        recs += [
+            answer('new', 'claude-opus-5-6', effort='medium', perTurnEffort='medium'),
+            answer('side', 'claude-sonnet-5-6', effort='high', isSidechain=True),
+            answer('syn', '<synthetic>'),
+            {'type': 'user', 'uuid': 'u1', 'message': {'content': 'next'}},
+        ]
+        roots, tpath, meta = self._claude_env('running', recs)
+
+        def read(**kw):
+            return ds._term_chat.read_chat_from_meta('ct-1', meta, claude_roots=roots, **kw)
+
+        def append(rec):
+            with open(tpath, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(rec) + '\n')
+
+        tail = read(tail=True)
+        self.assertEqual(running(tail), ('claude-opus-5-6', 'medium'))
+        # An older page must not give an old model as the running one; a stale token gets the newest page and its model.
+        self.assertEqual(running(read(before=tail['beforeCursor'])), (None, None))
+        stale = read(before=tail['cursor'])
+        self.assertEqual((stale['reset'], running(stale)), (True, ('claude-opus-5-6', 'medium')))
+        # A poll with no new answer gives neither, so the page keeps the last pair.
+        append({'type': 'user', 'uuid': 'u2', 'message': {'content': 'more'}})
+        poll = read(cursor=tail['cursor'])
+        self.assertEqual(running(poll), (None, None))
+        # An effort only in perTurnEffort counts; a model with no effort must not take the effort of the answer before it.
+        append(answer('turn', 'claude-opus-5-6', effort=None, perTurnEffort='high'))
+        poll = read(cursor=poll['cursor'])
+        self.assertEqual(running(poll), ('claude-opus-5-6', 'high'))
+        append(answer('plain', 'claude-haiku-5-5'))
+        self.assertEqual(running(read(cursor=poll['cursor'])), ('claude-haiku-5-5', None))
+
+    def test_claude_running_model_on_a_build_host_comes_only_from_the_records_the_page_reads(self):
+        # Bug: opening Chat searched back through the whole transcript for the model, again on each open of a build-host
+        # session. The real reader runs in its own process, as over SSH, so the pair also crosses that boundary.
+        answer = {'type': 'assistant', 'uuid': 'old', 'effort': 'medium', 'message': {'model': 'claude-opus-5-6', 'content': 'hi'}}
+        users = [{'type': 'user', 'uuid': f'u{i:04d}', 'message': {'content': f'm{i}'}} for i in range(700)]
+        roots, tpath, _ = self._claude_env('far-host', [answer] + users)
+        pane_line = f'%1\tlane-fast\trepo\tclaude\tc1\t{tpath}\t\t\t\t/tmp/repo\t0'
+        trailer = '\n\x1e\n' + json.dumps({'pmeta': 'idle\t\t100\t100\tclaude\t0\t', 'screen': None, 'now': 105, 'kind': 'lane-fast'})
+
+        def ssh(argv, _timeout, _what, stdin=None):
+            opts = next(a for a in shlex.split(argv[-1]) if a.startswith('{"sessionId"'))
+            run = subprocess.run([sys.executable, '-IS', '-', pane_line, opts], input=stdin, capture_output=True, text=True, check=True)
+            return subprocess.CompletedProcess(argv, 0, run.stdout + trailer, '')
+
+        def running(**kw):
+            page = ds._term_chat.term_capture_chat('host-ct-far', **kw)
+            return page.get('model'), page.get('effort')
+
+        with mock.patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(Path(roots[0]).parent)}), \
+                mock.patch.object(ds._term_host, '_term_require_remote_host', return_value=('box', 'ops@box.example.com', '', {})), \
+                mock.patch.object(ds._term_host, 'term_host_socket_path', return_value='/tmp/ct.sock'), \
+                mock.patch.object(ds._term_chat, '_allowed_foreman_roots', return_value=[]), \
+                mock.patch.object(ds._term_host, '_term_run_isolated_ssh', side_effect=ssh):
+            # The only answer is 700 records back, outside the 200 events of the page.
+            self.assertEqual(running(tail=True), (None, None))
+            with open(tpath, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(dict(answer, uuid='new')) + '\n')
+            self.assertEqual(running(tail=True), ('claude-opus-5-6', 'medium'))
 
     def test_single_line_multi_event_before_skip_accumulates_without_gaps_or_dups(self):
         # Bug (#4552 D1): cutting mid-line across a 500-event assistant record must track skip offset cleanly.

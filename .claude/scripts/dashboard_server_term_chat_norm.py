@@ -188,6 +188,23 @@ def _claude_usage_from_record(rec, *, claude_config_dir=None):
     return _usage_entry(total, _claude_context_limit(model, claude_config_dir=claude_config_dir))
 
 
+def _claude_running_from_record(rec):
+    """The model that wrote this answer of the session itself, with its effort when the record has one."""
+    msg = rec.get('message')
+    if rec.get('type') != 'assistant' or rec.get('isSidechain') is True or not isinstance(msg, dict):
+        return None
+    model = msg.get('model')
+    if not isinstance(model, str) or model.strip().lower() in ('', '<synthetic>'):
+        return None
+    running = {'model': model.strip()}
+    for key in ('effort', 'perTurnEffort'):
+        effort = rec.get(key)
+        if isinstance(effort, str) and effort.strip():
+            running['effort'] = effort.strip()
+            break
+    return running
+
+
 def _codex_usage_from_record(rec):
     if rec.get('type') != 'event_msg':
         return None
@@ -582,14 +599,22 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
                 found = _latest_usage(r, lambda rec: _claude_usage_from_record(rec, claude_config_dir=claude_config_dir))
                 if found is not None:
                     envelope['usage'] = found
+            for key in ('model', 'effort'):
+                envelope.pop(key, None)
+            envelope.update(_latest_usage(r, _claude_running_from_record) or {})
             return _normalize_claude(r, o, file_id=file_id, max_media_bytes=max_media_bytes, origins=orig,
                                      bg_tasks_in=cl_state['bg'], stopped_tasks_in=cl_state['stopped'],
                                      session_repo=session_repo, allow_bg_update=cl_state['inc'],
                                      bg_fallbacks=cl_state['fallbacks'])
-        return _jsonl_chat_page(
+        page = _jsonl_chat_page(
             tpath, roots, 'claude', file_id, envelope, _cl_norm,
             cursor, tail, before, **jp_kw, context_fn=_cl_ctx, bg_fallbacks=cl_state['fallbacks'],
         )
+        # An older page ends before the newest record; a stale `before` token gets the newest page, with reset set.
+        if before is not None and not page['reset']:
+            for key in ('model', 'effort'):
+                page.pop(key, None)
+        return page
     if source == 'codex':
         cx_state = {'exec_ids': set(), 'last_exec': None, 'waits': {}, 'bg': {}, 'stopped': set(), 'inc': False, 'fallbacks': []}
         def _cx_ctx(read_before, end_off, records):

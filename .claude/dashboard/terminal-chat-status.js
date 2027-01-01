@@ -82,6 +82,54 @@
     return clean;
   }
 
+  // The phone name of a model, by rule: no maker, no date at the end, words with a capital, then the version with dots
+  // ("claude-opus-5-6-20260115" -> "Opus 5.6", "gpt-6.2-sol" -> "Sol 6.2", "gpt-5.4" -> "5.4").
+  // Only an id has a maker to drop: a name with a space ("Opus 5.6") is already a display name and stays as it is.
+  function shortModelName(name) {
+    const bare = name.split('/').pop().replace(/[[(].*$/, '').trim();
+    if (/\s/.test(bare)) return bare;
+    const base = bare
+      .replace(/[-_@](?:\d{8}|\d{4}-\d{2}-\d{2})$/, '')
+      .replace(/([a-z]{2})(?=\d)/gi, '$1 ')
+      .replace(/(\d)(?=[a-z]{2})/gi, '$1 ');
+    const parts = base.split(/[-_\s]+/).filter(Boolean);
+    if (parts.length > 1 && /^[a-z]+$/i.test(parts[0])) parts.shift();
+    const words = [];
+    const version = [];
+    for (const part of parts) (/^\d+(?:\.\d+)*$/.test(part) ? version : words).push(part);
+    const said = words.map((word) => word[0].toUpperCase() + word.slice(1));
+    if (version.length) said.push(version.join('.'));
+    return said.join(' ') || name;
+  }
+
+  function shortEffort(effort) {
+    return effort.toLowerCase() === 'medium' ? 'med' : effort;
+  }
+
+  // The model and effort on the line: the pair of the newest answer, else the picks of the launch. The two are never mixed.
+  function modelInfo(session, running) {
+    const from = running || session || {};
+    const model = sanitize(from.model, 64);
+    const effort = sanitize(from.effort, 32);
+    return {
+      model,
+      effort,
+      shortModel: model ? shortModelName(model) : '',
+      shortEffort: shortEffort(effort),
+      full: [model, effort].filter(Boolean).join(' · '),
+    };
+  }
+
+  // Keep the usage and the running model of a Chat answer. An answer with no new record keeps the last ones, a reset clears them.
+  function applyChatInfo(chat, data, isReset) {
+    const { usage, running } = chat;
+    if (data.usage && typeof data.usage === 'object') chat.usage = data.usage;
+    else if (isReset) chat.usage = null;
+    if (typeof data.model === 'string' && data.model) chat.running = { model: data.model, effort: data.effort };
+    else if (isReset) chat.running = null;
+    return usage !== chat.usage || running !== chat.running;
+  }
+
   function normalizeUsage(usage) {
     if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
     const tokens = usage.tokens;
@@ -306,19 +354,22 @@
 
     const left = makeEl('div', 'sbar-g sbar-chat-g sbar-chat-left');
     const dot = makeEl('span', 'dot dot-ok');
-    const textWrap = makeEl('span', 'trunc');
+    const textWrap = makeEl('span', 'sbar-chat-state');
     const wordEl = makeEl('strong', '', '');
-    const detailEl = makeEl('span', 'muted', '');
+    const detailEl = makeEl('span', 'muted trunc', '');
     textWrap.append(wordEl, detailEl);
     const queuedEl = makeEl('span', 'chip chip-info sbar-chat-queued', '');
     queuedEl.hidden = true;
     left.append(dot, textWrap, queuedEl);
 
     const right = makeEl('div', 'sbar-g right sbar-chat-g sbar-chat-right');
-    const modelWrap = makeEl('span', 'mono muted trunc sbar-chat-model-wrap');
-    const modelEl = makeEl('span', 'sbar-chat-model', '');
-    const effortEl = makeEl('span', 'sbar-hide-phone sbar-chat-effort', '');
-    modelWrap.append(modelEl, effortEl);
+    const modelWrap = makeEl('span', 'mono muted sbar-chat-model-wrap');
+    modelWrap.setAttribute('role', 'img');
+    const modelEl = makeEl('span', 'trunc sbar-chat-model', '');
+    const effortEl = makeEl('span', 'sbar-chat-effort', '');
+    const modelShortEl = makeEl('span', 'trunc sbar-chat-model-short', '');
+    const effortShortEl = makeEl('span', 'sbar-chat-effort-short', '');
+    modelWrap.append(modelEl, effortEl, modelShortEl, effortShortEl);
 
     const modeEl = makeEl('span', 'chip chip-muted sbar-hide-tablet sbar-chat-mode', '');
     modeEl.hidden = true;
@@ -355,6 +406,8 @@
       modelWrap,
       modelEl,
       effortEl,
+      modelShortEl,
+      effortShortEl,
       modeEl,
       ctxWrap,
       ctxTrack,
@@ -474,15 +527,17 @@
       setText(dom.queuedEl, '');
     }
 
-    const modelText = sanitize(session && session.model, 64)
-      || (window.DASH_TERM_UI && typeof window.DASH_TERM_UI.sessionCliLabel === 'function'
-        ? window.DASH_TERM_UI.sessionCliLabel(session)
-        : '');
-    const effortText = sanitize(session && session.effort, 32);
-    dom.modelWrap.hidden = !modelText;
-    setText(dom.modelEl, modelText);
-    dom.effortEl.hidden = !effortText;
-    setText(dom.effortEl, effortText ? ` · ${effortText}` : '');
+    const now = modelInfo(session, entry.chat && entry.chat.running);
+    const sep = now.model ? ' · ' : '';
+    dom.modelWrap.hidden = !now.full;
+    dom.modelWrap.title = now.full;
+    dom.modelWrap.setAttribute('aria-label', now.full);
+    setText(dom.modelEl, now.model);
+    setText(dom.modelShortEl, now.shortModel);
+    dom.effortEl.hidden = !now.effort;
+    dom.effortShortEl.hidden = !now.effort;
+    setText(dom.effortEl, now.effort ? sep + now.effort : '');
+    setText(dom.effortShortEl, now.effort ? sep + now.shortEffort : '');
 
     const modeText = formatModeLabel(session && session.mode);
     dom.modeEl.hidden = !modeText;
@@ -551,6 +606,9 @@
     formatRelativeAge,
     formatTokens,
     formatModeLabel,
+    shortModelName,
+    modelInfo,
+    applyChatInfo,
     normalizeUsage,
     readChatInfo,
     resolveDisplayState,

@@ -4332,9 +4332,8 @@ test('Option A caches usage across empty incremental polls, omits meter when abs
     await settle();
     await settle();
 
-    // Absent usage omits context meter and falls back to CLI label when model is empty.
-    assert.equal(sbar.querySelector('.sbar-chat-model').textContent, 'Antigravity');
-    assert.equal(sbar.querySelector('.sbar-chat-effort').hidden, true);
+    // Absent usage omits context meter; with no known model or effort, that part is hidden.
+    assert.equal(sbar.querySelector('.sbar-chat-model-wrap').hidden, true);
     assert.equal(sbar.querySelector('.sbar-chat-mode').hidden, true);
     assert.equal(sbar.querySelector('.sbar-chat-ctx').hidden, true, 'meter must be omitted when usage is absent');
 
@@ -4409,6 +4408,65 @@ test('Option A caches usage across empty incremental polls, omits meter when abs
   }
 });
 
+// Bug it catches (#4761): the line read only the launch picks, so a default session had no model, a new answer's model did
+// not show, and an old effort stayed beside a model that has none.
+test('Chat status line shows the running model and effort, in full and short, with the launch picks before the first answer', async () => {
+  const session = sessionRow({ id: 'ct-run', cli: 'claude', model: 'claude-sonnet-5-6', effort: 'high', agentState: 'working', chatSupported: true });
+  const reply = (cursor, extra) => ({ source: 'claude', cursor, reset: false, events: [], ...extra });
+  let timers;
+  const page = await bootTerminalPage({
+    width: 1280,
+    fetchHandler: makeChatRouter({
+      sessions: [session],
+      chatReplies: [
+        reply('c1'),
+        reply('c2', { model: 'claude-opus-5-6', effort: 'medium' }),
+        reply('c3'),
+        reply('c4', { model: 'claude-haiku-5-5' }),
+        reply('c5', { reset: true }),
+      ],
+    }),
+    setup: (w) => {
+      loadLinksHelper(w);
+      timers = installFakeTimers(w);
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-run"]').click();
+    await settle();
+    await settle();
+    const wrap = doc.querySelector('#sbar .sbar-chat-model-wrap');
+    const textOf = (kind) => ['model', 'effort'].map((part) => wrap.querySelector(`.sbar-chat-${part}${kind}`).textContent).join('');
+    const firePoll = async () => {
+      const t = timers.timers.find((r) => !r.cleared && !r.ran && r.ms === 1500);
+      assert.ok(t, 'working poll timer must be scheduled');
+      t.ran = true;
+      t.fn();
+      await settle();
+      await settle();
+    };
+    const shows = (full, short, why) => {
+      assert.deepEqual([textOf(''), textOf('-short')], [full, short], why);
+      assert.deepEqual([wrap.title, wrap.getAttribute('aria-label')], [full, full], `${why}: tooltip and label`);
+      assert.equal(wrap.hidden, false, why);
+    };
+
+    shows('claude-sonnet-5-6 · high', 'Sonnet 5.6 · high', 'launch picks before the first answer');
+    await firePoll();
+    shows('claude-opus-5-6 · medium', 'Opus 5.6 · med', 'the running pair replaces the launch picks');
+    await firePoll();
+    shows('claude-opus-5-6 · medium', 'Opus 5.6 · med', 'a poll with no answer keeps the pair');
+    await firePoll();
+    shows('claude-haiku-5-5', 'Haiku 5.5', 'a model with no effort shows alone');
+    await firePoll();
+    shows('claude-sonnet-5-6 · high', 'Sonnet 5.6 · high', 'a reset with no answer goes back to the launch picks');
+  } finally {
+    page.close();
+  }
+});
+
 // Bug it catches (#4630): wrong breakpoints hid effort/Live at 721-820px via global .hide-phone,
 // dropped .sbar-hide-phone/.sbar-hide-tablet from rendered Option A items, or pushed files over 1000 lines.
 // jsdom does not evaluate CSS media queries, so apply cssAt(width, sheet) in a <style> element and check computed display on rendered nodes.
@@ -4417,8 +4475,8 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
   const session = sessionRow({
     id: 'ct-resp',
     cli: 'claude',
-    model: 'Opus 5.6',
-    effort: 'high',
+    model: '',
+    effort: '',
     mode: 'read-only',
     agentState: 'working',
     agentNote: 'Checking layout',
@@ -4428,7 +4486,7 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
     width: 1280,
     fetchHandler: makeChatRouter({
       sessions: [session],
-      chatReplies: [{ source: 'claude', cursor: 'c1', reset: false, usage: { tokens: 76_000, limit: 200_000, pct: 38 }, events: [] }],
+      chatReplies: [{ source: 'claude', cursor: 'c1', reset: false, model: 'claude-opus-5-6', effort: 'medium', usage: { tokens: 76_000, limit: 200_000, pct: 38 }, events: [] }],
     }),
     setup: (w) => {
       loadLinksHelper(w);
@@ -4449,6 +4507,8 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
     const mode = sbar.querySelector('.sbar-chat-mode');
     const ctxDetail = sbar.querySelector('.sbar-chat-ctx-detail');
     const model = sbar.querySelector('.sbar-chat-model');
+    const modelShort = sbar.querySelector('.sbar-chat-model-short');
+    const effortShort = sbar.querySelector('.sbar-chat-effort-short');
     const ctx = sbar.querySelector('.sbar-chat-ctx');
     const ctxPct = sbar.querySelector('.sbar-chat-ctx-pct');
     const endBtn = doc.getElementById('btn-sbar-end');
@@ -4461,11 +4521,13 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
     };
 
     for (const width of [390, 660]) {
-      assert.equal(displayAt(width, effort), 'none', `${width}px must hide effort`);
+      assert.equal(displayAt(width, model), 'none', `${width}px must hide the full model`);
+      assert.equal(displayAt(width, effort), 'none', `${width}px must hide the full effort`);
       assert.equal(displayAt(width, sync), 'none', `${width}px must hide Live chip`);
       assert.equal(displayAt(width, mode), 'none', `${width}px must hide mode chip`);
       assert.equal(displayAt(width, ctxDetail), 'none', `${width}px must hide token totals`);
-      assert.notEqual(displayAt(width, model), 'none', `${width}px must keep model visible`);
+      assert.notEqual(displayAt(width, modelShort), 'none', `${width}px must show the short model`);
+      assert.notEqual(displayAt(width, effortShort), 'none', `${width}px must show the short effort`);
       assert.notEqual(displayAt(width, ctx), 'none', `${width}px must keep context meter visible`);
       assert.notEqual(displayAt(width, ctxPct), 'none', `${width}px must keep context percent visible`);
       assert.notEqual(displayAt(width, endBtn), 'none', `${width}px must keep End visible`);
@@ -4479,6 +4541,18 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
     for (const el of [effort, sync, mode, ctxDetail, model, ctx, ctxPct, endBtn]) {
       assert.notEqual(displayAt(1280, el), 'none', `1280px must show ${el.className || el.id}`);
     }
+    for (const el of [modelShort, effortShort]) assert.equal(displayAt(1280, el), 'none', `1280px must hide ${el.className}`);
+
+    // Bug (#4761): a touch screen under 500 px high hid the whole line at 390 px. An alert then lies over the line, not at
+    // the top of the page, and the phone's keyboard still hides the line.
+    style.textContent = cssAt(390, sheet.replaceAll('(pointer: coarse) and (max-height: 499px)', '(min-width: 0px)'));
+    const shown = (el) => w.getComputedStyle(el).display;
+    for (const el of [sbar, modelShort, effortShort, ctx]) assert.notEqual(shown(el), 'none', `390px short touch must show ${el.className}`);
+    const alertLine = w.getComputedStyle(doc.getElementById('sbar-alert'));
+    assert.deepEqual([w.getComputedStyle(sbar.parentElement).position, alertLine.top, alertLine.width], ['relative', '0px', 'auto']);
+    doc.getElementById('term-shell').classList.add('keyboard-open');
+    style.textContent = cssAt(390, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)').replaceAll('(max-height: 499px)', '(min-width: 0px)'));
+    assert.equal(shown(sbar), 'none', 'an open keyboard hides the line');
   } finally {
     page.close();
   }

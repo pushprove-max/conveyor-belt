@@ -1622,10 +1622,19 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   color: var(--chrome-text);
 }
 .sbar.sbar-chat > .sbar-group { display: none; }
-.sbar.sbar-chat .sbar-g { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.sbar.sbar-chat .sbar-g.right { flex-shrink: 0; gap: 8px; }
+/* One row: when the room is too small, the left group gives way first (its detail shrinks), then the name of the model.
+   min-width: min-content counts a minmax(0, auto) column as 0, so the state word, the effort and the meter stay whole. */
+.sbar.sbar-chat .sbar-g { display: flex; align-items: center; gap: 7px; flex: 0 100000 auto; min-width: min-content; }
+.sbar.sbar-chat .sbar-g.right { flex-shrink: 1; gap: 8px; }
+.sbar.sbar-chat .sbar-chat-state { display: grid; grid-template-columns: auto minmax(0, auto); min-width: min-content; }
+.sbar.sbar-chat .sbar-chat-model-wrap { display: grid; grid-template-columns: minmax(0, auto) auto; min-width: min-content; }
+.sbar.sbar-chat .sbar-chat-model-wrap > * { grid-row: 1; white-space: pre; }
+.sbar.sbar-chat .sbar-chat-effort,
+.sbar.sbar-chat .sbar-chat-effort-short { grid-column: 2; }
+.sbar.sbar-chat .sbar-chat-model-short,
+.sbar.sbar-chat .sbar-chat-effort-short { display: none; }
 .sbar.sbar-chat .dot { width: 8px; height: 8px; }
-.sbar.sbar-chat .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sbar.sbar-chat .trunc { white-space: pre; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .sbar.sbar-chat .mono { font-family: var(--mono); }
 .sbar.sbar-chat .muted { color: var(--chrome-muted); }
 .sbar.sbar-chat .chip { padding: 1px 6px; font-size: 10.5px; font-weight: 600; flex-shrink: 0; }
@@ -1646,7 +1655,11 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 @media (max-width: 720px) {
   .sbar.sbar-chat .sbar-hide-phone,
-  .sbar.sbar-chat .sbar-hide-tablet { display: none; }
+  .sbar.sbar-chat .sbar-hide-tablet,
+  .sbar.sbar-chat .sbar-chat-model,
+  .sbar.sbar-chat .sbar-chat-effort { display: none; }
+  .sbar.sbar-chat .sbar-chat-model-short,
+  .sbar.sbar-chat .sbar-chat-effort-short { display: block; }
 }
 
 .chip {
@@ -2223,6 +2236,15 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     min-height: 28px;
   }
   .gcanvas { padding: 4px 8px; }
+}
+
+/* A short upright phone keeps the Chat status line (the model and effort), so an alert lies over that line again. A phone
+   on its side is wider than this. An open keyboard still hides the line (.shell-app.keyboard-open .sbar). */
+@media (pointer: coarse) and (max-height: 499px) and (max-width: 499px) {
+  .sbar.sbar-chat { display: flex; }
+  .sbar-slot:has(> .sbar-chat) { position: relative; }
+  .sbar-slot:has(> .sbar-chat) > .sbar-alert { inset: 0; width: auto; height: auto; z-index: auto; }
+  .sbar-slot.alerting:has(> .sbar-chat) > .sbar-alert { border-top: 1px solid var(--chrome-border); border-bottom: 0; }
 }
 
 @media (pointer: coarse) and (max-height: 499px) and (max-width: 700px) {

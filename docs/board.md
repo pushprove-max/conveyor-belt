@@ -586,15 +586,22 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
 - In Chat mode, the bottom status line replaces the terminal size and `xterm.js` readout. The left side shows the status
   dot and state word (`Done`, `Working`, `Waiting`, `Disconnected`, `Exited`, or `Ready`), the current note or
   relative age (with a live elapsed timer while the agent works), and a queued message count when follow-ups wait. The
-  right side shows the model (or CLI name) and effort, the permission mode chip, a context meter when usage data is
-  present (amber from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. For Claude
-  sessions, the context window comes from the newest `cache/model-catalog/*-cc.json` file under `CLAUDE_CONFIG_DIR` or
-  `~/.claude` on the session's machine (a model ending in `[1m]` keeps 1,000,000). For Codex sessions, it comes from
+  right side shows the model and effort, the permission mode chip, a context meter when usage data is present (amber
+  from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. For Claude sessions, the
+  model and effort are those of the newest answer, so a change with `/model` or `/effort` shows from the next answer
+  on. Before the first answer, for the other CLIs, and when none of the messages that Chat loads on opening is an
+  answer, the line shows the model and effort picked at the launch. A model with no effort shows alone, and with
+  neither value this part is hidden. For Claude sessions, the context window comes from the newest
+  `cache/model-catalog/*-cc.json` file under `CLAUDE_CONFIG_DIR` or `~/.claude` on the
+  session's machine (a model ending in `[1m]` keeps 1,000,000). For Codex sessions, it comes from
   `model_context_window` in the session log. When no window is known (including OpenCode sessions, or when the model
   list cannot be read or has no entry) or when the token count is above the window, the line shows only the token
-  count (for example, `246k tokens`) with no bar and no percentage. On screens
-  960 px wide or less, the permission mode chip and token totals hide. On screens 720 px wide or less, the effort and
-  sync chip also hide. The terminal passive resize note stays hidden in Chat mode.
+  count (for example, `246k tokens`) with no bar and no percentage. On screens 960 px wide or less, the permission
+  mode chip and token totals hide. On screens 720 px wide or less, the sync chip also hides, and the model and effort
+  are short (`claude-opus-5-6 · medium` shows as `Opus 5.6 · med`). The tooltip and the screen reader label keep the
+  full text. When the row is too narrow, the detail of the state gets shorter first, then the model name. The effort
+  always shows in full. An upright phone keeps this line when the screen is short. It hides while the phone keyboard is
+  open and on a phone on its side. The terminal passive resize note stays hidden in Chat mode.
 - Attach files with the paper clip button (**Attach a file**, or **Attach a photo or file** on phones), drag-and-drop
   onto the Chat pane, or clipboard image paste. Chat stages attachments as removable pills (with whole previews
   up to 96 px high for images and videos) and sends them through `/api/terms/<id>/chat/send`. Each picture path is
