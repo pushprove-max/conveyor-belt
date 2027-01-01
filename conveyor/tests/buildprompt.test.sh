@@ -428,6 +428,10 @@ t_rulefilesprompt() {
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"s-rf"}' \
     '{"type":"assistant","session_id":"s-rf","message":{"model":"m","usage":{"input_tokens":3,"cache_read_input_tokens":50,"cache_creation_input_tokens":7}}}' \
     '{"type":"result","session_id":"s-rf","is_error":false,"result":"done","usage":{"input_tokens":3,"output_tokens":1}}' > "$STUB/claude-usage"
+  # This repository's own Board state rules and the paths its pack maps to them, for the last lean check below.
+  mkdir -p "$R/.conveyor/rules" && cp "$SRC/../.conveyor/rules/board-state.md" "$R/.conveyor/rules/" \
+    && jq '.areas | with_entries(select(.value == ".conveyor/rules/board-state.md"))' "$SRC/../.conveyor/project.json" > "$T/$CASE/areas" \
+    || fail "this repository's Board state rules could not be read"
   # 1. Ordinary inclusion + deduplication + Claude append + hash invalidation on edit.
   fx_in 'CONVEYOR_CLAUDEAPPEND=1
     CARDCTL=$(ctl | jq -c ".buildPrompt = \"full\"")
@@ -476,7 +480,14 @@ t_rulefilesprompt() {
     jq ".areas = {\"area.txt\": \"docs/area.md\"}" "$PACK" > "$PACK.new" && mv "$PACK.new" "$PACK" || exit 25
     rules=$(cardrules "{\"number\":7,\"title\":\"area.txt\",\"body\":\"change\"}") || exit 26
     lean=$(leanprompt "$(cardprompt c7 "$hdr" "$rules" "private brief")" c7) || exit 27
-    [[ $lean == *"$want"$'"'"'\n\nConveyor card c7. '"'"'* ]] || exit 28'
+    [[ $lean == *"$want"$'"'"'\n\nConveyor card c7. '"'"'* ]] || exit 28
+    # Bug it catches (#4813): an issue that names board.js got a lean brief without the redraw and refresh rules of
+    # board-state.md, which ask for jsdom checks but have no word a keyword filter looked for.
+    want=$(printf "SSOT_BETA rule\n\n%s" "$(<"$MAIN/.conveyor/rules/board-state.md")")
+    jq --slurpfile a "$T/$CASE/areas" ".areas = \$a[0]" "$PACK" > "$PACK.new" && mv "$PACK.new" "$PACK" || exit 29
+    rules=$(cardrules "{\"number\":7,\"title\":\"Board\",\"body\":\"change .claude/dashboard/panels/board.js\"}") || exit 30
+    lean=$(leanprompt "$(cardprompt c7 "$hdr" "$rules" "private brief")" c7) || exit 31
+    [[ $lean == *"$want"$'"'"'\n\nConveyor card c7. '"'"'* ]] || { echo "the lean brief for board.js lacks a rule of board-state.md: $lean"; exit 32; }'
   [ "$RC" = 0 ] || fail "ruleFiles prompt/fallback/lean/hash check failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
