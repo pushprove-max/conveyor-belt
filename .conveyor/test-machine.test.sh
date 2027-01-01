@@ -76,15 +76,26 @@ echo 'ok - the tool links are made only when they point elsewhere'
 
 # Bug: each run upgraded the packages that were already there.
 packages=$(sed -n '/^packages=()/,/^fi$/p' "$ROOT/.conveyor/test-machine.sh")
-run_packages() { # <the package that is not there>
+run_packages() { # <the package that is not there> [coreutils source]
   : > "$T/log"
-  missing=$1 bash -euo pipefail -c 'dpkg-query() { [ "${!#}" != "$missing" ] && echo installed; }; apt() { echo "$*" >> "$T/log"; }; '"$packages"
+  missing=$1 utils_source_stub=${2-coreutils} bash -euo pipefail -c '
+    dpkg-query() {
+      if [[ $2 == *source:Package* ]]; then echo "$utils_source_stub"
+      elif [[ ${!#} != "$missing" ]]; then echo installed
+      fi
+    }
+    apt() { echo "$*" >> "$T/log"; }
+  '"$packages"
 }
 run_packages none
 [[ ! -s $T/log ]] || { cat "$T/log"; exit 1; }
 run_packages gawk
 [[ $(< "$T/log") == $'update -qq\ninstall -y -qq gawk' ]] || { cat "$T/log"; exit 1; }
 echo 'ok - only the packages that are not there are installed'
+
+# Ubuntu 26.04 refuses the GNU provider unless apt removes the essential uutils provider with it.
+run_packages coreutils-from-gnu coreutils-from
+[[ $(< "$T/log") == $'update -qq\ninstall -y -qq --allow-remove-essential coreutils-from-uutils- coreutils-from-gnu' ]] || { cat "$T/log"; exit 1; }
 
 # The checkout step, run in a small checkout that links the real engine, with python3's venv, its pip and npm stubbed.
 step=$(sed -n "/^venv='/,/^fi\$/p" "$ROOT/.conveyor/test-machine.sh")
