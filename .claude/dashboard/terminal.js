@@ -70,7 +70,7 @@
     },
   });
   const { loadTerms, invalidate, lock, syncPolling } = window.DASH_TERM_STATUS.watchTerms(
-    state, fetchJson, readTerms, (rows, askedAt) => termChrome.updateActivity(rows, askedAt), () => termChrome.syncNotice(),
+    state, fetchJson, readTerms, rows => termChrome.updateActivity(rows), () => termChrome.syncNotice(),
     id => termChrome.refreshSession(id),
     session => { if (termBrowser) termBrowser.onBrowserUrlChange(session); },
   );

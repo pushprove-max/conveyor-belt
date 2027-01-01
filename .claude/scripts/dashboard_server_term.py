@@ -673,9 +673,14 @@ class Terms:
             return self.json_reply(200, {'mode': state['mode'], 'enrolled': bool(state['enabled']), 'unlocked': False},
                                    {'Cache-Control': 'no-store'})
         try:
-            if urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('state') == ['1']:
-                return self.json_reply(200, {'mode': state['mode'], 'unlocked': True, **_term_state.term_status_read()},
-                                       _host_time_headers())
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+            if query.get('state') == ['1']:
+                fresh = query.get('fresh')
+                if fresh not in (None, ['1']):
+                    self._term_audit('term-status', user, result='refused', status=400, reason='bad-body')
+                    return self.reply(400, 'fresh must be 1', {'Cache-Control': 'no-store'})
+                rows = _term_state.term_status_read(fresh=fresh is not None)
+                return self.json_reply(200, {'mode': state['mode'], 'unlocked': True, **rows}, _host_time_headers())
             sessions = self.term_sessions()
             host_sessions, host_error = _term_host.term_host_status_sessions()
             ordered = _term_state.ordered_sessions(sessions + host_sessions)

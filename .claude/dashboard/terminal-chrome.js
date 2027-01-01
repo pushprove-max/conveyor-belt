@@ -31,7 +31,7 @@
     const session = ctx.state.sessions.find((s) => s.id === entry.id);
     const next = effectiveStatus(session, entry) === 'connected' ? status : null;
     if (sameProgramStatus(entry.programStatus, next) && !window.CT_TERM_STATUS.isNewDone(entry, session, next)) return;
-    window.CT_TERM_STATUS.stampProgramDone(entry, session, next, Date.now());
+    window.CT_TERM_STATUS.stampProgramDone(entry, session, next, Date.now(), ctx.state.pollSeq);
     if (next?.state !== 'blocked') entry.programWaitAt = '';
     else if (entry.programStatus?.state !== 'blocked') entry.programWaitAt = window.DASH_TERM_STATE.waitStamp(ctx.state);
     entry.programStatus = next;
@@ -162,7 +162,7 @@
     if (session) refreshMarkers(ctx, session, ctx.state.tabs.get(id));
   }
 
-  function updateActivity(ctx, rows, askedAt) {
+  function updateActivity(ctx, rows) {
     const { state } = ctx;
     const resolve = window.CT_TERM_STATUS.resolveSessionAgentStatus;
     const changed = [];
@@ -176,7 +176,7 @@
       const beforeDone = window.DASH_TERM_STATUS.doneTimes(session).join();
       const row = rows.get(session.id);
       // A build host that gave no answer keeps its row from before (keepRemoteSessions): that one was not asked for now.
-      window.CT_TERM_STATUS.settleProgramDone(entry, row, state.doneSec, Date.now(), row === session ? 0 : askedAt);
+      window.CT_TERM_STATUS.settleProgramDone(entry, row, state.doneSec, Date.now(), row === session ? 0 : state.pollSeq);
       window.CT_TERM_STATUS.settleHeldTurns(entry, row, state.hostAheadMs, Date.now());
       for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentDonePane', 'agentDoneSince', 'agentJustDone', 'agentMoreDone', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource', 'waitingSince', 'waitingBy', 'mode', 'model', 'effort', 'browserUrl']) {
         session[key] = row[key];
@@ -937,7 +937,7 @@
     };
     return {
       renderTabs: () => renderTabs(ctx),
-      updateActivity: (rows, askedAt) => updateActivity(ctx, rows, askedAt),
+      updateActivity: (rows) => updateActivity(ctx, rows),
       refreshSession: id => refreshSession(ctx, id),
       renderRail: () => renderRail(ctx),
       renderEmptyState: () => renderEmptyState(ctx),

@@ -235,9 +235,11 @@ def rename_session(handler, user, store):
     return handler.json_reply(200, {'sessionId': session_id, 'label': label}, {'Cache-Control': 'no-store'})
 
 
-def term_status_read():
+def term_status_read(fresh=False):
+    """The state of all sessions. fresh: read them now, never from the cache. /terminal asks for it after a report that the
+    program itself gave, so that the rows are never of the time before that report."""
     with _STATE_LOCK:
-        if time.monotonic() < _STATE_CACHE.get('expires', 0):
+        if not fresh and time.monotonic() < _STATE_CACHE.get('expires', 0):
             return _STATE_CACHE['response']
         deadline = time.monotonic() + 2
         try:

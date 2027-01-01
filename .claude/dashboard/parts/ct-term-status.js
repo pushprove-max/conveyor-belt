@@ -112,13 +112,17 @@
   // gave the end of the same turn. programDoneAt is then '', and the server's state and time hold. Else the turn gets its
   // own time, and the end that the server has by now (programDoneAfter) is of an earlier turn.
   // programInSplit: the session was split when the turn began or ended, so an end on the server can be another pane's.
-  function stampProgramDone(entry, session, next, nowMs) {
+  // pollSeq: the number of the last activity poll that was sent. Only a poll with a higher number was sent after the report.
+  // A clock cannot give that order: it can be corrected, and a browser rounds its times.
+  function stampProgramDone(entry, session, next, nowMs, pollSeq) {
     entry.programInSplit = session?.paneCount > 1 || (inTurn(entry.programStatus) && entry.programInSplit);
     if (!next) entry.programDoneAt = ''; // A new turn keeps it: the unread mark of the last one stays until the session is opened.
     else if (inTurn(next) && !inTurn(entry.programStatus)) entry.programPriorDoneAt = session?.agentDoneAt;
     else if (isNewDone(entry, session, next)) {
       const known = serverHasEnd(entry, session);
       entry.programDoneAt = known ? '' : new Date(nowMs).toISOString();
+      entry.programIdleDoneAt = ''; // The turn before can have the same time, and be idle.
+      entry.programDonePollSeq = pollSeq;
       entry.programDoneAfter = session?.agentDoneAt;
       // A hook can also give this turn to the server: settleHeldTurns() finds out before the turn gives an alert.
       entry.programHeld = !known && (session?.paneCount > 1 || session?.agentSource === 'hook');
@@ -169,16 +173,25 @@
     }
   }
 
+  // The address of an activity poll. While a reported turn can become idle by the server's row (settleProgramDone), the
+  // server must read the sessions after it gets the poll (fresh=1): the rows that it keeps can be from before the report.
+  function activityUrl(tabs) {
+    const waits = [...tabs.values()].some(e => e.programStatus?.state === 'done' && e.programDoneAt && !e.programInSplit
+      && e.programIdleDoneAt !== e.programDoneAt);
+    return '/api/terms?state=1' + (waits ? '&fresh=1' : '');
+  }
+
   // At each activity poll: whether a turn with its own time (programDoneAt) is idle by now. With one pane, the server's row
   // can say so first, as the report can come late. The same end as before then means that the hooks know of no new turn,
-  // if the row was asked for (askedAt) after the report: an answer that was on its way is of the time before the turn.
+  // if the poll (pollSeq) was sent after the report, as activityUrl() then asks for rows from after it: an answer that was
+  // on its way can be of the time before the turn.
   // But after a split (programInSplit) only a later end counts: the other pane can have closed and left an older one.
   // Else the time since the report decides, with the server's own limit (doneSec): a CLI without the hooks has no such
   // row, and in a split session the row can be of another pane. A turn that is idle when the session is split stays idle.
   // programDoneAt itself stays: it names the turn for the unread mark.
-  function settleProgramDone(entry, row, doneSec, nowMs, askedAt) {
+  function settleProgramDone(entry, row, doneSec, nowMs, pollSeq) {
     if (entry?.programStatus?.state !== 'done' || !entry.programDoneAt) return;
-    const sameEndCounts = !entry.programInSplit && askedAt >= Date.parse(entry.programDoneAt);
+    const sameEndCounts = !entry.programInSplit && pollSeq > entry.programDonePollSeq;
     const idle = (row.paneCount > 1 ? entry.programIdleDoneAt === entry.programDoneAt
       : row.agentState === 'idle' && hasLaterEnd(row, sameEndCounts ? '' : entry.programDoneAfter))
       || nowMs - Date.parse(entry.programDoneAt) > doneSec * 1000;
@@ -276,6 +289,7 @@
   }
 
   window.CT_TERM_STATUS = Object.freeze({
+    activityUrl,
     countWaitingSessions,
     sessionActivity,
     settleHeldTurns,

@@ -8549,7 +8549,7 @@ test('a finished turn alerts once, becomes Idle at a poll, and keeps its unread 
         return { ...jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] }),
           headers: new Map([['X-Host-Time', String(Date.now() + 3600_000)]]) };
       }
-      if (url === '/api/terms?state=1') return jsonResp({ doneSec: 60, sessions: sessions.map(s => ({ ...s })) });
+      if (url.startsWith('/api/terms?state=1')) return jsonResp({ doneSec: 60, sessions: sessions.map(s => ({ ...s })) });
       if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
       return jsonResp({});
     },
@@ -8714,7 +8714,7 @@ test('OSC 7501 working then done from a background session alerts once, also wit
         return { ...jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: structuredClone(sessions), targets: [], foremen: [] }),
           headers: new Map([['X-Host-Time', String(Date.now())]]) };
       }
-      if (url === '/api/terms?state=1') return jsonResp({ doneSec: 60, sessions: structuredClone(sessions) });
+      if (url.startsWith('/api/terms?state=1')) return jsonResp({ doneSec: 60, sessions: structuredClone(sessions) });
       if (url === '/api/terms/ticket') return jsonResp({ ticket: 't-1' });
       return jsonResp({});
     },

@@ -66,6 +66,24 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
             self.assertEqual(ds._TERM_HOST_SOCK_CACHE.get(TARGET), NEW_SOCK)
             self.assertNotIn(TARGET, ds._TERM_HOST_PROBE_BACKOFF)
 
+    def test_a_fresh_state_poll_gets_no_rows_from_the_cache(self):
+        # Bug: a poll sent after a new turn was answered from the cache with rows from before it, so /terminal took the old
+        # finish as proof that the turn was over. The clock stands still: no time has to go by for a row to be old.
+        with mock.patch.object(ds, '_STATE_CACHE', {}), \
+                mock.patch.object(ds, 'term_host_status_sessions', return_value=([], None)), \
+                mock.patch.object(ds._term_state, '_term_batch_state', side_effect=lambda *_args: ([], {})) as read, \
+                mock.patch.object(ds._term_state, 'time', wraps=time) as clock:
+            clock.monotonic.side_effect = lambda: 100.0
+            for query, reads in (('', 1), ('', 0), ('&fresh=1', 1), ('', 0)):
+                with self.subTest(query=query, reads=reads):
+                    read.reset_mock()
+                    self.assertEqual(dh.get('/api/terms?state=1' + query, self.jar).status, 200)
+                    self.assertEqual(read.call_count, reads)
+            # Bug: a wrong value that counts as none gives the rows from before the report again.
+            for query in ('&fresh=', '&fresh=0', '&fresh=1&fresh=1'):
+                with self.subTest(query=query):
+                    self.assertEqual(dh.get('/api/terms?state=1' + query, self.jar).status, 400)
+
     def test_both_session_reads_give_the_hosts_time(self):
         # Bug (#4733): /terminal stamped a wait it saw itself by the browser's clock, as no answer gave it the host's.
         local = fixture_dir(self.addCleanup, 'local.', 24)

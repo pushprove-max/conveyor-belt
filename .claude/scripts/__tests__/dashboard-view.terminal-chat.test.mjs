@@ -4381,6 +4381,9 @@ async function withReportedTurns(fields, run) {
   const origNow = Date.now;
   const clock = { ms: Date.parse('2026-12-29T12:00:00Z') };
   const rows = () => sessions.map(s => ({ ...s }));
+  // The server's cache, as in term_status_read(): keep() is another tab's poll.
+  const server = { kept: null, keep: () => { server.kept = rows(); } };
+  const serverRows = url => (!url.includes('&fresh=1') && server.kept) || rows();
   let poll;
   let page;
   Date.now = () => clock.ms;
@@ -4388,13 +4391,14 @@ async function withReportedTurns(fields, run) {
     page = await bootTerminalPage({
       width: 1280,
       fetchHandler: (url, opts) => {
-        if (url === '/api/terms?state=1') return jsonResp({ doneSec: 60, sessions: rows() });
+        if (url.startsWith('/api/terms?state=1')) return jsonResp({ doneSec: 60, sessions: serverRows(url) });
         return makeChatRouter({ sessions: rows() })(url, opts);
       },
       setup: (w) => {
         loadLinksHelper(w);
         installFakeTimers(w);
         w.Date.now = () => clock.ms;
+        w.performance.now = () => 1000; // a browser that rounds its times: none of them gives the order of two events
         w.document.hasFocus = () => true;
         w.setInterval = (fn, ms) => {
           if (ms === 5000) poll = fn;
@@ -4414,7 +4418,7 @@ async function withReportedTurns(fields, run) {
     await settle();
     const text = sel => doc.querySelector(sel).textContent;
     await run({
-      session: sessions[0], clock, open, poll: () => poll(),
+      session: sessions[0], clock, server, open, poll: () => poll(),
       emit: (state, more) => adapters[0].emitProgramStatus({ state, ...more }),
       rail: () => text('.sitem[data-session-id="ct-late"] .sitem-state'),
       unread: () => Boolean(doc.querySelector('.sitem[data-session-id="ct-late"] .unread-pip')),
@@ -4458,22 +4462,56 @@ test('late working and done reports in a single pane go back to Idle at a poll w
     assert.equal(t.rail(), 'Idle', 'after the next poll');
   }));
 
-// Bug it catches: the answer to a poll that was sent before a new turn still had the finish of the turn before it, and it
-// made the new turn Idle before its minute was over.
-test('a new turn in a single pane stays finished when the answer of an earlier poll comes after it', () =>
+// Bug it catches: with the browser's rounded times, a new turn can have the same time as a late report that is Idle
+// already, and it was then Idle from its start.
+test('a new turn shows as finished when its time is that of a late report that is Idle', () =>
   withReportedTurns({ agentState: 'idle', agentDoneAt: '2026-12-29T11:50:00Z' }, async (t) => {
     await t.poll();
-    const answer = t.poll(); // The server's rows are read at this call, and the page gets them at the await.
-    t.clock.ms += 1000;
     t.emit('working');
     t.emit('done');
-    await answer;
-    assert.equal(t.rail(), 'Finished turn', 'after the earlier answer');
-    Object.assign(t.session, { agentState: 'done', agentDoneAt: '2026-12-29T12:00:01Z' });
-    t.clock.ms += 5000;
     await t.poll();
-    assert.equal(t.rail(), 'Finished turn', 'after the next poll');
+    assert.equal(t.rail(), 'Idle', 'the late report');
+    t.emit('working');
+    t.emit('done');
+    assert.equal(t.rail(), 'Finished turn', 'the new turn');
   }));
+
+// Bug it catches: a poll sent after a new turn got the rows that the server kept from before it (another tab had asked), and
+// their old finish made the new turn Idle before its minute was over. With times by the browser's clock, a correction of
+// that clock after the turn (moveMs) did the same, and so did times that it rounds to the same value (moveMs 0).
+for (const moveMs of [0, 2000]) {
+  test(`a new turn in a single pane stays finished when the server has rows from before it, clock +${moveMs} ms`, () =>
+    withReportedTurns({ agentState: 'idle', agentDoneAt: '2026-12-29T11:50:00Z' }, async (t) => {
+      await t.poll();
+      t.server.keep();
+      t.emit('working');
+      t.emit('done');
+      Object.assign(t.session, { agentState: 'done', agentDoneAt: '2026-12-29T12:00:00Z' });
+      t.clock.ms += moveMs;
+      await t.poll();
+      assert.equal(t.rail(), 'Finished turn', 'after the poll');
+    }));
+}
+
+// Bug it catches: the answer to a poll that was sent before a new turn still had the finish of the turn before it, and it
+// made the new turn Idle before its minute was over. With the browser's rounded times, the poll and the report can have
+// the same time (moveMs 0), and the poll then counted as the later one.
+for (const moveMs of [0, 1000]) {
+  test(`a new turn in a single pane stays finished when the answer of an earlier poll comes after it, clock +${moveMs} ms`, () =>
+    withReportedTurns({ agentState: 'idle', agentDoneAt: '2026-12-29T11:50:00Z' }, async (t) => {
+      await t.poll();
+      const answer = t.poll(); // The server's rows are read at this call, and the page gets them at the await.
+      t.clock.ms += moveMs;
+      t.emit('working');
+      t.emit('done');
+      await answer;
+      assert.equal(t.rail(), 'Finished turn', 'after the earlier answer');
+      Object.assign(t.session, { agentState: 'done', agentDoneAt: '2026-12-29T12:00:01Z' });
+      t.clock.ms += 5000;
+      await t.poll();
+      assert.equal(t.rail(), 'Finished turn', 'after the next poll');
+    }));
+}
 
 // Bug it catches: the page dropped a second "done" in a row, so the turn of the other pane got no "Finished turn" and no
 // unread mark. With a title of its own it was stored, but it kept the finish time of the turn before it.
