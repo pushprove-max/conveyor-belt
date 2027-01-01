@@ -132,7 +132,7 @@ _pa_backfill_tracker() { # <job_id> <spec_json>
 
 _pa_redact() { # <text>: masks the job's token, and writes the home folder as ~
   local s=${1:-} h=${HOME:-} o='' p
-  # What stands before and after a path in a text. A name can hold any other character (/home/me+work, /mnt/home/me).
+  # What stands before and after a path in a text. A name can hold any other character (/srv/example+work, /mnt/srv/example).
   local before='([[:space:]"'\''`([{<=:,;]|://)$' after='^(/|[]"'\''`)}>,;:.!?]*([[:space:]]|$))'
   if [ -n "${PA_TOKEN:-}" ]; then
     s=${s//"$PA_TOKEN"/[redacted]}

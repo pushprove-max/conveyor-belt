@@ -82,7 +82,7 @@ test('pure rules: detectActiveTrigger, file/skill insertion, keyboard inset, and
     assert.deepEqual({ ...P.detectActiveTrigger('/rev', 4) }, {
       kind: 'command', triggerChar: '/', start: 0, end: 4, query: 'rev',
     });
-    assert.equal(P.detectActiveTrigger('a@b.com', 7), null);
+    assert.equal(P.detectActiveTrigger('a@example.com', 13), null);
     assert.equal(P.formatFileInsertion('src/view.js'), '`src/view.js`');
     assert.equal(P.formatFileInsertion('src/`bad`\n.js'), '`src/bad.js`');
     assert.equal(
