@@ -25,6 +25,22 @@ t_splitfolderoverlap() {
     fail "missed a folder shared with a dependency: $(st 'select(.step == "split")')"
 }
 
+# The judge has no tools, and got the rule on core paths without the list of them: it could not tell that
+# conveyor/lib/session.sh is core and the Board file beside it is not. The pack has no Spine, as the rule needs none.
+t_splitcorepaths() {
+  local CONVEYOR_SPLIT_CMD want
+  slices shadow "$SPLIT2" "[$(big 7 | jq -c '.body |= sub("src/app.sh"; "`conveyor/lib/session.sh` and `.claude/dashboard/parts/heals-sheet.js`")')]"
+  mkdir -p "$R/rules" && printf '# State\n\nCore: yes\n' > "$R/rules/state.md" && printf '# Board\n' > "$R/rules/board.md" || fail "area rule files"
+  mkdir -p "$R/conveyor/lib" "$R/.claude/dashboard/parts" && echo 'engine text' > "$R/conveyor/lib/session.sh" &&
+    echo 'board text' > "$R/.claude/dashboard/parts/heals-sheet.js" &&
+    git -C "$R" add -f conveyor/lib .claude/dashboard && git -C "$R" commit -qm named || fail "the files the issue names"
+  tune '.pipelineFiles = ["conveyor/lib/"] | .areas = {"lib/state/*": "rules/state.md", ".claude/dashboard/*": "rules/board.md"}'
+  fx_in 'splitcheck c1-7 7'
+  want=$'The core paths of this project, each with what makes it core:\nconveyor/lib/  pipelineFiles\nlib/state/*  rules/state.md\n\n# The issue: #7 '
+  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] && [[ $(<"$STUB/prompt") == *'- Tests a change needs: '*"$want"*'board text'*'engine text'* ]] ||
+    fail "the judge's prompt does not list just the core paths after the rule: $(head -c 6000 "$STUB/prompt")"
+}
+
 # A failed call counted as a completed check and suppressed the next card's call.
 splitafterfailure() {
   local CONVEYOR_SPLIT_CMD

@@ -178,7 +178,9 @@ splitcall() { # <the control record> <prompt>
   ans=$(cat "$d/answer" 2>/dev/null); rm -rf "$d"
   [ "$rc" = 0 ] && [ -z "$s" ] || { ans="the judge call failed (${s:-exit $rc; 124 is the ${SPLIT_TIMEOUT}s timeout})"; return 1; }
 }
-# The judge's prompt: SPLITASK (with the pack's split.partFiles), the rule on the tests a change needs (testneed(), lib/paths.sh), the issue with the owner's decisions as the brief has
+# The judge's prompt: SPLITASK (with the pack's split.partFiles), the rule on the tests a change needs (testneed(), lib/paths.sh), the
+# core paths that rule speaks of (spinecoreshow(), lib/spine.sh: the judge has no tools to read the pack or an area rule
+# file; when they cannot be read, it prints why in place of the prompt and fails), the issue with the owner's decisions as the brief has
 # them (the answers kept by `retry` and the owner's comments on it, which splitread() reads: saidbody(), lib/lane.sh,
 # and the decisions kept for it, decidedpart(), lib/decision.sh), its Done-when items and the files it names, as main
 # has them. Fails, with a line, when those decisions cannot be read: bug: the judge never saw the owner's decision, so
@@ -186,12 +188,13 @@ splitcall() { # <the control record> <prompt>
 # substitution, never as arguments: the process list shows arguments to other local accounts, and a private issue's
 # decisions are not theirs to read.
 splitprompt() { # <issue json> <size json> <force> <split.doneWhen> [<fullcmds json>]
-  local f n=0 t p pf i d parent need fc=${5:-}
+  local f n=0 t p pf i d parent need core fc=${5:-}
   parent=$(jq -r .number <<<"$1") && i=$(saidbody "$parent" "$1" "${who:-}") && d=$(decidedpart "$1") && need=$(testneed) || return 1
+  core=$(spinecoreshow) || { printf '%s' "the core paths (the project pack's pipelineFiles or areas) could not be read for the judge"; return 1; }
   packget split.partFiles pf || pf=split.partFiles
   [ -n "$fc" ] || fc=$(fullsuitecmds) || return 1
   p=${SPLITASK//'<partFiles>'/$pf}
-  p=${p//'<doneWhen>'/$4}$'\n\n'"- $need"$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") --argjson fullcmds "$fc" "$DWFULLSUITE"'($s | fromjson) as $s
+  p=${p//'<doneWhen>'/$4}$'\n\n'"- $need"$'\n\nThe core paths of this project, each with what makes it core:\n'"$core"$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") --argjson fullcmds "$fc" "$DWFULLSUITE"'($s | fromjson) as $s
     | ($s.doneWhen | dwfullsuite) as $owned
     | "# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\($d)\n\n# Its Done-when items\n"
     + ($s.doneWhen | to_entries | map("D\(.key + 1): \(.value)" + (if IN($owned[]; .key + 1) then " [Conveyor-owned: verified by Conveyor'\''s Test and Push-check stages; do not copy into any slice'\''s doneWhen or cover as a standalone slice]" else "" end)) | join("\n") | if . == "" then "(none)" else . end)' <<<"$i")
@@ -279,7 +282,10 @@ splitverdict() { # <size json> <owned json> <fullcmds json> <split.doneWhen> <re
 # (including no JSON object). Sets the caller's v, model and use (summed across both calls when asked twice).
 splitask() { # <control json> <issue json> <size json> <force> <owned json> <fullcmds json> <split.doneWhen>
   local p p2 v1 m1 u1
-  if ! p=$(splitprompt "$2" "$3" "$4" "$7" "$6"); then v='{"verdict":"failed","why":"the owner'"'"'s decisions on the issue could not be read for the judge"}'; return 0; fi
+  if ! p=$(splitprompt "$2" "$3" "$4" "$7" "$6"); then
+    [ -n "$p" ] || p="the owner's decisions on the issue could not be read for the judge"
+    v=$(jq -cn --arg r "$p" '{verdict: "failed", why: $r}'); return 0
+  fi
   if ! splitcall "$1" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}'); return 0; fi
   splitverdict "$3" "$5" "$6" "$7" false
   [ "$(jq -r .verdict <<<"$v")" = invalid ] || return 0
