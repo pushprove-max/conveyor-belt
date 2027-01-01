@@ -13,9 +13,13 @@
 12. A hold the owner took off (Board or `control release`) is their release, not a fault: never hold it again unless ordered, nor report it as a plugin problem.
 13. A `## What to build` section needs a `## Design` section that settles what it leaves open.
    When you ask about a change to the engine, a CLI setting or a model, say what it adds to each run: calls, tokens and time.
-   Before release, check other work on the same part of each file. Use `Depends on: #N` only for a clear overlap.
-For different parts, write `Beside: #N <reason>`. Waiting for work in the same area costs more time than it saves.
-For a card without an issue, use its card ID in place of `#N` in either line.
+   Before release, check other work on the same part of each file. Write `Depends on: #N` only if the card
+   needs the result of #N (a page needs a route #N adds) or both clearly rewrite the same lines or the same function.
+   A shared file, test file, panel, area or folder alone is no reason to wait. For different parts, write
+   `Beside: #N <reason>` on its own line, say what each changes in the file and start both. In either line,
+   use the card ID for a card without an issue. If one fixes a fault the other could repeat in new code,
+   explain how to avoid it in the other issue and start both. At landing Conveyor merges edits to different
+   lines without another review. If both changed the same lines, it fits the second card to land and reviews it once more.
 14. Lead each message to the owner with the outcome.
 15. A turn's last message stands alone: the outcome, its effect, any decision asked. 14-15 skip a wake's "Idle".
 16. Copy a link (issue, PR, commit) from a command's output, never build it.

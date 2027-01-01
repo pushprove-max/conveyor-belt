@@ -608,9 +608,10 @@ seconds again:
   @<login>)`. The issues that one read finds share one wake, and the watcher names each issue in one wake only. The
   Foreman asks you about them, and `conveyor.sh control release <issue>` lets the loop build the ones you say yes to.
   Before the Foreman or a lane releases an issue, Conveyor checks for work on the same files. It checks running
-  cards, open issues that are neither held nor landed, and the other issues in the same command. For work on the
-  same part of a file, put `Depends on: #N` in the issue that must wait. For different parts, give the reason
-  on its own line in the issue you release, for example `Beside: #12 One change adds a test and the other edits setup.`
+  cards, open issues that are neither held nor landed, and the other issues in the same command.
+  Write `Depends on: #N` only if the card needs the result of #N or both cards clearly rewrite the same lines
+  or the same function. For different parts of one file, say what each card changes on a line of its own
+  and start both, for example `Beside: #12 One change adds a test and the other edits setup.`
   If the running card has no issue, replace `#N` with its card ID in either line.
   If the issue has closed, Conveyor names the card and issue and compares only the worktree changes.
   Check the closed issue for files the card has yet to edit.

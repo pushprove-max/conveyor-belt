@@ -395,7 +395,7 @@ shows the host name, **remote** or **local**.
   text in the browser, hold `Shift` on Linux or Windows, or `Option` on macOS. The terminal ignores links with
   `javascript:`, `data:` or other schemes.
 
-### Virtual Browser and Snap & Annotate
+### Virtual Browser, Snapshot and Annotate
 
 Each terminal session can open a live **Virtual Browser** dock next to Terminal or Chat (or full-pane in **Split**
 mode and narrow windows). Opening the dock in an existing local session with no browser reservation yet reserves one
@@ -403,18 +403,19 @@ for that session and starts the browser service if it is not running. On a remot
 runs on that build host over an isolated `ssh -T` relay that never shares the terminal poll connection and never falls
 back to a local browser. If the relay drops or the Board restarts, the relay reconnects without closing remote Chromium.
 
-- **Browser / Hide / Maximize / ← Terminal:** Toggle the per-terminal browser dock without stealing focus from your
-  terminal or chat input. On wide desktop windows, drag the divider to resize the dock. In **Split** mode or narrow
-  windows, select **← Terminal** to return to the terminal pane. Hiding the browser or switching to another terminal tab
-  pauses the live JPEG screencast.
+- Select **Browser** to open the dock. On a wide screen, drag the divider to resize it. Select **Full size**
+  to fill the pane or **Restore size** to return to the dock. **Back to the terminal** and **Hide the browser**
+  both hide the dock. Hiding the dock or switching terminal tabs pauses the live view.
+  The status bar shows connection problems and agent actions. It disappears when the browser is ready.
 - **Navigation and tabs:** Use **Back**, **Forward**, **Reload**, and the URL field to browse any `http:` or `https:`
   address, including `localhost` and private network addresses. An address you enter while the dock is disconnected
   opens after it connects. If the connection is refused or closes with a code other than 1012, the status line shows
   `Could not connect to the browser.` with the reason when given, and the next address submit or **Reload** tries
   again. Loopback addresses show a **LOCAL** pill on local
   sessions and an **SSH · LOCAL** pill on remote build-host sessions. The tab strip follows `window.open()` popup
-  windows (such as OAuth sign-in) and returns to the opener tab when the popup closes. Select **+** to open a tab or
-  **×** to close one.
+  windows (such as OAuth sign-in) and returns to the opener tab when the popup closes. Use **New tab** or **Close tab**.
+  A lock marks an HTTPS address. On a small phone, **Reload** sits inside the address field and **Forward**
+  appears only when you can go forward.
 - **Links and polite auto-open:** On a local session, `http:` and `localhost` links clicked in Terminal or Chat open in
   the Virtual Browser. Board pages and session files continue to open in the page panel. On a wide single-pane desktop
   window, the dock opens once automatically when the agent navigates for the first time and you have been idle, without
@@ -432,19 +433,22 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   `Ctrl+Shift+Esc` to move focus out of the browser dock. JavaScript `alert`, `confirm`, and `prompt` dialogs show
   an inline bar with **Cancel** and **OK**. Main-frame HTTP 401 sign-in challenges show an inline bar with **Cancel**
   and **Sign in**. Native `<select>`, date, time, and color inputs open a native picker overlay at the clicked field.
-- **Menu (`⋯`):** Shows the session's `Profile` slot, the **Open automatically** toggle, **Clear browsing data**,
+- **Browser menu** (⋯) shows **Profile**, **Picture format**, **Open automatically**, the viewport switch, **Clear browsing data**,
   **Close browser** (frees browser memory while keeping the profile), and **Install browser** when Chromium is absent.
-- **Snap & Annotate:** Select **Snap** to capture the current page as a PNG and upload it with
+- On a desktop, **Snapshot**, **Annotate** and **Downloads** sit beside the address. **Downloads** shows the
+  file count. Select **Snapshot** to capture the current page as a PNG and upload it with
   `POST /api/terms/<id>/upload`. Select **Annotate** to freeze the frame and draw with **Box**, **Arrow**, **Pen**, or
-  numbered **Pin** markers with editable notes. Pick a color swatch, or use **Undo**, **Clear**, and **Cancel**. Select
-  **Attach to Chat** to add the screenshot thumbnail, page URL, and pin notes to the Chat draft without sending it, or
-  **Insert in Terminal** to insert the saved file path.
+  **Numbered pin**. You can add a note to each pin. The tools replace the address row. Select **Undo** to
+  remove the last mark or **Cancel** to leave the drawing. On a narrow screen, open **More annotation tools**
+  to pick a color, **Clear** the drawing or **Insert in Terminal** to paste the saved file path.
+  **Chat** adds the screenshot, page URL and pin notes to the Chat draft without sending it. After you cancel,
+  add the screenshot to Chat or insert the path, you can tap links and swipe to scroll the page again.
 - **Mobile and tablet controls:** On phones and narrow windows, the mobile header switcher shows **Term | Chat | Browser**
   (**Term | Browser** on plain shells) without closing the terminal connection. Touch tap, swipe scroll with momentum,
-  and local two-finger pinch zoom work on the canvas without resizing the desktop page. Use the **Fit** / **Responsive**
-  pill (also in **⋯**) to switch between scaled view and mobile reflow; phones and slow connections automatically request
-  lower JPEG quality and smaller frames. The bottom bar offers **Keyboard** (opens the soft keyboard and IME input without
-  resizing the remote page), **Snap**, **Annotate**, **Paste**, and **Downloads**. When an agent opens a page while the
+  and local two-finger pinch zoom work on the canvas without resizing the desktop page. In the address field,
+  select the screen icon for **Phone layout** or the phone icon for **Desktop layout**. Phones and slow connections
+  request smaller JPEG frames. The bottom bar has **Keyboard** (opens the soft keyboard without resizing the page),
+  **Paste**, **Snapshot**, **Annotate** and **Downloads**. When an agent opens a page while the
   browser is hidden on a phone, narrow window, or split pane, a chip shows **Agent opened** with **Open Browser**.
 - **Downloads and file uploads:** Completed downloads appear in the **Downloads** drawer with **Save to device**
   (streams binary files as attachments through `GET /api/terms/<id>/browser/download/<dlId>` on local and remote SSH
@@ -956,6 +960,10 @@ The browser manager runs in the lifetime of `conveyor-term`, so it survives Boar
 exits. Terminal creation never starts a browser binary. A terminal gets its endpoint even when no supported browser is
 installed; the browser starts lazily on the first HTTP request to that endpoint. Browsers use persistent per-repo
 profile slots across restarts, and they stay open while idle until you close them or all panes of the terminal end.
+
+The Foreman with shell access and the Fast and Research lanes use the session's Virtual Browser by default.
+You can watch them open, read or test a page in the Browser dock. To use another browser, name it in your request.
+If `cb-browser` fails, the session reports the error before it switches browsers.
 
 Run `cb-browser` inside `/terminal` to drive the session's browser:
 

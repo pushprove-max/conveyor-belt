@@ -334,8 +334,7 @@
       b.annotating = true;
       b.annotItems = [];
       b.annotPinSeq = 0;
-      b.annotBar.hidden = false;
-      b.annotSvg.hidden = false;
+      b.setAnnotHidden(false);
       if (typeof actions.syncStreamState === 'function') actions.syncStreamState(entry);
       renderOverlay(b);
     }
@@ -344,8 +343,7 @@
       b.annotating = false;
       b.annotDraft = null;
       b.annotItems = [];
-      b.annotBar.hidden = true;
-      b.annotSvg.hidden = true;
+      b.setAnnotHidden(true);
       if (b.pinTray) { b.pinTray.hidden = true; b.pinTray.textContent = ''; }
       if (b.annotSvg) b.annotSvg.textContent = '';
       if (typeof actions.syncStreamState === 'function') actions.syncStreamState(entry);

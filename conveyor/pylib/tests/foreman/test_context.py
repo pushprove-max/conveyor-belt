@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from pylib.foreman import common, context
+from pylib.foreman import common, context, start
 
 # The checkout this test runs from: pylib/tests/foreman/ is three folders under conveyor/.
 CHECKOUT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(
@@ -37,6 +37,35 @@ class ManualLine(unittest.TestCase):
     def test_main_repair(self):
         # Without filing instructions a Foreman can leave the repair waiting for a slot.
         self.assertIn("start the title with 'Fix tests on main'", context.context_head())
+
+    def test_session_browser_default(self):
+        """A missing default sends pages to a browser the owner cannot see in the dock."""
+        default = "Virtual Browser by default"
+        with mock.patch.dict(os.environ, {"CONVEYOR_CARD": ""}), \
+                mock.patch.multiple(context.run, SID="", VALS=[{"source": "compact"}]), \
+                mock.patch.object(context.run, "say") as say, mock.patch.object(start, "title", return_value=""), \
+                mock.patch.object(common, "foreman") as foreman, \
+                mock.patch.object(common, "worktree_protocol_allow", return_value="never"), \
+                mock.patch.object(context, "launcher", return_value=""), \
+                mock.patch.object(context, "_subagent_warning", return_value=""), \
+                mock.patch.object(context, "context_mid", return_value="\n"), mock.patch.object(context, "live", return_value=[]):
+            for url, pane, path, expected in (
+                    ("http://127.0.0.1:9000", "", self.t, True),
+                    ("", "%1", CHECKOUT + "/bin", True),
+                    ("", "%1", self.t, False),
+                    ("", "", CHECKOUT + "/bin", False)):
+                os.environ.update(CB_BROWSER_URL=url, TMUX_PANE=pane, PATH=path)
+                for role in ("Foreman", "Fast lane"):
+                    with self.subTest(role=role, url=url, pane=pane, path=path):
+                        foreman.return_value = role == "Foreman"
+                        say.reset_mock()
+                        self.assertEqual(start.start(), 0)
+                        say.assert_called_once()
+                        text = say.call_args.args[0]["hookSpecificOutput"]["additionalContext"]
+                        self.assertIn("# " + role, text)
+                        self.assertEqual(default in text, expected)
+                if expected:
+                    self.assertNotIn(default, context.terminal_text("")["start"])
 
     def test_each_cli_gets_blocked_cards_first(self):
         """Bug: a Foreman on one CLI never learned of its first look, so each blocked card waited 10 minutes for it."""

@@ -13,9 +13,7 @@ Run from the main checkout this session runs in. The arguments given were: `$ARG
   that says the Board is not running and is started when there is one, and with the line on the prompt cache time when there is one. From now on work by the rest of its output, your rules and
   saved state as the Foreman. When it fails, show its message and stop.
 
-When you file several issues at once, read them beside each other and beside the cards on the belt (picked and not
-landed, closed or blocked) before you file them. Where two clearly change the same part of the same file, for example
-both naming one function, one test file or one panel, write a `Depends on: #N` line into the later one's body yourself,
-naming the earlier issue or the card's issue. Sharing an area, a folder or README.md is not enough. The engine makes
-the same check before it picks an issue, but a line you write saves that call and keeps the clash from being built at
-all.
+Before filing, compare the issues with each other and active cards and write `Depends on: #N` in the later
+issue only if it needs the result of #N or both clearly rewrite the same lines or the same function.
+For different parts of one file, even a test file or panel, write `Beside: #N <what each card changes>`
+and start both.

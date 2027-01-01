@@ -70,26 +70,24 @@
     return base;
   }
 
-  function mkBtn(text, cls, title) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = cls || 'browser-btn';
-    b.textContent = text;
-    if (title) { b.title = title; b.setAttribute('aria-label', title); }
-    return b;
-  }
-
   function createTermBrowser(deps) {
     const { els, state, actions } = deps;
     const inputApi = window.DASH_TERM_BROWSER_INPUT;
     const annotApi = window.DASH_TERM_BROWSER_ANNOT;
     const touchApi = window.DASH_TERM_BROWSER_TOUCH;
+    const { mkBtn, icon, iconBtn, setIcon } = touchApi;
     const annot = annotApi ? annotApi.createAnnotController({
       state,
       actions: {
         showNotice: actions.showNotice,
         renderChatComposer: actions.renderChatComposer,
-        syncStreamState,
+        syncStreamState(entry) {
+          const b = entry.browser;
+          b.bar.hidden = b.annotating;
+          b.btnAnnot.classList.toggle('browser-btn-on', b.annotating);
+          b.menuPop.hidden = true;
+          syncStreamState(entry);
+        },
       },
     }) : null;
     let lastUserActivityAt = 0;
@@ -165,7 +163,8 @@
       b.root.classList.toggle('is-fullpane', nowFullPane);
       b.root.hidden = !b.open;
       b.resizer.hidden = !b.open || fullPane;
-      b.btnMax.textContent = b.maximized ? 'Restore' : 'Maximize';
+      setIcon(b.btnMax, b.maximized ? 'min' : 'max', b.maximized ? 'Restore size' : 'Full size');
+      touchApi.layoutControls(b);
       b.btnMax.setAttribute('aria-pressed', String(b.maximized));
       syncStreamState(entry);
       if (b.annotating && annot && typeof annot.syncOverlayBox === 'function') annot.syncOverlayBox(b);
@@ -189,10 +188,9 @@
         tab.setAttribute('role', 'tab');
         tab.setAttribute('aria-selected', String(t.targetId === b.activeTargetId));
         tab.dataset.targetId = t.targetId;
-        const label = document.createElement('span');
-        label.className = 'browser-tab-title';
+        const label = mkBtn('', 'browser-tab-title');
         label.textContent = t.title || hostLabel(t.url) || 'New tab';
-        const closeBtn = mkBtn('×', 'browser-tab-close', 'Close tab');
+        const closeBtn = iconBtn('stop', `Close tab ${label.textContent}`, 'browser-tab-close');
         closeBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
           send(b, { type: 'nav', action: 'closeTab', targetId: t.targetId });
@@ -212,8 +210,9 @@
       if (isRemote) b.localPill.title = 'Loopback on remote build host';
       else b.localPill.removeAttribute('title');
       b.localPill.hidden = !isLocalUrl(b.activeUrl);
-      b.btnBack.disabled = !b.connected;
-      b.btnForward.disabled = !b.connected;
+      b.lock.toggleAttribute('hidden', !/^https:\/\//i.test(b.activeUrl));
+      b.btnBack.disabled = !b.connected || !active?.canBack;
+      b.btnForward.disabled = !b.connected || !active?.canForward;
       b.btnReload.disabled = false;
     }
 
@@ -227,10 +226,12 @@
     }
 
     function setStatus(b, text, profileLabel) {
-      if (b.statusText) b.statusText.textContent = text;
+      window.clearTimeout(b.agentTimer);
+      b.statusStrip.hidden = text === 'Ready';
+      b.statusText.textContent = text;
+      b.statusText.title = text;
       if (profileLabel) {
         b.profileLabel = profileLabel;
-        if (b.profilePill) b.profilePill.textContent = profileLabel;
         if (b.menuProfile) b.menuProfile.textContent = profileLabel;
       }
     }
@@ -321,6 +322,7 @@
         flushPendingOpenUrl(b);
       } else if (msg.type === 'agentAction') {
         setStatus(b, `Agent driving · ${msg.action || 'action'}${msg.url ? ` ${hostLabel(msg.url)}` : ''}`, b.profileLabel);
+        b.agentTimer = window.setTimeout(() => setStatus(b, 'Ready'), 3000);
         if (typeof msg.x === 'number' && typeof msg.y === 'number' && b.renderer) {
           b.renderer.showAgentCursor(msg.x, msg.y, msg.action === 'click');
         }
@@ -353,6 +355,7 @@
         const remoteErr = msg.reason === 'missing-engine' || msg.reason === 'missing-python';
         if (b.missingTitle) b.missingTitle.textContent = remoteErr ? 'Remote browser unavailable' : 'Browser not installed';
         if (b.btnMenuInstall) b.btnMenuInstall.hidden = remoteErr;
+        setStatus(b, b.missingTitle.textContent);
         b.missingHint.textContent = msg.hint || msg.error || 'Chromium is not installed on this host.';
         b.missingEl.hidden = false;
       } else if (msg.type === 'snap') {
@@ -403,6 +406,7 @@
         return true;
       }
       clearBrowserReconnectTimer(b);
+      setStatus(b, 'Connecting…');
       const seq = (b.connectSeq += 1);
       let ticketData;
       try {
@@ -558,20 +562,21 @@
       const tabList = document.createElement('div');
       tabList.className = 'browser-tab-list';
       tabList.setAttribute('role', 'tablist');
-      const btnNewTab = mkBtn('+', 'browser-tab-add', 'New tab');
+      const btnNewTab = iconBtn('plus', 'New tab', 'browser-tab-add');
       const tabsRight = document.createElement('div');
       tabsRight.className = 'browser-tabs-right';
-      const btnToTerm = mkBtn('← Terminal', 'browser-btn', 'Return to terminal');
-      const btnMax = mkBtn('Maximize', 'browser-btn', 'Maximize browser pane');
-      const btnHide = mkBtn('Hide', 'browser-btn', 'Hide browser');
+      const btnToTerm = iconBtn('term', 'Back to the terminal');
+      const btnMax = iconBtn('max', 'Full size');
+      const btnHide = iconBtn('hide', 'Hide the browser');
       tabsRight.append(btnToTerm, btnMax, btnHide);
       tabsRow.append(tabList, btnNewTab, tabsRight);
 
       const bar = document.createElement('div');
       bar.className = 'browser-bar';
-      const btnBack = mkBtn('Back', 'browser-btn', 'Back');
-      const btnForward = mkBtn('Forward', 'browser-btn', 'Forward');
-      const btnReload = mkBtn('Reload', 'browser-btn', 'Reload');
+      const btnBack = iconBtn('back', 'Back');
+      const btnForward = iconBtn('fwd', 'Forward', 'browser-forward');
+      btnBack.disabled = btnForward.disabled = true;
+      const btnReload = iconBtn('reload', 'Reload');
       const urlForm = document.createElement('form');
       urlForm.className = 'browser-url-form';
       const localPill = document.createElement('span');
@@ -582,12 +587,12 @@
       urlInput.type = 'text';
       urlInput.className = 'browser-url-input';
       urlInput.placeholder = 'http://localhost:5173/';
-      urlInput.setAttribute('aria-label', 'Browser URL');
-      urlForm.append(localPill, urlInput);
-      const btnSnap = mkBtn('Snap', 'browser-btn', 'Snap screenshot');
-      const btnAnnot = mkBtn('Annotate', 'browser-btn', 'Annotate screenshot');
-      const btnMenu = mkBtn('⋯', 'browser-btn', 'Browser menu');
-      bar.append(btnBack, btnForward, btnReload, urlForm, btnSnap, btnAnnot, btnMenu);
+      urlInput.setAttribute('aria-label', 'Address');
+      const lock = icon('lock');
+      lock.toggleAttribute('hidden', true);
+      urlForm.append(lock, localPill, urlInput);
+      const btnMenu = iconBtn('more', 'Browser menu');
+      bar.append(btnBack, btnForward, btnReload, urlForm, btnMenu);
 
       const statusStrip = document.createElement('div');
       statusStrip.className = 'browser-strip browser-strip-info';
@@ -595,16 +600,8 @@
       sDot.className = 'browser-strip-dot';
       const statusText = document.createElement('span');
       statusText.textContent = 'Idle · click or navigate to start';
-      const sRight = document.createElement('div');
-      sRight.className = 'browser-strip-right';
-      const profilePill = document.createElement('span');
-      profilePill.className = 'browser-pill browser-pill-done';
-      profilePill.textContent = 'Profile 1';
-      const codecLabel = document.createElement('span');
-      codecLabel.className = 'browser-muted browser-mono';
-      codecLabel.textContent = 'JPEG';
-      sRight.append(profilePill, codecLabel);
-      statusStrip.append(sDot, statusText, sRight);
+      statusStrip.setAttribute('role', 'status');
+      statusStrip.append(sDot, statusText);
 
       const dialogBar = document.createElement('div');
       dialogBar.className = 'browser-strip browser-strip-warn';
@@ -637,38 +634,9 @@
       authRight.append(authCancel, authSubmit);
       authBar.append(authText, authUser, authPass, authRight);
 
-      const annotBar = document.createElement('div');
-      annotBar.className = 'browser-strip browser-strip-annot';
-      annotBar.hidden = true;
-      const toolSeg = document.createElement('div');
-      toolSeg.className = 'browser-seg';
-      const toolBtns = {};
-      for (const [id, label] of [['box', 'Box'], ['arrow', 'Arrow'], ['pen', 'Pen'], ['pin', 'Pin']]) {
-        const tb = mkBtn(label, id === 'box' ? 'active' : '');
-        toolBtns[id] = tb;
-        toolSeg.append(tb);
-      }
-      const swatchWrap = document.createElement('div');
-      swatchWrap.style.display = 'inline-flex';
-      swatchWrap.style.gap = '4px';
-      const swatchBtns = [];
-      const swatches = annotApi ? annotApi.SWATCHES : [{ id: 'red', label: 'Red', color: '#ff5c5c' }];
-      for (const sw of swatches) {
-        const sb = document.createElement('button');
-        sb.type = 'button';
-        sb.className = `browser-swatch${sw.id === 'red' ? ' active' : ''}`;
-        sb.style.backgroundColor = sw.color;
-        sb.setAttribute('aria-label', sw.label);
-        sb.dataset.color = sw.color;
-        swatchBtns.push(sb);
-        swatchWrap.append(sb);
-      }
-      const btnUndo = mkBtn('Undo', 'browser-btn');
-      const btnClear = mkBtn('Clear', 'browser-btn');
-      const btnAnnotCancel = mkBtn('Cancel', 'browser-btn');
-      const btnInsertTerm = mkBtn('Insert in Terminal', 'browser-btn');
-      const btnAttachChat = mkBtn('Attach to Chat', 'browser-btn browser-btn-p');
-      annotBar.append(toolSeg, swatchWrap, btnUndo, btnClear, btnAnnotCancel, btnInsertTerm, btnAttachChat);
+      const { annotBar, toolBtns, swatchBtns, btnUndo, btnClear, btnAnnotCancel,
+        btnInsertTerm, btnAttachChat } = touchApi.buildAnnotBar(annotApi);
+      annotBar.removeAttribute('hidden');
 
       const pinTray = document.createElement('div');
       pinTray.className = 'browser-pin-tray';
@@ -692,7 +660,11 @@
       nativePicker.hidden = true;
       const annotSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       annotSvg.setAttribute('class', 'browser-annot-svg');
-      annotSvg.hidden = true;
+      function setAnnotHidden(hidden) {
+        annotBar.hidden = hidden;
+        annotSvg.toggleAttribute('hidden', hidden);
+      }
+      setAnnotHidden(true);
 
       const missingEl = document.createElement('div');
       missingEl.className = 'browser-missing';
@@ -715,13 +687,14 @@
       menuPop.hidden = true;
       const menuProfileRow = document.createElement('div');
       menuProfileRow.className = 'browser-menu-row';
-      const menuProfileLabel = document.createElement('span');
-      menuProfileLabel.className = 'browser-muted';
-      menuProfileLabel.textContent = 'Profile slot';
       const menuProfile = document.createElement('span');
-      menuProfile.className = 'browser-pill browser-pill-done';
       menuProfile.textContent = 'Profile 1';
-      menuProfileRow.append(menuProfileLabel, menuProfile);
+      menuProfileRow.append(icon('user'), 'Profile', menuProfile);
+      const format = document.createElement('div');
+      format.className = 'browser-menu-row';
+      const codecLabel = document.createElement('span');
+      codecLabel.textContent = 'JPEG';
+      format.append(icon('img'), 'Picture format', codecLabel);
       const autoLabel = document.createElement('label');
       autoLabel.className = 'browser-menu-row';
       const autoText = document.createElement('span');
@@ -732,22 +705,24 @@
       autoLabel.append(autoText, autoChk);
       const sep = document.createElement('div');
       sep.className = 'browser-menu-sep';
-      const btnClearData = mkBtn('Clear browsing data', 'browser-btn');
-      const btnCloseBrowser = mkBtn('Close browser', 'browser-btn browser-btn-bad');
+      const btnClearData = iconBtn('trash', 'Clear browsing data');
+      const btnCloseBrowser = iconBtn('power', 'Close browser', 'browser-btn-bad');
       const btnMenuInstall = mkBtn('Install browser', 'browser-btn');
       btnMenuInstall.hidden = true;
-      menuPop.append(menuProfileRow, autoLabel, sep, btnClearData, btnCloseBrowser, btnMenuInstall);
+      btnClearData.append(btnClearData.title);
+      btnCloseBrowser.append(btnCloseBrowser.title);
+      menuPop.append(menuProfileRow, format, autoLabel, sep, btnClearData, btnCloseBrowser, btnMenuInstall);
 
-      root.append(tabsRow, bar, statusStrip, dialogBar, authBar, annotBar, pinTray, stage, menuPop);
+      root.append(tabsRow, bar, annotBar, statusStrip, dialogBar, authBar, pinTray, stage, menuPop);
       entry.pane.append(resizer, root);
 
       const b = {
         root, resizer, tabList, btnNewTab, btnToTerm, btnMax, btnHide,
         btnBack, btnForward, btnReload, urlForm, urlInput, localPill,
-        btnSnap, btnAnnot, btnMenu, statusText, profilePill,
+        bar, lock, btnMenu, statusText, statusStrip,
         dialogBar, dialogText, dialogInput, dialogCancel, dialogOk, dialogType: null,
         authBar, authText, authUser, authPass, authCancel, authSubmit,
-        annotBar, pinTray, annotSvg, canvas, nativePicker, missingEl, missingTitle, missingHint, btnMenuInstall,
+        setAnnotHidden, pinTray, annotSvg, canvas, nativePicker, missingEl, missingTitle, missingHint, btnMenuInstall,
         menuPop, menuProfile, autoChk,
         ws: null, connected: false, streamActive: false, open: false, maximized: false, dismissed: false,
         browserMissing: false, hasBadge: false, autoOpenedOnce: false, autoOpenTimer: null,
@@ -760,17 +735,15 @@
       b.renderer = inputApi ? inputApi.createBrowserRenderer(canvas, cursorEl, rippleEl, (n) => send(b, { type: 'ack', count: n })) : null;
       if (inputApi) inputApi.bindBrowserInput(b, (p) => send(b, p), markActivity);
       if (annot) annot.bindAnnotEvents(entry, b);
-      if (touchApi) {
-        touchApi.buildTouchDom(b);
-        entry.pane.insertBefore(b.chipBar, resizer);
-        bar.insertBefore(b.btnViewport, btnSnap);
-        menuPop.insertBefore(b.menuVpBtn, sep);
-        root.insertBefore(b.chooserBar, annotBar);
-        root.append(b.fileInput, b.kbdProxy, b.dlDrawer, b.mobileBar);
-        touchApi.bindTouchControls(entry, b, {
-          state, actions, send: (p) => send(b, p), markActive: markActivity, openBrowser, sessionOf,
-        });
-      }
+      touchApi.buildTouchDom(b);
+      entry.pane.insertBefore(b.chipBar, resizer);
+      urlForm.append(b.btnViewport);
+      menuPop.insertBefore(b.menuVpBtn, sep);
+      root.insertBefore(b.chooserBar, pinTray);
+      root.append(b.fileInput, b.kbdProxy, b.dlDrawer, b.mobileBar);
+      touchApi.bindTouchControls(entry, b, {
+        state, actions, send: (p) => send(b, p), markActive: markActivity, openBrowser, sessionOf,
+      });
 
       btnNewTab.addEventListener('click', () => send(b, { type: 'nav', action: 'newTab', url: 'about:blank' }));
       btnToTerm.addEventListener('click', () => hideBrowser(entry));
@@ -796,6 +769,9 @@
         }
       });
       btnMenu.addEventListener('click', () => { menuPop.hidden = !menuPop.hidden; });
+      root.addEventListener('pointerdown', (ev) => {
+        if (!menuPop.hidden && !menuPop.contains(ev.target) && !btnMenu.contains(ev.target)) menuPop.hidden = true;
+      });
       autoChk.addEventListener('change', () => writeAutoOpenPref(autoChk.checked));
       btnClearData.addEventListener('click', () => { menuPop.hidden = true; send(b, { type: 'clear' }); });
       btnCloseBrowser.addEventListener('click', () => { menuPop.hidden = true; send(b, { type: 'close' }); });
@@ -830,13 +806,13 @@
         authBar.hidden = true;
       });
 
-      btnSnap.addEventListener('click', () => {
+      b.btnSnap.addEventListener('click', () => {
         if (!annot) return;
         annot.doSnap(entry, b, () => requestSnap(b)).catch((err) => {
           if (actions.showNotice) actions.showNotice(err && err.message ? err.message : 'Snap failed.', entry.id, true);
         });
       });
-      btnAnnot.addEventListener('click', () => {
+      b.btnAnnot.addEventListener('click', () => {
         if (!annot) return;
         if (b.annotating) annot.exitAnnot(entry, b);
         else annot.enterAnnot(entry, b);
@@ -909,6 +885,7 @@
       if (!b) return;
       clearAutoOpenTimer(b);
       clearBrowserReconnectTimer(b);
+      window.clearTimeout(b.agentTimer);
       b.connectSeq += 1;
       for (const w of b.snapWaiters.values()) w.reject(new Error('disposed'));
       b.snapWaiters.clear();

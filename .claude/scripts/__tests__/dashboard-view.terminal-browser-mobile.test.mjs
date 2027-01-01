@@ -190,21 +190,21 @@ test('iOS hidden-textarea keyboard, IME composition, paste, and local pinch zoom
     assert.match(canvas.style.transform, /scale\(2\)/);
     assert.equal(parsedSent(bws).some((m) => m.type === 'viewport'), false);
 
-    // Explicit Fit / Responsive pill toggles viewport mode on user click only.
+    // Layout icon toggles viewport mode on user click only.
     const vpBtn = root.querySelector('.browser-vp-btn');
-    assert.equal(vpBtn.textContent, 'Fit');
+    assert.equal(vpBtn.getAttribute('aria-label'), 'Desktop layout: tap for phone');
     vpBtn.click();
-    assert.equal(vpBtn.textContent, 'Responsive');
+    assert.equal(vpBtn.getAttribute('aria-label'), 'Phone layout: tap for desktop');
     assert.ok(parsedSent(bws).some((m) => m.type === 'viewport' && m.mode === 'responsive'));
     vpBtn.click();
-    assert.equal(vpBtn.textContent, 'Fit');
+    assert.equal(vpBtn.getAttribute('aria-label'), 'Desktop layout: tap for phone');
     assert.ok(parsedSent(bws).some((m) => m.type === 'viewport' && m.mode === 'fit'));
   } finally {
     page.close();
   }
 });
 
-test('tappable agent-opened chip, mobile Snap/Annotate bar, Downloads drawer, and file-chooser upload bridge', async () => {
+test('tappable agent-opened chip, mobile Snapshot/Annotate bar, Downloads drawer, and file-chooser upload bridge', async () => {
   // Bug (#4668): narrow/mobile panes lacked the agent-opened chip, mobile bottom bar actions,
   // completed Downloads drawer actions, or file-chooser upload forwarding.
   const session = makeSession();
@@ -242,18 +242,20 @@ test('tappable agent-opened chip, mobile Snap/Annotate bar, Downloads drawer, an
     assert.equal(chipBar.hidden, true);
     assert.equal(pane.querySelector('.pane-browser').hidden, false);
 
-    // Mobile bar exposes Keyboard, Snap, Annotate, Paste, Downloads.
+    // Mobile bar exposes Keyboard, Paste, Snapshot, Annotate, Downloads.
     const root = pane.querySelector('.pane-browser');
-    const labels = Array.from(root.querySelectorAll('.browser-mbar-btn')).map((el) => el.textContent);
-    assert.deepEqual(labels, ['Keyboard', 'Snap', 'Annotate', 'Paste', 'Downloads']);
+    const labels = Array.from(root.querySelectorAll('.browser-mobile-bar button')).map((el) => el.textContent);
+    assert.deepEqual(labels, ['Keyboard', 'Paste', 'Snapshot', 'Annotate', 'Downloads']);
 
     // Annotate button in mobile bar activates annotation overlay.
-    root.querySelectorAll('.browser-mbar-btn')[2].click();
-    assert.equal(root.querySelector('.browser-annot-svg').hidden, false);
-    root.querySelectorAll('.browser-mbar-btn')[2].click();
+    root.querySelector('.browser-mobile-bar [aria-label="Annotate"]').click();
+    const svg = root.querySelector('.browser-annot-svg');
+    assert.equal(svg.hasAttribute('hidden'), false);
+    root.querySelector('.browser-mobile-bar [aria-label="Annotate"]').click();
+    assert.equal(svg.hasAttribute('hidden'), true);
 
     // Paste button forwards clipboard text.
-    root.querySelectorAll('.browser-mbar-btn')[3].click();
+    root.querySelector('.browser-mobile-bar [aria-label="Paste"]').click();
     await settle();
     assert.ok(parsedSent(bws).some((m) => m.type === 'insertText' && m.text === 'clip-hi'));
 
@@ -644,8 +646,8 @@ test('E7 zoom pan clamps to unscaled canvas size and Annotate resets local zoom'
     assert.match(canvas.style.transform, /^translate\(585px(?:, 0px)?\) scale\(4\)$/);
 
     // Entering Annotate resets local zoom transform so canvas and annotSvg align.
-    root.querySelectorAll('.browser-mbar-btn')[2].click();
-    assert.equal(root.querySelector('.browser-annot-svg').hidden, false);
+    root.querySelector('.browser-mobile-bar [aria-label="Annotate"]').click();
+    assert.equal(root.querySelector('.browser-annot-svg').hasAttribute('hidden'), false);
     assert.equal(canvas.style.transform, '');
   } finally {
     page.close();
@@ -697,7 +699,7 @@ test('E8 side-by-side browser dock keeps terminal focus restoration and touch ba
     assert.equal(adapter.focusCalls, focusBeforeClose + 1);
 
     // Maximize enters full-pane mode and syncs touch bar + focus suppression.
-    const maxBtn = Array.from(pane.querySelectorAll('.browser-tabs-right button')).find((el) => el.textContent === 'Maximize');
+    const maxBtn = pane.querySelector('.browser-tabs-right [aria-label="Full size"]');
     assert.ok(maxBtn);
     maxBtn.click();
     await settle();
@@ -788,7 +790,7 @@ test('E10 switching Chat and Terminal on wide desktop keeps side-by-side browser
     assert.equal(pane.classList.contains('is-chat-open'), true);
 
     // Maximize enters full-pane mode; switching back to Terminal hides the full-pane browser.
-    const maxBtn = Array.from(pane.querySelectorAll('.browser-tabs-right button')).find((el) => el.textContent === 'Maximize');
+    const maxBtn = pane.querySelector('.browser-tabs-right [aria-label="Full size"]');
     assert.ok(maxBtn);
     maxBtn.click();
     await settle();
@@ -920,12 +922,13 @@ test('F3 touch media query keeps tab-strip and annotation controls at least 44px
   // Bug (F3, #4668 follow-up): tab-strip and annotation controls stayed below 44px on 390px/coarse layouts.
   // Source check because jsdom does not evaluate CSS media queries or compute layout rects.
   const css = read('terminal-browser.css');
+  // The close icon fits inside the 42px tab.
+  assert.match(css, /\.browser-tab-close \{ width: 34px; height: 42px;/);
   const start = css.indexOf('@media (max-width: 700px), (pointer: coarse)');
   assert.notEqual(start, -1, 'expected touch media query in terminal-browser.css');
   const block = css.slice(start);
   for (const sel of [
     '.browser-tab',
-    '.browser-tab-close',
     '.browser-tab-add',
     '.browser-seg button',
     '.browser-swatch',
@@ -937,7 +940,7 @@ test('F3 touch media query keeps tab-strip and annotation controls at least 44px
     assert.ok(m, `missing touch rule for ${sel}`);
     assert.match(m[1], /min-height:\s*44px/, `${sel} must set min-height: 44px in touch media query`);
   }
-  for (const sel of ['.browser-tab-close', '.browser-tab-add', '.browser-seg button', '.browser-swatch']) {
+  for (const sel of ['.browser-tab-add', '.browser-seg button', '.browser-swatch']) {
     const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const ruleRe = new RegExp(`(?:^|[,{\\s])${escaped}(?:\\s*,[^{]*|\\s*)\\{([^}]*)\\}`, 'm');
     const m = block.match(ruleRe);

@@ -222,7 +222,7 @@ class VoiceApiTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(self.cfg_path).st_mode), 0o600)
 
         # Save endpoint mode with raw apiKey -> encrypted at rest, never echoed in GET/POST or disk.
-        secret = 'sk-test-voice-secret-9876543210'
+        secret = 'voice-test-secret'
         r = h.post('/api/voice/config', {
             'engine': 'endpoint',
             'endpointUrl': 'https://api.example.com/v1/audio/transcriptions',

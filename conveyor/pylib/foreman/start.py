@@ -19,7 +19,7 @@ from ..snapshot.jqv import opt, timegm, tostring
 from ..snapshot.timesplan import bashq
 from . import common, common_claim, common_wake, lane_files, run, step
 from .common_claim import claim, claim_, claude_rec, told
-from .context import context
+from .context import browser_line, context
 
 GONE = 86400
 
@@ -312,7 +312,7 @@ def fastlane():
     run.say({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext":
              f"# Fast lane: send a message to the project's {common.NAME} (a finding, a question, a card to file or watch) "
              f"with {c} '<message>'. It reaches the {common.NAME} in its next wake, named as the fast lane's."
-             + "\n" + lane_files.HELP.replace("research-file", bashq(os.path.join(common.FHERE, "../lanes/research-file")))
+             + "\n" + browser_line() + lane_files.HELP.replace("research-file", bashq(os.path.join(common.FHERE, "../lanes/research-file")))
              + (f"\n{at}" if at else "")}})
     return True
 

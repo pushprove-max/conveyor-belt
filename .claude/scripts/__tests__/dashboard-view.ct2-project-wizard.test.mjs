@@ -1780,8 +1780,8 @@ test('wizard clears failed inspect feedback when switching starter to Empty proj
   const { w } = await bootWizard({
     handlers: {
       'GET /api/projects/options': () => jsonRes(200, {
-        home: '/home/example',
-        folderBase: '/home/example/repos',
+        home: '/srv/example',
+        folderBase: '/srv/example/repos',
         starters: ['empty', 'template'],
         questions: [],
         github: { installed: true, signedIn: true, account: 'acme' },

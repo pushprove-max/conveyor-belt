@@ -385,6 +385,8 @@ def verify_viewer_cdp_hooks(test, cb_cdp, cb_slots, cb_viewer):
             self.calls.append((method, params, session_id))
             if self.fail_clear and method == 'Network.clearBrowserCookies':
                 raise cb_cdp.CDPError('cookies locked')
+            if method == 'Page.getNavigationHistory':
+                return {'currentIndex': 0, 'entries': [{'id': 1}]}
             if method == 'Runtime.evaluate':
                 return {'result': {'value': 'copied text'}}
             return {}

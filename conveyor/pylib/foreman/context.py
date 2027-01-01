@@ -19,6 +19,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 import zoneinfo
@@ -30,6 +31,19 @@ from .common_filing import ask
 from .live import live
 
 FIT = "did not fit in this start (Claude Code cuts a start over 10,000 characters)"
+BROWSER_LINE = ("# To open, read or test a web page, including when the owner asks to open a site, use this session's "
+                "Virtual Browser by default: cb-browser open <url>, then cb-browser snapshot. The owner sees it live "
+                "in the Browser dock. Use another browser only if the owner names it. If cb-browser fails, tell the "
+                "owner its error before switching.\n")
+
+
+def browser_line():
+    if os.environ.get("CONVEYOR_CARD"):
+        return ""
+    if os.environ.get("CB_BROWSER_URL", "").strip() or (
+            os.environ.get("TMUX_PANE", "").strip() and shutil.which("cb-browser")):
+        return BROWSER_LINE
+    return ""
 
 
 def _fit(terminal):
@@ -267,6 +281,8 @@ def context_head(terminal=False):
                 "\"Findings that repeat\" and follow it.\n")
     if terminal:
         out += "# Use read for evidence. Use root D for notes and only the file name for edit.\n"
+    else:
+        out += browser_line()
     # An empty state.md still runs archive: only archive reports a late write kept beside it.
     if os.path.exists(s):
         rc, err = _sh(["python3", "-I", common.FHERE + "/archive.py", s], merge=True)
