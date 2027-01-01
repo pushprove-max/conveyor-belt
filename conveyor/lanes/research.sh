@@ -630,7 +630,7 @@ start() {
   a=$(printf %q "$HERE/research-ask")
   echo "# To ask another CLI or model for a read-only review (outside the sandbox): $a --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file> (or conveyor.sh lane ask)."
   echo "# You can run several research-ask requests in parallel. Give each one its own prompt file."
-  echo "# Live virtual browser: run cb-browser (or use \$CB_BROWSER_URL / \$PLAYWRIGHT_MCP_CDP_ENDPOINT when set; starts lazily on first request)."
+  echo "# To open, read or test a web page, including when the owner asks to open a site, use this session's Virtual Browser by default: cb-browser open <url>, then cb-browser snapshot. The owner sees it live in the Browser dock. When set, \$CB_BROWSER_URL and \$PLAYWRIGHT_MCP_CDP_ENDPOINT point to this browser. Use another browser only if the owner names it. If cb-browser fails, tell the owner its error before switching."
   [ -z "$at" ] || printf '%s\n' "$at"
 }
 

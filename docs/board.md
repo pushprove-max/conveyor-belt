@@ -958,6 +958,10 @@ exits. Terminal creation never starts a browser binary. A terminal gets its endp
 installed; the browser starts lazily on the first HTTP request to that endpoint. Browsers use persistent per-repo
 profile slots across restarts, and they stay open while idle until you close them or all panes of the terminal end.
 
+The Foreman with shell access and the Fast and Research lanes use the session's Virtual Browser by default.
+You can watch them open, read or test a page in the Browser dock. To use another browser, name it in your request.
+If `cb-browser` fails, the session reports the error before it switches browsers.
+
 Run `cb-browser` inside `/terminal` to drive the session's browser:
 
 ```sh
