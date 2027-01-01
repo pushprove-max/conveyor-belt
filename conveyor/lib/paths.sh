@@ -471,25 +471,11 @@ subaccts() { # <control record>
     if IFS= read -r a && [[ $on == *$'\n'reviewer$'\n'* ]]; then printf 'review %s\n' "$a"; fi
   }
 }
-# Each account guardread reads for the control record, for the Board's limit panel: [{account (null: the default
-# login), uses (build, review: what a card started on the record runs on it), pct and readAt (its reading, as
-# guardlast gives it; null for none), email (the login of its folder on this machine, null when that names none)}].
-# The email goes to the Board alone, in the snapshot: never into a record.
 # The metadata file (.claude.json) of the Claude login whose folder is <folder>: the default login's (~/.claude) is
-# ~/.claude.json, not ~/.claude/.claude.json (dashboard_limit.py config_folders()). Read by guardaccts() and
+# ~/.claude.json, not ~/.claude/.claude.json (dashboard_limit.py config_folders()). Read by acctsig() and
 # tn_claude() (lib/tuning.sh).
 claudejson() { # <folder>
   if [ -z "$(claudedefault_norm "$1")" ]; then printf '%s\n' "$HOME/.claude.json"; else printf '%s\n' "$1/.claude.json"; fi
-}
-guardaccts() { # <control record>
-  local a s f e r
-  subaccts "$1" | while read -r s a; do
-    if [ -n "$a" ]; then f=$(acctdir "$a") && f=$(claudejson "$f") || f=''; else f=$HOME/.claude.json; fi
-    e=''; [ -z "$f" ] || e=$(jq -r '.oauthAccount.emailAddress | strings' "$f" 2>/dev/null) || e=''
-    r=$(ACCT=$a guardlast); [ -n "$r" ] || r=null
-    jq -cn --arg a "$a" --arg s "$s" --arg e "$e" --argjson r "$r" \
-      '{account: (if $a == "" then null else $a end), uses: [$s], pct: $r.pct, readAt: $r.time, email: (if $e == "" then null else $e end)}'
-  done | jq -cs 'group_by(.account) | map(.[0] + {uses: map(.uses[])})'
 }
 # The seed's cap, for a control record that sets its cap null (`control cap off`, the Board's Default): six cards at
 # once, the defaults' cap (CTL0, lib/control.sh).

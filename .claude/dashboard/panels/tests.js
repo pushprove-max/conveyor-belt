@@ -125,7 +125,7 @@
 // testActions ({limit, actions, models:
 // the pack's models by CLI, offered after a CLI's own}), control (the control record: its tests, the Tests model),
 // clis (the host's CLIs, {models: null when it lists none, efforts} each), flaky ([{case, count, issue, files, off}]), testMap
-// (conveyor/lib/testmap.sh mapboard(): state, as the map page shows it, with made, seconds, updated and notMapped; tool or toolWhy; suiteSec; build,
+// (conveyor/pylib/snapshot/testmap.py mapboard(): state, as the map page shows it, with made, seconds, updated and notMapped; tool or toolWhy; suiteSec; build,
 // the last build or update by hand's record; null from a snapshot without it, and the part is not shown), repos, others}.
 // The Test map part (#178): the map's state (made: the source and test files mapped, the commits behind main, when it
 // was made and how long it took, and the test files it could not map, folded, each with why; not made yet; off;

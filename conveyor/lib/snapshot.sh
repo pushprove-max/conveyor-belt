@@ -204,7 +204,7 @@
 #   {card, issue, step (its step on the record: rows.jq x.at), account, reviewAccount}, the accounts as its worktree
 #   line names them (null: the default login; for a review, its account).
 # limits: the weekly limit reading of each Claude account a card started on the control record runs on, the guard's
-#   (guardaccts, lib/paths.sh): [{account (null: the default login), uses (build, fix: repairs alone, review), pct, readAt, email (its
+#   (guardaccts, pylib/snapshot/hostcli.py): [{account (null: the default login), uses (build, fix: repairs alone, review), pct, readAt, email (its
 #   login on this machine), resetsAt?, fiveHourPct?, fiveHourResetsAt?}]; null when it could not be read.
 # codexLimit: the build machine's latest Codex weekly reading, when available: {usedPct, readAt, windowStart,
 #   resetsAt, goalPct, underPts, paceSec, timeLeftSec}.
@@ -356,7 +356,7 @@
 #   and the rule nightly is off, else left out, and releaseTier, with test.cardSpine set, {files, lastWhole, staleDays}
 #   (releasetier(), pylib/snapshot/tests.py), else left out; null when the pack cannot be read.
 # testMap: the Tests page's Test map part: the map's state, its coverage tool, the last whole-suite run's seconds and
-#   the last build by hand (lib/testmap.sh mapboard() says what it holds); null when the pack cannot be read.
+#   the last build by hand (pylib/snapshot/testmap.py mapboard() says what it holds); null when the pack cannot be read.
 # bench: the Benchmarks tab's live part: the SWE-bench runs' board.json (bench/swe.sh swe_board() says what it
 #   holds: the run in progress, the versions, the expected figures; the tab reads the runs and results when shown,
 #   `bench swe history` and `bench swe show`); null before any run.

@@ -181,7 +181,7 @@
 #           settings and the test steps' totals; null from a snapshot without it), and, for the page's actions, testActions (the snapshot's limit,
 #           actions, each with its text, models, the model catalogue by CLI, and debug, the limits of a debug run), control (the snapshot's control record: its tests is the Tests model), clis
 #           (the CLIs installed on the host, as the judge's role offers them), flaky (the snapshot's flaky cases),
-#           testMap (the snapshot's: the Test map part, conveyor/lib/testmap.sh mapboard()), healsOpen (the ids of
+#           testMap (the snapshot's Test map part, conveyor/pylib/snapshot/testmap.py mapboard()), healsOpen (the ids of
 #           selfheals.entries or the live summary's openIds) and healsBatched (the self-heal ids
 #           held or fixed by batch cards, from selfheals.batched, docs.batched and fixed-batch dropped entries); each null from a snapshot
 #           without it.

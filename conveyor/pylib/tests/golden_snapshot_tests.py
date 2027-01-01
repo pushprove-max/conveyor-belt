@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's tests, testMap and testActions as the bash snapshot gave them (testspart(), lib/testfiles.sh;
-mapboard(), lib/testmap.sh; testacts(), lib/testaction.sh, with the jq of its snapshot() that made the three fields)
+the former shell mapboard(); testacts(), lib/testaction.sh, with the jq of its snapshot() that made the three fields)
 on the fixtures of test_snapshot_tests.py, with 16 cores, for that file to hold pylib.snapshot's to: GOLDEN[case][field].
 Each string "{x1500}" stands for 1500 x's (a failure's tail cut), "{linux}" for whether the machine is Linux (the
 tmpfs accelerator is on there alone). BARE is the tests and testActions of a state folder with no source state. Read
