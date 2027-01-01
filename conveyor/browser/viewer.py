@@ -521,10 +521,20 @@ async def _handle_mouse(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]
             return  # The pointer was over another tab's picture; the active tab's first picture ends this.
     if ev == 'mousePressed':
         wheel = _pointer_lane(ws, state, 'mouseWheel')
-        # Chromium answers a hit test ahead of queued wheel steps. Where it could find a native input
-        # that the scroll moves, it must come after them.
-        if wheel.in_progress() and await rec.ctrl.may_have_native_input(sid):
-            await wheel.finish()
+        # Chromium answers a hit test ahead of queued wheel steps. Where the scroll can bring a native input
+        # to this point, the hit test must come after them.
+        if wheel.in_progress():
+            try:
+                must_wait = await rec.ctrl.scroll_may_bring_native_input(sid, x, y)
+            except _COMMAND_ERRORS as exc:
+                # Report it, and keep the click: after the scroll, the hit test is right without this check.
+                await _safe_send(ws, {
+                    'type': 'error',
+                    'message': f'The click waits for the scroll, because the check for native inputs failed: {exc}',
+                })
+                must_wait = True
+            if must_wait:
+                await wheel.finish()
         native = await rec.ctrl.hit_test_native_input(sid, x, y)
         if native is not None:
             await _safe_send(ws, {'type': 'nativeInput', 'x': x, 'y': y, 'targetId': st.target_id, **native})

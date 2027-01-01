@@ -638,8 +638,22 @@ async def verify_viewer_click_in_scroll(
     ws = await _open_viewer(cdp_mod, port)
     inputs: list[dict] = []
     held: list[tuple[Any, dict]] = []
+    handles: list[str] = []  # The object group of each handle that the page still keeps.
     pressed, looked = asyncio.Event(), asyncio.Event()
-    page_has_native = False
+
+    def _el(name: str, *children: dict, bid: int = 0, **extra: Any) -> dict:
+        return {'nodeName': name, 'backendNodeId': bid, 'children': list(children), **extra}
+
+    def _served(node: dict, depth: int, pierce: bool) -> dict:
+        """Cut the tree as Chromium does: to `depth` (-1 is all), and with empty shadow roots unless `pierce`."""
+        out = {**node, 'children': [_served(c, depth - 1, pierce) for c in node['children']] if depth else []}
+        if 'shadowRoots' in node:
+            out['shadowRoots'] = [_served(r, depth if pierce else 0, pierce) for r in node['shadowRoots']]
+        return out
+
+    # A fixed <select> in the header, over a page of plain content.
+    page = _el('#document', _el('HEADER', _el('SELECT', bid=103)), _el('MAIN', _el('BUTTON', bid=101)))
+    script_sees_native = True
     steps = [(600 + i, 10 + i) for i in range(8)]
 
     async def _scroll() -> None:
@@ -661,11 +675,27 @@ async def verify_viewer_click_in_scroll(
                 if params['type'] == 'mouseWheel':
                     held.append((fake_ws, msg))
                     return
-            native_check = method == 'Runtime.evaluate' and 'shadowRoot' in params['expression']
-            if native_check:
-                fake.eval_results[params['expression']] = page_has_native
-            await answer(fake_ws, msg)
-            if native_check or method == 'DOM.getNodeForLocation':
+            result = None
+            if method == 'Runtime.evaluate' and params['expression'] == 'document':
+                result = {'result': {'type': 'object', 'objectId': 'DOC'}}
+            elif method == 'Runtime.evaluate' and 'querySelectorAll' in params['expression']:
+                result = {'result': {'type': 'boolean', 'value': script_sees_native}}
+            elif method == 'DOM.describeNode' and params.get('objectId') == 'DOC':
+                result = {'node': _served(page, params.get('depth', 1), params.get('pierce', False))}
+            elif method == 'Runtime.callFunctionOn' and params['objectId'] == 'DOC':
+                # dashboard-view.terminal-browser.test.mjs checks the function itself, on these two layouts.
+                asked = [arg.get('objectId', arg.get('value')) for arg in params['arguments']]
+                result = {'result': {'type': 'boolean', 'value': asked[0] >= 700 and 'OBJ-108' in asked}}
+            resolved = method == 'DOM.resolveNode' and params['backendNodeId'] not in fake.resolve_node_missing
+            if resolved or (method == 'Runtime.evaluate' and result and 'objectId' in result['result']):
+                handles.append(params.get('objectGroup', 'never released'))
+            elif method == 'Runtime.releaseObjectGroup':
+                handles[:] = [group for group in handles if group != params['objectGroup']]
+            if result is None:
+                await answer(fake_ws, msg)
+            else:
+                await fake_ws.send_text(json.dumps({'id': msg['id'], 'result': result}))
+            if method in ('Runtime.callFunctionOn', 'DOM.getNodeForLocation'):
                 looked.set()
 
         fake._dispatch = _hold_wheel_answers
@@ -676,26 +706,49 @@ async def verify_viewer_click_in_scroll(
         test.assertEqual([p['type'] for p in inputs].count('mouseWheel'), 1, 'a scroll alone sends one step at a time')
 
         await ws.send_text(json.dumps({'type': 'mouse', 'event': 'down', 'x': 700, 'y': 5, 'button': 'left'}))
-        # Bug: the click waited for Chromium's answer to the wheel steps, which are all held back here.
+        # Bug: the click waited for Chromium's answer to the wheel steps, which are all held back here, because of
+        # the header's <select>, which no scroll can bring under the pointer.
         await asyncio.wait_for(pressed.wait(), timeout=5.0)
         # Bug: the click dropped the oldest waiting steps. Each one arrives at its own place, before the press.
         before = inputs[:next(i for i, p in enumerate(inputs) if p['type'] == 'mousePressed')]
         test.assertEqual([(p['x'], p['deltaY']) for p in before if p['type'] == 'mouseWheel'], steps)
+        # Bug: each click in a scroll left a handle in Chromium for the document and for every select.
+        test.assertEqual(handles, [])
 
-        # Bug: on a page with native inputs, the hit test ran before the queued scroll, so the click opened the
-        # picker of the input that the scroll moved away. The <select> is there until the wheel steps are answered.
-        page_has_native, fake.location_bid = True, 103
-        looked.clear()
+        # Bug: when the header's select was gone before the check could look at it, the click waited with no error.
+        fake.resolve_node_missing.add(103)
+        pressed.clear()
         await _scroll()
         await ws.send_text(json.dumps({'type': 'mouse', 'event': 'down', 'x': 700, 'y': 5, 'button': 'left'}))
+        error = await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'error')
+        test.assertIn('No node with given id found', error['message'])
+        test.assertEqual(handles, [], 'a failed check releases its handles too')
+        for late in held:
+            await answer(*late)
+        held.clear()
+        await asyncio.wait_for(pressed.wait(), timeout=5.0)  # The reported click is not lost.
+        fake.resolve_node_missing.clear()
+
+        # Bug: with two selects in a closed shadow root on a plain <div>, which page script cannot see, the hit test
+        # ran before the queued scroll, so the click opened the picker of the select that the scroll moved away.
+        # That first select is there until the wheel steps are answered.
+        pane = _el('DIV', _el('SELECT', bid=103), _el('SELECT', bid=108))
+        page = _el('#document', _el('DIV', shadowRoots=[_el('#document-fragment', pane, shadowRootType='closed')]))
+        script_sees_native = False
+        fake.node_tags[108] = ('SELECT', ['name', 'size'])
+        fake.location_bid = 103
+        looked.clear()
+        await _scroll()
+        # Bug: the pane starts at x=700. The hit test rounds 699.8 to 700, but the check before it did not.
+        await ws.send_text(json.dumps({'type': 'mouse', 'event': 'down', 'x': 699.8, 'y': 5, 'button': 'left'}))
         await asyncio.wait_for(looked.wait(), timeout=5.0)
         for _ in range(2):  # Two round trips: a hit test that does not wait for the scroll is answered by then.
             await rec.cdp.send('Target.getTargets')
-        fake.location_bid = 104  # The scroll brings the date input there.
+        fake.location_bid = 108  # The scroll brings the second select there.
         for late in held:
             await answer(*late)
         picker = await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'nativeInput')
-        test.assertEqual(picker['kind'], 'date')
+        test.assertEqual(picker['backendDOMNodeId'], 108)
     finally:
         await ws.close()
 

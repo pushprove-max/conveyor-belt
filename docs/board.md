@@ -424,8 +424,10 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   Chromium is not installed on the build host, the dock shows one inline banner explaining what is missing instead of
   starting a local browser. The remote terminal continues to open normally when browser reservation fails.
 - **Input and native controls:** Click, scroll, type, copy, or paste directly inside the live view at any time with no
-  takeover lock. A click does not wait for earlier pointer moves. It waits for a scroll only on a page that can have
-  native inputs, so that the correct picker opens. A click or key during a scroll keeps the full scroll distance.
+  takeover lock. A click does not wait for earlier pointer moves. It waits for a scroll only when the scroll
+  can move a native input to the clicked place, so that the correct picker opens. If that check fails, the
+  dock shows the error and the click waits for the scroll. A click or key during a scroll keeps the full scroll
+  distance.
   On macOS, `Cmd` maps to `Ctrl` for shortcuts inside the page. `Escape` goes to the page; press `F6` or
   `Ctrl+Shift+Esc` to move focus out of the browser dock. JavaScript `alert`, `confirm`, and `prompt` dialogs show
   an inline bar with **Cancel** and **OK**. Main-frame HTTP 401 sign-in challenges show an inline bar with **Cancel**

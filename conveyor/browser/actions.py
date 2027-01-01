@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import itertools
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 if __package__:
@@ -42,13 +44,9 @@ _NATIVE_INPUT_TYPES = frozenset({
     'week',
     'color',
 })
-# True when the page can hold a native input. What a script cannot look into counts as one: a frame, and a
-# custom element, whose shadow tree can be closed.
-_MAY_HAVE_NATIVE_JS = (
-    "[...document.querySelectorAll('*')].some((el) => el.shadowRoot || el.localName.includes('-') || el.matches('"
-    + ','.join(['select', 'iframe', 'frame', 'object', *(f'input[type="{t}"]' for t in sorted(_NATIVE_INPUT_TYPES))])
-    + "'))"
-)
+_FRAME_TAGS = frozenset({'iframe', 'frame', 'object'})
+_NATIVE_REACH_JS = (Path(__file__).parent / 'native_reach.js').read_text(encoding='utf-8')
+_probe_numbers = itertools.count(1)
 
 _KEY_DEFS: dict[str, tuple[str, int]] = {
     'Enter': ('Enter', 13),
@@ -68,6 +66,40 @@ _KEY_DEFS: dict[str, tuple[str, int]] = {
     'PageUp': ('PageUp', 33),
     'PageDown': ('PageDown', 34),
 }
+
+
+def _node_attrs(node: dict[str, Any]) -> dict[str, str]:
+    raw = node.get('attributes') or []
+    return {raw[i].lower(): raw[i + 1] for i in range(0, len(raw) - 1, 2)}
+
+
+def _native_kind(node: dict[str, Any]) -> str:
+    """Return 'select', or the type of a date, time or color input, or '' for each other node."""
+    tag = str(node.get('nodeName', '')).lower()
+    if tag == 'select':
+        return tag
+    itype = _node_attrs(node).get('type', 'text').lower() if tag == 'input' else ''
+    return itype if itype in _NATIVE_INPUT_TYPES else ''
+
+
+def _native_input_ids(document: dict[str, Any]) -> list[int] | None:
+    """List the native inputs in a pierced DOM tree, and its frames, which can hold some.
+
+    None when one is a child of an element with a closed shadow root: page script cannot see what scrolls it there.
+    """
+    found: list[int] = []
+    nodes = [(document, False)]
+    while nodes:
+        node, unseen = nodes.pop()
+        if _native_kind(node) or str(node.get('nodeName', '')).lower() in _FRAME_TAGS:
+            if unseen:
+                return None
+            found.append(node['backendNodeId'])
+        roots = [r for r in node.get('shadowRoots') or [] if r.get('shadowRootType') != 'user-agent']
+        nodes += [(root, unseen) for root in roots]
+        closed = any(root.get('shadowRootType') == 'closed' for root in roots)
+        nodes += [(child, unseen or closed) for child in node.get('children') or []]
+    return found
 
 
 class StaleRefError(ValueError):
@@ -351,9 +383,14 @@ class BrowserController:
             raise TypeError(f'cannot resolve backend node for selector: {target!r}')
         return st, sid, backend_id, None
 
-    async def _resolve_object_id(self, sid: str, backend_node_id: int, ref_label: str | None = None) -> str:
+    async def _resolve_object_id(
+        self, sid: str, backend_node_id: int, ref_label: str | None = None, *, group: str | None = None,
+    ) -> str:
+        params: dict[str, Any] = {'backendNodeId': backend_node_id}
+        if group:
+            params['objectGroup'] = group
         try:
-            resolved = await self.client.send('DOM.resolveNode', {'backendNodeId': backend_node_id}, session_id=sid)
+            resolved = await self.client.send('DOM.resolveNode', params, session_id=sid)
         except _cdp.CDPError as exc:
             if ref_label:
                 raise StaleRefError(f'stale ref {ref_label}: element no longer exists ({exc})') from exc
@@ -394,12 +431,45 @@ class BrowserController:
                 raise StaleRefError(f'stale ref {ref_label}: box model unavailable ({exc})') from exc
         raise ValueError(f'element {ref_label or backend_node_id} has no visible layout box')
 
-    async def may_have_native_input(self, sid: str) -> bool:
-        """Return False only when the page says that no element in it can be a native input."""
-        res = await self.client.send(
-            'Runtime.evaluate', {'expression': _MAY_HAVE_NATIVE_JS, 'returnByValue': True}, session_id=sid,
-        )
-        return (res.get('result') or {}).get('value') is not False
+    async def scroll_may_bring_native_input(self, sid: str, x: float, y: float) -> bool:
+        """Return False only when no scroll can bring a native input under (x, y). Raise when that is not known."""
+        group = f'native-reach-{next(_probe_numbers)}'  # Its own group: another viewer can probe this tab too.
+        try:
+            doc = await self.client.send(
+                'Runtime.evaluate', {'expression': 'document', 'objectGroup': group}, session_id=sid,
+            )
+            doc_id = (doc.get('result') or {}).get('objectId')
+            # Only this tree shows closed shadow roots: page script cannot see them.
+            tree = await self.client.send(
+                'DOM.describeNode', {'objectId': doc_id, 'depth': -1, 'pierce': True}, session_id=sid,
+            )
+            found = _native_input_ids(tree.get('node') or {})
+            if not found:
+                return found is None
+            # Each answer is in before the release below, also when one is an error.
+            object_ids = await asyncio.gather(
+                *(self._resolve_object_id(sid, bid, group=group) for bid in found), return_exceptions=True,
+            )
+            for oid in object_ids:
+                if isinstance(oid, BaseException):
+                    raise oid
+            res = await self.client.send(
+                'Runtime.callFunctionOn',
+                {
+                    'objectId': doc_id,
+                    'functionDeclaration': _NATIVE_REACH_JS,
+                    # The same whole pixels as in hit_test_native_input.
+                    'arguments': [{'value': round(x)}, {'value': round(y)}, *({'objectId': oid} for oid in object_ids)],
+                    'returnByValue': True,
+                },
+                session_id=sid,
+            )
+        finally:
+            await self.client.send('Runtime.releaseObjectGroup', {'objectGroup': group}, session_id=sid)
+        reaches = (res.get('result') or {}).get('value')
+        if not isinstance(reaches, bool):
+            raise TypeError(f"the page gave no answer: {(res.get('exceptionDetails') or {}).get('text', reaches)}")
+        return reaches
 
     async def hit_test_native_input(
         self,
@@ -428,10 +498,8 @@ class BrowserController:
         except _cdp.CDPError:
             return None
         node = desc.get('node') or {}
-        tag = str(node.get('nodeName', '')).lower()
-        raw_attrs = node.get('attributes') or []
-        attrs = {raw_attrs[i].lower(): raw_attrs[i + 1] for i in range(0, len(raw_attrs) - 1, 2)}
-        if tag == 'select':
+        kind = _native_kind(node)
+        if kind == 'select':
             info: dict[str, Any] = {'nativeInput': True, 'kind': 'select', 'backendDOMNodeId': bid, 'options': [], 'value': ''}
             try:
                 obj_id = await self._resolve_object_id(sid, bid)
@@ -455,15 +523,13 @@ class BrowserController:
             except _cdp.CDPError:
                 pass
             return info
-        if tag == 'input':
-            itype = attrs.get('type', 'text').lower()
-            if itype in _NATIVE_INPUT_TYPES:
-                return {
-                    'nativeInput': True,
-                    'kind': itype,
-                    'backendDOMNodeId': bid,
-                    'value': attrs.get('value', ''),
-                }
+        if kind:
+            return {
+                'nativeInput': True,
+                'kind': kind,
+                'backendDOMNodeId': bid,
+                'value': _node_attrs(node).get('value', ''),
+            }
         return None
 
     async def click(

@@ -2,9 +2,15 @@
 // jsdom + fake WebSocket tests for /terminal desktop live Virtual Browser viewer and Snap & Annotate.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
 
 import { read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, installFakeTimers, makePacket, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 function jsonResponse(body, status = 200) {
   return {
@@ -594,6 +600,57 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
     if (restoreCanvas) restoreCanvas();
     page.close();
   }
+});
+
+// Bugs: a click in a scroll waited for a <select> that no scroll moves, and did not wait for one that a pane in a
+// closed shadow root moves, or that a transformed pane moves although its position is fixed.
+test('a click waits for a scroll only when the scroll can bring a native input to its place', () => {
+  const { window: w } = new JSDOM(`<!doctype html><header style="position: fixed"><select></select></header>
+    <div id="host"></div><div id="moving" style="overflow: auto; transform: translateX(0)">
+    <div style="position: fixed"><select></select></div></div>`, { runScripts: 'outside-only' });
+  const { document } = w;
+  const reach = w.eval(`(${fs.readFileSync(path.join(HERE, '../../../conveyor/browser/native_reach.js'), 'utf8')})`);
+  // jsdom lays nothing out: each element gets its box and its content height here.
+  const place = (el, top, bottom, content = bottom - top) => {
+    el.getBoundingClientRect = () => ({ left: 0, right: 800, top, bottom });
+    Object.defineProperty(el, 'clientHeight', { value: bottom - top });
+    Object.defineProperty(el, 'scrollHeight', { value: content, configurable: true });
+  };
+  place(document.documentElement, 0, 600, 3000); // The page itself scrolls.
+  const header = document.querySelector('header select');
+  place(header, 0, 30.25);
+  assert.equal(reach(400, 300, header), false, 'the fixed header select stays away from the click');
+  assert.equal(reach(400, 30, header), true, 'the click is on the last pixel that the fixed select covers in part');
+  // Bug: the check rounded the bottom edge up to 31, so a click on a button just below the select waited.
+  assert.equal(reach(400, 31, header), false, 'the click is on the first pixel below the fixed select');
+  // Bug: every will-change or contain value counted as one that makes the fixed header scroll with the body.
+  for (const [style, moves] of [
+    ['will-change: opacity', false], ['contain: size', false], ['container-type: inline-size', false],
+    ['display: inline; transform: scale(1)', false],
+    ['will-change: opacity, transform', true], ['contain: paint', true], ['filter: blur(0)', true],
+  ]) {
+    document.body.style.cssText = style;
+    assert.equal(reach(400, 300, header), moves, `body style "${style}"`);
+  }
+  document.body.style.cssText = '';
+
+  const root = document.getElementById('host').attachShadow({ mode: 'closed' });
+  root.innerHTML = '<div style="overflow: auto"><select></select><select></select></div>';
+  const [first, second] = root.querySelectorAll('select');
+  place(root.firstChild, 100.4, 200, 900);
+  place(first, 100, 130);
+  place(second, 400, 430);
+  Object.defineProperty(document.documentElement, 'scrollHeight', { value: 600 }); // Now only the panes scroll.
+  assert.equal(reach(400, 150, header, second), true, 'the pane brings the second select to the click');
+  // Bug: a hit test at pixel 100 finds the pane that starts at 100.4, but the check did not.
+  assert.equal(reach(400, 100, second), true, 'the click is on a pixel that the pane covers in part');
+  assert.equal(reach(400, 300, header, first, second), false, 'the click is outside the pane');
+
+  const moving = document.getElementById('moving');
+  const held = moving.querySelector('select');
+  place(moving, 250, 350, 900);
+  place(held, 500, 530);
+  assert.equal(reach(400, 300, held), true, 'the transformed pane moves the fixed select in it');
 });
 
 test('remote browser WS reconnects on close 1012 and Check again re-opens closed socket', async () => {
