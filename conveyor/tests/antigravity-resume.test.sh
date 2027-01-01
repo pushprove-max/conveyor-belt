@@ -46,6 +46,20 @@ t_agywarmfixlost() {
     || fail "an agy fix whose resumed conversation ended on an error of no turns: not run once more fresh, resumeLost, the record the fresh cv-3 (exit $RC): $(cat "$STUB/calls") / $(cat "$T/$CASE/fix" 2>&1) / $(cat "$T/$CASE/run.out")"
 }
 
+# Bug (#4732): a resumed agy fix that a usage limit refused, named on stderr alone, was taken for a lost conversation
+# (fixlost()) and ran fresh at once, before the reset.
+t_agywarmfixlimit() {
+  agywarm; G=$STUB sandboxstubs; : > "$STUB/holds"
+  cat > "$STUB/agy-2" <<'SH'
+echo 'AGY_ERROR: {"status":"RESOURCE_EXHAUSTED","error_code":429,"short_error":"5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 3h31m1s."}' >&2; exit 3
+SH
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in "$AGYCLOCK"'session1 "$FXWT" brief build > /dev/null || exit 4; session "$FXWT" "the fix brief" fix fix > "$T/$CASE/fix"; echo "fix=$?"'
+  [ "$(wc -l < "$STUB/calls")" = 3 ] && [[ $(sed -n 2p "$STUB/calls") == *'--conversation cv-1'* ]] && grep -qx 'fix=0' "$T/$CASE/run.out" \
+    && jq -se 'length == 1 and .[0].s > 12600 and .[0].marks == {"antigravity:third-party": "limit"}' "$STUB/holds" > /dev/null \
+    || fail "a resumed agy fix that hit its usage limit did not wait for the reset: $(cat "$STUB/calls" "$STUB/holds" "$T/$CASE/run.out")"
+}
+
 # Bugs: an agy build the model API refused (a 429) after a step of the model ran its retry from nothing, not with
 # --conversation and the resume brief; or a resumed retry that gave no result failed the build, or did not run fresh.
 # session() runs its tries through apitries(), as the build step does.

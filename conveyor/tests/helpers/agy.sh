@@ -95,6 +95,12 @@ agycleanfx() {
   printf '#!/usr/bin/env bash\n[ "$1 $2" = "conversations clean" ] || exit 9\necho "$*" >> "$STUB/agy-clean"; [ "$3" != cv-1 ]\n' > "$STUB/agy"
   chmod +x "$STUB/agy"
 }
+# A virtual clock for the start of fx_in's commands: it notes each wait of apihold() (its seconds, the limit marks and
+# the card's live line) in $STUB/holds and then ends the limit. Each wait of apirun() before a retry ends at once, its
+# seconds in $STUB/backoffs.
+# shellcheck disable=SC2016,SC2034 # expanded in the engine shell, by the cases that source this file
+AGYCLOCK='held() { jq -cn --argjson s "$1" --slurpfile m "$ACCTSTATE" --slurpfile l "$FXWT.live" "{s: \$s, marks: (\$m[0] | map_values(.why)), say: \$l[0].action}" >> "$STUB/holds"; rm -f "$ACCTSTATE"; }
+  sleep() { case ${FUNCNAME[1]} in apihold) held "$1" ;; apirun) echo "$1" >> "$STUB/backoffs" ;; *) command sleep "$@" ;; esac; }; ' # sleep: the virtual clock above; any other wait is the engine's own
 # Card c7 on agy (gem-1), its worktree with no agy run yet. Each run of the stub agy adds its arguments to $STUB/calls
 # and its stdin (the prompt as one stream-JSON user message) to $STUB/brief<n> (run <n>), names conversation cv-<n>
 # (the one --conversation names, when given), sources $STUB/agy-<n> when it is there (the case's own events, or an

@@ -559,7 +559,7 @@ snapfacts() {
     "efforts=$EFFORTS" "snapkeep=$SNAPKEEP" "pushkeep=$PUSHKEEP" "flakydays=$FLAKY_DAYS" "locklimit=$LOCKLIMIT"
     "tamax=$TAMAX" "tadebugmax=$TADEBUGMAX" "tadebuglimit=$TADEBUGLIMIT" "nodeps=$NODEPS" "lanekinds=$LANEKINDS"
     "nowmax=$NOWMAX" "cardidre=$CARDIDRE" "clinames=$CLINAMES" "clibin=$cb" "clittl=$CLI_TTL"
-    "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}"
+    "limitcmd=$LIMIT_CMD" "bwhy=$bw" "claudesettings=$CLAUDE_SETTINGS" "codexhome=${CODEX_HOME:-}" "agydata=${ANTIGRAVITY_APP_DATA_DIR:-}"
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
     "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}"

@@ -448,6 +448,15 @@ bounded cooldown that grows after repeated refusals when no reset time can be re
 picking and running. Another refusal on the same account does not make the wait shorter. A card does not block while
 the limit is in force.
 
+An Antigravity account has one limit for its Gemini models and one for its third-party models (Claude and GPT). When
+`agy` stops with an error such as `5-hour third-party usage limit reached` or `Third-party quota reached`, work on that
+group of models waits for the time after `Resets in`. Work on the other group continues.
+If `agy` keeps its login in the file `antigravity-oauth-token` of its data folder and you sign in to a different
+Google account, the limit of the first account does not hold new work. If `agy` keeps its login in the system keyring,
+Conveyor cannot see that the account changed. New work then waits until the limit of the first account resets. To start
+it sooner, remove the `antigravity:gemini` or `antigravity:third-party` entry from
+`~/.config/conveyor/machine/account-state.json`.
+
 The card's guard hooks check each Bash, Edit, Write and AskUserQuestion call of a build or fix session. Each guard
 hook that `onFailure: block` marks (all the guards of Conveyor, and each guard of `.conveyor/hooks.json` with that
 field) runs behind Conveyor's guard dispatcher (`guard-dispatch.sh`). The guards of one tool run one after another, and the first guard that

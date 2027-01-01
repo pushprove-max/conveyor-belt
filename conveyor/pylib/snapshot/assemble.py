@@ -68,8 +68,8 @@ from .upnext import expanded, pending, resumedsplits, upnext
 
 USAGE = "usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>..."
 # The keys that name a path: in the daemon each is checked with its mine().
-PATHS = ("main", "cards", "host", "home", "github", "notes", "counts", "versions", "claudesettings", "codexhome", "cache", "presets0",
-         "presets", "snaphook", "stages")
+PATHS = ("main", "cards", "host", "home", "github", "notes", "counts", "versions", "claudesettings", "codexhome", "agydata", "cache",
+         "presets0", "presets", "snaphook", "stages")
 # One snapshot at a time in a process: TZ (the tz key) is the process's own.
 LOCK = threading.Lock()
 # The build's stages on its snaptimes line (snaptimes()), in order: parts is the build's time less the others before

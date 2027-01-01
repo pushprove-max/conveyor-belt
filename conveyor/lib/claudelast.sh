@@ -872,7 +872,7 @@ fixlost() { # <worktree> <resumed: 1 or ""> <exit> [agent: claude (the default),
   local again='run once more fresh'; [ -z "${wo:-}" ] || again=$P2COLDSAY # wo: session1()'s warm-only fix round, which runs no fresh session
   if [ "${4:-claude}" = antigravity ]; then
     ! jq -enR 'any(inputs | fromjson? | objects; .event == "result" and (.result | objects | .status == "SUCCESS" or ((.num_turns | numbers) // 0) > 0))' "$1.out" >/dev/null 2>&1 || return 1
-    [ -z "$(jq -rRn --argjson codex false --arg e '' "$APIERROR" "$1.out" 2>/dev/null)" ] || return 1
+    [ -z "$(jq -rRn --argjson codex false --arg cli antigravity --rawfile e "$([ -f "$1.err" ] && echo "$1.err" || echo /dev/null)" "$APIERROR" "$1.out" 2>/dev/null)" ] || return 1
     # shellcheck disable=SC2034 # lost is session1()'s, read there
     lost=1; echo "conveyor: card ${1##*/}: its try resumed an agy conversation (--conversation) and gave no result, or an error of no turns (agy found no such conversation): $again" >&2; return 0
   fi

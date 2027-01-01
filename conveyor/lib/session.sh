@@ -466,9 +466,14 @@ stopped() { # <card> <issue>
 # its error result. Codex's are its error event, or a line that is no JSON at all: Codex can say
 # "API Error: 429" in plain words, and that is an error as an event is. Only Codex's words name a status after the
 # word "status": a Claude session's result is the card's own words too, and "expected status 500, got 200" is a failed test, not an outage. An OpenCode session's or review's (codex false) are its last error event, {type: "error", error: {type, message, status}} (status the provider's HTTP status): its message (else its type), after "API Error: Connection error: " when its type is provider.transport (the connection was lost, timed out or never made, as in "Connection lost while reading the response", whatever status it names: one lost after a 200 came names that 200), else after "API Error: <status>" when the event names a status as a number, so a 429, a 5xx or a lost connection is read as Claude's is, and an overloaded or connection-reset message as Claude's words are; the status is the event's own field, never the model's words. An agy session's or review's (codex false) are its last result event's, {event: "result", result: {status, error}}, read as a Claude result, an error one when its status is ERROR: its error (a text, or the message of an object). That error is agy's own words, never the model's answer, so a 429 or a 5xx it names (a number code, status or statusCode of an object, else a word of the text) comes after "API Error: <status>", as an OpenCode status does.
+# Told --arg cli antigravity, they also have the last AGY_ERROR line of its stderr ($e) that has the status
+# RESOURCE_EXHAUSTED or "usage limit reached", after "API Error: 429". Other stderr with a limit's words is not read.
 APISAID='([inputs | select(test("\\S")) | (fromjson? // {type: "plain", message: .}) | objects | if .event == "result" and (.result | type) == "object" then .result.error as $x | ((if ($x | type) == "object" then $x.message else $x end | strings) // "") as $t | ((if ($x | type) == "object" then [$x.code, $x.status, $x.statusCode] | map(numbers | tostring) | first else null end) // ($t | capture("\\b(?<c>429|5[0-9][0-9])\\b") | .c) // null) as $c | {type: "result", is_error: (.result.status == "ERROR"), result: (if $c != null and ($c | test("^(429|5[0-9][0-9])$")) then "API Error: " + (if $t | startswith($c) then $t else "\($c) \($t)" end) else $t end)} else . end
     | select(.type | if $codex then IN("error", "turn.failed") or (. == "plain" and ($ARGS.named.eventsOnly | not)) else IN("result", "error") end)] | last) as $r
-  | if $r == null then (if $codex then empty else $e end) elif $r.type == "result" then $r | select(.is_error == true) | .result
+  | ($ARGS.named.cli == "antigravity") as $agy
+  | (if $agy then [$e | splits("\n") | select(startswith("AGY_ERROR") and test("\"status\"\\s*:\\s*\"RESOURCE_EXHAUSTED\"|usage limit reached"; "i"))] | last else null end) as $own
+  | if $own != null then [($r | objects | select(.type == "result" and .is_error == true) | .result | strings), "API Error: 429 \($own)"] | join("\n")
+    elif $r == null then (if $codex or ($agy and ($e | test("usage limit reached|quota reached"; "i"))) then empty else $e end) elif $r.type == "result" then $r | select(.is_error == true) | .result
     elif $r.type == "turn.failed" then $r.error.message elif $r.type == "plain" then $r.message else $r.message // ($r.error | objects | (.message // .type | strings) as $m | ([.status] | map(numbers) | first) as $c | if .type == "provider.transport" then "API Error: Connection error: \($m)" elif $c != null then "API Error: \($c) \($m)" else $m end) end | strings'
 . "${BASH_SOURCE[0]%/*}/accounts.sh" || exit 1
 APISTATUS="$SUBLIMIT"' def apistatus($codex): if test("API Error\\W{1,3}403\\b") then (if test("cloudflare|attention required"; "i") then "403 Cloudflare" else empty end)
@@ -592,16 +597,17 @@ apitries() { # <worktree> <step> <output file> <command ...>
 }
 apirun() {
   local wt=$1 st=$2 o=$3 t rc api how try=0 w at rs used=null s codex=false oc said tc='' sub='' cli='' acct='' route='' APIRESUME='' APIRESUMED='' APIUSED=null; shift 3
-  local pctl=${CARDCTL:-} pin=0 prole=builder pattempt=1 ptried='[]' pkinds='{}' plist='[]' pfail='' preason='' preasons='[]' pfresh='' pcur_fresh='' ppushed=0 penv_try='' pfrc=0
+  local pctl=${CARDCTL:-} pin=0 prole=builder pattempt=1 ptried='[]' pkinds='{}' plist='[]' pfail='' preason='' preasons='[]' pfresh='' pcur_fresh='' ppushed=0 penv_try='' pfrc=0 agylim=''
   # Codex's words are read as Codex's (APISAID) for a Codex review and for a session's try that ran on Codex
   # (<worktree>.out.codex, which session1() writes or removes at each try): read again at each try, never the seat
   # before the first try, as `control model` can move it to another CLI in a wait, and that try's words are its own.
   case $1 in
     codexreview) codex=true cli=codex ;;
     opencodereview) cli=opencode ;;
-    antigravityreview) cli=antigravity ;;
+    antigravityreview) cli=antigravity acct=$(acctgroup antigravity "$5") ;;
     claudereview) cli=claude prole=reviewer acct=${RACCT-${ACCT:-}} ;;
-    session1) cli=$(jq -r '.agent // ""' <<<"${ASKSEAT:-$(seat "${5:-builder}" 2>/dev/null)}" 2>/dev/null) || cli=''; prole=${5:-builder}; [ "$cli" != claude ] || acct=${ACCT:-} ;;
+    session1) s=${ASKSEAT:-$(seat "${5:-builder}" 2>/dev/null)}; cli=$(jq -r '.agent // ""' <<<"$s" 2>/dev/null) || cli=''; prole=${5:-builder}
+      if [ "$cli" = claude ]; then acct=${ACCT:-}; else acct=$(acctgroup "$cli" "$(jq -r '.model // ""' <<<"$s" 2>/dev/null)"); fi ;;
   esac
   [ -n "$pctl" ] || pctl=$(ctl 2>/dev/null) || pctl=null
   [ "$cli" = claude ] && poolhas "$pctl" && [ "$(proxyroute claude 2>/dev/null)" != proxy ] && pin=1 penv_try=1
@@ -625,7 +631,8 @@ apirun() {
     # A Codex review or session whose stream names no API error may have said it on stderr alone.
     api=''; said=$o
     if [ $rc != 0 ] && [ -s "$wt.spent" ]; then
-      api=$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APIERROR" "$o" 2>/dev/null)
+      [ "$1" != session1 ] || cli=$(jq -r --arg c "$cli" '.cli // $c' "$wt.spent" 2>/dev/null) || cli='' # this try's CLI: the seat can move in a wait
+      api=$(jq -rRn --argjson codex "$codex" --arg cli "$cli" --rawfile e "$wt.err" "$APIERROR" "$o" 2>/dev/null)
       [ -n "$api" ] || [ $codex = false ] || { said=$wt.err; api=$(jq -rRn --argjson codex true --rawfile e "$wt.err" "$APIERROR" "$said" 2>/dev/null); }
     fi
     pfail='' preason=''; [ "$pin" != 1 ] || [ $rc = 0 ] || { [ "$st" = review ] && [ $rc != 2 ]; } || ! jq -e '.start.signin == true' "$wt.spent" >/dev/null 2>&1 || pfail=login
@@ -655,16 +662,18 @@ apirun() {
     if [ "$1" = session1 ]; then
       cli=$(jq -r '.cli // ""' "$wt.spent" 2>/dev/null) || cli=''
       [ -n "$cli" ] || { if [ "$codex" = true ]; then cli=codex; elif [ "$oc" = true ]; then cli=opencode; else cli=claude; fi; }
-      [ "$cli" = claude ] && acct=${ACCT:-} || acct=''
+      if [ "$cli" = claude ]; then acct=${ACCT:-}; else acct=$(acctgroup "$cli" "$(jq -r '.model // ""' "$wt.spent" 2>/dev/null)"); fi
     fi
     route=$(jq -r '.route // ""' "$wt.spent" 2>/dev/null) || route=''
     [ -n "$route" ] || route=$(proxyroute "$cli" 2>/dev/null) || route=''
-    sub=''; [ "$api" != 429 ] || [ "$route" = proxy ] || sub=$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISUB" "$said" 2>/dev/null)
+    sub=''; [ "$api" != 429 ] || [ "$route" = proxy ] || sub=$(jq -rRn --argjson codex "$codex" --arg cli "$cli" --rawfile e "$wt.err" "$APISUB" "$said" 2>/dev/null)
     if [ -n "$sub" ]; then
       local _rsaid
-      _rsaid=$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null)
+      _rsaid=$(jq -rRn --argjson codex "$codex" --arg cli "$cli" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null)
+      [ "$cli" != antigravity ] || acct=$(limitgroup "$_rsaid" "$acct")
       rs=$(limitreset "$_rsaid"); rs=${rs:-0}
-      acctmark "$cli" "$acct" limit "$rs"; pfail=limit
+      acctmark "$cli" "$acct" limit "$rs" || sub='' # with no mark there is no reset to wait for, so it counts as a try
+      pfail=limit
       case "${_rsaid,,}" in
         *week*) preason='Weekly limit hit' ;;
         *'5-hour'*|*'5 hour'*|*5h*|*session*) preason='5-hour limit hit' ;;
@@ -681,16 +690,22 @@ apirun() {
       [ "$pfrc" != 2 ] || { APIUSED=null CONVEYOR_POOL_TRY='' retryspent "$(<"$wt.spent")" "$t" "$@"; return; }
       return "$rc"
     fi
-    [ $try -lt 4 ] || { s=''; [[ $t != 'on the subscription login, '* ]] || { s=${t%%$'\n'*}; s=", through the proxy; ${s%%; through the proxy, *}"; [[ $t != *$'\n'* ]] || [ $codex = true ] || s+=$'\n'${t#*$'\n'}; }
-      printf '%s at each of 5 tries, made %ss, then 2, 4 and 8 times that, apart%s\n%s\n' "$how" "$API_PAUSE" "$s$(keptnote "$t")" "$([ $codex = true ] || [ $oc = true ] || cliwords "$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null | tail -n 60)")"; return 1; } # the API's words as cliwords() keeps them: no credential in the card's line or the comment
+    # A marked Antigravity usage limit is no try of the five and has no wait of its own: the card waits for its reset
+    # (apihold()), whichever try met it. Bug: a limit on the fifth try, after four refusals with no reset time, blocked
+    # the card. A limit of Claude Code or Codex is a try, so one that refuses each time ends at the fifth.
+    agylim=''; [ "$cli" != antigravity ] || agylim=$sub
+    [ -n "$agylim" ] || [ $try -lt 4 ] || { s=''; [[ $t != 'on the subscription login, '* ]] || { s=${t%%$'\n'*}; s=", through the proxy; ${s%%; through the proxy, *}"; [[ $t != *$'\n'* ]] || [ $codex = true ] || s+=$'\n'${t#*$'\n'}; }
+      printf '%s at each of 5 tries, made %ss, then 2, 4 and 8 times that, apart%s\n%s\n' "$how" "$API_PAUSE" "$s$(keptnote "$t")" "$([ $codex = true ] || [ $oc = true ] || cliwords "$(jq -rRn --argjson codex "$codex" --arg cli "$cli" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null | tail -n 60)")"; return 1; } # the API's words as cliwords() keeps them: no credential in the card's line or the comment
     read -r w at <<<"$(jq -rn --argjson p "$API_PAUSE" --argjson t "$try" '($p * pow(2; $t)) as $w | "\($w) \(now + $w | floor)"')"
-    try=$((try + 1)); used=$(jq -c 'del(.step)' "$wt.spent"); APIUSED=$used APIRESUME=1; APIRESUMED=''; jq -e '.resumed' <<<"$used" >/dev/null 2>&1 && APIRESUMED=1; [ "$1" != session1 ] || usdleft "$(jq -cs . "$wt.spent" 2>/dev/null | stepswork floor | jq -r '.usd // 0' 2>/dev/null)" \
+    [ -n "$agylim" ] || try=$((try + 1))
+    used=$(jq -c 'del(.step, .start)' "$wt.spent"); APIUSED=$used APIRESUME=1; APIRESUMED=''; jq -e '.resumed' <<<"$used" >/dev/null 2>&1 && APIRESUMED=1; [ "$1" != session1 ] || usdleft "$(jq -cs . "$wt.spent" 2>/dev/null | stepswork floor | jq -r '.usd // 0' 2>/dev/null)" \
       || { printf '%s; not tried again: its tries spent all that its dollar limit left\n' "$how"; return 1; } # the next try's cap, less what the tries before it spent (usdleft(), lib/records.sh), and no next try when they spent it all; each retry of a Claude, OpenCode, Codex or agy build resumes the refused session by the id its output names, only when that output also holds an answer of the model (resumeid(), lib/claudelast.sh; session1(); other agents and steps run again from nothing), so a try refused before its first answer, even one that named a session id, runs again fresh and leaves the resume to the next; a resumed try is the step's one resume, so no later try resumes (APIRESUMED)
-    jq -cn --arg s "$st" --arg a "waiting: $how; trying again at $(p_date "@$at" +%H:%M)" --slurpfile u "$wt.spent" --arg tc "$tc" --arg fn "$1" \
+    s=''; [ -n "$agylim" ] || s="; trying again at $(p_date "@$at" +%H:%M)" # a marked limit's time is apihold()'s to show
+    jq -cn --arg s "$st" --arg a "waiting: $how$s" --slurpfile u "$wt.spent" --arg tc "$tc" --arg fn "$1" \
       '{step: $s, at: (now | todate), last: null, turns: 0, model: $u[0].model, action: $a} + (if ($u[0].effort | type) == "string" and $u[0].effort != "" then {effort: $u[0].effort} else {} end) + (if $tc == "" then {} else {treeCpuAt: $tc} end) + (if ($u[0].cli | type) == "string" and $u[0].cli != "" then {seatCli: $u[0].cli} elif ($fn | test("^[a-z]+review$")) then {seatCli: ($fn | rtrimstr("review"))} else {} end)' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live" # seatCli: the refused try's CLI (its spent cli, session1()), else a review's (codexreview...), as watch() writes it, for a stop in the wait (stopped()). Bug: none
     # A refused review kept its events and err (reviewkeep(), the note on its reason's first line: keptnote()): its err goes once its kept copy is there, so a stop in the wait keeps no second copy (stopped()).
     [ "$st" != review ] || ! kepterr "$(keptnote "$t")" || rm -f "$wt.err"
-    sleep "$w"
+    [ -n "$agylim" ] || sleep "$w"
     if [ "$pin" = 1 ] && acctfresh "$cli" "$acct"; then
       pool_preselect "$1" "$cli" || return 1
       preasons=$(jq -cn --argjson r "$preasons" '$r + ["Account unavailable"]')

@@ -23,6 +23,7 @@ The keys, each <key>=<value>, as the shell has them:
   bwhy                        the reasons blockedSpend sorts a blocked card by, as blockwhy() (lib/snapshot.sh) prints
                               them: {ownshut: a text, gone: [texts], stall: a text, asks: [texts]}, each text not empty
   claudesettings, codexhome   CLAUDE_SETTINGS and CODEX_HOME (empty: ~/.codex)
+  agydata                     ANTIGRAVITY_APP_DATA_DIR (empty: ~/.gemini/antigravity-cli)
   cache                       XDG_CACHE_HOME (empty: ~/.cache)
   testpool                    CONVEYOR_TEST_POOL (slot_pool())
   benchsource                 CONVEYOR_BENCH_SOURCE (swe_src(), bench/swe.sh), empty for this checkout's origin
@@ -79,7 +80,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "efforts", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax", "tadebuglimit", "nodeps",
           "lanekinds", "nowmax", "cardidre", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "machineupdate", "remote", "branch", "owner",
-        "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
+        "claudesettings", "codexhome", "agydata", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
         "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault", "privshut",
         "movedout", "healsfixre", "healsfixest", "pushbatchwait", "pushbatchfix", "panel")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.

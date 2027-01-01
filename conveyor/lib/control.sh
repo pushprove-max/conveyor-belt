@@ -1160,17 +1160,7 @@ except urllib.error.HTTPError as e:
 except Exception as e: print("fails (%s)" % plain(getattr(e, "reason", e)))' "$1" "$2" 2>/dev/null || echo "fails (no answer)"
 }
 # A host proxy takes precedence over the CLI's direct API key. Never send that key to a proxy.
-cliproxy() { # <antigravity|opencode>
-  local p='' k=${HOST%/*}/keys/$1.key
-  if [ -f "$HOST" ]; then
-    p=$(jq -c --arg c "$1" '.[$c + "Proxy"] // empty' "$HOST") || return 1
-  fi
-  if [ -n "$p" ]; then
-    jq -c 'select(.kind != "subscription") | if .kind == "api" and .keyFile == null then .keyFile = $k else . end' --arg k "$k" <<<"$p"
-  elif [ -f "$k" ]; then
-    jq -cn --arg k "$k" '{kind:"api", keyFile:$k}'
-  fi
-}
+cliproxy() { ctlask cliproxy host="$HOST" cli="$1"; } # <antigravity|opencode>
 # The base URL of a cliproxy() object: empty for direct kind api, validated http(s) URL for proxy; fails on any other shape.
 cliproxyurl() { # <route JSON>
   jq -er 'if .kind == "api" and .baseUrl == null then ""
@@ -1179,8 +1169,11 @@ cliproxyurl() { # <route JSON>
 }
 # Apply the selected route in the process that will exec the CLI.
 clifallback() { # <antigravity|opencode> [opencode:provider/model]
-  [ -n "${PROXY_NOW:-}" ] || [ "$(proxyroute "$1")" = proxy ] || return 0
   local p b provider KEY_V KEY_FROM
+  if [ -z "${PROXY_NOW:-}" ]; then
+    p=$(proxyroute "$1") || { echo "check ${1}Proxy in $HOST: it does not read" >&2; return 1; }
+    [ "$p" = proxy ] || return 0
+  fi
   p=$(cliproxy "$1") && [ -n "$p" ] || { echo "no $1 fallback route" >&2; return 1; }
   b=$(cliproxyurl "$p") || { echo "check ${1}Proxy kind and baseUrl in $HOST" >&2; return 1; }
   routekey "$p"
@@ -1206,29 +1199,18 @@ clifallback() { # <antigravity|opencode> [opencode:provider/model]
 # The route set for the role a session started now runs as (PROXY_ROLE: builder, the default, or reviewer) on <cli>
 # (claude by default): subscription, fallback or proxy; nothing when no proxy is set for that CLI.
 proxyrole() { # [cli]
-  local p default=proxy
-  if [[ ${1:-} == @(antigravity|opencode) ]]; then
-    p=$(cliproxy "$1") || return 1
-    default=fallback
+  local p
+  if [[ ${1:-} == @(antigravity|opencode) ]]; then p=$(cliproxy "$1") || return 1
   elif [ "${1:-claude}" = codex ]; then p=$(codexproxyset)
   else p=$(claudeproxy)
   fi
   [ -n "$p" ] || return 0
-  jq -r --arg r "${PROXY_ROLE:-builder}" --arg d "$default" '
-    (.roles // {})[$r] | if . == null then $d elif IN("subscription", "fallback") then . else "proxy" end' <<<"$p"
+  ctlask proxyrole proxy="$p" role="${PROXY_ROLE:-builder}" cli="${1:-claude}"
 }
 # The route a session started now takes: proxy, subscription (a fallback proxy not in use yet, or a role set to the
 # subscription), or nothing when no proxy is set. PROXY_NOW set: this try is the one through the fallback proxy.
-# pylib/control/routes.py resolves Claude and Codex routes.
+# pylib/control/routes.py resolves it.
 proxyroute() { # [cli]
-  if [[ ${1:-} == @(antigravity|opencode) ]]; then
-    case $(proxyrole "$1") in
-      fallback) if [ -n "${PROXY_NOW:-}" ]; then echo proxy; else echo subscription; fi ;;
-      subscription) echo subscription ;;
-      proxy) echo proxy ;;
-    esac
-    return
-  fi
   local m=''; [ "${1:-claude}" = codex ] || packget models.claudeProxy m 2>/dev/null || m=''
   routepy "${1:-claude}" "$m"
 }

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Contract tests for pylib.snapshot.panels.limit_summary()."""
+"""Contract tests for pylib.snapshot.panels.limit_summary(), and for the limit marks that hostcli.acctseatblocked() reads."""
+# unit: conveyor/pylib/snapshot/hostcli.py
 import os
 import sys
 import unittest
@@ -201,6 +202,43 @@ class LimitSummaryTest(unittest.TestCase):
         by_acct = {c["account"]: c for c in summary["claude"]}
         self.assertEqual((by_acct["default"]["usedPct"], by_acct["default"]["error"]), (20, None))
         self.assertEqual((by_acct["work"]["usedPct"], by_acct["work"]["error"]), (68, "HTTP 401"))
+
+    def test_antigravity_limit_holds_only_its_models_group(self):
+        # Bug it catches (#4732): the Board showed no hold for a builder whose agy models group is at its limit, or one
+        # for the other group, for a builder on the API route or after a sign-in to another Google account, where
+        # acctseatblocked() of lib/accounts.sh picks.
+        import contextlib
+        import hashlib
+        import io
+        import json
+        import tempfile
+        from unittest import mock
+
+        from pylib.snapshot import hostcli
+        from pylib.tests import snapfix
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(st=d, host=os.path.join(d, "host.json"), efforts=["medium"], home=d, o={"agydata": d})
+            os.mkdir(os.path.join(d, "machine"))
+            sig = hashlib.sha256(b"one@example.com").hexdigest()[:16]
+            snapfix.write(os.path.join(d, "machine", "account-state.json"),
+                          json.dumps({"antigravity:third-party": {"sig": sig, "why": "limit", "until": 9e9}}))
+            for model, role, login, want in (("claude-a", None, "one", True), ("gemini-a", None, "one", False),
+                                             ("claude-a", "fallback", "one", True), ("claude-a", "proxy", "one", False),
+                                             ("claude-a", None, "two", False)):
+                with self.subTest(model=model, role=role, login=login):
+                    snapfix.write(os.path.join(d, "antigravity-oauth-token"), json.dumps({"id_token_email": f"{login}@example.com"}))
+                    snapfix.write(f.host, json.dumps({"antigravityProxy": {"kind": "api", "roles": {"builder": role}}} if role else {}))
+                    h = hostcli.Host(f, {"model": {"model": model, "cli": "antigravity"}})
+                    h.catalog = json.dumps({"antigravity": ["claude-a", "gemini-a"]})
+                    self.assertEqual(hostcli.acctseatblocked(h), want)
+            # Bug it catches: a proxy that does not read stopped the whole snapshot, or nothing named it.
+            snapfix.write(os.path.join(d, "antigravity-oauth-token"), json.dumps({"id_token_email": "one@example.com"}))
+            snapfix.write(f.host, json.dumps({"antigravityProxy": "bad"}))
+            h = hostcli.Host(f, {"model": {"model": "claude-a", "cli": "antigravity"}})
+            h.catalog = json.dumps({"antigravity": ["claude-a", "gemini-a"]})
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertTrue(hostcli.acctseatblocked(h))
+            self.assertIn("antigravityProxy", err.getvalue())
 
     def test_snapshot_cache_fact_overrides_daemon_xdg_cache_home(self):
         # Bug it catches (#4510 E1, F1): snapshot assemble.py and hostcli.backoff ignored the caller's cache fact.
