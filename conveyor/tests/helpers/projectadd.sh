@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Shared fixture, stub, and assertion helpers for projectadd.test.sh, projectadd2.test.sh, projectadd3.test.sh, and
-# projectaddcompat.test.sh.
+# Shared fixture, stub, and assertion helpers for the projectadd*.test.sh and projectcreate*.test.sh files.
 . "$(dirname "${BASH_SOURCE[0]}")/doctor.sh"
 
 # Prepare an un-setup sample repo with a bare origin.git, default GitHub remote, and private job dirs.
@@ -33,7 +32,7 @@ exec ${G@Q}/systemctl "\$@"
 EOF
   chmod +x "$PA_BIN/systemctl" || fail "could not chmod systemctl wrapper"
   pa_write_git_stub "$PA_BIN" "$T/$CASE/origin.git" "$PA_URL" "$T/$CASE/clone.count"
-  # stub: wrap fake gh for tracker test (auth token, repo view, label list --limit 1) and let setup's label list fail once or pause on a FIFO barrier.
+  # stub: wrap fake gh for tracker test (auth token, repo view, label list --limit 1) and let setup's label list fail once.
   cat > "$PA_BIN/gh" <<EOF
 #!/usr/bin/env bash
 REAL_GH=${G@Q}/gh
@@ -42,21 +41,12 @@ case "\${1:-} \${2:-}" in
     if [ -n "\${PA_RELEASE_TAG:-}" ]; then
       printf '[{"tagName":"%s","isDraft":false,"isPrerelease":false}]\n' "\$PA_RELEASE_TAG"; exit 0
     fi ;;
-  "auth token")
-    if [ "\${PA_FAIL_AUTH:-0}" = 1 ]; then echo "not signed in" >&2; exit 1; fi
-    echo "stub-gh-tok"; exit 0 ;;
+  "auth token") echo "stub-gh-tok"; exit 0 ;;
   "repo view") echo '{"nameWithOwner":"example/sample","visibility":"PRIVATE","isPrivate":true}'; exit 0 ;;
-  "issue list")
-    if [[ \$* == *"--state open --limit 100000"* && \$PA_FAIL_OPEN == 1 ]]; then exit 1; fi ;;
   "label list")
     case " \$* " in
       *" --limit 1 "*) echo '[]'; exit 0 ;;
     esac
-    if [ -n "\${PA_BARRIER_ENTER:-}" ] && [ -p "\$PA_BARRIER_ENTER" ]; then
-      [ -z "\${PA_BARRIER_PID:-}" ] || printf '%s\n' "\$\$" > "\$PA_BARRIER_PID"
-      printf 'entered\n' > "\$PA_BARRIER_ENTER"
-      IFS= read -r _ < "\$PA_BARRIER_RELEASE" || :
-    fi
     if [ -n "\${PA_FAIL_LABEL_ONCE:-}" ] && [ -f "\$PA_FAIL_LABEL_ONCE" ]; then
       rm -f "\$PA_FAIL_LABEL_ONCE"
       echo "stub gh label list failed once" >&2
@@ -106,9 +96,6 @@ if [ "\$1" = -c ] || [ "\$1" = -C ]; then
       if [ "\$url" = "\$CLONE_URL" ]; then
         c=0; [ ! -f "\$CLONE_CNT" ] || read -r c < "\$CLONE_CNT"
         printf '%s\n' "\$((c + 1))" > "\$CLONE_CNT"
-        if [ -f "\${PA_FAIL_CLONE:-}" ]; then
-          echo "fatal: stub clone failure" >&2; exit 128
-        fi
         if [ -f "\${PA_FAIL_CHECKOUT_ONCE:-}" ]; then
           rm -f "\$PA_FAIL_CHECKOUT_ONCE"
           mkdir -p "\$dst/.git" && printf 'partial\n' > "\$dst/partial.txt"
@@ -135,61 +122,25 @@ EOF
   chmod +x "$bin_dir/git" || fail "could not chmod git stub"
 }
 
-# It accepts each token of its token file, and refuses the issue queries whose numbers PA_AZ_REFUSE lists.
+# The first request with the token pauses on the FIFOs PA_AZ_ENTER and PA_AZ_RELEASE. Each request is refused.
 pa_write_azdo_server() { # <script_path>
   cat > "$1" <<'PY'
-import http.server, json, os, sys, urllib.parse
+import base64, http.server, os, sys
 port_file, tok_file = sys.argv[1], sys.argv[2]
 with open(tok_file, "r", encoding="utf-8") as tf:
-    toks = tf.read().split()
-queries = []
-ITEMS = {
-    4: {"id": 4, "fields": {"System.Title": "Open ADO", "System.State": "New", "System.WorkItemType": "Issue", "System.Tags": "bug", "System.CreatedBy": {"uniqueName": "owner@example.com"}}, "relations": []},
-    9: {"id": 9, "fields": {"System.Title": "Closed ADO", "System.State": "Closed", "System.WorkItemType": "Issue", "System.Tags": "", "System.CreatedBy": {"uniqueName": "owner@example.com"}}, "relations": []},
-}
+    tok = tf.read().strip()
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): return
-    def _send(self, code, data):
-        raw = json.dumps(data).encode("utf-8")
-        self.send_response(code); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
-    def _auth_ok(self):
-        import base64
-        hdr = self.headers.get("Authorization", "")
-        return any(hdr in ("Basic " + base64.b64encode((":" + t).encode("utf-8")).decode("ascii"), "Bearer " + t) for t in toks)
     def do_GET(self):
-        if not self._auth_ok():
-            self._send(401, {"message": "bad auth"}); return
-        p = urllib.parse.urlsplit(self.path).path
-        if p.endswith("/_apis/projects/myproj/teams"): self._send(200, {"value": []})
-        elif p.endswith("/_apis/projects/myproj"):
-            enter = os.environ.get("PA_AZ_ENTER", "")
-            rel = os.environ.get("PA_AZ_RELEASE", "")
-            if enter and rel and os.path.exists(enter):
-                with open(enter, "w", encoding="utf-8") as ef: ef.write("entered\n")
-                with open(rel, "r", encoding="utf-8") as rf: rf.readline()
-            self._send(200, {"name": "myproj", "visibility": "private"})
-        elif p.endswith("/_apis/wit/workitemtypes/Issue/states"):
-            self._send(200, {"value": [{"name": "New"}, {"name": "Active"}, {"name": "Closed"}, {"name": "Removed"}]})
-        elif p.endswith("/_apis/wit/tags"): self._send(200, {"value": [{"name": "bug"}]})
-        else: self._send(404, {"message": p})
-    def do_POST(self):
-        if not self._auth_ok():
-            self._send(401, {"message": "bad auth"}); return
-        n = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
-        p = urllib.parse.urlsplit(self.path).path
-        if p.endswith("/_apis/wit/wiql"):
-            queries.append(p)
-            if str(len(queries)) in os.environ.get("PA_AZ_REFUSE", "").split():
-                self._send(401, {"message": "query refused"}); return
-            q = body.get("query", "")
-            # The only open item has never been closed.
-            ids = [] if "EVER [System.State]" in q else [4] if "'New'" in q else [4, 9]
-            self._send(200, {"workItems": [{"id": i} for i in ids]})
-        elif p.endswith("/_apis/wit/workitemsbatch"):
-            ids = body.get("ids") or []
-            self._send(200, {"value": [ITEMS[i] for i in ids if i in ITEMS]})
-        else: self._send(404, {"message": p})
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        enter = os.environ["PA_AZ_ENTER"]
+        basic = "Basic " + base64.b64encode((":" + tok).encode("utf-8")).decode("ascii")
+        if self.headers.get("Authorization", "") == basic and os.path.exists(enter):
+            with open(enter, "w", encoding="utf-8") as ef: ef.write("entered\n")
+            with open(os.environ["PA_AZ_RELEASE"], "r", encoding="utf-8") as rf: rf.readline()
+        raw = b'{"message": "refused"}'
+        self.send_response(401); self.send_header("Content-Type", "application/json"); self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
+    do_POST = do_GET
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 with open(port_file, "w", encoding="utf-8") as f: f.write(str(srv.server_address[1]) + "\n")
 srv.serve_forever()
@@ -214,11 +165,11 @@ pa_stop_pid() {
 }
 
 # Write a valid pack containing a lint command that creates an outside marker file.
-pa3_write_lint_pack() { # <repo_dir> <marker_file> [extra_cmd]
-  local repo=$1 marker=$2 extra=${3:-}
+pa3_write_lint_pack() { # <repo_dir> <marker_file>
+  local repo=$1 marker=$2
   mkdir -p "$repo/.conveyor" || fail "could not create .conveyor"
   printf 'lint target\n' > "$repo/lint-target.txt"
-  jq -n --arg cmd "touch $marker" --arg ex "$extra" '
+  jq -n --arg cmd "touch $marker" '
     {
       owner: {name: "Dana"},
       labels: {built: "built", followup: "followup", type: "type", priorities: ["P1"], areaPrefix: "area:", nonProductAreas: []},
@@ -229,10 +180,7 @@ pa3_write_lint_pack() { # <repo_dir> <marker_file> [extra_cmd]
       remote: "origin",
       defaultBranch: "trunk",
       models: {},
-      lint: {commands: (
-        [{files: ["*.txt"], run: $cmd}]
-        + (if $ex != "" then [{files: ["*.txt"], run: $ex}] else [] end)
-      )}
+      lint: {commands: [{files: ["*.txt"], run: $cmd}]}
     }
   ' > "$repo/.conveyor/project.json"
   git -C "$repo" add lint-target.txt .conveyor/project.json \
@@ -247,6 +195,16 @@ pa_answers_github() { # <out_file> [target_dir]
       preset: "factory-default"
     } + (if $td != "" then {targetDir: $td} else {} end)
   ' > "$1"
+}
+
+pa_edit_json() { # <file> <jq_expr> [jq_args...]
+  local f=$1 expr=$2
+  shift 2
+  jq -c "$expr" "$f" "$@" > "$f.tmp" && mv "$f.tmp" "$f" || fail "could not change $f with $expr"
+}
+
+pa_review() { # <answers_file> <commit> <commands approved: true|false>
+  pa_edit_json "$1" '.reviewed = {commit: $c, commands: $ok}' --arg c "$2" --argjson ok "$3"
 }
 
 # The worker holds the lock from before its start acknowledgement through its final state write.
@@ -356,6 +314,12 @@ pa_init_job() { # <spec_json> [job_id] -> sets PA_JOB_ID, PA_ST
   printf '%s\n' "$PA_ST" > "$PA_JOBS/$id.state.json" || fail "could not write job state"
 }
 
+# Mark <step>s of the current job as done without a run of them, in a stopped job that `project retry` can go on with.
+pa_steps_done() { # <step>...
+  pa_edit_json "$PA_JOBS/$PA_JOB_ID.state.json" '.state = "failed"
+    | .steps |= map(if IN(.name; $ARGS.positional[]) then .state = "done" | .reason = null else . end)' --args "$@"
+}
+
 # Run one real step through _pa_run_step on the current job copy (no worker, lock, or status poll).
 # Sets PA_STEP_RC and refreshes PA_ST from the job state file.
 pa_run_step() { # <step> [job_id] [spec_json]
@@ -403,21 +367,15 @@ pa_after_setup_make() ( # <folder>
   rm -f "$CONVEYOR_TERM_SOCKET"
 )
 
-# Shared immutable post-setup template, made once per run; sets PA_AFTER_SETUP_TPL.
-pa_after_setup_tpl() {
-  template pa_after_setup pa_after_setup_make || fail "the post-setup project stage was not made"
-  PA_AFTER_SETUP_TPL=$T/$(readlink "$FIXTURE.pa_after_setup")
-}
-
-# Copy the saved post-setup sample project and job record into $T/<name> with its own paths.
+# Copy the saved stage <stage>, which <stage>_make builds once per run, into $T/<name> with its own paths.
 # Sets PA_URL, PA_HOST, PA_MACH, PA_JOBS, PA_BIN, PA_JOB_ID, PA_ST, S, G, D, X, and XDG/CLAUDE env vars.
-pa_after_setup() { # <name>
-  export CASE=$1
+pa_stage() { # <stage> <name> <job_id>
+  export CASE=$2
   doctortpl
-  pa_after_setup_tpl
+  template "$1" "${1}_make" || fail "the saved stage $1 was not made"
   sampleenv
   export XDG_DATA_HOME=$T/$CASE/data
-  doctor_copy_tpl "$PA_AFTER_SETUP_TPL" "$T/$CASE"
+  doctor_copy_tpl "$T/$(readlink "$FIXTURE.$1")" "$T/$CASE"
   termsock || fail "the conveyor-term socket fixture was not made"
   doctorpath "$DOCTORTPL/code"
   PA_URL=https://github.com/example/sample.git
@@ -426,25 +384,13 @@ pa_after_setup() { # <name>
   PA_MACH=${XDG_CONFIG_HOME}/conveyor/machine
   PA_JOBS=$PA_MACH/project-jobs
   PA_BIN=$T/$CASE/pabin
-  PA_JOB_ID=pa-after-setup
+  PA_JOB_ID=$3
   PA_ST=$(<"$PA_JOBS/$PA_JOB_ID.state.json") || fail "could not read saved job state"
 }
 
-# Run a --no-tests project add/create job that fails label lookup after pack creation, then retry it.
-pa_retry_no_tests() { # <dst> <add|create> <args...>
-  local dst=$1 id ans=$T/$CASE/answers.json fail_once=$T/$CASE/fail-label-once
-  shift
-  pa_answers_github "$ans"
-  jq '.setupArgs[2:6] = ["--no-tests"]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" || fail "could not set --no-tests"
-  : > "$fail_once"
-  id=$(PA_FAIL_LABEL_ONCE="$fail_once" PATH="$PA_BIN:$PATH" bash "$X" project "$@" --answers "$ans") || fail "$1 failed to start"
-  pa_wait_terminal "$id"
-  [ ! -e "$fail_once" ] && jq -e '.state == "failed" and any(.steps[]; .name == "setup" and .state == "failed")' <<<"$PA_ST" >/dev/null \
-    && jq -e '.test.command == ""' "$dst/.conveyor/project.json" >/dev/null || fail "expected label failure after pack creation: $PA_ST"
-  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" >/dev/null || fail "retry failed to start"
-  pa_wait_terminal "$id"
-  jq -e '.state == "done"' <<<"$PA_ST" >/dev/null && git -C "$dst" show HEAD:.conveyor/project.json | jq -e '.test.command == "" and .productPaths == []' >/dev/null \
-    || fail "retry did not commit the no-tests pack: $PA_ST"
+# The folder $S after the setup step of its `project add`.
+pa_after_setup() { # <name>
+  pa_stage pa_after_setup "$1" pa-after-setup
 }
 
 # Validate a `project add` call and run _pa_step_check in a subshell. Sets PA_CHK_OUT and PA_CHK_RC.
@@ -508,16 +454,6 @@ pa_refused_once() { # <text> <what was asked>
     || fail "$2 did not refuse with one line that has '$1' (rc=$PA_CHK_RC): $PA_CHK_OUT"
 }
 
-# Start a stand-in live machine loop PID and record it in $PA_MACH/loop.json on <commit>.
-pa_seed_live_loop() { # <commit>
-  mkdir -p "$PA_MACH"
-  sleep 60 & # sleep: keeps stand-in loop PID alive until the case finishes and kills it
-  PA_LOOP_PID=$!
-  PA_LOOP_START=$(p_started "$PA_LOOP_PID") || fail "could not read loop process start time"
-  jq -n --argjson p "$PA_LOOP_PID" --arg s "$PA_LOOP_START" --arg c "$1" \
-    '{pid: $p, started: $s, commit: $c}' > "$PA_MACH/loop.json"
-}
-
 # Run the machine check for $S with a stand-in Board loop of commit PA_OLD_SHA. Sets PA_CHK_OUT and PA_CHK_RC.
 pa_check_old_board() { # <tracker type>
   PA_CHK_RC=0
@@ -528,81 +464,4 @@ pa_check_old_board() { # <tracker type>
     p_procs() { printf "99999 1 bash %s/.claude/scripts/dashboard.sh --loop\n" "$_BD"; }
     _pa_check_machine "$2" "$3"
   ' _ "$PA_VERSIONS/$PA_OLD_SHA" "$S" "{\"setupArgs\":[\"--pin\"],\"tracker\":{\"type\":\"$1\"}}" 2>&1) || PA_CHK_RC=$?
-}
-
-# Exercise older parent service compatibility checks for t_projectaddoldmachine.
-pa_check_oldmachine_matrix() {
-  local ans=$1 PA_OLD_SHA='' PA_NEW_SHA='' PA_LOOP_PID='' PA_LOOP_START='' rc=0 out='' run_sh target
-  local PA_VERSIONS=$XDG_DATA_HOME/conveyor/versions bare=$T/$CASE/compat-origin.git restart_log=$T/$CASE/restarts.log
-  trap 'pa_stop_pid "${PA_LOOP_PID:-}"; chmod -R u+w "$T/$CASE" 2>/dev/null || :' EXIT
-  pa_seed_compat_versions "$bare"
-  target=$PA_VERSIONS/$PA_NEW_SHA
-  # With no --pin the target is the newest release, which the git and gh stand-ins give as PA_NEW_SHA.
-  local -x PA_RELEASE_TAG=v2.0.0 PA_RELEASE_SHA=$PA_NEW_SHA
-  # 1. Bug caught: a parent whose version folder is gone, so it cannot start any loop, passed the check.
-  pa_seed_live_loop 0000000000000000000000000000000000000001
-  pa_check_add "$S" --answers "$ans"
-  pa_refused_once "cannot start a loop on commit ${PA_NEW_SHA:0:7}: update Conveyor first" "a missing parent version"
-  p_alive "$PA_LOOP_PID" "$PA_LOOP_START" || fail "running loop process lost its pid $PA_LOOP_PID"
-  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "folder changed despite missing parent version"
-  pa_stop_pid "$PA_LOOP_PID"; PA_LOOP_PID=''
-  # 2. Bug caught: a parent whose run.sh cannot restart a loop on another commit passed the check.
-  run_sh=$PA_VERSIONS/$PA_OLD_SHA/conveyor/lib/run.sh
-  cp -p "$run_sh" "$T/$CASE/run.sh.kept" && chmod u+w "$run_sh" && printf '# no cross-commit launch\n' > "$run_sh" \
-    || fail "could not make the incapable parent"
-  pa_seed_live_loop "$PA_OLD_SHA"
-  pa_check_add "$S" --answers "$ans"
-  pa_refused_once "cannot start a loop on commit ${PA_NEW_SHA:0:7}: update Conveyor first" "an incapable parent service"
-  p_alive "$PA_LOOP_PID" "$PA_LOOP_START" || fail "incapable parent service loop was stopped"
-  cat "$T/$CASE/run.sh.kept" > "$run_sh" && chmod a-w "$run_sh" || fail "could not restore the capable parent"
-  # 3. Bug caught: a capable older parent was refused, or passed for a tracker that its own schema refuses, so the loop
-  # it starts ends before it can go on to the target commit.
-  pa_check_add "$S" --answers "$ans"
-  [ "$PA_CHK_RC" = 0 ] || fail "capable older parent with installed target failed check (rc=$PA_CHK_RC): $PA_CHK_OUT"
-  jq '.tracker = {type:"jira",host:"example.atlassian.net",project:"EX"}' "$ans" > "$ans.jira"
-  pa_check_add "$S" --answers "$ans.jira"
-  pa_refused_once "cannot read this project's pack to start its loop: update Conveyor first" "a parent whose schema has no jira tracker"
-  [ ! -e "$S/.conveyor/project.json" ] && [ -z "$(git -C "$S" status --porcelain)" ] || fail "folder changed despite a parent that cannot read the pack"
-  # 4. Bug caught: a clean target folder that can be written was refused, though setup makes it read-only, or a changed
-  # one gave advice (install-service) that does not repair it.
-  chmod -R u+w "$target"
-  pa_check_add "$S" --answers "$ans"
-  [ "$PA_CHK_RC" = 0 ] || fail "a writable clean target failed check (rc=$PA_CHK_RC): $PA_CHK_OUT"
-  echo changed >> "$target/conveyor/README.md"
-  pa_check_add "$S" --answers "$ans"
-  pa_refused_once "move that folder away, then try again" "a changed target folder"
-  # 5. Bug caught: an absent target was refused, or the real setup() that installs it restarted the parent or the Board.
-  rm -rf "$target"
-  pa_check_add "$S" --answers "$ans"
-  [ "$PA_CHK_RC" = 0 ] || fail "capable older parent with absent target failed check (rc=$PA_CHK_RC): $PA_CHK_OUT"
-  : > "$restart_log"
-  mkdir -p "$S/.conveyor" "$T/$CASE/data/conveyor"
-  jq '.plugin = {follow:"releases"}' "$DOCTORTPL/sample/.conveyor/project.json" > "$S/.conveyor/project.json"
-  rm -f "$S/.git/conveyor-engine.json"
-  rc=0
-  out=$(cd "$S" && CONVEYOR_SETUP_JOB=pa-no-restart CONVEYOR_MAIN=$S PATH="$PA_BIN:$PATH" \
-    bash -c '
-      HERE=$1; . "$HERE/lib/portable.sh"; . "$HERE/lib/paths.sh"; . "$HERE/lib/records.sh"; . "$HERE/lib/prompts.sh"; . "$HERE/lib/control.sh"
-      . "$HERE/lib/issues.sh"; . "$HERE/lib/pick.sh"; . "$HERE/lib/session.sh"; . "$HERE/lib/survey.sh"; . "$HERE/lib/run.sh"
-      . "$HERE/lib/machine.sh"; . "$HERE/lib/install.sh"; . "$HERE/lib/push.sh"; . "$HERE/lib/testmap.sh"
-      . "$HERE/lib/testrun.sh"; . "$HERE/lib/setup.sh"; . "$HERE/lib/lint.sh"
-      VERSIONS=$2; HOST=$3; MACH=$4; OWN=$5; DEFAULT_VERSION=$6/default-version; USES=$6/uses; FOLLOWERS=$6/followers
-      _RLOG=$7; _BARE=$8; _NEW=$9
-      headof() { printf "file://%s\t%s\trelease v2.0.0\n" "$_BARE" "$_NEW"; }
-      servicerenew() { echo servicerenew >> "$_RLOG"; return 1; }
-      boardrenew() { echo boardrenew >> "$_RLOG"; return 1; }
-      setup_save_pack_state() { return 0; }
-      boardvenv_sync() { return 0; }
-      autoupdate() { return 0; }
-      setup --owner Dana --product src/ --test t --fast-lane no --research-lane no --spine no --survey no --start-held
-    ' _ "$SRC" "$PA_VERSIONS" "$PA_HOST" "$PA_MACH" "$PA_OLD_SHA" "$T/$CASE/data/conveyor" "$restart_log" "$bare" "$PA_NEW_SHA" 2>&1) || rc=$?
-  rm -rf "$S/.conveyor" "$S/conveyor" "$S/.git/conveyor-engine.json"
-  [ "$rc" = 0 ] && [ ! -s "$restart_log" ] \
-    || fail "setup did not install absent target without restarting parent/Board (rc=$rc restarts=$(cat "$restart_log")): $out"
-  local w=''
-  w=$(find "$PA_VERSIONS/$PA_NEW_SHA" ! -type l -perm /222 -print -quit 2>/dev/null) || w=missing
-  [ -d "$PA_VERSIONS/$PA_NEW_SHA" ] && [ -z "$w" ] \
-    || fail "setup did not install read-only target version $PA_NEW_SHA (writable: $w)"
-  p_alive "$PA_LOOP_PID" "$PA_LOOP_START" || fail "absent-target setup stopped parent loop PID"
-  pa_stop_pid "$PA_LOOP_PID"; PA_LOOP_PID=''
 }

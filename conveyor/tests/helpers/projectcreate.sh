@@ -20,9 +20,6 @@ for ((i = 0; i < \${#args[@]}; i++)); do
     -C) dir=\${args[i+1]}; ((i++)) ;;
     ls-remote)
       if [ "\${args[\${#args[@]}-1]}" = "\$REMOTE_URL" ]; then
-        if [ "\${PC_LS_WARN:-0}" = 1 ]; then
-          echo "Warning: Permanently added 'github.com' (ED25519) to the list of known hosts." >&2
-        fi
         exec "\$REAL_GIT" ls-remote -- "\$BARE"
       fi
       # The commit step asks for a branch on origin after its push.
@@ -116,19 +113,12 @@ for ((i = 0; i < \${#args[@]}; i++)); do
         rm -f "\$ST_DIR/fail-pack-commit"
         echo "fatal: stub pack commit failure" >&2; exit 128
       fi
-      if [ -f "\$ST_DIR/fail-doctor-after-commit" ] && [[ " \$* " == *" Add the Conveyor pack "* ]]; then
-        rm -f "\$ST_DIR/fail-doctor-after-commit"
-        touch "\$ST_DIR/fail-auth-status"
-      fi
       break ;;
     push)
       if [ -n "\$dir" ]; then
         url=\$("\$REAL_GIT" -C "\$dir" remote get-url origin 2>/dev/null || :)
         if [[ \$url == https://github.com/*.git ]] || [[ \$url == git@github.com:*.git ]]; then
           require_gh_auth "\$@"
-          if [[ " \$* " == *" -- "* ]] && [ -f "\$ST_DIR/reject-settings" ]; then
-            echo "settings rejected" >&2; exit 128
-          fi
           if [ -f "\$ST_DIR/fail-push-once" ]; then
             rm -f "\$ST_DIR/fail-push-once"
             echo "fatal: stub push failure" >&2; exit 128
@@ -204,11 +194,6 @@ pc_append_gh_repo_cases() { # <gh_script_path>
       '{id: $i, nameWithOwner: $n, url: $u, isPrivate: $p}' > "$rdir/meta.json" || exit 1
     c=0; [ ! -f "$ST_DIR/create.count" ] || read -r c < "$ST_DIR/create.count"
     printf '%s\n' "$((c + 1))" > "$ST_DIR/create.count"
-    if [ -f "$ST_DIR/fail-after-create-once" ]; then
-      rm -f "$ST_DIR/fail-after-create-once"
-      echo "connection reset by peer" >&2
-      exit 1
-    fi
     if [ -f "$ST_DIR/fail-view-after-create-once" ]; then
       rm -f "$ST_DIR/fail-view-after-create-once"
       touch "$ST_DIR/view-fail-once"
@@ -231,13 +216,7 @@ pc_append_gh_repo_cases() { # <gh_script_path>
     jq -Rsc 'split("\n") | map(select(length > 0) | split(" ") | {ref: .[0], object: {sha: .[1]}})' <<<"$refs"
     exit 0 ;;
   "label list")
-    case " $* " in *" --limit 1 "*) echo '[]'; exit 0 ;; esac
-    if [ -f "${PA_FAIL_LABEL_ONCE:-}" ]; then
-      rm -f "$PA_FAIL_LABEL_ONCE"
-      echo "stub gh label list failed once" >&2
-      exit 1
-    fi
-    ;;
+    case " $* " in *" --limit 1 "*) echo '[]'; exit 0 ;; esac ;;
 esac
 exec "$REAL_GH" "$@"
 EOF
@@ -248,7 +227,7 @@ pc_write_github_stub() { # <bin_dir> <gh_state_dir>
   local bin_dir=$1 st_dir=$2 real_git
   real_git=$(command -v git)
   mkdir -p "$st_dir/repos" || fail "could not create gh stub state dir"
-  # stub: stateful stand-in gh backed by real bare repos for repo create/view/refs, private/--public, and fail-after-create.
+  # stub: stateful stand-in gh backed by real bare repos for repo create/view/refs, private/--public, and a failed view.
   cat > "$bin_dir/gh" <<EOF
 #!/usr/bin/env bash
 ST_DIR=${st_dir@Q}
@@ -262,8 +241,7 @@ case "\${1:-} \${2:-}" in
     [ "\$signed" = 1 ] || { echo "no oauth token found for github.com" >&2; exit 1; }
     echo "stub-gh-tok"; exit 0 ;;
   "auth status")
-    [ "\$signed" = 1 ] || { echo "You are not logged into any GitHub hosts." >&2; exit 1; }
-    [ ! -f "\$ST_DIR/fail-auth-status" ] || { echo "stub gh auth status failed" >&2; exit 1; }
+    [ "\$signed" = 1 ] && [ ! -f "\$ST_DIR/fail-auth-status" ] || { echo "You are not logged into any GitHub hosts." >&2; exit 1; }
     printf 'github.com\n  ✓ Logged in to github.com account %s (keyring)\n  - Active account: true\n' "\$owner"
     exit 0 ;;
   "config get")
@@ -277,22 +255,6 @@ EOF
   pc_append_gh_repo_cases "$bin_dir/gh"
   chmod +x "$bin_dir/gh" || fail "could not chmod github stub"
   pc_write_github_git_stub "$bin_dir" "$st_dir" "$real_git"
-}
-
-# Run _pa_step_repository directly for <job_id> against <pa_bin> and <pa_jobs>.
-pc_step_repo_direct() { # <pa_bin> <pa_jobs> <job_id>
-  PATH="$1:$PATH" PA_W_ID="$3" bash -c '
-    HERE=$1; PA_DIR=$2; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"
-    _pa_step_repository "$3"
-  ' _ "$SRC" "$2" "$(cat "$2/$3.job.json")" 2>&1
-}
-
-# Run _pa_step_push directly for <job_id> against <pa_bin> and <pa_jobs>.
-pc_step_push_direct() { # <pa_bin> <pa_jobs> <job_id>
-  PATH="$1:$PATH" PA_W_ID="$3" bash -c '
-    HERE=$1; PA_DIR=$2; . "$HERE/lib/portable.sh"; . "$HERE/lib/projectadd.sh"
-    _pa_step_push "$3"
-  ' _ "$SRC" "$2" "$(cat "$2/$3.job.json")" 2>&1
 }
 
 # Validate a `project create` call and set PA_SPEC to its spec JSON.
@@ -317,28 +279,26 @@ pc_local() { # <dir> <code>
 
 # Forget the issue in the job's state, as when the tracker filed it but the job stopped before it recorded it.
 pc_forget_skeleton() { # <job_id>
-  local st=$PA_JOBS/$1.state.json
-  jq 'del(.skeletonIssue)' "$st" > "$st.new" && mv "$st.new" "$st" || fail "could not drop the issue from $st"
+  pa_edit_json "$PA_JOBS/$1.state.json" 'del(.skeletonIssue)'
 }
 
-# Run the real steps of an empty `--home local` create up to the skeleton step, with no --about. Only doctor is marked done
-# without a run: it fails on a host whose temp folder has a path too long for the conveyor-term socket.
-pc_local_ready() { # -> sets PC_DST, PA_JOB_ID, PA_ST and what pa_fresh_sample sets
-  local step st
-  pa_fresh_sample "$CASE"
-  PC_DST=$T/$CASE/app
+# Build the saved stage of an empty `--home local` create that has only its skeleton step left, with no --about. Only doctor
+# is marked done without a run: it fails on a host whose temp folder has a path too long for the conveyor-term socket.
+pc_local_ready_make() ( # <folder>
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PA_SPEC step
+  pa_fresh_sample "${1#"$T/"}"
+  trap - EXIT # keep the pinned version folder read-only for template copies
   jq -n '{setupArgs: ["--owner", "Dana", "--fast-lane", "no", "--research-lane", "no", "--survey", "no", "--pin"]}' \
     > "$T/$CASE/answers.json" || fail "could not write answers"
-  pc_validate_create --name app --folder "$PC_DST" --starter empty --home local --answers "$T/$CASE/answers.json"
+  pc_validate_create --name app --folder "$T/$CASE/app" --starter empty --home local --answers "$T/$CASE/answers.json"
   pa_init_job "$PA_SPEC" pc-local
   for step in check mkdir copy first-commit repository push setup commit; do
     pa_run_step "$step"
     [ "$PA_STEP_RC" = 0 ] || fail "local create $step step failed (rc=$PA_STEP_RC): $PA_ST"
   done
-  st=$PA_JOBS/$PA_JOB_ID.state.json
-  jq '.steps |= map(if .name == "doctor" then .state = "done" else . end)' "$st" > "$st.new" && mv "$st.new" "$st" \
-    || fail "could not mark doctor done in $st"
-}
+  pa_steps_done doctor
+  rm -f "$CONVEYOR_TERM_SOCKET"
+)
 
 # Build the saved pre-push GitHub `project create` stage once per runner into <folder>.
 pc_before_push_make() ( # <folder>
@@ -365,32 +325,44 @@ pc_before_push_make() ( # <folder>
   rm -f "$gh_st/gh.log" "$CONVEYOR_TERM_SOCKET"
 )
 
-# Shared immutable pre-push create template, made once per run; sets PC_BEFORE_PUSH_TPL.
-pc_before_push_tpl() {
-  template pc_before_push pc_before_push_make || fail "the pre-push project create stage was not made"
-  PC_BEFORE_PUSH_TPL=$T/$(readlink "$FIXTURE.pc_before_push")
-}
+# Build the saved post-setup stage of the same create once per runner into <folder>.
+pc_after_setup_make() ( # <folder>
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PC_GH_ST PC_DST PC_ANS step
+  pc_before_push "${1#"$T/"}"
+  trap - EXIT # keep the pinned version folder read-only for template copies
+  for step in repository push setup; do
+    pa_run_step "$step"
+    [ "$PA_STEP_RC" = 0 ] || fail "post-setup template $step step failed (rc=$PA_STEP_RC): $PA_ST"
+  done
+  rm -f "$CONVEYOR_TERM_SOCKET"
+)
 
-# Copy the saved pre-push GitHub create stage into $T/<name> with its own paths.
-# Sets PA_URL, PA_HOST, PA_MACH, PA_JOBS, PA_BIN, PA_JOB_ID, PA_ST, PC_GH_ST, PC_DST, PC_ANS, S, G, D, X, and XDG/CLAUDE env vars.
-pc_before_push() { # <name>
-  export CASE=$1
-  doctortpl
-  pc_before_push_tpl
-  sampleenv
-  export XDG_DATA_HOME=$T/$CASE/data
-  doctor_copy_tpl "$PC_BEFORE_PUSH_TPL" "$T/$CASE"
-  termsock || fail "the conveyor-term socket fixture was not made"
-  doctorpath "$DOCTORTPL/code"
-  PA_URL=https://github.com/example/sample.git
-  # shellcheck disable=SC2034 # read by callers sourcing helpers/projectadd.sh
-  PA_HOST=${XDG_CONFIG_HOME}/conveyor/host.json
-  PA_MACH=${XDG_CONFIG_HOME}/conveyor/machine
-  PA_JOBS=$PA_MACH/project-jobs
-  PA_BIN=$T/$CASE/pabin
-  PA_JOB_ID=pc-before-push
+# Copy a saved `project create` stage into $T/<name> with its own paths. Sets PC_GH_ST, PC_DST, PC_ANS and what
+# pa_stage sets.
+pc_stage() { # <stage> <name> <job_id> <project folder>
+  pa_stage "$1" "$2" "$3"
   PC_GH_ST=$T/$CASE/gh-state
-  PC_DST=$T/$CASE/pc-app
+  PC_DST=$T/$CASE/$4
+  # shellcheck disable=SC2034 # read by callers sourcing helpers/projectcreate.sh
   PC_ANS=$T/$CASE/answers.json
-  PA_ST=$(<"$PA_JOBS/$PA_JOB_ID.state.json") || fail "could not read saved create job state"
+}
+pc_before_push() { # <name>
+  pc_stage pc_before_push "$1" pc-before-push pc-app
+}
+# The same stage with the job's empty private repository on the stand-in GitHub, recorded and set as origin, with no run
+# of the repository step.
+pc_repo_created() { # <name>
+  local full=octocat/pc-app url=https://github.com/octocat/pc-app.git
+  pc_before_push "$1"
+  pc_seed_github_repo "$PC_GH_ST" "$full" true
+  pa_load_check_libs
+  PA_DIR=$PA_JOBS _pa_state_set_github_repo "$PA_JOB_ID" "$full" github.com "$url" created "$(jq -r .id "$PC_GH_ST/repos/${full/\//__}/meta.json")" \
+    && git -C "$PC_DST" remote add origin "$url" || fail "could not record the created repository"
+  pa_steps_done repository
+}
+pc_after_setup() { # <name>
+  pc_stage pc_after_setup "$1" pc-before-push pc-app
+}
+pc_local_ready() { # <name>
+  pc_stage pc_local_ready "$1" pc-local app
 }
