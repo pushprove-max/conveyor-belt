@@ -2046,7 +2046,8 @@ On the right of the strip:
   `whisper-cli`, `mlx_whisper`, or `faster-whisper` command; **OpenAI Endpoint** encodes the same WAV clip in memory
   and sends it through this Board host to the configured HTTPS endpoint (loopback HTTP is allowed). Conveyor never
   falls back silently from one mode to another. A saved API key stays masked; leave the key box blank to keep it, or
-  click **Clear saved key** and save to remove it. On every supported text field, tap the microphone button to start
+  click **Clear saved key** and save to remove it. With a mouse, the microphone button matches the height of the
+  buttons beside it. On a touch screen, it is at least 44 pixels wide and high. Tap the microphone button to start
   and tap **Stop** to finish, or hold for at least 350 ms to talk after permission is granted. The recording bar shows
   live audio levels, the elapsed time against the 2-minute limit, **Insert text**, **Cancel**, and **Retry** (which
   resends the same in-memory clip after a transient error). **Insert text** places editable text at the saved cursor

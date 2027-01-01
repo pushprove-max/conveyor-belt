@@ -7,9 +7,9 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 10px;
+  width: fit-content;
+  height: 26px;
+  padding: 0 7px;
   border-radius: 6px;
   border: 1px solid var(--border, var(--chrome-border));
   background: var(--surface-2, var(--chrome-3));
@@ -21,6 +21,27 @@
   flex: none;
   touch-action: manipulation;
   user-select: none;
+}
+
+.plan-revise > .vm-mic-btn,
+.custom-wrap > .vm-mic-btn {
+  height: 36px;
+}
+
+/* Override the narrow panel button minimum only for standalone microphones. */
+@media (pointer: fine) {
+  :root :is(.composer-card, .plan-picker-composer, .dn-editor, .dn-note, .dn-custom, .vm-test-row) .vm-mic-btn {
+    min-width: 0;
+    min-height: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .vm-mic-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+  }
 }
 
 .vm-mic-btn:hover:not(:disabled) {
