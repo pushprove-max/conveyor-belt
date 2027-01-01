@@ -696,7 +696,7 @@ def render_amount(total, code):
                 with open(os.path.join(bdir_bytes, bname), encoding='utf-8') as fh:
                     self.assertLessEqual(len(fh.read().encode('utf-8')), 2048)
 
-    # Bug it catches (#3690): failing to set truncated when exceeding --max-batches or hitting an oversized group,
+    # Bug it catches: ending coverage at the first window or silently dropping oversized groups,
     # misreporting 0-batch manifests when all groups are excluded, or accepting invalid batch CLI flags.
     def test_batches_dir_enforces_max_batches_oversized_and_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -708,14 +708,20 @@ def render_amount(total, code):
             sha = commit_all(repo, '45-groups')
 
             bdir_cap = os.path.join(tmp, 'batches-cap')
-            # Without an override, stop after three waves even with more work queued.
+            # A window limits buffered requests, never coverage.
             default = json.loads(sa.scan_repo(repo, sha, max_groups=10, batches_dir=os.path.join(tmp, 'default')))
-            self.assertEqual((default['includedGroups'], default['truncationReason']), (30, 'max_batches'))
+            self.assertEqual((default['includedGroups'], default['truncationReason']), (45, None))
             mc = json.loads(sa.scan_repo(repo, sha, project='batch-cap-app', max_groups=20,
                                          batches_dir=bdir_cap, max_batches=2))
-            self.assertEqual((mc['batchCount'], mc['includedGroups']), (2, 40))
-            self.assertTrue(mc['truncated'])
-            self.assertEqual(mc['truncationReason'], 'max_batches')
+            self.assertEqual((mc['batchCount'], mc['includedGroups']), (3, 45))
+            self.assertFalse(mc['truncated'])
+            self.assertIsNone(mc['truncationReason'])
+            many = [{'pairIds': [str(i)]} for i in range(105)]
+            windows = json.loads(sa.partition_batches({}, many, 105, 0, 1, 1024, 1, bdir_cap))
+            for i, name in enumerate(windows['batchFiles']):
+                with open(os.path.join(bdir_cap, name), encoding='utf-8') as fh:
+                    self.assertEqual(json.load(fh)['candidates'], [many[i]])
+            self.assertEqual(windows['batchCount'], 105)
 
             # Single oversized group that cannot fit in max_bytes alone marks truncated=True ('max_bytes').
             bdir_over = os.path.join(tmp, 'batches-over')
@@ -724,6 +730,7 @@ def render_amount(total, code):
             self.assertEqual((mo['batchCount'], mo['batchFiles'], mo['includedGroups']), (0, [], 0))
             self.assertTrue(mo['truncated'])
             self.assertEqual(mo['truncationReason'], 'max_bytes')
+            self.assertEqual(set(mo['oversizedPairs']), {pid for ids in mc['requiredGroups'] for pid in ids})
 
             # Excluding all 45 groups yields batchCount=0 and truncated=False.
             bdir_all = os.path.join(tmp, 'batches-all')

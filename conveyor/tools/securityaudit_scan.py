@@ -14,7 +14,6 @@ import hashlib
 import os
 import re
 import sys
-from collections import defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.dirname(HERE)
@@ -40,8 +39,6 @@ CANDIDATE_DETECTORS = (
 DIRECT_DETECTORS = ('exposed-secret', 'ci-privilege')
 ALL_DETECTORS = CANDIDATE_DETECTORS + DIRECT_DETECTORS
 
-PER_FILE = 4
-PER_DETECTOR = 24
 _EXAMPLE_ENV = re.compile(r'(^|/)\.env\.(example|sample|template)$', re.IGNORECASE)
 _TOKEN_RE = re.compile(TOKEN_RX, re.MULTILINE)
 _DB_URI_RE = re.compile(
@@ -741,7 +738,7 @@ def _scan_direct_ci(sf, project, direct_out):
                 ))
 
 
-def scan(corpus, project, area=None, exclude_ids=None, fingerprints=None, unbounded=False):
+def scan(corpus, project, area=None, exclude_ids=None, fingerprints=None):
     """Run all 10 security detectors deterministically across corpus."""
     candidates, direct = [], []
     suppressed = {'unknownSource': 0, 'parseErrors': 0}
@@ -767,18 +764,6 @@ def scan(corpus, project, area=None, exclude_ids=None, fingerprints=None, unboun
         direct_map.setdefault(d['pairId'], d)
     candidates = sorted(cand_map.values(), key=lambda c: (-c['score'], c['detector'], c['locations'][0]['path'], c['id']))
     direct = sorted(direct_map.values(), key=lambda d: (d['detector'], d['site']['path'], d['pairId']))
-
-    if not unbounded:
-        per_file, per_det, kept = defaultdict(int), defaultdict(int), []
-        for c in candidates:
-            fp = c['locations'][0]['path']
-            det = c['detector']
-            if per_file[fp] >= PER_FILE or per_det[det] >= PER_DETECTOR:
-                continue
-            per_file[fp] += 1
-            per_det[det] += 1
-            kept.append(c)
-        candidates = kept
 
     exclude = frozenset(exclude_ids or ())
     direct = [d for d in direct if d['pairId'] not in exclude]

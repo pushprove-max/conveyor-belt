@@ -1605,6 +1605,17 @@ The list is fixed in batches, by area. The Board's Self-heals tab splits into si
 **Security**, **Dead Code**, **SSOT Drift**, **Contract Drift**, **Concurrency**, **Silent Fallbacks**,
 **Resource Leaks**, **Guard Conflicts**, **Performance** and **Commit Patterns**.
 Older links such as `?view=ssot`, `?view=fallbacks` and `?view=guards` still open the named audit.
+
+Choose a scope and model, then select **Run**. Check the choices and select the same button again to start.
+Each batch can cost money. **Cancel** or a change to the scope or model cancels the confirmation.
+To stop a run, select **Stop** twice.
+
+**Starting** means the Board sent the request. **Started** means the build machine accepted it.
+The Board shows the elapsed time until it receives progress or the result. Any findings still on the page
+come from the previous run. **Check status** requests fresh data without starting another audit.
+If the reply is lost, the audit may still run. After five minutes you can confirm that you checked for
+an active run before you start again. **View findings** takes you to the results.
+
 When a project has no active self-heals entries, only **Overview & Areas**
 and **Entries** show the empty-list state, while **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm**
 stay usable. **Overview & Areas** shows each area with all of its
@@ -1717,16 +1728,37 @@ Leave it blank to scan the whole repository. Click **Run SSOT Drift audit** twic
 Every kept finding passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when
 checks. The **Canonical** quote must include at least one line from a location listed for the candidate.
 The **Copy** quote must also include a line from one of those locations or name a candidate symbol in the code.
-While an audit runs, **Stop audit** (two-click confirm) stops it, step cards and a progress bar show its
-progress, and previous results stay visible below. When open candidates exceed the wave cap or a single group exceeds
-the dossier byte limit, a truncated-coverage banner states how many candidate groups were judged out of the total,
-notes that groups beyond the limit were not reviewed yet, and lists skipped file counts.
 
-The Board shows up to 200 open, 100 dismissed and 100 filed findings per audit. When a list fills up, the Board
-keeps the most recently updated findings and shows how many you can see out of the total. The ribbon counts
-all open findings. The Board shows up to 1,024 characters per quote and 3,000 per card body.
-If you see only part of a body, the title and body are read-only. Filing uses the full original card.
-For the full SSOT findings, see `testactions/ssot/findings.json` in the state folder.
+### Audit coverage
+
+The Board shows discovery first. When the scan ends, check the eligible groups, the groups already handled
+and the files skipped. A group can contain several pairs. Conveyor counts the group as reviewed when it has
+a decision for every pair that needs review. The progress bar tracks those decisions. A wave number tells
+you which batch is running. The number of findings can differ from both counts.
+
+Choose **Stop audit** twice to stop. Earlier results stay visible while the audit runs. **Done** means
+the review covered the whole scope. An older scan can show how many groups it selected and excluded
+without recording how many it reviewed. A scanner selection limit says nothing about your spending balance.
+
+If a review ends early, check the reason and the remaining work. When **Continue** appears, check the
+revision, scope and model before you confirm. The remaining review can cost money. Conveyor checks
+the saved work against the scan before it sends more pairs. If the checkpoint is missing or no longer
+matches, use the regular run button to start a new scan. For oversized evidence, check the byte limit
+or narrow the area first.
+
+Use **Previous** and **Next** to read long lists of findings. The range shows which matches are on the page
+and how many there are in all. Search and filters apply to all open findings in the project. To include findings
+that the skeptic disputed, choose **Show Disputed**. In **Performance**, **Disputed** shows only those findings.
+The ribbon counts all open findings. If a page fails to load, choose **Retry**.
+
+**Select all visible** checks only the findings on this page. Changing the page or filters clears those checks.
+Review the selection before you confirm filing. **Short preview** marks a cut quote or card body. Choose
+**Full evidence and card** to read the stored text, including the skeptic's quote. If the preview cuts the
+body, the title and body stay read-only. Filing uses the full original card.
+
+For **Commit Patterns**, choose one project. Read the latest results in **Proposals**, older proposals and
+closed patterns in **History**, and landed patterns in **Landed Impact**. Open **Stored evidence** for the
+pattern's target and signature when available. Only selected cards on the current page can be filed.
 
 Open SSOT findings filter by condition (**All**, **Diverged**, **Bypass**, **Exact copy**) and open in a master-detail
 split showing side-by-side **Canonical** and **Copy** code quotes with differing lines highlighted. In the **Review &
@@ -1785,6 +1817,21 @@ card's reviewer reads that section and does not raise what it lists. The reviewe
 on the card's staged files. When a card's change gives a concrete wrong
 output that a listed limit or a declined finding would hide, the reviewer still reports it as a finding that
 starts with its level and `LIMIT CONFLICT:`, and the judge rules on it as on any finding.
+
+## Commit Patterns
+
+Open **Self-heals** → **Code Audits** → **Commit Patterns**. Choose the history, area and sources, then select
+**Run scan**. Conveyor reads the selected history at the commit you chose. It counts recurring findings across
+the whole range and sends the evidence for review in batches. The Board shows how many commits Conveyor scanned,
+which batch is under review and how many batches remain. All batches share the scan's time limit.
+
+If you stop a scan, it fails or it runs out of time, Conveyor keeps the evidence windows it finished.
+Choose **Continue** and confirm to review the remaining windows with the saved settings. Conveyor checks
+that the commit, options, model and evidence still match. If the revision changed or the saved windows
+are missing, the Board tells you why you cannot continue. Use **Run scan** for a new range.
+
+Until the review finishes, **Proposals** shows the last completed scan. A partial review cannot close a pattern
+or move the starting commit for the next incremental scan. Use **Show more** to see more proposals.
 
 ## Declined findings and follow-ups
 

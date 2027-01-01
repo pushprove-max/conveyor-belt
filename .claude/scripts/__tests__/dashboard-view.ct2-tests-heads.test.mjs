@@ -10,6 +10,11 @@ import { v2, showAt } from './dashboard-view.ct2-helpers.mjs';
 const test = cases(import.meta.url);
 const { snap, tp } = TA;
 const pp = (w) => w.document.querySelector('.sh-pane-patterns');
+function startScan(w) {
+  const run = pp(w).querySelector('[data-act="pattern-run"]');
+  run.click();
+  run.click();
+}
 const toHeals = (d) => {
   const t = d.panels.tests.data;
   const rows = [t, ...Object.values(t.others || {})].map((x) => ({
@@ -46,7 +51,7 @@ test('Commit Patterns keeps a typed model when changing effort with no listed mo
   TA.type(field('model'), 'prov/m-2');
   TA.pick(field('effort'), 'high');
   assert.equal(field('model').value, 'prov/m-2');
-  field('run').click();
+  startScan(w);
   await settle();
   assert.deepEqual(w.posts.find(p => p.body.action === 'pattern-scan')?.body.args.slice(-2),
     ['--model', 'opencode:prov/m-2:high']);
@@ -81,7 +86,7 @@ test('Commit Patterns shows Default effort instead of low and sends the displaye
   assert.equal(field('effort').selectedOptions[0].textContent, 'Default effort');
   TA.pick(field('model'), 'claude-opus-5-5');
   assert.equal(field('effort').value, 'medium');
-  field('run').click();
+  startScan(w);
   await settle();
   assert.deepEqual(w.posts.find(p => p.body.action === 'pattern-scan')?.body.args.slice(-2),
     ['--model', 'claude:claude-opus-5-5:medium']);
@@ -95,7 +100,7 @@ test('Commit Patterns exposes the inherited model and effort before a CLI overri
   assert.equal(field('model').value, 'claude-sonnet-5-5');
   assert.equal(field('effort').value, 'medium');
   TA.pick(field('effort'), 'high');
-  field('run').click();
+  startScan(w);
   await settle();
   assert.deepEqual(w.posts.find(p => p.body.action === 'pattern-scan')?.body.args.slice(-2),
     ['--model', 'claude:claude-sonnet-5-5:high']);
@@ -145,7 +150,7 @@ test('Commit patterns: a scan started in another project keeps the first project
   await settle();
   const box = () => pp(w).querySelector('.tests-patterns-live');
   const start = async (repo) => {
-    pp(w).querySelector('[data-act="pattern-run"]').click();
+    startScan(w);
     await settle(); await settle(); await settle();
     assert.match(box() ? box().textContent : '', /Started/, `no Started box after the build machine took the scan of ${repo}`);
   };
@@ -167,7 +172,7 @@ test('Commit patterns: a scan answered while another project shows keeps its Sta
   await settle();
   let answer;
   w.replies = { control: new Promise((yes) => { answer = yes; }) };
-  pp(w).querySelector('[data-act="pattern-run"]').click();
+  startScan(w);
   await settle();
   showAt(w, 'widgetshop');
   answer({ ok: true, status: 200, text: () => Promise.resolve('conveyor: the scan started') });

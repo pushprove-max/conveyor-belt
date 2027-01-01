@@ -2,32 +2,189 @@
 // One set of filters and tabs for single-project and read-only code audits.
 window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, auditLabel, countLabel }) => {
   const { h } = inst.deps;
-  let pager;
-  function page(rows) {
+  const { ui, cfg } = inst;
+  const pages = new Map();
+  let scope, detail, focusRepo, serial = 0;
+
+  function refresh(repo) {
+    const state = pages.get(repo);
+    if (state?.revision) pages.set(repo, { number: state.number });
+  }
+
+  function suspend() {
+    detail = null;
+    focusRepo = undefined;
+    for (const [repo, state] of pages) {
+      if (state.revision && !state.result) pages.delete(repo);
+    }
+  }
+
+  function focusPage(sec) {
+    if (focusRepo === undefined) return;
+    const state = pages.get(focusRepo);
+    if (state?.revision && !state.result && !state.error) return;
+    const root = [...sec.querySelectorAll('.sh-ssot-group')].find(g => g.dataset.repo === focusRepo) || sec;
+    focusRepo = undefined;
+    const row = root.querySelector('[data-pair]') || root.querySelector('.sh-audit-pages button:enabled');
+    if (!row) return;
+    if (row.hasAttribute('data-pair')) row.tabIndex = -1;
+    inst.deps.S.ctx.focusInto(row);
+  }
+
+  function reset() {
+    pages.clear();
+    focusRepo = undefined;
+    detail = null;
+    ui.checked.clear();
+    ui.batchTarget = null;
+  }
+
+  function begin(lists) {
+    const next = JSON.stringify([lists.map(x => x.repo), ui.tab, ui.cond, ui.query, ui.showDisputed, [...ui.signals]]);
+    if (scope !== next) reset();
+    scope = next;
+  }
+
+  async function read(params) {
+    const res = await window.fetch('api/audit-findings?' + new URLSearchParams(params), { cache: 'no-store' });
+    if (!res.ok) throw new Error(await res.text() || String(res.status));
+    return res.json();
+  }
+
+  function params(repo) {
+    const q = { repo, audit: cfg.prefix, status: ui.tab };
+    if (ui.tab === 'open') {
+      if (ui.cond !== 'all') q[cfg.resources ? 'resource' : 'condition'] = ui.cond;
+      if (cfg.signals) {
+        if (ui.signals.has('hot')) q.hot = '1';
+        if (ui.signals.has('disputed')) q.disputed = 'only';
+      } else if (!ui.showDisputed) q.disputed = 'hide';
+      if (ui.query.trim()) q.q = ui.query.trim();
+    }
+    return q;
+  }
+
+  function button(text, onClick, disabled = false) {
+    const b = h('button', 'btn btn-quiet', text);
+    b.type = 'button';
+    b.disabled = disabled || ui.busy;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  function move(repo, number) {
+    if (number !== pages.get(repo).number) ui.checked.clear();
+    detail = null;
+    focusRepo = repo;
+    pages.set(repo, { number });
+    redrawNow(inst);
+  }
+
+  function page(rows, repo = '', revision = '') {
     const size = 50;
-    if (rows.length <= size) return { shown: rows, more: [] };
-    const key = JSON.stringify([inst.cfg.key, inst.ui.cur?.repo, inst.ui.tab]);
-    let shown;
-    pager = inst.deps.S.ctx.more(key, rows, part => {
-      // A click changes the visible IDs for the selection bar as well as the rows.
-      if (shown) redrawNow(inst);
-      else shown = part;
-    }, size, pager);
-    pager.dataset.key = key;
-    return { shown, more: [pager] };
+    let state = pages.get(repo);
+    if (!state || state.revision !== revision) {
+      const number = state?.number || 1;
+      state = { number, revision, serial: ++serial };
+      pages.set(repo, state);
+      if (revision || ui.cur?.data.totals) detail = null;
+      if (revision) {
+        read({ ...params(repo), page: number }).then(result => {
+          if (!Array.isArray(result.rows) || !Number.isInteger(result.total) || !result.totals ||
+              !Number.isInteger(result.page)) throw new Error('Invalid findings page.');
+          state.result = result;
+          state.number = result.page;
+        }).catch(err => { state.error = err.message; }).finally(() => {
+          if (pages.get(repo) === state) redrawNow(inst);
+        });
+      }
+    }
+    const result = state.result;
+    if (revision && !result) {
+      const bar = h('div', 'sh-chips sh-audit-pages');
+      bar.setAttribute('role', 'status');
+      bar.dataset.key = 'page:' + state.serial;
+      if (state.error) bar.append(inst.deps.said(h('span', 'sh-hint'), 'Cannot load findings. ' + state.error, { repo }));
+      else bar.append('Loading findings…');
+      if (state.error) bar.append(button('Retry', () => move(repo, state.number)));
+      return { shown: [], more: [bar], pending: true };
+    }
+    const total = result ? result.total : rows.length;
+    state.number = Math.min(state.number, Math.max(1, Math.ceil(total / size)));
+    const start = (state.number - 1) * size;
+    const shown = result ? result.rows : rows.slice(start, start + size);
+    if (!revision && total <= size) return { shown, more: [] };
+    const range = inst.verify.resultBar(start, shown.length, total, delta => move(repo, state.number + delta), ui.busy);
+    range.dataset.key = 'range:' + state.serial;
+    return { shown, result, more: [range] };
+  }
+
+  function results(x, data) {
+    const rev = x[cfg.key]?.findingsRev;
+    const rows = rev ? [] : ui.tab === 'open'
+      ? inst.filter(data.open, ui.cond, ui.query, ui.showDisputed) : data[ui.tab];
+    const view = page(rows, x.repo, rev);
+    if (view.result) {
+      const r = view.result;
+      data.totals = r.totals;
+      data.conditions = r.conditions;
+      data.counts = { ...r.resourceCounts, ...r.signalCounts };
+    }
+    return view;
+  }
+
+  function evidence(x, f) {
+    const { said } = inst.deps;
+    const box = h('div', 'sh-audit-evidence');
+    const key = JSON.stringify([x.repo, f.pairId, f.version, ui.tab]);
+    box.dataset.key = key;
+    const current = detail?.key === key ? detail : null;
+    const load = () => {
+      const request = { key };
+      detail = request;
+      if (f.version) read({ repo: x.repo, audit: cfg.prefix, status: ui.tab, id: f.pairId, version: f.version }).then(result => {
+        if (result.finding?.pairId !== f.pairId) throw new Error('Finding changed.');
+        request.finding = result.finding;
+      }).catch(err => { request.error = err.message; }).finally(() => {
+        if (detail === request) redrawNow(inst);
+      });
+      redrawNow(inst);
+    };
+    const toggle = button(current ? 'Close evidence' : 'Full evidence and card', () => {
+      if (detail?.key === key) { detail = null; redrawNow(inst); }
+      else load();
+    });
+    toggle.setAttribute('aria-expanded', String(Boolean(current)));
+    if (f.previewCut) box.append(h('span', 'sh-hint', 'Short preview '));
+    box.append(toggle);
+    if (current) {
+      const full = f.version ? current.finding : f;
+      if (current.error) box.append(said(h('p', 'why-block'), current.error, x), button('Retry', load));
+      else if (!full) box.append(h('span', 'sh-hint', 'Loading evidence…'));
+      else {
+        for (const [name, span] of Object.entries(full)) {
+          if (span?.quote) box.append(said(h('p', 'why-block'), name + ' · ' + span.quote, x));
+        }
+        const corr = full.corroboration;
+        for (const text of [full.quote, corr?.by, corr?.note, corr?.counterLoc, corr?.counterQuote,
+          full.complexity, full.amplifier, full.invariant, full.measured?.text, full.card?.title, full.card?.body, full.body]) {
+          if (text) box.append(said(h('p', 'why-block'), text, x));
+        }
+      }
+    }
+    return box;
   }
 
   function controls(projects) {
     const showUnjudged = Boolean(inst.cfg.showUnjudgedCount);
     const tiles = h('div', `vfy-kpis cols-${showUnjudged ? 4 : 3}`), tabs = h('div', 'vfy-tabs');
-    const combined = { hidden: {}, projects };
+    const combined = { projects };
     for (const [key, label, title, status, tone, sub] of [
       ['open', 'Open', 'Open Verified', '', '', inst.cfg.lede],
       ['filed', 'Filed & Landed', 'Filed & Verified', 'Tracked', 'ok', 'Re-checked automatically after landing'],
       ['dismissed', 'Dismissed', 'Dismissed', 'Intentional', 'quiet', 'Excluded from future runs'],
     ]) {
       combined[key] = projects.flatMap(data => data[key]);
-      combined.hidden[key] = projects.reduce((n, data) => n + (data.hidden?.[key] || 0), 0);
       const active = inst.ui.tab === key, value = auditLabel(combined, key);
       const onClick = () => { inst.ui.tab = key; redrawNow(inst); };
       tiles.append(inst.verify.kpiTileEl({ label: title, value, active, onClick, sub,
@@ -63,8 +220,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   // The resource and signal chips of a scanner with cfg.resources and cfg.signals. Each signal narrows the list.
   function facetChips(data, bar) {
     const { prefix, resources, signals } = inst.cfg, { ui } = inst;
-    const label = (key, match) => countLabel((data.projects || [data]).map((d) => inst.countOf(d, key, match))
-      .reduce((sum, c) => ({ n: sum.n + c.n, hidden: sum.hidden + c.hidden }), { n: 0, hidden: 0 }));
+    const label = (key, match) => countLabel(data, d => inst.countOf(d, key, match));
     const add = (text, key, count, on, click) => {
       const b = h('button', 'sh-chip', `${text} `);
       b.type = 'button'; b.dataset.focus = `${prefix}-${key}`; b.dataset.key = key;
@@ -86,8 +242,15 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
 
   function conditionChips(data, bar) {
     const by = new Map();
-    for (const f of data.open) {
-      by.set(f.condition, (by.get(f.condition) || 0) + 1);
+    let disputedCount = 0;
+    for (const d of data.projects || [data]) {
+      if (d.conditions) {
+        for (const [key, n] of Object.entries(d.conditions)) by.set(key, (by.get(key) || 0) + n);
+        disputedCount += d.counts.disputed;
+      } else {
+        for (const f of d.open) by.set(f.condition, (by.get(f.condition) || 0) + 1);
+        disputedCount += d.open.filter(f => inst.isDisputed?.(f)).length;
+      }
     }
     inst.chips.forEach(({ label, chip, tone, key: k }) => {
       const b = h('button', `sh-chip sh-ssot-cond-${chip}`);
@@ -97,7 +260,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       b.addEventListener('click', () => { inst.ui.cond = k; redrawNow(inst); });
       bar.append(b);
     });
-    const disputedCount = data.open.filter((f) => inst.isDisputed?.(f)).length;
+
     if (disputedCount > 0) {
       const disBtn = h('button', `btn sh-disputed-toggle${inst.ui.showDisputed ? ' is-on' : ''}`, `Show Disputed (${disputedCount})`);
       disBtn.type = 'button';
@@ -127,5 +290,5 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     bar.append(search, reset);
     return bar;
   }
-  return { controls, filters, page };
+  return { controls, filters, page, results, begin, suspend, evidence, refresh, focusPage };
 });

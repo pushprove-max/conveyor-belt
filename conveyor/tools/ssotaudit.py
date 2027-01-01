@@ -52,7 +52,6 @@ list_tree = auditcommon.list_tree
 batch_read_blobs = auditcommon.batch_read_blobs
 _decode_blobs = auditcommon._decode_blobs
 _serialize = auditcommon._serialize
-_pack_one_batch = auditcommon._pack_one_batch
 
 VERSION = 1
 MAX_GROUPS = 40
@@ -140,7 +139,8 @@ def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROU
         'candidates': [],
     }
     if batches_dir is not None:
-        return partition_batches(doc, actionable, total, handled_groups, max_groups, max_bytes, max_batches, batches_dir)
+        return partition_batches(doc, actionable, total, handled_groups, max_groups, max_bytes, max_batches,
+                                 batches_dir)
     return cap_dossier(doc, actionable, max_groups, max_bytes, total=total, handled_groups=handled_groups)
 
 

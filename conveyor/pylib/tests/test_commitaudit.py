@@ -253,6 +253,33 @@ class Landed(unittest.TestCase):
             got = json.load(fh)
         self.assertEqual(sorted(got), ['defenses', 'headSha', 'mode', 'range', 'repo', 'scannedCommits', 'selfHeals'])
 
+    def test_large_range_keeps_both_ends_and_bursts_across_review_pages(self):
+        d = tempfile.mkdtemp(dir=self.tmp.name)
+        subprocess.run(['git', 'init', '-q', '-b', 'main', d], check=True)
+        stream = []
+        for i in range(20001):
+            # The five findings of f0 span the entire history. All commits have the same time.
+            file = f'f{i // 5}.sh' if i < 155 else 'f0.sh'
+            message = f'fix(x): [P1] {file}:1 fix' if (i < 154 and i != 4) or i == 20000 else 'other'
+            stream.append(f'commit refs/heads/main\ncommitter t <t@example.com> 1700000000 +0000\n'
+                          f'data {len(message)}\n{message}\nM 100644 inline {file}\ndata {len(str(i))}\n{i}\n\n')
+        subprocess.run(['git', '-C', d, 'fast-import', '--quiet'], input=''.join(stream).encode(), check=True)
+        with mock.patch('sys.stdout', new_callable=io.StringIO) as prompt:
+            self.assertEqual(ca.main(['--repo', d, '--since', 'all', '--diffs', 'none', '--prompt',
+                                      '--shas', d + '/shas', '--out', d + '/facts']), 0)
+        pages = [json.loads(line) for line in prompt.getvalue().splitlines()]
+        expected = ca.git(d, 'rev-list', 'HEAD').splitlines()
+        self.assertEqual(len(expected), 20001)
+        with open(d + '/shas', encoding='ascii') as fh:
+            self.assertEqual(fh.read().splitlines(), expected)
+        self.assertEqual([c['sha'] for p in pages for c in p.get('commits', [])], expected)
+        self.assertTrue(all(p['scannedCommits'] == 20001 for p in pages))
+        self.assertEqual(len([h for p in pages for h in p['hotspots']]), 31)
+        bursts = [b for p in pages for b in p['cascades']]
+        self.assertEqual(len(bursts), 30)
+        self.assertEqual(next(b['sampleShas'] for b in bursts if b['file'] == 'f0.sh'),
+                         [expected[0], *expected[-4:]])
+
     def test_model_samples_truncated_the_boards_harm_and_cluster_lists(self):
         d = tempfile.mkdtemp(dir=self.tmp.name)
         scan = '0000000000c7'
@@ -266,15 +293,12 @@ class Landed(unittest.TestCase):
                           '--state', d, '--prompt', '--out', os.path.join(d, scan + '.facts')])
         self.assertEqual(rc, 0)
         board, model = psheals(d, scan), json.loads(prompt.getvalue())['selfHeals']
-        for key, count, limit in [('promoteHarm', 40, 30), ('clusters', 20, 15)]:
+        for key, count in [('promoteHarm', 40), ('clusters', 20)]:
             self.assertEqual(len(board[key]), count)
             self.assertEqual(model[key + 'Count'], count)
-            self.assertEqual(model[key], board[key][:limit])
+            self.assertEqual(model[key], board[key])
 
-    def test_a_self_heals_scan_over_the_size_limit_with_no_diff_signatures_is_trimmed(self):
-        # Bug caught: --source selfheals --diffs none leaves out the empty diffSignatures, and fit() read
-        # doc['diffSignatures'] before it trimmed, so a dossier over MAXBYTES raised KeyError on each scan. Here 50 open
-        # findings on deleted files with 2,700-character paths make the stale list alone over MAXBYTES.
+    def test_overflow_pages_keep_every_stale_entry_without_diff_signatures(self):
         d = tempfile.mkdtemp(dir=self.tmp.name)
         with open(os.path.join(d, 'selfheals.jsonl'), 'w', encoding='utf-8') as fh:
             for i in range(50):
@@ -282,14 +306,19 @@ class Landed(unittest.TestCase):
                 fh.write(json.dumps({'id': f'h{i}', 'finding': f'[P2] {p}:3 A finding on a deleted file.',
                                      'batched': None}) + '\n')
         out = os.path.join(d, 'out.json')
-        rc = ca.main(['--repo', self.repo, '--head', self.sha['M70'], '--diffs', 'none', '--source', 'selfheals',
-                      '--state', d, '--out', out])
+        with mock.patch('sys.stdout', new_callable=io.StringIO) as prompt:
+            rc = ca.main(['--repo', self.repo, '--head', self.sha['M70'], '--diffs', 'none', '--source', 'selfheals',
+                          '--state', d, '--prompt', '--out', out])
         self.assertEqual(rc, 0)
-        self.assertLessEqual(os.path.getsize(out), ca.MAXBYTES)
+        lines = prompt.getvalue().splitlines()
+        self.assertGreater(len(lines), 1)
+        self.assertTrue(all(len(line.encode()) <= ca.MAXBYTES for line in lines))
         with open(out, encoding='utf-8') as fh:
             got = json.load(fh)
         self.assertNotIn('diffSignatures', got)
-        self.assertTrue(0 < len(got['selfHeals']['dropStale']) < 50)
+        self.assertEqual(len(got['selfHeals']['dropStale']), 50)
+        self.assertEqual([x for line in lines for x in json.loads(line)['selfHeals']['dropStale']],
+                         got['selfHeals']['dropStale'])
 
 
 # The rules of the fixture repository of Similar: each paragraph is over 100 characters, so a note cuts it.

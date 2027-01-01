@@ -448,6 +448,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
 - Select **Browser** to open the dock. On a wide screen, drag the divider to resize it. Select **Full size**
   to fill the pane or **Restore size** to return to the dock. **Back to the terminal** and **Hide the browser**
   both hide the dock. Hiding the dock or switching terminal tabs pauses the live view.
+  On a busy page, the dock shows each picture as soon as it is ready unless a newer picture is already on screen.
   The status bar shows connection problems and agent actions. It disappears when the browser is ready.
   A page error clears when the same tab opens a page successfully. The address changes at once.
   **Back** and **Forward** keep their previous state until the browser reads the page history.
@@ -833,6 +834,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   Row 2 has the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. At 600 pixels wide and wider,
   all 14 keys sit in one row. On touch screens under 500 pixels high, the bottom status row hides and the touch
   bar puts all 14 keys in one 28-pixel row. On touch tablets the top bar has 44-pixel buttons.
+  In phone view on touch screens 600 to 800 pixels wide, **Upload**, **History**, **Send key** and **Pop out ↗**
+  move into **More ▾** while the **Needs you** badge shows. They return to the bar when the badge goes away.
+  To see a tool's name, move the mouse over it or use the Tab key to focus it.
   On phones, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
   rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
   **Pulse**, **Send key** and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
@@ -5601,9 +5605,10 @@ On a Board with no list of CLIs, leave **CLI** on the Tests model. When you clic
 shows a bar at once, with "sent to the build machine, waiting for its answer." When the build machine starts the scan,
 the box shows "Started." with its answer, until the scan shows as running. If you show another project and then come
 back, the box is still there, also when you started a scan in the other project. If the build machine refuses the scan,
-**Run scan** comes back with "Not started:" and the reason under it. If the scan does not show as running 5 minutes
-after it started, **Run scan** comes back with a line that gives the time the build machine took the scan. While the scan runs, the box shows a
-bar of the time used. Select **Show output** to read the scan log. Only an admin can start or stop a
+**Run scan** comes back with "Not started:" and the reason under it. If the Board loses the reply to **Run scan**
+or **Continue**, it shows "The audit may have started." Select **Check status** to check the scan.
+While the scan runs, the bar shows how many evidence windows the scan has reviewed. If the count is unknown,
+the bar shows activity only. Select **Show output** to read the scan log. Only an admin can start or stop a
 scan.
 
 The scan box gives the last scan time and the pattern and card counts. It leaves out closed and landed patterns.

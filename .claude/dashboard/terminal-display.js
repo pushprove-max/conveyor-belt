@@ -30,6 +30,8 @@
       btnMoreHistory: byId('btn-more-history'),
       btnMorePulse: byId('btn-more-pulse'),
       btnMorePopout: byId('btn-more-popout'),
+      morePhoneTools: byId('more-phone-tools'),
+      needsBadge: byId('needs-badge'),
       btnMoreCopyId: byId('btn-more-copy-id'),
       btnMoreCopyAttach: byId('btn-more-copy-attach'),
       btnMoreRename: byId('btn-more-rename'),
@@ -153,17 +155,24 @@
     row.querySelector('[data-tabs="phone"]').hidden = !tablet;
     setSegmented(row, 'data-tabs', layout);
     els.shell.dataset.tabs = layout;
-    const narrow = window.innerWidth < 600;
     const compact = tablet && layout !== 'phone';
     els.shell.classList.toggle('tablet-tabs', compact);
+    syncOverflowLocation(els);
+    return layout;
+  }
+
+  function syncOverflowLocation(els) {
+    const narrow = window.innerWidth < 600;
     els.btnPopout.hidden = narrow && !els.shell.classList.contains('embedded');
+    // Send key has one live menu. Follow the overflow group that CSS shows with the badge.
+    const compact = els.shell.classList.contains('tablet-tabs') ||
+      (!els.needsBadge.hidden && window.getComputedStyle(els.morePhoneTools).display === 'contents');
     const afterKeys = compact ? els.btnMorePopout : narrow ? document.getElementById('btn-alerts') : els.moreMenu;
     if (els.sendkeyMenu.nextElementSibling !== afterKeys) {
-      ui.setSendkeyOpen(els, false);
+      window.DASH_TERM_UI.setSendkeyOpen(els, false);
       els.sendkeySummary.className = narrow || compact ? 'mitem' : 'tbtn';
       afterKeys.before(els.sendkeyMenu);
     }
-    return layout;
   }
 
   function renderPopover(els, prefs, width) {
@@ -447,6 +456,8 @@
   function wireMoreEvents(ctx) {
     const { els } = ctx;
     if (!els.moreMenu) return;
+    new window.MutationObserver(() => syncOverflowLocation(els))
+      .observe(els.needsBadge, { attributes: true, attributeFilter: ['hidden'] });
     els.moreMenu.addEventListener('toggle', () => {
       const open = Boolean(els.moreMenu.open);
       if (els.moreSummary) els.moreSummary.setAttribute('aria-expanded', String(open));

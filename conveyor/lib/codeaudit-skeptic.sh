@@ -69,7 +69,38 @@ ca_skeptic_unavail() { # <merged json> <by spec> <note>
     $m[0] | .findings |= map(. + {corroboration: {mode: "skeptic", verdict: "unavailable", by: $by, note: $note}})'
 }
 
-# Run 1 read-only Skeptic pass in the same read-only $wt when K > 0 verified findings exist and r.skeptic is set.
+# Check verified findings in order, retaining whole quotes and the original action deadline.
+ca_skeptic_waves() {
+  local start=0 size bytes part result full=$merged
+  size=$(jq -er '.limits.maxGroups' "$facts") && bytes=$(jq -er '.limits.maxBytes' "$facts") || {
+    state=failed; why="Cannot read the request limits from $facts."; return 1
+  }
+  while [ "$start" -lt "$k_found" ]; do
+    part=$(jq -ce --argjson start "$start" --argjson n "$size" '{findings:.findings[$start:$start+$n]}' <<<"$full") || {
+      state=failed; why="Cannot read the findings for the Skeptic."; break
+    }
+    if [ "$(printf '%s' "$part" | wc -c)" -gt "$bytes" ]; then
+      if [ "$size" = 1 ]; then
+        state=failed; why="The finding for $(jq -r '.findings[0].pairId' <<<"$part") exceeds the Skeptic limit of $bytes bytes."
+        break
+      fi
+      size=$(((size + 1) / 2))
+      continue
+    fi
+    merged=$part
+    ca_skeptic "$r" "$wt" "$part" "$bdir" "$sha" "$area" "$how" "$f" "$((ca_deadline - EPOCHSECONDS))"
+    [ -z "$stopped" ] && [ "$state" = done ] || break
+    result=$merged
+    full=$(jq -ce --slurpfile part <(printf '%s' "$result") --argjson start "$start" --argjson n "$size" '
+      .findings[$start:$start+$n] = $part[0].findings' <<<"$full") || {
+      state=failed; why="Cannot merge the Skeptic results."; break
+    }
+    start=$((start + size))
+  done
+  merged=$full
+}
+
+# Run one read-only Skeptic request in the same worktree.
 # Updates caller variable `merged` in place with corroboration tags. Never fails the audit or deletes findings.
 ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix> <rem secs>
   local r=$1 wt=$2 cur=$3 bdir=$4 sha=$5 area=$6 how=$7 f=$8 rem=$9
@@ -97,6 +128,7 @@ ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix
   acct=$(ca_acct_for "$scli" "$ctl_json")
   [ "$scli" != claude ] || claudedyn
   CXACCT=$acct TAOF="$how" tasess "$scli" "$smodel" "$seffort" "$acct" "$wt" "$sprompt" "$f.txt" "$sev" "$serr" "$rem" "$stxt"
+  [ "$state" = done ] || return 1
   [ ! -s "$sev" ] || cat "$sev" >> "$f.events"
   [ ! -s "$serr" ] || cat "$serr" >> "$f.err"
   if [ -n "$stopped" ]; then
@@ -130,8 +162,8 @@ ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix
     merged=$(ca_skeptic_unavail "$cur" "$sspec" "Skeptic returned no structured verdicts")
     return 0
   fi
-  merged=$(jq -cn --slurpfile m <(printf '%s' "$cur") --argjson p "$parsed" '
-    $m[0] | .findings |= map(.pairId as $id |
+  merged=$(jq -cn --slurpfile m <(printf '%s' "$cur") --slurpfile parsed <(printf '%s' "$parsed") '
+    $parsed[0] as $p | $m[0] | .findings |= map(.pairId as $id |
       if ($p.verdicts[$id] | type) == "object" then . + {corroboration: $p.verdicts[$id]}
       else . end)')
 }

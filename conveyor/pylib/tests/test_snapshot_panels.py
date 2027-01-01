@@ -769,7 +769,7 @@ class SnapshotPanelsTest(unittest.TestCase):
         ssot_part = snapshot_heals.auditpart(acts, [rec], "ssot")
         self.assertEqual(ssot_part["unjudged"], [u_item])
         self.assertTrue(ssot_part["watermarkHeld"])
-        self.assertEqual((ssot_part["expectedPairs"], ssot_part["decidedPairs"]), (15, 14))
+        self.assertEqual((ssot_part["expectedPairs"], ssot_part["decidedPairs"]), (15, None))
         self.assertEqual(ssot_part["run"]["fallbacks"], rec["fallbacks"])
 
         clis = {"claude": {"models": ["claude-opus-5-6"], "efforts": ["medium"]},
@@ -798,7 +798,7 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(full_heals["audits"], audits_cfg)
         self.assertEqual(full_heals["patternScan"], pat_scan)
         self.assertEqual(full_heals["ssot"]["unjudged"], [u_item])
-        self.assertEqual((full_heals["ssot"]["expectedPairs"], full_heals["ssot"]["decidedPairs"]), (15, 14))
+        self.assertEqual((full_heals["ssot"]["expectedPairs"], full_heals["ssot"]["decidedPairs"]), (15, None))
 
         meta = {k: v for k, v in conv["records"][0].items() if k != "snap"}
         # Split Self-heals snapshots omit testActions (assemble.py skips testsin() when panel == "heals").
@@ -810,6 +810,24 @@ class SnapshotPanelsTest(unittest.TestCase):
         split_heals = json.loads(proc.stdout)
         for k in ("clis", "models", "testsSeat", "audits", "ssot", "patternScan"):
             self.assertEqual(split_heals[k], full_heals[k], f"split snapshot mismatch on {k}")
+
+    def test_audit_partial_pair_does_not_finish_group_or_resume_stale_checkpoint(self):
+        acts = os.path.join(self.tmp, "testactions")
+        os.makedirs(os.path.join(acts, "ssot"), exist_ok=True)
+        cov = {"scannedFiles": 8, "candidateGroupsTotal": 2, "handledGroups": 1, "includedGroups": 1, "reviewedGroups": 0,
+               "remainingGroups": 1, "reviewedPairs": 1, "remainingPairs": 2, "submittedPairs": 3, "resumable": True}
+        run = {"id": "abcdef012345", "state": "running", "start": AT, "coverage": cov, "model": "m",
+               "cli": "claude", "effort": "low", "fallbacks": [], "commit": "a" * 40}
+        part = snapshot_heals.auditpart(acts, [run], "ssot")
+        self.assertEqual((part["expectedPairs"], part["decidedPairs"], part["run"]["coverage"]["reviewedGroups"]), (3, 1, 0))
+        run.update(state="timed out", end=AT)
+        checkpoint = {"scanId": run["id"], "digest": json.dumps(["evidence", ["claude", "m", "low", [], None]]),
+                      "result": {"cards": [], "findings": [], "skipped": [{"pairId": "a", "fingerprint": "b" * 64}]}}
+        with open(os.path.join(acts, "ssot", "findings.json"), "w") as f:
+            json.dump({"continuations": {"scope": checkpoint}}, f)
+        self.assertTrue(snapshot_heals.auditpart(acts, [run], "ssot")["run"]["canContinue"])
+        run["model"] = "other"
+        self.assertFalse(snapshot_heals.auditpart(acts, [run], "ssot")["run"].get("canContinue"))
 
     def test_perf_audit_fields_states_and_full_counts(self):
         """Catch a raw profile field in the snapshot, a hot cost kept after its profile expired (the store still says

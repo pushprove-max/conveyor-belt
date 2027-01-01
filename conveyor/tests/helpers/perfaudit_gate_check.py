@@ -273,9 +273,9 @@ def check_verify(repo):
     assert shown_after(one_twin.replace('= ?', "= ? AND c = ' #a'"), one_twin.replace('= ?', "= ? AND c = ' #b'")) == [3]
     assert shown_after(script, script.replace('"$x"', '"$x.json"'), path='app/s.sh') == [3]
     assert shown_after(sql, sql.replace('--a', '--b'), path='app/q.sql') == [1]
-    # Bug: four dismissed loops used up the limit of a file, so the fifth one never got to the judge.
+    # Bug: dismissing the first four loops in a file hid the fifth from the judge.
     five = head + ''.join(LOOP_A.replace('SELECT v', f'SELECT v{n}') for n in range(5))
-    assert shown_after(five, five) == [11]
+    assert shown_after(five, five, slice(4)) == [11]
     # Bug: an edit above the sites gave them new IDs, so a dismissed one came back.
     _, open_now = pa.scan_candidates(repo, commit(repo, {**base, 'app/db.py': '# moved down\n' + FETCH}), 'demo', None, frozenset({first['id']}), None)
     assert [c['id'] for c in open_now if c['path'] == 'app/db.py'] == [second['id']], open_now

@@ -103,24 +103,28 @@
 
   function createBrowserRenderer(canvas, cursorEl, rippleEl, onAck) {
     let decodeSeq = 0;
+    let paintedSeq = 0;
     let lastMeta = { deviceWidth: 1280, deviceHeight: 800, pageScaleFactor: 1 };
     let rippleTimer = null;
     let hasFrame = false;
 
-    function paintSource(src, meta) {
-      lastMeta = {
+    function paintSource(src, meta, seq) {
+      if (seq <= paintedSeq) return;
+      const nextMeta = {
         deviceWidth: Number(meta.deviceWidth) || src.width || lastMeta.deviceWidth,
         deviceHeight: Number(meta.deviceHeight) || src.height || lastMeta.deviceHeight,
         pageScaleFactor: pageScale(meta),
         targetId: meta.targetId,
       };
-      if (canvas.width !== lastMeta.deviceWidth) canvas.width = lastMeta.deviceWidth;
-      if (canvas.height !== lastMeta.deviceHeight) canvas.height = lastMeta.deviceHeight;
+      if (canvas.width !== nextMeta.deviceWidth) canvas.width = nextMeta.deviceWidth;
+      if (canvas.height !== nextMeta.deviceHeight) canvas.height = nextMeta.deviceHeight;
       const ctx2d = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
       if (ctx2d && typeof ctx2d.drawImage === 'function') {
         ctx2d.drawImage(src, 0, 0, canvas.width, canvas.height);
+        paintedSeq = seq;
+        lastMeta = nextMeta;
+        hasFrame = true;
       }
-      hasFrame = true;
     }
 
     function handlePacket(raw) {
@@ -135,7 +139,7 @@
 
       const finish = (src, cleanup) => {
         try {
-          if (seq === decodeSeq) paintSource(src, meta);
+          paintSource(src, meta, seq);
         } finally {
           if (cleanup) cleanup();
           if (typeof onAck === 'function') onAck(1);
@@ -198,7 +202,7 @@
       getMeta: () => lastMeta,
       hasFrame: () => hasFrame,
       dispose: () => {
-        decodeSeq += 1;
+        paintedSeq = ++decodeSeq;
         if (rippleTimer) {
           window.clearTimeout(rippleTimer);
           rippleTimer = null;

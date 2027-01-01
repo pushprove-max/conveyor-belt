@@ -28,6 +28,10 @@ tarecords_prep() { # <worktree>
     : > "$rv/selfheals.jsonl" || { echo "conveyor: cannot create $rv/selfheals.jsonl" >&2; tarecords_drop "$1"; return 1; }
   fi
   stdb ask lines declined > "$rv/declined.jsonl" || { echo "conveyor: cannot read declined findings for $rv" >&2; tarecords_drop "$1"; return 1; }
+  if [ -n "${psdir:-}" ]; then
+    cp "$f.pages" "$rv/pages.jsonl" && cp "$f.topics" "$rv/topics.json" &&
+      cp "$f.reviewed" "$rv/reviewed.jsonl" || { tarecords_drop "$1"; return 1; }
+  fi
   chmod -R a-w "$rv" || { echo "conveyor: cannot make records folder $rv read-only" >&2; tarecords_drop "$1"; return 1; }
 }
 
@@ -238,6 +242,18 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
   # A try whose login failed, with the proxy as the builder's fallback, runs again at once through the proxy
   # (loginfallback()): its output is read once it is all written, so each try has its own writer and spend record.
   while :; do
+    if [ -n "${ca_deadline:-}" ]; then
+      ca_launch_ok || { rc=1; break; }
+      lim=$((ca_deadline - EPOCHSECONDS))
+      if [ "$lim" -le 0 ]; then rc=124; break; fi
+      if [ -n "$stopped" ]; then rc=143; break; fi
+      if [ -n "${ca_submitting:-}" ] && ! ca_submit; then
+        state=failed
+        why="Cannot publish the submitted pair count."
+        rc=1
+        break
+      fi
+    fi
     tryev=$(mktemp "${ev}.try.XXXXXX") || { echo "conveyor: cannot create temp event file for $ev" >&2; rc=1; break; }
     t0=$SECONDS
     if [ -n "$also" ]; then

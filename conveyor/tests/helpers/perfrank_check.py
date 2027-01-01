@@ -183,13 +183,19 @@ def check_rank():
     old = commit(CODE)
     check_limits(old)
     check_places(old)
-    # Bug: the quota of four findings a file drops the hot one before it is ranked.
-    many = ''.join(f'def f{n}(cur, ids):\n{QUERY}\n\n' for n in range(6))
-    sha = commit({'app/many.py': many, 'app/a.py': CODE['app/a.py'] + '\n\nAFTER = 1\n'})
-    assert not [c for c in candidates(sha) if c['symbol'] == 'f5']
-    last = doc(sha, {'path': 'app/many.py', 'symbol': 'f5', 'self': 480_000})
-    assert ranked(sha, last)[0][0]['symbol'] == 'f5'
-    # Bug: a profile that expires after prepare(), while the audit is queued, still takes a place of that quota.
+    # Bug: selection drops late query loops or a profile changes membership instead of order.
+    paths = [f'app/many{i}.py' for i in range(5)]
+    many = {path: ''.join(f'def f{n}(cur, ids):\n{QUERY}\n\n' for n in range(6)) for path in paths}
+    sha = commit({**many, 'app/a.py': CODE['app/a.py'] + '\n\nAFTER = 1\n'})
+    coverage, items = pa.scan_candidates(ROOT, sha, 'demo', None, set(), {})
+    loops = [c for c in items if c['path'] in paths]
+    assert len(loops) == len({c['id'] for c in loops}) == 30 and coverage['quotaDropped'] == 0
+    assert {(c['path'], c['symbol']) for c in loops} == {(p, f'f{n}') for p in paths for n in range(6)}
+    last = doc(sha, {'path': paths[-1], 'symbol': 'f5', 'self': 480_000})
+    promoted = ranked(sha, last)[0]
+    assert promoted[0]['id'] == loops[-1]['id']
+    assert {c['id'] for c in promoted} == {c['id'] for c in items}
+    # Bug: a profile that expires while queued still changes the order.
     out = prepare(write('p.json', last), sha, NOW)[2]
     assert [c['id'] for c in candidates(sha, out, '2026-02-08T09:30:01Z')] == [c['id'] for c in candidates(sha)]
 

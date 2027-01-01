@@ -107,8 +107,8 @@ t_perflifecycle() {
     perf_block "$look_id" CPU Lookup "Repeated work" INDEX 7 6 "elapsed ms <= 5 for 100 ids"
   } > "$STUB/ta-last"
   id=$(loop testaction perf-audit --model claude:m:low --skeptic off) || fail "start perf audit"
-  # wait_until: the background runner publishes findings before marking the action done.
-  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "judge not done"
+  # wait_until: the background runner keeps the valid finding and reports the missing proof.
+  wait_until "[ \"\$(tarec $id .state)\" = failed ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "missing proof reported complete"
   prompt=$(cat "$STUB"/ta-prompt.*)
   [[ $prompt == *"$db_id"* && $prompt == *INVARIANT:* && $prompt == *INSUFFICIENT_PROOF* && $prompt == *"$(perf_count "database calls" 4 '<limit>' | sed 's/100/<size>/')"* ]] \
     || fail "judge prompt missing the dossier or the contract: $prompt"
@@ -138,20 +138,22 @@ t_perflifecycle() {
   # Bug: the shell kept its own list of detectors and refused, as a wrong command, an ID of a detector not in it.
   ! out=$(loop perf-audit dismiss new-detector:0123456789abcdef --why x 2>&1) && [[ $out == *"there is no Performance finding new-detector:"* ]] || fail "dismiss of an ID not in the store: $out"
   loop control rules testissues=off >/dev/null || fail "disable issues"
+  # The resumed record includes the earlier database card before the new lookup card.
+  jq -e --arg p "$look_id" '.cards[1].pairId==$p and .coverage.reviewedPairs==2' "$ta/$id.json" >/dev/null || fail "lost resumed cards"
   # Bug: an edit replaced the proof bullets that the judge gate had checked.
-  ! out=$(loop perf-audit file "$id" --edit 1 'Use a set' $'## Done when\n- The lookup is faster' 2>&1) \
-    && [[ $out == *"the edit of card 1"*"Operation count"*"nothing filed"* ]] || fail "filed an edit with no proof: $out"
+  ! out=$(loop perf-audit file "$id" --edit 2 'Use a set' $'## Done when\n- The lookup is faster' 2>&1) \
+    && [[ $out == *"the edit of card 2"*"Operation count"*"nothing filed"* ]] || fail "filed an edit with no proof: $out"
   # Bug: the filing check did not know the finding, so it took a limit, or a kind of work, that the loop meets with no fix.
-  body=$(jq -r '.cards[0].body' "$ta/$id.json") || fail "the card has no body"
-  ! out=$(loop perf-audit file "$id" --edit 1 'Use a set' "${body//10 /100 }" 2>&1) \
-    && [[ $out == *"the edit of card 1"*"at most half the size"*"nothing filed"* ]] || fail "filed an edit with a limit the loop meets: $out"
-  ! out=$(loop perf-audit file "$id" --edit 1 'Use a set' "${body/linear lookup steps/writes}" 2>&1) \
-    && [[ $out == *"the edit of card 1"*"linear lookup steps"*"nothing filed"* ]] || fail "filed an edit that counts other work: $out"
+  body=$(jq -r '.cards[1].body' "$ta/$id.json") || fail "the card has no body"
+  ! out=$(loop perf-audit file "$id" --edit 2 'Use a set' "${body//10 /100 }" 2>&1) \
+    && [[ $out == *"the edit of card 2"*"at most half the size"*"nothing filed"* ]] || fail "filed an edit with a limit the loop meets: $out"
+  ! out=$(loop perf-audit file "$id" --edit 2 'Use a set' "${body/linear lookup steps/writes}" 2>&1) \
+    && [[ $out == *"the edit of card 2"*"linear lookup steps"*"nothing filed"* ]] || fail "filed an edit that counts other work: $out"
   # Bug: an edit could replace the bullets with a rate for each hour and equal row counts.
-  ! out=$(loop perf-audit file "$id" --edit 1 'Use a set' $'## Done when\n- Operation count: queries per hour <= 5 for 100 ids\n- Same result: a test asserts that the old and new row counts are equal' 2>&1) \
-    && [[ $out == *"the edit of card 1"*"Operation count"*"nothing filed"* ]] || fail "filed an edit with a rate: $out"
+  ! out=$(loop perf-audit file "$id" --edit 2 'Use a set' $'## Done when\n- Operation count: queries per hour <= 5 for 100 ids\n- Same result: a test asserts that the old and new row counts are equal' 2>&1) \
+    && [[ $out == *"the edit of card 2"*"Operation count"*"nothing filed"* ]] || fail "filed an edit with a rate: $out"
   jq -e 'all(.findings[]; .status == "Open")' "$store" >/dev/null || fail "the refused edit was filed: $(cat "$store")"
-  out=$(loop perf-audit file "$id" --edit 1 'Use a set' "${body//10 /9 }" 2>&1) || fail "file: $out"
+  out=$(loop perf-audit file "$id" --cards 2 --edit 2 'Use a set' "${body//10 /9 }" 2>&1) || fail "file: $out"
   card=$(jq -er --arg p "$look_id" '.findings[] | select(.pairId == $p).filedIssue' "$store") || fail "missing filed ref: $(cat "$store")"
   loop perf-audit dismiss "$db_id" --why "Handled elsewhere" || fail "dismiss the first finding"
 

@@ -53,7 +53,6 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
   function selectKey(key) {
     const entry = registry().find((e) => e.key === key);
     if (!entry) return;
-    lastKey = key;
     if (S.el) S.el.dataset.healsAudit = key;
     if (S.ctx) S.ctx.params({ view: 'audits', audit: key, list: null });
     if (S.m) draw(S.m, true);
@@ -81,7 +80,7 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
   }
 
   function build() {
-    instances.clear();
+    // A rebuilt panel needs new DOM panes, but keeps in-flight scanner requests.
     scannerPanes = {};
     const pane = h('div', 'sh-pane sh-pane-audits');
     pane.dataset.view = 'audits';
@@ -124,11 +123,13 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
   }
 
   function draw(m, active) {
+    if (!active) instances.get(lastKey)?.suspend?.();
     if (!active || !pillBar || !bodyEl) return;
     const prevKey = lastKey;
     const entries = registry();
     for (const entry of entries) ensurePane(entry);
     const chosen = resolveKey(S.ctx);
+    if (prevKey !== chosen) instances.get(prevKey)?.suspend?.();
     lastKey = chosen;
     const pills = entries.map((entry) => pillEl(entry, entry.key === chosen, summaryFor(m, entry.key)));
     patch(pillBar, pills);
@@ -142,5 +143,12 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     if (prevKey !== chosen) window.ACT_FEEDBACK?.refreshToasts?.();
   }
 
-  return { build, draw, hasKey, activeKey: () => lastKey };
+  function tick() {
+    const box = scannerPanes[lastKey]?.querySelector('.sh-audit-wait');
+    if (!box) return;
+    window.DASH_APP.auditStart.tick(S.ctx, box);
+    instances.get(lastKey)?.checkFailure?.();
+  }
+
+  return { build, draw, tick, hasKey, activeKey: () => lastKey };
 });

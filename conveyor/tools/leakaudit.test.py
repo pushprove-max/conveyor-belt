@@ -57,13 +57,13 @@ def commit_all(root, msg='commit'):
     return git(root, 'rev-parse', 'HEAD')
 
 
-def load_and_scan(mapping, project='demo', area=None, unbounded=False, ignore_residency=False):
+def load_and_scan(mapping, project='demo', area=None, ignore_residency=False):
     with tempfile.TemporaryDirectory() as tmp:
         init_repo(tmp)
         write_files(tmp, mapping)
         sha = commit_all(tmp)
         files, _ = auditcommon.load_files(tmp, sha, None)
-        return scan.scan(files, project, area=area, unbounded=unbounded, ignore_residency=ignore_residency)
+        return scan.scan(files, project, area=area, ignore_residency=ignore_residency)
 
 
 class LeakAuditTest(unittest.TestCase):
@@ -98,7 +98,7 @@ class LeakAuditTest(unittest.TestCase):
                 '}\n'
                 'window.addEventListener("storage", onStorage);\n'
             ),
-        }, unbounded=True)
+        })
         hits = [c for c in report['candidates'] if c['detector'] == 'undisposed-listener']
         targets = {c['witness']['target'] for c in hits}
         # Bug caught: <module> rescanning function lines duplicates Widget leaks and initOnce suppresses top-level leaks.
@@ -214,7 +214,7 @@ class LeakAuditTest(unittest.TestCase):
                 'exec 7>/tmp/daemon.log\n'
                 'nc -l 9000\n'
             ),
-        }, unbounded=True)
+        })
         hits = [c for c in report['candidates'] if c['detector'] == 'unreleased-handle']
         by_owner = {(c['path'], c['symbol'], c['witness']['target']): c['condition'] for c in hits}
         self.assertEqual(by_owner.get(('srv.py', 'bad_fd', 'fd')), 'Error path leaks')
@@ -342,7 +342,7 @@ class LeakAuditTest(unittest.TestCase):
                 'fn spawn_bad() { let child = Command::new("ls").spawn().unwrap(); }\n'
                 'fn temp_drop() { let t = NamedTempFile::new().unwrap(); let p = env::temp_dir(); }\n'
             ),
-        }, unbounded=True)
+        })
         hits = [c for c in report['candidates'] if c['detector'] == 'unreaped-child-temp']
         by_key = {(c['path'], c['witness']['target']): c['condition'] for c in hits}
         self.assertEqual(by_key.get(('worker.py', 'p')), 'Never released')
@@ -389,7 +389,7 @@ class LeakAuditTest(unittest.TestCase):
                 '    record(req_id, 1)\n'
                 '    srv.serve_forever()\n'
             ),
-        }, unbounded=True)
+        })
         growth = [c for c in report['candidates'] if c['detector'] == 'unbounded-growth']
         self.assertEqual([(c['path'], c['witness']['target']) for c in growth], [('store.py', 'EVENTS')])
         temps = [c for c in report['candidates'] if c['detector'] == 'unreaped-child-temp' and c['path'] == 'cli.py']
@@ -433,7 +433,7 @@ class LeakAuditTest(unittest.TestCase):
                 '    put(rid, 1)\n'
                 '    srv.serve_forever()\n'
             ),
-        }, area='core', unbounded=True)
+        }, area='core')
         growth = [c for c in report['candidates'] if c['detector'] == 'unbounded-growth']
         self.assertEqual([c['witness']['target'] for c in growth], ['LEAKY'])
         # Bug caught: multi-file Go mod_aliases overwrote earlier package files, hiding cross-file delete(cache.Store, k).
@@ -442,7 +442,7 @@ class LeakAuditTest(unittest.TestCase):
             'cache/b.go': 'package cache\nfunc helper() {}\n',
             'ops/evict.go': 'package ops\nimport "example.com/app/cache"\nfunc Sweep(k string) { delete(cache.Store, k) }\n',
             'cache/srv.go': 'package cache\nimport "net/http"\nfunc Serve(k string) { Store[k] = 1; http.ListenAndServe(":80", nil) }\n',
-        }, area='cache', unbounded=True)
+        }, area='cache')
         self.assertEqual([c for c in go_report['candidates'] if c['detector'] == 'unbounded-growth'], [])
 
     # Bug caught: fixing leak #1 shifts ordinal IDs of sibling leak #2.
@@ -465,14 +465,13 @@ class LeakAuditTest(unittest.TestCase):
                 '    second = os.open(p2, os.O_RDONLY)\n'
             ),
         }
-        r1 = load_and_scan(base, unbounded=True)
-        r2 = load_and_scan(fixed, unbounded=True)
+        r1 = load_and_scan(base)
+        r2 = load_and_scan(fixed)
         id1 = next(c['id'] for c in r1['candidates'] if c['witness']['target'] == 'second')
         id2 = next(c['id'] for c in r2['candidates'] if c['witness']['target'] == 'second')
         self.assertEqual(id1, id2)
 
-    # Bug caught: quotas PER_FILE=3 and PER_DETECTOR=10 not enforced during scan().
-    def test_per_file_and_per_detector_quotas(self):
+    def test_no_handles_lost_on_crowded_or_later_paths(self):
         imports = '\n'.join(f'import f{i}' for i in range(12))
         files = {'srv.py': f'import os\nimport crowded\n{imports}\ndef serve(s): s.serve_forever()\n'}
         for i in range(12):
@@ -487,16 +486,15 @@ class LeakAuditTest(unittest.TestCase):
         )
         r = load_and_scan(files)
         handles = [c for c in r['candidates'] if c['detector'] == 'unreleased-handle']
-        self.assertLessEqual(len(handles), scan.PER_DETECTOR)
-        crowded = [c for c in handles if c['path'] == 'crowded.py']
-        self.assertLessEqual(len(crowded), scan.PER_FILE)
-        self.assertGreater(r['coverage']['quotaDropped'], 0)
+        self.assertEqual(len({c['id'] for c in handles}), 16)
+        self.assertCountEqual([c['path'] for c in handles], ['crowded.py'] * 4 + [f'f{i}.py' for i in range(12)])
+        self.assertEqual(r['coverage']['quotaDropped'], 0)
 
     # Bug caught: verify_finding() applies quotas or residency cutoffs, or misreports missing/fixed/live leaks.
     def test_verify_finding_witness_without_quotas_or_residency(self):
         with tempfile.TemporaryDirectory() as tmp:
             init_repo(tmp)
-            # File has > PER_FILE leaks AND no server root at verify time.
+            # File has many leaks AND no server root at verify time.
             write_files(tmp, {
                 'srv.py': (
                     'import os\n'
@@ -510,11 +508,11 @@ class LeakAuditTest(unittest.TestCase):
             })
             sha1 = commit_all(tmp)
             files, _ = auditcommon.load_files(tmp, sha1, None)
-            full = scan.scan(files, 'demo', unbounded=True)
+            full = scan.scan(files, 'demo')
             cand = next(c for c in full['candidates'] if c['witness']['target'] == 'h3')
             finding = {'pairId': cand['id'], 'acquire': cand['acquire'], 'witness': cand['witness']}
 
-            # Remove the server root so residency is now false; h3 is still past PER_FILE=3 too.
+            # Remove the server root so residency is now false.
             write_files(tmp, {
                 'srv.py': (
                     'import os\n'
@@ -579,7 +577,7 @@ class LeakAuditTest(unittest.TestCase):
                 '  return "{";\n'
                 '}\n'
             ),
-        }, unbounded=True, ignore_residency=True)
+        }, ignore_residency=True)
         self.assertIn(('helper.sh', 'tmp'), {(c['path'], c['witness']['target']) for c in report['candidates']})
         self.assertIn(('brace.js', 'openBrace'), {(c['path'], c['symbol']) for c in report['candidates']})
 
@@ -597,7 +595,7 @@ class LeakAuditTest(unittest.TestCase):
             })
             sha1 = commit_all(tmp)
             files, _ = auditcommon.load_files(tmp, sha1, None)
-            full = scan.scan(files, 'demo', unbounded=True)
+            full = scan.scan(files, 'demo')
             cand = next(c for c in full['candidates'] if c['detector'] == 'unbounded-growth')
             finding = {
                 'pairId': cand['id'],

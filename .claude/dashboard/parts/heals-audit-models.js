@@ -64,11 +64,13 @@ window.DASH_APP.part('heals-audit-models', ({ inst, isObj, redrawNow, actionsOf 
       busy: inst.ui.busy,
       note: inst.ui.modelNotes.get(x.repo) || '',
       onChangeSkeptic: (patch, silent) => {
+        inst.ui.auditConfirm?.reset();
         Object.assign(ensureSk(), patch);
         inst.ui.modelNotes.delete(x.repo);
         if (!silent) redrawNow(inst);
       },
       onChangeRow: (i, patchObj, silent) => {
+        inst.ui.auditConfirm?.reset();
         const d = ensureDraft();
         d[i] = { ...d[i], ...patchObj };
         inst.ui.modelNotes.delete(x.repo);

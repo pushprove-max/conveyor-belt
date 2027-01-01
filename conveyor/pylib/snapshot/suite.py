@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import procs, records
-from .acts import Bad, deadpids, values
+from .acts import Bad, markdead, values
 from .facts import PackError, readtext
 from .jqv import (
     JqError,
@@ -425,6 +425,20 @@ def psheals(acts, i):
     return {k: sh.get(k) for k in PSHEALKEYS} if isinstance(sh, dict) else None
 
 
+def audit_head(f):
+    return (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
+
+
+def checkpoint_revision_reason(run, head):
+    if not head:
+        return "Cannot read the current revision."
+    if not run.get("commit"):
+        return "The checkpoint has no saved revision."
+    if run["commit"] != head:
+        return "The current revision differs from the saved revision."
+    return None
+
+
 def psnap(f, records):
     """tests.patternScan (pssnap(), lib/patternscan.sh): {running: of all the pattern scans' records, the one running
     now (not one whose runner is gone), else the queued one asked first, else None; latest: the one that ended done
@@ -434,13 +448,17 @@ def psnap(f, records):
     and tracked (the count of each landed pattern, pstracked()). With no store, those of the empty store; with a store that does not read (PSSTOREOK: one object whose
     patterns are objects with an id), each of them None."""
     acts = os.path.join(f.st, "testactions")
-    ps = psrecords(records.scans)
-    dead = deadpids(ps)
-    r = [x for x in ps if x.get("state") == "running" and not (isnum(x.get("pid")) and x["pid"] in dead)] \
+    ps = markdead(psrecords(records.scans))
+    r = [x for x in ps if x.get("state") == "running"] \
         + sort_by([x for x in ps if x.get("state") == "queued"], lambda x: x.get("asked"))
-    x = max_by([x for x in ps if x.get("state") == "done"], lambda x: x.get("end"))
+
+    def ended_order(v):
+        return [v.get("end") or v.get("start"), v.get("asked"), v.get("id")]
+
+    x = max_by([x for x in ps if x.get("state") == "done"], ended_order)
     s = None if x is None else {
         **{k: x.get(k) for k in PSKEYS},
+        **{k: x[k] for k in ("scannedCommits", "reviewed", "remaining", "total") if k in x},
         **{k: alt(x.get(k), []) for k in ("patterns", "cards", "skipped", "promoteHarm", "dropStale", "clusterBatches")},
         "filed": {k: v for k, v in x["filed"].items() if isinstance(v, str)} if isinstance(x.get("filed"), dict) else {},
         "selfHeals": psheals(acts, x.get("id"))}
@@ -452,14 +470,36 @@ def psnap(f, records):
         if not isinstance(w, dict) or not isinstance(w.get("patterns"), list) \
                 or not all(isinstance(p, dict) and isinstance(p.get("id"), str) for p in w["patterns"]):
             w = {**PSNONE, "patterns": None}
-    h, n = w.get("watermarkSha"), None
+    h, n, m = w.get("watermarkSha"), None, None
     if isinstance(h, str) and re.fullmatch(r"[0-9a-f]{40,64}", h):
-        m = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
+        m = audit_head(f)
         if m and git(f, "merge-base", "--is-ancestor", h, m) is not None:
             c = (git(f, "rev-list", "--count", f"{h}..{m}") or "").strip()
             n = int(c) if c.isdigit() else None
     p = w.get("patterns")
-    return {"running": r[0] if r else None, "latest": s, "watermarkSha": h, "commitsSinceWatermark": n,
+    ended = max_by([v for v in ps if v.get("state") not in ("running", "queued")], ended_order)
+    status = {}
+    # Legacy successes already appear in latest. A failure before discovery has no totals.
+    if ended and ("total" in ended or ended.get("state") != "done"):
+        status["status"] = {k: ended.get(k) for k in ("id", "start", "state", "scannedCommits", "total", "reviewed",
+                                                     "remaining", "activeWindow", "partialReason", "canContinue")}
+        summary = status["status"]
+        summary.update({k: ended[k] for k in (*PSKEYS, "reason", "continueId") if k in ended})
+        key, count = ended.get("checkpoint"), ended.get("reviewed")
+        if summary["canContinue"]:
+            if not isinstance(key, str) or not re.fullmatch("[0-9a-f]{64}", key):
+                reason = "The checkpoint key is missing or invalid."
+            elif type(count) is not int or type(ended.get("total")) is not int or not 0 < count < ended["total"]:
+                reason = "The saved window counts do not show a partial review."
+            else:
+                reason = checkpoint_revision_reason(ended, m if m is not None else audit_head(f))
+                folder = os.path.join(acts, f"pattern-{key}")
+                if not reason and not all(os.path.isfile(os.path.join(folder, str(i))) for i in range(1, count + 1)):
+                    reason = "Conveyor cannot find all the saved evidence windows."
+            summary["canContinue"] = reason is None
+            if reason:
+                summary["checkpointReason"] = reason
+    return {**status, "running": r[0] if r else None, "latest": s, "watermarkSha": h, "commitsSinceWatermark": n,
             "lastScanId": w.get("lastScanId"), "lastScanAt": w.get("lastScanAt"),
             "patterns": p, "tracked": None if p is None else [t for t in map(pstracked, p) if t is not None]}
 

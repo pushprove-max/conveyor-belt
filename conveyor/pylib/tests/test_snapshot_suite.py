@@ -197,6 +197,11 @@ FULL = {
                                 "slower": []},
                  "weeklyCardCost": {"days": 7, "top": [], "unmeasuredRuns": 0}},
     "patternScan": {
+        # A lost runner must report failure separately from the last completed scan and the queued one.
+        "status": {"id": "0000000000a4", "start": "2026-11-10T03:00:00Z", "state": "failed",
+                   "scannedCommits": None, "total": None, "reviewed": None, "remaining": None,
+                   "activeWindow": None, "partialReason": None, "canContinue": None,
+                   **{k: v for k, v in SCANKEYS.items() if k not in ("action", "state")}, "reason": assemble.acts.DEAD_RUN},
         "running": {**SCANKEYS, "state": "queued", "patterns": False, "cards": [{"n": 1}], "skipped": [{"line": 3, "why": "CARD 2 names no pattern"}], "id": "0000000000a6",
                     "start": "2026-11-10T01:00:00Z", "asked": 1},
         "latest": {"id": "0000000000a1", "start": "2026-11-04T00:00:00Z", "end": "2026-11-06T02:00:00Z",
@@ -327,7 +332,7 @@ class Same(unittest.TestCase):
         # Bugs caught: the commits on main after the watermark (s1; main has s2 and s3 after it) not counted; running
         # given as a record whose runner is gone (a4), as the newest queued one (a5) not the one asked first (a6), or
         # not at all.
-        self.assertEqual((s["commitsSinceWatermark"], s["running"]["id"], s["running"]["state"], next(iter(s))), (2, "0000000000a6", "queued", "running"))
+        self.assertEqual((s["commitsSinceWatermark"], s["running"]["id"], s["running"]["state"], next(iter(s))), (2, "0000000000a6", "queued", "status"))
 
     def test_no_source_state(self):
         """Bug caught: with no survey record, suite plan, suite run, host file, board or kept versions, the
@@ -376,7 +381,12 @@ class Same(unittest.TestCase):
         done = {"id": "0000000000b3", "action": "pattern-scan", "state": "done", "start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z"}
         store = {"watermarkSha": "f" * 40, "lastScanId": "0000000000b1", "lastScanAt": None, "patterns": []}
         newer = {f"j{n:02d}.json": {"id": f"j{n:02d}", "action": "judge", "state": "done", "start": f"2026-11-{n + 2:02d}T00:00:00Z"} for n in range(21)}
+        # An interrupted scan must expose its unfinished review without replacing the last fileable proposals.
+        partial = {"id": "0000000000b4", "start": "2026-10-03T00:00:00Z", "state": "stopped", "scannedCommits": 20001,
+                   "total": 3, "reviewed": 2, "remaining": 1, "activeWindow": None, "partialReason": "stopped", "canContinue": True}
         want = {**BARE, "patternScan": {
+            "status": {**partial, "end": "2026-10-03T00:10:00Z", "canContinue": False,
+                       "checkpointReason": "The checkpoint key is missing or invalid."},
             "running": {**live, "pid": "{pid}"}, "latest": {"id": "0000000000b3", "start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z",
                                                             **{k: None for k in SCANKEYS if k not in ("action", "state")}, "source": None,
                                                             "patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [], "clusterBatches": [],
@@ -384,10 +394,31 @@ class Same(unittest.TestCase):
             "watermarkSha": "f" * 40, "commitsSinceWatermark": None, "lastScanId": "0000000000b1", "lastScanAt": None, "patterns": [], "tracked": []}}
         # b3's dossier does not read (cut short): bug caught, the snapshot fails on it or gives a selfHeals from it.
         py, _ = self.compare(False, want, acts={"0000000000b1.json": live, "0000000000b2.json": queued, "0000000000b3.json": done,
+                                          "0000000000b4.json": {**partial, "action": "pattern-scan", "end": "2026-10-03T00:10:00Z"},
                                           "0000000000b3.facts": '{"selfHeals": {', "patterns.json": store, **newer})
         s = py["patternScan"]
         self.assertEqual((s["running"], s["latest"]["id"], s["commitsSinceWatermark"], s["lastScanId"]), (live, "0000000000b3", None, "0000000000b1"))
         self.assertEqual((s["latest"]["selfHeals"], s["latest"]["source"], s["latest"]["promoteHarm"]), (None, None, []))
+
+    def test_pattern_scan_explains_missing_windows_and_changed_revision(self):
+        key = "a" * 64
+        scan = {"id": "0000000000b4", "action": "pattern-scan", "state": "stopped", "commit": "b" * 40,
+                "checkpoint": key, "reviewed": 1, "total": 3, "remaining": 2, "canContinue": True}
+        records = types.SimpleNamespace(scans=[scan], store=None)
+        with tempfile.TemporaryDirectory() as st, mock.patch.object(suite, "audit_head", return_value=scan["commit"]) as head:
+            f = types.SimpleNamespace(st=st)
+            def status():
+                return suite.psnap(f, records)["status"]
+
+            missing = status()
+            self.assertFalse(missing["canContinue"])
+            self.assertIn("saved evidence windows", missing["checkpointReason"])
+            write(os.path.join(st, "testactions", f"pattern-{key}", "1"), "{}")
+            self.assertTrue(status()["canContinue"])
+            head.return_value = "c" * 40
+            stale = status()
+            self.assertFalse(stale["canContinue"])
+            self.assertIn("revision differs", stale["checkpointReason"])
 
     def test_stale_versions(self):
         """Bug caught: when the bench source cannot be read, the Python snapshot does not fall back to the last list

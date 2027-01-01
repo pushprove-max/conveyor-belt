@@ -5,7 +5,7 @@
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page, two projects).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, deliver, settle, frames, STUB_RO, cases, cssAt } from './dashboard-view.helpers.mjs';
+import { T0, deliver, next, settle, frames, STUB_RO, cases, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, two, live, snap, coreOf, key, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -676,18 +676,19 @@ function auditPage(ssot, all = false) {
   return live({ query: '?tab=selfheals&view=ssot' + (all ? '' : '&project=sample') }, d);
 }
 
-for (const all of [false, true]) test('Filed & Landed loses focus on row 51 when Show 50 more hides, all projects=' + all, () => {
+for (const all of [false, true]) test('Filed & Landed loses focus on row 51 on the last page, all projects=' + all, () => {
   const filed = Array.from({ length: 60 }, (_, i) => SSOT_FINDING(
     'duplicate-helper:' + String(i).padStart(16, '0'), 'Exact copy', { status: 'Verified', filedIssue: i + 1 }));
   const { document: doc } = auditPage({ filed }, all);
   doc.querySelector('.vfy-tabs button:nth-child(2)').click();
   const rows = () => doc.querySelectorAll('.vfy-table tbody tr');
   assert.equal(rows().length, 50);
-  const more = doc.querySelector('.vfy-table').closest('.sh-ssot-group, [data-fold="filed"]').parentElement.querySelector('[data-act="list-more"]');
+  const more = doc.querySelector('.sh-audit-pages button:last-child');
   more.focus();
   more.click();
-  assert.equal(rows().length, 60);
-  assert.ok(doc.activeElement === rows()[50], 'focus follows the first new finding');
+  assert.equal(rows().length, 10);
+  assert.equal(rows()[0].dataset.pair, filed[50].pairId);
+  assert.ok(doc.activeElement === rows()[0], 'focus follows the first new finding');
 });
 
 test('Dismissed findings lose their box in All projects', () => {
@@ -814,7 +815,7 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   const truncText = doc.querySelector('.sh-ssot-trunc-text').textContent;
   assert.doesNotMatch(truncText, /Truncated coverage/i, 'coverage text does not repeat the warning chip');
   assert.doesNotMatch(truncText, /watermark|nonSource|parseErrors|1 symlinks/i, 'coverage text omits jargon and raw keys');
-  assert.match(truncText, /Judged 10 of 20 candidate groups across 42 scanned files/);
+  assert.match(truncText, /Included 10 of 20 candidate groups across 42 scanned files/);
   assert.match(truncText, /Groups beyond the limit were not reviewed yet\./);
   assert.match(truncText, /226 non-source, 1 symlink, 7 fixtures, 2 parse errors, 3 vendored/);
 
@@ -980,28 +981,39 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
 
   // Blank area path posts backward-compatible args: []; bare 12-hex reply renders human start note.
   const origReplyZero = wZero.reply;
-  wZero.reply = { ok: true, status: 200, text: () => Promise.resolve(SSOT_RUN) };
+  const firstId = 'cdcdcdcdcdcd';
+  wZero.reply = { ok: true, status: 200, text: () => Promise.resolve(firstId) };
   areaIn.value = ''; areaIn.dispatchEvent(new wZero.Event('input'));
   wZero.posts.splice(0);
-  // First click on Try again retries validation/start directly (re-reads blank area input).
+  // Changing the area requires fresh confirmation, including after validation failed.
+  wZero.document.querySelector('[data-act="ssot-run"]').click();
+  assert.equal(wZero.posts.length, 0);
   wZero.document.querySelector('[data-act="ssot-run"]').click();
   await settle(); await settle();
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit', args: [], repo: 'sample' }]);
   assert.match(wZero.document.querySelector('[data-act="ssot-run"]').textContent, /Audit started/);
   assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent, 'SSOT audit started.');
-  assert.doesNotMatch(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent || '', new RegExp(SSOT_RUN));
+  assert.doesNotMatch(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent || '', new RegExp(firstId));
 
   // Stale snapshot (run still null) preserves the transient start feedback until the started run appears.
   snap(wZero, dZero);
   assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent, 'SSOT audit started.');
 
-  // Clear finished start feedback so a second run can be started with two-click spend confirmation.
-  wZero.ACT_FEEDBACK.clear('ssot-audit:sample:start');
+  // Only a matching result unlocks the next start.
+  const finished = structuredClone(dZero);
+  finished.panels.declined.data.heals[0].ssot.run = { id: firstId, state: 'done' };
+  snap(wZero, finished);
+  assert.equal(wZero.document.querySelector('.sh-audit-wait'), null, 'finished run resolves the wait');
+  assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').disabled, false);
+  wZero.reply = { ok: true, status: 200, text: () => Promise.resolve(SSOT_RUN) };
   // Populated valid area path posts ['--area', area].
-  areaIn.value = 'src/api'; areaIn.dispatchEvent(new wZero.Event('input'));
+  const nextArea = wZero.document.querySelector('[data-act="ssot-area"]');
+  nextArea.value = 'src/api'; nextArea.dispatchEvent(new wZero.Event('input'));
   wZero.posts.splice(0);
   wZero.document.querySelector('[data-act="ssot-run"]').click();
   assert.equal(wZero.posts.length, 0, 'Run SSOT audit requires second click');
+  const armed = wZero.document.querySelector('[data-act="ssot-run"]');
+  assert.match(armed.closest('.vfy-scanbar').querySelector('.sh-audit-confirm').textContent, /src\/api/);
   wZero.document.querySelector('[data-act="ssot-run"]').click();
   await settle(); await settle();
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit', args: ['--area', 'src/api'], repo: 'sample' }]);
@@ -1027,10 +1039,10 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet:not(.sh-ssot-sha-badge)').textContent, /^Queued$/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Queued audit');
   assert.match(wZero.document.querySelector('.sh-ssot-running .sh-chk-head .chip-quiet').textContent, /^Queued/);
-  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '10');
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), null);
 
   // 3. Running audit during pre-scan (run.coverage null) ignores previous audit's ssot.coverage (E3); once run.coverage
-  // arrives, Step 1 marks Done with the active run's counts and Step 2 marks Running (and shows multi-wave progress).
+  // arrives, Step 1 marks Scanned with the active run's counts and Step 2 marks Running (and shows multi-wave progress).
   const dPre = two();
   dPre.panels.declined.data.heals = [{
     ...LIST('sample', 30, []),
@@ -1040,7 +1052,7 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
     },
   }];
   snap(wZero, dPre);
-  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '30');
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), null);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"] .chip').textContent, /^Running$/);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"] .chip').textContent, /^Waiting$/);
 
@@ -1058,12 +1070,12 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   }];
   snap(wZero, dRun);
   assert.equal(wZero.document.querySelectorAll('.sh-ssot-running .sh-chk-step').length, 3);
-  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '60');
-  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"]').textContent, /Done.*Scanned 18 files/);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), null);
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"]').textContent, /Scanned.*Scanned 18 files/);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"] .chip').textContent, /^Running$/);
   assert.equal(wZero.document.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row').length, 1, 'previous results preserved while running');
 
-  // Multi-wave running audit surfaces wave progress in step 2 and scales the progress bar (#3691).
+  // A partially decided wave shows the pair fraction, even when the group has several pairs.
   const dWave = two();
   dWave.panels.declined.data.heals = [{
     ...LIST('sample', 30, []),
@@ -1071,7 +1083,8 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
       run: {
         id: SSOT_RUN, state: 'running', start: new Date(T0 - MIN).toISOString(), end: null, commit: SSOT_SHA, model: 'claude-opus-4-6',
         batch: 2, batches: 3,
-        coverage: { scannedFiles: 18, skipped: {}, candidateGroupsTotal: 9, includedGroups: 9, truncated: false, truncationReason: null },
+        coverage: { scannedFiles: 18, skipped: {}, candidateGroupsTotal: 9, handledGroups: 1, includedGroups: 8, reviewedGroups: 1,
+          remainingGroups: 7, submittedPairs: 6, reviewedPairs: 3, remainingPairs: 9, truncated: false, truncationReason: null },
         cards: [], skipped: [], filed: {},
       },
       coverage: prevCov, open: [prevF], dismissed: [], filed: [],
@@ -1079,7 +1092,9 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   }];
   snap(wZero, dWave);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"]').textContent, /Reviewing wave 2 of 3…/);
-  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '67');
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '25');
+  snap(wZero, dPre);
+  assert.match(wZero.document.querySelector('.audit-coverage').textContent, /1 already handled.*6 pairs submitted.*3 of 12 pairs reviewed/);
 
   const stopBtn = wZero.document.querySelector('[data-act="ssot-stop"]');
   wZero.posts.splice(0);
@@ -1109,6 +1124,19 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.equal(allDoc.querySelector('.sh-ssot-pick-bar'), null, 'All projects is read-only (no Select all bar)');
   assert.equal(allDoc.querySelector('[data-act="ssot-pick-all"]'), null, 'All projects is read-only (no Select all checkbox)');
   assert.equal(allDoc.querySelector('.sh-ssot-editor'), null, 'All projects is read-only (no inline card editor)');
+
+  // One loaded project must not hide the missing previews of another project.
+  const mixed = structuredClone(dAll);
+  const [loaded, failed] = mixed.panels.declined.data.heals;
+  Object.assign(loaded.ssot, { findingsRev: 'one', openTotal: 205 });
+  Object.assign(failed.ssot, { findingsRev: 'two', open: [prevF], openTotal: 6 });
+  wAll.fetch = async url => new URL(url, wAll.location.href).searchParams.get('repo') === loaded.repo
+    ? { ok: true, json: async () => ({ page: 1, rows: [prevF], total: 1, totals: { open: 205, filed: 0, dismissed: 0 } }) }
+    : { ok: false, text: async () => 'offline' };
+  next(wAll, mixed);
+  await settle();
+  assert.match(allDoc.querySelector('.sh-pane-ssot .vfy-tabs').textContent, /206 of 211/);
+  assert.match(allDoc.querySelector('.sh-pane-ssot .vfy-kpis').textContent, /206 of 211/);
 });
 
 // Bug it catches (#3693): SSOT Drift lacked a tri-state Select all control above open findings, morph() dropped
@@ -1164,8 +1192,7 @@ test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, 
   assert.equal(doc.querySelector('.vfy-dock .sh-bar-n').textContent, '1 selected');
   assert.ok(doc.querySelector('.tests-has-selbar > .vfy-dock'), 'reserve scrolling room for Dismiss above the fixed dock');
   doc.querySelector('.sh-ssot-filters button:last-child').click();
-  assert.deepEqual(rowChecks().map(cb => cb.checked), [true, false, false]);
-  pickClear().click();
+  assert.deepEqual(rowChecks().map(cb => cb.checked), [false, false, false], 'Reset clears the filtered selection');
 
   // 2. Select all visible (3) checks every shown finding, enables File 3 selected cards + Clear, and toggles back off cleanly.
   pickAll().focus();
@@ -1200,7 +1227,7 @@ test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, 
   pickAll().click();
   assert.equal(doc.querySelector('.sh-ssot-bar'), null);
 
-  // 4. Condition filtering scopes Select all visible (N) to shown rows, preserves off-filter selections, and hides at 0 matches.
+  // 4. Condition filtering scopes Select all visible (N) to shown rows, clears off-filter selections, and hides at 0 matches.
   doc.querySelector('.sh-ssot-filters [data-cond="Diverged"]').click();
   assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all visible (2)');
   pickAll().click();
@@ -1211,24 +1238,24 @@ test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, 
   assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all visible (1)');
   assert.equal(pickAll().checked, false);
   assert.equal(pickAll().indeterminate, false);
-  assert.equal(pickClear().disabled, false, 'Clear stays enabled when off-filter findings are selected');
+  assert.equal(pickClear().disabled, true, 'Off-filter findings must leave the selection');
   pickAll().click();
-  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '3 selected', 'Select all adds shown rows without dropping off-filter checks');
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '1 selected', 'Select all selects only shown rows');
   assert.equal(pickAll().checked, true);
   pickAll().click();
-  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected', 'unchecking Select all removes only shown rows');
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null, 'no hidden selection remains');
   assert.equal(pickAll().checked, false);
 
   // Zero rows match Exact copy -> selection bar is omitted so hidden findings cannot be toggled.
   doc.querySelector('.sh-ssot-filters [data-cond="Exact copy"]').click();
   assert.equal(pickBar(), null, 'Select all bar is omitted when condition filter matches 0 rows');
   assert.equal(pickAll(), null);
-  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected');
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null);
 
-  // Clear clears selections across all condition filters.
   doc.querySelector('.sh-ssot-filters [data-cond="Bypass"]').click();
+  pickAll().click();
   pickClear().click();
-  assert.equal(doc.querySelector('.sh-ssot-bar'), null, 'Clear removes off-filter selections too');
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null, 'Clear removes the visible selection');
   assert.equal(pickClear().disabled, true);
   doc.querySelector('.sh-ssot-filters [data-cond="all"]').click();
   assert.deepEqual(rowChecks().map((cb) => cb.checked), [false, false, false]);

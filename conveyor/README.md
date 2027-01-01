@@ -2337,7 +2337,7 @@ change, give `--diff <base>..<head>` or `--diff <sha>`: `patternHits` names each
 file and line. Add your own traps in a JSON file with `--patterns <file>`: a list of `{"id", "regex", "reason"}`
 objects, with `side` (`add` or `del`), `files` and `exclude` (lists of globs) when you need them. Only a trap's `files`
 and `exclude` drop its hits: other text in the change never does. The built-in `raw-fsync` trap skips only the guarded
-`os.fsync` fallback of `flushed()` in `conveyor/pylib/tables.py`. The summary is at most 128 KiB: longer lists are cut.
+`os.fsync` fallback of `flushed()` in `conveyor/pylib/tables.py`. The summary covers the full range.
 
 **The self-heals in the summary.** Give `--state <folder>`, the folder that holds `selfheals.jsonl`, and the summary
 also has `selfHeals`. It reads `selfheals.jsonl`, `healsdropped.jsonl` and `docsdrift.jsonl` of that folder and
@@ -2347,11 +2347,10 @@ whole history. `selfHeals` counts the open entries by effect, severity, way of h
 entries by reason. `hotspots` names the files of open entries, with the fix commits that changed each. `promoteHarm`
 names open P0 and P1 harm entries, and open entries on a file or of a kind that was moved up to harm two times or
 more. `dropStale` names open entries whose file is gone, whose quoted line is gone from its file, or that name the same
-file and line as a newer entry (`keptId`). The summary gives the model up to the first 50 stale entries, 30 moves
-to harm and 15 clusters. It gives the totals in `dropStaleCount`, `promoteHarmCount` and `clustersCount`.
-With `--prompt`, the command prints the summary and keeps all three lists in full in the file for the Board.
+file and line as a newer entry (`keptId`). The summary gives the totals in `dropStaleCount`, `promoteHarmCount` and
+`clustersCount`. With `--prompt`, the command prints one review batch per line and keeps the full summary in the file.
 `escalationRadar` counts the entries moved up to harm by area, file and
-kind. `clusters` groups the open entries by kind, with sample ids.
+kind. `clusters` groups the open entries by kind, with their ids.
 
 **The SSOT drift dossier.** `python3 conveyor/tools/ssotaudit.py [--repo <checkout>] [--sha <commit>] [--project <name>] [--area <path>] [--max-groups <n>] [--max-bytes <n>] [--exclude-file <file>] [--batches-dir <dir>] [--max-batches <n>] [--out <file>]`
 prints a deterministic JSON dossier of SSOT drift candidates at one commit, or writes it to `<file>` with `--out`. It
@@ -2366,7 +2365,8 @@ wrapper module (`wrapper-bypass`, optionally confirmed with `ast-grep`). Each gr
 built from project, kind, normalized key and sorted paths and symbols, so dismissals survive line shifts while a third
 copy adds a new pair id. Candidates rank diverged copies and production files first, capped at `--max-groups` (1 to 40,
 default 40) and `--max-bytes` (256 to 131072, default 128 KiB). With `--batches-dir <dir>`, actionable groups split into
-sequential bounded batch dossiers (`batch-01.json`, `batch-02.json`, ...) up to `--max-batches` (default 10), and the
+sequential bounded batch dossiers (`batch-01.json`, `batch-02.json`, ...). The scanner writes them in windows
+of `--max-batches` files (default 3) until it covers the list. The
 output is a summary manifest with `batchCount` and `batchFiles`. `scannedFiles` counts only the files the detectors
 read, `skipped` counts each skipped bucket (`symlinks`, `nonRegular`, `vendored`, `generated`, `binary`, `tooLarge`,
 `nonSource`, `fixtures`, `parseErrors`), and `candidateGroupsTotal`, `handledGroups`, `includedGroups`, `truncated` and
@@ -3677,7 +3677,9 @@ twice or has no value, or when a value is not one of these:
   (`selfHeals`). The scan only reads these lists. It never changes them.
 
 When it starts, `conveyor/tools/commitaudit.py` writes the dossier of the range to `<id>.facts` in `testactions/`, and
-the commits that the dossier read go to `<id>.shas`. The session gets the dossier and gives its answer in two parts.
+the commits that the dossier read go to `<id>.shas`. The scan reviews the evidence in batches under one time limit.
+Run the same scan again to continue an interrupted review ([Commit Patterns](../docs/cards.md#commit-patterns)).
+Each session gives its answer in two parts.
 First, a line for each pattern:
 `PATTERN: <id> | <tier> | <severity> | <target> | <signature> | <per week> | <summary>`. The tier is one of `LINT`,
 `AREA-RULE`, `BRIEF-HINT`, `TEST-INVARIANT`, `REFACTOR` and `RULE-AUDIT`. No field holds a `|`. The target is a path
@@ -3757,7 +3759,7 @@ proof, rule, body, note}]`, `rule` and `note` null when there is none), `skipped
 reason}]`), `clusterBatches` (`[{id, area, count, ids, cause}]`) and `closed` (`[{id, reason}]`, the patterns
 that the scan closed). Each pattern has `healIds`: the self-heal ids
 that its cards cite. A line or block that cannot be read goes in `skipped`, with its line in the
-text and the reason. A scan keeps at most 25 patterns and all their valid cards. A card is not kept when:
+text and the reason. A scan keeps all patterns with valid cards. A card is not kept when:
 
 - its text has no `## Done when` section with a `- <item>` line;
 - its title, text or `RULE` line names a person, an email, a link or a handle, or holds a home path, a token or another item that
@@ -3800,6 +3802,8 @@ The snapshot gives the scans in `tests.patternScan`:
   `promoteHarm`, `dropStale` and `clusterBatches`, or `null`. Its `selfHeals` gives `promoteHarm`, `dropStale`,
   `escalationRadar` and `clusters` of the `selfHeals` part of its dossier. It is `null` when the dossier has no such
   part or does not read.
+- `status` gives the last review's `scannedCommits`, evidence windows (`total`, `reviewed` and `remaining`),
+  `partialReason` and `canContinue`. During review, `running` gives these counts and `activeWindow`.
 - `watermarkSha`, `lastScanId`, `lastScanAt` and `patterns`: as in the store.
 - `commitsSinceWatermark`: the number of commits on main after `watermarkSha`. It is `null` when the store has no
   watermark or main does not hold it.
@@ -3807,18 +3811,18 @@ The snapshot gives the scans in `tests.patternScan`:
 
 With no store, `patterns` and `tracked` are empty lists, and `latest`, `watermarkSha`, `lastScanId`, `lastScanAt`
 and `commitsSinceWatermark` are `null`. When the store does not read, each key from the store (every key except
-`running` and `latest`, which still come from the scan records) is `null`.
+`running`, `status` and `latest`, which still come from the scan records) is `null`.
 
 The scan gives `commitaudit.py` the ids of the dismissed patterns, and its prompt tells the model not to propose them
 again. When the model proposes one again, the scan leaves out that `PATTERN` line and its cards, and names the line in
-`skipped`. The prompt also lists the `proposed` and `filed` patterns of the store, the 100 that scans wrote
-last, each with its id, tier, target and summary, and tells the model to use the same id for the same topic. After
+`skipped`. The review batches list all `proposed` and `filed` patterns, newest first,
+each with its id, tier, target and summary. The prompt tells the model to use the same id for the same topic. After
 that list, the prompt asks for a line `GONE: <id> | <reason>`, outside a card, for each known pattern that no longer
 holds. The reason is cut to 200 characters. A `GONE` line that does not read, or a second one of an id, goes in
 `skipped`. A `GONE` line of a pattern that is not `proposed` changes nothing. A `GONE` line inside a card is part of
 the card's text, and closes nothing. When the scan's text has a block that the fence reader cannot read, such as a
-comment, each `GONE` line goes in `skipped`. In a separate section, the prompt also lists the 100 `closed` patterns
-that closed last, in the same format. It tells the model to reuse their ids if a topic comes back and not to give
+comment, each `GONE` line goes in `skipped`. A separate list gives all `closed` patterns,
+newest first, in the same format. The prompt tells the model to reuse their ids if a topic comes back and not to give
 `GONE` for them. A
 pattern of an id that the store has is written again while it is `proposed` or `closed`, with the new summary and counts. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
 of that landing. A scan with no `--diff` also counts each `landed` pattern. The after side is the commits after
@@ -3894,7 +3898,7 @@ audit on the Tests seat (or `--model`). The background runner writes its PID to 
 `Filed` and `Landed`) via `--exclude-file`. The judge can return `SKIP: <pairId> | <reason>` for an intentional
 pair. Conveyor checks the reason for private data and saves it with the evidence fingerprint in `skippedLedger`.
 The scanner uses `--exclude-fingerprints` to omit that pair until its evidence changes. Set `SSOT_MAX_BATCHES`
-to change the default of three waves per run. The scanner divides the remaining groups into bounded
+to change the default of three waves per window. The scanner divides the remaining groups into bounded
 batches under `--batches-dir`. When 0 open candidate groups remain, the run ends `done` with `modelSkipped: true` and 0
 model calls. Otherwise it opens one read-only worktree at the pinned commit and runs sequential judge waves (updating
 `batch` and `batches` on `<id>.json` when more than one wave runs) that classify `kind` (`Helper`, `Fact`,

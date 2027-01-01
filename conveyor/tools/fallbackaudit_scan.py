@@ -9,8 +9,6 @@ from dataclasses import dataclass
 import auditcommon
 import ssotaudit_scan as shared
 
-PER_FILE = 4
-PER_DETECTOR = 24
 SOURCE = re.compile(
     r'\b(?:open|read\w*|load\w*|parse\w*|fetch\w*|request\w*|urlopen|run|check_output|'
     r'Popen|exec\w*|getItem|getConfig|getState|json|stat|exists)\s*\(|'
@@ -356,21 +354,6 @@ def scan(files, project, *, verify_symbols=None, exclude_ids=None, fingerprints=
     handled = 0
     if exclude_ids or fingerprints:
         ranked, handled = auditcommon.filter_handled(ranked, exclude_ids or frozenset(), fingerprints)
-    by_path, by_kind = Counter(), Counter()
-    candidates = []
-    # Verification must see matches beyond the presentation quotas.
-    for item in ranked:
-        path, kind = item['path'], item['detector']
-        if verify_symbols is not None:
-            candidates.append(item)
-        elif by_path[path] >= PER_FILE:
-            dropped['fileQuota'] += 1
-        elif by_kind[kind] >= PER_DETECTOR:
-            dropped['detectorQuota'] += 1
-        else:
-            by_path[path] += 1
-            by_kind[kind] += 1
-            candidates.append(item)
-    return {'candidates': candidates, 'coverage': {'scannedFiles': len(prepared), 'parseErrors': errors,
-                                                   'candidateGroupsTotal': total, 'handledGroups': handled,
-                                                   'suppressed': dict(dropped)}}
+    return {'candidates': ranked, 'coverage': {'scannedFiles': len(prepared), 'parseErrors': errors,
+                                               'candidateGroupsTotal': total, 'handledGroups': handled,
+                                               'suppressed': dict(dropped)}}

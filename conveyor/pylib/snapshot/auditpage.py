@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Read one page or one finding on the project host."""
+import importlib
+import json
+import os
+import sys
+import time
+from collections import Counter
+
+from .. import local_checkout, nofollow
+from ..tracker.local import _read_host_config
+from . import heals
+from .tabs import digest
+
+SIZE = 50
+
+
+def matches(item, query):
+    for field in ("condition", "resource"):
+        if field in query and item.get(field) != query[field]:
+            return False
+    disputed = item.get("corroboration", {}).get("verdict") == "disputed"
+    if query.get("disputed") == "only" and not disputed or query.get("disputed") == "hide" and disputed:
+        return False
+    if "hot" in query and item.get("measured", {}).get("state") != "hot":
+        return False
+    if "q" not in query:
+        return True
+    needle = query["q"].casefold()
+    return any(isinstance(value, str) and needle in value.casefold()
+               for obj in [item, *(v for v in item.values() if isinstance(v, dict))]
+               for value in obj.values())
+
+
+def read(main, query):
+    action = query["audit"] + "-audit"
+    folder = heals.AUDITS[action]
+    if "resource" in query and query["resource"] not in heals.AUDIT_RESOURCES:
+        return {"invalid": "Unknown performance resource."}
+    if "condition" in query:
+        # Only scanner names from AUDITS can reach the gate module lookup.
+        module = "ssotaudit_gate" if folder == "ssot" else query["audit"] + "audit"
+        sys.path.insert(0, os.path.abspath("tools"))
+        spec = importlib.import_module(module).SPEC
+        direct = folder == "security" and query["condition"] == "Exposed secret"
+        if not direct and query["condition"] not in spec.conditions:
+            return {"invalid": "Unknown condition for this audit."}
+    state = local_checkout.state_dir_for_main(main, _read_host_config(os.environ))
+    acts = os.path.join(state, "testactions")
+    with nofollow.directory(state, "testactions/" + folder) as directory, \
+            os.fdopen(nofollow.open_regular(directory, "findings.json"), encoding="utf-8") as stream:
+        store = json.load(stream)
+    if not isinstance(store, dict) or not isinstance(store.get("findings"), list):
+        raise TypeError("Invalid findings store")
+    records = [r for r in heals.actrecords(acts).valid if r.get("action") == action]
+    groups = heals.audit_groups(store, records, folder, time.time())
+    items = groups[query["status"]]
+    if "id" in query:
+        hits = [x for x in items if x["pairId"] == query["id"]]
+        if len(hits) != 1 or digest(query["repo"], folder, hits[0]) != query["version"]:
+            return {"error": "Finding changed or unavailable. Reload the results."}
+        return {"finding": hits[0]}
+    rows = [x for x in items if matches(x, query)]
+    rows.sort(key=lambda x: x["pairId"])
+    rows.sort(key=heals._audit_recent, reverse=True)
+    page = min(int(query["page"]), max(1, (len(rows) + SIZE - 1) // SIZE))
+    previews = [{**heals._audit_preview(x), "version": digest(query["repo"], folder, x)}
+                for x in rows[(page - 1) * SIZE:page * SIZE]]
+    opened = groups["open"]
+    counts = (heals._audit_perf_counts(opened) if folder == "perf" else
+              {"signalCounts": {"disputed": sum(x.get("corroboration", {}).get("verdict") == "disputed" for x in opened)}})
+    return {"rows": previews, "total": len(rows), "page": page,
+            "totals": {k: len(v) for k, v in groups.items()},
+            "conditions": Counter(x["condition"] for x in opened if isinstance(x.get("condition"), str)),
+            **counts}
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(read(sys.argv[1], json.load(sys.stdin))))
+    except (TypeError, ValueError, OSError, KeyError) as exc:
+        print(f"Cannot read audit findings: {exc}", file=sys.stderr)
+        sys.exit(1)

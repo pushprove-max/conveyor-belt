@@ -247,17 +247,23 @@ function openSet(action) {
         self.assertNotEqual(old['evidenceFingerprint'], edited['evidenceFingerprint'])
         self.assertEqual(edited['evidenceFingerprint'], hashlib.sha256(edited['evidence'].encode()).hexdigest())
 
-    def test_repetition_and_quotas_cannot_crowd_out_other_files(self):
+    def test_deduplication_and_skips_keep_all_other_groups(self):
         body = '  x=$(cat state) || x=0\n  write "$x"\n'
         code = ''.join(f'fn{i}() {{\n{body}{body}}}\n' for i in range(6))
         files = [source(f'{i}.sh', code) for i in range(8)]
         report = audit.scan(files, 'demo')
         self.assertEqual(report, audit.scan(reversed(files), 'demo'))
-        for reason in ('repeated', 'fileQuota', 'detectorQuota'):
-            self.assertGreater(report['coverage']['suppressed'][reason], 0)
+        self.assertGreater(report['coverage']['suppressed']['repeated'], 0)
         items = report['candidates']
-        self.assertEqual(len(items), audit.PER_DETECTOR)
-        self.assertEqual(sum(item['path'] == '0.sh' for item in items), audit.PER_FILE)
+        self.assertEqual(len({c['id'] for c in items}), 48)
+        self.assertCountEqual([(c['path'], c['symbol']) for c in items],
+                              [(f'{i}.sh', f'fn{j}') for i in range(8) for j in range(6)])
+        held, skipped, changed = items[:3]
+        remaining = audit.scan(files, 'demo', exclude_ids={held['id']}, fingerprints={
+            skipped['id']: skipped['evidenceFingerprint'], changed['id']: '0' * 64,
+        })
+        self.assertEqual(remaining['coverage']['handledGroups'], 2)
+        self.assertEqual(remaining['candidates'], items[2:])
 
 
 if __name__ == '__main__':

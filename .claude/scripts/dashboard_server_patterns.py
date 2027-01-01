@@ -234,6 +234,26 @@ AUDIT_ACTIONS = frozenset(f'{family}-{verb}' for family in CODE_AUDITS
                           for verb in ('audit', 'audit-stop', 'dismiss', 'restore', 'file'))
 
 
+def findings_query(q):
+    audit = q['audit']
+    if audit not in CODE_AUDITS or not _base.REPO.fullmatch(q['repo']) or q['status'] not in ('open', 'filed', 'dismissed'):
+        return False
+    if 'id' in q or 'version' in q:
+        return (len(q) == 5 and CODE_AUDITS[audit][1].fullmatch(q.get('id', '')) is not None
+                and re.fullmatch('[a-f0-9]{64}', q.get('version', '')) is not None)
+    if not re.fullmatch('[1-9][0-9]{0,8}', q.get('page', '')):
+        return False
+    if 'q' in q and (len(q['q']) > 500 or _base.CONTROL_CHAR.search(q['q'])):
+        return False
+    if q['status'] != 'open':
+        return not set(q).intersection(('condition', 'resource', 'hot', 'disputed'))
+    if audit == 'perf':
+        return ('condition' not in q and q.get('hot') in (None, '1') and q.get('disputed') in (None, 'only')
+                and len(q.get('resource', '')) <= 64)
+    return ('hot' not in q and 'resource' not in q and q.get('disputed') in (None, 'hide')
+            and ('condition' not in q or re.fullmatch('[A-Za-z][A-Za-z /-]{0,63}', q['condition']) is not None))
+
+
 def is_audit_action(a):
     return isinstance(a, str) and a in AUDIT_ACTIONS
 
@@ -255,6 +275,8 @@ def ps_fault(a, v):
     if is_control_audits(a):
         return control_audits_fault(v)
     if a == 'pattern-scan' or a.endswith('-audit'):
+        if len(v) == 2 and v[0] == '--continue':
+            return None if _base.RUN_ID.fullmatch(v[1]) else ''
         return _flags_fault(v, PS_FLAGS if a == 'pattern-scan' else AUDIT_FLAGS)
     if is_audit_action(a):
         _, pair_id = CODE_AUDITS[a.partition('-')[0]]

@@ -109,7 +109,7 @@ test('filterOpen searches checked, mismatch, and effect fields and coverageNote 
   assert.deepEqual(plain(audit.filterOpen(rows, 'Hides failure', 'omits timeout')), [rows[1]]);
   assert.deepEqual(plain(audit.filterOpen(rows, 'Hides failure', 'retry loop')), [rows[2]]);
   const note = audit.coverageNote({ truncated: true, truncationReason: 'quota', includedGroups: 2, candidateGroupsTotal: 5, scannedFiles: 10 });
-  assert.match(note, /quota limit reached/);
+  assert.match(note, /scanner selection limit reached/);
 });
 
 // Bug it catches: side-by-side quote diffing falsely highlighted identical lines on Exact copy or missed shifted
@@ -264,7 +264,7 @@ test('coverageNote, runningSteps, and applyLocal report plain truncation, wave p
     truncated: true, truncationReason: 'max_groups',
     skipped: { nonSource: 226, symlinks: 1, fixtures: 7, parseErrors: 1, vendored: 4, binary: 2, generated: 3, nonRegular: 1, tooLarge: 2, customKind: 2, ignoredZero: 0 },
   });
-  assert.match(msg, /^Judged 10 of 25 candidate groups across 40 scanned files \(candidate group limit reached\)\./);
+  assert.match(msg, /^Included 10 of 25 candidate groups across 40 scanned files \(candidate group limit reached\)\./);
   assert.doesNotMatch(msg, /Truncated coverage/i);
   assert.doesNotMatch(msg, /watermark/i);
   assert.match(msg, /Groups beyond the limit were not reviewed yet\./);
@@ -285,7 +285,7 @@ test('coverageNote, runningSteps, and applyLocal report plain truncation, wave p
     truncated: true, truncationReason: 'max_bytes',
     skipped: { symlinks: 2, fixtures: 1, parseErrors: 3 },
   });
-  assert.match(pluralMsg, /^Judged 1 of 1 candidate group across 1 scanned file \(dossier byte limit reached\)\./);
+  assert.match(pluralMsg, /^Included 1 of 1 candidate group across 1 scanned file \(dossier byte limit reached\)\./);
   assert.match(pluralMsg, /2 symlinks/);
   assert.match(pluralMsg, /1 fixture\b/);
   assert.match(pluralMsg, /3 parse errors/);
@@ -304,30 +304,30 @@ test('coverageNote, runningSteps, and applyLocal report plain truncation, wave p
   assert.match(waveBytesMsg, /\(wave and dossier byte limits reached\)/);
   assert.doesNotMatch(waveBytesMsg, /max_batches_and_max_bytes/);
 
-  assert.equal(ssot.runningSteps({ state: 'queued', coverage: null }).pct, 0.1);
+  assert.equal(ssot.runningSteps({ state: 'queued', coverage: null }).pct, null);
   const preScan = ssot.runningSteps({ state: 'running', coverage: null });
-  assert.equal(preScan.pct, 0.3);
+  assert.equal(preScan.pct, null);
   assert.equal(preScan.steps[0].status, 'Running');
   assert.equal(preScan.steps[1].status, 'Waiting');
   const judging = ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 3 } });
-  assert.equal(judging.pct, 0.6);
-  assert.equal(judging.steps[0].status, 'Done');
+  assert.equal(judging.pct, null);
+  assert.equal(judging.steps[0].status, 'Scanned');
   assert.equal(judging.steps[1].status, 'Running');
   assert.match(judging.steps[1].desc, /Read-only model reviews candidate groups/);
 
-  // Multi-wave runs show wave progress in step 2 and scale pct across waves; single-wave/invalid values fall back cleanly.
+  // A wave number never establishes the percentage reviewed.
   const w1 = ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 9 }, batch: 1, batches: 3 });
   const w2 = ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 9 }, batch: 2, batches: 3 });
   const w3 = ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 9 }, batch: 3, batches: 3 });
   assert.equal(w1.steps[1].desc, 'Reviewing wave 1 of 3…');
   assert.equal(w2.steps[1].desc, 'Reviewing wave 2 of 3…');
   assert.equal(w3.steps[1].desc, 'Reviewing wave 3 of 3…');
-  assert.ok(w1.pct > 0.3 && w1.pct < w2.pct && w2.pct < w3.pct && w3.pct <= 0.85, 'wave progress scales monotonically');
+  assert.deepEqual([w1.pct, w2.pct, w3.pct], [null, null, null]);
   const overWave = ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 9 }, batch: 5, batches: 3 });
   assert.equal(overWave.steps[1].desc, 'Reviewing wave 3 of 3…');
-  assert.equal(overWave.pct, 0.85);
-  assert.equal(ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 3 }, batch: 1, batches: 1 }).pct, 0.6);
-  assert.equal(ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, includedGroups: 3 }, batch: 0, batches: 3 }).pct, 0.6);
+  assert.equal(overWave.pct, null);
+  assert.equal(ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, reviewedPairs: 1, remainingPairs: 3 }, batch: 1, batches: 1 }).pct, 0.25);
+  assert.equal(ssot.runningSteps({ state: 'running', coverage: { scannedFiles: 12, reviewedPairs: 2, remainingPairs: 0 }, batch: 0, batches: 3 }).pct, 0.99);
 
   const local = { dismissed: new Map([[P1, { why: 'ok', at: '2026-12-17T00:00:00Z' }]]), restored: new Set([P2]), filed: new Map([[P3, { ref: 55 }]]) };
   const before = ssot.applyLocal({ open: [{ pairId: P1 }, { pairId: P3 }], dismissed: [{ pairId: P2 }], filed: [] }, local);
@@ -353,6 +353,11 @@ test('formatRunNote, shouldClearStartNote, and validateArea format status notes,
   const pending = { repo: 'sample', runId: RUN, prevId: 'aaaaaaaaaaaa' };
   assert.equal(ssot.shouldClearStartNote(pending, null), false);
   assert.equal(ssot.shouldClearStartNote(pending, { id: 'aaaaaaaaaaaa', state: 'done' }), false);
+  assert.equal(ssot.shouldClearStartNote(pending, { id: 'bbbbbbbbbbbb', state: 'running' }), false, 'another running audit is not this start');
+  const noId = { ...pending, runId: null, at: Date.parse('2026-10-01T12:00:00.450Z') };
+  assert.equal(ssot.shouldClearStartNote(noId, { id: pending.prevId, state: 'queued' }), false, 'stale queued snapshot');
+  assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, start: '2026-10-01T11:59:59Z' }), false, 'scan already finished before this click');
+  assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, start: '2026-10-01T12:00:00Z' }), true, 'scan records round down to whole seconds');
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'queued' }), true);
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'running' }), true);
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'done' }), true);

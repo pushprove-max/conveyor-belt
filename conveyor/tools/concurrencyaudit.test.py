@@ -133,7 +133,7 @@ class ConcurrencyDetectorsTest(unittest.TestCase):
                 '  let _ = reqwest::Client::new().get("https://example.com").timeout(dur).send().await;\n'
                 '}\n'),
         ]
-        res = scan.scan(files, 'p', unbounded=True)
+        res = scan.scan(files, 'p')
         mt = _by_det(res, 'missing-timeout')
         got = {(c['path'], c['witness']['target']) for c in mt}
         self.assertIn(('svc/api.py', 'requests.get'), got)
@@ -175,10 +175,10 @@ class ConcurrencyDetectorsTest(unittest.TestCase):
                  'func mid() { leaf() }\n'
                  'func handleReq() {\n  ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)\n'
                  '  defer cancel()\n  _ = ctx\n  mid()\n}\n')
-        self.assertEqual(_by_det(scan.scan([py], 'p', unbounded=True), 'missing-timeout'), [])
-        self.assertEqual(len(_by_det(scan.scan([py_unbounded], 'p', unbounded=True), 'missing-timeout')), 1)
-        self.assertEqual(_by_det(scan.scan([sh], 'p', unbounded=True), 'missing-timeout'), [])
-        self.assertEqual(_by_det(scan.scan([go], 'p', unbounded=True), 'missing-timeout'), [])
+        self.assertEqual(_by_det(scan.scan([py], 'p'), 'missing-timeout'), [])
+        self.assertEqual(len(_by_det(scan.scan([py_unbounded], 'p'), 'missing-timeout')), 1)
+        self.assertEqual(_by_det(scan.scan([sh], 'p'), 'missing-timeout'), [])
+        self.assertEqual(_by_det(scan.scan([go], 'p'), 'missing-timeout'), [])
 
     def test_unsafe_write_torn_vs_lost_update_and_exclusions(self):
         # Catches confusing torn-write (ATOMIC-WRITE) with lost-update RMW (ADD-LOCK),
@@ -219,7 +219,7 @@ class ConcurrencyDetectorsTest(unittest.TestCase):
                 'fn save(b: &str) { std::fs::write("rs_state.json", b); }\n'
                 'fn load() { let _ = std::fs::read_to_string("rs_state.json"); }\n'),
         ]
-        uw = _by_det(scan.scan(files, 'p', unbounded=True), 'unsafe-write')
+        uw = _by_det(scan.scan(files, 'p'), 'unsafe-write')
         subkinds = {(c['path'], c['witness']['subkind']) for c in uw}
         self.assertIn(('py/torn.py', 'torn-write'), subkinds)
         self.assertNotIn(('py/atomic_ok.py', 'torn-write'), subkinds)
@@ -270,7 +270,7 @@ class ConcurrencyDetectorsTest(unittest.TestCase):
                 '  tokio::task::spawn_blocking(|| std::thread::sleep(dur)).await;\n'
                 '}\n'),
         ]
-        bl = _by_det(scan.scan(files, 'p', unbounded=True), 'blocking-lock')
+        bl = _by_det(scan.scan(files, 'p'), 'blocking-lock')
         got = {(c['path'], c['symbol'], c['witness']['subkind']) for c in bl}
         self.assertIn(('py/blk.py', 'writer', 'held-lock-helper-blocking'), got)
         self.assertNotIn(('py/blk.py', 'solo', 'held-lock-blocking'), got)
@@ -343,7 +343,7 @@ class ConcurrencyDetectorsTest(unittest.TestCase):
                 '        return requests.get(u)\n'
                 '    return inner()\n'),
         ]
-        res = scan.scan(files, 'p', unbounded=True)
+        res = scan.scan(files, 'p')
         self.assertEqual(_by_det(res, 'unsafe-write'), [])
         self.assertEqual(_by_det(res, 'blocking-lock'), [])
         mt = _by_det(res, 'missing-timeout')
@@ -354,24 +354,22 @@ class ConcurrencyDetectorsTest(unittest.TestCase):
         sf = _sf('js/stream_lock.js', 'javascript',
                  'function w1(res) { res.write("a"); mutex.acquire(); Atomics.wait(buf, 0, 0); }\n'
                  'function w2() { mutex.acquire(); }\n')
-        bl = _by_det(scan.scan([sf], 'p', unbounded=True), 'blocking-lock')
+        bl = _by_det(scan.scan([sf], 'p'), 'blocking-lock')
         self.assertEqual([(c['symbol'], c['contender']['symbol']) for c in bl], [('w1', 'w2')])
 
-    def test_caps_stable_ids_and_evidence_fingerprints(self):
-        # Catches missing PER_FILE=4 / PER_DETECTOR=16 caps, unstable sibling IDs, or fingerprints omitting contenders.
+    def test_all_groups_stable_ids_and_evidence_fingerprints(self):
+        # Catches dropped timeouts, unstable sibling IDs, or fingerprints omitting contenders.
         many_files = []
         for i in range(6):
             body = 'import requests\ndef handle_req(u):\n' + ''.join(
                 f'    requests.get(u + "{j}")\n' for j in range(6)
             )
             many_files.append(_sf(f'svc/f{i}.py', 'python', body))
-        capped = scan.scan(many_files, 'p', unbounded=False)
-        per_file = {}
-        for c in capped['candidates']:
-            per_file[c['path']] = per_file.get(c['path'], 0) + 1
-        self.assertTrue(all(v <= scan.PER_FILE for v in per_file.values()))
-        self.assertLessEqual(len(_by_det(capped, 'missing-timeout')), scan.PER_DETECTOR)
-        self.assertGreater(capped['coverage']['quotaDropped'], 0)
+        report = scan.scan(many_files, 'p')
+        items = _by_det(report, 'missing-timeout')
+        self.assertEqual(len({c['id'] for c in items}), 36)
+        self.assertCountEqual([c['path'] for c in items], [f'svc/f{i}.py' for i in range(6) for _ in range(6)])
+        self.assertEqual(report['coverage']['quotaDropped'], 0)
 
         # Target-based ID stability when one sibling is fixed
         a = _sf('svc/s.py', 'python',
@@ -466,8 +464,8 @@ class ConcurrencyGateAndVerifyTest(unittest.TestCase):
             )
             scan_sha = _git_repo(td, {'app/s.py': many})
             files_orig, _ = auditcommon.load_files(td, scan_sha, None)
-            all_orig = scan.scan(files_orig, 'proj', unbounded=True)['candidates']
-            # Pick the 6th candidate (beyond PER_FILE=4 cap) to verify uncapped rescan!
+            all_orig = scan.scan(files_orig, 'proj')['candidates']
+            # Pick the 6th candidate to check replay of late matches.
             last = all_orig[-1]
             stored = json.dumps({
                 'pairId': last['id'],
@@ -480,7 +478,7 @@ class ConcurrencyGateAndVerifyTest(unittest.TestCase):
                 with patch.object(sys, 'stdin', io.StringIO(payload)):
                     return json.loads(ca_mod.verify_finding(td, head_sha, 'proj', pid, sp, '', None, sym, None))
 
-            # Unchanged -> Still present (even past PER_FILE=4 cap)
+            # Unchanged -> Still present
             self.assertEqual(_run_verify(scan_sha)['status'], 'Still present')
 
             # Fixed properly -> Verified
@@ -514,7 +512,7 @@ class ConcurrencyGateAndVerifyTest(unittest.TestCase):
             reader = 'def load():\n    return open("state.json", "r").read()\n'
             scan_sha = _git_repo(td, {'app/writer.py': writer, 'app/reader.py': reader})
             files_orig, _ = auditcommon.load_files(td, scan_sha, None)
-            uw = _by_det(scan.scan(files_orig, 'proj', unbounded=True), 'unsafe-write')[0]
+            uw = _by_det(scan.scan(files_orig, 'proj'), 'unsafe-write')[0]
             self.assertEqual(uw['contender']['path'], 'app/reader.py')
             stored = json.dumps({
                 'pairId': uw['id'],

@@ -503,9 +503,9 @@ class DeadCodeDetectorTests(unittest.TestCase):
         self.assertNotIn(('orphan-module', 'src/arrow_default.js', '<module>'), found)
         self.assertNotIn(('orphan-module', 'src/obj_default.ts', '<module>'), found)
 
-    # Bug it catches: nondeterministic IDs, broken quotas (PER_FILE=4, PER_DETECTOR=24),
+    # Bug it catches: nondeterministic IDs, missing late groups,
     # or fingerprints ignoring body/caller changes.
-    def test_quotas_stable_ids_and_fingerprints(self):
+    def test_all_groups_stable_ids_and_fingerprints(self):
         mapping = {}
         for i in range(8):
             body = ''.join(f'def dead_{i}_{j}(): return {j}\n' for j in range(6))
@@ -515,8 +515,10 @@ class DeadCodeDetectorTests(unittest.TestCase):
             + 'if __name__ == "__main__":\n    pass\n'
         )
         res = make_repo_and_scan(mapping, project='proj-a')
-        self.assertEqual(len(res['candidates']), scan.PER_DETECTOR)
-        self.assertEqual(sum(c['path'] == 'src/m0.py' for c in res['candidates']), scan.PER_FILE)
+        items = res['candidates']
+        self.assertEqual(len({c['id'] for c in items}), 40)
+        self.assertEqual([c['symbol'] for c in items],
+                         [f'dead_{i}_{j}' for i in range(8) for j in range(1, 6)])
         for c in res['candidates']:
             self.assertRegex(c['id'], r'^(test-only-symbol|unreferenced-symbol|orphan-module):[0-9a-f]{16}$')
             self.assertRegex(c['evidenceFingerprint'], r'^[0-9a-f]{64}$')
@@ -653,12 +655,12 @@ class DeadCodeGateAndVerifyTests(unittest.TestCase):
             self.assertEqual(inv_out['findings'], [])
             self.assertTrue(inv_out['skipped'])
 
-    # Bug it catches: verify_finding failing to bypass quotas, misreporting Verified/Still present/Could not verify
+    # Bug it catches: verify_finding missing late groups, misreporting Verified/Still present/Could not verify
     # on deletion, new live reference, move, or lingering test reference.
     def test_verify_finding_deletion_aware_and_unbounded(self):
         with tempfile.TemporaryDirectory() as repo:
             init_repo(repo)
-            # Create > PER_DETECTOR unreferenced functions so the target sits past quota.
+            # Put the target after many other candidates.
             extra = {f'src/extra_{i:02d}.py': f'def extra_{i:02d}(): return {i}\n' for i in range(30)}
             write_files(repo, {
                 **extra,
@@ -673,7 +675,7 @@ class DeadCodeGateAndVerifyTests(unittest.TestCase):
             })
             sha1 = commit_all(repo, 'initial')
             corpus, _ = auditcommon.load_corpus(repo, sha1)
-            full = scan.scan(corpus, 'demo', unbounded=True)
+            full = scan.scan(corpus, 'demo')
             cmap = {(c['detector'], c['path'], c['symbol']): c for c in full['candidates']}
             zombie_id = cmap[('test-only-symbol', 'src/target.py', 'zombie_fn')]['id']
             unused_id = cmap[('unreferenced-symbol', 'src/target.py', 'unused_fn')]['id']
@@ -683,7 +685,7 @@ class DeadCodeGateAndVerifyTests(unittest.TestCase):
             def verify(sha, pid, spath, ssym):
                 return json.loads(da.verify_finding(repo, sha, 'demo', pid, spath, '', None, ssym, ''))
 
-            # Still present (including item past PER_DETECTOR quota).
+            # Still present (including the late target).
             self.assertEqual(verify(sha1, zombie_id, 'src/target.py', 'zombie_fn')['status'], 'Still present')
             self.assertEqual(verify(sha1, unused_id, 'src/target.py', 'unused_fn')['status'], 'Still present')
             self.assertEqual(verify(sha1, orphan_id, 'src/orphan_mod.py', '<module>')['status'], 'Still present')
@@ -782,7 +784,7 @@ class DeadCodeGateAndVerifyTests(unittest.TestCase):
             })
             sha1 = commit_all(repo, 'init')
             corpus, _ = auditcommon.load_corpus(repo, sha1)
-            cmap = {(c['detector'], c['path'], c['symbol']): c for c in scan.scan(corpus, 'demo', unbounded=True)['candidates']}
+            cmap = {(c['detector'], c['path'], c['symbol']): c for c in scan.scan(corpus, 'demo')['candidates']}
             to_id = cmap[('test-only-symbol', 'src/m.py', 'to_sym')]['id']
             ur_id = cmap[('unreferenced-symbol', 'src/m.py', 'ur_sym')]['id']
             shim_id = cmap[('test-only-symbol', 'src/shim.py', '<module>')]['id']
@@ -833,7 +835,7 @@ class DeadCodeGateAndVerifyTests(unittest.TestCase):
             })
             sha1 = commit_all(repo, 'init')
             corpus, _ = auditcommon.load_corpus(repo, sha1)
-            cmap = {(c['detector'], c['path'], c['symbol']): c for c in scan.scan(corpus, 'demo', unbounded=True)['candidates']}
+            cmap = {(c['detector'], c['path'], c['symbol']): c for c in scan.scan(corpus, 'demo')['candidates']}
             attr_id = cmap[('test-only-symbol', 'pkg/mod.py', 'attr_z')]['id']
             imp_id = cmap[('test-only-symbol', 'pkg/mod.py', 'imp_z')]['id']
 
@@ -856,7 +858,7 @@ class DeadCodeGateAndVerifyTests(unittest.TestCase):
             })
             sha1 = commit_all(repo, 'init')
             corpus, _ = auditcommon.load_corpus(repo, sha1)
-            cmap = {(c['detector'], c['path'], c['symbol']): c for c in scan.scan(corpus, 'demo', unbounded=True)['candidates']}
+            cmap = {(c['detector'], c['path'], c['symbol']): c for c in scan.scan(corpus, 'demo')['candidates']}
             a_id = cmap[('test-only-symbol', 'src/m.py', 'sym_a')]['id']
             b_id = cmap[('unreferenced-symbol', 'src/m.py', 'sym_b')]['id']
 

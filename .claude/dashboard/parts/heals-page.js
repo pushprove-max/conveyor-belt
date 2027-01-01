@@ -918,7 +918,7 @@
   // The children of box made like fresh (nodes or strings) in place. A child is kept when the child at its place (for
   // one with a data-key, the child of that key) has the same tag, first class and data-act: its attributes, text, value
   // and check are written where they differ, and its children made so too. Any other child is put in, and one left over
-  // taken out. So the focus, the caret of a field and an open fold stay. A kept node keeps its listeners: each reads S,
+  // taken out. So the focus, the caret of a field and an open fold stay. Except for audit controls, kept listeners read S
   // or only what its key fixes. A button armed by a first click (twice(), app.js) is kept as it is; an unarmed one whose
   // label changed is put in anew, as its listener would show its old label.
   const idOf = (n) => (n.nodeType === 1 ? `${n.tagName}|${n.classList[0] || ''}|${n.dataset.act || ''}|${n.dataset.key ?? ''}` : String(n.nodeType));
@@ -946,6 +946,9 @@
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(o.tagName) && o.value !== f.value) o.value = f.value;
     if (o.tagName === 'INPUT' && o.checked !== f.checked) o.checked = f.checked;
     if (o.tagName === 'INPUT' && o.indeterminate !== f.indeterminate) o.indeterminate = f.indeterminate;
+    // Run and retry controls close over the current model, even when their labels stay the same.
+    if (o.matches('button, input, select') && o.closest('.sh-ssot') &&
+        o.closest('.vfy-scanbar, .vfy-scanlive, .mp-drawer, .sh-unjudged-ctl')) S.ctx.carry(o, f);
     return true;
   }
   // The count and the attention of the tab, read at each feed event: counted again only for another part's data or
@@ -981,6 +984,7 @@
     attention: healsCount,
     // Per-view empty states live inside the areas and entries panes so docs, audits, tools and dropped stay usable at 0 active entries.
     isEmpty: () => false,
+    tick() { if (S.drawnView === 'audits') auditsHub.tick(); },
     empty(el, ctx, d) { render(el, d, ctx); },
     error(el, message, ctx) { delete el.dataset.healsView; delete el.dataset.healsAudit; S.drawnView = null; detail.unwatchSplit(); el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,

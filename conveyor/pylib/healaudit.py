@@ -11,16 +11,16 @@ openHarmCount, stillRate, hotspots, promoteHarm, dropStale, escalationRadar, clu
 is counted as "none"):
   stillRate: the share of open findings that say the bug is still there (STILL of commitaudit.py);
   hotspots [{file, openHeals, p01Heals, bugCommits}]: each file that open entries name, with the bug commits of the
-      scanned range that changed it, most open entries and bug commits together first, at most MAXHOTSPOTS;
+      scanned range that changed it, most open entries and bug commits together first;
   escalationRadar {count, areas, files, families}: the dropped entries whose dropped.why is "harm" (moved up to a harm
-      card), and of them [{area|file|family, count}], most first, at most MAXRADAR each; a family is family();
+      card), and of them [{area|file|family, count}], most first; a family is family();
   promoteHarm [{id, severity, effect, area, file, reason}]: open entries of effect harm and P0 or P1, then open entries
-      on a file or of a family that ESCALATED or more harm drops name. Only the model sees at most MAXPROMOTE;
+      on a file or of a family that ESCALATED or more harm drops name;
   dropStale [{id, kind, file, line, keptId}]: open entries whose file is not on HEAD (gone(), missing-file), else whose
       quoted line no line of that file on HEAD holds (line-gone), else that name the same file:line as a newer open
-      entry (duplicate; keptId names that entry, null for the other kinds). Only the model sees at most MAXSTALE;
-  clusters [{id, count, areaCount, sampleIds}]: open entries by family, most first. Only the model sees at most MAXCLUSTERS.
-Sample lists are newest first, at most MAXSAMPLES."""
+      entry (duplicate; keptId names that entry, null for the other kinds);
+  clusters [{id, count, areaCount, sampleIds}]: open entries by family, most first.
+Cluster ids are newest first."""
 import os
 import re
 import sys
@@ -29,12 +29,7 @@ from .cardruns import epoch
 from .snapshot.declined import one
 from .snapshot.heals import LINE, fileof, healof, stream
 
-MAXHOTSPOTS = 20
-MAXPROMOTE = 30
-MAXSTALE = 50
-MAXCLUSTERS = 15
-MAXRADAR = 20
-MAXSAMPLES = 8
+MAXSAMPLES = 8  # Representative commits in the aggregate. Pages include all the evidence.
 ESCALATED = 2
 # The code line a finding's proof quotes (the one pattern shared with HEALSFIXEDJQ fixquotes, lib/healsrejudge.sh): the
 # last `At <file>:<line>: `<text>``, its text up to the last backtick, white space made one space.
@@ -71,8 +66,8 @@ def counted(vals):
     return dict(sorted(out.items()))
 
 
-def ranked(vals, key, cap):
-    return [{key: k, 'count': n} for k, n in sorted(counted(vals).items(), key=lambda x: (-x[1], x[0]))][:cap]
+def ranked(vals, key):
+    return [{key: k, 'count': n} for k, n in sorted(counted(vals).items(), key=lambda x: (-x[1], x[0]))]
 
 
 def newest(es):
@@ -133,9 +128,9 @@ def stale(opn, tree, blob):
 
 def radar(harms, tag):
     ws = [where(x, tag) for x in harms]
-    return {'count': len(harms), 'areas': ranked([name(x.get('area')) for x in harms], 'area', MAXRADAR),
-            'files': ranked([w['file'] for w in ws if w['file']], 'file', MAXRADAR),
-            'families': ranked([family(x) for x in harms], 'family', MAXRADAR)}
+    return {'count': len(harms), 'areas': ranked([name(x.get('area')) for x in harms], 'area'),
+            'files': ranked([w['file'] for w in ws if w['file']], 'file'),
+            'families': ranked([family(x) for x in harms], 'family')}
 
 
 def promote(opn, harms, tag):
@@ -165,7 +160,7 @@ def clusters(opn):
         by.setdefault(family(e), []).append(e)
     keys = sorted(by, key=lambda k: (-len(by[k]), k))
     return [{'id': k, 'count': len(by[k]), 'areaCount': len({name(x.get('area')) for x in by[k]}),
-             'sampleIds': [x['id'] for x in by[k]][:MAXSAMPLES]} for k in keys]
+             'sampleIds': [x['id'] for x in by[k]]} for k in keys]
 
 
 def hotspots(opn, churn):
@@ -176,7 +171,7 @@ def hotspots(opn, churn):
             h = by.setdefault(f, {'file': f, 'openHeals': 0, 'p01Heals': 0, 'bugCommits': churn.get(f, 0)})
             h['openHeals'] += 1
             h['p01Heals'] += e['_w']['sev'] in ('P0', 'P1')
-    return sorted(by.values(), key=lambda h: (-(h['openHeals'] + h['bugCommits']), -h['openHeals'], h['file']))[:MAXHOTSPOTS]
+    return sorted(by.values(), key=lambda h: (-(h['openHeals'] + h['bugCommits']), -h['openHeals'], h['file']))
 
 
 def healtimes(state, tag):

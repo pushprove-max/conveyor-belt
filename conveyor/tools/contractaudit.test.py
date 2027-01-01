@@ -57,13 +57,13 @@ def commit_all(root, msg='commit'):
     return git(root, 'rev-parse', 'HEAD')
 
 
-def load_and_scan(mapping, project='demo', area=None, unbounded=False):
+def load_and_scan(mapping, project='demo', area=None):
     with tempfile.TemporaryDirectory() as repo:
         init_repo(repo)
         write_files(repo, mapping)
         sha = commit_all(repo)
         files, _ = auditcommon.load_files(repo, sha, None, extra_exts=scan.EXTRA_EXTS, extra_names=scan.EXTRA_NAMES)
-        return scan.scan(files, project, area=area, unbounded=unbounded)
+        return scan.scan(files, project, area=area)
 
 
 def by_det(result, det):
@@ -402,7 +402,7 @@ class ContractAuditEnvTests(unittest.TestCase):
     # or flooding on ambient OS/CI vars, single undeclared envs, ambiguous ties, or cross-namespace names.
     def test_env_name_drift_two_orphan_launcher_and_negatives(self):
         res = load_and_scan({
-            '.env.example': 'MYAPP_API_TOKEN=secret\nAMB_ONE_FLAG=1\nAMB_TWO_FLAG=1\nALPHA_SHARED_KEY=x\n',
+            '.env.example': 'MYAPP_API_TOKEN=secret\nAMB_ONE_FLAG=1\nAMB_ONY_FLAG=1\nALPHA_SHARED_KEY=x\n',
             'Dockerfile': 'FROM python:3.12\nENV DOCKER_CACHE_MODE=fast\n',
             'docker-compose.yml': 'services:\n  web:\n    environment:\n      - COMPOSE_RETRY_LIMIT=3\n',
             'ops/app.service': '[Service]\nEnvironment="SVC_QUEUE_NAME=main"\n',
@@ -425,7 +425,6 @@ class ContractAuditEnvTests(unittest.TestCase):
                 'ci = os.getenv("GITHUB_TOKEN")\n'
                 'p = os.getenv("PATH")\n'
             ),
-            # Separate consumer file so all 5 config formats are verified without hitting PER_FILE=4 on app/config.py.
             'app/sync.py': 'import os\ne = os.getenv("PLIST_SYNC_INTRVAL")\n',
             'app/child.py': 'import os\ntok = os.getenv("LAUNCH_AUTH_KEY")\n',
             'app/launcher.py': (
@@ -447,8 +446,8 @@ class ContractAuditEnvTests(unittest.TestCase):
 
 class ContractAuditCoreTests(unittest.TestCase):
     # Bug it catches: --area hiding cross-area pairs or mutating pairId/evidence, symmetric instead of directed pair IDs,
-    # or missing PER_FILE=4 / PER_DETECTOR=24 quotas.
-    def test_area_invariance_directed_pair_id_and_quotas(self):
+    # or missing late calls on crowded paths.
+    def test_area_invariance_directed_pair_id_and_complete_selection(self):
         # Directed pairId must differ when producer and consumer are swapped.
         id1 = scan.directed_pair_id('proj', 'route-drift', 'GET /api/x', 'a.py', 'fn_a', 'b.ts', 'fn_b', 'slot')
         id2 = scan.directed_pair_id('proj', 'route-drift', 'GET /api/x', 'b.ts', 'fn_b', 'a.py', 'fn_a', 'slot')
@@ -476,8 +475,7 @@ class ContractAuditCoreTests(unittest.TestCase):
         self.assertEqual(by_be['candidates'], full['candidates'])
         self.assertEqual(by_fe['candidates'], full['candidates'])
 
-        # Quotas: PER_FILE=4 and PER_DETECTOR=24.
-        quota_files = {
+        routes = {
             'server/api.py': (
                 'from fastapi import FastAPI\n'
                 'app = FastAPI()\n'
@@ -487,16 +485,12 @@ class ContractAuditCoreTests(unittest.TestCase):
         }
         for i in range(10):
             calls = '\n'.join(f'  await fetch("/api/miss_{i}_{j}");' for j in range(6))
-            quota_files[f'web/c{i}.ts'] = f'export async function f{i}() {{\n{calls}\n}}\n'
-        quota_files['web/alive.ts'] = 'export async function alive() { await fetch("/api/alive"); }\n'
-        qres = load_and_scan(quota_files, project='quota')
-        self.assertEqual(len(qres['candidates']), scan.PER_DETECTOR)
-        counts = {}
-        for c in qres['candidates']:
-            counts[c['path']] = counts.get(c['path'], 0) + 1
-        self.assertTrue(all(v <= scan.PER_FILE for v in counts.values()))
-        self.assertGreater(qres['coverage']['suppressed'].get('fileQuota', 0), 0)
-        self.assertGreater(qres['coverage']['suppressed'].get('detectorQuota', 0), 0)
+            routes[f'web/c{i}.ts'] = f'export async function f{i}() {{\n{calls}\n}}\n'
+        routes['web/alive.ts'] = 'export async function alive() { await fetch("/api/alive"); }\n'
+        report = load_and_scan(routes, project='routes')
+        items = report['candidates']
+        self.assertEqual(len({c['id'] for c in items}), 60)
+        self.assertCountEqual([c['path'] for c in items], [f'web/c{i}.ts' for i in range(10) for _ in range(6)])
 
     # Bug it catches: AuditSpec accepting invalid detector IDs, kinds, conditions, fixes, or omitting mandatory spans/fields.
     def test_audit_spec_and_judge_output_validation(self):

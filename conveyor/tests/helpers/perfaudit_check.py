@@ -28,7 +28,7 @@ def _audit_hook(ev, args):
 sys.addaudithook(_audit_hook)
 
 
-def scan_files(mapping, area=None, unbounded=True):
+def scan_files(mapping, area=None):
     global _audit_active
     files = [
         auditcommon.ScannedFile(
@@ -42,7 +42,7 @@ def scan_files(mapping, area=None, unbounded=True):
     ]
     _audit_active = True
     try:
-        return ps.scan(files, 'demo', area=area, unbounded=unbounded)
+        return ps.scan(files, 'demo', area=area)
     finally:
         _audit_active = False
 

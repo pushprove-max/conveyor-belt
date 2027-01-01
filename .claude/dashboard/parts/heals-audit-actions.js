@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Code audit mutation handlers and ACT_FEEDBACK wiring shared by SSOT Drift, Silent Fallbacks, and Guard Conflicts.
+// Code audit mutation handlers and ACT_FEEDBACK wiring for the Code Audits hub.
 // Loaded right before parts/heals-codeaudit.js (panels/index.js).
 window.DASH_APP.openAuditPane = function openAuditPane(key, repo, S) {
   'use strict';
@@ -19,6 +19,120 @@ window.DASH_APP.openAuditPane = function openAuditPane(key, repo, S) {
   }
   if (S?.parts?.panes?.[key]?.hidden !== false) ctx?.redraw?.();
 };
+
+// A start belongs to one scanner and project. Feedback toasts may expire before
+// the snapshot arrives. Only the elapsed text needs to change in between.
+window.DASH_APP.auditStart = (() => {
+  function begin(map, repo, prevId) {
+    const s = { prevId, at: Date.now(), state: 'sending' };
+    map.set(repo, s);
+    return s;
+  }
+
+  function answer(s, text, lost) {
+    s.state = lost ? 'unknown' : 'started';
+    const id = text.split('\n').pop().trim();
+    s.runId = window.DASH_APP.auditRun.id.test(id) ? id : null;
+    s.text = s.runId ? text.slice(0, text.lastIndexOf(id)).trim() : text;
+  }
+
+  function tick(ctx, box) {
+    const ms = Math.max(0, ctx.now() - Number(box.dataset.wait));
+    box.querySelector('.sh-audit-elapsed').textContent = ctx.text.clockTook(ms / 1000);
+    box.lastElementChild.hidden = box.dataset.sending === 'true' || ms < 5 * 60 * 1000;
+  }
+
+  function waiting(ctx, map, repo, redraw, checkAction) {
+    const s = map.get(repo), h = ctx.h;
+    const box = h('div', 'sh-audit-wait');
+    box.dataset.wait = String(s.at);
+    box.dataset.sending = String(s.state === 'sending');
+    const label = s.state === 'sending' ? 'Starting…' : s.state === 'unknown'
+      ? 'The audit may have started.' : 'Started. Waiting for progress.';
+    const note = ctx.text.fill(h('span'), [label, s.text].filter(Boolean).join(' '), null, new Set(), 'notes');
+    note.setAttribute('role', 'status');
+    const check = h('button', 'btn btn-quiet', 'Check status');
+    check.type = 'button';
+    check.onclick = () => {
+      window.CT_OVERLAYS.refreshHeals(repo);
+      if (s.runId && checkAction) checkAction(repo);
+    };
+    const release = h('button', 'btn btn-quiet', 'I verified that no audit is active');
+    release.type = 'button';
+    release.onclick = () => {
+      if (map.get(repo) !== s) return;
+      map.delete(repo);
+      redraw();
+    };
+    box.append(note, h('span', 'sh-audit-elapsed'), check, release);
+    tick(ctx, box);
+    return box;
+  }
+
+  // Keep the button and its label in place. The question goes below the row.
+  function confirm(ctx, ui, b, bar, details, go, stop = false) {
+    const h = ctx.h, key = b.dataset.focus;
+    const question = h('div', 'sh-audit-confirm');
+    const note = h('span');
+    note.setAttribute('role', 'status');
+    const cancel = h('button', 'btn btn-quiet', 'Cancel');
+    cancel.type = 'button';
+    question.append(note, cancel);
+    bar.append(question);
+    b.dataset.guard = stop ? 'final' : 'spend';
+    b.classList.add(stop ? 'btn-final' : 'btn-cost');
+    const reset = (btn, box) => {
+      if (ui.auditConfirm?.key === key) ui.auditConfirm = null;
+      btn.setAttribute('aria-pressed', 'false');
+      box.hidden = true;
+    };
+    const questionFor = btn => btn.closest('.vfy-scanlive, .vfy-scanbar, .sh-unjudged-item').querySelector('.sh-audit-confirm');
+    // Snapshot patches can keep the live controls and discard the ones being drawn.
+    const resetLive = () => {
+      ui.auditConfirm = null;
+      for (const btn of document.querySelectorAll('[data-guard][aria-pressed="true"]')) {
+        if (btn.dataset.focus === key) reset(btn, questionFor(btn));
+      }
+    };
+    const show = (value, btn, box) => {
+      if (ui.auditConfirm?.key !== key) ui.auditConfirm?.reset();
+      ui.auditConfirm = { key, value, reset: resetLive };
+      btn.setAttribute('aria-pressed', 'true');
+      box.hidden = false;
+      box.firstElementChild.replaceChildren();
+      ctx.text.fill(box.firstElementChild, stop ? 'Select Stop again to stop this audit.'
+        : `${value}. Each batch may cost money. Select the same button again to confirm.`, null, new Set(), 'notes');
+    };
+    if (ui.auditConfirm?.key === key && ui.auditConfirm.value === details()) show(ui.auditConfirm.value, b, question);
+    else reset(b, question);
+    cancel.onclick = e => {
+      const box = e.currentTarget.parentElement;
+      const btn = box.parentElement.querySelector('[data-guard]');
+      reset(btn, box);
+      ctx.focusQuiet(btn);
+    };
+    b.onclick = (e) => {
+      const btn = e.currentTarget;
+      if (!btn.isConnected || btn.disabled) return;
+      const box = questionFor(btn);
+      const value = details();
+      if (ui.auditConfirm?.key !== key || ui.auditConfirm.value !== value) {
+        show(value, btn, box);
+        return;
+      }
+      reset(btn, box);
+      go(btn);
+    };
+  }
+
+  function jump(ctx, selector) {
+    const b = ctx.h('button', 'btn btn-quiet', 'View findings');
+    b.type = 'button';
+    b.onclick = (e) => e.currentTarget.closest('.sh-pane').querySelector(selector)?.scrollIntoView?.({ block: 'start' });
+    return b;
+  }
+  return { begin, answer, waiting, tick, confirm, jump };
+})();
 
 window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   'use strict';
@@ -71,6 +185,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const { S } = inst.deps;
     localFor(inst, repo).filed.set(pairId, { ref: parseRef(ref), at: new Date(S.ctx.now()).toISOString() });
     inst.ui.checked.delete(pairId);
+    inst.nav.refresh(repo);
     inst.ui.drafts.delete(draftKey(repo, pairId));
   }
 
@@ -158,7 +273,9 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   const mp = () => window.DASH_APP.use('model-picker');
 
   // ---- mutations ----
-  function runOrStop(repo, runId, btn, modelOverride = null) {
+  function runOrStop(repo, runId, btn, modelOverride = null, resume = null) {
+    if (resume && (inst.ui.busy || inst.ui.cur?.repo !== repo ||
+      inst.ui.cur.data.run?.id !== resume || !inst.ui.cur.data.run.canContinue)) return;
     const { S } = inst.deps;
     const stop = Boolean(runId && RUN_ID.test(runId));
     const fbKey = runFbKey(repo, stop ? runId : null);
@@ -167,10 +284,10 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       key: fbKey, focus, btn, repo,
       running: stop ? 'Stopping' : 'Starting',
       done: stop ? 'Audit stopped' : 'Audit started',
-      onRetry: () => runOrStop(repo, stop ? runId : null, null, modelOverride),
     };
-    let args = stop ? [runId] : [];
-    if (!stop) {
+    let args = stop ? [runId] : resume ? ['--continue', resume] : [];
+    if (!stop && inst.ui.started.has(repo)) return;
+    if (!stop && !resume) {
       const area = validateArea(inst, inst.ui.areas.get(repo) || '');
       if (!area.ok) { failLocal(fbOpts, `Not started: ${area.error}`); return; }
       if (area.area) args = ['--area', area.area];
@@ -190,21 +307,27 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const prevId = inst.ui.cur && inst.ui.cur.repo === repo && inst.ui.cur.data.run ? inst.ui.cur.data.run.id : null;
     const ctrl = startFb(fbOpts);
     if (window.ACT_FEEDBACK && !ctrl) return;
-    inst.ui.busy = true;
+    const start = window.DASH_APP.auditStart;
+    const pending = stop ? null : start.begin(inst.ui.started, repo, prevId);
+    inst.ui.busy = stop;
     redrawNow(inst);
     postControl(stop ? `${pfx()}-audit-stop` : `${pfx()}-audit`, args, repo).then((res) => {
-      inst.ui.busy = false;
+      if (stop) inst.ui.busy = false;
       if (res.ok) {
         const msg = formatRunNote(inst, res.raw, stop);
-        if (!stop && msg === inst.START_NOTE && inst.ui.repo === repo) {
-          inst.ui.started = { repo, runId: RUN_ID.test(res.raw) ? res.raw : null, prevId };
-        }
+        if (pending) start.answer(pending, res.raw, false);
         ctrl?.ok({ note: msg });
+      } else if (pending && !res.status && (!res.localError || /^No answer\b/.test(res.localError))) {
+        const reason = res.localError || 'The Board received no reply. Check status before starting again.';
+        start.answer(pending, reason, true);
+        ctrl?.lost({ msg: reason });
       } else {
+        if (pending) inst.ui.started.delete(repo);
         const reason = res.localError || `${stop ? 'Not stopped' : 'Not started'}: ${S.ctx.refusal(res.text)}`;
         ctrl?.fail({ reason });
       }
-      S.ctx.redraw();
+      // Feedback already redraws this scanner on success, loss and refusal.
+      if (!ctrl) redrawNow(inst);
     });
   }
 
@@ -303,7 +426,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const cur = inst.ui.cur && inst.ui.cur.repo === repo ? inst.ui.cur : null;
     if (!cur) return;
     const retrySet = Array.isArray(retryIds) && retryIds.length ? new Set(retryIds.map(String)) : null;
-    const chosen = cur.data.open.filter((x) => (retrySet ? retrySet.has(x.pairId) : inst.ui.checked.has(x.pairId)));
+    const chosen = cur.data.open.filter(x => inst.ui.checked.has(x.pairId) && (!retrySet || retrySet.has(x.pairId)));
     const fbKey = batchFbKey(repo), focus = batchFocus(repo);
     const baseOpts = {
       key: fbKey, focus, btn, repo,
@@ -376,6 +499,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   }
 
   function dismissFinding(repo, pairId, btn) {
+    if (inst.ui.cur?.repo !== repo || !inst.ui.cur.data.open.some(f => f.pairId === pairId)) return;
     const { S } = inst.deps;
     const fbOpts = {
       key: dismissFbKey(repo, pairId),
@@ -395,6 +519,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     postControl(`${pfx()}-dismiss`, [pairId, '--why', v.why], repo).then((res) => {
       inst.ui.busy = false;
       if (res.ok) {
+        inst.nav.refresh(repo);
         localFor(inst, repo).dismissed.set(pairId, { why: v.why, at: new Date(S.ctx.now()).toISOString() });
         localFor(inst, repo).restored.delete(pairId);
         inst.ui.checked.delete(pairId);
@@ -426,6 +551,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       inst.ui.busy = false;
       if (res.ok) {
         localFor(inst, repo).dismissed.delete(pairId);
+        inst.nav.refresh(repo);
         localFor(inst, repo).restored.add(pairId);
         ctrl?.ok({ note: res.text });
       } else {

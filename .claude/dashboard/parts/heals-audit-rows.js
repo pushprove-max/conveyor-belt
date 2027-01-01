@@ -21,6 +21,7 @@ window.DASH_APP.part('heals-audit-rows', ({ inst, findingTitle, condTone, filedT
     }
     li.append(said(h('span', 'sh-row-title'), findingTitle(f), x), meta);
     if (f.dismissReason) li.append(said(h('p', 'sh-fix'), `Reason: ${f.dismissReason}`, x));
+    li.append(inst.nav.evidence(x, f));
     return li;
   }
 
@@ -48,6 +49,7 @@ window.DASH_APP.part('heals-audit-rows', ({ inst, findingTitle, condTone, filedT
     if (typeof f.landedSha === 'string' && f.landedSha) meta.append(S.ctx.chip(`landed ${f.landedSha.slice(0, 7)}`, 'quiet'));
     if (typeof f.verifiedSha === 'string' && f.verifiedSha) meta.append(S.ctx.chip(`at ${f.verifiedSha.slice(0, 7)}`, 'quiet'));
     if (f.verifyReason) meta.append(said(h('p', 'sh-fix'), f.verifyReason, x));
+    card.append(inst.nav.evidence(x, f));
     li.append(pair, card, issue, meta);
     li.appendChild(h('td')).append(when ? S.ctx.since(when, ' ago') : NOT_READ);
     return li;

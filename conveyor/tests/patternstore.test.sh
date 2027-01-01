@@ -335,3 +335,72 @@ $w [\"string\",\"closed\",\"the lint landed\"]
 all [\"string\",\"closed\",\"the newest scan did not find it again\"]" ] \
     || fail "a scan of the commits since the last scan or of 7 days closed b-topic or did not give a-topic, or a GONE line or a scan of the whole history did not close b-topic: $got"
 }
+
+# A stopped or failed second window must neither publish the first nor charge for it again.
+t_patternwindows() {
+  local ta head base i id
+  tasetup
+  ta=$ST/testactions
+  head=$(git -C "$R" rev-parse HEAD)
+  base=$(git -C "$R" rev-parse HEAD~1)
+  mkdir -p "$ta" && jq -n '{patterns: ([range(101) | {id: ("topic-" + tostring), status:"proposed",
+    tier:"LINT", summary:"known", target:"tests/x.test.sh"}] + [{id:"accepted",status:"dismissed"}])}' > "$ta/patterns.json" || fail "known topics"
+  { psmxcard topic-100 "$head" "$base"; psmxcard topic-0 "$head" "$base"; } > "$STUB/answer1"
+  {
+    for i in {0..25}; do psmxcard "topic-$i" "$head" "$base"; done
+    psmxcard accepted "$head" "$base"
+    psmxcard topic-bad "$head" 1234567
+  } > "$STUB/answer2"
+  printf '%s\n' "$ta" > "$STUB/actions"
+  # stub: the reviewer must stop the real action or return an exit code on a chosen window.
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+prompt=$(cat)
+[[ $prompt =~ Review\ window\ ([0-9]+)\ of\ 2 ]] || exit 7
+n=${BASH_REMATCH[1]}
+[[ $prompt == *"topic-$((200 - 100*n)) | LINT | tests/x.test.sh | known"* ]] || exit 8
+# A full page of known topics must not hide the owner's dismissal from the reviewer.
+[[ $prompt == *"do not propose them, or a card for them, again: accepted."* ]] || exit 9
+echo "$n" >> "$STUB/windows"
+if [ "$n" = 2 ]; then
+  jq -se 'any(.[]; .id == "topic-100" and .summary == "topic-100 again")' "$PWD.rv/reviewed.jsonl" >/dev/null || exit 10
+  case $(cat "$STUB/mode") in
+    stop) kill -TERM "$(jq -r 'select(.state=="running") | .pid' "$(cat "$STUB/actions")"/*.json)"; exit 1 ;;
+    timeout) exit 124 ;;
+    fail)
+      [[ $prompt == *'"mode":"diff"'* ]] || exit 8
+      echo '{"type":"result","is_error":true,"result":"quota exceeded"}'
+      exit 0 ;;
+  esac
+fi
+jq -cn --rawfile t "$STUB/answer$n" '{type:"assistant",message:{content:[{type:"text",text:$t}]}}'
+EOF
+  scanwindows() {
+    local mode=$1 state=$2
+    shift 2
+    echo "$mode" > "$STUB/mode"
+    if [ "$1" != --continue ]; then set -- --model claude:m:low --source commits "$@"; fi
+    id=$(loop testaction pattern-scan "$@" 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "start $mode: $id"
+    # wait_until: only the background action can publish its final state after the reviewer exits.
+    wait_until "jq -e '.end != null' '$ta/$id.json' >/dev/null" "cat '$ta/$id.err'" || fail "$mode did not end"
+    [ "$(tarec "$id" .state)" = "$state" ] || fail "$mode: $(head -c 700 "$ta/$id.json") $(tail -c 400 "$ta/$id.err")"
+    if [ "$state" != done ]; then
+      jq -e '.reviewed == 1 and .remaining == 1 and .canContinue and .partialReason != null' "$ta/$id.json" >/dev/null &&
+        jq -e '.watermarkSha == null and .lastScanId == null and all(.patterns[]; .status != "closed")' "$ta/patterns.json" >/dev/null ||
+        fail "$mode lost progress or published partial coverage"
+    fi
+  }
+  scanwindows stop stopped --since all
+  scanwindows timeout 'timed out' --continue "$id"
+  scanwindows fail failed --diff "$head"
+  jq -e '.partialReason | contains("quota_exceeded")' "$ta/$id.json" >/dev/null &&
+    [ "$(cat "$ta/$id.shas")" = "$head" ] || fail "the diff lost its scope or failed to report the quota hold"
+  scanwindows ok done --since all
+  [ "$(paste -sd, "$STUB/windows")" = 1,2,2,1,2,2 ] || fail "scope reused or reviewed twice: $(cat "$STUB/windows")"
+  jq -e '.reviewed == .total and .remaining == 0 and (.canContinue | not) and
+    (.patterns | length) == 27 and (.cards | length) == 27 and ([.cards[].n] | unique | length) == 27
+    and any(.patterns[]; .id == "topic-100") and any(.patterns[]; .id == "topic-25") and all(.patterns[]; .id != "accepted" and .id != "topic-bad")' "$ta/$id.json" >/dev/null &&
+    jq -e --arg h "$head" '.watermarkSha == $h and any(.patterns[]; .id == "topic-0" and .status == "proposed")
+      and any(.patterns[]; .id == "accepted" and .status == "dismissed")' "$ta/patterns.json" >/dev/null ||
+    fail "resumed scan lost valid proposals, duplicated cards or accepted dismissed or invalid proof"
+}
