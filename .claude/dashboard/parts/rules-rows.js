@@ -7,7 +7,7 @@
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
     num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow,
-    offLine, newer, rulesLand, rulesCheck, rulesCi,
+    offLine, newer, rulesLand, rulesCheck, rulesGithub, githubSeen,
     draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
     fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw, relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch, rulesAccountsSection, policyBar;
   // Cached lower-cased search text per .rules-row (findText): reset on each rules() build so a retained row whose
@@ -270,7 +270,7 @@
     }
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     rulesBuild(el, r); rulesFollowupDepth(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesQuiet(el, r); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesNightly(el, r); rulesTestChecks(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesSpine(el); rulesSeats(el, d); rulesJudge(el, c, d);
-    rulesAccounts(el, c); rulesHealsModels(el, d, modelCtl); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesCi(el, c); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
+    rulesAccounts(el, c); rulesHealsModels(el, d, modelCtl); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesGithub(el, c); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
     rulesPick(el, d, r); rulesReviews(el, r, c); rulesP3Fix(el, r); rulesCores(el); rulesStanding(el); nested(el, c, r); presetMarks(el); rulesIndexed(el);
     return el;
   }
@@ -929,6 +929,7 @@
     if (m) { m.setAttribute('aria-pressed', String(mod)); m.disabled = !mod && !el.querySelector('.rules-row[data-drift="true"]'); }
     const none = el.querySelector('.rules-none'), typed = S.ruleFind.trim();
     if (none) { none.hidden = any; none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.'; }
+    githubSeen(el);
     lanesIndex(el);  // then Rules › Lanes, or the Lanes row in short (parts/rules-lanes.js); then the heads' counts (the mockup's) of the rows shown: each card its rules, each group its rules, cards and project
     el.querySelectorAll('.rules-set').forEach((set) => {
       if (set.dataset.set === 'tracker') return;
@@ -950,7 +951,7 @@
   window.DASH_APP.part('rules-rows', function (shared) {
     ({ KIND, MODEL, KINDS_MAX, STANDING, ROWCOPY, SETS, KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, PART, S, ONB, OB,
       num, list, ctl, same, plural, pre, isArea, quietOk, depKnown, landNow,
-      offLine, newer, rulesLand, rulesCheck, rulesCi,
+      offLine, newer, rulesLand, rulesCheck, rulesGithub, githubSeen,
       draftOf, draftPut, draftDrop, say, send, button, choice, seg, pickList, stepper, row, wouldSkip, skipWords,
       fieldLabel, areaWould, arm, limitsLine, standingShown, pickShown, CAP0, draw,
       relength, rulesSuite, rulesMode, rulesNightly, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesSpine, rulesTestStep, presetMarks, rulesPushBatch, rulesReviews, suiteSlots, run, judgeRare, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels,rulesDollars, rulesSplitLimits, rulesLanes, lanesIndex, capSend, findsModel, modelFind, rulesTracker, ensureTrackerLoaded, healsOf, cliOf, fbClearMatch, rulesAccountsSection, policyBar } = shared);

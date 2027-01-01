@@ -3877,7 +3877,10 @@ not filed: these actions use GitHub for every project. See
 5. **Landing & push**
    - **Approvals & publishing**: **Approve visible changes**, **Auto-push landed cards**, **Send landed cards to** and
      **Merge pull request**.
-   - **Pre-push verification**: **Test before a push**, **Remote checks** and **Batch pushes after combined tests**.
+   - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
+   - **GitHub checks**, for a project on GitHub: **Check each card on GitHub**, **Only for cards that change**, **Cards
+     waiting on GitHub at once**, **Checks after a push**, **Repair a failed check** and **Deployment test before a
+     release**.
 6. **Spend & limits**
    - **Usage & dollar guards**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
      use reaches this percent. Beside it, the measure **Used** shows the use now, with a bar.
@@ -4067,14 +4070,41 @@ push, and the tab says "off: Batch pushes after combined tests is On, so its tes
 here. Your change goes in the control record and wins over the pack
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
 
-**Remote checks** appears below **Test before a push** when `.conveyor/project.json` configures `push.ci`. It lists
-each configured check name as a pill and shows a green protection chip when `.github/workflows/` is in
-`lint.policy`, or a warning chip noting it is missing from `lint.policy`. Setup offers to add `.github/workflows/` to `lint.policy` when it finds files there and `push.ci` is configured. An admin can switch
-**Remote checks On** or **Remote checks Off** to store a machine-local override in `control.json` without editing
-`.conveyor/project.json`. Non-admins see the switch disabled. When **Remote checks** is Off, idle merge and Release use
-local tests only on this machine. When **Remote checks** is On and a pushed commit's remote checks fail, Conveyor sends
-one Foreman wake for that repository and full commit SHA. It does not wake on pending, unavailable, or off states, and
-it does not repeat the wake for the same commit if checks move through pending or unavailable and fail again.
+**GitHub checks** shows for each project on GitHub, also before you choose anything. You set up all of it with choices:
+no field asks for a path, a check name or YAML. Only an admin can change these rows.
+
+- **Check each card on GitHub** runs a workflow on GitHub for each finished card before it lands. **Set it up** opens a
+  dialog with two kinds of choice: **Make a new check**, or one of the workflows that the project has. A new check runs
+  on Linux, Windows or macOS, as you choose; Linux and Windows are chosen at first. **Show the file** shows the new
+  file, or the change that Conveyor makes to your workflow. A workflow that needs no change shows whole. The dialog also
+  says what the check costs.
+- **Set it up** in the dialog is the one confirmation. Conveyor then adds the file through a pull request, merges it and
+  starts one test run. It also brings the merged file to the project's checkout on the build machine, so the next card
+  has it. The row shows each step, and you can close the page meanwhile. The check applies to cards only
+  after the test run passes. When a step fails, the row shows the reason, and **Try again** continues from that step.
+  A test run that ends later than the test time limit after its start does not count, also when it succeeds. The time
+  that GitHub needs to begin the run counts too. If it still runs at the limit, it is cancelled. **Try again** starts a new one, but only when the
+  last one has ended on GitHub. Until then the row says what it waits for. A setup that you start anew never uses an
+  earlier test run. **Cancel** changes nothing.
+- When the check is set up, the row has a menu to use another workflow or turn the check off. If
+  the workflows could not be read on GitHub, the row shows the error, and **Read again** repeats the read. **Only for cards that
+  change** limits the check to the folders you pick with **Choose folders**; a card that changes no file there lands
+  with no GitHub run. **Cards waiting on GitHub at once** sets how many cards wait for GitHub at the same time.
+- **Checks after a push** lists the checks that must pass on GitHub before a release and before an automatic merge.
+  **Choose checks** opens a list of the checks that GitHub reported on the last commits. Your choice replaces `push.ci`
+  from `.conveyor/project.json`. When checks are chosen, the row also has **On** and **Off**. **Off** makes this machine
+  use local tests only, and changes no file. If you remove the last check while the switch is **On**, no release and no
+  automatic merge can start. The row says so, and **Off** stays there. When a chosen check fails on the pushed commit, Conveyor wakes the Foreman
+  once for that commit.
+- **Repair a failed check** files one fix card when a check fails after a push. It also lets Conveyor repair a card
+  whose own check fails ([GitHub checks settings](configuration.md#remote-ci-checks)).
+- **Deployment test before a release** keeps the workflow that deploys to staging and tests it. In its dialog, **Let
+  Conveyor write it** starts one agent session, which reads how the project deploys. When the file is ready, **Set it
+  up** on the row opens its summary, also when the row already uses another workflow. If GitHub does not have a key that the workflow needs, the dialog names the key.
+  **Add the key on GitHub** opens the GitHub page for it in a new tab, and **Check again** looks for it. Conveyor never
+  sees the key. **Set it up** adds the file that the dialog shows: if the file was written again since you opened the
+  dialog, the setup stops, and **Try again** opens the new file. When the agent finds no staging target, the
+  dialog says so. You can also use a workflow that the project has.
 
 **Batch pushes after combined tests** is a switch per project, Off by default. Off, Conveyor pushes each card when it
 lands. On, the cards that land wait until the combined run is due. Then Conveyor runs the tests on main, also when
@@ -4763,7 +4793,7 @@ When `.conveyor/project.json` sets `push.ci`, **Push & Checks** adds a compact *
 strip. Older remote snapshots that omit remote check data show **Unknown**, never **Passed**. The strip shows the state
 chip (**Passed**, **Running**, **Failed**, **Missing**, **Unavailable**, **Off (local only)** or **No push yet**),
 the short commit SHA, and any landed commits not pushed yet. It links to **View run**, **View failed run**,
-**Open commit checks**, or **Change in Rules** when Remote checks is Off. A direct-main project with failed remote
+**Open commit checks**, or **Change in Rules** when **Checks after a push** is Off. A direct-main project with failed remote
 checks stays visible in the multi-project view. Manual **Merge the pull request** stays clickable in every state. When
 you arm it while remote checks are failed, running, missing or unavailable, an inline warning shows the commit SHA and
 notes that GitHub blocks the merge only if the check is required there. The Board updates the strip automatically when
@@ -4828,7 +4858,7 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
    the passes of the other files, shows its mode. A full test run in progress shows here too. When **Release** is
    enabled (or waits on the coverage map after a passed suite), the step also says what it does: "Uses the suite that
    passed at <time> on <commit>", or "Runs the suite first (about N min)".
-   When `push.ci` is configured and **Remote checks** is On, Step 2 shows the **Remote checks** strip and stops before
+   When `push.ci` is configured and **Checks after a push** is On, Step 2 shows the **Remote checks** strip and stops before
    running the local suite if remote checks failed on the pushed commit.
 3. **Release** shows what happens to the tag and the GitHub release. When the suite fails, the version box
    holds the buttons to run the suite again or to release over the failure. When `push.ci` is configured, this step shows

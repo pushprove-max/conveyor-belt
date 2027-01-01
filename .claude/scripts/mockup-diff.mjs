@@ -13,7 +13,9 @@
 // The page argument may carry an address part, which the page reads as a browser would, to show one view
 // (`index.html?tab=rules&group=models`); --data <snapshot.json> gives the page that snapshot as its data.js, and the page
 // is read once it drew it; the snapshot's api object answers the page's GET reads of the Board's host (snapshotOf(),
-// as {"api/plans": [<a plan>]} for the Plan page with one plan). With no --data, the page is read as it loads, with
+// as {"api/plans": [<a plan>]} for the Plan page with one plan). For a mockup that draws the page in several states, one
+// after another, the file is a JSON array of a snapshot for each state, in the mockup's order: the page's list is then
+// that of the page with each snapshot in turn (snapshotsOf()), its --page-click labels clicked in each. With no --data, the page is read as it loads, with
 // the local files it asks for: a data.js beside it too, which it then draws. The Board's page (one that loads app.js, boardPage()) is then refused with
 // exit 2 (load(); inert() with --inert), as with no snapshot it draws whatever data.js lies beside it, or the
 // data-load error in each panel shown with none: not data the card chose.
@@ -250,12 +252,21 @@ const SHA = /^[0-9a-f]{64}$/;  // a version's digest, as parts/plan-file.js take
 // is not an object, or has no panels object (the page refuses such data, app-feed.js apply(), and draws nothing from
 // it, so a report would compare its empty view), or when its api is not an object or has a key of another shape.
 export function snapshotOf(file, validateOnly = false) {
-  let d, published;
+  return checked(file, readSnapshot(file), validateOnly);
+}
+// snapshotsOf(file): snapshotOf() of each snapshot in file: one, or a JSON array with one for each state of the page.
+function snapshotsOf(file) {
+  const { d, published } = readSnapshot(file);
+  return Array.isArray(d) && d.length ? d.map((x, i) => checked(`${file}, snapshot ${i + 1}`, { d: x, published })) : [checked(file, { d, published })];
+}
+function readSnapshot(file) {
   try {
     const raw = fs.readFileSync(file, 'utf8').trim();
-    published = /^window\.DASH = ([\s\S]+);$/.exec(raw);
-    d = JSON.parse(published ? published[1] : raw);
+    const published = /^window\.DASH = ([\s\S]+);$/.exec(raw);
+    return { d: JSON.parse(published ? published[1] : raw), published };
   } catch (e) { throw new Error(`${file}: not a JSON snapshot: ${e.message}`); }
+}
+function checked(file, { d, published }, validateOnly = false) {
   if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${file}: a snapshot is a JSON object`);
   if (!d.panels || typeof d.panels !== 'object' || Array.isArray(d.panels)) {
     throw new Error(`${file}: a snapshot has a panels object, as the Board's data.js does (the JSON of conveyor.sh snapshot has none)`);
@@ -690,12 +701,12 @@ export async function main(args, script = '.claude/scripts/mockup-diff.mjs') {
     else if (Object.hasOwn(clicks, args[i])) clicks[args[i]].push(args[i + 1]);
     else return usage;
   }
-  let data = null, api = {};
-  if (snap !== null) { try { ({ text: data, api } = snapshotOf(snap)); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
+  let states = [{ text: null, api: {} }];
+  if (snap !== null) { try { states = snapshotsOf(snap); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
   args = args.slice(0, 2);
-  const lists = [];
+  const mock = [], page = [];
   let note = '', stages = [];
-  for (const [n, file] of args.entries()) {
+  for (const [n, file, { text: data, api } = {}] of [[0, args[0]], ...states.map((s) => [1, args[1], s])]) {
     let dom;
     // The mockup (n 0) is read inert, for its notes, and with no --inert its list is that of ran(): a stored mockup is
     // HTML from outside the repository, so its code runs only in ran()'s locked-down child.
@@ -708,19 +719,18 @@ export async function main(args, script = '.claude/scripts/mockup-diff.mjs') {
       if (n === 0 && isInert) note = scripted(doc) ? UNRUN : '';
       else if (n === 0) note = doc.querySelector('script[src]') ? UNLOADED : '';
       if (n === 0 && !isInert) {
-        try { lists.push(ran(file, DATA_WAIT_MS, clicks['--mockup-click'])); } catch (e) {
+        try { mock.push(...ran(file, DATA_WAIT_MS, clicks['--mockup-click'])); } catch (e) {
           return { code: 2, out: e.click ? `mockup-diff: ${e.message}` : `mockup-diff: cannot read ${file}: ${e.message}` };
         }
       } else {
         if (!isInert) {
           try { await click(dom.window, clicks['--page-click'], '--page-click', file); } catch (e) { return { code: 2, out: `mockup-diff: ${e.message}` }; }
         }
-        lists.push(items(doc));
-        stages = found(doc).filter((x) => x.stage).map((x) => x.text);
+        (n === 0 ? mock : page).push(...items(doc));
+        if (n === 1) stages = stages.concat(found(doc).filter((x) => x.stage).map((x) => x.text));
       }
     } finally { dom.window.close(); }
   }
-  const [mock, page] = lists;
   const diff = compare(mock, page, stages);
   const out = [`mockup ${args[0]}:`, ...mock.map((x) => `  ${key(x)}`), `page ${args[1]}:`, ...page.map((x) => `  ${key(x)}`), ...diff];
   if (note) out.push(note);

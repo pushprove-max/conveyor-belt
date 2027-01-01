@@ -16,7 +16,8 @@
   const KEY_DESTS = DESTS.filter((d) => d[0] !== 'terminal');
   // The destination one key opens ('1' to '9', in Live Floor..Benchmarks order), or null.
   const destByKey = (key) => (typeof key === 'string' && /^[1-9]$/.test(key) ? KEY_DESTS[Number(key) - 1] || null : null);
-  // Each destination's views, its ?view=: [key, label, the panels it shows (null: each panel of its tab)]. Projects &
+  // Each destination's views, its ?view=: [key, label, the panels it shows (null: each panel of its tab), what its tab
+  // and its palette entry say after the label, and the page title does not]. Projects &
   // Foremen shows the machine's projects panel, which index.html puts on the Overview tab (parts/ct-shell.js). Rules'
   // views are parts/rules-studio.js's own: it shows their panels, and picks the view when the address names none.
   // Needs you is in the Action Dock on every view (DOCKED, below), in no view.
@@ -36,7 +37,7 @@
     benchmarks: window.DASH_BENCH_PAGES.map(([k, label]) => [k, label, null]),  // panels/index.js: the panel's own pages
     telemetry: [['health', 'Health Status', ['health']], ['clis', 'AI CLIs', ['health']], ['perf', 'Performance', ['health']], ['tuning', 'Machine Tuning', ['health']],
       ['metrics', 'Metrics & Projections', ['metrics']], ['cost', 'Cost & Judge Replay', ['cost']], ['projects', 'Projects & Foremen', ['machine']]],
-    rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules (7 groups)', ['rules']], ['lanes', 'Lanes', ['rules']],
+    rules: [['projects', 'All projects', ['machine-all']], ['rules', 'Rules', ['rules'], '(7 groups)'], ['lanes', 'Lanes', ['rules']],
       ['presets', 'Presets', ['rules-presets']], ['setup', 'Setup Wizard', []], ['prices', 'Model Prices', ['rules-prices']],
       ['automations', 'Schedules', []], ['add-project', 'Add project', []]],
   };
@@ -288,7 +289,7 @@
   // destination with no views by its name), and the actions. Group: the chip.
   const GROUPS = { terminal: 'Operate', live: 'Operate', queue: 'Operate', belt3d: 'Operate', tests: 'Verify', selfheals: 'Verify', benchmarks: 'Verify', telemetry: 'Observe', rules: 'Configure', plan: 'Plan' };
   const PALETTE = Object.freeze([
-    ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).filter(([s]) => !(k === 'rules' && s === 'add-project')).map(([s, label]) => ({ label: `${name} › ${label}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
+    ...DESTS.flatMap(([k, name]) => (subsOf(k).length ? subsOf(k).filter(([s]) => !(k === 'rules' && s === 'add-project')).map(([s, label, , more]) => ({ label: `${name} › ${label}${more ? ` ${more}` : ''}`, group: GROUPS[k], dest: k, sub: s })) : [{ label: name, group: GROUPS[k], dest: k, sub: null }])),
     { label: 'Self-heals › Code Audits › Commit Patterns', group: GROUPS.selfheals, dest: 'selfheals', sub: 'audits', audit: 'patterns' },
     { label: 'Open Pulse', group: 'Observe', act: 'pulse' },
     { label: 'Toggle Dark / Light Theme', group: 'Prefs', act: 'theme' },

@@ -49,7 +49,7 @@ test('Release Step 2: shows Stopped chip, pre-suite red stop notice, remote chec
   const strip = s2.querySelector('.ci-strip');
   assert.ok(strip);
   assert.equal(strip.dataset.ci, 'red');
-  assert.match(strip.textContent, /turn Remote checks off in Rules/);
+  assert.match(strip.textContent, /turn Checks after a push off in Rules/);
   const link = strip.querySelector('a.ci-link');
   assert.equal(link.textContent, 'View failed run');
   assert.equal(link.getAttribute('href'), RUN_URL);

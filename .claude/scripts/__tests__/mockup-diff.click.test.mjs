@@ -5,7 +5,7 @@
 // items() of a done Plan stage button, which click() names by either label. And shotViews(), the views of the mockup
 // that the shots command pictures: each stage a click opens, with no request of the mockup sent, and a static file as read
 // in a copy with no jsdom. Also a snapshot's plan/mockup source as snapshotOf() takes it and load() serves it to the
-// page.
+// page. Also main() with a list of snapshots.
 // (The flags' own run through the CLI is in conveyor/tests/plansafe.test.sh, t_mockupdiffclick.)
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -17,7 +17,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { click, filingViews, items, limitOf, load, shotViews, snapshotOf } from '../mockup-diff.mjs';
+import { click, filingViews, items, limitOf, load, main, shotViews, snapshotOf } from '../mockup-diff.mjs';
 import { cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -27,6 +27,27 @@ const page = () => new JSDOM(
    <a href="index.html">Compare All 3</a><a href="#sec">Jump</a><h2 id="sec">Sec</h2>`,
   { url: 'file:///tmp/mock.html', pretendToBeVisual: true, virtualConsole: new VirtualConsole() },
 ).window;
+
+// Bug caught: a mockup draws one view before and after setup, and no snapshot holds both states, so the second heading was
+// always said to be missing. A list of snapshots compares both, and a button that no state shows is still missing.
+test('a list of snapshots compares a mockup with the page in each state', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-states-'));
+  const file = (name, text) => { fs.writeFileSync(path.join(dir, name), text); return path.join(dir, name); };
+  try {
+    const mock = file('mock.html', '<h2>Checks</h2><button>Set up</button><h2>Checks</h2><button>Turn off</button><button>Gone</button>');
+    const board = file('page.html', `<script>
+      const s = document.createElement('script'); s.src = 'data.js';
+      s.onload = () => { s.remove(); document.body.innerHTML = '<h2>Checks</h2><button>' + window.DASH.panels.button + '</button>'; };
+      document.head.append(s);</script><body></body>`);
+    const state = (button) => ({ panels: { button } });
+    const differ = async (snap) => (await main([mock, board, '--data', file('snap.json', JSON.stringify(snap))])).out.split('\n').filter((l) => /^(only|order)/.test(l));
+    assert.deepEqual(await differ([state('Set up'), state('Turn off')]), ['only in mockup: button Gone']);
+    assert.deepEqual(await differ(state('Set up')), ['only in mockup: heading Checks', 'only in mockup: button Turn off', 'only in mockup: button Gone']);
+    const bad = await main([mock, board, '--data', file('snap.json', JSON.stringify([state('Set up'), {}]))]);
+    assert.equal(bad.code, 2);
+    assert.match(bad.out, /snap\.json, snapshot 2: a snapshot has a panels object/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('a control under aria-disabled="true" is refused, not clicked', async () => {
   const w = page();

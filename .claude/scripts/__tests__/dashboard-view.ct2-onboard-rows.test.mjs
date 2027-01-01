@@ -123,12 +123,12 @@ async function walk(w) {
 // Bug: the box asked only its own hand list of rules, and each rule row added to the Rules panel later went unasked
 // (the Lint check, Merge PR, the suite rules, the dollar limits...). For a record with every rule, it asks each row
 // the Rules panel draws but Reserved cores (the machine's), Outside issues and Why the last 50 cards stopped reviewing
-// (rows that set nothing), the five Self-heals rows, Release notes and the five account-policy rows (account,
-// review-account, codex-account, codex-guard, claude-guard-pool, set on the Rules tab after setup), in at most 7
-// steps; Finish records each rule asked.
-test('v2 Setup: a record with every rule is asked each row the Rules panel draws, but cores, start-outside, reviewstops, the five Self-heals rows, relnotes and the five account-policy rows', async () => {
+// (rows that set nothing), the five Self-heals rows, Release notes, the five account-policy rows (account,
+// review-account, codex-account, codex-guard, claude-guard-pool, set on the Rules tab after setup) and the GitHub
+// checks rows (set up with their own dialogs on the Rules tab), in at most 7 steps; Finish records each rule asked.
+test('v2 Setup: a record with every rule is asked each row the Rules panel draws, but cores, start-outside, reviewstops, the five Self-heals rows, relnotes, the five account-policy rows and the GitHub checks rows', async () => {
   const skipped = ['cores', 'start-outside', 'reviewstops', 'heals-check-first', 'heals-check-second', 'heals-fix-fixer', 'heals-fix-judge', 'heals-fix-second', 'relnotes',
-    'account', 'review-account', 'codex-account', 'codex-guard', 'claude-guard-pool'];
+    'account', 'review-account', 'codex-account', 'codex-guard', 'claude-guard-pool', 'card-checks', 'push-ci', 'card-checks-repair', 'deploy-checks'];
   const w = rulesPage();
   deliver(w, snap(null));
   const drawn = drawnRows(w).map((r) => r.dataset.rule);
@@ -714,7 +714,7 @@ function actionsFixture(overrides = {}, admin = true) {
   const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
   d.panels.rules.data.control.suiteMachine = { kind: 'actions', machines: 12 };
   const w = rulesPage();
-  w.DASH_APP.update = { isAdmin: () => admin };
+  w.DASH_APP.update = { isAdmin: () => admin, adminOnly: (b) => { if (!admin) b.disabled = true; return b; } };
   let checkJson = {
     kind: 'actions', name: 'GitHub Actions (12 machines)', ok: false, machines: 12,
     needs: [
@@ -1063,7 +1063,7 @@ test('Rules: Set up GitHub Actions keeps chaining on the repo that started setup
   r.repos = ['sample', 'widgetshop'];
   r.others = { widgetshop: { ...JSON.parse(JSON.stringify(r)), repo: 'widgetshop', repos: undefined, others: undefined } };
   const w = v2({ list: ['rules'], query: '?tab=rules&repo=sample' });
-  w.DASH_APP.update = { isAdmin: () => true };
+  w.DASH_APP.update = { isAdmin: () => true, adminOnly: (b) => b };
   let releaseAdd;
   const seenPosts = [];
   const origPost = w.fetch;

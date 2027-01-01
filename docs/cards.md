@@ -358,7 +358,10 @@ an `api` object that holds what the Board's host sends back to the page. Each ke
 the Plan page (`index.html?tab=plan`) with one plan. The one other key is `plan/mockup`, whose mockup source is served
 as plain text (`text/plain`). Its value maps each mockup version's sha256 to its source text, as
 `{"<sha256>": "<text>"}`. The page gets only the raw source (`source=1`) for each version it reads, and nothing for a
-cleaned page read. When `api/plans` has one mockup version, `plan/mockup` can hold that text alone as a string. The page gets nothing for any other path. `--inert` runs no script of the page,
+cleaned page read. When `api/plans` has one mockup version, `plan/mockup` can hold that text alone as a string. The page gets nothing for any other path.
+When the mockup draws the page in several states, one after another, make the file a JSON array with one snapshot for each
+state, in the same order. The command draws the page once for each snapshot, and compares all of them with the mockup
+together. `--inert` runs no script of the page,
 so it takes no `--data`. When you give both, the command names the same command with no `--inert`.
 
 Some views open only on a click, such as a tab on the Plan page or a sub-view of the Board. To compare such a view, add

@@ -220,7 +220,7 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
       detail.append(' failed');
       if (s) detail.append(' on ', h('code', null, s));
       detail.append(context === 'release-prep'
-        ? '. Fix the failure, or turn Remote checks off in Rules to release with the local suite only.'
+        ? '. Fix the failure, or turn Checks after a push off in Rules to release with the local suite only.'
         : '. Idle merge and Release wait for a green commit.');
       appendUnpushed(detail, waiting);
       const u = httpsUrl(ci.url);

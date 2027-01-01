@@ -412,6 +412,7 @@ case $1 in
   # The waiting card is c1 of the issue in F/waiting, or the card of no issue in F/waiting-card.
   health) printf '{"waiting":[{"card":"%s","issue":%s}],"before":[{"issue":%s}]}\n' "$(cat "F/waiting-card" 2>/dev/null || echo c1)" "$(cat "F/waiting" 2>/dev/null || echo 0)" "$(cat "F/before" 2>/dev/null || echo 0)" ;;
   control) echo '{"mode":"run"}' ;;
+  github-checks) echo '{"card":null}' ;;
   state-dir) echo "F/state" ;;  # the host's state folder, where the Release panel's notes are saved
   retry) [ "$3" != --notes ] || [ "$4" != - ] || cat > "F/conveyor-stdin"; echo "conveyor: issue #$2 can be picked again" ;;
   # pr merge <n>: merged, as prmerge() says it; with F/pr-after, merged but a follow-up failed (its exit 3);

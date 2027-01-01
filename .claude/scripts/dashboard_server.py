@@ -58,6 +58,9 @@ judge sorted them, and its answers on earlier findings (dashboard.sh --reviews).
 whole report and diff, and each Evidence line compared at the run's commit and on main now (dashboard.sh --debug).
 `GET /bench?repo=<repo>[&run=<run id>]`, behind the login too, gives the Benchmarks tab's history of the SWE-bench
 runs, or one run's tasks by arm, which data.js does not carry (dashboard.sh --bench): the tab asks for it when shown.
+`GET /api/github-checks/<state|list|paths|secrets|show>?repo=<repo>`, behind the login too, gives the Rules tab's GitHub
+checks rows what they show (`conveyor.sh github-checks`): state is any user's, the others an admin's
+(dashboard_server_ghchecks.py).
 `/api/plans`, behind the login too, are the planner's routes (`conveyor.sh plan` of one record, on the host): a GET of
 the plans or of a run's log from a cursor is any user's; a POST that starts, steps, resumes, stops, preflights or files a plan is an
 admin's, from the page's own address only, and a launch answers 202 at once (dashboard_server_plans.py).
@@ -132,6 +135,7 @@ import dashboard_server_close as _close
 import dashboard_server_control as _control
 import dashboard_server_feed as _feed
 import dashboard_server_feedback as _feedback
+import dashboard_server_ghchecks as _ghchecks
 import dashboard_server_handler as _handler
 import dashboard_server_history as _history
 import dashboard_server_notes as _notes
@@ -182,7 +186,7 @@ import dashboard_server_webpush as _webpush
 # _handler imports dashboard_server_answer after _control/_feed initialize; importing it alphabetically above
 # hits a circular import on _control.PLUGIN_ROOT.
 _PARTS = (
-    _base, _feed, _control, _suite, _push, _close, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
+    _base, _feed, _control, _suite, _ghchecks, _push, _close, _notes, _patterns, _spine, _testsreset, _auth, _history, _bundle, _ssh,
     _remote, _remote_install, _remote_pair, _remote_peer, _pages, _plans_mockup, _plans, _projects_pending, _projects_address, _projects, _update, _tracker, _tracker_local, _term_grants, _term_policy, _term, _term_chat_media, _term_chat_norm, _term_chat, _term_chat_io, _term_foreman, _project_checkout, _term_lane, _term_create, _term_host, _term_image, _term_upload,
     _term_file, _term_plan, _term_frame, _term_prune, _term_state, _term_ws_attach, _term_ws_proto, _term_ws, _term_browser_ws, _clis, _webpush, _connectors_ws, _connectors_store, _connectors, _feedback, _handler._answer, _handler._users, _handler,
 )

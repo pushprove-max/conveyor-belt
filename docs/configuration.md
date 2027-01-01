@@ -3089,7 +3089,8 @@ You can also store GitHub checks choices in the control record (admin only; pres
 - `pushChecks`: list of check names to wait for after a push (empty by default). When non-empty, Conveyor uses this list
   in place of `push.ci`. When empty, `push.ci` works as before.
 
-Set them with `conveyor.sh control card-checks`, `conveyor.sh control deploy-checks`, and
+Set them in **GitHub checks** on the Board's Rules tab ([The Board](board.md)), or with
+`conveyor.sh control card-checks`, `conveyor.sh control deploy-checks`, and
 `conveyor.sh control push-checks`. Use `conveyor.sh github-checks` to list workflows and checks, render or update
 workflow files without manual YAML edits, and run resumable setup.
 

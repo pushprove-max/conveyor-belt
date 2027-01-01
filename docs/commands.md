@@ -2176,14 +2176,26 @@ GitHub and releases:
 ### GitHub checks workflows
 
 - `github-checks list [--json]` lists workflow files on the default branch (with name and whether Conveyor can start
-  each one) and the checks that GitHub reported on the last commits of the default branch and landing branch.
+  each one) and the checks that GitHub reported on the last commits of the default branch and landing branch. With
+  `--json`, it also says whether the repository is private.
+- `github-checks start setup <card new --os <list> | <card|deploy> use <file> | deploy write --draft <hash>>` runs
+  `setup` in the background and sets the workflow in the control record after its own test run passes. A run that someone
+  else starts does not count. `--draft` takes the hash that `state --json` prints with the draft: if the draft was
+  written again since, `start` adds nothing and says so. `github-checks start write` drafts the deployment test in the
+  background. The Board's **GitHub checks** rows use both. When a run failed, a new `start` continues from the step that
+  failed. A test run that ends later than `testTimeout` after `start` asked for it does not count, also when it succeeds. If it still runs at that time, it is cancelled. A new `start` makes a new run once the last one has ended on GitHub. If that run goes on, or GitHub does not show it yet, `start` makes no second run and the reason says so. Only a `start` that repeats the failed setup can use its test run. Each other `start` makes a new run. A card session and the Foreman cannot run `start`.
+- `github-checks state --json` prints the last background run for cards and for deployment, with its step, its state and
+  the reason of a failure, and the drafted deployment test with its hash.
+- `github-checks paths --json` prints the folders of the repository and the files at its top.
+- `github-checks secrets deploy <write|use <file>> --json` prints the names of the secrets that the workflow needs and
+  GitHub does not have. It never reads a value.
 - `github-checks show card new [--os linux,windows,macos]` prints a new card checks workflow rendered with the pack's
   `worktree.setup` and `test.full`. It uses `workflow_dispatch` only, `permissions: contents: read`, no secrets, no AI,
   and actions pinned to full commit SHAs. Linux is the default.
 - `github-checks show <card|deploy> use <file>` reads `<file>` from the default branch and prints the diff needed to
   add `workflow_dispatch` with optional input `conveyor_run`, and `run-name` with that input when the file has no
-  `run-name`. Other lines, comments, and key order stay unchanged. If the file already has all of it, Conveyor reports
-  that no change is needed.
+  `run-name`. Other lines, comments, and key order stay unchanged. If the file already has all of it, Conveyor prints
+  the whole file and reports that no change is needed.
 - `github-checks show deploy write` starts one read-only session on the project's builder seat in a temporary worktree
   to draft a staging or preview deployment test workflow, a short summary, and the secret names it needs. The session
   writes no files and starts nothing on GitHub; its cost is recorded in `testactions-spend.jsonl`. Conveyor refuses the
@@ -2192,7 +2204,8 @@ GitHub and releases:
   target, the session says so and writes no file.
 - `github-checks setup <card new [--os linux,windows,macos] | <card|deploy> use <file> | deploy write>` opens or reuses
   a pull request for the workflow file (through Conveyor's privacy check), merges only that pull request at the same
-  head commit, waits for the file on the default branch, and starts one test run. A later call continues from the step
+  head commit, waits for the file on the default branch, brings the project's checkout to that branch, and starts one
+  test run. If the checkout cannot take the merged file, `setup` stops and says why. A later call continues from the step
   where an earlier call stopped. For `deploy`, Conveyor reads repository secret names only (never values) and stops
   before starting if any required secret is missing, printing the missing names and GitHub's new-secret page URL.
 - `github-checks skip <card> [--by <who>]` lands a card that waits on its GitHub check without it. Conveyor cancels the

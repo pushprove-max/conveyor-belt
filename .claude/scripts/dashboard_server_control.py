@@ -13,6 +13,7 @@ import signal
 import subprocess
 
 import dashboard_server_base as _base
+import dashboard_server_ghchecks as _ghchecks
 import dashboard_server_push as _push
 import dashboard_server_ssh as _ssh
 import dashboard_server_suite as _suite
@@ -178,7 +179,7 @@ def control_ok(body):
     if a in ('hold', 'release'):  # issue numbers, or one card id of a card with no GitHub issue alone (the Queue page's Select bar; `control hold|release` takes it)
         return (1 <= n <= 50 and all(ISSUE.fullmatch(x) for x in v)) or (n == 1 and body['args'] == v and _base.REDCARD.fullmatch(v[0]) is not None)
     # Each group returns None only for actions it does not handle. A refusal is final.
-    for check in (_loop_ok, _suite_ok, _seat_ok, _policy_ok, _blocked_ok, _finding_ok,
+    for check in (_loop_ok, _suite_ok, _ghchecks.control_ok, _seat_ok, _policy_ok, _blocked_ok, _finding_ok,
                   _issue_ok, _push.push_ok, _release_ok, _settings_ok, _test_ok, _filing_ok):
         result = check(a, v)
         if result is not None:
@@ -726,6 +727,8 @@ def _run_script(action, args, conv, user, main='', record=''):
     q = shlex.quote
     if action in ('suite-workflow-show', 'suite-workflow-add', 'suite-workflow-merge'):
         return _suite.suite_workflow_script(action, args, conv, main, record)
+    if action == 'github-checks':  # starts a job on the host, which goes on after this answer
+        return f'{conv} github-checks start {" ".join(q(x) for x in args)}'
     if action == 'suite-machine-check':
         # The check's JSON line is the answer. It exits 1 when a need is missing, which is the answer too; with no
         # output (the rule cannot be read) the command's own error is the answer.

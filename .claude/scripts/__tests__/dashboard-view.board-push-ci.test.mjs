@@ -108,6 +108,7 @@ test('Push & Checks: Change in Rules navigates to Rules -> Landing & push', asyn
   const { w, el } = showPush((b, d) => {
     b.landingPr = null;
     b.remoteCi = { mode: 'off' };
+    d.panels.rules.data.repoUrl = 'https://github.com/o/r';
     d.panels.rules.data.packPushCi = ['ci-gate'];
     d.panels.rules.data.control.pushCi = false;
   });
@@ -126,7 +127,7 @@ test('Push & Checks: Change in Rules navigates to Rules -> Landing & push', asyn
   const rulesPanel = shown(w, 'rules');
   assert.ok(rulesPanel, 'Rules panel must be shown after clicking Change in Rules');
   const landingRow = rulesPanel.querySelector('.rules-row[data-rule="push-ci"]');
-  assert.ok(landingRow, 'Landing & push Remote checks row must be visible');
+  assert.ok(landingRow, 'Landing & push Checks after a push row must be visible');
 });
 
 // Bug caught: direct-main project with red remote checks was hidden in multi-project view when another project had unpushed commits.

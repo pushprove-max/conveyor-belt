@@ -14,6 +14,8 @@ from typing import Any
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 ACTION_PIN_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[^\s@]+)?@[0-9a-f]{40}$")
 SECRET_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+# A run-name with the input conveyor_run as it is: the title of each run then holds the id that the run was started with.
+RUN_IN_NAME_RE = re.compile(r"\$\{\{\s*(?:github\.event\.)?inputs\.conveyor_run\s*\}\}")
 EXPR_RE = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 # Matches any reference to `secrets` inside a GitHub Actions expression.
 SECRETS_TOKEN_RE = re.compile(r"\bsecrets\b")
@@ -537,6 +539,7 @@ def inspect_workflow(text: str, fallback_name: str = "") -> dict[str, Any]:
         "dispatch": has_disp,
         "conveyorRun": has_conveyor_run,
         "runName": has_run_name,
+        "runNameShowsRun": has_run_name and RUN_IN_NAME_RE.search(doc["run-name"]) is not None,
         "canStart": has_disp,
         "needsChange": needs_change,
         "inputs": _extract_declared_inputs(doc),

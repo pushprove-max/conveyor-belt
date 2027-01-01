@@ -421,12 +421,26 @@
 .rules-suite-step { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .rules-suite-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .rules-row[data-parent="suite"] { margin-left: 22px; }
-dialog.rules-wf-modal { max-width: 720px; width: min(720px, calc(100vw - 24px)); padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-dialog.rules-wf-modal h3, dialog.rules-wf-modal p { margin: 0; }
-dialog.rules-wf-modal::backdrop { background: var(--modal-scrim); }
+dialog:is(.rules-wf-modal, .rules-gh-modal) { max-width: 720px; width: min(720px, calc(100vw - 24px)); padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+dialog:is(.rules-wf-modal, .rules-gh-modal):not([open]) { display: none; }
+dialog:is(.rules-wf-modal, .rules-gh-modal) :is(h3, p) { margin: 0; }
+dialog:is(.rules-wf-modal, .rules-gh-modal)::backdrop { background: var(--modal-scrim); }
 .rules-wf-code { margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font: 12px/1.55 var(--mono); overflow: auto; max-height: 60vh; }
 .rules-wf-end { justify-content: flex-end; gap: 8px; }
-@media (max-width: 760px) { .rules-row[data-parent="suite"] { margin-left: 0; } }
+/* The dialogs of the group GitHub checks (parts/rules-github.js): the choices, the missing keys, the file and the lists. */
+.gh-opts, .gh-cost { display: grid; gap: 8px; }
+.gh-opt { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; overflow-wrap: anywhere; }
+button.gh-opt { cursor: pointer; }
+button.gh-opt:disabled { cursor: default; opacity: .6; }
+.gh-opt.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.gh-os[hidden], .gh-file[hidden], .gh-note:empty, .gh-keys:empty { display: none; }
+.gh-tick { border: 1px solid var(--border); }
+.gh-os > .row-meta { flex-basis: 100%; }
+.gh-file summary { cursor: pointer; color: var(--accent); font-size: 14px; margin-bottom: 8px; }
+.gh-list { max-height: 40vh; overflow: auto; }
+.rules-row:is([data-parent="card-checks"], [data-parent="push-ci"]) { margin-left: 22px; }
+.rules-row:is([data-rule="card-checks"], [data-rule="deploy-checks"]) .rules-suite-steps { flex-basis: 100%; }
+@media (max-width: 760px) { .rules-row:is([data-parent="suite"], [data-parent="card-checks"], [data-parent="push-ci"]) { margin-left: 0; } }
 /* Rules -> Issue tracker (parts/rules-tracker.js) */
 .tracker-head, .tracker-card-head, .tracker-test-head, .tracker-save-bar, .tracker-detect-bar, .tracker-profile-row {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3);

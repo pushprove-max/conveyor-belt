@@ -1891,11 +1891,11 @@ button.vfy-tab-pill[aria-pressed="true"]:not(.vfy-tabs > button) { color: var(--
 :is(.rules-card, .allp, .pre-detail) .rules-key > .rules-what { grid-area: 2 / 1; font-weight: 400; }
 .rules-card > .rules-row > .rules-ctl { justify-content: flex-end; }
 .rules-ci-pills { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
-.rules-ci-pill { font: 11.5px var(--mono); padding: 3px 8px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); }
-.rules-row:is([data-rule="push-check"], [data-rule="push-ci"]) .rules-seg { flex-wrap: nowrap; max-width: 100%; border-radius: 7px; }
-.rules-row:is([data-rule="push-check"], [data-rule="push-ci"]) .rules-seg > .rules-tog { white-space: nowrap; padding-inline: 10px; font-size: var(--fs-xs); }
+.rules-ci-pill { font: 11.5px var(--mono); padding: 3px 8px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text); overflow-wrap: anywhere; }
+.rules-row[data-rule="push-check"] .rules-seg { flex-wrap: nowrap; max-width: 100%; border-radius: 7px; }
+.rules-row[data-rule="push-check"] .rules-seg > .rules-tog { white-space: nowrap; padding-inline: 10px; font-size: var(--fs-xs); }
 @media (max-width: 480px) {
-  .rules-row:is([data-rule="push-check"], [data-rule="push-ci"]) .rules-seg > .rules-tog { padding-inline: 7px; font-size: 11px; }
+  .rules-row[data-rule="push-check"] .rules-seg > .rules-tog { padding-inline: 7px; font-size: 11px; }
 }
 .rule-help { grid-area: 1 / 2 / 3; }
 .rule-help[open] { grid-area: 3 / 1 / 4 / -1; }
