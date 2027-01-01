@@ -445,8 +445,9 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   add the screenshot to Chat or insert the path, you can tap links and swipe to scroll the page again.
 - **Mobile and tablet controls:** On phones and narrow windows, the mobile header switcher shows **Term | Chat | Browser**
   (**Term | Browser** on plain shells) without closing the terminal connection. Touch tap, swipe scroll with momentum,
-  and local two-finger pinch zoom work on the canvas without resizing the desktop page. In the address field,
-  select the screen icon for **Phone layout** or the phone icon for **Desktop layout**. Phones and slow connections
+  and local two-finger pinch zoom work on the canvas. On a phone, the Browser starts in **Phone layout**
+  to fit the page to the screen. Select the phone icon in the address field for **Desktop layout**.
+  Select the screen icon to switch back. Phones and slow connections
   request smaller JPEG frames. The bottom bar has **Keyboard** (opens the soft keyboard without resizing the page),
   **Paste**, **Snapshot**, **Annotate** and **Downloads**. When an agent opens a page while the
   browser is hidden on a phone, narrow window, or split pane, a chip shows **Agent opened** with **Open Browser**.

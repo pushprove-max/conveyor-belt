@@ -144,6 +144,8 @@
         b.streamActive = wantStream;
         const prof = wantStream && touchApi ? touchApi.streamQualityProfile(window, window.navigator) : null;
         send(b, prof ? { type: 'stream', active: true, ...prof } : { type: 'stream', active: wantStream });
+        // The stream starts the browser. A later desktop viewer must clear any phone override.
+        if (wantStream && b.viewportPending) touchApi.sendViewport(b, (p) => send(b, p));
       }
     }
 
