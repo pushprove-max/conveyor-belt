@@ -15,6 +15,7 @@ import puppeteer from 'puppeteer';
 import { WebSocketServer } from 'ws';
 import { address, ready, SEL, testAnswer, testOpened, testRow, testTab } from './board-views.js';
 import { film, installClock } from './frame-clock.js';
+import { clisAnswer, shortIds, termAnswer, termSockets } from './terminal.js';
 import { BELT3D, createTimeline, DONE_WHEN, ISSUES, PLAN_DRAFTS, PLAN_SHOT_SVG, PLAN_TALK, plansFixture, TEST_ANSWERS } from './timeline.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -45,9 +46,28 @@ function serve(req, res, feeds) {
     });
     return;
   }
+  // The Terminal page's API (terminal*.js), from terminal.js: sessions, each one's chat, the socket's ticket.
+  if (url.pathname.startsWith('/api/terms')) {
+    const answer = termAnswer(url.pathname);
+    if (answer) { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(answer)); return; }
+  }
+  // The signed-in check the Terminal page makes before it loads its Pulse dock.
+  if (url.pathname === '/me') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"username":"admin","role":"admin"}'); return; }
+  // The Add project wizard's first read (parts/project-wizard-create.js).
+  if (url.pathname === '/api/projects/options') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ home: '/home/dev', folderBase: '/home/dev/projects', starters: ['empty'], questions: [], copiesHere: false, github: { installed: true, signedIn: true, account: 'example' } }));
+    return;
+  }
+  if (url.pathname === '/api/projects/logins') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"logins":[]}'); return; }
+  // System › AI CLIs (parts/health-clis.js): the versions and the Compact at limits, from terminal.js.
+  if (req.method === 'GET' && url.pathname === '/api/clis') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(clisAnswer())); return; }
   if (url.pathname === '/data.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(`window.DASH = ${JSON.stringify(story.tl.snapshot(now()))};`); return; }
   if (url.pathname === '/alive.js') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(`window.DASH_ALIVE = ${JSON.stringify({ at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'), view: null })};`); return; }
-  if (url.pathname === '/history') { res.writeHead(404); res.end(); return; }
+  // The older entries (none), the GitHub checks' setup (none made) and the accounts (the default alone), so that no
+  // view says it could not read them.
+  const none = { '/history': { panels: {} }, '/api/github-checks/state': { data: {} }, '/api/accounts/list': { ok: true, accounts: {} } }[url.pathname];
+  if (none) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(none)); return; }
   // A card's Done-when items, as the Board server's donewhen answers them (the Card Inspector's Done when tab).
   if (url.pathname === '/donewhen') {
     const dw = DONE_WHEN[url.searchParams.get('card')];
@@ -89,11 +109,11 @@ function serve(req, res, feeds) {
   }
   if (req.method === 'GET' && url.pathname === '/plan/mockup') {
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end('<section><h1>Webhook Retry Backoff</h1><button>Replay</button></section>\n');
+    res.end('<body style="background:#fff;color:#1c2330;font:16px system-ui;padding:24px"><section><h1>Webhook Retry Backoff</h1><p>evt_30a2 &middot; 503 &middot; next try in 1 min 48 s</p><button>Replay</button></section></body>\n');
     return;
   }
   // The page's own files, and nothing outside its folder.
-  const rel = url.pathname === '/' ? 'index.html' : url.pathname === '/pulse' || url.pathname === '/pulse/' ? 'pulse.html' : decodeURIComponent(url.pathname.slice(1));
+  const rel = url.pathname === '/' ? 'index.html' : url.pathname === '/pulse' || url.pathname === '/pulse/' ? 'pulse.html' : url.pathname === '/terminal' ? 'terminal.html' :decodeURIComponent(url.pathname.slice(1));
   const file = path.resolve(VIEW, rel);
   if (!file.startsWith(VIEW + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
@@ -206,7 +226,8 @@ const pick = async (page, sel, value) => { await point(page, sel); await page.se
 const FPS = 30;
 async function belt3d(browser, base) {
   const { from, to, speed: pace, click: aim } = BELT3D;
-  story.tl = createTimeline();
+  const tl = createTimeline();
+  story.tl = { act: tl.act, snapshot: (t) => shortIds(structuredClone(tl.snapshot(t))) };
   story.filmed = true;
   setClock(from, 0);
   const ctx = await browser.createBrowserContext();
@@ -267,7 +288,8 @@ async function belt3d(browser, base) {
     if (!shown.includes(`#${aim.issue}`)) throw new Error(`belt3d: the click opened ${shown}, not #${aim.issue}`);
     f.mark('open');
     await f.wait(aim.openSec);
-    const x = await page.$eval('#panel-belt3d .b3-detail .b3-close', (e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+    // The three buttons of the details share the class b3-close: the × is the one labelled Close.
+    const x = await page.$eval('#panel-belt3d .b3-detail .b3-close[aria-label="Close"]',(e) => { const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
     await glide(page, x.x, x.y, wait(0.45));
     // Marked as the × is clicked, the last moment the details are surely open.
     f.mark('close');
@@ -290,7 +312,12 @@ async function belt3d(browser, base) {
 // page's address, and close(), which ends both. stills.js takes the README's pictures with them too.
 export async function open() {
   const server = http.createServer((req, res) => serve(req, res, feeds.clients));
-  const feeds = new WebSocketServer({ server, path: '/ws/feed' });
+  const feeds = new WebSocketServer({ noServer: true });
+  const terms = termSockets();
+  server.on('upgrade', (req, sock, head) => {
+    const to = req.url.startsWith('/ws/feed') ? feeds : terms;
+    to.handleUpgrade(req, sock, head, (ws) => to.emit('connection', ws, req));
+  });
   feeds.on('connection', (socket) => push([socket]));
   await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
   const ticker = setInterval(() => { if (story.tl && !story.filmed) push(feeds.clients); }, 250);
@@ -300,7 +327,7 @@ export async function open() {
   const browser = await puppeteer.launch({ headless: true, args: ['--password-store=basic', '--no-first-run', '--no-sandbox', `--window-size=${W},${H}`] });
   return {
     base: `http://127.0.0.1:${server.address().port}`, browser,
-    async close() { clearInterval(ticker); await browser.close(); feeds.close(); server.close(); },
+    async close() { clearInterval(ticker); await browser.close(); terms.close(); feeds.close(); server.close(); },
   };
 }
 
@@ -323,6 +350,8 @@ async function main() {
       await page.screenshot({ path: path.join(OUT, `shot-${view}-${t}.png`), fullPage: true });
       return;
     }
+    // DEMO_ONLY=belt3d records the README's Belt 3D clip alone.
+    if (process.env.DEMO_ONLY === 'belt3d') { await belt3d(browser, base); return; }
     // 4. Live Floor: the cards move along the belt, the counters tick, #42 lands and its commit appears.
     await beat(browser, base, 'beat4', { t0: -1, speed: 1, scroll: SEL.belt }, async () => { await until(8.5); });
     // 5. #41's detail: review 1 finds a P1, the fix round runs, review 2 is clean, it lands. The page can trail the
@@ -354,7 +383,7 @@ async function main() {
       await sleep(300);
       for (let i = 0; i < 3; i += 1) await click(page, SEL.capUp);
       await click(page, SEL.modelsGroup);
-      await pick(page, SEL.builderModel, 'claude-opus-5-5');
+      await pick(page, SEL.builderModel, 'claude-opus-5-6');
       await click(page, SEL.builderSave);
       await sleep(300);
       await click(page, SEL.queueNav);

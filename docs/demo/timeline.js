@@ -80,7 +80,7 @@ export const TEST_ANSWERS = {
     + 'VERDICT: merge\n' },
 };
 const ACTION_SEC = 2.5;
-const TESTS_MODEL = { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'high' };
+const TESTS_MODEL = { cli: 'claude', model: 'claude-sonnet-5-6', effort: 'high' };
 
 const counts = (a) => (a ? { P0: a[0], P1: a[1], P2: a[2], P3: a[3] } : null);
 const issueUrl = (n) => `${URL}/issues/${n}`;
@@ -100,9 +100,9 @@ const PACK = {
   reviewStops: { go: 34, newP2: 9, maxReviews: 3, repeat: 2, other: 2 }, // the last 50 cards
   packPick: {
     lists: {
-      builder: { 'claude-sonnet-5-5': { min: 'medium', max: 'high' }, 'claude-opus-5-5': { min: 'high' }, 'gemini-3.1-pro': { min: 'medium', max: 'high' } },
-      reviewer: { 'gpt-6.1-sol': { min: 'high' }, 'claude-opus-5-5': {} },
-      judge: { 'claude-opus-5-5': { min: 'medium' } },
+      builder: { 'claude-sonnet-5-6': { min: 'medium', max: 'high' }, 'claude-opus-5-6': { min: 'high' }, 'gemini-3.1-pro': { min: 'medium', max: 'high' } },
+      reviewer: { 'gpt-6.2-sol': { min: 'high' }, 'claude-opus-5-6': {} },
+      judge: { 'claude-opus-5-6': { min: 'medium' } },
     },
     efforts: { claude: EFFORTS, codex: ['low', 'medium', 'high', 'xhigh'], antigravity: ['low', 'medium', 'high'] },
   },
@@ -208,7 +208,7 @@ function mTotals(f, cyc, go, of) {
     rebuildRate: 0.06, testFailures: { card: 1, main: 0, flaky: 2, mainSec: 0 }, waitMaxSec: 0, limitPerCard: 0.9, loop: null, host: null,
     pushes: { ok: f.landed, failed: 0, sec: { p50: 14, p90: 22 }, failSec: { p50: null, p90: null } },
     perLanded: { usd: per, leftOut: 0, estimate: 0, tokens: 412000, tokensLeftOut: 0,
-      byModel: { 'claude-sonnet-5-5': m(0.64, 301000, ['build', 'fix']), 'claude-opus-5-5': m(0.36, 111000, ['judge', 'review']) } } };
+      byModel: { 'claude-sonnet-5-6': m(0.64, 301000, ['build', 'fix']), 'claude-opus-5-6': m(0.36, 111000, ['judge', 'review']) } } };
 }
 // A window of rates(): rows [landed, usd, running hours], bucket i starting at start(i); back: the period's length in ms.
 function mWindow(rows, prevRows, start, back, cyc, go, of, extra) {
@@ -242,10 +242,10 @@ export const DONE_WHEN = { [cardId(41)]: { card: cardId(41), items: [
 ] } };
 // The seats the Judge picked for #41 (cards.py seatsof()), each with its reason.
 const SEATS = { 41: { mode: 'on',
-  builder: { model: 'claude-sonnet-5-5', effort: 'high', why: 'One route and its tests, with a clear spec: Sonnet at high effort is enough.' },
-  reviewer: { model: 'gpt-6.1-sol', effort: 'high', why: 'Rate limiting is security code: a bypass by header or a count that never resets needs a cross-family review.' },
-  judge: { model: 'claude-opus-5-5', effort: 'medium', why: 'The findings will be about attack paths; medium effort is enough to weigh them.' },
-  run: { builder: { model: 'claude-sonnet-5-5', effort: 'high', by: 'judge' }, reviewer: { model: 'gpt-6.1-sol', effort: 'high', by: 'judge' }, judge: { model: 'claude-opus-5-5', effort: 'medium', by: 'judge' } } } };
+  builder: { model: 'claude-sonnet-5-6', effort: 'high', why: 'One route and its tests, with a clear spec: Sonnet at high effort is enough.' },
+  reviewer: { model: 'gpt-6.2-sol', effort: 'high', why: 'Rate limiting is security code: a bypass by header or a count that never resets needs a cross-family review.' },
+  judge: { model: 'claude-opus-5-6', effort: 'medium', why: 'The findings will be about attack paths; medium effort is enough to weigh them.' },
+  run: { builder: { model: 'claude-sonnet-5-6', effort: 'high', by: 'judge' }, reviewer: { model: 'gpt-6.2-sol', effort: 'high', by: 'judge' }, judge: { model: 'claude-opus-5-6', effort: 'medium', by: 'judge' } } } };
 
 export { PLAN_DRAFTS, PLAN_SHOT_SVG, PLAN_TALK, plansFixture } from './plans.js';
 
@@ -255,7 +255,7 @@ export function createTimeline(wallStart = Date.now()) {
   const control = { ...JSON.parse(JSON.stringify(CONTROL_DEFAULTS)), cap: 3, guard: 90, guard5h: 85,
     lanes: [['issue'], ['followup'], ['test', 'red']], laneLend: true,
     rules: { ...CONTROL_DEFAULTS.rules, followups: false, push: true, visible: true, pick: 'on', cardusd: 10, issueusd: 25, dayusd: 50 },
-    model: { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }, reviewer: { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high' }, judge: null, judgeOn: true, tests: TESTS_MODEL };
+    model: { cli: 'claude', model: 'claude-sonnet-5-6', effort: 'high' }, reviewer: { cli: 'codex', model: 'gpt-6.2-sol', effort: 'high' }, judge: null, judgeOn: true, tests: TESTS_MODEL };
   let retriedAt = null; // the story second the owner retried #44
   const asked = []; // the test actions the owner ran: {id, how, at (story second)}, newest first
   let clock = 0;
@@ -314,7 +314,7 @@ export function createTimeline(wallStart = Date.now()) {
       const url = c.issue > 0 ? issueUrl(c.issue) : c.parent ? issueUrl(c.parent) : null;
       return { repo: REPO, card: id, issue: c.issue, name: c.name || null, part: c.part || null, title: c.title || ISSUES[c.issue], url, parent: c.parent || null, step,
         lane: idx + 1, cardKind: 'issue',
-        review: step === 'review' ? Number(w.step.slice(6)) : null, of: 3, stepAt: iso(w.since), landed: step === 'push', model: step === 'review' ? 'gpt-6.1-sol' : control.model.model, effort: 'high',
+        review: step === 'review' ? Number(w.step.slice(6)) : null, of: 3, stepAt: iso(w.since), landed: step === 'push', model: step === 'review' ? 'gpt-6.2-sol' : control.model.model, effort: 'high',
         tokens: { claude: Math.round((t - c.steps[0][0]) * 41000), codex: step === 'review' ? 18500 : 0 }, usd: usd(c, t), reading: true, live,
         reviews: reviewsOf(c, t), track: tr, doneWhen: c.issue === 41 && w.i > 0 ? { items: 3, met: 3, failed: [] } : null, seats: SEATS[c.issue] || null, start: iso(c.steps[0][0]), pickedAt: iso(c.steps[0][0]), priorSec: 0, totalSec: null };
     });
@@ -409,7 +409,7 @@ export function createTimeline(wallStart = Date.now()) {
       const last = f.runs[0];
       return { file: f.file, cpu: f.cpu, median: f.median, usual: f.median, change: f.change,
         slower: f.slower === true, slowOnPurpose: null, flaky: f.flaky || 0, failedSteps: 0, issue: null, timedRuns: 6 + f.runs.length,
-        lastRun: { cpu: last[0], sec: last[1], clockPerCpu: Math.round((last[1] / last[0]) * 100) / 100 },
+        lastRun: { cpu: last[0], sec: last[1], clockPerCpu: Math.round((last[1] / last[0]) * 100) / 100, time: iso(t - (last[3] * 3600) / SCALE) },
         runs: f.runs.map(([cpu, sec, n, h]) => ({ cpu, sec, card: cardId(n), time: iso(t - (h * 3600) / SCALE), issue: n, repo: REPO, url: issueUrl(n) })) };
     });
     const actions = asked.filter((a) => a.at <= t).map((a) => {
@@ -422,8 +422,9 @@ export function createTimeline(wallStart = Date.now()) {
       tests: { settings: { slowIssues: false, slower: { share: 0.25, runs: 3, minRuns: 5 }, files: {} },
         rules: { on: true, perDay: 3, maxOpen: 5, quietDays: 14, burst: true, list: [{ name: 'slower than usual', on: true, measure: 'usual', limit: 1.5, runs: 3, minRuns: 5 }], last: null, log: [] },
         files, slower: TEST_FILES.filter((f) => f.slower).map((f) => f.file),
+        spine: { files: ['test/auth.test.ts', 'test/orders.test.ts', 'test/payments.test.ts'].map((file) => ({ file })), runs: 0 },
         totals: { files: files.length, slower: files.filter((f) => f.slower).length, steps: { count: 41, waitSec: 95, runSec: 2460 } } },
-      testActions: { limit: 900, allowed: { claude: ['claude-opus-5-5', 'claude-sonnet-5-5'] }, actions },
+      testActions: { limit: 900, allowed: { claude: ['claude-opus-5-6', 'claude-sonnet-5-6'] }, actions },
       control: JSON.parse(JSON.stringify(control)), clis: { claude: { models: null, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] } }, flaky: [] };
   }
   function queued() { return QUEUE.filter((n) => !control.held.includes(n)); }
@@ -551,18 +552,18 @@ export function createTimeline(wallStart = Date.now()) {
     const held = control.held.map((n) => item(n));
     const lanes = (cards) => cards.map((c) => ({ repo: REPO, card: c.card, issue: c.issue, name: c.name, part: c.part, title: c.title, url: c.url, step: c.step, stepAt: c.stepAt, usd: c.usd, reading: true, review: c.review, of: 3, doneWhen: c.doneWhen, seats: c.seats }));
     const ALL_CLIS = {
-      claude: { models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], efforts: EFFORTS },
-      codex: { models: ['gpt-6.1-sol', 'gpt-5.4-codex'], efforts: ['low', 'medium', 'high', 'xhigh'] },
+      claude: { models: ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-6'], efforts: EFFORTS },
+      codex: { models: ['gpt-6.2-sol', 'gpt-6.2-codex'], efforts: ['low', 'medium', 'high', 'xhigh'] },
       antigravity: { models: ['gemini-3.1-pro', 'gemini-3.1-flash'], efforts: ['low', 'medium', 'high'] },
     };
     const AGY_EFFORTS = { 'gemini-3.1-pro': ['low', 'medium', 'high'], 'gemini-3.1-flash': ['low', 'medium'] };
-    const MODELS = { claude: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], codex: ['gpt-6.1-sol', 'gpt-5.4-codex'], antigravity: ['gemini-3.1-pro', 'gemini-3.1-flash'], opencode: [] };
+    const MODELS = { claude: ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-6'], codex: ['gpt-6.2-sol', 'gpt-6.2-codex'], antigravity: ['gemini-3.1-pro', 'gemini-3.1-flash'], opencode: [] };
     const models = {
-      builder: { model: control.model.model, effort: control.model.effort, agent: control.model.cli || 'claude', modelFrom: 'control', effortFrom: 'control', choices: ['claude-opus-5-5', 'claude-sonnet-5-5', 'gpt-6.1-sol', 'gemini-3.1-pro'], efforts: EFFORTS,
+      builder: { model: control.model.model, effort: control.model.effort, agent: control.model.cli || 'claude', modelFrom: 'control', effortFrom: 'control', choices: ['claude-opus-5-6', 'claude-sonnet-5-6', 'gpt-6.2-sol', 'gemini-3.1-pro'], efforts: EFFORTS,
         models: MODELS, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
-      reviewer: { model: 'gpt-6.1-sol', effort: 'high', agent: 'codex', modelFrom: 'control', effortFrom: 'control', choices: ['gpt-6.1-sol', 'claude-opus-5-5', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'],
+      reviewer: { model: 'gpt-6.2-sol', effort: 'high', agent: 'codex', modelFrom: 'control', effortFrom: 'control', choices: ['gpt-6.2-sol', 'claude-opus-5-6', 'gemini-3.1-pro'], efforts: ['low', 'medium', 'high', 'xhigh'],
         models: MODELS, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
-      judge: { model: 'claude-opus-5-5', effort: 'medium', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: ['claude-opus-5-5', 'gpt-6.1-sol', 'gemini-3.1-pro'], efforts: EFFORTS, default: 'claude-opus-5-5',
+      judge: { model: 'claude-opus-5-6', effort: 'medium', agent: 'claude', modelFrom: 'seed', effortFrom: 'seed', choices: ['claude-opus-5-6', 'gpt-6.2-sol', 'gemini-3.1-pro'], efforts: EFFORTS, default: 'claude-opus-5-6',
         models: MODELS, clis: ALL_CLIS, modelEfforts: AGY_EFFORTS, missing: null },
     };
     const guard = { at: 90, reading: 31, readAt: iso(t - 1), missing: false };
@@ -578,7 +579,7 @@ export function createTimeline(wallStart = Date.now()) {
         machine: { error: null, data: { host: HOST, state: 'running', cap: 6, dayUsd: 150, used, todayUsd: today, todayLeftOut: 0, repos: [REPO],
           projects: [{ repo: REPO, state: 'running', reason: null, loop: true, mode: control.mode, cap: control.cap, used,
             needs: blockedPrimary.map((c) => item(c.issue, { card: c.card })), belt: b.map((c) => item(c.issue, { card: c.card, name: c.name, part: c.part, step: c.step })), queue: queued().map((n) => item(n)), held, waiting: waits,
-            order: [], rules: ctl.rules, models: { builder: { model: control.model.model, effort: control.model.effort }, reviewer: { model: 'gpt-6.1-sol', effort: 'high' } },
+            order: [], rules: ctl.rules, models: { builder: { model: control.model.model, effort: control.model.effort }, reviewer: { model: 'gpt-6.2-sol', effort: 'high' } },
             landedToday, todayUsd: today }],
           foremen: [{ projects: [REPO], held: true, session: 'claude-4a8f', waiter: { state: 'listening', pid: 41208, commit: 'b81d07a' }, watchers: [{ name: 'belt', state: 'up' }, { name: 'needs', state: 'up' }] }],
           foremenError: null } },

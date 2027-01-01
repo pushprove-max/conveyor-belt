@@ -27,10 +27,10 @@ got=$(sed -n 's/^## //p' "$R" | tr ' ' _ | grep -xF -f <(tr ' ' '\n' <<<"$want")
 [ "$(sed -n 's/^### //p' "$R" | grep -A1 -xF 'Set up' | sed -n 2p)" = 'The test map' ] || fail "the README's part after Set up is not The test map"
 grep -qF '](docs/configuration.md#the-test-map)' <(awk '/^##+ / { on = ($0 == "### The test map"); next } on' "$R") \
   || fail "the README's test map part does not link docs/configuration.md#the-test-map"
-# Bug (#638): the front page did not name the Tests page, one of the Board's main parts. The Tests part of All
-# features links it.
-grep -qF '](docs/board.md#tests-page)' <(awk '/^##+ / { on = ($0 == "### Tests"); next } on' "$R") \
-  || fail "the README's Tests part does not link docs/board.md#tests-page"
+# Bug (#638): the front page did not name the Tests page, one of the Board's main parts. All features, on the front
+# page, links it.
+grep -qF '](docs/board.md#tests-page)' <(awk '/^## / { on = ($0 == "## All features"); next } on' "$R") \
+  || fail "the README's All features part does not link docs/board.md#tests-page"
 ! grep -qw OWNER "$R" || fail "the README still says OWNER where the account name belongs"
 for s in 'judge' 'Declined' 'with no second run' '/conveyor-belt:foreman' 'setup --foreman' 'lane fast review' \
   'lane fast land' 'lane fast reset' 'Research lane**, read-only' '/conveyor-belt:review' '/conveyor-belt:away' \
