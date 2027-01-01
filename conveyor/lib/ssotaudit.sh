@@ -24,7 +24,4 @@ ssothandled() { ssotspec && ca_handled "$@"; }
 ssotparse() { ssotspec && ca_parse "$@"; }
 ssotmark() { ssotspec && ca_mark "$@"; }
 ssotbatchplan() { ssotspec && ca_batchplan "$@"; }
-ssotrestore() { ssotspec && ca_restore "$@"; }
 ssotland() { ssotspec && ca_land "$@"; }
-ssotverifyone() { ssotspec && ca_verifyone "$@"; }
-ssotverify() { ssotspec && ca_verify "$@"; }

@@ -20,7 +20,6 @@ from .jqv import (
     group_by,
     isnum,
     iso_epoch,
-    jcmp,
     jround,
     jtype,
     r4,
@@ -964,11 +963,6 @@ def _panel_metrics(records, cerr, lim, at_iso):
             "compare": {"projects": [_metrics_project(r) for r in records], "machine": _metrics_machine(records)},
         },
     }
-
-
-def _truth_cmp(a, b):
-    """Compare two values in jq order (helper re-exported for tests/siblings)."""
-    return jcmp(a, b)
 
 
 def build_history_panels(conv, lim, at_iso):

@@ -712,27 +712,3 @@ spafter() { # <plan, with afterOf>
   done < <(jq -r '.afterOf.runs[]? | "\(.sha)\t\(.run | tojson)"' <<<"$1")
   jq -c 'del(.afterOf)' <<<"$1"
 }
-
-# The snapshot's tests.suiteNow (lib/snapshot.sh): what the Suite speed box shows of this machine now, with or before
-# any plan, as tools/suiteaudit.py reads it for one: {run: the newest full-suite run that ran every file ($SUITERUNS,
-# SPTIMED: {time, wall, yieldSec, cpu, files}; null with none) on or after the test history's start (histstart()), cores: the machine's cores (p_ncpu) less those the host file keeps
-# for the user (slot_reserved(), lib/slots.sh), the CPU budget of a target; accelerators: {testTmpfs: the host file's
-# value ("auto" when unset), on when testtmpfs() (lib/testtmpfs.sh) gives a test run a folder other than /tmp;
-# test.poolCommand, on when it is a command; test.cache, on when it is manifest}, each {value, on}}. A value that
-# cannot be read (no such function in this shell, a pack or host file that does not read) is null, its on null.
-spnow() {
-  local n c=null k=() tv=null on=null d pc='' cm='' pk=false
-  if [ "$(type -t slot_reserved)" = function ] && n=$(p_ncpu) && [[ $n =~ ^[1-9][0-9]*$ ]]; then
-    mapfile -t k < <(slot_reserved "$n" 2>/dev/null | grep -E '^[0-9]+$'); c=$((n - ${#k[@]}))
-  fi
-  if [ ! -e "$HOST" ]; then tv='"auto"'; else tv=$(jq -c 'objects | .testTmpfs | if . == null then "auto" else . end' "$HOST" 2>/dev/null) && [ -n "$tv" ] || tv=null; fi
-  if [ "$(type -t testtmpfs)" = function ] && [ "$tv" != null ]; then
-    if d=$(testtmpfs 2>/dev/null) && [ -n "$d" ] && [ "$d" != /tmp ]; then on=true; else on=false; fi
-  fi
-  ! packget test.poolCommand pc test.cache cm 2>/dev/null || pk=true
-  jq -cn --argjson c "$c" --argjson tv "$tv" --argjson on "$on" --argjson pk "$pk" --arg pc "$pc" --arg cm "$cm" --arg hs "$(histstart)" \
-    --slurpfile su <(jq -cR 'fromjson? | objects' "${SUITERUNS:-/nonexistent}" 2>/dev/null) "$HISTFROM$SPTIMED"'{run: ($su | map(fromstart($hs)) | suitetimed), cores: $c, accelerators: {
-    testTmpfs: {value: $tv, on: $on},
-    "test.poolCommand": (if $pk then {value: (if $pc == "" then null else $pc end), on: ($pc | test("\\S"))} else {value: null, on: null} end),
-    "test.cache": (if $pk then {value: (if $cm == "" then "off" else $cm end), on: ($cm == "manifest")} else {value: null, on: null} end)}}'
-}

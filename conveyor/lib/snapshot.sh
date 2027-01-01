@@ -347,10 +347,10 @@
 #   TAMAX; each null in a shell that has not sourced its file).
 # tests: each test file's figures, the test settings of the pack and the totals of the card test steps
 #   (lib/testfiles.sh testspart() says what it holds), settings.survey, the test-speed survey's setting, last
-#   filing and next date (lib/survey.sh surveystate()), and suitePlan, the newest suite plan that ended done, its
+#   filing and next date (pylib/snapshot/suite.py surveystate()), and suitePlan, the newest suite plan that ended done, its
 #   toggles, cards, the accelerators' status, its filed cards, the newest timed full-suite run at its start, when its
 #   filed cards landed (lib/suiteplan.sh spsnap()), and suiteNow, the newest timed full-suite run, this machine's cores and accelerators now
-#   (lib/suiteplan.sh spnow()), and patternScan, the pattern scan running now (else the first queued one), the
+#   (pylib/snapshot/suite.py spnow()), and patternScan, the pattern scan running now (else the first queued one), the
 #   newest that ended done, the patterns store and its watermark, the commits since it and the counts of the landed
 #   patterns (lib/patternscan.sh pssnap()), and nightlyOff, NIGHTLYOFF (lib/control.sh) while the pack names test.main
 #   and the rule nightly is off, else left out, and releaseTier, with test.cardSpine set, {files, lastWhole, staleDays}

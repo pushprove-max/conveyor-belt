@@ -1,10 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's tests.settings.survey, tests.suitePlan, tests.suiteNow (plus Python-only trend and comparison),
-tests.patternScan and bench made in
-Python (pylib/snapshot/suite.py, bench.py), against the values the bash snapshot gave on the same state folder
-(surveystate(), lib/survey.sh; spsnap() and spnow(), lib/suiteplan.sh; pssnap(), lib/patternscan.sh;
-the bench part of the bash snapshot() with swe_versionsnow(), bench/swe.sh): each field
-the same JSON text, number for number and key for key. Run by conveyor/unit/unit.sh when a module named below changes, or from the
+"""Check tests.settings.survey (surveystate()), tests.suiteNow (spnow()), tests.suitePlan and tests.patternScan
+in pylib/snapshot/suite.py and bench in bench.py. Compare shared fields with the JSON the bash snapshot gave
+on the same state folder, number for number and key for key. Also check trend and comparison.
+Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_suite.py."""
 # unit: conveyor/pylib/snapshot/suite.py
 # unit: conveyor/pylib/snapshot/bench.py

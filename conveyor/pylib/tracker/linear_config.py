@@ -17,7 +17,6 @@ from .pairing import parse_paired_forge_url, resolve_paired_forge
 DEFAULT_LINEAR_HOST = "api.linear.app"
 DEFAULT_TIMEOUT = 30
 PAGE_SIZE = 100
-DEFAULT_LABEL_COLOR = "#6b7280"
 
 OPEN_STATE_TYPES = frozenset({"triage", "backlog", "unstarted", "started"})
 CLOSED_STATE_TYPES = frozenset({"completed", "canceled"})
