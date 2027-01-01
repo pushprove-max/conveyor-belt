@@ -401,10 +401,12 @@ shows the host name, **remote** or **local**.
 - Hover over a link to see its destination and line number in a tooltip. Click a file path such as `reports/a.md` or
   `src/a.ts:42` to open the file in a page panel inside the pane, under the Board menu bar. A relative path starts in
   the current folder of the session's tmux pane. `~/` starts in your home folder on the session's machine. The path
-  must have a slash and a file extension, with no spaces. When a path ends with `:12`, `:12-20`, `#L12`, or `(12,5)`,
-  the Board passes `line=12` and `#L12` to the session file route. For UTF-8 text files, that route serves a
-  sandboxed, line-numbered HTML view that highlights and scrolls to that line. Without `line`, the route serves raw
-  plain text. HTML, HTM and SVG files stay in their sandbox and cannot read the Board's login cookies.
+  must have a slash and a file extension, with no spaces. A path can end with `:12`, `:12-20`, `#L12`, `#L12-L20`,
+  `#L12-20` or `(12,5)`. Each form passes `line=12` and `#L12` to the session file route. A `file://` link with
+  `#L12`, `#L12-L20` or `#L12-20` does the same. With `line`, the Board shows numbered lines of UTF-8 source
+  and scrolls to the highlighted line. It escapes HTML, HTM and SVG tags so you can read them. Without `line`,
+  the Board shows plain text as is and renders HTML, HTM and SVG mockups in a sandbox. Files in the sandbox
+  cannot read the Board's login cookies.
 - The page panel has **Close** on the left, the file name or site in the middle, and **New tab ↗** on the right. Select
   **Close** or press `Escape` to go back to the same session, scroll position and typed text while the session stays
   connected. A second link tapped inside that page opens in the panel; a link the page itself opens in a new tab does

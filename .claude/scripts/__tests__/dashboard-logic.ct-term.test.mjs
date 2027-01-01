@@ -860,7 +860,17 @@ test('OSC 8 file:// links open through /api/terms/<id>/file for empty, localhost
       },
     ]);
 
+    // Dropped line fragments opened the mockup. Invalid lines must not send a bad query.
+    const base = '/api/terms/ct-abc123/file?path=%2Ftmp%2Fterminal.html';
     env.openCalls.length = 0;
+    for (const hash of ['#L178', '#L178-L179', '#L178-179']) {
+      oscActivate({}, 'file:///tmp/terminal.html' + hash);
+      assert.equal(env.openCalls.pop().url, base + '&line=178#L178', hash);
+    }
+    for (const hash of ['#top', '#L0', '#L99999999', '#L178-L99999999']) {
+      oscActivate({}, 'file:///tmp/terminal.html' + hash);
+      assert.equal(env.openCalls.pop().url, base, hash);
+    }
     for (const bad of [
       'file://other-host/etc/passwd',
       'file:///tmp/bad%00name.html',
@@ -3749,6 +3759,10 @@ test('CT_TERM_LINKS.filePaths extracts positive line numbers from all supported 
   assert.deepEqual(pick('.claude/dashboard/terminal.js:42'), [{ filePath: '.claude/dashboard/terminal.js', line: 42 }]);
   assert.deepEqual(pick('/x/a.ts:12-20'), [{ filePath: '/x/a.ts', line: 12 }]);
   assert.deepEqual(pick('../notes/a.md#L15'), [{ filePath: '../notes/a.md', line: 15 }]);
+  // A range used to prevent the path from matching at all.
+  for (const suffix of ['#L178-L179', '#L178-179']) {
+    assert.deepEqual(pick('path/terminal.html' + suffix), [{ filePath: 'path/terminal.html', line: 178 }]);
+  }
   assert.deepEqual(pick('src/a.ts(7,3)'), [{ filePath: 'src/a.ts', line: 7 }]);
   assert.deepEqual(pick('src/a.ts:0'), [{ filePath: 'src/a.ts', line: null }]);
   assert.deepEqual(pick('reports/a.md'), [{ filePath: 'reports/a.md', line: null }]);

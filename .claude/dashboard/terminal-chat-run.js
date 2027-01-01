@@ -695,7 +695,8 @@
     return matchesLocalExt(raw, PDF_EXT_RE);
   }
 
-  function mediaKindForPath(raw) {
+  function mediaKindForPath(raw, line) {
+    if (line && matchesLocalExt(raw, /\.svg$/i)) return null;
     if (isImagePath(raw)) return 'image';
     if (isVideoPath(raw)) return 'video';
     if (isAudioPath(raw)) return 'audio';

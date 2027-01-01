@@ -3926,8 +3926,15 @@ test('Markdown file:// links render label through terminal file route without sh
     assert.equal(pdfCard.querySelector('a.chat-media-open').getAttribute('href'), '/api/terms/ct-file/file?path=%2Ftmp%2Fspec.pdf');
     assert.equal(stream.textContent.includes('file://'), false, 'visible text must not contain raw file:// address');
 
-    // Host check: matching sessionHost links; different host stays plain text.
     const md = w.DASH_TERM_CHAT_MD;
+    // An image card drops the line from SVG source links in prose and inline code.
+    const source = md.renderMarkdown(doc, 'src/a.svg#L2-L3 and `src/b.svg#L4`', { sessionId: 'ct-file' });
+    assert.deepEqual([...source.querySelectorAll('a.chat-file-link')].map(a => a.getAttribute('href')), [
+      '/api/terms/ct-file/file?path=src%2Fa.svg&line=2#L2',
+      '/api/terms/ct-file/file?path=src%2Fb.svg&line=4#L4',
+    ]);
+
+    // Host check: matching sessionHost links; different host stays plain text.
     const okHost = md.renderMarkdown(doc, '[notes.txt](file://my-host.local/tmp/notes.txt)', { sessionId: 'ct-file', sessionHost: 'my-host.local' });
     const okLink = okHost.querySelector('a.chat-file-link[data-file-link="1"]');
     assert.ok(okLink);
