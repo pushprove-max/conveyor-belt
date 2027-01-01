@@ -2,7 +2,7 @@
 """The Release panel's parts and the other parts read beside the records: the whole-suite runs (suites(), suiteprog(),
 fulldead(), lib/fulltest.sh), main as the release sees it (releasemain(), kept in STATE.release, with reldrafts()),
 the drift watch (driftof(), bench/drift.sh, kept in STATE.drift), the pack's check run (checkrun(), checkok(),
-checkshow()), the main-red entries queued (redqueued(), lib/cardlanes.sh) and the release bodies (relbodies())."""
+checkshow()), the main-red entries queued (redqueued()) and the release bodies (relbodies())."""
 import contextlib
 import fcntl
 import glob

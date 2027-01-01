@@ -181,10 +181,10 @@
 #   commit on main since the card's time and that main still lists: {file, commit, date} (fufiles(), pylib/snapshot/parts.py, the 50 oldest
 #   held follow-ups a build)}. null when their record is missing or cannot be
 #   read. Given with or without the open issues.
-#   red: the main-red fix cards the pick would start ahead of the queue (redqueued(), lib/cardlanes.sh), each {title,
+#   red: the main-red fix cards the pick would start ahead of the queue (redqueued(), pylib/snapshot/release.py), each {title,
 #   sha: main's commit}, oldest first, so the Rules tab's lanes can show where each would start; [] for none.
 #   unserved: each kind of the queued issues (order), cards (cards, less the held and those a rule skips) and main-red
-#   fixes (red, kind red) that no lane takes, while laneLend is off (unserved(), lib/cardlanes.sh), as {kind, count,
+#   fixes (red, kind red) that no lane takes, while laneLend is off (unserved(), pylib/snapshot/snapbelt.py), as {kind, count,
 #   cards: the issue numbers, card ids and main-red commits}; [] when every queued kind has a lane, or the control record does not read.
 # open: every open issue and where it is (issues: each with its labels and lead, the first paragraph of its body,
 #   for the Board's Start plan: snapopen.lead()), below at open; umbrellas: each open parent

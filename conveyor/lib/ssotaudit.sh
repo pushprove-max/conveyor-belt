@@ -21,7 +21,4 @@ ssotmerge() { ssotspec && ca_merge "$@"; }
 ssotwaves() { ssotspec && ca_waves "$@"; }
 ssotrun() { ssotspec && ca_run "$@"; }
 ssothandled() { ssotspec && ca_handled "$@"; }
-ssotparse() { ssotspec && ca_parse "$@"; }
-ssotmark() { ssotspec && ca_mark "$@"; }
-ssotbatchplan() { ssotspec && ca_batchplan "$@"; }
 ssotland() { ssotspec && ca_land "$@"; }

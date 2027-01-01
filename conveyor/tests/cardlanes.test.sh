@@ -298,12 +298,13 @@ t_lanesred() {
 # takes, after its commit was pushed by hand, while redpick() drops that entry and starts no card. Commit a is on
 # origin, b is not: only b's push block is queued.
 t_lanesredpushed() {
-  local a b
+  local a b out
   setup '[]'; : > "$ST/cards.jsonl"
   a=$(git -C "$R" rev-parse HEAD) && git -C "$R" commit -q --allow-empty -m b && b=$(git -C "$R" rev-parse HEAD) || fail "commit b could not be made"
   jq -cn --arg a "$a" --arg b "$b" '{reds: [{sha: $a, cases: [], push: {check: "typecheck", card: "c1", issue: 1}}, {sha: $b, cases: [], push: {check: "typecheck", card: "c2", issue: 2}}]}' > "$ST/mainred.json"
-  fx_in 'cd "$R" && redqueued | jq -c "map(.sha)"'
-  [ "$(cat "$T/$CASE/run.out")" = "[\"$b\"]" ] || fail "redqueued with push blocks at $a (on origin) and $b (not pushed): $(cat "$T/$CASE/run.out")"
+  out=$(loop snapshot --fresh) || fail "no snapshot"
+  [ "$(jq -c '.queue.red | map(.sha)' <<<"$out")" = "[\"$b\"]" ] \
+    || fail "queue.red with push blocks at $a (on origin) and $b (not pushed): $(jq -c '.queue.red' <<<"$out")"
 }
 
 # An urgent issue borrowed the test lane even though a test fix was queued.
@@ -429,18 +430,6 @@ t_lanesunserved() {
   grep -qxF 'no lane takes test cards: 2 queued (Rules, Lanes)' <<<"$out" && [ "$(grep -cF 'no lane takes test cards' <<<"$out")" = 1 ] \
     && ! grep -qF 'no lane takes followup' <<<"$out" \
     || fail "foreman status (watch-conveyor.sh --status on a snapshot with queue.unserved $want) does not print the test kind's line once and alone: $out"
-}
-# Bug it catches: lanesunserved() named a kind an open lane takes, or the lanes past the record's list (open, at the
-# default cap), or a record that does not read named nothing and said nothing.
-t_lanesunfn() {
-  eval "$(grep '^LANE' "$SRC/lib/control.sh")"; . "$SRC/lib/cardlanes.sh"
-  local CAP0=6 got q='[{"id":"c1","kind":"test"},{"id":"c2","kind":"test"},{"id":3,"kind":"issue"}]'
-  got=$(lanesunserved '{"cap":2,"lanes":[["issue"],["followup"]]}' "$q")
-  [ "$got" = $'test\t2' ] || fail "lanesunserved on lanes issue and followup, queue $q: '$got', not 'test<TAB>2'"
-  got=$(lanesunserved '{"cap":2,"lanes":[["issue"],[]]}' "$q")$(lanesunserved '{"lanes":[["issue"],["issue"]]}' "$q")
-  [ -z "$got" ] || fail "lanesunserved with an open lane (Card 2, or Cards 3 to 6 past the list at the default cap), queue $q: '$got', not nothing"
-  got=$(lanesunserved '{"lanes":' "$q" 2>&1)
-  [ "$got" = 'lanesunserved: the control record does not read: no kind is named unserved' ] || fail "lanesunserved on the record '{\"lanes\":', queue $q: '$got'"
 }
 # #1890 D2. Bug it catches: a kind no lane names was called stuck while laneLend lets a free lane start it.
 t_lanesunlend() {

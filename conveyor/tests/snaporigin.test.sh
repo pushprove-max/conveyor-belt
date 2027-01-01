@@ -88,7 +88,7 @@ t_snapparts() {
 
 # Bug it catches (self-heals list): a `git push` by hand from main's checkout moves only origin's ref here
 # (refs/remotes/origin/main), which no input of the kept snapshot watched, so snapsame() kept it, redated, and
-# queue.red still listed a push fix whose commit origin then held (redqueued(), atorigin()) until SNAPIDLE passed.
+# queue.red still listed a push fix whose commit origin then held (release.redqueued()) until SNAPIDLE passed.
 t_snaporiginpush() {
   setup '[]'
   loop snapshot --fresh > /dev/null || fail "no snapshot"

@@ -63,7 +63,7 @@ All programs the suite started: 628,125 before, 562,064 after (10% fewer). Those
 - `owed`: the last landed line taken by bash, not `tail`.
 - `deps`: the exclude file read once, not one `grep` per linked path; its folder by bash, not `dirname`.
 - `watch`: `rm` of the card's stalled mark only when there is one.
-- `slot_used`, `slot_try`, `slot_pool`, `slot_cpus`: the slots and cores counted by bash loops, not `seq`, `tr` and `wc`.
+- `slot_used`, `slot_try`, `slot_pool`, `slot_cpuset`: the slots and cores counted by bash loops, not `seq`, `tr` and `wc`.
 
 ## Left as they are
 

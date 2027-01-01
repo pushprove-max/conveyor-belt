@@ -18,8 +18,7 @@ its jq there makes it. rec and old are the card records and the retried lines as
                           (health's walk)
   stopped(text, engine, trees)
                           the stopped processes (stopsince()'s lines), each with the stopped processes under it
-  cores(kept, n, why), testslots(used, n)
-                          health's cores and the snapshot's testSlots, of the slot pool (lib/slots.sh)"""
+  cores(kept, n, why)     health's cores from the slot pool (lib/slots.sh)"""
 import json
 import re
 import subprocess
@@ -500,8 +499,3 @@ def stopped(text, engine, trees):
 def cores(kept, n, why):
     """health's cores: the cores kept for the user, the pool's size on the cores left (None unread), why none can be kept."""
     return {"reserved": [int(x) for x in kept if x != ""], "slots": n, "unavailable": why or None}
-
-
-def testslots(used, n):
-    """testSlots: {used, of} of the slot pool; None when the pool was not read."""
-    return None if used is None or n is None else {"used": used, "of": n}

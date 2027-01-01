@@ -10,7 +10,7 @@ declare -F p_ncpu > /dev/null || . "${BASH_SOURCE[0]%/*}/portable.sh"
 # CONVEYOR_TEST_POOL, names another folder: a pool of the engine's own tests; slot_pool.) A test worker (the loop's test run of a card, one engine case) holds a slot while it runs: an flock on the slot's file, through a descriptor the worker and
 # everything it starts inherit, so the slot is held until the last process of the worker has ended, however each ends,
 # and comes back then (a process that closed the descriptor: slot_left, slot_watch). A worker with no slot waits; it does not
-# start. Slot k is the k-th core the machine lets a test use (slot_cpus), so no two slots are one core: a worker and
+# start. Slot k is the k-th core the machine lets a test use (slot_cpuset), so no two slots are one core: a worker and
 # what it starts are pinned to their slot's core (slot_mine; Linux, where taskset is), and a worker that cannot be
 # pinned there does not start. A test command that starts more processes than it holds slots runs them on its own core, never on another run's. Except for the Board pool of a parallel suite in .conveyor/test-full.sh (which holds no slot and runs on every usable core) and a parallel single-command test.full run (slot_suite, which holds one slot and may run on other slots' cores), slotted test runs never share a core, and a
 # case's own waits are not stretched by another card's suite (the owner, 2026-11-12: with ten cards each running
@@ -21,15 +21,11 @@ declare -F p_ncpu > /dev/null || . "${BASH_SOURCE[0]%/*}/portable.sh"
 # file beside the slot's, named after it) and takes a slot of the pool for each worker beside it, so a run always has
 # one worker going and never waits on the pool for it. A worker is itself a run for the runners it starts.
 
-# The cores the machine lets a test use, one a line, in order: asked of a process that first asks for every core, so
+# SLOT_CORES holds the cores the machine lets a test use, in order: asked of a process that first asks for every core, so
 # a runner pinned to its own slot's core still names them all, and a machine that keeps its tests to some of its cores
 # names only those. The cores kept for the user (slot_reserved) are left out, unless they are all the test may use.
 # Nothing where taskset is not (macOS): no worker is pinned there.
-slot_cpus() {
-  slot_cpuset; [ ${#SLOT_CORES[@]} = 0 ] || printf '%s\n' "${SLOT_CORES[@]}"
-}
-# Sets, in the calling shell, SLOT_CORES (the cores slot_cpus prints) and SLOT_KEPT (the cores kept for the user,
-# slot_reserved's), so a caller that needs both asks for the machine's cores and reads the host file once.
+# SLOT_KEPT holds the cores kept for the user, so callers can read both lists in one pass.
 slot_cpuset() {
   local l r x k a=() c=() n
   SLOT_CORES=(); SLOT_KEPT=()
@@ -45,7 +41,7 @@ slot_cpuset() {
 }
 
 # The cores kept for the user (the host file's reserveCores; docs/configuration.md, Cores kept for you), one a line:
-# no test slot is on one (slot_cpus), and no card session or test run may run on one (slot_keepwords), so the
+# no test slot is on one (slot_cpuset), and no card session or test run may run on one (slot_keepwords), so the
 # user's terminal and apps always have free cores. A number keeps that many of the machine's highest-numbered cores; a
 # list of core numbers keeps those. One core is always left for card work: a number of every core keeps all but
 # core 0, and a list that names every core keeps all but its lowest. None where taskset is not (slot_reserve_why).
@@ -79,7 +75,7 @@ slot_reserve_why() {
   esac
 }
 
-# Sets SLOT_DIR (the pool's folder), SLOT_N (its size), SLOT_CPUS (the cores of its slots: slot_cpus) and, inside a
+# Sets SLOT_DIR (the pool's folder), SLOT_N (its size), SLOT_CPUS (the cores of its slots: slot_cpuset) and, inside a
 # run that holds a slot, SLOT_HOME (the descriptor that holds it), SLOT_HOME_K (the slot's number) and SLOT_TURN (the turns already
 # taken on it, above this runner); SLOT_HOME is empty outside one. SLOT_ONE is CONVEYOR_TEST_ONESLOT, read here (slot_take).
 # Where the host file names no testSlotsDir, CONVEYOR_TEST_POOL (<size>:<folder>) names the pool instead: the engine's
@@ -93,7 +89,7 @@ slot_pool() {
     ((.testSlots | numbers | floor | select(. >= 1) | tostring) // ""), "\u0000"' "$host" 2>/dev/null)
   SLOT_DIR=${h[0]:-}; [ -n "$SLOT_DIR" ] \
     || if [[ ${CONVEYOR_TEST_POOL:-} =~ ^([1-9][0-9]{0,5}):(/.*)$ ]]; then p=${BASH_REMATCH[1]} SLOT_DIR=${BASH_REMATCH[2]}; else SLOT_DIR=/tmp/conveyor-test-slots; fi
-  # The cores, each followed by a space, read with no program but slot_cpus's own (#532).
+  # The cores, each followed by a space, read with no program but slot_cpuset's own (#532).
   slot_cpuset; c=("${SLOT_CORES[@]}"); SLOT_CPUS=''; n=${#c[@]}; [ "$n" = 0 ] || printf -v SLOT_CPUS '%s ' "${c[@]}"; [ "$n" -ge 1 ] || n=$(p_ncpu)
   # A pool larger than the cores would put two slots on one core: it is the cores.
   SLOT_N=${p:-${h[1]:-}} && [ -n "$SLOT_N" ] && [ "$SLOT_N" -le "$n" ] || SLOT_N=$n

@@ -940,7 +940,6 @@ for pct in '' '' 80 80 '' ''; do state "$1" "$pct" ''; done"""
             h = hostcli.Host(f, c)
             h.catalog = enc({"claude": ["claude-a"]})
             hostcli.records.append(d, "limit", enc({"time": hostcli.todate(NOW), "pct": 90}))
-            self.assertEqual(hostcli.lastread(f, "")["pct"], 90)
             with self.subTest("subscription seats"):
                 self.assertEqual(hostcli.subaccts(h), [])
             with self.subTest("Board accounts"):

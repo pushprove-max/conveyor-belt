@@ -96,7 +96,7 @@ t_ssotproofgates() {
       || fail "missing skipped reason matching '$needle': $(jq -c .skipped "$ta/$id.json")"
   done
   ssot_bad_form_priv "$pid" "$pid_const" > "$badtxt"
-  fx_in '. "'"$SRC"'/lib/ssotaudit.sh" || exit 1; ssotparse "'"$badtxt"'" "$(cat "$TESTACTS/'"$id"'.json")"'
+  fx_in '. "'"$SRC"'/lib/codeaudit.sh" && ca_spec ssot-audit || exit 1; ca_parse "'"$badtxt"'" "$(cat "$TESTACTS/'"$id"'.json")"'
   [ "$RC" = 0 ] && jq -e '(.findings | length) == 0 and (.cards | length) == 0
     and any(.skipped[]; .why | contains("Done when")) and any(.skipped[]; .why | contains("email"))' "$T/$CASE/run.out" > /dev/null \
     || fail "issueform() or psprivate() did not reject bad cards (exit $RC): $(cat "$T/$CASE/run.out")"
@@ -261,11 +261,11 @@ t_ssotfiledheld() {
   wait_until "[ \"\$(tarec $id3 .state)\" = done ]" "cat '$ta/$id3.json' '$ta/$id3.err'" || fail "scan3 not done"
   [ ! -e "$STUB/ta-args" ] && jq -e '.modelSkipped == true' "$ta/$id3.json" > /dev/null \
     || fail "Filed finding was re-judged instead of skipped: $(cat "$ta/$id3.json")"
-  # ssotparse() must also drop a finding that became Filed while a judge was running.
-  fx_in '. "'"$SRC"'/lib/ssotaudit.sh" || exit 1; ssotparse "'"$STUB"'/ta-last" "$(cat "$TESTACTS/'"$id1"'.json")"'
+  # ca_parse() must also drop a finding that became Filed while a judge was running.
+  fx_in '. "'"$SRC"'/lib/codeaudit.sh" && ca_spec ssot-audit || exit 1; ca_parse "'"$STUB"'/ta-last" "$(cat "$TESTACTS/'"$id1"'.json")"'
   [ "$RC" = 0 ] && jq -e '(.findings | length) == 0 and (.cards | length) == 0
     and any(.skipped[]; .why | contains("already Filed"))' "$T/$CASE/run.out" > /dev/null \
-    || fail "ssotparse kept already-Filed finding (exit $RC): $(cat "$T/$CASE/run.out")"
+    || fail "ca_parse kept already-Filed finding (exit $RC): $(cat "$T/$CASE/run.out")"
   # Filing id2 must be refused while the finding is Filed, Landed or Verified, never adding a second issue.
   out=$(loop ssot-audit file "$id2" 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"already Filed"* ]] || fail "file id2 did not refuse Filed finding (exit $rc): $out"

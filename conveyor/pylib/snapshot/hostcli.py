@@ -2,7 +2,7 @@
 """The host's CLIs and the seats, as the snapshot reads them (lib/control.sh, lib/paths.sh): the host's report of the
 installed CLIs and their models (hostclis(), its due read and climodels()), the model catalogue in force
 (modelcatalog()), the seats (seat(), modelsettings(), inforce(), homes()), the Claude routes (routesnow()) and the
-accounts the guard reads with their last usage readings (guardaccts(), guardread(), reading(), lastread())."""
+accounts the guard reads with their last usage readings (guardaccts(), guardread(), reading())."""
 import json
 import os
 import re
@@ -592,11 +592,6 @@ def subaccts(h):
     return out
 
 
-def lastread(f, acct):
-    """lastread(): the account's last reading and five-hour availability, None when it has none LIMIT_OLD new."""
-    return guardlast(f, acct, "telemetry")
-
-
 def reset_time(reset):
     match = isinstance(reset, str) and re.fullmatch(r"([0-9-]{10}T[0-9:]{8})([.][0-9]+)?(?:Z|[+]00:00)", reset)
     if not match:
@@ -628,8 +623,6 @@ def guardlast(f, acct, mode="guard"):
         return None
     row = {"time": last["time"], "pct": pct if isnum(pct) else None, "fiveHourAvailable": isnum(five_pct)}
     stale = now - t > old
-    if mode == "telemetry":
-        return None if (stale or not isnum(pct)) else row
 
     def window(name, val, reset):
         if not isnum(val):

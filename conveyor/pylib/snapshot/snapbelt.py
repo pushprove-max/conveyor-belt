@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The belt and the queue as the snapshot gives them (the comments in lib/snapshot.sh; unserved,
-LANEUNSERVED in lib/cardlanes.sh)."""
+"""The belt and the queue as the snapshot gives them (see lib/snapshot.sh)."""
 import re
 
 from ..rowsview import START_STEP, latest_start
@@ -210,7 +209,8 @@ def lanekinds(c, cap0, mx):
 
 
 def unserved(c, cap0, mx, queued):
-    """unserved($c; $cap0; $max; $queued): each kind of the cards queued that no free lane takes."""
+    """Group queued card ids and counts by kind when no lane up to the cap takes that kind.
+    An open lane, including one past the record's list, takes every kind."""
     k = lanekinds(c, cap0, mx)
     if k == [] or any(y == [] for y in k):
         return []

@@ -28,6 +28,7 @@ watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 R = importlib.import_module("pylib.foreman.watch_record")
 idle = importlib.import_module("pylib.foreman.idle")
 ROOT = os.path.dirname(CODE)
+REVIVE_TRY = "the watchers ended while the session lives: starts them again from "
 
 # foremanOf(<the fields of a units-fetch.sh foreman row>, <session>) of hooks/sources.ts, printed as JSON: node -e
 # <this> <sources.ts> <the fields as JSON> <session>.
@@ -538,7 +539,7 @@ class StatusTail(unittest.TestCase):
         # down_since, read by `hooks/units-fetch.sh foreman` for Pulse) must both date it from the move.
         # The move line is written out as waiter.sh writes it, so the case reads the real text, not the view's own word.
         self.log("2026-12-06T14:37:00Z 41 started from /v/a", "2026-12-06T14:37:11Z 41 moves to the install b",
-                 "2026-12-06T14:37:41Z 42 " + common_wake.REVIVE_TRY + "/v/b (try 1 of 10)")
+                 "2026-12-06T14:37:41Z 42 " + REVIVE_TRY + "/v/b (try 1 of 10)")
         self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T14:37:11Z; last poll ended "
                          "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
         # Bugs caught (self-heals list): a new copy that ends before it starts its watchers (mktemp fails, waiter.sh)
@@ -552,7 +553,7 @@ class StatusTail(unittest.TestCase):
                  "2026-12-06T14:30:06Z 41 started from /v/b", "2026-12-06T14:37:11Z 41 moves to the install c",
                  "2026-12-06T14:37:12Z 43 a hook of the session found no waiter running: it starts one",
                  "2026-12-06T14:37:13Z 44 ended: no temporary file could be made",
-                 "2026-12-06T14:37:41Z 45 " + common_wake.REVIVE_TRY + "/v/c (try 1 of 10)")
+                 "2026-12-06T14:37:41Z 45 " + REVIVE_TRY + "/v/c (try 1 of 10)")
         self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T14:37:11Z; last poll ended "
                          "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
         # One CLI run, of the log above: lib.sh down_since is bash, and its one reader is units-fetch.sh's foreman line.
@@ -596,7 +597,7 @@ class StatusTail(unittest.TestCase):
         # The retry line after it, with no end line last, makes the read write an end line dated now: the time shown
         # must stay the first end of the outage, not move to that read.
         self.log("2026-12-06T14:37:00Z 41 started", "2026-12-06T14:37:11Z 41 ended: its hook was ended",
-                 "2026-12-06T14:37:41Z 42 " + common_wake.REVIVE_TRY + "/v/abc (try 1 of 10)")
+                 "2026-12-06T14:37:41Z 42 " + REVIVE_TRY + "/v/abc (try 1 of 10)")
         self.assertEqual(self.status(),
                          ["watcher: down since 2026-12-06T14:37:11Z; last poll ended 2026-12-06T14:37:11Z, took 2 s (alpha ok)",
                           "waiter: starting again"], f"status of {self.t}")

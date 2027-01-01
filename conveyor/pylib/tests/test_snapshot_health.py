@@ -100,7 +100,7 @@ EXPECT = {
         ',"since":"2026-10-26T07:33:20Z","own":{"pid":200,"since":"2026-10-26T07:35:00Z","pids":[200,201]}},"cB":{"pi'
         'd":300,"of":"card","since":"2026-10-26T07:36:40Z","pids":[300]}}}'),
     "cores": ('[{"reserved":[2,3],"slots":6,"unavailable":null},{"reserved":[],"slots":null,"unavailable":"taskset (util-li'
-        'nux) is not installed"},{"used":1,"of":4},null]'),
+        'nux) is not installed"}]'),
 }
 
 
@@ -275,10 +275,10 @@ class Health(unittest.TestCase):
         self.assertEqual(enc(health.stopped(STOPTEXT, "100", TREES)), EXPECT["stopped"])
         self.assertEqual(enc(health.stopped("", "", {})), '{"engine":null,"cards":{}}')
 
-    def test_cores_and_slots(self):
-        """cores and testSlots, read or not."""
-        self.assertEqual(enc([health.cores(["2", "3", ""], 6, ""), health.cores([], None, "taskset (util-linux) is not installed"),
-                              health.testslots(1, 4), health.testslots(None, None)]), EXPECT["cores"])
+    def test_cores(self):
+        """Core reservations and slot count for a read or unread pool."""
+        self.assertEqual(enc([health.cores(["2", "3", ""], 6, ""),
+                              health.cores([], None, "taskset (util-linux) is not installed")]), EXPECT["cores"])
 
     def test_no_program(self):
         """Every health builder runs in this process: one that starts a program (jq) fails here."""
@@ -289,7 +289,7 @@ class Health(unittest.TestCase):
             calls = [lambda: health.lineparts(REC, OLD, AHEAD, NOW, CTL, YES, LINTYES), lambda: health.pusherror(REC, OLD, AHEAD, RED, CTX),
                      lambda: health.landingpr(REC, LP), lambda: health.landingmerged(REC, LM),
                      lambda: health.withnames([{"card": "cE"}], health.names(REC, OLD)), lambda: health.stopped(STOPTEXT, "100", TREES),
-                     lambda: health.cores(["2"], 6, ""), lambda: health.testslots(1, 4)]
+                     lambda: health.cores(["2"], 6, "")]
             got = [f() for f in calls]
         self.assertTrue(all(x is not None for x in got), got)
 

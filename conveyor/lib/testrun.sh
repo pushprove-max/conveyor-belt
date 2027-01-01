@@ -887,7 +887,7 @@ nopass() { # <worktree> <the run's record>
 # One run of the command <cmd> in the worktree, on the slot tests() holds. The report file an earlier run wrote
 # (<worktree>.report, reportask()) goes first: a runner that adds to it (tools/mochatimes.cjs) would otherwise give the
 # run again the first run's times too. It runs on its slot's core (slot_mine, or the home slot's that the runner
-# has; slot_suite() for a parallel single-command test.full run), which is never a core kept for the user (slot_cpus): slot_keepwords's taskset of the cores left would undo
+# has; slot_suite() for a parallel single-command test.full run), which is never a core kept for the user (slot_cpuset): slot_keepwords's taskset of the cores left would undo
 # that pin, so it is put before the run only when no slot has a core to pin to.
 # CONVEYOR_TEST_TIME is the path of tools/testtime.sh, for a test command the Board's Record CPU time wrapped in it
 # (cpuplan(), lib/testfiles.sh). CONVEYOR_LOAD_FACTOR is the machine's load factor as the run starts (loadfactor()),

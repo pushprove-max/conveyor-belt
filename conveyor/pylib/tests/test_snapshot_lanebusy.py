@@ -30,6 +30,11 @@ def busy(ctl=CTL, queued=QUEUED, cs=None, gone=(), cap0=6, mx=100):
 
 
 class LaneBusy(unittest.TestCase):
+    def test_open_lane_keeps_followups_out_of_unserved(self):
+        for ctl in ({"cap": 2, "lanes": [["issue"], []]}, {"lanes": [["issue"], ["issue"]]}):
+            with self.subTest(control=ctl):
+                self.assertEqual(snapbelt.unserved(ctl, 6, 100, QUEUED), [])
+
     # Bug it catches: 5 follow-ups waited for Card 1 to Card 4 to end while Card 5 to Card 8 sat free, and the snapshot
     # gave no reason, so a Foreman reported the project's own lane setting as a plugin fault. The queued issue (#7),
     # which a free lane takes, is not named.
