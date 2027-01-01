@@ -1217,9 +1217,9 @@ again.
 Use **SSOT Drift** to compare copies with their source, **Silent Fallbacks** to find hidden failures
 and **Guard Conflicts** to find guards that block features or contradict other guards.
 Each wave sends the judge up to 40 groups and 128 KiB of evidence.
-SSOT Drift, Silent Fallbacks, Guard Conflicts, Dead Code, Contract Drift, Concurrency, Resource Leaks
+SSOT Drift, Silent Fallbacks, Guard Conflicts, Dead Code, Contract Drift, Security, Concurrency, Resource Leaks
 and Performance keep sending waves until they cover the scanner's list or reach a stop.
-Security still runs one window of waves. Commit Patterns has its own runner.
+Commit Patterns has its own runner.
 The waves share one time limit. Set `tunables.testActionTimeout` in the project pack to change it
 for all test actions. The default is 900 seconds.
 

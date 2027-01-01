@@ -136,7 +136,7 @@ def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=ssotaudi
     text = ssotaudit.scan_repo(
         repo, sha_ref, project, area, max_groups, max_bytes,
         exclude_ids=exclude_ids, batches_dir=batches_dir, max_batches=max_batches,
-        fingerprints=fingerprints, scanner=scan_candidates, single_window=True,
+        fingerprints=fingerprints, scanner=scan_candidates,
     )
     doc = json.loads(text)
     doc['direct'] = _LAST_DIRECT['direct']

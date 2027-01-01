@@ -123,8 +123,7 @@ def scan_candidates(root, sha, project=None, area=None, exclude_ids=None, finger
 
 
 def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROUPS, max_bytes=MAX_BYTES,
-              exclude_ids=None, batches_dir=None, max_batches=MAX_BATCHES, fingerprints=None, scanner=scan_candidates,
-              single_window=False):
+              exclude_ids=None, batches_dir=None, max_batches=MAX_BATCHES, fingerprints=None, scanner=scan_candidates):
     """Run the selected audit at pinned SHA and return compact JSON."""
     root = ca.git(repo, 'rev-parse', '--show-toplevel')
     sha = ca.revision(root, sha_ref, '--sha')
@@ -141,7 +140,7 @@ def scan_repo(repo, sha_ref='HEAD', project=None, area=None, max_groups=MAX_GROU
     }
     if batches_dir is not None:
         return partition_batches(doc, actionable, total, handled_groups, max_groups, max_bytes, max_batches,
-                                 batches_dir, single_window=single_window)
+                                 batches_dir)
     return cap_dossier(doc, actionable, max_groups, max_bytes, total=total, handled_groups=handled_groups)
 
 

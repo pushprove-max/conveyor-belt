@@ -578,7 +578,7 @@ ca_run() { # <the record> <worktree>
   jq -r '.profile.warning // empty | "Warning: \(.)."' <<<"$r" > "$f.txt"
   mkdir -p "$sdir" || { ca_finish "$r" "$f" failed "the $CA_LABEL folder $sdir could not be made" '{}'; taqueue; return 0; }
   facts=$sdir/$id.facts
-  if [ "$CA_ACT" != security-audit ] && ! ca_begin; then
+  if ! ca_begin; then
     ca_finish "$r" "$f" failed "Cannot lock this $CA_LABEL audit. Check for a running audit of the same commit and area." '{}'
     taqueue; return 0
   fi
@@ -614,7 +614,7 @@ ca_run() { # <the record> <worktree>
   mapfile -t bfiles < <(jq -r '.batchFiles[]' "$sdir/$id.facts")
   bcount=${#bfiles[@]}
   r=$(jq -c --argjson n "$bcount" '.batches=$n' <<<"$r")
-  if [ -n "$ca_scope" ] && ! ca_resume; then
+  if ! ca_resume; then
     ca_finish "$r" "$f" failed "Cannot read or save $CA_LABEL audit progress for $id. Check $facts and $TESTACTS/$CA_STORE." '{}'
     taqueue; return 0
   fi

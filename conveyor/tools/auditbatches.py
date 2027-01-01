@@ -18,9 +18,8 @@ def _distinct_pair_ids(candidates):
     })
 
 
-def partition_batches(doc, actionable, total, handled_groups, max_groups, max_bytes, max_batches, batches_dir,
-                      *, single_window=False):
-    """Flush a window at a time. Security retains its single window."""
+def partition_batches(doc, actionable, total, handled_groups, max_groups, max_bytes, max_batches, batches_dir):
+    """Cover every actionable group, flushing a window of max_batches files at a time."""
     base = {**doc, 'candidateGroupsTotal': total, 'handledGroups': handled_groups,
             'truncated': False, 'truncationReason': None,
             'limits': {'maxGroups': max_groups, 'maxBytes': max_bytes}}
@@ -52,7 +51,6 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
 
     if len(render([]).encode()) > max_bytes:
         raise ValueError(f'dossier header exceeds --max-bytes ({max_bytes}) with 0 candidates')
-    capped = False
     for index, candidate in enumerate(actionable):
         ids = candidate['pairIds']
         if not ids:
@@ -63,33 +61,26 @@ def partition_batches(doc, actionable, total, handled_groups, max_groups, max_by
             item = parts.pop()
             if batch and (len(batch) == max_groups or len(render(batch + [item]).encode()) > max_bytes):
                 emit()
-            if single_window and len(files) == max_batches:
-                capped = True
-                break
             if not batch and len(render([item]).encode()) > max_bytes:
                 # Only split the requested IDs. Every part keeps all the original proof locations.
                 pairs = item['pairIds']
                 mid = len(pairs) // 2
-                if mid and not single_window:
+                if mid:
                     parts.extend([dict(item, pairIds=pairs[mid:]), dict(item, pairIds=pairs[:mid])])
                 else:
                     unresolved.extend(pairs)
                 continue
             batch.append(item)
             included.add(index)
-        if capped:
-            break
         groups.append(ids)
     if batch:
         emit()
     flush()
-    reason = ('max_batches_and_max_bytes' if capped and unresolved else 'max_batches' if capped
-              else 'max_bytes' if unresolved else 'quota' if len(included) < total - handled_groups else None)
+    reason = 'max_bytes' if unresolved else 'quota' if len(included) < total - handled_groups else None
     manifest = {**base, 'includedGroups': len(included), 'batchFiles': files, 'batchCount': len(files),
                 'expectedPairs': len({pid for group in groups for pid in group} - set(unresolved)),
                 'truncated': bool(reason), 'truncationReason': reason,
-                'limits': {**base['limits'], 'maxBatches': max_batches}}
+                'limits': {**base['limits'], 'maxBatches': max_batches},
+                'requiredGroups': groups, 'evidenceDigest': digest.hexdigest(), 'oversizedPairs': unresolved}
     manifest.pop('candidates', None)
-    if not single_window:
-        manifest.update(requiredGroups=groups, evidenceDigest=digest.hexdigest(), oversizedPairs=unresolved)
     return _serialize(manifest)

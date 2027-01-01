@@ -138,18 +138,16 @@ ca_save_incremental() { # <record> <wave res> <merged> <cov> <extra unjudged jso
     state=failed; why="the results of $CA_LABEL audit wave $wn could not be prepared: $(cat "$werr" 2>/dev/null)"; rm -f "$werr"; return 1
   }
   rm -f "$werr"
-  if [ -n "${ca_scope:-}" ]; then
-    ca_progress "$m" || { state=failed; why="Cannot count decisions for wave $wn."; return 1; }
-    if [ "$adv" = 1 ] && ! jq -e '.remainingGroups == 0 and .remainingPairs == 0' <<<"$cov" >/dev/null; then
-      adv=0; ever_held=1
-    fi
+  ca_progress "$m" || { state=failed; why="Cannot count decisions for wave $wn."; return 1; }
+  if [ "$adv" = 1 ] && ! jq -e '.remainingGroups == 0 and .remainingPairs == 0' <<<"$cov" >/dev/null; then
+    adv=0; ever_held=1
   fi
   ca_store "$r" "$wsave" "$cov" "$adv"; src=$?
   if [ "$src" = 3 ]; then state=stopped; return 3
   elif [ "$src" != 0 ]; then
     state=failed; why="the findings of $CA_LABEL audit wave $wn could not be kept in $TESTACTS/$CA_STORE"; return 1
   fi
-  if [ -n "${ca_scope:-}" ] && [ "$adv" = 0 ]; then
+  if [ "$adv" = 0 ]; then
     ca_publish || { state=failed; why="Cannot publish progress for wave $wn."; return 1; }
   fi
   return 0
@@ -243,18 +241,15 @@ ca_split_rescue() { # <record> <wt> <cov> <bdir> <bpath> <wave i> <bcount> <pend
 # incrementally. Only a clean final wave with zero unjudged items across all waves may advance the watermark.
 ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file>...
   local r=$1 wt=$2 cov=$3 bdir=$4; shift 4
-  local id sha area cli model effort f lim=$TESTACTION_TIMEOUT t0=$EPOCHSECONDS state='done' why=null rem i=0 bcount=$# how
-  local bf bpath dpath wtxt wev next_merged merged='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}' hv='{}' me=$BASHPID ssotwh=true
+  local id sha area cli model effort f lim=$TESTACTION_TIMEOUT t0 state='done' why=null rem i=0 bcount=$# how
+  local bf bpath dpath wtxt wev next_merged merged=$ca_checkpoint hv='{}' me=$BASHPID ssotwh=true
   local chain_cli=() chain_model=() chain_effort=() nmodels=0 start_mi=0 mi mcli mmodel meffort mspec
   local ever_held=0 total_decisions=0 last_cause='' last_err='' all_refused=1 pend_pids pend_n wave_u='[]' hdr wave_start=0
   local try_rc=0 try_cause='' try_wres='' try_err='' try_dec=0 try_unjudged='[]' adv=0 has_sk=0 k_found=0 trunc=false empty_wres='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}'
   jqget "$r" id id action how commit sha area area cli cli model model effort effort || { tadrop "$wt"; return 1; }
   f=$TESTACTS/$id
-  if [ -n "${ca_scope:-}" ]; then
-    t0=$((ca_deadline - lim))
-    merged=$ca_checkpoint
-    total_decisions=$(ca_decisions_count "$merged")
-  fi
+  t0=$((ca_deadline - lim))
+  total_decisions=$(ca_decisions_count "$merged")
   [ "$(jq -r '(.skeptic | type) == "object"' <<<"$r" 2>/dev/null)" != true ] || has_sk=1
   trunc=$(jq -r '.truncated == true' <<<"$cov" 2>/dev/null) || trunc=true
   [ "$trunc" != true ] || ever_held=1
@@ -274,7 +269,7 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
       || { state=failed; why="the record of the $CA_LABEL audit could not be updated for wave $i/$bcount"; break; }
     bpath=$bdir/$bf
     pend_pids=$(jq -ce "$CA_DOSSIERPIDS" "$bpath") || { state=failed; why="Cannot read $bpath."; break; }
-    if [ -n "${ca_scope:-}" ] && [ "$total_decisions" -gt 0 ]; then
+    if [ "$total_decisions" -gt 0 ]; then
       local pending
       pending=$(jq -c --slurpfile m <(printf '%s' "$merged") --slurpfile held "$exfile" '
         . - $held[0] - [$m[0].findings[].pairId, ($m[0].skipped[] | select(.fingerprint) | .pairId)]' <<<"$pend_pids") \
@@ -368,12 +363,7 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
   if [ "$state" = done ] && [ "$has_sk" = 1 ]; then
     k_found=$(jq -r '.findings | length' <<<"$merged" 2>/dev/null || echo 0)
     if [ "$k_found" -gt 0 ]; then
-      rem=$((lim - (EPOCHSECONDS - t0)))
-      if [ -n "${ca_scope:-}" ]; then
-        ca_skeptic_waves
-      else
-        ca_skeptic "$r" "$wt" "$merged" "$bdir" "$sha" "$area" "$how" "$f" "$rem"
-      fi
+      ca_skeptic_waves
       [ -z "$stopped" ] || state=stopped
     fi
   fi

@@ -54,6 +54,143 @@ print(json.dumps(heals.healssnap(F(st, main))))
 PY
 }
 
+# A valid FINDING + CARD block for the candidate in app/cmd.py (sec_seed 1).
+sec_cmd_block() { # <pair id>
+  cat <<EOF
+FINDING: $1
+KIND: Injection
+CONDITION: Anyone
+FIX: SAFE-API
+TRUST BOUNDARY: HTTP query argument reaches shell
+DATAFLOW: request.args["cmd"] passed directly to os.system
+CHECKED: No shlex.quote or allowlist found in run_cmd
+IMPACT: Remote callers can execute arbitrary commands
+SITE: app/cmd.py:4-4 | run_cmd
+SITE QUOTE:
+    os.system(request.args["cmd"])
+END QUOTE
+END FINDING
+CARD: Replace os.system with argument list
+FOR: $1
+## Cause
+request.args["cmd"] is passed directly to os.system.
+## Design
+Use subprocess.run with an argument list and validate input.
+## Done when
+- app/cmd.py no longer calls os.system with request.args["cmd"].
+END CARD
+EOF
+}
+
+# 145 judged groups and one direct secret, with a judge that gives a finding for app/cmd.py and a SKIP for each other
+# pair it is asked for. $STUB/asked holds "<call> <pair id>" for each pair sent. A file named after the call changes it:
+# hold-<n> waits to be stopped, fail-<n> ends with an error, spend-<n> passes the daily limit after the answer.
+sec_many() {
+  local n id
+  sec_seed 1
+  for ((n = 1; n <= 144; n++)); do
+    printf 'def run_%03d():\n    os.system(request.args["c%03d"])\n' "$n" "$n"
+  done > "$R/app/many.py"
+  sed -i '1i import os\nfrom flask import request' "$R/app/many.py"
+  git -C "$R" add app && git -C "$R" commit -qm 'many groups' || fail "commit many groups"
+  id=$(python3 "$SRC/tools/securityaudit.py" --repo "$R" --project "$(basename "$R")" --area app/cmd.py | jq -er '.candidates[0].id') \
+    || fail "no candidate in app/cmd.py"
+  sec_cmd_block "$id" > "$STUB/finding"
+  # stub: answers each pair of the dossier it is sent, which the shared claude cannot, and stops at the call a case names.
+  cat > "$STUB/claude" <<EOF
+#!/usr/bin/env bash
+. "$STUB/wait-poll"
+n=\$((\$(cat "$STUB/calls" 2>/dev/null || echo 0) + 1)); echo "\$n" > "$STUB/calls"
+cat > "$STUB/ta-prompt.\$n"
+tail -n 1 "$STUB/ta-prompt.\$n" > "$STUB/dossier.\$n"
+pids=\$(jq -r '.candidates[].pairIds[]' "$STUB/dossier.\$n")
+sed "s/^/\$n /" <<<"\$pids" >> "$STUB/asked"
+if [ -e "$STUB/hold-\$n" ]; then : > "$STUB/in-\$n"; wait_poll false; fi
+if [ -e "$STUB/fail-\$n" ]; then echo 'judge broke' >&2; exit 1; fi
+out=\$(while read -r p; do
+  if [ "\$p" = "$id" ]; then cat "$STUB/finding"; else echo "SKIP: \$p | guarded | Checked upstream"; fi
+done <<<"\$pids")
+jq -cn --arg t "\$out" '{type: "assistant", message: {content: [{type: "text", text: \$t}]}}'
+echo '{"type":"result","is_error":false,"result":"end"}'
+[ ! -e "$STUB/spend-\$n" ] || cat "$STUB/spend-\$n" >> "$ST/research-spend.jsonl"
+EOF
+  chmod +x "$STUB/claude"
+}
+
+sec_ended() { # <id>
+  # wait_until: the background action alone says when its last wave was stored and its state set.
+  wait_until "case \$(tarec $1 .state) in running|queued) false ;; *) true ;; esac" \
+    "cat '$ST/testactions/$1.json' '$ST/testactions/$1.err'" || fail "audit $1 did not end"
+}
+
+# The run has every one of the 145 decisions and the direct secret once, in its record and in the store.
+sec_complete() { # <id>
+  local ta=$ST/testactions
+  jq -e '.state == "done" and .watermarkHeld == false and .coverage.candidateGroupsTotal == 145
+    and .coverage.reviewedGroups == 145 and .coverage.remainingGroups == 0 and .coverage.remainingPairs == 0
+    and ([.findings[] | select(.direct != true) | .pairId] + [.skipped[] | select(.fingerprint) | .pairId]
+      | length == 145 and (unique | length) == 145)
+    and ([.findings[] | .direct == true] | sort) == [false, true] and [.cards[].n] == [1, 2]' "$ta/$1.json" >/dev/null \
+    || fail "run $1 is not complete: $(jq -c '{state, reason, coverage}' "$ta/$1.json")"
+  jq -e '(.findings | length) == 2 and (.skippedLedger | length) == 144 and .watermarkSha != null' \
+    "$ta/security/findings.json" >/dev/null || fail "the store does not hold each decision once"
+}
+
+# The run ended early: never done, its counts say what is left, and the watermark does not move.
+sec_incomplete() { # <id> <state> <reviewed groups>
+  local ta=$ST/testactions
+  jq -e --arg s "$2" --argjson n "$3" '.state == $s and .watermarkHeld == true and .coverage.resumable == true
+    and .coverage.reviewedGroups == $n and .coverage.remainingGroups == 145 - $n and .coverage.incompleteReason != null' \
+    "$ta/$1.json" >/dev/null || fail "run $1 is not incomplete ($2, $3 reviewed): $(jq -c '{state, reason, watermarkHeld, coverage}' "$ta/$1.json")"
+  jq -e '.watermarkSha == null' "$ta/security/findings.json" >/dev/null || fail "incomplete run $1 advanced the watermark"
+}
+
+# Bug it catches: the Security audit stopped at its third batch and left the other eligible groups with no review.
+t_securityallgroups() {
+  sec_many
+  local id n
+  id=$(loop testaction security-audit --model claude:m:low) || fail "start audit"
+  sec_ended "$id"
+  sec_complete "$id"
+  [ "$(cut -d' ' -f1 "$STUB/asked" | uniq -c | awk '{print $1}' | xargs)" = "40 40 40 25" ] \
+    && [ "$(cut -d' ' -f2 "$STUB/asked" | sort -u | wc -l)" = 145 ] || fail "groups were not each sent once: $(cut -d' ' -f1 "$STUB/asked" | uniq -c)"
+  for n in 1 2 3 4; do
+    [ "$(wc -c < "$STUB/dossier.$n")" -le 131072 ] || fail "request $n is over 128 KiB"
+  done
+}
+
+# Bug it catches: a stopped Security audit reported complete, or a continued one sent decided groups to the judge again,
+# or lost or repeated an earlier finding or charge. Each run continues the last: cancelled, judge failed, daily limit, done.
+t_securityresume() {
+  sec_many
+  local cancelled broken limited id ta=$ST/testactions
+  : > "$STUB/hold-3"; : > "$STUB/fail-4"
+  jq -cn '{time: "2026-12-28T12:00:00Z", step: {step: "judge", time: "2026-12-28T12:00:00Z", model: "m", cli: "claude",
+    effort: "medium", sec: 1, usage: {input: 1, write: 0, write1h: 0, read: 0, output: 1}}, usd: 2}' > "$STUB/spend-5"
+  cancelled=$(loop testaction security-audit --model claude:m:low) || fail "start first run"
+  # wait_until: two waves are stored once the third request is with the judge.
+  wait_until "[ -e '$STUB/in-3' ]" "cat '$ta/$cancelled.json'" || fail "the third wave did not start"
+  loop testaction security-audit stop "$cancelled" >/dev/null || fail "stop first run"
+  sec_ended "$cancelled"
+  sec_incomplete "$cancelled" stopped 80
+  broken=$(loop testaction security-audit --model claude:m:low) || fail "start second run"
+  sec_ended "$broken"
+  sec_incomplete "$broken" failed 80
+  loop control rules dayusd=1 >/dev/null || fail "set daily limit"
+  limited=$(CONVEYOR_NOW=1798459200 loop testaction security-audit --model claude:m:low) || fail "start third run"
+  sec_ended "$limited"
+  sec_incomplete "$limited" failed 120
+  [[ $(tarec "$limited" .reason) == *"spending limit"* ]] || fail "wrong reason: $(tarec "$limited" .reason)"
+  id=$(loop testaction security-audit --model claude:m:low) || fail "start last run"
+  sec_ended "$id"
+  sec_complete "$id"
+  [ "$(tarec "$broken" .resumedFrom) $(tarec "$id" .resumedFrom)" = "$cancelled $limited" ] || fail "a run did not name the one it continues"
+  [ "$(grep -c '^[56] ' "$STUB/asked")" = 65 ] && [ "$(grep '^[1256] ' "$STUB/asked" | cut -d' ' -f2 | sort -u | wc -l)" = 145 ] \
+    || fail "a continued run sent decided groups again: $(cut -d' ' -f1 "$STUB/asked" | uniq -c)"
+  [ "$(cat "$STUB/calls")" = 6 ] && jq -se 'map(select(.step.of == "security-audit")) | length == 6' "$ST/testactions-spend.jsonl" >/dev/null \
+    || fail "six requests were not charged once each: $(cat "$STUB/calls") $(cat "$ST/testactions-spend.jsonl")"
+}
+
 # Bug it catches: bcount == 0 skipped storing direct exposed-secret findings, made a model call, leaked the raw token,
 # or dropped DB URI direct findings via pitfallnamed() matching "]@<host>" as an @handle.
 t_securitydirect() {
@@ -103,30 +240,7 @@ EOF
   facts=$(python3 "$SRC/tools/securityaudit.py" --repo "$R" --project "$(basename "$R")") || fail "pre-scan"
   cmd_id=$(jq -er '.candidates[] | select(.detector=="untrusted-command").id' <<<"$facts") || fail "no untrusted-command"
   sec_id=$(jq -er '.direct[] | select(.detector=="exposed-secret").pairId' <<<"$facts") || fail "no exposed-secret"
-  cat > "$STUB/ta-last" <<EOF
-FINDING: $cmd_id
-KIND: Injection
-CONDITION: Anyone
-FIX: SAFE-API
-TRUST BOUNDARY: HTTP query argument reaches shell
-DATAFLOW: request.args["cmd"] passed directly to os.system
-CHECKED: No shlex.quote or allowlist found in run_cmd
-IMPACT: Remote callers can execute arbitrary commands
-SITE: app/cmd.py:4-4 | run_cmd
-SITE QUOTE:
-    os.system(request.args["cmd"])
-END QUOTE
-END FINDING
-CARD: Replace os.system with argument list
-FOR: $cmd_id
-## Cause
-request.args["cmd"] is passed directly to os.system.
-## Design
-Use subprocess.run with an argument list and validate input.
-## Done when
-- app/cmd.py no longer calls os.system with request.args["cmd"].
-END CARD
-EOF
+  sec_cmd_block "$cmd_id" > "$STUB/ta-last"
   id=$(loop testaction security-audit --model claude:m:low) || fail "start judge security audit"
   # wait_until: wait for the background judge wave to finish and merge direct + judged findings.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "judge audit not done"
