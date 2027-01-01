@@ -32,7 +32,7 @@ seconds: one that changes again sooner is held, and sent once, with only its new
 last send (a page whose snapshot already has that part is not sent it again). At most MAX_FOLLOWERS are open at once (503 past that); the page falls
 back to reading data.js every 15 s while it has none.
 `GET /history`, behind the login too, gives the older entries data.js no longer carries (dashboard.sh --history):
-the page asks for it at most once a minute while its Landed, Metrics, Cost or Declined panel is shown and not
+the page asks for it at most once a minute while its Metrics, Cost or Declined panel is shown and not
 collapsed. It is built again only when the ledger changed (or a POST /control was taken), one build at a time, and its
 ETag is that of the copy built for the ledger key: an If-None-Match that names it is a 304.
 `GET /work`, behind the login too, gives what keeps the Conveyor host busy now (dashboard.sh --work): the Health
@@ -54,6 +54,8 @@ review kept them from the tree it read (dashboard.sh --excerpts): the Board asks
 judge sorted them, and its answers on earlier findings (dashboard.sh --reviews).
 `GET /diff?repo=<repo>&card=<card id>`, behind the login too, gives a card's unified diff, which data.js does not carry
 (dashboard.sh --diff).
+`GET /landed?repo=<repo>&cards=<card id>[,<card id>...]`, behind the login too, gives the details of up to 20 cards that
+landed today (dashboard.sh --landed): Landed Today asks for it when rows with no details are in view.
 `GET /debug?repo=<repo>&round=<round>`, behind the login too, gives one debug run of the Tests page: each debugger's
 whole report and diff, and each Evidence line compared at the run's commit and on main now (dashboard.sh --debug).
 `GET /bench?repo=<repo>[&run=<run id>]`, behind the login too, gives the Benchmarks tab's history of the SWE-bench

@@ -1961,6 +1961,8 @@ skips the step, only [the rule](#which-tests-a-change-needs) decides. Conveyor c
 when it writes the brief and again when the Test step starts. The step runs and can send the card back for a first
 test if, at that time, **Cards at once** lets more than one card run, another card is still in progress, or another
 card landed after this card started. Another card that is blocked or closed does not make the step run.
+A card that Conveyor picked but did not start, because Conveyor or the pick stopped, does not make it run either:
+the loop blocks that card and gives it back before it picks again.
 The card that adds the first test sets `test.command`,
 `productPaths` and `test.full`, the full test command, in `.conveyor/project.json`. It sets `test.fileCommand` only when Conveyor has no runner for the test file
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). If it is missing then, the reason names the file.

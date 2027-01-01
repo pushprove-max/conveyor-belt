@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh history`: the lists the snapshot cuts to their newest, whole, as the last snapshot left them, and the card
 # origins of the 24 hours and the 7 days (metrics.origins) (history(), lib/snapshot.sh); `conveyor.sh history test <test file>`: the older runs and test edits of one test file, which the
-# snapshot leaves out (testolder(), lib/testfiles.sh); `conveyor.sh history donewhen <card id>`: a card's last
+# snapshot leaves out (testolder(), lib/testfiles.sh); `conveyor.sh history landed <card id>[,<card id>...]`: the whole
+# landed rows of up to 20 of today's cards (landeddetail(), lib/snapshot.sh); `conveyor.sh history donewhen <card id>`: a card's last
 # Done-when check item by item, which the snapshot leaves out too (dwdetail(), lib/donewhen.sh); `conveyor.sh history
 # excerpts <card id>`: the lines its reviews' findings cite, kept from the reviewed tree, and its step starts with
 # their reloadSec (exdetail(), lib/donewhen.sh);
@@ -43,6 +44,7 @@ names || exit 1
 case $#:${2:-} in
   1:) history ;;
   3:test) testolder "$3" ;;
+  3:landed) landeddetail "$3" ;;
   3:donewhen) dwdetail "$3" ;;
   3:excerpts) exdetail "$3" ;;
   3:reviews) revdetail "$3" ;;
@@ -53,5 +55,5 @@ case $#:${2:-} in
   3:misses) missdetail "$3" ;;
   2:turns) turnstats 100 ;;
   4:turns) [ "$3" = --last ] || { echo "usage: conveyor.sh history turns [--last <n>]" >&2; exit 2; }; turnstats "$4" ;;
-  *) echo "usage: conveyor.sh history [<card id> | test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | diff <card id> | records <card id> | debug <round> | misses [<card id>] | turns [--last <n>]]" >&2; exit 2 ;;
+  *) echo "usage: conveyor.sh history [<card id> | test <test file> | landed <card id>[,<card id>...] | donewhen <card id> | excerpts <card id> | reviews <card id> | diff <card id> | records <card id> | debug <round> | misses [<card id>] | turns [--last <n>]]" >&2; exit 2 ;;
 esac

@@ -45,11 +45,13 @@
 #           the floor reads out: host, state (the machine's, as machine's), used (the belt cards holding a slot, every
 #           project's) and cap (the slots in force, as machine's); the page's project filter leaves it whole, as the head).
 #   The lists that grow with landed cards (landed's cards, declined's rest, metrics' cards, cost's perCard and
-#   unpriced) hold the newest the snapshot keeps (conveyor/README.md, The snapshot); --history builds these four
-#   parts again from every entry, for the page server's GET /history.
+#   unpriced) hold the newest the snapshot keeps (conveyor/README.md, The snapshot); --history builds
+#   declined, metrics and cost again from every entry, for the page server's GET /history.
 #   landed  cards: the cards that landed today, each with its review count, time, its start and tookSec (from the first
 #           pick-up of its work to the landing, the snapshot's totalSec), usd, its reviews in order (rounds, each with judge:
 #           what the judge made of it, as the snapshot gives it), its fixes (fix rounds), its track and testSkip (as belt's).
+#           brief: every card of the day, with no limit, as the snapshot's landedBrief gives it (its large fields left
+#           out: GET /landed gives them); none of a record whose engine does not give landedBrief.
 #           count: the day's landings over the records, every card of the day but a split's umbrella (their snapshots'
 #           landedCount added up; cards holds only the
 #           newest each snapshot keeps), null when a record has none; byRepo: each record's own, for the project filter.
@@ -293,8 +295,8 @@ render() {
 
 # panels [limit|history] -- {updatedAt, idleCycleSec, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
 # With `limit`, a line before it: limit.json's ({limit: the health part's usedPct, resetsAt, readAt and reading, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
-# not read}), from the same build call. With `history`, only the four historical panels (landed, metrics, cost, declined),
-# from conveyor.json and limit.json alone without building the other 11 panels or reading foreman_notes.
+# not read}), from the same build call. With `history`, only the three historical panels (metrics, cost, declined),
+# from conveyor.json and limit.json alone without building the other 12 panels or reading foreman_notes.
 # pylib.snapshot.panels reads update.json, conveyor-update.json, update-dismissed.json, cli-versions.json and plugin.json directly.
 # Once the kept parts exist, a --publish runs jq 2 times, up to 4 if stream.json changes mid-read and foreman_notes_merge() must re-merge.
 # A record whose install (none: "") is not the one this Board runs from (board_install) is null: the service publishes

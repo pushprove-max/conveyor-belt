@@ -399,10 +399,11 @@
     return running ? 'waiting' : 'not-fixed';
   }
   // The Card Inspector's tabs, each [key, label]: Reviews with the card's count of reviews, Diff for the card's patch,
-  // Done when with its check's count ("Done when (2/3)"), none with no check.
+  // Done when with its check's count ("Done when (2/3)"), none with no check. A landed card whose details are not read
+  // (unreadNote, panels/landed.js) has no count.
   function tabs(c) {
     const n = list(c && c.reviews).length, d = doneCount(c && c.doneWhen);
-    return [['steps', 'Steps & Timeline'], ['reviews', `Reviews (${n})`], ['diff', 'Diff'], ['donewhen', d ? `Done when (${d})` : 'Done when'], ['seats', 'Seats & Actions']];
+    return [['steps', 'Steps & Timeline'], ['reviews', c && c.unreadNote ? 'Reviews' : `Reviews (${n})`], ['diff', 'Diff'], ['donewhen', d ? `Done when (${d})` : 'Done when'], ['seats', 'Seats & Actions']];
   }
   // Source badges for GET /diff payloads (conveyor/lib/carddiff.sh): [label, chip tone].
   const DIFF_SOURCES = {

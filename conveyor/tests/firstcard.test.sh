@@ -8,6 +8,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/firstcard.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/pickplan.sh"
 
 DOCTEST=$'"""\n>>> 1 + 1\n2\n"""'
 RUSTTEST=$'#[cfg(test)]\nmod tests {\n  #[test]\n  fn works() {}\n}'
@@ -54,7 +55,7 @@ sq_other() { # <other: engine commands that write c1-9's lines with the real rec
   fx_cardbrief 'CARDCTL=$(ctl) pid9=$BASHPID
     record() { local l; l=$(line "$@") && append "$l"; }
     building() { record c1-9 9 worktree ok "$(pidfields "$pid9")"; }
-    record c1-5 5 picked ok; record c1-9 9 picked ok; '"$1"'
+    record c1-5 5 picked ok; '"$1"'
     record() { :; }
     cardissueof() { issue 5 2026-01-01; }
     splitcheck() { bash "$SRC/conveyor.sh" control cap 1; }
@@ -67,11 +68,87 @@ sq_other() { # <other: engine commands that write c1-9's lines with the real rec
   sq_asks "$STUB/first"
 }
 # Bug: the brief read the cap alone and made the first test optional, though the other card keeps the Test step.
-t_firstsoloother() { sq_other building; }
+t_firstsoloother() { sq_other 'record c1-9 9 picked ok; building'; }
 # Bug: a card still in its split review, which has no worktree line yet, did not count as open.
-t_firstsolosplit() { sq_other 'splitpid c1-9 9'; }
-# Bug: a card just picked, which names no process yet, did not count as open.
-t_firstsolopicked() { sq_other :; }
+t_firstsolosplit() { sq_other 'record c1-9 9 picked ok; splitpid c1-9 9'; }
+# Bug: a picked line did not name the process that picked it, so nothing told a card that starts from a stale pick. The
+# card stays at its picked line here (no building), so the Test step counts it by that line alone.
+t_firstsolopicked() {
+  sq_other 'building() { :; }; pickedput "$(line c1-9 9 picked ok)" 9 c1-9; echo "picker: $$ $(p_started "$$")"'
+  grep -qxF "picker: $(st 'select(.card == "c1-9" and .step == "picked") | "\(.pid) \(.started)"')" "$T/$CASE/run.out" \
+    || fail "the picked line does not name its picker: $(st 'select(.card == "c1-9")') $(grep '^picker:' "$T/$CASE/run.out")"
+}
+# Bug: a card that a loop or land-branch of an older engine just picked, whose line names no process, counted as stale.
+t_firstsoloolder() { sq_other 'building() { :; }; record c1-9 9 picked ok'; }
+
+# With issue 9 left at its picked line by a picker that died, a solo card's brief leaves the first test to the rule, and
+# c7's first code with no test passes the real Test step and lands.
+sq_stalebrief() {
+  sq_deadpick
+  [ "$(st 'select(.issue == 9) | .step')" = picked ] || fail "#9 was not left at its picked line: $(cat "$STUB/pick.out" "$T/$CASE/run.out" 2>&1)"
+  fx_cardbrief 'CARDCTL=$(ctl)
+    cardissueof() { issue 5 2026-01-01; }
+    heldto=""; cardopen
+    printf "%s\n" "$sprompt" > "$STUB/first"'
+  sq_leaves "$STUB/first"
+}
+# The real pick, in a process that ends right after it, as at a crash.
+sq_deadpick() {
+  echo "[$(issue 9 2026-01-01)]" > "$STUB/nine.json"
+  SRC=$SRC R=$R T=$T CASE=$CASE STUB=$STUB bash -c "$(declare -f fx_load)"$'\nfx_load "$1"' _ \
+    'locked pick "" "" "$(cat "$STUB/nine.json")"' > "$STUB/pick.out" 2>&1
+  [ "$(st 'select(.issue == 9) | .pid | type')" = number ] || fail "the pick names no process: $(st 'select(.issue == 9)') $(cat "$STUB/pick.out")"
+}
+# Bug: a pick whose process died before the card named its own counted as open for good, so each later solo card had
+# to add a first test.
+t_firstsolostale() {
+  sq_first missing '' solo sq_stalebrief
+  [ -f "$R/app.sh" ] && [[ $(st 'select(.step == "test" and .result == "skipped") | .reason') == *"Off with 1 card"* ]] \
+    || fail "a stale pick sent first code back: $(st 'select(.step == "test")') $(cat "$STUB/fix" 2>&1)"
+}
+# Bug: a crash left #9 at a picked line with no process (an older engine's), which no restart closed: #7, run alone by
+# the next loop, had its Test step on and its brief asked for a first test.
+t_firstsolobare() {
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test = {command:""} | .productPaths = []' && git -C "$R" add -f .conveyor/project.json && git -C "$R" commit -qm "no tests" \
+    && git -C "$R" push -q origin main || fail "empty pack"
+  loop control cap 1 >/dev/null && loop control rules teststep=solo >/dev/null || fail "solo rule, cap 1"
+  fx_in 'append "$(line c1-9 9 picked ok)"'
+  [ "$(st 'select(.issue == 9) | [.step, .pid] | @json')" = '["picked",null]' ] || fail "#9 was not left at a bare picked line: $(st .)"
+  echo 'echo two >> a.txt' > "$STUB/build"; echo "$GO" > "$STUB/review.1"
+  G=$STUB sandboxstubs
+  loop run 1 > "$T/$CASE/run.out" 2>&1 # loop: only the loop's own start shows that it closes the stale pick before its first pick
+  [ -z "$(st 'select(.issue == 9) | .step')" ] && [ "$(jq -r 'select(.card == "c1-9" and .step == "blocked") | .retriedAt != null' "$ST/retried.jsonl")" = true ] \
+    || fail "the restarted loop did not close #9's stale pick and give it back: $(st 'select(.issue == 9)') $(tail "$T/$CASE/run.out")"
+  [[ $(st 'select(.issue == 7 and .step == "test") | .reason') == *"Off with 1 card"* ]] || fail "the stale pick kept #7's Test step on: $(st '[.step, .result, .reason] | @json'; tail "$T/$CASE/run.out")"
+  sq_leaves "$STUB/brief"
+}
+# Bug: the lock's watchdog stopped a pick after its picked line and before the loop had the card's id. The line names
+# the live loop, so it counted as a running card until the loop restarted. The real turn's pick hangs there here.
+t_firstpicktimeout() {
+  setup "[$(issue 7 2026-01-01)]"
+  # Use ppturn's ingh/go handshake at the append. Only then let the pick watchdog's timer expire.
+  local clock='sleep() {
+    if [[ ${FUNCNAME[1]} == lockedfor && $step == pick ]]; then read -r -u "$timer" _
+    else command sleep "$@"; fi; }' # sleep: other watchdogs must keep their real deadlines
+  ppturn : "$clock"'
+    mkfifo "$STUB/never"
+    exec {timer}<> "$STUB/go"
+    eval "pp_$(declare -f append)"
+    append() {
+      pp_append "$@" || return
+      [[ $1 == *"\"step\":\"picked\""* ]] || return 0
+      echo "$1" > "$STUB/lost"
+      echo picked > "$STUB/ingh"
+      read -r _ < "$STUB/never"
+    }'
+  local c; c=$(jq -r .card "$STUB/lost") || fail "no pick hung after its picked line: $(cat "$T/$CASE/turn.out" "$T/$CASE/run.out")"
+  grep -q 'pick ran out of time' "$T/$CASE/turn.out" && [ ! -e "$T/$CASE/started" ] || fail "the pick was not stopped with its card not started: $(cat "$T/$CASE/turn.out")"
+  [ -z "$(st 'select(.issue == 7) | .step')" ] && [ "$(jq -r --arg c "$c" 'select(.card == $c and .step == "blocked") | .retriedAt != null' "$ST/retried.jsonl")" = true ] \
+    || fail "the loop left the pick it lost open: $(st 'select(.issue == 7)') $(cat "$T/$CASE/turn.out")"
+  fx_in 'append "$(line c1-5 5 picked ok)"; soloalone c1-5'
+  [ "$RC" = 0 ] || fail "the lost pick keeps the Test step on for a later solo card: $(st .)"
+}
 
 # Bugs: a cap raised since the card started, or a card started with Only the Test step runs tests on, has a Test step,
 # so its brief must ask; and a cap changed after the card rules left the old order in the lean prompt beside the new one.

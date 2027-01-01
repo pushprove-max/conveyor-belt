@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
-import { CARD_KEYS, actionsOf, parseActions, parseFixes } from './actions'
+import { CARD_KEYS, PUSH_TITLE, actionsOf, parseActions, parseFixes, unreadSections } from './actions'
 import type { Act, Def, Fix, Row } from './actions'
 import { C, cols, fitWidth, plain } from './elements'
 import type { Line as Drawn } from './elements'
@@ -15,6 +15,8 @@ import type { PaneSaid } from '../types'
 export type Tab = 'board' | 'actions' | 'belt' | 'needs' | 'landed'
 // The tabs in their order: the keys 1 to 5 pick them.
 export const TABS: Tab[] = ['board', 'actions', 'belt', 'needs', 'landed']
+// The tabs drawn with no snapshot: the others are lists of cards, which did not read.
+export const UNREAD_TABS: readonly Tab[] = ['board', 'actions']
 // The other tabs of a tab row too wide for the pane (tabsEl): shown by a press on `+<n> more`, hidden by a second
 // press or by a tab picked.
 const moreOpen = atom({ plugin: 'conveyor-belt', key: 'tabsMore' } as const, false)
@@ -28,12 +30,15 @@ type Said = Omit<PaneSaid, 'undo'> & { undo?: Act | null }
 type Line = { addr: string; lead: string; section: string; alone?: boolean }
 // n: each arm's number (arms: the last given), and spent: the number of the arm a second press last sent, so another
 // named key's press that read that arm before it was sent (KeyAt) arms again and does not send it twice.
-// armed.again: what the first press asked to confirm (Act again, which names Stop now's count).
-type Presses = { armed: { addr: string; at: number; n?: number; again?: string } | null; said: Record<string, Said>; undoRow: string | null; arms?: number; spent?: number }
+// armed.again: what the first press asked to confirm (Act again, which names Stop now's count). armed.from: the machine
+// and checkout it was asked for (Act from).
+type Presses = { armed: { addr: string; at: number; n?: number; again?: string; from?: Act['from'] } | null; said: Record<string, Said>; undoRow: string | null; arms?: number; spent?: number }
 export const presses = atom({ plugin: 'conveyor-belt', key: 'presses' } as const, { armed: null, said: {}, undoRow: null } as Presses)
-// Whether the arm is for this button as it reads now: its address and the words it asked to confirm. A Stop now armed
-// for 1 card is not armed once 2 are on the belt, so its next press asks again and sends nothing.
+// Whether the arm is for this button as it is now: its address, the words it asked to confirm and where it is sent. A
+// Stop now armed for 1 card is not armed once 2 are on the belt, and another project's push button is not once the board
+// reads that project in another checkout: its next press asks again and sends nothing.
 const armedOn = (armed: Presses['armed'], a: Act) => armed?.addr === a.addr && armed.again === a.again
+  && armed.from?.ssh === a.from?.ssh && armed.from?.main === a.from?.main
 // A first press of a two-press action is forgotten after ARM_MS, as the Board's ARM_MS.
 export const ARM_MS = 5000
 // An action waits on the host as long as the Board's server gives it (units-fetch.sh act, control_timeout): 190 s at
@@ -102,10 +107,10 @@ export async function fetchCaps($: EngineInterface, fetch: string): Promise<Caps
 }
 
 // The press's command: the fetch script's act mode, in the main checkout. An install whose fetch reports no act
-// capability (an engine older than it) is never run, and the line says why. A live feed's card's action (a.from) goes
-// with --from, where its snapshot was read: the fetch sends it only when the host file reads that record there. One
-// whose feed does not name that, or a fetch that reports no --from capability (it would send it where the host file
-// points, another machine's card), is never sent.
+// capability (an engine older than it) is never run, and the line says why. The action of a live feed's card or of
+// another project's push block (a.from) goes with --from, where its snapshot was read: the fetch sends it only when the
+// host file reads that record there. One whose feed or fetch does not name that, or a fetch that reports no --from
+// capability (it would send it where the host file points, another machine's card), is never sent.
 const keptOf = (line: Line) => ({ lead: line.lead, section: line.section, ...(line.alone ? { alone: true } : {}) })
 async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act | null) {
   const row = line.addr, kept = keptOf(line)
@@ -115,7 +120,7 @@ async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act 
   let said: Said
   if (caps.why) said = { text: `Not done: ${caps.why}. Try again.`, ...kept }
   else if (!caps.has('act')) said = { text: `Not done: ${fetch} has no act mode (the project's engine is older); use the Board`, ...kept }
-  else if (a.from && (a.from.ssh === null || !a.from.main)) said = { text: 'Not done: the live feed does not name the machine or checkout of this row; use the Board', ...kept }
+  else if (a.from && (a.from.ssh === null || !a.from.main)) said = { text: 'Not done: the live feed or the project\'s engine (an older one) does not name the machine or checkout of this row; use the Board', ...kept }
   else if (a.from && !caps.has('--from')) said = { text: `Not done: ${fetch} cannot check where this row was read (the project's engine is older); use the Board`, ...kept }
   else {
     const at = a.from ? ['--from', a.from.ssh ?? '', a.from.main] : []
@@ -145,7 +150,7 @@ async function press($: EngineInterface, ctx: Ctx, a: Act, line: Line, def: Def,
     if (def.presses === 2 && !(armed && armedOn(armed, a) && at - armed.at <= ARM_MS && (armed.n === undefined || armed.n !== p.spent))) {
       out.go = 'arm'
       out.n = (p.arms ?? 0) + 1
-      return { ...p, arms: out.n, armed: { addr: a.addr, at: now, n: out.n, again: a.again } }
+      return { ...p, arms: out.n, armed: { addr: a.addr, at: now, n: out.n, again: a.again, from: a.from } }
     }
     out.go = 'send'
     return { ...p, armed: null, ...(def.presses === 2 && armed?.n !== undefined ? { spent: armed.n } : {}),
@@ -169,13 +174,13 @@ type El = any
 // `+<n> more` (on the line under it when the two do not fit), and a press on it shows the other tabs under it, a line
 // each. A tab whose key does not fit beside it has its key on the line under it.
 // more: whether the other tabs are shown (moreOpen), and how to show or hide them.
-// desktop: the Desktop Code tab draws the tabs as a segmented row (segmentsEl).
-export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void,
+// desktop: the Desktop Code tab draws the tabs as a segmented row (segmentsEl). snap null: UNREAD_TABS only.
+export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap | null, cur: Tab, w: number, pick: (t: Tab) => void,
   more: { open: boolean; set: (open: boolean) => void }, desktop = false) => {
   const { Box, Text, Button } = ui
-  const names: Record<Tab, string> = { board: 'Board', actions: 'Actions', belt: `On the belt · ${snap.belt.length}`,
-    needs: `Needs you · ${snap.needs.length}`, landed: `Landed · ${snap.landedCount}` }
-  const tabs = TABS.map((t, i): [Tab, string, string] => [t, names[t], String(i + 1)])
+  const names: Partial<Record<Tab, string>> = { board: 'Board', actions: 'Actions', ...(snap ? { belt: `On the belt · ${snap.belt.length}`,
+    needs: `Needs you · ${snap.needs.length}`, landed: `Landed · ${snap.landedCount}` } : {}) }
+  const tabs = (snap ? TABS : UNREAD_TABS).map((t): [Tab, string, string] => [t, names[t] ?? '', String(TABS.indexOf(t) + 1)])
   if (desktop) return segmentsEl(ui, tabs, cur, w, pick, more)
   // Each tab: the one shown ` label ` (2 columns more than its label), the other `[ label ]` (4 more), then a space and
   // its key; a space between two.
@@ -243,14 +248,15 @@ const segmentsEl = (ui: { Box: El; Button: El }, tabs: [Tab, string, string][], 
 // The pick of the last tab row drawn (tabsRow), for the keys 1 to 5 (tabKeys); null until a tab row is drawn in this
 // load, and again once the pane is drawn with no tab row (noTabs).
 let lastPick: ((t: Tab) => void) | null = null
-// The pane drawn with no tab row (no snapshot): the keys 1 to 5 go on until a tab row is drawn again.
+// The pane drawn with no tab row (no snapshot, and the session's project not known): the keys 1 to 5 go on until a tab
+// row is drawn again.
 export function noTabs() {
   lastPick = null
   noNeeds()
 }
 // The pane's tab row (tabsEl) with its other tabs shown or hidden (moreOpen); a tab picked hides them. On another tab
 // than Needs you, the letters of its card in focus go on (needKeys). desktop: the Desktop Code tab's segmented row.
-export async function tabsRow($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void, desktop = false) {
+export async function tabsRow($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap | null, cur: Tab, w: number, pick: (t: Tab) => void, desktop = false) {
   if (cur !== 'needs') noNeeds()
   const set = (open: boolean) => void update($, moreOpen, () => open).catch(() => undefined)
   lastPick = t => { set(false); pick(t) }
@@ -259,7 +265,7 @@ export async function tabsRow($: EngineInterface, ui: { Box: El; Text: El; Butto
 
 // The keys 1 to 5 in the terminal pane `pane` pick the tabs, those a narrow tab row folds under `+<n> more` too (a
 // Button's hotkey works only while it is drawn): each key runs the pick of the last tab row drawn (lastPick), which
-// hides the other tabs. With no tab row drawn (not yet, or not since the pane lost its snapshot), or with Ctrl or
+// hides the other tabs. With no tab row drawn (not yet, or noTabs), or with Ctrl or
 // Meta, the key goes on. Then the Needs you tab's letters and focus (needKeys).
 export function tabKeys(on: Parameters<Register>[0], pane: string) {
   needKeys(on, pane)
@@ -654,22 +660,27 @@ const goneRows = (p: Presses, title: string, rows: Row[]): Row[] => Object.entri
   .filter(([addr, x]) => x.section === title && !rows.some(r => r.addr === addr))
   .map(([addr, x]) => ({ addr, lead: x.lead ?? '', acts: [], tail: '', ...(x.alone ? { alone: true } : {}) }))
 
-// The Actions tab: CONTROLS, PUSH AND TESTS (the session's own project) and NEEDS YOU, a row each thing (rowElOf), then
-// each answer of a section whose row is gone (goneRows).
-// board: the Board's address (State boardUrl).
-export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, now: number, w: number, ctx: Ctx, board = '') {
+// The Actions tab: CONTROLS, PUSH AND TESTS (the session's own project, then each other one with something to act on)
+// and NEEDS YOU, a row each thing (rowElOf), then each answer of a section whose row is gone (goneRows). The answers
+// of a project with no push block now (the press cleared its last reason to act) are under CONTROLS, and name it.
+// board: the Board's address (State boardUrl). session: the session's own project (State session), whose block stays,
+// not read, when no snapshot read (snap null).
+export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap | null, now: number, w: number, ctx: Ctx, board = '', session = '') {
   const { Box, Text } = ui
   const got = await defsOf($)
   const defs = 'defs' in got ? got.defs : new Map<string, Def>()
   const fx = await fixesOf($)
   const p = await read($, presses)
-  const rowEl = rowElOf($, { ui, defs, p, own: snap.own ?? '', w, ctx })
-  const withGone = (title: string, rows: Row[]): Row[] => [...rows, ...goneRows(p, title, rows)]
+  const rowEl = rowElOf($, { ui, defs, p, own: snap?.own ?? '', w, ctx })
+  const sections = snap ? actionsOf(snap, now, 'fixes' in fx ? fx.fixes : [], board) : unreadSections(session)
+  const noBlock = [...new Set(Object.values(p.said).map(x => x.section ?? ''))].filter(t => t.startsWith(PUSH_TITLE) && !sections.some(s => s.title === t))
+  const withGone = (title: string, rows: Row[]): Row[] => [...rows, ...goneRows(p, title, rows),
+    ...(title === 'CONTROLS' ? noBlock.flatMap(t => goneRows(p, t, []).map(r => ({ ...r, lead: `${t.slice(PUSH_TITLE.length)}: ${r.lead}` }))) : [])]
   return (
     <Box key="actions" flexDirection="column">
       {'error' in got ? <Text color={C.bad}>{got.error}</Text> : null}
       {'error' in fx ? <Text color={C.bad}>{fx.error}</Text> : null}
-      {actionsOf(snap, now, 'fixes' in fx ? fx.fixes : [], board).map(s => {
+      {sections.map(s => {
         const rows = withGone(s.title, s.rows)
         return (
           <Box key={s.title} flexDirection="column">

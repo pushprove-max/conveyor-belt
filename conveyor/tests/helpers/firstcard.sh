@@ -45,6 +45,7 @@ sq_first() {
     fi
   fi
   git -C "$FXWT" add -A || fail "stage first change"
+  "${@:4}" # a case's own step before the landing, when it gives one
   sq_land
   [ "$RC" = 0 ] || fail "first card: $(tail "$T/$CASE/run.out")"
 }

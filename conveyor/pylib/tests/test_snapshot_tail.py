@@ -822,12 +822,33 @@ class Cuts(unittest.TestCase):
         m = FULL["metrics"]
         for hs in ("123-4", ""):
             got = snaptail.cuts(F("/x"), json.loads(json.dumps(FULL)), hs or None, LK)
+            self.assertEqual([x["card"] for x in got.pop("landedBrief")], ["a", "b", "c"])
             self.assertEqual(got, {
                 "landed": [FULL["landed"][0], FULL["landed"][2]], "belt": FULL["belt"],
                 "branches": [FULL["branches"][i] for i in (1, 2, 0)], "pushedCards": FULL["pushedCards"][:2],
                 "metrics": {"cards": m["cards"][:1], "rates": m["rates"], "blockedSpend": m["blockedSpend"], "splitOutcome": m["splitOutcome"],
                             "steps": [{"card": "a", "issue": 4, "steps": [{"step": "review", "time": "2026-11-10T06:00:00Z", "writes": 3}], "name": "n"}]},
                 "cost": {"cards": [1], "unpriced": [3]}, "declinedRest": [5], "historySum": hs or None, "landedUsd": 3.75, "landedEstimate": 1}, hs)
+
+    def test_landed_brief(self):
+        """Bug caught: the day's landings past the cut are not in the snapshot, or come with the large fields (4.9 MB for
+        235 cards); and a row that says another count, verdict or push state than the whole card."""
+        rounds = [{"verdict": "NO-GO", "judge": {"ran": True, "accepted": 2, "declined": 1}},
+                  {"verdict": "NO-GO", "judge": {"ran": False, "accepted": 9}}, {"verdict": "GO", "judge": None}]
+        row = {"issue": 7, "title": "t" * 110, "step": "landed", "time": T, "usd": 1.5, "estimate": False, "usdKnown": 1.5, "notPriced": 0, "reviews": 3,
+               "followups": [8], "parent": 5, "fixes": 2, "sha": "d" * 40, "pushed": False, "split": None, "batch": None, "rollout": [], "start": T,
+               "pickedAt": T, "priorSec": 0, "totalSec": 900, "issueKey": "#7", "issueUrl": "https://example.com/issues/7", "name": "#7",
+               "rounds": rounds, "track": {"steps": [{}] * 5 + [{"state": "failed"}], "reason": "GitHub did not close the issue", "detail": ["x" * 9000]},
+               "metrics": {"x": "y" * 3000}, "earlier": [{"x": "y" * 3000}], "body": "b" * 2000, "releaseNotes": {"built": ["n" * 900]},
+               "doneWhen": {"items": 2}, "seats": {"builder": 1}, "stalls": [1]}
+        full = {**FULL, "landed": [{**row, "card": f"c20261110T{i:06d}-sample-7"} for i in range(235)]}
+        got = snaptail.cuts(F("/x"), full, None, LK)["landedBrief"]
+        self.assertEqual(len(got), 235)
+        self.assertLess(len(json.dumps(got)), 200_000)
+        self.assertEqual({k: got[0][k] for k in ("accepted", "declined", "verdict", "pushStep", "pushWhy")},
+                         {"accepted": 2, "declined": 1, "verdict": "GO", "pushStep": "failed", "pushWhy": "GitHub did not close the issue"})
+        # Notes written after the landing must change the brief row, or the page keeps the details it read before them.
+        self.assertNotEqual(snaptail.brief({**row, "releaseNotes": None})["rev"], got[0]["rev"])
 
     def test_history(self):
         """Catch rereading the declined file on warm calls, missing history changes and clock-only invalidations."""

@@ -4333,7 +4333,7 @@ pushes. Past those 20, `landed` also keeps a card still on the belt (its push or
 Past those 100, `pushedCards` also keeps each card in the open landing pull request, however old its push, so /pulse
 draws every card that the pull request's head line counts.
 With those cuts in place, the capped lists do not grow as more cards land. Outside those cuts, a snapshot grows with
-the cards open or blocked, the open issues, and any landed cards held in `pushedCards` for an open landing pull request
+the short rows of today's landed cards (`landedBrief`), the cards open or blocked, the open issues, and any landed cards held in `pushedCards` for an open landing pull request
 past the 100-entry cut until that pull request merges or closes.
 
 `conveyor.sh snapshot` prints the current snapshot. Its first three fields are `snapshotAt`, when that snapshot
@@ -4379,7 +4379,7 @@ The snapshot keeps those lists in `history.json` and the older declined findings
 as `historySum` until the full snapshot has a checksum for it. The full snapshot's `historySum` is a checksum of the lists.
 For the older declined findings it uses the file's version. It leaves out the wait and run times of the
 Metrics cards, the origin totals and the day. The wait and run times
-grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page
+grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Metrics, Cost and Declined panels ask the page
 server for it (`GET /history`) at most once a minute while one of them is shown and not collapsed, and show the older
 entries from it beside the live ones. The page server reads the history from the host again only when the ledger
 changed: when a project's `historySum` or day changes. A dismiss or an issue filed from the Board makes the next ask
@@ -4387,6 +4387,9 @@ read it again too, with or without the live feed. Without the live feed, the pag
 are. When it changed since a copy the page server sent lately (one of its last 3), the page gets only what changed
 and adds it to the copy it has. The Foreman's watcher asks for it when an issue it awaits is in neither `pushedCards` nor
 `metrics.cards` of the snapshot, so a push past the cut still wakes it.
+The snapshot's `landedBrief` has a short row for every card that landed today, with no limit. `conveyor.sh history landed
+<card>[,<card>...]` prints the whole rows of 1 to 20 of them. Landed Today asks the page server for them (`GET /landed`)
+when you scroll to rows that are not in `landed`.
 The snapshot's tests part keeps the newest 5 runs and test edits of each test file. `conveyor.sh history test <file>`
 prints the older ones of one file. The Board's Tests page asks the page server for them (`GET /older`) when you open
 the Timeline of that file. `conveyor.sh history debug <round>` prints one debug run (the debuggers that one

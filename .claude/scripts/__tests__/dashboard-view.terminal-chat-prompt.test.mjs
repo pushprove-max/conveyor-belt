@@ -902,7 +902,8 @@ function promptThroughHook(dir, toolUseId, question) {
     input: JSON.stringify({ session_id: 's1', ...data }),
   });
   hook('SessionStart', {});
-  hook('PreToolUse', { tool_use_id: toolUseId, tool_name: 'AskUserQuestion', tool_input: { questions: [{ question, options }] } });
+  const questions = Array.isArray(question) ? question : [{ question, options }];
+  hook('PreToolUse', { tool_use_id: toolUseId, tool_name: 'AskUserQuestion', tool_input: { questions } });
   const read = 'import json, sys; from dashboard_server_term_prompt import normalize_prompt; '
     + 'print(json.dumps(normalize_prompt(sys.stdin.read().strip())))';
   return JSON.parse(run('python3', ['-c', read], {
@@ -954,6 +955,22 @@ test('a long question from the real hook shows its whole text and list numbers, 
     // Bug: the cut takes the closing fence, so the code block, and Copy code with it, took in the line on the cut.
     assert.doesNotMatch(dock.querySelector('.chat-prompt-body pre').textContent, /…|The rest/);
     assert.equal(dock.scrollTop, 0, 'a new question opens at its top');
+
+    // Copy code lost a literal ending that looked like a truncation notice.
+    prompt = promptThroughHook(dir, 'tu-3', 'Short question\n\n```sh\nWait…\nThe rest is in Term.');
+    await view('terminal');
+    await view('chat');
+    assert.match(dock.querySelector('.chat-prompt-body pre').textContent, /Wait…\nThe rest is in Term\./);
+
+    // Copy code included the cut notice when oversized labels forced the single-body fallback.
+    const options = Array.from({ length: 12 }, () => ({ label: '"'.repeat(200) }));
+    const first = 'Run\n\n```sh\n' + 'a'.repeat(300) + '\n```';
+    prompt = promptThroughHook(dir, 'tu-4', [first, 'Two', 'Three', 'Four'].map((question) => ({ question, options })));
+    await view('terminal');
+    await view('chat');
+    const fallback = dock.querySelector('.is-ambiguous');
+    assert.match(fallback.querySelector('pre').textContent, /^a+\s*$/);
+    assert.equal(fallback.querySelector('.chat-prompt-more').textContent, '…\nThe rest is in Term.');
   } finally {
     if (page) page.close();
     fs.rmSync(dir, { recursive: true, force: true });

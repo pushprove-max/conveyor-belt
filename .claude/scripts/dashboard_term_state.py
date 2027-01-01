@@ -165,7 +165,8 @@ def _sanitize_agent_text(raw, *, max_bytes=None, max_chars=None, keep_newlines=F
     if keep_newlines:
         text = text.replace('\r\n', '\n').replace('\r', '\n')
         text = '\n'.join(
-            re.sub(r'  +', ' ', _UNSAFE_TEXT_RE.sub('', re.sub(r'\t+', ' ', line))).strip()
+            # Match clean_multiline in hooks/term-state.sh when hashing a question.
+            re.sub(r'  +', ' ', _UNSAFE_TEXT_RE.sub('', re.sub(r'\t+', ' ', line))).strip(' ')
             for line in text.split('\n')
         )
         text = re.sub(r'\n{3,}', '\n\n', text).strip('\n')

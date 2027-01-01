@@ -306,6 +306,12 @@
     });
   }
   function drawTabPanel(ctx, c, panel) {
+    // A landed card whose details are not read (panels/landed.js): only its Diff has a read of its own.
+    if (c.unreadNote && S.tab !== 'diff') {
+      panel.replaceChildren(ctx.h('p', 'board-from', c.unreadNote));
+      panel.dataset.tab = '';
+      return;
+    }
     // Reviews keeps each review's block (its folds, Reviewed lines among them, stay open): drawReviews.
     // Steps & Timeline patches its track and timeline in place (ctx.patch), so step transitions keep the container.
     if (S.tab === 'reviews') drawReviews(ctx, c, panel);
@@ -330,7 +336,7 @@
   // draws again only when its own signature changed.
   function draw() {
     const c = S.card, ctx = S.ctx, el = S.el, want = R().tabs(c);
-    const sumSig = summarySig(c), tabsSig = JSON.stringify([want, S.tab]), tSig = tabSig(c) + window.DASH_APP.form();
+    const sumSig = summarySig(c), tabsSig = JSON.stringify([want, S.tab]), tSig = tabSig(c) + (c.unreadNote || '') + window.DASH_APP.form();
     if (sumSig === S.sumSig && tabsSig === S.tabsSig && tSig === S.tabSig) return;
     const card = el.querySelector('.insp-card'), tabs = el.querySelector('.insp-tabs');
     let hadTop = false;

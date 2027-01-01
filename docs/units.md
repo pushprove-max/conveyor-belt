@@ -535,12 +535,17 @@ part:
 ```
 CONTROLS
 bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s
+gadgetlab  running [ Pause after current ] [ Stop now: requeue 0 ]
 every project [ Pause all projects ] a
 
 PUSH AND TESTS · bookstore
 2 landed, not pushed [ Push landed ] l [ Push now ] n [ Push anyway ] w
 full test suite [ Run full test suite ] t passed 2h 0m ago
 pull request #2011 · 2 [ Merge the pull request ] g
+
+PUSH AND TESTS · gadgetlab
+1 landed, not pushed [ Push landed ] [ Push now ]
+full test suite [ Run full test suite ] passed 5h 0m ago
 
 NEEDS YOU
 #2012 waits for your yes: Fast lane [ Approve ] [ Decline ]
@@ -553,11 +558,23 @@ NEEDS YOU
   control mode, as on the Board. A project set to run has `[ Pause after current ]` and `[ Stop now: requeue 3 ]`,
   also when its picks are held, for example by low disk space. The number is the cards in progress that go back to
   the queue. A card that Stop now leaves running is not in it. A paused project has `[ Resume ]` and Stop now. A
-  stopped project has `[ Resume ]` only. The last line, `every project`, has `[ Pause all projects ]`, or
+  stopped project has `[ Resume ]` only. After the projects, the line `every project` has `[ Pause all projects ]`, or
   `[ Resume all projects ]` when the machine is paused.
-- **PUSH AND TESTS · bookstore**, for the session's own project: the count of landed cards not pushed, with
-  `[ Push landed ]` and `[ Push now ]` when the count is above 0. `[ Push anyway ]` shows beside them while a push runs
-  its tests and after a push failed, also for the full test run of Push landed. Its first press gives the number of landed commits and the failed tests, or says that the
+- **PUSH AND TESTS · bookstore**: one block for the session's own project, which always shows, then one for each other
+  project that has something to act on, in the order of **CONTROLS**. That is landed cards not pushed, a push count
+  that Conveyor cannot read, an open pull request, a release that can go without tests, or release notes not released.
+  Each button acts on the project of its block. For another project, the second press names the project, for example
+  `Click again: push now gadgetlab, with no full suite run`. The buttons of another project
+  go only to the computer and main checkout where Pulse read that project. If the host file names another checkout
+  between two presses, nothing is sent. When the project of the session runs an older engine that does not name the
+  checkout, the line says `Not done` and tells you to use the Board. When a press leaves
+  that project with nothing more to act on, its block goes, and the answer shows under **CONTROLS** with the project's
+  name. When Pulse cannot read the snapshot of the session's project, or the live feed has that project only at another
+  checkout, its block says `not read` and has no buttons. A
+  row of another project also says `not read`, and has no buttons, when its snapshot does not give the landed cards
+  not pushed or the test runs.
+  A block starts with the count of landed cards not pushed, with `[ Push landed ]` and `[ Push now ]` when the count
+  is above 0. `[ Push anyway ]` shows beside them while a push runs its tests and after a push failed, also for the full test run of Push landed. Its first press gives the number of landed commits and the failed tests, or says that the
   tests did not end. After a full test run ends, it names each failed test file once, and leaves out a file when all its
   failed tests passed when they ran again. The second press pushes those commits with no tests. When a card landed that the page does not show yet,
   nothing is pushed. Then `[ Run full test suite ]` with the state of
@@ -958,7 +975,11 @@ When neither the host nor the feed gives a snapshot, every view shows one note:
 `the fetch did not run` or `the fetch did not finish`, or
 `the fetch printed over the 4.2 MB cap and was cut short` (the engine keeps a command's first 4 MiB of output).
 In the pane, a note that is wider than the pane goes on to more lines at its spaces. A word wider than the pane, such
-as a long host file path, breaks between whole characters. The Foreman line still shows under it.
+as a long host file path, breaks between whole characters. The Foreman line still shows under the note on both
+Board and Actions.
+When Pulse knows the session's project from the host file, the pane keeps two tabs, Board and the actions tab. The
+actions tab then shows the note, and **CONTROLS**, the **PUSH AND TESTS** block of the session's project and
+**NEEDS YOU** say `not read`, with no buttons for a new action.
 
 Smaller gaps are named where they are: `weekly limit not read`, `today partial` and `cost partial` (a project's
 snapshot could not be read, or its prices could not be worked out, so no dollars are known), `QUEUE` `not read: GitHub did not list the issues`, and under the board `units: the <record> snapshot cannot be read` when one record of several fails. A Board feed

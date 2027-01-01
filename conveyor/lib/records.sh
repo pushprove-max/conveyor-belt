@@ -76,9 +76,12 @@ lockedfor() { # <step> <command> [args]
 # <line> with lockSec, the seconds since lockedfor() took the lock (LOCKAT), to the millisecond: the pick's picked line,
 # taken as its last write before the lock is free (pickedput(), lib/control.sh; testpick(), lib/testaction.sh; the red
 # pick, lib/mainred.sh), so the seconds run to the release. With no lock clock (land-branch's pick takes the lock with
-# locked), a clock that is not a number or one later than now, or a line that is not one JSON object, <line> as it is.
+# locked), a clock that is not a number or one later than now, or a line that is not one JSON object, no lockSec.
+# The line also names the process that picks (pid and started, pidfields()), the loop's or land-branch's own ($$): until
+# the card names its process, soloalone() (lib/testrun.sh) tells by it a card that starts from one whose picker died.
 lockstamp() { # <line>
-  local line=$1
+  local line
+  line=$(jq -c --argjson by "$(pidfields "$$")" '. + ($by | del(.offService))' <<<"$1") || return 1
   [ -z "${SERVER_US:-}" ] || line=$(jq -c --argjson us "$SERVER_US" '.serverSec = ($us / 1000000)' <<<"$line") || return 1
   clockstamp "${LOCKAT:-}" '.lockSec = (($us / 1000 | round) / 1000)' "$line"
 }

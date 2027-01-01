@@ -506,6 +506,13 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       (w.olderAsks = w.olderAsks || []).push(url);
       return Promise.resolve(w.olderReply || { ok: true, status: 200, json: () => Promise.resolve({ olderRuns: [], olderEdits: [] }) });
     }
+    // Landed Today's details of the rows in view (GET landed?repo=…&cards=…): w.landedReply is the server's answer; with
+    // none, a 502. w.landedAsks lists the addresses asked.
+    if (/^landed\?/.test(url)) {
+      assert.equal(opt, undefined, 'the card details are read with a plain GET');
+      (w.landedAsks = w.landedAsks || []).push(url);
+      return Promise.resolve(w.landedReply || { ok: false, status: 502, text: () => Promise.resolve('no card details') });
+    }
     // The Board's Done-when items of a card (GET donewhen?repo=…&card=…): w.donewhenReply is the server's answer; with
     // none, a 502. w.donewhenAsks lists the addresses asked.
     if (/^donewhen\?/.test(url)) {

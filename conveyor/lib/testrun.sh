@@ -603,17 +603,19 @@ testsoloskip() { # <card>
   soloalone "$1"
 }
 # Whether <card> is the one card on the belt since it started: no other open card of the records (CARDPROCJQ, lib/run.sh)
-# has its process running, from its split check on, or is picked and names no process yet (it is starting), and none has
-# a landed line at or after <card>'s first line (any landed line, when <card> has none): that card moved main after this
-# one's sessions ran their tests. A record that does not read counts as another card, so the Test step runs.
+# has its process running (from its split check on its own, before that the one that picked it: lockstamp(),
+# lib/records.sh), and none has a landed line at or after <card>'s first line (any landed line, when <card> has none):
+# that card moved main after this one's sessions ran their tests. A picked line that names no process (an older
+# engine's, whose card can still be starting) counts as running until the loop closes it (pickslost(), lib/gonewt.sh).
+# Records that do not read count as another card, so the Test step runs.
 soloalone() { # <card>
   local p t rs
   rs=$(recs | jq -rs --arg me "$1" "$CARDPROCJQ"'map(objects | select((.card | type) == "string"))
     | (map(select(.card == $me)) | .[0].time // "") as $t0
     | map(select(.card != $me))
     | if any(.[]; .step == "landed" and (.time // "") >= $t0) then "-"
-      else opencards | ([procline] | .[0]) as $p
-        | if $p then [$p.pid, $p.started] | @tsv elif any(.[]; .step == "picked") then "-" else empty end end' 2>/dev/null) || return 1
+      else opencards | first(procline, (.[] | select(.step == "picked")))
+        | if .pid == null then "-" else [.pid, .started] | @tsv end end' 2>/dev/null) || return 1
   while IFS=$'\t' read -r p t; do [ "$p" != - ] || return 1; [ -z "$p" ] || ! p_alive "$p" "$t" || return 1; done <<<"$rs"
 }
 TESTSKIPON='the rule Skip the Test step is on: no test ran' TESTSKIPSOLO="the rule Test step is Off with 1 card and Cards at once is 1: the card's own tests did not run"

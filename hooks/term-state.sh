@@ -321,7 +321,7 @@ valid_transcript_path() {
 normalize_prompt_json() {
   local raw=$1 rev=$2 out='' qhash='' full=''
   [ -n "$raw" ] || return 1
-  out=$(jq -ce --argjson rev "$rev" "${sanitize_note_jq}"'
+  out=$(jq -ce --argjson rev "$rev" --arg transcript "$3" "${sanitize_note_jq}"'
     def auto_prefix:
       (if .cli == "antigravity" then "agy" else .cli end) + "-" +
       (if .kind == "permission" then "perm" elif .kind == "pick" then "pick" else "ask" end) + "-";
@@ -348,16 +348,18 @@ normalize_prompt_json() {
       if length <= $max then . else rtrimstr(more) | .[:$max - (more | length)] | sub("[ \n]+$"; "") + more end;
     def cut_bytes($max):
       if utf8bytelength <= $max then . else rtrimstr(more) | cap_bytes($max - (more | utf8bytelength)) + more end;
-    def clean_body: clean_multiline(infinite) | cut_chars(8000);
+    def cut_question(limit_body):
+      .body as $before | .body |= limit_body |
+      if .body != $before then .bodyCut = true else . end;
     def clean_question:
       if type != "object" then empty
       else {
         header: ((.header // "") | clean_text(120)),
-        body: ((.body // "") | clean_body),
+        body: ((.body // "") | clean_multiline(infinite)),
         choices: ((.choices // []) | clean_choices(true)),
         multiSelect: (.multiSelect == true),
         allowOther: (.allowOther == true)
-      } end;
+      } | cut_question(cut_chars(8000)) end;
     select(type == "object") |
     select((.kind // "") | IN("permission", "question", "pick")) |
     select((.cli // "") | IN("claude", "codex", "opencode", "antigravity", "foreman")) |
@@ -387,9 +389,11 @@ normalize_prompt_json() {
     def size: (if has_multi then .id = ((.id[:119]) + ":00000000") else . end) | tojson | utf8bytelength;
     # tmux refuses a whole command over about 16,000 bytes ("command too long"), and write_state sends its other options in
     # the same one. So each step below leaves it room: a prompt at the server limit of 16,384 would be lost whole.
-    def has_room: size <= 14000;
+    # The escaped transcript path goes in that command too and has no fixed length.
+    (14000 - ($transcript | utf8bytelength)) as $budget |
+    def has_room: size <= $budget;
     def cut_bodies($max):
-      .body |= cut_bytes($max) | if has_multi then .questions |= map(.body |= cut_bytes($max)) else . end;
+      .body |= cut_bytes($max) | if has_multi then .questions |= map(cut_question(cut_bytes($max))) else . end;
     # The longest bodies give way first: the highest limit, to 64 bytes, that leaves room, and never below 800.
     def body_limit($lo; $hi):
       if $hi - $lo <= 64 then $lo
@@ -408,12 +412,13 @@ normalize_prompt_json() {
       else
         .body |= cut_200 |
         .command |= (if length > 200 then .[:200] else . end) |
-        (if has_multi then .questions |= map(.body |= cut_200) else . end) |
+        (if has_multi then .questions |= map(cut_question(cut_200)) else . end) |
         if has_room then .
         else del(.questions) | .choices = [] end
       end
     end) |
-    if has("bodySha") | not then . elif .body == $full then del(.bodySha) else ., $full end
+    # Decide after sizing: dropping .questions makes the top-level body visible again.
+    if has_multi or ($keep_nl | not) then . elif .body == $full then del(.bodySha) else ., $full end
   ' <<<"$raw" 2>/dev/null) || return 1
   if [[ $out == *$'\n'* ]]; then # the whole text of a cut question is on a second line
     full=${out#*$'\n'}
@@ -483,6 +488,13 @@ write_state() {
       [ -z "$owner" ] && [ -n "$sid" ] && write_owner=1
     fi
   fi
+  if [ -n "$transcript" ]; then
+    if valid_transcript_path "$transcript"; then
+      transcript=$(tmux_escape_semi "$transcript")
+    else
+      transcript=''
+    fi
+  fi
   if [ -n "$prompt_raw" ]; then
     cur_prompt=$(read_opt "$tmux_bin" @conveyor_agent_prompt) || cur_prompt=''
     if [ "$prompt_if_empty" = 1 ] && [ -n "$cur_prompt" ]; then
@@ -491,7 +503,7 @@ write_state() {
       cur_rev=$(read_opt "$tmux_bin" @conveyor_agent_prompt_rev) || cur_rev=0
       [[ $cur_rev =~ ^[0-9]+$ ]] || cur_rev=0
       next_rev=$((cur_rev + 1))
-      if norm_prompt=$(normalize_prompt_json "$prompt_raw" "$next_rev"); then
+      if norm_prompt=$(normalize_prompt_json "$prompt_raw" "$next_rev" "$transcript"); then
         norm_prompt=$(tmux_escape_semi "$norm_prompt")
         prompt_op=set
       elif [ "$prompt_if_empty" = 1 ]; then
@@ -529,13 +541,6 @@ write_state() {
   if [ -n "$note" ]; then
     note=$(sanitize_note "$note")
     note=$(tmux_escape_semi "$note")
-  fi
-  if [ -n "$transcript" ]; then
-    if valid_transcript_path "$transcript"; then
-      transcript=$(tmux_escape_semi "$transcript")
-    else
-      transcript=''
-    fi
   fi
   local -a cmd=(
     set-option -p -t "$TMUX_PANE" @conveyor_agent_state "$state" \;

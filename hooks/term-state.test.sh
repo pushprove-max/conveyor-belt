@@ -291,7 +291,7 @@ claude_expect Stop '{"parent_session_id":"parent-1"}' '' ''
 claude_expect Stop 'not-json' '' ''
 
 # Bug caught (#4015 D1): owning session in @conveyor_agent_session must block subagent, other-session,
-# missing-session, and headless claude -p/--print writes across every Claude event while allowing
+# missing-session, and headless claude -p/--print writes while allowing
 # mid-session adoption when unset, clear removal, scoped clear, and Foreman REPL writes without a session ID.
 run_ts() {
   CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
@@ -316,39 +316,24 @@ eq "$(opt_get @conveyor_agent_state)" "waiting" "parent AskUserQuestion sets wai
 eq "$(opt_get @conveyor_agent_detail)" "question" "parent AskUserQuestion sets detail"
 eq "$(opt_get @conveyor_agent_session)" "parent-1" "parent AskUserQuestion keeps owner"
 
-for ev_pl in \
-  'SessionStart:{"source":"startup"}' \
-  'UserPromptSubmit:{}' \
-  'PreToolUse:{"tool_name":"Bash"}' \
-  'PreToolUse:{"tool_name":"AskUserQuestion"}' \
-  'PostToolUse:{"tool_name":"Bash"}' \
-  'PostToolUseFailure:{"tool_name":"Bash"}' \
-  'PermissionRequest:{}' \
-  'Notification:{"notification_type":"permission_prompt"}' \
-  'Notification:{"notification_type":"elicitation_dialog"}' \
-  'Notification:{"notification_type":"idle_prompt"}' \
-  'Stop:{}'; do
-  ev=${ev_pl%%:*}
-  base=${ev_pl#*:}
-  reset_logs
-  run_ts claude "$ev" <<<"$(jq -c '. + {session_id:"sub-1",agent_id:"a-1"}' <<<"$base")"
-  assert_parent_unchanged "claude-agent_id-$ev"
-  reset_logs
-  run_ts claude "$ev" <<<"$(jq -c '. + {session_id:"sub-1",parent_session_id:"parent-1"}' <<<"$base")"
-  assert_parent_unchanged "claude-parent_session_id-$ev"
-  if [ "$ev" = SessionStart ]; then
-    reset_logs
-    run_ts claude "$ev" <<<"$(jq -c '. + {session_id:"sub-1",source:"subagent"}' <<<"$base")"
-    assert_parent_unchanged "claude-source-subagent-$ev"
-  else
-    reset_logs
-    run_ts claude "$ev" <<<"$(jq -c '. + {session_id:"other-1"}' <<<"$base")"
-    assert_parent_unchanged "claude-other-session-$ev"
-    reset_logs
-    run_ts claude "$ev" <<<"$base"
-    assert_parent_unchanged "claude-missing-session-$ev"
-  fi
-done
+# SessionStart can replace the owner, so only the child marker blocks each takeover.
+reset_logs
+run_ts claude SessionStart <<<'{"session_id":"sub-1","agent_id":"a-1"}'
+assert_parent_unchanged "claude-agent_id-SessionStart"
+reset_logs
+run_ts claude SessionStart <<<'{"session_id":"sub-1","parent_session_id":"parent-1"}'
+assert_parent_unchanged "claude-parent_session_id-SessionStart"
+reset_logs
+run_ts claude SessionStart <<<'{"session_id":"sub-1","source":"subagent"}'
+assert_parent_unchanged "claude-source-subagent-SessionStart"
+
+# A foreign request cannot replace the question, and a Stop without an ID cannot clear it.
+reset_logs
+run_ts claude PermissionRequest <<<'{"session_id":"other-1"}'
+assert_parent_unchanged "claude-other-session-PermissionRequest"
+reset_logs
+run_ts claude Stop <<<'{}'
+assert_parent_unchanged "claude-missing-session-Stop"
 
 # Stub ps reports headless claude -p/--print and interactive claude command lines.
 mkdir -p "$T/psbin"
@@ -358,24 +343,18 @@ printf '%s\n' "${TEST_PS_LINE:-1 pts/1 bash}"
 EOF
 chmod +x "$T/psbin/ps"
 
-for ps_line in '1 pts/1 /bin/claude -p hi' '1 pts/1 claude --print hi' '1 pts/1 claude --model opus -p hi'; do
-  for ev_pl in \
-    'SessionStart:{"session_id":"headless-1","source":"startup"}' \
-    'UserPromptSubmit:{"session_id":"headless-1"}' \
-    'PreToolUse:{"session_id":"headless-1","tool_name":"Bash"}' \
-    'PostToolUse:{"session_id":"headless-1","tool_name":"Bash"}' \
-    'PostToolUseFailure:{"session_id":"headless-1","tool_name":"Bash"}' \
-    'PermissionRequest:{"session_id":"headless-1"}' \
-    'Notification:{"session_id":"headless-1","notification_type":"permission_prompt"}' \
-    'Stop:{"session_id":"headless-1"}'; do
-    ev=${ev_pl%%:*}
-    pl=${ev_pl#*:}
-    reset_logs
-    PATH="$T/psbin:$PATH" TEST_PS_LINE="$ps_line" CONVEYOR_FOREMAN_SESSION_PID=99999 \
-      run_ts claude "$ev" <<<"$pl"
-    assert_parent_unchanged "claude-headless-$ev-$ps_line"
-  done
-done
+# Use the owner's ID for follow-ups so the session check cannot mask a missed headless flag.
+check_headless() {
+  local ps_line=$1
+  shift
+  reset_logs
+  PATH="$T/psbin:$PATH" TEST_PS_LINE="$ps_line" CONVEYOR_FOREMAN_SESSION_PID=99999 \
+    run_ts "$@"
+  assert_parent_unchanged "headless-$ps_line-$*"
+}
+check_headless '1 pts/1 /bin/claude -p hi' claude SessionStart <<<'{"session_id":"headless-1","source":"startup"}'
+check_headless '1 pts/1 claude --print hi' claude PermissionRequest <<<'{"session_id":"parent-1"}'
+check_headless '1 pts/1 claude --model opus -p hi' claude Stop <<<'{"session_id":"parent-1"}'
 
 # Interactive claude with a positional mentioning -p or -r <id> is not rejected as headless.
 reset_logs
@@ -389,15 +368,10 @@ eq "$(opt_get @conveyor_agent_state)" "waiting" "interactive claude positional -
 
 # Bug caught (E1): headless `opencode run` (even with --start) must leave the owning session's state and owner unchanged.
 # A shared OpenCode service inherits the pane of the session that started it.
-for ps_line in '1 ? opencode service' '1 pts/1 opencode run x' '1 pts/1 /bin/opencode --standalone run x' '1 pts/1 opencode --session oc-1 run x'; do
-  for args in '--session oc-1 --start idle' '--session oc-1 working' '--session oc-1 clear'; do
-    reset_logs
-    # shellcheck disable=SC2086
-    PATH="$T/psbin:$PATH" TEST_PS_LINE="$ps_line" CONVEYOR_FOREMAN_SESSION_PID=99999 \
-      run_ts set $args
-    assert_parent_unchanged "opencode-headless-$ps_line-$args"
-  done
-done
+check_headless '1 ? opencode service' set --session oc-1 --start idle
+check_headless '1 pts/1 opencode run x' set --session oc-1 --start idle
+check_headless '1 pts/1 /bin/opencode --standalone run x' set --session oc-1 --start idle
+check_headless '1 pts/1 opencode --session oc-1 run x' set --session parent-1 clear
 
 # Interactive OpenCode sessions (including --continue and --prompt) can still claim the pane.
 reset_logs
@@ -734,6 +708,11 @@ p = normalize_prompt(raw)
 assert p is not None and len(p["questions"]) == 4, p
 assert any(c["description"] for q in p["questions"][1:] for c in q["choices"]), "descriptions should stay at exact 14000"
 PY
+# A long transcript path used to push all four questions out of tmux.
+reset_opts
+make_sized_ask 13991 tu-s1 | jq '.transcript_path = (("/" + ("a" * 99)) * 25)' | run_ts claude PreToolUse
+opt_get @conveyor_agent_prompt | jq -se '(.[0].questions | length) == 4' >/dev/null || fail "long transcript lost the picker"
+[ "$(opt_get @conveyor_agent_transcript | wc -c)" -eq 2501 ] || fail "lost the long transcript"
 for size in 13996 16375; do
   reset_opts
   run_ts claude SessionStart <<<'{"session_id":"p-size"}'

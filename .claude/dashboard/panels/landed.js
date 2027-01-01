@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Landed today: the cards that landed, or closed their issue as already fixed, or closed as the umbrella of a split
-// (its issue stays open until its slices land). Its part: {day, cards, count, byRepo} (count: the day's landings, every
+// (its issue stays open until its slices land). Its part: {day, cards, brief, count, byRepo} (count: the day's landings, every
 // card of the day but a split's umbrella, the head's tile, and byRepo each project's, the count of the project the page
-// filters to; cards: the newest each snapshot keeps); a card is
+// filters to; cards: the newest each snapshot keeps, whole; brief: every card of the day without its large fields,
+// landedBrief in conveyor/lib/snapshot.sh, which GET /landed gives for the rows in view); a card is
 // {repo, card, issue, title, url, parent, step, time, start, tookSec, earlier, usd, reviews, followups, asked, pushed, rounds, fixes, track, batch, rollout, split}:
 // asked is what the owner's FILE answers filed (an issue number or a follow-up card's id);
 // rollout is its rollout actions ({action, fails, place} each: a step an operator takes to deploy it, no finding);
@@ -10,20 +11,93 @@
 // work was first picked up and tookSec its overall time from then to the landing (a card resumed from a kept patch
 // counts the earlier card's time); batch the cards it landed with in one landing, itself among them (null: alone).
 // A round also has fixed (a fix round followed it) and judge (what the judge made of it, its judge chips).
-// Under the day's sum, each project's line shows its landings and their spend. Once all its landings are read,
-// three chips show accepted findings, declined findings and fix rounds for those cards. The live part holds the
-// day's newest cards; the older ones come from the history (older below).
+// Under the day's sum, each project's line shows its landings and their spend. When all its landings are in the part,
+// three chips show accepted findings, declined findings and fix rounds for those cards.
 // A card with no GitHub issue (issue 0) also has body, and filed and filedUrl once Save a record on GitHub filed an issue from it.
 const REVIEWS = window.DASH_APP.use('belt-reviews', {});  // a review line's fold (parts/belt-reviews.js)
 const INSPECT = window.DASH_APP.use('belt-inspect', {});  // the Card Inspector (parts/belt-inspect.js)
 // A row that is a landing, as the snapshot's landedCount (the head's Landed today tile) counts them: every row but the
 // card that split its issue (DASH_APP.splitUmbrella, parts/app-track.js), which landed nothing.
 const LANDING = (c) => !window.DASH_APP.splitUmbrella(c);
-// The day's landings: the part's count, as the tile shows it, even while only the newest rows are read (the history
-// has not come); the landing rows only when the part gave no count.
-const DAY_COUNT = (d) => (typeof d.count === 'number' && Number.isFinite(d.count) ? d.count : d.cards.filter(LANDING).length);
+const keyOf = (c) => `${c.repo}/${c.card}`;
+// The fields of the whole card c that its brief row b does not have: its details.
+const detailsOf = (c, b) => Object.fromEntries(Object.entries(c).filter(([k]) => !Object.hasOwn(b, k)));
+// Every card of the day: each brief row with its details, from the part's whole cards or from got, those read (by card:
+// {sig: the JSON of the brief row they were read for, data, error}), then a whole card with no brief row (an older
+// engine gives none). A row with no details has unread 'loading', and one whose read failed has 'failed' and why.
+const dayRows = (d, got) => {
+  const whole = new Map(d.cards.map((c) => [keyOf(c), c]));
+  const rows = (Array.isArray(d.brief) ? d.brief : []).map((b) => {
+    const k = keyOf(b), c = whole.get(k), o = got.get(k);
+    if (whole.delete(k)) return { ...c, ...b };
+    if (o?.error && o.sig === JSON.stringify(b)) return { ...o.data, ...b, unread: 'failed', why: o.error };
+    return o?.data ? { ...o.data, ...b } : { ...b, unread: 'loading' };
+  });
+  return rows.concat([...whole.values()]);
+};
+// A row none of whose details were ever read (a whole card always has its rounds).
+const bare = (c) => Boolean(c.unread) && !Object.hasOwn(c, 'rounds');
+const UNREAD = { loading: 'Loading details…', failed: 'Could not load the details.' };
+// The judge's accepted and declined findings of a card: a brief row's own counts, else the sums over its rounds.
+const judgedOf = (c) => {
+  const js = (Array.isArray(c.rounds) ? c.rounds : []).map((r) => r.judge).filter((j) => j && j.ran === true);
+  const of = (k) => (Number.isFinite(c[k]) ? c[k] : js.reduce((a, j) => a + (Number.isFinite(j[k]) ? j[k] : 0), 0));
+  return { accepted: of('accepted'), declined: of('declined') };
+};
+// The details the page read (got: dayRows), for one day; briefs: the brief rows of the last draw with no whole card, by
+// card; inView: the rows of cards in view; ctx: the panel's.
+const DETAILS = { day: null, got: new Map(), briefs: new Map(), inView: new Set(), io: null, busy: false, ctx: null };
+const MOST = 20; // the cards of one GET /landed, as the page server takes them (LANDED_CARDS)
+// Before a draw of d: a whole card's details are kept, so it needs no read once newer landings move it out of the part's cards.
+function keepDetails(d) {
+  if (DETAILS.day !== d.day) { DETAILS.day = d.day; DETAILS.got.clear(); }
+  const whole = new Map(d.cards.map((c) => [keyOf(c), c]));
+  DETAILS.briefs.clear();
+  (Array.isArray(d.brief) ? d.brief : []).forEach((b) => {
+    const k = keyOf(b), c = whole.get(k), sig = JSON.stringify(b);
+    if (c) DETAILS.got.set(k, { sig, data: detailsOf(c, b) });
+    else DETAILS.briefs.set(k, { b, sig });
+  });
+}
+// Ask for the details of the rows in view whose brief row changed or has none: one request at a time, for cards of one
+// project. Details already read stay on screen until the new ones come. A failed read is asked again by Retry, or when the brief row changes.
+function askDetails() {
+  if (DETAILS.busy) return;
+  const { got, briefs } = DETAILS;
+  const want = Array.from(DETAILS.inView, (li) => li.card).filter((c) => briefs.has(keyOf(c)) && got.get(keyOf(c))?.sig !== briefs.get(keyOf(c)).sig);
+  if (!want.length) return;
+  const { repo } = want[0], asked = want.filter((c) => c.repo === repo).slice(0, MOST).map((c) => ({ k: keyOf(c), card: c.card, ...briefs.get(keyOf(c)) }));
+  DETAILS.busy = true;
+  window.fetch(`landed?repo=${encodeURIComponent(repo)}&cards=${encodeURIComponent(asked.map((x) => x.card).join())}`)
+    .then((r) => (r.ok ? r.json() : window.DASH_APP.textOrStatus(r).then((t) => Promise.reject(new Error(String(t).trim())))))
+    .then((x) => {
+      if (!Array.isArray(x?.cards)) throw new Error('The answer has no list of cards.');
+      const by = new Map(x.cards.map((c) => [c.card, c]));
+      asked.forEach(({ k, card, b, sig }) => got.set(k, by.has(card) ? { sig, data: detailsOf(by.get(card), b) }
+        : { sig, data: got.get(k)?.data, error: 'The build machine gave no details of this card.' }));
+    })
+    .catch((e) => asked.forEach(({ k, sig }) => got.set(k, { sig, data: got.get(k)?.data, error: e?.message || 'no answer' })))
+    .then(() => { DETAILS.busy = false; DETAILS.ctx.redraw(); askDetails(); });
+}
+// Retry: every failed row of the project, as one failed request covers many of them.
+function retryDetails(repo) {
+  DETAILS.briefs.forEach(({ b }, k) => { const o = DETAILS.got.get(k); if (b.repo === repo && o?.error) DETAILS.got.set(k, { data: o.data }); });
+  DETAILS.ctx.redraw();
+  askDetails();
+}
+// Row li, drawn for the first time, tells askDetails when it is in view; in a browser that cannot say, each drawn row is.
+function watchRow(li) {
+  if (typeof window.IntersectionObserver !== 'function') { DETAILS.inView.add(li); return; }
+  DETAILS.io ||= new window.IntersectionObserver((entries) => {
+    entries.forEach((e) => DETAILS.inView[e.isIntersecting ? 'add' : 'delete'](e.target));
+    askDetails();
+  });
+  DETAILS.io.observe(li);
+}
+// The day's landings: the part's count, as the tile shows it; the landing rows only when the part gave no count.
+const DAY_COUNT = (d) => (typeof d.count === 'number' && Number.isFinite(d.count) ? d.count : dayRows(d, new Map()).filter(LANDING).length);
 // The landings of the rows cs, as n counts them (the part's count): {n, short, usd, est}. short: fewer landing rows are
-// read than n (the older ones wait for the history); usd: their sum, null when short or when one has no price (never
+// in the part than n (an older engine gives only the newest); usd: their sum, null when short or when one has no price (never
 // the newest ones' sum as the whole); est: one of them is an estimate.
 const SPEND = (cs, n) => {
   const lands = cs.filter(LANDING), short = lands.length !== n;
@@ -59,7 +133,7 @@ const buildSummary = (c) => {
   return counts.length ? `Build details (${counts.join(' · ')})` : 'Build details';
 };
 const fileable = (c) => committed(c) && typeof c.body === 'string' && !window.DASH_APP.needActions.isPart(c);
-window.DASH_LANDED_RULES = { committed, fileable, followNames, releaseNotesOf, buildSummary };
+window.DASH_LANDED_RULES = { committed, fileable, followNames, releaseNotesOf, buildSummary, dayRows };
 window.DASH_APP.panel({
   id: 'landed',
   title: 'Landed Today',
@@ -69,11 +143,6 @@ window.DASH_APP.panel({
   closed: true,
   projects: true,
   rows: 5, // the step of its list (ctx.more)
-  // The live part holds the newest cards of the day the snapshot keeps; the others of the same day come from the
-  // history, and every card is drawn newest first.
-  older: (d, o) => (o.day !== d.day ? d : Object.assign({}, d, {
-    cards: window.DASH_APP.joined(d.cards, o.cards, (c) => `${c.repo}/${c.card}`).slice().sort((a, b) => (a.time < b.time ? 1 : a.time > b.time ? -1 : 0)),
-  })),
   // The day's landings, not the rows: a split's card keeps its row but not its count, so the panel and the tile agree.
   count: DAY_COUNT,
   isEmpty: (d) => d.cards.length === 0,
@@ -81,28 +150,30 @@ window.DASH_APP.panel({
   error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the landed cards', message)); },
   render(el, d, ctx) {
     const h = ctx.h;
-    // The sum is of the cards it counts: the landings, and only when every landing of the day is read (a dash while
-    // the older ones wait for the history, never the newest ones' sum as the day's).
+    DETAILS.ctx = ctx;
+    keepDetails(d);
+    const cards = dayRows(d, DETAILS.got);
+    // The sum is of the cards it counts: the landings, and only when every landing of the day is in the part (a dash
+    // when an older engine gives only the newest, never their sum as the day's).
     // A count of landings and their spend (SPEND), as the day's line and each project's line say them.
     const spent = (s, key) => [h('span', null, `${s.n} ${s.n === 1 ? 'card' : 'cards'}, `), ctx.number(key, s.usd, (v) => (s.short ? 'cost not read for every card yet' : ctx.money(v, s.est))),
       h('span', null, s.short ? '' : ' at list prices')];
     const sum = h('p', 'foot');
-    sum.append(h('strong', null, 'Today: '), ...spent(SPEND(d.cards, DAY_COUNT(d)), 'total'));
+    sum.append(h('strong', null, 'Today: '), ...spent(SPEND(cards, DAY_COUNT(d)), 'total'));
     // Count findings and fix rounds by project. Show them only when the project's landings are complete.
     const per = new Map();
-    d.cards.forEach((c) => {
-      const t = per.get(c.repo) || { accepted: 0, declined: 0, fixes: 0, cards: [] };
+    cards.forEach((c) => {
+      const t = per.get(c.repo) || { accepted: 0, declined: 0, fixes: 0, cards: [] }, j = judgedOf(c);
       t.cards.push(c);
-      (Array.isArray(c.rounds) ? c.rounds : []).forEach((r) => {
-        const j = r.judge && r.judge.ran === true ? r.judge : {};
-        t.accepted += Number.isFinite(j.accepted) ? j.accepted : 0;
-        t.declined += Number.isFinite(j.declined) ? j.declined : 0;
-      });
+      t.accepted += j.accepted;
+      t.declined += j.declined;
       t.fixes += Number.isFinite(c.fixes) ? c.fixes : 0;
       per.set(c.repo, t);
     });
     const totals = h('div', 'day-totals');
     totals.append(sum);
+    const drawn = cards.filter(LANDING).length;
+    if (drawn < DAY_COUNT(d)) totals.append(h('p', 'foot', `Showing ${drawn} of ${DAY_COUNT(d)} cards. To see the others, update Conveyor on the build machine.`));
     per.forEach((t, repo) => {
       const li = h('p', 'foot');
       // Its findings and fix rounds: three chips, the judge's two in the tones of its chips (BELT_RULES.JUDGE).
@@ -117,7 +188,6 @@ window.DASH_APP.panel({
     // The rows are kept by card (ctx.list): a new part keeps the row of each card it still has, with its focus and
     // an open tip, and draws again only a card that changed (every card when the panel is drawn whole, ctx.whole).
     const ul = el.querySelector(':scope > ul.rows') || h('ul', 'rows');
-    const keyOf = (c) => `${c.repo}/${c.card}`;
     // A split part shut as done on main (`conveyor.sh shut <card> --done`): landed, with no commit to push or file.
     const onMain = (c) => c.step === 'landed' && c.sha === '';
     // The umbrella of a split, closed with its parts still to land: not already fixed (ctx.splitNotBuilt, app-track.js).
@@ -178,8 +248,8 @@ window.DASH_APP.panel({
     // A card that landed on a NO-GO: how many findings became follow-ups, as one chip; with one follow-up, a link to it
     // (the meta line names each when there are more). Null for none.
     const followChip = (c) => {
-      const rounds = Array.isArray(c.rounds) ? c.rounds : [], ups = Array.isArray(c.followups) ? c.followups : [];
-      if (!rounds.length || rounds[rounds.length - 1].verdict !== 'NO-GO' || !ups.length) return null;
+      const ups = Array.isArray(c.followups) ? c.followups : [];
+      if ((c.verdict ?? (Array.isArray(c.rounds) ? c.rounds : []).at(-1)?.verdict) !== 'NO-GO' || !ups.length) return null;
       const chip = ctx.chip(`${ups.length} became ${ups.length === 1 ? 'a follow-up' : 'follow-ups'}`, 'info'), repo = ctx.text.repoOf(c);
       const p = h('p', 'row-meta');
       // The link as every issue link is made (ctx.issueLink: issueUrl, falling back to repoUrl/issues/n), with the chip's look.
@@ -197,14 +267,16 @@ window.DASH_APP.panel({
       if (split(c)) return ctx.chip('Split, not built', 'quiet');
       if (c.step === 'closed') return ctx.chip('Already fixed', 'quiet');
       if (onMain(c)) return ctx.chip('Already on main', 'quiet');
-      if (c.track?.steps?.[5]?.state === 'failed' && c.track.reason?.startsWith('GitHub did not close the issue')) return ctx.chip('Issue still open', 'bad');
+      const why = c.pushWhy ?? (c.track?.steps?.[5]?.state === 'failed' ? c.track.reason : null);
+      if (why?.startsWith('GitHub did not close the issue')) return ctx.chip('Issue still open', 'bad');
       if (c.pushed) return ctx.chip('Landed and pushed', 'ok');
       return window.UNITS.pushState(c).push === 'in this push' ? ctx.chip('In this push', 'info') : ctx.chip('Waits for the next push', 'warn');
     };
     // On v2, Inspect: the card's Card Inspector (parts/belt-inspect.js), with the card as the row shows it now
     // (li.card), its reviews as its rounds, landed, so no tab has a button. Each draw gives the Inspector the cards
     // again (INSPECT.refresh, at the end), so an open one follows its card.
-    const inspected = (x) => Object.assign({}, x, { reviews: Array.isArray(x.rounds) ? x.rounds : [], landed: true });
+    // unreadNote: what its tabs say in place of details that are not read.
+    const inspected = (x) => Object.assign({}, x, { reviews: Array.isArray(x.rounds) ? x.rounds : [], landed: true }, bare(x) ? { unreadNote: UNREAD[x.unread] } : {});
     const inspectBtn = (li) => {
       const go = h('button', 'btn btn-quiet', 'Inspect');
       go.type = 'button'; go.dataset.act = 'inspect';
@@ -250,6 +322,22 @@ window.DASH_APP.panel({
       }
       return box;
     };
+    // In the place of the notes: the details are on their way, or their read failed, with Retry.
+    const unreadBlock = (li, c) => {
+      const line = h('p', 'landed-unread board-from', UNREAD[c.unread]);
+      if (c.unread !== 'failed') return line;
+      line.title = c.why;
+      const b = h('button', 'btn btn-quiet', 'Retry');
+      b.type = 'button'; b.dataset.act = 'landed-retry';
+      b.setAttribute('aria-label', `Retry: load the details of card ${c.card}`);
+      b.addEventListener('click', () => {
+        // The button goes with the next draw: the keyboard stays on the row.
+        ctx.focusQuiet(li.querySelector(':scope > .landed-build-details > summary'));
+        retryDetails(c.repo);
+      });
+      line.append(' ', b);
+      return line;
+    };
     const rowIssue = (c) => {
       const repo = window.DASH_APP.needActions.isPart(c) && ctx.text.repoOf(c);
       if (!repo) return ctx.issueLink(c);
@@ -262,6 +350,7 @@ window.DASH_APP.panel({
     // The collector gives them newest first.
     const fill = (li, c) => {
       const json = JSON.stringify(c);
+      if (li.json === undefined) watchRow(li);
       if (li.json === json && !ctx.whole) return;
       li.json = json;
       const parts = [];
@@ -279,7 +368,8 @@ window.DASH_APP.panel({
       if (ups.length) meta.append(h('span', null, `follow-ups ${ups.join(' ')}`));
       parts.push(head, meta);
       const notes = releaseNotesOf(c);
-      if (notes) parts.push(notesBlock(notes));
+      if (c.unread) parts.push(unreadBlock(li, c));
+      else if (notes) parts.push(notesBlock(notes));
       // Its rollout actions, beside its push state: what an operator must do, in order, to deploy it. No finding.
       (Array.isArray(c.rollout) ? c.rollout : []).forEach((r) => {
         if (!r || typeof r.action !== 'string') return;
@@ -297,7 +387,7 @@ window.DASH_APP.panel({
       const body = details.querySelector('.landed-build-body') || h('div', 'landed-build-body');
       ctx.patch(details, [h('summary', null, buildSummary(c)), body]);
       parts.push(details);
-      if (c.issue === 0) parts.push(record(c));
+      if (c.issue === 0 && !bare(c)) parts.push(record(c));
       ctx.patch(li, parts);
       const diagnostics = [reviewRows(body, c), followChip(c)];
       // Its steps are drawn only once it is opened (ctx.trackShell, newest: the row's card of the last draw, li.card);
@@ -318,7 +408,7 @@ window.DASH_APP.panel({
     // lists them, each with its own row inside. The list pages by landing, so a batch is never cut short.
     const landings = [];
     const batches = new Map();
-    d.cards.forEach((c) => {
+    cards.forEach((c) => {
       if (!Array.isArray(c.batch) || c.batch.length < 2) { landings.push([c]); return; }
       const k = JSON.stringify([c.repo, c.batch]);
       if (!batches.has(k)) { batches.set(k, []); landings.push(batches.get(k)); }
@@ -333,11 +423,11 @@ window.DASH_APP.panel({
       li.append(ctx.chip(`One landing of ${cs[0].batch.length} cards`, 'quiet'), h('ul', 'rows'));
       return li;
     };
-    const show = (ls) => ctx.list(ul, ls, landingKey, landing, (li, cs) => (alone(cs) ? fill(li, cs[0]) : rows(li.lastChild, cs)));
+    const show = (ls) => { ctx.list(ul, ls, landingKey, landing, (li, cs) => (alone(cs) ? fill(li, cs[0]) : rows(li.lastChild, cs))); askDetails(); };
     // The list and its Show more box stay in the panel (kept: the box's buttons show this draw's landings), and what is
     // around them is drawn in place (ctx.patch), so a row keeps its focus.
     const box = ctx.more('cards', landings, show, undefined, el.querySelector(':scope > .show-more'));
     ctx.patch(el, [totals, ul, box]);
-    if (INSPECT.v2()) INSPECT.refresh(ctx, d.cards.map(inspected), false);
+    if (INSPECT.v2()) INSPECT.refresh(ctx, cards.map(inspected), false);
   },
 });

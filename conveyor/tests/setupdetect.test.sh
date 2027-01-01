@@ -100,6 +100,24 @@ t_bigrules() {
   [ "$RC" = 0 ] && jq -e 'map(select(.flag == "--rule-files"))[0].detected == "yes"' <<<"$OUT" >/dev/null || fail "refused a file at the limit (rc=$RC): $OUT $ERR"
 }
 
+# A busy runner can go 31 seconds before the first prompt. Advance only the PTY reader's
+# clock on its first wait so a fixed 30-second cutoff kills setup before it can write the pack.
+sd_slowpty() (
+  python3() {
+    command python3 -c '
+import select, sys, time
+wait, clock = select.select, time.monotonic
+def delayed(*args):
+    select.select = wait
+    time.monotonic = lambda: clock() + 31
+    return [], [], []
+select.select = delayed
+exec(sys.stdin.read())
+' "${@:2}"
+  }
+  CASE_LOAD=3 pty_run "$@"
+)
+
 # Bug caught: the terminal asked no lint, no-tests or rules row, and an empty answer did not take the detected one.
 t_detecttty() {
   local b=$T/$CASE/bin
@@ -107,7 +125,7 @@ t_detecttty() {
   sq_nocli "$b" "$T/$CASE/cli.log"
   # stub: no cargo-llvm-cov, so setup asks no test map question on any machine.
   printf '#!/bin/sh\nexit 1\n' > "$b/cargo" && chmod +x "$b/cargo" || fail "could not write the cargo stub"
-  sq_run pty_run "$S" pty '[["Owner name","Dana"],["No tests yet",""],["Product path prefixes",""],["Test command",""],["Lint command","true"],["Lint files","*.rs"],["Make a fast lane",""],["Make a research lane",""],["Card Spine","no"],["to each card?",""]]' \
+  sq_run sd_slowpty "$S" pty '[["Owner name","Dana"],["No tests yet",""],["Product path prefixes",""],["Test command",""],["Lint command","true"],["Lint files","*.rs"],["Make a fast lane",""],["Make a research lane",""],["Card Spine","no"],["to each card?",""]]' \
     env PATH="$b:$PATH" bash "$X" setup
   jq -e '.test.command == "cargo test" and .productPaths == ["src/"] and .ruleFiles == ["CLAUDE.md","AGENTS.md"]
       and .lint.commands == [{files: ["*.rs"], run: "true"}]' "$S/.conveyor/project.json" >/dev/null \

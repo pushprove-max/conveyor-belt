@@ -368,7 +368,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         if path == '/ws/feed':
             return self.events(websocket=True)
         if path in ('/events', '/history', '/work', '/tuning', '/perf', '/older', '/donewhen', '/shot',
-                    '/excerpts', '/reviews', '/diff', '/debug', '/bench', '/part'):
+                    '/excerpts', '/reviews', '/diff', '/landed', '/debug', '/bench', '/part'):
             return getattr(self, path[1:])()
         if path == '/release-notes':
             return self.release_notes()
@@ -639,6 +639,12 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         dashboard.sh --diff's JSON, read afresh on each ask."""
         return Handler.card_read(self, '--diff', 'the diff')
 
+    def landed(self):
+        """GET /landed?repo=<repo>&cards=<card id>[,<card id>...]: the details of up to 20 cards that landed today, which
+        data.js does not carry past the newest: dashboard.sh --landed's JSON, read afresh on each ask (Landed Today asks
+        for the rows in view)."""
+        return Handler.card_read(self, '--landed', 'the card details', 'cards', _base.LANDED_CARDS)
+
     def debug(self):
         """GET /debug?repo=<repo>&round=<round>: one debug run of the Tests page, which data.js does not carry: each
         debugger's whole report and diff, and each Evidence line of its report compared at the run's commit and on main
@@ -648,7 +654,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
 
     def card_read(self, flag, what, key='card', shape=None):
         """One card's detail from dashboard.sh <flag> <repo> <card>, for GET /donewhen, GET /excerpts, GET /reviews and
-        GET /diff, or one debug run's by its round (key round, of the shape RUN_ID), for GET /debug. 400 for a repo or id
+        GET /diff, one debug run's by its round (key round, of the shape RUN_ID), for GET /debug, or those of up to 20
+        cards (key cards, of the shape LANDED_CARDS), for GET /landed. 400 for a repo or id
         of another shape, 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see %s' % what)

@@ -336,7 +336,7 @@ class SnapshotPanelsTest(unittest.TestCase):
         history = json.loads(self._run_py_panels("history", paths))
         # History must carry full reason counts even when the panel has only a few rows.
         self.assertEqual(history["panels"]["declined"]["data"]["heals"][0]["droppedByReason"], {"fixed": 5499, "harm": 1})
-        self.assertEqual(history["panels"], {k: panels[k] for k in ("landed", "metrics", "cost", "declined")})
+        self.assertEqual(history["panels"], {k: panels[k] for k in ("metrics", "cost", "declined")})
 
     def test_error_and_empty_records(self):
         """Bug caught: Python assembly crashing when records is null, empty, or limit is null."""
@@ -354,7 +354,7 @@ class SnapshotPanelsTest(unittest.TestCase):
             self.assertIsNone(json.loads(header)["limit"])
             history = json.loads(self._run_py_panels("history", paths))
             panels = json.loads(full)["panels"]
-            self.assertEqual(history["panels"], {k: panels[k] for k in ("landed", "metrics", "cost", "declined")})
+            self.assertEqual(history["panels"], {k: panels[k] for k in ("metrics", "cost", "declined")})
 
     def test_history_ignores_missing_and_malformed_non_history_fields(self):
         """Bug caught: history mode reading non-history files or failing on malformed non-history snapshot fields."""
@@ -362,8 +362,7 @@ class SnapshotPanelsTest(unittest.TestCase):
         conv["records"][0]["snap"].update({"belt": "bad", "needsYou": "bad", "health": "bad", "queue": "bad"})
         paths = self._write_inputs(conv, lim)
         out = json.loads(self._run_py_panels("history", paths))
-        self.assertEqual(sorted(out["panels"].keys()), ["cost", "declined", "landed", "metrics"])
-        self.assertEqual(len(out["panels"]["landed"]["data"]["cards"]), 3)
+        self.assertEqual(sorted(out["panels"].keys()), ["cost", "declined", "metrics"])
         # Catch history losing audit findings or inventing them for older snapshots.
         rows = out["panels"]["declined"]["data"]["heals"]
         for key in ("fallbacks", "guards", "deadcode", "contracts", "security", "leaks", "concurrency", "perf"):
