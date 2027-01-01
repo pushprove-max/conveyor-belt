@@ -511,38 +511,87 @@ const targets = (doc) => {
   return [!row.hidden, ...[...row.children].map((b) => [b.textContent, b.getAttribute('aria-pressed') === 'true', b.disabled])];
 };
 
-// The open dialog as a page with no script, for a card's pictures: the Terminal page's styles, and what the user typed,
-// checked and chose written as attributes.
-function dialogPage() {
-  const live = $('modal-plan-send');
+// A part of the page (an open dialog, or the whole body) as a page with no script, for a card's pictures: the Terminal
+// page's styles, and what the user typed, checked and chose written as attributes.
+function picturePage(live) {
   const copy = live.cloneNode(true);
+  copy.querySelectorAll('script').forEach((el) => el.remove());
   const fields = copy.querySelectorAll('input, option');
   live.querySelectorAll('input, option').forEach((el, i) => {
     if (el.matches('option')) fields[i].toggleAttribute('selected', el.selected);
     else if (el.type === 'checkbox') fields[i].toggleAttribute('checked', el.checked);
     else fields[i].setAttribute('value', el.value);
   });
-  const css = [...page.doc.querySelectorAll('link[rel="stylesheet"]')].map((l) => read(l.getAttribute('href').slice(1))).join('\n');
+  const doc = live.ownerDocument;
+  const css = [...doc.querySelectorAll('link[rel="stylesheet"]')].map((l) => read(l.getAttribute('href').slice(1))).join('\n');
   return `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<style>${css}</style></head><body>${copy.outerHTML}</body></html>`;
+<style>${css}</style></head>${live === doc.body ? copy.outerHTML : `<body>${copy.outerHTML}</body>`}</html>`;
 }
 
 // Bug it catches: the page that the pictures of the dialog are taken from has no choice of a plan, as when its preview
 // names no plan of the file; the choice is out of its place between the file and the title; sync goes off once a new plan
 // is chosen; or the new plan is sent as a sync.
-// SEND_PLAN_PAGE=<file> saves the page checked here for a card's pictures, so they show what passed. No browser runs here.
 test('the pictured dialog has Create new plan chosen and Sync to existing available, and makes a new plan', async () => {
   await openSend(answers(preview({ matchingPlans: [match()] })));
   $('plan-send-target').children[0].click();
-  const html = dialogPage();
-  const pictured = new page.w.DOMParser().parseFromString(html, 'text/html');
+  const pictured = new page.w.DOMParser().parseFromString(picturePage($('modal-plan-send')), 'text/html');
   assert.deepEqual(targets(pictured), [true, ['Create new plan', true, false], [`Sync to existing (${PLAN})`, false, false]]);
   const order = [...pictured.querySelectorAll('#plan-send-file, #plan-send-target, #plan-send-title')].map((el) => el.id);
   assert.deepEqual(order, ['plan-send-file', 'plan-send-target', 'plan-send-title']);
-  if (process.env.SEND_PLAN_PAGE) writeFileSync(process.env.SEND_PLAN_PAGE, html);
   await send();
   assert.deepEqual(host.sent[1],
     { path: REAL, specSha256: SHA, repo: 'web-app', preview: false, title: 'Passkeys', includeMockupPath: MOCKUP.path });
+});
+
+// What a static page shows of an element, in order: its text, the value of each field, the chosen option of each list,
+// and whether each box is checked. A hidden part shows nothing, and neither does the transparent list of a .wrap-select:
+// the user reads the text below it.
+function visibleParts(el) {
+  if (el.nodeType === 3) return el.data.trim() ? [el.data.trim()] : [];
+  if (el.nodeType !== 1 || el.hidden || el.matches('.wrap-select select, option:not([selected])')) return [];
+  if (el.matches('input')) return [el.type === 'checkbox' ? el.hasAttribute('checked') : el.getAttribute('value')];
+  return [...el.childNodes].flatMap(visibleParts);
+}
+
+// Bug it catches: the page that a card's pictures are taken from shows a Plan dialog closed, Continue in… on Another CLI,
+// or a dialog without a field, value or button of the approved mockup.
+// PLAN_DIALOG_PAGES=<folder> saves each page checked here as <id of the dialog>.html for the pictures. No browser runs here.
+for (const [name, id, open, close, parts] of [
+  ['Send spec to Plan', 'modal-plan-send', openSend, 'plan-send-cancel',
+    ['Send spec to Plan', 'Close', 'auth-spec.md', '18.4 KiB · 214 lines', 'Create new plan', `Sync to existing (${PLAN})`,
+      'Plan title', 'Passkeys', 'Project', 'web-app', true, 'Attach auto-detected mockup:', 'auth-mockup.html', '(38.2 KiB)',
+      '$0.00 · no model run until confirmed', 'Cancel', 'Open in Plan →']],
+  ['the Plan page of Continue in…', 'modal-handoff', openPlanPage, 'handoff-close',
+    ['Continue in…', 'Target: Plan page', 'Close', 'Another CLI', 'Plan page', 'Spec source', `${SPEC} (18.4 KiB)`,
+      'Plan title', 'Passkeys', 'Target project', 'web-app', true, 'Attach sibling HTML mockup:', 'auth-mockup.html', '(38.2 KiB)',
+      'web-app · SHA 39458ca7b', 'Cancel', 'Open in Plan →']],
+]) {
+  test(`the picture of ${name} has each part of the approved mockup`, async () => {
+    await open(answers(preview({ matchingPlans: [match()] })));
+    if (id === 'modal-plan-send') $('plan-send-target').children[0].click(); // the mockup shows Create new plan chosen
+    const html = picturePage($(id));
+    $(close).click();
+    const pictured = new page.w.DOMParser().parseFromString(html, 'text/html');
+    assert.deepEqual(visibleParts(pictured.body), parts);
+    if (process.env.PLAN_DIALOG_PAGES) writeFileSync(`${process.env.PLAN_DIALOG_PAGES}/${id}.html`, html);
+  });
+}
+
+// Bug it catches: the pictures show the dialogs alone, without the Chat section of the approved mockup: the command, the
+// imported Plan card below it, and the spec with its size and → Plan.
+// PLAN_DIALOG_PAGES saves this page too, as chat.html. It is a page of its own, as the cases above send messages and rename
+// the plan on the shared one.
+test('the picture of Chat has the command, the imported Plan card below it and the link of the spec', async () => {
+  const own = await boot();
+  const html = picturePage(own.doc.body);
+  own.close();
+  const shown = visibleParts(new page.w.DOMParser().parseFromString(html, 'text/html').body);
+  const from = (text, count) => shown.slice(shown.indexOf(text), shown.indexOf(text) + count);
+  assert.deepEqual(from('Auth redesign', 7),
+    ['Auth redesign', 'Spec imported', PLAN, 'web-app', 'spec.md (4.0 KiB) + v1 mockup', '$0.00 spent', 'Open in Plan →']);
+  assert.ok(shown.slice(0, shown.indexOf('Auth redesign')).includes(COMMAND), 'the command is above the card');
+  assert.deepEqual(from(SPEC, 3), [SPEC, '18.4 KiB', '→ Plan']);
+  if (process.env.PLAN_DIALOG_PAGES) writeFileSync(`${process.env.PLAN_DIALOG_PAGES}/chat.html`, html);
 });
 
 // Bug it catches: the dialog writes before the user confirms, hides a fact of the file, or drops an edit of the user.
