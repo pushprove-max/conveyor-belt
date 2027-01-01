@@ -318,6 +318,22 @@ t_trackerdispatch() {
   [ ! -e "$TS_DIR/gh.log" ] || fail "non-GitHub dispatch unexpectedly called gh: $(cat "$TS_DIR/gh.log")"
 }
 
+# Bug caught: an owner's decision on a card of another tracker's issue was written to the GitHub issue of the same number.
+t_trackerdecide() {
+  local TS_BIN TS_DIR out c=c20261221T010000-main-42
+  setup '[]'
+  ts_install_tracker_stub
+  ts_install_gh_spy
+  tune '.tracker = {"type": "linear"}'
+  printf '{"number":42,"key":"ENG-42","body":"plain","createdAt":"2026-12-01T00:00:00Z","state":"OPEN"}\n' > "$TS_DIR/issue.42.json"
+  jq -cn --arg c "$c" '{card: $c, issue: 42, step: "picked", time: "2026-12-21T01:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"}
+    | ., (. + {step: "blocked", result: "blocked", reason: "build: it changed nothing"})' >> "$ST/cards.jsonl"
+  out=$(PATH="$TS_BIN:$PATH" TS_DIR="$TS_DIR" loop decide "$c" "Use table B." 2>&1) || fail "the decision was refused: $out"
+  sed -n 's/^edit_issue	//p' "$TS_DIR/calls.log" | jq -se 'length == 1 and .[0].number == 42 and (.[0].body | startswith("plain\n\n## Owner decisions\n") and endswith("\n\n> Use table B.\n"))' >/dev/null \
+    || fail "the tracker's issue does not have the decision: $(cat "$TS_DIR/calls.log")"
+  [ ! -e "$TS_DIR/gh.log" ] || fail "the decision called gh: $(cat "$TS_DIR/gh.log")"
+}
+
 # Bug caught: ghissue() dropped `.key`, so cardsubject() always wrote `Closes #N` instead of `Closes ENG-N`,
 # empty `.key` produced `()`, and no picked record carried `key`/`url`, so busy_cards() always returned `#N`.
 t_trackerkeys() {

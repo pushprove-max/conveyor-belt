@@ -40,8 +40,14 @@ sid=${1:-} card=${2:-} kind=${3:-} opts=''
   || { echo "usage: conveyor.sh foreman note <session> <card> --does | --ask <text> | conveyor.sh foreman note <session> <card> --answer <text> --question <text> | --asked <at> [--typed] | conveyor.sh foreman note <session> <card> --ask <question> --options - | conveyor.sh foreman note <session> <card> --asks | conveyor.sh foreman note <session> renew" >&2; exit 2; }
 text=${4:-} how=${5:-} asks=${6:-} typed=${7:-}
 if [ "${5:-}" = --options ]; then
-  opts=$(jq -ce 'select((.does | type) == "string" and (.wrong | type) == "string" and (.answers | type) == "array")') \
-    || { echo "conveyor: --options - takes one JSON object {does, wrong, answers} on stdin; nothing changed" >&2; exit 2; }
+  # The rules of `foreman.sh note`, read again here, as this command can be run with no foreman.sh. Bug: a blank
+  # instruction was kept as the owner's decision of the card.
+  opts=$(PYTHONPATH="$HERE" python3 -S -c 'import json, sys
+from pylib.foreman.note import options
+try:
+    print(json.dumps(options(json.load(sys.stdin))))
+except ValueError as e:
+    sys.exit(f"conveyor: --options - takes one JSON object {{does, wrong, answers}} on stdin: {e}; nothing changed")') || exit 2
 fi
 # The forms of a block for the owner's yes, from the pack's owner (as recordsnow() reads it); none when it names none.
 YES='' LINTYES='' o=$(jq -er '.owner.name | strings' "$MAIN/.conveyor/project.json" 2>/dev/null) && yesforms "$o"
@@ -83,8 +89,12 @@ noteask() {
   if [ -n "$ans" ] && ! foremanended && { [ -e "$ASKED/blocked-$card.ask.json" ] || [[ $FSAID != "$NEEDSASK_HELD" && $at != "$back" ]]; }; then
     noteanswered "$row"; return
   fi
-  foremanput "$(jq -c --arg c "$card" --arg q "$text" --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" \
-    '{card: $c, at: $at, does, wrong, question: $q, answers}' <<<"$opts")" "$row"
+  # The times of the decisions of its earlier question stay (decided, foremandecide()): the card keeps each one once.
+  f=$ASKED/blocked-$card.ask.json; [ -e "$f" ] || f=/dev/null
+  ans=$(jq -c --arg c "$card" --arg q "$text" --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" --slurpfile was "$f" \
+    '{card: $c, at: $at, does, wrong, question: $q, answers} + ($was[0] // {} | {decided} | map_values(values))' <<<"$opts") \
+    || { echo "conveyor: the question on $card could not be read; nothing changed" >&2; return 1; }
+  foremanput "$ans" "$row"
 }
 # boardanswer: the owner's answer from the Board, marked as the owner's (--by owner). Held by the records' lock, as
 # noteask() is, so the question the owner saw (its time) cannot be replaced between the check and the answer. Typed words

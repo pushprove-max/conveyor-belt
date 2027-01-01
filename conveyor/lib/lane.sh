@@ -349,9 +349,13 @@ DECIDESEC='def decidesec($h): . as $o | first(range(0; length) | select($o[.] ==
 DECIDECARD='Scope: the text above is the card, as it was filed. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
 # A text with decision <d> of time <at> added at its end, under heading <h> and scope line <n> when it has no section
 # of the owner's decisions yet (decidesec(), DECIDESEC above: a <h> line of the card's own text is none).
-# The decision's own heading is $ap (the caller's --arg ap: DECIDEAT, above) and <at>.
-DECIDEJQ='def decided($h; $n; $at; $d): sub("\n+\\z"; "") + (if split("\n") | decidesec($h) then "" else "\n\n" + $h + "\n\n" + $n end)
-  + "\n\n" + $ap + $at + "\n\n" + ($d | sub("\n+\\z"; "") | split("\n") | map(if test("^\\s*$") then ">" else "> " + . end) | join("\n")) + "\n";'
+# The decision's own heading is $ap (the caller's --arg ap: DECIDEAT, above) and <at>. decidedonce() leaves a text that
+# has that very decision (its time and its words, whatever the line ends) as it is: <at> is then the key of a write that
+# is done again, after one that failed or whose end is not known.
+DECIDEJQ='def decision($at; $d): $ap + $at + "\n\n" + ($d | sub("\n+\\z"; "") | split("\n") | map(if test("^\\s*$") then ">" else "> " + . end) | join("\n")) + "\n";
+  def decided($h; $n; $at; $d): sub("\n+\\z"; "") + (if split("\n") | decidesec($h) then "" else "\n\n" + $h + "\n\n" + $n end) + "\n\n" + decision($at; $d);
+  def decidedonce($h; $n; $at; $d): ("\n" + decision($at; $d) | gsub("\r"; "")) as $w
+    | if "\n" + gsub("\r"; "") + "\n" | split($w) | any(.[1:][]; startswith(">") | not) then . else decided($h; $n; $at; $d) end;'
 # <the issue json> of GitHub issue <issue> (cardissueof(), lib/card.sh) with the owner's answers that `retry` kept on
 # the issue's blocked lines (ownerSaid: ownerdecided(), commands/retry.sh) added at its body's end, each under
 # DECIDEHEAD with the scope line DECIDECARD (DECIDEJQ), by the time of each answer, oldest first (bug: a body's answer

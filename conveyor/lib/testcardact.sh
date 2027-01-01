@@ -285,12 +285,18 @@ DECIDEONLY='a decision is kept only for a card that is blocked, shut or not pick
 carddecide() { # <card id> <decision>
   [ $# = 2 ] && [[ -n ${2//[[:space:]]/} ]] || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
   [[ $1 =~ $CARDIDRE ]] || { echo "conveyor: $(printf '%q' "$1") is no card id; nothing changed" >&2; return 2; }
-  if [[ $1 =~ -0$ ]]; then locked carddecideno "$1" "$2"; else carddecideissue "$1" "$2"; fi
+  carddecidekeep "$1" "$2"
 }
-carddecideno() { # <card id of a card with no GitHub issue> <decision>, under the records' lock (carddecide())
+# The write of carddecide(), and of foremandecide() (lib/foremanfirst.sh), which gives the decision's <time>: the same
+# decision of the same time written again adds no second copy (decidedonce(), lib/lane.sh) and does what an earlier
+# write did not get to, as the released text of an issue. With no <time>, it is the clock's.
+carddecidekeep() { # <card id> <decision> [<time>]
+  if [[ $1 =~ -0$ ]]; then locked carddecideno "$@"; else carddecideissue "$@"; fi
+}
+carddecideno() { # <card id of a card with no GitHub issue> <decision> [<time>], under the records' lock (carddecidekeep())
   local lock rc=0 rec l why k='' moved='' BACKID=''
   # A main-red fix card: its entry of MAINRED stands in for its issue (redissue(), lib/redfix.sh).
-  if jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1; then carddecidered "$1" "$2"; return; fi
+  if jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1; then carddecidered "$@"; return; fi
   mkdir -p "$TESTACTS" 2>/dev/null
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
@@ -307,7 +313,7 @@ carddecideno() { # <card id of a card with no GitHub issue> <decision>, under th
   fi
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
     || { [ -z "$BACKID" ] || branchdrop "$BACKID"; echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing changed" >&2; return 1; }
-  carddecideon "$1" "$2" || rc=$?
+  carddecideon "$@" || rc=$?
   exec {lock}>&-
   [ "$rc" = 0 ] || [ -z "$BACKID" ] || branchdrop "$BACKID"
   return $rc
@@ -315,11 +321,11 @@ carddecideno() { # <card id of a card with no GitHub issue> <decision>, under th
 # The decision on a main-red fix card, on its entry of MAINRED (decided, which redissue() ends the body with), under
 # that record's lock, as cardyes() puts a yes there. Refused, naming its state (tcfixed()), for a card in flight, landed
 # or closed as already done.
-carddecidered() { # <card id> <decision>, under the records' lock (carddecide())
+carddecidered() { # <card id> <decision> [<time>], under the records' lock (carddecide())
   local why at
   why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
   [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
-  at=$(clock)
+  at=${3:-$(clock)}
   reddecide "$1" "$at" "$2" || return 1
   decidesaid "$1" "$at"
 }
@@ -342,13 +348,15 @@ decidesaid() { # <card> <time>
 # An issue not the owner's that the owner released keeps the body with the decision as its released text (relkeep(),
 # lib/pick.sh; bug: the next build read the text kept at the release, with no decision); when its author changed the
 # body after the release, the kept text gets the decision at its end. Bug: decide printed only its
-# usage line for such a card, and kept no decision.
-carddecideissue() { # <card id> <decision>
-  local ok n b at d k rc=0
-  ok=$(locked decideissueok "$1") || return; n=${ok%% *}
-  b=$(cd "$MAIN" && gh_run --timeout 60 issue view "$n" --json body < /dev/null) && b=$(jq -ce '.body | strings' <<<"$b") \
-    || { echo "conveyor: the body of issue #$n could not be read on GitHub; nothing changed" >&2; return 1; }
-  at=$(clock)
+# usage line for such a card, and kept no decision. The issue is the project's tracker's (_tracker_type()). Bug: with
+# its issues on another tracker, the decision went to the GitHub issue of the same number.
+carddecideissue() { # <card id> <decision> [<time>]
+  local ok n b at d k rc=0 tt
+  ok=$(locked decideissueok "$1") || return; n=${ok%% *}; tt=$(_tracker_type)
+  if [ "$tt" = github ]; then b=$(cd "$MAIN" && gh_run --timeout 60 issue view "$n" --json body < /dev/null)
+  else b=$(cd "$MAIN" && TRACKER_TIMEOUT=60 relissue "$n" < /dev/null); fi && b=$(jq -ce '.body | strings' <<<"$b") \
+    || { echo "conveyor: the body of issue #$n could not be read; nothing changed" >&2; return 1; }
+  at=${3:-$(clock)}
   d=$(mktemp -d) || { echo "conveyor: no temporary folder for the decision on issue #$n; nothing changed" >&2; return 1; }
   # A released issue whose body its author changed after the release, and that is not held again for it (edited() holds
   # none once a card of it was picked after the release): the next build reads the text kept at the release (relbody()),
@@ -358,16 +366,20 @@ carddecideissue() { # <card id> <decision>
   # next build read the kept text with no decision while decide said it was kept.
   k=$(ctl | jq -r --arg k "$n" '.released[$k] | objects | select(.changed == null) | .sum | strings' 2>/dev/null) || k=''
   if [ -n "$k" ] && [ "$(jq -j . <<<"$b" | p_sha256)" != "$k" ] && [ "$(p_sha256 < "$RELBODIES/$n.md" 2>/dev/null)" = "$k" ]; then k=$RELBODIES/$n.md; else k=''; fi
-  { jq -j --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'decided($h; $n; $at; $d)' <<<"$b" > "$d/now" \
+  { jq -j --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'decidedonce($h; $n; $at; $d)' <<<"$b" > "$d/now" \
     && if [ -z "$k" ]; then jq -n --argjson was "$b" --rawfile now "$d/now" '{was: $was, now: $now}' > "$d/bodies"
-      else jq -Rsj --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'decided($h; $n; $at; $d)' < "$k" > "$d/kept" \
+      else jq -Rsj --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'decidedonce($h; $n; $at; $d)' < "$k" > "$d/kept" \
         && jq -n --rawfile was "$k" --rawfile now "$d/kept" '{was: $was, now: $now}' > "$d/bodies" && { [ ! -e "$RELBODIES/$n.rev" ] || cp -- "$RELBODIES/$n.rev" "$d/rev"; } \
         && if [ -e "$RELBODIES/$n.revtext" ]; then cp -- "$RELBODIES/$n.revtext" "$d/revtext"; else cp -- "$k" "$d/revtext"; fi; fi; } \
     || { rm -rf "$d"; echo "conveyor: the decision could not be added to the body of issue #$n; nothing changed" >&2; return 1; }
-  (cd "$MAIN" && gh_write issue edit "$n" --body-file -) < "$d/now" >/dev/null \
-    || { rm -rf "$d"; echo "conveyor: the body of issue #$n could not be written; nothing changed" >&2; return 1; }
-  # The place of the new text in the issue's history, read of GitHub here, outside the lock; none when it does not read.
-  [ -n "$k" ] || ! ctl | jq -e --arg k "$n" '.released[$k] | objects | .sum | strings' >/dev/null 2>&1 || relrevnew "$n" "$d/now" "" "$d/rev" || rm -f "$d/rev"
+  # A write that fails may have reached the issue all the same (the time limit came after GitHub saved it): said so.
+  if jq -j . <<<"$b" | cmp -s - "$d/now"; then : # an earlier write of this very decision reached the issue
+  elif [ "$tt" = github ]; then (cd "$MAIN" && gh_write issue edit "$n" --body-file -) < "$d/now" >/dev/null
+  else jq -Rsc --argjson n "$n" '{number: $n, body: .}' "$d/now" | (cd "$MAIN" && TRACKER_TIMEOUT=60 tracker_write edit_issue -) >/dev/null; fi \
+    || { rm -rf "$d"; echo "conveyor: the body of issue #$n could not be written, or its write was not confirmed" >&2; return 1; }
+  # The place of the new text in the issue's history, read of GitHub here, outside the lock; none when it does not read,
+  # or when another tracker has the issue (relhist() reads GitHub's history alone).
+  [ -n "$k" ] || [ "$tt" != github ] || ! ctl | jq -e --arg k "$n" '.released[$k] | objects | .sum | strings' >/dev/null 2>&1 || relrevnew "$n" "$d/now" "" "$d/rev" || rm -f "$d/rev"
   locked decideissuekept "$1" "$ok" "$at" "$d" "$2" || rc=$?
   rm -rf "$d"; return $rc
 }
@@ -406,7 +418,7 @@ decideissuekept() { # <card id> <"<issue> <newest card>" the first check printed
   echo "conveyor: card $1 keeps the owner's decision of $3 in the body of issue #$n: its next card is built and reviewed with it (give a blocked card back with \`conveyor.sh retry $n\`)"
 }
 
-carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
+carddecideon() { # <card id> <decision> [<time>], under TACARDS.lock (carddecide())
   local rec ent why at lines
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
@@ -424,7 +436,7 @@ carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
     [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   fi
   carddecideentry "$1" "$ent" || return
-  at=$(clock)
+  at=${3:-$(clock)}
   tcdecidewrite "$1" "$rec" "$ent" "$2" "$at" || return 1
   decidesaid "$1" "$at"
 }
@@ -484,6 +496,6 @@ tcdecidewrite() { # <card> <the record's cards json> <entry> <decision> <time>
     *) echo "conveyor: the kind of card $1 could not be read; nothing changed" >&2; return 1 ;;
   esac
   jq -c --arg e "$(jq -r .id <<<"$3")" --arg at "$5" --arg d "$4" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$note" "$DECIDESEC$DECIDEJQ"'{cards: map(if .id == $e
-      then .body = (.body | decided($h; $n; $at; $d)) else . end)}' <<<"$2" > "$TACARDS.new" \
+      then .body = (.body | decidedonce($h; $n; $at; $d)) else . end)}' <<<"$2" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the cards with no GitHub issue could not be written; nothing changed" >&2; return 1; }
 }

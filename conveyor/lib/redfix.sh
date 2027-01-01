@@ -349,7 +349,7 @@ reddecide() { # <card> <time | now> <decision>
   [ "$2" != now ] || set -- "$1" "$(clock)" "$3" now # now: the clock's time with the lock held, printed when kept (answerkeep())
   rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) \
     && jq -c --arg c "$1" --arg at "$2" --arg d "$3" --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" "$DECIDESEC$DECIDEJQ"'{reds: map(if .card == $c
-      then .decided = ((.decided | strings) // "" | decided($h; $n; $at; $d)) else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
+      then .decided = ((.decided | strings) // "" | decidedonce($h; $n; $at; $d)) else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
     || { rm -f "$MAINRED.new"; exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; nothing changed" >&2; return 1; }
   exec {lock}>&-
   [ "${4:-}" != now ] || printf '%s\n' "$2"

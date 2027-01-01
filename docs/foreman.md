@@ -1228,8 +1228,8 @@ step of the answer that you choose:
 
 | Step | What Conveyor does |
 | --- | --- |
-| `retry` | Gives the card back with its work, and gives the instruction to the next build. |
-| `fresh` | Starts the card over, and gives the instruction to the next build. |
+| `retry` | Gives the card back with its work. The next build and its reviews get the instruction. |
+| `fresh` | Starts the card over. The next build and its reviews get the instruction. |
 | `land` | Lands the kept work. The open findings become follow-ups. |
 | `stop` | Closes the card. |
 | `foreman` | Sends the answer to the Foreman. |
@@ -1241,9 +1241,16 @@ always tell typed words from a selection. Thus an answer in its picker that has 
 Foreman, which then does what the answer says. To have Conveyor run that step itself, click the answer on the Board. `retry` and
 `fresh` run from the picker of Claude Code, also when you type the exact text of the answer.
 
+When you choose an answer with the step `retry` or `fresh`, Conveyor first adds its instruction to the card's text under
+`## Owner decisions`, as `conveyor.sh decide` does. For a card of an issue, that text is the issue's body in your tracker. If
+Conveyor cannot write it, the card stays blocked and the question shows the reason. You can then give the same answer
+again, and the text gets the instruction one time only. When auto mode takes the answer, only
+the next build gets the instruction.
+
 The question is on the Board and in the Foreman's session. The first answer counts, and closes the question in the
 other place. A second answer changes nothing, and tells you who answered and when. This is also true for an answer on a
-card that is no longer blocked. If a step fails, the question stays open and shows the reason. An answer in the
+card that is no longer blocked. If a step fails, the question stays open and shows the reason. A long reason shows
+only its start and its end, and the loop's log has all of it. An answer in the
 Foreman's own picker goes to the card at once. If the card's host did not answer, the Foreman sends it again with
 `foreman.sh note <card> --answer <answer>`. An answer that you gave before the Foreman posted the question does not
 count. An answer in the picker of a session that no longer has the Foreman role does not count either: the question
