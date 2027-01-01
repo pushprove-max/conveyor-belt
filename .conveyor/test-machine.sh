@@ -46,6 +46,10 @@ for p in curl ca-certificates xz-utils software-properties-common \
   [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2> /dev/null)" = installed ] || packages+=("$p")
 done
 if [ ${#packages[@]} != 0 ]; then
+  # The GNU set conflicts with the essential uutils set: one call swaps them, so the machine always has one of the two.
+  case " ${packages[*]} " in
+    *' coreutils-from-gnu '*) packages+=(coreutils-from-uutils- --allow-remove-essential) ;;
+  esac
   apt update -qq
   apt install -y -qq "${packages[@]}"
 fi
