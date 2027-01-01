@@ -600,7 +600,11 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   label, other scripts show `Script` with the tool names they call and open to the code, and `wait` sends its output
   to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
   result arrives or the turn ends. A command marked **Running in background** keeps its spinner and timer after
-  the turn ends. It folds into the run when the result arrives or the session ends. While a run goes on, its line
+  the turn ends. It folds into the run when the result arrives or the session ends.
+  Above the Chat input, **running in background** shows how many commands still run and how long the oldest has
+  run. The count stays in view as you scroll. Select it to see each command and its time. On a phone, open this
+  list to see the titles. Select a command to go to its step, or press Esc to close the list.
+  While a run goes on, its line
   shows the start time and the time so far. When the run ends, the timer shows how long it took.
   A step with no output (or only `OK` in Antigravity)
   shows no output box. Empty thoughts, start-up records (session IDs, instructions, and permissions), and empty system

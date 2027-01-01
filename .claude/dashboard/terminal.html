@@ -93,6 +93,21 @@
 <script defer src="/parts/ct-side-strip.js"></script>
 </head>
 <body>
+  <template id="chat-background">
+    <div class="chat-background" hidden>
+      <button type="button" class="chat-bg-toggle" aria-expanded="false">
+        <span class="chat-bg-spin" aria-hidden="true"></span>
+        <b></b><span class="chat-bg-title"></span><time></time>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>
+      </button>
+      <div class="chat-bg-list" hidden>
+        <button type="button">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17L17 6M6 6h11v11"/></svg>
+          <span></span><time></time>
+        </button>
+      </div>
+    </div>
+  </template>
 <div id="term-shell" class="shell-app">
   <header class="tbar">
     <a class="skip" href="#panes">Skip to terminal</a>
