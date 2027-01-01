@@ -20,6 +20,7 @@ from typing import ClassVar
 
 import dashboard_connectors as _connectors
 import dashboard_server_accounts as _accounts
+import dashboard_server_actions as _actions
 import dashboard_server_answer as _answer
 import dashboard_server_auth as _auth
 import dashboard_server_automations as _automations
@@ -166,7 +167,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
     @staticmethod
     def _admin_required(action, args, user):
         button = 'full-test-push' if action == 'full-test' and args == ['push'] else action
-        if button in _push.ADMIN_ACTIONS and not _auth.is_admin(user):
+        if button in _actions.ADMIN_ACTIONS and not _auth.is_admin(user):
             return 'only an admin can push landed cards or merge a landing pull request'
         if (acct_msg := _accounts.admin_required(action, args, user)):
             return acct_msg

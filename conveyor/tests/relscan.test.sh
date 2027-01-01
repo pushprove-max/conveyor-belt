@@ -77,6 +77,7 @@ rsscan() {
     declare -F relrec lasttag > /dev/null || exit 1
     [ -s "$CARDS/release/run.json" ] || relrec -n "{}" || exit 1
     sha=$(git rev-parse HEAD) || exit 1
+    last=$(lasttag) || exit 1
     scan=$(sed -n "/^releaseprep() {/,/^}/p" "$HERE/commands/release-prep.sh" | grep -F '\''relscan "$sha" "$last"'\'')
     [ -n "$scan" ] && [[ $scan != *$'\''\n'\''* ]] || { echo "release-prep diff-scan line not found"; exit 1; }
     eval "$scan"'
