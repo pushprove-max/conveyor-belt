@@ -160,6 +160,7 @@
       const text = await readErrorText(res, `Request failed (${res.status})`);
       const err = new Error(text);
       err.status = res.status;
+      err.confirmCheckout = res.headers?.get?.('X-Confirm-Checkout') || '';
       err.reason = res.headers && typeof res.headers.get === 'function' ? (res.headers.get('X-Chat-Error-Reason') || '') : '';
       throw err;
     }
@@ -554,6 +555,7 @@
     const payload = window.DASH_TERM_MODALS.buildNewPayload(
       kind, repo, cli, mode, model, effort, state.newOpen,
     );
+    Object.assign(payload, window.DASH_TERM_RESEARCH_SETUP.confirmFields(state, payload));
     const startDone = termModals.beginStart(kind, repo);
     let session;
     try {
@@ -561,9 +563,7 @@
     } catch (err) {
       startDone();
       if (!state.unlocked || state.unloading) return;
-      const reason = err && err.message ? err.message : 'Could not start terminal.';
-      setErr(els.newError, reason);
-      if (state.openModal !== els.modalNew) showNotice(reason);
+      termModals.startFailed(err, repo);
       return;
     }
     startDone();

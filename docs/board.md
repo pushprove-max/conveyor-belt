@@ -250,6 +250,16 @@ the build machine, so a Foreman cannot start here." If Git gave a reason, it fol
 new copy without asking ([Add a project](setup.md#adding-a-project-from-the-board)). If the Board cannot save that
 trust, the terminal opens, a notice shows the reason, and Claude Code asks.
 
+If the build machine does not answer, a **Foreman** can still start in a checkout on this machine. The checkout must have
+the Git address that the build machine gave the Board before, and a notice shows that address. If the Board has no such
+address, the dialog shows the connection problem with the folder and Git address of the checkout that has the project's
+name. Make sure that the address is the project's and not a fork's, then select **Start in this checkout**. The Board
+does not save your answer, so it asks again at the next start until the build machine answers. The Foreman starts in the
+checkout that you confirmed or does not start. If the build machine answers in the meantime with a different Git address,
+the dialog shows that address, and **Start terminal** then starts in the project's own checkout. If there is no such
+checkout, or checkouts of different repositories have that name, no Foreman starts. Connect to the build machine, then
+try again.
+
 For a project with only a remote build-host target, **+ New terminal** defaults to **Shell** and **Build host (SSH)**
 and hides **This machine**. For a project without a remote build-host target, **Build host (SSH)** stays hidden. Active
 build-host shell sessions show the

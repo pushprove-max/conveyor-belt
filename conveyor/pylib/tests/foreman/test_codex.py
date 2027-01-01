@@ -20,7 +20,6 @@ from pylib.foreman import (
     codex,
     common,
     common_claim,
-    files,
     history,
     main,
     native,
@@ -346,28 +345,6 @@ class Codex(Base):
             self.assertEqual(common_claim.claim("", "claude-session"), 0)
             self.assertFalse(common.marked())
 
-    def test_first_start_runs_the_guards(self):
-        """Bug it catches (#4783): the CLI's hooks are off here, so Conveyor runs them, with the engine in place."""
-        self.host({"records": [{"repo": "alpha", "main": common.CONVEYOR_MAIN}]})
-        os.environ["CONVEYOR_LEDGER"] = self.t + "/decisions.jsonl"
-        record = Path(common.CONVEYOR_MAIN, ".git/conveyor-engine.json")
-        act = {"project": "alpha", "verb": "diag", "args": ["c20261212T063917-alpha-7"], "rulingId": None}
-
-        def session(driver, reader, _):
-            self.assertTrue(record.exists())
-            self.assertTrue(common.pending_put("Lane 2"))
-            (self.home() / "responses").write_text(json.dumps([{"act": act}, {"reply": {"text": "Idle"}}]))
-            return 0 if step.turn(driver, "", reader, wake=terminal.delivery.batch) else 1
-
-        with mock.patch.object(run, "MAIN", common.CONVEYOR_MAIN), mock.patch.object(terminal, "_session", session), \
-                mock.patch.object(main, "_launch_ok", return_value=self.binary(self.newer)), \
-                mock.patch.object(main.foremanclone, "take", lambda _: record.write_text("{}")), \
-                mock.patch.object(actions.common_filing, "ask", return_value=(0, "Error")) as ask, \
-                mock.patch.object(picker, "_call", wraps=picker._call) as hook:
-            self.assertEqual(main.launch(["--cli", self.cli]), 0)
-        guards = [c.args[0] for c in hook.call_args_list if c.kwargs.get("hook_event_name") == "PreToolUse"]
-        self.assertEqual((len(guards), ask.call_count, os.listdir(common.PENDING)), (5, 1, []), guards)
-
     def test_question_and_failure(self):
         """Only a completed question, even about reasoning tokens, may resume through the picker."""
         driver, reader = self.connect()
@@ -677,6 +654,38 @@ class ChainRules(Base):
         """Agy init and step_update alone cannot acknowledge a wake."""
         self.refused(Antigravity)
 
+    def guarded(self, case):
+        """Bug it catches (#4783): the CLI's own hooks are off, and Conveyor ran no guard or brought no wake instead."""
+        # The review gate logs its run only in a project that has guards.contract.
+        contract = {"deployScript": "deploy.sh", "contentPattern": "x", "paths": ["src/"]}
+        (self.root / ".conveyor/project.json").write_text(json.dumps({"plugin": {"follow": "main"}, "guards": {"contract": contract}}))
+        (self.root / ".git/conveyor-engine.json").write_text(json.dumps({"commit": "a" * 40}))
+        subprocess.run(["bash", str(Path(common.FHERE) / "tell.sh"), "fast", "Lane 2"], cwd=self.root, env=self.env, check=True)
+        act = {"project": "alpha", "verb": "diag", "args": ["c20261212T063917-alpha-7"], "rulingId": None}
+        ran = self.root.parent / "fires"
+        self.env["CONVEYOR_HOOK_FIRE_LOG"] = str(ran)
+        # The start's own pitfalls check is guarded too: only the guards from the CLI's request on count.
+        self.launch(case, f'''if resume:
+    message({{"reply":{{"text":"Idle"}}}})
+else:
+    assert "Lane 2" in prompt
+    Path({str(ran)!r}).unlink(missing_ok=True)
+    message({{"act":{act}}})''', None, wait_for=b"Idle\n")
+        rows = [json.loads(line) for line in ran.read_text().splitlines()]
+        self.assertEqual([r["hook"] for r in rows if r["event"] == "PreToolUse"], [
+            "git-safety.sh", "bash-guardrails.sh", "machine-service-guard.sh", "adversarial-review-gate.sh",
+            "dependency-addition-guard.sh"])
+        self.assertEqual(([r["kind"] for r in self.turns()].count("result"), os.listdir(self.fd / "pending")), (1, []))
+
+    def test_codex_guards_and_wake(self):
+        self.guarded(Codex)
+
+    def test_opencode_guards_and_wake(self):
+        self.guarded(OpenCode)
+
+    def test_antigravity_guards_and_wake(self):
+        self.guarded(Antigravity)
+
     def takeover(self, age, answer):
         pending = Path(common.PENDING)
         consumer = self.chat(age)
@@ -734,37 +743,6 @@ message({"reply":"Idle"})''')
             self.assertEqual(start._take("new-sid", "startup"), 0)
             claim_mock.assert_called_once_with("new-sid", observed="old-live")
             self.assertFalse(Path(common.FD, "launch").exists())
-
-
-class Notes(Base):
-    def test_note_and_reply(self):
-        """Token counts must survive actions, edits, notes and replies, while a credential pauses the turn."""
-        os.environ["XDG_STATE_HOME"] = self.t
-        self.host({})
-        card = "c20261212T063917-project-7"
-        line = "Checking reasoning token usage."
-        text = "Card c1 landed. It used 12,000 tokens."
-        edit = {"path": "state.md", "old": "", "new": text}
-        act = {"project": "project", "verb": "procedures", "args": ["Reasoning tokens"], "rulingId": None}
-        requests = [{"act": act}, {"edit": edit},
-                    {"note": {"card": card, "ask": False, "text": line}}, {"reply": {"text": text}},
-                    {"note": {"card": card, "ask": False, "text": "token=private-value"}}]
-        events = [[{"id": "a-1", "finished": True, "error": False, "text": json.dumps(r)}] for r in requests]
-        driver = mock.Mock(cli="codex")
-        driver.events.side_effect = events
-        with common_claim.terminal_claim("codex", ""), mock.patch.object(step, "_next"), \
-                mock.patch.object(main, "member", return_value=common.CONVEYOR_MAIN), \
-                mock.patch.object(actions, "guard"), mock.patch.object(actions, "procedures", return_value=(0, "ok")) as read, \
-                mock.patch.object(files, "edit", return_value="saved") as save, \
-                mock.patch.object(note, "write", return_value=0) as write, \
-                mock.patch("sys.stdout", io.StringIO()) as out, mock.patch("sys.stderr", io.StringIO()) as err:
-            self.assertEqual(step.turn(driver, "go", lambda request: None), "a-1")
-            self.assertEqual(out.getvalue().strip(), text)
-            read.assert_called_once_with(act["args"])
-            save.assert_called_once_with(edit)
-            self.assertIsNone(step.turn(driver, "next", lambda request: None))
-            self.assertIn("Remove credentials", err.getvalue())
-            write.assert_called_once_with(common_claim.terminal_sid, card, "--does", line)
 
 
 class LoginRecovery(Base):

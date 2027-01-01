@@ -394,10 +394,11 @@ def term_own_checkout(repo, meta):
     return real
 
 
-def _term_resolve_foreman_checkout(repo, *, copy=False, cli='claude'):
+def _term_resolve_foreman_checkout(repo, *, copy=False, cli='claude', confirmed=None):
     """Resolve and verify the local main checkout for repo (or its group's first project) via local_checkout.py.
     With a remote build host, copy makes the checkout when this machine has none, for a start of cli. hostFault of the
-    answer says that the build host gave no answer, so the checkout was found by what was saved."""
+    answer says that the build host gave no answer, so the checkout was found by the saved address, or is the one that
+    the user confirmed. A start with confirmed uses that checkout or is refused."""
     refuse = _term_grants._term_refuse
     lc = _term_local_checkout_mod()
     try:
@@ -411,6 +412,8 @@ def _term_resolve_foreman_checkout(repo, *, copy=False, cli='claude'):
     is_group = len(projects) > 1
     if not _term_is_remote(meta):
         real = term_own_checkout(primary, meta)
+        remote = lc.checkout_remote(real)
+        _project_checkout.require_confirmed(real, remote, confirmed)
         return {
             'primaryRepo': primary,
             'projects': projects,
@@ -418,17 +421,18 @@ def _term_resolve_foreman_checkout(repo, *, copy=False, cli='claude'):
             'cwd': real,
             'foremanDir': _term_foreman_dir_for(real, meta),
             'engine': meta['engine'],
-            'remote': lc.checkout_remote(real),
+            'remote': remote,
         }
     fault = None
     try:
-        real, expected = _project_checkout.remote_project_checkout(primary, meta, copy=copy, cli=cli)
+        real, expected = _project_checkout.remote_project_checkout(primary, meta, copy=copy, cli=cli, confirmed=confirmed)
     except _project_checkout.BuildHostSilent as e:
         if not copy:
             raise
         # No network stops no start of a Foreman whose checkout is here.
-        real, expected = _project_checkout.remote_project_checkout(primary, meta, copy=True, cli=cli, silent=e)
-        fault = f'{e}. The Foreman starts in the copy that is here, of the address read before: {"/".join(expected)}.'
+        real, expected = _project_checkout.remote_project_checkout(primary, meta, copy=True, cli=cli, silent=e,
+                                                                   confirmed=confirmed)
+        fault = f'{e}. The Foreman starts in the checkout that is here, of the address {"/".join(expected)}.'
     return {
         'hostFault': fault,
         'primaryRepo': primary,
@@ -567,11 +571,13 @@ def _term_foreman_script():
 
 def term_foreman_body_ok(body):
     """Validate POST /api/terms fields for kind='foreman': required kind/repo/cli and optional
-    takeover/new/mode/model/effort/card. The POST handler validates mode, model, and effort values once."""
-    keys = set(body)
-    if not ({'kind', 'repo', 'cli'} <= keys <= {'kind', 'repo', 'cli', 'takeover', 'new', 'mode', 'model', 'effort', 'card'}):
+    takeover/new/mode/model/effort/card/confirmedCheckout. The POST handler validates mode, model, and effort values once."""
+    required = {'kind', 'repo', 'cli'}
+    if not (required <= set(body) <= required | {'takeover', 'new', 'mode', 'model', 'effort', 'card', 'confirmedCheckout'}):
         return False
     if 'card' in body and not (isinstance(body['card'], str) and _base.CARD.fullmatch(body['card'])):
+        return False
+    if 'confirmedCheckout' in body and not isinstance(body['confirmedCheckout'], str):
         return False
     if 'takeover' in body and not isinstance(body['takeover'], bool):
         return False
@@ -611,8 +617,10 @@ def term_foreman_card_prompt(repo, card):
             'in the current snapshot. Then fix the card, or ask the owner about it with note --ask and its answers.')
 
 
-def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='auto', model=None, effort=None, card=None):
-    """Validate cli, model, effort, and repo, resolve verified local checkout (or group's first project),
+def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='auto', model=None, effort=None, card=None,
+                        confirmed=None):
+    """Validate cli, model, effort, and repo, resolve verified local checkout (or group's first project; confirmed is
+    the checkout that the user confirmed while the build host was silent: no other one is used),
     detect external Foremen (refusing with 409 when external and takeover is False), and start the
     official `foreman --cli <cli>` (with `--new`, `--model <m>`, `--effort <e>`, and `--permission-mode <...>` for
     Claude) inside conveyor-term tmux. Non-Claude Foremen run terminal.launch (deny_all) with no interactive CLI
@@ -623,7 +631,7 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='au
     refuse = _term_grants._term_refuse
     if not (isinstance(cli, str) and cli in TERM_FOREMAN_CLIS):
         raise refuse('invalid foreman cli: expected claude, codex, opencode, or antigravity', 400, 'bad-body')
-    info = _term_resolve_foreman_checkout(repo, copy=True, cli=cli)
+    info = _term_resolve_foreman_checkout(repo, copy=True, cli=cli, confirmed=confirmed)
     conv_sh = _term_foreman_script()
     if conv_sh is None:
         raise refuse('conveyor.sh not found: run /conveyor-belt:setup', 503, 'service-unavailable')

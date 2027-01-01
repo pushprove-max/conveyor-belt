@@ -256,7 +256,7 @@
     }
     els.newSubmit.textContent = setupEligible
       ? (state.researchSetupError ? 'Try again' : (dirty ? 'Use a new folder' : 'Set up and start'))
-      : 'Start terminal';
+      : researchSetupMod().startLabel(state, repo);
     els.newSubmit.disabled = Boolean(state.researchSetupRunning || state.newStarting) || !repo || !cli
       || (isResearch && ((!configured && !setupEligible) || els.newModel.options.length === 0));
   }
@@ -527,7 +527,7 @@
     actions.setErr(els.newError, '');
     state.researchSetupError = false;
     state.researchSetupRunning = false;
-    state.researchSetupDirty = null;
+    state.researchSetupDirty = state.newConfirm = null;
     const rawKind = openSpec && openSpec.kind;
     state.newKind = resolveOpenSessionKind(rawKind);
     els.newMode.value = 'auto';
@@ -855,7 +855,7 @@
   function handleSessionChange(ctx) {
     const { els, state, actions } = ctx;
     state.researchSetupError = false;
-    state.researchSetupDirty = null;
+    state.researchSetupDirty = state.newConfirm = null;
     actions.setErr(els.newError, '');
     state.newKind = resolveOpenSessionKind(els.newSession.value);
     syncCliOptions(ctx);
@@ -869,7 +869,7 @@
     if (els.newClose) els.newClose.addEventListener('click', clearDirty);
     els.newProject.addEventListener('change', () => {
       state.researchSetupError = false;
-      state.researchSetupDirty = null;
+      state.researchSetupDirty = state.newConfirm = null;
       actions.setErr(els.newError, '');
       syncCliOptions(ctx);
       updateCliNote(ctx);
@@ -914,6 +914,7 @@
       wireNewModalEvents: () => wireNewModalEvents(ctx),
       isResearchSetupEligible: (repo) => isResearchSetupEligible(ctx.state, repo),
       beginStart: (kind, repo) => beginStart(ctx, kind, repo),
+      startFailed: (err, repo) => researchSetupMod().startFailed(ctx, err, repo),
       runResearchSetup: (captured) => runResearchSetup(ctx, captured),
     };
   }

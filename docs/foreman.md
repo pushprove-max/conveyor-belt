@@ -24,7 +24,8 @@ Conveyor never stashes, resets or merges your work. On the build machine it does
 uses it.
 
 If the build machine does not answer, **+ New terminal** still starts a Foreman in a copy that is already here. The page
-shows why the build machine could not be read.
+shows why the build machine could not be read. If the Board has no saved Git address for the project, it first asks you to
+confirm the address of the copy.
 
 The hooks of all four CLIs need the Conveyor commit that the project uses. If that commit is not on this machine,
 the start installs it. If a step of that fails, no Foreman starts, and the shell or the new terminal shows the reason.

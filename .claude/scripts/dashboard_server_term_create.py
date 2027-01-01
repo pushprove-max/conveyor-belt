@@ -290,7 +290,8 @@ def handle_create(handler, user, store, max_bytes, create_local_shell):
         if kind == 'foreman':
             takeover, new = body.get('takeover') is True, body.get('new') is True
             session = _term_foreman.term_create_foreman(repo, cli, grant['user'], takeover=takeover, new=new,
-                                                        mode=perm_mode, model=model, effort=effort, card=body.get('card'))
+                                                        mode=perm_mode, model=model, effort=effort, card=body.get('card'),
+                                                        confirmed=body.get('confirmedCheckout'))
         elif lane is not None:
             session = lane[1](repo, cli, grant['user'], mode=perm_mode, model=model, effort=effort)
         elif kind == 'shell-host':
@@ -301,7 +302,7 @@ def handle_create(handler, user, store, max_bytes, create_local_shell):
         reason = getattr(e, 'reason', None) or 'refused'
         handler._term_audit('term-create', user, '-', result='refused', status=e.code,
                             reason=reason, kind=kind, repo=repo, **more)
-        return handler.reply(e.code, str(e))
+        return handler.reply(e.code, str(e), getattr(e, 'headers', None))
     import dashboard_server_term_history as _term_history
     _term_history.record_session(session, owner=grant['user'], status='live')
     handler._term_audit('term-create', user, grant['user'], result='ok', mode=grant['mode'],
