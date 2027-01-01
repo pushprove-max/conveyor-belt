@@ -24,7 +24,7 @@
     return '';
   }
 
-  function sanitizePromptMultiline(raw, maxLen = 800) {
+  function sanitizePromptMultiline(raw, maxLen) {
     if (typeof raw !== 'string') return '';
     const lines = raw.replace(/\r\n?/g, '\n').split('\n').map((line) => sanitizePromptText(line, maxLen));
     const joined = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
@@ -33,8 +33,26 @@
     return chars.length > maxLen ? chars.slice(0, maxLen).join('') : joined;
   }
 
+  // The same limit and ending as hooks/term-state.sh and dashboard_server_term_prompt.py.
+  const QUESTION_BODY_MAX = 8000;
+  const QUESTION_BODY_MORE = '…\nThe rest is in Term.';
+
+  function sanitizeQuestionBody(raw) {
+    const text = sanitizePromptMultiline(raw, Infinity);
+    const chars = Array.from(text);
+    if (chars.length <= QUESTION_BODY_MAX) return text;
+    return chars.slice(0, QUESTION_BODY_MAX - QUESTION_BODY_MORE.length).join('').trimEnd() + QUESTION_BODY_MORE;
+  }
+
   function appendRichText(parent, text, sessionId, sessionHost) {
     parent.append(window.DASH_TERM_CHAT_MD.renderMarkdown(document, text, { sessionId, sessionHost, inlineImages: false }));
+  }
+
+  // The ending of a cut text is not Markdown: a code block that the cut left open would take it in, and Copy code too.
+  function appendQuestionBody(parent, text, sessionId, sessionHost) {
+    const cut = text.endsWith(QUESTION_BODY_MORE);
+    appendRichText(parent, cut ? text.slice(0, -QUESTION_BODY_MORE.length) : text, sessionId, sessionHost);
+    if (cut) parent.append(h(document, 'div', 'chat-prompt-more', QUESTION_BODY_MORE));
   }
 
   const PROMPT_QUESTIONS_MAX = 4;
@@ -78,7 +96,7 @@
         if (!q || typeof q !== 'object' || Array.isArray(q)) return null;
         questions.push({
           header: sanitizePromptText(q.header, 120),
-          body: sanitizePromptMultiline(q.body, 800),
+          body: sanitizeQuestionBody(q.body),
           choices: normalizeChoices(q.choices, true),
           multiSelect: q.multiSelect === true,
           allowOther: q.allowOther === true,
@@ -92,7 +110,7 @@
       cli,
       title: sanitizePromptText(raw.title, 120),
       command: sanitizePromptText(raw.command, 500),
-      body: keepNewlines ? sanitizePromptMultiline(raw.body, 800) : sanitizePromptText(raw.body, 800),
+      body: keepNewlines ? sanitizeQuestionBody(raw.body) : sanitizePromptText(raw.body, 800),
       choices,
       multiSelect: raw.multiSelect === true,
       allowOther: raw.allowOther === true,
@@ -190,6 +208,8 @@
       renderedKey: '',
       renderedMode: '',
       renderedStep: -1,
+      scrollKey: '',
+      scrollTop: 0,
     };
   }
 
@@ -236,6 +256,9 @@
       const dock = h(document, 'div', 'chat-prompt-dock');
       dock.hidden = true;
       chat.wrap.append(dock);
+      dock.addEventListener('scroll', () => {
+        if (!dock.hidden) p.scrollTop = dock.scrollTop;
+      }, { passive: true });
       p.dom = {
         dock,
         card: null,
@@ -371,7 +394,7 @@
       card.append(h(document, 'strong', 'chat-prompt-title', 'Waiting for input in TUI'));
       const bodyEl = h(document, 'div', 'chat-prompt-muted');
       const session = sessionOf(entry.id);
-      if (prompt.body) appendRichText(bodyEl, prompt.body, entry.id, session && session.host);
+      if (prompt.body) appendQuestionBody(bodyEl, prompt.body, entry.id, session && session.host);
       else bodyEl.textContent = 'This program opened a custom interactive menu.';
       card.append(bodyEl);
       const termBtn = makeTerminalBtn('tbtn btn-pri chat-prompt-term-btn is-full');
@@ -488,7 +511,7 @@
       const sessionHost = session && session.host;
       if (q.body) {
         const bodyEl = h(document, 'div', 'chat-prompt-body');
-        appendRichText(bodyEl, q.body, entry.id, sessionHost);
+        appendQuestionBody(bodyEl, q.body, entry.id, sessionHost);
         card.append(bodyEl);
       }
 
@@ -541,6 +564,16 @@
           if (!cur.q.multiSelect && cur.ans.otherText.trim()) cur.ans.selected = [];
           st.error = '';
           syncInteractiveState(entry);
+        });
+        otherInput.addEventListener('focus', () => {
+          if (typeof window.ResizeObserver !== 'function') return;
+          // The phone's keyboard makes the card's space smaller: keep this box in view while it has the focus.
+          const ro = new window.ResizeObserver(() => {
+            if (otherInput.isConnected) otherInput.scrollIntoView({ block: 'nearest' });
+            else ro.disconnect();
+          });
+          ro.observe(dom.dock);
+          otherInput.addEventListener('blur', () => ro.disconnect(), { once: true });
         });
         otherInput.addEventListener('keydown', (ev) => {
           if (ev.key === 'Enter' && !ev.isComposing && ev.keyCode !== 229) {
@@ -620,6 +653,10 @@
         if (isAmbiguousPrompt(prompt)) renderAmbiguous(entry, dom, prompt);
         else if (prompt.kind === 'permission') renderPermission(entry, dom, prompt, phone);
         else renderQuestion(entry, dom, prompt, phone);
+        // A new prompt or step opens at its top. A card drawn again, as after a tab switch or a turned phone, stays where it was.
+        if (p.scrollKey !== `${p.key}:${step}`) p.scrollTop = 0;
+        p.scrollKey = `${p.key}:${step}`;
+        dom.dock.scrollTop = p.scrollTop;
         p.renderedKey = p.key;
         p.renderedMode = mode;
         p.renderedStep = step;

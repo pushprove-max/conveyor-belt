@@ -2328,7 +2328,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 .chat-stream-wrap {
   position: relative;
-  flex: 1 1 auto;
+  flex: 1 1 0; /* not auto: the messages must give way before a tall question card does */
+  overflow: hidden; /* with no height left, the messages' padding must not show over the card */
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -3611,7 +3612,11 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 .chat-prompt-dock {
   padding: 0 12px 8px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 .chat-prompt-dock[hidden] {
   display: none;
@@ -3658,6 +3663,9 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .chat-prompt-body {
   font-size: calc(12.5px * var(--chat-font-scale, 1));
   color: var(--chrome-text);
+}
+.chat-prompt-more {
+  white-space: pre-line;
 }
 .chat-prompt-cmd {
   font-family: var(--mono);

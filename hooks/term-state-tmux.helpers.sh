@@ -33,6 +33,9 @@ if [ "${4:-}" = display-message ]; then
     exit 0
   fi
 fi
+# The limit of the real tmux: it puts the words of a command, each with its end byte, in one message of 16,384 bytes.
+size=$(LC_ALL=C; n=20; for a in "${@:4}"; do n=$((n + ${#a} + 1)); done; echo "$n")
+[ "$size" -le 16384 ] || { echo 'command too long' >&2; exit 1; }
 {
   printf 'CALL\nTMUX=%s\n' "${TMUX-<unset>}"
   for a in "$@"; do printf 'ARG:%s\n' "$a"; done

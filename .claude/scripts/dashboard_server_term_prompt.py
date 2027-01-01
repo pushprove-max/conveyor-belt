@@ -26,6 +26,9 @@ TERM_CHAT_PROMPT_KINDS = frozenset({'permission', 'question', 'pick'})
 TERM_CHAT_PROMPT_CLIS = frozenset({'claude', 'codex', 'opencode', 'antigravity', 'foreman'})
 TERM_CHAT_PROMPT_ACTIONS = frozenset({'allow_once', 'allow_session', 'deny', 'submit', 'cancel'})
 TERM_CHAT_PROMPT_TEXT_MAX_BYTES = 500
+# The body of a question or a pick: hooks/term-state.sh and terminal-chat-prompt.js use the same limit and ending.
+TERM_CHAT_QUESTION_MAX_CHARS = 8000
+TERM_CHAT_QUESTION_MORE = '…\nThe rest is in Term.'
 TERM_CHAT_PROMPT_SEP = '\n\x1e\n'
 TERM_CHAT_PROMPT_META_FMT = (
     '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
@@ -63,6 +66,22 @@ def parse_prompt_meta(line):
     }
 
 
+def _question_body(raw):
+    text = _sanitize_agent_text(raw, keep_newlines=True)
+    if len(text) <= TERM_CHAT_QUESTION_MAX_CHARS:
+        return text
+    return text[:TERM_CHAT_QUESTION_MAX_CHARS - len(TERM_CHAT_QUESTION_MORE)].rstrip() + TERM_CHAT_QUESTION_MORE
+
+
+def prompt_asks(prompt, question):
+    """Whether a prompt asks that question, in its whole text. Of a body that hooks/term-state.sh cut, its bodySha tells:
+    the session writes the body, so the ending of a cut proves nothing."""
+    text = _sanitize_agent_text(question, keep_newlines=True)
+    if 'bodySha' in prompt:
+        return prompt['bodySha'] == hashlib.sha256(text.encode('utf-8')).hexdigest()
+    return prompt['body'] == text
+
+
 def _normalize_choices(raw_choices, *, keep_newlines):
     if not isinstance(raw_choices, list):
         return None
@@ -95,7 +114,7 @@ def _normalize_questions(raw_questions):
             return None
         out.append({
             'header': _sanitize_agent_text(q.get('header', ''), max_bytes=120),
-            'body': _sanitize_agent_text(q.get('body', ''), max_bytes=800, keep_newlines=True),
+            'body': _question_body(q.get('body', '')),
             'choices': choices,
             'multiSelect': multi,
             'allowOther': allow_other,
@@ -145,7 +164,8 @@ def normalize_prompt(raw):
             return None
     title = _sanitize_agent_text(obj.get('title', ''), max_bytes=120)
     command = _sanitize_agent_text(obj.get('command', ''), max_bytes=500)
-    body = _sanitize_agent_text(obj.get('body', ''), max_bytes=800, keep_newlines=keep_newlines)
+    raw_body = obj.get('body', '')
+    body = _question_body(raw_body) if keep_newlines else _sanitize_agent_text(raw_body, max_bytes=800)
     if not title:
         title = 'Permission requested' if kind == 'permission' else ('Question' if kind == 'question' else 'Select an option')
     out = {
@@ -162,6 +182,10 @@ def normalize_prompt(raw):
     }
     if questions is not None:
         out['questions'] = questions
+    if 'bodySha' in obj:
+        if not (isinstance(obj['bodySha'], str) and re.fullmatch(r'[0-9a-f]{64}', obj['bodySha'])):
+            return None
+        out['bodySha'] = obj['bodySha']
     return out
 
 

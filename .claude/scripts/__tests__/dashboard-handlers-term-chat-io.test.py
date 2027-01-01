@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for POST /api/terms/:id/chat/send, /chat/stop, and remote chat mutations."""
+import hashlib
 import json
 import os
 import re
@@ -511,6 +512,24 @@ class TerminalChatTransportTests(unittest.TestCase):
             self.assertNotIn('could not be answered', r.text)
             self.assertEqual(dh.last_row(dh.L)['answer'], answer)
 
+    def test_board_answer_finds_the_picker_of_a_long_question(self):
+        # Bug (#4828): the Board compared the first 800 bytes of the card's question with the picker's whole text, or with
+        # the text that hooks/term-state.sh cut to fit, so the picker of a long question stayed open.
+        # Bug: a Claude session that asked only the start of the question, with the ending of a cut text, got the answer.
+        # Now a cut text counts only by the hook's hash of the whole one.
+        _, jar = dh.login()
+        dh.ledgers()
+        head = f'Which table for {CARD7.removeprefix("blocked-")}? '
+        question, more = head + 'word ' * 400 + 'end', '…\nThe rest is in Term.'
+        cut = {'body': question[:900] + more, 'bodySha': hashlib.sha256(question.encode()).hexdigest()}
+        other = cut | {'bodySha': hashlib.sha256((question + 's').encode()).hexdigest()}
+        sent = [('%1', 'Enter')]  # Claude's menu opens on the first option
+        for name, shown, want in (('whole', question, sent), ('cut', cut, sent), ('only the start', head + more, []),
+                                  ('the cut of another question', other, [])):
+            with self.subTest(name):
+                r, keys = self._board_answer(jar, question, 'Try', [('claude-ask-1', shown, 'sample')])
+                self.assertEqual((r.status, keys), (200, want), r.text)
+
     def _board_answer(self, who, question, answer, pickers, more='', on_host=False):
         """The Board's answer to the project sample's decision CARD7 with that question, and the keys it sent: session n
         shows the picker n of pickers, (prompt id, question, the session's project), in the pane %n: a terminal Foreman's
@@ -535,8 +554,9 @@ class TerminalChatTransportTests(unittest.TestCase):
             pid, asked, _ = pickers[n - 1]
             kind, cli, cmd = ('pick', 'foreman', 'python3') if pid.startswith('pick:') else ('question', 'claude', 'claude')
             pobj = {'id': pid, 'rev': 1, 'kind': kind, 'cli': cli, 'title': 'Card', 'command': '',
-                    'body': asked, 'multiSelect': False, 'allowOther': True, 'choices': [
-                        {'id': '1', 'label': 'Try (Recommended)', 'description': ''}, {'id': '2', 'label': 'Stop', 'description': ''}]}
+                    'multiSelect': False, 'allowOther': True, 'choices': [
+                        {'id': '1', 'label': 'Try (Recommended)', 'description': ''}, {'id': '2', 'label': 'Stop', 'description': ''}],
+                    **(asked if isinstance(asked, dict) else {'body': asked})}  # a dict: a cut body with its bodySha
             pane = self._pane_line(pane=f'%{n}', kind='foreman', command=cmd, **(
                 {'cli': 'claude'} if cli == 'claude' else {'fm_dir': '/tmp/fm', 'fm_cli': 'codex'}))
             return pane, f'waiting\tquestion\t100\t100\t{cmd}\t1\t{json.dumps(pobj)}'
