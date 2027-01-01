@@ -76,7 +76,7 @@ AREAHEAD='The rules of the areas that this issue names:'
 # <worktree>.ownrules.<version>.md. All is made from <rules> alone, never from the files in the main checkout: another
 # card can land a change to those at any time, and the card's reviews judge by the rules it was given. The version is the
 # sha256 of the text: new rules are a new file, so a fix's brief differs from the one its session was told and fixwarm()
-# (lib/claudelast.sh) sends it whole. tidy() (lib/push.sh) removes the copies. On failure, prints why.
+# (lib/claudelast.sh) sends it whole. mutclear() (lib/push.sh) removes the copies. On failure, prints why.
 LEANOWN_MAX=1024
 leanown() { # <rules> <worktree>
   local own area='' f v e

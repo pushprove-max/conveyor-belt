@@ -41,17 +41,45 @@ t_cardgitrebuildkept() {
 
 # Self-heals entry h95468f41db70. Bug it catches: after a rebuild that left no change, the sync of the copied patch
 # failed, block() removed the copy, but keeplanding() had set kept and patch already: the issue comment told the owner
-# `retry` builds from kept/c7/c7.patch, which is not there. The sync of the base fails here.
+# `retry` builds from kept/c7/c7.patch, which is not there. The sync of the base fails here. Bug it also catches: that
+# block, which holds the reviewed patch and does not call tidy(), left a lean card's rules copies beside it.
 t_cardgitrebuildsyncfail() {
   ckpt after_build
   git -C "$FXWT" diff --cached --binary > "$FXWT.patch" && git -C "$FXWT" rev-parse HEAD > "$FXWT.base" \
     && git -C "$FXWT" reset -q --hard HEAD || fail "c7's landing patch could not be written, or its worktree emptied"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
-  fx_in 'eval "real_$(declare -f stdb)"; stdb() { [ "$1 ${2##*/}" != "sync c7.base" ] || return 3; real_stdb "$@"; }
+  fx_in "$LEANCOPY"'eval "real_$(declare -f stdb)"; stdb() { [ "$1 ${2##*/}" != "sync c7.base" ] || return 3; real_stdb "$@"; }
     block c7 7 "$FXWT" "rebase: the rebuild left no change"'
   [ "$RC" = 0 ] && [ ! -e "$ST/kept/c7/c7.patch" ] && [ -s "$FXWT.patch" ] && grep -q 'could not be kept as a patch' <<<"$(st 'select(.card == "c7" and .step == "blocked") | .reason')" \
     && ! grep -q 'kept/c7/c7\.patch\|from the kept work' "$STUB/comments" 2>/dev/null \
     || fail "block() whose patch sync failed after a rebuild still named the removed kept patch (exit $RC): $(cat "$STUB/comments" 2>&1) $(st 'select(.card == "c7")') $(ls "$ST/kept/c7" 2>&1)"
+  ! compgen -G "$FXWT.ownrules.*" >/dev/null || fail "block() that held the reviewed patch left the card's rules copies: $(ls -d "$FXWT".ownrules.*)"
+}
+
+# Writes $T/$CASE/bin/git, for a case to put first on the PATH of its fx_in.
+gitstandin() {
+  local g
+  g=$(command -v git) || fail "git is not on PATH"; mkdir -p "$T/$CASE/bin"
+  # stub: the git stand-in hangs the one git call in c7's worktree that $STUB/hang names (then removed); every other call is the real git's.
+  { echo '#!/usr/bin/env bash'
+    printf 'if [ "$1" = -C ] && [ "$2" = %q ] && [ -s "$STUB/hang" ] && [ "$3" = "$(cat "$STUB/hang")" ]; then rm -f "$STUB/hang"; exec sleep 30; fi\n' "$FXWT" # sleep: the stand-in's git call that hangs, stopped by cardgit()
+    printf 'exec %q "$@"\n' "$g"; } > "$T/$CASE/bin/git" && chmod +x "$T/$CASE/bin/git" || fail "the git stand-in could not be written"
+}
+# Engine code for fx_in: a lean brief of c7 writes its copy of the project's long rules beside the worktree.
+# shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+LEANCOPY='leanown "$(printf -- "- Long rule %s of this project, which each builder obeys.\n" {1..40})" "$FXWT" >/dev/null && ls "$FXWT".ownrules.*.md >/dev/null || exit 9
+'
+
+# Bug it catches: git hung in a lean card's worktree, and the block that leaves the worktree (cardhung(), BLOCKLEAVE)
+# left the card's rules copies (<worktree>.ownrules.*) beside it for good, as only tidy() removed them.
+t_cardgitleaverules() {
+  ckpt after_build; gitstandin
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in "$LEANCOPY"'export PATH='"$T/$CASE/bin"':$PATH; STUCK=1; echo add > "$STUB/hang"
+    ! cardchange "$FXWT" && cardhung c7 7 "$FXWT" build'
+  [ "$RC" = 0 ] && [ -d "$FXWT" ] && [[ $(st 'select(.card == "c7" and .step == "blocked") | .reason') == "build: git add -A did not end"* ]] \
+    && ! compgen -G "$FXWT.ownrules.*" >/dev/null \
+    || fail "a lean card blocked on a hung git did not keep its worktree, or kept its rules copies (exit $RC): $(cat "$T/$CASE/run.out") $(st 'select(.card == "c7")') $(ls -d "$FXWT"*)"
 }
 
 # Self-heals entry h0b17e0dc8349. Bug it catches: the review's `git add -A` (emptychange(), lib/card.sh) and the
@@ -65,12 +93,7 @@ t_cardgitrebuildsyncfail() {
 # (optproof()). Bug they catch: `! cardgit diff` read that diff's exit 124 as a change, so the review went on
 # (pretest()) and the proof ran on, and cardhung() was never asked.
 t_cardgitreviewhang() {
-  local g
-  ckpt after_build; g=$(command -v git) || fail "git is not on PATH"; mkdir -p "$T/$CASE/bin"
-  # stub: the git stand-in hangs the one git call in c7's worktree that $STUB/hang names (then removed); every other call is the real git's.
-  { echo '#!/usr/bin/env bash'
-    printf 'if [ "$1" = -C ] && [ "$2" = %q ] && [ -s "$STUB/hang" ] && [ "$3" = "$(cat "$STUB/hang")" ]; then rm -f "$STUB/hang"; exec sleep 30; fi\n' "$FXWT" # sleep: the stand-in's git call that hangs, stopped by cardgit()
-    printf 'exec %q "$@"\n' "$g"; } > "$T/$CASE/bin/git" && chmod +x "$T/$CASE/bin/git" || fail "the git stand-in could not be written"
+  ckpt after_build; gitstandin
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'export PATH='"$T/$CASE/bin"':$PATH; STUCK=2 c=c7 n=7 wt=$FXWT br="" sprompt="Build it." sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" pass=1 issue="{}" docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" from="" refix=""
     o=$STUB/order; eval "real$(declare -f optproof)"; redbrief() { :; }; growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }; reviewseen() { :; }; reusable() { return 1; }
