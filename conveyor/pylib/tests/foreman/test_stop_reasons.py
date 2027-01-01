@@ -7,7 +7,9 @@ python3 conveyor/pylib/tests/foreman/test_stop_reasons.py."""
 # unit: conveyor/pylib/foreman/stop.py
 # unit: conveyor/pylib/foreman/unreported.py
 # unit: conveyor/pylib/foreman/common.py
+import contextlib
 import importlib
+import io
 import json
 import os
 import shutil
@@ -98,13 +100,16 @@ class PushConfirm(unittest.TestCase):
                                 "message": {"content": "Stop hook feedback: " + wake}}) + "\n"
                     + json.dumps({"type": "assistant",
                                   "message": {"content": [{"type": "text", "text": reply_text}]}}) + "\n")
-        hook = stop.Hook(json.dumps({"transcript_path": path}))
-        hook.block = mock.Mock(side_effect=SystemExit)
-        try:
-            stop.reply(hook)
-        except SystemExit:
-            return hook.block.call_args[0][0]
-        return ""
+        # The real Hook.block, not a mock. Bug caught: a mock took an argument that the real one did not, so the hook
+        # crashed with a TypeError in use, and the false pass report went to the owner.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
+            stop.reply(stop.Hook(json.dumps({"transcript_path": path})))
+        if not out.getvalue():
+            return ""
+        said = json.loads(out.getvalue())
+        self.assertEqual(said["decision"], "block")
+        return said["reason"]
 
     def test_idle_is_refused_on_push_confirm_wakes_and_confirmation_passes(self):
         # Bug caught (self-heals h6bb62d225b16): Stop let any one-word reply skip the wake check, so "Idle" passed on
@@ -113,15 +118,51 @@ class PushConfirm(unittest.TestCase):
                    "acme: the push went through: the push block of lint failed after #2 (since 2026-12-01T00:00:00Z) is cleared")
         push_flaky = ("Conveyor: acme: push flaky\n"
                       "acme: push went on: failed tests: a.test.sh, flaky: passed alone")
-        self.assertIn("Push went through", self.run_reply("u1", push_ok, "Idle"))
+        # Bug caught: the refusal told the Foreman to say "<check> passes", also after Push anyway, which runs no check.
+        self.assertIn('"Push went through: the push block of lint is cleared."', self.run_reply("u1", push_ok, "Idle"))
         self.assertIn("Push went through", self.run_reply("u2", "Conveyor: acme: push went through", "Idle"))
         self.assertIn("Push went through", self.run_reply("u3", push_flaky, "Idle"))
         self.assertIn("Push went through", self.run_reply("u4", push_ok, "Push blocked: lint failed after #2; cleared by c1."))
-        self.assertEqual(self.run_reply("u5", push_ok, "Push went through: lint passes."), "")
+        self.assertEqual(self.run_reply("u5", push_ok, "Push went through: the push block of lint is cleared."), "")
         self.assertEqual(self.run_reply("u6", push_flaky,
                                         "Push went through: the failed tests passed alone."), "")
+        # Bug caught: Stop took any "Push went through: <what>", so a Foreman with the old procedure could still say that
+        # a check passes, or that failed tests passed alone, when the wake shows only that the block is cleared.
+        cleared = "Push went through: the push block of lint is cleared."
+        for n, text in enumerate(("Push went through: lint passes.", f"{cleared}\nPush went through: lint passes.",
+                                  "Push went through: the failed tests passed alone.")):
+            with self.subTest(text=text):
+                self.assertIn("Do not say that the check passes", self.run_reply(f"p{n}", push_ok, text))
+        # Bug caught: a refusal marked the turn, and the next stop of that turn passed "lint passes" unread. The third reply
+        # is refused as narration, which still marks the turn.
+        for text, said in (("Idle", "Do not say that the check passes"),
+                           ("Push went through: lint passes.", "Do not say that the check passes"),
+                           (f"{cleared}\nThe next card is running.", "A reply to a wake"),
+                           ("Push went through: lint passes.", "Do not say that the check passes")):
+            self.assertIn(said, self.run_reply("one-turn", push_ok, text), text)
+        self.assertEqual(self.run_reply("one-turn", push_ok, cleared), "")
         # A normal non-push-confirm wake still accepts Idle.
         self.assertEqual(self.run_reply("u7", "Conveyor: acme: idle", "Idle"), "")
+
+    def test_a_pass_claim_beside_the_confirmation_is_refused(self):
+        # Bug caught: only the "Push went through" line was read, so "You can proceed because lint passes." beside a
+        # valid one reached the owner after Push anyway, which does not run lint.
+        wake = ("Conveyor: acme: push went through\n"
+                "acme: the push went through: the push block of lint failed after #2 (since 2026-12-01T00:00:00Z) is cleared")
+        line = "Push went through: the push block of lint is cleared."
+        for text in ("You can proceed because lint passes.", "You need do nothing: `lint` is green.",
+                     "You can proceed, the check passed."):
+            with self.subTest(text=text):
+                self.assertIn(f'Leave out "{text[:-1]}"', self.run_reply("claim", wake, f"{line}\n{text}"))
+        # True words that the owner needs are kept: the check does not pass yet, or another card's tests passed.
+        for n, text in enumerate(("You must still fix lint: it does not pass.", "Can you fix lint so that it passes?",
+                                  "#7 needs your yes: its checks passed.")):
+            with self.subTest(text=text):
+                self.assertEqual(self.run_reply(f"true{n}", wake, f"{line}\n{text}"), "")
+        # A flaky wake shows that the failed tests passed alone, also where the cleared check is named in that sentence.
+        flaky = wake + "\nacme: push went on: failed tests: a.test.sh, flaky: passed alone"
+        self.assertEqual(self.run_reply("flaky", flaky, "Push went through: the failed tests passed alone.\n"
+                                        "You can read the lint log: its failed tests passed alone."), "")
 
     def test_the_slow_push_line_passes_alone_and_beside_the_line_of_the_stop(self):
         # Bug caught: the procedure "A slow push" asks for this line, and Stop refused it as a report.

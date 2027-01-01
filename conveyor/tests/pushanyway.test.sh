@@ -14,16 +14,6 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushanyway.sh"
 
-# c2's push failed on its one test file, lib/cart.test.js (pushfix). Sets base, l1 and l2, and drops the note of its runs.
-pafailed() {
-  pushfix true
-  printf '%s\n' '#!/usr/bin/env bash' 'echo run >> "$STUB/hookruns"; exit 1' > "$R/.git/hooks/pre-push" && chmod +x "$R/.git/hooks/pre-push" || fail "no hook"
-  pushnow 'push c2 2'
-  [ "$(st 'select(.step == "push") | "\(.result) \(.failedChecks)"')" = 'fail ["lib/cart.test.js"]' ] && [ "$(ftorigin)" = "$base" ] \
-    || fail "the push before it did not fail on its test file: $(paout)"
-  rm -f "$STUB/ran"
-}
-
 # Bugs it catches: a push whose test cannot end kept main from GitHub until a person ended it by hand; the action
 # restarted or ended the loop or its worker; the files that never ran were forgotten.
 t_anywayrunning() {

@@ -15,9 +15,11 @@ from pylib.foreman import (
     context,
     history,
     picker,
+    pushblock,
     run,
     step,
     terminal,
+    watch_conveyor,
 )
 from pylib.tests.foreman.common_fixture import Base
 
@@ -258,14 +260,20 @@ class Procedures(Base):
         self.assertEqual("Push went through: the failed tests passed alone.", reader.call_args.args[0]["reply"]["text"])
 
     def test_push_cleared(self):
-        """The cleared line must survive alongside a separate owner question."""
-        wake = "alpha: the push went through: the push block of lint failed after #2\n"
-        self.turn.begin(None, None, lambda: wake)
+        """The cleared line must survive alongside a separate owner question. Bug caught: after Push anyway, which runs no
+        check, the watcher's cleared wake made the reply say that lint passes."""
+        Path(common.FD).mkdir(parents=True, exist_ok=True)
+        Path(common.FD, "conveyor-pushblock-alpha.json").write_text(json.dumps(
+            {"check": "lint", "error": "exit 1", "sha": "abc", "name": "#2", "since": "2026-12-01T00:00:00Z", "woken": True}))
+        # No push fails any more, as Push anyway leaves it; the real one is in conveyor/tests/pushanywayforeman.test.sh.
+        rec = json.dumps({"health": {"pushError": None, "pushFailingSince": None}})
+        row, = pushblock.pushsame("alpha", rec, [], self.t + "/seen")
+        self.turn.begin(None, None, lambda: watch_conveyor.wake(["alpha\t" + row]))
         reader = mock.Mock(return_value=None)
         with mock.patch.object(history.stop, "check_reply"):
             self.turn.dispatch(reader, {"reply": "Can you check the other project?"})
         self.assertEqual(reader.call_args.args[0]["reply"]["text"],
-                         "Can you check the other project?\nPush went through: lint passes.")
+                         "Can you check the other project?\nPush went through: the push block of lint is cleared.")
 
     def test_waiting_filing(self):
         """A push fix must not prevent filing the cause of a separate wait."""
