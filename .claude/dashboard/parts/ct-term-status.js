@@ -8,6 +8,8 @@
   const PROGRAM_STATUS_KINDS = new Set(['permission', 'question', 'auth']);
   const PROGRAM_STATUS_LABEL_MAX = 40;
   const PROGRAM_STATUS_NOTE_MAX = 80;
+  // The most time between a program's own report of a turn's end and the server's time for the end of the same turn.
+  const SAME_TURN_MS = 5000;
 
   // Strip ANSI OSC/CSI sequences without control-character regexes (lint no-control-regex).
   function stripAnsi(raw) {
@@ -150,7 +152,27 @@
     return out;
   }
 
-  function sessionActivity(sessions, tabs) {
+  // Adds the finished turn that the program reported (OSC 7501) to an alert row. A CLI with the hooks also gives that turn
+  // to the server, which can show it first or some polls later: the two are one turn, and only the first gives an alert.
+  // A report does not say which pane of a split session it came from, so there each of the two gives an alert: two for one
+  // turn are better than none for the turn of another pane.
+  // hostAheadMs: how far the Board host's clock is ahead of this browser's, if known.
+  function addProgramTurn(row, entry, session, hostAheadMs) {
+    if (!entry?.programDoneAt) return;
+    const split = session.paneCount > 1;
+    const since = Number.isFinite(hostAheadMs) ? new Date(Date.parse(entry.programDoneAt) + hostAheadMs).toISOString() : '';
+    // NaN, so never the same turn, when one of the two times is not known.
+    const gap = Math.abs(Date.parse(window.CT_NOTIFY_RULES.turnEnd(row)) - Date.parse(since));
+    if (!split && gap <= SAME_TURN_MS) delete row.agentJustDone;
+    else if (entry.status === 'connected' && entry.programStatus?.state === 'done' && entry.programIdleDoneAt !== entry.programDoneAt) {
+      const turn = { agentDoneAt: entry.programDoneAt, agentDoneSince: since, agentJustDone: true };
+      // The server cannot push a turn that no hook gives it, so a page with a push subscription must show this one itself.
+      if (split || session.agentSource !== 'hook') turn.onlyHere = true;
+      row.agentMoreDone = [...(row.agentMoreDone || []), turn];
+    }
+  }
+
+  function sessionActivity(sessions, tabs, hostAheadMs) {
     const waitingSessions = [];
     const attached = [];
     const rows = [];
@@ -169,8 +191,9 @@
       const since = agent?.waitAt ?? (row.agentState === 'waiting' ? session.waitingSince : undefined);
       if (since !== undefined) row.waitingSince = since;
       else if (row.agentState === 'waiting' && session.waitingBy) row.waitingBy = session.waitingBy;
-      // The server's own end of each turn, for the alert: a reconnect must not give the same turn a second time.
+      // The end of each turn, for the alert: the server's own, then the one that only the program reported.
       for (const key of ['dead', 'agentDoneAt', 'agentDoneSince', 'agentJustDone', 'agentMoreDone']) if (session[key]) row[key] = session[key];
+      addProgramTurn(row, entry, session, hostAheadMs);
       rows.push(row);
       if (status === 'connected') attached.push(row);
       if (row.agentState === 'waiting') waitingSessions.push(row);

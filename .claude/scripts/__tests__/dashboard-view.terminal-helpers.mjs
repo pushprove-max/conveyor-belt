@@ -239,9 +239,7 @@ export function makeChatRouter({ sessions, chatReplies = [] }) {
   };
 }
 
-export function loadLinksHelper(w) {
-  // Reuse the real CT_TERM link/URL helpers while keeping bootTerminalPage's fake adapter spy.
-  const fakeCT = w.CT_TERM;
+function loadRealCtTerm(w) {
   for (const file of [
     'parts/ct-term-osc52.js',
     'parts/ct-term-search.js',
@@ -254,10 +252,37 @@ export function loadLinksHelper(w) {
   ]) {
     w.eval(read(file));
   }
-  const realCT = w.CT_TERM;
+  return w.CT_TERM;
+}
+
+export function loadLinksHelper(w) {
+  // Reuse the real CT_TERM link/URL helpers while keeping bootTerminalPage's fake adapter spy.
+  const fakeCT = w.CT_TERM;
+  const realCT = loadRealCtTerm(w);
   w.CT_TERM = Object.freeze({
     ...realCT,
     createTermAdapter: fakeCT.createTermAdapter,
+  });
+}
+
+// Real xterm.js and adapter in place of bootTerminalPage's fake one, for a test of what the page does with the bytes of a
+// session. Each adapter that the page makes goes into adapters.
+export function loadRealAdapter(w, adapters) {
+  w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
+  w.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+  w.requestAnimationFrame = () => 0;
+  w.cancelAnimationFrame = () => {};
+  for (const file of ['xterm', 'addon-fit', 'addon-web-links', 'addon-unicode11', 'addon-program-status']) {
+    w.eval(read(`vendor/xterm/${file}.js`));
+  }
+  const realCT = loadRealCtTerm(w);
+  w.CT_TERM = Object.freeze({
+    ...realCT,
+    createTermAdapter(deps) {
+      const adapter = realCT.createTermAdapter(deps);
+      adapters.push(adapter);
+      return adapter;
+    },
   });
 }
 

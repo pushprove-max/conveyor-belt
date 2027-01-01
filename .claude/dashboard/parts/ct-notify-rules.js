@@ -106,9 +106,9 @@
   // The finished turns of a session, the newest first: a split session can have one in each pane. mark names the turn: its
   // end, with #2 and so on for more panes that finished in the same second.
   const doneTurns = s => (s.dead ? [] : [s, ...(s.agentMoreDone || [])]).filter(turn => turn.agentDoneAt)
-    .map(({ agentDoneAt, agentDoneSince, agentJustDone }, i, all) => {
+    .map(({ agentDoneAt, agentDoneSince, agentJustDone, onlyHere }, i, all) => {
       const same = all.slice(0, i).filter(turn => turn.agentDoneAt === agentDoneAt).length;
-      return { id: s.id, agentDoneAt, agentDoneSince, agentJustDone, mark: same ? `${agentDoneAt}#${same + 1}` : agentDoneAt };
+      return { id: s.id, agentDoneAt, agentDoneSince, agentJustDone, onlyHere, mark: same ? `${agentDoneAt}#${same + 1}` : agentDoneAt };
     });
 
   function terminalDiff(prevSessions, nextSessions, prefs, seen, activeSessionId) {
@@ -122,7 +122,7 @@
         // Only in the minute after the end: a page that was hidden can first see the turn when the session is idle.
         if (!turn.agentJustDone || seen.has(doneKey(turn))) continue;
         events.push({ key: doneKey(turn), title: 'Finished turn', body: cleanText(s.label || s.id), sessionId: s.id,
-          done: true, since: turnEnd(turn) });
+          done: true, since: turnEnd(turn), ...(turn.onlyHere && { onlyHere: true }) });
       }
       if (!waiting(s) || prior.has(s.id)) continue;
       prior.add(s.id);

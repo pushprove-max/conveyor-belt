@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { cases, cssAt, installNotifyStub, read, settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, installFakeTimers, jsonResp } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, installFakeTimers, jsonResp, loadRealAdapter } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -8523,7 +8523,8 @@ test('opening split pane menu closes rename popover so Escape closes the menu', 
 });
 
 // Bug it catches (#4762): the unread mark went with the state done, a turn whose end the program itself reported said
-// "Finished turn" for good, the end of the turn gave no alert, or the change to idle gave one.
+// "Finished turn" for good, the end of the turn gave no alert, or the change to idle gave one. Also: a turn that only the
+// program reported gave no alert, or one that the server told too gave two.
 test('a finished turn alerts once, becomes Idle at a poll, and keeps its unread mark until the session is opened', async () => {
   const sessions = [
     { id: 's-hook', cli: 'codex', label: 'hook', agentState: 'working' },
@@ -8545,7 +8546,8 @@ test('a finished turn alerts once, becomes Idle at a poll, and keeps its unread 
     },
     fetchHandler: (url, opts) => {
       if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
-        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+        return { ...jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] }),
+          headers: new Map([['X-Host-Time', String(Date.now() + 3600_000)]]) };
       }
       if (url === '/api/terms?state=1') return jsonResp({ doneSec: 60, sessions: sessions.map(s => ({ ...s })) });
       if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
@@ -8572,14 +8574,16 @@ test('a finished turn alerts once, becomes Idle at a poll, and keeps its unread 
     await w.activityTimer.fn();
     assert.deepEqual(shown('s-hook'), ['Finished turn', true, true]);
     assert.deepEqual(shown('s-live'), ['Finished turn', true, true]);
-    assert.deepEqual(notes, [['Finished turn', 'hook finished its turn']]);
+    // The server never gives an end for s-live: the program's own report is the only source of its alert.
+    const liveNote = ['Finished turn', 'live finished its turn'];
+    assert.deepEqual(notes, [liveNote, ['Finished turn', 'hook finished its turn']]);
     // Two more panes finish between two polls while a fourth works: an alert for each, and the mark stays.
     sessions[0] = { ...sessions[0], agentState: 'working', paneCount: 4, agentDoneAt: '2026-12-29T12:00:02Z',
       agentMoreDone: [{ agentDoneAt: '2026-12-29T12:00:01Z', agentJustDone: true }, { agentDoneAt: '2026-12-29T12:00:00Z', agentJustDone: true }] };
     await w.activityTimer.fn();
     assert.deepEqual(shown('s-hook'), ['Working', true, true]);
-    const hookNotes = Array(3).fill(['Finished turn', 'hook finished its turn']);
-    assert.deepEqual(notes, hookNotes);
+    const allNotes = [liveNote, ...Array(3).fill(['Finished turn', 'hook finished its turn'])];
+    assert.deepEqual(notes, allNotes);
 
     const realNow = w.Date.now;
     const now = realNow() + 61_000;
@@ -8592,7 +8596,7 @@ test('a finished turn alerts once, becomes Idle at a poll, and keeps its unread 
     w.document.hasFocus = () => true;
     assert.deepEqual(shown('s-hook'), ['Idle', true, true]);
     assert.deepEqual(shown('s-live'), ['Idle', true, true]);
-    assert.deepEqual(notes, hookNotes);
+    assert.deepEqual(notes, allNotes);
 
     // The program's own idle report after the turn keeps the mark too.
     live.emitProgramStatus({ state: 'idle' });
@@ -8606,6 +8610,18 @@ test('a finished turn alerts once, becomes Idle at a poll, and keeps its unread 
     sessions[1] = { ...sessions[1], agentDoneAt: '2026-12-29T12:00:00Z' };
     await w.activityTimer.fn();
     assert.deepEqual(shown('s-live'), ['Idle', true, true]);
+
+    // The hooks give the server the same turn that the program reported, by a host clock an hour ahead: one alert.
+    live.emitProgramStatus({ state: 'working' });
+    notes.length = 0;
+    live.emitProgramStatus({ state: 'done' });
+    assert.deepEqual(notes, [liveNote]);
+    const hostEnd = new Date(realNow() + 3600_000).toISOString().replace(/\.\d+Z$/, 'Z');
+    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: hostEnd, agentJustDone: true };
+    await w.activityTimer.fn();
+    assert.deepEqual(notes, [liveNote]);
+    sessions[1] = { ...sessions[1], agentState: 'idle', agentJustDone: undefined };
+    await w.activityTimer.fn();
 
     for (const id of ['s-hook', 's-live']) {
       const before = sockets.length;
@@ -8623,6 +8639,62 @@ test('a finished turn alerts once, becomes Idle at a poll, and keeps its unread 
     await w.activityTimer.fn();
     assert.deepEqual(shown('s-hook'), ['Idle', false, false]);
     assert.deepEqual(shown('s-live'), ['Idle', true, true]);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches: the end of a turn that came only as OSC 7501 bytes gave no alert, or gave none on a device with a push
+// subscription, where the server has no such turn to push; or a turn that the server does push gave a second alert here.
+test('OSC 7501 working then done from a background session alerts once, also with a push subscription', async () => {
+  const sessions = [
+    { id: 's-osc', cli: 'opencode', label: 'osc', agentState: 'working', agentSource: 'pane' },
+    { id: 's-hooked', cli: 'codex', label: 'hooked', agentState: 'working', agentSource: 'hook' },
+    { id: 's-front', cli: 'claude', label: 'front', agentState: 'idle' },
+  ];
+  const real = [];
+  let alerts;
+  const page = await bootTerminalPage({
+    width: 1280,
+    setup: (w) => {
+      loadRealAdapter(w, real);
+      captureActivityTimer(w);
+      w.document.hasFocus = () => true;
+      alerts = installNotifyStub(w, 'granted');
+      w.pushManager = { subscribe: async () => null, getSubscription: async () => ({ endpoint: 'https://web.push.apple.com/term-sub-1' }) };
+      w.localStorage.setItem(boardKey, JSON.stringify({ notify: { enabled: true, events: { needs: false, suite: false, idle: false, terminal: true } } }));
+    },
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: structuredClone(sessions), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ doneSec: 60, sessions: structuredClone(sessions) });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: 't-1' });
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, w, sockets } = page;
+    const open = async (id) => {
+      doc.querySelector(`.sitem[data-session-id="${id}"] .sitem-sel`).click();
+      await settle();
+      sockets.at(-1).open();
+      await settle();
+      return { socket: sockets.at(-1), adapter: real.at(-1) };
+    };
+    const enc = new TextEncoder();
+    const turn = async ({ socket, adapter }) => {
+      for (const state of ['working', 'done']) socket.receive(enc.encode(`\x1b]7501;state=${state}\x1b\\`));
+      await new Promise((resolve) => { adapter.write(enc.encode(' '), resolve); }); // xterm has read all before it
+    };
+    const osc = await open('s-osc');
+    const hooked = await open('s-hooked');
+    await open('s-front');
+    await turn(osc);
+    await turn(hooked);
+    await w.activityTimer.fn();
+    assert.equal(doc.querySelector('.sitem[data-session-id="s-hooked"] .sitem-state').textContent, 'Finished turn');
+    assert.deepEqual(alerts.created.map((a) => a.opts.body), ['osc finished its turn']);
   } finally {
     page.close();
   }

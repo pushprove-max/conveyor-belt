@@ -553,6 +553,24 @@ test('pushManager subscribes on enable, syncs prefs, suppresses local duplicates
   assert.equal($(w, '#notify-hint'), null, 'no duplicate failure in #notify-hint');
 });
 
+// Bug it catches: with a push subscription, a turn that only the Terminal frame knows gave no browser notification, though
+// the server cannot push it; or a turn that the server pushes gave a second one.
+test('with a push subscription, only a turn that the server cannot push gives a browser notification', async () => {
+  const { w, alerts } = await terminalBoard('working', true);
+  const push = installPushStub(w);
+  await w.pushManager.subscribe();
+  $(w, '#customize-open').click(); // Preferences reads the subscription.
+  await settle();
+  assert.ok(push.calls.length);
+  const { row, send } = openTerminalFrame(w);
+  const turn = (at, more) => ({ agentDoneAt: at, agentJustDone: true, ...more });
+  send([{ ...row, agentState: 'working' }]);
+  send([{ ...row, agentState: 'done', ...turn('2026-12-31T12:00:00Z') }]);
+  assert.equal(alerts.created.length, 0);
+  send([{ ...row, agentState: 'done', agentMoreDone: [turn('2026-12-31T12:05:00.500Z', { onlyHere: true })] }]);
+  assert.deepEqual(alerts.created.map((a) => a.opts.tag), ['conveyor-term-done:ct-1:2026-12-31T12:05:00.500Z']);
+});
+
 // Bug it catches (#4577, E2): ct-notify.js wrote localStorage before pushManager.subscribe() or sub.unsubscribe()
 // finished, so a sibling /terminal tab listening on storage hydrated the stale subscription state.
 test('ct-notify defers localStorage write until pushManager subscribe and unsubscribe finish', async () => {

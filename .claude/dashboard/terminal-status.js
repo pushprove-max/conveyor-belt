@@ -573,8 +573,9 @@
     sendAlert = embedded ? null : event => showAlert(event, activateSession, showNotice);
   }
 
+  // With a push subscription the server sends the alert, but not one for a turn that only this browser knows (onlyHere).
   function showAlert(event, activateSession, showNotice) {
-    if (window.Notification?.permission !== 'granted' || pushSub) return;
+    if (window.Notification?.permission !== 'granted' || (pushSub && !event.onlyHere)) return;
     try {
       const detail = event.agentDetail ? ` (${rules.cleanText(event.agentDetail, 40)})` : '';
       const body = rules.cleanText(event.done ? `${event.body} finished its turn` : `${event.body} needs input${detail}`);
@@ -592,7 +593,7 @@
   function syncActivity(state) {
     const acked = ackVisibleDone(state);
     const sessions = state.unlocked ? state.sessions : [];
-    const { rows, ...activity } = window.CT_TERM_STATUS.sessionActivity(sessions, state.tabs);
+    const { rows, ...activity } = window.CT_TERM_STATUS.sessionActivity(sessions, state.tabs, state.hostAheadMs);
     if (window.DASH_TERM_CHROME.isEmbedded()) {
       const message = { type: 'conveyor-term-agent-state', ...activity, activeSessionId: state.activeId };
       const signature = JSON.stringify(message);

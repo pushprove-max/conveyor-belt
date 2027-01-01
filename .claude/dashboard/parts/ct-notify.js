@@ -341,8 +341,9 @@
     window.CT_OVERLAYS.toast(span, ev.tone, () => navigate(ev.target, ev.repo), TOAST_MS, 'Open');
   }
 
+  // With a push subscription the server sends the alert, but not one for a turn that only this browser knows (onlyHere).
   function notifyBrowser(ev, prefs) {
-    if (prefs.enabled && permissionState() === 'granted' && !pushSub) {
+    if (prefs.enabled && permissionState() === 'granted' && (!pushSub || ev.onlyHere)) {
       try {
         const n = new window.Notification(ev.title, { body: ev.body, tag: ev.key });
         n.onclick = () => {

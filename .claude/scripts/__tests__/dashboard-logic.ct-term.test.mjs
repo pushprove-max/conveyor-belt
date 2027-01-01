@@ -77,6 +77,38 @@ test('sessionActivity() keeps the time of a wait from the server, but not over a
   assert.equal(window.CT_TERM_STATUS.sessionActivity([late], new Map()).waitingSessions[0].waitingBy, late.waitingBy);
 });
 
+// Bug it catches: a CLI that reports a turn by OSC 7501 and by its hooks gave two alerts for it, when the server's row
+// came after the next turn began or before the late report; or another pane's own turn lost its alert.
+test('a turn that the program and the server both report gives one alert, and another pane keeps its own', () => {
+  const window = {};
+  vm.runInNewContext(STATUS_SRC, { window });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/ct-notify-rules.js', import.meta.url), 'utf8'), { window });
+  const R = window.CT_NOTIFY_RULES;
+  const prefs = { enabled: true, events: { terminal: true } };
+  const working = { id: 'a', agentState: 'working' };
+  const ended = (at) => ({ agentDoneAt: at, agentJustDone: true });
+  const live = (state) => ({ status: 'connected', programStatus: { state }, programDoneAt: '2026-12-31T11:00:02.500Z' });
+  const alerts = (...polls) => {
+    const seen = new Set();
+    let prev = [working];
+    return polls.map(([session, entry]) => {
+      const { rows } = window.CT_TERM_STATUS.sessionActivity([session], new Map([['a', entry]]), 3600_000);
+      R.rearmTerminalSeen(rows, seen, prev);
+      const events = R.terminalDiff(prev, rows, prefs, seen, null);
+      prev = rows;
+      for (const event of events) seen.add(event.key);
+      return events.length;
+    });
+  };
+  const told = { ...working, ...ended('2026-12-31T12:00:03Z') };
+  assert.deepEqual(alerts([working, live('done')], [told, live('working')]), [1, 0], 'the next turn began before the poll');
+  assert.deepEqual(alerts([told, { status: 'connected', programStatus: { state: 'working' } }], [told, live('done')]), [1, 0], 'a late report');
+  const split = { ...working, ...ended('2026-12-31T12:00:04Z'), paneCount: 2 };
+  const pane = { ...working, paneCount: 2 };
+  assert.deepEqual(alerts([pane, live('done')], [split, live('done')]), [1, 1], 'another pane finished two seconds later');
+  assert.deepEqual(alerts([split, live('working')], [split, live('done')]), [1, 1], 'another pane finished first');
+});
+
 test('attached alerts keep the OSC 7501 wait reason with or without a program title', () => {
   const window = {};
   vm.runInNewContext(STATUS_SRC, { window });
