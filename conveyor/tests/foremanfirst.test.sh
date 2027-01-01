@@ -207,11 +207,11 @@ t_foremandecidereleased() {
 
 # Bugs (#4835): the question asked again was cut before the reason when the answer's label was long; and a reason over the
 # length Linux takes in one argument left the question answered, with no reason. Here the privacy check of a public
-# repository refuses the decision, with a hit for each line of the issue's body.
+# repository refuses the decision, with a hit for each line of the issue's body: 60,000 bytes, which GitHub takes.
 t_foremandecidedlong() {
   local H=/home l # the home path is put together here, so this file holds none itself
   l=$(printf 'x%.0s' {1..300})
-  setup '[]'; issue 7 2026-11-01 P2 | jq -c --arg p "$H/user/a" '.body = ([range(6500) | $p] | join("\n"))' > "$STUB/filed"
+  setup '[]'; issue 7 2026-11-01 P2 | jq -c --arg p "$H/u" '.body = ([range(7500) | $p] | join("\n"))' > "$STUB/filed"
   : > "$STUB/list-filed"; echo PUBLIC > "$STUB/visibility"
   ffcard 7 5; fftry "$FFC" retry "$l"; ffdec answer "blocked-$FFC" "$l" --by owner > /dev/null && ffpass || fail "the answer was refused"
   [ "$(wc -c < "$T/$CASE/run.out")" -gt 131072 ] || fail "the reason is not over 128 KiB: $(wc -c < "$T/$CASE/run.out")"
