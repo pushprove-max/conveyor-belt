@@ -35,6 +35,37 @@ t_relmanifest() {
     cmp "$STUB/local" "$STUB/ssh" || fail "local and remote map inputs: $(cat "$T/$CASE/run.out" "$STUB/local" "$STUB/ssh" 2>&1)"
 }
 
+# Prep used to draft and test before reporting tracked hits, and release hid all but five.
+t_relprepprivacy() {
+  local out hit n cmd
+  export XDG_CONFIG_HOME=$T/$CASE/config
+  runsetup true
+  relmodel '- A fix'
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo 'case:FixtureTerm' > "$STUB/terms" &&
+    jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json" &&
+    echo PUBLIC > "$STUB/visibility" || fail "public privacy fixture"
+  out=$(loop release-prep 1.1.0 2>&1) && [ "$(cat "$STUB/full-at")" = "$O" ] &&
+    ! grep -q 'allow-commit' <<<"$out" || fail "clean prep did not test the fetched commit: $out"
+  printf 'FixtureTerm %s\n' {1..6} > "$R/sample.txt" && git -C "$R" add sample.txt &&
+    git -C "$R" commit -qm 'add sample' && git -C "$R" push -q origin main &&
+    hit=$(git -C "$R" rev-parse --short=12 HEAD) || fail "push tracked hits"
+  # No notes for 1.2.0. Clean the local copy only, so prep must read the remote commit.
+  for cmd in release release-prep; do
+    if [ "$cmd" = release-prep ]; then : > "$R/sample.txt"; fi
+    out=$(loop "$cmd" 1.2.0 2>&1)
+    [ $? = 1 ] && [ ! -e "$STUB/notes-prompt" ] && [ "$(cat "$STUB/full-at")" = "$O" ] ||
+      fail "$cmd drafted or tested despite tracked hits: $out"
+    for n in {1..6}; do
+      grep -q "tracked files, or cannot read one: sample\.txt:$n: private term (terms file line 1)$" <<<"$out" ||
+        fail "$cmd did not name sample.txt:$n on its own line: $out"
+    done
+  done
+  git -C "$R" commit -qam 'clear sample' && git -C "$R" push -q origin main || fail "clear tracked hits"
+  out=$(loop release-prep 1.1.0 2>&1) && grep -q "owner's yes.*--allow-commit $hit" <<<"$out" &&
+    [ "$(cat "$STUB/full-at")" = "$(git -C "$R" rev-parse HEAD)" ] ||
+    fail "prep must warn about pushed $hit and still test the clean head: $out"
+}
+
 # A forced text diff exposed compressed bytes as terms. Only the mixed commit's text and the message should hit.
 t_relmedia() {
   local msg; export XDG_CONFIG_HOME=$T/$CASE/config; cutsetup true
@@ -43,7 +74,9 @@ t_relmedia() {
     && git -C "$R" commit --allow-empty -qm 'mention Zed' && msg=$(git -C "$R" rev-parse HEAD) \
     && printf '\0pixels\n' > "$R/docs/a.PNG" && echo Zed > "$R/new.txt" && git -C "$R" add -A && git -C "$R" commit -qm 'update image and text' \
     && git -C "$R" push -q origin main && O=$(git -C "$R" rev-parse HEAD) || fail "the media fixture could not be made"
-  cutrefused 1.1.0 "commits since v1.0.0: ${O:0:12} ${msg:0:12} [(]run"
+  cutrefused 1.1.0 "commits since v1.0.0: ${O:0:12} [(]run" "commits since v1.0.0: ${msg:0:12} [(]run"
+  jq -e '[.reasons[] | select(contains("commits since v1.0.0:"))] | length == 2' "$T/$CASE/cards/release/run.json" > /dev/null ||
+    fail "the image-only commit was reported as a privacy hit"
 }
 
 # Bug (#1956): in a private repository, the release ran the privacy check over every tracked file and each commit
@@ -149,7 +182,7 @@ t_relvendorednonvend() {
     && git -C "$R" commit --allow-empty -qm 'chore: mention Zed' && c3=$(git -C "$R" rev-parse HEAD) \
     && git -C "$R" push -q origin main && O=$(git -C "$R" rev-parse HEAD) || fail "the non-vendored fixture could not be made"
   cutrefused 1.1.0 'tracked files.*app\.js:1: email' 'tracked files.*vendor/lib/ours\.js:1: private term' \
-    "commits since v1.0.0:.*${c3:0:12}.*${c2:0:12}.*${c1:0:12}"
+    "commits since v1.0.0: ${c3:0:12}" "commits since v1.0.0: ${c2:0:12}" "commits since v1.0.0: ${c1:0:12}"
 }
 
 # Bug (#4603, E2): relprivacy silently passed when privacy/check.sh exited with an unexpected non-zero code (e.g. 137)

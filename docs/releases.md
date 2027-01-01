@@ -17,7 +17,8 @@ in chat. The release suite runs on the machine set by `control suite-machine` (t
 1. Read the Claude pricing page, the OpenAI pricing page and the Gemini API pricing page again. Update the Board's built-in model prices (`PRICES`
    and `LONG_PRICES` in `.claude/scripts/dashboard_limit.py`) to match them, with the date you read them in the
    comment above the table. Commit the change on `main`.
-2. On the build machine, run `conveyor.sh release-prep <version>`. First it scans the changes since the last tag for
+2. On the build machine, run `conveyor.sh release-prep <version>`. For a public repository on GitHub, Conveyor first
+   runs the [privacy check](#pushed-commits-the-privacy-check-finds). It then scans the changes since the last tag for
    known bug patterns, with no model, and prints how many warnings it found. Each warning is in `patternWarnings` in
    `release/run.json` in the cards folder, with the first 20 in `items` and the rest in `more`. The Board's Release panel lists `items` above
    **Release** ([The Board](board.md#release)). Two of the patterns read only shell code. `raw-realpath` warns
@@ -721,7 +722,14 @@ button for that version is on.
 
 ## Pushed commits the privacy check finds
 
-If the repository is public on GitHub, the privacy check reads each commit message since the last tag.
+If the repository is public on GitHub, `release-prep` checks the tracked files before it drafts notes or starts
+the suite. If it finds a hit, it lists each file and line and stops. It also stops if it cannot read the terms
+file that the host file names. `release` runs the check again before it tags the commit.
+
+Both commands check each commit since the last tag. If only pushed commits have hits, `release-prep` lists them
+and continues. The owner must approve each one at release with `--allow-commit`.
+
+The privacy check reads each commit message since the last tag.
 It also reads the lines each commit adds, except in GIF, MP4, PNG, JPEG, WebM and WebP files.
 For a path with the git attribute `linguist-vendored` in the commit being released (`.gitattributes` sets it for
 `.claude/dashboard/vendor/**` and `conveyor/vendor/**`), the check passes over email addresses and private terms in the

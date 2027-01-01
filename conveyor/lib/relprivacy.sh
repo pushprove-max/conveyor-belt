@@ -151,13 +151,48 @@ relprivwhere() {
   [ "${#_at[@]}" != 0 ] || _at=("its message")
   _p=$(printf ', %s' "${_at[@]}"); echo "${_p:2}"
 }
-# relprivacy <sha> <last> <terms> [<base>]: checks tracked files and commits since <last>, appending reasons to caller's why
+# Set the caller's pmode and terms. A missing named file blocks both commands in a public repository.
+relprivacyenabled() {
+  terms=$(termsfile)
+  pmode=$(privmode)
+  [ "$pmode" = public ] || return 1
+  if [ -z "$terms" ] && termsnamed; then
+    why+=("the host file's terms file cannot be read, so the privacy check cannot be made")
+    return 1
+  fi
+}
+# Prep can run from a checkout behind the fetched head, or test the landing branch.
+relprepprivacy() {
+  local terms pmode why=() allow=() passed=() dir rc
+  if relprivacyenabled; then
+    [[ -z $terms || $terms = /* ]] || terms=$PWD/$terms
+    dir=$(mktemp -d) || { echo "conveyor: release-prep: the privacy check could not make a temporary folder" >&2; return 1; }
+    if git worktree add -q --detach "$dir/wt" "$1"; then
+      (
+        cd "$dir/wt" || exit 1
+        relprivacy "$1" "$2" "$terms" '' prep || exit 1
+        [ "${#why[@]}" = 0 ] || { printf 'conveyor: release-prep: %s\n' "${why[@]}" >&2; exit 1; }
+      )
+      rc=$?
+      git worktree remove --force "$dir/wt" && rmdir "$dir" || return 1
+      return "$rc"
+    fi
+    rmdir "$dir"
+    return 1
+  fi
+  [ "${#why[@]}" = 0 ] || { printf 'conveyor: release-prep: %s\n' "${why[@]}" >&2; return 1; }
+}
+relprivacyhits() {
+  local line
+  while IFS= read -r line; do why+=("$1: $line"); done <<< "$2"
+}
+# relprivacy <sha> <last> <terms> [<base>] [prep]: checks tracked files and commits since <last>, appending reasons to caller's why
 # and allow-listed commits to caller's passed (reading caller's allow). Records passed-over counts in
 # RELPRIV_VEND_FILES and RELPRIV_VEND_COMMITS without ever printing matched text. With <base>, a commit or tree, only the
 # files that <sha> adds or changes since then are checked, an empty <last> means each commit of <sha>, a commit's
 # reason names its files, and a private term in a vendored file is found too (quickprivacy(), lib/pushanyway.sh).
 relprivacy() {
-  local _vopt=--vendored${4:+-emails} _sha=$1 _last=$2 _terms=$3 _base=${4:-} _td _lf _vout _verr _err _other _out _msg _rc _c _bad _hits=()
+  local _vopt=--vendored${4:+-emails} _sha=$1 _last=$2 _terms=$3 _base=${4:-} _td _lf _vout _verr _err _other _out _msg _rc _c _bad
   local _tracked=() _tvend=() _tnonvend=() _list=(ls-files -z)
   [ -z "$_base" ] || _list=(diff --name-only -z --no-renames --diff-filter=d "$_base" "$_sha" --)
   RELPRIV_VEND_FILES=() RELPRIV_VEND_COMMITS=()
@@ -190,10 +225,9 @@ relprivacy() {
       [ -s "$_vout" ] || [ -n "$_other" ] || _bad+=("privacy check exited $_rc")
     fi
   fi
-  if [ "${#_bad[@]}" -gt 0 ]; then
-    _msg=$(printf '%s\n' "${_bad[@]}" | awk 'NR <= 5 { s = (NR == 1 ? $0 : s ";" $0) } END { print s }')
-    why+=("the privacy check finds something in the tracked files, or cannot read one: $_msg")
-  fi
+  for _msg in "${_bad[@]}"; do
+    relprivacyhits "the privacy check finds something in the tracked files, or cannot read one" "$_msg"
+  done
   if [ -n "$_last$_base" ]; then
     git rev-list "$_sha" ${_last:+"^$_last"} > "$_td/revs" || why+=("the commits could not be listed for the privacy check")
     while read -r _c; do
@@ -202,12 +236,15 @@ relprivacy() {
         0) ;;
         1)
           if [[ " ${allow[*]} " == *" $_c "* ]]; then passed+=("$_c")
-          else _hits+=("${_c:0:12}${_base:+ ($(relprivwhere "$_c" "$_sha" "$_terms" "$_td" "$_vopt"))}"); fi ;;
+          elif [ "${5:-}" = prep ]; then
+            echo "conveyor: release-prep: the privacy check found a hit in pushed commit ${_c:0:12}. Release needs the owner's yes with --allow-commit ${_c:0:12}."
+          else
+            why+=("the privacy check finds something in commits${_last:+ since $_last}: ${_c:0:12}${_base:+ ($(relprivwhere "$_c" "$_sha" "$_terms" "$_td" "$_vopt"))} (run conveyor/privacy/check.sh on each to see where)")
+          fi ;;
         *)
-          _hits+=("${_c:0:12} (the check failed)") ;;
+          why+=("the privacy check finds something in commits${_last:+ since $_last}: ${_c:0:12} (the check failed)") ;;
       esac
     done < "$_td/revs"
-    [ "${#_hits[@]}" = 0 ] || why+=("the privacy check finds something in commits${_last:+ since $_last}: ${_hits[*]} (run conveyor/privacy/check.sh on each to see where)")
   fi
   rm -rf "$_td"
 }
