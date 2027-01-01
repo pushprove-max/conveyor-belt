@@ -3311,7 +3311,12 @@ When the job finishes (or when `doctor` fails), the finish page shows:
 - **Set up rules** (opens the Rules Setup Wizard for the new project) and **Open Plan** (opens Plan for the new
   project) once the Board lists the project in `host.json`. On a remote build machine, the Board server tracks pending
   jobs in the background (even if you close the page or restart the Board) and shows **Adding it to the Board** until
-  registration finishes, or shows the conflict reason if the name already points to another folder.
+  registration finishes, or shows the conflict reason if the name already points to another folder. If a setup fails,
+  the Board keeps its job for 7 days and checks it every 5 minutes. When you retry the job in a terminal and it
+  finishes, the Board adds the project.
+- **Add it to the Board**, when the job is finished but the project is not on the Board and the Board is not waiting to
+  add it. Click it to add the project. If another folder already uses the name, the page shows the reason and nothing
+  changes.
 - On a remote build machine, a last step, **Copy to this machine**. It copies the project to the Board's machine, so
   that a Foreman can start there. Until the copy succeeds, the page says that a Foreman cannot start here. If the copy
   fails, the step shows the reason and **Try again** ([details](setup.md#adding-a-project-from-the-board)).

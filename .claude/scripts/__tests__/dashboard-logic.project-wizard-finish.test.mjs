@@ -205,6 +205,19 @@ test('isPendingRegistration and finishSummary track pending and conflicting remo
   assert.equal(pending.registrationError, '');
 });
 
+// Bug caught: a finished project that no poller waits to add had no way to the Board, or the button showed while the
+// poller still had the job, before the job was done, or after the project was added.
+test('canRegister is true only for a finished job that is neither on the Board nor waiting', () => {
+  const job = (more) => ({ state: 'done', registered: false, registrationPending: false, ...more });
+  assert.equal(state.canRegister(job()), true);
+  assert.equal(state.canRegister(job({ registrationError: 'name taken' })), true);
+  assert.equal(state.canRegister(job({ registrationPending: true })), false);
+  assert.equal(state.canRegister(job({ registrationPending: true, registrationError: 'name taken' })), false);
+  assert.equal(state.canRegister(job({ registered: true })), false);
+  assert.equal(state.canRegister(job({ state: 'failed' })), false);
+  assert.equal(state.canRegister(null), false);
+});
+
 test('finishSummary keeps the deferred push message after doctor finishes', () => {
   const lastLine = "not pushed, it goes with main's next push";
   const steps = [{ name: 'commit', state: 'done', lastLine }, { name: 'doctor', state: 'done', lastLine: 'ready' }];

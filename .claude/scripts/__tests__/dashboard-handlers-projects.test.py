@@ -61,6 +61,7 @@ POST_BODIES = (
     ('/api/projects/start', {'kind': 'add', 'target': '/srv/repos/demo', 'answers': {}}),
     ('/api/projects/retry', {'id': JOB_1}),
     ('/api/projects/copy', {'id': JOB_1}),
+    ('/api/projects/register', {'id': JOB_1}),
 )
 
 
@@ -251,16 +252,15 @@ class ProjectsHandlerTests(unittest.TestCase):
         self.assertEqual(ds.read_pending(), [])
         self.assertIn({'repo': 'newproj', 'main': '/srv/repos/newproj'}, _read_host_json()['records'])
 
-        # Bug caught (E4): an unqueued done job must not tell the owner to add the existing folder (fails on name check); point to conveyor/host.json.
+        # Bug caught: the page told the user of an unqueued done job to edit conveyor/host.json by hand.
         with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps({**JOB_DONE, 'id': JOB_2, 'name': 'legacy', 'targetDir': '/srv/repos/legacy'}))):
             r_legacy = dh.get(f'/api/projects/job?id={JOB_2}', self.adm)
             self.assertEqual(r_legacy.status, 200, r_legacy.text)
             self.assertFalse(r_legacy.json()['registered'])
             self.assertFalse(r_legacy.json()['registrationPending'])
             err = r_legacy.json()['registrationError']
-            self.assertIn('not queued', err)
-            self.assertNotIn('add the existing folder', err)
-            self.assertIn('conveyor/host.json', err)
+            self.assertIn('not on the Board yet', err)
+            self.assertNotIn('host.json', err)
 
         # Reset host.json. On one machine the job waits too, for the Board to turn the Conveyor plugin on at its end.
         dh.host_file([
@@ -424,8 +424,8 @@ class ProjectsHandlerTests(unittest.TestCase):
         self.assertEqual(snapshot(auth_dir), after_a)
 
     def test_poller_failed_retry_unreachable_and_expiry_rules(self):
-        # Bug caught: failed job stayed pending, unreachable host dropped entry, expired (>7d) entry polled SSH forever,
-        # or a retry arriving during an in-flight failed poll got removed by the stale poll.
+        # Bug caught: a failed job or an unreachable host dropped the entry, expired (>7d) entry polled SSH forever, or a
+        # Board retry waited for the 5 minutes of the failed read before it.
         poller = ds.PendingProjects(dh.OUT)
         job_failed = {**JOB_RUNNING, 'state': 'failed'}
 
@@ -435,21 +435,21 @@ class ProjectsHandlerTests(unittest.TestCase):
             self.assertTrue(poller.poll_once())
         self.assertEqual([e['job'] for e in ds.read_pending()], [JOB_1])
 
-        # Failed job removes entry; retry adds it back.
+        # A failed job keeps its entry. A retry from the Board is read at the next poll.
         with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps(job_failed))):
-            self.assertFalse(poller.poll_once())
-        self.assertEqual(ds.read_pending(), [])
+            self.assertTrue(poller.poll_once())
         with mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, _wrap_driver(0, stdout=f'{JOB_1}\n'))):
             self.assertEqual(dh.post('/api/projects/retry', {'id': JOB_1}, self.adm).status, 202)
-        self.assertEqual([e['job'] for e in ds.read_pending()], [JOB_1])
 
-        # Stale failed poll must not drop a newer retry timestamp.
+        # A retry that arrives during the read of the failed job must not wait for that read's 5 minutes.
         def retry_during_poll(argv, timeout, env=None, stdin=None):
             ds.enqueue_pending(JOB_1, 'buildhost')
             return _cp(argv, 0, json.dumps(job_failed))
 
-        with mock.patch.object(ds, 'run_script', side_effect=retry_during_poll):
-            self.assertTrue(poller.poll_once())
+        for _ in range(2):
+            with mock.patch.object(ds, 'run_script', side_effect=retry_during_poll) as read:
+                self.assertTrue(poller.poll_once())
+                read.assert_called_once()
         self.assertEqual([e['job'] for e in ds.read_pending()], [JOB_1])
 
         # Entry older than 7 days is removed with a server log line and no SSH call.

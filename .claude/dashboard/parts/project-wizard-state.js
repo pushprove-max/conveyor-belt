@@ -593,6 +593,11 @@
     );
   }
 
+  // The server does not add the finished project by itself: the page has Add it to the Board.
+  function canRegister(job) {
+    return Boolean(job && job.state === 'done' && job.registered === false && job.registrationPending !== true);
+  }
+
   function canOpenFinishLinks(job, projectName, machine) {
     if (!job || typeof job !== 'object') return false;
     if (job.state === 'done') return job.registered !== false;
@@ -690,6 +695,7 @@
     credentialPending,
     showFinishPage,
     isPendingRegistration,
+    canRegister,
     canOpenFinishLinks,
     finishSummary,
     finishLinkHref,

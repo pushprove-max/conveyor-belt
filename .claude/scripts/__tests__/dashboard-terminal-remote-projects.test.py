@@ -819,6 +819,99 @@ class RemoteProjects(RemoteProjectsCase):
             job = dh.get(f'/api/projects/job?id={JOB}', self.jar).json()
             self.assertEqual((job['registered'], job['registrationPending']), (False, False))
 
+    def test_failed_job_that_a_terminal_retry_finished_is_registered(self):
+        # Bug: the first read of the failed job dropped its entry, so a retry outside the Board never got it registered.
+        # Also: the failed job was read over ssh at each 30-second poll, a read with no answer did not count, or a
+        # restarted Board read the job again at once.
+        answers = [(0, 'failed'), (255, ''), (0, 'failed'), (0, 'done')]
+        reads = []
+        with self._finished_job() as (poll, step):
+            finished = ds.run_script
+
+            def run(args, timeout, env=None, stdin=None):
+                if 'project status' not in args[-1] or len(reads) >= len(answers):
+                    return finished(args, timeout, env=env, stdin=stdin)
+                rc, state = answers[len(reads)]
+                reads.append(state)
+                doc = {**json.loads(finished(args, timeout).stdout), 'state': state}
+                return subprocess.CompletedProcess(args, rc, json.dumps(doc), 'no answer' if rc else '')
+
+            start = ds._now_utc()
+            with mock.patch.object(ds, 'run_script', side_effect=run):
+                for sec, count in ((0, 1), (30, 1), (299, 1), (300, 2), (330, 2), (600, 3), (899, 3)):
+                    if sec in (299, 330):  # the Board restarts: after a failed read, and after one with no answer
+                        poll = ds.PendingProjects(dh.OUT).poll_once
+                    self.assertTrue(poll(now=start + datetime.timedelta(seconds=sec)))
+                    self.assertEqual(len(reads), count, f'reads at {sec} s')
+                self.assertEqual(ds.host_record_state('shop', '/srv/shop')[0], 'missing')
+                poll(now=start + datetime.timedelta(seconds=900))
+                self._copy_ends()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+            self.assertEqual(ds.read_pending(), [])
+
+    def test_add_it_to_the_board_registers_an_unqueued_job_once(self):
+        # Bug: a finished job that no longer waited could get on the Board only by an edit of host.json. Also: a second
+        # press added a second record, or ran the copy step again.
+        def press():
+            return dh.post('/api/projects/register', {'id': JOB}, self.jar)
+
+        copies = self.enterContext(mock.patch.object(ds._projects_pending, '_copy_here', side_effect=ds._projects_pending._copy_here))
+        with self._finished_job() as (_, step):
+            ds.remove_pending(JOB)
+            self.assertEqual(press().status, 200)
+            self._copy_ends()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+            hosts = self._json(ds.host_path())
+            self.assertEqual([r for r in hosts['records'] if r['repo'] == 'shop'], [{'repo': 'shop', 'main': '/srv/shop'}])
+            self.assertEqual(press().status, 200)
+            self._copy_ends()
+            self.assertEqual((self._json(ds.host_path()), copies.call_count, ds.read_pending()), (hosts, 1, []))
+
+    def test_add_it_to_the_board_again_starts_the_step_that_the_first_press_could_not_save(self):
+        # Bug: the first press added the record and could not save its last step. The next press found the record, said
+        # that all was well, and left the project with no copy.
+        with self._finished_job() as (_, step):
+            ds.remove_pending(JOB)
+            lock = ds.PENDING_PROJECTS_FILE + '.lock'
+            os.remove(lock)
+            os.mkdir(lock)  # cannot be opened for writing, also by root
+            try:
+                r = dh.post('/api/projects/register', {'id': JOB}, self.jar)
+            finally:
+                os.rmdir(lock)
+            self.assertEqual(r.status, 500, r.text)
+            self.assertIn('its last step did not start', r.json()['error'])
+            self.assertEqual(self._count('clone'), 0)
+            self.assertEqual(dh.post('/api/projects/register', {'id': JOB}, self.jar).status, 200)
+            self._copy_ends()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+            self.assertEqual(ds.read_pending(), [])
+
+    def test_add_it_to_the_board_refuses_a_name_in_use_and_a_job_that_is_not_done(self):
+        # Bug: a press took the name from another folder's project, left the refused job waiting, or added a project
+        # whose setup had failed. Also: with the job's folder on the Board under another name, the page and the press
+        # said that shop was added, and its links opened the other folder's project.
+        taken = {'repo': 'shop', 'main': '/srv/old-shop'}
+        with self._finished_job() as (_, _step):
+            ds.remove_pending(JOB)
+            for records, state, said in (
+                ([taken], 'done', 'already has a different record named shop'),
+                ([{'repo': 'web-shop', 'main': '/srv/shop'}, taken], 'done', 'already has a different record named shop'),
+                ([{'repo': 'other', 'main': '/srv/other'}], 'failed', 'the setup of the project is not done: failed'),
+            ):
+                with self.subTest(records=records, state=state):
+                    self.hosts.update(main=records[0]['main'], records=records)
+                    self._write_hosts()
+                    before = self._json(ds.host_path())
+                    doc = {'id': JOB, 'name': 'shop', 'targetDir': '/srv/shop', 'state': state, 'steps': []}
+                    with mock.patch.object(ds, 'run_script', return_value=subprocess.CompletedProcess([], 0, json.dumps(doc), '')):
+                        r = dh.post('/api/projects/register', {'id': JOB}, self.jar)
+                        job = dh.get(f'/api/projects/job?id={JOB}', self.jar).json()
+                    self.assertFalse(job['registered'])
+                    self.assertEqual(r.status, 409, r.text)
+                    self.assertIn(said, r.json()['error'])
+                    self.assertEqual((self._json(ds.host_path()), ds.read_pending()), (before, []))
+
     def test_wizard_uses_a_checkout_that_is_here(self):
         # Bug: a project with a checkout on this machine was cloned again, or its step never ended.
         self.assertEqual(self._start().status, 201)

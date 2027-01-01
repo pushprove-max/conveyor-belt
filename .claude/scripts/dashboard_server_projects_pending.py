@@ -35,6 +35,7 @@ _ISO_UTC_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?Z$')
 PENDING_PROJECTS_FILE = os.path.join(os.path.dirname(_base.AUTH), 'dashboard-pending-projects.json')
 PENDING_POLL_SEC = 30.0
 PENDING_MAX_AGE_SEC = 7 * 86400
+FAILED_POLL_SEC = 300.0  # a failed job waits for a retry, which can come from a terminal
 _PENDING_ENTRY_KEYS = frozenset({'job', 'host', 'at'})
 
 _HOST_RECORD_LOCK = threading.Lock()
@@ -126,12 +127,16 @@ def _validate_record_identity(repo_name, target_dir):
 
 
 def _match_host_record(records, repo_name, target_dir):
-    """Return ('registered', None), ('conflict', reason), or ('missing', None) for (repo_name, target_dir)."""
+    """Return ('registered', None), ('conflict', reason), or ('missing', None) for (repo_name, target_dir).
+    A name that another folder has is a conflict also when target_dir has a record with another name: what opens
+    repo_name would open the other folder's project."""
     want_main = _term_lane._term_clean_abs_dir(target_dir)
-    if any(isinstance(r, dict) and _term_lane._term_clean_abs_dir(r.get('main')) == want_main for r in records):
-        return 'registered', None
-    if any(isinstance(r, dict) and r.get('repo') == repo_name for r in records):
+    mains = [(r.get('repo'), _term_lane._term_clean_abs_dir(r.get('main'))) for r in records if isinstance(r, dict)]
+    named = [main for repo, main in mains if repo == repo_name]
+    if named and want_main not in named:
         return 'conflict', f'conveyor/host.json already has a different record named {repo_name}'
+    if any(main == want_main for _, main in mains):
+        return 'registered', None
     return 'missing', None
 
 
@@ -154,28 +159,26 @@ class HostRecordConflictError(ValueError):
 
 
 def annotate_registered(data, *, job_id=None, pending_path=None):
-    """Read-only: attach registered, registrationPending, and optional registrationError to a project status dict."""
+    """Read-only: attach registered, registrationPending, and optional registrationError to a project status dict.
+    registrationPending: the poller still has the job to register, also when a conflict stops it now."""
+    data['registered'] = False
+    data['registrationPending'] = False
     if data.get('state') != 'done':
-        data['registered'] = False
-        data['registrationPending'] = False
         return
     status, reason = host_record_state(data.get('name'), data.get('targetDir'))
-    data['registered'] = (status == 'registered')
+    if status == 'registered':
+        data['registered'] = True
+        return
+    jid = data.get('id') if job_id is None else job_id
+    try:
+        data['registrationPending'] = any(e['job'] == jid and 'copy' not in e for e in read_pending(pending_path))
+    except (OSError, ValueError) as e:
+        fault = f'could not read pending registrations: {e}'
+        reason = f'{reason}; {fault}' if reason else fault
+    if not reason and not data['registrationPending']:
+        reason = 'The setup is done, but the project is not on the Board yet.'
     if reason:
         data['registrationError'] = reason
-    if status == 'missing':
-        jid = data.get('id') if job_id is None else job_id
-        try:
-            pending = any(e['job'] == jid and 'copy' not in e for e in read_pending(pending_path))
-        except (OSError, ValueError) as e:
-            data['registrationPending'] = False
-            data['registrationError'] = f'could not read pending registrations: {e}'
-            return
-        data['registrationPending'] = pending
-        if not pending:
-            data['registrationError'] = 'not queued to be added to conveyor/host.json; add its record to conveyor/host.json'
-    else:
-        data['registrationPending'] = False
 
 
 def _ensure_host_record(repo_name, target_dir):
@@ -209,8 +212,8 @@ def _ensure_host_record(repo_name, target_dir):
 
 
 def _validate_pending_entry(item, path, idx):
-    if not isinstance(item, dict) or set(item) - {'copy'} != _PENDING_ENTRY_KEYS:
-        raise ValueError(f'{path}: entry {idx} must be an object with keys job, host, at, and copy once registered')
+    if not isinstance(item, dict) or set(item) - {'copy', 'failedRead'} != _PENDING_ENTRY_KEYS:
+        raise ValueError(f'{path}: entry {idx} must be an object with keys job, host, at, copy once registered, and failedRead while failed')
     job_id, host, at = item['job'], item['host'], item['at']
     if not isinstance(job_id, str) or not JOB_ID_RE.fullmatch(job_id):
         raise ValueError(f'{path}: entry {idx} has invalid job id')
@@ -218,6 +221,8 @@ def _validate_pending_entry(item, path, idx):
         raise ValueError(f'{path}: entry {idx} has invalid host')
     if _parse_utc(at) is None:
         raise ValueError(f'{path}: entry {idx} has invalid at timestamp')
+    if 'failedRead' in item and _parse_utc(item['failedRead']) is None:
+        raise ValueError(f'{path}: entry {idx} has invalid failedRead timestamp')
     if 'copy' in item and (not isinstance(item['copy'], str) or not HOST_PATH_RE.fullmatch(item['copy'])):
         raise ValueError(f'{path}: entry {idx} has invalid copy folder')
     return dict(item)
@@ -304,13 +309,17 @@ def remove_pending(job_id, *, if_at=None, path=None):
     _mutate_pending(_drop, path=path)
 
 
+def _replace_entry(entry, new, path=None):
+    """Put new in the place of entry, and return new. An entry that a retry replaced since it was read stays."""
+    if new != entry:
+        _mutate_pending(lambda entries: ([new if e == entry else e for e in entries], entry in entries), path=path)
+    return new
+
+
 def _mark_registered(entry, target_dir, path=None):
     """Record in the entry that its project is on the Board and that only the copy of target_dir is left, so that the
     next server does not add a project that was taken off the Board since then."""
-    def _mark(entries):
-        return [{**e, 'copy': target_dir} if e == entry else e for e in entries], entry in entries
-
-    _mutate_pending(_mark, path=path)
+    _replace_entry(entry, {**entry, 'copy': target_dir}, path=path)
 
 
 def run_project_status(host, target, engine, job_id, timeout=PROJECTS_READ_LIMIT, exec_fn=None):
@@ -451,7 +460,19 @@ def read_job(host, target, engine, job_id, exec_fn):
     return data, None
 
 
-def validate_copy_body(body):
+def _register(job_id, data, directory):
+    """Put the finished job's project on the Board and drop the Board's kept reads. Returns and raises as
+    _ensure_host_record() does."""
+    added = _ensure_host_record(data.get('name'), data.get('targetDir'))
+    if added:
+        if directory:
+            _base.drop_history_key(directory)
+            _pages.drop_reads()
+        print(f'dashboard: registered remote project {data["name"]} ({job_id})', file=sys.stderr, flush=True)
+    return added
+
+
+def validate_job_body(body):
     err = _base.check_extra(body, frozenset({'id'}))
     if err:
         return None, err
@@ -485,6 +506,40 @@ def handle_copy(handler, job_id, user):
     return handler.json_reply(202, {'id': job_id, 'state': 'running'}, {'Cache-Control': 'no-store'})
 
 
+def handle_register(handler, job_id, user):
+    """POST /api/projects/register {id}: put the finished job's project on the Board, then start the Board's own last
+    step, as the poller does. When the project is on the Board already, it only starts that step, if the step is failed:
+    an earlier press that could not save the step leaves it so."""
+    info = handler._projects_host()
+    if info is None:
+        return None
+    host, target, engine = info
+    data, err = run_project_status(host, target, engine, job_id, exec_fn=handler._tracker_exec)
+    if err:
+        return handler._projects_reply_err(*err)
+    if data.get('state') != 'done':
+        return handler._projects_reply_err(409, f'the setup of the project is not done: {data.get("state")}')
+    try:
+        added = _register(job_id, data, handler.directory)
+    except HostRecordConflictError as e:
+        return handler._projects_reply_err(409, str(e))
+    except (ValueError, TypeError, OSError) as e:
+        return handler._projects_reply_err(500, f'could not add the project to the Board: {e}')
+    if added:
+        print(f'dashboard: project register {job_id} by {user} from {handler.client_address[0]}', file=sys.stderr, flush=True)
+    try:
+        start = added or _copy_state(data['targetDir'], job_id)['state'] == 'failed'
+    except _project_checkout.BuildHostSilent as e:
+        return handler._projects_reply_err(502, f'the project is on the Board, but its last step could not be checked: {e}')
+    if start:
+        try:
+            enqueue_pending(job_id, host, copy=data['targetDir'])
+        except (OSError, ValueError) as e:
+            return handler._projects_reply_err(500, f'the project is on the Board, but its last step did not start: it could not be saved: {e}')
+        start_copy(job_id, data['targetDir'])
+    return handler.json_reply(200, {'id': job_id, 'registered': True}, {'Cache-Control': 'no-store'})
+
+
 class PendingProjects:
     """Background daemon that registers finished projects and makes the Board's own last step without an open page."""
 
@@ -512,7 +567,7 @@ class PendingProjects:
     def _handle_done(self, entry, data):
         job_id = entry['job']
         try:
-            added = _ensure_host_record(data.get('name'), data.get('targetDir'))
+            _register(job_id, data, self.directory)
         except HostRecordConflictError as e:
             # Keep the pending entry so the project registers once the owner resolves the conflict (or expires after 7 days).
             self._log(f'could not register remote project for job {job_id}: {e}; will retry')
@@ -524,11 +579,6 @@ class PendingProjects:
         except OSError as e:
             self._log(f'could not update host.json for job {job_id}: {e}')
             return
-        if added:
-            if self.directory:
-                _base.drop_history_key(self.directory)
-                _pages.drop_reads()
-            self._log(f'registered remote project {data.get("name")} ({job_id})')
         start_copy(job_id, data['targetDir'])
         _mark_registered(entry, data['targetDir'], path=self.path)
 
@@ -557,15 +607,24 @@ class PendingProjects:
                 return
             start_copy(job_id, entry['copy'])
             return
+        # failedRead: the last read of a failed job, in the file so that the next server keeps the interval too. A retry
+        # from the Board makes a new entry without it, so its job is read at once.
+        if 'failedRead' in entry:
+            if 0 <= (now - _parse_utc(entry['failedRead'])).total_seconds() < FAILED_POLL_SEC:
+                return
+            # Before the read: one that gets no answer counts too.
+            entry = _replace_entry(entry, {**entry, 'failedRead': _format_utc(now)}, path=self.path)
         data, err = run_project_status(cur_host, target, engine, job_id)
         if err:
             self._log(f'pending project {job_id} status check failed ({err[0]}): {err[1]}')
             return
         state = data.get('state')
+        if state == 'failed':
+            _replace_entry(entry, {**entry, 'failedRead': _format_utc(now)}, path=self.path)
+            return
+        entry = _replace_entry(entry, {k: v for k, v in entry.items() if k != 'failedRead'}, path=self.path)
         if state == 'done':
             self._handle_done(entry, data)
-        elif state == 'failed':
-            remove_pending(job_id, if_at=at, path=self.path)
 
     def poll_once(self, *, now=None):
         """Check all currently pending remote entries once; makes no SSH calls when none exist."""

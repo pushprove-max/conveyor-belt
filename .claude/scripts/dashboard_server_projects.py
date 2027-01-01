@@ -10,6 +10,7 @@
 #   POST /api/projects/start         admin, own_page: start `project add|create` (202 with job id; 409 if one runs)
 #   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered` and the `board-copy` or `board-plugin` step)
 #   POST /api/projects/{retry,copy}  admin, own_page: `conveyor.sh project retry <id>`, with new answers when sent, or make that added step again (202)
+#   POST /api/projects/register      admin, own_page: put a finished job's project on the Board (200; 409 if its name is another folder's)
 # Answers and tokens go on stdin only; tokens are never written to files, command arguments, logs, or responses.
 import json
 import os
@@ -904,14 +905,15 @@ class Projects:
         return self.send_error(404)
 
     def projects_post(self, path):
-        """Handle POST /api/projects/{folders,inspect,test,start,retry,copy}."""
+        """Handle POST /api/projects/{folders,inspect,test,start,retry,copy,register}."""
         routes = {
             '/api/projects/folders': (_validate_folders_body, self._projects_post_folders),
             '/api/projects/inspect': (_validate_inspect_body, lambda d, _u: self._projects_post_inspect(d)),
             '/api/projects/test': (_validate_test_body, lambda d, _u: self._projects_post_test(d)),
             '/api/projects/start': (_validate_start_body, self._projects_post_start),
             '/api/projects/retry': (_validate_retry_body, self._projects_post_retry),
-            '/api/projects/copy': (_pending.validate_copy_body, lambda d, u: _pending.handle_copy(self, d, u)),
+            '/api/projects/copy': (_pending.validate_job_body, lambda d, u: _pending.handle_copy(self, d, u)),
+            '/api/projects/register': (_pending.validate_job_body, lambda d, u: _pending.handle_register(self, d, u)),
         }
         entry = routes.get(path)
         if entry is None:

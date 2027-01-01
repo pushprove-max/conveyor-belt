@@ -272,14 +272,16 @@
       app.setAttr(btn, 'aria-label', empty ? `${vm.label}: no output` : `${vm.label} output: ${btn.title}`);
     }
 
-    // key: the button's focus and its feedback, which stays on it when the page is drawn again.
-    function tryAgainBtn(act, key, title, copy) {
-      const rb = mkBtn('Try again', 'btn-primary', act, title, () => runRetry(rb, copy), W.retrying);
+    // action: what runRetry() does. Its key is the button's focus and its feedback, which stays on it when the page is
+    // drawn again.
+    function jobBtn(label, act, action, title) {
+      const key = `pw:${action}`;
+      const rb = mkBtn(label, 'btn-primary', act, title, () => runRetry(rb, action), W.retrying);
       rb.dataset.focus = key;
       window.ACT_FEEDBACK?.apply?.(rb, key);
       return rb;
     }
-    const retryBtn = () => tryAgainBtn('pw-retry', 'pw:retry', 'Retry from the failed step', false);
+    const retryBtn = () => jobBtn('Try again', 'pw-retry', 'retry', 'Retry from the failed step');
 
     function updateBtn() {
       const ub = mkBtn('Update Conveyor', 'btn-primary btn-sm', 'pw-update-conveyor', 'Open the Conveyor Update dialog', () => {
@@ -294,7 +296,7 @@
         actEl.dataset.kind = kind;
         actEl.replaceChildren();
         if (kind === 'update') actEl.append(updateBtn());
-        if (kind === 'copy') actEl.append(tryAgainBtn('pw-copy-retry', 'pw:copy', BOARD_STEPS[vm.name][0], true));
+        if (kind === 'copy') actEl.append(jobBtn('Try again', 'pw-copy-retry', 'copy', BOARD_STEPS[vm.name][0]));
       }
       app.setHidden(actEl, !kind);
     }
@@ -347,6 +349,11 @@
         const adding = hEl('div', 'tracker-banner tracker-banner-warn', 'Adding it to the Board');
         adding.setAttribute('role', 'status');
         done.append(adding);
+      }
+      if (ps.canRegister(job)) {
+        const row = hEl('div', 'pw-inline-actions');
+        row.append(jobBtn('Add it to the Board', 'pw-register', 'register', 'Put this project on the Board'));
+        done.append(row);
       }
       if (info.copyMissing) {
         const noCopy = hEl('div', 'tracker-banner tracker-banner-warn', BOARD_STEPS[ps.boardStep(job).name][1]);
