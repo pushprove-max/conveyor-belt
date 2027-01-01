@@ -75,8 +75,6 @@ from ssotaudit_scan import (
 )
 
 VERSION = 1
-PER_FILE = 4
-PER_DETECTOR = 24
 EXTRA_EXTS = frozenset({'.sql'})
 SQL_SCAN = re.compile(r"--[^\n]*|/\*[\s\S]*?\*/|'(?:[^']|'')*'")
 SUPPORTED_LANGS = frozenset({'python', 'javascript', 'typescript', 'shell', 'go', 'rust', 'sql'})
@@ -115,7 +113,7 @@ PY_EXITS = (ast.Continue, ast.Return, ast.Break)
 # What a name holds in one scope: the fixed small enums, and the whole-number constants with their values.
 Bounds = namedtuple('Bounds', 'enums caps')
 
-__all__ = ['DET_META', 'EXTRA_EXTS', 'PER_DETECTOR', 'PER_FILE', 'SUPPORTED_LANGS', 'main', 'scan', 'scan_repo']
+__all__ = ['DET_META', 'EXTRA_EXTS', 'SUPPORTED_LANGS', 'main', 'scan', 'scan_repo']
 
 
 def _pair_id(project, det, path, symbol, ordinal):
@@ -722,25 +720,13 @@ def _scan_sql(sf, emit):
 
 
 def select(candidates, exclude_ids=None, fingerprints=None):
-    """Rank the candidates, a `Measured hot` one first, and keep the open ones within the quotas.
-
-    Returns (kept, number handled, number over a quota)."""
+    """Rank open candidates with measured hot spots first."""
     ranked = sorted(candidates, key=lambda c: (c.get('measured', {}).get('state') != 'hot', c['priority'],
                                                DET_PRIORITY[c['detector']], c['path'], c['line'], c['id']))
-    # A handled candidate must not use up the quota of an open one, or no later scan shows the open one.
-    actionable, handled = auditcommon.filter_handled(ranked, exclude_ids or frozenset(), fingerprints)
-    kept, per_file, per_det, dropped = [], Counter(), Counter(), 0
-    for item in actionable:
-        if per_file[item['path']] >= PER_FILE or per_det[item['detector']] >= PER_DETECTOR:
-            dropped += 1
-            continue
-        per_file[item['path']] += 1
-        per_det[item['detector']] += 1
-        kept.append(item)
-    return kept, handled, dropped
+    return auditcommon.filter_handled(ranked, exclude_ids or frozenset(), fingerprints)
 
 
-def scan(files, project, area=None, unbounded=False):
+def scan(files, project, area=None):
     """Run all 7 three-proof detectors over the production files in the area; the other files give only name facts."""
     supported = [sf for sf in files if sf.production and sf.lang in SUPPORTED_LANGS]
     sql_files = [sf for sf in supported if sf.lang == 'sql' and _is_in_area(sf.path, area)]
@@ -773,15 +759,14 @@ def scan(files, project, area=None, unbounded=False):
 
     _set_pair_ids(raw_items, {sf.path: sf for sf in supported}, project)
     raw_items.sort(key=lambda c: (c['priority'], DET_PRIORITY[c['detector']], c['path'], c['line'], c['id']))
-    selected, handled, quota_dropped = (raw_items, 0, 0) if unbounded else select(raw_items)
     return {
-        'candidates': selected,
+        'candidates': raw_items,
         'coverage': {
             'scannedFiles': len(scanned) + len(sql_files),
             'parseErrors': parse_errors,
             'candidateGroupsTotal': len(raw_items),
-            'handledGroups': handled,
-            'quotaDropped': quota_dropped,
+            'handledGroups': 0,
+            'quotaDropped': 0,
             'wholeTreeEnums': len(facts.enums),
             'wholeTreeIndexes': len(facts.indexes),
         },
@@ -794,11 +779,11 @@ def _skip_path(path, mode, extra_exts, extra_names):
         'nonProduction' if auditcommon.is_non_prod_path(path) else None)
 
 
-def scan_repo(root, sha, project=None, area=None, unbounded=False):
+def scan_repo(root, sha, project=None, area=None):
     """Load the tracked production blobs at the pinned commit SHA (docs and tests are never read) and run the scanner."""
     proj = project or os.path.basename(root) or 'repo'
     files, skipped = auditcommon.load_files(root, sha, None, extra_exts=EXTRA_EXTS, skip_path=_skip_path)
-    result = scan(files, proj, area=area, unbounded=unbounded)
+    result = scan(files, proj, area=area)
     coverage = result['coverage']
     skipped.setdefault('nonProduction', 0)
     skipped['parseErrors'] += coverage.pop('parseErrors')
@@ -814,12 +799,11 @@ def main(argv=None):
     ap.add_argument('--sha', default='HEAD')
     ap.add_argument('--project', default=None)
     ap.add_argument('--area', default=None)
-    ap.add_argument('--unbounded', action='store_true')
     args = ap.parse_args(argv)
     try:
         root = ca.git(args.repo, 'rev-parse', '--show-toplevel')
         sha = ca.revision(root, args.sha, '--sha')
-        doc = scan_repo(root, sha, project=args.project, area=args.area, unbounded=args.unbounded)
+        doc = scan_repo(root, sha, project=args.project, area=args.area)
     except ValueError as exc:
         sys.stderr.write(f'perfaudit_scan: {exc}\n')
         return 1

@@ -227,7 +227,7 @@ def verify_finding(repo, sha_ref, project, pair_id, site_path='', context_path='
     orig_corpus, _ = auditcommon.load_corpus(
         root, scan_sha, extra_exts=scan.EXTRA_EXTS, extra_names=scan.EXTRA_NAMES,
     )
-    orig_res = scan.scan(orig_corpus, proj, area=area, unbounded=True)
+    orig_res = scan.scan(orig_corpus, proj, area=area)
     orig_ids = {c['id'] for c in orig_res['candidates']} | {d['pairId'] for d in orig_res['direct']}
     if pair_id not in orig_ids:
         return result('Could not verify', f'finding {pair_id} not reproducible at scan commit {scan_sha[:12]}')
@@ -257,7 +257,7 @@ def verify_finding(repo, sha_ref, project, pair_id, site_path='', context_path='
         except SyntaxError:
             return result('Could not verify', f'{target_path} has a parse error')
 
-    head_res = scan.scan(head_corpus, proj, area=area, unbounded=True)
+    head_res = scan.scan(head_corpus, proj, area=area)
     head_ids = {c['id'] for c in head_res['candidates']} | {d['pairId'] for d in head_res['direct']}
     if pair_id in head_ids:
         return result('Still present', f'pair {pair_id} is still detected')

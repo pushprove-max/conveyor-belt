@@ -98,7 +98,7 @@ def verify_finding(repo, sha_ref, project, pair_id, site_path='', contender_path
     if orig_err:
         return result('Could not verify', f'original {orig_err}')
     orig_files, _ = auditcommon.load_files(root, scan_sha, None)
-    orig_res = scan.scan(orig_files, proj, area=area, unbounded=True)
+    orig_res = scan.scan(orig_files, proj, area=area)
     orig_ids = {c['id'] for c in orig_res['candidates']}
     if pair_id not in orig_ids:
         return result('Could not verify', f'finding {pair_id} not reproducible at scan commit {scan_sha[:12]}')
@@ -123,7 +123,7 @@ def verify_finding(repo, sha_ref, project, pair_id, site_path='', contender_path
                 return result('Could not verify', f'{path} has a parse error')
 
     head_info = {}
-    head_res = scan.scan(head_files, proj, area=area, unbounded=True, verify_info=head_info)
+    head_res = scan.scan(head_files, proj, area=area, verify_info=head_info)
     if target_sym and (target_path, target_sym) not in head_info['present_symbols']:
         return result('Could not verify', f'symbol {target_sym} in {target_path} is missing or renamed')
 

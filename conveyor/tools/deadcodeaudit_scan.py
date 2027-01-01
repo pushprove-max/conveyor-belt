@@ -43,8 +43,6 @@ from ssotaudit_scan import (
     stable_digest,
 )
 
-PER_FILE = 4
-PER_DETECTOR = 24
 MAX_CALLERS = 5
 
 SUPPORTED_LANGS = frozenset({'python', 'javascript', 'typescript', 'shell', 'go'})
@@ -420,7 +418,7 @@ def _make_candidate(project, det, path, symbol, kind, condition, priority, start
     }
 
 
-def scan(files, project, *, area=None, unbounded=False, verify_info=None, exclude_ids=None, fingerprints=None):
+def scan(files, project, *, area=None, verify_info=None, exclude_ids=None, fingerprints=None):
     """Scan a full-repo corpus from auditcommon.load_corpus() and return ranked dead-code candidates."""
     ordered = sorted(files, key=lambda f: f.path)
     all_paths = {f.path for f in ordered}
@@ -622,25 +620,7 @@ def scan(files, project, *, area=None, unbounded=False, verify_info=None, exclud
     raw_candidates.sort(key=lambda c: (priority_rank[c['detector']], c['path'], c['line'], c['symbol'], c['detector']))
 
     total = len(raw_candidates)
-    handled = 0
-    actionable = raw_candidates
-    if exclude_ids or fingerprints:
-        actionable, handled = auditcommon.filter_handled(raw_candidates, exclude_ids or frozenset(), fingerprints)
-
-    if unbounded:
-        candidates = actionable
-    else:
-        candidates = []
-        by_path, by_det = Counter(), Counter()
-        for item in actionable:
-            if by_path[item['path']] >= PER_FILE:
-                dropped['fileQuota'] += 1
-            elif by_det[item['detector']] >= PER_DETECTOR:
-                dropped['detectorQuota'] += 1
-            else:
-                by_path[item['path']] += 1
-                by_det[item['detector']] += 1
-                candidates.append(item)
+    candidates, handled = auditcommon.filter_handled(raw_candidates, exclude_ids or frozenset(), fingerprints)
 
     if verify_info is not None:
         verify_info.update({

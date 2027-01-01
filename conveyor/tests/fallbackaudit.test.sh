@@ -112,8 +112,8 @@ t_fallbacklifecycle() {
   jq -e '.findings[0].status == "Verified" and .findings[1].status == "Could not verify"' "$store" >/dev/null || fail "false verification: $(cat "$store")"
 }
 
-# Skips must free both quotas before a later scan can report a clean project.
-t_fallbackquotas() {
+# Dropping late groups holds the watermark and leaves gaps in the skip ledger.
+t_fallbackallgroups() {
   tasetup
   seedclis
   local file fn id facts ta=$ST/testactions
@@ -123,20 +123,19 @@ t_fallbackquotas() {
       printf 'read%s() {\n  x=$(cat state) || x=0\n  write "$x"\n}\n' "$fn"
     done > "$R/reads$file.sh"
   done
-  git -C "$R" add 'reads*.sh' && git -C "$R" commit -qm 'seed quota overflow' || fail "seed reads"
-  facts=$("${scan[@]}") || fail "quota pre-scan"
+  git -C "$R" add 'reads*.sh' && git -C "$R" commit -qm 'seed crowded files' || fail "seed reads"
+  facts=$("${scan[@]}") || fail "pre-scan"
   jq -er '.candidates[] | "SKIP: \(.id) | Disposable cache"' <<<"$facts" > "$STUB/ta-last" || fail "no candidates"
   : > "$STUB/ta-go"
-  id=$(loop testaction fallback-audit --model claude:m:low) || fail "start quota audit"
+  id=$(loop testaction fallback-audit --model claude:m:low) || fail "start fallback audit"
   # wait_until: the completed action records the watermark decision and the judge's skips.
-  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json'" || fail "quota audit not done"
-  jq -e '.watermarkHeld and (.coverage | .truncated and .suppressed.fileQuota == 6 and
-    .suppressed.detectorQuota == 5)' "$ta/$id.json" >/dev/null || fail "quota overflow reported as complete"
+  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json'" || fail "fallback audit not done"
+  jq -e '(.watermarkHeld | not) and (.coverage | (.truncated | not) and .includedGroups == 35)' \
+    "$ta/$id.json" >/dev/null || fail "complete scan held the watermark or dropped groups"
   jq '.skippedLedger | map_values(.fingerprint)' "$ta/fallbacks/findings.json" > "$STUB/skips"
-  facts=$("${scan[@]}" --exclude-fingerprints "$STUB/skips") || fail "quota rescan"
-  jq -e '.handledGroups == 24 and .includedGroups == 10 and .truncated and
-    any(.candidates[]; .symbol == "read5") and any(.candidates[]; .path == "reads7.sh")' <<<"$facts" >/dev/null \
-    || fail "handled candidates still occupy quota places: $facts"
+  facts=$("${scan[@]}" --exclude-fingerprints "$STUB/skips") || fail "rescan"
+  jq -e '.handledGroups == 35 and .includedGroups == 0 and (.truncated | not) and .candidates == []' \
+    <<<"$facts" >/dev/null || fail "skips did not cover all eligible groups: $facts"
 }
 
 # A stop must target the audit runner and prevent it from publishing findings.

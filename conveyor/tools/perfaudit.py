@@ -76,11 +76,11 @@ def scan_candidates(root, sha, project, area, exclude_ids, fingerprints, scanned
     """The candidates to judge: those of the pinned code (`scanned`, or a scan made here), without the handled ones.
 
     A profile that perfprofile.prepare() made changes only their order and `measured`, by its age at the time `now`."""
-    doc = scanned or scan.scan_repo(root, sha, project, area=area, unbounded=True)
+    doc = scanned or scan.scan_repo(root, sha, project, area=area)
     candidates = doc.pop('candidates')
     if profile:
         perfprofile.measure(candidates, profile, root, sha, now)
-    candidates, doc['handledGroups'], doc['quotaDropped'] = scan.select(candidates, exclude_ids, fingerprints)
+    candidates, doc['handledGroups'] = scan.select(candidates, exclude_ids, fingerprints)
     for c in candidates:
         c['doneWhen'] = [f'- Operation count: {_count_text(c["detector"], c["path"], c["line"], "<limit>", "<size>")}',
                          f'- Same result: {SAME_TEXT.format(c["symbol"])}']
@@ -182,7 +182,7 @@ def _rescan(root, sha, project):
     """Every candidate of the commit, with no caps, each with the code of its site; and the files the scan read."""
     files, _ = auditcommon.load_files(root, sha, None, extra_exts=scan.EXTRA_EXTS, skip_path=scan._skip_path)
     by_path = {sf.path: sf for sf in files}
-    doc = scan.scan(files, project, unbounded=True)
+    doc = scan.scan(files, project)
     lines = {path: scan.code_lines(by_path[path]) for path in {c['path'] for c in doc['candidates']}}
     return [(c, scan.site_text(lines[c['path']], c['site'])) for c in doc['candidates']], by_path
 
@@ -307,7 +307,7 @@ def main(argv):
         if miss:
             print(miss)
         return 2 if miss else 0
-    # ca_run() (lib/codeaudit.sh) gives these first, in this order: the finished `perfaudit_scan.py --unbounded` scan,
+    # ca_run() (lib/codeaudit.sh) gives these first, in this order: the finished `perfaudit_scan.py` scan,
     # then the prepared profile of `perf-audit --profile <name>` and the time now.
     given = {}
     if argv[:1] == ['--scanned']:

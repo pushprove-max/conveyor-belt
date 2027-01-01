@@ -39,8 +39,6 @@ from ssotaudit_scan import (
     stable_digest,
 )
 
-PER_FILE = 3
-PER_DETECTOR = 10
 SUPPORTED_LANGS = frozenset({'python', 'javascript', 'typescript', 'shell', 'go', 'rust'})
 DET_PRIORITY = {
     'undisposed-listener': 0,
@@ -91,7 +89,7 @@ SH_CLOSE_FD_RE = re.compile(r'\bexec\s+{fd}(?:>&-|<>-|<&-)')
 SH_EARLY_EXIT_RE = re.compile(r'\b(?:return|exit|die|fail)\b')
 BRACE_RESERVED = frozenset({'if', 'for', 'while', 'switch', 'catch', 'with', 'else', 'try', 'return', 'new', 'function'})
 
-__all__ = ['PER_DETECTOR', 'PER_FILE', 'scan', 'target_pair_id', 'verify_witness']
+__all__ = ['scan', 'target_pair_id', 'verify_witness']
 
 
 def target_pair_id(project, det, path, owner, target, n=0):
@@ -760,8 +758,8 @@ def _scan_rust(sf, lines, is_long, ignore_residency, project, emit, masked_lines
                          sf.path, sc_owner, var, _site(sf.path, sc_owner, idx, idx), None, ln.strip(), 'handle')
 
 
-def scan(files, project, area=None, exclude_ids=None, fingerprints=None, unbounded=False, ignore_residency=False):
-    """Run all 4 leak detectors across the full repo, then filter by area and apply quotas."""
+def scan(files, project, area=None, exclude_ids=None, fingerprints=None, ignore_residency=False):
+    """Run all 4 leak detectors across the full repo, then filter by area."""
     supported = [sf for sf in files if sf.production and sf.lang in SUPPORTED_LANGS]
     prepared, parse_errors = prepare_files(supported)
     trees = {pf.sf.path: pf.py_tree for pf in prepared if pf.py_tree is not None}
@@ -808,29 +806,15 @@ def scan(files, project, area=None, exclude_ids=None, fingerprints=None, unbound
         raw_items = [c for c in raw_items if _is_in_area(c['path'], area)]
 
     raw_items.sort(key=lambda c: (c['priority'], DET_PRIORITY[c['detector']], c['path'], c['line'], c['id']))
-    total_before_quota = len(raw_items)
-    if unbounded:
-        selected = raw_items
-        quota_dropped = 0
-    else:
-        selected, per_file, per_det, quota_dropped = [], Counter(), Counter(), 0
-        for item in raw_items:
-            if per_file[item['path']] >= PER_FILE or per_det[item['detector']] >= PER_DETECTOR:
-                quota_dropped += 1
-                continue
-            per_file[item['path']] += 1
-            per_det[item['detector']] += 1
-            selected.append(item)
-
-    actionable, handled = auditcommon.filter_handled(selected, exclude_ids or frozenset(), fingerprints)
+    actionable, handled = auditcommon.filter_handled(raw_items, exclude_ids or frozenset(), fingerprints)
     return {
         'candidates': actionable,
         'coverage': {
             'scannedFiles': len(valid),
             'parseErrors': parse_errors,
-            'candidateGroupsTotal': total_before_quota,
+            'candidateGroupsTotal': len(raw_items),
             'handledGroups': handled,
-            'quotaDropped': quota_dropped,
+            'quotaDropped': 0,
             'longLivedFiles': len(long_lived),
         },
         'parseErrors': parse_errors,
@@ -855,7 +839,7 @@ def verify_witness(files, project, pair_id, witness, acquire_path='', acquire_sy
                 ast.parse(sf.text, filename=sf.path)
             except (SyntaxError, ValueError):
                 return 'Could not verify', f'{cpath} has a syntax error'
-    report = scan(files, project, area=None, unbounded=True, ignore_residency=True)
+    report = scan(files, project, area=None, ignore_residency=True)
     for item in report['candidates']:
         if item['id'] == pair_id:
             return 'Still present', f'{det} for {target} in {path} is still present'

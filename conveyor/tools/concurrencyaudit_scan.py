@@ -51,8 +51,6 @@ from ssotaudit_scan import (
     prepare_files,
 )
 
-PER_FILE = 4
-PER_DETECTOR = 16
 MAX_CALLER_HOPS = 2
 STALE_ASYNC_MIN_PRECISION = 0.50
 SUPPORTED_LANGS = frozenset({'python', 'javascript', 'typescript', 'shell', 'go', 'rust'})
@@ -162,8 +160,6 @@ JS_SLEEP_RE = re.compile(r'\bAtomics\.wait\s*\(')
 BLOCKING_SLEEP_RE = re.compile(r'\b(?:time\.sleep|time\.Sleep|std::thread::sleep|thread::sleep|sleep\s+\d+)\b')
 __all__ = [
     'LEGAL_FIXES',
-    'PER_DETECTOR',
-    'PER_FILE',
     'STALE_ASYNC_CORPUS',
     'STALE_ASYNC_MIN_PRECISION',
     'measure_stale_async_precision',
@@ -888,7 +884,7 @@ def _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, 
     _resolve_rw_candidates(rw_events, scope_meta, long_lived, lines_by_path, emit)
 
 
-def _scan_core(files, project, area=None, exclude_ids=None, fingerprints=None, unbounded=False,
+def _scan_core(files, project, area=None, exclude_ids=None, fingerprints=None,
                use_stale_async=True, verify_info=None):
     supported = [sf for sf in files if sf.production and sf.lang in SUPPORTED_LANGS]
     prepared, parse_errors = prepare_files(supported)
@@ -928,25 +924,13 @@ def _scan_core(files, project, area=None, exclude_ids=None, fingerprints=None, u
     if area:
         raw_items = [c for c in raw_items if _is_in_area(c['path'], area)]
     raw_items.sort(key=lambda c: (c['priority'], DET_PRIORITY[c['detector']], c['path'], c['line'], c['id']))
-    total_before_quota = len(raw_items)
-    if unbounded:
-        selected, quota_dropped = raw_items, 0
-    else:
-        selected, per_file, per_det, quota_dropped = [], Counter(), Counter(), 0
-        for item in raw_items:
-            if per_file[item['path']] >= PER_FILE or per_det[item['detector']] >= PER_DETECTOR:
-                quota_dropped += 1
-                continue
-            per_file[item['path']] += 1
-            per_det[item['detector']] += 1
-            selected.append(item)
-    actionable, handled = auditcommon.filter_handled(selected, exclude_ids or frozenset(), fingerprints)
+    actionable, handled = auditcommon.filter_handled(raw_items, exclude_ids or frozenset(), fingerprints)
     return actionable, {
         'scannedFiles': len(valid),
         'parseErrors': parse_errors,
-        'candidateGroupsTotal': total_before_quota,
+        'candidateGroupsTotal': len(raw_items),
         'handledGroups': handled,
-        'quotaDropped': quota_dropped,
+        'quotaDropped': 0,
         'longLivedFiles': len(long_lived),
     }
 
@@ -957,7 +941,7 @@ def measure_stale_async_precision(corpus=None):
     tp = fp = tn = fn = 0
     for _, lang, path, code, expected in items:
         sf = auditcommon.ScannedFile(path, lang, code, tuple(code.splitlines()), True)
-        cands, _ = _scan_core([sf], 'corpus', unbounded=True, use_stale_async=True)
+        cands, _ = _scan_core([sf], 'corpus', use_stale_async=True)
         got = any(c['detector'] == 'stale-async' for c in cands)
         if expected and got:
             tp += 1
@@ -977,13 +961,13 @@ def measure_stale_async_precision(corpus=None):
     }
 
 
-def scan(files, project, area=None, exclude_ids=None, fingerprints=None, unbounded=False,
+def scan(files, project, area=None, exclude_ids=None, fingerprints=None,
          stale_async_corpus=None, verify_info=None):
-    """Run all 4 concurrency detectors across the full repo, apply caps, and report coverage."""
+    """Run all 4 concurrency detectors across the full repo and report coverage."""
     sa_metrics = measure_stale_async_precision(stale_async_corpus)
     actionable, coverage = _scan_core(
         files, project, area=area, exclude_ids=exclude_ids, fingerprints=fingerprints,
-        unbounded=unbounded, use_stale_async=sa_metrics['enabled'], verify_info=verify_info,
+        use_stale_async=sa_metrics['enabled'], verify_info=verify_info,
     )
     coverage['staleAsyncEnabled'] = sa_metrics['enabled']
     coverage['staleAsyncPrecision'] = sa_metrics['precision']

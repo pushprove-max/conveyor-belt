@@ -92,7 +92,7 @@ def verify_finding(repo, sha_ref, project, pair_id, site_path, caller_path, area
 
     corpus, _ = auditcommon.load_corpus(root, sha)
     info = {}
-    report = scan.scan(corpus, project or os.path.basename(root), area=area, unbounded=True, verify_info=info)
+    report = scan.scan(corpus, project or os.path.basename(root), area=area, verify_info=info)
 
     parse_errors = info['parse_errors']
     if det == 'orphan-module' or symbol == '<module>':

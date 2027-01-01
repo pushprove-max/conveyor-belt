@@ -43,9 +43,6 @@ from deadcodeaudit_scan import _is_in_area
 from pylib.shellline import walk as shellwalk
 from ssotaudit_scan import _py_call_name, prepare_files
 
-PER_FILE = 4
-PER_DETECTOR = 24
-
 EXTRA_EXTS = frozenset({
     '.env', '.yaml', '.yml', '.toml', '.json', '.ini', '.cfg', '.conf',
     '.service', '.plist', '.dockerfile',
@@ -77,7 +74,7 @@ UPPER_ENV_RE = re.compile(r'^[A-Z][A-Z0-9_]{2,}$')
 UNIVERSAL_FLAGS = frozenset({'--help', '--version', '--'})
 
 __all__ = [
-    'EXTRA_EXTS', 'EXTRA_NAMES', 'PER_DETECTOR', 'PER_FILE',
+    'EXTRA_EXTS', 'EXTRA_NAMES',
     'directed_pair_id', 'normalize_route', 'scan', 'verify_witness',
 ]
 
@@ -574,8 +571,8 @@ def _run_all(files, project):
     }
 
 
-def scan(files, project, *, area=None, exclude_ids=None, fingerprints=None, unbounded=False):
-    """Run all 4 detectors over the whole repo, filter by --area after matching, then apply quotas."""
+def scan(files, project, *, area=None, exclude_ids=None, fingerprints=None):
+    """Run all 4 detectors over the whole repo, filter by --area after matching."""
     run = _run_all(files, project)
     dropped, all_cands = Counter(), run['candidates']
     if area:
@@ -587,23 +584,7 @@ def scan(files, project, *, area=None, exclude_ids=None, fingerprints=None, unbo
                 dropped['areaFiltered'] += 1
         all_cands = kept
     total = len(all_cands)
-    actionable, handled = (
-        auditcommon.filter_handled(all_cands, exclude_ids or frozenset(), fingerprints)
-        if (exclude_ids or fingerprints) else (all_cands, 0)
-    )
-    if unbounded:
-        candidates = actionable
-    else:
-        candidates, by_path, by_det = [], Counter(), Counter()
-        for item in actionable:
-            if by_path[item['path']] >= PER_FILE:
-                dropped['fileQuota'] += 1
-            elif by_det[item['detector']] >= PER_DETECTOR:
-                dropped['detectorQuota'] += 1
-            else:
-                by_path[item['path']] += 1
-                by_det[item['detector']] += 1
-                candidates.append(item)
+    candidates, handled = auditcommon.filter_handled(all_cands, exclude_ids or frozenset(), fingerprints)
     return {
         'candidates': candidates,
         'coverage': {

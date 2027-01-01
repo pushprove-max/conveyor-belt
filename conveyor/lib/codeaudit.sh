@@ -573,7 +573,7 @@ ca_run() { # <the record> <worktree>
   if [ "${CA_PROFILE:-false}" = true ]; then
     # This scan reads the pinned code alone. The findings store and a profile are read after it has ended: they say
     # which of its candidates the judge gets, and in which order.
-    ca_prescan "$sdir/$id.scan" "$CODE/tools/perfaudit_scan.py" "${scan[@]}" --unbounded || return 0
+    ca_prescan "$sdir/$id.scan" "$CODE/tools/perfaudit_scan.py" "${scan[@]}" || return 0
     args=(--scanned "$sdir/$id.scan") # perfaudit.py takes --scanned, then --profile, in the first places only
     [ "$(jq -r '.profile.used // false' <<<"$r")" != true ] || args+=(--profile "$sdir/$id.profile" "$(clock)")
   fi

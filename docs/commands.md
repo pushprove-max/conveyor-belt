@@ -921,8 +921,9 @@ Tests:
 - `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Silent Fallbacks** at a pinned commit.
   It finds code that hides a failure or uses a default in silence. The judge gets up to three waves of 40 groups and 128 KiB
   each. It quotes the site and, when needed, the caller. An unchanged skip costs no further judge call.
-  Each run checks up to four open candidates per file and 24 per detector. If the run reaches a limit and
-  leaves candidates out, run the audit again after you handle the findings.
+  Silent Fallbacks, Dead Code, Security, Contract Drift, Performance, Concurrency and Resource Leaks rank all eligible groups
+  before they split them into batches. They set no limit per file or per detector. If a batch limit leaves groups
+  out, run the audit again after you handle the findings.
   Use `testaction fallback-audit stop <id>` to stop the audit.
 - `fallback-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
   files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Hides failure** (P1)

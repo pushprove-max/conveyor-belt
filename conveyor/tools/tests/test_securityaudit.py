@@ -72,7 +72,7 @@ def _commit_files(root, updates=None, deletes=None, msg='update'):
     return _git(root, 'rev-parse', 'HEAD')
 
 
-def _scan_files(file_map, project='demo', unbounded=True):
+def _scan_files(file_map, project='demo'):
     corpus = []
     for path, text in file_map.items():
         # Match auditcommon.load_corpus() so production=False mirrors real repo scans.
@@ -84,11 +84,21 @@ def _scan_files(file_map, project='demo', unbounded=True):
             and auditcommon.skip_reason_path(path, '100644', scan.EXTRA_EXTS, scan.EXTRA_NAMES) is None
         )
         corpus.append(auditcommon.ScannedFile(path, lang, text, tuple(text.splitlines()), is_prod))
-    return scan.scan(corpus, project, unbounded=unbounded)
+    return scan.scan(corpus, project)
 
 
 class SecurityDetectorsTest(unittest.TestCase):
     """Vulnerable vs safe fixtures across all 10 detectors and supported languages."""
+
+    def test_untrusted_commands_survive_crowded_and_later_paths(self):
+        code = 'import subprocess\nfrom flask import request\n' + ''.join(
+            f'def run{j}():\n    subprocess.run(request.args["c{j}"], shell=True)\n' for j in range(6))
+        files = {f'app/cmd{i}.py': code for i in range(5)}
+        report = _scan_files(files)
+        items = [c for c in report['candidates'] if c['detector'] == 'untrusted-command']
+        self.assertEqual(len({c['id'] for c in items}), 30)
+        self.assertCountEqual([c['locations'][0]['path'] for c in items], list(files) * 6)
+        self.assertEqual(report['coverage']['candidateGroupsTotal'], 30)
 
     def test_untrusted_command_vuln_and_safe(self):
         # Bug caught: missed shell injection or flagged constant/shlex.quote commands.
