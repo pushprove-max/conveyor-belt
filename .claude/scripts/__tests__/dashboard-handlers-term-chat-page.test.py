@@ -190,7 +190,11 @@ class TerminalChatPagingTests(unittest.TestCase):
         tail = read(tail=True)
         self.assertEqual(running(tail), ('claude-opus-5-6', 'medium'))
         # An older page must not give an old model as the running one; a stale token gets the newest page and its model.
-        self.assertEqual(running(read(before=tail['beforeCursor'])), (None, None))
+        older = read(before=tail['beforeCursor'])
+        self.assertEqual(running(older), (None, None))
+        # Bug: the response cap counted the model and effort that an older page never sends, so a page that fits lost messages.
+        size = len(json.dumps(older, separators=(',', ':')).encode('utf-8'))
+        self.assertEqual(read(before=tail['beforeCursor'], max_bytes=size), older)
         stale = read(before=tail['cursor'])
         self.assertEqual((stale['reset'], running(stale)), (True, ('claude-opus-5-6', 'medium')))
         # A poll with no new answer gives neither, so the page keeps the last pair.

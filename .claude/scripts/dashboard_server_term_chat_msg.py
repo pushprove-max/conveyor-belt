@@ -909,6 +909,9 @@ def _jsonl_chat_page(tpath, roots, source, file_id, envelope, norm_fn, cursor_to
             base_cur, line_ends, full_events, origins, kept_keys[ci][1],
         ))) if kept else None
         bc = mk_b(0) if (has_more and mk_b) else None
+        if mode == 'before':
+            # An older page ends before the newest record, so it names no running model. The cap counts only what is sent.
+            envelope = {k: v for k, v in envelope.items() if k not in ('model', 'effort')}
         return _cap_chat_response(
             dict(envelope, cursor=live_cur, reset=reset, hasMore=has_more, beforeCursor=bc),
             kept, max_bytes=max_bytes, make_before=mk_b,

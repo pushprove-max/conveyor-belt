@@ -599,7 +599,8 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   list cannot be read or has no entry) or when the token count is above the window, the line shows only the token
   count (for example, `246k tokens`) with no bar and no percentage. On screens 960 px wide or less, the permission
   mode chip and token totals hide. On screens 720 px wide or less, the sync chip also hides, and the model and effort
-  are short (`claude-opus-5-6 · medium` shows as `Opus 5.6 · med`). The tooltip and the screen reader label keep the
+  are short (`claude-opus-5-6 · medium` shows as `Opus 5.6 · med`). A suffix in brackets stays
+  (`claude-opus-5-6[1m]` shows as `Opus 5.6 [1m]`). The tooltip and the screen reader label keep the
   full text. When the row is too narrow, the detail of the state gets shorter first, then the model name. The effort
   always shows in full. An upright phone keeps this line when the screen is short. It hides while the phone keyboard is
   open and on a phone on its side. The terminal passive resize note stays hidden in Chat mode.

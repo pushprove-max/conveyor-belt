@@ -4533,13 +4533,23 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
     agentNote: 'Checking layout',
     chatSupported: true,
   });
+  let turnPhone = null;
   const page = await bootTerminalPage({
     width: 1280,
+    parentUrl: 'https://localhost:8443/?tab=terminal',
     fetchHandler: makeChatRouter({
       sessions: [session],
       chatReplies: [{ source: 'claude', cursor: 'c1', reset: false, model: 'claude-opus-5-6', effort: 'medium', usage: { tokens: 76_000, limit: 200_000, pct: 38 }, events: [] }],
     }),
     setup: (w) => {
+      // The Board's page has the shape of the phone. The terminal's frame in it is always wider than high here.
+      const screen = Object.assign(new w.parent.EventTarget(), { matches: false });
+      w.parent.matchMedia = (q) => (q === '(orientation: portrait)' ? screen : Object.assign(new w.parent.EventTarget(), { matches: false }));
+      w.matchMedia = () => Object.assign(new w.EventTarget(), { matches: false });
+      turnPhone = (width, height) => {
+        screen.matches = height >= width;
+        screen.dispatchEvent(new w.parent.Event('change'));
+      };
       loadLinksHelper(w);
       installFakeTimers(w);
       w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
@@ -4596,13 +4606,28 @@ test('Option A responsive rules match mockup at 390px, 660px, and 1280px and kee
 
     // Bug (#4761): a touch screen under 500 px high hid the whole line at 390 px. An alert then lies over the line, not at
     // the top of the page, and the phone's keyboard still hides the line.
-    style.textContent = cssAt(390, sheet.replaceAll('(pointer: coarse) and (max-height: 499px)', '(min-width: 0px)'));
+    // cssAt() reads only widths, so the features of a short touch screen become true ones, and portrait, which the sheet
+    // would measure in the frame, a false one.
+    const shortTouchAt = (width, height) => {
+      turnPhone(width, height);
+      style.textContent = cssAt(width, sheet.replaceAll(/\(pointer: coarse\)|\(max-height: 499px\)/g, '(min-width: 0px)')
+        .replaceAll('(orientation: portrait)', '(max-width: 0px)'));
+    };
     const shown = (el) => w.getComputedStyle(el).display;
-    for (const el of [sbar, modelShort, effortShort, ctx]) assert.notEqual(shown(el), 'none', `390px short touch must show ${el.className}`);
-    const alertLine = w.getComputedStyle(doc.getElementById('sbar-alert'));
-    assert.deepEqual([w.getComputedStyle(sbar.parentElement).position, alertLine.top, alertLine.width], ['relative', '0px', 'auto']);
+    const alertPlace = () => {
+      const line = w.getComputedStyle(doc.getElementById('sbar-alert'));
+      return [w.getComputedStyle(sbar.parentElement).position, line.top, line.width];
+    };
+    // Bug: on an upright 390x420 phone the Board's header leaves a frame wider than high, and the line hid as if on its side.
+    shortTouchAt(390, 420);
+    for (const el of [sbar, modelShort, effortShort, ctx]) assert.notEqual(shown(el), 'none', `390x420 touch must show ${el.className}`);
+    assert.deepEqual(alertPlace(), ['relative', '0px', 'auto']);
+    // Bug: a narrow phone on its side also got the line back, and its alerts moved from the top of the messages to the bottom.
+    shortTouchAt(480, 320);
+    assert.equal(shown(sbar), 'none', '480x320 touch must hide the line');
+    assert.deepEqual(alertPlace(), ['static', '32px', '100%'], '480x320 touch must keep the alert at the top');
     doc.getElementById('term-shell').classList.add('keyboard-open');
-    style.textContent = cssAt(390, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)').replaceAll('(max-height: 499px)', '(min-width: 0px)'));
+    shortTouchAt(390, 420);
     assert.equal(shown(sbar), 'none', 'an open keyboard hides the line');
   } finally {
     page.close();

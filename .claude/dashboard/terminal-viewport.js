@@ -349,9 +349,21 @@
     return observer;
   }
 
+  // Keeps the class `upright` on the shell while the screen is upright, for terminal.css. In the Board, this page is a
+  // frame under the header, which can be wider than high on an upright phone, so the Board's own page is asked.
+  function watchUpright(win, shellEl) {
+    const upright = win.parent.matchMedia?.('(orientation: portrait)');
+    if (!upright) return () => {};
+    const mark = () => shellEl.classList.toggle('upright', upright.matches);
+    mark();
+    upright.addEventListener('change', mark);
+    return () => upright.removeEventListener('change', mark);
+  }
+
   function watchTerminalViewport(options) {
     const { win, shellEl, paneHostEl, embedded, onLayout, onFit, onVvResize, isKeyboardOpen, isExternalInputFocused, isBrowserKbdFocused, onKeyboardDismissed } = options;
     const turns = watchTurns(options);
+    const stopUpright = watchUpright(win, shellEl);
     let timer;
     const scheduleFit = () => {
       win.clearTimeout(timer);
@@ -389,6 +401,7 @@
 
     return () => {
       turns.dispose();
+      stopUpright();
       win.clearTimeout(timer);
       win.removeEventListener('resize', onWindowResize);
       vvWatcher.dispose();

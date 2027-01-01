@@ -85,9 +85,12 @@
   // The phone name of a model, by rule: no maker, no date at the end, words with a capital, then the version with dots
   // ("claude-opus-5-6-20260115" -> "Opus 5.6", "gpt-6.2-sol" -> "Sol 6.2", "gpt-5.4" -> "5.4").
   // Only an id has a maker to drop: a name with a space ("Opus 5.6") is already a display name and stays as it is.
+  // A suffix in brackets stays, as it names another context window ("claude-opus-5-6[1m]" -> "Opus 5.6 [1m]").
   function shortModelName(name) {
-    const bare = name.split('/').pop().replace(/[[(].*$/, '').trim();
-    if (/\s/.test(bare)) return bare;
+    const id = name.split('/').pop().trim();
+    const bare = id.replace(/[[(].*$/, '').trim();
+    if (/\s/.test(bare)) return id;
+    const suffix = id.slice(bare.length).trim();
     const base = bare
       .replace(/[-_@](?:\d{8}|\d{4}-\d{2}-\d{2})$/, '')
       .replace(/([a-z]{2})(?=\d)/gi, '$1 ')
@@ -99,7 +102,9 @@
     for (const part of parts) (/^\d+(?:\.\d+)*$/.test(part) ? version : words).push(part);
     const said = words.map((word) => word[0].toUpperCase() + word.slice(1));
     if (version.length) said.push(version.join('.'));
-    return said.join(' ') || name;
+    if (!said.length) return name;
+    if (suffix) said.push(suffix);
+    return said.join(' ');
   }
 
   function shortEffort(effort) {

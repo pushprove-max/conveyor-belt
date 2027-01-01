@@ -2245,12 +2245,14 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 
 /* A short upright phone keeps the Chat status line (the model and effort), so an alert lies over that line again. A phone
-   on its side is wider than this. An open keyboard still hides the line (.shell-app.keyboard-open .sbar). */
-@media (pointer: coarse) and (max-height: 499px) and (max-width: 499px) {
-  .sbar.sbar-chat { display: flex; }
-  .sbar-slot:has(> .sbar-chat) { position: relative; }
-  .sbar-slot:has(> .sbar-chat) > .sbar-alert { inset: 0; width: auto; height: auto; z-index: auto; }
-  .sbar-slot.alerting:has(> .sbar-chat) > .sbar-alert { border-top: 1px solid var(--chrome-border); border-bottom: 0; }
+   on its side, also a narrow one, does not. watchUpright() (terminal-viewport.js) sets .upright: an orientation query
+   here would measure the Board's frame, not the screen. :where() adds no weight, so an open keyboard still hides the
+   line (.shell-app.keyboard-open .sbar). */
+@media (pointer: coarse) and (max-height: 499px) {
+  :where(.upright) .sbar.sbar-chat { display: flex; }
+  :where(.upright) .sbar-slot:has(> .sbar-chat) { position: relative; }
+  :where(.upright) .sbar-slot:has(> .sbar-chat) > .sbar-alert { inset: 0; width: auto; height: auto; z-index: auto; }
+  :where(.upright) .sbar-slot.alerting:has(> .sbar-chat) > .sbar-alert { border-top: 1px solid var(--chrome-border); border-bottom: 0; }
 }
 
 @media (pointer: coarse) and (max-height: 499px) and (max-width: 700px) {

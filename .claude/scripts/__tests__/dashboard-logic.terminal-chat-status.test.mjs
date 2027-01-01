@@ -12,14 +12,16 @@ function loadStatus() {
   return window.DASH_TERM_CHAT_STATUS;
 }
 
-// Bug it catches: the phone label kept the maker ("Gpt 5.4") when only a version follows it, kept a date or a suffix, or
-// cut the model from a display name ("Opus 5.6" became "5.6").
-test('shortModelName drops the maker and the date, and puts the version last', () => {
+// Bug it catches: the phone label kept the maker ("Gpt 5.4") when only a version follows it, kept a date, cut
+// the model from a display name ("Opus 5.6" became "5.6"), or dropped the suffix that names another context window.
+test('shortModelName drops the maker and the date, puts the version last, and keeps a context window suffix', () => {
   const { shortModelName } = loadStatus();
   for (const [name, short] of [
     ['claude-haiku-4-5-20251001', 'Haiku 4.5'],
     ['claude-3-5-sonnet-2024-10-22', 'Sonnet 3.5'],
-    ['claude-opus-5-6[1m]', 'Opus 5.6'],
+    ['claude-opus-5-6', 'Opus 5.6'],
+    ['claude-opus-5-6[1m]', 'Opus 5.6 [1m]'],
+    ['claude-opus-5-6-20260115[1m]', 'Opus 5.6 [1m]'],
     ['anthropic/claude-opus-5.6', 'Opus 5.6'],
     ['gpt-6.2-sol', 'Sol 6.2'],
     ['gpt6.2-sol', 'Sol 6.2'],
@@ -30,7 +32,7 @@ test('shortModelName drops the maker and the date, and puts the version last', (
     ['o3-mini', 'O3 Mini'],
     ['opus', 'Opus'],
     ['Opus 5.6', 'Opus 5.6'],
-    ['Opus 5.6 (1M)', 'Opus 5.6'],
+    ['Opus 5.6 (1M)', 'Opus 5.6 (1M)'],
     ['20260115', '20260115'],
   ]) assert.equal(shortModelName(name), short, name);
 });

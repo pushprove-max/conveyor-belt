@@ -275,14 +275,6 @@ def _set_running(envelope, records, extract_fn):
     envelope.update(_latest_usage(records, extract_fn) or {})
 
 
-def _running_page(page, before):
-    """An older page ends before the newest record; a stale `before` token gets the newest page, with reset set."""
-    if before is not None and not page['reset']:
-        for key in ('model', 'effort'):
-            page.pop(key, None)
-    return page
-
-
 def _encode_cursor(payload):
     raw = json.dumps(payload, separators=(',', ':'), sort_keys=True).encode('utf-8')
     return base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
@@ -757,10 +749,10 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
                                      bg_tasks_in=cl_state['bg'], stopped_tasks_in=cl_state['stopped'],
                                      session_repo=session_repo, allow_bg_update=cl_state['inc'],
                                      bg_fallbacks=cl_state['fallbacks'])
-        return _running_page(_jsonl_chat_page(
+        return _jsonl_chat_page(
             tpath, roots, 'claude', file_id, envelope, _cl_norm,
             cursor, tail, before, **jp_kw, context_fn=_cl_ctx, bg_fallbacks=cl_state['fallbacks'],
-        ), before)
+        )
     if source == 'codex':
         cx_state = {'exec_ids': set(), 'last_exec': None, 'waits': {}, 'bg': {}, 'stopped': set(), 'inc': False, 'fallbacks': []}
         def _cx_ctx(read_before, end_off, records):
@@ -784,12 +776,12 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
                                     stopped_tasks_in=cx_state['stopped'],
                                     session_repo=session_repo, allow_bg_update=cx_state['inc'],
                                     bg_fallbacks=cx_state['fallbacks'])
-        return _running_page(_jsonl_chat_page(
+        return _jsonl_chat_page(
             tpath, roots, 'codex', file_id, envelope, _cx_norm,
             cursor, tail, before, **jp_kw,
             header_check=(lambda fd: _check_codex_session_meta(fd, agent_sid)) if agent_sid else None,
             context_fn=_cx_ctx, bg_fallbacks=cx_state['fallbacks'],
-        ), before)
+        )
     if source == 'opencode':
         return _read_opencode_page(
             tpath, roots, agent_sid, envelope, cursor, tail, before,
@@ -811,10 +803,10 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
                 stopped_tasks_in=agy_state['stopped'], session_repo=session_repo,
                 allow_bg_update=agy_state['inc'], bg_fallbacks=agy_state['fallbacks'],
             )
-        return _running_page(_jsonl_chat_page(
+        return _jsonl_chat_page(
             tpath, roots, 'antigravity', file_id, envelope, _agy_norm,
             cursor, tail, before, **jp_kw, context_fn=_agy_ctx, bg_fallbacks=agy_state['fallbacks'],
-        ), before)
+        )
     fdir = meta.get('foremanDir')
     if not fdir:
         raise FileNotFoundError('Foreman directory not bound')
