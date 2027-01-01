@@ -14,10 +14,14 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 if ENGINE not in sys.path:
     sys.path.insert(0, ENGINE)
+import auditbatches
 import commitaudit as ca
 from pylib import fences
 from pylib.privacy import TOKEN_RX
-from pylib.snapshot.facts import writeatomic
+
+_distinct_pair_ids = auditbatches._distinct_pair_ids
+_serialize = auditbatches._serialize
+partition_batches = auditbatches.partition_batches
 
 MAX_BLOB_BYTES = 524288
 TOKEN_RE = re.compile(TOKEN_RX, re.MULTILINE)
@@ -46,12 +50,6 @@ def is_refusal_prose(text):
     """Return True only when text contains unambiguous refusal prose."""
     return bool(text and _REFUSAL_PROSE_RE.search(text))
 
-
-def _distinct_pair_ids(candidates):
-    return sorted({
-        pid for c in candidates if isinstance(c, dict)
-        for pid in (c.get('pairIds') or ()) if isinstance(pid, str)
-    })
 
 VENDOR_DIRS = frozenset({
     'vendor', 'third_party', 'third-party', '3rdparty', 'node_modules', 'bower_components',
@@ -333,10 +331,6 @@ def _decode_blobs(pending, blobs, skipped, extra_exts=(), extra_names=()):
     return scanned
 
 
-def _serialize(doc):
-    return json.dumps(doc, separators=(',', ':'), sort_keys=True) + '\n'
-
-
 def filter_handled(candidates, exclude_ids, fingerprints=None):
     """Keep held IDs as context in mixed groups, but omit unchanged judge skips."""
     if not exclude_ids and not fingerprints:
@@ -377,80 +371,6 @@ def cap_dossier(doc, all_candidates, max_groups, max_bytes, total=None, handled_
     if len(text.encode('utf-8')) > max_bytes:
         raise ValueError(f'dossier header exceeds --max-bytes ({max_bytes}) with 0 candidates')
     return text
-
-
-def _pack_one_batch(base, actionable, item_sizes, start, bnum, max_groups, max_bytes):
-    """Pack one batch starting at start under max_groups and max_bytes; return (items, next_index, oversized)."""
-    cur, cur_bytes, i, oversized = [], 0, start, False
-    while i < len(actionable) and len(cur) < max_groups:
-        ep = len(_distinct_pair_ids(cur + [actionable[i]]))
-        hdr_len = len(_serialize({**base, 'batch': bnum, 'includedGroups': len(cur) + 1,
-                                  'expectedPairs': ep, 'candidates': []}).encode('utf-8'))
-        added = item_sizes[i] + (1 if cur else 0)
-        if hdr_len + cur_bytes + added <= max_bytes:
-            cur.append(actionable[i])
-            cur_bytes += added
-            i += 1
-        elif cur:
-            break
-        else:
-            oversized = True
-            i += 1
-    return cur, i, oversized
-
-
-def partition_batches(doc, actionable, total, handled_groups, max_groups, max_bytes, max_batches, batches_dir):
-    """Partition actionable candidate groups into sequential <= max_groups / <= max_bytes batch files."""
-    base = {
-        **doc,
-        'candidateGroupsTotal': total,
-        'handledGroups': handled_groups,
-        'truncated': False,
-        'truncationReason': None,
-        'limits': {'maxGroups': max_groups, 'maxBytes': max_bytes},
-    }
-    empty_hdr = _serialize({**base, 'batch': 1, 'includedGroups': 0, 'expectedPairs': 0, 'candidates': []})
-    if len(empty_hdr.encode('utf-8')) > max_bytes:
-        raise ValueError(f'dossier header exceeds --max-bytes ({max_bytes}) with 0 candidates')
-    os.makedirs(batches_dir, exist_ok=True)
-    item_sizes = [len(json.dumps(c, separators=(',', ':'), sort_keys=True).encode('utf-8')) for c in actionable]
-    batch_files, included, included_cands, i, oversized = [], 0, [], 0, False
-    while i < len(actionable) and len(batch_files) < max_batches:
-        bnum = len(batch_files) + 1
-        cur, i, saw_oversized = _pack_one_batch(base, actionable, item_sizes, i, bnum, max_groups, max_bytes)
-        oversized = oversized or saw_oversized
-        if not cur:
-            continue
-        btext = _serialize({**base, 'batch': bnum, 'includedGroups': len(cur),
-                            'expectedPairs': len(_distinct_pair_ids(cur)), 'candidates': cur})
-        if len(btext.encode('utf-8')) > max_bytes:
-            raise ValueError(f'batch {bnum} exceeded --max-bytes ({max_bytes})')
-        bname = f'batch-{bnum:02d}.json'
-        bpath = os.path.join(batches_dir, bname)
-        if not writeatomic(bpath, btext):
-            raise ValueError(f'{bpath} could not be written')
-        batch_files.append(bname)
-        included += len(cur)
-        included_cands.extend(cur)
-    hit_max_batches = i < len(actionable)
-    reason = ('max_batches_and_max_bytes' if hit_max_batches and oversized
-              else 'max_batches' if hit_max_batches
-              else 'max_bytes' if oversized
-              else 'quota' if included < total - handled_groups else None)
-    manifest = {
-        **doc,
-        'candidateGroupsTotal': total,
-        'handledGroups': handled_groups,
-        'includedGroups': included,
-        'expectedPairs': len(_distinct_pair_ids(included_cands)),
-        'batchCount': len(batch_files),
-        'batchFiles': batch_files,
-        'truncated': reason is not None,
-        'truncationReason': reason,
-        'limits': {'maxGroups': max_groups, 'maxBytes': max_bytes, 'maxBatches': max_batches},
-    }
-    manifest.pop('candidates', None)
-    return _serialize(manifest)
 
 
 LOC_RE = re.compile(r'^([^|\r\n]+?):([1-9][0-9]{0,7})(?:-([1-9][0-9]{0,7}))?\s*\|\s*(\S.*)$')

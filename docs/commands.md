@@ -886,7 +886,8 @@ Tests:
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
 - `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **SSOT Drift** outside the queue lock.
-  The scanner excludes dismissed, filed and landed pairs. Set `SSOT_MAX_BATCHES` to change the default of three waves.
+  The scanner excludes dismissed, filed and landed pairs. Set `SSOT_MAX_BATCHES` to change the number of waves
+  the scanner writes at a time. Start the same audit again to continue unfinished work.
   Pass `--fallback` up to two times to retry unjudged candidates or switch waves after a rate, quota, login or CLI error.
   Pass `--skeptic <cli>:<model>:<effort>` (or `--skeptic off`) to run one read-only cross-check pass on the verified
   findings in the same worktree. A `DISPROVE` counts only when its cited lines exist at the pinned commit and its
@@ -900,7 +901,7 @@ Tests:
   when` and privacy checks, merge with sequential card numbers across waves, and stay under
   `testactions/ssot/findings.json`. Token literals in verified quotes are stored masked.
   Truncated, stopped, failed, partial or refused runs hold the watermark and record `unjudged` candidates.
-  A non-empty run with zero valid decisions ends `failed`, not `done`. Unreviewed findings never go into card build prompts.
+  A run with missing decisions ends `failed`. Unreviewed findings never go into card build prompts.
   `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
   The scan's prompt names the newest 100 proposed and filed patterns as known. A scan with no `--area` and no `--diff`
   that reads the whole history (`--since all`, or no `--since` when the store has no `watermarkSha` or that commit is missing from the checkout) and ends done closes each proposed pattern of that list that it does not give again with a card it can read, with
@@ -919,11 +920,11 @@ Tests:
   The guard on the default branch must accept both saved and current inputs for `Verified`.
   A rejection gives `Still present`. A missing guard or a missing or mismatched witness gives `Could not verify`.
 - `testaction fallback-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Silent Fallbacks** at a pinned commit.
-  It finds code that hides a failure or uses a default in silence. The judge gets up to three waves of 40 groups and 128 KiB
-  each. It quotes the site and, when needed, the caller. An unchanged skip costs no further judge call.
+  It finds code that hides a failure or uses a default in silence. Each wave sends up to 40 groups and 128 KiB
+  to the judge. It quotes the site and, when needed, the caller. An unchanged skip costs no further judge call.
   Silent Fallbacks, Dead Code, Security, Contract Drift, Performance, Concurrency and Resource Leaks rank all eligible groups
-  before they split them into batches. They set no limit per file or per detector. If a batch limit leaves groups
-  out, run the audit again after you handle the findings.
+  before they split them into batches. They set no limit per file or per detector.
+  Start an unfinished audit again at the same commit and in the same area to continue with compatible decisions.
   Use `testaction fallback-audit stop <id>` to stop the audit.
 - `fallback-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
   files the proposed cards. With `--batch`, Conveyor groups findings by area and puts **Hides failure** (P1)

@@ -2365,7 +2365,8 @@ wrapper module (`wrapper-bypass`, optionally confirmed with `ast-grep`). Each gr
 built from project, kind, normalized key and sorted paths and symbols, so dismissals survive line shifts while a third
 copy adds a new pair id. Candidates rank diverged copies and production files first, capped at `--max-groups` (1 to 40,
 default 40) and `--max-bytes` (256 to 131072, default 128 KiB). With `--batches-dir <dir>`, actionable groups split into
-sequential bounded batch dossiers (`batch-01.json`, `batch-02.json`, ...) up to `--max-batches` (default 10), and the
+sequential bounded batch dossiers (`batch-01.json`, `batch-02.json`, ...). The scanner writes them in windows
+of `--max-batches` files (default 3) until it covers the list. The
 output is a summary manifest with `batchCount` and `batchFiles`. `scannedFiles` counts only the files the detectors
 read, `skipped` counts each skipped bucket (`symlinks`, `nonRegular`, `vendored`, `generated`, `binary`, `tooLarge`,
 `nonSource`, `fixtures`, `parseErrors`), and `candidateGroupsTotal`, `handledGroups`, `includedGroups`, `truncated` and
@@ -3897,7 +3898,7 @@ audit on the Tests seat (or `--model`). The background runner writes its PID to 
 `Filed` and `Landed`) via `--exclude-file`. The judge can return `SKIP: <pairId> | <reason>` for an intentional
 pair. Conveyor checks the reason for private data and saves it with the evidence fingerprint in `skippedLedger`.
 The scanner uses `--exclude-fingerprints` to omit that pair until its evidence changes. Set `SSOT_MAX_BATCHES`
-to change the default of three waves per run. The scanner divides the remaining groups into bounded
+to change the default of three waves per window. The scanner divides the remaining groups into bounded
 batches under `--batches-dir`. When 0 open candidate groups remain, the run ends `done` with `modelSkipped: true` and 0
 model calls. Otherwise it opens one read-only worktree at the pinned commit and runs sequential judge waves (updating
 `batch` and `batches` on `<id>.json` when more than one wave runs) that classify `kind` (`Helper`, `Fact`,

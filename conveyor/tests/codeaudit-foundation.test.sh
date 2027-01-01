@@ -12,6 +12,124 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ssot.sh"
+
+audit_two_groups() {
+  ssot_seed_dup || fail "seed helper"
+  printf 'RETRY_WINDOW = 30\n' >> "$R/src/a.py"
+  printf 'RETRY_WINDOW = 60\n' >> "$R/src/b.py"
+  git -C "$R" add src && git -C "$R" commit -qm 'second group' || fail "commit second group"
+}
+
+# Never carry an open finding into a different area, judge configuration or pinned revision.
+t_auditscope() {
+  tasetup
+  local pid id run opts ta=$ST/testactions
+  pid=$(audit_two_groups) || fail "seed scope"
+  ssot_valid_block "$pid" > "$STUB/ta-last"
+  : > "$STUB/ta-go"
+  for run in initial area options revision; do
+    opts=(--model claude:m:low)
+    case $run in
+      area) opts+=(--area src) ;;
+      options) opts=(--model claude:m:high) ;;
+      revision)
+        printf '# New revision\n' >> "$R/src/b.py"
+        git -C "$R" commit -qam 'change pinned revision' || fail "commit revision"
+        ;;
+    esac
+    id=$(loop testaction ssot-audit "${opts[@]}") || fail "start $run"
+    # wait_until: the background action records which decisions it used after the judge exits.
+    wait_until "case \$(tarec $id .state) in running|queued) false ;; *) true ;; esac" "cat '$ta/$id.json'" || fail "finish $run"
+    jq -e --arg p "$pid" '.state=="failed" and .resumedFrom==null and [.findings[].pairId]==[$p]
+      and .coverage.remainingPairs==1' "$ta/$id.json" >/dev/null || fail "wrong scope for $run: $(cat "$ta/$id.json")"
+  done
+  [ "$(grep -lF "$pid" "$STUB"/ta-prompt.* | wc -l)" = 4 ] || fail "a different scope skipped the open pair"
+}
+
+# Two starts at the same commit and area must not pay for the same pending decision.
+t_auditscopelock() {
+  tasetup
+  local pid first second ta=$ST/testactions
+  pid=$(ssot_seed_dup) || fail "seed helper"
+  ssot_valid_block "$pid" > "$STUB/ta-last"
+  first=$(loop testaction ssot-audit --model claude:m:low) || fail "start first audit"
+  # wait_until: hold the first judge before its decision so a second runner sees the same pending pair.
+  wait_until "[ -s '$STUB/ta-args' ]" "cat '$ta/$first.json'" || fail "first judge did not start"
+  second=$(loop testaction ssot-audit --model claude:m:low) || fail "start concurrent audit"
+  # wait_until: the competing runner must refuse before the first judge can publish a decision.
+  wait_until "[ \"\$(tarec $second .state)\" = failed ]" "cat '$ta/$second.json'" || fail "concurrent audit not refused"
+  : > "$STUB/ta-go"
+  # wait_until: both actions must have ended before counting judge calls.
+  wait_until "[ \"\$(tarec $first .state)\" = done ]" "cat '$ta/$first.json'" || fail "first audit did not finish"
+  [ "$(wc -l < "$STUB/ta-args")" = 1 ] && jq -e '.watermarkHeld and (.reason | contains("Cannot lock"))' \
+    "$ta/$second.json" >/dev/null || fail "same scope launched twice or failed for another reason"
+}
+
+# A resumed mixed group must not send the dismissed pair or the pair already reviewed.
+t_auditmixedresume() {
+  tasetup
+  local ta=$ST/testactions n held accepted pending id first
+  mkdir -p "$R/src" "$ta/ssot"
+  for n in 1 2 3; do
+    printf 'RETRY_WINDOW = %s0\n' "$n" > "$R/src/limit$n.py"
+  done
+  git -C "$R" add src && git -C "$R" commit -qm 'three contract copies' || fail "seed contracts"
+  read -r held accepted pending < <(python3 "$SRC/tools/ssotaudit.py" --repo "$R" --sha HEAD --project "$(basename "$R")" \
+    | jq -er '.candidates[0].pairIds | select(length==3) | @tsv') || fail "expected three pairs"
+  jq -cn --arg p "$held" '{findings:[{pairId:$p,status:"Dismissed"}]}' > "$ta/ssot/findings.json"
+  : > "$STUB/ta-go"
+  printf 'SKIP: %s | Reviewed\n' "$accepted" > "$STUB/ta-last"
+  first=$(loop testaction ssot-audit --model claude:m:low) || fail "start mixed audit"
+  # wait_until: the runner must persist the partial decision before the next start.
+  wait_until "[ \"\$(tarec $first .state)\" = failed ]" "cat '$ta/$first.json'" || fail "missing pair reported complete"
+  printf 'SKIP: %s | Reviewed\n' "$pending" > "$STUB/ta-last"
+  id=$(loop testaction ssot-audit --model claude:m:low) || fail "resume mixed audit"
+  # wait_until: the final record and both prompts show what the two background judges reviewed.
+  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json'" || fail "mixed audit did not finish"
+  jq -e --arg first "$first" '.resumedFrom==$first and .coverage.reviewedPairs==2 and .coverage.remainingGroups==0' \
+    "$ta/$id.json" >/dev/null || fail "lost the accepted pair on resume"
+  for n in "$held" "$accepted"; do
+    [ "$(grep -lF "$n" "$STUB"/ta-prompt.* | wc -l)" = 1 ] || fail "resent pair $n on resume"
+  done
+}
+
+audit_stop_next_launch() {
+  loop control rules dayusd=1 >/dev/null || fail "set daily limit"
+  id=$(CONVEYOR_NOW=1798459200 SSOT_MAX_GROUPS=1 loop testaction ssot-audit --model claude:m:low "$@") || fail "start audit"
+  # wait_until: change actual spend while the first model waits at the shared fixture barrier.
+  wait_until "[ -s '$STUB/ta-args' ]" "cat '$ta/$id.json'" || fail "first wave did not start"
+  jq -cn --arg t "2026-12-28T12:00:00Z" '{time:$t, step:{step:"judge", time:$t, model:"m", cli:"claude",
+    effort:"medium", sec:1, usage:{input:1,write:0,write1h:0,read:0,output:1}}, usd:2}' >> "$ST/research-spend.jsonl"
+  : > "$STUB/ta-go"
+  # wait_until: only the finished background action proves no second launch occurred.
+  wait_until "case \$(tarec $id .state) in running|queued) false ;; *) true ;; esac" "cat '$ta/$id.json'" || fail "audit did not finish"
+  [ "$(wc -l < "$STUB/ta-args")" = 1 ] && jq -e '.state=="failed" and (.reason|contains("spending limit"))
+    and .watermarkHeld' "$ta/$id.json" >/dev/null || fail "ignored spending stop: $(cat "$ta/$id.json")"
+}
+
+# A daily limit reached during the first request must block the next launch.
+t_auditspendstop() {
+  tasetup
+  local id ta=$ST/testactions
+  audit_two_groups >/dev/null
+  ssot_skip_reply "Intentional" 1 > "$STUB/ta-last"
+  audit_stop_next_launch
+  [ "$(tarec "$id" .coverage.remainingPairs)" = 1 ] || fail "lost the pending wave"
+}
+
+# A spending stop before the Skeptic starts must not report a model failure.
+t_auditskepticstop() {
+  tasetup
+  local id pid ta=$ST/testactions
+  pid=$(ssot_seed_dup) || fail "seed helper"
+  ssot_valid_block "$pid" > "$STUB/ta-last"
+  audit_stop_next_launch --skeptic claude:sk:low
+  jq -e '(.findings | length)==1 and .findings[0].corroboration==null' "$ta/$id.json" >/dev/null \
+    || fail "blocked Skeptic changed the accepted finding"
+  grep -q 'audit skeptic' "$ta/$id.txt" && ! grep -q 'Skeptic unavailable' "$ta/$id.txt" \
+    || fail "blocked Skeptic misreported in transcript: $(cat "$ta/$id.txt")"
+}
 
 # Bug it catches: closure.sh loads() stored one declaration per variable name, overwriting earlier CA_TOOL assignments
 # in codeaudit.sh and dropping guardaudit.py and fallbackaudit.py from the release closure and validation.

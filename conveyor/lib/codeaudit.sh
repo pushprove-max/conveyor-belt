@@ -3,6 +3,7 @@
 # The runner keeps the queue, evidence gates and finding lifecycle common to all scanners.
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1   # issueform(): required Done-when check on every proposed card
 . "${BASH_SOURCE[0]%/*}/patternscan.sh" || return 1 # psprivate(), pscardok(), psland(): privacy check, per-card lock, landing sync
+. "${BASH_SOURCE[0]%/*}/codeaudit-progress.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/codeaudit-waves.sh" || return 1 # ca_waves(), ca_merge(), ca_split_rescue(): unified wave runner and fallback chains
 . "${BASH_SOURCE[0]%/*}/codeaudit-skeptic.sh" || return 1 # ca_skeptic(), ca_skeptic_parse(), ca_skeptic_prompt(): optional cross-check pass
 . "${BASH_SOURCE[0]%/*}/codeaudit-batch.sh" || return 1   # ca_batchplan(), ca_filebatch(): area-grouped batch card planning and filing
@@ -489,7 +490,10 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
   taput "$TESTACTS/$id.json" "$(jq -cn --argjson prof "$prof" --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson sk "$sk_json" --argjson l "$TESTACTION_TIMEOUT" \
     --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg a "${area%/}" \
     '{id: $id, action: $action, file: null, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, fallbacks: $fb, skeptic: $sk,
-      limit: $l, verdict: null, area: (if $a == "" then null else $a end), findings: null, cards: null, skipped: null, unjudged: null, coverage: null, modelSkipped: null, watermarkHeld: null}
+      limit: $l, verdict: null, area: (if $a == "" then null else $a end), findings: null, cards: null, skipped: null, unjudged: null,
+      coverage: {candidateGroupsTotal:null,handledGroups:null,includedGroups:null,reviewedGroups:0,reviewedPairs:0,
+        remainingGroups:null,remainingPairs:null,incompleteReason:null,resumable:false},
+      batch:0,batches:null,modelSkipped:null,watermarkHeld:true}
       + (if $prof == null then {} else {profile: $prof} end)')" \
     || { ca_scanrm "$TESTACTS/$id"; echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
   taask "$id"
@@ -543,7 +547,10 @@ ca_finish() { # <record> <file prefix> <state> <why or null> <extra json>
         }' 2>/dev/null) || extra=$5
   fi
   taput "$2.json" "$(jq -c --arg t "$(clock)" --arg s "$3" --argjson w "$w" --slurpfile hv <(printf '%s' "$extra") \
-    '$hv[0] as $hv | . + {end: $t, state: $s, verdict: null} + $hv + (if $w == null then {} else {reason: $w} end) | del(.pid)' <<<"$1")"
+    '$hv[0] as $hv | . + {end: $t, state: $s, verdict: null} + $hv + (if $w == null then {} else {reason: $w} end)
+     | if .coverage then .coverage.resumable = ($s != "done" and .coverage.resumable == true)
+       | .coverage.incompleteReason = (if $s == "done" then null else ($w // $s) end) else . end | del(.pid)' <<<"$1")"
+  if [ -n "${ca_fd:-}" ]; then exec {ca_fd}>&-; fi
 }
 
 # Build the bounded judge prompt from the filtered dossier and any held pairIds present in it.
@@ -561,6 +568,8 @@ ca_prompt() { # <sha> <area or null> <held map json> <filtered dossier json>
 # skips model execution with 0 spend when no actionable candidates remain, and routes both 1-batch and multi-batch runs
 # through ca_waves().
 ca_run() { # <the record> <worktree>
+  local ca_scope='' ca_digest='' ca_fd='' prior_result=null facts ca_deadline=$((EPOCHSECONDS + TESTACTION_TIMEOUT))
+  local ca_checkpoint='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}'
   local r=$1 wt=$2 id sha area tc f sdir bdir exfile rc=0 stopped='' out cov ex bfiles=() bcount=0 hv me=$BASHPID ssotwh=false need_agy=false ca_direct_hv='' direct_n=0
   trap 'stopped=1' TERM
   jqget "$r" id id commit sha area area cli tc || return 1
@@ -568,6 +577,11 @@ ca_run() { # <the record> <worktree>
   taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || return 1
   jq -r '.profile.warning // empty | "Warning: \(.)."' <<<"$r" > "$f.txt"
   mkdir -p "$sdir" || { ca_finish "$r" "$f" failed "the $CA_LABEL folder $sdir could not be made" '{}'; taqueue; return 0; }
+  facts=$sdir/$id.facts
+  if [ "$CA_ACT" != security-audit ] && ! ca_begin; then
+    ca_finish "$r" "$f" failed "Cannot lock this $CA_LABEL audit. Check for a running audit of the same commit and area." '{}'
+    taqueue; return 0
+  fi
   local ids fps args=() scan=(--repo "$MAIN" --sha "$sha" --project "$REPO")
   [ "$area" = null ] || scan+=(--area "$area")
   if [ "${CA_PROFILE:-false}" = true ]; then
@@ -580,7 +594,7 @@ ca_run() { # <the record> <worktree>
   ca_land
   ex=$(ca_handled) \
     || { ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read. Fix or remove that file, then run conveyor.sh testaction $CA_ACT again" '{}'; taqueue; return 0; }
-  if ! ids=$(jq -c .ids <<<"$ex") || ! fps=$(jq -c .fingerprints <<<"$ex") ||
+  if ! prior_result=$(jq -c .prior <<<"$ex") || ! ids=$(jq -c .ids <<<"$ex") || ! fps=$(jq -c .fingerprints <<<"$ex") ||
      ! taput "$exfile" "$ids" || ! taput "$exfile.fp" "$fps"; then
     ca_finish "$r" "$f" failed "the $CA_LABEL exclude lists $exfile and $exfile.fp could not be written" '{}'; taqueue; return 0
   fi
@@ -589,7 +603,6 @@ ca_run() { # <the record> <worktree>
   [ -z "${CA_MAX_BYTES:-}" ] || args+=(--max-bytes "$CA_MAX_BYTES")
   [ -z "${CA_MAX_BATCHES:-}" ] || args+=(--max-batches "$CA_MAX_BATCHES")
   ca_prescan /dev/null "$CODE/tools/$CA_TOOL" "${args[@]}" || return 0
-  ca_scanrm "$f"
   if ! cov=$(ca_cov "$sdir/$id.facts"); then
     rm -rf "$bdir"
     ca_finish "$r" "$f" failed "the $CA_LABEL pre-scanner failed: its result $sdir/$id.facts does not read" '{}'; taqueue; return 0
@@ -600,6 +613,15 @@ ca_run() { # <the record> <worktree>
   fi
   mapfile -t bfiles < <(jq -r '.batchFiles[]' "$sdir/$id.facts")
   bcount=${#bfiles[@]}
+  r=$(jq -c --argjson n "$bcount" '.batches=$n' <<<"$r")
+  if [ -n "$ca_scope" ] && ! ca_resume; then
+    ca_finish "$r" "$f" failed "Cannot read or save $CA_LABEL audit progress for $id. Check $facts and $TESTACTS/$CA_STORE." '{}'
+    taqueue; return 0
+  fi
+  if [ "$bcount" = 0 ] && jq -e '.truncated' <<<"$cov" >/dev/null; then
+    ca_finish "$r" "$f" failed "$(jq -r '.incompleteReason // .truncationReason' <<<"$cov")" '{"modelSkipped":true}'
+    taqueue; return 0
+  fi
   ca_direct_hv=$(ca_direct "$sdir/$id.facts")
   direct_n=$(jq -r '.findings | length' <<<"$ca_direct_hv" 2>/dev/null) || direct_n=0
   if [ "$bcount" = 0 ]; then
@@ -639,8 +661,10 @@ ca_run() { # <the record> <worktree>
 # Read held IDs and content-dependent exclusions from the same store snapshot.
 ca_handled() {
   [ -e "$TESTACTS/$CA_STORE" ] || { echo '{"ids":[],"fingerprints":{}}'; return 0; }
-  jq -cse "$CA_STOREOK"' | {ids: [.findings[] | select(.status | '"$CA_HELD"') | .pairId] | unique,
-    fingerprints: (if has("skippedLedger") then .skippedLedger | map_values(.fingerprint) else {} end)}' "$TESTACTS/$CA_STORE"
+  jq -cse --arg scope "${ca_scope:-}" "$CA_STOREOK"' | .continuations[$scope] as $prior
+    | {prior:$prior, ids: [.findings[] | select(.status | '"$CA_HELD"') | .pairId] | unique,
+    fingerprints: (if has("skippedLedger") then .skippedLedger | map_values(.fingerprint) else {} end
+      | if $prior.selectorLimited then . else delpaths([$prior.result.skipped[]? | select(.fingerprint) | [.pairId]]) end)}' "$TESTACTS/$CA_STORE"
 }
 
 # Held statuses ({<pairId>: <status>}) for the given pairIds JSON array (Verified blocks only filing) from
@@ -671,8 +695,8 @@ ca_parse() { # <text file> <the record> [<dossier file>] [<event cause>] [<model
   id=$(jq -r '.id | strings' <<<"$2") && [[ $id =~ ^[0-9a-f]{12}$ ]] || return 1
   sha=$(jq -r '.commit | strings' <<<"$2") && [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || return 1
   dossier=${3:-$(ca_dossier "$id")}
-  pids=$(jq -c "$CA_DOSSIERPIDS" "$dossier" 2>/dev/null) || pids='[]'
-  gone=$(ca_gone "$pids" 2>/dev/null) || gone='{}'
+  pids=$(jq -ce "$CA_DOSSIERPIDS" "$dossier") || return 1
+  gone=$(ca_gone "$pids") || return 1
   dis=$(jq -r 'to_entries | map(select(.value == "Dismissed") | .key) | join(",")' <<<"$gone" 2>/dev/null) || dis=''
   raw=$(python3 "$CODE/tools/$CA_TOOL" --check-judge --repo "$MAIN" --sha "$sha" --dossier "$dossier" --text "$1" --dismissed "$dis" 2>/dev/null) || return 1
   while IFS=$'\t' read -r n ln pid title body sum; do
@@ -756,67 +780,6 @@ ca_end() { # <text file> <the record> <state>
   jq -c --argjson cov "$cov" --argjson wh "$ssotwh" '. + {coverage: $cov, modelSkipped: false, watermarkHeld: $wh}' <<<"$hv"
 }
 
-# Persist verified findings into $TESTACTS/$CA_STORE under $TESTACTS/$CA_LOCK. Holds watermarkSha on
-# truncated runs and --area runs. Refresh Open findings and reopen Verified ones without the old landing references.
-# Sets caller's ssotwh to true when watermarkSha was held, false when advanced. Returns 3 if stopped before write.
-ca_store() { # <the record> <proposals json> <coverage json> [advance watermark: 1 or 0]
-  local id sha area trunc old adv='' now lock f=$TESTACTS/$CA_STORE cur new rc=1 verified prior reopen=''
-  ssotwh=true
-  id=$(jq -r '.id | strings' <<<"$1") && sha=$(jq -r '.commit | strings' <<<"$1") || return 1
-  area=$(jq -r '.area | strings' <<<"$1" 2>/dev/null) || area=''
-  trunc=$(jq -r '.truncated == true' <<<"${3:-null}" 2>/dev/null) || trunc=true
-  now=$(clock)
-  mkdir -p "$TESTACTS/$CA_SUB" || return 1
-  { exec {lock}>>"$TESTACTS/$CA_LOCK"; } 2>/dev/null && flock "$lock" || return 1
-  if [ ! -e "$f" ]; then cur=$CA_EMPTY
-  else cur=$(jq -cse "$CA_STOREOK" "$f" 2>/dev/null) || cur=''; fi
-  if [ -n "$cur" ]; then
-    old=$(jq -r '.watermarkSha | strings' <<<"$cur")
-    if [ "${4:-1}" = 1 ] && [ -z "$area" ] && [ "$trunc" != true ] && [ "$(jq -r '(.unjudged // []) | length' <<<"$2" 2>/dev/null || echo 1)" = 0 ] && [[ $sha =~ ^[0-9a-f]{40,64}$ ]] && git -C "$MAIN" cat-file -e "$sha^{commit}" 2>/dev/null; then
-      if [ -z "$old" ] || ! git -C "$MAIN" cat-file -e "$old^{commit}" 2>/dev/null || git -C "$MAIN" merge-base --is-ancestor "$old" "$sha" 2>/dev/null; then
-        adv=$sha ssotwh=false
-      fi
-    fi
-    # A judge pinned before verification can finish after it. Only descendants can show a recurrence.
-    verified=$(jq -r --slurpfile p <(printf '%s' "$2") '
-      INDEX($p[0].findings[]; .pairId) as $hits
-      | [.findings[] | select(.status == "Verified" and $hits[.pairId]) | .verifiedSha] | unique[]
-      | if test("^[0-9a-f]{40,64}$") then . else error("invalid verifiedSha") end' <<<"$cur") || { exec {lock}>&-; return 1; }
-    while IFS= read -r prior; do
-      [ -n "$prior" ] && [ "$prior" != "$sha" ] || continue
-      if git -C "$MAIN" merge-base --is-ancestor "$prior" "$sha"; then
-        reopen+="$prior "
-      elif [ "$?" != 1 ]; then
-        exec {lock}>&-
-        return 1
-      fi
-    done <<<"$verified"
-    if new=$(jq -c --arg reopen "$reopen" --slurpfile p <(printf '%s' "$2") --arg id "$id" --arg sha "$sha" --arg t "$now" --arg w "$adv" --arg a "$area" --argjson cov "${3:-null}" '
-      $p[0] as $prop
-      | .lastScanId = $id | .lastScanAt = $t | .lastCoverage = $cov | .unjudged = ($prop.unjudged // [])
-      | (if $w != "" then .watermarkSha = $w else . end)
-      | reduce ($prop.skipped[] | select(.pairId and .fingerprint)) as $s (.;
-          .skippedLedger[$s.pairId] = {fingerprint: $s.fingerprint, reason: $s.why, skippedAt: $t, scanSha: $sha})
-      | ($prop.cards | map({key: .pairId, value: {title, body}}) | from_entries) as $cs
-      | reduce ($prop.findings | arrays // [])[] as $n (.;
-          ($n + {area: (if $a == "" then null else $a end), scanId: $id, scanSha: $sha, card: ($cs[$n.pairId] // null), writtenAt: $t}) as $base
-          | (.findings | map(.pairId) | index($n.pairId)) as $i
-          | if $i == null or (.findings[$i] | .status == "Verified" and (.verifiedSha | IN($reopen | split(" ")[]))) then
-              .findings[$i // (.findings | length)] = ($base + {status: "Open", dismissReason: null, dismissedAt: null, restoredAt: null,
-                filedIssue: null, filedIssues: [], landedSha: null, landedAt: null,
-                verifiedSha: null, verifiedAt: null, verifyReason: null})
-            elif .findings[$i].status == "Open" and .findings[$i].scanId != $id then
-              .findings[$i] |= (del(.corroboration, .measured) + $base)
-            elif .findings[$i].status == "Open" and .findings[$i].scanId == $id and ($n | has("corroboration")) then
-              .findings[$i].corroboration = $n.corroboration
-            else . end)' <<<"$cur"); then
-      if [ -n "${stopped:-}" ]; then rc=3
-      elif taput "$f" "$new"; then rc=0; fi
-    fi
-  fi
-  exec {lock}>&-
-  return "$rc"
-}
 
 # Stop check for `testaction $CA_ACT stop <id>`: refuses any action other than $CA_ACT.
 ca_stopok() { # <id>

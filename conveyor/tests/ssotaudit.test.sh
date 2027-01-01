@@ -86,7 +86,7 @@ t_ssotproofgates() {
   ssot_bad_proofs "$pid" "$pid_const" > "$STUB/ta-last"
   id=$(loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "ssot-audit start: $id"
   # wait_until: background judge session completion is reported via action record state.
-  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "ssot-audit did not end done"
+  wait_until "[ \"\$(tarec $id .state)\" = failed ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "invalid proof reported complete"
   jq -e --arg p "$pid" '(.findings | length) == 1 and .findings[0].pairId == $p and .findings[0].kind == "Helper"
     and .findings[0].condition == "Diverged" and .findings[0].fix == "CONSOLIDATE" and .findings[0].lintGuard == true
     and (.cards | length) == 1 and (.skipped | length) >= 5' "$ta/$id.json" > /dev/null \
@@ -106,7 +106,7 @@ t_ssotproofgates() {
     || fail "testacts collided or willcheck injected SSOT finding: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: advancing watermarkSha on a truncated scan or auto-closing an Open finding omitted by a later run.
+# Bug it catches: advancing watermarkSha or closing an Open finding when evidence cannot fit.
 t_ssottruncated() {
   tasetup; : > "$STUB/ta-go"
   local pid id1 id2 ta=$ST/testactions sha1
@@ -121,14 +121,14 @@ t_ssottruncated() {
   wait_until "[ \"\$(tarec $id1 .state)\" = done ]" "cat '$ta/$id1.json' '$ta/$id1.err'" || fail "scan1 not done"
   jq -e --arg s "$sha1" --arg p "$pid" '.watermarkSha == $s and any(.findings[]; .pairId == $p and .status == "Open")' "$ta/ssot/findings.json" > /dev/null \
     || fail "scan1 did not set watermark and persist Open finding: $(cat "$ta/ssot/findings.json")"
-  # Second commit + truncated run (SSOT_MAX_GROUPS=1, SSOT_MAX_BATCHES=1) omitting the earlier finding.
+  # A single group cannot fit in the second run.
   printf 'OTHER_LIMIT = 10\n' >> "$R/src/a.py"; printf 'OTHER_LIMIT = 20\n' >> "$R/src/b.py"
   git -C "$R" add src && git -C "$R" commit -qm 'bump commit' || fail "bump commit"
-  ssot_skip_reply "Reviewed first group only" 1 > "$STUB/ta-last"
-  id2=$(SSOT_MAX_GROUPS=1 SSOT_MAX_BATCHES=1 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id2 =~ ^[0-9a-f]{12}$ ]] || fail "scan2: $id2"
+  id2=$(SSOT_MAX_BYTES=512 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id2 =~ ^[0-9a-f]{12}$ ]] || fail "scan2: $id2"
   # wait_until: background truncated scan completion is reported via action record state.
-  wait_until "[ \"\$(tarec $id2 .state)\" = done ]" "cat '$ta/$id2.json' '$ta/$id2.err'" || fail "scan2 not done"
-  jq -e '.coverage.truncated == true and .watermarkHeld == true' "$ta/$id2.json" > /dev/null \
+  wait_until "[ \"\$(tarec $id2 .state)\" = failed ]" "cat '$ta/$id2.json' '$ta/$id2.err'" || fail "oversize scan not failed"
+  jq -e '.coverage.truncated == true and .watermarkHeld == true and .coverage.remainingPairs > 0
+    and (.reason | contains("512"))' "$ta/$id2.json" > /dev/null \
     || fail "truncated scan did not record truncation and watermarkHeld: $(cat "$ta/$id2.json")"
   jq -e --arg s "$sha1" --arg p "$pid" '.watermarkSha == $s and any(.findings[]; .pairId == $p and .status == "Open")' "$ta/ssot/findings.json" > /dev/null \
     || fail "truncated scan advanced watermark or auto-closed omitted finding: $(cat "$ta/ssot/findings.json")"
@@ -456,12 +456,14 @@ t_ssotmultiwave() {
     and (.skippedLedger[$q] | .reason == "Separate limits" and .scanSha == $h and .skippedAt != null
          and (.fingerprint | test("^[a-f0-9]{64}$")))' "$ta/ssot/findings.json" > /dev/null \
     || fail "stop lost wave one or advanced watermark: $(cat "$ta/ssot/findings.json")"
-  # 4. TERM arriving between wave 1 parse and wave 2 launch stops before wave 2 starts and never advances watermarkSha.
+  # 4. Resume only the outstanding pair. TERM during its parse must hold the watermark.
   ssot_stop_after_parse
   id4=$(SSOT_MAX_GROUPS=1 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id4 =~ ^[0-9a-f]{12}$ ]] || fail "scan4: $id4"
   # wait_until: background audit transitions to stopped once TERM is observed after wave 1 parse.
   wait_until "[ \"\$(tarec $id4 .state)\" = stopped ]" "cat '$ta/$id4.json' '$ta/$id4.err'" || fail "scan4 did not stop between waves"
   [ "$(wc -l < "$STUB/ta-args")" = 1 ] || fail "wave 2 ran despite stop between waves: $(cat "$STUB/ta-args")"
+  jq -e --arg from "$id3" '.resumedFrom==$from and .coverage.reviewedPairs==2' "$ta/$id4.json" >/dev/null &&
+    grep -Fq "$p3" "$STUB/ta-prompt.1" && ! grep -Fq "$p1" "$STUB/ta-prompt.1" || fail "replayed accepted finding"
   jq -e --arg s "$sha2" --arg bad "$sha3" '.watermarkSha == $s and .watermarkSha != $bad' "$ta/ssot/findings.json" > /dev/null \
     || fail "between-wave stop advanced watermark: $(cat "$ta/ssot/findings.json")"
   # A paid wave must still be fileable after the next wave stops.

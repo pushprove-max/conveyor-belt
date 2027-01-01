@@ -1216,7 +1216,10 @@ again.
 
 Use **SSOT Drift** to compare copies with their source, **Silent Fallbacks** to find hidden failures
 and **Guard Conflicts** to find guards that block features or contradict other guards.
-Each audit runs up to three waves by default. Each wave sends the judge up to 40 groups and 128 KiB of evidence.
+Each wave sends the judge up to 40 groups and 128 KiB of evidence.
+SSOT Drift, Silent Fallbacks, Guard Conflicts, Dead Code, Contract Drift, Concurrency, Resource Leaks
+and Performance keep sending waves until they cover the scanner's list or reach a stop.
+Security still runs one window of waves. Commit Patterns has its own runner.
 The waves share one time limit. Set `tunables.testActionTimeout` in the project pack to change it
 for all test actions. The default is 900 seconds.
 
@@ -1224,7 +1227,7 @@ For **SSOT Drift** only, set these environment variables on the process that run
 
 | Variable | Limit | Range | Default |
 |---|---|---|---|
-| `SSOT_MAX_BATCHES` | Waves per run | 1 to 100 | 3 |
+| `SSOT_MAX_BATCHES` | Waves per window | 1 to 100 | 3 |
 | `SSOT_MAX_GROUPS` | Groups per wave | 1 to 40 | 40 |
 | `SSOT_MAX_BYTES` | Bytes per wave | 256 to 131072 | 131072 |
 
@@ -1232,6 +1235,32 @@ When you file an SSOT batch, `SSOT_BATCH_BODY_MAX` sets the body size at which C
 The default is 60000 bytes. Conveyor keeps each finding whole.
 
 Conveyor saves each wave's findings, cards and skips before it starts the next wave.
+With `--batches-dir`, the scanner writes one window of files at a time. The existing
+`--max-batches` option sets the window size. It can take more than 100 windows to finish.
+Without `--batches-dir`, the scanner returns one bounded request.
+
+To continue after a stop, start the same audit again with the same project, commit, area,
+judge, fallbacks and profile. Conveyor checks the evidence again and sends only outstanding pairs.
+It checks the daily spending limits before each call. A stop never starts another run.
+The new test action names the earlier action in `resumedFrom`. Each call counts toward cost once.
+After a complete run, you can check open findings again.
+
+The test action shows the current wave in `batch` and the wave count in `batches`.
+Before the scan ends, unknown counts are `null`. The `coverage` fields mean the following.
+
+| Field | What it counts or shows |
+|---|---|
+| `candidateGroupsTotal` | Groups the scanner found |
+| `handledGroups` | Groups the scanner excluded as handled |
+| `includedGroups` | Groups in request files |
+| `reviewedPairs`, `remainingPairs` | Required pairs with and without a valid finding or skip |
+| `reviewedGroups`, `remainingGroups` | Groups with every required decision and groups still pending |
+| `incompleteReason`, `resumable` | Why coverage stopped and whether you can continue |
+
+If one group is too large, Conveyor can split the requested pairs and keep the evidence intact.
+If a single pair still exceeds the limit, check its ID and the byte limit in the reason.
+Only a complete scan of the whole project can advance the watermark.
+
 The `SKIP` ledger excludes a pair until its evidence fingerprint changes.
 If coverage falls short, check which groups remain before you change the limits.
 After a fix lands, `verify` checks the original symbols or guard inputs on the default branch.

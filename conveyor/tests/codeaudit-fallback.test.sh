@@ -95,7 +95,7 @@ EOF
   chmod +x "$STUB/claude"
   id3=$(SSOT_MAX_GROUPS=1 loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id3 =~ ^[0-9a-f]{12}$ ]] || fail "start id3: $id3"
   cafb_wait_done "$id3" || fail "id3 did not finish: $(cat "$ta/$id3.json")"
-  [ "$(tarec "$id3" .state)" = done ] || fail "partial multi-wave did not end done: $(cat "$ta/$id3.json")"
+  [ "$(tarec "$id3" .state)" = failed ] || fail "partial multi-wave reported complete: $(cat "$ta/$id3.json")"
   jq -e --arg p1 "$pid1" '.watermarkHeld == true and ([.unjudged[].pairId] == [$p1])' "$ta/$id3.json" >/dev/null \
     || fail "clean final wave cleared earlier refusal hold: $(cat "$ta/$id3.json")"
   jq -e --arg p1 "$pid1" --arg p2 "$pid2" '.watermarkSha == null and (.skippedLedger[$p2] != null) and (.skippedLedger[$p1] == null)' "$store" >/dev/null \
@@ -320,7 +320,7 @@ EOF
 
   id=$(loop testaction ssot-audit --model claude:m:low --fallback codex:gpt-a:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "start split: $id"
   cafb_wait_done "$id" || fail "autosplit audit did not finish: $(cat "$ta/$id.json")"
-  [ "$(tarec "$id" .state)" = done ] || fail "autosplit audit failed: $(cat "$ta/$id.json") claude_out=$(cat "$ta/$id.events") split_calls=$(cat "$STUB/split-calls" 2>&1)"
+  [ "$(tarec "$id" .state)" = failed ] || fail "unresolved split reported complete: $(cat "$ta/$id.json")"
   ncalls=$(wc -l < "$STUB/split-calls")
   # 1 fallback call + up to 6 split calls = <= 7 total codex calls (4 split calls expected: [0,1], [2,3], [2], [3]).
   [ "$ncalls" -le 7 ] && [ "$ncalls" -ge 4 ] || fail "unexpected codex call count for bounded auto-split: $ncalls"
@@ -510,6 +510,7 @@ PY
   jq -cn --arg s "$sha" '{sha:$s, candidates:[{id:"duplicate-helper:0123456789abcdef", kind:"duplicate-helper", pairIds:["duplicate-helper:0123456789abcdef"], locations:[{path:"src/a.py", line:1, symbol:"TOKEN"}]}]}' > "$cdos"
   : > "$ctxt"
   fx_in ". '$SRC/lib/codeaudit.sh' || exit 1
+    ca_spec ssot-audit || exit 1
     CODE='$ccode' MAIN='$repo' CA_TOOL='custom_audit.py' ca_parse '$ctxt' '{\"id\":\"0123456789ab\",\"commit\":\"$sha\"}' '$cdos' '' 'claude:m:low'"
   [ "$RC" = 0 ] || fail "ca_parse custom text_fields failed ($RC): $(cat "$T/$CASE/run.out")"
   jq -e '(.findings | length) == 0 and (.cards | length) == 0
@@ -517,6 +518,36 @@ PY
     and (.skipped[0].why | test("email|person|handle|link"))
     and ([.unjudged[].pairId] == ["duplicate-helper:0123456789abcdef"])' "$T/$CASE/run.out" >/dev/null \
     || fail "ca_parse did not privacy-reject custom text_fields key: $(cat "$T/$CASE/run.out")"
+}
+
+# A timeout after two paid waves must not replay either on explicit restart.
+t_auditwindows() {
+  tasetup
+  local id next ta=$ST/testactions
+  cafb_seed_contracts 145 >/dev/null
+  # stub: read only the current request, time out once at wave three, then accept every remaining pair.
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+doc=$(awk '/^The candidate dossier:/ {getline; print; exit}')
+if [ "$(jq -r .batch <<<"$doc")" = 3 ] && [ ! -e "$STUB/timeout" ]; then
+  : > "$STUB/timeout"
+  exit 124
+fi
+jq -c '.candidates | map(.pairIds[])' <<<"$doc" >> "$STUB/decisions"
+# The combined decisions exceed the single-argument byte limit on Linux.
+jq -c '{type:"assistant",message:{content:[{type:"text",text:([.candidates[].pairIds[] | "SKIP: \(.) | " + ("Intentional " * 90)] | join("\n"))}]}}' <<<"$doc"
+echo '{"type":"result","is_error":false,"result":"end"}'
+EOF
+  id=$(SSOT_MAX_BATCHES=1 loop testaction ssot-audit --model claude:m:low) || fail "start audit"
+  cafb_wait_done "$id" || fail "audit did not stop"
+  jq -e '.state=="timed out" and .coverage.resumable and .coverage.reviewedGroups==80
+    and .coverage.remainingPairs==65 and .watermarkHeld' "$ta/$id.json" >/dev/null || fail "lost progress: $(head -c 900 "$ta/$id.json")"
+  next=$(loop testaction ssot-audit --model claude:m:low) || fail "restart audit"
+  cafb_wait_done "$next" || fail "audit did not resume"
+  jq -e --arg id "$id" '.state=="done" and .resumedFrom==$id and .coverage.reviewedPairs==145
+    and .coverage.remainingGroups==0 and (.skipped|length)==145 and .watermarkHeld==false' "$ta/$next.json" >/dev/null || fail "incomplete resume"
+  jq -se 'map(length)==[40,40,40,25] and (add|unique|length)==145' "$STUB/decisions" >/dev/null || fail "lost or repeated decisions"
+  jq -se 'map(select(.step.of=="ssot-audit"))|length==5' "$ST/testactions-spend.jsonl" >/dev/null || fail "expected four waves and one timeout charge"
 }
 
 # Bug it catches (#4680 E3): saved control.audits.<scanner> / control.audits.default chains broken through the real
