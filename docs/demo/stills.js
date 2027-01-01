@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { address, ready, SEL, testRow } from './board-views.js';
 import { open, setClock, sleep, story } from './capture-board.js';
+import { browserPage, chatStory, ORDERS_HTML,withAudit, withSecondProject } from './terminal.js';
 import { createTimeline, TEST_ANSWERS } from './timeline.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -61,13 +62,17 @@ async function openPlan(page, tab) {
   }
 }
 
+// Plan's address names no view, and its page then picks one: its ready state leaves the view out.
+const PLAN_READY = 'html[data-ct-dest="plan"] #grid[aria-busy="false"]';
 const STILLS = [
   { name: 'belt', view: 'live', t: 9, width: 816, crop: SEL.belt },
   { name: 'review', view: 'live', t: 11, width: 816, crop: inspector, prep: (page) => inspect(page) },
   { name: 'donewhen', view: 'live', t: 11, width: 816, crop: inspector, prep: (page) => inspect(page, 'Done when'), wait: '#card-inspect .dw-item' },
   { name: 'declined', view: 'declined', t: 12, width: 816, crop: '#panel-declined' },
-  { name: 'metrics', view: 'metrics', t: 12, width: 816, crop: upTo('#panel-metrics', 'Quality and rework') },
-  { name: 'selfheals', view: 'selfheals', t: 12, width: 1280, crop: upTo('#panel-selfheals', 'Entries') },
+  { name: 'metrics', pad: PAD, view: 'metrics', t: 12, width: 1322,
+    // It ends under the row of Reviews to land: 28 px above the next row's heading.
+    crop: async (page) => { const box = await upTo('#panel-metrics', 'Quality and rework')(page); return { ...box, height: box.height - 28 }; } },
+  { name: 'selfheals', view: 'selfheals', t: 12, width: 1280, crop: '#panel-selfheals' },
   { name: 'landed', view: 'landed', t: 18, width: 816, crop: '#panel-landed' },
   // Full Needs You Command Deck: expanded dock with filter pills, Autopilot pill, batch safe bar, and all triage sections.
   { name: 'needs-you', view: 'live', t: 9, width: 960, startWidth: 1412, dock: true, prep: (page) => page.click('#dock-expand-btn'),
@@ -102,9 +107,9 @@ const STILLS = [
       return { x: 0, y: 0, width: window.innerWidth, height: h };
     }) },
   // Plan: Saved Plans list + Start New Plan composer.
-  { name: 'plan-list', view: 'plan', t: 9, width: 1180, wait: '.saved-card', crop: '#panel-plan .plan-studio' },
+  { name: 'plan-list', ready: PLAN_READY, view: 'plan',t: 9, width: 1180, wait: '.saved-card', crop: '#panel-plan .plan-studio' },
   // Plan: Visual Decisions with 2x2 visualHtml option cards, comparison table, and floating quick-pick dock.
-  { name: 'plan-decisions', view: 'plan', t: 9, width: 1180, prep: (page) => openPlan(page, 'decisions'), wait: '.opt-card iframe',
+  { name: 'plan-decisions', ready: PLAN_READY, view: 'plan',t: 9, width: 1180, prep: (page) => openPlan(page, 'decisions'), wait: '.opt-card iframe',
     heightOf: (page) => page.evaluate(() => {
       const s = document.querySelector('#panel-plan .plan-studio').getBoundingClientRect();
       return Math.ceil(s.bottom + window.scrollY + 24);
@@ -116,7 +121,7 @@ const STILLS = [
       return { x: s.x, y: s.y + window.scrollY, width: s.width, height: bottom - s.y };
     }) },
   // Plan: Plan Document with settled decisions, screenshot preview, drafted issues, Modify Plan box, and open Review Drawer.
-  { name: 'plan-doc', view: 'plan', t: 9, width: 1360, fixedWidth: true, prep: (page) => openPlan(page, 'document'), wait: '#drawer-findings .finding',
+  { name: 'plan-doc', ready: PLAN_READY, view: 'plan',t: 9, width: 1360, fixedWidth: true, prep: (page) => openPlan(page, 'document'), wait: '#drawer-findings .finding',
     heightOf: (page) => page.evaluate(() => {
       const rev = document.querySelector('#plan-revise-input')?.closest('article');
       const r = rev ? rev.getBoundingClientRect().bottom + window.scrollY + 28 : 1480;
@@ -150,6 +155,50 @@ const STILLS = [
   { name: 'rules-standing', pad: PAD, view: 'rulesAutomation', t: 9, width: 1232, crop: rules('automation') },
 ];
 
+// The stills that are a whole window, or a page the Board's views do not name: path, the address; wrap, what the
+// snapshot gets for this still; init, what the page's storage holds first.
+const whole = (page) => page.evaluate(() => ({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }));
+const win = (width, height) => ({ width, fixedWidth: true, heightOf: () => height, crop: whole });
+const chatPrefs = () => {
+  localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+  localStorage.setItem('conveyor-terminal-pulse-1', JSON.stringify({ open: false, width: 520 }));
+};
+const TERMINAL = { path: '/index.html?tab=terminal&dock=closed', view: 'live', t: 9, init: chatPrefs, wait: '#term-frame' };
+
+// The Foreman's session open in Chat, then the dock of button (#btn-pulse or #btn-browser) beside it.
+async function openChat(page, button) {
+  const frame = await (await page.$('#term-frame')).contentFrame();
+  const row = 'xpath/.//*[normalize-space(text())="acme-api foreman"]';
+  await frame.waitForSelector(row);
+  await (await frame.$(row)).click();
+  await sleep(2000);
+  if (button) await frame.click(button);
+  await sleep(3500);
+  await page.mouse.move(700, 300); // off the tabs, so none shows as hovered
+}
+
+// The Virtual Browser shows a picture of an invented page, drawn here first and sent over its socket (terminal.js).
+async function openBrowser(page) {
+  const mock = await page.browser().newPage();
+  await mock.setViewport({ width: 760, height: 760, deviceScaleFactor: 2 });
+  await mock.setContent(ORDERS_HTML);
+  Object.assign(browserPage, { image: await mock.screenshot({ type: 'jpeg', quality: 92 }), width: 760, height: 760 });
+  await mock.close();
+  await openChat(page, '#btn-browser');
+}
+
+STILLS.push(
+  { ...TERMINAL, ...win(1920, 1080), name: 'terminal-chat', wrap: withSecondProject, prep: (page) => openChat(page, '#btn-pulse') },
+  { ...TERMINAL, ...win(1440, 900), name: 'virtual-browser', wrap: withSecondProject, prep: openBrowser },
+  { ...TERMINAL, ...win(1100, 760), name: 'foreman', blocked: true, prep: openChat,
+    wrap: (snap) => withSecondProject(snap, (c) => c.issue === 44) },
+  { name: 'clis-compact', pad: PAD, view: 'metrics', path: '/index.html?tab=overview&view=clis&dock=closed', t: 9, width: 1232, wait: '.cli-compact', crop: '#panel-health' },
+  { name: 'add-project', view: 'rulesLanes', path: '/index.html?tab=rules&view=add-project&dock=closed', t: 9, ...win(1100, 900), ready: '#grid[aria-busy="false"]' },
+  { name: 'code-audits', view: 'selfheals', path: '/index.html?tab=selfheals&view=audits&audit=deadcode&dock=closed', t: 9, width: 1232, wrap: withAudit,
+    // The first findings only: the panel down to 1500 CSS pixels.
+    wait: '.sh-pane-deadcode .sh-ssot-row', pad: PAD, crop: (page) => page.$eval('#panel-selfheals', (e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y + window.scrollY, width: r.width, height: Math.min(r.height, 1500) }; }) },
+);
+
 // The box of the still's part, in the page's CSS pixels from the top of the document.
 async function boxOf(page, crop) {
   if (typeof crop === 'function') return crop(page);
@@ -161,18 +210,22 @@ async function still(browser, base, s) {
   // Each snapshot of the still is read at one wall time, as capture-board.js's Belt 3D clip reads each frame's: the
   // demo's times then stay the same, and the page has no new step time to read an answer again for (Done when).
   const tl = createTimeline(), at = Date.now();
-  story.tl = { act: tl.act, snapshot: (t) => { const wall = Date.now; Date.now = () => at; try { return tl.snapshot(t); } finally { Date.now = wall; } } };
+  chatStory.blocked = !!s.blocked;
+  const wrap = s.wrap || ((snap) => snap);
+  story.tl = { act: tl.act, snapshot: (t) => { const wall = Date.now; Date.now = () => at; try { return wrap(tl.snapshot(t)); } finally { Date.now = wall; } } };
   setClock(s.t, 0);
   const page = await browser.newPage();
   await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'dark' }]);
-  const to = new URL(address(base, s.view));
-  if (s.view !== 'pulse') to.searchParams.set('dock', s.dock ? 'open' : 'closed');
+  if (s.init) await page.evaluateOnNewDocument(s.init);
+  const to = new URL(s.path ? `${base}${s.path}` : address(base, s.view));
+  if (s.view !== 'pulse' && !s.path) to.searchParams.set('dock', s.dock ? 'open' : 'closed');
   // The window's width is fitted until the part is the still's width: the page's layout is fluid, so a few steps do.
-  const pad = s.pad || 0, inner = s.width - 2 * pad;
+  // A panel cropped whole has no margin of its own, so its still gets PAD.
+  const pad = s.pad ?? (typeof s.crop === 'string' ? PAD : 0), inner = s.width - 2 * pad;
   let w = s.fixedWidth ? s.width : s.startWidth || s.width + 36, box = null;
   for (let i = 0; i < (s.fixedWidth ? 1 : 5); i += 1) {
     await page.setViewport({ width: Math.round(w), height: 900, deviceScaleFactor: 2 });
-    if (i === 0) { await page.goto(to.toString(), { waitUntil: 'load' }); await page.waitForSelector(ready(s.view)); await sleep(800); if (s.prep) { await s.prep(page); await sleep(1200); } if (s.wait) await page.waitForSelector(s.wait, { visible: true }); }
+    if (i === 0) { await page.goto(to.toString(), { waitUntil: 'load' }); await page.waitForSelector(s.ready || (s.path ? s.wait : ready(s.view)));await sleep(s.path ? 3000 : 800); if (s.prep) { await s.prep(page); await sleep(1200); } if (s.wait) await page.waitForSelector(s.wait, { visible: true }); }
     await sleep(400);
     box = await boxOf(page, s.crop);
     if (s.fixedWidth || Math.abs(box.width - inner) < 0.5) break;
@@ -196,7 +249,9 @@ async function main() {
   fs.mkdirSync(OUT, { recursive: true });
   const { base, browser, close } = await open();
   try {
-    for (const s of STILLS) await still(browser, base, s);
+    // ONLY=name,name takes those stills alone.
+    const only = (process.env.ONLY || '').split(',').filter(Boolean);
+    for (const s of STILLS) if (!only.length || only.includes(s.name)) await still(browser, base, s);
   } finally {
     await close();
   }

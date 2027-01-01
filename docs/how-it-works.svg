@@ -1,5 +1,5 @@
 <svg viewBox="0 0 960 360" width="960" height="360" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="t d">
-  <title id="t">How Conveyor Belt works</title>
+  <title id="t">How Conveyor works</title>
   <desc id="d">Open issues drop onto a belt and travel through Pick, Build in a fresh worktree, Review by a second model, Test of the changed tests, Land as one commit on main, and Push. A review finding loops through Fix and back to Review. A block parks the card with its work kept, and Retry sends it back to Pick.</desc>
   <style>
     text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #e5e7eb; }
