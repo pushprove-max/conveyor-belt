@@ -162,6 +162,7 @@
       if (!entry || entry.chat) return entry ? entry.chat : null;
       const wrap = document.createElement('section');
       wrap.className = 'pane-chat';
+      window.DASH_TERM_DISPLAY.applyChatColors(wrap);
       wrap.hidden = true;
       wrap.setAttribute('aria-label', 'Chat transcript');
       const errBanner = document.createElement('div');

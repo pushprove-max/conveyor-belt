@@ -289,14 +289,16 @@ shows the host name, **remote** or **local**.
   - **Default view** picks **Chat** or **Terminal** for sessions that open later in this browser, for every CLI.
     With nothing saved, it is **Terminal**. Sessions with no Chat open in Terminal, and `?view=` in the address still
     wins. Changing this choice does not switch open sessions.
-  - **Palette** picks **Follow Board**, **Light**, or **Dark**. **Light** uses a cool gray background (`#e6e9ef`)
-    with dark text (`#2b3040`) so pale output stays easy to read. Both **Light** and **Dark** use curated 16-color
-    ANSI palettes that keep yellow, cyan, and green legible.
+  - **Palette** sets the colors of **Terminal** and **Chat**, including code and diagrams. **Follow Board** tracks
+    the Board theme. **Light** and **Dark** keep your choice when the Board theme changes. The bars, session list
+    and menus keep the Board theme. In **Terminal**, **Light** uses a cool gray background (`#e6e9ef`) with dark
+    text (`#2b3040`). Both palettes use 16 ANSI colors that keep yellow, cyan and green legible.
   - **Font size** steps from 8 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
     phones). It scales both the terminal and **Chat** in proportion. Diagrams and the buttons and bars around the
     conversation keep their sizes, and on a touch screen the **Chat** text box stays at least 16 px. With focus in the
     terminal or **Chat**, press `Cmd+=`, `Cmd+-`, or `Cmd+0` to zoom in, zoom out, or reset.
-  - **Contrast** switches between **Standard** and **Enhanced**. On a dark background, `minimumContrastRatio` is `1`
+  - **Contrast** switches between **Standard** and **Enhanced**. In **Chat**, **Enhanced** raises the contrast
+    of gray text to at least 7 to 1 in both palettes. In **Terminal**, on a dark background, `minimumContrastRatio` is `1`
     for **Standard** and `4.5` for **Enhanced**. On a light background, it is `4.5` for **Standard** and `7` for
     **Enhanced**. The ratio updates live when **Palette** or the Board theme changes under **Follow Board**.
   - **Cursor** picks **Block**, **Bar**, or **Underline**, with a **Blink** toggle.

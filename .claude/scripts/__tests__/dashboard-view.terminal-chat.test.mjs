@@ -2011,11 +2011,14 @@ test('Chat draws mermaid/termaid in sandboxed iframes, toggles Source, reports e
       return makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] })(url, opts, calls);
     },
     setup: (w) => {
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({
+        viewMode: 'chat', palette: 'light', contrast: 'enhanced',
+      }));
     },
   });
   try {
     const { w, doc } = page;
+    doc.documentElement.dataset.theme = 'dark';
     doc.querySelector('#srail-list .sitem[data-session-id="ct-diag"]').click();
     await settle();
     await settle();
@@ -2145,6 +2148,37 @@ test('Chat draws mermaid/termaid in sandboxed iframes, toggles Source, reports e
     assert.equal(errBlock.querySelector('.chat-diagram-src').hidden, false);
     assert.equal(errBlock.querySelector('.chat-diagram-err').hidden, false);
     assert.equal(errBlock.querySelector('.chat-diagram-err').textContent, 'Could not draw this diagram');
+
+    // Display used to leave Chat and its diagrams on the Board colors, even with saved overrides.
+    const style = doc.createElement('style');
+    style.textContent = readDash('terminal.css');
+    doc.head.append(style);
+    const chat = okFrame.closest('.pane-chat');
+    const boardBackground = () => w.getComputedStyle(doc.documentElement).getPropertyValue('--chrome-bg');
+    const light = w.getComputedStyle(chat).getPropertyValue('--chrome-bg');
+    assert.notEqual(light, boardBackground());
+    assert.ok(chat.hasAttribute('data-chat-enhanced'));
+    assert.match(okFrame.srcdoc, /name="color-scheme" content="light"/);
+    const renders = [];
+    okFrame.contentWindow.postMessage = (msg) => renders.push(msg);
+    okFrame.dispatchEvent(new w.Event('load'));
+    doc.documentElement.dataset.theme = 'light';
+    doc.getElementById('btn-display').click();
+    doc.querySelector('#display-popover [data-palette="dark"]').click();
+    doc.querySelector('#display-popover [data-contrast="standard"]').click();
+    await settle();
+    assert.equal(doc.documentElement.dataset.theme, 'light');
+    assert.equal(chat.hasAttribute('data-chat-enhanced'), false);
+    assert.equal(renders.at(-1).theme, 'dark');
+    assert.notEqual(renders.at(-1).themeVars.background, boardBackground());
+    doc.querySelector('#display-popover [data-palette="follow"]').click();
+    await settle();
+    assert.equal(chat.hasAttribute('data-chat-palette'), false);
+    assert.equal(renders.at(-1).theme, 'light');
+    assert.equal(renders.at(-1).themeVars.background, light);
+    doc.documentElement.dataset.theme = 'dark';
+    await settle();
+    assert.equal(renders.at(-1).theme, 'dark');
   } finally {
     page.close();
   }

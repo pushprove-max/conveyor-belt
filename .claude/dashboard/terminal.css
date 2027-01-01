@@ -1,9 +1,45 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* Standalone full-viewport /terminal workspace stylesheet matching the approved mockup. */
 :root {
-  color-scheme: dark;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* Shared by system light mode and an explicit Light choice. */
+  --light-chrome-bg: #eef0f5;
+  --light-chrome-2: #ffffff;
+  --light-chrome-3: #e3e7f0;
+  --light-chrome-border: #cdd3de;
+  --light-chrome-text: #14171f;
+  --light-chrome-muted: #505a6c;
+  --light-accent: #2a4fcf;
+  --light-on-accent: #ffffff;
+  --light-ok: #0e6537;
+  --light-ok-bg: #e0f3e8;
+  --light-warn: #804400;
+  --light-warn-bg: #fcefd6;
+  --light-done: #5542b8;
+  --light-done-bg: #ebe7ff;
+  --light-bad: #a8201a;
+  --light-bad-bg: #fde6e4;
+  --light-info: #2a4fcf;
+  --light-info-bg: #e5ebfd;
+  --light-term-bg: #e6e9ef;
+  --light-term-text: #2b3040;
+  --light-strong-chrome-muted: #394357;
+  --light-strong-accent: #193aa8;
+  --light-strong-done: #423195;
+  --light-strong-ok: #094e2b;
+  --light-strong-warn: #653600;
+  --light-strong-bad: #871813;
+}
+
+/* The picker lives inside Chat but, like other menus, uses the Board palette. */
+:root,
+.chat-picker-pop,
+[data-chat-palette="dark"] {
+  color-scheme: dark;
   --chrome-bg: #11151d;
   --chrome-2: #171c27;
   --chrome-3: #1e2534;
@@ -24,45 +60,60 @@
   --info-bg: #1a2547;
   --term-bg: #0b0e14;
   --term-text: #e6ebf4;
+  --strong-chrome-muted: #b5c0d4;
+  --strong-accent: #adc2ff;
+  --strong-done: #c4baff;
+  --strong-ok: #86e8af;
+  --strong-warn: #ffd686;
+  --strong-bad: #ffaea8;
+}
+:root {
   --shadow-menu: 0 10px 28px rgba(0, 0, 0, .45);
   --shadow-modal: 0 18px 46px rgba(0, 0, 0, .55);
   --shadow-dock-left: -12px 0 32px rgba(0, 0, 0, .55);
   --shadow-dock-right: 12px 0 32px rgba(0, 0, 0, .55);
   --backdrop-rail: rgba(6, 9, 14, 0.55);
   --backdrop-modal: rgba(6, 9, 14, 0.72);
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
-    color-scheme: light;
-    --chrome-bg: #eef0f5;
-    --chrome-2: #ffffff;
-    --chrome-3: #e3e7f0;
-    --chrome-border: #cdd3de;
-    --chrome-text: #14171f;
-    --chrome-muted: #505a6c;
-    --accent: #2a4fcf;
-    --on-accent: #ffffff;
-    --ok: #0e6537;
-    --ok-bg: #e0f3e8;
-    --warn: #804400;
-    --warn-bg: #fcefd6;
-    --done: #5542b8;
-    --done-bg: #ebe7ff;
-    --bad: #a8201a;
-    --bad-bg: #fde6e4;
-    --info: #2a4fcf;
-    --info-bg: #e5ebfd;
-    --term-bg: #e6e9ef;
-    --term-text: #2b3040;
     --shadow-menu: 0 8px 24px rgba(20, 23, 31, .14), 0 2px 6px rgba(20, 23, 31, .08);
     --shadow-modal: 0 18px 46px rgba(20, 23, 31, .20), 0 4px 12px rgba(20, 23, 31, .10);
     --shadow-dock-left: -12px 0 32px rgba(20, 23, 31, .16);
     --shadow-dock-right: 12px 0 32px rgba(20, 23, 31, .16);
     --backdrop-rail: rgba(20, 23, 31, 0.28);
     --backdrop-modal: rgba(20, 23, 31, 0.36);
+  }
+  :root:not([data-theme]) .chat-picker-pop,
+  :root:not([data-theme]) {
+    color-scheme: light;
+    --chrome-bg: var(--light-chrome-bg);
+    --chrome-2: var(--light-chrome-2);
+    --chrome-3: var(--light-chrome-3);
+    --chrome-border: var(--light-chrome-border);
+    --chrome-text: var(--light-chrome-text);
+    --chrome-muted: var(--light-chrome-muted);
+    --accent: var(--light-accent);
+    --on-accent: var(--light-on-accent);
+    --ok: var(--light-ok);
+    --ok-bg: var(--light-ok-bg);
+    --warn: var(--light-warn);
+    --warn-bg: var(--light-warn-bg);
+    --done: var(--light-done);
+    --done-bg: var(--light-done-bg);
+    --bad: var(--light-bad);
+    --bad-bg: var(--light-bad-bg);
+    --info: var(--light-info);
+    --info-bg: var(--light-info-bg);
+    --term-bg: var(--light-term-bg);
+    --term-text: var(--light-term-text);
+    --strong-chrome-muted: var(--light-strong-chrome-muted);
+    --strong-accent: var(--light-strong-accent);
+    --strong-done: var(--light-strong-done);
+    --strong-ok: var(--light-strong-ok);
+    --strong-warn: var(--light-strong-warn);
+    --strong-bad: var(--light-strong-bad);
   }
 }
 
@@ -71,33 +122,44 @@
 }
 
 :root[data-theme="light"] {
-  color-scheme: light;
-  --chrome-bg: #eef0f5;
-  --chrome-2: #ffffff;
-  --chrome-3: #e3e7f0;
-  --chrome-border: #cdd3de;
-  --chrome-text: #14171f;
-  --chrome-muted: #505a6c;
-  --accent: #2a4fcf;
-  --on-accent: #ffffff;
-  --ok: #0e6537;
-  --ok-bg: #e0f3e8;
-  --warn: #804400;
-  --warn-bg: #fcefd6;
-  --done: #5542b8;
-  --done-bg: #ebe7ff;
-  --bad: #a8201a;
-  --bad-bg: #fde6e4;
-  --info: #2a4fcf;
-  --info-bg: #e5ebfd;
-  --term-bg: #e6e9ef;
-  --term-text: #2b3040;
   --shadow-menu: 0 8px 24px rgba(20, 23, 31, .14), 0 2px 6px rgba(20, 23, 31, .08);
   --shadow-modal: 0 18px 46px rgba(20, 23, 31, .20), 0 4px 12px rgba(20, 23, 31, .10);
   --shadow-dock-left: -12px 0 32px rgba(20, 23, 31, .16);
   --shadow-dock-right: 12px 0 32px rgba(20, 23, 31, .16);
   --backdrop-rail: rgba(20, 23, 31, 0.28);
   --backdrop-modal: rgba(20, 23, 31, 0.36);
+}
+
+[data-chat-palette="light"],
+:root[data-theme="light"] .chat-picker-pop,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --chrome-bg: var(--light-chrome-bg);
+  --chrome-2: var(--light-chrome-2);
+  --chrome-3: var(--light-chrome-3);
+  --chrome-border: var(--light-chrome-border);
+  --chrome-text: var(--light-chrome-text);
+  --chrome-muted: var(--light-chrome-muted);
+  --accent: var(--light-accent);
+  --on-accent: var(--light-on-accent);
+  --ok: var(--light-ok);
+  --ok-bg: var(--light-ok-bg);
+  --warn: var(--light-warn);
+  --warn-bg: var(--light-warn-bg);
+  --done: var(--light-done);
+  --done-bg: var(--light-done-bg);
+  --bad: var(--light-bad);
+  --bad-bg: var(--light-bad-bg);
+  --info: var(--light-info);
+  --info-bg: var(--light-info-bg);
+  --term-bg: var(--light-term-bg);
+  --term-text: var(--light-term-text);
+  --strong-chrome-muted: var(--light-strong-chrome-muted);
+  --strong-accent: var(--light-strong-accent);
+  --strong-done: var(--light-strong-done);
+  --strong-ok: var(--light-strong-ok);
+  --strong-warn: var(--light-strong-warn);
+  --strong-bad: var(--light-strong-bad);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -2322,6 +2384,22 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .pane-chat[hidden] {
   display: none;
 }
+.chat-picker-pop {
+  color: var(--chrome-text);
+}
+[data-chat-enhanced] {
+  --chrome-muted: var(--strong-chrome-muted);
+  --accent: var(--strong-accent);
+  --info: var(--accent);
+  --done: var(--strong-done);
+  --ok: var(--strong-ok);
+  --warn: var(--strong-warn);
+  --bad: var(--strong-bad);
+}
+.pane-chat[data-chat-enhanced] :is(.chat-input, .chat-queue-input)[data-empty="1"]::before,
+.pane-chat[data-chat-enhanced] :is(.chat-ububble-pending, .chat-prompt-opt.is-disabled, [aria-disabled="true"], button:disabled):not(.chat-picker-pop *) {
+  opacity: 1;
+}
 .chat-error {
   margin: 8px 12px 0;
   flex-shrink: 0;
@@ -3621,6 +3699,10 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .chat-lightbox-diagram-wrap {
   width: min(86vw, 1020px);
   min-height: 240px;
+}
+.chat-lightbox-diagram-wrap[data-chat-palette] {
+  background: var(--chrome-bg);
+  color: var(--chrome-text);
 }
 .chat-lightbox-diagram-wrap[hidden] {
   display: none;

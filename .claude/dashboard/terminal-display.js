@@ -167,6 +167,12 @@
     }
   }
 
+  function applyChatColors(container, prefs = PREFS.readPrefs(window)) {
+    if (prefs.palette === 'follow') container.removeAttribute('data-chat-palette');
+    else container.dataset.chatPalette = prefs.palette;
+    container.toggleAttribute('data-chat-enhanced', prefs.contrast === 'enhanced');
+  }
+
   function applyPrefsToEntry(ctx, entry) {
     if (!entry || !entry.adapter) return;
     const theme = resolveTheme(ctx.prefs, document, window);
@@ -190,6 +196,12 @@
     const prevFont = effectiveFontSize(ctx.prefs, window.innerWidth);
     ctx.prefs = PREFS.writePrefs(window, patch);
     renderPopover(ctx.els, ctx.prefs, window.innerWidth);
+    if ('palette' in patch || 'contrast' in patch) {
+      for (const entry of ctx.state.tabs.values()) {
+        if (entry.chat) applyChatColors(entry.chat.wrap, ctx.prefs);
+      }
+      applyChatColors(ctx.els.chatLightboxDiagram, ctx.prefs);
+    }
     if (patch && Object.keys(patch).length === 1 && 'viewMode' in patch) return;
     applyChatFontScale(ctx.els.shell, ctx.prefs, window);
     const nextFont = effectiveFontSize(ctx.prefs, window.innerWidth);
@@ -456,6 +468,7 @@
     };
     renderPopover(ctx.els, ctx.prefs, window.innerWidth);
     applyChatFontScale(ctx.els.shell, ctx.prefs, window);
+    applyChatColors(ctx.els.chatLightboxDiagram, ctx.prefs);
     wirePopoverEvents(ctx);
     wireMoreEvents(ctx);
     document.addEventListener('click', (ev) => {
@@ -536,6 +549,7 @@
     collectAllEls,
     effectiveFontSize,
     chatFontScale,
+    applyChatColors,
     themeKeyOf,
     resolveTheme,
     resolveMountOptions,
