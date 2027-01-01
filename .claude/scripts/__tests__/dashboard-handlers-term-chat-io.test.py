@@ -13,14 +13,11 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import ds
+from term_chat_cli_helpers import _ok_tmux, pane_line
 
 PW2 = 'ana horse battery'
 CARD7 = 'blocked-c20261212T063917-alpha-beta-7'
 BARE = os.path.join(dh.M, 'bare')
-
-
-def _ok_tmux(stdout):
-    return subprocess.CompletedProcess(['tmux'], 0, stdout, '')
 
 
 def _ok_ps(stdout):
@@ -37,13 +34,7 @@ class TerminalChatTransportTests(unittest.TestCase):
         self.assertIsNone(dh.quiet(ds.cli_terminals, ['local', '--owner', 'max']))
         ds._term_chat_io._CHAT_IO_STATES.clear()
 
-    def _pane_line(self, *, pane='%1', kind='lane-fast', repo='repo', cli='codex',
-                   agent_sid='s1', transcript='', fm_dir='', fm_cli='', fm_sid='',
-                   cwd='/tmp/repo', dead='0', owner='max', command='codex', pane_pid='33049'):
-        return (
-            f'{pane}\t{kind}\t{repo}\t{cli}\t{agent_sid}\t{transcript}\t'
-            f'{fm_dir}\t{fm_cli}\t{fm_sid}\t{cwd}\t{dead}\t{owner}\t{command}\t{pane_pid}\n'
-        )
+    _pane_line = staticmethod(pane_line)
 
     def test_chat_send_serializes_stdin_buffers_and_delays(self):
         # Bug (#4513 D3): concurrent sends could collide on one buffer or interleave paste/Enter, or pass text in argv.
@@ -135,7 +126,7 @@ class TerminalChatTransportTests(unittest.TestCase):
             events = []
             screen_rev = 0
 
-            def fake_tmux(*args, stdin=None):
+            def fake_tmux(*args, timeout=10, stdin=None):
                 nonlocal screen_rev
                 cmd = args[0] if args else ''
                 events.append((cmd, args, stdin))
@@ -153,6 +144,10 @@ class TerminalChatTransportTests(unittest.TestCase):
                 res = dh.post('/api/terms/ct-1/chat/send', body, jar)
             return res, events
 
+        def paste_reads(events):
+            """The screen reads between pastes. The reads of the input box around Enter keep the styles (-e)."""
+            return sum(a == ('capture-pane', '-p', '-J', '-t', '%1') for _, a, _ in events)
+
         # Two images + text -> 3 pastes (img, img, text), capture-pane between pastes, 1 Enter.
         res, events = run_send({'text': 'describe these', 'attachments': ['/tmp/a.png', '/tmp/b.JPG']})
         self.assertEqual(res.status, 200)
@@ -161,9 +156,7 @@ class TerminalChatTransportTests(unittest.TestCase):
         self.assertEqual(loads, ['/tmp/a.png ', '/tmp/b.JPG ', 'describe these'])
         self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Enter')])
         self.assertEqual(len([a for c, a, _ in events if c == 'paste-buffer']), 3)
-        caps = [a for c, a, _ in events if c == 'capture-pane']
-        self.assertGreaterEqual(len(caps), 3)
-        self.assertTrue(all(a == ('capture-pane', '-p', '-J', '-t', '%1') for a in caps))
+        self.assertGreaterEqual(paste_reads(events), 3)
 
         # Mixed image + PDF + text -> image paste first, then text + PDF joined by newline.
         res, events = run_send({'text': 'see all', 'attachments': ['/tmp/a.png', '/tmp/doc.pdf']})
@@ -175,7 +168,7 @@ class TerminalChatTransportTests(unittest.TestCase):
         res, events = run_send({'attachments': ['/tmp/only.webp']})
         self.assertEqual(res.status, 200)
         self.assertEqual([s for c, _, s in events if c == 'load-buffer'], ['/tmp/only.webp '])
-        self.assertEqual([a for c, a, _ in events if c == 'capture-pane'], [])
+        self.assertEqual(paste_reads(events), 0)
         self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Enter')])
 
         # PDF only + text -> 1 paste with text and path, 0 capture-pane calls, text delay.
@@ -183,14 +176,14 @@ class TerminalChatTransportTests(unittest.TestCase):
         self.assertEqual(res.status, 200)
         self.assertEqual((res.json()['submitted'], res.json()['enterDelayMs']), (True, 80))
         self.assertEqual([s for c, _, s in events if c == 'load-buffer'], ['read this\n/tmp/doc.pdf'])
-        self.assertEqual([a for c, a, _ in events if c == 'capture-pane'], [])
+        self.assertEqual(paste_reads(events), 0)
         self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Enter')])
 
         # Capture failure stops waiting instead of stalling and still submits the send.
         res, events = run_send({'text': 'still send', 'attachments': ['/tmp/a.png']}, cap_rc=1)
         self.assertEqual(res.status, 200)
         self.assertEqual([s for c, _, s in events if c == 'load-buffer'], ['/tmp/a.png ', 'still send'])
-        self.assertEqual(len([a for c, a, _ in events if c == 'capture-pane']), 1)
+        self.assertEqual(paste_reads(events), 1)
         self.assertEqual([a for c, a, _ in events if c == 'send-keys'], [('send-keys', '-t', '%1', 'Enter')])
 
         # Unchanged screen continues after the 1 s deadline expires (virtual clock avoids sleeping 1 s).
@@ -209,7 +202,7 @@ class TerminalChatTransportTests(unittest.TestCase):
         pasted_first = threading.Event()
         events = []
 
-        def fake_tmux(*args, stdin=None):
+        def fake_tmux(*args, timeout=10, stdin=None):
             events.append((args[0], args, stdin))
             if args[0] == 'display-message':
                 return _ok_tmux(self._pane_line())
@@ -309,7 +302,7 @@ class TerminalChatTransportTests(unittest.TestCase):
         pasted = threading.Event()
         sent_keys = []
 
-        def fake_tmux(*args, stdin=None):
+        def fake_tmux(*args, timeout=10, stdin=None):
             if args[0] == 'display-message':
                 return _ok_tmux(self._pane_line())
             if args[0] == 'paste-buffer':
@@ -354,7 +347,7 @@ class TerminalChatTransportTests(unittest.TestCase):
         pasted = threading.Event()
         unauth_keys = []
 
-        def fake_owned_tmux(*args, stdin=None):
+        def fake_owned_tmux(*args, timeout=10, stdin=None):
             if args[0] == 'display-message':
                 return _ok_tmux(self._pane_line(pane='%1', owner='max'))
             if args[0] == 'paste-buffer':
@@ -548,7 +541,7 @@ class TerminalChatTransportTests(unittest.TestCase):
                 {'cli': 'claude'} if cli == 'claude' else {'fm_dir': '/tmp/fm', 'fm_cli': 'codex'}))
             return pane, f'waiting\tquestion\t100\t100\t{cmd}\t1\t{json.dumps(pobj)}'
 
-        def fake_tmux(*args, stdin=None):
+        def fake_tmux(*args, timeout=10, stdin=None):
             if args[0] == 'send-keys':
                 keys.append(args[2:])
             return _ok_tmux(''.join(shown(args)) + '\n' if args[0] == 'display-message' else '')
@@ -686,7 +679,7 @@ class TerminalChatTransportTests(unittest.TestCase):
             ps_live = f'33049 1234 33049 33049 Ss+ bash\n35277 33049 33049 33049 Sl+ {binary}\n'
             events = []
 
-            def fake_tmux(*args, stdin=None, _cli=cli, _events=events):
+            def fake_tmux(*args, timeout=10, stdin=None, _cli=cli, _events=events):
                 _events.append((args[0], args, stdin))
                 if args[0] == 'display-message':
                     if ';' in args:

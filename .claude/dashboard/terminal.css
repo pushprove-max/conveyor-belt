@@ -2631,6 +2631,11 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .chat-ububble-pending {
   opacity: 0.65;
 }
+.chat-send-note {
+  max-width: 86%;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
 .chat-pending-cmd {
   display: inline-flex;
   align-items: center;

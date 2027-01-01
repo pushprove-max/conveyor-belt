@@ -602,14 +602,27 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   stay in the text. Between two pastes, Conveyor waits until the pane screen changes, for up to 1 second, before it
   continues. Uploads in **Terminal** mode still paste paths directly into the prompt.
 - On **Send**, your message appears at once in a dimmer bubble with its files, placed before transcript messages dated
-  after its send, and the text box clears right away so you can keep typing. A message that starts with a slash command
+  after its send, and the text box clears right away so you can keep typing. Conveyor then looks at the input box of the
+  CLI. The bubble gets its normal look when your text left that box, or when the message is in the transcript. A message
+  that starts with a slash command
   (one word after `/`, then a space or the end) shows `Command` with a small ring and leaves **Send** active. It clears
-  at the first matching transcript message, a new session, a newer user message, turn end, or 10 seconds after
-  acceptance. Reloading the page never brings a waiting command back. For other messages, the page checks every
-  0.5 seconds for up to 10 seconds until a new transcript message ends with the text (including when consecutive sends
-  are combined into one message), then replaces the dimmer bubble with the full transcript message. An accepted
-  message with no match clears after the next turn ends. If a send fails, the bubble disappears, your text and files
-  return to the text box (before any new text you typed, on their own lines), and the error line shows.
+  at the first matching transcript message, a new session or a newer user message. After the CLI took it, it also
+  clears at turn end or after 10 seconds. Reloading the page never brings a waiting command back. For other messages,
+  the page checks every 0.5 seconds for up to 10 seconds until a new transcript message ends with the text (including
+  when consecutive sends are combined into one message), then replaces the bubble with the full transcript message. A
+  message that the CLI took and that has no match clears after the next turn ends. If a send fails, the bubble
+  disappears, your text and files return to the text box (before any new text you typed, on their own lines), and the
+  error line shows.
+- If your text stays in the CLI's input box, Conveyor presses `Enter` again, at most two more times. It never does this
+  while a question or a permission prompt is open. When the text is still there, the bubble stays with the line
+  **Not sent: the text is still in the terminal's input box.** Select **Send again** to press `Enter` without a second
+  paste, at most three times while the text stays there, or **Open terminal** to look. **Send again** presses nothing if
+  you changed the text in the input box, or if the session shows another pane now. When Conveyor cannot read the input
+  box and the message is not in the transcript after 10 seconds, the line is
+  **Not confirmed: look at the terminal.** It does not show while the CLI works.
+  Both lines go away when the message comes in the transcript, also when you press `Enter` in the terminal. Until then,
+  new messages wait in the queue, and **Send now** is off. If the message never reached the CLI, reload the page to
+  remove the line and the queue.
 - While the agent works, the composer swaps **Send** for **Queue** and shows **Stop** on touch screens or
   **Stop (Esc)** on desktop (which sends
   `POST /api/terms/<id>/chat/stop`). Right after a non-command send is accepted, Chat treats the agent as working until

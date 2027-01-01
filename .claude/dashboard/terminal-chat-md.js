@@ -886,16 +886,17 @@
       if (ev.kind === 'user') {
         if (ev.pending) {
           const el = renderUserBubble(doc, ev, opts);
-          el.classList.add('chat-ububble-pending');
+          if (ev.sendState !== 'confirmed') el.classList.add('chat-ububble-pending');
           if (ev.isCommand) {
             el.classList.add('chat-ububble-command');
             el.dataset.pendingKind = 'command';
             el.prepend(renderPendingCommandHead(doc));
           }
-          el.setAttribute('aria-busy', 'true');
+          if (ev.sendState !== 'confirmed' && !ev.notice) el.setAttribute('aria-busy', 'true');
           const wrapped = wrapMsgEl(doc, 'ct-u', el, ev, opts);
           wrapped.dataset.pendingId = ev.id;
-          frag.append(tagGroup(wrapped, `up:${ev.id}`, `p:${ev.id}:${ev.sig}`));
+          if (ev.notice) wrapped.append(opts.sendNoteEl(ev));
+          frag.append(tagGroup(wrapped, `up:${ev.id}`, `p:${ev.id}:${ev.sig}:${ev.sendState}:${ev.notice}`));
         } else {
           const wrapped = wrapMsgEl(doc, 'ct-u', renderUserBubble(doc, ev, opts), ev, opts);
           frag.append(tagGroup(wrapped, `u:${ev.id || idx}`, sigOf(ev)));
