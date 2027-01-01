@@ -1245,7 +1245,6 @@ const trackFit = (t: Track, w: number): { segs: Seg[]; count: 'full' | 'short' |
   }
   return { segs: fitWidth(build(false, null, 0), w), count: null, times: 0 }
 }
-export const trackLine = (t: Track, w: number): Line => trackFit(t, w).segs
 // The track, then, when the width made it drop a done step's time or a step's count, those steps whole on a dim line
 // under it (`    Test 16m · Land 16m`), wrapped at the width: every measured time and count stays on the view.
 export const trackLines = (t: Track, w: number, lead = ''): Line[] => {
@@ -2686,10 +2685,6 @@ export type PaneParts = { top: Line[]; rest: Line[]; belt: Line[]; needs: Line[]
 export const paneParts = (s: State, w: number, frame: number, open = false): PaneParts =>
   (s.snap ? { ...paneBoard(s, s.snap, w, frame, open), needs: needsModel(s, s.snap, w, true), landed: landedTable(s.snap, w, true) }
     : { top: [], belt: [], needs: [], landed: [], rest: [...noteLines(s.note, w), ...foremanModel(s, w, true), ...engineModel(s, w), ...testMapModel(s, w)] })
-export const paneModel = (s: State, w: number, frame: number, open = false): Line[] => {
-  const { top, rest } = paneParts(s, w, frame, open)
-  return [...top, ...rest]
-}
 
 // What the toasts compare between two polls: the cards that need you, the blocked cards the Foreman has and the cards
 // that landed, by card id.

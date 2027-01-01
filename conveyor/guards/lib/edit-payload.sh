@@ -24,30 +24,10 @@
 # Usage:
 #   source "$(dirname "${BASH_SOURCE[0]}")/lib/edit-payload.sh"
 #   INPUT=$(cat)
-#   CONTENT=$(hook_new_text "$INPUT")   # text about to be WRITTEN
-#   OLD=$(hook_old_text "$INPUT")       # text about to be REPLACED/REMOVED
+#   PAIRS=$(hook_edit_pairs "$INPUT")
 #
-# All three functions print nothing and succeed on a payload that carries no
-# edit text at all (a Bash payload, malformed JSON, an empty tool_input). A
-# hook must stay a tripwire, never a wedge on unrelated tool calls.
-
-# Everything this tool call is about to write, newline-joined across a batch.
-hook_new_text() {
-  printf '%s' "$1" | jq -r '[
-    .tool_input.content // empty,
-    .tool_input.new_string // empty,
-    (.tool_input.edits // [] | .[] | .new_string // empty)
-  ] | join("\n")' 2>/dev/null || true
-}
-
-# Everything this tool call is about to replace. A Write has none (a new file
-# removes nothing), which is what keeps removal checks from firing on creates.
-hook_old_text() {
-  printf '%s' "$1" | jq -r '[
-    .tool_input.old_string // empty,
-    (.tool_input.edits // [] | .[] | .old_string // empty)
-  ] | join("\n")' 2>/dev/null || true
-}
+# Both text readers print nothing and succeed when a call carries no edit
+# text. The path reader checks paths even when the edit text is empty.
 
 # One record per (path, about-to-be-written text) pair, for a hook whose
 # exemption is a property of the FILE rather than of the payload. Pooling the
@@ -100,34 +80,6 @@ hook_edit_triples() {
       ]
     | .[] | select(.n != "" or .o != "")
     | "\(.p | @base64)\t\(.n | @base64)\t\(.o | @base64)"' 2>/dev/null || true
-}
-
-# THE SIZE SHAPE. A content guard asks what TEXT a call writes; a size
-# guard asks what the call does to a file's LENGTH, and neither the pairs nor
-# the triples can answer that: a Write states the whole file, while an insertion
-# whose old text is empty looks identical to it in both. One record per path:
-#
-#   <path base64>\twrite\t<lines the file will have>
-#   <path base64>\tedit\t<net lines this call adds to the file on disk>
-#
-# Prints NOTHING when any edit sets `replace_all`: a swap applied an unknown
-# number of times has no line arithmetic, and a guessed number would either
-# block a legitimate write or, reported as fact, be believed.
-hook_edit_size() {
-  printf '%s' "$1" | jq -r '
-    .tool_input as $t
-    | if ([$t] + ($t.edits // []) | any(.replace_all == true)) then empty
-      elif ($t.content // null) != null then
-        # A trailing newline ends the last line; it does not start another (wc -l).
-        "\(($t.file_path // "") | @base64)\twrite\t\($t.content | rtrimstr("\n") | split("\n") | length)"
-      else
-        [ ([$t | select(.new_string != null)] + ($t.edits // []))[]
-          | { p: (.file_path // $t.file_path // ""),
-              d: (((.new_string // "") | split("\n") | length)
-                 - ((.old_string // "") | split("\n") | length)) } ]
-        | group_by(.p)[]
-        | "\((.[0].p) | @base64)\tedit\t\(map(.d) | add)"
-      end' 2>/dev/null || true
 }
 
 # Every path this call writes, one a line, base64 (a newline in a path cannot
