@@ -249,8 +249,10 @@ test('tappable agent-opened chip, mobile Snap/Annotate bar, Downloads drawer, an
 
     // Annotate button in mobile bar activates annotation overlay.
     root.querySelectorAll('.browser-mbar-btn')[2].click();
-    assert.equal(root.querySelector('.browser-annot-svg').hidden, false);
+    const svg = root.querySelector('.browser-annot-svg');
+    assert.equal(svg.hasAttribute('hidden'), false);
     root.querySelectorAll('.browser-mbar-btn')[2].click();
+    assert.equal(svg.hasAttribute('hidden'), true);
 
     // Paste button forwards clipboard text.
     root.querySelectorAll('.browser-mbar-btn')[3].click();
@@ -645,7 +647,7 @@ test('E7 zoom pan clamps to unscaled canvas size and Annotate resets local zoom'
 
     // Entering Annotate resets local zoom transform so canvas and annotSvg align.
     root.querySelectorAll('.browser-mbar-btn')[2].click();
-    assert.equal(root.querySelector('.browser-annot-svg').hidden, false);
+    assert.equal(root.querySelector('.browser-annot-svg').hasAttribute('hidden'), false);
     assert.equal(canvas.style.transform, '');
   } finally {
     page.close();

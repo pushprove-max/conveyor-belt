@@ -521,14 +521,17 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
     const canvas = doc.querySelector('.browser-canvas');
     canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 750, right: 600, bottom: 750 });
 
+    // An SVG hidden property leaves the layer over the canvas, blocking taps and clicks.
+    const svg = doc.querySelector('.browser-annot-svg');
+    assert.equal(svg.hasAttribute('hidden'), true);
+
     // E4: Enter Annotate pauses screencast and freezes incoming binary frames while drawing.
     bws.sent.length = 0;
     const annotBtn = Array.from(doc.querySelectorAll('.browser-bar button')).find((b) => b.textContent === 'Annotate');
     annotBtn.click();
     const annotBar = doc.querySelector('.browser-strip-annot');
-    const svg = doc.querySelector('.browser-annot-svg');
     assert.equal(annotBar.hidden, false);
-    assert.equal(svg.hidden, false);
+    assert.equal(svg.hasAttribute('hidden'), false);
     assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === false));
     assert.equal(svg.style.top, '187.5px');
     bws.sent.length = 0;
@@ -587,6 +590,7 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
     assert.equal(doc.querySelectorAll('.chat-pill').length, 1);
     assert.equal(calls.some((c) => String(c.url).includes('/chat/send')), false);
     // Exiting Annotate resumes screencast.
+    assert.equal(svg.hasAttribute('hidden'), true);
     assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'stream' && JSON.parse(s).active === true));
 
     // Insert in Terminal validates and delivers formatted path.
@@ -594,6 +598,7 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
     Array.from(annotBar.querySelectorAll('button')).find((b) => b.textContent === 'Insert in Terminal').click();
     await settle();
     await settle();
+    assert.equal(svg.hasAttribute('hidden'), true);
     assert.equal(uploads.length, 2);
     assert.ok(adapters[0].pasteCalls.some((p) => String(p).includes('/tmp/conveyor-term-uploads/ct-111122223333/snap.png')));
   } finally {

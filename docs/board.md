@@ -438,7 +438,8 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   `POST /api/terms/<id>/upload`. Select **Annotate** to freeze the frame and draw with **Box**, **Arrow**, **Pen**, or
   numbered **Pin** markers with editable notes. Pick a color swatch, or use **Undo**, **Clear**, and **Cancel**. Select
   **Attach to Chat** to add the screenshot thumbnail, page URL, and pin notes to the Chat draft without sending it, or
-  **Insert in Terminal** to insert the saved file path.
+  **Insert in Terminal** to insert the saved file path. After you cancel, attach or insert, you can tap links and
+  swipe to scroll the page again.
 - **Mobile and tablet controls:** On phones and narrow windows, the mobile header switcher shows **Term | Chat | Browser**
   (**Term | Browser** on plain shells) without closing the terminal connection. Touch tap, swipe scroll with momentum,
   and local two-finger pinch zoom work on the canvas without resizing the desktop page. Use the **Fit** / **Responsive**

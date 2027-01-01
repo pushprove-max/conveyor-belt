@@ -639,7 +639,6 @@
 
       const annotBar = document.createElement('div');
       annotBar.className = 'browser-strip browser-strip-annot';
-      annotBar.hidden = true;
       const toolSeg = document.createElement('div');
       toolSeg.className = 'browser-seg';
       const toolBtns = {};
@@ -692,7 +691,11 @@
       nativePicker.hidden = true;
       const annotSvg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       annotSvg.setAttribute('class', 'browser-annot-svg');
-      annotSvg.hidden = true;
+      function setAnnotHidden(hidden) {
+        annotBar.hidden = hidden;
+        annotSvg.toggleAttribute('hidden', hidden);
+      }
+      setAnnotHidden(true);
 
       const missingEl = document.createElement('div');
       missingEl.className = 'browser-missing';
@@ -747,7 +750,7 @@
         btnSnap, btnAnnot, btnMenu, statusText, profilePill,
         dialogBar, dialogText, dialogInput, dialogCancel, dialogOk, dialogType: null,
         authBar, authText, authUser, authPass, authCancel, authSubmit,
-        annotBar, pinTray, annotSvg, canvas, nativePicker, missingEl, missingTitle, missingHint, btnMenuInstall,
+        setAnnotHidden, pinTray, annotSvg, canvas, nativePicker, missingEl, missingTitle, missingHint, btnMenuInstall,
         menuPop, menuProfile, autoChk,
         ws: null, connected: false, streamActive: false, open: false, maximized: false, dismissed: false,
         browserMissing: false, hasBadge: false, autoOpenedOnce: false, autoOpenTimer: null,
