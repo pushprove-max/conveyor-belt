@@ -91,6 +91,9 @@
   // be ahead or behind; the server gives waitingSince for it once it has read that clock. '' when the time is not known.
   const waitSince = (s) => s.waitingSince ?? (onBuildHost(s.id) ? '' : s.agentUpdatedAt);
 
+  // For a wait whose time is not known: a time by which it had begun, by the Board host's clock, if the server gave one.
+  const waitBy = (s) => (waitSince(s) ? '' : s.waitingBy || '');
+
   const terminalPrefix = 'conveyor-term-waiting:';
   const waiting = s => !s.dead && s.agentState === 'waiting';
   const terminalKey = s => terminalPrefix + s.id + (s.agentUpdatedAt ? ':' + s.agentUpdatedAt : '');
@@ -178,17 +181,21 @@
   const TONE_ORDER = ['bad', 'warn', 'info', 'ok'];
 
   // The one line that shows alerts (in the order they came) together: {text, tone}. The newest is the one that began last.
-  // One whose time is not known counts as begun when it came: not before those that came earlier.
+  // One whose time is not known counts as begun when it came: not before those that came earlier. A wait with only
+  // a time by which it had begun (by) can have begun before the others, so the line names no newest until an alert began
+  // at that time or later. Waits that all have only that time are of one build host, and came in their order.
   function alertLine(alerts) {
     let newest, at = '';
     for (const a of alerts) {
-      const since = a.since || at;
+      const since = a.since || a.by || at;
       if (since >= at) { newest = a; at = since; }
     }
     if (alerts.length === 1) return { text: newest.line, tone: newest.tone };
     const kind = alerts.every((a) => a.kind === newest.kind) ? ALERT_KINDS[newest.kind] : null;
+    const unknown = !newest.since && alerts.some((a) => a.by) && !alerts.every((a) => a.by);
+    const named = unknown ? '' : ` · newest: ${(kind && newest.ref) || newest.line}`;
     return {
-      text: `${alerts.length} ${kind || 'alerts'} · newest: ${(kind && newest.ref) || newest.line}`,
+      text: `${alerts.length} ${kind || 'alerts'}${named}`,
       tone: TONE_ORDER.find((t) => alerts.some((a) => a.tone === t)),
     };
   }
@@ -472,6 +479,7 @@
     toggleTerminal,
     keepRemoteSessions,
     waitSince,
+    waitBy,
     terminalDiff,
     rearmTerminalSeen,
     activeCount,

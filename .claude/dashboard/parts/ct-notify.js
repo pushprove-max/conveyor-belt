@@ -317,8 +317,8 @@
     navigate({ kind: 'dock', filter: 'all' });
   }
 
-  const lineAlert = ({ key, kind, tone, target, repo, ref, since, line, title, body }) => (
-    { key, kind, tone, target, repo, ref, since, line: line || rules().alertText({ title, body }) });
+  const lineAlert = ({ key, kind, tone, target, repo, ref, since, by, line, title, body }) => (
+    { key, kind, tone, target, repo, ref, since, by, line: line || rules().alertText({ title, body }) });
 
   // Shows the alerts of one update. On the Terminal tab they take one line in the page's status line (one message, so a
   // screen reader hears them once); on any other tab, or when the frame holds no Terminal page, each has its toast. The
@@ -376,7 +376,7 @@
       const session = event.sessionId;
       const row = rowOf(event), detail = rules().cleanText(row.agentDetail);
       return { ...event, title: 'Agent waiting for input', tone: 'warn', kind: 'terminal', ref: event.body, since: rules().waitSince(row),
-        body: [event.body, detail].filter(Boolean).join(' · '),
+        by: rules().waitBy(row), body: [event.body, detail].filter(Boolean).join(' · '),
         target: { kind: 'view', dest: 'terminal', openParams: { session } } };
     }), prefs);
     if (events.length && prefs.sound) playChime();

@@ -2312,7 +2312,8 @@ If the Board finds a prompt, it reports `waiting` with `agentSource` set to `pan
 `agentUpdatedAt` stays the same until the wait ends. For a wait on a build host, `waitingSince` gives the
 start of the wait by the clock of the Board's machine, because the clock of the build host can differ. It is correct to
 about a second. It is absent until the Board has read that clock, and when the connection was too slow in the last
-check to compare the clocks. If the last working hook and the last output are both
+check to compare the clocks. `waitingBy` is then there in its place: a time, by the clock of the Board's machine, by which
+the wait had begun. If the last working hook and the last output are both
 over 60 seconds old, a pane without a prompt counts as idle. The full list uses the last pane result.
 
 ### The conveyor-term service

@@ -1597,9 +1597,11 @@ If more than five alerts arrive in one Board update, the fifth says how many mor
 On the Board's **Terminal** tab, an alert shows in the status line at the bottom for eight seconds, so it does not
 cover the message box or move the page. Select **Open** to go to the item, or **×** to close the alert. If you
 press the alert or move the keyboard focus to it, it stays until you leave it. If more alerts arrive, one line shows how
-many there are and the newest, such as `3 cards blocked · newest: #512`, and the eight seconds start again. **Open**
-then goes to **Needs you**. While the phone keyboard hides the status line, the alert waits until the line
-is back. A phone on its side has no status line, so the alert shows near the top of the output or the messages,
+many there are and the newest, such as `3 cards blocked · newest: #512`, and the eight seconds start again. If the
+Board cannot tell which alert is the newest, for example because the connection to the build host was too slow to
+compare the clocks, the line gives only the count, such as `2 agents waiting for input` or `3 alerts`. **Open** then
+goes to **Needs you**. While the phone keyboard hides the status line, the alert waits until the line is back. A phone
+on its side has no status line, so the alert shows near the top of the output or the messages,
 clear of the session list, the top bar, the message box, the touch keys, **↓ Latest** and the **Start of the session**
 row. If a long draft leaves no room for it there, the alert waits until there is room. While the terminal page loads,
 the alert waits for it. If you leave the tab first, or the tab shows another page, such as the login page, the alert

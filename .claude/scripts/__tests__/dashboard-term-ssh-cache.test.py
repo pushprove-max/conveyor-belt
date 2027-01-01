@@ -115,8 +115,8 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
                 row, = dh.get('/api/terms?state=1', self.jar).json()['sessions']
             self.assertAlmostEqual(ds.stamp_time(row['waitingSince']), began - 30, delta=1)
 
-    def _wait_since(self, stamped, polls):
-        """waitingSince, in seconds after 12:00:00 or None, after each poll: (sent, build host's clock, received, its clock
+    def _wait_since(self, stamped, polls, key='waitingSince'):
+        """The key of the wait, in seconds after 12:00:00 or None, after each poll: (sent, build host's clock, received, its clock
         again, received again). A second clock of None never comes. The one wait is stamped by the build host's clock."""
         noon = 1798718400
         dh.write(os.path.join(dh.BIN, 'ssh'), '#!/bin/sh\nexec cat >/dev/null\n', mode=0o755)
@@ -128,7 +128,8 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
                 mock.patch.dict(ds._TERM_HOST_SOCK_CACHE, {TARGET: OLD_SOCK}), \
                 mock.patch.dict(ds._term_host._TERM_HOST_CLOCK_AHEAD, clear=True), \
                 mock.patch.object(ds._term_state._ssh, 'ssh_mux_clear'), \
-                mock.patch.object(ds._term_state, 'time', wraps=time) as clock:
+                mock.patch.object(ds._term_state, 'time', wraps=time) as clock, \
+                mock.patch.object(ds._term_host, 'time', clock):
             for sent, *first, again, received_again in polls:
                 def reply(proc, marker, deadline, first=first, again=again, received_again=received_again):
                     if proc.args[0] != 'ssh':
@@ -151,7 +152,7 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
                 cache.clear()
                 with mock.patch.object(ds._term_state, '_term_read_lists', reply):
                     wait, = dh.get('/api/terms?state=1', self.jar).json()['sessions']
-                since.append(ds.stamp_time(wait['waitingSince']) - noon if 'waitingSince' in wait else None)
+                since.append(ds.stamp_time(wait[key]) - noon if key in wait else None)
         return since
 
     def test_a_slow_reply_does_not_make_a_build_hosts_wait_look_later(self):
@@ -172,6 +173,12 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
     def test_a_wait_has_no_time_when_only_a_slow_reading_came(self):
         # Bug: a guess from one slow reading, over a second off, could put the wait before or after a local one wrongly.
         self.assertEqual(self._wait_since(40, [(13.7, 43, 15.3, None, 15.7)]), [None])
+
+    def test_a_wait_with_no_time_says_by_when_it_had_begun(self):
+        # Bug: the Board could not tell that an alert after a slow reading (it ended at 12.2) is newer than the wait in it.
+        # A wait with a known time has no such bound, which would hide the order of the two.
+        polls = [(10.2, -18, 12.05, None, 12.2), (20.2, -10, 20.3, -10, 20.4)]
+        self.assertEqual(self._wait_since(-18, polls, key='waitingBy'), [13, None])
 
     def test_remote_state_empty_tmux_has_no_host_error_but_refused_ssh_does(self):
         # tmux 3.6 lists no sessions, then list-panes fails on the running, empty server.
