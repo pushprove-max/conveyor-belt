@@ -448,6 +448,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
 - Select **Browser** to open the dock. On a wide screen, drag the divider to resize it. Select **Full size**
   to fill the pane or **Restore size** to return to the dock. **Back to the terminal** and **Hide the browser**
   both hide the dock. Hiding the dock or switching terminal tabs pauses the live view.
+  On a busy page, the dock shows each picture as soon as it is ready unless a newer picture is already on screen.
   The status bar shows connection problems and agent actions. It disappears when the browser is ready.
   A page error clears when the same tab opens a page successfully. The address changes at once.
   **Back** and **Forward** keep their previous state until the browser reads the page history.

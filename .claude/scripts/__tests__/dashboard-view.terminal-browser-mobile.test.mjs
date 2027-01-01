@@ -429,7 +429,7 @@ test('a mouse move names the browser tab of the picture on display, not of the t
     setup: (w) => {
       w.requestAnimationFrame = (fn) => frames.push(fn);
       Object.assign(w, { ArrayBuffer, TextDecoder }); // jsdom has no TextDecoder, and the frames are made in this realm.
-      w.createImageBitmap = () => new Promise((resolve) => { decodes.push(() => resolve({ width: 1280, height: 800 })); });
+      w.createImageBitmap = () => new Promise((resolve, reject) => decodes.push({ resolve, reject }));
     },
   });
   try {
@@ -442,7 +442,26 @@ test('a mouse move names the browser tab of the picture on display, not of the t
     const canvas = doc.querySelector(`.pane[data-session-id="${session.id}"] .browser-canvas`);
     const tabs = [{ targetId: 'T1', title: 'One' }, { targetId: 'T2', title: 'Two' }];
     const tabUpdate = (activeTargetId) => bws.receive(JSON.stringify({ type: 'tabs', tabs, activeTargetId }));
-    const decoded = async () => { decodes.shift()(); await settle(); };
+    const draws = [];
+    canvas.getContext = () => ({ drawImage: (bitmap) => draws.push(bitmap.id) });
+    const receive = (id, target) => {
+      bws.sent.length = 0;
+      bws.receive(makePacket(id, 1280, 800, target));
+      assert.equal(parsedSent(bws).some((m) => m.type === 'ack'), false, 'a pending decode holds its slot');
+      return { id, ...decodes.shift() };
+    };
+    const closed = [];
+    const decoded = async ({ id, resolve, reject }, outcome = 'paint') => {
+      const failed = outcome === 'failed';
+      bws.sent.length = 0;
+      if (failed) reject(new Error('invalid JPEG'));
+      else resolve({ id, close: () => closed.push(id) });
+      await settle();
+      assert.deepEqual(draws.splice(0), outcome === 'paint' ? [id] : [], `frame ${id} (${outcome})`);
+      assert.deepEqual(closed.splice(0), failed ? [] : [id]);
+      const acks = parsedSent(bws).filter((m) => m.type === 'ack').map((m) => m.count);
+      assert.deepEqual(acks, outcome === 'disposed' ? [] : [1]);
+    };
     const tabNamedByMove = () => {
       bws.sent.length = 0;
       frames.length = 0;
@@ -452,19 +471,38 @@ test('a mouse move names the browser tab of the picture on display, not of the t
     };
 
     tabUpdate('T1');
-    bws.receive(makePacket(1, 1280, 800, 'T1'));
-    await decoded();
+    await decoded(receive(1, 'T1'));
     doc.querySelector('.browser-tab[data-target-id="T2"]').click();
     assert.deepEqual(tabNamedByMove(), ['T1'], 'before the tab update');
     tabUpdate('T2');
-    bws.receive(makePacket(2, 1280, 800, 'T2'));
+    const a = receive(2, 'T2');
     assert.deepEqual(tabNamedByMove(), ['T1'], 'after the tab update, before the first picture is decoded');
-    await decoded();
+    const b = receive(3, 'T1');
+    await decoded(a);
     assert.deepEqual(tabNamedByMove(), ['T2'], 'after the first picture');
 
-    bws.receive(makePacket(3, 1280, 800, 'T1'));
-    await decoded();
+    const c = receive(4, 'T2');
+    await decoded(b);
     assert.deepEqual(tabNamedByMove(), ['T1'], 'after an agent changed the tab with no tab update');
+    await decoded(c);
+    assert.deepEqual(tabNamedByMove(), ['T2']);
+
+    const older = receive(5, 'T2');
+    await decoded(receive(6, 'T1'));
+    await decoded(older, 'skip');
+    assert.deepEqual(tabNamedByMove(), ['T1'], 'a late picture cannot change the target');
+
+    const valid = receive(7, 'T2');
+    await decoded(receive(8, 'T1'), 'failed');
+    await decoded(valid);
+    assert.deepEqual(tabNamedByMove(), ['T2'], 'a failed decode cannot suppress a valid picture');
+
+    const late = receive(9, 'T1');
+    doc.querySelector('#tab-list .gtab-close').click();
+    doc.getElementById('end-confirm').click();
+    await settle();
+    assert.equal(canvas.isConnected, false);
+    await decoded(late, 'disposed');
   } finally {
     page.close();
   }
