@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Open in Plan card of the /terminal Chat view: one Board plan address (CT_TERM.planLink) with the plan's details
 // from GET /api/plans. terminal-chat-md.js draws it for an address in a message, and terminal-chat-run.js for the line
-// that research-file --plan prints.
+// that research-file --plan prints. Also the → Plan button beside a Markdown file's link, which opens the dialog of
+// terminal-handoff.js.
 (() => {
   'use strict';
 
-  const { formatBytes } = window.DASH_TERM_CHAT_RUN;
-  const LIST_MS = 60000; // a project's plan list this old is read again
+  const { baseName, formatBytes } = window.DASH_TERM_CHAT_RUN;
+  const SPEC_RE = /\.(?:md|markdown)$/i; // as TERM_PLAN_SPEC_EXTS in dashboard_server_term_plan.py
+  const LIST_MS = 60000; // a project's plan list, or a file's size, this old is read again
   const PRINTED = /^\s*Open in Plan: (\S+)\s*$/; // as plan() in conveyor/pylib/foreman/lane_files.py prints it
-  const lists = new Map(); // repo -> {at, ask}
+  const reads = new Map(); // address -> {at, ask}
+  let sizeTurn = Promise.resolve(); // one size at a time: a read on the build host is an SSH connection
 
   function h(doc, tag, cls, text) {
     const el = doc.createElement(tag);
@@ -17,22 +20,38 @@
     return el;
   }
 
-  async function readPlans(repo) {
-    const res = await window.fetch(`/api/plans?repo=${encodeURIComponent(repo)}&includeTrash=1`, { cache: 'no-store' });
-    if (!res.ok) throw new Error(String(await res.text()).trim() || `the server answered ${res.status}`);
-    const list = await res.json();
-    if (!Array.isArray(list)) throw new Error('Invalid plan list');
-    return list;
+  // What take(answer) gives for the address url, from a read that started at since or later.
+  function readSince(url, since, take) {
+    const had = reads.get(url);
+    if (had && had.at >= since) return had.ask;
+    const ask = (async () => {
+      const res = await window.fetch(url, { cache: 'no-store' });
+      if (!res.ok) throw new Error(String(await res.text()).trim() || `the server answered ${res.status}`);
+      return take(res);
+    })();
+    const got = { at: Date.now(), ask };
+    reads.set(url, got);
+    ask.catch(() => { if (reads.get(url) === got) reads.delete(url); });
+    return ask;
   }
 
-  // The project's plans, from a read that started at since or later.
   function plansOf(repo, since) {
-    const had = lists.get(repo);
-    if (had && had.at >= since) return had.ask;
-    const got = { at: Date.now(), ask: readPlans(repo) };
-    lists.set(repo, got);
-    got.ask.catch(() => { if (lists.get(repo) === got) lists.delete(repo); });
-    return got.ask;
+    return readSince(`/api/plans?repo=${encodeURIComponent(repo)}&includeTrash=1`, since, async (res) => {
+      const list = await res.json();
+      if (!Array.isArray(list)) throw new Error('Invalid plan list');
+      return list;
+    });
+  }
+
+  // The Board has no read of a file's size alone, so this takes the file as its link does.
+  async function fillSize(el, url) {
+    if (!el.isConnected) return; // as in fillCard()
+    try {
+      el.textContent = formatBytes(await readSince(url, Date.now() - LIST_MS, async (res) => (await res.blob()).size));
+    } catch (e) {
+      el.textContent = 'Size not read';
+      el.title = e.message || String(e);
+    }
   }
 
   async function findPlan(link, drawnAt) {
@@ -102,5 +121,22 @@
     return [...links.values()].map((link) => buildPlanCard(doc, link));
   }
 
-  window.DASH_TERM_CHAT_PLAN = Object.freeze({ buildPlanCard, printedPlanCards });
+  // link, a file's link in Chat, with the file's size and the → Plan button beside it when the file is Markdown and
+  // opts.onSendToPlan is set.
+  function withPlanButton(doc, link, path, opts) {
+    if (typeof opts.onSendToPlan !== 'function' || !SPEC_RE.test(path)) return link;
+    const chip = h(doc, 'span', 'chat-spec');
+    const send = h(doc, 'button', 'chat-spec-plan', '→ Plan');
+    send.type = 'button';
+    send.title = `Send ${baseName(path)} to Plan`;
+    send.dataset.planPath = path;
+    send.addEventListener('click', () => opts.onSendToPlan(path, send));
+    const size = h(doc, 'span', 'chat-spec-size');
+    chip.append(link, size, send);
+    const url = window.CT_TERM.terminalFileUrl(opts.sessionId, path, null);
+    sizeTurn = sizeTurn.then(() => fillSize(size, url));
+    return chip;
+  }
+
+  window.DASH_TERM_CHAT_PLAN = Object.freeze({ buildPlanCard, printedPlanCards, withPlanButton });
 })();

@@ -617,6 +617,23 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   reason and still opens the plan. Select **Open in Plan →** on the card to open that plan on the Board in a new tab.
   The card shows for an address that starts with `/?repo=` and for a full address on this Board. An address on another
   site stays a normal link, and a relative address that is not complete stays text.
+- When you are an admin and the session still runs, a link to a `.md` or `.markdown` file in Chat shows the file's size
+  and a **→ Plan** button. If Chat cannot read the size, it shows **Size not read**, with the reason in its tooltip.
+  Select the button to open **Send spec to Plan**. The dialog shows the file's name, its size and its number of lines. It
+  writes nothing before you confirm, and it runs no model.
+  - Change the **Plan title** (1 to 80 characters) or the **Project** if necessary. The title comes from the spec.
+  - If an HTML mockup is beside the spec, a checkbox attaches it. You can attach one mockup. A mockup over the size limit
+    is off, and its row gives the reason.
+  - If an open plan came from this file, select **Create new plan** or **Sync to existing (`<id>`)**. Sync is the default.
+  - If the file changed after the plan read it, the dialog warns you that a sync makes saved drafts and reviews stale.
+    If the plan already has the same text, the dialog shows **Already in sync**. A sync does not change the plan's title
+    or its mockups.
+  - If the file changes while the dialog is open, the dialog saves nothing when you confirm. It shows the new state of the
+    file, and you confirm again.
+  - If you close the dialog before the plan is saved and then open it again for the same file, the dialog waits. It then
+    shows a card for the saved plan, so that you do not make a second plan.
+  - Select **Open in Plan →** or **Update & open Plan →** to save the plan and open it on the Board in a new tab. If the
+    browser blocks the tab, the dialog shows a card that opens the plan. Errors show in the dialog, which stays open.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
@@ -809,8 +826,8 @@ Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--them
 ### Composer pickers, Quick Commands, Session History and CLI handoff
 
 In `/terminal`, the Chat composer, session rail, and pane menus add cross-CLI authoring and recovery tools for local
-sessions. Remote `host-` sessions do not support `@`/`/` suggestions or **Continue in…** handoff; when selected, the
-UI disables handoff or displays the refusal text inline.
+sessions. Remote `host-` sessions do not support `@`/`/` suggestions or a handoff to another CLI; when selected, the UI
+displays the refusal text inline. **Continue in… → Plan page** works for local and remote sessions.
 
 - **@ Files and / Skills:** Type `@` or select **@ Files** to search tracked workspace files through
   `GET /api/terms/<id>/suggest?kind=file&q=`. Selecting a match inserts a backticked repo-relative path without
@@ -839,12 +856,19 @@ UI disables handoff or displays the refusal text inline.
   chip, timestamp, title, matching snippet, and the actions valid for that session: **Open live**, **Resume**
   (`POST /api/terms/history/<ref>/resume`), **Start fresh with context**, or **Copy prompt**. When a recorded folder
   no longer exists, **Resume** is omitted and the missing path is shown.
-- **Continue in…:** Open **Continue in…** from the Chat composer, the split pane menu (`⋯`), or **More ▾** to hand
+- **Continue in…:** Open **Continue in…** from the Chat composer, the split pane menu (`⋯`), or **More ▾**. At the top
+  of the dialog, select **Another CLI** or **Plan page**. **Another CLI** is the default. Use it to hand
   off an idle local session to another CLI (`claude`, `codex`, `opencode`, or `antigravity`). The dialog loads an
   editable context brief (`POST /api/terms/<id>/handoff` with `preview: true`) showing the project, git SHA, changed
   file count, and warnings (for example, when Research startup moves to a newer `main`). **Open in …** refuses while
   the source turn is running or when the Fast lane already has an active writer. After launch, the brief is staged in
   the target composer without pressing Enter; if staging fails, a notice explains why.
+- **Continue in… → Plan page:** An admin can make a plan from the session at $0.00, with no model run. In **Spec source**,
+  select a Markdown file that the Chat messages link, or **Extracted session summary brief**. The list shows the files of
+  the newest messages first, then adds the files of the older messages as it reads them. Change the **Plan title** or the
+  **Target project** if necessary. For a file, you can also attach an HTML mockup from the same folder. Select
+  **Open in Plan →** to make a new plan and open it on the Board in a new tab. To update a plan that you already have,
+  use the **→ Plan** button in Chat.
 
 ### Terminal browser
 

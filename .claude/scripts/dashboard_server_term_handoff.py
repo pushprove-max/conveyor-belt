@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_server.py: editable CLI handoff (POST /api/terms/<id>/handoff) extracting a deterministic
 # context packet, enforcing busy-pane and Fast-lane writer exclusivity, warning when Research startup moves to a
-# newer main, and launching the target lane with the brief staged in its composer (without Enter).
+# newer main, and launching the target lane with the brief staged in its composer (without Enter). A remote session has
+# only the preview, whose brief the Plan page of Continue in… sends; a launch from one is refused.
 import os
 import secrets
+import shlex
 import subprocess
 
 import dashboard_server_auth as _auth
@@ -16,6 +18,7 @@ import dashboard_server_term_grants as _term_grants
 import dashboard_server_term_history as _term_history
 import dashboard_server_term_host as _term_host
 import dashboard_server_term_lane as _term_lane
+import dashboard_server_term_plan as _term_plan
 import dashboard_server_term_upload as _term_upload
 
 HANDOFF_BODY_MAX = 64 * 1024
@@ -40,25 +43,53 @@ def _git_output(cwd, args):
         return None
 
 
+def _remote_git_outputs(session_id, cwd):
+    """The HEAD and the status lines of cwd on the build host, over one SSH call; each empty outside a repository."""
+    _, target, _, _ = _term_host._term_require_remote_host()
+    git = f'git -C {shlex.quote(cwd)}'
+    script = (f'export LC_ALL=C GIT_OPTIONAL_LOCKS=0; {git} rev-parse HEAD 2>/dev/null; printf "\\036"; '
+              f'{git} status --porcelain --untracked-files=normal 2>/dev/null | head -n {HANDOFF_MAX_CHANGED_FILES}')
+    run = _term_host._term_run_isolated_ssh(_term_host.term_ssh_argv(target, script, tty=False), _term_host.TERM_SSH_TIMEOUT,
+                                            'remote session git state')
+    _term_host._term_host_check_rc(run, session_id, target, 'could not read the git state of the remote session')
+    sha_out, sep, st_out = run.stdout.partition('\x1e')
+    if not sep:
+        raise _term_grants._term_refuse('unexpected remote git reply', 502, 'tmux-failed')
+    return sha_out, st_out
+
+
+def _remote_chat(session_id):
+    """The newest messages of a remote session; None for a session with no transcript, as _read_transcript_preview()."""
+    try:
+        return _term_host.term_host_capture_chat(session_id, tail=True)
+    except _auth.Refused as e:
+        if _term._term_refusal_reason(e) in ('no-transcript', 'chat-unsupported'):
+            return None
+        raise
+
+
 def _extract_handoff_packet(session_id, pane_meta, target_cli, target_lane):
     """Build deterministic context packet (originalTask, recentTurns, gitSha, changedFiles, warnings)."""
+    remote = _term_host.term_is_remote_session_id(session_id)
     repo = pane_meta.get('repo') or ''
     cwd = pane_meta.get('cwd') or ''
     git_sha = ''
     short_sha = ''
     changed_files = []
     warnings = []
-    if _term_history._valid_dir(cwd):
-        sha_out = _git_output(cwd, ['rev-parse', 'HEAD'])
+    if cwd and (remote or _term_history._valid_dir(cwd)):
+        if remote:
+            sha_out, st_out = _remote_git_outputs(session_id, cwd)
+        else:
+            sha_out = _git_output(cwd, ['rev-parse', 'HEAD'])
+            st_out = _git_output(cwd, ['status', '--porcelain', '--untracked-files=normal'])
         if sha_out:
             git_sha = sha_out.strip()
             short_sha = git_sha[:12]
-        st_out = _git_output(cwd, ['status', '--porcelain', '--untracked-files=normal'])
         if st_out:
             for line in st_out.splitlines()[:HANDOFF_MAX_CHANGED_FILES]:
                 if len(line) > 3 and not _base.CONTROL_CHAR.search(line[3:]):
                     changed_files.append(line.rstrip())
-    roots = _term_history._transcript_roots()
     chat_row = {
         'ref': session_id,
         'termSessionId': session_id,
@@ -69,7 +100,7 @@ def _extract_handoff_packet(session_id, pane_meta, target_cli, target_lane):
         'transcriptPath': pane_meta.get('transcriptPath'),
         'worktree': cwd,
     }
-    chat_res = _term_history._read_transcript_preview(chat_row, roots)
+    chat_res = _remote_chat(session_id) if remote else _term_history._read_transcript_preview(chat_row, _term_history._transcript_roots())
     original_task = ''
     recent_turns = []
     if chat_res:
@@ -83,7 +114,7 @@ def _extract_handoff_packet(session_id, pane_meta, target_cli, target_lane):
                 'role': ev['kind'],
                 'text': str(ev['text'])[:HANDOFF_TURN_MAX_CHARS],
             })
-    if target_lane == 'lane-research' and repo:
+    if target_lane == 'lane-research' and repo and not remote:  # no lane starts from a remote session
         _, checkouts = _term_lane._term_local_repo_checkouts()
         main_dir = dict(checkouts).get(repo)
         if main_dir:
@@ -201,17 +232,21 @@ def handle_handoff(handler, path):
     if effort and not model:
         handler._term_audit('term-handoff', user, result='refused', status=400, reason='bad-body', sessionId=session_id)
         return handler.reply(400, 'effort requires a selected model', {'Cache-Control': 'no-store'})
-    if _term_host.term_is_remote_session_id(session_id):
+    remote = _term_host.term_is_remote_session_id(session_id)
+    if remote and not preview:
         handler._term_audit('term-handoff', user, result='refused', status=400, reason='remote-unsupported', sessionId=session_id)
         return handler.reply(400, 'handoff is not supported for remote sessions', {'Cache-Control': 'no-store'})
     try:
         _, grant = handler._term_post_grant(store)
-        run = _term.term_tmux_run(
-            'display-message', '-p', '-t', f'={session_id}:', _chat_io.TERM_CHAT_MUTATE_PANE_FMT,
-            ';', 'display-message', '-p', '-t', f'={session_id}:', '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}',
-        )
-        _term._term_check_tmux_rc(run, session_id, 'could not inspect terminal session')
-        lines = (run.stdout or '').splitlines()
+        if remote:
+            lines = _term_plan._session_show(session_id, _chat_io.TERM_CHAT_MUTATE_PANE_FMT).splitlines()
+        else:
+            run = _term.term_tmux_run(
+                'display-message', '-p', '-t', f'={session_id}:', _chat_io.TERM_CHAT_MUTATE_PANE_FMT,
+                ';', 'display-message', '-p', '-t', f'={session_id}:', '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}',
+            )
+            _term._term_check_tmux_rc(run, session_id, 'could not inspect terminal session')
+            lines = (run.stdout or '').splitlines()
         pane_meta = _chat_io._parse_mutate_pane_meta(lines[0] if lines else '')
         if pane_meta is None:
             raise _term_grants._term_refuse(f'terminal session not found: {session_id}', 404, 'not-found')

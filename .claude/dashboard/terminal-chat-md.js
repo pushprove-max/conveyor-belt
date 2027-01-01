@@ -305,6 +305,10 @@
     return a;
   }
 
+  function withPlanButton(doc, link, path, opts) {
+    return window.DASH_TERM_CHAT_PLAN.withPlanButton(doc, link, path, opts);
+  }
+
   function planCard(doc, link, label) {
     // A label that repeats the address or the button says nothing about the plan.
     const named = label && !window.CT_TERM.planLink(label) && !/^open in plan\b/i.test(label.trim());
@@ -357,7 +361,7 @@
             kind: mkind,
           }));
         } else if (href) {
-          node.append(makeSafeLink(doc, href, m.text, true));
+          node.append(withPlanButton(doc, makeSafeLink(doc, href, m.text, true), m.filePath, opts));
         } else {
           node.append(m.text);
         }
@@ -421,7 +425,8 @@
               kind: mkind,
             }));
           } else if (href) {
-            node.append(makeSafeLink(doc, href, h(doc, 'code', 'chat-inline-code', codeText), true));
+            const a = makeSafeLink(doc, href, h(doc, 'code', 'chat-inline-code', codeText), true);
+            node.append(withPlanButton(doc, a, fm.filePath, opts));
           } else {
             node.append(h(doc, 'code', 'chat-inline-code', codeText));
           }
@@ -492,7 +497,7 @@
             } else if (href) {
               const a = makeSafeLink(doc, href, h(doc, 'span'), true);
               appendInline(doc, a.firstChild, label, innerOpts);
-              node.append(a);
+              node.append(withPlanButton(doc, a, filePath, opts));
             } else {
               appendInline(doc, node, label, opts);
               node.append(` (${target})`);
@@ -792,7 +797,8 @@
       }
       return el;
     };
-    const sigOf = (ev) => (DRAW ? DRAW.eventSigPart(ev) : String((ev && ev.id) || ''));
+    const planSig = opts.onSendToPlan ? '|plan' : ''; // a message drawn before the page knew the role is drawn again
+    const sigOf = (ev) => (DRAW ? DRAW.eventSigPart(ev) : String((ev && ev.id) || '')) + planSig;
     const flushRun = () => {
       if (!run.length) return;
       const runEl = renderToolGroup(doc, run, opts);
