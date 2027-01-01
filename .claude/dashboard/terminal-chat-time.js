@@ -146,7 +146,8 @@
       if (Number.isFinite(start) || elapsed) {
         const timeWrap = makeEl(doc, 'span', 'chat-step-time');
         if (Number.isFinite(start)) timeWrap.dataset.stepStartMs = String(start);
-        appendTimeWithDur(doc, timeWrap, ev.ts, elapsed, timeOpts);
+        if (ev.status === 'running') timeWrap.textContent = elapsed;
+        else appendTimeWithDur(doc, timeWrap, ev.ts, elapsed, timeOpts);
         meta.append(timeWrap);
       }
       return;

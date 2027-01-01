@@ -261,19 +261,27 @@
     return { label, added, removed, failed, stopped, durationSec, thoughts: counts.think, startTsMs: Number.isFinite(minTs) ? minTs : NaN };
   }
 
+  function isActiveStep(ev, opts) {
+    return ev.kind === 'tool' && (ev.status === 'running' ? !opts.sessionDead : ev.status === 'pending' && !opts.turnEnded);
+  }
+
   function renderStepEl(doc, ev, opts = {}) {
     const isThinking = ev.kind === 'thinking';
-    const isPending = !isThinking && ev.status === 'pending' && !opts.turnEnded;
+    const active = isActiveStep(ev, opts);
     const isError = !isThinking && (ev.status === 'error' || ev.isError);
     const isStopped = !isThinking && ev.status === 'stopped';
-    const details = h(doc, 'details', isPending ? 'chat-step is-now' : 'chat-step');
+    const details = h(doc, 'details', active ? 'chat-step is-now' : 'chat-step');
     if (ev.id) details.dataset.stepId = ev.id;
     if (opts.openKeys && ev.id && opts.openKeys.has(ev.id)) details.open = true;
 
     const summary = h(doc, 'summary', 'chat-step-sum');
-    const iconKind = isPending ? 'now' : (isThinking ? 'think' : stepKindOf(ev));
+    const iconKind = active ? 'now' : (isThinking ? 'think' : stepKindOf(ev));
     summary.append(svgIcon(doc, iconKind, 'chat-step-icon'));
     summary.append(h(doc, 'span', 'chat-step-label', stepLabel(ev)));
+    if (active && ev.status === 'running') {
+      details.classList.add('is-background');
+      summary.append(h(doc, 'span', 'chat-step-badge', 'Running in background'));
+    }
 
     const meta = h(doc, 'span', 'chat-step-meta');
     const stepImgs = !isThinking && Array.isArray(ev.images) && ev.images.length ? ev.images : null;
@@ -283,7 +291,7 @@
       meta.append(picSign);
     }
     const diff = isThinking ? null : extractTextDiff(ev);
-    if (isPending) {
+    if (active) {
       TIME.appendStepTime(doc, meta, ev, { isPending: true, isStatus: false, opts });
     } else if (isError) {
       const errLabel = Number.isInteger(ev.exitCode) ? `failed (exit code ${ev.exitCode})` : 'failed';
@@ -366,7 +374,7 @@
     const completed = [];
     const active = [];
     for (const ev of steps) {
-      if (ev.kind === 'tool' && ev.status === 'pending' && !opts.turnEnded) active.push(ev);
+      if (isActiveStep(ev, opts)) active.push(ev);
       else completed.push(ev);
     }
     if (completed.length) {
@@ -629,8 +637,12 @@
     return empty;
   }
 
+  function isSessionDead(session, entry) {
+    return Boolean((session && session.dead) || (entry && (entry.status === 'ended' || entry.status === 'exited')));
+  }
+
   function isTurnEnded(session, entry, agent) {
-    if ((session && session.dead) || (entry && (entry.status === 'ended' || entry.status === 'exited'))) return true;
+    if (isSessionDead(session, entry)) return true;
     return Boolean(agent && (agent.state === 'idle' || agent.state === 'done'));
   }
 
@@ -867,7 +879,7 @@
             const prevDone = prev.status === 'ok' || prev.status === 'error' || prev.status === 'stopped';
             const nextDone = ev.status === 'ok' || ev.status === 'error' || ev.status === 'stopped';
             let durationSec = Number.isFinite(ev.durationSec) && ev.durationSec >= 0 ? ev.durationSec : undefined;
-            const finishedNow = prev.status === 'pending' && nextDone;
+            const finishedNow = (prev.status === 'pending' || prev.status === 'running') && nextDone;
             if (durationSec === undefined && (finishedNow || (ev.bgUpdate && nextDone)) && prev.ts && ev.ts) {
               const t0 = Date.parse(prev.ts);
               const t1 = Date.parse(ev.ts);
@@ -936,6 +948,7 @@
   }
 
   window.DASH_TERM_CHAT_RUN = Object.freeze({
+    isSessionDead,
     isTurnEnded,
     bgCommandLine,
     formatLocalTimestamps: TIME.formatLocalTimestamps,

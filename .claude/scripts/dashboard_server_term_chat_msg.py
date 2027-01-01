@@ -20,6 +20,7 @@ from dashboard_server_term_chat_step import (
     _iso_sec,
     apply_bg_completion,
     insert_cut_bg_fallbacks,
+    is_bg_launch,
     parse_hook_feedback,
     parse_task_notification_info,
     record_step_command,
@@ -121,6 +122,8 @@ def _merge_images(target, images):
 
 def _merge_tool_event(events, by_id, call_id, *, ts=None, tool=None, tool_input=None, output=None,
                       is_error=False, status=None, ev_id=None, rev=None, images=None):
+    if status is None and not is_error and output is not None and is_bg_launch(output):
+        status = 'running'
     bid = ev_id or f'tool:{call_id}'
     if bid in by_id:
         ev = by_id[bid]

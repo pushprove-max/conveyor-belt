@@ -3455,6 +3455,33 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .chat-step.is-now > .chat-step-sum {
   color: var(--chrome-text);
 }
+.chat-step.is-background > .chat-step-sum {
+  padding: 6px 10px;
+  border: 1px solid var(--chrome-border);
+  background: var(--chrome-2);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.chat-step.is-background .chat-step-icon {
+  width: 12px;
+  height: 12px;
+}
+.chat-step.is-background .chat-step-label {
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chat-step-badge {
+  font: 11px/1.45 var(--mono);
+  color: var(--accent);
+  background: var(--info-bg);
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.chat-step.is-background .chat-step-meta {
+  font: 11.5px/1.45 var(--mono);
+  color: var(--chrome-muted);
+}
 /* The command that printed the plan of the card below it */
 .chat-step.is-plan {
   max-width: 830px;

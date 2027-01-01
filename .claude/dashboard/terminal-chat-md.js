@@ -830,8 +830,8 @@
       if (!run.length) return;
       const runEl = renderToolGroup(doc, run, opts);
       const rKey = `run:${(run[0] && run[0].id) || run.length}`;
-      const teSig = run.some((item) => item && item.kind === 'tool' && item.status === 'pending')
-        ? `|te:${opts.turnEnded ? 1 : 0}` : '';
+      const teSig = run.some((item) => item && item.kind === 'tool' && (item.status === 'pending' || item.status === 'running'))
+        ? `|te:${opts.turnEnded ? 1 : 0}:${opts.sessionDead ? 1 : 0}` : '';
       tagGroup(runEl, rKey, `${run.map(sigOf).join('||')}${teSig}`);
       frag.append(runEl);
       run = [];

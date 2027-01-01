@@ -33,6 +33,7 @@ from dashboard_server_term_chat_step import (
     extract_stopped_task_id,
     finalize_pending_steps,
     insert_cut_bg_fallbacks,
+    is_bg_launch,
     record_step_command,
     step_kind_and_label,
 )
@@ -170,6 +171,8 @@ def _normalize_opencode_row(msg_id, msg_type, msg_updated, ordinal, part_type, c
         out = state.get('output') if 'output' in state else data.get('output')
         if out is not None and not isinstance(out, str):
             out = json.dumps(out, ensure_ascii=False)
+        if not is_err and is_bg_launch(out):
+            norm_st = 'running'
         tin = state.get('input', data.get('input'))
         step_kind, label = step_kind_and_label(name, tin)
         imgs = extract_opencode_part_images(tag, msg_id, ordinal, part_type, data, max_bytes=max_media_bytes)

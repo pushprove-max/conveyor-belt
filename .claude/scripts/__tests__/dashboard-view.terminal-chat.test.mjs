@@ -4147,9 +4147,9 @@ test('temporary post-send working state ignores pre-send reports, yields to newe
 // Bug it catches (#4601): background command updates broke runs, failed/stopped steps lacked exit code
 // or stopped label, and Chat Find could hit hidden background successes instead of plain hook text.
 test('background updates keep one run, show failed/stopped exit codes, and merge incrementally', async () => {
-  const session = sessionRow({ id: 'ct-4601', repo: 'conveyor-belt', cli: 'antigravity', agentState: 'working', chatSupported: true });
+  const session = sessionRow({ id: 'ct-4601', repo: 'conveyor-belt', cli: 'antigravity', agentState: 'idle', chatSupported: true });
   const events1 = [
-    { id: 'tool:c1', kind: 'tool', rev: 2, callId: 'c1', tool: 'run_command', stepKind: 'run', label: 'make ok', status: 'ok', output: 'started in background', ts: '2026-12-30T10:00:00Z' },
+    { id: 'tool:c1', kind: 'tool', rev: 2, callId: 'c1', tool: 'run_command', stepKind: 'run', label: 'make ok', status: 'running', output: 'started in background', ts: '2026-12-30T10:00:00Z' },
     { id: 'tool:orphan-ok', kind: 'tool', rev: 3, callId: 'orphan-ok', tool: '', bgUpdate: true, status: 'ok', output: 'secret-hidden-ok', ts: '2026-12-30T10:00:02Z' },
     { id: 'tool:c2', kind: 'tool', rev: 2, callId: 'c2', tool: 'run_command', stepKind: 'run', label: 'make fail', status: 'error', isError: true, exitCode: 1, output: 'boom', ts: '2026-12-30T10:00:03Z' },
     { id: 'tool:c3', kind: 'tool', rev: 2, callId: 'c3', tool: 'run_command', stepKind: 'run', label: 'sleep 99', status: 'stopped', exitCode: 143, output: '', ts: '2026-12-30T10:00:04Z' },
@@ -4158,6 +4158,7 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
   ];
   const events2 = [
     { id: 'tool:c1', kind: 'tool', rev: 3, callId: 'c1', tool: '', bgUpdate: true, status: 'ok', exitCode: 0, output: 'all green', ts: '2026-12-30T10:00:10Z' },
+    { ...events1[0], id: 'tool:c4', callId: 'c4', label: 'make next' },
   ];
   let timers;
   const page = await bootTerminalPage({
@@ -4191,9 +4192,15 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
     const c2T = bgTFmt.format(new Date('2026-12-30T10:00:03Z'));
     const c3T = bgTFmt.format(new Date('2026-12-30T10:00:04Z'));
     const orphanDt = bgDtFmt.format(new Date('2026-12-30T10:00:05Z'));
-    const stepMetas = [...stream.querySelectorAll('.chat-step .chat-step-meta')].map((el) => el.textContent.trim());
-    assert.equal(stepMetas[1], `failed (exit code 1)${c2T}`);
-    assert.equal(stepMetas[2], `stopped (exit code 143)${c3T}`);
+    const stepMetas = [...stream.querySelectorAll('.chat-run-fold .chat-step-meta')].map((el) => el.textContent.trim());
+    assert.equal(stepMetas[0], `failed (exit code 1)${c2T}`);
+    assert.equal(stepMetas[1], `stopped (exit code 143)${c3T}`);
+    // An idle turn used to hide the background step before the result arrived.
+    const live = stream.querySelector('.chat-run > .chat-step.is-now');
+    assert.equal(live.querySelector('.chat-step-badge').textContent, 'Running in background');
+    assert.equal(live.querySelector('[data-step-start-ms]').textContent, '120m');
+    page.w.DASH_TERM_CHAT_RUN.updateActiveTimes(stream, page.w.Date.now() + 5000);
+    assert.equal(live.querySelector('.chat-step-time').textContent, '120m 5s');
     assert.ok(!stream.textContent.includes('secret-hidden-ok'));
     const metaFolds = [...stream.querySelectorAll('details.chat-meta-fold.chat-meta-quiet')];
     assert.equal(metaFolds.length, 2);
@@ -4202,12 +4209,20 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
     assert.equal(metaFolds[1].querySelector('summary').textContent, 'Conveyor: idle');
 
     // Incremental poll merges bgUpdate into c1 with output and total duration (10s).
-    timers.flush(1500);
+    timers.flush(5000);
     await settle();
     await settle();
-    const c1El = stream.querySelector('.chat-step[data-step-id="tool:c1"]');
+    const c1El = stream.querySelector('.chat-run-fold .chat-step[data-step-id="tool:c1"]');
     assert.equal(c1El.querySelector('pre.chat-tool-out').textContent, 'all green');
     assert.equal(c1El.querySelector('.chat-step-meta').textContent.trim(), `${c1T}\u00a0· 10s`);
+
+    // The exit banner used to leave the background spinner until the next poll.
+    page.sockets[0].open();
+    assert.ok(stream.querySelector('.is-now[data-step-id="tool:c4"]'));
+    page.sockets[0].receive(JSON.stringify({ type: 'exited', exitStatus: 0 }));
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Session exited/);
+    assert.ok(stream.querySelector('.chat-run-fold [data-step-id="tool:c4"]'));
+    assert.equal(stream.querySelector('.is-now'), null);
   } finally {
     page.close();
   }

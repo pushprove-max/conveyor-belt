@@ -90,6 +90,10 @@ def is_bg_running_stub(text):
     return bool(lines) and all(_BG_RUNNING_STUB_LINE_RE.match(ln) for ln in lines)
 
 
+def is_bg_launch(output):
+    return is_bg_running_stub(output) and bool(extract_bg_task_ids(None, output))
+
+
 _BG_FAIL_STATUSES = frozenset({'failed', 'error', 'errored', 'crashed'})
 
 
@@ -841,8 +845,8 @@ def parse_agy_generic(rec, text):
         if em:
             exit_code = int(em.group(1))
     is_error = rec_status == 'ERROR' or (type(exit_code) is int and exit_code != 0)
-    # RUNNING means a background command continues; its step ends here and SYSTEM_MESSAGE brings the result.
-    status = 'error' if is_error else 'ok'
+    # A later SYSTEM_MESSAGE brings the result of a running command.
+    status = 'error' if is_error else ('running' if rec_status == 'RUNNING' else 'ok')
     fallback_ts = _iso_ts(rec.get('created_at') or rec.get('timestamp') or rec.get('ts'))
     hdr_start = _iso_ts(created_hdr)
     hdr_end = _iso_ts(completed_hdr)
