@@ -195,8 +195,8 @@ t_planchaindraftnomock() {
   pc_setup
   pc_restore choices_picked
   d=$ST/plans/$PCID
-  PFID=$PCID pf_plain
-  cat "$T/$CASE/plain.md" > "$T/$CASE/plan.md" || fail "could not prepare the plain draft"
+  # Not saved with pf_plain: the draft gate refuses a plan with a decision that is not of the form of a decision.
+  pf_plain_text > "$T/$CASE/plan.md" || fail "could not prepare the plain draft"
   pc_answer "$PFB3N"
   loop plan draft "$PCID" || fail "plan draft failed without a mockup"
   pl_wait "$PCID" 'done'

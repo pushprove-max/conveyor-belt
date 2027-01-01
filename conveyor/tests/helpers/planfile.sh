@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of planfile.test.sh, the filing of a plan, and of its sibling plan tests (pf_setup, pf_setup_plain,
-# pf_bodies, pf_put, pf_batch_write, pf_batch_put, pf_batch, pf_plain, pf_round, pf_preflight_batches, pf_exit,
-# pf_nowrite, pf_journal): each file that uses them sources this file.
+# pf_bodies, pf_put, pf_batch_write, pf_batch_put, pf_batch, pf_plain_text, pf_plain, pf_round, pf_preflight_batches,
+# pf_exit, pf_nowrite, pf_journal): each file that uses them sources this file.
 # shellcheck disable=SC2034 # PFID and the PFB bodies are read by the case file that sources this file
 
 # <template name> <make function>: each case gets a fresh main and its own copy of the cached plan and case files.
@@ -127,10 +127,13 @@ pf_batch() {
   pf_batch_put "$@"
   pf_round '[]'
 }
-# The decision plain: the plan's items with no mockup named, for a batch with no mockup (pf_batch's filter
-# 'del(.mockup) | .plan = "plain"').
+# Prints the plan's items with no mockup named.
+pf_plain_text() {
+  printf '%s\n' '# Plan' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.'
+}
+# The decision plain: pf_plain_text, for a batch with no mockup (pf_batch's filter 'del(.mockup) | .plan = "plain"').
 pf_plain() {
-  printf '%s\n' '# Plan' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.' > "$T/$CASE/plain.md"
+  pf_plain_text > "$T/$CASE/plain.md"
   loop plan artifact "$PFID" decision plain "$T/$CASE/plain.md" > /dev/null || fail "the plain plan could not be stored"
 }
 # <findings json>: review round 1 of the plan, done, of its planRev and artifacts now (its key from the engine's own

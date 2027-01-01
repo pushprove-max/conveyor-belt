@@ -375,8 +375,10 @@ t_doctortermoff() {
     || fail "termdoctor ran checks or failed when terminal mode is off (exit $RC): $(cat "$T/$CASE/run.out")"
   out=$(cd "$S" && CONVEYOR_HOST_OS=Linux CONVEYOR_TERM_TMUX_BIN='' PATH=$notmux bash "$X" doctor 2>&1) \
     || fail "doctor failed without tmux when terminal mode is off: $out"
-  ! grep -qiE 'ok: standalone terminals default|conveyor-term|tmux-256color|^(ok|missing): tmux(,| )' <<<"$out" \
+  # The browser status stays with mode off, and its daemon note names conveyor-term, so match only the service's lines.
+  ! grep -qiE 'ok: standalone terminals default|^(ok|missing): the conveyor-term |tmux-256color|^(ok|missing): tmux(,| )' <<<"$out" \
     || fail "doctor ran terminal or tmux requirement checks when mode is off: $out"
+  grep -qE '^(ok|note|warning): terminal browser ' <<<"$out" || fail "doctor dropped the browser status when mode is off: $out"
 }
 
 # Issue 3700 (D2). Bug caught: when terminal mode is enabled (local or admin-mfa) in dashboard-term.json beside the
