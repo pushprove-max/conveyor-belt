@@ -27,6 +27,7 @@ if str(ROOT) not in sys.path:
 
 from fixture_dir import fixture_dir
 from term_browser_fake_cdp import FakeCDPServer as _BaseFakeCDPServer
+from term_browser_fake_cdp import FakeProc as _FakeProc
 
 from conveyor.browser import browserd, cdp, cli, launch
 
@@ -41,29 +42,6 @@ def _make_exec(path: Path) -> Path:
     path.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
     return path
-
-
-class _FakeProc:
-    def __init__(self, pid: int, stderr_lines: list[str], rc: int = 0) -> None:
-        self.pid = pid
-        self._rc = rc
-        self.alive = True
-        self.terminated = False
-        self.stderr = io.StringIO(''.join(line + '\n' for line in stderr_lines))
-
-    def poll(self):
-        return None if self.alive else self._rc
-
-    def terminate(self):
-        self.terminated = True
-        self.alive = False
-
-    def kill(self):
-        self.terminated = True
-        self.alive = False
-
-    def wait(self, timeout=None):
-        return self._rc
 
 
 def FakeCDPServer(uuid: str = 'uuid-1') -> _BaseFakeCDPServer:
@@ -782,6 +760,15 @@ class ActionsCLIScreencastTest(unittest.TestCase):
             self.assertEqual(fake.screencast_stopped_sids, ['S-T1', 'S-T2'])
 
         h.call_async(_run())
+
+    def test_viewer_click_keys_and_drag_do_not_wait_behind_mouse_moves(self):
+        # Bug (#4820): the viewer loop waited for Chromium's answer to each move, so a click after 120 moves
+        # of 60 ms each arrived about 7 s late, with every later key behind it.
+        from term_browser_fake_cdp import verify_viewer_input_order
+
+        h = _DaemonHarness(self)
+        port = h.call_async(h.daemon.reserve('ct-input', 'input-repo'))['port']
+        h.call_async(verify_viewer_input_order(self, cdp, port, h.fakes))
 
     def test_endpoint_reservation_lifecycle_and_no_binary_creation(self):
         # Bug (#4665): endpoint reservation launched Chromium or failed when no browser binary existed,

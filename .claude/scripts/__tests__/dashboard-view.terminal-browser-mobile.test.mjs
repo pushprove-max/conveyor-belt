@@ -351,6 +351,64 @@ test('E1 touch pointer events do not double-fire mouse events on canvas', async 
   }
 });
 
+test('mouse moves are sent once per animation frame and before a press or release', async () => {
+  // Bug (#4820): every pointermove was sent, far faster than Chromium answers, so later clicks arrived late.
+  const session = makeSession();
+  const frames = [];
+  const page = await bootTerminalPage({
+    fetchHandler: makeFetch([session]),
+    setup: (w) => { w.requestAnimationFrame = (fn) => frames.push(fn); },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector(`.sitem[data-session-id="${session.id}"]`).click();
+    await settle();
+    await settle();
+    const bws = findBrowserWs(sockets);
+    bws.open();
+    const canvas = doc.querySelector(`.pane[data-session-id="${session.id}"] .browser-canvas`);
+    bws.sent.length = 0;
+    frames.length = 0;
+    const fire = (type, clientX, buttons) => {
+      canvas.dispatchEvent(Object.assign(new w.Event(type, { cancelable: true }), {
+        pointerType: 'mouse', clientX, clientY: 10, button: 0, buttons,
+      }));
+    };
+    const sent = () => parsedSent(bws).filter((m) => m.type === 'mouse').map((m) => [m.event, m.x, m.buttons]);
+
+    for (const x of [1, 2, 3]) fire('pointermove', x, 0);
+    assert.deepEqual(sent(), []);
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.deepEqual(sent(), [['move', 3, 0]]);
+
+    fire('pointermove', 4, 0);
+    fire('pointerdown', 5, 1);
+    fire('pointermove', 6, 1);
+    fire('pointermove', 7, 1);
+    fire('pointerup', 8, 0);
+    frames.shift()(); // The frame asked for before the press finds no older move to send.
+    assert.deepEqual(sent().slice(1), [
+      ['move', 4, 0], ['down', 5, undefined], ['move', 7, 1], ['up', 8, undefined],
+    ]);
+
+    // A move that waits when the browser tab changes, by the user or by an agent, never reaches the new tab.
+    const tabs = [{ targetId: 'T1', title: 'One' }, { targetId: 'T2', title: 'Two' }];
+    bws.receive(JSON.stringify({ type: 'tabs', tabs, activeTargetId: 'T1' }));
+    bws.sent.length = 0;
+    fire('pointermove', 9, 0);
+    doc.querySelector('.browser-tab[data-target-id="T2"]').click();
+    frames.shift()();
+    assert.deepEqual(parsedSent(bws).map((m) => m.action || m.event), ['switchTab']);
+    fire('pointermove', 10, 0);
+    bws.receive(JSON.stringify({ type: 'tabs', tabs, activeTargetId: 'T2' }));
+    frames.shift()();
+    assert.deepEqual(sent(), []);
+  } finally {
+    page.close();
+  }
+});
+
 test('E2 loopback browserUrl connects viewer WS without showing agent chip or badge', async () => {
   // Bug (E2, #4668): @conveyor_browser holds the internal loopback CDP endpoint; passing it to
   // showAgentChip and setBadge showed a false "Agent opened 127.0.0.1:<port>" chip before navigation.

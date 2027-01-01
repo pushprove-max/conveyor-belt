@@ -292,9 +292,19 @@
       typeof b.canvas.getBoundingClientRect === 'function' ? b.canvas.getBoundingClientRect() : null,
       b.renderer ? b.renderer.getMeta() : null,
     );
+    // At most one move for each animation frame, the newest; a press or release sends it first.
+    // It waits on `b`, so that a change of the browser tab can drop it (terminal-browser.js).
+    let moveFrame = null;
+    const sendWaitingMove = () => {
+      if (!b.waitingMove) return;
+      const move = b.waitingMove;
+      b.waitingMove = null;
+      send(move);
+    };
 
     b.canvas.addEventListener('pointerdown', (ev) => {
       if (b.annotating || ev.pointerType === 'touch') return;
+      sendWaitingMove();
       markActive();
       if (window.DASH_FOCUS && typeof window.DASH_FOCUS.focusQuiet === 'function') window.DASH_FOCUS.focusQuiet(b.canvas);
       const pt = coords(ev);
@@ -307,10 +317,19 @@
     b.canvas.addEventListener('pointermove', (ev) => {
       if (b.annotating || ev.pointerType === 'touch') return;
       const pt = coords(ev);
-      send({ type: 'mouse', event: 'move', x: pt.x, y: pt.y, modifiers: keyModifiers(ev, isMac) });
+      b.waitingMove = {
+        type: 'mouse', event: 'move', x: pt.x, y: pt.y,
+        buttons: ev.buttons || 0, modifiers: keyModifiers(ev, isMac),
+      };
+      if (moveFrame !== null) return;
+      moveFrame = window.requestAnimationFrame(() => {
+        moveFrame = null;
+        sendWaitingMove();
+      });
     });
     b.canvas.addEventListener('pointerup', (ev) => {
       if (b.annotating || ev.pointerType === 'touch') return;
+      sendWaitingMove();
       const pt = coords(ev);
       send({
         type: 'mouse', event: 'up', x: pt.x, y: pt.y,

@@ -4,10 +4,35 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import json
+import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
+
+
+class FakeProc:
+    def __init__(self, pid: int, stderr_lines: list[str], rc: int = 0) -> None:
+        self.pid = pid
+        self._rc = rc
+        self.alive = True
+        self.terminated = False
+        self.stderr = io.StringIO(''.join(line + '\n' for line in stderr_lines))
+
+    def poll(self):
+        return None if self.alive else self._rc
+
+    def terminate(self):
+        self.terminated = True
+        self.alive = False
+
+    def kill(self):
+        self.terminated = True
+        self.alive = False
+
+    def wait(self, timeout=None):
+        return self._rc
 
 
 class FakeCDPServer:
@@ -485,6 +510,115 @@ def verify_viewer_cdp_hooks(test, cb_cdp, cb_slots, cb_viewer):
         test.assertIn(('Page.setInterceptFileChooserDialog', {'enabled': True}, 's4'), rec.cdp.calls)
 
     asyncio.run(_run())
+
+
+async def verify_viewer_input_order(test: Any, cdp_mod: Any, port: int, fakes: list[FakeCDPServer]) -> None:
+    """Drive a real viewer socket while the fake answers each move and wheel step after 60 ms (#4820)."""
+    ws = await cdp_mod.AsyncWebSocket.connect(
+        f'ws://127.0.0.1:{port}/cb/v1/viewer',
+        extra_headers={'X-Conveyor-Browser': '1'},
+    )
+
+    async def _mouse(event: str, x: int, **extra: Any) -> None:
+        await ws.send_text(json.dumps({'type': 'mouse', 'event': event, 'x': x, 'y': 5, **extra}))
+
+    async def _key(key: str) -> None:
+        await ws.send_text(json.dumps({'type': 'key', 'event': 'down', 'key': key, 'text': key}))
+
+    inputs: list[dict] = []
+    pressed, finished = asyncio.Event(), asyncio.Event()
+    answers: set[asyncio.Task[None]] = set()
+    in_progress = {'mouseMoved': 0, 'mouseWheel': 0}
+    most = dict(in_progress)
+
+    try:
+        await ws.send_text(json.dumps({'type': 'stream', 'active': True}))
+        while True:
+            op, data = await asyncio.wait_for(ws.recv(), timeout=5.0)
+            if op == cdp_mod.OP_TEXT and json.loads(data).get('streaming'):
+                break
+        fake = fakes[0]
+        fake.location_bid = 101  # A plain button: a press on the default <select> opens the native picker.
+        answer = fake._dispatch
+
+        async def _answer_late(fake_ws: Any, msg: dict, kind: str) -> None:
+            await asyncio.sleep(0.06)  # Chromium's measured answer time, not a poll.
+            in_progress[kind] -= 1
+            await answer(fake_ws, msg)
+
+        async def _slow_dispatch(fake_ws: Any, msg: dict) -> None:
+            params = msg.get('params') or {}
+            if str(msg.get('method')).startswith('Input.'):
+                inputs.append(params)
+                kind = params['type']
+                if kind == 'mousePressed':
+                    pressed.set()
+                if params.get('key') == 'z':
+                    finished.set()
+                if kind in in_progress:
+                    # Answer in a task, so that a second move sent before this answer is seen as it arrives.
+                    in_progress[kind] += 1
+                    most[kind] = max(most[kind], in_progress[kind])
+                    task = asyncio.create_task(_answer_late(fake_ws, msg, kind))
+                    answers.add(task)
+                    task.add_done_callback(answers.discard)
+                    return
+            await answer(fake_ws, msg)
+
+        fake._dispatch = _slow_dispatch
+        for x in range(120):
+            await _mouse('move', x)
+        sent_at = time.monotonic()
+        await _mouse('down', 500, button='left')
+        await asyncio.wait_for(pressed.wait(), timeout=9.0)
+        test.assertLess(time.monotonic() - sent_at, 0.5)
+
+        await _mouse('up', 500, button='left')
+        for key in 'abc':
+            await _key(key)
+        await _mouse('down', 600, button='left')
+        for x in range(601, 611):
+            await _mouse('move', x, buttons=1)
+        await _mouse('up', 611, button='left')
+        for _ in range(50):
+            await _mouse('wheel', 620, deltaY=10)
+        for _ in range(3):
+            await _mouse('wheel', 20, deltaY=10)  # Another scroll area.
+        await _key('y')
+        for i in range(40):
+            await _mouse('wheel', 620, deltaY=1, modifiers=(i % 2) * 2)  # No two in a row can be added.
+        await _key('z')
+        await asyncio.wait_for(finished.wait(), timeout=9.0)
+        if answers:
+            await asyncio.wait(answers)
+    finally:
+        await ws.close()
+
+    # A press, a release or a wheel step of another kind never starts a second one before the answer.
+    test.assertEqual(most, {'mouseMoved': 1, 'mouseWheel': 1})
+    kinds = [p['type'] for p in inputs]
+    click = kinds.index('mousePressed')
+    test.assertEqual(set(kinds[:click]), {'mouseMoved'})
+    # The click lands at its own position with no older move after it, then the keys in order.
+    test.assertEqual(
+        [(p['type'], p.get('x', p.get('key'))) for p in inputs[click:click + 6]],
+        [('mousePressed', 500), ('mouseReleased', 500), ('keyDown', 'a'), ('keyDown', 'b'),
+         ('keyDown', 'c'), ('mousePressed', 600)],
+    )
+    release = kinds.index('mouseReleased', click + 2)
+    held = inputs[click + 6:release]
+    test.assertEqual({(p['type'], p.get('button'), p.get('buttons')) for p in held}, {('mouseMoved', 'left', 1)})
+    test.assertEqual((held[-1]['x'], inputs[release]['x']), (610, 611))
+    # Waiting wheel steps are added together: each area gets its whole distance in few steps, before the later key.
+    later = next(i for i, p in enumerate(inputs) if p.get('key') == 'y')
+    wheel = inputs[release + 1:later]
+    test.assertEqual({p['type'] for p in wheel}, {'mouseWheel'})
+    test.assertEqual([sum(p['deltaY'] for p in wheel if p['x'] == x) for x in (620, 20)], [500, 30])
+    test.assertLess(len(wheel), 10)
+    # Steps that cannot be added do not build a queue that the key waits for; the newest step is still sent.
+    backlog = inputs[later + 1:-1]
+    test.assertLess(len(backlog), 10)
+    test.assertEqual(backlog[-1]['modifiers'], 2)
 
 
 def verify_http11_keepalive_proxy(test: Any, browserd_mod: Any, cli_mod: Any) -> None:

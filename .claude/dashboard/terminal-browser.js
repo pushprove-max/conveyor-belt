@@ -108,6 +108,7 @@
 
     function send(b, payload) {
       if (!b || !b.ws || b.ws.readyState !== 1) return false;
+      if (payload.type === 'nav') b.waitingMove = null; // Its place is on the page or tab that this leaves.
       try {
         b.ws.send(JSON.stringify(payload));
         return true;
@@ -313,7 +314,9 @@
         }
       } else if (msg.type === 'tabs') {
         b.tabs = Array.isArray(msg.tabs) ? msg.tabs : [];
+        const oldTargetId = b.activeTargetId;
         b.activeTargetId = msg.activeTargetId || (b.tabs[0] && b.tabs[0].targetId) || null;
+        if (b.activeTargetId !== oldTargetId) b.waitingMove = null; // An agent or a popup changed the tab.
         renderTabs(entry);
         flushPendingOpenUrl(b);
       } else if (msg.type === 'agentAction') {
@@ -752,7 +755,7 @@
         profileLabel: 'Profile 1', connectSeq: 0, snapSeq: 0, snapWaiters: new Map(),
         reconnectTimer: null, reconnectAttempts: 0, lastCloseCode: null,
         annotating: false, annotTool: 'box', annotColor: '#ff5c5c', annotItems: [], annotDraft: null, annotPinSeq: 0,
-        renderer: null,
+        renderer: null, waitingMove: null,
       };
       b.renderer = inputApi ? inputApi.createBrowserRenderer(canvas, cursorEl, rippleEl, (n) => send(b, { type: 'ack', count: n })) : null;
       if (inputApi) inputApi.bindBrowserInput(b, (p) => send(b, p), markActivity);

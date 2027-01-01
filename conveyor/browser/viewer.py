@@ -14,6 +14,8 @@ else:
     import cdp as _cdp
     import launch as _launch
 
+# A command that fails with one of these is reported to the viewer and its loop goes on.
+_COMMAND_ERRORS = (_cdp.CDPError, ValueError, KeyError, TypeError, OSError, TimeoutError)
 _MOUSE_EVENTS = {
     'move': 'mouseMoved',
     'down': 'mousePressed',
@@ -415,7 +417,77 @@ def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) 
         state['hook_entries'].append((ev_name, wrapper))
 
 
-async def _handle_mouse(ws: _cdp.AsyncWebSocket, rec: Any, msg: dict[str, Any]) -> None:
+# Waiting wheel steps at different places that a click or key still waits for, at about 60 ms each.
+_BACKLOG_MAX = 3
+
+
+class _PointerLane:
+    """Sends mouse moves, or wheel steps, without holding the viewer's loop: never more than one in progress."""
+
+    def __init__(self, ws: _cdp.AsyncWebSocket) -> None:
+        self._ws = ws
+        self._waiting: list[tuple[Any, str, dict[str, Any]]] = []
+        self._task: asyncio.Task[None] | None = None
+
+    def put(self, cdp: Any, sid: str, params: dict[str, Any]) -> None:
+        """Replace the waiting move with this newer one, or add this wheel step to the last waiting step."""
+        if params['type'] == 'mouseMoved':
+            self._waiting.clear()
+        elif self._waiting:
+            old_cdp, old_sid, old = self._waiting[-1]
+            # Another tab, place or modifier (Ctrl+wheel zooms) is a different action: that step waits on its own.
+            if old_cdp is cdp and old_sid == sid and all(old[k] == params[k] for k in ('x', 'y', 'modifiers')):
+                params['deltaX'] += old['deltaX']
+                params['deltaY'] += old['deltaY']
+                self._waiting.pop()
+        self._waiting.append((cdp, sid, params))
+        if self._task is None:
+            self._start_next()
+
+    def _start_next(self) -> None:
+        self._task = None
+        if self._waiting:
+            self._task = asyncio.get_running_loop().create_task(self._deliver(*self._waiting.pop(0)))
+
+    def drop_hover(self) -> None:
+        """Drop a waiting move that is not part of a drag."""
+        self._waiting = [item for item in self._waiting if item[2].get('buttons')]
+
+    async def write_waiting(self) -> None:
+        """Return when no move waits and the last one is written to Chromium; its answer can still be due."""
+        while self._waiting and self._task is not None:
+            await asyncio.wait({self._task})
+        # One turn of the event loop lets a task that was just made write its move.
+        await asyncio.sleep(0)
+
+    async def finish(self) -> None:
+        """Wait for Chromium's answers. Of a long backlog at different places, only the newest steps are sent."""
+        del self._waiting[:-_BACKLOG_MAX]
+        while self._task is not None:
+            await asyncio.wait({self._task})
+
+    def cancel(self) -> None:
+        self._waiting.clear()
+        if self._task is not None:
+            self._task.cancel()
+
+    async def _deliver(self, cdp: Any, sid: str, params: dict[str, Any]) -> None:
+        try:
+            await cdp.send('Input.dispatchMouseEvent', params, session_id=sid)
+        except _COMMAND_ERRORS as exc:
+            await _safe_send(self._ws, {'type': 'error', 'message': str(exc)})
+        finally:
+            self._start_next()
+
+
+def _pointer_lane(ws: _cdp.AsyncWebSocket, state: dict[str, Any], ev: str) -> _PointerLane:
+    lanes = state.setdefault('pointer_lanes', {})
+    if ev not in lanes:
+        lanes[ev] = _PointerLane(ws)
+    return lanes[ev]
+
+
+async def _handle_mouse(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any], msg: dict[str, Any]) -> None:
     if rec.cdp is None or rec.ctrl is None or not rec.cdp.connected:
         return
     ev = _MOUSE_EVENTS.get(str(msg.get('event') or ''))
@@ -423,6 +495,13 @@ async def _handle_mouse(ws: _cdp.AsyncWebSocket, rec: Any, msg: dict[str, Any]) 
         return
     x = float(msg.get('x') or 0)
     y = float(msg.get('y') or 0)
+    if ev in ('mousePressed', 'mouseReleased'):
+        moves = _pointer_lane(ws, state, 'mouseMoved')
+        if ev == 'mousePressed':
+            moves.drop_hover()
+        await moves.write_waiting()
+        # The hit test and the press must see the scrolled page.
+        await _pointer_lane(ws, state, 'mouseWheel').finish()
     st, sid = await rec.cdp.ensure_session()
     if ev == 'mousePressed':
         native = await rec.ctrl.hit_test_native_input(sid, x, y)
@@ -436,6 +515,14 @@ async def _handle_mouse(ws: _cdp.AsyncWebSocket, rec: Any, msg: dict[str, Any]) 
     elif ev == 'mouseWheel':
         params['deltaX'] = float(msg.get('deltaX') or 0)
         params['deltaY'] = float(msg.get('deltaY') or 0)
+    else:
+        held = int(msg.get('buttons') or 0) & 7
+        if held:
+            params['buttons'] = held
+            params['button'] = 'left' if held & 1 else ('right' if held & 2 else 'middle')
+    if ev in ('mouseMoved', 'mouseWheel'):
+        _pointer_lane(ws, state, ev).put(rec.cdp, sid, params)
+        return
     await rec.cdp.send('Input.dispatchMouseEvent', params, session_id=sid)
 
 
@@ -497,6 +584,13 @@ async def _handle_command(
     msg: dict[str, Any],
 ) -> None:
     mtype = str(msg.get('type') or '')
+    if mtype in ('key', 'insertText'):
+        # A scroll step must not land after a later key such as End.
+        await _pointer_lane(ws, state, 'mouseWheel').finish()
+    elif mtype in ('nav', 'snap', 'clear', 'close'):
+        # These can end the tab, whose Chromium session then never answers, or show the scrolled page.
+        for lane in list(state.get('pointer_lanes', {}).values()):
+            await lane.finish()
     if mtype == 'ping':
         await _safe_send(ws, {'type': 'pong'})
         return
@@ -526,7 +620,7 @@ async def _handle_command(
         await _handle_viewport(ws, rec, msg)
         return
     if mtype == 'mouse':
-        await _handle_mouse(ws, rec, msg)
+        await _handle_mouse(ws, rec, state, msg)
         return
     if mtype == 'key':
         await _handle_key(rec, msg)
@@ -716,7 +810,7 @@ async def handle_viewer_ws(
                 if isinstance(msg, dict):
                     try:
                         await _handle_command(client_ws, daemon, rec, state, msg)
-                    except (_cdp.CDPError, ValueError, KeyError, TypeError, OSError, TimeoutError) as exc:
+                    except _COMMAND_ERRORS as exc:
                         await _safe_send(client_ws, {'type': 'error', 'message': str(exc)})
             elif op == _cdp.OP_BINARY and data:
                 viewer = state.get('viewer')
@@ -731,6 +825,8 @@ async def handle_viewer_ws(
         if not listeners:
             await _disable_file_chooser_all(rec, state)
         await _disable_fetch_if_active(rec, state)
+        for lane in state.get('pointer_lanes', {}).values():
+            lane.cancel()
         for t in list(state['tasks']):
             t.cancel()
         await _stop_stream(rec, state)
