@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # What the Foreman writes on this record's blocked cards, on the machine that prints its snapshot (snapprint,
 # commands/snapshot.sh), so /pulse and the Board show it wherever the Foreman runs. The Foreman runs each by its ask
-# (foreman/lib.sh), from its own machine: `foreman.sh note` (foreman/note.sh) the first three, its Conveyor watcher
+# (foreman/lib.sh), from its own machine: `foreman.sh note` (foreman/note.sh) the first four, its Conveyor watcher
 # (watch-conveyor.sh renewnotes) the last one at each poll, while the terminal or Claude session holds the role.
 #   conveyor.sh foreman note <session> <card> --does | --ask <text>: a note (NOTES, lib/foremanfirst.sh). --does ends the
 #     Foreman's open question on the card too, as the Foreman acts on it.
@@ -10,6 +10,8 @@
 #     blocked-<card>. Refused, naming who answered and when, while an answer waits for its step (exit 3).
 #   conveyor.sh foreman note <session> <card> --answer <text> --question <text>: the owner's answer from the Foreman's own
 #     picker, with its ruling id, and the question it answers, which must be the card's. When the question is answered already, by the Board, say, it changes nothing and says so (exit 3).
+#   conveyor.sh foreman note <session> <card> --asks: prints open while the engine keeps the steps of the Foreman's
+#     question on the card, else ended, so note.py knows when another card's question can have the same text.
 #   conveyor.sh foreman note <session> renew: the Foreman runs (FOREMANLIVE), and its notes stand. Prints each answer of
 #     the owner's that waits for the Foreman, a JSON object {card, at, question, answer} a line.
 # snapprint shows the notes only while renewed is at most NOTELEASE seconds old: once the session is gone, nothing renews
@@ -26,10 +28,11 @@
 . "$HERE/lib/foremanfirst.sh" || exit 1
 sid=${1:-} card=${2:-} kind=${3:-} opts=''
 { [[ $sid =~ ^[A-Za-z0-9-]+$ ]] && { { [ "$card" = renew ] && [ $# = 2 ]; } \
+    || { [[ $card =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+$ ]] && [ "$kind" = --asks ] && [ $# = 3 ]; } \
     || { [[ $card =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+$ ]] && [ -n "${4:-}" ] \
       && { { [[ $kind =~ ^--(does|ask)$ ]] && [ $# = 4 ]; } || { [ "$kind" = --ask ] && [ $# = 6 ] && [ "$5 $6" = '--options -' ]; } \
         || { [ "$kind" = --answer ] && [ $# = 6 ] && [ "$5" = --question ] && [ -n "$6" ]; }; }; }; }; } \
-  || { echo "usage: conveyor.sh foreman note <session> <card> --does | --ask <text> | conveyor.sh foreman note <session> <card> --answer <text> --question <text> | conveyor.sh foreman note <session> <card> --ask <question> --options - | conveyor.sh foreman note <session> renew" >&2; exit 2; }
+  || { echo "usage: conveyor.sh foreman note <session> <card> --does | --ask <text> | conveyor.sh foreman note <session> <card> --answer <text> --question <text> | conveyor.sh foreman note <session> <card> --ask <question> --options - | conveyor.sh foreman note <session> <card> --asks | conveyor.sh foreman note <session> renew" >&2; exit 2; }
 text=${4:-} asks=${6:-}
 if [ "${5:-}" = --options ]; then
   opts=$(jq -ce 'select((.does | type) == "string" and (.wrong | type) == "string" and (.answers | type) == "array")') \
@@ -71,6 +74,10 @@ noteanswer() {
 noteput() {
   local s='' t='' kept='' live='' on f
   [ "$kind" != --answer ] || { noteanswer; return; }
+  if [ "$kind" = --asks ]; then
+    if [ -e "$ASKED/blocked-$card.ask.json" ]; then echo open; else echo ended; fi
+    return
+  fi
   printf '%s %s\n' "$sid" "$EPOCHSECONDS" > "$FOREMANLIVE.$$" && mv -f "$FOREMANLIVE.$$" "$FOREMANLIVE" || { rm -f "$FOREMANLIVE.$$"; return 1; }
   { { read -r s t; IFS= read -r kept; } < "$NOTES"; } 2>/dev/null
   [ -n "$s" ] && [ "$s" = "$sid" ] && [[ $t =~ ^[0-9]+$ ]] && [ $((EPOCHSECONDS - t)) -le "$NOTELEASE" ] && live=1

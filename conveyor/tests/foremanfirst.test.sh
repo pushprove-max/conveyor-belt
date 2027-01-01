@@ -106,7 +106,7 @@ t_foremanpicker() {
   # shellcheck disable=SC2016 # expanded by the ask
   out=$(export CONVEYOR_FOREMAN_ASK='printf "%s %s\n" "$CONVEYOR_REPO" "$CONVEYOR_CMD" >> "'"$T/$CASE/asks"'"; echo "conveyor: the question is answered already: \"Stop\", by the owner on the Board at 2026-11-01"; exit 3'
     ffhook ruling-log.sh PostToolUse "$q" 'Try the old table') || fail "the hook failed: $out"
-  [[ $(cat "$T/$CASE/asks") =~ ^'other foreman note s1 c20261101T000000-other-9 --answer Try the old table (r-'[0-9a-f-]+') --question '"$q"$ ]] \
+  [[ $(cat "$T/$CASE/asks") =~ ^'other foreman note s1 c20261101T000000-other-9 --answer Try the old table (may be typed, r-'[0-9a-f-]+') --question '"$q"$ ]] \
     || fail "the picker's answer did not go to the card's own record once: $(cat "$T/$CASE/asks"); $out"
   [[ $(jq -r .hookSpecificOutput.additionalContext <<<"$out") == *'"Stop", by the owner on the Board at 2026-11-01'* ]] || fail "the Foreman is not told who answered first and when: $out"
   # Bug: of two questions with one text, both open since an older version, the picker of either answered the later one.
@@ -116,16 +116,33 @@ t_foremanpicker() {
   out=$(export CONVEYOR_FOREMAN_ASK='echo "$CONVEYOR_CMD" >> "'"$T/$CASE/asks"'"'; ffhook ruling-log.sh PostToolUse "What now for $FFC?" 'Stop (Recommended)') || fail "the hook failed: $out"
   [ ! -s "$T/$CASE/asks" ] && [ "$(ffrow "$FFC" | jq -c '[.question, .answer]')" = "[\"What now for $FFC?\",null]" ] || fail "an answer to a text of two cards went to one of them: $(ffrow "$FFC"); $(cat "$T/$CASE/asks")"
   [[ $out == *'went to none of them'* ]] || fail "the Foreman is not told that the answer went to no card: $out"
+  # Bug: once another session took the role and posted one of the two again in other words, the old picker's answer went to the other card.
+  jq '.["c20261101T000000-other-9"].question = "Which table for the other card?"' "$fd/cards-asked.json" > "$fd/one" && mv "$fd/one" "$fd/cards-asked.json" && echo s2 > "$fd/session"
+  # shellcheck disable=SC2016 # expanded by the ask
+  out=$(export CONVEYOR_FOREMAN_ASK='echo "$CONVEYOR_CMD" >> "'"$T/$CASE/asks"'"'; ffhook ruling-log.sh PostToolUse "What now for $FFC?" 'Stop (Recommended)') || fail "the hook failed: $out"
+  [ ! -s "$T/$CASE/asks" ] && [ "$(ffrow "$FFC" | jq .answer)" = null ] || fail "the old picker's answer went to the other card: $(ffrow "$FFC"); $(cat "$T/$CASE/asks")"
+  [[ $out == *'only that session writes a note'* ]] || fail "the old session is not told that its answer is not taken: $out"
+  # Kept true: the answer in the picker of the session that holds the role goes to that card.
+  echo s1 > "$fd/session"
+  # shellcheck disable=SC2016 # expanded by the ask
+  out=$(export CONVEYOR_FOREMAN_ASK='echo "$CONVEYOR_CMD" >> "'"$T/$CASE/asks"'"'; ffhook ruling-log.sh PostToolUse "What now for $FFC?" 'Stop (Recommended)') || fail "the hook failed: $out"
+  [[ $(cat "$T/$CASE/asks") == "foreman note s1 $FFC --answer Stop (may be typed, r-"*") --question What now for $FFC?" ]] || fail "the holder's answer did not go to its card: $(cat "$T/$CASE/asks"); $out"
 }
 
 # Bugs: words the owner typed in a picker ran the step of the label they hold, with the picker's mark at the end or as they
-# are; the label they picked there, which the picker shows with that mark, went back to the Foreman; and an answer on the
-# Board that ends in a ruling id was dropped, as one the Foreman's session had seen.
+# are; typed as the picker shows it, "Stop (Recommended)" stopped the card, as Claude's event did not say that it was typed;
+# and an answer on the Board that ends in a ruling id was dropped, as one the Foreman's session had seen.
 t_foremantyped() {
   local n c=c20261101T000000-main two out words='Do as in (r-20261101-000000-1-abcdef)'
-  setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 8 2026-11-01 P2) <(issue 9 2026-11-01 P2) <(issue 10 2026-11-01 P2))"
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 8 2026-11-01 P2) <(issue 9 2026-11-01 P2) <(issue 10 2026-11-01 P2) <(issue 11 2026-11-01 P2) <(issue 12 2026-11-01 P2))"
   two='[{"label": "Try the old table", "does": "Builds.", "step": "stop", "recommended": false}, {"label": "Stop", "does": "Stops.", "step": "stop", "recommended": true}]'
   for n in 7 8 9 10; do ffcard "$n" 5; ffask "$FFC" "$two" > /dev/null || fail "the question on $FFC was refused"; done
+  for n in 11:retry 12:land; do
+    ffcard "${n%:*}" 5 NO-GO
+    ffask "$FFC" "$(jq -c --arg s "${n#*:}" '.[0].step = $s | if $s == "retry" then .[0].instruction = "Use it" else . end' <<<"$two")" > /dev/null || fail "the question on $FFC was refused"
+    ffhook ruling-log.sh PostToolUse "What now for $FFC?" 'Try the old table' > /dev/null || fail "the picker's hook failed"
+  done
+  : > "$T/$CASE/foreman/rulings.jsonl"
   # The picker of ffhook() shows "Try the old table" with no mark, and "Stop (Recommended)".
   ffhook ruling-log.sh PostToolUse "What now for $c-7?" 'Try the old table (Recommended)' > /dev/null \
     && ffhook ruling-log.sh PostToolUse "What now for $c-8?" 'Stop (Recommended)' > /dev/null \
@@ -134,10 +151,15 @@ t_foremantyped() {
   ffdec answer "blocked-$c-9" "$words" --by owner > /dev/null || fail "the Board's answer was refused"
   ffpass
   out=$(jq -r --arg c "$c" 'select(.step == "closed") | .card' "$ST/cards.jsonl")
-  [ "$out" = "$c-8" ] || fail "not the picked card alone was stopped: \"$out\"; $(cat "$T/$CASE/run.out")"
+  [ -z "$out" ] || fail "words that may be typed stopped a card: \"$out\"; $(cat "$T/$CASE/run.out")"
+  # Kept true: the same kind of answer runs a retry, which auto mode may take too. It never lands a card.
+  out=$(jq -r 'select(.retriedBy != null) | .card + " " + .retriedBy' "$ST/retried.jsonl" | sort -u)
+  [ "$out" = "$c-11 owner" ] || fail "not the card to retry alone was given back: \"$out\"; $(cat "$T/$CASE/run.out")"
   jq -se 'map(.answer) | (.[0] | startswith("Try the old table (Recommended) (typed, r-")) and (.[1] | startswith("Try the old table (typed, r-"))' \
     "$ST/auto/asked/blocked-$c-7.back.json" "$ST/auto/asked/blocked-$c-10.back.json" > /dev/null || fail "the typed words did not go to the Foreman"
-  [ "$(loop foreman note s1 renew | jq -r '.card + " " + .answer')" = "$c-9 $words" ] || fail "the Board's answer with a ruling id at its end does not wake the Foreman"
+  out=$(loop foreman note s1 renew | jq -r '.card + " " + (.answer | sub("r-[0-9]{8}-[0-9]{6}-1-[0-9a-f]{6}\\)$"; "<id>)"))' | sort)
+  [ "$out" = "$(printf '%s\n' "$c-12 Try the old table (may be typed, <id>)" "$c-8 Stop (may be typed, <id>)" "$c-9 Do as in (<id>)" | sort)" ] \
+    || fail "the Board's answer with a ruling id at its end, or one that may be typed, does not wake the Foreman: $out"
 }
 
 # ffrace <condition>: runs each command that ends a blocked card (a split part marked done or moved out, a shut, a retry).
@@ -232,7 +254,10 @@ t_foremanlate() {
     c=c20261101T00010${n%%:*}-ex-0
     jq -cn --arg c "$c" '{cards: [{id: $c, card: $c, title: "a", body: "Do a.", label: "Split part of #5"}]}' > "$ST/testactions/cards.json"
     fx_in 'append "$(line '"$c"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$c"' 0 blocked fail "{\"reason\":\"build: no\"}")"'
-    ffask "$c" "$two" > /dev/null && loop shut "$c" "${n#*:}" > /dev/null || fail "the question on $c or its shut ${n#*:} was refused"
+    ffask "$c" "$two" > /dev/null || fail "the question on $c was refused"
+    s=$(loop foreman note s1 "$c" --asks); loop shut "$c" "${n#*:}" > /dev/null || fail "the shut ${n#*:} of $c was refused"
+    # Bug: the Foreman never learned that a closed card's question had ended, so its text stayed taken (note.py _ended()).
+    [ "$s,$(loop foreman note s1 "$c" --asks)" = open,ended ] || fail "the engine does not say that the question on $c was open, then ended by the shut: $s"
     out=$(ffdec answer "blocked-$c" Try --by owner 2>&1) && fail "an answer was taken after shut ${n#*:}"
     [[ $out == *'"Closed: the card was shut", by the engine at 20'* ]] || fail "the late answer is not told who closed the question and when: $out"
   done

@@ -173,6 +173,35 @@ class Question(unittest.TestCase):
         self.assertRegex(answers["blocked-" + CARD2], r"^Use the old table \(")
         self.assertIsNone(answers["blocked-" + CARD3])
 
+    def test_text_of_a_closed_card_is_free(self):
+        """Bug: a card that was shut kept its text for ever, so another card could not ask the same question. Kept true: a
+        host that does not say whether the first question is still open frees no text."""
+        self.belt()
+        self.post(text="Which table?")
+        self.decide("answer", "blocked-" + CARD2, "Stop", "--by", "owner")
+        self.post(card=CARD3, text="Which table?", said=f"{CARD2} has a question with the same text")  # its step has not run
+        beta = str(Path(common.FD, "beta"))
+        # What a shut runs to end the card's question.
+        subprocess.run(["bash", "-c", 'ST=$1 MAIN=$1 HERE=$2; . "$HERE/lib/foremanfirst.sh"; foremanclosing "$3" "Closed: the card was shut" true',
+                        "_", beta, common.CODE, CARD2], check=True, env=dict(os.environ, CONVEYOR_LEDGER=self.ledger))
+        with mock.patch.object(common, "ask", return_value=(255, "ssh: no route\n")):
+            self.post(card=CARD3, text="Which table?", said="beta did not say whether it is still open (ssh: no route)")
+        self.post(card=CARD3, text="Which table?")
+        self.assertIn("taken", self.pick(question="Which table?"))
+        answers = {row["id"]: row["answer"] for row in self.decide("list")}
+        self.assertEqual(answers["blocked-" + CARD2], "Stop")
+        self.assertRegex(answers["blocked-" + CARD3], r"^Use the old table \(")
+
+    def test_answer_of_an_earlier_session(self):
+        """Bug: the answer in a picker left open in the session that held the role before stood as the first one to this
+        session's question of the same text, so the owner's own answer here was refused."""
+        self.belt()
+        self.post()
+        Path(common.FD, "rulings.jsonl").write_text(json.dumps(
+            {"id": "r-1", "source": "ask", "session": "earlier", "question": ASK2, "answer": "Stop", "pick": "option"}) + "\n")
+        self.assertIn("ruling log has no", note.dispatch({"card": CARD2, "ask": False, "text": "Stop", "answer": True}))
+        self.assertIn("taken", self.pick())
+
     def test_shared_text_from_an_older_version(self):
         """Bug: two questions with one text, both posted before the update, sent the first card's answer to the second, from
         a picker opened after the update and from one that was open across it."""

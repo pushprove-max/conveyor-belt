@@ -8,7 +8,8 @@
 #
 # A row: {id, utc, time (local, with its zone), session, cwd, source (ask or prompt), header, question, answer,
 # annotations, pick}. pick: "recommended" (the option the picker marked "(Recommended)"), "option" (another option, or
-# several), "typed" (the owner's own words in a picker) or "prompt" (a typed message). The id is lib/rulings.sh's: two
+# several), "typed" (the owner's own words in a picker) or "prompt" (a typed message). mayBeTyped: true, only there on a
+# label of Claude's picker that the owner can also have typed. The id is lib/rulings.sh's: two
 # answers can land in one second from one session or from two, so the second alone is not an id.
 # In --terminal mode this hook logs messages and answers and returns the ruling. The terminal
 # handles displaced questions and decision.sh closes the matching row. In Claude a picker answer prints its id(s)
@@ -119,17 +120,18 @@ ROWS=$(printf '%s' "$INPUT" | jq -c --arg mode "$MODE" --arg pre "$PREFIX" --arg
   | ($q.options // [] | map(.label)) as $labels
   | (($r.answers // $in.tool_input.answers // {})[$q.question] // "") as $a
   | ($a | split(", ")) as $parts
+  # Words typed in place of an option can read the same as a label. Claude names them in .response, but not in each
+  # version: with no .response, nothing in the event tells them apart, so the row says that the label may be typed.
+  | (if $mode == "--terminal" then $r.selected
+     elif $a != "" and $r.response == $a then null
+     elif $labels | index($a) then [$a] elif $a != "" and ($parts | all(. as $p | $labels | index($p))) then $parts
+     else null end) as $chosen
   | {id:"\($pre)-\($stamp)-\($k + 1)-\($rnd)", utc:$utc, time:$time, session:$in.session_id, cwd:$in.cwd,
      source:"ask", header:($q.header // null), question:$q.question, answer:$a,
      annotations:(($r.annotations // $in.tool_input.annotations // {})[$q.question]),
-     # Words typed in place of an option can read the same as a label. Claude names them in .response, but not in each
-     # version: with no .response, such words count as the label, as nothing in the event tells them apart.
-     pick:((if $mode == "--terminal" then $r.selected
-            elif $a != "" and $r.response == $a then null
-            elif $labels | index($a) then [$a] elif $a != "" and ($parts | all(. as $p | $labels | index($p))) then $parts
-            else null end) as $chosen
-           | if $chosen == null then "typed" elif any($chosen[]; test("\\(Recommended\\)")) then "recommended"
-             else "option" end)}' 2>/dev/null)
+     pick:(if $chosen == null then "typed" elif any($chosen[]; test("\\(Recommended\\)")) then "recommended"
+           else "option" end)}
+    + (if $mode != "--terminal" and $chosen != null and $r.response == null then {mayBeTyped: true} else {} end)' 2>/dev/null)
 [ -n "$ROWS" ] || exit 0
 # An id is only announced once it is on disk: a note citing an id the log never received would fail the gate.
 append_log "$ROWS" || notlogged "could not write $LOG"
@@ -139,16 +141,19 @@ if [ "$MODE" = --terminal ]; then printf '%s\n' "$ROWS"; exit 0; fi
 # this answer's, so the question must match too; of several, the latest asked. With no such row, the open decision a
 # repeat picker asked afresh under its own id (ask-records-decision.sh writes the picker's exact question to it).
 # The engine runs the step of a blocked card's answer by its label, so a picked label goes there without the picker's
-# mark, and typed words as they are, with "typed" beside the id. Twin of ruled(), conveyor/pylib/foreman/note.py.
-# A text that several blocked cards ask (card_asked(), or two open rows here) closes none of their questions: "shared"
-# holds each such text of this answer, null when the Foreman's questions cannot be read, which closes none either.
-SHARED=$(printf '%s\n' "$ROWS" | jq -c .question | { all=()
+# mark, and typed words as they are, with "typed" beside the id, or "may be typed" (mayBeTyped). Twin of ruled(),
+# conveyor/pylib/foreman/note.py.
+# A question that the Foreman put on a blocked card (card_asked()) is not closed here but by foreman.sh note below, which
+# takes an answer only from the session that holds the role: the picker of an earlier one can show a text that is another
+# card's now. "asked" holds each such text of this answer, null when the Foreman's questions cannot be read, which
+# closes no blocked card's question. Two open rows with one text close neither.
+FMASKED=$(printf '%s\n' "$ROWS" | jq -c .question | { all=()
   while IFS= read -r q; do
     c=$(card_asked "$LOG" "$(jq -r . <<<"$q")") || { echo null; exit; }
-    [[ $c != *' '* ]] || all+=("$q")
+    [ -z "$c" ] || all+=("$q")
   done
   printf '%s\n' ${all[@]+"${all[@]}"} | jq -cs .; })
-answer_decisions --argjson rows "$(printf '%s\n' "$ROWS" | jq -s .)" --arg day "$DAY" --argjson shared "$SHARED" '
+answer_decisions --argjson rows "$(printf '%s\n' "$ROWS" | jq -s .)" --arg day "$DAY" --argjson asked "$FMASKED" '
   include "decision-id";
   . as $in | (($in.tool_response // {}).questions // $in.tool_input.questions // []) | to_entries[]
   | $rows[.key] as $row | select($row.answer != "")
@@ -156,11 +161,11 @@ answer_decisions --argjson rows "$(printf '%s\n' "$ROWS" | jq -s .)" --arg day "
   | ([$open[] | select(.question == $q and (.id | startswith($k + "-") and (.[($k | length) + 1:] | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$"))))]
       | sort_by(.askedAt) | last
     // ([$open[] | select(.question == $q)] | (map(select(.id | startswith("blocked-"))) | length) as $n
-      | map(select((.id | startswith("blocked-") | not) or ($n == 1 and $shared != null and ($shared | index($q)) == null)))
+      | map(select((.id | startswith("blocked-") | not) or ($n == 1 and $asked != null and ($asked | index($q)) == null)))
       | sort_by(.askedAt) | last)) as $hit
   | (if $hit.id // "" | startswith("blocked-") | not then "\($row.answer) (\($row.id))"
      elif $row.pick == "typed" then "\($row.answer) (typed, \($row.id))"
-     else "\($row.answer | sub("\\s*\\(Recommended\\)$"; "")) (\($row.id))" end) as $said
+     else "\($row.answer | sub("\\s*\\(Recommended\\)$"; "")) (\(if $row.mayBeTyped then "may be typed, " else "" end)\($row.id))" end) as $said
   | [($hit.id // $today), $said, $hit != null]'
 MSG="ruling logged: $(printf '%s\n' "$ROWS" | jq -r '"\(.id) (\(.pick))"' | paste -sd, - | sed 's/,/, /g')"
 printf '%s\n' "$ROWS" | jq -e 'select(.answer == "")' >/dev/null 2>&1 && HOOK_FIRE_ADVISE=1 && MSG="$MSG

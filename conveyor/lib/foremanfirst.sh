@@ -130,9 +130,10 @@ foremanclosing() {
   return 1
 }
 # FOREMANPICK: the end of an answer the owner gave in a session's picker, " (<ruling id>)", or " (typed, <ruling id>)" for
-# their own words: the hooks and the terminal's picker write it with the ruling log's row (.claude/hooks/ruling-log.sh),
-# and foreman.sh note --answer only for a row that is there. Twin of decision.sh's PICKED.
-FOREMANPICK=' \((typed, )?[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{6}\)$'
+# their own words, or " (may be typed, <ruling id>)" for a label of Claude's picker, which does not say whether the owner
+# picked it or typed it: the hooks and the terminal's picker write it with the ruling log's row
+# (.claude/hooks/ruling-log.sh), and foreman.sh note --answer only for a row that is there. Twin of decision.sh's PICKED.
+FOREMANPICK=' \((typed, |may be typed, )?[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{6}\)$'
 # askedby <ledger> <rows: decision.sh list's array>: the rows, each with _by "owner" when decision.sh marked that row as
 # the owner's answer (answer --by owner, the Board's) in the mark file beside the ledger, else "decision" (auto decide's,
 # a Foreman's), the one owner check of needsask(), askcards() and the Foreman's question. jq reads the mark file itself (--slurpfile): as one
@@ -145,12 +146,14 @@ askedby() {
 # FSAIDBY (a picker's answer is the owner's) and FSAIDSEEN, true for a picker's answer. An answer marked as the owner's
 # is the Board's, whatever its end: no word of it goes. The ruling log knows what the owner picked, and its writers take
 # the mark off a label and write "typed" after their own words (ruled(), pylib/foreman/note.py; ruling-log.sh). Typed
-# words keep that end in FSAID, so they are never one of the labels, also when they read the same.
+# words keep that end in FSAID, so they are never one of the labels, also when they read the same. FSAIDUNSURE is 1 for a
+# label that may be typed.
 foremansaid() {
-  FSAID=$1 FSAIDBY=$2 FSAIDSEEN=false
+  FSAID=$1 FSAIDBY=$2 FSAIDSEEN=false FSAIDUNSURE=''
   [ "$2" != owner ] && [[ $1 =~ $FOREMANPICK ]] || return 0
   FSAIDBY=owner FSAIDSEEN=true
-  [ -n "${BASH_REMATCH[1]}" ] || FSAID=${1% (*}
+  [ "${BASH_REMATCH[1]}" != 'may be typed, ' ] || FSAIDUNSURE=1
+  [ "${BASH_REMATCH[1]}" = 'typed, ' ] || FSAID=${1% (*}
 }
 # foremanended <answer>: whether an answer that is not the owner's says only that no one answered: the engine closed the
 # question (Closed: ...), or the owner wrote a message in the session in place of an answer (declined: ...). FSAID and
@@ -171,7 +174,8 @@ foremanback() {
 # goes to the Foreman. The instruction is JSON on the retry's input, never a word of a command line. An owner's answer
 # is the decision a card that asked one waits for (--no-decision: the instruction holds it). A step that failed leaves
 # the card blocked: the question is asked again with the reason. Only the owner's answer lands or stops a card, whatever
-# the ledger's default was: another's leaves the question open.
+# the ledger's default was: another's leaves the question open. A label that may be typed never lands or stops one
+# either: it goes to the Foreman with a wake, as the owner's own words do.
 foremanstep() {
   local c=$1 ref=$2 ans by f=$ASKED/blocked-$1.ask.json a s e rc row own=()
   foremansaid "$3" "$4"; ans=$FSAID by=$FSAIDBY
@@ -184,6 +188,7 @@ foremanstep() {
     [ "$by" = owner ] || case $s in
       land | stop) echo "conveyor: decision blocked-$c is answered \"$ans\", but not by the owner: only the owner's answer can $s a card, so it is asked again" >&2; s=reopen ;;
     esac
+    [ -z "$FSAIDUNSURE" ] || case $s in land | stop) s=foreman FSAIDSEEN=false ;; esac
   fi
   if [ "$s" = reopen ]; then
     e=$(foremandec reopen "blocked-$c" 2>&1 >/dev/null) || echo "conveyor: decision blocked-$c could not be reopened: ${e//$'\n'/ }" >&2
