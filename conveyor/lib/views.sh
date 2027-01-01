@@ -310,7 +310,7 @@ cards() {
 # none), or it landed while the rule Push when a card lands is off, so no loop pushes it: owed(), lib/push.sh); the last failed push since the oldest of those landed, else null), pushFailingSince (the first such failure, else null) and pushFails (how many such failures); pushFlaky (time, card,
 # issue, files, issues, held: those of the issues the control record holds now, none when it cannot be read; the last pushed line with files that
 # passed alone after failing before the push or in its hook, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
-# {pid, since, started, sha, stage: as pushing() in lib/push.sh writes it, log, sec: the seconds since its stage
+# {pid, job, since, started, sha, stage: as pushing() in lib/push.sh writes it, log, sec: the seconds since its stage
 # began, line: the newest line of its log or its last "N/M passed", tail: the last 20 lines of its log that are not
 # blank, each cut at 300 characters, stale: its process is gone and it did not end, cards: the cards it carries, each {card, issue},
 # ahead: the commits main has now that the remote lacks, landings since the last push included},
@@ -670,7 +670,7 @@ health() {
   # did not end (push() clears the record at its end); line, the newest line of its log, or its last "N/M passed";
   # tail, the last 20 lines of its log that are not blank, so the Board shows each line the hook wrote; files, the run before the push's chosen, done and failed test files (pushprog(), lib/pushrun.sh), else null.
   # started: when the push began (a record with none: its stage's since).
-  if pu=$(jq -ce 'select((.pid | type == "number") and (.since | type == "string")) | {pid, since, started: ((.started | strings) // .since), sha, stage: (.stage // null), log: (.log // null), base: ([.base | arrays | .[] | strings]), files: (.files | objects // null)}' "$PUSHING" 2>/dev/null); then
+  if pu=$(jq -ce 'select((.pid | type == "number") and (.since | type == "string")) | {pid, job, since, started: ((.started | strings) // .since), sha, stage: (.stage // null), log: (.log // null), base: ([.base | arrays | .[] | strings]), files: (.files | objects // null)}' "$PUSHING" 2>/dev/null); then
     kill -0 "$(jq -r .pid <<<"$pu")" 2>/dev/null && a=false || a=true
     pu=$(jq -c --argjson stale "$a" --rawfile out <(f=$(jq -r '.log // empty' <<<"$pu"); [ -z "$f" ] || tail -c 65536 "$f" 2>/dev/null) '
       (($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now

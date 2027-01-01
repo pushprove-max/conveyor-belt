@@ -238,6 +238,10 @@ def read_turn(path, w):
 DONE = re.compile(r"^[\s*_>-]*done without asking \([^)]+\):.*; logged as \S+[\s*_]*$", re.IGNORECASE)
 PUSHL = re.compile(r"^[\s*_>-]*(?:push blocked: (?:[^;.!?]|\.\S)+; cleared by (?:[^;.!?]|\.\S)+"
                    r"|push went through(?:: (?:[^;.!?]|\.\S)+)?)[.\s*_]*$", re.IGNORECASE)
+# The one line of the procedure "A slow push" (foreman/procedures.md): "Slow push: <cause>; <what was done>; <the fix>".
+SLOWL = re.compile(r"^[\s*_>-]*slow push: (?:(?:[^;.!?]|\.\S)+; ){2}(?:[^;.!?]|\.\S)+[.\s*_]*$", re.IGNORECASE)
+# The wakes that procedure is for, by their kinds on the wake's first line (LATE, watch_conveyor.py).
+SLOW_WAKE = re.compile(r"Conveyor:[^\n]*?(?:: |; )(?:slow push|landed work waits)(?= ?[:;|\n]|$)")
 PUSHOK = re.compile(r"^[\s*_>-]*push went through(?:: (?:[^;.!?]|\.\S)+)?[.\s*_]*$", re.IGNORECASE)
 PUSHOK_WAKE = re.compile(
     r"(?m)(?:Conveyor:[^\n]*?(?:: |; )push went through(?=[;|\n]|$)"
@@ -251,14 +255,16 @@ REPORTW = re.compile(r"(?<!\w)(?:landed|merged|pushed|passed|succeeded|finished|
                      r"|running|in progress)(?!\w)", re.IGNORECASE)
 
 
-def rest_of(reply):
-    """The reply without its plugin-problem lines, its "Done without asking" lines and one push-block line, and the
-    words it may hold beside them and still be Idle (1, or 0 with a push-block line)."""
-    rest = "\n".join(x for x in reply.split("\n") if not re.search(PLUG, x, re.IGNORECASE) and not DONE.search(x))
-    lines = rest.rstrip("\n").split("\n")
-    if sum(1 for x in lines if PUSHL.search(x)) == 1:
-        return "\n".join(x for x in lines if not PUSHL.search(x)).rstrip("\n"), 0
-    return rest.rstrip("\n"), 1
+def rest_of(reply, opening):
+    """The reply without its plugin-problem lines, its "Done without asking" lines, one push-block line and, when the
+    turn's opening is a slow-push wake, one slow-push line, and the words it may hold beside them and still be Idle (1,
+    or 0 with either push line)."""
+    lines = [x for x in reply.split("\n") if not re.search(PLUG, x, re.IGNORECASE) and not DONE.search(x)]
+    words = 1
+    for form in (PUSHL, SLOWL) if SLOW_WAKE.search(opening) else (PUSHL,):
+        if sum(1 for x in lines if form.search(x)) == 1:
+            lines, words = [x for x in lines if not form.search(x)], 0
+    return "\n".join(lines).rstrip("\n"), words
 
 
 def wake_hit(rest):
@@ -303,7 +309,7 @@ def check_reply(hook, turn, w):
         unfiled = note_lines(turn["reply"], notes, turn.get("note_id", turn["uuid"]))
     finally:
         notes.unlock()
-    rest, pushw = rest_of(turn["reply"])
+    rest, pushw = rest_of(turn["reply"], turn["opening"])
     # In the plugin's own repository a plugin problem is the Foreman's to file there: a line naming no issue is
     # refused at every stop, not once per turn (reply-mark is not read or set here), so a reply never ends with it
     # unfiled; filing it, or leaving the line out (its note stays listed at start-up), lets the stop pass. In any other
@@ -331,7 +337,8 @@ def check_reply(hook, turn, w):
                "that). Rewrite it without that, or reply with the one word Idle if nothing needs them and no act is left "
                "to tell them of (that line, \"Done without asking (<kind>): <what>; logged as <id>.\", is kept, and so is "
                "one line \"Push blocked: <check> failed after <card>; cleared by <fix card>.\" or \"Push went through: "
-               f"<what>.\"). A suspected defect in Conveyor itself needs the owner: keep it, as its own line in the form "
+               "<what>.\", and on a slow-push wake one line \"Slow push: <cause>; <stopped or left to run>; <the fix, card or issue>.\"). "
+               "A suspected defect in Conveyor itself needs the owner: keep it, as its own line in the form "
                f"{form}.")
     notes.clear_turn()
     return 0

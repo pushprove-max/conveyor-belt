@@ -2,9 +2,10 @@
 # The standing kinds of routine yes: the pack's auto.standing, each kind a step the owner said yes to ahead of time, so
 # the Foreman takes it without asking (and, for review-followup, the engine: followups(), lib/followups.sh). The
 # Foreman's watcher takes review-retry in its place (foreman/watch-conveyor.sh reviewretry()), and so does the engine's
-# loop while auto is on (lib/needsask.sh needsretry()). Each kind
+# loop while auto is on (lib/needsask.sh needsretry()). Each kind but push-stop
 # is off until the owner turns it on: setup writes the list empty, and the owner turns a kind on or off
-# (`conveyor.sh auto standing <kind> on|off`). The Foreman is told the kinds that are on, with their limits, at its
+# (`conveyor.sh auto standing <kind> on|off`). push-stop is on until the owner turns it off, so the pack's auto.pushStop
+# holds it and not the list (standinglist). The Foreman is told the kinds that are on, with their limits, at its
 # start (foreman.sh asks each of its records for `conveyor.sh auto standing`, on the host that has the record). Each act under a kind is one row of the
 # ruling log, source "standing", with its kind (standinglog); the Foreman then tells the owner in one line (a
 # review-retry act the watcher takes and logs, and no one tells the owner of). What no kind and no auto pass may take,
@@ -12,7 +13,7 @@
 # Sourced by commands/auto.sh and lib/followups.sh, after lib/prompts.sh (packget), by lib/views.sh for HELDIN and
 # automode alone, and by lanes/research-file for standinglog alone. The Foreman's Python reads HELDIN from here (pylib/foreman/common_wake.py heldin).
 # Test seam: CONVEYOR_RULING_LOG (the ruling log).
-STANDING_KINDS=(asked-fix review-followup release-check fixed-block review-retry shut-on-main push-retry first-test-retry)
+STANDING_KINDS=(asked-fix review-followup release-check fixed-block review-retry shut-on-main push-retry first-test-retry push-stop)
 # How the decision of a card blocked by its review, after review-retry gave its issue back once, says so
 # (needsask(), lib/needsask.sh): auto decide leaves such a decision to the owner (commands/auto.sh).
 # shellcheck disable=SC2034 # RRAGAIN is read by needsask() in lib/needsask.sh and by commands/auto.sh
@@ -88,8 +89,13 @@ autosum() {
   S="Decided for the owner: $n. Waiting for the owner: $h. Last pass: $(date '+%F %H:%M')." awk '
     /^## Summary$/ { print; print ""; print ENVIRON["S"]; print ""; skip = 1; next } skip && /^## / { skip = 0 } !skip { print }' "$1"
 }
-standingon() { # <kind>: 0 when the pack turns that kind on
-  local s_; packget auto.standing s_ && jq -e --arg k "$1" 'index($k) != null' <<<"$s_" >/dev/null
+standinglist() { # <var>: the kinds that are on, as one JSON list in <var>; fails when the pack cannot be read
+  local l_ p_
+  packget auto.standing l_ auto.pushStop p_ && l_=$(jq -c --argjson p "$p_" 'if $p then . + ["push-stop"] else . end' <<<"$l_") || return 1
+  printf -v "$1" %s "$l_"
+}
+standingon() { # <kind>: 0 when that kind is on
+  local s_; standinglist s_ && jq -e --arg k "$1" 'index($k) != null' <<<"$s_" >/dev/null
 }
 # <kind> <what was done> [engine] [source] [tag] [extra_json]: the act's row in the ruling log, as ruling-log.sh writes
 # a row (its id, utc, time; source default "standing", id tag default "s", kind or extra_json fields, the act as its
@@ -134,7 +140,7 @@ standinglog() { # <kind> <what was done> [engine] [source] [tag] [extra_json] [s
 # line (foreman.sh) names that list as what goes to the owner.
 standingrules() { # <run> <reserved> [<start>]
   local s_
-  packget auto.standing s_ || return 1
+  standinglist s_ || return 1
   if [ "$(jq 'length' <<<"$s_")" != 0 ]; then standingkinds "$1" "$s_"; elif [ -z "${3:-}" ]; then return 0; fi
   echo "- Still ask the owner, whatever the kind: new engine behavior (how the engine builds, reviews, fixes, tests, lands or pushes) or a release, each one the owner did not ask for; a design choice; anything about $2. When unsure, ask."
 }
@@ -157,6 +163,7 @@ EOF
       push-retry) echo '- push-retry: for a safe Needs You push failure, run `push-now` once per failed head and log it with `auto act push-retry "Retried push of <sha>"`.' ;;
       shut-on-main) echo "- shut-on-main: when Needs You says the change is already on main, run \`shut <card> --done\` for a split part so dependent parts can start. For any other card, run \`shut <card>\`." ;;
       first-test-retry) echo '- first-test-retry: the first time tests block a card, run `gh-write issue comment <issue> --body "<failure>"`, then `retry <issue>` once. For a card without an issue, run `retry <card>` once. In either case, log the retry with `auto act first-test-retry "Retried <card> after <failure>"`.' ;;
+      push-stop) echo '- push-stop: stop a slow push, only as the procedure "A slow push" says: a fix of its failure already landed, or its result is no longer needed. Run `push-stop --job <pushing.job of health> --why "<reason>"`. It logs the act itself, so run no `auto act` for it. Put the "Done without asking" line it prints in your next reply.' ;;
     esac
   done
 }

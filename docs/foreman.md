@@ -148,6 +148,9 @@ last pitfalls report. After seven days it runs the check again. You get one ques
 The terminal checks each proposed retry against the project's current standing rules. For an eligible
 review block, it retries once and shows the **Done without asking** line, even when auto is off.
 It records `review-retry` as the standing rule in `turns.jsonl` before it sends the retry.
+It can also stop a slow push under `push-stop`, with the reason in its own words, and shows the **Done without asking**
+line. While `push-stop` is off, or when the reason names anything that `auto.reserved` holds, only you can
+stop a push.
 For other retries, decisions, shut, hold or release, check the project, machine and arguments in the question.
 Select **Approve** to allow that action once. Typing the word does not approve it.
 You can also type `hold <project> <issue number>` as your whole message. That order can only set a hold.
@@ -658,7 +661,8 @@ seconds again:
   wake gives the time, the stage, the test files that run, the failed files and the commits that wait. For each failed
   file, it names each later commit on main that changes the file or a file linked to it, or that comes from its fix
   card. It also names each fix card that is still open. The wake comes again each time the same push has run that long
-  again.
+  again. The Foreman finds the cause and fixes or files it. It stops the push only as [`push-stop`](#standing-yes)
+  says, and tells you in one line.
 - Landed work waits while pushes fail: the oldest landed commit that is not pushed has waited for the minutes in
   `tunables.pushWaitMin`, and at least two pushes failed or were stopped since it landed. The wake names those pushes
   and why each one failed. It comes again each time that many minutes pass. There is no such wake while the
@@ -1269,7 +1273,9 @@ it again.
 
 The Foreman's reply to a wake says only what needs you, and the `Done without asking` line for each step it took on a
 standing yes since its last reply. While a push is blocked, the reply can also have one line that says what blocks
-the push and which card clears it, for example `Push blocked: typecheck-web failed after #12; cleared by <card>.` A
+the push and which card clears it, for example `Push blocked: typecheck-web failed after #12; cleared by <card>.`
+After a wake about a slow push, the reply can have one line with the cause, what the Foreman did, and the fix, for
+example `Slow push: one test hangs; stopped; filed as #42.` A
 wake for a blocked push with the same check and the same error as an earlier one says that it is a repeat of that
 block, not a new one. A new block on the same commit, with another check or error, gets a wake of its own. When that new
 block has the same push wake key as a block already reported on that commit (same commit, fix card and fix-card state, or both
@@ -1518,9 +1524,10 @@ asks the host about the record over ssh. Open decisions for that record come fro
 ## Standing yes
 
 Some routine steps get the same yes from you each time. You can give that yes once, kind by kind. The Foreman then
-takes those steps without asking. Each kind starts off. Run `conveyor.sh auto standing <kind> on` to turn one on
-or replace `on` with `off` to turn it off. You can also use the Board for kinds shown in the Rules tab.
-The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt:auto` is on or off.
+takes those steps without asking. Each kind but `push-stop` starts off. Run `conveyor.sh auto standing <kind> on` to
+turn one on, or replace `on` with `off` to turn it off. You can also use the Board: the Rules tab shows some of the
+kinds, and **Autopilot** in Needs You shows all but `push-stop`. The pack keeps the list as
+`auto.standing`, and `push-stop` as `auto.pushStop`. A kind works whether `/conveyor-belt:auto` is on or off.
 
 - `asked-fix`: you report a problem or ask for a fix. The Foreman files the issue and queues it at once.
 - `review-followup`: the review of a card you approved files a follow-up. The Foreman queues the follow-up when it
@@ -1565,6 +1572,11 @@ The pack keeps the list as `auto.standing`. A kind works whether `/conveyor-belt
 - `push-retry`: when Needs You marks the retry safe, the Foreman can run `push-now` once per failed head.
 - `first-test-retry`: the first time tests block a card, the Foreman retries it once and records the failure in the
   ruling log. If the card has an issue, the Foreman also comments on it before the retry.
+- `push-stop`: the Foreman looks at a slow push and can stop it in two cases only: a fix of its failure already landed,
+  or its result is no longer needed. The Foreman gives the reason, and the stop writes it to the ruling log. This kind is
+  on in every project until you turn it off. While it is off, the Foreman cannot stop a push: it gives you
+  the reason, and you run `conveyor.sh push-stop` or turn the kind on. A stop whose reason names
+  anything that `auto.reserved` holds goes to you too, even while the kind is on. The next push runs all its tests.
 
 Some steps always go to you, whatever kinds are on: new engine behavior that you did not ask for, a design choice, a
 release that you did not ask for, and anything that `auto.reserved` holds.

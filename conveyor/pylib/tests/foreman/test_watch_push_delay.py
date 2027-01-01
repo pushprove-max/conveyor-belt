@@ -157,6 +157,11 @@ class PushDelay(unittest.TestCase):
         # The wake is decided from the two reads alone: no other command, so no test run and no model call.
         self.assertLessEqual(self.asked, {"snapshot", "health"})
 
+    def test_the_snapshot_carries_the_push_id(self):
+        # Bug it catches: the snapshot's push had no id, so the Foreman could not name the push it looked at to push-stop.
+        self.pushing(job="41.17")
+        self.assertEqual(json.loads(self.built(1))["health"]["pushing"]["job"], "41.17")
+
     def test_slow_push_names_its_files_commits_and_fixes(self):
         # Bug it catches: the wake left out what the Foreman must know to judge the push: a failed file with a later
         # commit, one with an open fix card and one that nothing works on read alike.

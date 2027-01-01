@@ -701,7 +701,7 @@ def pushing(f, now):
     if not (isinstance(v, dict) and isnum(v.get("pid")) and isinstance(v.get("since"), str)):
         return None
     st = v.get("started")
-    o = {"pid": v["pid"], "since": v["since"], "started": st if isinstance(st, str) else v["since"], "sha": v.get("sha"),
+    o = {"pid": v["pid"], "job": v.get("job"), "since": v["since"], "started": st if isinstance(st, str) else v["since"], "sha": v.get("sha"),
          "stage": v.get("stage"), "log": v.get("log"), "base": [x for x in (v.get("base") if isinstance(v.get("base"), list) else [])
                                                                 if isinstance(x, str)],
          "files": v.get("files") if isinstance(v.get("files"), dict) else None}

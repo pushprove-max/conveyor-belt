@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases of `conveyor.sh push-stop` (commands/push-stop.sh): what it ends and what it leaves alive, when it
-# refuses, and when the push after it starts (pushturn(), pushstopped(), lib/push.sh). The pushes and the worker are
+# refuses, its standing yes, and when the push after it starts (pushturn(), pushstopped(), lib/push.sh). The pushes and the worker are
 # the engine's own; the test files they run are stubs that block on a pipe.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -160,6 +160,97 @@ t_pushstoprefuses() {
   echo 1 1<> "$go"; wait "$push"
   [ "$rc" = 2 ] && [[ $out == *"git push to origin has started"* ]] || fail "push-stop during git push was not refused with the reason (exit $rc): $out"
   [ "$(ftorigin)" = "$tip" ] && [ -z "$(st 'select(.step == "push")')" ] || fail "the refused stop changed the push: $(st 'select(.step == "push")') $(cat "$T/$CASE/push.out")"
+}
+
+# <command> [<argument>...]: the command as `foreman.sh ask <project>` runs it on the record's machine; stubbed is only
+# which engine the record has (the checkout's).
+psask() {
+  CONVEYOR_CARDS=$T/$CASE/cards PYTHONPATH=$SRC python3 -S -c 'import sys
+from pylib.foreman import common
+common.engine_at = lambda m: "cd " + m + " && e=" + sys.argv[2]
+rc, out = common.ask("belt", sys.argv[1], *sys.argv[3:], merge=True, host="")
+print(out, end="")
+sys.exit(rc)' "$R" "$SRC/conveyor.sh" "$@"
+}
+
+# Bugs it catches: push-stop was off in a project set up before it, whose pack has the empty list that setup writes; the
+# Foreman ended a push while the kind was off, by a stop with no id and reason or with both, or a later push that had got
+# the pid of the one it looked at, or for a reason that holds a word of auto.reserved; its reason was not in the ruling
+# log, or was there twice; and another kind turned on turned push-stop on again.
+t_pushstopstanding() {
+  local push out rc job
+  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  setup '[]'
+  tune '.auto = {standing: []}'
+  psfake
+  out=$(loop auto standing) && [[ $out == *$'\n- push-stop: '* ]] || fail "push-stop is not on in a pack that does not name it: $out"
+  loop auto standing push-stop off > /dev/null && loop auto standing asked-fix on > /dev/null || fail "the kinds could not be set"
+  out=$(loop auto standing) && [[ $out == *'- asked-fix: '* && $out != *'- push-stop: '* ]] || fail "push-stop did not stay off: $out"
+  job=$(loop health | jq -r .pushing.job)
+  out=$(psask push-stop 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'needs --job'* ]] || fail "the Foreman's stop with no id and reason was not refused (exit $rc): $out"
+  out=$(psask push-stop --job "$job" --why 'its result is not needed' 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'push-stop is off'* ]] || fail "a stop with the kind off was not refused (exit $rc): $out"
+  loop auto standing push-stop on > /dev/null || fail "push-stop could not be turned on"
+  # A later push, with the same pid, takes the record between the Foreman's look and its stop.
+  jq -c '.job = "1.2"' "$ST/pushing" > "$ST/pushing.new" && mv "$ST/pushing.new" "$ST/pushing"
+  out=$(psask push-stop --job "$job" --why 'its result is not needed' 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'job 1.2, of abc1234, not 1.1'* ]] || fail "a stop of a later push was not refused (exit $rc): $out"
+  loop auto reserved add deploy > /dev/null || fail "the keyword could not be added"
+  out=$(psask push-stop --job 1.2 --why 'the Deploy was canceled, so its result is not needed' 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'always waits for the owner (deploy)'* ]] || fail "a stop whose reason holds a reserved word was not refused (exit $rc): $out"
+  pslive "$push" && [ -e "$ST/pushing" ] && [ -z "$(st 'select(.step == "push")')" ] && [ ! -e "$CONVEYOR_RULING_LOG" ] \
+    || fail "a refused stop touched the push or the ruling log: $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
+  out=$(psask push-stop --job 1.2 --why 'its result is not needed' 2>&1) && psended "$push" || fail "the stop did not end the push: $out"
+  [[ $out == *'Done without asking (push-stop): Stopped the push of abc1234: its result is not needed; logged as '* ]] || fail "the stop gives the owner no line: $out"
+  [ "$(st 'select(.step == "push") | .reason')" = 'by the Foreman: its result is not needed' ] || fail "the push line does not name the Foreman and the reason: $(st 'select(.step == "push")')"
+  ! out=$(loop auto act push-stop 'Stopped the push of abc1234' 2>&1) || fail "the act was logged a second time: $out"
+  jq -es 'length == 1 and (.[0] | .source == "standing" and .kind == "push-stop" and .answer == "Stop the push of abc1234: its result is not needed")' \
+    "$CONVEYOR_RULING_LOG" > /dev/null || fail "the ruling log does not hold the one stop: $(cat "$CONVEYOR_RULING_LOG")"
+}
+
+# Bug it catches: the owner turned the kind off while a stop had read it as on, `off` returned, and the stop then ended
+# the push. The stop is held as it writes its reason, after its read of the kind and before its first signal; `off` must
+# wait for the pack's lock until the push has ended. reached comes from `off` at that lock, or from its end.
+t_pushstopoff() {
+  local push evp reached stopread stopgo stop off
+  local -x CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl
+  setup '[]'
+  psfake
+  ev_open reached; ev_pipe reached; reached=$evp
+  ev_open stopread; ev_pipe stopread; stopread=$evp
+  ev_pipe stopgo; stopgo=$evp
+  # standinglog() (lib/standing.sh) makes the row's id with od, the stop's one use of it.
+  printf '%s\n' '#!/usr/bin/env bash' "echo 1 > $(printf %q "$stopread"); read -r _ <> $(printf %q "$stopgo")" "exec $(type -P od) \"\$@\"" > "$STUB/od" \
+    && chmod +x "$STUB/od" || fail "no od wrapper"
+  loop push-stop --job 1.1 --why 'its result is not needed' > "$T/$CASE/stop.out" 2>&1 & stop=$!
+  ev_wait stopread || fail "push-stop did not come to its ruling: $(cat "$T/$CASE/stop.out")"
+  # The wrapper of flock only says that off finds the pack's lock held. A function, as the engine's flock can be a builtin.
+  { export PSLOCK=$ST/pack.lock PSREACHED=$reached
+    flock() { ! p_fdis "$1" "$PSLOCK" || command flock -n "$1" || echo 1 > "$PSREACHED"; command flock "$@"; }; export -f flock
+    loop auto standing push-stop off; if psended "$push"; then echo "push ended"; else echo "push runs"; fi; ev_signal reached; } > "$T/$CASE/off.out" 2>&1 & off=$!
+  ev_wait reached || fail "off neither waited nor ended: $(cat "$T/$CASE/off.out")"
+  echo 1 1<> "$stopgo"
+  wait "$stop" || fail "the stop that had read the kind as on failed: $(cat "$T/$CASE/stop.out")"
+  wait "$off"
+  [ "$(tail -n 1 "$T/$CASE/off.out")" = 'push ended' ] || fail "off returned before the stop had ended the push: $(cat "$T/$CASE/off.out")"
+  [ "$(jq .auto.pushStop "$R/.conveyor/project.json")" = false ] && [ "$(st 'select(.step == "push") | .result')" = stopped ] \
+    && [ "$(jq -r .kind "$CONVEYOR_RULING_LOG")" = push-stop ] || fail "the kind is not off, or the stop or its reason is not recorded: $(cat "$T/$CASE/off.out" "$T/$CASE/stop.out")"
+}
+
+# Bugs it catches: a stop by the Foreman ended the push, then found that the log could not be written; and the owner's own
+# stop was refused while the kind was off, or was logged as the Foreman's.
+t_pushstopunlogged() {
+  local push out rc
+  setup '[]'
+  psfake
+  # A folder in place of the log: the row cannot be written.
+  out=$(CONVEYOR_RULING_LOG=$T/$CASE loop push-stop --job 1.1 --why 'a fix is on main' 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *'not in the ruling log; nothing stopped'* ]] && pslive "$push" && [ -e "$ST/pushing" ] && [ -z "$(st 'select(.step == "push")')" ] \
+    || fail "a stop that could not be logged was not refused, or touched the push (exit $rc): $out"
+  tune '.auto = {pushStop: false}'
+  out=$(CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl loop push-stop --why 'not needed' 2>&1) && psended "$push" || fail "the owner's stop did not end the push: $out"
+  [ ! -e "$T/$CASE/rulings.jsonl" ] && [[ $out != *'Done without asking'* ]] || fail "the owner's stop was logged as the Foreman's: $out"
 }
 
 # Bug it catches: a push record left by a push that had died named a pid that another process has now, and push-stop

@@ -592,13 +592,21 @@ Tests:
   refusal to `pushnow.log` and the last-push record. If Conveyor cannot write an issue reference in the pull
   request, the failed push record names the card and gives the error. Use `push-now` for
   a small change. Use `full-test push` when the whole suite must pass first.
-- `push-stop [--why <text>]` stops the push that runs: the loop's, a `push-now` or the push of a full test run. It ends
-  the push and each process that the push started. The loop and its cards go on. It frees the test slots, removes the
+- `push-stop [--job <id>] [--why <text>]` stops the push that runs: the loop's, a `push-now` or the push
+  of a full test run. It ends the push and each process that the push started. The loop and its cards go on. It frees the test slots, removes the
   worktrees of the push, and records the push as stopped, with who stopped it and the reason you give. It blames no
   landed card and makes no fix card. Before it signals a process, it checks the process number and start time.
   - It refuses with exit 2, gives the reason and stops nothing when no push runs, when the recorded process is gone, when
     `git push` to GitHub has started (the pre-push hook runs inside `git push`), or while the push writes its result or
     a fix card.
+  - A stop by the Foreman needs `--job <id>` and `--why`. It stops only the push with that id (`pushing.job` in
+    `conveyor.sh health`). Each push has its own id. When a different push runs, the command refuses with exit 2. A
+    command with `--job` counts as the Foreman's.
+  - While the standing kind [`push-stop`](foreman.md#standing-yes) is off, the command refuses each stop by the Foreman
+    with exit 2. It also refuses one whose reason holds a word of `auto.reserved` or an item of your profile, and names
+    it. You can still run `push-stop` yourself.
+  - Each stop by the Foreman writes its reason to the ruling log as `push-stop`, before it ends the push. When that
+    write fails, the command stops nothing and ends with exit 1.
   - When main has moved since the stopped push, the loop starts the next push at once. When main has not moved, the next
     push waits for the time in the pack's `tunables.pushRetry`, counted from the stop. The rules that hold a push still
     apply. The next push runs the same tests as it would without the stop.

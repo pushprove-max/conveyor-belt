@@ -123,6 +123,22 @@ class PushConfirm(unittest.TestCase):
         # A normal non-push-confirm wake still accepts Idle.
         self.assertEqual(self.run_reply("u7", "Conveyor: acme: idle", "Idle"), "")
 
+    def test_the_slow_push_line_passes_alone_and_beside_the_line_of_the_stop(self):
+        # Bug caught: the procedure "A slow push" asks for this line, and Stop refused it as a report.
+        wake = "Conveyor: acme: slow push\nacme: a push has run for 20 minutes"
+        line = "Slow push: a.test.sh hangs; stopped; filed as #42."
+        done = "Done without asking (push-stop): Stopped the push of abc1234: not needed; logged as r-1."
+        self.assertEqual(self.run_reply("s1", wake, f"{done}\n{line}"), "")
+        self.assertEqual(self.run_reply("s2", wake, line), "")
+        # Narration beside the line, and a line with no fix named, are still refused.
+        self.assertIn("A reply to a wake", self.run_reply("s3", wake, f"{line}\nThe next push is running."))
+        self.assertIn("A reply to a wake", self.run_reply("s4", wake, "Slow push: a.test.sh is still running."))
+        # The other wake of that procedure takes the line too; a wake with neither kind does not (bug caught: it did).
+        late = "Conveyor: acme: blocked: #7; landed work waits: #4 | shop: idle\nacme: #4 landed 60 minutes ago"
+        self.assertEqual(self.run_reply("s5", late, line), "")
+        blocked = "Conveyor: acme: blocked: #7\nacme: #7 is blocked: a slow push"
+        self.assertIn("A reply to a wake", self.run_reply("s6", blocked, line))
+
 
 if __name__ == "__main__":
     unittest.main()

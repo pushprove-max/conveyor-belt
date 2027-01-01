@@ -35,6 +35,8 @@ Ask status separately for each project. status, health, pitfalls and pack-commit
 an optional heading, check-issue a relative body path and optional fix or feat, diag an issue number or card ID.
 retry, shut, hold and release take one issue number or card ID. decide takes a card ID and answer.
 Use release-run with [version] or ["prep", version], land-branch with [branch], resume or push-now with [].
+For a slow push follow the procedure A slow push. Use push-stop with [job, reason]: health's pushing.job and one line
+in your words. It stops the push and logs the reason under standing yes. With that kind off only the owner can stop it.
 For these suite, branch and pack questions repeat the unchanged act with the picker rulingId, including pack No.
 Do not add flags. Report the pack result. Route source fixes to a held issue. Never file a second push fix.
 Use the named push fix only, retry by card ID. For a missing loop tell the owner to start it.
