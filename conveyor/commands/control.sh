@@ -31,6 +31,7 @@ shift; if [ "${1:-}" = depends ]; then
   shift
   if [[ ${1:-} =~ $CARDIDRE ]]; then . "$HERE/lib/testaction.sh" || exit 1; fi
   depends "$@"
+elif [ "${1:-}" = compact ]; then shift; compactset "$@"
 elif [ "${1:-}" = card ] && [ "${3:-}" = pick ]; then
   [ $# = 3 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh control card <issue> pick" >&2; exit 2; }
   cardclis

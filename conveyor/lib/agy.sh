@@ -88,6 +88,10 @@ agyexec() { # <time limit, in seconds> <model, or empty for agy's own (agysignin
   fi
   shift $(($# < 3 ? $# : 3))
   clifallback antigravity || exit 1
+  local tokens
+  tokens=$(cardcompact "$HOST" antigravity) || exit 1
+  unset AGY_CLI_AUTO_COMPACT_OVERRIDE
+  [ -z "$tokens" ] || export AGY_CLI_AUTO_COMPACT_OVERRIDE=$tokens
   unset CONVEYOR_AGY_FORM
   for flag in "$@"; do [ "$flag" != --json-schema ] || export CONVEYOR_AGY_FORM=1; done
   tmp=$(mktemp) || exit 1

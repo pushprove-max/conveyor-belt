@@ -120,8 +120,8 @@ echo '{"type":"thread.started","thread_id":"th-3"}'
 echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":1}}'
 EOF
   fx_in 'cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'; [ "$RC" = 0 ] || fail "the Codex build session exited $RC: $(cat "$T/$CASE/run.out")"
-  [ "$(grep -Ev '^hooks\.(PreToolUse|Stop)=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json "${CXSBARGS[@]}" -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.shots.d" --add-dir "$wt.briefs" -c 'notify=[]' -c cli_auth_credentials_store=file -m cx-1 -c 'model_reasoning_effort="medium"' \
-      -c 'web_search="disabled"' -c model_auto_compact_token_limit=240000 \
+  [ "$(grep -Ev '^hooks\.(PreToolUse|Stop)=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json "${CXSBARGS[@]}" -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.shots.d" --add-dir "$wt.briefs" -c 'notify=[]' -c cli_auth_credentials_store=file -c model_auto_compact_token_limit=240000 \
+      -m cx-1 -c 'model_reasoning_effort="medium"' -c 'web_search="disabled"' \
       --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] && [ "$(cat "$STUB/cx-brief")" = 'Build issue 7.' ] \
     || fail "Codex was not run on the model, in the worktree, writing in it, /tmp, \$TMPDIR, the test slots folder and the card's briefs folder, with hooks on, no terminal for its commands and the prompt: $(cat "$STUB/cx-args" "$STUB/cx-pwd" "$STUB/cx-brief")"
   # Without the Stop hook, Codex can end the session before it sees lint findings.
@@ -411,7 +411,7 @@ t_codexiso() {
   fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex" && printf "%s\n" "[mcp_servers.proj]" "command = \"p\"" > "$w/.codex/config.toml" && codexreview "$w" brief instructions m low'
   [ "$(cat "$STUB/mcp-home")" = "$XDG_DATA_HOME/conveyor/codex" ] || fail "the review loaded the user's Codex home"
   local a; a=" $(tr '\n' ' ' < "$STUB/mcp-args" 2>/dev/null)"
-  [[ $a == *' -c notify=[] -c cli_auth_credentials_store=file --ignore-user-config --ignore-rules --disable plugins --disable skill_search -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000} -c mcp_servers.proj.command="true" -c mcp_servers.proj.enabled=false -m m '* ]] \
+  [[ $a == *' -c notify=[] -c cli_auth_credentials_store=file --ignore-user-config --ignore-rules --disable plugins --disable skill_search -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000} -c mcp_servers.proj.command="true" -c mcp_servers.proj.enabled=false -c model_auto_compact_token_limit=240000 -m m '* ]] \
     && [[ $a != *node_repl* && $a != *mcp_servers.web* && $a != *mcp_servers.serena* ]] \
     || fail "codexreview <worktree with .codex/config.toml of the server proj> brief instructions m low, on a Codex with --ignore-user-config, --ignore-rules and the features plugins and skill_search, did not isolate codex with proj off: $a $(cat "$T/$CASE/run.out")"
 }

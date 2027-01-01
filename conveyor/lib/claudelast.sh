@@ -298,7 +298,7 @@ cxcardargs() { # [thread to resume] [account]
   if [ -z "$a" ] && [ -n "${1:-}" ]; then
     roll=$(cxroll "$1" "") || return 1
     if [[ $roll == "$user/sessions/"* ]]; then
-      codexargs
+      codexargs && codexcompact
       return
     fi
   fi
@@ -323,7 +323,7 @@ cxcardargs() { # [thread to resume] [account]
   [ -n "$a" ] || export CONVEYOR_CODEX_LOGIN_HOME=$user
   CXHOME=$home
   export CODEX_HOME=$home
-  codexargs
+  codexargs && codexcompact
 }
 # The running total of the last token count in Codex session file <file> (its total_token_usage, one JSON object);
 # nothing when it has none.

@@ -60,9 +60,14 @@ t_contractclaudeschemahelp() {
   [ "$(cat "$T/$CASE/out")" = $'011\n000\n000' ] && [ "$(wc -l < "$STUB/helps")" = 2 ] \
     || fail "schema and append flags or their near names gave the wrong capabilities or repeated the probe: $(cat "$T/$CASE/out") reads: $(cat "$STUB/helps" 2>&1)"
 }
+# Keep the missing-host warning out of checks of the CLI's exact answer or error.
+contract_host() {
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo '{}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "cannot create the host file"
+}
 # Bug: askmodel() reads a Codex seat's answer from the file its -o flag names; a codex stub that writes it elsewhere fails
 # every call on a Codex seat.
 t_contractcodex() {
+  contract_host
   ctask 'echo "{\"ok\":1}" > "$STUB/codex-answer"; seatset model cx-1 codex' \
     || fail "askmodel failed: $(cat "$T/$CASE/out")"
   [ "$(cat "$T/$CASE/out")" = '{"ok":1}' ] || fail "askmodel did not give the codex stub's answer: $(cat "$T/$CASE/out")"
@@ -375,7 +380,7 @@ STUBEOF
     || fail "the judge's call, the seat check or the proxy check failed: $(cat "$T/$CASE/out")"
   [ "$(grep -c . "$STUB/calls" 2>/dev/null)" = 3 ] || fail "not 3 calls (the judge's, the seat check's, the proxy check's): $(cat "$STUB/calls" 2>&1)"
   while IFS= read -r c; do
-    [[ $c == "settings-file:{} "* && $c == *" --setting-sources  --strict-mcp-config --settings "* && $c == *" --permission-mode default --disallowedTools $l "* && $c != *" --tools "* ]] \
+    [[ $c == 'settings-file:{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"400000"}} '* && $c == *" --setting-sources  --strict-mcp-config --settings "* && $c == *" --permission-mode default --disallowedTools $l "* && $c != *" --tools "* ]] \
       || fail "a call with no tools did not start as a session does (shared arguments, a settings file, every tool disallowed, no --tools): $c"
   done < "$STUB/calls"
 }
@@ -485,6 +490,7 @@ STUBEOF
 # exited non-zero, leaving callers like relask() with only exit 1.
 t_contractagyerr() {
   local s
+  contract_host
   command -v node >/dev/null || fail "node is needed for agyready()"
   s=$(cat <<'STUBEOF'
 #!/usr/bin/env bash

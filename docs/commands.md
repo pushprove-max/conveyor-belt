@@ -29,6 +29,11 @@ It tries again in the same pick.
 Each pick gets three tries in all, including the first choice, checks of the queue and retries for changes to lanes
 or `now`. If all three fail, Conveyor logs that it stopped the pick.
 
+- `conveyor.sh control compact <cli> <tokens>|cli|default` sets when new sessions compact their context on this
+  machine. Use `claude`, `codex` or `antigravity` and a whole number from 100000 to 1000000. For example,
+  `conveyor.sh control compact claude 350000` sets `compact.claude` in `host.json`. Use `cli` to let the CLI
+  choose. Use `default` to remove the setting. The defaults are 400,000 tokens for Claude, 240,000 for Codex
+  and the CLI's own limit for Antigravity.
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
   them be built again. When you release a held issue whose prior cards all ended shut, Conveyor moves those shut cards
   to the retried file before waking the loop so the loop picks a new card. Open, blocked, landed and already-fixed cards

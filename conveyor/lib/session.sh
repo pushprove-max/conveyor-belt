@@ -792,7 +792,7 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       if p_darwin; then codexsb workspace-write; else CODEX_SB=(--dangerously-bypass-approvals-and-sandbox); fi
       [ -z "${7:-}" ] || { a+=(resume "$7" --json); j=(); } # the thread it resumes (session1()): `codex exec <sandbox, folder, write folders> resume <thread_id> --json <the rest> -`, as exec takes those three before its resume command
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec "${j[@]}" "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
-        -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \
+        -c 'web_search="disabled"' \
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" -c "hooks.Stop=$stop" - <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     opencode) ocexec "$1" "$BUILD_TIMEOUT" "$3" "$4" "${7:-}" <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2" "$3" "$4" "${7:-}" ;; # the conversation it resumes (session1())
@@ -842,7 +842,7 @@ session1() {
     opencode) [ "$effort" != null ] || effort=''; read=$OPENCODEREAD; f=$(ocready "$1") || { echo "$f"; return 1; } ;;
     antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
     codex) read=$CODEXREAD; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
-    claude) f=$(claudeready "$1") || { echo "$f"; return 1; } ;;
+    claude) f=$(claudeready "$1" && cardcompact "$HOST" claude file "$1.settings" 2>&1) || { echo "$f"; return 1; } ;;
   esac
   local BUILDLEAN='' LEANSYS='' BUILDARGS=() SYSRULES=''
   buildargs "$agent" "$@" || return 1

@@ -413,6 +413,8 @@ claudedefault_norm() { # <folder>
 }
 acctrun() { # <folder from acctenv> [bare]
   local d; d=$(claudedefault_norm "${1:-}")
+  # Only --settings supplies a compact limit. With "cli" Claude chooses its own.
+  unset CLAUDE_CODE_AUTO_COMPACT_WINDOW
   if [ "${2:-}" = bare ]; then unset CLAUDE_CODE_DISABLE_AUTO_MEMORY; else export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1; fi
   if [ -n "$d" ]; then export CLAUDE_CONFIG_DIR="$d"; else unset CLAUDE_CONFIG_DIR; fi; }
 # What of the control record decides the accounts a card started on it uses: its account, reviewAccount, accountOrder,

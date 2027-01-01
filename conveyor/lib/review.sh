@@ -122,7 +122,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   sec=$SECONDS; reviewwords "$1.review.new" || { echo "cannot prepare the Codex review sandbox for $1${REVIEW_ERR:+: $REVIEW_ERR}"; return 1; }
   [ "${#tmpbinds[@]}" -gt 0 ] || [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
   (cd "$1" && cxcardargs "" "${CXACCT:-}" && reviewbin && reviewpath && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" \
-    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$o" - <<<"$(rulesfirst "$1" "$3" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
+    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -o "$o" - <<<"$(rulesfirst "$1" "$3" "$2")" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$model" "" "$effort" codex; rc=$?; sec=$((SECONDS - sec))
   # Only a benchmark with neither sandbox needs to put the worktree back.
   [ -z "$t" ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
@@ -290,14 +290,16 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }
-# What a Claude review or judge (claudereview(), judgecall()) may run, in REVIEW_TOOLS, and is told of its shell, in REVIEW_SAY: Read, Grep and Glob, no settings or MCP servers, permission mode default (a headless session is refused what its rules do not allow), with --permission-prompts none and --restricted when the claude takes them (CLAUDE_PP, CLAUDE_RESTRICT, claudedyn(), lib/control.sh).
+# What a Claude review or judge (claudereview(), judgecall()) may run, in REVIEW_TOOLS, and is told of its shell, in REVIEW_SAY: Read, Grep and Glob, no user or project settings or MCP servers, permission mode default (a headless session is refused what its rules do not allow), with --permission-prompts none and --restricted when the claude takes them (CLAUDE_PP, CLAUDE_RESTRICT, claudedyn(), lib/control.sh).
 # With ast-grep installed (bin/ast-grep runs) and no noshell (a judge call outside the review), also Bash, whose one allowed command is cb-ast, with bin/ on its PATH (reviewpath(), in the session's subshell): Claude Code's own read-only commands (ls, git status) run too; a write, a cb-ast write option, a chain, a redirect or an env prefix is refused.
 reviewtools() { # [noshell]
   local t=Read,Grep,Glob a=(); claudedyn # CLAUDE_PP, CLAUDE_RESTRICT (lib/control.sh)
   REVIEW_BIN='' REVIEW_SAY='You have no shell'; [ "${1:-}" = noshell ] || reviewbin
   if [ -n "$REVIEW_BIN" ]; then t+=,Bash a=(--allowedTools 'Bash(cb-ast:*)')
     REVIEW_SAY="Your shell is read-only: it runs cb-ast, a read-only ast-grep (cb-ast run -p '<pattern>' -l <language> [<path>...]), and Claude Code's own read-only commands. Run one command at a time. It refuses writes (including cb-ast write options), pipes (|), command chains (&&, ||, ;), redirects and environment variable prefixes"; fi
-  REVIEW_TOOLS=(--permission-mode default "${CLAUDE_PP[@]}" "${CLAUDE_RESTRICT[@]}" --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
+  local settings
+  settings=$(cardcompact "$HOST" claude) || return 1
+  REVIEW_TOOLS=(--permission-mode default "${CLAUDE_PP[@]}" "${CLAUDE_RESTRICT[@]}" --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config --settings "$settings")
 }
 # REVIEW_BIN: bin/ (cb-ast) when bin/ast-grep runs, else empty; reviewpath() puts it first on PATH (a Codex one too).
 reviewbin() { REVIEW_BIN=$(sgbindir) || REVIEW_BIN=''; } # sgbindir(): lib/agy.sh
@@ -305,7 +307,7 @@ reviewpath() { [ -z "$REVIEW_BIN" ] || export PATH="$REVIEW_BIN:$PATH"; }
 # One Claude review (a backup when Codex usage runs out), called by review() and ending as it does: the same
 # instructions and brief, the same answer file, record fields and spent file, its stream read as a session's is
 # (SESSIONREAD). It cannot change anything: its tools are Read, Grep and Glob, with a read-only shell (cb-ast and Claude Code's own read-only commands) when
-# ast-grep is installed, and no tool that edits or writes; no settings, hooks or MCP servers (reviewtools()). Should a write get through all the same, the worktree is put back to the
+# ast-grep is installed, and no tool that edits or writes; no user or project settings, hooks or MCP servers (reviewtools()). Should a write get through all the same, the worktree is put back to the
 # change review() was given (everything is staged before a review): any file it changed or added is undone. The staged change is put in a folder beside the worktree, given to it alone. Codex reads AGENTS.md by itself; this review is given the worktree's, once, in its prompt, so both review against the same rules.
 claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   local rc sec f s p d pr no='' kn='' SYSRULES='' SYSPROMPT='' sa=()
@@ -313,7 +315,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   local ra=${RACCT-$ACCT}
   d=$(acctenv "$ra") || { echo "$d"; return 1; }
   acctsidecar_write "$1" events claude reviewer "$ra" "$(acctsig "$ra")" "${CONVEYOR_ATTEMPT:-1}" 1 || :
-  reviewtools
+  reviewtools 2> "$1.err" || { cat "$1.err"; return 1; }
   p=$(noshell "$1" "$2" "$3" "$REVIEW_SAY") || { echo "$p"; return 1; }
   pr=$(rulesfirst "$1" "$p" "$2")
   syssplit "$pr" "${1##*/}" || { rm -rf "$1.rv"; return 1; }

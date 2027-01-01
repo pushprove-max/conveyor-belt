@@ -52,7 +52,8 @@ judgeclaude() { # <worktree> <instructions> <the brief and the findings>
   judgediff "$1" || return 1
   # A review's tools (reviewtools(), whose claudedyn() sets CLAUDE_DYN and CONVEYOR_CLAUDESCHEMA, lib/control.sh: a claude
   # --help it reads, under the watch too), the cb-ast shell for the review's judge and its replay alone.
-  case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac
+  case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac 2> "$1.judge.err" \
+    || { cat "$1.judge.err" > "$1.rv/failed"; return 1; }
   [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { sc=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${sc//$'\n'/}"); } \
     || { echo "the answer form of the judge (schema/judge.schema.json) could not be read" > "$1.rv/failed"; return 1; }
   p=$2$(judgediffsay "$1" "$REVIEW_SAY")
@@ -77,7 +78,7 @@ judgecodex() { # <worktree> <instructions> <the brief and the findings>
   # The answer file (-o) by its real path, as a review's is (codexreview(), lib/review.sh): Codex refuses a symlink in it.
   cd "$1" && cxcardargs "" "${CXACCT:-}" && reviewbin && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
     && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$m" \
-      -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$(p_realpath "$1.judge")" - \
+      -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' "${js[@]}" -o "$(p_realpath "$1.judge")" - \
       <<<"$(rulesfirst "$1" "$2" "$3")" > "$1.judge.events" 2> "$1.judge.err"
 }
 # The section the review right after the card's test run before its first review (pretest(), lib/cardland.sh: pretold)
