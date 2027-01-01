@@ -743,12 +743,17 @@ test('Commit patterns: a dismissed pattern stays in Proposals and does not count
 // Bug it catches (review of 3255, F1): a legacy proposal that the newest scan does not give, still proposed in the
 // store, was on no part of the Board.
 test('Commit patterns: History lists a proposed pattern that the newest scan omits', () => {
-  const w = closedScan([{ id: 'legacy-x', status: 'proposed', tier: 'AREA-RULE', severity: 'P3', summary: 'legacy-x comes back', writtenAt: new Date(T0 - 7 * 86400000).toISOString() },
-    { id: 'p1', status: 'proposed' }]);
+  const w = closedScan([{ id: 'legacy-x', status: 'proposed', tier: 'AREA-RULE', severity: 'P3', summary: 'legacy-x comes back', writtenAt: new Date(T0 - 7 * 86400000).toISOString(),
+    filedEvidence: [{ signature: 'old evidence <img>' }] },
+    ...Array.from({ length: 50 }, (_, i) => ({ id: 'new-' + i, status: 'proposed' })), { id: 'p1', status: 'proposed' }]);
   const input = 'store legacy-x proposed 7 days ago (not of the newest scan) and p1 proposed (of the newest scan)';
   workspace(w, 'History');
-  assert.match(pp(w).textContent, /Earlier \(1\)/, input);
+  assert.match(pp(w).textContent, /Earlier \(51\)/, input);
+  assert.equal(pp(w).querySelectorAll('.tests-patterns-history tbody tr').length, 50);
+  pp(w).querySelector('.sh-audit-pages button:last-child').click();
   const row = pp(w).querySelector('[data-item="earlier:legacy-x"]');
+  assert.match(row.querySelector('details').textContent, /old evidence <img>/);
+  assert.equal(row.querySelector('img'), null);
   assert.match(row.textContent, /legacy-x comes back.*Proposed/, input);
   assert.equal(row.lastElementChild.textContent, w.DASH_APP.stamp(T0 - 7 * 86400000, { date: true, time: false }));
 });

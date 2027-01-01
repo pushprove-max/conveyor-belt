@@ -130,8 +130,9 @@ test('Combined audit pages the first 50 verified findings and filters only by th
   const w = live({ query: '?tab=selfheals&view=ssot' }, d);
   const rows = () => w.document.querySelectorAll('.sh-ssot-detail');
   assert.equal(rows().length, 50);
-  $(w, '.sh-ssot [data-act="list-more"]').click();
-  assert.equal(rows().length, 51);
+  $(w, '.sh-ssot .sh-audit-pages button:last-child').click();
+  assert.equal(rows().length, 1);
+  assert.match($(w, '.sh-audit-pages').textContent, /51–51 of 51/);
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-ssot [data-cond]'), b => b.dataset.cond),
     ['all', 'Diverged', 'Bypass', 'Exact copy']);
   $(w, '.sh-ssot [data-cond="Bypass"]').click();

@@ -73,9 +73,27 @@
     return all.length ? 'Each pattern the scan found is closed or landed. See History or Landed Impact.'
       : 'The scan found no pattern that comes back.';
   }
-  // File checked cards across filters, excluding dismissed patterns and cards already filed.
-  function toFile(l, shown, chosen) {
-    return shown.filter((c) => !gone(c.pattern) && !filedOf(l, c.n) && chosen.has(c.n));
+  function page(box, rows, f) {
+    const scope = JSON.stringify([f.tier, f.kind, f.outcome, f.query, f.sort]);
+    if (scope !== f.scope) { f.scope = scope; f.start = 0; }
+    f.start = Math.min(f.start, Math.max(0, Math.floor((rows.length - 1) / ROWS) * ROWS));
+    const part = rows.slice(f.start, f.start + ROWS);
+    if (rows.length > ROWS) box.append(verify().resultBar(f.start, part.length, rows.length, delta => {
+      f.start += delta * ROWS;
+      draw();
+    }));
+    return part;
+  }
+
+  function evidence(x, repo) {
+    const details = S.ctx.h('details', 'sh-audit-evidence');
+    details.append(S.ctx.h('summary', null, 'Stored evidence'));
+    for (const item of [x, ...list(x.filedEvidence)]) {
+      for (const key of ['ref', 'target', 'signature', 'match', 'matchGlob', 'area', 'healIds', 'baselinePerWeek']) {
+        if (item?.[key] != null) details.append(filled('p', 'why-block', key + ' · ' + item[key], repo));
+      }
+    }
+    return details;
   }
   // The closed patterns of every scan for History, newest closedAt
   // first (one with no closedAt that reads as a time last).
@@ -460,7 +478,7 @@
     const dismissing = pk.why.has(p.id) && pk.why.get(p.id).n === mine[0]?.n;
     const dismiss = !gone(p.id) && dismissRow(l, p, pk, mine[0]?.n);
     if (dismiss && !dismissing) meta.append(dismiss);
-    li.append(meta);
+    li.append(meta, evidence(stored(p.id) || p, repo));
     const fits = alsoFits(p);
     if (mine.length) {
       const ul = h('ul', 'tests-list tests-patterns-cards');
@@ -792,6 +810,7 @@
     const active = S.el.querySelector('.tests-patterns-edit :focus');
     const editing = active?.closest('.tests-patterns-drawer').dataset.item === d.dataset.item
       ? active.closest('.tests-patterns-card').dataset.item : null;
+    d.append(tierBar(pats, f, true));
     const all = proposalRows(pats, shown, pk.edits, f, editing);
     const kept = S.el.querySelector('.tests-patterns-drawer > .show-more');
     let rows;
@@ -801,10 +820,11 @@
     }, ROWS, kept);
     const visible = rows.map(({ c }) => c).filter(Boolean);
     const ids = visible.filter((c) => !gone(c.pattern) && !filedOf(l, c.n)).map((c) => c.n);
-    const sel = toFile(l, shown, pk.cards);
+    pk.cards = new Set(ids.filter(id => pk.cards.has(id)));
+    const sel = visible.filter(c => pk.cards.has(c.n));
     const select = (next) => { pk.cards = next; draw(); };
     const bar = verify().selToolbarEl(ids, new Set(sel.map((c) => c.n)), select, expander(pk.specs, visible.map((c) => c.n), 'specs'));
-    d.append(tierBar(pats, f, true), bar, ul, more === kept ? more.cloneNode(true) : more);
+    d.append(bar, ul, more === kept ? more.cloneNode(true) : more);
     if (!rows.length) d.append(h('p', 'board-from', noneText(patternsOf(l), pats) || 'No proposals match these filters.'));
     const af = window.ACT_FEEDBACK, fbKey = `tests:${S.d.repo}:pattern-scan-file:${l.id}`, focus = `pattern-file:${S.d.repo}:${l.id}`;
     const reloading = Boolean(!af?.isActive(fbKey) && af?.rules?.hasReloadFiling(shown.map((c) => c.n), (n) => filedOf(l, n)));
@@ -820,10 +840,10 @@
       () => fileCards(l, pk, sel, 'pattern-scan-file', { allCards: shown }));
     file.dataset.focus = focus;
     window.DASH_APP.update.adminOnly(file);
-    const dock = h('div', 'vfy-dock'), hidden = sel.filter((c) => !ids.includes(c.n)).length;
+    const dock = h('div', 'vfy-dock');
     dock.append(h('strong', '', `${sel.length} of ${total} cards selected`), h('span', 'board-from', sel.map((c) => `#${c.n}`).join(', ')));
     dock.append(button('Clear', 'btn-quiet', 'pattern-clear', null, () => select(new Set())));
-    if (hidden) dock.append(h('span', 'board-from', `${hidden} selected outside these filters`));
+
     dock.append(file);
     af?.apply(file, fbKey);
     d.append(dock);
@@ -884,10 +904,10 @@
     options(bar, f, 'outcome', filters);
     bar.append(search(f));
     box.append(bar);
-    verify().table(box, ['Pattern', 'Summary', 'Before → After', 'Outcome'], rows.map(({ x, word, tone, rate }) => {
+    verify().table(box, ['Pattern', 'Summary', 'Before → After', 'Outcome'], page(box, rows, f).map(({ x, word, tone, rate }) => {
       const tr = h('tr', 'tests-patterns-after'), out = h('td');
       tr.dataset.item = `landed:${x.id}`;
-      out.append(S.ctx.chip(word, tone));
+      out.append(S.ctx.chip(word, tone), evidence(x, repo));
       tr.append(filled('td', null, `\`${x.id}\``, repo), filled('td', 'tests-patterns-summary', x.summary || '', repo), h('td', null, rate), out);
       return tr;
     }), xs.length ? 'No outcomes match these filters.' : 'No landed patterns measured yet.');
@@ -902,23 +922,18 @@
     box.append(head, tierBar(xs, f));
     const kind = (x) => x.status === 'closed' ? 'closed' : 'earlier';
     const rows = xs.filter((x) => (!f.kind || f.kind === kind(x)) && matches(f, x, x.status, x.dismissReason, x.closedReason, x.filedIssue));
-    const kept = S.el.querySelector('.tests-patterns-history > .show-more');
-    let drawn = false;
-    const more = S.ctxs.tests.more('pattern-history', rows, (part) => {
-      if (drawn) { draw(); return; }
-      drawn = true;
-      verify().table(box, ['Pattern', 'Tier', 'Summary', 'Status', 'Date'], part.map((x) => {
-        const tr = h('tr'), state = h('td'), id = filled('td', null, `\`${x.id}\``, repo);
-        tr.dataset.item = `${kind(x)}:${x.id}`;
-        if (x.severity) id.append(' ', S.ctx.chip(x.severity, TONE[x.severity] || 'quiet'));
-        if (x.status === 'proposed') state.append(S.ctx.chip('Proposed', 'info'));
-        else state.append(...statusEls(x, repo));
-        const day = dayOf(x.status === 'closed' ? x.closedAt : x.writtenAt);
-        tr.append(id, h('td', null, x.tier || '—'), filled('td', 'tests-patterns-summary', x.summary || '', repo), state, h('td', null, day || 'Unknown'));
-        return tr;
-      }), 'No patterns match this view.');
-    }, ROWS, kept);
-    box.append(more === kept ? more.cloneNode(true) : more);
+    const part = page(box, rows, f);
+    verify().table(box, ['Pattern', 'Tier', 'Summary', 'Status', 'Date'], part.map((x) => {
+      const tr = h('tr'), state = h('td'), id = filled('td', null, `\`${x.id}\``, repo);
+      tr.dataset.item = `${kind(x)}:${x.id}`;
+      if (x.severity) id.append(' ', S.ctx.chip(x.severity, TONE[x.severity] || 'quiet'));
+      if (x.status === 'proposed') state.append(S.ctx.chip('Proposed', 'info'));
+      else state.append(...statusEls(x, repo));
+      state.append(evidence(x, repo));
+      const day = dayOf(x.status === 'closed' ? x.closedAt : x.writtenAt);
+      tr.append(id, h('td', null, x.tier || '—'), filled('td', 'tests-patterns-summary', x.summary || '', repo), state, h('td', null, day || 'Unknown'));
+      return tr;
+    }), 'No patterns match this view.');
     return box;
   }
 

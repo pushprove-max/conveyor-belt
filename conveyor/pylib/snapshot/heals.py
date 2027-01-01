@@ -419,7 +419,7 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
         do = [{**x, "heal": healof(x)} for x in _open(ds)]
         dropped = harmends(kept, en)
         acts = os.path.join(f.st, "testactions")
-        audits = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security", "leak-audit": "leaks", "concurrency-audit": "concurrency", "perf-audit": "perf"}
+        audits = AUDITS
         records = {action: [] for action in audits}
         if actions is None:
             actions = actrecords(acts)
@@ -610,6 +610,7 @@ def fixpart(f):
 
 AUDIT_RUN_KEYS = ("id", "state", "start", "end", "commit", "area", "cli", "model", "effort", "fallbacks", "skeptic", "modelSkipped", "watermarkHeld", "reason")
 AUDIT_FILED_STATES = ("Filed", "Landed", "Verified", "Still present", "Could not verify")
+AUDITS = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security", "leak-audit": "leaks", "concurrency-audit": "concurrency", "perf-audit": "perf"}
 AUDIT_OPEN_CAP = 200
 AUDIT_CORR_VERDICTS = ("confirmed", "disputed", "unavailable")
 AUDIT_PERF_KEYS = ("resource", "complexity", "amplifier", "invariant", "measured", "profileState")
@@ -645,15 +646,14 @@ def _audit_corroboration(v):
     out = {
         "mode": "skeptic",
         "verdict": v["verdict"],
-        "by": v["by"][:240] if isinstance(v.get("by"), str) else "",
-        "note": v["note"][:400] if isinstance(v.get("note"), str) else "",
+        "by": v["by"] if isinstance(v.get("by"), str) else "",
+        "note": v["note"] if isinstance(v.get("note"), str) else "",
     }
     if v["verdict"] == "disputed":
         if isinstance(v.get("counterLoc"), str) and v["counterLoc"]:
-            out["counterLoc"] = v["counterLoc"][:260]
+            out["counterLoc"] = v["counterLoc"]
         if isinstance(v.get("counterQuote"), str) and v["counterQuote"]:
-            cq = v["counterQuote"]
-            out["counterQuote"] = cq[:1023] + "…" if len(cq) > 1024 else cq
+            out["counterQuote"] = v["counterQuote"]
     return out
 
 
@@ -664,7 +664,7 @@ def _audit_perf(x, now):
     for k in ("complexity", "amplifier", "invariant"):
         v = x.get(k)
         if isinstance(v, str):
-            out[k] = v[:399] + "…" if len(v) > 400 else v
+            out[k] = v
     m = x.get("measured")
     if m is None:
         return {**out, "profileState": "none"}
@@ -675,7 +675,7 @@ def _audit_perf(x, now):
     if m["state"] == "stale" or int(now) > until:
         return {**out, "profileState": "stale", "measured": {"state": "stale", "freshUntil": m["freshUntil"]}}
     return {**out, "profileState": "fresh",
-            "measured": {"state": m["state"], "text": m["text"][:240], "freshUntil": m["freshUntil"]}}
+            "measured": {"state": m["state"], "text": m["text"], "freshUntil": m["freshUntil"]}}
 
 
 def _audit_perf_counts(items):
@@ -688,15 +688,20 @@ def _audit_perf_counts(items):
 
 def _audit_preview(item):
     """Limit the snapshot copy of each location and card, including standalone run cards."""
+    item = {k: dict(v) if isinstance(v, dict) else v for k, v in item.items()}
+    corr = item.get("corroboration")
     for obj, key, limit in ((item, "quote", 1024),
                             *((v, "quote", 1024) for v in item.values() if isinstance(v, dict)),
-                            (item.get("corroboration"), "counterQuote", 1024),
+                            (corr, "counterQuote", 1024), (corr, "counterLoc", 260), (corr, "by", 240), (corr, "note", 400),
+                            (item.get("measured"), "text", 240),
+                            *((item, k, 400) for k in ("complexity", "amplifier", "invariant")),
                             (item, "body", 3000), (item.get("card"), "body", 3000)):
         if not isinstance(obj, dict):
             continue
         value = obj.get(key)
         if isinstance(value, str) and len(value) > limit:
-            obj[key] = value[:limit - 1] + "…"
+            item["previewCut"] = True
+            obj[key] = value[:limit] if key in ("counterLoc", "by", "note", "text") else value[:limit - 1] + "…"
             if key == "body":
                 obj["bodyCut"] = True
     return item
@@ -759,18 +764,8 @@ def _repo_visibility(st):
     return "public"
 
 
-def auditpart(acts, recs, subdir, now=None):
-    """Project one audit's findings and action records into the live snapshot. Only perf needs now, in epoch seconds."""
-    folder = os.path.join(acts, subdir)
-    recs = markdead(recs)
+def audit_groups(store, recs, subdir, now):
     card_ns = _audit_card_numbers(recs)
-    running = sort_by([r for r in recs if r.get("state") == "running"], lambda r: [r.get("start"), r.get("asked")])
-    queued = sort_by([r for r in recs if r.get("state") == "queued"], lambda r: [r.get("asked"), r.get("start")])
-    ended = sort_by([r for r in recs if r.get("state") not in ("running", "queued")], lambda r: [r.get("end") or r.get("start"), r.get("start"), r.get("asked")])
-    raw_run = running[-1] if running else queued[0] if queued else ended[-1] if ended else None
-    store = readjson(os.path.join(folder, "findings.json"))
-    store = store if isinstance(store, dict) else {}
-    cov = _audit_cov(store.get("lastCoverage")) or (_audit_cov(raw_run.get("coverage")) if raw_run is not None else None)
     opened, dismissed, filed = [], [], []
     raw_fs = store.get("findings")
     for x in raw_fs if isinstance(raw_fs, list) else ():
@@ -794,6 +789,22 @@ def auditpart(acts, recs, subdir, now=None):
             dismissed.append(item)
         elif st in AUDIT_FILED_STATES:
             filed.append(item)
+    return {"open": opened, "dismissed": dismissed, "filed": filed}
+
+
+def auditpart(acts, recs, subdir, now=None):
+    """Project one audit's findings and action records into the live snapshot. Only perf needs now, in epoch seconds."""
+    folder = os.path.join(acts, subdir)
+    recs = markdead(recs)
+    running = sort_by([r for r in recs if r.get("state") == "running"], lambda r: [r.get("start"), r.get("asked")])
+    queued = sort_by([r for r in recs if r.get("state") == "queued"], lambda r: [r.get("asked"), r.get("start")])
+    ended = sort_by([r for r in recs if r.get("state") not in ("running", "queued")], lambda r: [r.get("end") or r.get("start"), r.get("start"), r.get("asked")])
+    raw_run = running[-1] if running else queued[0] if queued else ended[-1] if ended else None
+    store = readjson(os.path.join(folder, "findings.json"))
+    store = store if isinstance(store, dict) else {}
+    cov = _audit_cov(store.get("lastCoverage")) or (_audit_cov(raw_run.get("coverage")) if raw_run is not None else None)
+    groups = audit_groups(store, recs, subdir, now)
+    opened, dismissed, filed = groups["open"], groups["dismissed"], groups["filed"]
     store_u = store.get("unjudged")
     run_u = raw_run.get("unjudged") if raw_run is not None else None
     raw_u = store_u if isinstance(store_u, list) else (run_u if isinstance(run_u, list) else [])
@@ -808,12 +819,19 @@ def auditpart(acts, recs, subdir, now=None):
         out["repoVisibility"] = _repo_visibility(os.path.dirname(acts))
     if subdir == "perf":
         out.update(_audit_perf_counts(opened))
+    needs_page = False
     for key, items, cap in (("open", opened, AUDIT_OPEN_CAP), ("dismissed", dismissed, 100), ("filed", filed, 100)):
         if len(items) > cap:
             out[key + "Total"] = len(items)
             items.reverse()
             items.sort(key=_audit_recent, reverse=True)
-        out[key] = [_audit_preview(x) for x in items[:cap]]
+        previews = [_audit_preview(x) for x in items[:cap]]
+        out[key] = previews
+        if len(items) > cap or any(x.get("previewCut") for x in previews):
+            needs_page = True
+    if needs_page:
+        from .tabs import digest
+        out["findingsRev"] = digest(groups)
     return out
 
 

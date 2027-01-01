@@ -1722,11 +1722,19 @@ progress, and previous results stay visible below. When open candidates exceed t
 the dossier byte limit, a truncated-coverage banner states how many candidate groups were judged out of the total,
 notes that groups beyond the limit were not reviewed yet, and lists skipped file counts.
 
-The Board shows up to 200 open, 100 dismissed and 100 filed findings per audit. When a list fills up, the Board
-keeps the most recently updated findings and shows how many you can see out of the total. The ribbon counts
-all open findings. The Board shows up to 1,024 characters per quote and 3,000 per card body.
-If you see only part of a body, the title and body are read-only. Filing uses the full original card.
-For the full SSOT findings, see `testactions/ssot/findings.json` in the state folder.
+Use **Previous** and **Next** to read long lists of findings. The range shows which matches are on the page
+and how many there are in all. Search and filters apply to all open findings in the project. To include findings
+that the skeptic disputed, choose **Show Disputed**. In **Performance**, **Disputed** shows only those findings.
+The ribbon counts all open findings. If a page fails to load, choose **Retry**.
+
+**Select all visible** checks only the findings on this page. Changing the page or filters clears those checks.
+Review the selection before you confirm filing. **Short preview** marks a cut quote or card body. Choose
+**Full evidence and card** to read the stored text, including the skeptic's quote. If the preview cuts the
+body, the title and body stay read-only. Filing uses the full original card.
+
+For **Commit Patterns**, choose one project. Read the latest results in **Proposals**, older proposals and
+closed patterns in **History**, and landed patterns in **Landed Impact**. Open **Stored evidence** for the
+pattern's target and signature when available. Only selected cards on the current page can be filed.
 
 Open SSOT findings filter by condition (**All**, **Diverged**, **Bypass**, **Exact copy**) and open in a master-detail
 split showing side-by-side **Canonical** and **Copy** code quotes with differing lines highlighted. In the **Review &

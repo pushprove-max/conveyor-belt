@@ -71,6 +71,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const { S } = inst.deps;
     localFor(inst, repo).filed.set(pairId, { ref: parseRef(ref), at: new Date(S.ctx.now()).toISOString() });
     inst.ui.checked.delete(pairId);
+    inst.nav.refresh(repo);
     inst.ui.drafts.delete(draftKey(repo, pairId));
   }
 
@@ -303,7 +304,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const cur = inst.ui.cur && inst.ui.cur.repo === repo ? inst.ui.cur : null;
     if (!cur) return;
     const retrySet = Array.isArray(retryIds) && retryIds.length ? new Set(retryIds.map(String)) : null;
-    const chosen = cur.data.open.filter((x) => (retrySet ? retrySet.has(x.pairId) : inst.ui.checked.has(x.pairId)));
+    const chosen = cur.data.open.filter(x => inst.ui.checked.has(x.pairId) && (!retrySet || retrySet.has(x.pairId)));
     const fbKey = batchFbKey(repo), focus = batchFocus(repo);
     const baseOpts = {
       key: fbKey, focus, btn, repo,
@@ -376,6 +377,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   }
 
   function dismissFinding(repo, pairId, btn) {
+    if (inst.ui.cur?.repo !== repo || !inst.ui.cur.data.open.some(f => f.pairId === pairId)) return;
     const { S } = inst.deps;
     const fbOpts = {
       key: dismissFbKey(repo, pairId),
@@ -395,6 +397,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     postControl(`${pfx()}-dismiss`, [pairId, '--why', v.why], repo).then((res) => {
       inst.ui.busy = false;
       if (res.ok) {
+        inst.nav.refresh(repo);
         localFor(inst, repo).dismissed.set(pairId, { why: v.why, at: new Date(S.ctx.now()).toISOString() });
         localFor(inst, repo).restored.delete(pairId);
         inst.ui.checked.delete(pairId);
@@ -426,6 +429,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       inst.ui.busy = false;
       if (res.ok) {
         localFor(inst, repo).dismissed.delete(pairId);
+        inst.nav.refresh(repo);
         localFor(inst, repo).restored.add(pairId);
         ctrl?.ok({ note: res.text });
       } else {

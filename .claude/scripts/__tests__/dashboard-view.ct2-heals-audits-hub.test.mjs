@@ -7,8 +7,8 @@
 // impactLabel plus checked/mismatch/effect callouts (tests-mutation.js *-audit stop routing is in
 // dashboard-logic.tests-mutation.test.mjs).
 import assert from 'node:assert/strict';
-import { cases, full, settle } from './dashboard-view.helpers.mjs';
-import { $, live, key, snap } from './dashboard-view.ct2-helpers.mjs';
+import { cases, cssAt, full, settle } from './dashboard-view.helpers.mjs';
+import { $, live, key, snap, v2, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const RUN = '0123456789ab';
@@ -32,6 +32,113 @@ const guardFinding = (n = 1) => ({
   guard: { path: 'hook.js', startLine: 2, endLine: 2, quote: 'deny("Write");' },
   conflict: { path: 'save.js', startLine: 8, endLine: 8, quote: 'use("Write");' },
   card: { title: `Guard card ${n}`, body: 'Allow draft save.' },
+});
+
+test('Late audit pages cannot replace a filter, carry a hidden selection or lose clipped evidence', async () => {
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample', feed: true });
+  const requests = [];
+  const fetch = w.fetch;
+  w.fetch = (url, opts) => url.startsWith('api/audit-findings?')
+    ? new Promise(resolve => requests.push({ url: new URL(url, w.location.href), resolve }))
+    : fetch(url, opts);
+  const reply = async (request, data) => {
+    request.resolve({ ok: true, json: async () => data });
+    await settle();
+  };
+  const first = ssotFinding(1), last = { ...ssotFinding(2), version: 'a'.repeat(64), previewCut: true };
+  const result = { totals: { open: 51, filed: 0, dismissed: 0 }, total: 51, conditions: { Diverged: 51 },
+    signalCounts: { disputed: 0 }, page: 1, rows: Array.from({ length: 50 }, (_, i) =>
+      ({ ...first, pairId: 'duplicate-helper:' + i.toString(16).padStart(16, '0') })) };
+  const pane = sel => $(w, '.sh-pane-ssot ' + sel);
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  const size = width => {
+    resizeTo(w, width, 900);
+    style.textContent = cssAt(width);
+  };
+  const range = text => {
+    for (const width of [1280, 660, 390]) {
+      size(width);
+      assert.equal(w.getComputedStyle(pane('.sh-audit-pages')).flexWrap, 'wrap');
+      assert.ok(pane('.sh-audit-pages').textContent.includes(text), width);
+      assert.deepEqual([...pane('.sh-audit-pages').querySelectorAll('button')].map(b => b.textContent), ['Previous', 'Next']);
+    }
+  };
+  snap(w, makeSnap({ ssot: { open: [first], openTotal: 51, findingsRev: 'one' } }));
+  assert.match(pane('.sh-audit-pages').textContent, /Loading/);
+  await reply(requests.shift(), result);
+  range('1–50 of 51');
+  pane('[data-act="ssot-pick-all"]').click();
+  assert.ok(pane('[data-act="ssot-file-batch"]'));
+  pane('.sh-audit-pages button:last-child').click();
+  const next = requests.shift();
+  assert.equal(next.url.searchParams.get('page'), '2');
+  await reply(next, { ...result, rows: [last], page: 2 });
+  range('51–51 of 51');
+  assert.equal(pane('[data-act="ssot-file-batch"]'), null);
+  assert.equal(pane('[data-act="ssot-check"]').checked, false);
+  pane('.sh-audit-evidence button').click();
+  const detail = requests.shift();
+  assert.equal(detail.url.searchParams.get('id'), last.pairId);
+  await reply(detail, { finding: { ...last, card: { body: 'b'.repeat(3100) + '<img>tail' } } });
+  for (const width of [1280, 660, 390]) {
+    size(width);
+    assert.equal(w.getComputedStyle(pane('.sh-audit-evidence .why-block')).overflowWrap, 'anywhere');
+    assert.match(pane('.sh-audit-evidence').textContent, /<img>tail/);
+    assert.equal(pane('.sh-audit-evidence img'), null);
+  }
+  pane('.sh-audit-pages button').click();
+  const stale = requests.shift();
+  const search = pane('input[type=search]');
+  search.focus();
+  search.value = 'late';
+  search.dispatchEvent(new w.Event('input'));
+  assert.equal(w.document.activeElement, search);
+  const filtered = requests.shift();
+  assert.equal(filtered.url.searchParams.get('q'), 'late');
+  filtered.resolve({ ok: false, text: async () => 'offline' });
+  await settle();
+  assert.match(pane('.sh-audit-pages').textContent, /offline/);
+  pane('.sh-audit-pages button').click();
+  await reply(requests.shift(), { ...result, total: 0, rows: [] });
+  await reply(stale, result);
+  assert.match(pane('.sh-ssot-work').textContent, /No open findings match/);
+  assert.equal(pane('[data-pair]'), null);
+  // A completed empty page must not steal focus when the next snapshot adds matches.
+  pane('input[type=search]').focus();
+  snap(w, makeSnap({ ssot: { open: [first, last], findingsRev: 'two' } }));
+  await reply(requests.shift(), { ...result, rows: [first, last], total: 2 });
+  assert.equal(w.document.activeElement, pane('input[type=search]'));
+
+  // A partial filing refresh must preserve the failed check and retry only that card.
+  pane('[data-act="ssot-pick-all"]').click();
+  const batch = pane('[data-act="ssot-file-batch"]');
+  w.reply = { ok: false, status: 409, text: async () =>
+    'Card 1, wave 1: https://github.com/example/sample/issues/95\nconveyor: card 2 failed' };
+  batch.click();
+  batch.click();
+  await settle();
+  assert.equal(pane('[data-act="ssot-file-batch"]'), null);
+  await reply(requests.shift(), { ...result, rows: [last], total: 1 });
+  assert.equal(pane('[data-act="ssot-check"]').checked, true);
+  const retry = pane('[data-act="ssot-file-batch"]');
+  assert.match(retry.textContent, /Try the 1 again/);
+  w.reply = { ok: true, status: 200, text: async () => 'Card 2, wave 1: #96' };
+  retry.click();
+  await settle();
+  assert.equal(w.posts.length, 2);
+  assert.deepEqual(w.posts[1].body.args.slice(0, 3), [RUN, '--cards', '2']);
+  await reply(requests.shift(), { ...result, rows: [], total: 0 });
+  pane('.vfy-tabs button:nth-child(2)').click();
+  const filed = requests.shift();
+  assert.equal(filed.url.searchParams.get('status'), 'filed');
+  $(w, '.sh-audits-hub [data-audit="fallbacks"]').click();
+  await reply(filed, result);
+  $(w, '.sh-audits-hub [data-audit="ssot"]').click();
+  assert.match(pane('.sh-audit-pages').textContent, /Loading/);
+  await reply(requests.shift(), { ...result, rows: [last], total: 1 });
+  assert.equal(pane('tbody tr').dataset.pair, last.pairId);
+  assert.equal(pane('[data-act="ssot-check"]'), null);
 });
 
 function makeSnap(overrides = {}) {

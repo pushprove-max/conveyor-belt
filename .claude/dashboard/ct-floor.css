@@ -552,6 +552,9 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-area-search, .sh-search { flex: 1 1 220px; padding: var(--sp-1) var(--sp-3); }
 .sh-sort-label { font-size: var(--fs-sm); color: var(--muted); }
 .sh-chips { display: flex; flex-wrap: wrap; gap: var(--sp-1); flex-basis: 100%; }
+.sh-audit-pages { align-items: center; overflow-wrap: anywhere; }
+.sh-audit-evidence { min-width: 0; max-width: 100%; white-space: normal; }
+.sh-audit-evidence .why-block { white-space: pre-wrap; overflow-wrap: anywhere; }
 .sh-chip { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: 32px; padding: 2px var(--sp-3); border: 1px solid var(--border); border-radius: 999px;
   background: var(--surface); color: var(--text); font-size: var(--fs-xs); font-weight: 650; cursor: pointer; }
 .sh-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--info-bg); color: var(--info); }

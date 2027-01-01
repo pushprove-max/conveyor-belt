@@ -11,6 +11,7 @@ import json
 import math
 import os
 import re
+import shlex
 import ssl
 import subprocess
 import sys
@@ -388,6 +389,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return self.clis_get()
         if path == '/api/automations' or path.startswith('/api/automations/'):
             return _automations.handle_get(self, path)
+        if path == '/api/audit-findings':
+            return self.audit_findings()
         if path.startswith(_ghchecks.PATH):
             return self.github_checks(path.removeprefix(_ghchecks.PATH))
         if path == '/api/remote' or path.startswith('/api/remote/'):
@@ -587,6 +590,35 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         if run.returncode != 0:
             return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
         Handler.send_json(self, 200, run.stdout.encode(), {'Cache-Control': 'no-store'})
+
+    def audit_findings(self):
+        if not self.authed():
+            return self.reply(401, 'Log in to see audit findings.')
+        required = ('repo', 'audit', 'status')
+        keys = (*required, 'page', 'q', 'condition', 'resource', 'hot', 'disputed', 'id', 'version')
+        qs, why = _tracker._parse_query(self.path, keys, required)
+        if why or not _patterns.findings_query(qs):
+            return self.reply(400, why or 'Invalid audit, finding or page filters.')
+        route = self._tracker_host(qs['repo'])
+        if not route:
+            return
+        host, target, engine, records = route
+        script = (_base.portable_path(engine) + 'cd ' + shlex.quote(engine + '/conveyor')
+                  + ' && python3 -S -m pylib.snapshot.auditpage ' + shlex.quote(records[qs['repo']]))
+        err, run = _tracker.exec_host_script(host, target, script, json.dumps(qs), 30)
+        if err:
+            return self.reply(*err)
+        if run.returncode:
+            return self.reply(502, (run.stderr.strip().splitlines() or ['Cannot read audit findings.'])[-1])
+        try:
+            result = json.loads(run.stdout)
+        except ValueError:
+            return self.reply(502, 'The host returned invalid audit results.')
+        if 'invalid' in result:
+            return self.reply(400, result['invalid'])
+        if 'error' in result:
+            return self.reply(409, result['error'])
+        return Handler.json_reply(self, 200, result, {'Cache-Control': 'no-store'})
 
     def github_checks(self, what):
         """GET /api/github-checks/<what>?repo=<repo>: a read of the Rules tab's group GitHub checks, run on the project's

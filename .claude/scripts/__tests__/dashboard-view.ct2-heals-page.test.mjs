@@ -5,7 +5,7 @@
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page, two projects).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, deliver, settle, frames, STUB_RO, cases, cssAt } from './dashboard-view.helpers.mjs';
+import { T0, deliver, next, settle, frames, STUB_RO, cases, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, two, live, snap, coreOf, key, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -676,18 +676,19 @@ function auditPage(ssot, all = false) {
   return live({ query: '?tab=selfheals&view=ssot' + (all ? '' : '&project=sample') }, d);
 }
 
-for (const all of [false, true]) test('Filed & Landed loses focus on row 51 when Show 50 more hides, all projects=' + all, () => {
+for (const all of [false, true]) test('Filed & Landed loses focus on row 51 on the last page, all projects=' + all, () => {
   const filed = Array.from({ length: 60 }, (_, i) => SSOT_FINDING(
     'duplicate-helper:' + String(i).padStart(16, '0'), 'Exact copy', { status: 'Verified', filedIssue: i + 1 }));
   const { document: doc } = auditPage({ filed }, all);
   doc.querySelector('.vfy-tabs button:nth-child(2)').click();
   const rows = () => doc.querySelectorAll('.vfy-table tbody tr');
   assert.equal(rows().length, 50);
-  const more = doc.querySelector('.vfy-table').closest('.sh-ssot-group, [data-fold="filed"]').parentElement.querySelector('[data-act="list-more"]');
+  const more = doc.querySelector('.sh-audit-pages button:last-child');
   more.focus();
   more.click();
-  assert.equal(rows().length, 60);
-  assert.ok(doc.activeElement === rows()[50], 'focus follows the first new finding');
+  assert.equal(rows().length, 10);
+  assert.equal(rows()[0].dataset.pair, filed[50].pairId);
+  assert.ok(doc.activeElement === rows()[0], 'focus follows the first new finding');
 });
 
 test('Dismissed findings lose their box in All projects', () => {
@@ -1109,6 +1110,19 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.equal(allDoc.querySelector('.sh-ssot-pick-bar'), null, 'All projects is read-only (no Select all bar)');
   assert.equal(allDoc.querySelector('[data-act="ssot-pick-all"]'), null, 'All projects is read-only (no Select all checkbox)');
   assert.equal(allDoc.querySelector('.sh-ssot-editor'), null, 'All projects is read-only (no inline card editor)');
+
+  // One loaded project must not hide the missing previews of another project.
+  const mixed = structuredClone(dAll);
+  const [loaded, failed] = mixed.panels.declined.data.heals;
+  Object.assign(loaded.ssot, { findingsRev: 'one', openTotal: 205 });
+  Object.assign(failed.ssot, { findingsRev: 'two', open: [prevF], openTotal: 6 });
+  wAll.fetch = async url => new URL(url, wAll.location.href).searchParams.get('repo') === loaded.repo
+    ? { ok: true, json: async () => ({ page: 1, rows: [prevF], total: 1, totals: { open: 205, filed: 0, dismissed: 0 } }) }
+    : { ok: false, text: async () => 'offline' };
+  next(wAll, mixed);
+  await settle();
+  assert.match(allDoc.querySelector('.sh-pane-ssot .vfy-tabs').textContent, /206 of 211/);
+  assert.match(allDoc.querySelector('.sh-pane-ssot .vfy-kpis').textContent, /206 of 211/);
 });
 
 // Bug it catches (#3693): SSOT Drift lacked a tri-state Select all control above open findings, morph() dropped
@@ -1164,8 +1178,7 @@ test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, 
   assert.equal(doc.querySelector('.vfy-dock .sh-bar-n').textContent, '1 selected');
   assert.ok(doc.querySelector('.tests-has-selbar > .vfy-dock'), 'reserve scrolling room for Dismiss above the fixed dock');
   doc.querySelector('.sh-ssot-filters button:last-child').click();
-  assert.deepEqual(rowChecks().map(cb => cb.checked), [true, false, false]);
-  pickClear().click();
+  assert.deepEqual(rowChecks().map(cb => cb.checked), [false, false, false], 'Reset clears the filtered selection');
 
   // 2. Select all visible (3) checks every shown finding, enables File 3 selected cards + Clear, and toggles back off cleanly.
   pickAll().focus();
@@ -1200,7 +1213,7 @@ test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, 
   pickAll().click();
   assert.equal(doc.querySelector('.sh-ssot-bar'), null);
 
-  // 4. Condition filtering scopes Select all visible (N) to shown rows, preserves off-filter selections, and hides at 0 matches.
+  // 4. Condition filtering scopes Select all visible (N) to shown rows, clears off-filter selections, and hides at 0 matches.
   doc.querySelector('.sh-ssot-filters [data-cond="Diverged"]').click();
   assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all visible (2)');
   pickAll().click();
@@ -1211,24 +1224,24 @@ test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, 
   assert.equal(pickBar().querySelector('.sh-pick').textContent, 'Select all visible (1)');
   assert.equal(pickAll().checked, false);
   assert.equal(pickAll().indeterminate, false);
-  assert.equal(pickClear().disabled, false, 'Clear stays enabled when off-filter findings are selected');
+  assert.equal(pickClear().disabled, true, 'Off-filter findings must leave the selection');
   pickAll().click();
-  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '3 selected', 'Select all adds shown rows without dropping off-filter checks');
+  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '1 selected', 'Select all selects only shown rows');
   assert.equal(pickAll().checked, true);
   pickAll().click();
-  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected', 'unchecking Select all removes only shown rows');
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null, 'no hidden selection remains');
   assert.equal(pickAll().checked, false);
 
   // Zero rows match Exact copy -> selection bar is omitted so hidden findings cannot be toggled.
   doc.querySelector('.sh-ssot-filters [data-cond="Exact copy"]').click();
   assert.equal(pickBar(), null, 'Select all bar is omitted when condition filter matches 0 rows');
   assert.equal(pickAll(), null);
-  assert.equal(doc.querySelector('.sh-ssot-bar .sh-bar-n').textContent, '2 selected');
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null);
 
-  // Clear clears selections across all condition filters.
   doc.querySelector('.sh-ssot-filters [data-cond="Bypass"]').click();
+  pickAll().click();
   pickClear().click();
-  assert.equal(doc.querySelector('.sh-ssot-bar'), null, 'Clear removes off-filter selections too');
+  assert.equal(doc.querySelector('.sh-ssot-bar'), null, 'Clear removes the visible selection');
   assert.equal(pickClear().disabled, true);
   doc.querySelector('.sh-ssot-filters [data-cond="all"]').click();
   assert.deepEqual(rowChecks().map((cb) => cb.checked), [false, false, false]);

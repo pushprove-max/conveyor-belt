@@ -25,6 +25,16 @@ window.DASH_APP.part('verify-ui', (ctx) => {
     return b;
   }
 
+  function resultBar(start, count, total, change, busy = false) {
+    const bar = ctx.h('div', 'sh-chips sh-audit-pages');
+    bar.setAttribute('role', 'status');
+    const prev = button('Previous', () => change(-1)), next = button('Next', () => change(1));
+    prev.disabled = busy || !start;
+    next.disabled = busy || start + count >= total;
+    bar.append(prev, ctx.h('span', 'sh-hint', total ? `${start + 1}–${start + count} of ${total}` : '0 results'), next);
+    return bar;
+  }
+
   function invertVisible(visibleIds, selectedSet) {
     const next = new Set(selectedSet);
     for (const id of new Set(visibleIds)) {
@@ -173,5 +183,5 @@ window.DASH_APP.part('verify-ui', (ctx) => {
   }
 
   return { filterButtons, selectionCounts, invertVisible, radarBars, selToolbarEl, kpiTileEl, panelHeadEl, scanBarEl, countEl,
-    table, searchEl, pillsEl, inlineDismissEl, radarBarsEl, quotePairEl };
+    resultBar, table, searchEl, pillsEl, inlineDismissEl, radarBarsEl, quotePairEl };
 });
