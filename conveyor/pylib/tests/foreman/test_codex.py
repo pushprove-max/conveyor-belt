@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -539,112 +540,137 @@ class Chain(unittest.TestCase):
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(folder.cleanup)
-        root = Path(folder.name)
-        for name in (".claude", "hooks", "commands"):
-            (root / name).symlink_to(Path(common.CODE).parent / name)
-        engine = root / "conveyor"
+        # Outside the pinned version folder, each engine call would start conveyor.sh a second time.
+        engine = Path(folder.name).resolve() / "conveyor/versions" / ("a" * 40) / "conveyor"
         shutil.copytree(common.CODE, engine, symlinks=True, ignore=shutil.ignore_patterns("tests", "__pycache__"))
-        cls.command = ["bash", str(engine / "conveyor.sh"), "foreman", "--cli"]
+        for name in (".claude", "hooks", "commands"):
+            (engine.parent / name).symlink_to(Path(common.CODE).parent / name)
+        # Most of a start is a chain of short processes, so the three CLIs start side by side.
+        pool = ThreadPoolExecutor(max_workers=3)
+        cls.addClassCleanup(pool.shutdown)
+        cls.starts = {case: pool.submit(cls.start, case, engine, *turns) for case, *turns in (
+            (Codex, (RESPONSES, "start\n2\n")),
+            (OpenCode, ('message({"reply":"Ready"})', "check\n")),
+            (Antigravity, ('assert not resume\nmessage({"reply":"Ready"})', "check\n"),
+             ('assert resume and "Check status" in prompt\nmessage({"reply":"Idle"})', None)))}
 
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        home = Path(folder.name).resolve()
-        self.root = home / "alpha"
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        (self.root / ".conveyor").mkdir()
-        pin = "a" * 40
-        (self.root / ".conveyor/project.json").write_text(json.dumps({"plugin": {"commit": pin}}))
-        versions = home / "conveyor/versions"
-        versions.mkdir(parents=True)
-        (versions / pin).symlink_to(Path(self.command[1]).parents[1])
-        (home / "conveyor/host.json").write_text(json.dumps({"records": [{"repo": "alpha", "main": str(self.root)}]}))
-        (home / "bin").mkdir()
-        self.env = {"HOME": str(home), "PATH": str(home / "bin") + os.pathsep + os.environ["PATH"],
-                    "XDG_CONFIG_HOME": str(home), "XDG_DATA_HOME": str(home),
-                    "CLAUDE_PLUGIN_OPTION_boardAutoOpen": "false", "CONVEYOR_FOREMAN_LOOK": "1"}
-        self.fd = Path(subprocess.check_output(self.command[:2] + ["state-dir"], cwd=self.root,
-                                               env=self.env, text=True).strip()) / "foreman"
-
-    def launch(self, case, answer, text="check\n", *, wait_for=None):
-        binary = self.root.parent / "bin" / ("agy" if case is Antigravity else case.cli)
-        script = case.script.replace("VERSION", case.newer).replace(RESPONSES, answer + "\n")
-        binary.write_text(f"#!{sys.executable}\n" + script)
-        binary.chmod(0o700)
-        args = self.command + [case.cli]
-        with subprocess.Popen(args, cwd=self.root, env=self.env, text=True, stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
-            try:
-                if wait_for:
+    @staticmethod
+    def start(case, engine, *turns):
+        """The Foreman folder of a new project and the output of its last start. A turn with no text answers a wake."""
+        home = engine.parents[3] / case.cli
+        root = home / "alpha"
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        for name in (".conveyor", "../conveyor", "../bin"):
+            (root / name).mkdir()
+        (root / ".conveyor/project.json").write_text(json.dumps({"plugin": {"commit": "a" * 40}}))
+        (home / "conveyor/host.json").write_text(json.dumps({"records": [{"repo": "alpha", "main": str(root)}]}))
+        env = {"HOME": str(home), "PATH": str(home / "bin") + os.pathsep + os.environ["PATH"],
+               "XDG_CONFIG_HOME": str(home), "XDG_DATA_HOME": str(home.parent),
+               "CLAUDE_PLUGIN_OPTION_boardAutoOpen": "false", "CONVEYOR_FOREMAN_LOOK": "1",
+               "CONVEYOR_FOREMAN_WATCHERS": "exec sleep 120", "CONVEYOR_FOREMAN_ASK": "exit 1"}
+        fd = root / "conveyor/state/foreman"
+        binary = home / "bin" / ("agy" if case is Antigravity else case.cli)
+        for answer, text in turns:
+            binary.write_text(f"#!{sys.executable}\n"
+                              + case.script.replace("VERSION", case.newer).replace(RESPONSES, answer + "\n"))
+            binary.chmod(0o700)
+            assert text or common.pending_put("Check status\n", directory=str(fd / "pending"))
+            with subprocess.Popen(["bash", engine / "conveyor.sh", "foreman", "--cli", case.cli], cwd=root, env=env,
+                                  text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+                try:
+                    received = b""
                     # EOF would race the listener. Wait for the terminal to report the batch result.
-                    assert proc.stdout is not None
-                    if text:
-                        assert proc.stdin is not None
-                        proc.stdin.write(text)
-                        proc.stdin.flush()
-                        text = None
-                    received = bytearray()
-                    while wait_for not in received and b"The work is pending." not in received:
-                        self.assertTrue(select.select([proc.stdout], [], [], 45)[0], received)
+                    while not text and b"Idle\n" not in received:
+                        assert proc.stdout and select.select([proc.stdout], [], [], 90)[0], received
                         chunk = os.read(proc.stdout.fileno(), 4096)
-                        self.assertTrue(chunk, received)
-                        received.extend(chunk)
-                    self.assertIn(wait_for, received)
-                output, _ = proc.communicate(text, timeout=45)
-                if wait_for:
-                    output = received.decode() + output
-            except BaseException:
-                proc.kill()
-                raise
-        self.assertEqual(proc.returncode, 0, output)
-        return output
+                        received += chunk
+                        assert chunk and b"The work is pending." not in received, received
+                    output, _ = proc.communicate(text, timeout=90)
+                except BaseException:
+                    proc.kill()
+                    raise
+            assert proc.returncode == 0, output
+        return fd, output
 
-    def turns(self):
-        return [json.loads(line) for line in (self.fd / "turns.jsonl").read_text().splitlines()]
-
-    def test_selected_cli(self):
-        """The dispatcher must select the private Codex profile."""
-        out = self.launch(Codex, 'message({"reply":"Selected Codex"})')
-        self.assertIn("Selected Codex", out)
-        self.assertTrue(list((self.fd / "clients/codex/.codex/sessions").rglob("rollout-*.jsonl")))
-
-    def test_holder(self):
-        """A stale mark must not survive the OpenCode claim."""
-        self.launch(OpenCode, 'message({"reply":"Ready"})')
-        record = json.loads((self.fd / "client.json").read_text())
-        with mock.patch.object(common, "MARK", str(self.fd / "session")):
-            self.assertEqual(record["mark"], common.marked())
-        self.assertEqual(record["nativeId"], OpenCode.sid)
-
-    def test_history(self):
-        """The stop check must correct a progress wake reply in the same recorded turn."""
-        subprocess.run(["bash", str(Path(common.FHERE) / "tell.sh"), "fast", "Check status"],
-                       cwd=self.root, env=self.env, check=True)
-        out = self.launch(Antigravity, """message({"reply":"Idle" if "A reply to a wake" in prompt else "Still running."})""",
-                          None, wait_for=b"Idle\n")
-        self.assertIn("Idle", out)
-        self.assertIn({"check": "reply"}, [r["data"] for r in self.turns() if r["kind"] == "correction"])
-
-    def test_answer(self):
-        """A picker answer must name the exact question and call it authorizes."""
-        out = self.launch(Codex, RESPONSES, "start\n2\n")
+    def test_codex_profile_and_answer(self):
+        """The start must select the private profile. A picker answer must name the question and call it authorizes."""
+        fd, out = self.starts[Codex].result()
         self.assertIn("Waiting", out)
-        ask, pick = [r for r in self.turns() if r["kind"] in ("ask", "pick")]
+        self.assertTrue(list((fd / "clients/codex/.codex/sessions").rglob("rollout-*.jsonl")))
+        rows = map(json.loads, (fd / "turns.jsonl").read_text().splitlines())
+        ask, pick = [r for r in rows if r["kind"] in ("ask", "pick")]
         self.assertEqual((pick["data"]["call"], pick["data"]["decisionId"], pick["data"]["answer"]),
                          (ask["seq"], ask["data"]["decisionId"], "Wait"))
 
+    def test_holder(self):
+        """A stale mark must not survive the OpenCode claim."""
+        fd, _ = self.starts[OpenCode].result()
+        record = json.loads((fd / "client.json").read_text())
+        with mock.patch.object(common, "MARK", str(fd / "session")):
+            self.assertEqual(record["mark"], common.marked())
+        self.assertEqual(record["nativeId"], OpenCode.sid)
+
+    def test_resume(self):
+        """A second start must pass the saved ID back to agy, also when the listener's wake opens the turn."""
+        self.starts[Antigravity].result()
+
+
+class ChainRules(Base):
+    """The rules of a launch that need no real start: main.launch() runs in this process, with one wake turn."""
+
+    def setUp(self):
+        super().setUp()
+        self.host({})
+        os.environ.update(HOME=self.t, CLAUDE_CONFIG_DIR=self.t, XDG_CONFIG_HOME=self.t)
+        os.mkdir(common.FD)
+
+    def launch(self, case, answer, text="", *, status=0):
+        """The output of one start of case, whose CLI runs answer for the wakes that wait."""
+        fake = case()
+        fake.t, fake.script = self.t, case.script.replace(RESPONSES, answer + "\n")
+
+        def session(driver, reader, record):
+            # Chain.test_resume takes its wake through the real waiter.sh, which costs seconds a call.
+            texts = {p.name: p.read_text() for p in sorted(Path(common.PENDING).glob("*.wake"))}
+            return 0 if step.turn(driver, "", reader, record["nativeId"], lambda value: terminal._save(record, value),
+                                  wake=lambda: {"files": list(texts), "text": "".join(texts.values())}) else 1
+
+        with mock.patch.object(run, "MAIN", common.CONVEYOR_MAIN), mock.patch.object(terminal, "_session", session), \
+                mock.patch.object(main, "_launch_ok", return_value=fake.binary(case.newer)), \
+                mock.patch.object(main.foremanclone, "take"), mock.patch("sys.stdin", io.StringIO(text)), \
+                mock.patch("sys.stdout", io.StringIO()) as out, mock.patch("sys.stderr", out):
+            self.assertEqual(main.launch(["--cli", case.cli]), status, out.getvalue())
+        return out.getvalue()
+
+    def turns(self, kind):
+        rows = map(json.loads, Path(common.FD, "turns.jsonl").read_text().splitlines())
+        return [r["data"] for r in rows if r["kind"] == kind]
+
+    def test_history(self):
+        """The stop check must correct a progress wake reply, and turns.jsonl must record that correction."""
+        self.assertTrue(common.pending_put("Check status\n"))
+        out = self.launch(Antigravity, """message({"reply":"Idle" if "A reply to a wake" in prompt else "Still running."})""")
+        self.assertIn("Idle\n", out)
+        self.assertEqual(self.turns("correction"), [{"check": "reply"}])
+
+    def chat(self, age):
+        """A chat that holds the role, with a wait that last answered age seconds ago."""
+        Path(common.MARK).write_text("chat\n")
+        consumer = {}
+        with mock.patch.object(native.time, "time", return_value=time.time() - age):
+            native.begin("chat")
+            self.assertIsNone(common.locked(native._poll, "chat", consumer))
+        return consumer
+
     def refused(self, case):
-        subprocess.run(["bash", str(Path(common.FHERE) / "tell.sh"), "fast", "Refuse this wake"],
-                       cwd=self.root, env=self.env, check=True)
-        out = self.launch(case, 'assert "Refuse this wake" in prompt\nsys.exit()', None,
-                          wait_for=b"The work is pending.")
-        self.assertIn("Foreman paused: Incomplete", out)
-        wake, = [r for r in self.turns() if r["kind"] == "wake"]
-        name, = wake["data"]["files"]
-        self.assertIn("Refuse this wake", (self.fd / "pending" / name).read_text())
+        self.assertTrue(common.pending_put("Refuse this wake\n"))
+        out = self.launch(case, 'assert "Refuse this wake" in prompt\nsys.exit()', status=1)
+        self.assertRegex(out, r"Foreman paused: Incomplete .*\. The work is pending\.")
+        wake, = self.turns("wake")
+        self.assertEqual(Path(common.PENDING, *wake["files"]).read_text(), "Refuse this wake\n")
 
     def test_receipt(self):
-        """An incomplete OpenCode response must leave the listener's batch pending."""
+        """An incomplete OpenCode response must leave the batch pending."""
         self.refused(OpenCode)
 
     def test_missing_result(self):
@@ -652,35 +678,27 @@ class Chain(unittest.TestCase):
         self.refused(Antigravity)
 
     def takeover(self, age, answer):
-        pending = self.fd / "pending"
-        mark = self.fd / "session"
-        self.fd.mkdir(parents=True, exist_ok=True)
-        mark.write_text("chat\n")
-        with mock.patch.multiple(common, FD=str(self.fd), MARK=str(mark), PENDING=str(pending)):
-            consumer = {}
-            with mock.patch.object(native.time, "time", return_value=time.time() - age):
-                native.begin("chat")
-                self.assertIsNone(common.locked(native._poll, "chat", consumer))
-            for body in ("First saved wake", "Second saved wake"):
-                self.assertTrue(common.pending_put(body + "\n"))
-            names = sorted(p.name for p in pending.glob("*.wake"))
-            out = self.launch(Antigravity, '''assert not resume
+        pending = Path(common.PENDING)
+        consumer = self.chat(age)
+        for body in ("First saved wake", "Second saved wake"):
+            self.assertTrue(common.pending_put(body + "\n"))
+        names = sorted(p.name for p in pending.glob("*.wake"))
+        out = self.launch(Antigravity, '''assert not resume
 assert prompt.count("First saved wake") == prompt.count("Second saved wake") == 1
-message({"reply":"Idle"})''', answer, wait_for=b"Idle\n")
-            self.assertEqual("Take over / Leave it" in out, bool(answer))
-            self.assertTrue(common.marked().startswith("fm-antigravity-"))
-            self.assertIsNone(native.current("chat"))
-            self.assertFalse(list(pending.glob("*.wake*")))
-            self.assertTrue(common.pending_put("Later wake\n"))
-            with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_GENERATION=consumer["generation"]):
-                self.assertEqual(common.locked(native._poll, "chat", consumer), 0)
-            self.assertNotIn("files", consumer)
-            later, = pending.glob("*.wake")
-            self.launch(Antigravity, '''assert resume and prompt.count("Later wake") == 1
-message({"reply":"Idle"})''', None, wait_for=b"Idle\n")
-            self.assertFalse(list(pending.glob("*.wake*")))
-            self.assertEqual([sorted(r["data"]["files"]) for r in self.turns() if r["kind"] == "wake"],
-                             [names, [later.name]])
+message({"reply":"Idle"})''', answer)
+        self.assertEqual("Take over / Leave it" in out, bool(answer))
+        self.assertTrue(common.marked().startswith("fm-antigravity-"), out)
+        self.assertIsNone(native.current("chat"))
+        self.assertFalse(list(pending.glob("*.wake*")))
+        self.assertTrue(common.pending_put("Later wake\n"))
+        with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_GENERATION=consumer["generation"]):
+            self.assertEqual(common.locked(native._poll, "chat", consumer), 0)
+        self.assertNotIn("files", consumer)
+        later, = pending.glob("*.wake")
+        self.launch(Antigravity, '''assert resume and prompt.count("Later wake") == 1
+message({"reply":"Idle"})''')
+        self.assertFalse(list(pending.glob("*.wake*")))
+        self.assertEqual([sorted(wake["files"]) for wake in self.turns("wake")], [names, [later.name]])
 
     def test_degraded_takeover(self):
         """A disconnected wait must not compete for wakes after confirmed terminal takeover."""
@@ -688,52 +706,34 @@ message({"reply":"Idle"})''', None, wait_for=b"Idle\n")
 
     def test_expired_takeover(self):
         """An expired chat must not block or duplicate delivery to the unattended terminal."""
-        self.takeover(5461, None)
+        self.takeover(5461, "")
 
     def test_env_takeover_skips_prompt_and_clears_env(self):
         # Bug (#3736): CONVEYOR_FOREMAN_TAKEOVER=1 still blocked on the interactive Take over / Leave it prompt or
-        # stayed in os.environ for child processes, and start._take() let a non-launcher SessionStart steal the role.
-        mark = self.fd / "session"
-        launch_file = self.fd / "launch"
-        self.fd.mkdir(parents=True, exist_ok=True)
-        mark.write_text("chat\n")
-        with mock.patch.multiple(common, FD=str(self.fd), MARK=str(mark), PENDING=str(self.fd / "pending")):
-            with mock.patch.object(native.time, "time", return_value=time.time() - 61):
-                native.begin("chat")
-            self.assertTrue(common.pending_put("Takeover wake\n"))
-            with mock.patch.dict(self.env, {"CONVEYOR_FOREMAN_TAKEOVER": "1"}):
-                out = self.launch(Antigravity, 'import os\nassert "CONVEYOR_FOREMAN_TAKEOVER" not in os.environ\n'
-                                  'assert not resume and "Takeover wake" in prompt\n'
-                                  'message({"reply":"Taken"})', None, wait_for=b"Taken\n")
-            self.assertNotIn("Take over / Leave it", out)
-            self.assertTrue(common.marked().startswith("fm-antigravity-"))
+        # stayed in os.environ for child processes.
+        self.chat(61)
+        self.assertTrue(common.pending_put("Takeover wake\n"))
+        os.environ["CONVEYOR_FOREMAN_TAKEOVER"] = "1"
+        out = self.launch(Antigravity, 'assert not resume and "Takeover wake" in prompt\nmessage({"reply":"Taken"})')
+        self.assertNotIn("Take over / Leave it", out)
+        self.assertTrue(common.marked().startswith("fm-antigravity-"), out)
+        self.assertNotIn("CONVEYOR_FOREMAN_TAKEOVER", os.environ)
 
-            # start._take() ignores CONVEYOR_FOREMAN_TAKEOVER=1 without a matching launch file (subagent/child safety).
-            mark.write_text("old-live\n")
-            with mock.patch.object(start, "running", return_value=True), \
-                    mock.patch.object(start, "claim_", return_value=0) as claim_mock, \
-                    mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN": "1", "CONVEYOR_FOREMAN_TAKEOVER": "1",
-                                                 "CONVEYOR_FOREMAN_LAUNCH": "999"}):
-                with mock.patch.object(start.run, "SID", "new-sid"):
-                    self.assertEqual(start._take("new-sid", "startup"), "old-live")
-                claim_mock.assert_not_called()
-
-            # With a matching launch file, start._take() consumes it and calls claim_(sid, observed=m) under claim.lock.
-            launch_file.write_text("999\n")
-            with mock.patch.object(start, "running", return_value=True), \
-                    mock.patch.object(start, "claim_", return_value=0) as claim_mock, \
-                    mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN": "1", "CONVEYOR_FOREMAN_TAKEOVER": "1",
-                                                 "CONVEYOR_FOREMAN_LAUNCH": "999"}):
-                with mock.patch.object(start.run, "SID", "new-sid"):
-                    self.assertEqual(start._take("new-sid", "startup"), 0)
-                claim_mock.assert_called_once_with("new-sid", observed="old-live")
-                self.assertFalse(launch_file.exists())
-
-    def test_resume(self):
-        """A second launch must pass the saved ID back to agy."""
-        self.launch(Antigravity, 'assert not resume\nmessage({"reply":"Ready"})')
-        out = self.launch(Antigravity, 'assert resume\nmessage({"reply":"Same conversation"})')
-        self.assertIn("Same conversation", out)
+    def test_env_takeover_needs_the_launch_file(self):
+        # Bug (#3736): start._take() let a SessionStart that the launcher did not make steal the role.
+        Path(common.MARK).write_text("old-live\n")
+        env = {"CONVEYOR_FOREMAN": "1", "CONVEYOR_FOREMAN_TAKEOVER": "1", "CONVEYOR_FOREMAN_LAUNCH": "999"}
+        with mock.patch.object(start, "running", return_value=True), \
+                mock.patch.object(start, "claim_", return_value=0) as claim_mock:
+            os.environ.update(env)
+            self.assertEqual(start._take("new-sid", "startup"), "old-live")
+            claim_mock.assert_not_called()
+            # With a matching launch file, start._take() consumes it and claims the role from the holder it saw.
+            Path(common.FD, "launch").write_text("999\n")
+            os.environ.update(env)
+            self.assertEqual(start._take("new-sid", "startup"), 0)
+            claim_mock.assert_called_once_with("new-sid", observed="old-live")
+            self.assertFalse(Path(common.FD, "launch").exists())
 
 
 class Notes(Base):
