@@ -247,6 +247,12 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
       lim=$((ca_deadline - EPOCHSECONDS))
       if [ "$lim" -le 0 ]; then rc=124; break; fi
       if [ -n "$stopped" ]; then rc=143; break; fi
+      if [ -n "${ca_submitting:-}" ] && ! ca_submit; then
+        state=failed
+        why="Cannot publish the submitted pair count."
+        rc=1
+        break
+      fi
     fi
     tryev=$(mktemp "${ev}.try.XXXXXX") || { echo "conveyor: cannot create temp event file for $ev" >&2; rc=1; break; }
     t0=$SECONDS

@@ -7,7 +7,7 @@
 // without Commit Patterns, legacy ?tab=tests&view=patterns redirects cleanly, and '/' focuses the filter input.
 import assert from 'node:assert/strict';
 import { T0, advance, cases, full, settle, tick } from './dashboard-view.helpers.mjs';
-import { $, live, key, snap } from './dashboard-view.ct2-helpers.mjs';
+import { $, live, key, snap, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const RUN = 'abcdef012345';
@@ -144,6 +144,82 @@ test('Commit Patterns reports a failed action when the last successful result ha
   tick(w, 1000);
   assert.match($(w, '.sh-pane-patterns .tests-refused').textContent, /Failed.*Model refused/);
   assert.equal(run().disabled, false);
+});
+
+test('Coverage never credits excluded groups or starts an unconfirmed or stale checkpoint', async () => {
+  const run = { id: RUN, commit: SHA, start: AT, state: 'done', model: 'm', findingCount: 30 };
+  const legacy = { scannedFiles: 1191, candidateGroupsTotal: 145, includedGroups: 57, handledGroups: 0, truncated: true, truncationReason: 'quota' };
+  const audit = (r, coverage) => makeSnap({ ssot: { run: { ...r, coverage }, open: [], dismissed: [], filed: [] } });
+  const w = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, audit(run, legacy));
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const status = () => $(w, '.audit-coverage').textContent;
+  const more = () => $(w, '[data-act="audit-continue"]');
+  assert.match($(w, '.sh-ssot-trunc-text').textContent, /scanner selection limit.*88 excluded/);
+  assert.match(status(), /Review count unknown.*30 verified findings/);
+  assert.equal(more(), null);
+  assert.equal($(w, '.sh-ssot-meta .chip-ok'), null);
+  const empty = { scannedFiles: 0, candidateGroupsTotal: 0, includedGroups: 0, handledGroups: 0,
+    reviewedGroups: 0, remainingGroups: 0, reviewedPairs: 0, remainingPairs: 0 };
+  snap(w, audit({ ...run, findingCount: 0 }, empty));
+  assert.match(status(), /100% reviewed.*0 eligible groups/);
+  snap(w, audit({ ...run, state: 'timed out' }, { scannedFiles: 3 }));
+  assert.match(status(), /Eligible group count unknown.*No compatible checkpoint/);
+  assert.match($(w, '.sh-ssot-meta').textContent, /Timed out/);
+  const counts = { scannedFiles: 3, candidateGroupsTotal: 2, includedGroups: 1, handledGroups: 1,
+    reviewedGroups: 0, remainingGroups: 1, reviewedPairs: 1, remainingPairs: 2, submittedPairs: 3 };
+  const current = { ...run, id: 'aaaaaaaaaaaa', state: 'running' };
+  const partial = { ...current, state: 'failed', reason: 'Daily spending limit reached.', canContinue: true };
+  for (const width of [1280, 660, 390]) {
+    resizeTo(w, width, 800);
+    current.id = String(width).padStart(12, '0');
+    snap(w, audit(current, counts));
+    assert.match(status(), /1 of 3 pairs reviewed/);
+    snap(w, audit({ ...partial, id: current.id }, counts));
+    assert.match(status(), /Daily spending limit.*can incur charges/);
+    more().focus();
+    assert.equal(w.document.activeElement, more());
+    snap(w, audit({ ...run, id: current.id, resumedFrom: RUN }, { ...counts, reviewedGroups: 1, remainingGroups: 0, reviewedPairs: 3, remainingPairs: 0 }));
+    assert.equal($(w, '.sh-ssot-meta .chip-ok').textContent, 'Done');
+    assert.equal(more(), null);
+  }
+  snap(w, audit({ ...partial, canContinue: false }, counts));
+  assert.match(status(), /No compatible checkpoint/);
+  assert.equal(more(), null);
+  snap(w, audit(partial, counts));
+  w.posts.splice(0);
+  const b = more();
+  b.click();
+  assert.equal(w.posts.length, 0);
+  b.click();
+  b.click();
+  await settle();
+  assert.deepEqual(w.posts.map(p => p.body.args), [['--continue', partial.id]]);
+});
+
+test('Commit Patterns keeps stopped evidence separate from earlier proposals and confirms Continue once', async () => {
+  const status = { id: '123456789abc', state: 'stopped', commit: SHA, model: 'm', scannedCommits: 20001,
+    total: 3, reviewed: 2, remaining: 1, canContinue: true };
+  const stale = { ...status, canContinue: false, checkpointReason: 'The current revision differs from the saved revision.' };
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap({ patternScan: makePatternScan({ status: stale }) }));
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  assert.match($(w, '.audit-coverage').textContent, /revision differs.*Run scan/);
+  assert.equal($(w, '[data-act="audit-continue"]'), null);
+  snap(w, makeSnap({ patternScan: makePatternScan({ status }) }));
+  assert.match($(w, '.audit-coverage').textContent, /Stopped.*20001 commits scanned.*Reviewed 2 of 3 evidence windows/);
+  assert.match($(w, '.tests-patterns-mark').textContent, /Last completed scan.*Evidence coverage unknown/);
+  const b = $(w, '[data-act="audit-continue"]');
+  w.posts.splice(0);
+  b.click();
+  assert.equal(w.posts.length, 0);
+  b.click();
+  await settle();
+  assert.deepEqual(w.posts.map(p => p.body), [{ action: 'pattern-scan', args: ['--continue', status.id], repo: 'sample' }]);
+  const next = { ...status, id: RUN, action: 'pattern-scan', state: 'running', activeWindow: 3, start: AT };
+  snap(w, makeSnap({ patternScan: makePatternScan({ running: next }) }));
+  assert.match($(w, '.audit-coverage').textContent, /Reviewing window 3/);
+  assert.equal($(w, '[data-act="audit-continue"]'), null);
+  snap(w, makeSnap({ patternScan: makePatternScan({ status: { ...next, state: 'done', reviewed: 3, remaining: 0, activeWindow: null } }) }));
+  assert.match($(w, '.audit-coverage').textContent, /Done.*100% reviewed.*Reviewed 3 of 3 evidence windows/);
 });
 
 // Bug it catches (#4683): Commit Patterns stayed on the Tests tab, appeared out of order in Code Audits,

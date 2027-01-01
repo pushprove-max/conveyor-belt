@@ -487,13 +487,14 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
     mkdir -p "$TESTACTS/$CA_SUB" && prof=$(ca_profile "$profile" "$sha" "$TESTACTS/$CA_SUB/$id.profile") \
       || { echo "conveyor: the profile's result could not be kept; no session started" >&2; return 1; }
   fi
-  taput "$TESTACTS/$id.json" "$(jq -cn --argjson prof "$prof" --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson sk "$sk_json" --argjson l "$TESTACTION_TIMEOUT" \
+  taput "$TESTACTS/$id.json" "$(jq -cn --arg resume "${continuation:-}" --argjson prof "$prof" --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson sk "$sk_json" --argjson l "$TESTACTION_TIMEOUT" \
     --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg a "${area%/}" \
     '{id: $id, action: $action, file: null, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, fallbacks: $fb, skeptic: $sk,
       limit: $l, verdict: null, area: (if $a == "" then null else $a end), findings: null, cards: null, skipped: null, unjudged: null,
       coverage: {candidateGroupsTotal:null,handledGroups:null,includedGroups:null,reviewedGroups:0,reviewedPairs:0,
         remainingGroups:null,remainingPairs:null,incompleteReason:null,resumable:false},
       batch:0,batches:null,modelSkipped:null,watermarkHeld:true}
+      + (if $resume == "" then {} else {continueId:$resume} end)
       + (if $prof == null then {} else {profile: $prof} end)')" \
     || { ca_scanrm "$TESTACTS/$id"; echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
   taask "$id"
@@ -615,7 +616,7 @@ ca_run() { # <the record> <worktree>
   bcount=${#bfiles[@]}
   r=$(jq -c --argjson n "$bcount" '.batches=$n' <<<"$r")
   if ! ca_resume; then
-    ca_finish "$r" "$f" failed "Cannot read or save $CA_LABEL audit progress for $id. Check $facts and $TESTACTS/$CA_STORE." '{}'
+    ca_finish "$r" "$f" failed "Checkpoint missing, incompatible or unreadable. Cannot read or save $CA_LABEL audit progress for $id. Check $facts and $TESTACTS/$CA_STORE." '{}'
     taqueue; return 0
   fi
   if [ "$bcount" = 0 ] && jq -e '.truncated' <<<"$cov" >/dev/null; then

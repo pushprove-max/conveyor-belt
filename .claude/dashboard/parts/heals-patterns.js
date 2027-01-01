@@ -10,7 +10,7 @@
   const NO_SEAT = 'Set the Tests model first.';
   const ACTS = { 'pattern-scan': 'Commit pattern scan' };
   const ENDED = { done: 'Done', stopped: 'Stopped', failed: 'Failed', 'timed out': 'Timed out' };
-  const ADMIN_ACTS = new Set(['pattern-stop', 'pattern-dismiss', 'pattern-cluster-file']);
+  const ADMIN_ACTS = new Set(['audit-continue', 'pattern-stop', 'pattern-dismiss', 'pattern-cluster-file']);
   const STILL_ACTS = new Set([
     'pattern-preview', 'pattern-expand-specs', 'pattern-expand-IDs', 'pattern-entries', 'pattern-radar',
     'pattern-search', 'pattern-sort', 'pattern-reset', 'pattern-copy', 'pattern-copy-ids', 'pattern-spec-copy',
@@ -95,7 +95,8 @@
       if (a.state === 'running') {
         const t0 = Date.parse(a.start || ''), u = Number.isNaN(t0) ? 0 : Math.max(0, (localS.ctx.now() - t0) / 1000);
         const lim = num(a.limit) || 0;
-        return [progress(`Time used: ${name}`, u, lim), elH('span', 'board-from', lim ? `Running: ${mmss(u)} of the ${mmss(lim)} time limit` : `Running: ${mmss(u)} used`)];
+        const bar = a.total && a.reviewed < a.total ? progress('Evidence windows reviewed', a.reviewed, a.total) : progress(name);
+        return [bar, elH('span', 'board-from', lim ? `Running: ${mmss(u)} of the ${mmss(lim)} time limit` : `Running: ${mmss(u)} used`)];
       }
       const t0 = Date.parse(a.start || ''), t1 = Date.parse(a.end || '');
       const took = Number.isNaN(t0) || Number.isNaN(t1) ? '' : mmss((t1 - t0) / 1000);
@@ -195,6 +196,9 @@
       }
       const nextD = snapshotDataOf(rows[0]);
       const nextRun = nextD.testActions.actions[0] || null;
+      const prev = localS.d?.tests.patternScan;
+      if (localS.d?.repo === nextD.repo && window.DASH_APP.use('heals-coverage').stale(
+        prev.running || prev.status, nextRun || nextD.tests.patternScan.status)) return;
       const nextSnap = nextRun !== localS.lastRun;
       if (localS.d && localS.d.repo !== nextD.repo) {
         localS.texts.clear();

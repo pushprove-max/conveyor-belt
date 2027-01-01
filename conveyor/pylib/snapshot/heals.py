@@ -432,13 +432,22 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
         if isinstance(ps.get("running"), dict):
             run = ps["running"]
             ps = {**ps, "running": {**run, "hasText": testmap.hastext(acts, run.get("id"))}}
+        parts = {subdir: auditpart(acts, records[action], subdir, f.clock()) for action, subdir in audits.items()}
+        candidates = [p["run"] for p in parts.values() if p["run"] and p["run"].get("canContinue")]
+        if candidates:
+            head = suite.audit_head(f)
+            for candidate in candidates:
+                reason = suite.checkpoint_revision_reason(candidate, head)
+                if reason:
+                    candidate["canContinue"] = False
+                    candidate["checkpointReason"] = reason
         return {"entries": o, "areas": _areas(o), "batched": {**dropped_batched, **_held(es)}, "docs": {"entries": do, "areas": _areas(do), "batched": _held(ds)}, "dropped": dropped,
                 "droppedTotal": dropped_total,
                 "droppedByReason": by_reason,
                 "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fix,
                 "fixable": fixable(f, es, m), "stepModels": stepmodels(f),
                 "patternScan": ps,
-                **{subdir: auditpart(acts, records[action], subdir, f.clock()) for action, subdir in audits.items()}}
+                **parts}
     except JqError:
         return None
 
@@ -627,12 +636,13 @@ def _audit_cov(v):
     out = {
         "scannedFiles": v["scannedFiles"],
         "skipped": {k: n for k, n in sk.items() if isinstance(k, str) and isnum(n)} if isinstance(sk, dict) else {},
-        "candidateGroupsTotal": v["candidateGroupsTotal"] if isnum(v.get("candidateGroupsTotal")) else 0,
-        "includedGroups": v["includedGroups"] if isnum(v.get("includedGroups")) else 0,
         "truncated": v.get("truncated") is True,
         "truncationReason": v["truncationReason"] if isinstance(v.get("truncationReason"), str) else None,
     }
-    for k in ("handledGroups", "batchCount", "expectedPairs"):
+    if isinstance(v.get("incompleteReason"), str):
+        out["incompleteReason"] = v["incompleteReason"]
+    for k in ("candidateGroupsTotal", "includedGroups", "handledGroups", "batchCount", "expectedPairs",
+              "findingCount", "submittedPairs", "reviewedPairs", "remainingPairs", "reviewedGroups", "remainingGroups"):
         val = v.get(k)
         if type(val) is int and val >= 0:
             out[k] = val
@@ -729,6 +739,10 @@ def _audit_run(r, folder, now):
     if rcov is None and r.get("state") == "running" and isinstance(rid, str) and re.fullmatch("[0-9a-f]{12}", rid):
         rcov = _audit_cov(readjson(os.path.join(folder, f"{rid}.facts")))
     out["coverage"] = rcov
+    if r.get("resumedFrom"):
+        out["resumedFrom"] = r["resumedFrom"]
+    if isinstance(r.get("findings"), list):
+        out["findingCount"] = len(r["findings"])
     for key in ("cards", "skipped"):
         items = [c for c in r[key] if isinstance(c, dict)] if isinstance(r.get(key), list) else []
         out[key] = [_audit_preview(c) for c in items[:AUDIT_OPEN_CAP]]
@@ -792,6 +806,29 @@ def audit_groups(store, recs, subdir, now):
     return {"open": opened, "dismissed": dismissed, "filed": filed}
 
 
+def _audit_checkpoint(run, store):
+    cov = run.get("coverage")
+    if not isinstance(cov, dict) or cov.get("resumable") is not True or run.get("profile") is not None \
+            or not run.get("end") or run.get("state") == "done" or cov.get("truncated") \
+            or type(cov.get("remainingPairs")) is not int or cov["remainingPairs"] <= 0:
+        return False
+    saved = store.get("continuations")
+    if not isinstance(saved, dict) or not re.fullmatch("[0-9a-f]{12}", str(run.get("id"))):
+        return False
+    for item in saved.values():
+        if not isinstance(item, dict) or item.get("scanId") != run["id"]:
+            continue
+        result = item.get("result")
+        try:
+            digest = json.loads(item.get("digest"))
+        except (TypeError, ValueError):
+            return False
+        return (isinstance(digest, list) and len(digest) == 2 and isinstance(digest[0], str)
+                and digest[1] == [run.get(k) for k in ("cli", "model", "effort", "fallbacks", "profile")]
+                and isinstance(result, dict) and all(isinstance(result.get(k), list) for k in ("cards", "findings", "skipped")))
+    return False
+
+
 def auditpart(acts, recs, subdir, now=None):
     """Project one audit's findings and action records into the live snapshot. Only perf needs now, in epoch seconds."""
     folder = os.path.join(acts, subdir)
@@ -802,18 +839,27 @@ def auditpart(acts, recs, subdir, now=None):
     raw_run = running[-1] if running else queued[0] if queued else ended[-1] if ended else None
     store = readjson(os.path.join(folder, "findings.json"))
     store = store if isinstance(store, dict) else {}
-    cov = _audit_cov(store.get("lastCoverage")) or (_audit_cov(raw_run.get("coverage")) if raw_run is not None else None)
+    run = None if raw_run is None else _audit_run(raw_run, folder, now)
+    same = run is None or store.get("lastScanId") == run["id"]
+    cov = run and run["coverage"]
+    if run and _audit_checkpoint(raw_run, store):
+        run["canContinue"] = True
+    if cov is None and not (running or queued) and (same or not store.get("lastScanId")):
+        cov = _audit_cov(store.get("lastCoverage"))
     groups = audit_groups(store, recs, subdir, now)
     opened, dismissed, filed = groups["open"], groups["dismissed"], groups["filed"]
     store_u = store.get("unjudged")
     run_u = raw_run.get("unjudged") if raw_run is not None else None
-    raw_u = store_u if isinstance(store_u, list) else (run_u if isinstance(run_u, list) else [])
+    raw_u = run_u if isinstance(run_u, list) else (
+        store_u if isinstance(store_u, list) and (same or not (running or queued or store.get("lastScanId"))) else [])
     unjudged = [dict(x) for x in raw_u if isinstance(x, dict) and isinstance(x.get("pairId"), str)]
     wh = (raw_run.get("watermarkHeld") is True if raw_run is not None and isinstance(raw_run.get("watermarkHeld"), bool)
           else bool(unjudged))
     ep = cov.get("expectedPairs") if isinstance(cov, dict) and type(cov.get("expectedPairs")) is int else None
-    dp = max(0, ep - len(unjudged)) if ep is not None else None
-    out = {"run": None if raw_run is None else _audit_run(raw_run, folder, now), "coverage": cov,
+    dp = cov.get("reviewedPairs") if cov else None
+    if cov and dp is not None and "remainingPairs" in cov:
+        ep = dp + cov["remainingPairs"]
+    out = {"run": run, "coverage": cov,
            "unjudged": unjudged, "watermarkHeld": wh, "expectedPairs": ep, "decidedPairs": dp}
     if subdir == "security":
         out["repoVisibility"] = _repo_visibility(os.path.dirname(acts))

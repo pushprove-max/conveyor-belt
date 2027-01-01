@@ -14,7 +14,7 @@
 // (`conveyor.sh testaction pattern-scan`); with no Tests model and no model picked it is disabled and says so. From its
 // confirmation until the data shows the scan, the box shows elapsed time and the answer (S.psSent, sentBox());
 // a refusal shows under Run scan (#2680). While a
-// scan runs, the box shows a bar of its time used, Show output, Stop (pattern-scan [stop, <id>]) and Copy.
+// scan runs, the box shows evidence progress and time used, Show output, Stop (pattern-scan [stop, <id>]) and Copy.
 // Proposals shows the latest open patterns. History lists closed and earlier patterns. Preview spec shows
 // Markdown and detector samples. Only Confirm dismiss sends a reason. The filing dock sends checked cards
 // (pattern-scan-file [<id>, --cards <n>,..., --edit <n> <title> <text>...], as the Suite speed box files: fileCards(),
@@ -205,43 +205,6 @@
     const b = side(t.before), a = side(t.after);
     return b && a ? { b, a } : null;
   }
-  // The mode, with its path or range typed, and the model of this run.
-  function form() {
-    const h = S.ctx.h, f = S.psForm, mode = h('div', 'tests-act-row tests-patterns-mode');
-    const n = num(ps().commitsSinceWatermark);
-    const modes = n === null ? MODES : [['incremental', `Incremental (${plural(n, 'commit', 'commits')})`], ...MODES.slice(1)];
-    mode.append(h('span', 'board-label', 'Scan'), seatSelect('pattern-mode', 'Scan mode', modes, f.mode, (x) => { f.mode = x; draw(); }));
-    if (f.mode === 'area') mode.append(field('pattern-area', 'Area or file: a path of the project', f.area, (v) => { f.area = v; }, { placeholder: 'src/', max: 200 }));
-    if (f.mode === 'diff') mode.append(field('pattern-diff', 'Diff scan: base..head or a commit SHA', f.diff, (v) => { f.diff = v; }, { placeholder: 'base..head', max: 120 }));
-    const src = h('div', 'tests-act-row tests-patterns-source');
-    src.append(filled('span', 'board-label', 'Source', null), seatSelect('pattern-source', 'Source of this scan', SOURCES, sourceOf(f), (x) => { f.source = x; }));
-    const mp = window.DASH_APP.use('model-picker');
-    const clisMap = obj(S.d.clis) || {}, clis = mp.installedClis(clisMap), seat = tmodel();
-    const cli = f.cli || seat?.cli, model = f.cli ? f.model : seat?.model, effort = f.cli ? f.effort : seat?.effort;
-    const group = (label, input) => {
-      const el = h('label', 'tests-scan-field');
-      el.append(h('span', 'board-label', label), input);
-      return el;
-    };
-    const choose = (values) => {
-      // A scan override requires a concrete effort even when the Tests seat leaves it to the CLI.
-      if (!f.cli) Object.assign(f, { cli, model, effort: effort ?? mp.effortFor(cli, '', clisMap) });
-      Object.assign(f, values);
-    };
-    const pick = seatSelect('pattern-cli', 'CLI of this scan', [['', seat ? `Tests model (${seat.cli})` : 'Choose CLI']].concat(clis.map((c) => [c, c])), f.cli,
-      (x) => { Object.assign(f, { cli: x, model: x ? mp.modelsOf(obj(S.d.testActions), x, clisMap)[0] || '' : '', effort: x ? mp.effortFor(x, effort, clisMap) : '' }); draw(); });
-    const models = cli ? modelsOf(cli) : [], efforts = cli ? effortsOf(cli) : [];
-    const options = (xs, v) => (v && !xs.includes(v) ? [v, ...xs] : xs).map((x) => [x, x]);
-    const modelInput = mp.renderModelField({ h, act: 'pattern-model', label: models.length ? 'Model of this scan' : 'Model of this scan, not listed',
-      cli, model: model || '', catalog: obj(S.d.testActions), clis: clisMap, keepSelect: true,
-      onSelect: (x) => { choose({ model: x }); draw(); },
-      onInput: (v) => { const inherited = !f.cli; choose({ model: v }); if (inherited) draw(); } });
-    const effortOptions = options(efforts, effort);
-    if (seat && !f.cli && effort === null) effortOptions.unshift(['', 'Default effort']);
-    const effortInput = seatSelect('pattern-effort', 'Effort of this scan', effortOptions, effort ?? '', (x) => { choose({ effort: x }); draw(); });
-    modelInput.disabled = effortInput.disabled = !cli;
-    return [mode, src, group('CLI', pick), group('Model', modelInput), group('Effort', effortInput)];
-  }
   // The flags of Run scan, or why it cannot start (a string). A path or range typed goes as typed: the build machine
   // checks it (dashboard_server_patterns.py) and its refusal shows under Run scan (runRow()).
   function scanArgs() {
@@ -285,10 +248,40 @@
     const h = S.ctx.h, row = h('div', 'vfy-scan-row'), can = !!(S.psForm.cli || tmodel());
     const repo = S.d.repo;
     const b = button('Run scan', 'btn-primary', 'pattern-run', 'Run scan', null);
+    const start = (args) => {
+      if (args === undefined) return scanStartControls();
+      if (S.d?.repo !== repo || S.busy) return;
+      const pending = S.psSent.get(repo);
+      if (pending?.state === 'sending' || pending?.state === 'started') return;
+      const at = S.ctx.now();
+      const back = (state, text, runId) => {
+        S.psSent.set(repo, { at, state, text, runId, took: S.ctx.now() });
+        if (S.d?.repo === repo) draw();
+      };
+      if (typeof args === 'string') { back('refused', args); return; }
+      back('sending', '');
+      send('pattern-scan', args, (t) => `Started: ${NAME}. ${t.replace(/^conveyor: /, '')}`.trim(), (t) => {
+        const text = t.replace(/^conveyor: /, '').trim();
+        back('started', text, text.match(/\b[0-9a-f]{12}\b/)?.[0]);
+      }, (no, lost, came) => {
+        back(came ? 'started' : 'refused', no);
+        return '';
+      }, true, repo, { running: 'Starting', done: 'Scan started' });
+    };
     b.dataset.focus = `pattern-run:${S.d.repo}`;
     b.disabled = !can;
     window.DASH_APP.update.adminOnly(b);
-    row.append(...form(), b);
+    const form = window.DASH_APP.use('tests-patterns-form', { S, num, ps, MODES, plural, seatSelect, draw, field, filled,
+      SOURCES, sourceOf, obj, tmodel, modelsOf, effortsOf });
+    row.append(...form, b);
+    const r = ps().status;
+    if (window.DASH_APP.use('heals-coverage').resumable(r)) {
+      const more = act2('Continue', 'audit-continue', 'Continue', () => {
+        if (ps().status?.id === r.id && !running() && !S.busy) start(['--continue', r.id]);
+      }, `Confirm paid review at ${r.commit.slice(0, 7)}`, 'spend', `continue:${S.d.repo}`, r.id);
+      more.classList.add('audit-continue');
+      row.append(more);
+    }
     const caption = h('span', '', can ? 'Read-only session: finds recurring bug patterns and proposes prevention cards. Changes nothing until you file.'
       : `${NO_SEAT} Or pick a CLI, a model and an effort for this scan.`);
     const bar = verify().scanBarEl(row, caption, mark);
@@ -313,6 +306,9 @@
     if (!s) return [bar];
     const message = s.state === 'ended' ? s.text : `Not started: ${s.text}`;
     return [bar, filled('p', 'tests-fact tests-refused', message, null)];
+  }
+  function scanStartControls() {
+    return start();
   }
   function sentBox() {
     const el = S.ctx.h('div', 'vfy-scanlive tests-patterns-live');
@@ -960,15 +956,14 @@
     const scan = ps(), n = num(scan.commitsSinceWatermark);
     const info = typeof scan.watermarkSha === 'string' ? `${n === null ? 'Unknown commits' : plural(n, 'commit', 'commits')} since last scan · Watermark ${scan.watermarkSha.slice(0, 7)}` : 'Not scanned yet';
     el.append(verify().panelHeadEl(chips, waiting ? (l ? 'Previous scan results' : 'Waiting for scan results') : info), strip);
-    const review = a || scan.status;
-    if (review?.total) {
-      const active = review.activeWindow ? ` Reviewing window ${review.activeWindow}.` : '';
-      const reason = review.partialReason ? ` Review stopped. ${review.partialReason}` : '';
-      const next = review.canContinue ? ' Run the same scan to continue.' : '';
-      el.append(filled('p', 'board-from', `${review.scannedCommits} commits scanned. Reviewed ${review.reviewed} of ${review.total} evidence windows. ${review.remaining} remaining.${active}${reason}${next}`, repo));
-    }
+    const review = a || scan.status || (l && { ...l, state: 'done' });
+    if (review) el.append(window.DASH_APP.use('heals-coverage').summary(S, review, undefined, S.d));
     const day = l && dayOf(l.start || l.end);
-    const mark = h('span', 'tests-patterns-mark', l ? `Last scan: ${S.ctx.when(l.end || l.start, { showZone: true })} · ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.` : 'No completed scan yet.');
+    const mark = h('span', 'tests-patterns-mark', l ? `Last completed scan: ${S.ctx.when(l.end || l.start, { showZone: true })} · ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.` : 'No completed scan yet.');
+    if (l && review.id !== l.id) {
+      const prior = window.DASH_APP.use('heals-coverage').describe({ ...l, state: 'done', previous: true });
+      mark.append(' ', filled('span', 'audit-coverage', prior, repo));
+    }
     if (day) tabs.append(h('span', 'vfy-utility', `Counts as of ${day}`));
     if (l) mark.append(start().jump(S.ctx, '.vfy-tabs'));
     if (a || waiting) {

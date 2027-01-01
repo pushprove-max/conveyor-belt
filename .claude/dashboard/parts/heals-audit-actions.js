@@ -273,7 +273,9 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   const mp = () => window.DASH_APP.use('model-picker');
 
   // ---- mutations ----
-  function runOrStop(repo, runId, btn, modelOverride = null) {
+  function runOrStop(repo, runId, btn, modelOverride = null, resume = null) {
+    if (resume && (inst.ui.busy || inst.ui.cur?.repo !== repo ||
+      inst.ui.cur.data.run?.id !== resume || !inst.ui.cur.data.run.canContinue)) return;
     const { S } = inst.deps;
     const stop = Boolean(runId && RUN_ID.test(runId));
     const fbKey = runFbKey(repo, stop ? runId : null);
@@ -283,9 +285,9 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       running: stop ? 'Stopping' : 'Starting',
       done: stop ? 'Audit stopped' : 'Audit started',
     };
-    let args = stop ? [runId] : [];
-    if (!stop) {
-      if (inst.ui.started.has(repo)) return;
+    let args = stop ? [runId] : resume ? ['--continue', resume] : [];
+    if (!stop && inst.ui.started.has(repo)) return;
+    if (!stop && !resume) {
       const area = validateArea(inst, inst.ui.areas.get(repo) || '');
       if (!area.ok) { failLocal(fbOpts, `Not started: ${area.error}`); return; }
       if (area.area) args = ['--area', area.area];

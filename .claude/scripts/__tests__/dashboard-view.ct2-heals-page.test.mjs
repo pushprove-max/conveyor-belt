@@ -815,7 +815,7 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   const truncText = doc.querySelector('.sh-ssot-trunc-text').textContent;
   assert.doesNotMatch(truncText, /Truncated coverage/i, 'coverage text does not repeat the warning chip');
   assert.doesNotMatch(truncText, /watermark|nonSource|parseErrors|1 symlinks/i, 'coverage text omits jargon and raw keys');
-  assert.match(truncText, /Judged 10 of 20 candidate groups across 42 scanned files/);
+  assert.match(truncText, /Included 10 of 20 candidate groups across 42 scanned files/);
   assert.match(truncText, /Groups beyond the limit were not reviewed yet\./);
   assert.match(truncText, /226 non-source, 1 symlink, 7 fixtures, 2 parse errors, 3 vendored/);
 
@@ -1039,10 +1039,10 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet:not(.sh-ssot-sha-badge)').textContent, /^Queued$/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Queued audit');
   assert.match(wZero.document.querySelector('.sh-ssot-running .sh-chk-head .chip-quiet').textContent, /^Queued/);
-  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '10');
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), null);
 
   // 3. Running audit during pre-scan (run.coverage null) ignores previous audit's ssot.coverage (E3); once run.coverage
-  // arrives, Step 1 marks Done with the active run's counts and Step 2 marks Running (and shows multi-wave progress).
+  // arrives, Step 1 marks Scanned with the active run's counts and Step 2 marks Running (and shows multi-wave progress).
   const dPre = two();
   dPre.panels.declined.data.heals = [{
     ...LIST('sample', 30, []),
@@ -1052,7 +1052,7 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
     },
   }];
   snap(wZero, dPre);
-  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '30');
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), null);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"] .chip').textContent, /^Running$/);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"] .chip').textContent, /^Waiting$/);
 
@@ -1070,12 +1070,12 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   }];
   snap(wZero, dRun);
   assert.equal(wZero.document.querySelectorAll('.sh-ssot-running .sh-chk-step').length, 3);
-  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '60');
-  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"]').textContent, /Done.*Scanned 18 files/);
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), null);
+  assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="scan"]').textContent, /Scanned.*Scanned 18 files/);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"] .chip').textContent, /^Running$/);
   assert.equal(wZero.document.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row').length, 1, 'previous results preserved while running');
 
-  // Multi-wave running audit surfaces wave progress in step 2 and scales the progress bar (#3691).
+  // A partially decided wave shows the pair fraction, even when the group has several pairs.
   const dWave = two();
   dWave.panels.declined.data.heals = [{
     ...LIST('sample', 30, []),
@@ -1083,7 +1083,8 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
       run: {
         id: SSOT_RUN, state: 'running', start: new Date(T0 - MIN).toISOString(), end: null, commit: SSOT_SHA, model: 'claude-opus-4-6',
         batch: 2, batches: 3,
-        coverage: { scannedFiles: 18, skipped: {}, candidateGroupsTotal: 9, includedGroups: 9, truncated: false, truncationReason: null },
+        coverage: { scannedFiles: 18, skipped: {}, candidateGroupsTotal: 9, handledGroups: 1, includedGroups: 8, reviewedGroups: 1,
+          remainingGroups: 7, submittedPairs: 6, reviewedPairs: 3, remainingPairs: 9, truncated: false, truncationReason: null },
         cards: [], skipped: [], filed: {},
       },
       coverage: prevCov, open: [prevF], dismissed: [], filed: [],
@@ -1091,7 +1092,9 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   }];
   snap(wZero, dWave);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"]').textContent, /Reviewing wave 2 of 3…/);
-  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '67');
+  assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '25');
+  snap(wZero, dPre);
+  assert.match(wZero.document.querySelector('.audit-coverage').textContent, /1 already handled.*6 pairs submitted.*3 of 12 pairs reviewed/);
 
   const stopBtn = wZero.document.querySelector('[data-act="ssot-stop"]');
   wZero.posts.splice(0);

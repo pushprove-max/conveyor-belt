@@ -30,7 +30,7 @@
     max_groups_and_max_bytes: 'candidate group and dossier byte limits reached',
     max_batches: 'wave limit reached',
     max_batches_and_max_bytes: 'wave and dossier byte limits reached',
-    quota: 'quota limit reached',
+    quota: 'scanner selection limit reached',
   };
 
   // ---- pure data helpers (exported for dashboard-logic.heals-ssot.test.mjs) ----
@@ -43,7 +43,7 @@
   function normalizeSsot(raw) {
     if (!isObj(raw)) return { present: false, run: null, coverage: null, open: [], dismissed: [], filed: [] };
     const run = isObj(raw.run) && typeof raw.run.state === 'string' ? raw.run : null;
-    const cov = isObj(raw.coverage) ? raw.coverage : null;
+    const cov = run?.coverage || (!isRunning(run) && isObj(raw.coverage) ? raw.coverage : null);
     const rows = (k) => arr(raw[k]).filter((x) => isObj(x) && typeof x.pairId === 'string');
     const data = { present: true, run, coverage: cov, hidden: {} };
     for (const key of ['open', 'dismissed', 'filed']) {
@@ -53,8 +53,9 @@
     }
     data.unjudged = rows('unjudged');
     data.watermarkHeld = typeof raw.watermarkHeld === 'boolean' ? raw.watermarkHeld : data.unjudged.length > 0;
-    data.expectedPairs = fin(raw.expectedPairs);
-    data.decidedPairs = fin(raw.decidedPairs);
+    data.decidedPairs = fin(cov?.reviewedPairs);
+    data.expectedPairs = data.decidedPairs !== null && fin(cov?.remainingPairs) !== null
+      ? data.decidedPairs + cov.remainingPairs : null;
     if (typeof raw.repoVisibility === 'string') data.repoVisibility = raw.repoVisibility;
     data.listed = data.open;
     data.counts = { ...raw.resourceCounts, ...raw.signalCounts };
@@ -266,7 +267,6 @@
     if (batch === null || batches === null || batches <= 1) return null;
     const cur = Math.min(batch, batches);
     return {
-      pct: Math.round((0.3 + 0.55 * (cur / batches)) * 100) / 100,
       desc: `Reviewing wave ${cur} of ${batches}…`,
     };
   }
@@ -276,13 +276,14 @@
     const cov = !queued && isObj(run.coverage) ? run.coverage : null;
     const hasCov = Boolean(cov && fin(cov.scannedFiles) !== null);
     const wave = waveProgress(run, hasCov);
-    const pct = queued ? 0.1 : !hasCov ? 0.3 : (wave ? wave.pct : 0.6);
+    const pct = cov && Number.isInteger(cov.reviewedPairs) && Number.isInteger(cov.remainingPairs)
+      && cov.reviewedPairs + cov.remainingPairs > 0 ? Math.min(0.99, cov.reviewedPairs / (cov.reviewedPairs + cov.remainingPairs)) : null;
     return {
       pct,
       steps: [
-        { key: 'scan', title: '1. Pre-scan repository', status: queued ? 'Queued' : hasCov ? 'Done' : 'Running',
-          tone: hasCov ? 'ok' : queued ? 'quiet' : 'info',
-          desc: hasCov ? `Scanned ${cov.scannedFiles} files (${cov.includedGroups || 0} candidate groups).` : 'Deterministically scans tracked source files at the pinned commit.' },
+        { key: 'scan', title: '1. Pre-scan repository', status: queued ? 'Queued' : hasCov ? 'Scanned' : 'Running',
+          tone: queued ? 'quiet' : 'info',
+          desc: hasCov ? `Scanned ${cov.scannedFiles} files.` : 'Deterministically scans tracked source files at the pinned commit.' },
         { key: 'judge', title: '2. Judge candidates', status: hasCov ? 'Running' : 'Waiting',
           tone: hasCov ? 'info' : 'quiet',
           desc: wave ? wave.desc : inst.cfg.judge },
@@ -294,13 +295,14 @@
 
   function coverageNote(cov) {
     if (!isObj(cov) || cov.truncated !== true) return null;
-    const inc = fin(cov.includedGroups) ?? 0, tot = fin(cov.candidateGroupsTotal) ?? inc;
+    const inc = fin(cov.includedGroups), tot = fin(cov.candidateGroupsTotal), held = fin(cov.handledGroups);
+    const excluded = [inc, tot, held].includes(null) ? '' : ` ${tot - held - inc} excluded.`;
     const files = fin(cov.scannedFiles) ?? 0;
     const why = TRUNC_WHY[cov.truncationReason] || str(cov.truncationReason) || 'limit reached';
     const sk = isObj(cov.skipped)
       ? Object.entries(cov.skipped).filter(([, n]) => (fin(n) ?? 0) > 0).map(([k, n]) => skippedLabel(k, n)).join(', ')
       : '';
-    return `Judged ${inc} of ${tot} ${tot === 1 ? 'candidate group' : 'candidate groups'} across ${files} ${files === 1 ? 'scanned file' : 'scanned files'} (${why}). Groups beyond the limit were not reviewed yet.${sk ? ` Skipped: ${sk}.` : ''}`;
+    return `Included ${inc ?? 'unknown'} of ${tot ?? 'unknown'} ${tot === 1 ? 'candidate group' : 'candidate groups'} across ${files} ${files === 1 ? 'scanned file' : 'scanned files'} (${why}).${excluded} Groups beyond the limit were not reviewed yet.${sk ? ` Skipped: ${sk}.` : ''}`;
   }
 
   function applyLocal(data, local) {
@@ -383,7 +385,8 @@
   }
 
   // ---- UI builders ----
-  const runState = (inst, run) => (run && run.state === 'queued' ? ['Queued', 'quiet'] : run && inst.deps.chk.STATE[run.state] ? inst.deps.chk.STATE[run.state] : null);
+  const coverage = () => window.DASH_APP.use('heals-coverage');
+  const runState = (inst, run, cov) => run && coverage().stateOf(run, cov || run.coverage, inst.deps.chk.STATE);
 
   function shaBadge(inst, sha, repoUrl) {
     const { S, h } = inst.deps;
@@ -419,7 +422,8 @@
   function makeRunButton(inst, repo, run) {
     const { h, audit } = inst.deps;
     const running = isRunning(run);
-    const label = running ? 'Stop audit' : `Run ${inst.cfg.title} audit`;
+    const label = running ? 'Stop audit' : run && (run.state !== 'done' || run.coverage?.truncated)
+      ? 'Start new audit' : `Run ${inst.cfg.title} audit`;
     const b = h('button', `btn ${running ? 'btn-quiet' : 'btn-primary'} sh-ssot-run-btn`, label);
     b.type = 'button';
     b.dataset.act = running ? `${inst.cfg.prefix}-stop` : `${inst.cfg.prefix}-run`;
@@ -440,7 +444,7 @@
     const meta = h('div', 'sh-ssot-meta');
     const badge = shaBadge(inst, sha, x.repoUrl);
     if (badge) meta.append(badge);
-    const st = runState(inst, run);
+    const st = runState(inst, run, data.coverage);
     if (st) meta.append(S.ctx.chip(st[0], st[1]));
     if (run && run.modelSkipped === true) meta.append(S.ctx.chip('0 model calls', 'quiet'));
     if (run && run.end) meta.append(h('span', 'sh-hint', `Last audit ${chk.day(run.end, true)}`));
@@ -459,6 +463,13 @@
     });
     const b = makeRunButton(inst, x.repo, run);
     row.append(scope, toggle, b);
+    const more = coverage().continueButton(S, run, data.coverage, x.repo, (b) =>
+      actionsOf(inst).runOrStop(x.repo, null, b, null, run.id));
+    if (more) {
+      if (inst.ui.busy || inst.ui.started.has(x.repo)) more.disabled = true;
+      row.append(more);
+    }
+    const runningBoxEl = (inst, run, x, now) => coverage().runningBoxEl(inst, run, x, now, { runningSteps, runState, shaBadge });
     const scan = isRunning(run) ? h('div', 'vfy-scanlive') : inst.verify.scanBarEl(row, '', left);
     scan.dataset.key = 'top';
     if (isRunning(run)) scan.append(left, row);
@@ -495,35 +506,6 @@
     return box;
   }
 
-  function runningBoxEl(inst, run, x, now) {
-    const { S, h } = inst.deps;
-    const box = h('section', 'sh-chk sh-ssot-running'), head = h('div', 'sh-chk-head');
-    box.dataset.key = 'running';
-    const t0 = S.ctx.parse(run.start), dur = t0 !== null ? ` · ${S.ctx.dur(Math.max(0, now - t0) / 1000)}` : '';
-    const st = runState(inst, run) || ['Running', 'info'];
-    const queued = run.state === 'queued';
-    head.append(h('h4', 'sh-sub', queued ? 'Queued audit' : 'Running audit'), S.ctx.chip(`${st[0]}${dur}`, st[1]));
-    const badge = shaBadge(inst, run.commit, x.repoUrl);
-    if (badge) head.append(badge);
-    if (run.model) head.append(S.ctx.chip(S.ctx.modelName(run.model, x.repo), 'quiet'));
-    const { pct, steps } = runningSteps(inst, run);
-    const bar = h('span', 'meter sh-ssot-meter'), fill = h('span', 'meter-fill');
-    bar.setAttribute('role', 'progressbar');
-    bar.setAttribute('aria-valuenow', String(Math.round(pct * 100)));
-    bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', '100');
-    fill.style.transform = `scaleX(${pct})`;
-    bar.append(fill);
-    const grid = h('div', 'sh-chk-steps');
-    steps.forEach((s) => {
-      const card = h('div', 'sh-chk-step'), top = h('p', 'sh-chk-step-name');
-      card.dataset.step = s.key;
-      top.append(h('strong', null, s.title), S.ctx.chip(s.status, s.tone));
-      card.append(top, h('p', 'sh-chk-step-what', s.desc));
-      grid.append(card);
-    });
-    box.append(head, bar, grid);
-    return box;
-  }
 
   function batchBarEl(inst, repo, open) {
     const { S, h } = inst.deps;
@@ -737,7 +719,7 @@
   function firstAuditEl(inst, data) {
     const { S } = inst.deps, uCount = arr(data.unjudged).length;
     const text = uCount > 0
-      ? `Review incomplete: ${uCount} unjudged (model refused). No open ${inst.cfg.subject} findings confirmed yet.`
+      ? `Review incomplete: ${uCount} unjudged. No open ${inst.cfg.subject} findings confirmed yet.`
       : data.run
         ? `No open ${inst.cfg.subject} findings.${fin(data.coverage?.scannedFiles) !== null ? ` Scanned ${data.coverage.scannedFiles} files.` : ''}${data.run.modelSkipped === true ? ' No actionable candidates remained (0 model calls).' : ''}`
         : `Run your first ${inst.cfg.title} audit.`;
@@ -791,7 +773,7 @@
       const grp = h('section', 'sh-ssot-group'), head = h('div', 'sh-section-head');
       grp.dataset.repo = x.repo; grp.dataset.key = `grp:${x.repo}`;
       head.append(S.ctx.tag(x.repo), S.ctx.chip(`${auditLabel(data, 'open')} open`, data.open.length ? 'info' : 'quiet'));
-      const st = runState(inst, data.run);
+      const st = runState(inst, data.run, data.coverage);
       if (st) head.append(S.ctx.chip(st[0], st[1]));
       const badge = shaBadge(inst, data.run && data.run.commit, x.repoUrl);
       if (badge) head.append(badge);
@@ -800,6 +782,9 @@
       if (uLen > 0) head.append(S.ctx.chip(`${uLen} unjudged`, 'warn'));
       if (uLen > 0 && data.watermarkHeld) head.append(S.ctx.chip('Watermark held', 'warn'));
       grp.append(head);
+      if (data.run || data.coverage) grp.append(coverage().summary(S, data.run, data.coverage, x, skippedLabel));
+      const trunc = truncBannerEl(inst, data.coverage);
+      if (trunc) grp.append(trunc);
       if (view) grp.append(...view.more);
       const items = view ? view.shown.map(f => ({ f })) : shown.filter(item => item.x === x);
       if (view && !items.length && !view.pending) grp.append(h('p', 'sh-none', 'No matching findings.'));
@@ -818,14 +803,15 @@
     });
     if (!separate && !rows.length) {
       out.push(h('p', 'sh-none', key === 'open' && totalUnjudged > 0
-        ? `Review incomplete: ${totalUnjudged} unjudged (model refused). No open ${inst.cfg.subject} findings confirmed yet.`
+        ? `Review incomplete: ${totalUnjudged} unjudged. No open ${inst.cfg.subject} findings confirmed yet.`
         : `No ${key} findings.`));
     }
     patch(sec, out);
   }
 
   function renderSingle(inst, sec, x, m) {
-    const { h, patch, said } = inst.deps;
+    const { h, patch } = inst.deps;
+    if (inst.ui.cur?.repo === x.repo && coverage().stale(inst.ui.cur.data.run, x[inst.cfg.key]?.run)) return;
     const acts = actionsOf(inst);
     const data = applyLocal(normalizeSsot(x[inst.cfg.key]), localFor(inst, x.repo));
 
@@ -868,11 +854,8 @@
     const unjudgedBannerEl = window.DASH_APP.use('heals-unjudged', { arr, str, fin, mp, modelsOf, draftKey, redrawNow, isRunning, actionsOf });
     const unjudged = unjudgedBannerEl(inst, x, data);
     if (unjudged) out.push(unjudged);
-    if (data.run && data.run.state === 'failed' && data.run.reason) {
-      const err = said(h('p', 'sh-hint sh-ssot-err'), `Last audit failed: ${data.run.reason}`, x);
-      err.dataset.key = 'err';
-      out.push(err);
-    }
+    if (data.run || data.coverage) out.push(coverage().summary(inst.deps.S, data.run, data.coverage, x, skippedLabel));
+    if (isRunning(data.run) && data.open.length) out.push(h('p', 'sh-hint', 'Stored findings include earlier runs.'));
     const trunc = truncBannerEl(inst, data.coverage);
     if (trunc) out.push(trunc);
     const banner = inst.cfg.bannerEl?.(inst, data, x);

@@ -82,6 +82,7 @@ ca_decisions_count() { # <parsed json>
 # try_rc, try_cause, try_wres, try_err, try_dec, try_unjudged.
 ca_wave_try() { # <record> <wt> <dossier> <atxt> <aev> <cli> <model> <effort> <rem> <header> <f> <sha> <area> <how>
   local r=$1 wt=$2 dpath=$3 atxt=$4 aev=$5 mcli=$6 mmodel=$7 meffort=$8 rem=$9 hdr=${10} f=${11} sha=${12} area=${13} how=${14}
+  local ca_submitting=1
   local mspec="$mcli:$mmodel:$meffort" pids gone p ctl_json acct rc=0 tout=0 aerr=${atxt%.txt}.err
   [ "$aerr" != "$atxt" ] || aerr="$atxt.err"
   try_rc=0 try_cause='' try_wres='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}' try_err='' try_dec=0 try_unjudged='[]'
@@ -244,6 +245,7 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
   local id sha area cli model effort f lim=$TESTACTION_TIMEOUT t0 state='done' why=null rem i=0 bcount=$# how
   local bf bpath dpath wtxt wev next_merged merged=$ca_checkpoint hv='{}' me=$BASHPID ssotwh=true
   local chain_cli=() chain_model=() chain_effort=() nmodels=0 start_mi=0 mi mcli mmodel meffort mspec
+  local submitted='[]'
   local ever_held=0 total_decisions=0 last_cause='' last_err='' all_refused=1 pend_pids pend_n wave_u='[]' hdr wave_start=0
   local try_rc=0 try_cause='' try_wres='' try_err='' try_dec=0 try_unjudged='[]' adv=0 has_sk=0 k_found=0 trunc=false empty_wres='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}'
   jqget "$r" id id action how commit sha area area cli cli model model effort effort || { tadrop "$wt"; return 1; }

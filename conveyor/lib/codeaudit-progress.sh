@@ -1,4 +1,28 @@
 # SPDX-License-Identifier: Apache-2.0
+# Rebuild only the original scope. Run it through the usual flag and model checks.
+ca_continue() {
+  local args head
+  [[ $2 =~ ^[0-9a-f]{12}$ ]] || return 1
+  head=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
+  args=$(jq -er --arg head "$head" --arg a "$1" --arg id "$2" --arg p "$REPO" '
+    def spec: [.cli,.model,.effort] | join(":");
+    select(.action==$a and .id==$id and .project==$p and .end and .state!="done"
+      and .commit==$head)
+    | select(if $a=="pattern-scan" then .canContinue and .remaining>0 and .reviewed>0
+             else .action!="security-audit" and .coverage.resumable and .coverage.remainingPairs>0
+               and (.coverage.truncated|not) and .profile==null end)
+    | ["--model", spec, (if .area then "--area", .area else empty end),
+       (if $a=="pattern-scan" then
+          "--diffs", .diffs, "--source", .source,
+          (if .diffSpec then "--diff", .diffSpec elif .since then "--since", .since else empty end)
+        else
+          (.fallbacks[] | "--fallback", spec), "--skeptic", (if .skeptic then .skeptic|spec else "off" end)
+        end)]
+    | select(all(.[]; type=="string" and (test("[[:cntrl:]]")|not))) | .[]' "$TESTACTS/$2.json") || return 1
+  mapfile -t resume_args <<<"$args"
+  continuation=$2
+}
+
 ca_launch_ok() {
   local control reason
   if ! control=$(ctl) || ! jq -e 'type=="object"' <<<"$control" >/dev/null; then
@@ -10,6 +34,13 @@ ca_launch_ok() {
   fi
   state=failed
   return 1
+}
+
+# Count each submitted pair once, including when a fallback retries it.
+ca_submit() {
+  submitted=$(jq -ce --argjson p "$pids" '. + $p | unique' <<<"$submitted") &&
+    cov=$(jq -ce --slurpfile p <(printf '%s' "$submitted") '.submittedPairs=($p[0]|length)' <<<"$cov") &&
+    ca_publish
 }
 
 # The scope lock spans the scan and every launch. The findings lock only spans each atomic save.
@@ -40,6 +71,7 @@ ca_resume() {
       r=$(jq -c --arg from "$(jq -r .scanId <<<"$prior_result")" '.resumedFrom = $from' <<<"$r") || return 1
     fi
   fi
+  jq -e '.continueId == null or .continueId == .resumedFrom' <<<"$r" >/dev/null || return 1
   ca_progress "$ca_checkpoint" || return 1
   ca_publish
 }
@@ -54,7 +86,7 @@ ca_progress() {
     | ($groups | add // [] | unique) as $pairs
     | ($pairs | map(select($done[.] != null)) | length) as $reviewed
     | ($groups | map(select(all(.[]; $done[.] != null))) | length) as $complete
-    | $cov + {reviewedPairs:$reviewed, remainingPairs:(($pairs|length)-$reviewed),
+    | $cov + {findingCount:($m[0].findings|length), submittedPairs:($cov.submittedPairs // 0), reviewedPairs:$reviewed, remainingPairs:(($pairs|length)-$reviewed),
         reviewedGroups:$complete, remainingGroups:(.candidateGroupsTotal-.handledGroups-$complete),
         incompleteReason:(if (.oversizedPairs|length)>0 then
           "Evidence for \(.oversizedPairs[0]) exceeds \(.limits.maxBytes) bytes. Increase the byte limit or narrow the evidence."

@@ -1728,10 +1728,23 @@ Leave it blank to scan the whole repository. Click **Run SSOT Drift audit** twic
 Every kept finding passes pinned-commit quote, non-overlap, production-file, privacy, and Done-when
 checks. The **Canonical** quote must include at least one line from a location listed for the candidate.
 The **Copy** quote must also include a line from one of those locations or name a candidate symbol in the code.
-While an audit runs, **Stop audit** (two-click confirm) stops it, step cards and a progress bar show its
-progress, and previous results stay visible below. When open candidates exceed the wave cap or a single group exceeds
-the dossier byte limit, a truncated-coverage banner states how many candidate groups were judged out of the total,
-notes that groups beyond the limit were not reviewed yet, and lists skipped file counts.
+
+### Audit coverage
+
+The Board shows discovery first. When the scan ends, check the eligible groups, the groups already handled
+and the files skipped. A group can contain several pairs. Conveyor counts the group as reviewed when it has
+a decision for every pair that needs review. The progress bar tracks those decisions. A wave number tells
+you which batch is running. The number of findings can differ from both counts.
+
+Choose **Stop audit** twice to stop. Earlier results stay visible while the audit runs. **Done** means
+the review covered the whole scope. An older scan can show how many groups it selected and excluded
+without recording how many it reviewed. A scanner selection limit says nothing about your spending balance.
+
+If a review ends early, check the reason and the remaining work. When **Continue** appears, check the
+revision, scope and model before you confirm. The remaining review can cost money. Conveyor checks
+the saved work against the scan before it sends more pairs. If the checkpoint is missing or no longer
+matches, use the regular run button to start a new scan. For oversized evidence, check the byte limit
+or narrow the area first.
 
 Use **Previous** and **Next** to read long lists of findings. The range shows which matches are on the page
 and how many there are in all. Search and filters apply to all open findings in the project. To include findings
@@ -1812,9 +1825,10 @@ Open **Self-heals** → **Code Audits** → **Commit Patterns**. Choose the hist
 the whole range and sends the evidence for review in batches. The Board shows how many commits Conveyor scanned,
 which batch is under review and how many batches remain. All batches share the scan's time limit.
 
-If you stop a scan, it fails or it runs out of time, Conveyor keeps the batches it finished. It waits for you to
-select **Run scan** again. With the same commit, options, model and evidence, review continues at the first
-unfinished batch. A different range or new evidence starts a separate review.
+If you stop a scan, it fails or it runs out of time, Conveyor keeps the evidence windows it finished.
+Choose **Continue** and confirm to review the remaining windows with the saved settings. Conveyor checks
+that the commit, options, model and evidence still match. If the revision changed or the saved windows
+are missing, the Board tells you why you cannot continue. Use **Run scan** for a new range.
 
 Until the review finishes, **Proposals** shows the last completed scan. A partial review cannot close a pattern
 or move the starting commit for the next incremental scan. Use **Show more** to see more proposals.

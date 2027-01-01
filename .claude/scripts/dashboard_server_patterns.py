@@ -275,6 +275,8 @@ def ps_fault(a, v):
     if is_control_audits(a):
         return control_audits_fault(v)
     if a == 'pattern-scan' or a.endswith('-audit'):
+        if len(v) == 2 and v[0] == '--continue':
+            return None if _base.RUN_ID.fullmatch(v[1]) else ''
         return _flags_fault(v, PS_FLAGS if a == 'pattern-scan' else AUDIT_FLAGS)
     if is_audit_action(a):
         _, pair_id = CODE_AUDITS[a.partition('-')[0]]

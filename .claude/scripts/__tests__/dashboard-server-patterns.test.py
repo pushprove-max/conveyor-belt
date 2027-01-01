@@ -62,6 +62,8 @@ class PatternScan(unittest.TestCase):
         # values pass: an --area of 200 characters, a --diff of 120, a --why of 300, --since 1d and 3650d, and codex's
         # effort minimal (claude's list has none: the refused cases).
         cases = (
+            (act('pattern-scan', '--continue', ID), ['testaction', 'pattern-scan', '--continue', ID]),
+            (act('ssot-audit', '--continue', ID), ['testaction', 'ssot-audit', '--continue', ID]),
             (act('pattern-scan'), ['testaction', 'pattern-scan']),
             (act('pattern-scan', 'stop', ID), ['testaction', 'pattern-scan', 'stop', ID]),
             (act('pattern-scan', '--since', '30d', '--area', 'conveyor/lib', '--diffs', 'hotspots', '--model', 'claude:claude-opus-5-5:high'),

@@ -120,11 +120,12 @@ patternscan() { # [<flag> <value>]...
   fi
   id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
-  taput "$TESTACTS/$id.json" "$(jq -cn --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson l "$TESTACTION_TIMEOUT" \
+  taput "$TESTACTS/$id.json" "$(jq -cn --arg resume "${continuation:-}" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson l "$TESTACTION_TIMEOUT" \
     --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg s "$since" --arg a "${area%/}" --arg d "$diff" --arg ds "${diffs:-hotspots}" --arg src "$src" 'def opt: if . == "" then null else . end;
     {id: $id, action: "pattern-scan", file: null, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e,
       limit: $l, verdict: null, mode: (if $d == "" then "history" else "diff" end), since: ($s | opt), area: ($a | opt), diffSpec: ($d | opt), diffs: $ds,
-      source: $src, patterns: null, cards: null, skipped: null, promoteHarm: null, dropStale: null, clusterBatches: null, closed: null}')" \
+      source: $src, patterns: null, cards: null, skipped: null, promoteHarm: null, dropStale: null, clusterBatches: null, closed: null}
+    + (if $resume=="" then {} else {continueId:$resume} end)')" \
     || { echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
   taask "$id"
 }
@@ -578,6 +579,17 @@ psreview() {
     echo "cannot take the review lock for $psdir" >&2
     return 1
   }
+  local prior count j
+  if prior=$(jq -er '.continueId' <<<"$r"); then
+    count=$(jq -er --arg k "$key" 'select(.checkpoint==$k and .canContinue) | .reviewed' "$TESTACTS/$prior.json")
+    if [[ $count =~ ^[0-9]+$ ]]; then
+      for ((j=1; j<=count; j++)); do [ -s "$psdir/$j" ] || break; done
+    fi
+    if [[ ! $count =~ ^[0-9]+$ ]] || (( j <= count )); then
+      echo "Checkpoint missing or evidence changed. Start a new scan." >> "$f.err"
+      return 1
+    fi
+  fi
   : > "$f.reviewed" || return 1
   while IFS= read -r page; do
     if (( done )); then

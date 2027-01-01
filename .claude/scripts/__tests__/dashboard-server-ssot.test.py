@@ -65,7 +65,7 @@ class SsotAuditControls(unittest.TestCase):
             live_id = 'cccccccccccc'
             dh.write(os.path.join(ta, f'{live_id}.json'), json.dumps({'id': live_id, 'action': 'ssot-audit', 'state': 'running', 'start': '2026-12-17T10:30:00Z', 'pid': os.getpid()}))
             pre = heals.healssnap(fake_f(st))['ssot']
-            self.assertEqual((pre['run']['id'], pre['run']['coverage'], pre['coverage']), (live_id, None, cov))
+            self.assertEqual((pre['run']['id'], pre['run']['coverage'], pre['coverage']), (live_id, None, None))  # The previous scan cannot supply the new denominator.
             cov2 = {'scannedFiles': 18, 'skipped': {}, 'candidateGroupsTotal': 4, 'includedGroups': 4, 'truncated': False, 'truncationReason': None}
             dh.write(os.path.join(ta, 'ssot', f'{live_id}.facts'), json.dumps(cov2))
             self.assertEqual(heals.healssnap(fake_f(st))['ssot']['run']['coverage'], cov2)

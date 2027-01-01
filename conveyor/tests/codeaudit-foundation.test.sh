@@ -84,10 +84,10 @@ t_auditmixedresume() {
   # wait_until: the runner must persist the partial decision before the next start.
   wait_until "[ \"\$(tarec $first .state)\" = failed ]" "cat '$ta/$first.json'" || fail "missing pair reported complete"
   printf 'SKIP: %s | Reviewed\n' "$pending" > "$STUB/ta-last"
-  id=$(loop testaction ssot-audit --model claude:m:low) || fail "resume mixed audit"
+  id=$(loop testaction ssot-audit --continue "$first") || fail "resume mixed audit"
   # wait_until: the final record and both prompts show what the two background judges reviewed.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json'" || fail "mixed audit did not finish"
-  jq -e --arg first "$first" '.resumedFrom==$first and .coverage.reviewedPairs==2 and .coverage.remainingGroups==0' \
+  jq -e --arg first "$first" '.resumedFrom==$first and .coverage.submittedPairs==1 and .coverage.reviewedPairs==2 and .coverage.remainingGroups==0' \
     "$ta/$id.json" >/dev/null || fail "lost the accepted pair on resume"
   for n in "$held" "$accepted"; do
     [ "$(grep -lF "$n" "$STUB"/ta-prompt.* | wc -l)" = 1 ] || fail "resent pair $n on resume"

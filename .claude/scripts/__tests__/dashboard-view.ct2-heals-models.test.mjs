@@ -370,7 +370,7 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
       audits: auditsCfg,
       ssot: {
         run: { id: '123456abcdef', state: 'done', start: new Date(T0 - 60000).toISOString(), end: new Date(T0 - 1000).toISOString(), commit: 'a'.repeat(40), watermarkHeld: unjudged.length > 0 },
-        coverage: { scannedFiles: 15, skipped: {}, candidateGroupsTotal: 15, includedGroups: 15, expectedPairs: 15, truncated: false, truncationReason: null },
+        coverage: { scannedFiles: 15, skipped: {}, candidateGroupsTotal: 15, includedGroups: 15, expectedPairs: 15, reviewedPairs: 15 - unjudged.length, remainingPairs: unjudged.length, truncated: false, truncationReason: null },
         open: [], dismissed: [], filed: [],
         unjudged, watermarkHeld: unjudged.length > 0, expectedPairs: 15, decidedPairs: 15 - unjudged.length,
       },

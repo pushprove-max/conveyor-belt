@@ -687,6 +687,8 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-ssot-trunc { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--warn); border-radius: var(--radius-sm); background: var(--warn-bg); font-size: var(--fs-sm); }
 .sh-ssot-trunc-text { flex: 1 1 260px; min-width: 0; }
+.audit-coverage, .sh-ssot-trunc-text, .sh-ssot-running .sh-chk-step-what { min-width: 0; overflow-wrap: anywhere; }
+.audit-coverage code, .vfy-scan-row .audit-continue { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .sh-ssot-work { display: flex; flex-direction: column; gap: var(--sp-2); }
 .sh-ssot-detail { display: grid; gap: var(--sp-2); grid-template-columns: minmax(0, 1fr); }
 .sh-ssot-detail > button { justify-self: start; }

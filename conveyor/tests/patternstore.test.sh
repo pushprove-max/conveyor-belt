@@ -379,7 +379,8 @@ EOF
     local mode=$1 state=$2
     shift 2
     echo "$mode" > "$STUB/mode"
-    id=$(loop testaction pattern-scan --model claude:m:low --source commits "$@" 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "start $mode: $id"
+    if [ "$1" != --continue ]; then set -- --model claude:m:low --source commits "$@"; fi
+    id=$(loop testaction pattern-scan "$@" 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "start $mode: $id"
     # wait_until: only the background action can publish its final state after the reviewer exits.
     wait_until "jq -e '.end != null' '$ta/$id.json' >/dev/null" "cat '$ta/$id.err'" || fail "$mode did not end"
     [ "$(tarec "$id" .state)" = "$state" ] || fail "$mode: $(head -c 700 "$ta/$id.json") $(tail -c 400 "$ta/$id.err")"
@@ -390,7 +391,7 @@ EOF
     fi
   }
   scanwindows stop stopped --since all
-  scanwindows timeout 'timed out' --since all
+  scanwindows timeout 'timed out' --continue "$id"
   scanwindows fail failed --diff "$head"
   jq -e '.partialReason | contains("quota_exceeded")' "$ta/$id.json" >/dev/null &&
     [ "$(cat "$ta/$id.shas")" = "$head" ] || fail "the diff lost its scope or failed to report the quota hold"
