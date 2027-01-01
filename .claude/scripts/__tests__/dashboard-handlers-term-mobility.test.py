@@ -604,37 +604,46 @@ class TerminalMobilityTests(unittest.TestCase):
         return fast_wt
 
     def _assert_one_fast_writer(self, jar, first, second, *, live=(), pane=''):
-        """POST first and hold it at its tmux new-session, then POST second. first goes on once second waits for the
-        create lock, or once second spawns or ends, which is the bug. One new session must be live at the end."""
+        """POST first and hold it at its tmux new-session, or where it lets the create lock go with no spawn (the gap
+        between list and spawn), then POST second. first goes on once second waits for the lock, or once second lets
+        the lock go, spawns or ends, which is the bug. One new session must be live at the end."""
         sessions = list(live)
-        spawning, moved = threading.Event(), threading.Event()
+        held, moved = threading.Event(), threading.Event()
         waited_at_spawn = []
 
+        def hold_first():
+            if held.is_set():
+                moved.set()
+            else:
+                held.set()
+                moved.wait(10)
+
         class WatchedLock:
-            """The create lock, which also says when a request has to wait for it."""
+            """The create lock, which also says when a request has to wait for it or lets it go with no spawn."""
             def __init__(self):
-                self.lock, self.waited = threading.Lock(), threading.Event()
+                self.lock, self.waited, self.spawned = threading.Lock(), threading.Event(), False
 
             def __enter__(self):
                 if not self.lock.acquire(blocking=False):
                     self.waited.set()
                     moved.set()
                     self.lock.acquire()
+                self.spawned = False
 
             def __exit__(self, *_exc):
+                spawned = self.spawned
                 self.lock.release()
+                if not spawned:
+                    hold_first()
 
         lock = WatchedLock()
 
         def tmux(*args, **_kw):
             verb = args[0] if args else 'socket-path'
             if verb == 'new-session':
-                if spawning.is_set():
-                    moved.set()
-                else:
-                    spawning.set()
-                    moved.wait(10)
-                    waited_at_spawn.append(lock.waited.is_set())
+                hold_first()
+                waited_at_spawn.append(lock.waited.is_set())
+                lock.spawned = True
                 sessions.append({'id': args[args.index('-s') + 1], 'kind': 'lane-fast', 'repo': 'sample'})
             elif verb == 'kill-session':
                 sessions[:] = [s for s in sessions if f"={s['id']}" not in args]
@@ -648,7 +657,7 @@ class TerminalMobilityTests(unittest.TestCase):
             ThreadPoolExecutor(2) as pool,
         ):
             one = pool.submit(dh.post, *first, jar)
-            self.assertTrue(spawning.wait(10), 'the first start did not reach tmux new-session')
+            self.assertTrue(held.wait(10), 'the first start did not reach the create lock or tmux new-session')
             two = pool.submit(dh.post, *second, jar)
             two.add_done_callback(lambda _done: moved.set())
             r1, r2 = one.result(), two.result()
@@ -659,7 +668,8 @@ class TerminalMobilityTests(unittest.TestCase):
         self.assertEqual(waited_at_spawn, [True], 'the second start must wait for the create lock while the first spawns')
 
     def test_two_fresh_fast_starts_at_once_leave_one_writer(self):
-        # Bug (#4822): with the create lock released before the spawn, two fresh starts read the same empty list and both launch.
+        # Bug (#4822): with the create lock released before the spawn, or released after the list and taken again for the
+        # spawn, two fresh starts read the same empty list and both launch.
         _, jar = dh.login()
         self._add_fast_lane()
         start = ('/api/terms', {'kind': 'lane-fast', 'repo': 'sample', 'cli': 'codex'})
