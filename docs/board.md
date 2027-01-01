@@ -3308,6 +3308,11 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
   reading, including busy cards and other processes. Open **Update history** above the cards to see earlier updates.
   Members have read-only access.
+  **Compact at** shows when Claude, Codex or Antigravity compacts a session. The defaults are 400,000 tokens
+  for Claude and 240,000 for Codex. Antigravity uses its own limit. An admin can type a whole number from
+  100,000 to 1,000,000 or clear the field to use the CLI's own limit. Select **Save** or press Enter.
+  **Use default** restores the default. The change applies to new sessions on both machines.
+  If a machine cannot save the change, the Board names it. That machine keeps its previous limit.
   Admins can select **Check now** to refresh the versions, badge and **Checked** time. The badge
   updates even if you open **Health Status** before the check ends. Only admins
   can open **Show output** in the history. For a manual update, **Copy command** copies the command

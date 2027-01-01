@@ -849,6 +849,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         routes = {'/login': self.login, '/logout': self.logout, '/setup': self.setup_password,
                   '/restart': self.restart_collector, '/time': self.set_time, '/open-at-start': self.set_open_at_start,
                   '/release-notes': self.save_release_notes, '/api/clis/check': self.clis_check_post,
+                  '/api/clis/compact': self.clis_compact_post,
                   '/api/clis/update': self.clis_update_post}
         if path in routes:
             return routes[path]()

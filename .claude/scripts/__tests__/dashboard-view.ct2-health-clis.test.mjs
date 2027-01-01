@@ -117,6 +117,33 @@ test('Host card and Local Foreman each need a second click and polling continues
   assert.deepEqual(requests.slice(3), ['GET', 'GET']);
 });
 
+test('a worker poll that started before Save cannot restore the previous compact limit', async () => {
+  const { w, data, cell, poll } = await updates();
+  data.compact = { claude: { value: '400000', default: '400000' } };
+  cell('host').querySelector('button').click();
+  await settle();
+  await poll();
+  const fetch = w.fetch, pending = Promise.withResolvers();
+  data.host.worker.state = 'verifying';
+  const stale = Response.json(data);
+  w.fetch = async (url, options) => {
+    if (url === 'api/clis') return pending.promise;
+    if (url === 'api/clis/compact') return Response.json({ ok: true });
+    return fetch(url, options);
+  };
+  await poll();
+  const input = $(w, '#cmp-claude');
+  input.value = '350000';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '.cli-compact .btn-primary').click();
+  await settle();
+  assert.match($(w, '.cli-compact').textContent, /Saved\. New sessions use it\./);
+  pending.resolve(stale);
+  await settle();
+  assert.match(cell('host').textContent, /verifying/);
+  assert.equal($(w, '#cmp-claude').value, '350,000');
+});
+
 test('a slow Host poll cannot drop a confirmed Local update or overwrite its 202 reply', async () => {
   const { w, data, cell, requests, poll } = await updates(true);
   const host = cell('host').querySelector('button');
