@@ -210,4 +210,57 @@ engunit conveyor/pylib/tests/test_empty.py
 [ "$(cat "$T/rc")" = 1 ] && ! grep -q '^-- ok ' "$T/out" \
   && echo "ok - a 0-case Python unit file fails without emitting -- ok" \
   || no "unit.sh test_empty.py: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: the unit files ran one at a time, and 50 files held a push for 13 minutes. Four files that each wait for the other
+# three pass in one run, a fifth starts only when one of them has ended, and the lines keep the order of the list.
+mkdir "$T/meet"
+for k in 1 2 3 4 5; do
+  cat > "$T/eng/conveyor/pylib/tests/test_meet$k.py" <<EOF
+import glob, os, time, unittest
+class M(unittest.TestCase):
+    def test_meet(self):
+        d = "$T/meet/"
+        if $k == 5:
+            self.assertTrue(glob.glob(d + "end*"))
+            return
+        open(d + "start$k", "w").close()
+        for _ in range(200):
+            if len(glob.glob(d + "start*")) == 4:
+                break
+            time.sleep(.05)
+        self.assertEqual(len(glob.glob(d + "start*")), 4)
+        time.sleep(.1 * (4 - $k))
+        open(d + "end$k", "w").close()
+        self.assertNotEqual($k, 2, "two")
+EOF
+done
+engunit conveyor/pylib/tests/test_meet{1,2,3,4,5}.py
+[ "$(cat "$T/rc")" = 1 ] && [ "$(sed 's/, [0-9]* ms$//' "$T/out")" = "-- ok conveyor/pylib/tests/test_meet1.py
+FAIL conveyor/pylib/tests/test_meet2.py test_meet: AssertionError: 2 == 2 : two
+-- ok conveyor/pylib/tests/test_meet3.py
+-- ok conveyor/pylib/tests/test_meet4.py
+-- ok conveyor/pylib/tests/test_meet5.py
+unit: 5 cases of 5 unit files, 1 failed" ] \
+  && echo "ok - four unit files run side by side and print in the order of the list" \
+  || no "unit.sh side by side: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: a stopped run leaves the processes of its unit files behind.
+cat > "$T/eng/conveyor/pylib/tests/test_stay.py" <<EOF
+import os, subprocess, unittest
+class S(unittest.TestCase):
+    def test_stay(self):
+        p = subprocess.Popen(["sleep", "300"])
+        with open("$T/stay.w", "w") as f:
+            f.write(f"{os.getpid()} {p.pid}")
+        os.rename("$T/stay.w", "$T/stay")
+        p.wait()
+EOF
+(cd "$T/none" && exec bash "$T/eng/conveyor/unit/unit.sh" conveyor/pylib/tests/test_stay.py) > "$T/out" 2>&1 & p=$!
+for _ in $(seq 200); do [ ! -f "$T/stay" ] || break; sleep 0.05; done
+kill -TERM "$p"; wait "$p"; r=$?
+read -r a b < "$T/stay"
+for _ in $(seq 100); do kill -0 "$a" 2>/dev/null || kill -0 "$b" 2>/dev/null || break; sleep 0.05; done
+[ "$r" = 143 ] && ! kill -0 "$a" 2>/dev/null && ! kill -0 "$b" 2>/dev/null \
+  && echo "ok - a stopped run ends the processes of its unit files" \
+  || no "unit.sh after TERM: exit $r, processes $a $b: $(ps -o pid,args -p "$a,$b" 2>&1)"
 exit $rc
