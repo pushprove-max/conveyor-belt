@@ -257,13 +257,19 @@ def pushslow(p, limit, now):
             "running": [fs["now"]] if fs.get("now") else fs.get("running") or [], "failed": failed}
 
 
+def redof(file, red):
+    """The main-red entries (records.redpush()) of the test file, by its whole name: two long paths can have one check,
+    which is cut. An entry with no file is of a push or post check whose check is the whole name."""
+    return [e for e in red if e.get("file", e["check"]) == file]
+
+
 def pushfixing(file, own, past, red, rec, old, ctx):
     """An entry of pushSlow's failed: what works on the failed test file since the commit the push tests. commits: of past
     (main's commits after that one) those that change the file or one linked to it (own) or that a fix card of it landed,
     None when git did not read; cards: its fix cards still open, blocked or queued (the main-red one, fixof(), whose
     card and issue are None while it is not picked, and a Tests page card)."""
     cs = cards(rec)
-    fix = fixof(file[:100], red, cs, old, ctx)
+    fix = fixof(file[:100], redof(file, red), cs, old, ctx)
     page = {x["card"] for x in rec if x.get("step") == "picked" and x.get("testFile") == file} - {g(fix, "card")}
     fixes = ([fix] if fix else []) + [holder(c, cs, old, ctx.get("starts", ())) for c in sorted(page)]
     ids = [x["card"] for x in fixes]

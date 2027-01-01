@@ -946,13 +946,14 @@ HOOKKILLJQ='def names: [scan("(?:^|[^A-Za-z0-9_])(?:FAILED|RED):?[ \t]+(\\S+)")[
 # The check a failed pre-push hook names, for pushone()'s push line and its fix card (pushred(), lib/mainred.sh): the
 # last `FAILED <name>` of the end of <the hook's output>, but the check its time budget killed when it ended at that
 # budget (killed, as hooktimedout() reads it): that one did not fail on its own. Else the pre-push hook. Bug: when a
-# check failed on its own and the budget then killed another, the killed one got the fix card.
+# check failed on its own and the budget then killed another, the killed one got the fix card. The name is whole: a
+# record that shows it cuts it to 100 characters, and pushred() keeps the whole one, to tell two long paths apart.
 hookcheck() { # <trace2 event file> <the hook's output>
   local c
   c=$(hookcode "$1") || c=''
   tail -c 20000 <<<"$2" | tr -d '\000' | jq -Rrs --arg c "$c" "$HOOKKILLJQ"'split("\n") as $o
     | (if ($o | overat) != null or $c == "124" then $o | killed else null end) as $k
-    | [scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")[0] | select(. != $k)] | last // "the pre-push hook" | .[0:100]'
+    | [scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")[0] | select(. != $k)] | last // "the pre-push hook"'
 }
 # Why a push that git ended with <exit> failed, for pushone() (lib/push.sh; docs/cards.md, Push), in its a and tmo:
 # check when the pre-push hook exited non-zero, not for git push's own time limit (124, or 137 for its kill); else

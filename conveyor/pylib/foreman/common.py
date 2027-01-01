@@ -690,8 +690,9 @@ def locked(fn, *a):
         lockfree(fd)
 
 
-def pending_put(text, *, directory=None):
-    """text becomes one pending wake, made beside its place and moved in; False when it is not written."""
+def pending_put(text, *, directory=None, late=False):
+    """text becomes one pending wake, made beside its place and moved in; False when it is not written. Its name sorts
+    after the earlier ones of this process, and ends in -late for a wake due a turn of its own (lib.sh pending_run)."""
     tmp = ""
     folder = PENDING if directory is None else directory
     try:
@@ -699,8 +700,9 @@ def pending_put(text, *, directory=None):
         fd, tmp = tempfile.mkstemp(prefix=".put.", dir=folder)
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8", "surrogateescape"))
-        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        os.rename(tmp, f"{folder}/{stamp}-{os.getpid()}-{os.path.basename(tmp)[len('.put.'):]}.wake")
+        sec, ns = divmod(time.time_ns(), 10 ** 9)
+        name = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(sec))}-{os.getpid()}-{ns:09d}-{os.path.basename(tmp)[len('.put.'):]}"
+        os.rename(tmp, f"{folder}/{name}{'-late' if late else ''}.wake")
     except OSError:
         if tmp:
             try:

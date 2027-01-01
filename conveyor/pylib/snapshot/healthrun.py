@@ -384,7 +384,7 @@ def slowpush(f, p, red, r, old, ctx, now):
 
     def specs(x):
         # The file, the files its main-red case names (checkheld() reads them too) and those the push record links to it.
-        named = [q for e in red if e["check"] == x[:100] for q in e.get("paths", [])]
+        named = [q for e in health.redof(x, red) for q in e.get("paths", [])]
         return [f":(top,literal){q}" for q in (x, *named)] + ((p["files"].get("links") or {}).get(x) or [])
     past = after()
     return {**slow, "failed": [health.pushfixing(x, after(*specs(x)), past, red, r, old, ctx) for x in slow["failed"]]}

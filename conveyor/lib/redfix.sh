@@ -4,7 +4,8 @@
 # (healsred(), lib/heals.sh).
 # A push that failed its check (kind check: pushone(), lib/push.sh) holds every landing back until main moves
 # (checkheld()), as a red main does: main's commit holds a change the check refuses. Its fix card is made as a main-red one
-# (issue 1683): an entry of <main's commit> in $MAINRED with no case and push: {check, card, issue (the landing the push was
+# (issue 1683): an entry of <main's commit> in $MAINRED with no case and push: {check (its first 100 characters), name (the
+# whole check, when it is longer: redpush(), pylib/snapshot/records.py), card, issue (the landing the push was
 # for), log, reason (the end of the push's output, for the brief: redissue())}, which the loop picks ahead of the queue, and
 # beyond the cap (redpick(), run.sh redfix()). One fix card at a time for a check: while an entry of the same check has a
 # fix card on the belt (redlive()), or one not picked yet (or given back) whose commit origin does not hold, a failure on
@@ -17,9 +18,9 @@
 pushred() { # <main's commit> <check> <card> <issue> [<the push's log>] [<its reason>]
   local entry
   entry=$(jq -cn --arg k "$2" --arg c "$3" --arg n "$4" --arg l "${5:-}" --arg r "${6:-}" '
-    {check: $k, card: $c, issue: ($n | tonumber? // 0)}
+    {check: $k[0:100], card: $c, issue: ($n | tonumber? // 0)} + (if ($k | length) > 100 then {name: $k} else {} end)
     + (if $l == "" then {} else {log: $l} end) + (if $r == "" then {} else {reason: $r[-1500:]} end)') || return 1
-  checkred "$1" "$2" push "$entry"
+  checkred "$1" "$(jq -r .check <<<"$entry")" push "$entry"
 }
 # Only push failures expire at origin. A check after landing can fail on a pushed commit.
 checkred() { # <commit> <key> <push|post> <entry json>

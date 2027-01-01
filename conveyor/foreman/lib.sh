@@ -461,20 +461,24 @@ pending_put() { # stdin becomes one pending wake; nonzero when not written
   mkdir -p "$PENDING" && f=$(mktemp "$PENDING/.put.XXXXXX") && cat > "$f" \
     && mv "$f" "$PENDING/$(date -u +%Y%m%dT%H%M%SZ)-$$-${f##*.put.}.wake"
 }
-# pending_run <ack file> [<checked>]: prints each pending wake whole, oldest first, lists each in <ack file>; 0 when any.
+# pending_run <ack file> [<checked>]: prints each pending wake due this turn whole, oldest first, lists each in <ack file>; 0 when any.
 # An empty ack path lists just the basenames for a consumer to read under claim.lock.
 # With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line it does not name waits. An idle line
 # (any form: idle, or paused with released cards that wait, each with or without released cards held) ends as $IDLERE, idle.py's ERE (`idle-fresh.sh --text`),
 # which the caller reads at its start (waiter.sh); when it is empty, every wake waits (nonzero, nothing printed): no
 # wake can be told from an idle one.
+# Of the wakes of a late push (named *-late.wake by pylib/foreman/common.py pending_put, as a wake's text can hold a
+# project named like one), only the oldest goes: each is due a turn of its own, so the others wait in pending for the
+# next turn.
 pending_run() {
-  local f n=0
+  local f n=0 late=''
   for f in "$PENDING"/*.wake; do
     [ -f "$f" ] || continue
     if [ $# -ge 2 ]; then
       [ -n "${IDLERE-}" ] || return 1
       ! grep -qE -- "$IDLERE" "$f" || grep -qxF -- "$f" <<<"$2" || continue
     fi
+    if [[ $f == *-late.wake ]]; then [ -z "$late" ] || continue; late=1; fi
     if [ -z "$1" ]; then printf '%s\0' "${f##*/}"
     else cat "$f" && printf '%s\n' "$f" >> "$1" || continue; fi
     n=$((n + 1))

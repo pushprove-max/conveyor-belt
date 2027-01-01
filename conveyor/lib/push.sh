@@ -241,7 +241,7 @@ pushlast() { # <card> <issue>
   jq -cn --arg by "${PUSHBY:-loop}" --arg c "$1" --argjson i "${2:-0}" --argjson st "$st" --arg s "$s" --argjson ok "$ok" --argjson n "$ahead" \
     --arg k "$pcheck" --arg l "$plog" --arg w "$pwhy" --arg m "$m" --argjson stop "${pstopped:-null}" \
     '{time: (now | todate), by: $by, card: $c, issue: $i, started: $st, why: (if $st or $w == "" then null else $w end), sha: (if $s == "" then null else $s end),
-      ok: $ok, main: (if $m == "" then null else $m end), ahead: $n, check: (if $k == "" then null else $k end), log: (if $l == "" then null else $l end)}
+      ok: $ok, main: (if $m == "" then null else $m end), ahead: $n, check: (if $k == "" then null else $k[0:100] end), log: (if $l == "" then null else $l end)}
       + (if $stop == null then {} else {stopped: $stop} end)' > "$nw" 2>/dev/null \
     && { [ -n "${PUSHBY:-}" ] || cp -f "$nw" "$PUSHLOOP" 2>/dev/null || :; } \
     && { [ "${PUSHBY:-}" != full ] || cp -f "$nw" "$PUSHFULL" 2>/dev/null || :; } && mv -f "$nw" "$PUSHLAST" \
@@ -354,7 +354,7 @@ pushone() { # <card> <issue> [<commit>]
     m=''; [ "$a" != check ] || m=$(failat "$wt" "$sha" <<<"$out" | sed 's/^/conveyor: a test of the hook failed at /')
     record "$1" "$2" push fail "$(jq -cn --arg s "$([[ $sha =~ ^[0-9a-f]{40,64}$ ]] && echo "$sha")" --argjson t "$took" --arg k "$a" --arg c "$pcheck" --arg l "${plog:-}" --argjson tmo "$tmo" \
     --arg x "$([ $a != check ] || hookexcerpt "$out")" --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
-      + (if $tmo then {timedOut: true} else {} end) + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
+      + (if $tmo then {timedOut: true} else {} end) + (if $k == "check" then {check: $c[0:100]} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
   rm -f "$wt.trace"
   rm -f "$PUSHED.tested.failed" || echo "conveyor: cannot clear failed push results after pushing $sha" >&2
   # The run before the push and the hook can both find flaky files.

@@ -667,8 +667,8 @@ seconds again:
   `tunables.pushWaitMin`, and at least two pushes failed or were stopped since it landed. The wake names those pushes
   and why each one failed. It comes again each time that many minutes pass. There is no such wake while the
   **Push on landing** rule is off, while a release run holds pushes, or while the rule **Push after a combined test
-  run** holds the push: its run is not due, or a check of its last run failed. When both of these wakes are due at
-  once, the second one comes at the next poll.
+  run** holds the push: its run is not due, or a check of its last run failed. When both of these wakes are
+  due, the Foreman gets each one in a turn of its own.
 - No loop runs: the wake is `no loop is running`. It comes only when two polls in a row find no loop and a new
   `conveyor.sh health` read does not report `"loop": true`. If `health` fails to read or leaves out a boolean `loop`,
   the watcher keeps the wake. Before the Stop hook delivers a pending no-loop wake, it reads `conveyor.sh health` again.

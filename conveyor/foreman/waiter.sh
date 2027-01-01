@@ -4,7 +4,7 @@
 # as its own children and stays alive as their parent across turns. Only one runs per Foreman (waiter.lock).
 # With no argument it is the Stop hook (asyncRewake), the one that can wake the session: when a watcher puts a wake in
 # pending and exits, the waiter stops the rest and exits 2 with every pending wake, whole, on stderr, which wakes the
-# session. It never blocks a turn: a stop while it is alive passes.
+# session (of the wakes of a late push, one a turn: lib.sh pending_run). It never blocks a turn: a stop while it is alive passes.
 # The hook ends to deliver a wake, so before it exits it starts a waiter that listens while the turn it woke runs
 # (--held, on this waiter's own lock, so no other waiter can start between the two): its watchers run, and what they
 # find stays in pending during a turn. For Claude Code the next stop takes over from it (stops it, then takes the lock)
