@@ -34,7 +34,6 @@ def launch(path, cli, *args):
         with open(path, encoding="utf-8") as f:
             host = json.load(f)
     except FileNotFoundError:
-        print(f"conveyor: no {path}. Using the default compact limit for {cli}.", file=sys.stderr)
         host = {}
     tokens = compact.limit(host, cli)
     if cli == "codex":

@@ -2432,7 +2432,8 @@ that you start or resume from Terminal use the new value the next time they star
 
 Use a whole number from 100,000 to 1,000,000, or `"cli"` for the CLI's own limit. For example,
 `"compact": {"claude": 350000, "codex": "cli"}` sets Claude Code to 350,000 and leaves the choice to Codex.
-Remove a key to use its default. A wrong value stops that CLI and names the key. A model with a smaller
+Remove a key to use its default. If the host file is absent, card sessions use the defaults without a warning.
+A wrong value stops that CLI and names the key. A model with a smaller
 context keeps its own limit. Conveyor leaves your CLI settings files alone.
 
 ## The Foreman's compact point

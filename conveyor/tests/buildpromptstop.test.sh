@@ -17,6 +17,8 @@
 # check's window, before the build's line), the record by then full: session() removing the mark as it ended gave full.
 t_buildpromptkept() {
   setup "[$(issue 7 2026-01-01)]"; seatset model m; fx_wt : b.txt one; issue 7 2026-01-01 > "$T/$CASE/issue7"
+  fx_settings
+  G=$STUB sandboxstubs
   mkfifo "$T/$CASE/ready" "$T/$CASE/go" || fail "the case's FIFOs"
   printf 'echo %q; echo > %q; read -r _ < %q\n' '{"type":"system","subtype":"init","session_id":"s"}' "$T/$CASE/ready" "$T/$CASE/go" > "$STUB/build"
   fx_in 'p=$(cardprompt c7 "the header" "$(cardrules "$(cat "$T/$CASE/issue7")")" "the brief") || exit 3

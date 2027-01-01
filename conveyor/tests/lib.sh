@@ -352,6 +352,7 @@ fx_cardbrief() {
     block() { echo "block: $4"; }
     '"$1"
 }
+fx_settings() { echo '{}' > "$FXWT.settings" || fail "could not write the card's session settings"; }
 # Card c7's worktree on main ($FXWT), with <change> made in it and staged; main holds the <file> <content> pairs first.
 fx_wt() { # <change> [<file> <content>]...
   local c=$1; shift

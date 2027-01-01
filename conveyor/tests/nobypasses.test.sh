@@ -526,12 +526,14 @@ t_limitserious() {
 # A fresh P1 after a fix must reach the dollar check even above the review count.
 t_limitspend() {
   nogo_onereview cardusd=2 issueusd=off
+  fx_settings
   G=$STUB sandboxstubs
   seatset model claude-opus-5-5 && seatset reviewer gpt-6.1-sol || fail "could not price both seats"
   printf '%s\n' '{"type":"result","is_error":false,"result":"done","usage":{"input_tokens":10,"output_tokens":1000000}}' > "$STUB/claude-usage"
   # shellcheck disable=SC2016 # runs inside fx_in with the engine loaded
   fx_in "$LIMITSTATE"'
     trap warmoff EXIT
+    go=end
     cardfix && [ "$go" = next ] || exit 3
     limitreview "[P1] a.txt:3 loses the next entry" "USER-VISIBLE: no" "VERDICT: NO-GO" || exit 4
     cardfix'
