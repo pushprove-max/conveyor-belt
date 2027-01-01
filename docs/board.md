@@ -334,7 +334,15 @@ shows the host name, **remote** or **local**.
   When the links on the left give way to the tabs, select the logo to go to the Board or open **More** for
   the Pulse page.
 - **More** holds **Alerts**, **Copy session ID**, **Copy attach command**, **Rename session…**, **Continue in…**,
-  **Reset terminal** and **Policy**.
+  **Clear context…**, **Reset terminal** and **Policy**.
+- To start a fresh conversation in Chat or Terminal, select **Clear context** at the right end of the session
+  tab row on desktop. You can also select **More ▾** → **Clear context…** in any layout. In Split, open the
+  **⋯** menu on the pane you want to clear. On a phone, Terminal also has **Clear context** in **More Controls**.
+  Check the session and command in the dialog before you confirm. Claude Code, Antigravity and OpenCode use
+  `/clear`. Codex uses `/new`. The terminal stays open. Select **Cancel** or press **Escape** to send nothing.
+  If Conveyor cannot read the CLI input box, the dialog shows the command status and the read error.
+  Check the terminal before you try again.
+  You cannot clear a shell, a locked or ended session, or a session where the agent is working.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
@@ -813,8 +821,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   keys to move it in 5% steps, or press `Home` or double-click the divider to reset to 50/50. Select **Rows ⇅** or
   **Cols ⇄** in the first pane header to switch between side-by-side and stacked layouts; the ratio and layout persist
   in your browser. Select **Zoom** on either pane header to expand that pane without leaving Split, and **Restore** to
-  show both panes again. Open the pane **⋯** menu to **Rename session…**, **Replace session…** or **Remove from split**;
-  the last two leave the former session running. Entering **Split** collapses the session rail, and **◧** toggles it open again without
+  show both panes again. The pane **⋯** menu has **Rename session…**, **Continue in…**, **Clear context…**,
+  **Replace session…** and **Remove from split**. The last two leave the former session running.
+  Entering **Split** collapses the session rail, and **◧** toggles it open again without
   closing **Split**. When **Pulse** is open on a desktop, the panes and **History** use the width that remains. If
   either side-by-side pane would be narrower than 360 pixels, the panes stack until you close **Pulse** or widen the
   space, and then your split direction and ratio return.
@@ -836,8 +845,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   or connected, the dialog stays open with your text and shows an error. **Cancel**, **Close** and Escape close the
   dialog without sending and clear the field.
 - Tap **More** on the touch bar to open **More Controls** without opening the on-screen keyboard. It provides **Alt**,
-  **⇧Tab**, **Ctrl+D**, **Copy**, **Find**, **History**, **Display**, **Reset** and **Attach cmd**. Tap **Ctrl** or
-  **Alt** once to arm it for the next key press. Tap it again within 400 ms to lock it, or tap a locked modifier to
+  **⇧Tab**, **Ctrl+D**, **Copy**, **Find**, **History**, **Display**, **Clear context**, **Reset** and **Attach cmd**.
+  Tap **Ctrl** or **Alt** once to arm it for the next key press. Tap it again within 400 ms to lock it, or tap a locked modifier to
   clear it. A badge strip above the touch bar shows armed or locked modifiers, so **Alt** stays visible after you close
   **More**. Tap a badge to clear that modifier. Switching sessions or disconnecting clears both modifiers. Press and
   hold an arrow key or **⌫** to repeat it. Repeat starts after 400 ms and runs every 45 ms. Moving your finger more

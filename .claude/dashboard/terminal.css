@@ -1810,6 +1810,26 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .btn-danger { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
+#clear-description {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#clear-command {
+  color: var(--warn);
+  background: var(--chrome-bg);
+  border: 1px solid var(--chrome-border);
+  border-radius: 5px;
+  padding: 1px 6px;
+}
+#clear-confirm {
+  background: var(--warn);
+  color: var(--chrome-bg);
+  border-color: var(--warn);
+  font-weight: 700;
+  padding: 6px 13px;
+}
 
 .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
@@ -2018,6 +2038,28 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .shell-app.pulse-resizing .pulse-iframe { pointer-events: none; }
 
 /* The two strips share their session buttons and overflow menu. */
+#session-row #tab-list {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+#btn-session-clear {
+  margin-left: auto;
+  flex: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--chrome-muted);
+  font: 500 11.5px var(--font);
+  cursor: pointer;
+  padding: 4px 9px;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+#btn-session-clear:disabled { opacity: .5; cursor: not-allowed; }
+#btn-session-clear:enabled:is(:hover, :focus-visible) {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
 #session-row {
   display: flex;
   align-items: center;

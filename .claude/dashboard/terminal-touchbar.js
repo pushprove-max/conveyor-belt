@@ -221,6 +221,8 @@
         btn.disabled = !(state.unlocked && hasActive);
       } else if (id === 'Display') {
         btn.disabled = blocked;
+      } else if (id === 'Clear') {
+        btn.disabled = !termUi.canClearSession(state, session, entry);
       } else if (id === 'Reset') {
         btn.disabled = !canReset;
       } else if (id === 'Attach') {
@@ -453,6 +455,12 @@
     if (id === 'Display') {
       closeMoreSheet(ctx);
       if (typeof ctx.actions.openDisplay === 'function') ctx.actions.openDisplay();
+      return;
+    }
+    if (id === 'Clear') {
+      closeMoreSheet(ctx);
+      ctx.actions.focusQuiet(ctx.els.touchBar.querySelector('[data-touch-key="More"]'));
+      ctx.actions.openClearModal();
       return;
     }
     if (id === 'Reset') {

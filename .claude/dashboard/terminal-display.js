@@ -34,6 +34,8 @@
       btnMoreCopyAttach: byId('btn-more-copy-attach'),
       btnMoreRename: byId('btn-more-rename'),
       btnMoreHandoff: byId('btn-more-handoff'),
+      btnMoreClear: byId('btn-more-clear'),
+      btnSessionClear: byId('btn-session-clear'),
       btnMoreReset: byId('btn-more-reset'),
       renamePopover: byId('rename-popover'),
       formRename: byId('form-rename'),
@@ -321,6 +323,21 @@
     }
   }
 
+  function syncClearControls({ els, state }) {
+    const ui = window.DASH_TERM_UI;
+    const session = ui.activeSessionOf(state);
+    const disabled = !ui.canClearSession(state, session, ui.activeEntryOf(state));
+    els.btnSessionClear.hidden = !ui.clearCommandForSession(session);
+    els.btnSessionClear.disabled = disabled;
+    els.btnMoreClear.disabled = disabled;
+    els.touchMoreSheet.querySelector('[data-touch-key="Clear"]').disabled = disabled;
+    const paneClear = document.getElementById('pane-menu-clear');
+    if (paneClear) {
+      const id = paneClear.dataset.sessionId;
+      paneClear.disabled = !ui.canClearSession(state, state.sessions.find(s => s.id === id), state.tabs.get(id));
+    }
+  }
+
   function syncMoreMenu(ctx) {
     const { els, state } = ctx;
     const session = window.DASH_TERM_UI.activeSessionOf(state);
@@ -337,6 +354,7 @@
     if (els.btnMoreCopyAttach) els.btnMoreCopyAttach.disabled = !hasAttach;
     if (els.btnMoreRename) els.btnMoreRename.disabled = !hasSession;
     if (els.btnMoreHandoff) els.btnMoreHandoff.disabled = !hasSession || Boolean(session.dead);
+    syncClearControls(ctx);
     if (els.btnMoreReset) els.btnMoreReset.disabled = !hasEntry;
   }
 
@@ -476,6 +494,12 @@
         if (session && ctx.actions.openRename) ctx.actions.openRename(session.id, els.moreSummary);
       });
     }
+    els.btnSessionClear.addEventListener('click', () => ctx.actions.openClearModal());
+    els.btnMoreClear.addEventListener('click', () => {
+      setMoreOpen(els, false);
+      ctx.actions.focusQuiet(els.moreSummary);
+      ctx.actions.openClearModal();
+    });
     if (els.btnMoreHandoff) {
       els.btnMoreHandoff.addEventListener('click', () => {
         const session = window.DASH_TERM_UI.activeSessionOf(ctx.state);
@@ -815,7 +839,7 @@
       if (rows && byRepo.size) els.btnNew.dataset.repo = '';
       els.btnNew.title = 'New terminal';
       els.btnNew.setAttribute('aria-label', els.btnNew.title);
-      if (rows && list.parentElement !== row) row.append(list);
+      if (rows && list.parentElement !== row) row.prepend(list);
       if (!rows && list.parentElement !== strip) strip.insertBefore(list, els.btnNew);
       if (state.phoneLayout) return;
       list.replaceChildren();
@@ -876,6 +900,7 @@
   window.DASH_TERM_DISPLAY = Object.freeze({
     createProjectTabs,
     syncTabLayout, syncRailDialog,
+    syncClearControls,
     collectDisplayEls,
     collectAllEls,
     effectiveFontSize,

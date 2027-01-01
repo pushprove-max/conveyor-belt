@@ -191,6 +191,7 @@
           <button type="button" class="mitem" id="btn-more-copy-attach" disabled><span>Copy attach command</span></button>
           <button type="button" class="mitem" id="btn-more-rename" disabled><span>Rename session…</span></button>
           <button type="button" class="mitem" id="btn-more-handoff" disabled><span>Continue in…</span></button>
+          <button type="button" class="mitem" id="btn-more-clear" disabled><span>Clear context…</span></button>
           <button type="button" class="mitem" id="btn-more-reset" disabled><span>Reset terminal</span></button>
           <div class="msep"></div>
           <button type="button" class="mitem" id="btn-policy"><span>Policy</span></button>
@@ -238,7 +239,9 @@
     <div class="srail-backdrop" id="srail-backdrop" hidden></div>
 
     <main class="panes" id="panes" tabindex="-1" aria-label="Terminal workspace">
-      <nav id="session-row" aria-label="Project terminals" hidden></nav>
+      <nav id="session-row" aria-label="Project terminals" hidden>
+        <button type="button" id="btn-session-clear" hidden disabled>Clear context</button>
+      </nav>
       <section id="project-menu" role="dialog" aria-label="Projects and sessions" hidden>
         <input type="search" placeholder="Search projects and sessions" aria-label="Search projects and sessions">
         <div></div>
@@ -435,6 +438,7 @@
       <button type="button" class="touch-more-btn" data-touch-key="Find" aria-label="Find in terminal" disabled>Find</button>
       <button type="button" class="touch-more-btn" data-touch-key="History" aria-label="Terminal history" disabled>History</button>
       <button type="button" class="touch-more-btn" data-touch-key="Display" aria-label="Display preferences">Display</button>
+      <button type="button" class="touch-more-btn" data-touch-key="Clear" disabled>Clear context</button>
       <button type="button" class="touch-more-btn" data-touch-key="Reset" aria-label="Reset terminal" disabled>Reset</button>
       <button type="button" class="touch-more-btn" data-touch-key="Attach" aria-label="Copy attach command" disabled>Attach cmd</button>
     </div>
@@ -631,6 +635,22 @@
       <button type="submit" class="btn btn-primary" id="paste-submit" disabled>Send to terminal</button>
     </div>
   </form>
+</div>
+
+<div class="ov-bg" id="modal-clear" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="clear-title" aria-describedby="clear-description">
+    <div class="mhead">
+      <h2 id="clear-title">Clear conversation context?</h2>
+    </div>
+    <div class="mbody">
+      <p id="clear-description">This sends <code id="clear-command"></code> to <strong id="clear-target"></strong> to start with a fresh context. Your terminal session stays open.</p>
+      <p class="err-box" id="clear-error" role="alert" hidden></p>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="clear-cancel">Cancel</button>
+      <button type="button" class="btn" id="clear-confirm">Clear context</button>
+    </div>
+  </div>
 </div>
 
 <div class="ov-bg" id="modal-end" hidden>

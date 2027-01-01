@@ -146,7 +146,10 @@
     window.DASH_TERM_STATUS.forSessionNodes(ctx.els, session.id, el => refreshMarker(el, session, entry));
     window.DASH_TERM_RAIL.refreshHead(ctx, session.repo || 'other', effectiveStatus);
     if (entry) updatePaneHead(ctx, entry, session);
-    if (!batch) refreshTabStatus(ctx);
+    if (!batch) {
+      refreshTabStatus(ctx);
+      window.DASH_TERM_DISPLAY.syncClearControls(ctx);
+    }
     if (entry && typeof ctx.actions.onAgentStateChange === 'function') ctx.actions.onAgentStateChange(entry);
   }
 
@@ -192,6 +195,7 @@
     if (typeof ctx.actions.onAgentStateChange === 'function') {
       for (const entry of stampChanged) ctx.actions.onAgentStateChange(entry);
     }
+    window.DASH_TERM_DISPLAY.syncClearControls(ctx);
     renderStatusBar(ctx); // the time since the last turn
   }
 

@@ -2824,7 +2824,7 @@ test('terminal.css configures .touch-bar as 7x2 below 600px and 14x1 from 600px 
 
 // Bug it catches (#4503 D2, D3): More sheet raised the soft keyboard, omitted controls, lost Alt/Ctrl badges on close,
 // or failed to arm/lock/clear sticky Ctrl and Alt on double-tap, badge dismiss, session switch, and disconnect.
-test('More sheet opens without soft keyboard, wires all 9 controls, and keeps sticky Ctrl/Alt badges across close', async () => {
+test('More sheet opens without soft keyboard, wires all 10 controls, and keeps sticky Ctrl/Alt badges across close', async () => {
   const sessions = [
     { id: 's-m1', kind: 'shell-local', repo: 'api', label: 'api shell', attachCommand: "tmux attach -t '=s-m1'" },
     { id: 's-m2', kind: 'shell-local', repo: 'web', label: 'web shell', attachCommand: "tmux attach -t '=s-m2'" },
@@ -2871,7 +2871,7 @@ test('More sheet opens without soft keyboard, wires all 9 controls, and keeps st
     assert.equal(adapters[0].focusCalls, focusBefore);
     assert.deepEqual(
       [...sheet.querySelectorAll('.touch-more-btn[data-touch-key]')].map((b) => b.dataset.touchKey),
-      ['Alt', 'ShiftTab', 'CtrlD', 'Copy', 'Find', 'History', 'Display', 'Reset', 'Attach'],
+      ['Alt', 'ShiftTab', 'CtrlD', 'Copy', 'Find', 'History', 'Display', 'Clear', 'Reset', 'Attach'],
     );
 
     // Alt arms on 1 tap, locks on 2nd tap within 400ms, and its badge remains visible after closing More.
@@ -2922,7 +2922,8 @@ test('More sheet opens without soft keyboard, wires all 9 controls, and keeps st
       assert.equal(ctrlBtn.classList.contains('on'), false);
       assert.equal(modStrip.hidden, true);
 
-      // Verify remaining More controls: ShiftTab, CtrlD, Copy, Find, History, Display, Reset, Attach.
+      // A shell has no conversation to clear.
+      assert.ok(moreKey('Clear').disabled);
       moreBtn.click();
       moreKey('ShiftTab').click();
       assert.equal(sheet.hidden, true);

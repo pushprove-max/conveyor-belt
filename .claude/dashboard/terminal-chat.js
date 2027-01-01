@@ -875,6 +875,7 @@
       syncEntrySurface,
       syncToggles,
       syncAll,
+      sendCommand: (entry, cmd) => composer.sendCommand(entry, cmd),
       syncAgentState: (entry) => {
         if (!entry) return;
         clearSendWorkingIfNewer(entry);
