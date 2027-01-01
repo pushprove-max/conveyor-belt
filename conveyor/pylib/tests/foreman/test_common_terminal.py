@@ -360,6 +360,7 @@ class Terminal(Base):
         self.addCleanup(os.chdir, os.getcwd())
         with mock.patch.object(start, "holders", return_value=[("1", "")]), \
                 mock.patch.object(main, "_mcp_config", return_value=[]), \
+                mock.patch.object(main.claudeplugin, "turn_on"), \
                 mock.patch.object(main.glob, "glob", return_value=[common.MARK]), \
                 mock.patch.object(os, "execvp") as execute, \
                 mock.patch.multiple(run, SID="fresh", VALS=[{"source": "startup"}]), mock.patch.object(run, "say") as say:
