@@ -2099,7 +2099,9 @@ Reading the belt:
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
   declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins`, the spend of the
   blocked cards by why they blocked, as `metrics.blockedSpend`, and the spend of the kept and split issues, as
-  `metrics.splitOutcome` (see the Metrics panel in [The Board](board.md)). `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
+  `metrics.splitOutcome` (see the Metrics panel in [The Board](board.md)). `history landed <card id>[,<card id>...]` prints the
+  whole rows of 1 to 20 cards that landed today, as `cards`: their release notes, reviews and steps among them. A card with no
+  row is not in `cards`. `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
   and each Evidence line of a report compared at the commit of the run and on main now. `history excerpts <card id>`
   prints the lines that the review findings of that card cite, and the start of each of its steps with `reloadSec`:
   the seconds that the card used to reload new Conveyor code there, also when it kept its old code. It is 0 when there

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--perf --range <range> [--local]|--older|--donewhen|--shot|--excerpts|--reviews|--diff|--debug|--bench] --the collector of the Conveyor dashboard (the
+# dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--perf --range <range> [--local]|--older|--donewhen|--shot|--excerpts|--reviews|--diff|--landed|--debug|--bench] --the collector of the Conveyor dashboard (the
 # strip-down to Conveyor). It writes one file, data.js in the project's external Board folder (`conveyor.sh state-dir --dashboard`)
 # (`window.DASH = {...};`), which the static page in .claude/dashboard/ reads, through the page server's /events as it
 # changes, or every 15 s when that stream is not open, and beside it limit.json, the usage limit alone, which the
@@ -630,10 +630,8 @@ publish_lock() {
   else echo "dashboard: another build of data.js holds $f" >&2; fi
   return 1
 }
-# --history: the Landed, Metrics, Cost and Declined parts as data.js has them, but built from every entry: each
-# record's `conveyor.sh history` (the lists whole, of which its snapshot holds the newest) laid into its record; its
-# landings only when its day is the record's (near midnight the host's history can be of the next day, whose
-# landings are not the record's day's). The page server gives it at GET /history, which the page asks for while one of those panels is shown, never with the
+# --history: the Metrics, Cost and Declined parts as data.js has them, but built from every entry: each
+# record's `conveyor.sh history` (the lists whole, of which its snapshot holds the newest) laid into its record. The page server gives it at GET /history, which the page asks for while one of those panels is shown, never with the
 # live feed. Printed as {updatedAt, panels}, and kept in cache/history.json, with the ledger key it was built for in
 # cache/history.key. The ledger key is cut from the live feed's records, with no host read
 # (ledger_key). While the live feed's key is the kept one, the kept copy is printed; the page server's POST /control
@@ -665,7 +663,7 @@ history() {
   jq -c --argjson recs "$recs" --rawfile h "$RUN/history" '($h | split("\n")) as $l | ($recs | length) as $n
     | if ($l | index("@@end")) != $n or (.records | type) != "array" then error("no history of every record") else . end
     | ([range(0; $n) as $i | {key: $recs[$i].repo, value: ($l[$i] | fromjson | objects)}] | from_entries) as $x
-    | .records |= map($x[.repo] as $o | if $o == null then . else .snap |= ((if $o.day == .day then .landed = $o.landed else . end) | .metrics.cards = $o.metrics.cards
+    | .records |= map($x[.repo] as $o | if $o == null then . else .snap |= (.metrics.cards = $o.metrics.cards
         | .cost.cards = $o.cost.cards | .cost.unpriced = $o.cost.unpriced | .declinedRest = $o.declinedRest) end)' \
     "$RUN/conveyor.json" > "$RUN/conveyor.whole" 2>"$RUN/err-history" && mv -f "$RUN/conveyor.whole" "$RUN/conveyor.json" \
     || { echo "dashboard: $host gave no history of every record" >&2; return 1; }
@@ -735,6 +733,9 @@ older() {
 # --diff <repo> <card id>: a card's unified diff, as --reviews gives its reviews: its `conveyor.sh history diff
 # <card id>`, as {card, source, files: [{path, added, removed}], diff, truncated, totalBytes}. The page server gives
 # it at GET /diff; never kept.
+# --landed <repo> <card id>[,<card id>...]: the whole landed rows of up to 20 of today's cards, as --excerpts gives its
+# lines: its `conveyor.sh history landed <card ids>`, as {cards: [...]}. The page server gives it at GET /landed, which
+# Landed Today asks for when a row with no details is in view; never kept.
 # --debug <repo> <round>: one debug run of the Tests page, which the snapshot leaves out: its `conveyor.sh history debug
 # <round>`, in one command to the host, as {round, commit, main, moved, debuggers: [{id, text, diff, evidence}]}, each
 # Evidence line compared on the host at the run's commit and on main now. The page server gives it at GET /debug,
@@ -934,6 +935,10 @@ case "${1:-}" in
               mkdir -p "$OUT" || exit 1
               case $1 in --donewhen) set -- donewhen 'Done-when detail' items "$2" "$3" ;; --excerpts) set -- excerpts 'reviewed lines' excerpts "$2" "$3" ;; --reviews) set -- reviews reviews reviews "$2" "$3" ;; *) set -- diff diff files "$2" "$3" ;; esac
               detail "$@" || exit 1 ;;
+  --landed) [ $# = 3 ] || { echo "usage: dashboard.sh --landed <repo> <card id>[,<card id>...]" >&2; exit 2; }
+            ensure_main; ensure_out
+            mkdir -p "$OUT" || exit 1
+            detail landed 'card details' cards "$2" "$3" || exit 1 ;;
   --shot) [ $# = 4 ] || { echo "usage: dashboard.sh --shot <repo> <card> <file>" >&2; exit 2; }
           ensure_main; ensure_out
           mkdir -p "$OUT" || exit 1
@@ -946,5 +951,5 @@ case "${1:-}" in
   "") ensure_board; ensure_out
       mkdir -p "$OUT" || exit 1
       render || { echo "dashboard: collection FAILED; data.js keeps the last snapshot" >&2; exit 1; } ;;
-  *) echo "usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--perf --range <range> [--local]|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--reviews <repo> <card id>|--diff <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]" >&2; exit 2 ;;
+  *) echo "usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--tuning [--local]|--perf --range <range> [--local]|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--reviews <repo> <card id>|--diff <repo> <card id>|--landed <repo> <card id>[,<card id>...]|--debug <repo> <round>|--bench <repo> [<run>]|--check]" >&2; exit 2 ;;
 esac

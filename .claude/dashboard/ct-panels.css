@@ -564,6 +564,7 @@ summary.tl-review { cursor: pointer; }
 /* The card's cost in its meta row, in the cost colour (as .btn-cost): a live card's, and a landed card's (Landed today). */
 .row-meta > .live-cost, .row-meta > .row-cost { color: var(--warn); }
 .landed-notes, .landed-notes-failed, .landed-build-details { margin-top: var(--sp-2); overflow-wrap: anywhere; }
+.landed-unread { margin: var(--sp-2) 0 0; }
 .landed-notes-failed {
   border-left: 3px solid var(--warn); border-radius: 4px; padding: 7px 9px; color: var(--text); font-size: var(--fs-sm);
   background: color-mix(in srgb, var(--warn) 9%, var(--surface));

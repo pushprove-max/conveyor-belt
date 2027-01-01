@@ -1120,9 +1120,10 @@ chip and the two measures are one line. On a phone the same parts wrap onto more
 The **Landed today** tile counts each card that landed today in all projects. It shows a dash when a project does not
 give its count. The card that split an issue into slices landed nothing, so no landed count or rate counts it. The
 **Landed Today** panel shows the row of that card, but its count and its sum do not count it, so the panel and the
-tile show the same count. The panel shows the count of the day before its older cards show. Until then, its sum says
-"cost not read for every card yet". When **Show** names one project, the panel count is the count of that project.
-Under the sum, each project has a line with its landed cards and their cost. Once the Board has read all the
+tile show the same count. The panel shows each card of the day at once: **Show all** gives every row, and the count, the
+sum and the rows agree. If the build machine has an older Conveyor that does not give all the cards, the panel tells you
+how many of the day's cards it shows, and its sum says "cost not read for every card yet". When **Show** names one project, the panel count is the count of that project.
+Under the sum, each project has a line with its landed cards and their cost. When the panel has all the
 project's landings for today, three chips show the findings that
 the judge accepted, the findings that it declined and the fix rounds, each with its count, for example **3 findings
 accepted**, **4 declined** and **4 fix rounds**. In the Control Tower, each row has **Inspect**, which opens the Card
@@ -1356,6 +1357,9 @@ controls to read about the steps, the count and the pause buttons.
     written** tells you why. If a card stops after it lands, the row tells you that Conveyor has
     not recorded the notes yet. Each **Before deploy · Rollout action** stays in view. **Action** tells you what
     to do and **Without it** tells you what fails if you skip the step. The file and line show where to check.
+    The Board gets the release notes and the build details of an older row when you scroll to it. Until they come, the
+    row shows **Loading details…**. If they do not come, it shows **Could not load the details.** Click **Retry** to ask
+    again. The row, its state and its cost stay in view.
     Open **Build details** to see reviews, follow-ups, step times, Done when, stalls, splits and seats.
     This section starts closed.
   - Review rows: in **Landed Today**, each finished review of a card has one row. On the belt shows the reviews of a
@@ -1595,7 +1599,7 @@ issue. The next snapshot replaces the list and keeps changes that came in while 
 While a loop runs, the Board reads the project's live data, history, host activity, CLI status and
 benchmark results with the same copy of Conveyor as the loop.
 
-If the Board cannot read the history, **Cost**, **Metrics**, **Landed** and **Declined** warn that
+If the Board cannot read the history, **Cost**, **Metrics** and **Declined** warn that
 older entries can be missing or out of date. Point at the warning to read the reason.
 
 If the Board cannot read the usage report, **Health** shows the reason beside **Usage limit**.

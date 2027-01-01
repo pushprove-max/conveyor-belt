@@ -254,6 +254,11 @@
 #   landedCount: how many of them landed (a split umbrella landed nothing: landed, jq/metrics.jq), and landedUsd their usd added up (null when one has none), landedEstimate how
 #   many of them have a step priced as an estimate; landed holds the
 #   newest SNAPKEEP of them (below), and any older one still on the belt.
+# landedBrief: every card of landed's day, with no limit, newest first: landed's rows with no track, metrics, earlier,
+#   body, releaseNotes, rounds, doneWhen, seats or stalls (LANDED_DETAIL, pylib/snapshot/snaptail.py; `conveyor.sh history landed`
+#   gives those), and with accepted and declined (the judges' counts over its rounds), verdict (the last review's), pushStep and pushWhy (the state
+#   of its track's last step, and its track's reason when that failed) and rev (a checksum of its releaseNotes and
+#   doneWhen, which can be recorded after it landed, so a reader that kept them reads them again).
 # declined: the lines of the declined list (DECLINED) the Board's Declined panel shows: not dismissed, not built and at
 #   most 7 days old; newest first, each as its line is: id, time, card, issue, finding, by, why, repo (and name, a
 #   main-red fix card's, from its records: it has issue 0); one the judge
@@ -569,8 +574,8 @@ snapfacts() {
     "pushbatchfix=$PUSHBATCHFIX")
 }
 # Build the whole lists on first use or when the live writer saw a change since the last history build.
-history() {
-  local version live=${HISTORY%/*}/snapshot.live.json changed=false
+historyfresh() {
+  local live=${HISTORY%/*}/snapshot.live.json changed=false
   if [ -s "$live" ] && [ "$live" -nt "$HISTORY.key" ]; then
     if [ -s "$HISTORY.key" ]; then
       changed=$(jq -r --slurpfile key "$HISTORY.key" '.historySum != $key[0].ledger and .historySum != $key[0].sum' "$live") || return 1
@@ -581,6 +586,23 @@ history() {
   if [ ! -s "$HISTORY" ] || [ "$changed" = true ]; then
     bash "$HERE/conveyor.sh" snapshot --fresh >/dev/null || return 1
   fi
+}
+# landeddetail <card id>[,<card id>...]: {cards}, the whole landed rows of up to 20 cards of the day, for the Board's
+# Landed Today (landedBrief has the day's rows without their large fields). A card with no row is not in cards.
+landeddetail() {
+  local c; local -a ids
+  IFS=, read -ra ids <<<"$1"
+  [ "${#ids[@]}" -ge 1 ] && [ "${#ids[@]}" -le 20 ] || { echo "usage: conveyor.sh history landed <card id>[,<card id>...] (1 to 20 cards)" >&2; return 2; }
+  for c in "${ids[@]}"; do
+    [[ $c =~ $CARDIDRE ]] || { echo "conveyor: '$c' is not a card id" >&2; return 2; }
+  done
+  historyfresh || return 1
+  { flock -s 7 && jq -ce '{cards: [.landed[] | select(.card | IN($ARGS.positional[]))]}' "$HISTORY" --args "${ids[@]}"
+  } 7>>"$HISTORY.lock" || { echo "conveyor: $HISTORY does not read" >&2; return 1; }
+}
+history() {
+  local version
+  historyfresh || return 1
   { flock -s 7 && version=$(jq -er '.declinedRest' "$HISTORY") && [[ $version =~ ^[0-9a-f]{64}$ ]] &&
     jq -ce --slurpfile rest "$HISTORY.declined-$version" 'objects | .declinedRest = ($rest | select(length == 1) | .[0] | arrays)' "$HISTORY"
   } 7>>"$HISTORY.lock" || { echo "conveyor: $HISTORY or its declined list does not read" >&2; return 1; }

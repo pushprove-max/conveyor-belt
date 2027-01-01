@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import sys
+import zlib
 
 from .. import locks
 from . import healthin, procs
@@ -26,6 +27,7 @@ from .jqv import (
     fromdate_or,
     g,
     group_by,
+    isnum,
     jcmp,
     jin,
     loads,
@@ -43,6 +45,8 @@ from .suite import withweekly
 from .tests import testactions
 
 KINDS_OTHER = ("you", "rule")
+# The large fields of a landed row, which landedBrief leaves out (`conveyor.sh history landed` gives them).
+LANDED_DETAIL = ("track", "metrics", "earlier", "body", "releaseNotes", "rounds", "doneWhen", "seats", "stalls")
 
 
 def cols(r):
@@ -504,8 +508,22 @@ def newest(xs):
     return sort_by(xs, lambda x: g(x, "time"))[::-1]
 
 
+def brief(x):
+    """A landed row with no LANDED_DETAIL, and what a closed row of Landed Today draws from those fields."""
+    rounds = each(x.get("rounds") or [])
+    judges = [r["judge"] for r in rounds if g(r, "judge", "ran") is True]
+    steps = g(x, "track", "steps") or []
+    state = g(steps[5], "state") if len(steps) > 5 else None
+    noted = zlib.crc32(enc([x.get("releaseNotes"), x.get("doneWhen")]).encode())
+    return {**{k: v for k, v in x.items() if k not in LANDED_DETAIL},
+            **{k: add([j[k] for j in judges if isnum(j.get(k))]) or 0 for k in ("accepted", "declined")},
+            "verdict": g(rounds[-1], "verdict") if rounds else None,
+            "pushStep": state, "pushWhy": g(x, "track", "reason") if state == "failed" else None, "rev": f"{noted:08x}"}
+
+
 def cuts(f, r, hs, lk):
-    """The record printed: metrics.steps, historySum, landedUsd and landedEstimate, and the newest of each list."""
+    """The record printed: metrics.steps, historySum, landedUsd and landedEstimate, landedBrief, and the newest of each
+    list."""
     k, pk, day = f.snapkeep, f.pushkeep, f.clock() - 90000
     steps = []
     mc = g(r, "metrics", "cards")
@@ -522,6 +540,7 @@ def cuts(f, r, hs, lk):
     usd = add(x.get("usd") for x in ld)
     r["landedUsd"] = (0 if usd is None else usd) if all(isinstance(g(x, "usd"), (int, float)) and not isinstance(x["usd"], bool) for x in ld) else None
     r["landedEstimate"] = sum(1 for x in ld if g(x, "estimate") is True)
+    r["landedBrief"] = [brief(x) for x in ld]
     on = [g(x, "card") for x in each(r.get("belt")) if g(x, "landed") is True]
     r["landed"] = [x for i, x in enumerate(ld) if i < k or jin(g(x, "card"), on)]
     for a, b in (("metrics", "cards"), ("cost", "cards"), ("cost", "unpriced"), ("declinedRest", None)):

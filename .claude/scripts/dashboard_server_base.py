@@ -303,6 +303,7 @@ REPO = re.compile(r'[A-Za-z0-9._-]+')  # a record's repo, as dashboard.sh checks
 ISSUE = re.compile(r'[1-9][0-9]{0,8}')
 REDCARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0')  # a main-red fix card, which has no issue, as conveyor.sh's retry and shut take it
 CARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]{1,200}')  # any card id, as the engine makes it
+LANDED_CARDS = re.compile(f'{CARD.pattern}(?:,{CARD.pattern}){{0,19}}')  # GET /landed: up to 20 card ids
 # The buttons of a card on the belt (On the belt, actions.json), each sent with its card id (BELTCARD) alone: the
 # conveyor.sh commands each runs, in order, a command only once the one before it passed. Each names the card by its
 # id, but retry: it takes the card id of a card with no GitHub issue (issue 0, the id's last part) and the issue of any

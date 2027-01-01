@@ -236,7 +236,8 @@
   const fixedName = name => name?.replace(/^Main is red (?=\([a-f0-9]+\)$)/i, 'Fixed main ');
   function pushState(c) {
     if (c.pushed) return { push: 'pushed', pushTone: 'ok' };
-    const state = c.track?.steps?.[5]?.state;
+    // pushStep: a brief row of Landed Today has no track (landedBrief, conveyor/lib/snapshot.sh).
+    const state = c.pushStep ?? c.track?.steps?.[5]?.state;
     if (c.inPush || state === 'failed' || state === 'now') return { push: 'in this push', pushTone: state === 'now' ? 'info' : 'subdued' };
     return { push: c.pushed === false ? 'waits for push' : unknown, pushTone: 'subdued' };
   }

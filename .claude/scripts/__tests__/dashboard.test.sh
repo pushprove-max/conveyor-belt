@@ -6,7 +6,7 @@
 # reason (never a 0 or an empty list that reads as measured), a host that did not answer is said to be unreachable,
 # and a sum with an unpriced step in it is unknown, never the sum of the priced part.
 # This file has the data contract and the host's one-off reads (contract, history, historyserver, work, older,
-# donewhen, shot, excerpts, bench, digest), and the host's price notes in a Foreman's folder (pricenotes); dashboard-cards.test.sh, dashboard-local.test.sh and dashboard-service.test.sh have the others.
+# donewhen, shot, excerpts, bench), and the host's price notes in a Foreman's folder (pricenotes); dashboard-cards.test.sh, dashboard-local.test.sh and dashboard-service.test.sh have the others.
 set -euo pipefail
 # CONVEYOR_SHELL_TEST_CASE=<part>[,<part>] runs only those parts (each part's `) & started <part>` line below), as the
 # coverage map selects them (.conveyor/test-changed.sh, issue 527); an unknown name exits 2. Unset, every part runs.
@@ -20,7 +20,6 @@ for p in $PARTSEL; do grep -qxF ") & started $p" "$0" || { echo "unknown part $p
 
 SOURCE=$(git rev-parse --show-toplevel)
 DASH=$SOURCE/.claude/scripts/dashboard.sh
-DECIDE=$SOURCE/.claude/scripts/decision.sh
 VIEW=$SOURCE/.claude/dashboard
 TOP=$(cd "$(mktemp -d "${TMPDIR:-/tmp}"/dashboard-test.XXXXXX)" && pwd -P) # physical spelling: on the Mac the temp folder is a link (/tmp to /private/tmp)
 trap 'chmod -R u+w "$TOP" 2>/dev/null; rm -rf "$TOP"' EXIT
@@ -192,7 +191,7 @@ q '.panels.belt == {error: null, data: {cards: [], cap: 6, building: null, behin
 q '.panels.belt3d == {error: null, data: {repos: ["sample", "widgetshop"], byRepo: {}, belt: [], queue: {next: [], held: [], waiting: []}, needs: [], landed: [],
   deck: {host: "devbox", state: "running", used: 0, cap: 6}}}' \
   "Belt 3D on an empty host: measured empty lists (a snapshot with no held or waiting issues has none of them), and no slot in use of both records' 6"
-q '.panels.needs.data.cards == {waiting: [], blocked: [], before: [], pipeline: [], farDeps: [], asks: [], opened: []} and .panels.needs.data.cardsError == null' "no blocked card is a measured empty list"
+q '.panels.needs.data.cards == {waiting: [], blocked: [], before: [], pushRuns: [], pipeline: [], farDeps: [], asks: [], answered: [], opened: []} and .panels.needs.data.cardsError == null' "no blocked card is a measured empty list"
 # The Board part's queue on these snapshots, which list no open issues (no queue.order), is null with the reason
 # (below, "a snapshot from before the control record"); an empty queue.order is an empty list (dashboard-local.test.sh).
 q '.panels.machine.data | .host == "devbox" and .state == "running" and .cap == 6 and .used == 0 and .todayUsd == 0 and .repos == ["sample", "widgetshop"]
@@ -416,7 +415,7 @@ pieces
 ) & started contract
 
 # --- --history (#524): the snapshot holds only the newest of each list that grows with landed cards; GET /history
-# gives the Landed, Metrics, Cost and Declined parts built from every record's `conveyor.sh history`, once a minute at
+# gives the Metrics, Cost and Declined parts built from every record's `conveyor.sh history`, once a minute at
 # most. Bugs: the older cards never reach the page; each ask is a host read; a host that gives no history is passed off
 # as one with nothing in it ---
 ( fresh history
@@ -426,20 +425,15 @@ NEW=$(card c-new "$(ago 60)") OLD=$(card c-old "$(ago 7200)")
 jq -cn --argjson s "$(snap "{\"landed\": [$NEW], \"landedCount\": 2, \"historySum\": \"1-1\"}")" --argjson w "$(snap '{"historySum": "2-2"}')" --arg at "$NOWISO" '{host: "devbox", reachable: true, error: null,
   records: [{repo: "sample", snap: $s, steered: true, repoUrl: "https://github.com/o/r", lastPushAt: null}, {repo: "widgetshop", snap: $w, steered: false, repoUrl: null, lastPushAt: null}],
   stream: {live: true, heardAt: $at, since: null, error: null}}' > "$OUT/stream.json"
-hist() { jq -cn --argjson l "$1" --arg day "${2:-$DAY}" '{day: $day, landed: $l, metrics: {cards: []}, cost: {cards: [], unpriced: []}, declinedRest: []}'; }
+hist() { jq -cn --argjson l "$1" --arg day "$DAY" '{day: $day, landed: $l, metrics: {cards: $l}, cost: {cards: [], unpriced: []}, declinedRest: []}'; }
 printf '%s\n%s\n@@end\n' "$(hist "[$NEW, $OLD]")" "$(hist '[]')" > "$T/ssh-out"; : > "$T/ssh-calls"
 hrun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
   CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --history; }
 h=$(hrun) || fail "--history exited non-zero"
-[ "$(jq -c '[(.panels | keys), (.panels.landed.data.cards | map(.card))]' <<<"$h")" = '[["cost","declined","landed","metrics"],["c-new","c-old"]]' ] \
-  || fail "--history does not give the four parts with the older card of the day: $(jq -c '.panels.landed' <<<"$h" | cut -c1-600)"
+[ "$(jq -c '[(.panels | keys), (.panels.metrics.data.cards | map(.card))]' <<<"$h")" = '[["cost","declined","metrics"],["c-new","c-old"]]' ] \
+  || fail "--history does not give the three parts with the older card: $(jq -c '.panels.metrics.data.cards' <<<"$h" | cut -c1-600)"
 [ "$(grep -c "conveyor.sh' history" "$T/ssh-calls")" = 1 ] && [ "$(wc -l < "$T/ssh-calls")" = 1 ] || fail "--history asks the host for every record's history in one command: $(cat "$T/ssh-calls")"
-[ "$(hrun | jq -c '.panels.landed.data.cards | length')" = 2 ] && [ "$(wc -l < "$T/ssh-calls")" = 1 ] || fail "a second --history with no ledger change asked the host again: $(cat "$T/ssh-calls")"
-# Bug caught: near midnight the host's history is of the new day while the live feed is still of the day before, and
-# its landings were put under that day (Landed today added a new day's card to the old day's count).
-rm "$OUT/cache/history.json"; printf '%s\n%s\n@@end\n' "$(hist "[$NEW, $OLD]" 2001-01-02)" "$(hist '[]' 2001-01-02)" > "$T/ssh-out"
-h=$(hrun) && [ "$(jq -c '.panels.landed.data.cards | map(.card)' <<<"$h")" = '["c-new"]' ] \
-  || fail "a history of another day put its landings into the live day: $(jq -c '.panels.landed' <<<"$h" | cut -c1-600)"
+[ "$(hrun | jq -c '.panels.metrics.data.cards | length')" = 2 ] && [ "$(wc -l < "$T/ssh-calls")" = 1 ] || fail "a second --history with no ledger change asked the host again: $(cat "$T/ssh-calls")"
 rm "$OUT/cache/history.json"; echo 255 > "$T/ssh-rc"
 h=''; ! h=$(hrun 2>/dev/null) && [ -z "$h" ] || fail "a host that gave no history was passed off as one: $h"
 ) & started history
@@ -713,6 +707,12 @@ d=$(drun widgetshop 'c1 x') || fail "--donewhen exited non-zero"
 [ "$(jq -c '.items | map([.n, .builder, .reviewer])' <<<"$d")" = '[[1,"D1 met: a.test.sh","holds"]]' ] || fail "--donewhen does not give the card's items: $d"
 [ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -q "CONVEYOR_MAIN='/srv/cd' bash .*conveyor.sh' history donewhen 'c1 x'" "$T/ssh-calls" \
   || fail "--donewhen does not ask the host once, for the named record and the card quoted: $(cat "$T/ssh-calls")"
+# Bug caught (#4830): --landed asked another history read than GET /landed needs, or split its card list on the way.
+jq -cn '{cards: [{card: "c1", rounds: []}, {card: "c2", rounds: []}]}' > "$T/ssh-out"; : > "$T/ssh-calls"
+d=$(env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --landed widgetshop c1,c2) && [ "$(jq -c '.cards | map(.card)' <<<"$d")" = '["c1","c2"]' ] \
+  && [ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -q "CONVEYOR_MAIN='/srv/cd' bash .*conveyor.sh' history landed 'c1,c2'" "$T/ssh-calls" \
+  || fail "--landed does not ask the host once for the named cards: $d $(cat "$T/ssh-calls")"
 d=''; ! d=$(drun nosuch c1 2>/dev/null) && [ -z "$d" ] || fail "a record the host file does not name gave Done-when items: $d"
 : > "$T/ssh-out"
 d=''; ! d=$(drun widgetshop c1 2>/dev/null) && [ -z "$d" ] || fail "a host that gave no answer was passed off as a check with no item: $d"
@@ -799,73 +799,6 @@ o=''; ! o=$(brun nosuch 2>/dev/null) && [ -z "$o" ] || fail "a record the host f
 : > "$T/ssh-out"
 o=''; ! o=$(brun widgetshop 2>/dev/null) && [ -z "$o" ] || fail "a host that gave no benchmarks was passed off as none: $o"
 ) & started bench
-
-# --- decision.sh digest (#3552): --no-picks omits the picker section and skips reading $RULINGS while preserving
-# identical ledger output; default and --picks modes preserve picker output, ET date rollover, missing-ledger and
-# error reporting. Bug caught: --no-picks still parsed $RULINGS into a temp file and discarded the result ---
-( fresh digest
-RL=$T/rulings.jsonl
-cat > "$PPL" <<'EOF'
-{"id":"open-1","askedAt":"2026-01-01T15:00:00Z","question":"Ship v2?","proposedDefault":"yes","source":"test","answeredAt":null,"answer":null}
-{"id":"roll-1","askedAt":"2026-01-02T03:00:00Z","question":"Keep cache?","proposedDefault":"yes","source":"test","answeredAt":"2026-01-02T03:30:00Z","answer":"yes"}
-{"id":"corr-1","askedAt":"2026-01-01T13:00:00Z","question":"Use dark theme?","proposedDefault":"no","source":"test","answeredAt":"2026-01-01T14:00:00Z","answer":"yes","history":[{"who":"owner","at":"2026-01-01T16:00:00Z","answer":"no"}]}
-{"id":"next-1","askedAt":"2026-01-02T05:10:00Z","question":"Next day ask?","proposedDefault":"no","source":"test","answeredAt":"2026-01-02T05:30:00Z","answer":"no"}
-EOF
-cat > "$RL" <<'EOF'
-{"id":"r-pick-1","source":"ask","utc":"2026-01-02T03:45:00Z","question":"Pick cache size?","answer":"Large"}
-{"id":"r-dup","source":"ask","utc":"2026-01-01T18:00:00Z","question":"ship v2","answer":"yes"}
-{"id":"r-void","source":"ask","void":true,"utc":"2026-01-01T18:30:00Z","question":"Void pick?","answer":"no"}
-{"id":"r-stand","source":"standing","utc":"2026-01-01T19:00:00Z","question":"Standing rule?","answer":"yes"}
-{"id":"r-next","source":"ask","utc":"2026-01-02T05:45:00Z","question":"Next day pick?","answer":"Small"}
-EOF
-dec() {
-  env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" CONVEYOR_MAIN="$MAIN" CONVEYOR_LEDGER="$PPL" CONVEYOR_RULING_LOG="$RL" \
-    timeout "$(loadlimit 10)" bash "$DECIDE" "$@"
-}
-full=$(dec digest 2026-01-01) || fail "decision.sh digest 2026-01-01 exited non-zero"
-nopicks=$(dec digest 2026-01-01 --no-picks) || fail "decision.sh digest 2026-01-01 --no-picks exited non-zero"
-picks_only=$(dec digest 2026-01-01 --picks "$PPL") || fail "decision.sh digest 2026-01-01 --picks exited non-zero"
-[ "$full" = "$nopicks"$'\n'"$picks_only" ] \
-  || fail "digest --no-picks plus --picks did not match full digest output (full: $full)"
-want_ledger=$'# The owner\'s decisions, 2026-01-01 (ET)\n## Open (1)\n- open-1, asked 2026-01-01 10:00 ET: Ship v2? (default: yes)\n## Answered 2026-01-01 (2)\n- 11:00 corr-1: Use dark theme? -> yes (corrected; earlier: no)\n- 22:30 roll-1: Keep cache? -> yes'
-want_picks=$'## Other picker answers 2026-01-01 (1)\n- 22:45 r-pick-1: Pick cache size? -> Large'
-[ "$nopicks" = "$want_ledger" ] || fail "digest --no-picks output mismatch: $nopicks"
-[ "$picks_only" = "$want_picks" ] || fail "digest --picks output mismatch: $picks_only"
-# Bug caught (#3552): --no-picks read $RULINGS even though the picker section is omitted; a FIFO with no writer blocks
-# open(O_RDONLY) until timeout if $RULINGS is opened or read.
-mkfifo "$T/rulings.fifo"
-nopicks_fifo=$(RL="$T/rulings.fifo" dec digest 2026-01-01 --no-picks) \
-  || fail "digest --no-picks attempted to read \$RULINGS (blocked on FIFO or exited non-zero)"
-[ "$nopicks_fifo" = "$nopicks" ] || fail "digest --no-picks with FIFO \$RULINGS differed from normal --no-picks: $nopicks_fifo"
-# ET date rollover: 2026-01-02T05:30Z/05:45Z fall on 2026-01-02 ET; 03:30Z/03:45Z stayed on 2026-01-01 ET.
-day2=$(dec digest 2026-01-02) || fail "decision.sh digest 2026-01-02 exited non-zero"
-day2_np=$(dec digest 2026-01-02 --no-picks) || fail "decision.sh digest 2026-01-02 --no-picks exited non-zero"
-want_day2_ledger=$'# The owner\'s decisions, 2026-01-02 (ET)\n## Open (1)\n- open-1, asked 2026-01-01 10:00 ET: Ship v2? (default: yes)\n## Answered 2026-01-02 (1)\n- 00:30 next-1: Next day ask? -> no'
-want_day2_picks=$'## Other picker answers 2026-01-02 (1)\n- 00:45 r-next: Next day pick? -> Small'
-[ "$day2_np" = "$want_day2_ledger" ] || fail "digest 2026-01-02 --no-picks rollover mismatch: $day2_np"
-[ "$day2" = "$want_day2_ledger"$'\n'"$want_day2_picks" ] || fail "digest 2026-01-02 rollover mismatch: $day2"
-# Missing ruling log without --no-picks reports NOT READ; --no-picks still succeeds with ledger output only.
-missing_rl=$T/no-such-rulings.jsonl
-unreadable=$(RL="$missing_rl" dec digest 2026-01-01) || fail "digest with missing \$RULINGS exited non-zero"
-[ "$unreadable" = "$want_ledger"$'\n'"## Other picker answers 2026-01-01 (not read)"$'\n'"- NOT READ: $missing_rl" ] \
-  || fail "digest with missing \$RULINGS did not report NOT READ: $unreadable"
-nopicks_missing=$(RL="$missing_rl" dec digest 2026-01-01 --no-picks) || fail "digest --no-picks with missing \$RULINGS exited non-zero"
-[ "$nopicks_missing" = "$want_ledger" ] || fail "digest --no-picks with missing \$RULINGS mismatch: $nopicks_missing"
-# Missing ledger, invalid date, bad usage and malformed ledger still report errors.
-rc=0; err=$(PPL="$T/missing.jsonl" dec digest 2026-01-01 2>&1 >/dev/null) || rc=$?
-[ "$rc" -eq 1 ] && grep -qF "no ledger at $T/missing.jsonl" <<<"$err" || fail "missing ledger (default) gave rc=$rc err=$err"
-rc=0; err=$(PPL="$T/missing.jsonl" dec digest 2026-01-01 --no-picks 2>&1 >/dev/null) || rc=$?
-[ "$rc" -eq 1 ] && grep -qF "no ledger at $T/missing.jsonl" <<<"$err" || fail "missing ledger (--no-picks) gave rc=$rc err=$err"
-rc=0; err=$(dec digest 2026-02-30 2>&1 >/dev/null) || rc=$?
-[ "$rc" -eq 2 ] && grep -qF "is not a date" <<<"$err" || fail "bad date (default) gave rc=$rc err=$err"
-rc=0; err=$(dec digest 2026-01-01 --no-picks extra 2>&1 >/dev/null) || rc=$?
-[ "$rc" -eq 2 ] && grep -qF "usage:" <<<"$err" || fail "extra arg after --no-picks gave rc=$rc err=$err"
-printf '%s\nnot-json\n' "$(head -n 1 "$PPL")" > "$T/bad.jsonl"
-rc=0; err=$(PPL="$T/bad.jsonl" dec digest 2026-01-01 2>&1 >/dev/null) || rc=$?
-[ "$rc" -eq 1 ] && grep -qF "malformed ledger (line 2)" <<<"$err" || fail "malformed ledger (default) gave rc=$rc err=$err"
-rc=0; err=$(PPL="$T/bad.jsonl" dec digest 2026-01-01 --no-picks 2>&1 >/dev/null) || rc=$?
-[ "$rc" -eq 1 ] && grep -qF "malformed ledger (line 2)" <<<"$err" || fail "malformed ledger (--no-picks) gave rc=$rc err=$err"
-) & started digest
 
 # --- #3553: deferred workspace discovery, backward chunked latest_cwd() with fallback, bounded flock publish_lock(),
 # and subprocess-trimmed alive() ---

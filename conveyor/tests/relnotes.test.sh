@@ -88,13 +88,12 @@ t_relnotesrewrite() {
     [.landed[] | select(.card == "c7") | .releaseNotes] ==
     [$lines[] | select(.step == "relnotes") | .releaseNotes + {status:"ok"}]' "$STUB/notes-snap" >/dev/null \
     || fail "the landed snapshot row lost the corrected release notes"
-  # A good snapshot can still lose the bullets or decisions between the history panel and the landed row.
+  # A good snapshot can still lose the bullets or decisions between the Landed part and the landed row.
   (cd "$SRC/.." && PYTHONPATH=conveyor python3 -c '
 import json, sys
-from pylib.snapshot.panels_hist import build_history_panels
-snap = json.load(sys.stdin)
-record = {"repo": "sample", "snap": snap}
-json.dump(build_history_panels({"records": [record]}, {}, snap["landed"][0]["time"])["landed"], sys.stdout)
+from pylib.snapshot.panels_hist import _landed_cards, _panel_landed
+records = [{"repo": "sample", "snap": json.load(sys.stdin)}]
+json.dump(_panel_landed(records, None, _landed_cards(records)), sys.stdout)
 ' < "$STUB/notes-snap" | node --input-type=module -e '
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

@@ -79,6 +79,25 @@ t_snaphistoryrest() {
   loop snapshot --live --fresh | jq -e --arg key "$key" '.historySum == $key' >/dev/null || fail "progress invalidated history"
 }
 
+# Bug it catches: Landed Today had only the newest 20 cards of the day, and no way to read the details of one past them
+# but the whole history. A card that lands after the history was built must not be missing from the details.
+t_snaplandedbrief() {
+  local i t out x='{"sha":"dddddddddddddddddddddddddddddddddddddddd","product":true}' TZ; TZ=$(daymid); export TZ
+  setup '[]'
+  t=$(utcat "$EPOCHSECONDS")
+  for i in {10..31}; do
+    keptline "c20261101T0000$i-demo-$i" "$i" landed "$t" "$x"
+  done
+  loop snapshot --fresh | jq -e '(.landed | length) == 20 and (.landedBrief | length) == 22 and .landedCount == 22
+    and all(.landedBrief[]; has("track") or has("rounds") | not)' >/dev/null || fail "the snapshot has no brief row of each landing"
+  keptline c20261101T000032-demo-32 32 landed "$t" "$x"
+  loop snapshot --live --fresh >/dev/null || fail "no live snapshot"
+  out=$(loop history landed c20261101T000010-demo-10,c20261101T000031-demo-31,c20261101T000032-demo-32) &&
+    jq -e '([.cards[].issue] | sort) == [10, 31, 32] and all(.cards[]; has("track") and has("rounds"))' <<<"$out" >/dev/null ||
+    fail "history landed gave other cards: $out"
+  ! loop history landed 'c1;id' >/dev/null 2>&1 || fail "history landed took a word that is no card id"
+}
+
 # Bug it catches (review E1, and E2 of its follow-up): after the snapshot's copy, the archive run moved landed card
 # c0-6's lines into this month's archive file, and `conveyor.sh check` wrote that file whole (a new inode) with c0-6's
 # set-aside record put back among them (qarchput(), lib/qsplit.sh). The snapshot read the new file whole, so c0-6 came

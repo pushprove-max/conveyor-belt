@@ -235,10 +235,13 @@ def _with_followup_meta(item, idx):
     return out
 
 
-def _landed_cards(records):
+def _landed_cards(records, key="landed"):
+    """The records' landed rows, or with key landedBrief their brief ones, which an older engine does not give."""
     rows = []
     for r in records or []:
-        landed = g(r, "snap", "landed")
+        landed = g(r, "snap", key)
+        if landed is None and key == "landedBrief":
+            continue
         if not isinstance(landed, list):
             raise JqError(f"cannot iterate over {jtype(landed)}")
         idx = _issue_index(r)
@@ -261,7 +264,7 @@ def _panel_landed(records, cerr, landed):
         lc = g(r, "snap", "landedCount")
         by_repo[g(r, "repo")] = {"count": lc if isnum(lc) else None}
     day = g(records[0], "snap", "day") if records else None
-    return {"error": None, "data": {"day": day, "cards": landed, "count": count, "byRepo": by_repo}}
+    return {"error": None, "data": {"day": day, "cards": landed, "brief": _landed_cards(records, "landedBrief"), "count": count, "byRepo": by_repo}}
 
 
 def _declined_rows(records, key):
@@ -969,12 +972,10 @@ def _truth_cmp(a, b):
 
 
 def build_history_panels(conv, lim, at_iso):
-    """Build only the four historical panels (landed, metrics, cost, declined)."""
+    """Build only the three historical panels (metrics, cost, declined)."""
     records = g(conv, "records")
     cerr = g(conv, "error")
-    landed = _landed_cards(records)
     return {
-        "landed": _panel_landed(records, cerr, landed),
         "metrics": _panel_metrics(records, cerr, lim, at_iso),
         "cost": _panel_cost(records, cerr, lim),
         "declined": _panel_declined(records, cerr),

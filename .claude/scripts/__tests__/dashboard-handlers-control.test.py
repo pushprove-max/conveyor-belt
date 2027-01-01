@@ -370,10 +370,11 @@ sh -c "$cmd"
             self.assertEqual(sk.read_text().strip(), 'live')
 
             # 3. Timeout with wedged master: -O check succeeds, true probe fails -> -O exit evicts master, no replay.
+            # The 2 s here and in 4 is under the stub's sleep 5, and lets the stub log its call on a loaded machine.
             sk.write_text('hung')
             Path(mux_log).write_text('')
             with self.assertRaises(subprocess.TimeoutExpired):
-                h.ds.run_script(h.ds.host_argv('user@buildhost', 'echo hi'), 0.2)
+                h.ds.run_script(h.ds.host_argv('user@buildhost', 'echo hi'), 2)
             self.assertEqual(h.lines(mux_log), ['call:hung', 'check:hung', 'probe:hung', 'exit:hung'])
             self.assertFalse(sk.exists(), 'wedged master must be evicted after timeout + failed probe')
 
@@ -381,7 +382,7 @@ sh -c "$cmd"
             sk.write_text('slow')
             Path(mux_log).write_text('')
             with self.assertRaises(subprocess.TimeoutExpired):
-                h.ds.run_script(h.ds.host_argv('user@buildhost', 'echo hi'), 0.2)
+                h.ds.run_script(h.ds.host_argv('user@buildhost', 'echo hi'), 2)
             self.assertEqual(h.lines(mux_log), ['call:slow', 'check:slow', 'probe:slow'])
             self.assertEqual(sk.read_text().strip(), 'slow', 'healthy shared master must not be evicted on slow command')
 
@@ -407,6 +408,7 @@ class DashSubprocessEnv(unittest.TestCase):
             ('/work', '--work'),
             ('/older?repo=sample&file=a.test.sh', '--older'),
             ('/donewhen?repo=sample&card=c20250101T000000-sample-42', '--donewhen'),
+            ('/landed?repo=sample&cards=c20250101T000000-sample-42,c20250101T000000-sample-43', '--landed'),
             (f'/shot?repo=sample&card=c20250101T000000-sample-42&file={shot_file}', '--shot'),
         ]
         # Inherited CONVEYOR_MAIN: propagated alongside served directory without calling board_main().
@@ -415,6 +417,10 @@ class DashSubprocessEnv(unittest.TestCase):
             for url, _flag in routes:
                 reply = h.get(url, jar)
                 self.assertEqual(reply.status, 200, f'{url}: {reply}')
+            # Bug it catches: GET /landed ran the host's history for a card list of another shape, or for more than 20 cards.
+            card = 'c20250101T000000-sample-42'
+            for cards in ('', '$(id)', card + ',', ','.join([card] * 21)):
+                self.assertEqual(h.get('/landed?repo=sample&cards=' + cards, jar).status, 400, cards)
 
         self.assertEqual([args[2] for args, _ in seen], [flag for _, flag in routes])
         for (_, flag), (_args, env) in zip(routes, seen):
