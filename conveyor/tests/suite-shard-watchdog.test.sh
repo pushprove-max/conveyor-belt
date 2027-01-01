@@ -7,26 +7,8 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh" # ftengine()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/suiteshard.sh" # wdsetup(), wdfile(), wdstep()
 
-# A checkout of the suite and the engine ($T/$CASE/eng), with the test files the case adds: wdfile <path> <text>.
-wdsetup() {
-  local d=$T/$CASE
-  ftengine "$d/eng" && git init -q "$d/eng" && mkdir -p "$d/runner" "$XDG_CONFIG_HOME/conveyor" \
-    && printf '{"testSlots":2,"testSlotsDir":"%s/slots","testTmpMB":4}\n' "$d" > "$XDG_CONFIG_HOME/conveyor/host.json" \
-    || fail "the suite's checkout could not be made"
-}
-wdfile() { printf '%s\n' "$2" > "$T/$CASE/eng/$1" && git -C "$T/$CASE/eng" add -f "$1" && echo "$1" >> "$T/$CASE/list" || fail "$1 could not be made"; }
-# The step's own script, run as GitHub runs it, with the files the case added: its log in $T/$CASE/step, its exit in RC.
-wdstep() { # <mode> <progress seconds> <stall seconds>
-  local d=$T/$CASE
-  awk '/^      - name: / { on = ($0 ~ /: Run suite shard$/); run = 0 } on && run { sub(/^          /, ""); print } on && /^        run: \|$/ { run = 1 }' \
-    "$SRC/lib/conveyor-suite.yml" > "$d/step.sh" && [ -s "$d/step.sh" ] || fail "the workflow has no script for the shard's step"
-  (cd "$d/eng" && unset CONVEYOR_SHELL_TEST_FILE CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_SLOT CONVEYOR_TEST_FAILFAST CONVEYOR_TEST_SLOTWAIT &&
-    MODE=$1 AT_ONCE=2 LIST_B64=$(gzip -nc "$d/list" | base64 | tr -d '\n') SHARD=0 TEST_CMD='bash .conveyor/test-full.sh' RUNNER_TEMP=$d/runner \
-      CONVEYOR_SUITE_PROGRESS_SEC=$2 CONVEYOR_SUITE_STALL_SEC=$3 bash -e "$d/step.sh") > "$d/step" 2>&1
-  RC=$?
-}
 # True when <log> shows a process that sleeps, with its wait channel, and the open pipes: both are extended patterns.
 # macOS has no /proc, so its pipes cannot be read, and its ps can give no wait channel.
 wdproc() { # <log> <command> <pipes>
@@ -62,26 +44,24 @@ t_shardstall() {
 }
 
 # Bug it catches: GitHub run 53026534640, where each file of the pool ended but its worker did not, so the suite waited
-# for ever and no later file ran. The stand-in worker ignores the TERM that ends it, and stops the `timeout` it runs
-# under (fp_spawn), whose KILL 10 s later would let the suite go on before a slow machine reports the stall. The step
-# must end red, say that no file runs, show the worker and both ends of the named pipe that is its input (the process
-# that holds the write end keeps the worker waiting), keep the pool file's result, and leave no worker (the run's exit
-# ended the watcher before its KILL).
+# for ever and no later file ran. The stand-in worker goes on as `tail` after its input closes, and stops the `timeout`
+# it runs under (fp_spawn), which then passes no TERM on: the stall time (2 s) is over before the pool's own stop of the
+# worker at 30 s. The step must end red, say that no file runs, show the worker and the named pipe that is its input,
+# keep the pool file's result, and leave no worker (the watcher's TERM ends it).
 t_shardpool() {
   local d=$T/$CASE
   wdsetup
   # shellcheck disable=SC2016 # the worker's own text
-  mkdir -p "$d/eng/p" && printf '%s\n' "trap '' TERM" 'kill -STOP "$PPID"' 'while read -r f; do echo "== $f"; echo "-- ok $f"; done' > "$d/worker" || fail "the worker could not be made"
+  mkdir -p "$d/eng/p" && : > "$d/idle" && printf '%s\n' 'kill -STOP "$PPID"' 'while read -r f; do echo "== $f"; echo "-- ok $f"; done' "exec tail -f '$d/idle'" > "$d/worker" || fail "the worker could not be made"
   wdfile p/a.test.sh :
   wdfile z.test.sh :
   CONVEYOR_SUITE_POOL="bash $d/worker" CONVEYOR_SUITE_POOLFILES='p/*' wdstep serial 1 2
   [ "$RC" != 0 ] && grep -qxF 'conveyor: no test ended for 2 s; the suite is stopped. 1 of 2 test files completed' "$d/step" \
     && grep -qxF 'conveyor: completed files: p/a.test.sh' "$d/step" && grep -qxF 'conveyor: active files: none' "$d/step" \
-    && wdproc "$d/step" "bash $d/worker" '(.*, )?fd 0 r /.*/w1\.in(,|$)' \
-    && wdproc "$d/step" 'bash \.conveyor/test-full\.sh' '(.*, )?fd [0-9]+ w /.*/w1\.in(,|$)' \
-    || fail "the worker that did not end, or an end of its input pipe, is not shown, or the step passed (exit $RC): $(cat "$d/step")"
+    && wdproc "$d/step" "tail -f $d/idle" '(.*, )?fd 0 r /.*/w1\.in(,|$)' \
+    || fail "the worker that did not end, or its input pipe, is not shown, or the step passed (exit $RC): $(cat "$d/step")"
   grep -qxF -- '-- ok p/a.test.sh' "$d/runner/conveyor-suite-out/wt.test" || fail "the pool file's result is lost: $(cat "$d/runner/conveyor-suite-out/wt.test")"
-  ! pgrep -f "^bash $d/worker\$" > /dev/null || fail "the pool's worker outlived the stopped suite"
+  ! pgrep -f "^tail -f $d/idle\$" > /dev/null || fail "the pool's worker outlived the stopped suite"
 }
 
 # Bug it catches: the stop did not read a file's own `# timeout:` line, so a file that may run longer than the stall

@@ -361,7 +361,7 @@ fe_grow() { # <n> <seconds>
 # its worker alone is ended, its group with it; a worker that ends before a file's end line fails that file, its
 # output says so. Either worker is gone, so the next file starts a new one. Once every file has ended, or the run
 # stops at its first failure (fe_halt ends each busy worker but one whose file made its failed mark), each idle worker
-# is ended.
+# is ended: its input closes, and one that still runs 30 s later is stopped (fp_drop). Its files keep their results.
 fe_pool() {
   local k q e i=0 nw=0 max=${CONVEYOR_TEST_POOLMAX:-0}
   trap '' PIPE # a write to a worker that just ended fails, and the next read sees it ended
@@ -397,10 +397,22 @@ fe_pool() {
     [ "${e#* }" != "$e" ] || { fp_cut "$1"; return 1; }
     fp_done "$1" "${e#* }" "${e% *}"
   }
-  # Worker <k> is ended (with TERM: kill), waited for and forgotten.
-  fp_drop() { # <k> [kill]
-    [ -z "${2:-}" ] || kill -TERM "${wp[$1]}" 2>/dev/null
-    wait "${wp[$1]}" 2>/dev/null; eval "exec ${wd[$1]}>&-"
+  # Worker <k> is told to end: TERM, and the end of its input. The Rust coreutils' timeout (Ubuntu 26.04) ignores a TERM
+  # when it has no limit of its own, and its worker then ends at the end of its input alone. Bug (#4824): the run waited
+  # for the worker with that input still open, so neither ended.
+  fp_close() { kill -TERM "${wp[$1]}" 2>/dev/null; eval "exec ${wd[$1]}>&-"; } # <k>
+  # Worker <k> is waited for and forgotten. One told to end (fp_close) at <microseconds>, read from $EPOCHREALTIME, that
+  # still runs 30 s later is stopped, its group with it: whole seconds would stop it up to a second early.
+  fp_drop() { # <k> [microseconds]
+    local p=${wp[$1]}
+    if [ -n "${2:-}" ]; then
+      while kill -0 "$p" 2>/dev/null && [ "${EPOCHREALTIME//[!0-9]/}" -lt $(($2 + 30000000)) ]; do { sleep 0.2; } 2> /dev/null; done # sleep: a wait for a process has no time limit
+      if kill -0 "$p" 2>/dev/null; then
+        echo "conveyor: a pool worker still ran 30 s after its input closed, so it was stopped; the files that ended keep their results"
+        kill -KILL -- "-$p" 2>/dev/null || kill -KILL "$p" 2>/dev/null
+      fi
+    fi
+    wait "$p" 2>/dev/null; eval "exec ${wd[$1]}>&-"
     unset "wp[$1]" "wi[$1]" "wt[$1]" "wl[$1]" "wd[$1]"
   }
   # Each busy worker's file that ended, ran past its limit or lost its worker, then printed (fe_shown); an idle
@@ -426,7 +438,7 @@ fe_pool() {
       # At its limit: a limit the load grew (fe_grow, as fe_clock grows a file's run alone) moves its end on.
       j=${wi[$w]}
       if g=$(fe_grow "${fn[j]}" "${fsec[j]}"); then wt[$w]=$((wt[$w] + ${g%% *} - fsec[j])); fsec[j]=${g%% *}; fgf[j]=${g#* }
-      else fp_done "$w" 124 "$e"; fp_drop "$w" kill; fi
+      else fp_done "$w" 124 "$e"; fp_close "$w"; fp_drop "$w" "${EPOCHREALTIME//[!0-9]/}"; fi
     fi
   }
   # True once a worker is free, or a fast run has failed (fe_red's part for slot_take, SLOT_STOP).
@@ -458,7 +470,8 @@ fe_pool() {
     e=${fs[i - 1]}; wi[$k]=$i; wt[$k]=0; [ ! -e "$o/w$k.wait" ] || rm -f "$o/w$k.wait"; [ "${fsec[i]}" = 0 ] || wt[$k]=$((EPOCHSECONDS + fsec[i])); job[${wp[$k]}]=$i
     printf '%s\n' "$e" 1>&"${wd[$k]}" 2> /dev/null
   done
-  for q in "${!wp[@]}"; do [ -n "${wi[$q]}" ] || fp_drop "$q" kill; done
+  for q in "${!wp[@]}"; do [ -n "${wi[$q]}" ] || fp_close "$q"; done; e=${EPOCHREALTIME//[!0-9]/} # all told first: one 30 s for all
+  for q in "${!wp[@]}"; do [ -n "${wi[$q]}" ] || fp_drop "$q" "$e"; done
 }
 
 # The pool workers <pid>... whose file made its failed mark, kept running by fe_halt (called by it alone: it reads and

@@ -534,7 +534,9 @@ TESTRUN sec<TAB><file><TAB><clock seconds><TAB><CPU seconds>
 -- ok <file>
 ```
 
-It prints `-- FAIL <file>` in place of `-- ok <file>` when the file fails. Then it reads the next path. Conveyor reads
+It prints `-- FAIL <file>` in place of `-- ok <file>` when the file fails. Then it reads the next path. When all files
+have a result, Conveyor ends the worker and closes its stdin. A worker that still runs 30 seconds later is stopped, and
+its files keep their results. Conveyor reads
 the first `-- ok <file>` or `-- FAIL <file>` line after the previous file's result (or from the start of the worker's
 output for its first file) as the result of that file. It does not require `== <file>` before that line, and it removes
 `== <file>` from the file's output. If a line of the file's own output can look like one of these lines, put a
