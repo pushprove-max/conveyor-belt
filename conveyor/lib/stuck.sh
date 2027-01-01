@@ -136,7 +136,7 @@ freezecard() {
 }
 # `shut <issue | card id>` (#1030): each open card named, every one of the issue's or the one card, is ended as
 # endcard() ends a card stuck in flight, whatever its step and whether its process runs, outside the records' lock,
-# and blocked with OWNSHUT, its work kept; shut() then closes it. A card in its land step is left as it is (shutends()): its change may be going onto main (but one whose landing failed and that waits for room under the cap, caphold() in lib/cardland.sh, is ended: no landing of it is under way, and it has filed no follow-ups, as it files them once it has landed; its waitFor is cap then). So is one that has begun filing issues (its last start line is of file: the slices of a split, lib/slices.sh), as halt() leaves it: ended there, it would leave some of them open on GitHub, or a split's umbrella not held.
+# and blocked with OWNSHUT, its work kept; shut() then closes it. A card in its land step is left as it is (shutends()): its change may be going onto main (but one waiting for another part to land, or one whose landing failed and that waits for room under the cap, caphold() in lib/cardland.sh, is ended: no landing of it is under way, and it has filed no follow-ups, as it files them once it has landed; its waitFor is part or cap then). So is one that has begun filing issues (its last start line is of file: the slices of a split, lib/slices.sh), as halt() leaves it: ended there, it would leave some of them open on GitHub, or a split's umbrella not held.
 # A card that has filed them and begun its next step is ended as any other. Bug: shut ended a card while it filed the slices of a split, before splitwithdraw() could close the slices it had filed. The card's processes are stopped
 # (freeze()) before its step is read, so a card that runs writes no line between that read and its end; one left is
 # started again (unless a signal had stopped it before). A database call of the card's (pylib.state; state.py on an older engine) is let finish: it
@@ -165,6 +165,6 @@ shutopen() { # <issue | card id>
 shutends() { # <card id> <step>
   local n q w; read -r n q w < <(stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(select(.card == $c)) | "\(first | .issue) \(map(select(.step == "start")) | last | .of // "none") \(last | if .step == "start" then .waitFor // "none" else "none" end)"' 2>/dev/null)
   if [[ ! $n =~ ^[0-9]+$ ]]; then echo "conveyor: card $1: its records could not be read; it is left as it is" >&2; return 1
-  elif [ "$2" = land ] && [ "$w" != cap ]; then echo "conveyor: card $1 is in its land step; it is left to land" >&2; return 1
+  elif [[ $2 == land && $w != cap && $w != part ]]; then echo "conveyor: card $1 is in its land step; it is left to land" >&2; return 1
   elif [ "$q" = file ]; then echo "conveyor: card $1 has begun filing its follow-ups or the slices of its issue; it is left to finish" >&2; return 1; fi; echo "$n"
 }

@@ -53,6 +53,20 @@ t_researcholdreports() {
     fail "old lane start omits an index or MCP warning: $out"
   [[ $out == *'$CB_BROWSER_URL'* && $out == *'$PLAYWRIGHT_MCP_CDP_ENDPOINT'* ]] ||
     fail "research start omits browser discovery line: $out"
+  # A saved pane can still have a PATH from before the browser command shipped.
+  local cli tool clean=$STUB/old-path expected
+  mkdir "$clean" || fail "make the saved pane's PATH"
+  for tool in bash cat dirname git jq python3 uname; do
+    ln -s "$(type -P "$tool")" "$clean/$tool" || fail "put $tool on the saved pane's PATH"
+  done
+  printf -v expected %q "$SRC/../bin/"
+  for cli in claude codex opencode antigravity; do
+    out=$(jq -cn --arg d "$w/reports" '{cwd:$d,source:"compact"}' |
+      PATH=$clean CONVEYOR_RESEARCH_CLI=$cli bash "$SRC/lanes/research.sh" start) ||
+      fail "$cli research start failed without the browser command on PATH"
+    [[ $out == *"run $expected"*" watch <file.html>"*"each edit live"* ]] ||
+      fail "$cli research start omitted the installed watch command: $out"
+  done
 }
 
 savedreports() {

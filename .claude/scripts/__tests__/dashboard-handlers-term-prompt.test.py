@@ -238,6 +238,66 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
         self.assertEqual(len(packed['screen'].splitlines()), 12)
         self.assertIsNotNone(tp.extract_codex_prompt(packed['screen']))
 
+    def test_startup_menu_before_transcript_never_confirms_the_wrong_row(self):
+        _, jar = dh.login()
+        path = '/api/terms/ct-start/chat'
+        keys = []
+        screen = ''
+        moved = False
+        cli = 'claude'
+        io = ds._term_chat_io
+        self.addCleanup(io._CHAT_IO_STATES.clear)
+
+        def tmux(*args, **kwargs):
+            nonlocal screen
+            if args[0] == 'display-message':
+                pane = f'%1\tlane-fast\trepo\t{cli}\t\t\t\t\t\t/tmp/repo\t0'
+                if io.TERM_CHAT_MUTATE_PANE_FMT in args:
+                    pane += f'\t\t{cli}\t100'
+                if tp.TERM_CHAT_PROMPT_META_FMT not in args:
+                    return _ok_tmux(pane)
+                return _ok_tmux(f'{pane}\n\t\t\t100\t{cli}\t0\t\n')
+            if args[0] == 'capture-pane':
+                # A narrow pane wraps the footer unless tmux joins its soft wraps.
+                return _ok_tmux(screen if '-J' in args else screen.replace('enter to confirm', 'enter to\nconfirm'))
+            if args[0] == 'send-keys':
+                keys.append(args[-1])
+                if moved and args[-1] == 'Down':
+                    screen = screen.replace('❯ No', '  No').replace('  Yes', '❯ Yes')
+            self.assertNotIn(args[0], ('load-buffer', 'paste-buffer'))
+            return _ok_tmux('')
+
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=tmux), \
+                mock.patch.object(io, 'time', wraps=io.time) as clock:
+            clock.monotonic.side_effect = (0, 0.5, 1, 2, 2.5)
+            for cli, line in [('codex', '› Ask anything'), ('opencode', 'Ask anything'),
+                              ('antigravity', '> Type here'), ('claude', '❯ ')]:
+                meta = tp.parse_prompt_meta(f'\t\t\t100\t{cli}\t0\t')
+                agent = {'kind': 'lane-fast', 'cli': cli}
+                self.assertIsNone(tp.resolve_active_prompt(meta, agent, screen=line, now=103))
+            for cli, rows, footer, expected in [
+                ('codex', '› 1. Trust and continue\n  2. Back', 'enter continue · esc back', 'Back'),
+                ('antigravity', '> Yes, I trust this folder\n  No, exit', '↑/↓ navigate · enter confirm', 'No, exit'),
+                ('claude', '❯ No, exit\n  Yes, I trust this folder', 'enter to confirm · esc to cancel',
+                 'Yes, I trust this folder'),
+            ]:
+                screen = f'Open this folder?\n/tmp/repo\n{rows}\n{footer}'
+                state = ds.term_agent_state('lane-fast', '', '', '', cli, '100', screen=screen, now=103)
+                self.assertEqual(state['agentState'], 'waiting')
+                question = dh.get(path, jar).json()['prompt']
+                self.assertIn('/tmp/repo', question['body'])
+                self.assertEqual(question['choices'][1]['label'], expected)
+                running = tp.parse_prompt_meta(f'working\t\t99\t100\t{cli}\t0\t')
+                self.assertIsNone(tp.resolve_active_prompt(running, {'cli': cli}, screen=screen, now=103))
+
+            self.assertEqual(dh.post(path + '/send', {'text': 'later'}, jar).status, 409)
+            body = {'promptId': question['id'], 'rev': question['rev'], 'action': 'submit', 'choices': ['2']}
+            self.assertEqual(dh.post(path + '/reply', body, jar).status, 409)
+            self.assertEqual(keys, ['Down'])
+            moved = True
+            self.assertEqual(dh.post(path + '/reply', body, jar).status, 200)
+            self.assertEqual(keys, ['Down', 'Down', 'Enter'])
+
     def test_plan_prompt_reply_verified_sequences_and_refusals(self):
         # Bug (#4515 slice 2): semantic replies must emit verified per-CLI sequences (number+Enter and
         # Tab+text+Enter for Foreman picker.py) and refuse ambiguous prompts or unsupported actions.

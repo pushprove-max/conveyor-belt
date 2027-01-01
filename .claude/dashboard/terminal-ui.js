@@ -240,6 +240,12 @@
       btnSbarAttach: byId('btn-sbar-attach'),
       btnSbarDisconnect: byId('btn-sbar-disconnect'),
       btnSbarEnd: byId('btn-sbar-end'),
+      modalClear: byId('modal-clear'),
+      clearCancel: byId('clear-cancel'),
+      clearConfirm: byId('clear-confirm'),
+      clearCommand: byId('clear-command'),
+      clearTarget: byId('clear-target'),
+      clearError: byId('clear-error'),
       modalEnd: byId('modal-end'),
       endTitle: byId('end-title'),
       endClose: byId('end-close'),
@@ -428,6 +434,9 @@
 
   function syncToolbar(ctx) {
     const { els, state, ui } = ctx;
+    if (state.openModal === els.modalClear && (!state.unlocked || ui.clearTarget.entry?.disposed)) {
+      ctx.actions.setModalState(els.modalClear, false);
+    }
     const session = activeSessionOf(state);
     const entry = activeEntryOf(state);
     const hasActive = Boolean(session && entry);
@@ -491,6 +500,80 @@
     const tag = target.tagName ? target.tagName.toUpperCase() : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(target.isContentEditable)) return true;
     return Boolean(typeof target.closest === 'function' && target.closest('[contenteditable]:not([contenteditable="false"])'));
+  }
+
+  const CLEAR_CLI_COMMANDS = Object.freeze({
+    claude: '/clear', antigravity: '/clear', opencode: '/clear', codex: '/new',
+  });
+
+  function clearCommandForSession(session) {
+    const cli = session?.cli;
+    return typeof cli === 'string' && Object.hasOwn(CLEAR_CLI_COMMANDS, cli) ? CLEAR_CLI_COMMANDS[cli] : null;
+  }
+
+  function canClearSession(state, session, entry) {
+    return Boolean(state.unlocked && !state.unloading && clearCommandForSession(session) && !session.dead
+      && !entry?.disposed && entry?.status !== 'ended' && entry?.status !== 'exited'
+      && session.agentState !== 'working' && entry?.programStatus?.state !== 'working'
+      && !state.clearingIds.has(session.id));
+  }
+
+  function openClearModal(ctx, id = ctx.state.activeId) {
+    const { els, ui, state, actions } = ctx;
+    const session = state.sessions.find(s => s.id === id);
+    const entry = state.tabs.get(id);
+    if (!canClearSession(state, session, entry)) return;
+    ui.clearTarget = { id, entry, cli: session.cli };
+    actions.setText(els.clearCommand, clearCommandForSession(session));
+    actions.setText(els.clearTarget, `${sessionLabelOf(session)} (${sessionCliLabel(session)})`);
+    actions.setErr(els.clearError, '');
+    els.clearConfirm.disabled = false;
+    actions.setModalState(els.modalClear, true, els.clearCancel);
+  }
+
+  async function handleClearConfirm(ctx) {
+    const { els, ui, state, actions } = ctx;
+    const target = ui.clearTarget;
+    if (!target || els.clearConfirm.disabled) return;
+    const { id, entry, cli } = target;
+    const session = state.sessions.find(s => s.id === id);
+    if (!canClearSession(state, session, entry) || session.cli !== cli || state.tabs.get(id) !== entry) {
+      actions.setErr(els.clearError, 'The session is busy or no longer available.');
+      return;
+    }
+    const cmd = clearCommandForSession(session);
+    state.clearingIds.add(id);
+    els.clearConfirm.disabled = true;
+    actions.setErr(els.clearError, '');
+    window.DASH_TERM_DISPLAY.syncClearControls(ctx);
+    let outcome;
+    try {
+      if (entry?.chat?.composer) {
+        outcome = await actions.sendCommand(entry, cmd);
+      } else {
+        const res = await actions.postJson(`/api/terms/${encodeURIComponent(id)}/chat/send`, { text: cmd, attachments: [] });
+        outcome = window.DASH_TERM_CHAT_COMPOSER.sendOutcome(res, 'command');
+      }
+    } catch (err) {
+      outcome = { ok: false, error: err.message };
+    } finally {
+      state.clearingIds.delete(id);
+    }
+    if (!state.unlocked || state.unloading) return;
+    window.DASH_TERM_DISPLAY.syncClearControls(ctx);
+    if (ui.clearTarget !== target || state.openModal !== els.modalClear
+      || entry?.disposed || state.tabs.get(id) !== entry) return;
+    if (outcome.ok && !outcome.checkError) {
+      actions.setModalState(els.modalClear, false);
+      return;
+    }
+    els.clearConfirm.disabled = Boolean(outcome.stuck || outcome.ok);
+    let status = outcome.error;
+    if (outcome.stuck) status = 'The command is still in the CLI input box.';
+    if (outcome.ok) status = outcome.confirmed
+      ? 'The command was submitted.'
+      : 'Conveyor sent Enter but could not confirm submission. Check the terminal.';
+    actions.setErr(els.clearError, outcome.checkError ? `${status} ${outcome.checkError}` : status);
   }
 
   function openEndModal(ctx, sessionId) {
@@ -575,7 +658,10 @@
 
   function clearModalState(ctx, modalEl) {
     const { els, ui, actions } = ctx;
-    if (modalEl === els.modalEnd) {
+    if (modalEl === els.modalClear) {
+      ui.clearTarget = null;
+      actions.setErr(els.clearError, '');
+    } else if (modalEl === els.modalEnd) {
       ui.endSessionId = null;
       actions.setErr(els.endError, '');
     } else if (modalEl === els.modalPaste) {
@@ -675,6 +761,11 @@
       const entry = activeEntryOf(state);
       if (entry) actions.disconnectEntry(entry);
     });
+    els.clearCancel.addEventListener('click', () => actions.setModalState(els.modalClear, false));
+    els.modalClear.addEventListener('click', ev => {
+      if (ev.target === els.modalClear) actions.setModalState(els.modalClear, false);
+    });
+    els.clearConfirm.addEventListener('click', () => handleClearConfirm(ctx));
     els.btnSbarEnd.addEventListener('click', () => openEndModal(ctx));
     els.endClose.addEventListener('click', () => actions.setModalState(els.modalEnd, false));
     els.endCancel.addEventListener('click', () => actions.setModalState(els.modalEnd, false));
@@ -743,6 +834,7 @@
       ui: initialUiState(),
     };
     ctx.actions = Object.assign({}, deps.actions, {
+      openClearModal: (id) => openClearModal(ctx, id),
       syncTouchBar: () => syncTouchBar(ctx),
       syncToolbar: () => syncToolbar(ctx),
     });
@@ -758,6 +850,7 @@
       onChatRender: (entry) => window.DASH_TERM_FIND.onChatRender(ctx, entry),
       closeHistory: (restoreFocus) => window.DASH_TERM_HISTORY.closeHistory(ctx, restoreFocus),
       clearModalState: (modalEl) => clearModalState(ctx, modalEl),
+      openClearModal: ctx.actions.openClearModal,
       openEndModal: (sessionId) => openEndModal(ctx, sessionId),
       handleEscape: () => handleEscape(ctx),
       handleFindShortcut: (ev) => window.DASH_TERM_FIND.handleShortcut(ctx, ev),
@@ -802,6 +895,8 @@
     touchBytesForKey,
     ctrlByteForChar,
     sessionCliLabel,
+    clearCommandForSession,
+    canClearSession,
     sessionNameWithSubtitle,
     isSplitViewport,
     isRailSheetViewport,

@@ -315,6 +315,28 @@ class TerminalFileRoute(TmuxTestCase):
             self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', body)
             self.assertNotIn('<script>alert(1)</script>', body)
 
+            # A line link used to render the mockup instead of showing its escaped source.
+            for ext in ('html', 'htm', 'svg'):
+                path = os.path.join(d, 'sample.' + ext)
+                tag = b'svg' if ext == 'svg' else b'html'
+                source = b'<' + tag + b'>\n<link><script>alert(1)</script>\n</' + tag + b'>'
+                with open(path, 'wb') as f:
+                    f.write(source)
+                url = f'/api/terms/{sid}/file?path=' + urllib.parse.quote(path, safe='')
+                raw = dh.call('GET', url, b'', [('Host', H)], jar)
+                self.assertEqual(raw.status, 200)
+                self.assertEqual(raw.headers.get('Content-Type'), 'image/svg+xml' if ext == 'svg' else 'text/html; charset=utf-8')
+                self.assertEqual(raw.headers.get('Content-Security-Policy'), WANT_CSP)
+                self.assertEqual(raw.body, source)
+                view = dh.call('GET', url + '&line=2', b'', [('Host', H)], jar)
+                self.assertEqual(view.status, 200)
+                self.assertEqual(view.headers.get('Content-Type'), 'text/html; charset=utf-8')
+                self.assertEqual(view.headers.get('Content-Security-Policy'), WANT_CSP)
+                self.assertIn(b'<span id="L2" class="ln hit">', view.body)
+                self.assertIn(b'&lt;link&gt;&lt;script&gt;alert(1)&lt;/script&gt;', view.body)
+                self.assertNotIn(b'<link>', view.body)
+                self.assertNotIn(b'<script>alert(1)</script>', view.body)
+
             for bad in ('0', '-1', 'abc', '1&line=2', '99999999', '9' * 4301, '0' * 4301 + '1'):
                 r_bad = dh.call('GET', f'/api/terms/{sid}/file?path={qpath}&line={bad}', b'', [('Host', H)], jar)
                 self.assertEqual(r_bad.status, 400, bad[:24])

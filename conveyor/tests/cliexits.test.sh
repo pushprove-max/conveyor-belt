@@ -65,7 +65,7 @@ ce_row() {
   # stub: the shared stub stays for the probes and does the work of each run before the cell's stub ends it
   [ -e "$real" ] || mv "$STUB/$n" "$real" || fail "the shared $n stub"
   # stub: sends each run but a probe to the cell's stub, which runs the shared stub's work and then ends on its exit
-  printf '#!/usr/bin/env bash\ncase " $* " in *" --version "* | *" --help "* | " models "* | " debug "* | " conversations "*) exec %q "$@" ;; esac\nCR_BEFORE=%q exec %q "$@"\n' \
+  printf '#!/usr/bin/env bash\ncase " $* " in *" --version "* | *" --help "* | " models "* | " debug "* | " conversations "*) exec %q "$@" ;; esac\necho "${AGY_CLI_AUTO_COMPACT_OVERRIDE-unset}" > "$STUB/override"\necho "${CLAUDE_CODE_AUTO_COMPACT_WINDOW-unset}" > "$STUB/window"\nprintf "%%s\\n" "$@" > "$STUB/launch"\nCR_BEFORE=%q exec %q "$@"\n' \
     "$real" "$real" "$T/$CASE/table/bin/$1" > "$STUB/$n" && chmod +x "$STUB/$n" || fail "the $n stub"
 }
 # ce_key <cli> <stdb> <pack> <ctl>: cache key covering CLI, step, paths, env, zyg_stdb eligibility, pack and control record.
@@ -114,7 +114,7 @@ ce_run() { # <cli> <stub> <record file> <exit>
   # A direct fork of the row's loaded engine, with LOGFD bound to this cell's stderr.
   ( exec {LOGFD}>&2
     w=$CONVEYOR_CARDS/$c rc=0
-    git -C "$CONVEYOR_MAIN" worktree add -q --detach "$w" && echo '{}' > "$w.settings" \
+    git -C "$CONVEYOR_MAIN" worktree add -q --detach "$w" && cardsettings "$w.settings" \
       && echo change > "$w/ce.txt" && git -C "$w" add ce.txt || exit 9
     if [ "$CE_STEP" = build ]; then r=$(CONVEYOR_CLAUDEAPPEND=1 session "$w" 'Build the issue.') || rc=$?
     elif [ "$CE_STEP" = fix ]; then r=$(session "$w" 'Fix the findings.' fix fix) || rc=$?
@@ -140,12 +140,70 @@ ce_run() { # <cli> <stub> <record file> <exit>
     || { echo "ce_run: no $CE_STEP reason for $c, or no comment on issue 7: ${rec:0:300}; $(head -c 300 "$STUB/comments" 2>/dev/null)" >&2; : > "$3"; return 1; }
   cat "$STUB/comments" >> "$3"
 }
+t_cliexitcompact() {
+  local CE_STEP=review w reason settings
+  local -x CLAUDE_CODE_AUTO_COMPACT_WINDOW=500000
+  ce_row claude reviewer
+  mkdir -p "$T/$CASE/table/bin" && ln -s "$STUB/claude.shared" "$T/$CASE/table/bin/claude" || fail "cannot link the shared Claude stub"
+  loop control compact claude cli || fail "cannot leave the limit to Claude"
+  ( ce_ensure claude || exit 1
+    exec {LOGFD}>&2
+    w=$CONVEYOR_CARDS/c1-7
+    git -C "$R" worktree add -q --detach "$w" || exit 1
+    review "$w" brief || exit 1
+    settings=$(awk '/^--settings$/ {getline; print}' "$STUB/launch")
+    [ "$(<"$STUB/window")" = unset ] && jq -e '(.env // {}) | has("CLAUDE_CODE_AUTO_COMPACT_WINDOW") | not' <<<"$settings" >/dev/null ||
+      { echo "Claude inherited a compact window with cli selected"; exit 1; }
+    hostset '.compact.claude = 50' "" || exit 1
+    reason=$(review "$w" brief) && exit 1
+    [[ $reason == *compact.claude* ]] || { echo "review lost the compact error: $reason"; exit 1; }
+    reason=$(CALLSEAT=$(seat reviewer) judgecall "$w" instructions brief) && exit 1
+    jq -e '.failed | contains("compact.claude")' <<<"$reason" >/dev/null || { echo "judge lost the compact error: $reason"; exit 1; }
+    reason=$(ASKSEAT=reviewer askmodel "$w" 60 low "" question) && exit 1
+    [[ $reason == *compact.claude* ]] || { echo "askmodel lost the compact error: $reason"; exit 1; }
+  ) || fail "Claude review, judge or short check mishandled compact.claude"
+}
+# Only ce_table sets the host limits and expected launch arguments.
+ce_compactrun() {
+  ce_run "$@" || return 1
+  [ "$4" = 0 ] || return 0
+  case $1 in
+    claude)
+      local settings
+      settings=$(awk '/^--settings$/ {getline; print}' "$STUB/launch")
+      if [ "$CE_STEP" = review ]; then
+        jq -e '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW == "350000"' <<<"$settings" >/dev/null
+      else
+        jq -e '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW == "350000" and .hooks.PreToolUse[0] and .env.CLAUDE_CODE_PROMPT_CACHE_TTL' "$settings" >/dev/null
+      fi ;;
+    codex)
+      [ "$(awk '/^model_auto_compact_token_limit=/ {print}' "$STUB/launch")" = "$expected" ] ;;
+    agy) [ "$(<"$STUB/override")" = "$expected" ] ;;
+  esac || { echo "ce_compactrun: $CE_STEP on $1 lost the host compact limit or other settings" >&2; : > "$3"; return 1; }
+}
 # ce_table <build|fix|review> <cli>: the table's row of <cli>, each exit path run on the step.
 ce_table() {
-  local e CE_STEP=$1
+  local e CE_STEP=$1 expected=unset
+  local -x AGY_CLI_AUTO_COMPACT_OVERRIDE=500000
   if [ "$1" != review ]; then ce_row "$2" model; else ce_row "$2" reviewer; fi
+  case $2 in
+    claude|codex)
+      loop control compact claude 350000 || fail "cannot set the Claude limit"
+      if [ "$2" = codex ]; then
+        case $1 in
+          build) expected=model_auto_compact_token_limit=240000 ;;
+          fix) expected=''; loop control compact codex cli || fail "cannot leave the limit to Codex" ;;
+          review) expected=model_auto_compact_token_limit=450000; loop control compact codex 450000 || fail "cannot set the Codex limit" ;;
+        esac
+      fi ;;
+    agy)
+      case $1 in
+        build) expected=600000; loop control compact antigravity "$expected" || fail "cannot set the agy limit" ;;
+        fix) loop control compact antigravity cli || fail "cannot leave the limit to agy" ;;
+      esac ;;
+  esac
   # cr_check fails a cell whose stub did not run; a step may run it more than once (OpenCode tries a failed build again).
-  e=$(cr_check ce_run "$T/$CASE/table" "$2" 2>&1) || fail "the $1 on $2: $(tr '\n' ' ' <<<"$e")"
+  e=$(cr_check ce_compactrun "$T/$CASE/table" "$2" 2>&1) || fail "the $1 on $2: $(tr '\n' ' ' <<<"$e")"
 }
 
 # Bug: a build session that ended on an exit path but success (a failure, the timeout, SIGTERM or a crash after its

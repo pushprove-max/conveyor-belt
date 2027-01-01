@@ -259,10 +259,12 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
       fi
       case $cli in
         claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
+          local settings
+          settings=$(cardcompact "$HOST" claude "${_box[@]:1}") || exit 1
+          _box=(--settings "$settings")
           cd "$wt" && proxyenv && cacheenv && acctrun "$d" && { [ "$_how" = debug ] || { REVIEW_BIN=$_rbin; reviewpath; }; } && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$_pm" \
             --tools "$_tools" "${_allow[@]}" "${_adddir[@]}" --setting-sources "" "${_box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${_restrict[@]}" ;;
-        codex) cd "$wt" && cxcardargs "" "$cx" </dev/null && codexsb "$_sb" sandbox </dev/null && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' \
-          -c "model_auto_compact_token_limit=$CODEXCOMPACT" - ;; # the builder's auto-compact cap (lib/control.sh), as a session runs many turns
+        codex) cd "$wt" && cxcardargs "" "$cx" </dev/null && codexsb "$_sb" sandbox </dev/null && exec timeout --kill-after=30 "$lim" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' - ;;
         opencode) REVIEW_TIMEOUT=$lim ocrun "$wt" "$model" "$effort" ro-shell ;;
         antigravity) REVIEW_TIMEOUT=$lim agyro "$wt" "$model" "$effort" "${_adddir[@]}" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
         *) echo "unsupported CLI ${cli:-none} for test action" >&2; exit 1 ;;

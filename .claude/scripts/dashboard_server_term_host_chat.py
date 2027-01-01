@@ -7,28 +7,30 @@ import threading
 from concurrent.futures import Future
 
 import dashboard_term_chat_box as _box
-from dashboard_term_state import _AGENTS, TERM_PANE_PS_ARGV
+from dashboard_term_state import _AGENTS, TERM_PANE_PS_ARGV, TERM_QUIET_PANE_SEC
 
 _OPENS_LOCK = threading.Lock()
 _OPENS = {}  # (session id, tail) -> the Future of the Chat open that runs now
 
 _PROMPT_NEED_SCR_PY = (
-    'import sys;p=sys.argv[1].split("\\t");m=sys.argv[2].split("\\t");'
+    'import sys,time;p=sys.argv[1].split("\\t");m=sys.argv[2].split("\\t");'
     'eff=(m[7] if len(m)>7 and m[7] else (m[3] if len(m)>3 else ""));'
     'kind=m[1] if len(m)>1 else "";'
     'st=p[0] if p else "";det=p[1] if len(p)>1 else "";cmd=p[4] if len(p)>4 else "";'
-    f'wk=st=="working" or (st not in ("idle","working","done","waiting") and kind in {tuple(_AGENTS)!r});'
+    f'start=not st and kind in {_AGENTS!r} and len(p)>3 and p[3].isdigit() and time.time()-int(p[3])>={TERM_QUIET_PANE_SEC};'
     'print("1" if (st=="waiting" and det=="permission") or '
-    '((len(p)<7 or not p[6]) and (eff=="codex" or (wk and (cmd=="codex" or cmd.startswith("codex-"))))) else "0")'
+    '((len(p)<7 or not p[6]) and (start or (st and eff=="codex") or '
+    '(st=="working" and (cmd=="codex" or cmd.startswith("codex-"))))) else "0")'
 )
 _PROMPT_PACK_PY = (
     'import json,sys,time;'
     'm=sys.argv[2].split("\\t");'
     'raw=sys.stdin.read();'
-    's="\\n".join([l.strip().encode("utf-8")[:500].decode("utf-8","ignore") '
-    'for l in raw.splitlines() if l.strip()][-12:]) if raw else None;'
-    'print(json.dumps({"pmeta":sys.argv[1],"screen":s,"now":time.time(),'
-    '"kind":m[1] if len(m)>1 else ""},separators=(",",":")))'
+    'cut=len(json.dumps(raw))>32000;'
+    's="\\n".join([l.encode("utf-8")[:500].decode("utf-8","ignore") '
+    'for l in raw.splitlines() if l.strip()][-12:]) if cut else raw or None;'
+    'print(json.dumps({"pmeta":sys.argv[1],"screen":s,"cut":cut,"now":time.time(),'
+    '"kind":m[1],"cli":m[7] or m[3]},separators=(",",":")))'
 )
 _CONSUME_GUARD_PY = (
     'import json,sys;'
@@ -48,10 +50,15 @@ def _unpack_prompt_info(prompt_raw, prompt_mod):
         raise refuse('invalid remote chat prompt response', 502, 'transcript-failed') from None
     if (not isinstance(pinfo, dict) or not isinstance(pinfo.get('pmeta'), str)
             or (pinfo.get('screen') is not None and not isinstance(pinfo.get('screen'), str))
+            or ('cli' in pinfo and not isinstance(pinfo['cli'], str))
+            or ('cut' in pinfo and not isinstance(pinfo['cut'], bool))
             or not isinstance(pinfo.get('kind'), str)
             or not isinstance(pinfo.get('now'), (int, float)) or isinstance(pinfo.get('now'), bool)):
         raise refuse('invalid remote chat prompt response', 502, 'transcript-failed')
-    return pinfo
+    meta = prompt_mod.parse_prompt_meta(pinfo['pmeta'])
+    if meta:
+        meta['screenCut'] = pinfo.get('cut')
+    return pinfo, meta
 
 
 def _remote_prompt_capture_snippet(q_sock, q_target, prompt_fmt):
@@ -62,7 +69,7 @@ def _remote_prompt_capture_snippet(q_sock, q_target, prompt_fmt):
         f'need_scr=$(python3 -IS -c {shlex.quote(_PROMPT_NEED_SCR_PY)} "$pmeta" "$meta") && '
         f'if [ "$need_scr" = 1 ]; then '
         f'case $pane_id in %?*) case ${{pane_id#%}} in *[!0-9]*) ;; *) '
-        f'scr=$("$t" -N -S {q_sock} capture-pane -p -J -S -40 -t "$pane_id" 2>/dev/null || true);; esac;; esac; fi'
+        f'scr=$("$t" -u -N -S {q_sock} capture-pane -p -J -t "$pane_id");; esac;; esac; fi'
     )
 
 
@@ -146,6 +153,14 @@ def _capture_chat(session_id, *, cursor=None, tail=False, before=None):
         raise refuse('invalid remote chat transcript response', 502, 'transcript-failed') from None
     if not isinstance(data, dict):
         raise refuse('invalid remote chat transcript response', 502, 'transcript-failed')
+    pinfo, pmeta = _unpack_prompt_info(prompt_raw, _prompt)
+    active_prompt = _prompt.resolve_active_prompt(
+        pmeta, {'cli': pinfo.get('cli') or data.get('source'), 'kind': pinfo['kind']},
+        screen=pinfo.get('screen'), now=pinfo['now'],
+    )
+    if (data.get('error') == 'not-found' and data.get('paneId') and active_prompt and 'marked' in active_prompt):
+        del data['error'], data['message']
+        data = _term_chat_norm._cap_chat_response(data, [])
     if 'error' in data:
         err = data.get('error')
         msg = str(data.get('message') or 'could not read remote chat transcript')
@@ -158,11 +173,6 @@ def _capture_chat(session_id, *, cursor=None, tail=False, before=None):
             raise refuse(msg, 400, 'chat-unsupported')
         raise refuse(msg, 400, 'bad-transcript')
     _term_chat_norm.remember_codex_running(session_id, data, opened=cursor is None and before is None)
-    pinfo = _unpack_prompt_info(prompt_raw, _prompt)
-    pmeta = _prompt.parse_prompt_meta(pinfo['pmeta'])
-    active_prompt = _prompt.resolve_active_prompt(
-        pmeta, {'cli': data.get('source'), 'kind': pinfo['kind']}, screen=pinfo.get('screen'), now=pinfo['now'],
-    )
     _io.attach_chat_prompt(session_id, data, active_prompt)
     return data
 
@@ -283,14 +293,13 @@ def _term_host_chat_ops(session_id):
         if not sep:
             raise _term_grants._term_refuse('invalid remote chat prompt response', 502, 'transcript-failed')
         meta = _io._parse_mutate_pane_meta(meta_raw)
-        pinfo = _unpack_prompt_info(prompt_raw, _prompt)
-        pmeta = _prompt.parse_prompt_meta(pinfo['pmeta'])
+        pinfo, pmeta = _unpack_prompt_info(prompt_raw, _prompt)
         return meta, pmeta, pinfo.get('screen'), pinfo['now']
 
     def _capture(target_pane):
         if not _io.TERM_PANE_ID_RE.fullmatch(target_pane):
             raise _term_grants._term_refuse('invalid remote chat target', 400, 'bad-body')
-        run = _host.term_tmux_host_run(target, remote_sock, ['capture-pane', '-p', '-J', '-t', target_pane])
+        run = _host.term_tmux_host_run(target, remote_sock, ['-u', 'capture-pane', '-p', '-J', '-t', target_pane])
         if run.returncode != 0:
             return None
         return run.stdout

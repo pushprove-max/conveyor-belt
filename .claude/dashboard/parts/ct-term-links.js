@@ -74,7 +74,7 @@
     for (const end of token.matchAll(boundaries)) {
       if (end[0].length > 1) continue;
       const value = token.slice(start, end.index).replace(/[.,:!?…]+$/, '');
-      const match = /^([^:]*\/[^/:]+\.[\p{L}\p{N}_-]+)(?::(\d+)(?:-\d+)?|#L(\d+))?(?=$|:|\((\d+),\d+\)$)/u.exec(value);
+      const match = /^([^:]*\/[^/:]+\.[\p{L}\p{N}_-]+)(?::(\d+)(?:-\d+)?|#L(\d+)(?:-L?\d+)?)?(?=$|:|\((\d+),\d+\)$)/u.exec(value);
       if (match) {
         const rawLine = match[2] || match[3] || match[4] || '';
         const parsedLine = rawLine ? parseInt(rawLine, 10) : 0;

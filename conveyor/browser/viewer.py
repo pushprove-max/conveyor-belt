@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import sys
 from typing import Any
 
 if __package__:
@@ -55,7 +56,46 @@ async def _safe_send(ws: _cdp.AsyncWebSocket, msg: dict[str, Any]) -> None:
         pass
 
 
-async def _emit_tabs(ws: _cdp.AsyncWebSocket, rec: Any, *, refresh_history: bool = False) -> None:
+async def _read_history(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any],
+                        cdp: Any, active: _cdp.TargetState) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 2
+    sid = active.session_id
+
+    def current() -> bool:
+        return (not ws.closed and rec.cdp is cdp and cdp.connected
+                and state.get('history_task') is asyncio.current_task()
+                and cdp.targets.get(cdp.active_target_id) is active and active.session_id == sid)
+
+    while current():
+        try:
+            history = await cdp.send('Page.getNavigationHistory', session_id=sid, timeout=deadline - loop.time())
+            index = history['currentIndex']
+            can_back = index > 0
+            can_forward = index + 1 < len(history['entries'])
+        except _COMMAND_ERRORS as exc:
+            remaining = deadline - loop.time()
+            if isinstance(exc, _cdp.CDPError) and str(exc) == 'Not attached to an active page' and remaining > 0:
+                await asyncio.sleep(min(0.1, remaining))
+                if loop.time() < deadline:
+                    continue
+            if current():
+                print(f'browserd: Cannot read navigation history: {exc}', file=sys.stderr, flush=True)
+            return
+        if current():
+            active.extra.update(canBack=can_back, canForward=can_forward)
+            await _emit_tabs(ws, rec)
+        return
+
+
+def _cancel_history(state: dict[str, Any]) -> None:
+    task = state.pop('history_task', None)
+    if task:
+        task.cancel()
+
+
+async def _emit_tabs(ws: _cdp.AsyncWebSocket, rec: Any, *, history_state: dict[str, Any] | None = None,
+                     navigated: str | None = None) -> None:
     if rec.cdp is None or not rec.cdp.connected:
         await _safe_send(ws, {'type': 'tabs', 'tabs': [], 'activeTargetId': None})
         return
@@ -63,18 +103,10 @@ async def _emit_tabs(ws: _cdp.AsyncWebSocket, rec: Any, *, refresh_history: bool
     active = cdp.targets.get(cdp.active_target_id)
     # URLs alone cannot distinguish a new visit from Back or Forward. Only
     # refresh on navigation or activation, never for frames or title updates.
-    if refresh_history and active and active.session_id:
-        try:
-            history = await cdp.send('Page.getNavigationHistory', session_id=active.session_id)
-            index = history['currentIndex']
-            active.extra['canBack'] = index > 0
-            active.extra['canForward'] = index + 1 < len(history['entries'])
-        except (_cdp.CDPError, OSError, TimeoutError) as exc:
-            active.extra.pop('canBack', None)
-            active.extra.pop('canForward', None)
-            await _safe_send(ws, {'type': 'error', 'message': f'Cannot read navigation history: {exc}'})
-        if rec.cdp is not cdp or active.target_id != cdp.active_target_id:
-            return
+    if history_state is not None:
+        _cancel_history(history_state)
+        if active and active.session_id:
+            history_state['history_task'] = asyncio.create_task(_read_history(ws, rec, history_state, cdp, active))
     pages = cdp.page_targets()
     tabs = [
         {
@@ -89,7 +121,8 @@ async def _emit_tabs(ws: _cdp.AsyncWebSocket, rec: Any, *, refresh_history: bool
         }
         for idx, p in enumerate(pages)
     ]
-    await _safe_send(ws, {'type': 'tabs', 'tabs': tabs, 'activeTargetId': rec.cdp.active_target_id})
+    await _safe_send(ws, {'type': 'tabs', 'tabs': tabs, 'activeTargetId': cdp.active_target_id,
+                          'navigatedTargetId': navigated})
 
 
 async def _emit_status(ws: _cdp.AsyncWebSocket, rec: Any, *, streaming: bool) -> None:
@@ -125,7 +158,7 @@ async def _start_stream(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]
     viewer = await rec.cdp.screencast.subscribe(ws.send_binary, with_meta=True)
     state['viewer'] = viewer
     await _emit_status(ws, rec, streaming=True)
-    await _emit_tabs(ws, rec, refresh_history=True)
+    await _emit_tabs(ws, rec, history_state=state)
     await _emit_downloads(ws, rec)
     return True
 
@@ -251,6 +284,7 @@ async def _handle_viewport(ws: _cdp.AsyncWebSocket, rec: Any, msg: dict[str, Any
 
 
 async def _stop_stream(rec: Any, state: dict[str, Any]) -> None:
+    _cancel_history(state)
     viewer = state.get('viewer')
     state['viewer'] = None
     if viewer is not None and rec.cdp is not None:
@@ -327,13 +361,24 @@ def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) 
                     pass
         if info.get('openerId') and info.get('targetId'):
             state['openers'][info['targetId']] = info['openerId']
-        await _emit_tabs(ws, rec, refresh_history=state['viewer'] is not None and _method == 'Target.targetDestroyed')
+        refresh = state['viewer'] is not None and _method == 'Target.targetDestroyed'
+        await _emit_tabs(ws, rec, history_state=state if refresh else None)
 
     async def _on_nav(_method: str, params: dict[str, Any], target_id: str | None) -> None:
         frame = params.get('frame') or {}
+        target = cdp.targets.get(target_id)
+        if not target or rec.cdp is not cdp:
+            return
+        if _method == 'Page.navigatedWithinDocument':
+            if params.get('frameId') != target.frame_id:
+                return
+            if params.get('url'):
+                target.url = params['url']
         if not frame.get('parentId'):
             viewing = state['viewer'] is not None
-            await _emit_tabs(ws, rec, refresh_history=viewing and target_id == cdp.active_target_id)
+            refresh = viewing and target_id == cdp.active_target_id
+            await _emit_tabs(ws, rec, history_state=state if refresh else None,
+                             navigated=None if frame.get('unreachableUrl') else target_id)
             # The daemon reports agent actions. A live viewer can also navigate by hand.
             if viewing:
                 return
@@ -627,7 +672,7 @@ async def _handle_nav(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any], 
     elif action == 'closeTab':
         await ctrl.close_tab(msg.get('targetId'))
         await _enable_file_chooser_on_active(rec, state)
-    await _emit_tabs(ws, rec, refresh_history=action in ('switchTab', 'newTab', 'closeTab'))
+    await _emit_tabs(ws, rec, history_state=state if action in ('switchTab', 'newTab', 'closeTab') else None)
 
 
 async def _handle_command(
@@ -863,10 +908,15 @@ async def handle_viewer_ws(
                 except (ValueError, UnicodeDecodeError):
                     continue
                 if isinstance(msg, dict):
+                    navigating = msg.get('type') == 'nav'
+                    target_id = rec.cdp.active_target_id if navigating and rec.cdp else None
                     try:
                         await _handle_command(client_ws, daemon, rec, state, msg)
                     except _COMMAND_ERRORS as exc:
-                        await _safe_send(client_ws, {'type': 'error', 'message': str(exc)})
+                        # The first navigation can start the browser and create its first tab.
+                        if navigating and target_id is None and rec.cdp:
+                            target_id = rec.cdp.active_target_id
+                        await _safe_send(client_ws, {'type': 'error', 'message': str(exc), 'targetId': target_id})
             elif op == _cdp.OP_BINARY and data:
                 viewer = state.get('viewer')
                 if viewer is not None and rec.cdp is not None:

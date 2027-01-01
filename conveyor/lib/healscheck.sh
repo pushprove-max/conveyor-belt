@@ -327,7 +327,7 @@ healscheckkill() { [ $# = 0 ] || { trap '' TERM; kill -TERM "$@" 2>/dev/null; wa
 # One call of a Self-heals step, as a background job: <step>'s CLI ({agent, model, effort}, healsmodel()) run in
 # <folder> on <base>.ask, after <delay> seconds, with the lock descriptor of the check or the fix (HCLOCK, HFLOCK)
 # closed, <seconds> at most, Claude on the account HCACCT names. It reads only: Claude with the tools Read, Grep and
-# Glob and no settings or MCP servers, Codex in its read-only sandbox, OpenCode as the review's read-only run (ocrun(),
+# Glob and no user or project settings or MCP servers, Codex in its read-only sandbox, OpenCode as the review's read-only run (ocrun(),
 # lib/review.sh), Antigravity with the shared read-only hook and sandbox. With write, it may change files in <folder>, and only
 # there: Claude with the tool Edit too, in permission mode acceptEdits; Codex in its workspace-write sandbox
 # without /tmp and $TMPDIR, which hold the run's other worktrees and
@@ -359,8 +359,10 @@ healsrun() { # <step> <folder> <base> <seconds> [<delay> [write [of]]]
     claude)
       command -v claude >/dev/null 2>&1 || { echo "conveyor: Self-heals step skipped: Claude Code is not installed" >&2; exit 1; }
       d=$(acctenv "${HCACCT:-}") || { echo "$d" >&2; exit 1; }
+      local settings
+      settings=$(cardcompact "$HOST" claude) || exit 1
       (cd "$2" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$4" claude -p --model "$model" --effort "$effort" \
-        --permission-mode "$pm" --tools "$tools" --setting-sources "" --strict-mcp-config --no-session-persistence --output-format json \
+        --permission-mode "$pm" --tools "$tools" --setting-sources "" --settings "$settings" --strict-mcp-config --no-session-persistence --output-format json \
         "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${restrict[@]}") < "$3.ask" & p=$! ;;
     codex) model=$(codexmodel "$model") || { echo "$model" >&2; exit 1; }
       (cd "$2" && cxcardargs "" "${CXACCT:-}" && exec timeout --kill-after=30 "$4" codex exec --json --skip-git-repo-check "${sb[@]}" "${CODEX_PX[@]}" \

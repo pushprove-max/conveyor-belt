@@ -78,8 +78,7 @@ EOF
   # 4. Over the limit when TERM arrives while agy runs: .in must be removed.
   rm -f "$STUB/prompt-copy" "$STUB/ready" "$STUB/term.err"
   mkfifo "$STUB/ready" || fail "ready fifo was not made"
-  # shellcheck disable=SC2034 # CODE and KEEP are read by lib/agy.sh
-  ( CODE=$SRC; . "$SRC/lib/agy.sh"; KEEP=(); clifallback() { :; }; cd "$w" && PATH=$STUB:$PATH STUB_READY=$STUB/ready STUB_SLEEP=20 agyexec 60 gem-1 '' < "$STUB/big.withnl" ) >/dev/null 2>"$STUB/term.err" &
+  ( fx_load 'KEEP=(); cd "$w" && PATH=$STUB:$PATH STUB_READY=$STUB/ready STUB_SLEEP=20 agyexec 60 gem-1 "" < "$STUB/big.withnl"' ) >/dev/null 2>"$STUB/term.err" &
   local pid=$!
   timeout "$(loadlimit 10)" bash -c 'read -r _ < "$1"' _ "$STUB/ready" \
     || { kill -KILL "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true; fail "stub did not reach ready state before TERM: $(cat "$STUB/term.err")"; }

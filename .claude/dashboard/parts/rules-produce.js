@@ -195,6 +195,8 @@
       ? `the Depends on: lines of #${n}, which Conveyor cannot read` : dep(n));
     ul.append(...folded('waiting', waitingCards(), (x) => cardRow('rules-wait', x,
       h('span', 'board-from', `waits on ${x.waitsFor.map(on(x)).join(', ')}`),
+      ...list(x.dependsOn).map((id) => button(`× ${id}`, 'btn-quiet', 'dep-remove',
+        `Remove ${id} from the cards ${x.card} depends on`, () => send('depends', [x.card, 'remove', id]))),
       ...(x.held ? [h('span', 'board-from', 'also held')] : []),
       ...(x.rule ? [fromText(`also skipped: ${why(x.rule)}`)] : []))));
     return ul;

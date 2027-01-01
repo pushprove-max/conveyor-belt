@@ -314,6 +314,15 @@
       closeMenu(ctx, false);
       if (typeof actions.openHandoff === 'function') actions.openHandoff(targetId, opener);
     });
+    const clearBtn = buildMenuItem('Clear context…');
+    clearBtn.id = 'pane-menu-clear';
+    clearBtn.dataset.sessionId = targetId;
+    clearBtn.disabled = !window.DASH_TERM_UI.canClearSession(state, targetSession, state.tabs.get(targetId));
+    clearBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      closeMenu(ctx, true);
+      actions.openClearModal(targetId);
+    });
     const replaceBtn = buildMenuItem('Replace session…');
     replaceBtn.id = 'pane-menu-replace';
     replaceBtn.addEventListener('click', (ev) => {
@@ -330,7 +339,7 @@
       closeMenu(ctx, false);
       removeFromSplit(ctx, targetId);
     });
-    menu.append(renameBtn, handoffBtn, replaceBtn, removeBtn);
+    menu.append(renameBtn, handoffBtn, clearBtn, replaceBtn, removeBtn);
   }
 
   function closeMenu(ctx, restoreFocus) {

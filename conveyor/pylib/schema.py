@@ -414,6 +414,8 @@ class SplitSlice(Shape):
     doneWhen: Strs
     title: str
     files: Strs = ABSENT
+    landsAfter: list[float] = ABSENT
+    contract: str = ABSENT
 
 class SplitFirst(Shape):
     """The first invalid answer before the split judge was asked once more (splitask(), lib/slices.sh)."""
@@ -738,7 +740,7 @@ class CardRecord(Shape):
     stop: Literal["go", "max-reviews", "rebased", "test-fix", "lint-fix", "land", "repeat", "new-p2"] | None = ABSENT
     flaky: Flaky | None = ABSENT
     testsSkipped: Literal["owner", "Foreman"] = ABSENT  # pushed: who pushed it with Push anyway (pushone())
-    waitFor: Literal["release", "turn", "cap"] | None = ABSENT
+    waitFor: Literal["release", "turn", "part", "cap"] | None = ABSENT
     healsFix: bool = ABSENT
     log: AStr = ABSENT
     brokeMain: str | None = ABSENT
@@ -803,7 +805,7 @@ def card_rules(r):
         step != "fit" or (result in ("ok", "failed") and g("fitKind") in FITS and g("kind") is None and conform(float, g("sec")) and g("sec") >= 0),
         g("fitKind") is None or step == "fit",
         g("port") is None or step == "rebase",
-        g("waitFor") is None or (step == "start" and ((of == "land" and g("waitFor") in ("release", "turn")) or g("waitFor") == "cap")),
+        g("waitFor") is None or (step == "start" and ((of == "land" and g("waitFor") in ("release", "turn", "part")) or g("waitFor") == "cap")),
         "healsFix" not in r or g("waitFor") == "turn",
         # A split part shut as done on main lands with done "main", no commit and no product.
         "passedOn" not in r or (step == "landed" and g("done") is None),

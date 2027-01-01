@@ -101,6 +101,7 @@ t_researchexec() {
 
   # 1. Claude: prepare settings, hooks, env, and exec from inside the research worktree.
   out=$(loop lane research create 2>&1) || fail "claude create failed: $out"
+  research_compact_project
   # A start must not leave settings that break the next start.
   local start
   for start in 1 2; do
@@ -119,6 +120,7 @@ t_researchexec() {
      and (.hooks.PostToolUse | length == 1) and (.hooks.PostToolUseFailure | length == 1)' \
     "$w/.claude/settings.local.json" >/dev/null || fail "claude settings missing guard hooks/env"
   [ ! -w "$w/a.txt" ] || fail "claude exec left tracked file writable"
+  research_compact_create
 
   # 2. Codex: guard hook passed directly via -c hooks.PreToolUse, research env set, home/project MCP enabled.
   printf '%s\n' '[mcp_servers.mail]' 'command="mail"' > "$CODEX_HOME/config.toml"
@@ -129,7 +131,7 @@ t_researchexec() {
     || fail "codex exec failed: $(cat "$STUB/exec-codex.out")"
   rec=$STUB/exec-codex.json
   jq -e --arg w "$(cd "$w" && pwd -P)" \
-    '.cwd == $w and .env.CONVEYOR_CODEX_RESEARCH_GUARD == "1"
+    '.cwd == $w and .env.CONVEYOR_CODEX_RESEARCH_GUARD == "1" and (.args | index("model_auto_compact_token_limit=240000"))
      and (.args | index("--sandbox") != null and index("danger-full-access") != null)
      and (.args | index("--enable") != null and index("hooks") != null)
      and (.args | index("--dangerously-bypass-hook-trust") != null)
@@ -180,7 +182,7 @@ t_researchexec() {
   rec=$STUB/exec-agy.json
   [ -f "$ld/antigravity-unmetered" ] || fail "Antigravity research launch would show zero lane spend"
   researchexec_check_scratch
-  jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .args == ["--model", "gem-1", "--effort", "high", "--mode", "auto"]' "$rec" >/dev/null \
+  jq -e --arg w "$(cd "$w" && pwd -P)" '.cwd == $w and .env.AGY_CLI_AUTO_COMPACT_OVERRIDE == "600000" and .args == ["--model", "gem-1", "--effort", "high", "--mode", "auto"]' "$rec" >/dev/null \
     || fail "antigravity exec wrong cwd or argv: $(cat "$rec")"
   researchexec_check_yolo
   [ ! -e "$w/.agents/mcp_config.json" ] || fail "antigravity exec wrote MCP settings"

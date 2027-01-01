@@ -42,6 +42,7 @@ class Interactive(Base):
 
     def install(self):
         self.interactive_engine()
+        self.host({})
         os.environ.update(CONVEYOR_CODEX_CMD=self.t + "/missing",
                           CODEX_HOME=self.t + "/.codex", CONVEYOR_AGY_HOOKS=self.t + "/agy.json",
                           CLAUDE_PLUGIN_ROOT=str(Path(common.FHERE).parents[1]), CONVEYOR_TEST_SHM=self.t,

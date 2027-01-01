@@ -341,6 +341,7 @@ test('late prompt reply after replacement prompt leaves newer prompt visible and
     }
     if (String(url).includes('/chat?')) {
       chatFetches += 1;
+      if (!prompt) return new Response('transcript not found', { status: 404 });
       return jsonResp({ source: 'claude', sessionId: 'ct-r', paneId: '%1', cursor: `c${chatFetches}`, reset: false, events: [], prompt });
     }
     if (String(url).endsWith('/chat/reply') && opts?.method === 'POST') {
@@ -396,6 +397,29 @@ test('late prompt reply after replacement prompt leaves newer prompt visible and
     // Subsequent poll returning the same p3:3 keeps the error hidden.
     await cycleChat(page);
     assert.equal(dock.querySelector('.chat-prompt-err').hidden, true);
+
+    // A failed arrow move silences menu detection, then changes the revision of the same question.
+    const menu = { id: 'menu:folder', rev: 4, cli: 'claude', kind: 'question', quietMs: 3000,
+      body: 'Open folder?', choices: [{ id: '1', label: 'Exit' }, { id: '2', label: 'Open' }] };
+    prompt = menu;
+    await cycleChat(page);
+    dock.querySelectorAll('.chat-prompt-opt-hit')[1].click();
+    dock.querySelector('.chat-prompt-submit').click();
+    await settle();
+    deferreds.at(-1).resolve(new Response('Mark did not move', { status: 409 }));
+    await settle();
+    for (const next of [null, { ...menu, rev: 5 }]) {
+      prompt = next;
+      await cycleChat(page);
+      assert.equal(dock.hidden, false);
+      assert.match(dock.querySelector('.chat-prompt-err').textContent, /Mark did not move/);
+      assert.match(dock.textContent, /Answer in Terminal/);
+    }
+    const afterQuiet = page.w.performance.now() + menu.quietMs;
+    page.w.performance.now = () => afterQuiet;
+    prompt = null;
+    await cycleChat(page);
+    assert.equal(dock.hidden, true, 'a later poll must clear the failed card after an answer in Terminal');
   } finally {
     page.close();
   }

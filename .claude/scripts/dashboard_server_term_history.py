@@ -874,7 +874,7 @@ def handle_history_resume(handler, path):
             _project_checkout.take_trust_back(os.path.realpath(main_real or launch_cwd))
         mode_args = mode_mod.cli_mode_args(cli, perm_mode)
         resume_argv = _cli_resume_argv(cli, native_sid, mode_args, model_args=model_args)
-        cmd = shlex.join([*env_args, *resume_argv])
+        cmd = shlex.join([*env_args, *_term_lane.term_cli_command(cli, resume_argv)])
         if eff_lane == 'lane-fast' and conveyor_sh is not None:
             check = shlex.join([*env_args, *_term_lane._term_foreman.term_board_env(cli),
                                 'bash', conveyor_sh, 'lane', 'fast', 'check', '--cli', cli])

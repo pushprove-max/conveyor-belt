@@ -23,7 +23,8 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt> 
   # Record the model askmodel() chose so callers that log usage do not repeat this rule.
   printf '%s\n' "$model" > "$d/model"
   case $agent in
-    claude) acct=$(acctenv "$(ctlacct "$4")") || { echo "$acct"; return 1; }; claudebare "$d" || { echo "no settings file for the call"; return 1; } # CLAUDE_ARGS (lib/control.sh)
+    claude) acct=$(acctenv "$(ctlacct "$4")") || { echo "$acct"; return 1; }
+      claudebare "$d" 2> "$d/err" || { cat "$d/err"; return 1; } # CLAUDE_ARGS (lib/control.sh)
       [ -z "${6:-}" ] || [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || { js=(--json-schema "$6"); so=true; }
       (cd "$d" && proxyenv && cacheenv && acctrun "$acct" bare && exec timeout --kill-after=10 "$2" claude -p --model "$model" --effort "$3" "${CLAUDE_ARGS[@]}" \
         --no-session-persistence --output-format json "${js[@]}" <<<"$p" > "$d/raw" 2> "$d/err" 8>&- 9>&-); rc=$? ;;

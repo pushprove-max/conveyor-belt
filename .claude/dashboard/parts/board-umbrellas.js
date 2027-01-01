@@ -87,6 +87,9 @@
             li.append(T.fill(h('span', 'board-part-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined'));
           }
           li.append(partChip(p));
+          if (p.card?.dependsOn?.length && (p.col === 'held' || p.col === 'queue')) {
+            SHARED.depList(li, { ...p.card, issue: p.ref });
+          }
           const b = drawerButton(p);
           if (b) li.append(b);
           return li;

@@ -354,7 +354,7 @@
         const end = start + m.text.length;
         if (start > last) node.append(text.slice(last, start));
         const href = fileHref(opts.sessionId, m.filePath, m.line);
-        const mkind = mediaKindForPath(m.filePath);
+        const mkind = mediaKindForPath(m.filePath, m.line);
         if (mkind === 'image' && shouldSkipImage(m.filePath, opts)) {
           last = end;
           continue;
@@ -425,7 +425,7 @@
           node.append(planCard(doc, plan));
         } else if (fm) {
           const href = fileHref(opts.sessionId, fm.filePath, fm.line);
-          const mkind = mediaKindForPath(fm.filePath);
+          const mkind = mediaKindForPath(fm.filePath, fm.line);
           if (href && mkind === 'image' && opts.inlineImages !== false) {
             if (shouldSkipImage(fm.filePath, opts)) {
               node.append(makeSafeLink(doc, href, h(doc, 'code', 'chat-inline-code', codeText), true));

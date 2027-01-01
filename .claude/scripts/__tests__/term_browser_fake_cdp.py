@@ -362,6 +362,7 @@ def verify_viewer_cdp_hooks(test, cb_cdp, cb_slots, cb_viewer):
             self._event_hooks = {}
             self.calls = []
             self.fail_clear = False
+            self.history_refusals = 0
 
         def on_event(self, m, cb):
             self._event_hooks.setdefault(m, []).append(cb)
@@ -381,12 +382,15 @@ def verify_viewer_cdp_hooks(test, cb_cdp, cb_slots, cb_viewer):
             st = self.targets[key]
             return st, st.session_id
 
-        async def send(self, method, params=None, session_id=None):
+        async def send(self, method, params=None, session_id=None, timeout=None):
             self.calls.append((method, params, session_id))
             if self.fail_clear and method == 'Network.clearBrowserCookies':
                 raise cb_cdp.CDPError('cookies locked')
             if method == 'Page.getNavigationHistory':
-                return {'currentIndex': 0, 'entries': [{'id': 1}]}
+                if self.history_refusals:
+                    self.history_refusals -= 1
+                    raise cb_cdp.CDPError('Not attached to an active page')
+                return {'currentIndex': 1, 'entries': [{'id': 1}, {'id': 2}]}
             if method == 'Runtime.evaluate':
                 return {'result': {'value': 'copied text'}}
             return {}
@@ -457,6 +461,25 @@ def verify_viewer_cdp_hooks(test, cb_cdp, cb_slots, cb_viewer):
         cb_viewer.notify_viewers(rec, {'type': 'agentAction', 'action': 'click', 'x': 120, 'y': 240})
         test.assertEqual(seen, [{'type': 'agentAction', 'action': 'click', 'x': 120, 'y': 240}])
         rec.viewer_listeners.discard(seen.append)
+
+        # A page swap must publish the address before history recovers, without a browser error.
+        ws.sent.clear()
+        state['viewer'] = object()
+        page = rec.cdp.targets['t1']
+        page.url = 'https://example.com/next'
+        page.extra['canForward'] = True
+        rec.cdp.history_refusals = 2
+        for cb in rec.cdp._event_hooks['Page.frameNavigated']:
+            cb('Page.frameNavigated', {'frame': {'url': page.url}}, 't1')
+        await asyncio.gather(*state['tasks'])
+        test.assertEqual(ws.sent[0]['tabs'][0]['url'], page.url)
+        test.assertTrue(ws.sent[0]['tabs'][0]['canForward'])
+        await state['history_task']
+        test.assertEqual([m['type'] for m in ws.sent], ['tabs', 'tabs'])
+        updated = ws.sent[-1]['tabs'][0]
+        test.assertTrue(updated['canBack'])
+        test.assertFalse(updated['canForward'])
+        state['viewer'] = None
 
         # E16: _detach_cdp_hooks removes every registered CDP hook.
         cb_viewer._detach_cdp_hooks(state)
@@ -794,6 +817,9 @@ async def verify_viewer_stale_tab_move(
         jpeg = base64.b64encode(b'\xff\xd8\xff\xe0T2').decode('ascii')
         await fakes[0].emit('Page.screencastFrame', {'sessionId': 7, 'data': jpeg}, 'S-T2')
         op, frame = await asyncio.wait_for(ws.recv(), timeout=5.0)
+        if op == cdp_mod.OP_TEXT:  # The switch's history update can arrive after the clipboard reply.
+            test.assertEqual(json.loads(frame)['type'], 'tabs')
+            op, frame = await asyncio.wait_for(ws.recv(), timeout=5.0)
         test.assertEqual(op, cdp_mod.OP_BINARY)
         shown = json.loads(frame[4:4 + int.from_bytes(frame[:4], 'big')])['targetId']
         await _send(type='mouse', event='move', x=12, y=5, targetId=shown)

@@ -12,8 +12,10 @@ planexec() {
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
   case $1 in
     claude) a=$(planacct) && a=${a%%$'\n'*} && d=$(acctenv "$a") || { echo "${d:-$a}" >&2; exit 1; }; claudedyn
+      local settings
+      settings=$(cardcompact "$HOST" claude) || exit 1
       cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$PLANLIMIT" claude -p --model "$2" --effort "$3" --permission-mode default \
-        --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${partial[@]}" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${CLAUDE_RESTRICT[@]}" ;;
+        --tools Read,Grep,Glob --setting-sources "" --settings "$settings" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${partial[@]}" "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${CLAUDE_RESTRICT[@]}" ;;
     codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
       cd "$4" && cxcardargs "" "${CXACCT:-}" && codexsb read-only || exit 1
       args=(--json --skip-git-repo-check "${CODEX_SB[@]}")

@@ -21,6 +21,7 @@
   // Matches vendored addon-web-links.js default regex with file: added so plain-text file:// URLs
   // (including inside Markdown parentheses) route through openSafeLink().
   const LINK_URL_REGEX = /(https?|HTTPS?|file|FILE):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/;
+  const TERM_FILE_MAX_LINE = 10_000_000;
   const TOUCH_SCROLL_MAX_STEPS = 10;
   const PLAN_LINK_RE = /^\/\?repo=([^&#\s]+)&plan=([0-9a-f]{12})#plan\/(?:brief|decisions|draft|file)$/;
   const REPO_RE = /^[A-Za-z0-9._-]+$/; // a record's repo, as REPO in dashboard_server_base.py: the plan routes refuse any other
@@ -84,13 +85,16 @@
     let filePath;
     try { filePath = decodeURIComponent(parsed.pathname); } catch { return null; }
     if (!filePath.startsWith('/') || hasControlChar(filePath)) return null;
-    return terminalFileUrl(sessionId, filePath);
+    const anchor = /^#L([1-9]\d*)(?:-L?([1-9]\d*))?$/.exec(parsed.hash);
+    const line = anchor && (!anchor[2] || Number(anchor[2]) <= TERM_FILE_MAX_LINE) ? Number(anchor[1]) : null;
+    return terminalFileUrl(sessionId, filePath, line);
   }
 
   function terminalFileUrl(sessionId, filePath, line) {
     if (!sessionId) return null;
     const base = `/api/terms/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(filePath)}`;
-    return Number.isInteger(line) && line > 0 ? `${base}&line=${line}#L${line}` : base;
+    if (!Number.isInteger(line) || line < 1 || line > TERM_FILE_MAX_LINE) return base;
+    return `${base}&line=${line}#L${line}`;
   }
 
   function safeLinkUrl(raw, state) {

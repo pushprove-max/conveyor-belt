@@ -281,7 +281,12 @@ def filingstates(rows, at):
     """filingnow()'s issues, in its order, each with why it holds its dependents (depstate()): FILING, FILEDREAD or
     FILEDWAIT. Bug: an issue whose filed line came after the read began was said to be filing still; a filed line with
     no follow-ups (wontclose() asked-only) held dependents for a fresh issue list."""
-    s = list(landstate(rows))
+    return landed_filing(rows, at)[1]
+
+
+def landed_filing(rows, at):
+    """Compute the landed issues and filing waits from one pass over the card history."""
+    s = landstate(rows)
     d = landedof(s)
     out = {}
     for o in s:
@@ -295,7 +300,7 @@ def filingstates(rows, at):
                     out[o["n"]] = FILEDREAD
             elif any(x not in d for x in fu):
                 out[o["n"]] = FILEDWAIT
-    return out
+    return d, out
 
 
 ISSUESREADAT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z")
@@ -378,6 +383,8 @@ def tcentry(x, d):
          "cardKind": cardkind(x, d["fu"]), "priority": "P3" if lv == len(d["prio"]) else f"P{min(lv, 3)}", "created": x.get("time"), "held": x.get("held") is True,
          "file": x["file"] if isinstance(x.get("file"), str) else None, "pins": pins(x, d["iss"]),
          "waitsFor": unique(depwaits(x.get("body"), d) + own + pw + ([x.get("parent")] if pu else [])), "rule": tcrule(x, lb, d)}
+    if isinstance(o["kind"], str) and PART.fullmatch(o["kind"]) and (deps := carddeps(x.get("body"))):
+        o["dependsOn"] = deps
     m = FROMLINE.search(text(alt(x.get("body"), "")))
     if m:
         o["from"] = m.group(1)

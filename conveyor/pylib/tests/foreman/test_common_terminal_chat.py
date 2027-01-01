@@ -14,6 +14,7 @@ from pylib.tests.foreman.common_fixture import Base
 class TerminalChat(Base):
     def setUp(self):
         super().setUp()
+        self.host({})
         os.environ.update(
             CLAUDE_CONFIG_DIR=self.t,
             XDG_STATE_HOME=self.t,
@@ -33,7 +34,7 @@ class TerminalChat(Base):
             return real_shell(argv, merge) if argv[0] == "python3" else (0, "")
 
         for patch in (
-            mock.patch.dict(terminal.DRIVERS, {"codex": lambda path: (self.driver, self.reader)}),
+            mock.patch.dict(terminal.DRIVERS, {"codex": lambda path, tokens: (self.driver, self.reader)}),
             mock.patch.object(start, "board_open", return_value="Board unavailable"),
             mock.patch.object(context, "_sh", side_effect=local),
             mock.patch.object(context, "ask", return_value=(0, "")),

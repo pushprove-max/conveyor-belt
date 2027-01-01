@@ -87,7 +87,7 @@ CARDENDS='def cardendsof($l): [$l[] | select(.step | IN("landed", "closed", "blo
 # The cards testpick() gives back with no one asked (TCRETRY below, its reason), one a line: each card of an entry of
 # <the record's cards json> blocked the first time (its entry has no card given back, but those blocked waiting on a
 # shut sibling, depBlocks), not stopped for the owner's yes nor waiting on the owner (ASKSOWNER, NEEDSOWNER), nor on a
-# sibling (waitsOn), nor stopped at a dollar limit (USDSTOPAT, usdstop()'s reason, lib/records.sh: a retry would
+# sibling (waitsOn or a landing dependency), nor stopped at a dollar limit (USDSTOPAT, usdstop()'s reason, lib/records.sh: a retry would
 # start a new card budget, #2935), nor stopped by a shut that has not written its closed line yet (OWNSHUT, ENGSHUT);
 # with <keep> a json list, only a card whose entry's id or card it names.
 # The pick's commit treats each card named here as given back. Leave out cards whose process is still ending
@@ -97,7 +97,7 @@ tcfirst() { # <the record's cards json> <the card lines read, one a line> <keep:
   local f e c candidates lines br k
   f=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" --arg asks "$ASKSOWNER" --arg need "$NEEDSOWNER" --arg usd "$USDSTOPAT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson keep "$3" "$CARDENDS$DWUNMETJQ"'input | fromjson as $r | [inputs | fromjson? | objects] as $all | cardendsof($all) as $end
     | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | select($keep == null or ([.id, .card] | any(IN($keep[])))) | .card as $c | $end[$c]
-    | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) or startswith($own) or startswith($eng) or (sub("^[a-z-]+: "; "") | startswith($asks) or startswith($need) or startswith($usd)) | not))
+    | select(. != null and .step == "blocked" and .waitsOn == null and .class != "landing dependency" and ((.reason // "") | startswith($yes) or startswith($lintyes) or startswith($own) or startswith($eng) or (sub("^[a-z-]+: "; "") | startswith($asks) or startswith($need) or startswith($usd)) | not))
     | ([$all[] | select(.card == $c and .step == "fix" and (.doneWhen.failed | type) == "array")] | last // null) as $dw
     | select((dwunmetids(.reason; $dw) | length) == 0) | .card') || return 1
   [ -n "$f" ] || return 0
@@ -352,6 +352,68 @@ partlabels() { # <issue | card id> [<the issue's json>]
     && j=$(gh_run --timeout 20 issue view "$n" --json labels 2>/dev/null) && jq -ce --arg n "$n" '{($n): {labels}} | select(.[$n].labels | arrays)' <<<"$j" 2>/dev/null \
     || echo '{}'
 }
+# A retry can replace the card of an entry. Read its current card, including archived lines.
+partlandstate() { # <entry id or #issue>
+  local dep=$1 lines cur rec off main
+  if [[ $dep == \#* ]]; then
+    lines=$({ endedrecs && echo && stdb ask issue cards "${dep#\#}"; } | jq -c --argjson n "${dep#\#}" 'select(.issue == $n)') || return 1
+  else
+    rec=$(jq -ce '.cards | arrays' "$TACARDS") && cur=$(tcentry "$dep" "$rec" | jq -er 'if . == null then "missing" else .card // "wait" end') || return 1
+    case $cur in missing|wait) echo "$cur"; return ;; esac
+    lines=$(cardall "$cur") || return 1
+  fi
+  main=$(git rev-parse --verify "refs/heads/$BRANCH^{commit}") &&
+    off=$(jq -r 'select(.step == "landed") | .sha | strings' <<<"$lines" | offmain "$main") || return 1
+  jq -ser --arg off "$off" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$TALANDED"'
+    if talanded(.; $off) != {} then "done"
+      elif any(.[]; .step | IN("blocked","closed","shut","landed")) then "ended"
+      else "wait" end' <<<"$lines"
+}
+
+# After review, before writing .ready or claiming files. Resume through the ordinary fit and Test step.
+partlandwait() { # <card> <issue> <worktree> <issue json>
+  local deps dep state at='' why='' pending
+  deps=$(ownbodied "[$4]" | jq -r --arg id "$CARDIDRE" --arg c "$1" --arg n "$2" "$BODYLINES$SLICENOTE"'
+    .[0] | bodylines | select(any(.[]; slicenote | .i != null))
+    | .[] | select(test("^\\s*Lands after:"; "i")) | . as $line | ltrimstr("Lands after: ")
+    | if . != $line and (if $n == "0" then test($id) and endswith("-0") and . != $c
+        else test("^#[1-9][0-9]{0,8}$") and . != "#" + $n end)
+      then . else error("invalid line: " + $line) end' 2>&1) ||
+    { block "$1" "$2" "$3" "could not read Lands after: $deps"; return 1; }
+  while [ -n "$deps" ]; do
+    pending=''
+    while read -r dep; do
+      state=$(partlandstate "$dep") || { why="could not read the landing of $dep"; break 2; }
+      case $state in
+        done) continue ;;
+        ended) why="$dep ended without landing. Retry it before this part."; break 2 ;;
+        missing) why="Lands after: $dep names a missing part"; break 2 ;;
+        wait) pending+=${pending:+$'\n'}$dep ;;
+      esac
+    done <<<"$deps"
+    deps=$pending
+    [ -n "$deps" ] || break
+    dep=${deps%%$'\n'*}
+    if [ -z "$at" ]; then
+      at=$(clock)
+      record "$1" "$2" start ok '{"of":"land","waitFor":"part"}' && : > "$3.idle" && capmark "$1" part ||
+        { why="could not mark the wait for $dep"; break; }
+    fi
+    pushgatelive "$3" "Waiting for $dep to land" land "$at" || { why="could not show the wait for $dep"; break; }
+    sleep "$LIVE"
+  done
+  if [ -n "$at" ]; then
+    rm -f "$3.live" "$3.idle" "$3.nocap"
+    [ -n "$why" ] || caphold "$1" "$2" "$3" land "waited for another part" || why="could not get a slot after the landing wait"
+  fi
+  [ -z "$why" ] || { BLOCKCLASS='landing dependency' block "$1" "$2" "$3" "$why"; return 1; }
+}
+
+# Shared by both filing modes and by a retry that must restore a missing entry.
+PARTTERMS='def terms($s; $ids):
+  (if $s.contract == null then "" else "\n\nContract: " + $s.contract end)
+  + ([$s.landsAfter[]? | "Lands after: \($ids[. - 1])"] | if . == [] then "" else "\n\n" + join("\n") end);'
+
 # Under the lock (retry()): split part <card>, given back (its lines in the retried file) and with no entry in TACARDS
 # (a shut of the part once given back takes its entry off: testcardact(), lib/testcardact.sh), gets its entry back
 # (#1914). The entry is made from its slice of the last split line, of the ended list, the card records or the retried
@@ -392,7 +454,8 @@ partrestore() { # <card>
   jq -e --arg e "$e" '(.issue | type) == "number" and .issue > 0 and (.card | type) == "string" and (.split.cards as $c | ($c | type) == "array" and all($c[]; type == "string")
       and (.split.slices | type) == "array" and (.split.slices | length) == ($c | length)
       and (.split.slices[$c | index($e)] | (.title | type) == "string" and (.doneWhen | type) == "array" and .doneWhen != [] and all(.doneWhen[]; type == "string")
-        and ((.dependsOn // []) | type) == "array" and all((.dependsOn // [])[]; type == "number" and . >= 1 and . <= ($c | length))))
+        and (.contract == null or (.contract | type == "string" and (test("[[:cntrl:]]") | not)))
+        and all(.dependsOn, .landsAfter; . == null or (type == "array" and all(.[]; type == "number" and . == floor and . >= 1 and . <= ($c | index($e)))))))
       and ((.split | has("labels") | not) or ((.split.labels | type) == "object" and all(.split.labels[]; type == "array" and all(.[]; type == "string"))))' <<<"$s" >/dev/null 2>&1 \
     || { echo "conveyor: card $1 has no entry to give back, and the split line that names it is not of the shape a split part's entry is made from: ${s:0:300}; nothing changed" >&2; return 2; }
   n=$(jq -r .issue <<<"$s")
@@ -423,6 +486,7 @@ partrestore() { # <card>
       | $sp.split.cards as $ids | ($ids | index($e)) as $i | $sp.split.slices[$i] as $s | $sp.issue as $n
       | {cards: ($r + [{file: null, title: ($s.title | .[0:200]), body: ("Follow-up of #\($n): slice \($i + 1) of \($ids | length). Conveyor card \($sp.card) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands, is already done on main or has its current card shut by you (a slice cut from a grown slice must land)."
           + ([$s.covers // [] | .[]? | numbers | "- D\(.)"] | if . == [] then "" else "\n\n## The Done-when items of #\($n) this slice covers\n" + join("\n") end)
+          + ('"$PARTTERMS"'terms($s; $ids))
           + (($s.dependsOn // []) | if . == [] then "" else "\n\n" + (map("Depends on: \($ids[. - 1])") | join("\n")) end)
           + (if $am == null then "" else "\n\n" + partnote($am.time; $am.card) end)
           + "\n\n## Done when\n" + (($am.amend.new // $s.doneWhen) | map("- " + .) | join("\n"))),
@@ -522,8 +586,37 @@ tcfixed() { # <card> [lines]
 tcentry() { # <card> <cards json>
   jq -c --arg c "$1" 'first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null' <<<"$2"
 }
+# partamendon holds the picker's lock and has checked that this entry is still queued.
+partdepends() { # <entry> add|remove <card>...
+  local id=$1 how=$2 new
+  shift 2
+  new=$(jq -ce --arg id "$id" --arg how "$how" "$DEPS"'
+    . as $r | $ARGS.positional | unique as $ids
+    | first($r[] | select(.id == $id)) as $part
+    | ($part.body | split("\n")) as $lines
+    | ($part | cardbaddeps) as $bad
+    | ($part | carddeps) as $old
+    | if $bad != [] then error("cannot edit line: " + $bad[0])
+      elif $how == "remove" then
+        if $ids - $old != [] then error("no Depends on: line for " + ($ids - $old | join(", ")))
+        else [$lines[] | select(any({body: .} | carddeps[]; IN($ids[])) | not)] end
+      else
+        ([$r[] | select(.label == $part.label) | .id]) as $parts
+        | if $ids - $parts[:($parts | index($id))] != [] then error("add only earlier parts of this split")
+          else ($lines | index("## Done when")) as $i
+          | if $i == null then error("missing ## Done when")
+            elif $ids - $old == [] then $lines
+            else $lines[:$i] + [$ids - $old | .[] | "Depends on: " + .] + [""] + $lines[$i:] end end
+      end | join("\n") as $body
+    | {cards: ($r | map(if .id == $id then .body = $body else . end))}' --args "$@" <<<"$rec") || return 2
+  taput "$TACARDS" "$new" || { echo "conveyor: cannot write the dependencies of $id" >&2; return 1; }
+  stdb sync "$TACARDS" || { echo "conveyor: cannot sync the dependencies of $id" >&2; return 1; }
+  wakeloop
+  echo "conveyor: updated the dependencies of $id"
+}
+
 partamend() { # <card id> <file>
-  local items why lock rc=0
+  local items why
   check || return 1
   [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || { echo "conveyor: $1 is no card of a split part (a card with no GitHub issue); nothing changed" >&2; return 2; }
   items=$(jq -Rsc '[split("\n") | to_entries[] | select(.value | test("^\\s*$") | not)] as $l
@@ -534,14 +627,18 @@ partamend() { # <card id> <file>
       else {items: ($l | map(.value[2:] | sub("\\s+$"; "")))} end' "$2" 2>/dev/null) \
     || { echo "conveyor: the Done-when file $2 could not be read; nothing changed" >&2; return 2; }
   why=$(jq -r '.why // empty' <<<"$items"); [ -z "$why" ] || { echo "conveyor: the Done-when file $2 $why; nothing changed" >&2; return 2; }
+  partedit "$1" "$(jq -c .items <<<"$items")"
+}
+partedit() {
+  local lock rc=0
   mkdir -p "$TESTACTS" 2>/dev/null
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing changed" >&2; return 1; }
-  partamendon "$1" "$(jq -c .items <<<"$items")" || rc=$?
+  partamendon "$@" || rc=$?
   exec {lock}>&-
   return $rc
 }
-partamendon() { # <card id> <items json>, under the record's lock (partamend())
+partamendon() { # <card id> <items json> or <card id> add|remove <card>..., under the record lock
   local rec ent why cur e sp sc sn old l at body
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
@@ -553,6 +650,12 @@ partamendon() { # <card id> <items json>, under the record's lock (partamend())
     else "" end' <<<"$ent") || return 1
   [ -z "$why" ] || { echo "conveyor: card $1 $why; nothing changed" >&2; return 2; }
   e=$(jq -r .id <<<"$ent"); cur=$(jq -r '.card // "" | strings' <<<"$ent")
+  if [ "$#" -gt 2 ]; then
+    jq -e '.card == null' <<<"$ent" >/dev/null || { echo "conveyor: part $e was already picked as $cur; nothing changed" >&2; return 2; }
+    shift
+    partdepends "$e" "$@"
+    return
+  fi
   # The state of the part's card now: none (not picked yet), or no line in the card records (given back) is not picked.
   if [ -n "$cur" ]; then
     why=$(tcfixed "$cur") || { echo "conveyor: the lines of card $cur could not be read; nothing changed" >&2; return 1; }

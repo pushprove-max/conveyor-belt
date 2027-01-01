@@ -110,6 +110,8 @@
     }
     const out = {
       id: raw.id,
+      menu: raw.id.startsWith('menu:'),
+      quietMs: raw.quietMs,
       rev: raw.rev,
       kind: raw.kind,
       cli,
@@ -378,8 +380,9 @@
         if (!isReplyTargetCurrent(entry, submittedKey, seq)) return;
         p.submitting = false;
         p.error = err && err.message ? sanitizePromptText(err.message, 240) : 'Could not send answer.';
+        if (prompt.menu) p.menuQuietUntil = window.performance.now() + prompt.quietMs;
         syncInteractiveState(entry);
-        if (err && err.status === 409 && typeof onAfterReply === 'function') {
+        if (!prompt.menu && err && err.status === 409 && typeof onAfterReply === 'function') {
           onAfterReply(entry);
         }
         return;
@@ -471,7 +474,7 @@
 
     function keepCodexDraft(p) {
       // Editing or reviewing an answer cannot undo answers Codex already received.
-      return p.prompt?.cli === 'codex' && p.prompt.kind === 'question' && (p.submitting || p.error);
+      return p.prompt?.cli === 'codex' && !p.prompt.menu && p.prompt.kind === 'question' && (p.submitting || p.error);
     }
 
     function toggleChoice(entry, cid) {
@@ -681,15 +684,20 @@
       syncInteractiveState(entry);
     }
 
-    function applyPrompt(entry, rawPrompt) {
+    function applyPrompt(entry, rawPrompt, pollStarted) {
       const chat = entry && entry.chat;
       if (!chat) return;
       const p = chat.promptState;
       const next = normalizeClientPrompt(rawPrompt);
+      // Moving the mark redraws the menu before the reply returns.
+      if (p.prompt?.menu && p.submitting && (!next || next.id === p.prompt.id)) return;
+      // Arrow keys restart the server's quiet wait. A poll started then cannot confirm dismissal.
+      if (p.prompt?.menu && p.error && !next && pollStarted < p.menuQuietUntil) return;
       // Codex can hide the picker between answers. Keep the draft through the reply and any partial failure.
       if (!next && keepCodexDraft(p)) return;
       const nextKey = next ? `${next.id}:${next.rev}` : '';
       if (nextKey !== p.key) {
+        const sameMenu = next?.menu && next.id === p.prompt?.id;
         p.prompt = next;
         p.key = nextKey;
         p.replySeq += 1;
@@ -700,7 +708,7 @@
         p.selected = [];
         p.otherText = '';
         p.submitting = false;
-        p.error = '';
+        if (!sameMenu) p.error = '';
         p.renderedStep = -1;
       }
       render(entry);

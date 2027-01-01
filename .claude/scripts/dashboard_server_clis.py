@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-# Part of dashboard_server.py: CLI version monitor and updater routes (/api/clis, /api/clis/check, /api/clis/update),
+# Part of dashboard_server.py: CLI version, updater and compact limit routes,
 # run on the Conveyor host over ssh (two-machine) or locally (one machine). Handler (dashboard_server_handler.py)
 # inherits Clis.
 #   GET  /api/clis         any signed-in user: `conveyor.sh clis status --json` across host (and local in parallel on
-#                          two-machine SSH setups), returning {twoMachine, checkedAt, host, local, drift, history}.
+#                          two-machine SSH setups), returning versions, history and effective compact limits.
 #                          Strips outputTail from every history entry and worker object for non-admins and when writing
 #                          sanitized $OUT/cli-versions.json after a completed worker refresh.
 #   POST /api/clis/check   admin, own_page: `conveyor.sh clis check [--force] --json` in parallel on two-machine SSH
 #                          setups, atomically writes sanitized $OUT/cli-versions.json, runs `dashboard.sh --publish`,
 #                          and returns the full updated JSON.
+#   POST /api/clis/compact admin, own_page: run control compact on each configured machine.
 #   POST /api/clis/update  admin, own_page: logs ruling via log_ruling() BEFORE invoking `conveyor.sh clis update
 #                          <cli> [--force] --json`, forwarding exit 3/4 as 409, exit 2 as 400, SSH 255 as 502, timeout
 #                          as 504, and exit 0 as HTTP 202 {status: "started", machine, cli, jobId, worker}.
@@ -29,6 +30,11 @@ import dashboard_server_projects_pending as _projects_pending
 import dashboard_server_term_foreman as _term_foreman
 import dashboard_server_update as _update
 
+_conveyor_dir = os.path.join(_update._local_conveyor_root(), 'conveyor')
+if _conveyor_dir not in sys.path:
+    sys.path.insert(0, _conveyor_dir)
+from pylib import compact
+
 MAX_CLIS_BODY = 4096
 CLIS_READ_LIMIT = 30
 CLIS_CHECK_LIMIT = 90
@@ -41,6 +47,21 @@ CLI_VERSIONS_FILE = 'cli-versions.json'
 _CLIS_LAUNCH_META_KEYS = ('ok', 'lockFile', 'stateFile', 'historyFile')
 _COMPLETED_WORKER_STATES = frozenset({'done', 'failed'})
 _PUBLISH_LOCK = threading.Lock()
+
+
+def _validate_compact(body):
+    err = _base.check_extra(body, ('cli', 'value'))
+    if err:
+        return None, err
+    cli, value = body.get('cli'), body.get('value')
+    if not isinstance(cli, str) or cli not in compact.DEFAULTS:
+        return None, 'This CLI has no compact limit.'
+    if value != 'default':
+        try:
+            compact.limit({'compact': {cli: value}}, cli)
+        except ValueError as e:
+            return None, str(e)
+    return body, None
 
 
 def _validate_clis_check(body):
@@ -166,7 +187,7 @@ def _write_cli_versions(directory, payload):
 
 
 class Clis:
-    """Mixin adding GET /api/clis, POST /api/clis/check, and POST /api/clis/update to Handler."""
+    """Mixin for the /api/clis routes."""
 
     def _clis_host(self):
         """Return (host, target, engine, run_main, local_main) or None after sending 503."""
@@ -260,9 +281,9 @@ class Clis:
         if local_err is None:
             self._maybe_publish_versions(sanitized)
         if not is_admin:
-            return self.json_reply(200, sanitized, {'Cache-Control': 'no-store'})
+            return self._clis_reply(sanitized)
         host_adm, local_adm, _ = self._shape_pair(host_raw, local_raw, local_err, two_machine, host, True)
-        return self.json_reply(200, _clis_payload.build_payload(two_machine, host_adm, local_adm, local_err), {'Cache-Control': 'no-store'})
+        return self._clis_reply(_clis_payload.build_payload(two_machine, host_adm, local_adm, local_err))
 
     def clis_check_post(self):
         """POST /api/clis/check: admin-only upstream CLI version refresh across host (and local in parallel)."""
@@ -293,7 +314,47 @@ class Clis:
         if local_err is None:
             self._publish_versions(sanitized, force=True)
         host_adm, local_adm, _ = self._shape_pair(host_raw, local_raw, local_err, two_machine, host, True)
-        return self.json_reply(200, _clis_payload.build_payload(two_machine, host_adm, local_adm, local_err), {'Cache-Control': 'no-store'})
+        return self._clis_reply(_clis_payload.build_payload(two_machine, host_adm, local_adm, local_err))
+
+    def _clis_reply(self, payload):
+        # Settings belong to the live response, outside the published version cache.
+        try:
+            host = _control.host_file()
+            payload['compact'] = {
+                cli: {'value': compact.limit(host, cli) or 'cli', 'default': str(default)}
+                for cli, default in compact.DEFAULTS.items()
+            }
+        except ValueError as e:
+            payload['compactError'] = str(e)
+        return self.json_reply(200, payload, {'Cache-Control': 'no-store'})
+
+    def clis_compact_post(self):
+        authed = self._authorize_update_post(
+            max_body=MAX_CLIS_BODY, login_msg=CLIS_LOGIN_MSG,
+            admin_msg='Only an admin can change the compact limit.', validator=_validate_compact)
+        if authed is None:
+            return None
+        info = self._clis_host()
+        if info is None:
+            return None
+        host, target, engine, run_main, local_main = info
+        _, data = authed
+        args = ['control', 'compact', data['cli'], str(data['value'])]
+        machines = [(host, target, engine, run_main)]
+        if target is not None:
+            machines.append(('Local', None, _update._local_conveyor_root(), local_main))
+        errors = []
+        for name, ssh, root, main in machines:
+            script = _update._conv_cmd(main, root, args, remote=ssh is not None)
+            err, run = self._update_run(name, ssh, script, CLIS_LAUNCH_LIMIT)
+            if err:
+                errors.append(f'{name}: {err[1]}')
+            elif run.returncode:
+                why = run.stderr.strip() or f'exit {run.returncode}'
+                errors.append(f'{name}: {why}')
+        if errors:
+            return self.reply(502, '\n'.join(errors))
+        return self.json_reply(200, {'ok': True})
 
     def clis_update_post(self):
         """POST /api/clis/update: admin-only log-first detached CLI updater launch returning HTTP 202."""

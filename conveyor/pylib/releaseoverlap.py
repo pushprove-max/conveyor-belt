@@ -17,7 +17,7 @@ from .snapshot.growwaits import slicefiles
 from .snapshot.jqv import capture
 from .snapshot.records import adopted, landedissues
 from .snapshot.timesplan import globsrx
-from .snapshot.upnext import END, ownlines, repair_title
+from .snapshot.upnext import END, ownbody, ownlines, repair_title
 
 SLICE_IDX = re.compile(r": slice ([1-9][0-9]*) of [0-9]+")
 FILES_HEAD = "## Files"
@@ -328,6 +328,32 @@ def _overlap_kind(a, b):
     return ("large" if len(shared) * 2 >= min(len(a), len(b)) else "small"), shared
 
 
+def now_waits(answer, issues, entries, lines, active):
+    """Reserve the files of running and earlier ready Start now cards in list order."""
+    items = {x["number"]: x for x in issues}
+    items.update((x["id"], x) for x in entries)
+
+    def files(key):
+        item = items.get(key, {})
+        # ownlines reads only split notes. Ordinary issues can have a Files section too.
+        listed = _section_files(ownbody(item.get("body") or "").splitlines(), FILES_HEAD)
+        return _part_files(item, listed, set(), set(), None)
+
+    taken = [(r["card"], files(r.get("issue") or r.get("entry"))) for r in lines
+             if r.get("step") == "picked" and r.get("now") and r["card"] in active]
+    ready = []
+    for row in answer["ready"]:
+        if row.get("now"):
+            paths = files(row["id"])
+            blocker = next((key for key, other in taken if _overlap_kind(paths, other)[0] == "large"), None)
+            if blocker is not None:
+                answer["waiting"].append({**row, "reason": "dependencies", "waitsFor": [blocker]})
+                continue
+            taken.append((row["id"], paths))
+        ready.append(row)
+    answer["ready"] = ready
+
+
 def split_order(main, state, cards, tacards, payload, issues_list, control, err=sys.stderr):
     """Compare each new split slice against earlier slices, open parts of other splits, and other running cards."""
     head, tracked = head_and_tracked(main)
@@ -525,16 +551,12 @@ def split_order(main, state, cards, tacards, payload, issues_list, control, err=
             out_lines.append({"deps": [], "beside": []})
             continue
 
-        # 1. Earlier slices of the same split (latest first for minimal transitive chains).
+        # 1. The judge knows which functions change. Shared paths alone only warrant a notice.
         for j in range(i - 1, -1, -1):
             if j in slice_done or slice_refs[j] in already:
                 continue
             kind, shared = _overlap_kind(my_files, slice_files[j])
-            if kind == "large":
-                updated_slices[i]["dependsOn"].append(j + 1)
-                graph[my_ref].add(slice_refs[j])
-                already |= {slice_refs[j]} | _reachable([slice_refs[j]], graph)
-            elif kind == "small":
+            if kind in ("large", "small"):
                 beside_cands.append({"slice": j, "ref": slice_refs[j], "files": shared})
 
         if slice_made[i]:

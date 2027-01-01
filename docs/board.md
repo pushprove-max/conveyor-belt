@@ -123,7 +123,7 @@ the Board's top strip, before **Live Floor**, and opens by default on a bare Boa
 `?notesOf=`, `?notes=`, `?declined=`, `?rule=`, `?group=`, `?list=`, or a `#` anchor). Switching to **Live Floor**,
 **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
 shells stay connected. Inside the Board, duplicate **Board ↗** and **Pulse ↗** links stay hidden, **Pulse** opens the
-Pulse dock inside the Terminal tab (closed at start), and **Pop out ↗** opens the standalone page in a new tab with
+Pulse dock inside the Terminal tab (closed at start), and **Pop out** opens the standalone page in a new tab with
 the active session (`?session=`). After a reload with no `session=` or `open=` query, the Terminal opens the last session you opened in that browser when it still exists. You can also open it from **Menu → Terminal** at
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
 **New terminal** modal with a target selected:
@@ -325,9 +325,24 @@ shows the host name, **remote** or **local**.
   - **Copy on select** lets you drag with the left mouse button to select text, even when the program uses the mouse.
     Conveyor copies the text once when you release the button. Clicks still go to the program. **Option as Meta**
     maps macOS `Option` to `Meta` inside the terminal.
-- In **Two rows**, **Groups** and **Menu**, open **More ▾** for **Find**, **Upload**, **History** and **Display**.
-  **More ▾** also holds **Send key**, **Alerts**, **Copy session ID**, **Copy attach command**, **Rename session…**,
-  **Reset terminal** and **Policy**.
+- From 600 pixels wide, point to an icon in the top bar or use `Tab` to see its name. On a desktop at least
+  1,200 pixels wide, **Chat**, **Terminal**, **Browser** and **Pulse** also show their names beside the icons.
+  Select **Find**, **Upload**, **History**, **Display** or **Send key** in the bar. **Pop out** opens the session
+  in a new tab.
+  On a touch tablet, **Phone view** keeps all these icons in the bar. In **Two rows**, **Groups** and **Menu**,
+  open **More** for **Upload**, **History**, **Send key**, **Pop out** and the link to the Pulse page.
+  When the links on the left give way to the tabs, select the logo to go to the Board or open **More** for
+  the Pulse page.
+- **More** holds **Alerts**, **Copy session ID**, **Copy attach command**, **Rename session…**, **Continue in…**,
+  **Clear context…**, **Reset terminal** and **Policy**.
+- To start a fresh conversation in Chat or Terminal, select **Clear context** at the right end of the session
+  tab row on desktop. You can also select **More ▾** → **Clear context…** in any layout. In Split, open the
+  **⋯** menu on the pane you want to clear. On a phone, Terminal also has **Clear context** in **More Controls**.
+  Check the session and command in the dialog before you confirm. Claude Code, Antigravity and OpenCode use
+  `/clear`. Codex uses `/new`. The terminal stays open. Select **Cancel** or press **Escape** to send nothing.
+  If Conveyor cannot read the CLI input box, the dialog shows the command status and the read error.
+  Check the terminal before you try again.
+  You cannot clear a shell, a locked or ended session, or a session where the agent is working.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
@@ -340,7 +355,7 @@ shows the host name, **remote** or **local**.
   **History** keeps earlier messages from before the reset while that tab stays open. When the alternate screen is
   active, tmux has no lines, and the session has no Chat, **History** shows `This program keeps its own history` and
   hides the search field and the load button.
-- **Send key** (under **More ▾**) sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
+- **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
   `Ctrl+Z` or `Esc`. Use `Ctrl+V` there to send a literal `^V`.
 - Right-click inside a terminal pane to open only the page's context menu. The page keeps the right-button press and
   release away from tmux and the running program on both local and build-host sessions, even when mouse reporting is
@@ -394,10 +409,12 @@ shows the host name, **remote** or **local**.
 - Hover over a link to see its destination and line number in a tooltip. Click a file path such as `reports/a.md` or
   `src/a.ts:42` to open the file in a page panel inside the pane, under the Board menu bar. A relative path starts in
   the current folder of the session's tmux pane. `~/` starts in your home folder on the session's machine. The path
-  must have a slash and a file extension, with no spaces. When a path ends with `:12`, `:12-20`, `#L12`, or `(12,5)`,
-  the Board passes `line=12` and `#L12` to the session file route. For UTF-8 text files, that route serves a
-  sandboxed, line-numbered HTML view that highlights and scrolls to that line. Without `line`, the route serves raw
-  plain text. HTML, HTM and SVG files stay in their sandbox and cannot read the Board's login cookies.
+  must have a slash and a file extension, with no spaces. A path can end with `:12`, `:12-20`, `#L12`, `#L12-L20`,
+  `#L12-20` or `(12,5)`. Each form passes `line=12` and `#L12` to the session file route. A `file://` link with
+  `#L12`, `#L12-L20` or `#L12-20` does the same. With `line`, the Board shows numbered lines of UTF-8 source
+  and scrolls to the highlighted line. It escapes HTML, HTM and SVG tags so you can read them. Without `line`,
+  the Board shows plain text as is and renders HTML, HTM and SVG mockups in a sandbox. Files in the sandbox
+  cannot read the Board's login cookies.
 - The page panel has **Close** on the left, the file name or site in the middle, and **New tab ↗** on the right. Select
   **Close** or press `Escape` to go back to the same session, scroll position and typed text while the session stays
   connected. A second link tapped inside that page opens in the panel; a link the page itself opens in a new tab does
@@ -432,6 +449,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   to fill the pane or **Restore size** to return to the dock. **Back to the terminal** and **Hide the browser**
   both hide the dock. Hiding the dock or switching terminal tabs pauses the live view.
   The status bar shows connection problems and agent actions. It disappears when the browser is ready.
+  A page error clears when the same tab opens a page successfully. The address changes at once.
+  **Back** and **Forward** keep their previous state until the browser reads the page history.
 - **Navigation and tabs:** Use **Back**, **Forward**, **Reload**, and the URL field to browse any `http:` or `https:`
   address, including `localhost` and private network addresses. An address you enter while the dock is disconnected
   opens after it connects. If the connection is refused or closes with a code other than 1012, the status line shows
@@ -529,7 +548,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   In a split tmux session with more than one live pane, tabs and rail rows show a **2 panes** (or **N panes**) badge.
   If a background pane waits for input while the active pane is idle, the badge turns amber and the session reports **Waiting for input** with the pane position.
   When a program sets a terminal title that differs from the session label, the rail, pane header, and tooltip show it as a secondary live title without replacing your label.
-  Use **Rename session…** in **More ▾** or the split pane **⋯** button to save a custom session label (1–64 characters).
+  Use **Rename session…** in **More** or the split pane **⋯** button to save a custom session label (1–64 characters).
   A Codex approval prompt shows **Waiting for input** after three quiet seconds.
   When Claude Code prints new output after approval, the session shows **Working**.
   On the Board, an amber **Terminal** badge shows how many agents need input. **Menu** shows the same count.
@@ -545,7 +564,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   the Board. If you open the page with **Pop out** while the Board shows one project, the badge counts that project only.
   If that project is no longer on the host, the badge counts every project, as the Board does.
   If Conveyor cannot read the full list, a notice above the terminal gives the reason. Select **×** to close it.
-  Open **More ▾** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input or finishes a turn.
+  Open **More** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input or finishes a turn.
   When you turn it on, the browser asks for permission. On a device that supports push (such as an iPhone home-screen app on iOS 18.4 or later), Conveyor also subscribes that device so alerts arrive when the screen is locked.
   If a step fails (permission, push key, browser subscribe, or saving on the Board), the notice names the step that failed.
   Inside the Board, the Board sends the alert, so each wait and each finished turn gives one alert. When a device has a push subscription, the page skips its own browser notification for the same event, and Conveyor skips pushing a session that is open and visible on that device.
@@ -600,7 +619,11 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   label, other scripts show `Script` with the tool names they call and open to the code, and `wait` sends its output
   to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
   result arrives or the turn ends. A command marked **Running in background** keeps its spinner and timer after
-  the turn ends. It folds into the run when the result arrives or the session ends. While a run goes on, its line
+  the turn ends. It folds into the run when the result arrives or the session ends.
+  Above the Chat input, **running in background** shows how many commands still run and how long the oldest has
+  run. The count stays in view as you scroll. Select it to see each command and its time. On a phone, open this
+  list to see the titles. Select a command to go to its step, or press Esc to close the list.
+  While a run goes on, its line
   shows the start time and the time so far. When the run ends, the timer shows how long it took.
   A step with no output (or only `OK` in Antigravity)
   shows no output box. Empty thoughts, start-up records (session IDs, instructions, and permissions), and empty system
@@ -742,6 +765,11 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
     If the file or the brief changed after you sent it, you can send the new text.
   - Select **Open in Plan →** or **Update & open Plan →** to save the plan and open it on the Board in a new tab. If the
     browser blocks the tab, the dialog shows a card that opens the plan. Errors show in the dialog, which stays open.
+- If an agent asks a question when it starts, such as whether you trust the folder, the session shows **Waiting**.
+  After three seconds with no change on the screen, Chat shows the question and its choices. Select a choice and
+  press **Submit answer**. Chat moves the arrow and checks that it points to your choice before it sends Enter.
+  If Chat cannot read the choices or the arrow does not move, select **Answer in Terminal**.
+  The card closes when you answer in either view. **Queue** holds your message until the agent is ready.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
@@ -793,8 +821,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   keys to move it in 5% steps, or press `Home` or double-click the divider to reset to 50/50. Select **Rows ⇅** or
   **Cols ⇄** in the first pane header to switch between side-by-side and stacked layouts; the ratio and layout persist
   in your browser. Select **Zoom** on either pane header to expand that pane without leaving Split, and **Restore** to
-  show both panes again. Open the pane **⋯** menu to **Rename session…**, **Replace session…** or **Remove from split**;
-  the last two leave the former session running. Entering **Split** collapses the session rail, and **◧** toggles it open again without
+  show both panes again. The pane **⋯** menu has **Rename session…**, **Continue in…**, **Clear context…**,
+  **Replace session…** and **Remove from split**. The last two leave the former session running.
+  Entering **Split** collapses the session rail, and **◧** toggles it open again without
   closing **Split**. When **Pulse** is open on a desktop, the panes and **History** use the width that remains. If
   either side-by-side pane would be narrower than 360 pixels, the panes stack until you close **Pulse** or widen the
   space, and then your split direction and ratio return.
@@ -802,12 +831,11 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   keys, each 32 pixels high, and does not scroll horizontally. Below 600 pixels wide it shows two rows of seven keys.
   Row 1 has the keyboard icon button (**Toggle keyboard**), **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**.
   Row 2 has the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. At 600 pixels wide and wider,
-  all 14 keys sit in one row. On touch screens under 500 pixels high, the top bar uses one row up to 32 pixels high,
-  the bottom status row hides, and the touch bar puts all 14 keys in one 28-pixel row to leave room for the terminal.
-  On tablets, the tabs and their buttons are at least 44 pixels high.
+  all 14 keys sit in one row. On touch screens under 500 pixels high, the bottom status row hides and the touch
+  bar puts all 14 keys in one 28-pixel row. On touch tablets the top bar has 44-pixel buttons.
   On phones, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
   rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
-  **Pulse**, and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
+  **Pulse**, **Send key** and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
   status row hides the lock state (such as `Board session`), truncates long session names with an ellipsis, and keeps
   the connection state and **End** visible. Tap **^C** to send `0x03` directly,
   or tap **⌫** to send `0x7f` directly. Tap **Upload** to choose files without opening the keyboard. Tap **Paste**
@@ -817,8 +845,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   or connected, the dialog stays open with your text and shows an error. **Cancel**, **Close** and Escape close the
   dialog without sending and clear the field.
 - Tap **More** on the touch bar to open **More Controls** without opening the on-screen keyboard. It provides **Alt**,
-  **⇧Tab**, **Ctrl+D**, **Copy**, **Find**, **History**, **Display**, **Reset** and **Attach cmd**. Tap **Ctrl** or
-  **Alt** once to arm it for the next key press. Tap it again within 400 ms to lock it, or tap a locked modifier to
+  **⇧Tab**, **Ctrl+D**, **Copy**, **Find**, **History**, **Display**, **Clear context**, **Reset** and **Attach cmd**.
+  Tap **Ctrl** or **Alt** once to arm it for the next key press. Tap it again within 400 ms to lock it, or tap a locked modifier to
   clear it. A badge strip above the touch bar shows armed or locked modifiers, so **Alt** stays visible after you close
   **More**. Tap a badge to clear that modifier. Switching sessions or disconnecting clears both modifiers. Press and
   hold an arrow key or **⌫** to repeat it. Repeat starts after 400 ms and runs every 45 ms. Moving your finger more
@@ -893,8 +921,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
 Select **Pulse** in the top bar, or open `/terminal?pulse=1`, to show the live [Pulse](units.md) view beside your
 terminals. The dock mounts an unsandboxed iframe of `/pulse` (Board, the actions tab, Belt, Needs, Landed, approvals
 and saved-log evidence). `/terminal` does not open a second live event feed of its own. When `/terminal` is embedded
-inside the Board tab, the **Pulse** button stays beside **Pop out ↗** and a saved dock state does not auto-open; Pulse
-opens only when you select **Pulse**.
+inside the Board tab, select **Pulse** to open the dock. A saved dock state does not open it there.
 
 - Switch between **All projects** and **This repo** (`/pulse?project=<repo>`) in the dock bar.
 - Drag the divider, or focus it and press arrow keys, to resize the dock between 280 and 560 pixels (capped at 45% of
@@ -978,7 +1005,7 @@ displays the refusal text inline. **Continue in… → Plan page** works for loc
   chip, timestamp, title, matching snippet, and the actions valid for that session: **Open live**, **Resume**
   (`POST /api/terms/history/<ref>/resume`), **Start fresh with context**, or **Copy prompt**. When a recorded folder
   no longer exists, **Resume** is omitted and the missing path is shown.
-- **Continue in…:** Open **Continue in…** from the Chat composer, the split pane menu (`⋯`), or **More ▾**. At the top
+- **Continue in…:** Open **Continue in…** from the Chat composer, the split pane menu (`⋯`), or **More**. At the top
   of the dialog, select **Another CLI** or **Plan page**. **Another CLI** is the default. Use it to hand
   off an idle local session to another CLI (`claude`, `codex`, `opencode`, or `antigravity`). The dialog loads an
   editable context brief (`POST /api/terms/<id>/handoff` with `preview: true`) showing the project, git SHA, changed
@@ -1003,7 +1030,7 @@ loopback browser endpoint on the host where that terminal runs. Conveyor sets `C
 
 The browser manager runs in the lifetime of `conveyor-term`, so it survives Board restarts and Research lane shell
 exits. Terminal creation never starts a browser binary. A terminal gets its endpoint even when no supported browser is
-installed; the browser starts lazily on the first HTTP request to that endpoint. Browsers use persistent per-repo
+installed. The browser starts when you first use it. Browsers use persistent per-repo
 profile slots across restarts, and they stay open while idle until you close them or all panes of the terminal end.
 
 The Foreman with shell access and the Fast and Research lanes use the session's Virtual Browser by default.
@@ -1014,11 +1041,24 @@ Run `cb-browser` inside `/terminal` to drive the session's browser:
 
 ```sh
 cb-browser open http://127.0.0.1:3000
+cb-browser watch reports/mockup.html
+cb-browser watches
+cb-browser unwatch
 cb-browser snapshot
 cb-browser click @e1
 cb-browser status
 cb-browser cdp-url
 ```
+
+To see a local HTML mockup in the Browser dock, run `cb-browser watch <file>` once the file exists.
+In a remote session, use a file on the build host. Each save reloads the mockup in its own tab.
+The page keeps its scroll position unless you add `--no-preserve-scroll`.
+Use `--interval-ms <n>` to set how often Conveyor checks the file in milliseconds.
+
+Run `cb-browser watches` to list the files, tab IDs and reload counts. Add `--json` for JSON.
+Run `cb-browser unwatch` to stop updates in the active tab. Give a tab ID to stop another tab
+or use `cb-browser unwatch --all` to stop all updates. Updates also stop when you leave the page,
+close the tab or end the session.
 
 If `CB_BROWSER_URL` is unset inside a terminal pane, `cb-browser` looks up the endpoint through `$TMUX_PANE` and the
 daemon's Unix control socket. Scripts using Playwright, Puppeteer, or MCP tools can connect straight to
@@ -1756,7 +1796,7 @@ to get alerts across all tabs, including when the Board tab is in the background
 - **Agent waiting or finished** (off by default) alerts you when an agent starts to wait for input, and when it
   finishes a turn.
   Conveyor skips the session you are viewing in the foreground. Click **Open** in the Board alert or click the
-  browser notification to go to that session. **More ▾ › Alerts** in the Board's **Terminal** tab and in `/terminal` shares this setting.
+  browser notification to go to that session. **More › Alerts** in the Board's **Terminal** tab and in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
 - **Test alert**: sends one sample alert so you can check your browser settings and sound. The button shows **Sending**
   and then **Sent**, or **Try again** with the reason if it fails. On a device with a push subscription, it also sends
@@ -3277,6 +3317,11 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   adds nothing to the count. The live feed refreshes the cached versions. Open the view for a fresh status
   reading, including busy cards and other processes. Open **Update history** above the cards to see earlier updates.
   Members have read-only access.
+  **Compact at** shows when Claude, Codex or Antigravity compacts a session. The defaults are 400,000 tokens
+  for Claude and 240,000 for Codex. Antigravity uses its own limit. An admin can type a whole number from
+  100,000 to 1,000,000 or clear the field to use the CLI's own limit. Select **Save** or press Enter.
+  **Use default** restores the default. The change applies to new sessions on both machines.
+  If a machine cannot save the change, the Board names it. That machine keeps its previous limit.
   Admins can select **Check now** to refresh the versions, badge and **Checked** time. The badge
   updates even if you open **Health Status** before the check ends. Only admins
   can open **Show output** in the history. For a manual update, **Copy command** copies the command
@@ -4744,7 +4789,9 @@ Click it. It shows "Click again to start #N now". Click it again: the Board send
 issue. Queue replaces the button with **Starting, asked 5 s ago** until the first step appears.
 Live Floor shows the same message beside the issue number at the top of **On the Belt**.
 The seconds count from the time Conveyor accepted the request. A second request leaves the time and place unchanged.
-Conveyor takes ready requests in the order you made them. Split parts and follow-ups wait their turn too.
+While release tests hold the card, both pages show **Waits for the release tests of 1.70.0**
+with the version under test. Conveyor starts ready requests side by side in the order you made them
+while slots are free. Split parts and follow-ups wait their turn too.
 
 Conveyor releases the issue and builds it at the first pick with room for it, before the queue order. Room is
 a free slot under **Cards at once**, or else a slot beyond it. Only a few **Start now** cards run beyond **Cards at

@@ -358,11 +358,47 @@ def aggregate_session_panes(sessions, pane_rows, *, id_prefix='', active_overrid
                 s['agentPaneIndex'] = best_pos
 
 
+_MENU_FOOTER = re.compile(r'\benter\s+(?:to\s+)?(?:confirm|continue)\b', re.IGNORECASE)
+_MENU_MARK = re.compile(r'^([ \t]*[❯›>][ \t]+)\S', re.MULTILINE)
+
+
+def startup_menu(screen):
+    """Read the bottom menu. Empty rows mean the mark is visible but navigation is unsafe."""
+    lines = (screen or '').rstrip().splitlines()
+    if not lines or not _MENU_FOOTER.search(lines[-1]):
+        return None
+    footer = lines.pop().strip()
+    while lines and not lines[-1].strip():
+        lines.pop()
+    marks = [(i, m) for i, line in enumerate(lines)
+             if (m := _MENU_MARK.match(line))]
+    if not marks:
+        return None
+    index, mark = marks[-1]
+    column = len(mark[1])
+    lines[index] = ' ' * column + lines[index][column:]
+    first = index
+    while first and len(lines[first - 1]) > column and lines[first - 1].startswith(' ' * column):
+        first -= 1
+    rows = lines[first:]
+    # A previous input or quote above prose is not a list, even if the prose ends with a key hint.
+    if len(rows) < 2 or any(not row.strip() or not (row[0].isspace() or _MENU_MARK.match(row))
+                            for row in rows):
+        return None
+    body = '\n'.join(lines[:first]).strip()
+    if (len(marks) != 1 or not body
+            or any(len(row) - len(row.lstrip()) != column for row in rows)):
+        return screen.strip(), [], footer, 0
+    return body, [row.strip() for row in rows], footer, index - first + 1
+
+
 def _term_pane_state(result, screen, updated, active, now):
     # A permission redraw can be the prompt itself. Keep the hook timestamp until it disappears.
     permission_wait = _term_permission_output(result, updated, active)
     if not permission_wait and (result['agentState'] != 'working' or now - active < TERM_QUIET_PANE_SEC):
         return result
+    if result['agentSource'] == 'pane' and startup_menu(screen):
+        return {'agentState': 'waiting', 'agentSource': 'pane', 'agentDetail': 'prompt'}
     lines = deque((line.strip() for line in screen.splitlines() if line.strip()), maxlen=12)
     for line in reversed(lines):
         permission = _PERMISSION.search(line)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Pure-stdlib canonical prompt parser, validator, and quiet-Codex extractor for GET /api/terms/<id>/chat."""
+"""Canonical hook and screen prompts for GET /api/terms/<id>/chat."""
 import hashlib
 import json
 import re
@@ -16,6 +16,7 @@ from dashboard_term_state import (
     _sanitize_agent_text,
     _term_epoch,
     _term_permission_output,
+    startup_menu,
 )
 
 TERM_PANE_ID_RE = re.compile(r'^%[0-9]+$')
@@ -280,14 +281,13 @@ def _effective_codex(prompt_meta, meta):
     return cli == 'codex' or cmd == 'codex' or cmd.startswith('codex-')
 
 
-def _quiet_codex_candidate(prompt_meta, meta, now_ts):
+def _quiet_candidate(prompt_meta, meta, now_ts):
     state = prompt_meta['state']
     kind = (meta or {}).get('kind') or ''
-    is_working = state == 'working' or (state not in ('idle', 'working', 'done', 'waiting') and kind in _AGENTS)
+    startup = not state and kind in _AGENTS and not prompt_meta['promptRaw']
     active = _term_epoch(prompt_meta['active'])
     return (
-        is_working
-        and _effective_codex(prompt_meta, meta)
+        (startup or (state == 'working' and _effective_codex(prompt_meta, meta)))
         and active is not None
         and now_ts - active >= TERM_QUIET_PANE_SEC
     )
@@ -304,7 +304,7 @@ def needs_prompt_screen(prompt_meta, meta, now=None):
     if stored is not None:
         item = {'agentState': prompt_meta['state'], 'agentDetail': stored['kind']}
         return _term_permission_output(item, updated, active)
-    return _quiet_codex_candidate(prompt_meta, meta, now_ts)
+    return _quiet_candidate(prompt_meta, meta, now_ts)
 
 
 def _extract_codex_choices(lines):
@@ -414,6 +414,32 @@ def extract_codex_prompt(screen, prompt_rev=0):
     }
 
 
+def _menu_id(menu, cli):
+    # The mark moves between checks. Everything else must stay the same.
+    return 'menu:' + hashlib.sha256(json.dumps([cli, *menu[:3]]).encode()).hexdigest()
+
+
+def _menu_prompt(menu, cli, activity):
+    body, rows, _, marked = menu
+    labels = rows
+    numbered = [_CODEX_CHOICE_RE.match(row) for row in rows]
+    if any(numbered):
+        labels = [m[2] for i, m in enumerate(numbered, 1) if m and m[1] == str(i)]
+        if len(labels) != len(rows):
+            labels = []
+    if len(labels) > TERM_CHAT_PROMPT_CHOICES_MAX or any(
+            not label or len(label) > 200 or _UNSAFE_TEXT_RE.search(label) for label in labels):
+        labels = []
+    return {
+        'id': _menu_id(menu, cli), 'rev': activity + 1,
+        'quietMs': TERM_QUIET_PANE_SEC * 1000,
+        'kind': 'question', 'cli': cli, 'title': '', 'command': '',
+        **_question_body({'body': body}),
+        'choices': [{'id': str(i), 'label': label, 'description': ''} for i, label in enumerate(labels, 1)],
+        'multiSelect': False, 'allowOther': False, 'marked': marked,
+    }
+
+
 def _screen_has_prompt(screen):
     if not isinstance(screen, str) or not screen:
         return False
@@ -436,8 +462,13 @@ def resolve_active_prompt(prompt_meta, meta=None, *, screen=None, now=None):
         if _term_permission_output(item, updated, active) and screen is not None and not _screen_has_prompt(screen):
             return None
         return stored
-    if _quiet_codex_candidate(prompt_meta, meta, now_ts):
-        return extract_codex_prompt(screen, prompt_rev=prompt_meta['promptRev'])
+    if _quiet_candidate(prompt_meta, meta, now_ts):
+        if not prompt_meta['state'] and (menu := startup_menu(screen)):
+            if prompt_meta.get('screenCut'):
+                menu = ('Chat could not read the whole menu. Answer in Terminal.', [], '', 0)
+            return _menu_prompt(menu, meta.get('foremanCli') or meta.get('cli'), active)
+        if _effective_codex(prompt_meta, meta):
+            return extract_codex_prompt(screen, prompt_rev=prompt_meta['promptRev'])
     return None
 
 
@@ -787,10 +818,30 @@ def _plan_multi_question_steps(prompt, action, answers):
     return steps
 
 
+def _menu_steps(prompt, choices, text):
+    target, = _validate_question_answer(prompt, choices, text)
+    start = prompt['marked']
+
+    def at(index):
+        def matches(screen):
+            menu = startup_menu(screen)
+            return menu is not None and menu[-1] == index and _menu_id(menu, prompt['cli']) == prompt['id']
+        return prompt['choices'][index - 1]['label'], matches
+
+    arrow, step = ('Down', 1) if target > start else ('Up', -1)
+    steps = [([('named', arrow)], at(i)) for i in range(start, target, step)]
+    steps.append(([('named', 'Enter')], at(target)))
+    return steps
+
+
 def plan_prompt_steps(prompt, *, action, choices=(), text='', answers=None):
     """Map a semantic Chat reply action to screen-verified keystroke steps, or raise PromptReplyError."""
     if not isinstance(prompt, dict):
         raise PromptReplyError('answer this prompt in the live terminal', status=409, reason='ambiguous-prompt')
+    if 'marked' in prompt:
+        if not prompt['choices'] or action != 'submit' or answers is not None:
+            raise PromptReplyError('Answer in Terminal.', status=409, reason='ambiguous-prompt')
+        return _menu_steps(prompt, choices, text)
     if prompt.get('cli') == 'codex' and prompt.get('kind') == 'question' and action != 'submit':
         raise PromptReplyError('skip this question in Terminal', status=409, reason='ambiguous-prompt')
     if 'questions' in prompt:

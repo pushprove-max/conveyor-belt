@@ -158,6 +158,23 @@
     return parts.join(' ');
   }
 
+  function sendOutcome(res, label) {
+    const checkError = (res && res.checkError) || '';
+    if (res && res.reason === 'still-in-box') {
+      return { ok: false, stuck: true, checkError, box: { paneId: res.paneId, boxId: res.boxId, unsure: res.unsure === true } };
+    }
+    if (!res || res.submitted === false || res.cancelled) {
+      const why = res && res.reason ? ` (${res.reason})` : '';
+      return {
+        ok: false,
+        error: res && res.cancelled
+          ? `${label[0].toUpperCase()}${label.slice(1)} was cancelled before submit${why}.`
+          : `${label[0].toUpperCase()}${label.slice(1)} was not submitted${why}.`,
+      };
+    }
+    return { ok: true, confirmed: res.confirmed !== false, checkError };
+  }
+
   function createTermChatComposer(deps) {
     const {
       state, actions, sessionOf, isChatOpen, agentStateOf, isSendWorking, openLightbox,
@@ -721,20 +738,7 @@
         } catch (err) {
           return { ok: false, error: err && err.message ? err.message : `Could not send ${label}.` };
         }
-        const checkError = (res && res.checkError) || '';
-        if (res && res.reason === 'still-in-box') {
-          return { ok: false, stuck: true, checkError, box: { paneId: res.paneId, boxId: res.boxId, unsure: res.unsure === true } };
-        }
-        if (!res || res.submitted === false || res.cancelled) {
-          const why = res && res.reason ? ` (${res.reason})` : '';
-          return {
-            ok: false,
-            error: res && res.cancelled
-              ? `${label[0].toUpperCase()}${label.slice(1)} was cancelled before submit${why}.`
-              : `${label[0].toUpperCase()}${label.slice(1)} was not submitted${why}.`,
-          };
-        }
-        return { ok: true, confirmed: res.confirmed !== false, checkError };
+        return sendOutcome(res, label);
       };
       const next = c.sendChain ? c.sendChain.then(run, run) : run();
       const tail = next.then(() => {}, () => {});
@@ -787,7 +791,9 @@
 
     async function submitTextNow(entry, text) {
       const c = entry.chat.composer;
-      if (!isSessionWritable(entry) || isEffectivelyWorking(entry) || c.sendingQueued) return;
+      if (!isSessionWritable(entry) || isEffectivelyWorking(entry) || c.sendingQueued) {
+        return { ok: false, error: 'The session is busy or no longer available.' };
+      }
       const clean = typeof text === 'string' ? text : '';
       if (!clean.trim()) return;
       const item = { text: clean, attachments: [] };
@@ -795,10 +801,11 @@
       const pendingId = onSendStart(entry, item);
       render(entry);
       const outcome = await enqueueSend(entry, item, 'command');
-      if (entry.disposed) return;
+      if (!isSessionWritable(entry) || entry.chat?.composer !== c) return outcome;
       settleSend(entry, pendingId, outcome);
       if (outcome.held) c.error = 'Command was not sent: the message before it is not confirmed.';
       render(entry);
+      return outcome.held ? { ...outcome, error: c.error } : outcome;
     }
 
     async function submitDraft(entry) {
@@ -939,6 +946,7 @@
       openAttach,
       stageFiles,
       submitDraft,
+      sendCommand: submitTextNow,
       sendAgain,
       dispatchQueued,
       stopActive,
@@ -949,6 +957,7 @@
   }
 
   window.DASH_TERM_CHAT_COMPOSER = Object.freeze({
+    sendOutcome,
     composerKeyAction,
     isWorkingState,
     isSettledState,

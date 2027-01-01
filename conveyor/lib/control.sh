@@ -1017,17 +1017,27 @@ clis() {
   done < <(seatseffective "$c")
   return $rc
 }
-# The prompt cache lifetime of a Claude call that runs without the card settings (--setting-sources "" and no
-# --settings): the judges, a Claude review, the short checks. Without it such a call writes its cache at the 1-hour
+# The prompt cache lifetime of a Claude call that runs without the card hooks:
+# the judges, a Claude review, the short checks. Without it such a call writes its cache at the 1-hour
 # price. The value is the one the card settings give a build or fix session (env.CLAUDE_CODE_PROMPT_CACHE_TTL); a
 # call with no such value in them keeps the environment it has. With it goes the Bash tool's wait cap for that
-# lifetime (BASH_MAX_TIMEOUT_MS, bashcap()), the one cardsettings() gives a build or fix session, and the card
-# settings' auto-compact window (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW), so a long review compacts as a build does.
+# lifetime (BASH_MAX_TIMEOUT_MS, bashcap()), the one cardsettings() gives a build or fix session.
 cacheenv() {
-  local t c w; t=$(cardttl); c=$(bashcap "$t"); w=$(jq -r '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // empty' "$CARD_SETTINGS" 2>/dev/null)
+  local t c; t=$(cardttl); c=$(bashcap "$t")
   [ -z "$t" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=$t
   [ -z "$c" ] || export BASH_MAX_TIMEOUT_MS=$c
-  [ -z "$w" ] || export CLAUDE_CODE_AUTO_COMPACT_WINDOW=$w
+}
+cardcompact() {
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.cardcompact "$@"
+}
+compactset() {
+  [ "$#" = 2 ] || { echo 'usage: conveyor.sh control compact <claude|codex|antigravity> <tokens|cli|default>' >&2; return 2; }
+  local change
+  change=$(cardcompact change "$@") || return 2
+  hostset '($a | fromjson) as $x |
+    if has("compact") and (.compact | type) != "object" then error("compact in host.json must be an object")
+    elif $x.value == "default" then del(.compact[$x.cli])
+    else .compact[$x.cli] = $x.value end' "$change"
 }
 # Claude Code's --exclude-dynamic-system-prompt-sections, as the array CLAUDE_DYN, when the claude on PATH lists it in
 # its --help: the flag keeps the worktree's path and git status out of the system prompt, so a session of one kind (a
@@ -1085,12 +1095,12 @@ claudeargs() { # <settings file>
 }
 # A call with no tools (askmodel(), lib/askmodel.sh; startcheck(), lib/session.sh; routecall()) starts as a session does
 # (issue 3059: `--tools ""` with `--setting-sources ""` came back empty through a proxy): CLAUDE_ARGS (claudeargs()) on
-# the settings file <folder>/claude-settings.json, written here as {}, after permission mode default, every built-in
+# the settings file <folder>/claude-settings.json with the compact limit, after permission mode default, every built-in
 # tool disallowed (CLAUDENOTOOLS, lib/session.sh, which each command that makes such a call loads; without it, the call
 # fails), and CLAUDE_RESTRICT (claudedyn()). A tool the list misses is still refused: mode default has no terminal to ask.
 claudebare() { # <the call's scratch folder>
-  [ -n "${CLAUDENOTOOLS-}" ] || return 1
-  echo '{}' > "$1/claude-settings.json" || return 1
+  [ -n "${CLAUDENOTOOLS-}" ] || { echo "CLAUDENOTOOLS is empty for the call" >&2; return 1; }
+  cardcompact "$HOST" claude > "$1/claude-settings.json" || return 1
   claudeargs "$1/claude-settings.json"
   CLAUDE_ARGS=(--permission-mode default --disallowedTools "$CLAUDENOTOOLS" "${CLAUDE_RESTRICT[@]}" "${CLAUDE_ARGS[@]}")
 }
@@ -1330,11 +1340,11 @@ CODEXPROV=conveyor-proxy
 # the built-in one cannot be given (Codex refuses a setting of a built-in provider id).
 CODEXLOGIN=conveyor-openai
 CODEXIDLEMS=60000 # a stream that sends nothing for this long is cut and retried (Codex's own default is 300000)
-# The context size, in tokens, at which a card's Codex session (a build, fix or rebase, a review, a judge) compacts
-# (-c model_auto_compact_token_limit): a session on a Codex that can (codexcaps() isolate) reads no user config, so
-# without it Codex's model default applies. Older versions read the selected home's config (codexiso()).
-# shellcheck disable=SC2034 # read by lib/session.sh and lib/review.sh
-CODEXCOMPACT=240000
+codexcompact() {
+  local flags
+  flags=$(cardcompact "$HOST" codex) || return 1
+  [ -z "$flags" ] || mapfile -t -O "${#CODEX_PX[@]}" CODEX_PX <<<"$flags"
+}
 # Adds the line <pattern> once to git's exclude file for the repository of <worktree>, read by every worktree of it
 # (the bug-card lock, bugproof.sh buglock(); the whole-feature review mockup copy, whole.sh wrrun()).
 excludeadd() { # <worktree> <pattern>
@@ -1494,12 +1504,13 @@ routecall() { # <claude|codex> <model, or "" for the CLI's own default> [<route 
       if [ -n "${3:-}" ]; then export ANTHROPIC_BASE_URL; ANTHROPIC_BASE_URL=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$3")
         if [ -z "$v" ]; then :; elif [ "$(jq -r .kind <<<"$3")" = api ]; then export ANTHROPIC_API_KEY="$v"; else export ANTHROPIC_AUTH_TOKEN="$v"; fi
       fi
-      claudebare "$d" || exit 1 # CLAUDE_ARGS
+      claudebare "$d" 2>&1 || exit 1 # CLAUDE_ARGS
       exec timeout --kill-after=10 120 claude -p ${2:+--model "$2"} "${CLAUDE_ARGS[@]}" --no-session-persistence --output-format stream-json --verbose <<<"Reply with the one word OK." 2>&1
     fi
     CODEX_PX=()
     if [ -n "${3:-}" ]; then { [ -n "$k" ] && [ -n "$v" ] && export "$k=$v"; } || k=''; codexpx "$(jq -r '.baseUrl | strings' <<<"$3")" "$k"; fi
     codexiso # apart from the user's Codex setup, as a session (codexargs())
+    codexcompact 2>&1 || exit 1
     codexsb read-only sandbox
     exec timeout --kill-after=10 120 codex exec --skip-git-repo-check "${CODEX_SB[@]}" "${CODEX_PX[@]}" ${2:+-m "$2"} - <<<"Reply with the one word OK." 2>&1); rc=$?
   rm -rf "$d"
@@ -2865,7 +2876,12 @@ signinpause() { # <reason>
 # checkout, so gh reads and writes that project's issues.
 depends() ( # <issue> <add|remove> <issue>...
   local n=${1:-} how=${2:-} x open body new d cyc
-  [ $# -ge 3 ] && [ $# -le 22 ] && [[ $how =~ ^(add|remove)$ ]] || { echo "usage: conveyor.sh control depends <issue> <add|remove> <issue>..." >&2; exit 2; }
+  [ $# -ge 3 ] && [ $# -le 22 ] && [[ $how =~ ^(add|remove)$ ]] || { echo "usage: conveyor.sh control depends <issue or part> <add|remove> <issue or card>..." >&2; exit 2; }
+  if [[ $n =~ $CARDIDRE && $n == *-0 ]]; then
+    for x in "${@:3}"; do [[ $x =~ $CARDIDRE ]] || { echo "conveyor: $x is not a card id" >&2; exit 2; }; done
+    partedit "$@"
+    exit $?
+  fi
   for x in "$n" "${@:3}"; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh control depends <issue> <add|remove> <issue>..." >&2; exit 2; }; done
   shift 2
   if [ "$how" = add ]; then for x; do [ "$x" != "$n" ] || { echo "conveyor: #$n cannot depend on itself; nothing changed" >&2; exit 2; }; done; fi

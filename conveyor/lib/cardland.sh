@@ -14,6 +14,9 @@
 # The gates after a review that lets the card land: the owner's yes, the trailers, the rollout actions and the commit
 # message, then its ready file. go: '' (on to land) or next (a trailer session changed the change: review it again).
 cardready() {
+  if [[ $issue == *"Lands after:"* ]]; then
+    partlandwait "$c" "$n" "$wt" "$issue" || return
+  fi
   # This review would let the card land. A change customers or staff would see needs the owner's yes first, when
   # the card touches product code: its staged change, both sides of a rename, names a path PRODUCT counts.
   # A follow-up with no line of its own lands on its parent's yes when its reviewer says its visible change is part
@@ -605,7 +608,7 @@ capfree() { # <the loop's own cards in progress, "<pid> <card>" one a line> <the
     if [ -s "$CARDS/$c.capheld" ]; then [ ! -e "$CARDS/$c.idle" ] || continue
     elif [ -e "$CARDS/$c.capheld" ]; then held+=("$p $c"); continue
     elif [ -e "$CARDS/$c.idle" ] && jq -e '(.waits.on | type) == "string" and (.waited | type) == "object"' "$CARDS/$c.live" >/dev/null 2>&1; then lent+=("$c"); continue; fi
-    read -r s 2>/dev/null < "$CARDS/$c.nocap" && { [ "$s" = land ] || [ "$s" = github ] || { [ "$s" = decision ] && parkfree "$2"; }; } && continue
+    read -r s 2>/dev/null < "$CARDS/$c.nocap" && { [ "$s" = land ] || [ "$s" = github ] || [ "$s" = part ] || { [ "$s" = decision ] && parkfree "$2"; }; } && continue
     n=$((n + 1))
   done <<<"$1"
   [ ${#held[@]} != 0 ] && [ "$n" -lt "$2" ] || return 0

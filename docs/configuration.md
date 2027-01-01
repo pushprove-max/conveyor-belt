@@ -2419,10 +2419,26 @@ The waiter uses saved readings for the Foreman's Claude login until each limit r
 it uses a weekly reading for up to 30 minutes and ignores a 5-hour reading. It skips the check when it has
 no reading or the session uses an API key or a proxy.
 
+## Compact limits for Terminal sessions
+
+In `~/.config/conveyor/host.json`, set the token limit for each CLI. The Foreman, the lanes and other sessions
+that you start or resume from Terminal use the new value the next time they start.
+
+| Host key | Default |
+|---|---|
+| `compact.claude` | 400,000 tokens |
+| `compact.codex` | 240,000 tokens |
+| `compact.antigravity` | The CLI's own limit |
+
+Use a whole number from 100,000 to 1,000,000, or `"cli"` for the CLI's own limit. For example,
+`"compact": {"claude": 350000, "codex": "cli"}` sets Claude Code to 350,000 and leaves the choice to Codex.
+Remove a key to use its default. A wrong value stops that CLI and names the key. A model with a smaller
+context keeps its own limit. Conveyor leaves your CLI settings files alone.
+
 ## The Foreman's compact point
 
 The host file's `foreman.compactAt` sets when Claude Code makes the Foreman's session short. It is a whole number from
-1 to 100: the percent of the model's context at which Claude Code compacts the session. When the host file does not set
+1 to 100: the percent of the effective context limit at which Claude Code compacts the session. When the host file does not set
 it, nothing changes: Claude Code compacts near the end of the context. A long Foreman session reads all its kept context
 again on every turn, so a lower point costs less.
 

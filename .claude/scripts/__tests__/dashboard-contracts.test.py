@@ -282,6 +282,18 @@ class ReleaseNotesControlContract(unittest.TestCase):
 
 
 class SplitControlContract(unittest.TestCase):
+    def test_queued_part_wait_reaches_the_remote_record_by_card_id(self):
+        cards = importlib.import_module('pylib.snapshot.cards')
+        first, second = 'c20261230T040000-sample-0', 'c20261230T050000-sample-0'
+        entry = {'id': second, 'label': SPLIT_NAME, 'parent': 50, 'title': 'Consumer',
+                 'body': f'Depends on: {first}\n\n## Done when\n- The page works.'}
+        part, = cards.tcqueue([entry], [], [], None, None, [], 'follow-up', {}, ['P3'])
+        body = dh.act('depends', part['card'], 'remove', *part['dependsOn'])
+        self.assertTrue(dh.ds.control_ok(body))
+        script = dh.ds.control_script('depends', body['args'], '/srv/main', '2026-12-30', record='/srv/rec')
+        self.assertIn('CONVEYOR_MAIN=/srv/rec', script)
+        self.assertTrue(script.endswith(f' control depends {second} remove {first}'), script)
+
     def test_control_ok_accepts_split_shadow_on_save_and_undo(self):
         body = {'action': 'rules', 'args': ['split=shadow'], 'repo': 'sample'}
         self.assertTrue(dh.ds.control_ok(body))

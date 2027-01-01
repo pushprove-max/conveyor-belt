@@ -229,6 +229,7 @@
 
     function setStatus(b, text, profileLabel) {
       window.clearTimeout(b.agentTimer);
+      b.errorTargetId = null;
       b.statusStrip.hidden = text === 'Ready';
       b.statusText.textContent = text;
       b.statusText.title = text;
@@ -320,6 +321,9 @@
         const oldTargetId = b.activeTargetId;
         b.activeTargetId = msg.activeTargetId || (b.tabs[0] && b.tabs[0].targetId) || null;
         if (b.activeTargetId !== oldTargetId) b.waitingMove = null; // An agent or a popup changed the tab.
+        if (b.errorTargetId && msg.navigatedTargetId === b.errorTargetId) {
+          setStatus(b, 'Ready');
+        }
         renderTabs(entry);
         flushPendingOpenUrl(b);
       } else if (msg.type === 'agentAction') {
@@ -373,6 +377,7 @@
         setStatus(b, 'Browser closed · profile kept', msg.profileLabel || b.profileLabel);
       } else if (msg.type === 'error' && msg.message) {
         setStatus(b, `Browser error: ${msg.message}`, b.profileLabel);
+        b.errorTargetId = msg.targetId || null;
       }
     }
 

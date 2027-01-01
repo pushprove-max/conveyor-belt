@@ -187,7 +187,7 @@ cardsother() { # <the loop's own cards, one a line>
   for c in $1; do read -r s 2>/dev/null < "$CARDS/$c.nocap" && [ "$s" = decision ] && parked=$((parked + 1)); done
   while IFS=$'\t' read -r c n p t; do
     [ -n "$c" ] && ! grep -qxF -- "$c" <<<"$1" && p_alive "$p" "$t" || continue
-    read -r s 2>/dev/null < "$CARDS/$c.nocap" && { [ "$s" = github ] || { [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; } || { [ "$s" = decision ] && parkfree "$cap"; }; } || echo "$c"
+    read -r s 2>/dev/null < "$CARDS/$c.nocap" && { [ "$s" = github ] || [ "$s" = part ] || { [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; } || { [ "$s" = decision ] && parkfree "$cap"; }; } || echo "$c"
   done <<<"$rows"
 }
 # Wait for the timer, one of the loop's cards (mine), the
@@ -792,13 +792,13 @@ issuework() {
   [ "$asking" != 1 ] || [ -z "$issues" ] || startagain "$issues"
   redstale # A main-red fix card blocked with no change closes once newer fix cards on the belt hold each of its cases (bugproof.sh).
 }
-# Pick when the loop asks (asking), and track a card it starts in mine.
+# Pick when the loop asks (asking), and track each card it starts in mine.
 # Its status is 0 when it started a card, 1 when it started none (why: TURNWHY), and 2 when the pick found the loop's code stale (the next check says so, and stops picking unless its restart is due: due, turnopen()).
 # shellcheck disable=SC2034 # TURNWHY is read by turnpicks() in lib/pick.sh
 turnpick() {
   local pickat=${EPOCHREALTIME/[.,]/}
   local TURNBUILDING=$building TURNOTHER=${others:-} TURNOWN TURNOFF=${landingcards:-} mode='' p
-  local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} NOWSEEN
+  local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} NOWSEEN issuesfirst=''
   TURNWHY=none picked=''
   [ "$asking" = 1 ] || return 1
   pickslost || return 1
@@ -811,15 +811,7 @@ turnpick() {
     empty) releases=(); TURNWHY=empty; return 1 ;;
     '') return 1 ;;
   esac
-  read -r c n again <<<"$picked"
-  local choice=${EPOCHREALTIME/[.,]/} kind at
-  read -r kind at _ <<<"${releases[0]:-}"
-  releases=("${releases[@]:1}")
-  # The pick may have written the control record (adopt()): read again in this shell, so the card starts with it kept and does not check it again at each of its reads (#1542).
-  local CTL_V; ctlread 2>/dev/null || :
-  local on; on=$(cardon); DAYSPENT='' TURNBUILDING='' TURNOTHER='' CARDCTL=$ctl CARDNEW=$([ "$on" = "$RAN" ] && [ -z "${RANCOPY:-}" ] || echo "$on") cardrun "$c" "$n" "$left" & mine[$!]="$c $n"; ranon[$!]=$on # DAYSPENT: the picks held the day's spend (turnopen()); the card reads its own, as the loop's is old long before it ends
-  dispatchlog start "$c" "${kind:-${eventkind:-pick}}" "${at:-${eventat:-$pickat}}" "$choice"
-  [ "$again" = true ] || left=$((left - 1)); started=$((started + 1))
+  turnlaunch
 }
 # Before a foreground `run` exits its loop (at runends() or pinskips()): sweeps ready docs drift once if turnask() did
 # not already sweep this check (e.g. upkeep ended during the issue read, or pinskips() broke before turnask()), then

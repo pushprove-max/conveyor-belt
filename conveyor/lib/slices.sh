@@ -26,7 +26,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # An applied patch skips the check (verdict kept, with no hash or size).
 # The card's split line records a check: result kept or split, and split {mode (the rule: shadow or on), hash, verdict
 # (under: under the thresholds; keep; split; invalid: an answer that broke the rules; failed: the call failed), why,
-# size, slices ({title, files, doneWhen, covers, dependsOn}, each slice's number from 1), filed (the issues filed, On only),
+# size, slices ({title, files, doneWhen, covers, dependsOn}, plus contract and landsAfter when set), filed (the issues filed, On only),
 # held (On only: whether they started held, as the issue was, or queued), resumed (the card whose plan this card
 # finished or ended: splitplan()), answer (the start of an answer that broke the rules), first ({why, answer} of the
 # first answer when the judge was asked twice)}, and model (the judge's) when
@@ -87,7 +87,7 @@ SPLITASKDONE='- Every slice doneWhen item must be verifiable during build and te
   '"$DWSANDBOXRULE"
 SPLITASK='One coding session is about to build the issue below as one change. Large issues often go wrong when they are
 built as one change. Decide whether this issue is better built as 2 to 6 smaller issues (slices), each built,
-reviewed and landed on its own, one after the other.
+reviewed and landed on its own. Build slices at the same time wherever possible.
 The rules of a split:
 - Each slice is a complete change that works on its own. Never half a feature, and never code that works only when a
   later slice lands.
@@ -99,8 +99,12 @@ The rules of a split:
 - Merge a small dependent slice into the slice it needs. This includes a single file, 150 changed lines or fewer,
   or one or two tightly coupled Done-when items. Never give a slice with one item a file its dependency changes.
 - Return keep when all slices would have to run in sequence on the same files.
-- A slice that changes the same code as an earlier slice depends on it: give the numbers of the earlier slices it
-  depends on (1 is the first slice).
+- Use dependsOn only when both slices rewrite the same lines or function, or a slice cannot build or test
+  without the earlier result on main. Sharing a file, test file or page is no reason to wait.
+- When one slice uses a function, setting, route or command another makes, settle the contract now. Give its
+  names, inputs, results, errors and which slice alone edits each file in contract. All slices get this line.
+  Build them together. If one must wait only to go live (such as a page for a new command), put the earlier
+  slice numbers in landsAfter instead of dependsOn. Number slices from 1.
 - When the issue gives an order for its work, the slices follow that order (slice 1 does the first step): the
   numbered steps of the newest owner decision (of the headings "The owner'"'"'s decision of <time>" below, the one with
   the latest time, wherever it stands), or else the "Depends on" between its items. A slice never comes before a step
@@ -116,7 +120,7 @@ Keep the issue whole when its parts cannot each work on their own, or when a spl
 smaller. When you are not sure, keep it.
 Answer with exactly one JSON object and nothing else, one of:
 {"verdict": "keep", "why": "<one line>"}
-{"verdict": "split", "why": "<one line>", "slices": [{"title": "<title>", "files": ["<path>"], "doneWhen": ["<item>"], "covers": [<item number of the issue>], "dependsOn": [<number of an earlier slice>]}]}'
+{"verdict": "split", "why": "<one line>", "contract": "<one line or empty>", "slices": [{"title": "<title>", "files": ["<path>"], "doneWhen": ["<item>"], "covers": [<item number of the issue>], "dependsOn": [<earlier slice number>], "landsAfter": [<earlier slice number>]}]}'
 SPLITTYPES="$DWFULLSUITE"'def nums: type == "array" and all(.[]; type == "number" and . == floor);
   def strs: type == "array" and length > 0 and all(.[]; type == "string" and test("\\S"));'
 # The judge's answer (its input, raw) against the rules of a split, for an issue of $n Done-when items: {verdict, why}
@@ -136,7 +140,9 @@ SPLITREAD="$SPLITTYPES"'
      elif any(.slices[]; (.title | type) != "string" or (.title | test("\\S") | not)) then "a slice has no title"
      elif any(.slices[]; .doneWhen | strs | not) then "a slice has no Done-when items of its own"
      elif any(.slices[]; (.covers | nums | not) or (.covers | length) == 0) then "a slice covers none of the Done-when items of the issue"
-     elif any(.slices | to_entries[]; .key as $k | .value.dependsOn // [] | (nums | not) or any(.[]; . < 1 or . > $k)) then "a slice depends on a slice that is not before it"
+     elif has("contract") and (.contract | type != "string" or test("[[:cntrl:]]")) then "contract must be one line of text"
+     elif any(.slices | to_entries[]; .key as $k | .value | ("dependsOn", "landsAfter") as $field | select(has($field)) | .[$field]
+       | (nums | not) or any(.[]; . < 1 or . > $k)) then "a slice depends on a slice that is not before it"
      elif ([.slices[].covers[]] - [range(1; $n + 1)]) != [] then "a slice covers \(ds([.slices[].covers[]] - [range(1; $n + 1)] | unique)), which the issue does not have"
      elif any(.slices[]; (.doneWhen | active) == []) then "a slice has no Done-when items of its own after dropping Conveyor-owned full-suite checks"
      elif any(.slices[]; (.covers | unique | map(select(IN($owned[]) | not))) == []) then "a slice covers only Conveyor-owned full-suite items"
@@ -154,10 +160,12 @@ SPLITREAD="$SPLITTYPES"'
            | "slice \($i + 1) has one Done-when item and changes \($file) with slice \($dep). Merge them or keep the issue whole.") // null end end) as $bad
   | if $bad != null then {verdict: "invalid", why: $bad, answer: $raw[0:2000]}
     elif .verdict == "keep" then {verdict: "keep", why: $why}
-    else {verdict: "split", why: $why, slices: [.slices[] | {title: (.title | gsub("\\s+"; " ") | .[0:200]),
+    else .contract as $contract | {verdict: "split", why: $why, slices: [.slices[] | {title: (.title | gsub("\\s+"; " ") | .[0:200]),
       files: (.files | unique),
       doneWhen: (.doneWhen | active),
-      covers: (.covers | unique | map(select(IN($owned[]) | not))), dependsOn: (.dependsOn // [] | unique)}]}
+      covers: (.covers | unique | map(select(IN($owned[]) | not))), dependsOn: (.dependsOn // [] | unique)}
+      + (if ($contract // "") == "" then {} else {contract: $contract} end)
+      + (if (.landsAfter // []) == [] then {} else {landsAfter: (.landsAfter | unique)} end)]}
     | ([.slices | to_entries[] | select((.value.doneWhen | length) > $limit)
        | "slice \(.key + 1) (\(.value.title)) has \(.value.doneWhen | length) Done-when items, the limit is \($limit)"] | join("; ")) as $over
     | if $over == "" then .
@@ -435,7 +443,7 @@ splitfrom() { # <parent number>
 # withdrawn one, by this card or one that stopped first); else it prints why, nothing withdrawn, and the exit is 2. Bug:
 # a kept slice that named only the closed one could start before the one in that place landed, also after a restart.
 # Compares each new slice's files against earlier slices of the same split, open parts of other splits, and other
-# running cards (pylib.releaseoverlap --split). Prints {slices, lines} where slices keeps any new intra-split dependsOn.
+# running cards (pylib.releaseoverlap --split). Only the judge sets dependencies within the split.
 splitoverlap() { # <card> <issue number> <mode: issues|cards> <slices json> <made json> <completed json>
   local tp='[]' iss='[]' c='{}' code payload
   code=${CODE:-${BASH_SOURCE[0]%/*}/..}
@@ -488,6 +496,7 @@ splitfile() { # <card> <issue json> <slices json> <1: take the parent's place in
       | "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands or is already done on main.\n\n"
           + $from + "## The Done-when items of #\($n) this slice covers\n" + ($s.covers | map("- D\(.): \($dw[. - 1])") | join("\n"))
           + (if $files == [] then "" else "\n\n## Files\n" + ($files | map("- " + .) | join("\n")) end)
+          + ('"$PARTTERMS"'terms($s; $nums | map("#\(.)")))
           + (if $deps == [] then "" else "\n\n" + ($deps | join("\n")) end)
           + (if $beside == [] then "" else "\n\n" + ($beside | join("\n")) end)
         + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))' <<<"$2") \
@@ -538,6 +547,7 @@ splitcards() { # <card> <issue json> <slices json> <order: 1 or 0, as splitfile(
       | "Follow-up of #\($n): slice \($i + 1) of \($k). Conveyor card \($c) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands, is already done on main or has its current card shut by you (a slice cut from a grown slice must land).\n\n"
         + $from + "## The Done-when items of #\($n) this slice covers\n" + ($s.covers | map("- D\(.): \($dw[. - 1])") | join("\n"))
         + (if $files == [] then "" else "\n\n## Files\n" + ($files | map("- " + .) | join("\n")) end)
+        + ('"$PARTTERMS"'terms($s; $ids))
         + (if $deps == [] then "" else "\n\n" + ($deps | join("\n")) end)
         + (if $beside == [] then "" else "\n\n" + ($beside | join("\n")) end)
         + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))' <<<"$2") \

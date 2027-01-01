@@ -205,9 +205,15 @@ If Conveyor cannot find a light model, set the seat with the command above.
   The judge keeps the issue whole if all slices would have to change the same files in turn. It combines
   small slices with the slices they depend on. Conveyor rejects a split if a slice with one Done-when item
   lists a file that a slice it depends on will also change. If the answer breaks a rule or holds no JSON object,
-  Conveyor asks the judge one more time with the reason and the first answer. The judge is told to keep each slice to at most `split.partFiles` files; Conveyor does not count them in the answer. The judge also gets your decisions on the issue, as a build gets them, and your comments on the issue. It gets the rule on which tests a change needs, with the core paths of your project as `tests spine core` lists them. It is told to put the slices in the order that the issue gives: the numbered steps of your newest decision (by its time), or else the `Depends on` lines between its items. The slice of each later step waits for the slice of the step before it. Each slice's `files` list is kept on the card's `split` line and under `## Files` in the filed part. When filing parts, Conveyor compares each new part's files (excluding `*.md` and test files from `tests.patterns`) against earlier parts of the same split, open queued or running parts of other splits, and other running cards (excluding held, shut, landed and blocked ones). If the shared files are at least half of the smaller set, Conveyor adds `Depends on: <card id>` (or `#N` for an issue); a smaller overlap adds `Beside: <card id> both change <files>` so the part builds at once. An existing direct or transitive order gets no new line, and a part gets at most one new `Depends on:` line for each other split (its last part in order with a large overlap). If a running card's files cannot be read, Conveyor logs a line naming that card and goes on. Shadow records the verdict on the card's
+  Conveyor asks the judge one more time with the reason and the first answer. The judge is told to keep each slice to at most `split.partFiles` files; Conveyor does not count them in the answer. The judge also gets your decisions on the issue, as a build gets them, and your comments on the issue. It gets the rule on which tests a change needs, with the core paths of your project as `tests spine core` lists them. It is told to put the slices in the order that the issue gives: the numbered steps of your newest decision (by its time), or else the `Depends on` lines between its items. The slice of each later step waits for the slice of the step before it. Each slice's `files` list is kept on the card's `split` line and under `## Files` in the filed part. When filing parts, Conveyor compares each new part's files (excluding `*.md` and test files from `tests.patterns`) against earlier parts of the same split, open queued or running parts of other splits, and other running cards (excluding held, shut, landed and blocked ones). Within a split, shared files alone add only a `Beside:` line. For other work, if the shared files are at least half of the smaller set, Conveyor adds `Depends on: <card id>` (or `#N` for an issue); a smaller overlap adds `Beside: <card id> both change <files>` so the part builds at once. An existing direct or transitive order gets no new line, and a part gets at most one new `Depends on:` line for each other split (its last part in order with a large overlap). If a running card's files cannot be read, Conveyor logs a line naming that card and goes on. Shadow records the verdict on the card's
   `split` line, and the card builds the issue whole. On files the slices as follow-ups (`Follow-up of #N`) and as
   sub-issues of the issue, and holds the issue as their umbrella; Conveyor closes it when all its slices are closed. Off checks no issue.
+  Slices can build together even when they share a file. The judge gives them a common contract that names
+  each interface and the slice that owns its file. A slice waits to build if both rewrite the same function or lines,
+  if it needs the earlier change to build or test, or if you set the order of the steps.
+  A `Lands after:` line lets a slice build and pass review first. It then gives up its slot until the other slice
+  lands. Conveyor fits the change to main and runs the usual checks. If the other slice ends without landing,
+  look in **Needs you**.
 - `pick`: the rule Pick settings is `off` by default. Set it with `conveyor.sh control rules pick=off` or `pick=on`.
   With `on`, after the split check and before the build, Conveyor puts each card in a group and records the builder that the rule
   chooses for it, as `pick` on each step line of the card from then on, up to its end. The choice is the project's builder, or the
@@ -1079,9 +1085,8 @@ threads resume in their original home.
 Conveyor also passes `--ignore-user-config` and `--ignore-rules` when Codex supports both.
 Codex's web search is turned off (`web_search="disabled"`) in a build, a review, a
 judge, a pick question and a test action: it is a tool Codex runs on its side, which no hook is given.
-A build, fix or rebase session, a Codex review, a Codex judge and a Codex test action or debugger compact their context at 240000 tokens
-(`-c model_auto_compact_token_limit=240000`, `CODEXCOMPACT` in `lib/control.sh`). Without it, Codex uses its model's
-default, and a long session sends a larger prompt with each request.
+Codex gets the host setting `compact.codex` with `-c model_auto_compact_token_limit=<tokens>`.
+The default is 240,000 tokens. Set it with `conveyor.sh control compact codex <tokens>|cli|default`.
 
 Codex's events fill the same live record as Claude's: turns (each item it completed: a message, a command, a file
 change; not the notices Codex gives as error items), the action (the item it started last, a command with its text,
@@ -1175,7 +1180,7 @@ date.
 | `--disallowedTools` (`BUILDNOTOOLS`; `CLAUDENOTOOLS` for a call with no tools) | `lib/session.sh`: `builder()`; `lib/control.sh`: `claudebare()` | 2.1.334 | 2026-12-02 |
 | `--setting-sources ""` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()`, `pylib/snapshot/hostcli.py` `_claude()` | 2.1.334 | 2026-12-02 |
 | `--strict-mcp-config` | `builder()`, `startcheck()`, `routecall()`, `askmodel()`, `reviewtools()`, `tarun()`, `_claude()` | 2.1.334 | 2026-12-02 |
-| `--settings` (the card's settings file; `{}` in the call's folder for a call with no tools) | `lib/control.sh`: `claudeargs()`, for `builder()`, `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the call ran the `PreToolUse` hook of the settings file |
+| `--settings` (the card's settings file or the compact setting alone for a call with no tools) | `lib/control.sh`: `claudeargs()`, for `builder()`, `askmodel()`, `startcheck()` and `routecall()` | 2.1.334 | 2026-12-02: the call ran the `PreToolUse` hook of the settings file |
 | `--settings` (a debugger's sandbox, from `tadebugbox()`) | `lib/testaction.sh`: `tarun()` | none | not shown: on 2.1.334 the sandbox could not start on the check machine (`apply-seccomp` was refused), so the debugger's shell command stopped before it ran |
 | `--add-dir` | `lib/review.sh`: `claudereview()`, `judgecall()`; `lib/tasess.sh`: `tasess()` | 2.1.334 | 2026-12-02: the calls read a file in the added folder |
 | `--no-session-persistence` | `startcheck()`, `routecall()`, `askmodel()`, `claudereview()`, `judgecall()`, `tarun()`, `lib/planexec.sh`: `planexec()` | 2.1.334 | 2026-12-02 |
@@ -1222,7 +1227,7 @@ date.
 | `-C <worktree>`, `--add-dir` (the slot folder, the briefs folder) | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
 | `-m` | all the calls above (`routecall()` only when a model is named) | 0.171.0 | 2026-12-02 |
 | `-c model_reasoning_effort=`, `-c web_search="disabled"` | `builder()`, `codexreview()`, `judgecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02 |
-| `-c model_auto_compact_token_limit=<CODEXCOMPACT>` | `builder()`, `codexreview()`, `judgecall()`, `tarun()` | none | not seen: the key is from Codex's configuration reference, and no run has shown the compaction |
+| `-c model_auto_compact_token_limit=<tokens>` | `codexcompact()` | none | not seen: the key is from Codex's configuration reference, and no run has shown the compaction |
 | `-c notify=[]`; `--ignore-user-config` and `--ignore-rules`, when `codexcaps()` finds both in `codex exec --help`; `--disable plugins` and `--disable skill_search`, for each one `codex features list` lists; `-c skills.include_instructions=false`, `-c skills.bundled.enabled=false` | `lib/control.sh`: `codexiso()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02 |
 | `-c model_provider="conveyor-openai"`, `-c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = <CODEXIDLEMS>}`, on Codex's own login | `lib/control.sh`: `codexiso()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02 |
 | `-c model_provider="conveyor-proxy"`, `-c model_providers.conveyor-proxy={name = "conveyor-proxy", base_url = "<URL>", env_key = "<variable>", wire_api = "responses", stream_idle_timeout_ms = <CODEXIDLEMS>}`, `env_key` only when a key variable is named | `lib/control.sh`: `codexpx()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02: `routecall()`'s call, with `base_url` `http://127.0.0.1:9/v1`, named the provider and waited on that address; with `env_key` and its variable not set, it stopped on `Missing environment variable` |
@@ -2877,11 +2882,10 @@ A Claude review, a judge and the short checks get the same value in their enviro
 none, the engine does not change the cap: a build or fix session keeps the value in `card-settings.json`, and the
 other sessions keep the value in their environment.
 
-`card-settings.json` also sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` to `400000`. A Claude card session
-compacts its context at 400000 tokens. Without it, a session on a model with a 1M-token window compacts only near the
-end of that window, and sends a larger prompt with each request. A model with a smaller window keeps its own window:
-Claude Code caps the value at the model's window. A Claude review, a judge and the short checks get the same value in
-their environment. A Codex session compacts at 240000 tokens (see the Codex builder).
+Each build, fix, rebase, review, judge and short check reads the compact limit for its CLI from `host.json`.
+Claude gets `compact.claude` (default 400,000 tokens) in `env.CLAUDE_CODE_AUTO_COMPACT_WINDOW` through
+`--settings`. Antigravity gets `compact.antigravity` in `AGY_CLI_AUTO_COMPACT_OVERRIDE`. By default the
+variable is unset. OpenCode has no token limit setting. A model with a smaller window keeps its own window.
 
 `card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh`. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
 the worktree. When `lint.cmd` holds any line other than the one the engine writes, the hook names that line and

@@ -65,6 +65,6 @@ class ForemanClaudeGating(unittest.TestCase):
         self.assertEqual(rc, 0)
         ok.assert_called_once_with("codex", update=True)
         # main._launch_cli() always passes model=model (None when --model is omitted) to terminal.launch().
-        launch.assert_called_once_with("codex", "/bin/codex", False, model=None)
+        launch.assert_called_once_with("codex", "/bin/codex", False, model=None, tokens="240000")
         self.assertTrue(os.path.isfile(os.path.join(self.fd, "state.md")))
         self.assertFalse(os.path.exists(os.path.join(self.main, ".claude")))

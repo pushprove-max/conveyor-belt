@@ -3926,8 +3926,15 @@ test('Markdown file:// links render label through terminal file route without sh
     assert.equal(pdfCard.querySelector('a.chat-media-open').getAttribute('href'), '/api/terms/ct-file/file?path=%2Ftmp%2Fspec.pdf');
     assert.equal(stream.textContent.includes('file://'), false, 'visible text must not contain raw file:// address');
 
-    // Host check: matching sessionHost links; different host stays plain text.
     const md = w.DASH_TERM_CHAT_MD;
+    // An image card drops the line from SVG source links in prose and inline code.
+    const source = md.renderMarkdown(doc, 'src/a.svg#L2-L3 and `src/b.svg#L4`', { sessionId: 'ct-file' });
+    assert.deepEqual([...source.querySelectorAll('a.chat-file-link')].map(a => a.getAttribute('href')), [
+      '/api/terms/ct-file/file?path=src%2Fa.svg&line=2#L2',
+      '/api/terms/ct-file/file?path=src%2Fb.svg&line=4#L4',
+    ]);
+
+    // Host check: matching sessionHost links; different host stays plain text.
     const okHost = md.renderMarkdown(doc, '[notes.txt](file://my-host.local/tmp/notes.txt)', { sessionId: 'ct-file', sessionHost: 'my-host.local' });
     const okLink = okHost.querySelector('a.chat-file-link[data-file-link="1"]');
     assert.ok(okLink);
@@ -4276,6 +4283,81 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
     assert.match(doc.getElementById('banner-disc-text').textContent, /Session exited/);
     assert.ok(stream.querySelector('.chat-run-fold [data-step-id="tool:c4"]'));
     assert.equal(stream.querySelector('.is-now'), null);
+  } finally {
+    page.close();
+  }
+});
+
+test('background list tracks incremental steps once, jumps to each original and disappears after the last result', async () => {
+  const session = sessionRow({ id: 'ct-bg', cli: 'claude', agentState: 'idle', chatSupported: true });
+  const tasks = ['Wait for the release tests to finish', 'Check the release notes for private names', 'Compare model prices']
+    .map((label, i) => ({
+      id: 'tool:' + i, callId: String(i), kind: 'tool', tool: 'Bash', stepKind: 'run', rev: 2,
+      label, status: 'running', ts: `2026-12-30T10:00:0${i}Z`,
+    }));
+  const result = (i, status) => ({ ...tasks[i], rev: 3, bgUpdate: true, status, ts: '2026-12-30T10:00:10Z' });
+  let timers;
+  const page = await bootTerminalPage({
+    width: 390,
+    fetchHandler: makeChatRouter({
+      sessions: [session],
+      chatReplies: [
+        [{ ...tasks[0], rev: 1, status: 'pending' }],
+        [tasks[0]],
+        [...tasks, { id: 'later', kind: 'assistant', text: 'Still checking.' }],
+        [result(0, 'ok'), result(1, 'error')],
+        [result(2, 'ok')],
+      ].map((events, i) => ({ source: 'claude', cursor: 'c' + i, reset: false, events })),
+    }),
+    setup: (w) => {
+      timers = installFakeTimers(w);
+      w.Date.now = () => Date.parse('2026-12-30T10:00:15Z');
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+    },
+  });
+  try {
+    const { doc } = page;
+    doc.querySelector('#srail-list .sitem[data-session-id="ct-bg"]').click();
+    await settle();
+    const poll = async () => {
+      timers.flush(5000);
+      await settle();
+    };
+    const strip = doc.querySelector('.chat-background');
+    const toggle = strip.querySelector('button');
+    const list = strip.querySelector('.chat-bg-list');
+    assert.ok(strip.hidden, 'pending foreground step');
+    function visit(i, count) {
+      assert.equal(strip.hidden, false);
+      assert.equal(toggle.querySelector('b').textContent, count + ' running in background');
+      toggle.click();
+      assert.equal(list.hidden, false);
+      assert.equal(list.children.length, count);
+      const row = list.children[i];
+      assert.equal(row.querySelector('span').textContent, tasks[i].label);
+      assert.equal(row.querySelector('time').textContent, (15 - i) + 's');
+      const target = doc.querySelector(`.chat-stream [data-step-id="${tasks[i].id}"] summary`);
+      let scrolled = false;
+      target.scrollIntoView = () => { scrolled = true; };
+      row.click();
+      assert.ok(scrolled);
+      assert.equal(doc.activeElement, target);
+      assert.ok(list.hidden);
+      assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    }
+    await poll();
+    visit(0, 1);
+    await poll();
+    visit(1, 3);
+    visit(2, 3);
+    toggle.click();
+    await poll();
+    assert.equal(list.children.length, 1);
+    assert.equal(list.querySelector('span').textContent, tasks[2].label);
+    assert.equal(toggle.querySelector('time').textContent, '13s');
+    await poll();
+    assert.ok(strip.hidden);
+    assert.equal(list.children.length, 0);
   } finally {
     page.close();
   }

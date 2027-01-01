@@ -4,6 +4,7 @@ import subprocess
 
 import dashboard_handlers as dh
 from dashboard_handlers import ds
+from term_lane_compact import default_window_command
 
 LANE_UNSET_ENV = (
     'CONVEYOR_FOREMAN',
@@ -56,6 +57,7 @@ def engine_env(env_prefix, cli):
 
 
 def checked_fast_cmd(env_prefix, cli, command):
+    command = default_window_command(cli, command)
     engine = os.path.join(ds.PLUGIN_ROOT, 'conveyor', 'conveyor.sh')
     return wrap_lane_cmd(
         f'{engine_env(env_prefix, cli)} bash {engine} lane fast check --cli {cli} || '

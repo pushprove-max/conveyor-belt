@@ -426,8 +426,7 @@ def interp(v):
 
 
 def shutends(c, s, ls):
-    """shutends <card> <step>: shut ends the card in that step (not a land step that waits for no room under the cap,
-    nor one that has begun filing)."""
+    """Match shutends. During Land, shut can stop waits for room or another part."""
     ls = [x for x in ls if x.get("card") == c]
     if not ls:
         return False
@@ -439,7 +438,7 @@ def shutends(c, s, ls):
     n, q, w = (text.split(None, 2) + ["", "", ""])[:3]
     if not re.fullmatch("[0-9]+", n):
         return False
-    return not ((s == "land" and w.rstrip() != "cap") or q == "file")
+    return not ((s == "land" and w.rstrip() not in ("cap", "part")) or q == "file")
 
 
 def acts(f, cs):

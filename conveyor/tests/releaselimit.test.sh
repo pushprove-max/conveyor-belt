@@ -125,7 +125,9 @@ t_rellimitred() {
   setup "[$(issue 7 2026-01-01)]"
   local s got
   ( exec -a "bash conveyor.sh release-run 1.1.0" sleep 60 ) & FAKE=$! # sleep: the stand-in run under way, ended at the case's end
-  rlrun '.ended = null | .state = "running" | .pid = '"$FAKE"
+  rlrun '.ended = null | .state = "running" | .suiteStarted = .since | .pid = '"$FAKE"
+  got=$(loop control now 7) && [ "$got" = $'conveyor: control now 7: saved\nWaits for the release tests of 1.1.0' ] ||
+    fail "control now hid the release that holds #7: $got"
   s=$(git -C "$R" rev-parse HEAD)
   fx_in 'cd "$R" && mainred c1 "a.test: one" a.test '"$s"
   got=$(rlpick) || exit 1; [ "${got%% *}" = 0 ] && [ "$(st "select(.card == \"${got#* }\") | .title")" = "Main is red: a.test: one" ] \

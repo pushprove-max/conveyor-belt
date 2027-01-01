@@ -61,6 +61,7 @@
     }
 
     function agentStateOf(entry) {
+      if (entry.chat?.promptState?.prompt?.menu) return 'waiting';
       const agent = agentStatusOf(entry);
       return agent ? agent.state : null;
     }
@@ -245,8 +246,94 @@
         scrollToBottom(entry);
       });
       if (promptDock) promptDock.ensureDom(entry);
-      if (composer) composer.ensureDom(entry);
+      if (composer) {
+        const { comp } = composer.ensureDom(entry);
+        entry.chat.background = createBackground(entry, comp);
+      }
       return entry.chat;
+    }
+
+    function createBackground(entry, comp) {
+      const chat = entry.chat;
+      const root = document.getElementById('chat-background').content.firstElementChild.cloneNode(true);
+      const toggle = root.querySelector('.chat-bg-toggle');
+      const list = root.querySelector('.chat-bg-list');
+      const prototype = list.firstElementChild;
+      prototype.remove();
+      comp.querySelector('.chat-cbox').before(root);
+
+      function expand(open) {
+        list.hidden = !open;
+        toggle.setAttribute('aria-expanded', String(open));
+      }
+
+      toggle.onclick = () => {
+        expand(list.hidden);
+        reconcileScroll(entry);
+      };
+
+      function escape() {
+        if (list.hidden) return false;
+        toggle.click();
+        window.DASH_FOCUS.focusQuiet(toggle);
+        return true;
+      }
+
+      function jump(step) {
+        expand(false);
+        clearUserScrollIntent(chat);
+        const summary = step.querySelector('summary');
+        window.DASH_FOCUS.focusQuiet(summary);
+        summary.scrollIntoView({ block: 'center' });
+        chat.tailFollow = isNearBottom(chat.stream);
+        chat.scrollAnchor = null;
+        if (!chat.tailFollow) captureAnchor(chat, step);
+        recordStreamMetrics(chat);
+        syncTailFollowUi(entry);
+      }
+
+      function showTime(button, start) {
+        const time = button.querySelector('time');
+        if (Number.isFinite(start)) time.dataset.stepStartMs = String(start);
+        else {
+          delete time.dataset.stepStartMs;
+          time.textContent = '';
+        }
+      }
+
+      // The inline renderer has already resolved revisions, turn ends and session exits.
+      function sync() {
+        const rows = new Map(Array.from(list.children, row => [row.dataset.id, row]));
+        const titles = new Map();
+        let oldest = Infinity;
+        for (const step of chat.streamInner.querySelectorAll('.chat-step.is-background')) {
+          const id = step.dataset.stepId;
+          if (titles.has(id)) continue;
+          const title = step.querySelector('.chat-step-label').textContent;
+          const start = Number(step.querySelector('[data-step-start-ms]')?.dataset.stepStartMs);
+          const row = rows.get(id) || prototype.cloneNode(true);
+          rows.delete(id);
+          row.dataset.id = id;
+          row.querySelector('span').textContent = title;
+          row.onclick = () => jump(step);
+          showTime(row, start);
+          const at = list.children[titles.size];
+          if (row !== at) list.insertBefore(row, at || null);
+          if (Number.isFinite(start)) oldest = Math.min(oldest, start);
+          titles.set(id, title);
+        }
+        for (const row of rows.values()) row.remove();
+        root.hidden = !titles.size;
+        if (root.hidden) {
+          expand(false);
+          return;
+        }
+        toggle.querySelector('b').textContent = `${titles.size} running in background`;
+        toggle.querySelector('.chat-bg-title').textContent = [...titles.values()].join(' · ');
+        showTime(toggle, oldest);
+      }
+
+      return { sync, escape };
     }
 
     function ensurePaneToggle(entry) {
@@ -302,7 +389,8 @@
       else if (!chat.tailFollow && (!chat.scrollAnchor || !hasHeightChanged(chat))) captureAnchor(chat);
       if (!chat.events.length && !chat.pending.length) {
         chat.streamInner.textContent = '';
-        chat.streamInner.append(chatRunApi().buildEmptyEl(
+        chat.background?.sync();
+        if (!chat.promptState?.prompt?.menu) chat.streamInner.append(chatRunApi().buildEmptyEl(
           document, chat, () => setEntryMode(entry.id, 'terminal', { forceFocus: true }),
         ));
         chat.scrollAnchor = null;
@@ -339,6 +427,8 @@
         chat.streamInner.textContent = '';
         chat.streamInner.append(frag);
       }
+      chat.background?.sync();
+      chatRunApi().updateActiveTimes(chat.wrap, Date.now());
       window.DASH_TERM_CHAT_PLAN.refreshPlanCards(chat.streamInner);
       if (statusEl) chat.streamInner.prepend(statusEl);
       if (drawApi && typeof drawApi.observe === 'function') {
@@ -409,6 +499,7 @@
         return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor });
       }
       const seq = (chat.olderSeq += 1);
+      const pollStarted = window.performance.now();
       chat.olderLoading = true;
       chat.olderError = false;
       syncPageStatusEl(entry);
@@ -449,9 +540,11 @@
             chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
             chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
             chat.tailFollow = true;
+            if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
+              promptDock.applyPrompt(entry, data.prompt, pollStarted);
+            }
             renderChat(entry);
             if (typeof actions.onChatStatusChange === 'function') actions.onChatStatusChange(entry);
-            if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) promptDock.applyPrompt(entry, data.prompt);
             clearSendWorkingIfNewer(entry);
             if (composer) composer.syncAgentState(entry);
             scheduleNextPoll(entry);
@@ -485,6 +578,7 @@
       const chat = ensureChatDom(entry);
       if (chat.pollInFlight) return;
       const seq = (chat.pollSeq += 1);
+      const pollStarted = window.performance.now();
       chat.pollInFlight = true;
       const hadCursor = Boolean(chat.cursor);
       const qs = hadCursor ? `cursor=${encodeURIComponent(chat.cursor)}` : 'tail=1';
@@ -499,6 +593,10 @@
         chat.loadedOnce = true;
         const kind = chatRunApi().classifyChatError(err);
         if (kind === 'no-transcript' || kind === 'chat-unsupported') {
+          if (chat.promptState?.prompt?.menu) {
+            promptDock.applyPrompt(entry, null, pollStarted);
+            composer?.syncAgentState(entry);
+          }
           const resetToEmpty = kind === 'no-transcript' && (Boolean(chat.pendingSessionResetAt) || chat.events.length > 0);
           chat.emptyReason = kind;
           chat.errBanner.hidden = true;
@@ -569,12 +667,12 @@
         const changed = isReset || resetRemoved || pendingRemoved || expiredRemoved || isDrawStale(entry)
           || (Array.isArray(data.events) && data.events.length > 0) || (!chat.events.length && !chat.pending.length);
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
-        if (changed) renderChat(entry);
-        chatRunApi().updateActiveTimes(chat.streamInner, Date.now());
-        if (isReset || prevErr || infoChanged) actions.onChatStatusChange?.(entry);
         if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
-          promptDock.applyPrompt(entry, data.prompt);
+          promptDock.applyPrompt(entry, data.prompt, pollStarted);
         }
+        if (changed) renderChat(entry);
+        else chatRunApi().updateActiveTimes(chat.wrap, Date.now());
+        if (isReset || prevErr || infoChanged) actions.onChatStatusChange?.(entry);
       }
       clearSendWorkingIfNewer(entry);
       if (composer) composer.syncAgentState(entry);
@@ -777,6 +875,7 @@
       syncEntrySurface,
       syncToggles,
       syncAll,
+      sendCommand: (entry, cmd) => composer.sendCommand(entry, cmd),
       syncAgentState: (entry) => {
         if (!entry) return;
         clearSendWorkingIfNewer(entry);
@@ -827,6 +926,7 @@
       handleEscape: () => {
         if (closeLightbox(true)) return true;
         const activeEntry = state.activeId ? state.tabs.get(state.activeId) : null;
+        if (activeEntry && isChatOpen(activeEntry) && activeEntry.chat?.background?.escape()) return true;
         return Boolean(composer && activeEntry && composer.handleEscape(activeEntry));
       },
       syncInputHeights: onViewportResize,

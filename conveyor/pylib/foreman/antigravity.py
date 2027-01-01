@@ -5,7 +5,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from .. import nofollow
+from .. import compact, nofollow
 from ..agymodel import EFFORT_SUFFIX
 from . import client, step
 
@@ -159,8 +159,10 @@ class Antigravity:
         yield {"id": sid, "finished": True, "text": final, "error": False}
 
 
-def connect(path, model=None, effort=None):
+def connect(path, model=None, effort=None, tokens=""):
     driver = Antigravity(path, model=model, effort=effort)
+    if tokens:
+        driver.command.insert(1, f"{compact.AGY}={tokens}")
     with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
         driver._check(cwd, client.profile(driver.cli))
     return driver, lambda request: None

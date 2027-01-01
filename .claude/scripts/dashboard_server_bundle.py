@@ -11,8 +11,8 @@ import stat
 import threading
 import types
 
+import dashboard_server_actions as _actions
 import dashboard_server_base as _base
-import dashboard_server_push as _push
 
 BUNDLE_ROUTES = {
     '/bundle/limits.js': 'text/javascript',
@@ -254,7 +254,7 @@ def serve_member_actions(handler):
     try:
         with _DirReader(handler.directory) as reader:
             _, raw = reader.read('actions.json')
-        actions = [a for a in json.loads(raw) if a['id'] not in _push.ADMIN_ACTIONS]
+        actions = [a for a in json.loads(raw) if a['id'] not in _actions.ADMIN_ACTIONS]
     except (OSError, ValueError, KeyError, TypeError) as e:
         handler.send_error(500, f'Cannot read actions.json: {e}')
         return None

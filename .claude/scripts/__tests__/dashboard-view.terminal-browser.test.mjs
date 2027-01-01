@@ -432,12 +432,24 @@ test('OAuth popup tabs, JS dialog, 401 auth, native select picker, polite auto-o
     assert.equal(doc.querySelectorAll('.browser-tab').length, 2);
     assert.equal(doc.querySelector('.browser-tab.active .browser-tab-title').textContent, 'OAuth Sign in');
     assert.equal(doc.querySelector('.browser-url-input').value, 'https://auth.example.com');
-    sendWsJson(bws, {
+    const billingTabs = {
       type: 'tabs',
       activeTargetId: 'tab-1',
       tabs: [{ targetId: 'tab-1', title: 'Billing', url: 'http://localhost:5173/billing', active: true }],
-    });
+    };
+    sendWsJson(bws, billingTabs);
     assert.equal(doc.querySelector('.browser-tab.active .browser-tab-title').textContent, 'Billing');
+
+    // A successful navigation cannot resolve a failed Clear browsing data request.
+    const status = doc.querySelector('.browser-strip-info');
+    const navigated = { ...billingTabs, navigatedTargetId: 'tab-1' };
+    sendWsJson(bws, { type: 'error', message: 'clear failed' });
+    sendWsJson(bws, navigated);
+    assert.match(status.textContent, /clear failed/);
+    assert.equal(status.hidden, false);
+    sendWsJson(bws, { type: 'error', message: 'navigation failed', targetId: 'tab-1' });
+    sendWsJson(bws, navigated);
+    assert.equal(status.hidden, true);
 
     // JS prompt dialog inline bar.
     sendWsJson(bws, { type: 'dialog', open: true, dialogType: 'prompt', message: 'Name?', defaultPrompt: 'v1', url: 'http://localhost:5173' });

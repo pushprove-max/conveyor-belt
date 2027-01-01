@@ -64,8 +64,11 @@ class ManualLine(unittest.TestCase):
                         text = say.call_args.args[0]["hookSpecificOutput"]["additionalContext"]
                         self.assertIn("# " + role, text)
                         self.assertEqual(default in text, expected)
+                        self.assertEqual("watch <file> so the owner sees each edit live" in text, expected)
                 if expected:
-                    self.assertNotIn(default, context.terminal_text("")["start"])
+                    terminal = context.terminal_text("")
+                    self.assertNotIn(default, terminal["start"])
+                    self.assertNotIn("watch <file>", terminal["start"] + terminal["rules"])
 
     def test_each_cli_gets_blocked_cards_first(self):
         """Bug: a Foreman on one CLI never learned of its first look, so each blocked card waited 10 minutes for it."""

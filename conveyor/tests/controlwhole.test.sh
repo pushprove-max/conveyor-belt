@@ -8,6 +8,37 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# A concurrent edit of another CLI must survive even if it lands just before the lock.
+t_controlcompact() {
+  setup '[]'
+  local host=$XDG_CONFIG_HOME/conveyor/host.json before out value
+  local -x REAL_FLOCK=$(type -P flock)
+  mkdir -p "${host%/*}" || fail "no host folder"
+  # The other writer takes the same lock first. A read made before flock would lose its edit.
+  cat > "$STUB/flock" <<'EOF'
+#!/usr/bin/env bash
+host=$XDG_CONFIG_HOME/conveyor/host.json
+if [[ /dev/fd/9 -ef "$host.lock" && ! -e "$STUB/written" ]]; then
+  ( "$REAL_FLOCK" 8 && echo '{"compact":{"codex":450000},"foreman":{"compactAt":70}}' > "$host" && touch "$STUB/written" ) 8>>"$host.lock" || exit 1
+fi
+exec "$REAL_FLOCK" "$@"
+EOF
+  chmod +x "$STUB/flock"
+  loop control compact claude 100000 && jq -e '.compact == {claude:100000,codex:450000} and .foreman.compactAt == 70' "$host" >/dev/null ||
+    fail "control compact lost the change made before the host lock"
+  loop control compact claude cli && jq -e '.compact.claude == "cli"' "$host" >/dev/null ||
+    fail "control compact did not select Claude’s own limit"
+  loop control compact claude default && jq -e '.compact == {codex:450000} and .foreman.compactAt == 70' "$host" >/dev/null ||
+    fail "control compact default changed more than the selected key"
+  before=$(<"$host")
+  for value in 99999 1000001 350000.5 ''; do
+    out=$(loop control compact claude "$value" 2>&1) && fail "control compact accepted '$value'"
+    [[ $out == *compact.claude* && $(<"$host") == "$before" ]] || fail "bad Claude limit '$value' changed the host or had no error: $out"
+  done
+  out=$(loop control compact opencode default 2>&1) && fail "control compact accepted OpenCode"
+  [[ $out == *opencode* && $(<"$host") == "$before" ]] || fail "unsupported CLI changed the host or had no error: $out"
+}
+
 # A retired rule must neither be set again nor survive the next write of an old record.
 t_controlretiredrule() {
   local rc=0 c

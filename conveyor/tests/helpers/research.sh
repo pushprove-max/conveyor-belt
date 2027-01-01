@@ -74,6 +74,7 @@ import json, os, sys
 keys = [
   "TMPDIR",
   "CLAUDE_CODE_TMPDIR",
+  "AGY_CLI_AUTO_COMPACT_OVERRIDE",
   "CONVEYOR_CODEX_RESEARCH_GUARD",
   "XDG_CONFIG_HOME",
   "OPENCODE_CONFIG",
@@ -164,6 +165,27 @@ checkrealsandbox() { # <worktree> <lane dir> <config dir>
   (cd "$w" && TMPDIR=$tmp CONVEYOR_MAIN=$R bash -c "$wrapped") >/dev/null || fail "research-file --tell failed inside research-bash"
   wake=$(cat "$ST/foreman/pending"/*.wake 2>/dev/null)
   [[ $wake == *'Message from the research lane: sandbox wake'* ]] || fail "missing Foreman wake from research-bash fd 7/6: $wake"
+}
+
+research_compact_project() {
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  echo '{}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  chmod u+w "$w/.claude" || fail "cannot prepare the project settings"
+  echo '{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"200000"}}' > "$w/.claude/settings.json"
+}
+
+research_compact_create() {
+  local file=$w/.claude/settings.local.json host=$XDG_CONFIG_HOME/conveyor/host.json out
+  jq -e '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW == "400000"' "$file" >/dev/null ||
+    fail "Research did not override the project window in the local settings at launch"
+  jq '.compact = {claude:350000, antigravity:600000}' "$host" > "$STUB/config" && cat "$STUB/config" > "$host" ||
+    fail "cannot set the host limits"
+  jq '.env.KEEP = "yes" | .language = "English"' "$file" > "$STUB/local" && cat "$STUB/local" > "$file" ||
+    fail "cannot add other settings"
+  out=$(loop lane research create 2>&1) || fail "repeat create failed: $out"
+  jq -e '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW == "350000" and .env.KEEP == "yes" and .language == "English"
+    and .hooks.PreToolUse[0] and .model == "m"' "$file" >/dev/null ||
+    fail "repeat create lost the host limit or other settings"
 }
 
 # Build a self-contained installed engine copy under $1 so shim.sh path-escape checks pass and research-file is untracked.

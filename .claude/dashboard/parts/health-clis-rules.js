@@ -72,11 +72,22 @@
     return [chars.length > 32 ? chars.slice(0, 17).join('') + '…' : chars.slice(0, chars.length - tail).join(''),
       chars.slice(chars.length - tail).join('')];
   }
+  function compactField(setting, draft) {
+    const format = (n) => n === 'cli' ? '' : Number(n).toLocaleString('en-US');
+    const text = draft ?? format(setting.value);
+    const n = /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text) ? Number(text.replaceAll(',', '')) : NaN;
+    const value = text === '' ? 'cli' : n;
+    const invalid = value !== 'cli' && !(n >= 100000 && n <= 1000000);
+    return { text, value, invalid, changed: String(value) !== setting.value,
+      reset: setting.value !== setting.default,
+      note: setting.default === 'cli' ? "Default: the CLI's own limit" : 'Default ' + format(setting.default) };
+  }
   function table(data, me) {
     const keys = machines(data), admin = window.UPDATE_RULES.isAdmin(me);
     const names = new Set(keys.flatMap((key) => Object.keys(data[key].clis)));
     const readings = keys.flatMap((key) => Object.values(data[key].clis));
     return {
+      admin,
       tracked: names.size,
       drift: [...names].filter((cli) => data.twoMachine && Object.hasOwn(data.drift.clis, cli)).length,
       busy: keys.some((key) => data[key].busyUnknown || data[key].error) ? null
@@ -96,5 +107,5 @@
       })),
     };
   }
-  window.HEALTH_CLIS = { valid, count, table, pathParts };
+  window.HEALTH_CLIS = { valid, count, table, pathParts, compactField };
 })();

@@ -29,6 +29,11 @@ It tries again in the same pick.
 Each pick gets three tries in all, including the first choice, checks of the queue and retries for changes to lanes
 or `now`. If all three fail, Conveyor logs that it stopped the pick.
 
+- `conveyor.sh control compact <cli> <tokens>|cli|default` sets when new sessions compact their context on this
+  machine. Use `claude`, `codex` or `antigravity` and a whole number from 100000 to 1000000. For example,
+  `conveyor.sh control compact claude 350000` sets `compact.claude` in `host.json`. Use `cli` to let the CLI
+  choose. Use `default` to remove the setting. The defaults are 400,000 tokens for Claude, 240,000 for Codex
+  and the CLI's own limit for Antigravity.
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
   them be built again. When you release a held issue whose prior cards all ended shut, Conveyor moves those shut cards
   to the retried file before waking the loop so the loop picks a new card. Open, blocked, landed and already-fixed cards
@@ -64,10 +69,13 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   runs on if it has. Otherwise the hold does not stop the card, and the line says it runs on. Split parts start held
   only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
-  `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
-  ready entry of `now` in request order, before the queue order, with no lane. Repeating a request already
-  on the list changes nothing and does not wake the loop. If the loop has chosen a card from `now`,
-  a new request waits for the next pick. If the current issue list lacks a `now` issue, the loop
+  `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick
+  starts ready entries side by side in request order while slots are free. They go before the queue order
+  and need no lane. If two cards share at least half the code files on the shorter list, the second waits.
+  Repeating a request already on the list changes nothing and does not wake the loop.
+  If release tests hold the cards, the command prints
+  `Waits for the release tests of 1.70.0` after `saved`, with the version under test.
+  If the current issue list lacks a `now` issue, the loop
   keeps picking other ready issues. The usual `now` order applies when the issue appears.
   A main-red fix goes first only if
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
@@ -118,6 +126,9 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   `**Depends on:** #N`). `control release` does not release this hold. Conveyor does not read a line that has other
   text before those words, such as `1. Depends on: #N`, so that issue does not wait.
 - To remove a wrong dependency, use the Board's **Depends on…** × or `conveyor.sh control depends <issue> remove <N>`.
+  For a split part with no issue, use × in **Waiting on another card** or run
+  `conveyor.sh control depends <part card id> remove <card id>`. Use `add` to wait for an earlier part.
+  You can change the line only before Conveyor picks the part.
 - The dependency guard is on by default. It keeps a waiting issue from being picked, whatever you do to it.
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
@@ -205,7 +216,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   patch, and the card's blocked reason names the git command. It holds nothing, and the
   loop does not pick the issue again on its own: `retry <issue>` gives the card back. For a card with no GitHub issue,
   use `retry <card id>`. A card that you stop does not show as blocked in Needs You, also while `shut` still runs. A card in its land step is left
-  to land, but a card that waits for room under the card cap after its landing failed is stopped. A card that has started to file its follow-ups or the slices of its issue is left to finish. A part of a split issue that is not picked yet is refused while its parent issue is open, or when GitHub does not say whether it is open: `shut` removes such a part only when GitHub says that its parent issue is closed. `shut` prints what it did. If it did nothing to an issue, it says why and exits 4, for example when the issue has no
+  to land. You can stop a card that waits for another part to land or for room under the card cap after its landing failed. A card that has started to file its follow-ups or the slices of its issue is left to finish. A part of a split issue that is not picked yet is refused while its parent issue is open, or when GitHub does not say whether it is open: `shut` removes such a part only when GitHub says that its parent issue is closed. `shut` prints what it did. If it did nothing to an issue, it says why and exits 4, for example when the issue has no
   card or its card landed. A failure, such as card records that it cannot lock, exits with another code.
 - `conveyor.sh shut <card id> --done` shuts a split part whose work main already has, for example when its session
   made no change and said that main already does the part. The part must be blocked or shut. It counts as landed,
@@ -546,7 +557,7 @@ Cards:
   change is already on main, Needs you says so. With `--lint-policy yes`, you approve the lint policy files that the
   branch changes at that call, so the card does not stop for your yes to them ([Lint](cards.md#lint)). Give it only
   for a change that you asked for.
-- `control [<action>]` changes the control record. `control depends` writes an issue's `Depends on:` line on GitHub.
+- `control [<action>]` changes the control record. `control depends` edits a `Depends on:` line on GitHub or on a queued split part.
   `control card <issue> ...` sets an issue's own builder, reviewer and judge, and `control card <issue> pick` asks the
   judge to choose them ([Configuration](configuration.md#settings-for-one-card)).
   `control heals check.first|check.second [<cli>] <model> [<effort>]` sets the model of the first or second reader of

@@ -92,9 +92,7 @@ t_retryfeedbackforce() {
     checked() { return 0; }
     cardproof() { return 0; }
     mockupshots() { :; }
-    willcheck() { :; }
-    willsplit() { :; }
-    willtimed() { printf "%s" "$1"; }
+    willcheck() { echo "{}"; }
     startbrief() { :; }
     depsback() { return 0; }
     began() { :; }
@@ -103,6 +101,7 @@ t_retryfeedbackforce() {
     causekept() { :; }
     bugfirst() { return 1; }
     surveytimes() { :; }
+    USDISSUE=$n
     cardbuild
     printf "%s" "$rprompt" > "$T/$CASE/reviewer.prompt"
     [ ! -e "$wt.notes.json" ] || { echo "notes.json was not dropped after build finished with a change" >&2; exit 3; }

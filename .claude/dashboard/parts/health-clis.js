@@ -299,7 +299,7 @@
   // GET can publish its own reading without admin output before or after the response arrives.
   function readingKey(data) {
     return JSON.stringify(data, (key, value) => {
-      if (key === 'outputTail') return undefined;
+      if (['outputTail', 'compact', 'compactError'].includes(key)) return undefined;
       if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
       return Object.fromEntries(Object.keys(value).sort().map((k) => [k, value[k]]));
     });
@@ -356,8 +356,14 @@
         if (current !== request) return;
         refresh = true;
       }
+      const beforeRead = request.compact;
       const data = await fetchStatus(ctx, check);
       request.data = data;
+      // A save replaces the settings while a worker poll or Check now is in flight.
+      if (request.compact === beforeRead) {
+        request.compact = data.compact;
+        request.compactError = data.compactError;
+      }
       if (refresh && (current === request || pendingCheck === request)) {
         request.key = request.cacheKey;
         // A failed Local probe prevents publication. Keep the count across visits until the feed changes.
@@ -437,9 +443,73 @@
     // Rejoin the check on return so a cached GET cannot race its newer versions.
     if (pendingCheck && pendingCheck.cacheKey === key) current = pendingCheck;
     else {
-      current = { key };
+      current = { key, edits: new Map() };
       read(ctx);
     }
+  }
+  function compactCell(ctx, cli, setting, admin) {
+    const h = ctx.h, td = h('td', 'cli-compact'), label = h('label', null, 'Compact at');
+    const edits = current.edits;
+    const edit = edits.get(cli) || {};
+    const field = rules.compactField(setting, admin ? edit.draft : undefined);
+    td.append(label);
+    const tokens = h('span', 'ct-dim', 'tokens'), note = h('span', 'ct-dim note', field.note);
+    if (!admin) {
+      td.append(h('span', 'num', field.text || "CLI's own limit"));
+      if (field.text) td.append(tokens);
+      td.append(note);
+      return td;
+    }
+    const input = h('input', 'input'), save = h('button', 'btn btn-primary', 'Save');
+    const reset = h('button', 'btn btn-quiet', 'Use default');
+    const msg = h('span', 'ct-dim msg');
+    msg.setAttribute('role', 'status');
+    input.id = label.htmlFor = 'cmp-' + cli;
+    input.inputMode = 'numeric';
+    input.placeholder = "CLI's own";
+    input.value = field.text;
+    input.disabled = reset.disabled = !!edit.pending;
+    input.setAttribute('aria-invalid', String(field.invalid));
+    save.hidden = !field.changed;
+    save.disabled = field.invalid || !!edit.pending;
+    reset.hidden = !field.reset;
+    const error = field.invalid ? 'Type 100,000 to 1,000,000, or leave it empty' : edit.error;
+    if (error) msg.classList.add('bad');
+    ctx.text.fill(msg, error || (edit.saved ? 'Saved. New sessions use it.' : ''), null, new Set(), 'text-sentence');
+    async function submit(value) {
+      if (edits.get(cli)?.pending) return;
+      input.blur();
+      edits.set(cli, { pending: true, draft: edit.draft });
+      ctx.redraw();
+      try {
+        const res = await ctx.post('api/clis/compact', { cli, value });
+        if (!res.ok) throw new Error((await res.text()).trim() || `HTTP ${res.status}`);
+        if ((await res.json()).ok !== true) throw new Error('Invalid compact response');
+        if (current?.edits !== edits) return;
+        const saved = value === 'default' ? setting.default : String(value);
+        current.compact = { ...current.compact, [cli]: { ...setting, value: saved } };
+        edits.set(cli, { saved: true });
+      } catch (e) {
+        edits.set(cli, { draft: edit.draft, error: e.message });
+      }
+      if (current?.edits === edits) ctx.redraw();
+    }
+    input.addEventListener('input', (e) => {
+      const draft = e.currentTarget.value;
+      e.currentTarget.setAttribute('aria-invalid', String(rules.compactField(setting, draft).invalid));
+      edits.set(cli, { draft });
+      ctx.redraw();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        e.currentTarget.closest('td').querySelector('.btn-primary:not([hidden])')?.click();
+      }
+    });
+    save.addEventListener('click', () => submit(field.value));
+    reset.addEventListener('click', () => submit('default'));
+    td.append(input, tokens, save, reset, note, msg);
+    return td;
   }
   function view(ctx, cache, button) {
     const key = readingKey(cache), h = ctx.h, box = h('div', 'health-clis');
@@ -482,6 +552,7 @@
       stats.append(tile);
     }
     box.append(stats, actions);
+    if (current.compactError) box.append(ctx.state('error', 'Could not read compact limits', current.compactError));
     const table = h('table', 'metrics-table cli-versions'), tr = table.createTHead().insertRow();
     tr.append(h('th', null, 'CLI'), ...model.columns.map((name) => h('th', null, name)));
     const body = table.createTBody();
@@ -493,6 +564,8 @@
       else if (row.comparable) title.append(ctx.chip('In sync', 'ok'));
       name.append(title);
       line.append(name, ...row.cells.map((item, i) => cell(ctx, item, model.columns[i])));
+      const setting = current.compact?.[row.cli];
+      if (setting) line.append(compactCell(ctx, row.cli, setting, model.admin));
     }
     const log = h('details', 'cli-history');
     log.dataset.key = 'cli-history';

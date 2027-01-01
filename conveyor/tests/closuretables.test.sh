@@ -212,11 +212,9 @@ t_closuremodules() {
   closurefails 'closure: conveyor/report.sh: python3 -m pylib.extra runs conveyor/pylib/extra.py, but it is missing or untracked' \
     "a module run by name is untracked"
   git -C "$c" add -A && git -C "$c" rm -qf conveyor/pylib/__init__.py || fail "cannot remove the package's __init__.py"
-  # Each engine file that runs a module names it; the walk's order picks which one fails first: it can be a Foreman
-  # wrapper (conveyor/foreman/watch-alerts.sh: python3 -m pylib.foreman.watch_alerts), with a - in its name and a module
-  # in a package of pylib.
+  # The walk can reach a test such as project.test.sh or a Foreman wrapper such as watch-alerts.sh first.
   ! bash "$c/conveyor/tools/closure.sh" "$c" > /dev/null 2> "$o" || fail "closure.sh passed with no conveyor/pylib/__init__.py"
-  grep -qxE 'closure: conveyor/[a-z/_-]+\.sh: python3 -m pylib(\.[a-z_]+)+ runs conveyor/pylib/__init__\.py, but it is missing or untracked' "$o" \
+  grep -qxE 'closure: conveyor/[[:alnum:]_./-]+\.sh: python3 -m pylib(\.[[:alnum:]_]+)+ runs conveyor/pylib/__init__\.py, but it is missing or untracked' "$o" \
     || fail "closure.sh did not name a file that runs a pylib module and the missing __init__.py: $(cat "$o")"
 }
 

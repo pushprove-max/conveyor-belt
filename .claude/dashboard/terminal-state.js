@@ -95,6 +95,7 @@
       splitZoomId: null,
       railBeforeSplit: null,
       tabs: new Map(),
+      clearingIds: new Set(),
       railCollapsed: false,
       railSheetOpen: false,
       openModal: null,

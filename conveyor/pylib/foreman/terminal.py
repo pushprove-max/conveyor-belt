@@ -404,13 +404,15 @@ def _reload(cli, sid, move, model=None, effort=None):
                     CONVEYOR_FOREMAN_RELOAD_AWAY="1" if move.away else ""))
 
 
-def _connect(cli, path, model=None, effort=None):
+def _connect(cli, path, model=None, effort=None, tokens=None):
     def _open():
         kw = {}
         if model:
             kw["model"] = model
         if effort:
             kw["effort"] = effort
+        if tokens is not None:
+            kw["tokens"] = tokens
         return DRIVERS[cli](path, **kw)
 
     try:
@@ -435,10 +437,10 @@ def _connect(cli, path, model=None, effort=None):
         return _open()
 
 
-def launch(cli, path, new, model=None, effort=None):
+def launch(cli, path, new, model=None, effort=None, tokens=None):
     root = common._real(run.MAIN)
     try:
-        driver, reader = _connect(cli, path, model=model, effort=effort)
+        driver, reader = _connect(cli, path, model=model, effort=effort, tokens=tokens)
         if driver.cli != cli:
             raise step.Pause("The driver does not match the selected CLI.")
         takeover = os.environ.pop("CONVEYOR_FOREMAN_TAKEOVER", "") == "1"

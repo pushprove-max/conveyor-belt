@@ -16,8 +16,8 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
   records, makes this project's Foreman's folder ($FD: `foreman` in its state folder, a group's in its first
   project's) with an empty state.md when it has none, and writes $FD/settings.json, the launcher's settings: its
   environment (CONVEYOR_FOREMAN=1, the folder, the 1-hour prompt cache; the launcher sets the main checkout it runs
-  in, as a group's Foreman may run in any of its projects). Written whole each run, so a second run leaves the same
-  file. Into the checkout it writes env.CLAUDE_CODE_PROMPT_CACHE_TTL=1h in .claude/settings.local.json (other keys
+  in, as a group's Foreman may run in any of its projects). Each launch refreshes the compact window from
+  compact.claude. Into the checkout it writes env.CLAUDE_CODE_PROMPT_CACHE_TTL=1h in .claude/settings.local.json (other keys
   kept; a file that is not a JSON object left as it is), so a claimed Foreman's session restarted there gets the
   1-hour cache; the claim says when its session runs with another. Another project's Foreman is set up by the same
   command there. Both files get env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE from foreman.compactAt, or neither has it when it
@@ -129,7 +129,7 @@ import subprocess
 import sys
 import tempfile
 
-from .. import claudeplugin, foremanclone, local_checkout
+from .. import claudeplugin, compact, foremanclone, local_checkout
 from ..control import seats
 from ..snapshot.facts import writeatomic
 from ..snapshot.jqv import gsub
@@ -464,20 +464,46 @@ def _state(fd):
     return True
 
 
-def _settings(fd, pct, sub):
-    """Write the launcher's settings.json, leaving out empty values."""
-    if not _state(fd):
-        return False
+def _settings(fd, pct=None, sub=None):
+    """Refresh the token limit on each launch. Setup also sets the percentage and model."""
+    path = fd + "/settings.json"
     try:
-        env = {"CONVEYOR_FOREMAN": "1", "CONVEYOR_FOREMAN_DIR": fd, "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"}
-        if pct:
-            env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = pct
-        if sub:
-            env["CLAUDE_CODE_SUBAGENT_MODEL"] = sub
-        with open(fd + "/settings.json.new", "w", encoding="utf-8") as f:
-            f.write(_pretty({"env": env}))
-        os.replace(fd + "/settings.json.new", fd + "/settings.json")
-    except OSError:
+        tokens = compact.limit(common._hostjson(), "claude")
+        # The lock needs the folder. Check first-launch values before creating it.
+        defaults = None
+        if not os.path.isdir(fd):
+            if pct is None:
+                defaults = _compact(), _subagent_model()
+                if None in defaults:
+                    return False
+            os.makedirs(fd, exist_ok=True)
+        with claudeplugin.settings_lock(fd):
+            settings = {}
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
+                    settings = json.load(f)
+            elif defaults is not None:
+                pct, sub = defaults
+            elif pct is None:
+                pct, sub = _compact(), _subagent_model()
+                if pct is None or sub is None:
+                    return False
+            if not isinstance(settings, dict) or not isinstance(settings.setdefault("env", {}), dict):
+                raise TypeError(f"Check the settings object and env in {path}.")
+            if not _state(fd):
+                return False
+            env = settings["env"]
+            env.update(CONVEYOR_FOREMAN="1", CONVEYOR_FOREMAN_DIR=fd, CLAUDE_CODE_PROMPT_CACHE_TTL="1h")
+            for key, value in ((compact.CLAUDE, tokens), ("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", pct),
+                               ("CLAUDE_CODE_SUBAGENT_MODEL", sub)):
+                if value:
+                    env[key] = value
+                elif value == "":
+                    env.pop(key, None)
+            if not writeatomic(path, _pretty(settings)):
+                raise OSError(f"Could not write {path}")
+    except (OSError, TypeError, ValueError) as exc:
+        _err(f"foreman: {exc}")
         return False
     return True
 
@@ -655,25 +681,18 @@ def _launch_cli(cli, new, extra, model=None, effort=None):
     if cli == "claude":
         head = (["--model", model] if model else []) + (["--effort", effort] if effort else [])
         return _claude([*head, *extra], new)
+    kw = {"model": model}
+    if cli in ("codex", "antigravity"):
+        try:
+            kw["tokens"] = compact.limit(common._hostjson(), cli)
+        except (OSError, ValueError) as exc:
+            _err(f"foreman: {exc}")
+            return 1
     if not _state(common.FD):
         return 1
-    kw = {"model": model}
     if effort is not None:
         kw["effort"] = effort
     return terminal.launch(cli, path, new, **kw)
-
-
-def _ensure_settings(fd):
-    """Write the launcher's settings.json from host settings when absent."""
-    if os.path.isfile(fd + "/settings.json"):
-        return True
-    pct, sub = _compact(), _subagent_model()
-    if pct is None or sub is None:
-        return False
-    if not _settings(fd, pct, sub):
-        _err(f"foreman: could not write {fd}/settings.json")
-        return False
-    return True
 
 
 def _claude(args, new):
@@ -685,7 +704,7 @@ def _claude(args, new):
     # foreman.mcpConfig, read before the launch file is written, and before the setup test: setup refuses a bad value
     # too, so its instruction alone would not name what to fix.
     mcp = _mcp_config()
-    if mcp is None or not _ensure_settings(fd):
+    if mcp is None or not _settings(fd):
         return 1
     mcp = _mcp_args(mcp, args)
     # The plugin's SessionStart hook makes the session a Foreman: without the plugin it would be a plain session.

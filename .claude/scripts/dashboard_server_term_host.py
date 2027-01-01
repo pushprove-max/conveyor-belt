@@ -536,7 +536,8 @@ def _term_host_state(target, host, active_sock, deadline, observations):
     def argv(args):
         if cold:
             return term_ssh_argv(target, _term_host_sock_tmux_script(args), poll=True)
-        return term_ssh_tmux_argv(target, active_sock, args, poll=True)
+        # A non-interactive SSH login may lack a UTF-8 locale. Keep the menu's selection mark.
+        return term_ssh_tmux_argv(target, active_sock, ['-u', *args], poll=True)
 
     def parse(rows, panes):
         sessions, _ = _term_host_rows(rows, target, host, active_sock, panes)

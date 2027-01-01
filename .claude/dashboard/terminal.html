@@ -93,11 +93,26 @@
 <script defer src="/parts/ct-side-strip.js"></script>
 </head>
 <body>
+  <template id="chat-background">
+    <div class="chat-background" hidden>
+      <button type="button" class="chat-bg-toggle" aria-expanded="false">
+        <span class="chat-bg-spin" aria-hidden="true"></span>
+        <b></b><span class="chat-bg-title"></span><time></time>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg>
+      </button>
+      <div class="chat-bg-list" hidden>
+        <button type="button">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17L17 6M6 6h11v11"/></svg>
+          <span></span><time></time>
+        </button>
+      </div>
+    </div>
+  </template>
 <div id="term-shell" class="shell-app">
   <header class="tbar">
     <a class="skip" href="#panes">Skip to terminal</a>
     <div class="tbar-left">
-      <a class="brand-mini" href="/" title="Back to Board (/)">
+      <a class="brand-mini" href="/" aria-label="Back to Board" title="Back to Board (/)">
         <svg viewBox="0 0 64 64" aria-hidden="true">
           <defs><linearGradient id="cg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b8cf8"/><stop offset="1" stop-color="#4ade80"/></linearGradient></defs>
           <rect x="1.5" y="1.5" width="61" height="61" rx="17" fill="#151821" stroke="url(#cg)" stroke-width="3"/>
@@ -129,61 +144,62 @@
 
     <div class="tbar-right">
       <div class="seg view-toggle" id="view-toggle" role="group" aria-label="View mode" hidden>
-        <button type="button" data-view-mode="chat" aria-pressed="false">Chat</button>
-        <button type="button" data-view-mode="terminal" class="active" aria-pressed="true">Terminal</button>
+        <button type="button" data-view-mode="chat" aria-pressed="false" aria-label="Chat"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4 4v-4H4z"/></svg><span>Chat</span></button>
+        <button type="button" data-view-mode="terminal" class="active" aria-pressed="true" aria-label="Terminal"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v14h-17zM7 9.5l3 2.5-3 2.5M12.5 15h4"/></svg><span>Terminal</span></button>
       </div>
       <div class="seg mobile-view-toggle" id="mobile-view-toggle" role="group" aria-label="Mobile view mode" hidden>
-        <button type="button" data-view-mode="terminal" class="active" aria-pressed="true">Term</button>
-        <button type="button" data-view-mode="chat" aria-pressed="false">Chat</button>
+        <button type="button" data-view-mode="terminal" class="active" aria-pressed="true" aria-label="Terminal"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v14h-17zM7 9.5l3 2.5-3 2.5M12.5 15h4"/></svg><span>Term</span></button>
+        <button type="button" data-view-mode="chat" aria-pressed="false" aria-label="Chat"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-4 4v-4H4z"/></svg><span>Chat</span></button>
         <button type="button" data-view-mode="browser" aria-pressed="false">Browser</button>
       </div>
-      <button type="button" class="tbtn btn-find" id="btn-find" aria-controls="find-bar" aria-expanded="false" disabled>Find</button>
-      <button type="button" class="tbtn btn-upload" id="btn-upload" disabled>Upload</button>
+      <button type="button" class="tbtn btn-find" id="btn-find" aria-controls="find-bar" aria-expanded="false" disabled aria-label="Find"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.3 15.3L20 20"/></svg><span>Find</span></button>
+      <button type="button" class="tbtn btn-upload" id="btn-upload" disabled aria-label="Upload"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path id="tool-up" d="M12 16V5M7.5 9.5L12 5l4.5 4.5M5 16v4h14v-4"/></svg><span>Upload</span></button>
       <input type="file" id="term-upload-input" multiple hidden>
-      <button type="button" class="tbtn btn-hist" id="btn-history" aria-pressed="false" disabled>History</button>
-      <button type="button" class="tbtn btn-browser" id="btn-browser" aria-pressed="false" hidden disabled><span class="browser-dot" aria-hidden="true"></span>Browser<span class="browser-badge" aria-hidden="true"></span></button>
-      <button type="button" class="tbtn btn-split hide-phone" id="btn-split" aria-pressed="false" disabled>Split</button>
-      <button type="button" class="tbtn btn-display" id="btn-display" aria-controls="display-popover" aria-expanded="false">Display</button>
+      <button type="button" class="tbtn btn-hist" id="btn-history" aria-pressed="false" disabled aria-label="History"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path id="tool-hist" d="M4.3 13.5A8 8 0 1 0 6.3 6.300L4 8.600M4 4v4.600h4.600M12 8v4.500l3 2"/></svg><span>History</span></button>
+      <button type="button" class="tbtn btn-browser" id="btn-browser" aria-pressed="false" hidden disabled aria-label="Browser"><span class="browser-dot" aria-hidden="true"></span><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5a8.500 8.500 0 1 0 0-17 8.500 8.500 0 0 0 0 17zM3.500 12h17M12 3.500c3.600 3.500 3.600 13.500 0 17M12 3.500c-3.600 3.500-3.600 13.500 0 17"/></svg><span>Browser</span><span class="browser-badge" aria-hidden="true"></span></button>
+      <button type="button" class="tbtn btn-split hide-phone" id="btn-split" aria-pressed="false" disabled aria-label="Split"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5h17v14h-17zM12 5v14"/></svg><span>Split</span></button>
+      <button type="button" class="tbtn btn-display" id="btn-display" aria-controls="display-popover" aria-expanded="false" aria-label="Display"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h7M16 8h4M4 16h3M12 16h8M13.500 10.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM9.500 18.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z"/></svg><span>Display</span></button>
+      <details class="sendkey" id="sendkey-menu">
+        <summary class="tbtn" id="sendkey-summary" aria-controls="sendkey-list" aria-expanded="false" aria-disabled="true" aria-label="Send key"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6.500h18v11H3zM7 10.500h.01M10.300 10.500h.01M13.700 10.500h.01M17 10.500h.01M8 14h8"/></svg><span>Send key</span> <span>▸</span></summary>
+        <div class="sendkey-menu" id="sendkey-list">
+          <button type="button" class="sendkey-btn" data-key="Ctrl+W" disabled>Ctrl+W</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+T" disabled>Ctrl+T</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+N" disabled>Ctrl+N</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+C" disabled>Ctrl+C</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+D" disabled>Ctrl+D</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+L" disabled>Ctrl+L</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+V" disabled>Ctrl+V</button>
+          <button type="button" class="sendkey-btn" data-key="Ctrl+Z" disabled>Ctrl+Z</button>
+          <button type="button" class="sendkey-btn" data-key="Esc" disabled>Esc</button>
+        </div>
+      </details>
       <details class="more-menu" id="more-menu">
-        <summary class="tbtn" id="more-summary" aria-controls="more-list" aria-expanded="false">More ▾</summary>
+        <summary class="tbtn" id="more-summary" aria-controls="more-list" aria-expanded="false" aria-label="More"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3.2" d="M5 12h.01M12 12h.01M19 12h.01"/></svg><span>More ▾</span></summary>
         <div class="more-popover" id="more-list">
           <div class="more-phone-tools" id="more-phone-tools">
             <button type="button" class="mitem" id="btn-more-find" disabled><span>Find</span></button>
-            <button type="button" class="mitem" id="btn-more-upload" disabled><span>Upload</span></button>
-            <button type="button" class="mitem" id="btn-more-history" aria-pressed="false" disabled><span>History</span></button>
-            <button type="button" class="mitem" id="btn-more-display" aria-controls="display-popover"><span>Display</span></button>
+            <button type="button" class="mitem" id="btn-more-upload" disabled><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#tool-up"/></svg><span>Upload</span></button>
+            <button type="button" class="mitem" id="btn-more-history" aria-pressed="false" disabled><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#tool-hist"/></svg><span>History</span></button>
             <button type="button" class="mitem" id="btn-more-pulse" aria-controls="pulse-pane" aria-expanded="false"><span>Pulse</span></button>
-            <a class="mitem" id="btn-more-popout" href="/terminal" target="_blank" rel="noopener" hidden><span>Pop out ↗</span></a>
-            <div class="msep"></div>
+            <a class="mitem" id="btn-more-popout" href="/terminal" target="_blank" rel="noopener" hidden><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#tool-pop"/></svg><span>Pop out<span class="phone-arrow"> ↗</span></span></a>
+            <div class="msep phone-sep"></div>
           </div>
-          <details class="sendkey more-sub" id="sendkey-menu">
-            <summary class="mitem" id="sendkey-summary" aria-controls="sendkey-list" aria-expanded="false" aria-disabled="true"><span>Send key</span> <span>▸</span></summary>
-            <div class="sendkey-menu" id="sendkey-list">
-              <button type="button" class="sendkey-btn" data-key="Ctrl+W" disabled>Ctrl+W</button>
-              <button type="button" class="sendkey-btn" data-key="Ctrl+T" disabled>Ctrl+T</button>
-              <button type="button" class="sendkey-btn" data-key="Ctrl+N" disabled>Ctrl+N</button>
-              <button type="button" class="sendkey-btn" data-key="Ctrl+C" disabled>Ctrl+C</button>
-              <button type="button" class="sendkey-btn" data-key="Ctrl+D" disabled>Ctrl+D</button>
-              <button type="button" class="sendkey-btn" data-key="Ctrl+L" disabled>Ctrl+L</button>
-              <button type="button" class="sendkey-btn" data-key="Ctrl+V" disabled>Ctrl+V</button>
-              <button type="button" class="sendkey-btn" data-key="Ctrl+Z" disabled>Ctrl+Z</button>
-              <button type="button" class="sendkey-btn" data-key="Esc" disabled>Esc</button>
-            </div>
-          </details>
+          <a class="mitem pulse-page" href="/pulse">Pulse page ↗</a>
           <button type="button" class="mitem" id="btn-alerts" aria-pressed="false" title="Show browser alerts when a terminal needs input or finishes a turn" hidden><span>Alerts</span></button>
           <div class="msep"></div>
           <button type="button" class="mitem" id="btn-more-copy-id" disabled><span>Copy session ID</span></button>
           <button type="button" class="mitem" id="btn-more-copy-attach" disabled><span>Copy attach command</span></button>
           <button type="button" class="mitem" id="btn-more-rename" disabled><span>Rename session…</span></button>
           <button type="button" class="mitem" id="btn-more-handoff" disabled><span>Continue in…</span></button>
+          <button type="button" class="mitem" id="btn-more-clear" disabled><span>Clear context…</span></button>
           <button type="button" class="mitem" id="btn-more-reset" disabled><span>Reset terminal</span></button>
           <div class="msep"></div>
           <button type="button" class="mitem" id="btn-policy"><span>Policy</span></button>
         </div>
       </details>
-      <button type="button" class="tbtn btn-pulse" id="btn-pulse" aria-controls="pulse-pane" aria-expanded="false" title="Toggle Pulse dock">Pulse</button>
-      <a class="tbtn btn-popout" id="btn-popout" href="/terminal" target="_blank" rel="noopener" title="Open Terminal in a new tab" aria-label="Open Terminal in a new tab" hidden>Pop out ↗</a>
-      <button type="button" class="tbtn" id="btn-lock-toggle">Unlock</button>
+      <button type="button" class="tbtn btn-pulse" id="btn-pulse" aria-controls="pulse-pane" aria-expanded="false" aria-label="Pulse"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.500-6 4.500 12 2.500-6H21"/></svg><span>Pulse</span></button>
+      <a class="tbtn btn-popout" id="btn-popout" href="/terminal" target="_blank" rel="noopener" hidden aria-label="Pop out"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path id="tool-pop" d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg><span>Pop out ↗</span></a>
+      <button type="button" class="tbtn" id="btn-lock-toggle" aria-label="Unlock"><svg class="tool-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/><path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0"/></svg><span>Unlock</span></button>
     </div>
   </header>
 
@@ -223,7 +239,9 @@
     <div class="srail-backdrop" id="srail-backdrop" hidden></div>
 
     <main class="panes" id="panes" tabindex="-1" aria-label="Terminal workspace">
-      <nav id="session-row" aria-label="Project terminals" hidden></nav>
+      <nav id="session-row" aria-label="Project terminals" hidden>
+        <button type="button" id="btn-session-clear" hidden disabled>Clear context</button>
+      </nav>
       <section id="project-menu" role="dialog" aria-label="Projects and sessions" hidden>
         <input type="search" placeholder="Search projects and sessions" aria-label="Search projects and sessions">
         <div></div>
@@ -420,6 +438,7 @@
       <button type="button" class="touch-more-btn" data-touch-key="Find" aria-label="Find in terminal" disabled>Find</button>
       <button type="button" class="touch-more-btn" data-touch-key="History" aria-label="Terminal history" disabled>History</button>
       <button type="button" class="touch-more-btn" data-touch-key="Display" aria-label="Display preferences">Display</button>
+      <button type="button" class="touch-more-btn" data-touch-key="Clear" disabled>Clear context</button>
       <button type="button" class="touch-more-btn" data-touch-key="Reset" aria-label="Reset terminal" disabled>Reset</button>
       <button type="button" class="touch-more-btn" data-touch-key="Attach" aria-label="Copy attach command" disabled>Attach cmd</button>
     </div>
@@ -616,6 +635,22 @@
       <button type="submit" class="btn btn-primary" id="paste-submit" disabled>Send to terminal</button>
     </div>
   </form>
+</div>
+
+<div class="ov-bg" id="modal-clear" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="clear-title" aria-describedby="clear-description">
+    <div class="mhead">
+      <h2 id="clear-title">Clear conversation context?</h2>
+    </div>
+    <div class="mbody">
+      <p id="clear-description">This sends <code id="clear-command"></code> to <strong id="clear-target"></strong> to start with a fresh context. Your terminal session stays open.</p>
+      <p class="err-box" id="clear-error" role="alert" hidden></p>
+    </div>
+    <div class="mfoot">
+      <button type="button" class="btn" id="clear-cancel">Cancel</button>
+      <button type="button" class="btn" id="clear-confirm">Clear context</button>
+    </div>
+  </div>
 </div>
 
 <div class="ov-bg" id="modal-end" hidden>

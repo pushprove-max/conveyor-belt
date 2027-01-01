@@ -28,13 +28,14 @@
       btnMoreFind: byId('btn-more-find'),
       btnMoreUpload: byId('btn-more-upload'),
       btnMoreHistory: byId('btn-more-history'),
-      btnMoreDisplay: byId('btn-more-display'),
       btnMorePulse: byId('btn-more-pulse'),
       btnMorePopout: byId('btn-more-popout'),
       btnMoreCopyId: byId('btn-more-copy-id'),
       btnMoreCopyAttach: byId('btn-more-copy-attach'),
       btnMoreRename: byId('btn-more-rename'),
       btnMoreHandoff: byId('btn-more-handoff'),
+      btnMoreClear: byId('btn-more-clear'),
+      btnSessionClear: byId('btn-session-clear'),
       btnMoreReset: byId('btn-more-reset'),
       renamePopover: byId('rename-popover'),
       formRename: byId('form-rename'),
@@ -152,6 +153,16 @@
     row.querySelector('[data-tabs="phone"]').hidden = !tablet;
     setSegmented(row, 'data-tabs', layout);
     els.shell.dataset.tabs = layout;
+    const narrow = window.innerWidth < 600;
+    const compact = tablet && layout !== 'phone';
+    els.shell.classList.toggle('tablet-tabs', compact);
+    els.btnPopout.hidden = narrow && !els.shell.classList.contains('embedded');
+    const afterKeys = compact ? els.btnMorePopout : narrow ? document.getElementById('btn-alerts') : els.moreMenu;
+    if (els.sendkeyMenu.nextElementSibling !== afterKeys) {
+      ui.setSendkeyOpen(els, false);
+      els.sendkeySummary.className = narrow || compact ? 'mitem' : 'tbtn';
+      afterKeys.before(els.sendkeyMenu);
+    }
     return layout;
   }
 
@@ -197,7 +208,7 @@
       const first = [...els.displayPopover.querySelectorAll('button:enabled, input:enabled')].find(el => !el.closest('[hidden]'));
       if (first) actions.focusQuiet(first);
     } else if (restoreFocus && !state.openModal) {
-      actions.focusQuiet(state.phoneLayout ? els.btnDisplay : els.moreSummary);
+      actions.focusQuiet(els.btnDisplay);
     }
   }
 
@@ -312,6 +323,21 @@
     }
   }
 
+  function syncClearControls({ els, state }) {
+    const ui = window.DASH_TERM_UI;
+    const session = ui.activeSessionOf(state);
+    const disabled = !ui.canClearSession(state, session, ui.activeEntryOf(state));
+    els.btnSessionClear.hidden = !ui.clearCommandForSession(session);
+    els.btnSessionClear.disabled = disabled;
+    els.btnMoreClear.disabled = disabled;
+    els.touchMoreSheet.querySelector('[data-touch-key="Clear"]').disabled = disabled;
+    const paneClear = document.getElementById('pane-menu-clear');
+    if (paneClear) {
+      const id = paneClear.dataset.sessionId;
+      paneClear.disabled = !ui.canClearSession(state, state.sessions.find(s => s.id === id), state.tabs.get(id));
+    }
+  }
+
   function syncMoreMenu(ctx) {
     const { els, state } = ctx;
     const session = window.DASH_TERM_UI.activeSessionOf(state);
@@ -328,6 +354,7 @@
     if (els.btnMoreCopyAttach) els.btnMoreCopyAttach.disabled = !hasAttach;
     if (els.btnMoreRename) els.btnMoreRename.disabled = !hasSession;
     if (els.btnMoreHandoff) els.btnMoreHandoff.disabled = !hasSession || Boolean(session.dead);
+    syncClearControls(ctx);
     if (els.btnMoreReset) els.btnMoreReset.disabled = !hasEntry;
   }
 
@@ -426,7 +453,7 @@
       if (open) {
         setDisplayOpen(ctx, false, false);
         syncMoreMenu(ctx);
-      } else if (els.sendkeyMenu && els.sendkeyMenu.open) {
+      } else if (els.moreMenu.contains(els.sendkeyMenu) && els.sendkeyMenu.open) {
         window.DASH_TERM_UI.setSendkeyOpen(els, false);
       }
     });
@@ -434,7 +461,6 @@
       [els.btnMoreFind, els.btnFind],
       [els.btnMoreUpload, els.btnUpload],
       [els.btnMoreHistory, els.btnHistory],
-      [els.btnMoreDisplay, els.btnDisplay],
       [els.btnMorePulse, els.btnPulse],
     ]) {
       if (!item || !src) continue;
@@ -468,6 +494,12 @@
         if (session && ctx.actions.openRename) ctx.actions.openRename(session.id, els.moreSummary);
       });
     }
+    els.btnSessionClear.addEventListener('click', () => ctx.actions.openClearModal());
+    els.btnMoreClear.addEventListener('click', () => {
+      setMoreOpen(els, false);
+      ctx.actions.focusQuiet(els.moreSummary);
+      ctx.actions.openClearModal();
+    });
     if (els.btnMoreHandoff) {
       els.btnMoreHandoff.addEventListener('click', () => {
         const session = window.DASH_TERM_UI.activeSessionOf(ctx.state);
@@ -498,7 +530,6 @@
   }
 
   function syncPopoutHref(state) {
-    if (!window.DASH_TERM_CHROME.isEmbedded()) return;
     const popout = document.getElementById('btn-popout');
     if (popout) popout.href = popoutHref(state);
   }
@@ -518,7 +549,7 @@
     document.addEventListener('click', (ev) => {
       if (ctx.els.displayPopover && !ctx.els.displayPopover.hidden
         && !ctx.els.displayPopover.contains(ev.target)
-        && !ctx.els.btnDisplay.contains(ev.target) && !ctx.els.btnMoreDisplay?.contains(ev.target)) {
+        && !ctx.els.btnDisplay.contains(ev.target)) {
         setDisplayOpen(ctx, false, false);
       }
       if (ctx.els.moreMenu && ctx.els.moreMenu.open && !ctx.els.moreMenu.contains(ev.target)) {
@@ -629,7 +660,10 @@
     const badge = document.createElement('span');
     badge.className = counts.waiting ? 'term-wait' : 'tab-cli';
     badge.textContent = counts.waiting ? counts.waiting + ' waiting' : counts.total;
-    button.replaceChildren(dot, repo, badge);
+    const name = document.createElement('span');
+    name.className = 'project-name';
+    name.textContent = repo;
+    button.replaceChildren(dot, name, badge);
     button.classList.toggle('is-waiting', !!counts.waiting);
     button.title = repo + ' · ' + word + ' · ' + badge.textContent;
   }
@@ -805,7 +839,7 @@
       if (rows && byRepo.size) els.btnNew.dataset.repo = '';
       els.btnNew.title = 'New terminal';
       els.btnNew.setAttribute('aria-label', els.btnNew.title);
-      if (rows && list.parentElement !== row) row.append(list);
+      if (rows && list.parentElement !== row) row.prepend(list);
       if (!rows && list.parentElement !== strip) strip.insertBefore(list, els.btnNew);
       if (state.phoneLayout) return;
       list.replaceChildren();
@@ -866,6 +900,7 @@
   window.DASH_TERM_DISPLAY = Object.freeze({
     createProjectTabs,
     syncTabLayout, syncRailDialog,
+    syncClearControls,
     collectDisplayEls,
     collectAllEls,
     effectiveFontSize,

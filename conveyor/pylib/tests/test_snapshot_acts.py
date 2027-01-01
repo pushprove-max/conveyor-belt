@@ -113,7 +113,7 @@ class Acts(unittest.TestCase):
         """Bug caught: the Python snapshot gives every open card no command (acts {}), or others than the bash
         snapshot's actsnap() gave (the values below are its own): land
         (and fix, with a failure to fix) while the card's Test step runs, shut while shut would end it (not a land
-        step but one that waits for room under the cap, nor one that files; the step read as stuckcard prints it, a
+        step unless waiting for room or another part, nor one that files; the step read as stuckcard prints it, a
         start with no step reading as its process's state); none for a card with no process line, and no entry for
         one that ended."""
         me, started = os.getpid(), procs.started(os.getpid())
@@ -121,6 +121,7 @@ class Acts(unittest.TestCase):
         alive = {"pid": me, "started": started}
         ls = [line("cA-1", 1, "picked", 1), line("cA-1", 1, "worktree", 2, **alive), line("cA-1", 1, "start", 3, of="test"),
               line("cB-2", 2, "worktree", 1, **gone), line("cB-2", 2, "start", 2, of="land", waitFor="cap"),
+              line("cP-0", 0, "worktree", 1, **alive), line("cP-0", 0, "start", 2, of="land", waitFor="part"),
               line("cC-3", 3, "worktree", 1, **gone), line("cC-3", 3, "start", 2, of="land", waitFor="slot"),
               line("cD-4", 4, "worktree", 1, **gone), line("cD-4", 4, "start", 2, of="file"), line("cD-4", 4, "fix", 3),
               line("cE-5", 5, "worktree", 1, **gone), line("cE-5", 5, "landed", 2),
@@ -136,7 +137,7 @@ class Acts(unittest.TestCase):
             write(os.path.join(cards, "cA-1.testlog", "a"), "== t/a.sh\n-- FAIL t/a.sh\n")
             got = acts.acts(F(cards), ls)
         self.assertEqual(got, {"cA-1": ["land", "fix", "shut"], "cB-2": ["shut"], "cC-3": [], "cD-4": [], "cF-6": [], "cG-7": ["shut"],
-                               "cH-8": ["shut"], "cI-9": [], "cJ-10": ["shut"], "cK-11": ["land", "shut"]})
+                               "cH-8": ["shut"], "cI-9": [], "cJ-10": ["shut"], "cK-11": ["land", "shut"], "cP-0": ["shut"]})
 
     def test_landing_fit_keeps_land(self):
         """Bug caught: the Board offers shut (Stop, keep work) to a card in its landing turn's fit or lint, which the

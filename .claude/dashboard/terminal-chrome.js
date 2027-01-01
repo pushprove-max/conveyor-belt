@@ -146,7 +146,10 @@
     window.DASH_TERM_STATUS.forSessionNodes(ctx.els, session.id, el => refreshMarker(el, session, entry));
     window.DASH_TERM_RAIL.refreshHead(ctx, session.repo || 'other', effectiveStatus);
     if (entry) updatePaneHead(ctx, entry, session);
-    if (!batch) refreshTabStatus(ctx);
+    if (!batch) {
+      refreshTabStatus(ctx);
+      window.DASH_TERM_DISPLAY.syncClearControls(ctx);
+    }
     if (entry && typeof ctx.actions.onAgentStateChange === 'function') ctx.actions.onAgentStateChange(entry);
   }
 
@@ -192,6 +195,7 @@
     if (typeof ctx.actions.onAgentStateChange === 'function') {
       for (const entry of stampChanged) ctx.actions.onAgentStateChange(entry);
     }
+    window.DASH_TERM_DISPLAY.syncClearControls(ctx);
     renderStatusBar(ctx); // the time since the last turn
   }
 
@@ -393,7 +397,9 @@
       : (isMfa ? (state.unlocked ? 'Unlocked' : 'Locked') : (state.unlocked ? 'Board session' : 'Locked'));
     actions.setText(els.sbarLock, lockText);
     els.btnLock.hidden = !isMfa;
-    actions.setText(els.btnLock, state.unlocked ? 'Lock' : 'Unlock');
+    const lockLabel = state.unlocked ? 'Lock' : 'Unlock';
+    actions.setText(els.btnLock.querySelector('span'), lockLabel);
+    els.btnLock.setAttribute('aria-label', lockLabel);
     els.btnLock.disabled = state.unauth || !isMfa;
     els.btnPolicy.disabled = state.unauth;
     const canNew = !state.unauth && state.enrolled && state.mode !== 'off';
@@ -587,7 +593,6 @@
   function applyEmbeddedChrome() {
     const embedded = isEmbedded();
     document.getElementById('term-shell').classList.toggle('embedded', embedded);
-    document.getElementById('btn-popout').hidden = !embedded;
     if (!embedded) return;
     window.DASH_TERM_DISPLAY.syncPopoutHref(null);
     for (const el of document.querySelectorAll('.tbar .brand-mini, .tbar .nav-link')) {

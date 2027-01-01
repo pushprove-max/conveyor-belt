@@ -30,6 +30,7 @@ TERM_FILE_SANDBOX_CSP = (
     "img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; "
     "frame-ancestors 'self'; sandbox allow-scripts"
 )
+_TERM_FILE_LINE_TYPES = frozenset({'text/plain; charset=utf-8', 'text/html; charset=utf-8', 'image/svg+xml'})
 _TERM_FILE_TEXT_EXTS = frozenset({'.md', '.txt', '.json', '.log', '.sh', '.py', '.js', '.css'})
 _TERM_FILE_TYPES = {
     '.html': ('text/html; charset=utf-8', True),
@@ -549,7 +550,7 @@ def term_file_get(handler, path):
         eh = {'X-File-Size': str(e.file_size)} if getattr(e, 'file_size', None) is not None else None
         return _term_file_reply_err(handler, user, e.code, _term._term_refusal_reason(e), str(e),
                                     grant_user=grant['user'], session_id=session_id, extra_headers=eh)
-    if target_line is not None and ctype == 'text/plain; charset=utf-8':
+    if target_line is not None and ctype in _TERM_FILE_LINE_TYPES:
         try:
             text = data.decode('utf-8')
         except UnicodeDecodeError:

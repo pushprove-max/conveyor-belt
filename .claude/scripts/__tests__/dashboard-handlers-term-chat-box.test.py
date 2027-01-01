@@ -252,6 +252,11 @@ class TerminalChatBoxTests(unittest.TestCase):
 
     def test_presses_enter_once_when_another_enter_could_do_harm(self):
         # Bug (#4760): a second Enter that answers a prompt, or goes to another pane, does what nobody asked.
+        # A previous input and a hint in prose must not block the paste as a startup menu.
+        cli = _FakeCli('claude')
+        cli.full_screen = '❯ hello\nPress enter to confirm.'
+        self._send(cli, {'text': 'next'})
+        self.assertEqual(cli.count('paste-buffer'), 1)
         for name in ('claude', 'codex', 'antigravity', 'opencode'):
             cli = _FakeCli(name)
             cli.said = ['yes']  # the same words above the box

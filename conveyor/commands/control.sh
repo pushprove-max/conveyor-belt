@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh control [<action>]`: the control record's actions (control(), lib/control.sh), sourced by conveyor.sh.
-# depends changes an issue's body on GitHub, not the control record: it takes not the control lock, only the moved
+# depends locks the card record for a split part. For a GitHub issue it takes only the moved
 # log's lock when an added dependency is the first one the issue waits on (movedlocked moveddep, depends(), lib/control.sh).
 # `control` with no action reads the record and changes nothing: no lock either (below).
 # A seat set to a CLI has that CLI's models read first (hostclis()), outside the lock: a CLI may take seconds to list them.
@@ -27,7 +27,11 @@ cardclis() {
     ! command -v "${CLIBIN[$c]:-$c}" >/dev/null || hostclis "$c" >/dev/null
   done
 }
-shift; if [ "${1:-}" = depends ]; then shift; depends "$@"
+shift; if [ "${1:-}" = depends ]; then
+  shift
+  if [[ ${1:-} =~ $CARDIDRE ]]; then . "$HERE/lib/testaction.sh" || exit 1; fi
+  depends "$@"
+elif [ "${1:-}" = compact ]; then shift; compactset "$@"
 elif [ "${1:-}" = card ] && [ "${3:-}" = pick ]; then
   [ $# = 3 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh control card <issue> pick" >&2; exit 2; }
   cardclis
@@ -107,4 +111,17 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | relnotes:*
   # command that holds the lock while GitHub answers (control start).
   # A pause takes the control record's own lock alone (ctllocked(), lib/control.sh), not the card records' one that a
   # pick holds while it commits. The pause is saved at once, even between picks.
-  if [ $# = 0 ]; then control; elif [ "${1:-}" = pause ]; then ctllocked control "$@"; else locked control "$@"; fi; fi
+  if [ $# = 0 ]; then control
+  elif [ "$1" = pause ]; then ctllocked control "$@"
+  else
+    locked control "$@" || exit $?
+    if [ "$1" = now ] && [ -e "$CARDS/release/run.json" ]; then
+      suite=$(jq -r 'select(.ended == null and .state == "running" and (.suiteStarted | type == "string")
+        and .suiteResult != "passed" and .suiteResult != "failed") | [.pid, .version] | @tsv' "$CARDS/release/run.json") || exit 1
+      if [ -n "$suite" ]; then
+        read -r pid version <<<"$suite"
+        if relalive "$pid"; then echo "Waits for the release tests of $version"; fi
+      fi
+    fi
+  fi
+fi

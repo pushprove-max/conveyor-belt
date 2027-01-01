@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { cases, cssAt, installNotifyStub, read, settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, installFakeTimers, jsonResp, loadRealAdapter } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, installFakeTimers, jsonResp, loadRealAdapter, makeChatRouter } from './dashboard-view.terminal-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -6332,6 +6332,199 @@ test('Terminal delegates push helpers to CT_PUSH, keeps its own key-read wording
   } finally { emb.close(); }
 });
 
+async function clearPage(sessions, send, width = 1280) {
+  const chat = makeChatRouter({ sessions });
+  let locked = false;
+  const page = await bootTerminalPage({
+    width,
+    setup: captureActivityTimer,
+    fetchHandler(url, opts) {
+      if (url.endsWith('/chat/send')) return send();
+      if (url === '/api/terms' || url.startsWith('/api/terms?state=1')) {
+        return jsonResp({ mode: 'admin-mfa', enrolled: true, unlocked: !locked,
+          sessions: locked ? [] : sessions.map(s => ({ ...s })), targets: [] });
+      }
+      return chat(url, opts);
+    },
+  });
+  const get = id => page.doc.getElementById(id);
+  const select = async id => {
+    page.doc.querySelector(`.sitem[data-session-id="${id}"] .sitem-sel`).click();
+    await settle();
+  };
+  const sends = () => page.calls.filter(c => c.url.endsWith('/chat/send')).map(({ url, opts }) =>
+    [opts.method, url, JSON.parse(opts.body)]);
+  const poll = page.w.activityTimer.fn;
+  return { ...page, get, select, sends, poll, lock: () => { locked = true; return poll(); } };
+}
+
+test('Clear context keeps the tab row in both modes and sends only the confirmed CLI command', async () => {
+  const sessions = ['claude', 'codex', 'opencode', 'antigravity', 'shell'].map(cli =>
+    ({ id: cli, cli, label: 'Research', repo: 'web', chatSupported: cli !== 'shell' }));
+  const pending = Promise.withResolvers();
+  const page = await clearPage(sessions, () => pending.promise);
+  try {
+    const { doc, w, get, select, sends } = page;
+    const row = get('btn-session-clear');
+    const more = get('btn-more-clear');
+    const modal = get('modal-clear');
+    assert.equal(more.previousElementSibling.id, 'btn-more-handoff');
+    assert.equal(more.nextElementSibling.id, 'btn-more-reset');
+    await select('shell');
+    assert.ok(row.hidden && more.disabled);
+    assert.ok(doc.querySelector('[data-touch-key="Clear"]').disabled);
+    for (const [cli, label] of [['opencode', 'OpenCode'], ['antigravity', 'Antigravity'], ['claude', 'Claude Code']]) {
+      await select(cli);
+      get('view-toggle').querySelector('[data-view-mode="terminal"]').click();
+      assert.equal(row.parentElement, get('session-row'));
+      assert.equal(row.previousElementSibling, get('tab-list'));
+      assert.ok(!row.hidden && !row.parentElement.hidden);
+      row.focus();
+      row.click();
+      assert.equal(doc.activeElement, get('clear-cancel'));
+      assert.equal(get('clear-command').textContent, '/clear');
+      assert.equal(get('clear-target').textContent, `Research (${label})`);
+      get('clear-cancel').click();
+      assert.equal(doc.activeElement, row);
+    }
+    get('view-toggle').querySelector('[data-view-mode="chat"]').click();
+    await settle();
+    assert.ok(doc.querySelector('.pane.is-chat-open'));
+    assert.ok(!row.hidden && !row.parentElement.hidden);
+    more.closest('details').open = true;
+    more.click();
+    assert.equal(more.closest('details').open, false);
+    assert.equal(doc.activeElement, get('clear-cancel'));
+    doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.ok(modal.hidden);
+    assert.deepEqual(sends(), []);
+    row.click();
+    sessions[0].agentState = 'working';
+    await page.poll();
+    assert.ok(row.disabled && more.disabled && doc.querySelector('[data-touch-key="Clear"]').disabled);
+    get('clear-confirm').click();
+    assert.match(get('clear-error').textContent, /busy/);
+    assert.deepEqual(sends(), []);
+    sessions[0].agentState = 'idle';
+    await page.poll();
+    get('clear-confirm').click();
+    get('clear-confirm').click();
+    await settle();
+    assert.deepEqual(sends(), [['POST', '/api/terms/claude/chat/send', { text: '/clear', attachments: [] }]]);
+    assert.match(doc.querySelector('.chat-ububble-command').textContent, /\/clear/);
+    pending.resolve(jsonResp({ submitted: true }));
+    await settle();
+    assert.ok(modal.hidden);
+    get('btn-split').click();
+    await settle();
+    doc.querySelector('.pane[data-session-id="codex"] .pane-act-menu').click();
+    sessions[1].agentState = 'working';
+    await page.poll();
+    assert.ok(get('pane-menu-clear').disabled);
+    sessions[1].agentState = 'idle';
+    await page.poll();
+    get('pane-menu-clear').click();
+    assert.ok(get('pane-menu').hidden);
+    assert.equal(doc.activeElement, get('clear-cancel'));
+    assert.equal(get('clear-command').textContent, '/new');
+    get('clear-confirm').click();
+    await settle();
+    assert.deepEqual(sends()[1], ['POST', '/api/terms/codex/chat/send', { text: '/new', attachments: [] }]);
+    assert.ok(modal.hidden);
+  } finally { page.close(); }
+});
+
+test('phone Terminal Clear context keeps refusals inline and blocks a session that exits during confirmation', async () => {
+  const sessions = [{ id: 'term', cli: 'codex', label: 'Shell' }];
+  const page = await clearPage(sessions, () => jsonResp('No foreground CLI', 409), 390);
+  try {
+    const { doc, get, select, sockets, sends } = page;
+    await select('term');
+    sockets[0].open();
+    const clear = doc.querySelector('#touch-more-sheet [data-touch-key="Clear"]');
+    doc.querySelector('#touch-bar [data-touch-key="More"]').click();
+    assert.equal(get('touch-more-sheet').hidden, false);
+    clear.click();
+    assert.ok(get('touch-more-sheet').hidden);
+    assert.equal(doc.activeElement, get('clear-cancel'));
+    get('clear-confirm').click();
+    await settle();
+    assert.deepEqual(sends(), [['POST', '/api/terms/term/chat/send', { text: '/new', attachments: [] }]]);
+    assert.equal(get('modal-clear').hidden, false);
+    assert.equal(get('clear-error').textContent, 'No foreground CLI');
+    sessions[0].dead = true;
+    await page.poll();
+    assert.ok(clear.disabled && get('btn-session-clear').disabled && get('btn-more-clear').disabled);
+    get('clear-confirm').click();
+    assert.equal(sends().length, 1);
+    get('modal-clear').click();
+    assert.ok(get('modal-clear').hidden);
+  } finally { page.close(); }
+});
+
+test('Clear context read errors distinguish a command still in the box from an unconfirmed Enter', async () => {
+  const sessions = [
+    { id: 'term', cli: 'codex', label: 'Terminal' },
+    { id: 'chat', cli: 'claude', label: 'Chat', chatSupported: true },
+  ];
+  const replies = [
+    { submitted: false, reason: 'still-in-box', boxId: 'box' },
+    { submitted: true, confirmed: false },
+  ];
+  const page = await clearPage(sessions, () => jsonResp({
+    ...replies.shift(), cancelled: false, checkError: 'SSH read timed out',
+  }));
+  try {
+    const { get, select } = page;
+    for (const [id, status] of [['term', /still in the CLI input box/], ['chat', /sent Enter but could not confirm/]]) {
+      await select(id);
+      if (id === 'chat') {
+        get('view-toggle').querySelector('[data-view-mode="chat"]').click();
+        await settle();
+        assert.ok(page.doc.querySelector('.pane.is-chat-open'));
+      }
+      get('btn-session-clear').click();
+      get('clear-confirm').click();
+      await settle();
+      assert.equal(get('modal-clear').hidden, false);
+      assert.ok(get('clear-confirm').disabled);
+      assert.match(get('clear-error').textContent, status);
+      assert.match(get('clear-error').textContent, /SSH read timed out/);
+      get('clear-cancel').click();
+    }
+  } finally { page.close(); }
+});
+
+test('late Clear context replies cannot close another tab’s dialog or show an error after lock', async () => {
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const sessions = [{ id: 'one', cli: 'claude' }, { id: 'two', cli: 'codex' }];
+  const replies = [first, second];
+  const page = await clearPage(sessions, () => replies.shift().promise);
+  try {
+    const { get, select, sends } = page;
+    await select('one');
+    get('btn-session-clear').click();
+    get('clear-confirm').click();
+    get('clear-cancel').click();
+    assert.ok(get('btn-session-clear').disabled);
+    await select('two');
+    get('btn-session-clear').click();
+    first.resolve(jsonResp({ submitted: true }));
+    await settle();
+    assert.equal(get('modal-clear').hidden, false);
+    assert.equal(get('clear-command').textContent, '/new');
+    get('clear-confirm').click();
+    assert.equal(sends().length, 2);
+    await page.lock();
+    second.resolve(jsonResp('Late refusal', 409));
+    await settle();
+    assert.ok(get('modal-clear').hidden && get('clear-error').hidden);
+    assert.ok(get('btn-session-clear').disabled && get('btn-more-clear').disabled);
+    assert.ok(page.doc.querySelector('[data-touch-key="Clear"]').disabled);
+  } finally { page.close(); }
+});
+
 function captureActivityTimer(w) {
   w.setInterval = (fn, ms) => {
     w.activityTimer = { fn, ms };
@@ -7801,11 +7994,11 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
   try {
     const { w, doc, sockets, adapters } = page;
     // Primary buttons remain direct children of .tbar-right; secondary actions live inside #more-menu.
-    for (const id of ['btn-find', 'btn-upload', 'btn-history', 'btn-split', 'btn-display', 'btn-pulse']) {
+    for (const id of ['btn-find', 'btn-upload', 'btn-history', 'btn-split', 'btn-display', 'sendkey-menu', 'btn-pulse']) {
       assert.equal(doc.getElementById(id).parentElement.className, 'tbar-right');
     }
     const more = doc.getElementById('more-menu');
-    for (const id of ['sendkey-menu', 'btn-alerts', 'btn-more-copy-id', 'btn-more-copy-attach', 'btn-more-reset', 'btn-policy']) {
+    for (const id of ['btn-alerts', 'btn-more-copy-id', 'btn-more-copy-attach', 'btn-more-reset', 'btn-policy']) {
       assert.ok(more.contains(doc.getElementById(id)), `${id} should be inside #more-menu`);
     }
 
@@ -7814,8 +8007,7 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
     await settle();
     sockets[0].open();
 
-    more.open = true;
-    doc.getElementById('btn-more-display').click();
+    doc.getElementById('btn-display').click();
     assert.equal(doc.getElementById('display-popover').hidden, false);
     const tabs = doc.querySelector('#display-popover .pop-row');
     assert.equal(tabs.querySelector('span').textContent, 'Tabs');
@@ -8025,7 +8217,11 @@ test('right-click Paste opens paste box on empty clipboard and uploads images vi
 test('More Send key closes #more-menu and async copy suppresses notices after tab switch, close, or 1008 lock', async () => {
   let pendingWrite;
   const page = await bootTerminalPage({
-    width: 1280,
+    width: 1024,
+    setup(w) {
+      w.matchMedia = query => ({ matches: query === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} });
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ tabletTabs: 'groups' }));
+    },
     clipboard: {
       writeText: () => new Promise((resolve) => { pendingWrite = resolve; }),
     },
@@ -8063,6 +8259,7 @@ test('More Send key closes #more-menu and async copy suppresses notices after ta
     // E5: clicking a Send key chord closes both #sendkey-menu and #more-menu.
     const more = doc.getElementById('more-menu');
     const sendkey = doc.getElementById('sendkey-menu');
+    assert.ok(more.contains(sendkey), 'Groups on a tablet keeps Send key in More');
     more.open = true;
     sendkey.open = true;
     doc.querySelector('.sendkey-btn[data-key="Ctrl+C"]').click();

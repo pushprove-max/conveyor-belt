@@ -31,6 +31,7 @@ from dashboard_server_term_chat_norm import (
     _read_jsonl_incremental,
     _read_opencode,
     _resolve_chat_source,
+    chat_envelope,
     codex_question_visible,
     open_validated_regular,
     read_chat_from_meta,
@@ -169,10 +170,11 @@ def term_capture_chat(session_id, *, cursor=None, tail=False, before=None):
     now = time.time()
     screen = None
     codex = _prompt._effective_codex(prompt_meta, meta) and not (prompt_meta or {}).get('promptRaw')
-    if meta.get('paneId') and (codex or _prompt.needs_prompt_screen(prompt_meta, meta, now)):
+    if meta.get('paneId') and ((codex and prompt_meta and prompt_meta['state'])
+                               or _prompt.needs_prompt_screen(prompt_meta, meta, now)):
         cap = _term.term_tmux_run('capture-pane', '-p', '-J', '-t', meta['paneId'])
-        if cap.returncode == 0:
-            screen = cap.stdout
+        _term._term_check_tmux_rc(cap, session_id, 'could not read the terminal screen')
+        screen = cap.stdout
     meta['questionVisible'] = codex and codex_question_visible(screen)
     active_prompt = _prompt.resolve_active_prompt(prompt_meta, meta, screen=screen, now=now)
     prompt_bytes = len(json.dumps({'prompt': active_prompt}, separators=(',', ':')).encode('utf-8'))
@@ -195,11 +197,10 @@ def term_capture_chat(session_id, *, cursor=None, tail=False, before=None):
             max_bytes=max(0, _term_host.TERM_HISTORY_MAX_BYTES - prompt_bytes),
             max_media_bytes=_base.TERM_MEDIA_MAX_BYTES,
         )
-        import dashboard_server_term_chat_io as _io
-        _io.attach_chat_prompt(session_id, res, active_prompt)
-        return res
     except FileNotFoundError as exc:
-        raise refuse(str(exc), 404, 'no-transcript') from None
+        if not active_prompt or 'marked' not in active_prompt:
+            raise refuse(str(exc), 404, 'no-transcript') from None
+        res = _cap_chat_response(chat_envelope(session_id, meta, source), [])
     except ValueError as exc:
         msg = str(exc)
         code = 403 if 'outside allowed roots' in msg or 'symlink' in msg or 'not a regular file' in msg else 400
@@ -207,6 +208,9 @@ def term_capture_chat(session_id, *, cursor=None, tail=False, before=None):
         raise refuse(msg, code, reason) from None
     except sqlite3.Error as exc:
         raise refuse(f'could not read OpenCode transcript database: {exc}', 502, 'transcript-failed') from None
+    import dashboard_server_term_chat_io as _io
+    _io.attach_chat_prompt(session_id, res, active_prompt)
+    return res
 
 
 def _map_media_value_error(exc, refuse):

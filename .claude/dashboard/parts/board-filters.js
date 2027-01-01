@@ -254,6 +254,7 @@
       li.dataset.card = String(x.card);
       head.append(...later.selBox(li, sel, String(x.card)), S.ctx.issueLink({ name: x.kind }), T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined'));
       li.append(head, S.ctx.chip('Waiting for release', 'warn'), ...[later.startOn(x)].filter(Boolean));
+      if (x.dependsOn?.length) later.depList(li, x);
       return li;
     }), xs.length <= LONG);
   }

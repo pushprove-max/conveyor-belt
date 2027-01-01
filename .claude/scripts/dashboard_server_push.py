@@ -6,8 +6,6 @@ import re
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 
-ADMIN_ACTIONS = frozenset({'push-now', 'merge-pr', 'full-test-push', 'push-anyway'})
-
 
 def push_ok(a, v):
     if a == 'full-test':  # Run the suite, or push landed cards when it passes.
