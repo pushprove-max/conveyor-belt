@@ -277,7 +277,10 @@
       "review-followup",
       "release-check",
       "fixed-block",
-      "review-retry"
+      "review-retry",
+      "shut-on-main",
+      "push-retry",
+      "first-test-retry"
     ]
   },
   "pick": {
