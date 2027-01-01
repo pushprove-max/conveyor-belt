@@ -834,6 +834,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   Row 2 has the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. At 600 pixels wide and wider,
   all 14 keys sit in one row. On touch screens under 500 pixels high, the bottom status row hides and the touch
   bar puts all 14 keys in one 28-pixel row. On touch tablets the top bar has 44-pixel buttons.
+  In phone view on touch screens 600 to 800 pixels wide, **Upload**, **History**, **Send key** and **Pop out ↗**
+  move into **More ▾** while the **Needs you** badge shows. They return to the bar when the badge goes away.
+  To see a tool's name, move the mouse over it or use the Tab key to focus it.
   On phones, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
   rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
   **Pulse**, **Send key** and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom

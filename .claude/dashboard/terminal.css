@@ -2622,9 +2622,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     height: 18px;
     background: var(--chrome-border);
   }
-  .tbar-right :is(.tbtn, [data-view-mode]):hover::after,
-  .tbar-right:not(:has(:is(.tbtn, [data-view-mode]):hover)) :is(.tbtn, [data-view-mode]):focus-visible::after {
-    content: attr(aria-label);
+  .tbar-right :is(.tbtn, [data-view-mode])::after {
     position: absolute;
     top: calc(100% + 7px);
     left: 50%;
@@ -2639,18 +2637,29 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     pointer-events: none;
     box-shadow: var(--shadow-menu);
   }
+  .tbar-right :is(.tbtn, [data-view-mode]):focus-visible::after { content: attr(aria-label); }
   :is(#btn-popout, #btn-lock-toggle)::after { left: auto; right: 0; transform: none; }
   .tbar-right :is(#btn-display[aria-expanded="true"], details[open] > summary)::after { display: none; }
   .tablet-tabs .tbar-left .hide-phone,
   .tablet-tabs .tbar-right > :is(#btn-upload, #btn-history, #btn-popout),
-  .tablet-tabs :is(#btn-more-find, #btn-more-pulse) { display: none; }
+  .more-phone-tools :is(#btn-more-find, #btn-more-pulse) { display: none; }
   .tablet-tabs .more-phone-tools { display: contents; }
-  .tablet-tabs .phone-sep { display: none; }
+  .more-phone-tools .phone-sep { display: none; }
   .tablet-tabs .pulse-page { display: flex; }
   .pulse-page { border-bottom: 1px solid var(--chrome-border); }
-  .tablet-tabs .mitem { justify-content: flex-start; }
-  .tablet-tabs .mitem .tool-icon { width: 16px; height: 16px; }
+  :is(.tablet-tabs, .more-phone-tools) .mitem { justify-content: flex-start; }
+  :is(.tablet-tabs, .more-phone-tools) .mitem .tool-icon { width: 16px; height: 16px; }
   .tablet-tabs:is([data-tabs="groups"], [data-tabs="menu"]) .gtab .tab-cli { display: none; }
+}
+@media (min-width: 600px) and (hover: hover) {
+  .tbar-right:has(:is(.tbtn, [data-view-mode]):hover) :focus-visible:not(:hover)::after { content: none; }
+  .tbar-right :is(.tbtn, [data-view-mode]):hover::after { content: attr(aria-label); }
+}
+@media (min-width: 600px) and (max-width: 800px) and (pointer: coarse) {
+  #term-shell[data-tabs="phone"]:has(#needs-badge:not([hidden])) .tbar-right > :is(#btn-upload, #btn-history, #btn-popout) {
+    display: none;
+  }
+  #term-shell[data-tabs="phone"]:has(#needs-badge:not([hidden])) .more-phone-tools { display: contents; }
 }
 @media (min-width: 1200px) and (not (pointer: coarse)) {
   #term-shell .tbar-right :is(.seg button, #btn-browser, #btn-pulse) { width: auto; padding: 0 9px; }

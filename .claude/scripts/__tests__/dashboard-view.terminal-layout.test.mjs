@@ -3979,6 +3979,22 @@ test('below 600 px the top bar hides logo and overflows extra tools into #more-l
     doc.getElementById('btn-more-pulse').click();
     assert.equal(more.open, false);
     assert.equal(doc.getElementById('pulse-pane').hidden, false);
+
+    // A badge arriving with Pulse open must move the live Send key menu with the other tools.
+    const style = doc.createElement('style');
+    style.textContent = cssAt(669, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)'));
+    doc.head.append(style);
+    resizeWindow(page.w, 669, installFakeTimers(page.w));
+    const keys = doc.getElementById('sendkey-menu');
+    const badge = doc.getElementById('needs-badge');
+    badge.hidden = false;
+    await settle();
+    assert.equal(keys.parentElement.id, 'more-phone-tools');
+    assert.equal(page.w.getComputedStyle(doc.getElementById('btn-history')).display, 'none');
+    badge.hidden = true;
+    await settle();
+    assert.equal(keys.nextElementSibling, more);
+    assert.equal(page.w.getComputedStyle(doc.getElementById('more-phone-tools')).display, 'none');
   } finally {
     page.close();
   }
