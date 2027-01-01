@@ -432,6 +432,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   to fill the pane or **Restore size** to return to the dock. **Back to the terminal** and **Hide the browser**
   both hide the dock. Hiding the dock or switching terminal tabs pauses the live view.
   The status bar shows connection problems and agent actions. It disappears when the browser is ready.
+  A page error clears when the same tab opens a page successfully. The address changes at once.
+  **Back** and **Forward** keep their previous state until the browser reads the page history.
 - **Navigation and tabs:** Use **Back**, **Forward**, **Reload**, and the URL field to browse any `http:` or `https:`
   address, including `localhost` and private network addresses. An address you enter while the dock is disconnected
   opens after it connects. If the connection is refused or closes with a code other than 1012, the status line shows
