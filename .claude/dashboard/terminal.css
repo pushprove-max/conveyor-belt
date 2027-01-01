@@ -2163,6 +2163,12 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   }
 }
 
+/* A closed iPhone Duo (parts/ct-side-strip.js): the frame goes to the bottom edge, so the bars keep above the home bar. */
+[data-side-strip] .shell-app { border-bottom: var(--side-strip-bottom) solid var(--chrome-bg); }
+[data-side-strip] .srail { padding-bottom: calc(12px + var(--side-strip-bottom)); }
+[data-side-strip] .ov-bg { padding-bottom: calc(20px + var(--side-strip-bottom)); }
+[data-side-strip] .ov-bg > * { max-height: min(90dvh, 100%); }
+
 @media (min-width: 600px) {
   .touch-bar { grid-template-columns: repeat(14, minmax(0, 1fr)); }
 }

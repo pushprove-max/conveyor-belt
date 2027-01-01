@@ -2032,6 +2032,11 @@ On a phone (700 pixels wide or less), the strip has two rows. The first row hold
 **Needs you** and **Menu** (the button with three lines). The second row holds the destinations, which scroll
 sideways. At 480 pixels wide or less, **Machine Pulse** shows a colored dot. Tap it to read the state.
 
+On a closed iPhone Duo, the Board on your Home Screen fills the whole screen. Only the top right corner, where the
+system shows the clock and the battery, stays free of text and buttons until you scroll. Below it, **Chat**, **Term**
+and **Pulse** use the full width. In a Safari tab, the browser keeps the strip on the right for its own controls, so
+the Board is narrower there.
+
 On a phone, swipe the page tabs sideways to see more tabs. A faded edge shows where more tabs lie.
 When you open a page, its tab scrolls into view. If you swipe to other tabs, the row stays where you left it
 when a count changes. Swipe the line of figures to see all the tiles, the feed's

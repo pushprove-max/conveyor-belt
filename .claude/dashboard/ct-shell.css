@@ -793,3 +793,21 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   .sub-tab, .dock-fbtn, .ct-seg button, .seg button { min-height: 44px; }
   .ct[data-ct-dest="terminal"].term-kbd-open .top-nav { display: none; }
 }
+
+/* ---- a closed iPhone Duo (parts/ct-side-strip.js sets data-side-strip): the right inset goes, but for the top bar. The
+   script gives it back to each row that starts above --side-strip-clear, the height of the corner the system draws in. */
+.ct { --side-strip-clear: 176px; }
+.ct[data-side-strip] .alert-strip, .ct[data-side-strip] .kpi-strip, .ct[data-side-strip] .subribbon { padding-right: 16px; }
+/* The script widens this row's right border, so the line under it is a shadow, which has no slanted end. */
+.ct[data-side-strip] .kpi-strip { margin-bottom: 1px; border: 0 solid transparent; box-shadow: 0 1px 0 var(--border); }
+.ct[data-side-strip] #main-col { padding-right: 16px; }
+.ct[data-side-strip][data-ct-dest="belt3d"] #main-col:has(.b3v) { padding-right: 8px; }
+.ct[data-side-strip] #steer { --edge: 12px; }
+.ct[data-side-strip] .ct-pop:not(#steer) { right: 12px; }
+/* A popover that scrolls gets a wide top border from the script, so its outline is a shadow too. */
+.ct[data-side-strip] .ct-pop { border: 0; box-shadow: 0 0 0 1px var(--border), var(--shadow); }
+.ct[data-side-strip] .action-dock, .ct[data-side-strip] .drawer { padding-right: 0; }
+.ct[data-side-strip] .plan-review.drawer { padding-right: 22px; }
+.ct[data-side-strip] .toast-stack { right: 12px; }
+/* The Terminal page takes the bottom inset in its last row (terminal.css). */
+.ct[data-side-strip] #term-view { padding-right: 0; padding-bottom: 0; }

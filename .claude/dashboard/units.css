@@ -406,6 +406,8 @@ a:hover { text-decoration: underline; }
   justify-content: space-between;
   gap: 6px;
 }
+/* A closed iPhone Duo: the Terminal page that holds Pulse takes the bottom inset (terminal.css). */
+[data-side-strip] .dock { padding-bottom: 5px; }
 .dock-acts {
   display: flex;
   flex-wrap: wrap;
