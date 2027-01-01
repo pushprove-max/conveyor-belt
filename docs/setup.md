@@ -588,8 +588,20 @@ For Codex, it looks only when Codex is installed. A second route is one of these
   OpenAI API with `OPENAI_API_KEY`. Setup finds the key in the `env` of Claude Code's settings file
   (`~/.claude/settings.json`), in the environment that setup runs in, or in the key file that you give it.
 
-When setup finds no key for a CLI, it first asks where you keep one (`--claude-key`, `--codex-key`): `none` when you
-use no API key, `settings`, or the path of a key file (below).
+You need an API key only to pay through an API and not with your login. When setup finds no key for a CLI, it takes
+`none` for `--claude-key` or `--codex-key` and prints that it did. To use a key, give `settings` or the path of a key
+file (below).
+
+For a new project, setup does this for both CLIs, also for one that you do not have. If you name a key for a CLI that
+runs neither role, or that already has a route through a proxy or an API, setup says that it does not use the key.
+Setup keeps such a route. If a role on that CLI takes the fallback and you give only `--fallback-route`, setup says that
+it does not use the answer, because the route stays.
+
+With `none`, a CLI whose own login works gets the route `subscription`. Setup does not ask about its route, and makes no
+call through a local proxy. To use
+a local proxy with it, give `--builder-route` or `--reviewer-route`, or the proxy's base URL. When the login fails and
+there is no key and no proxy, setup names the CLI and writes no route for it. When a CLI already has the route
+`subscription` and you name a key, setup checks its routes again and asks which one to use.
 
 In a script, setup waits for the early answers, including `--fast-lane` and `--research-lane`, before it asks
 about routes or makes a model call to check them.
@@ -602,13 +614,18 @@ asks which route it uses, the builder (`--builder-route`) and the reviewer (`--r
   Conveyor runs the step again at once on the second route. It also retries a Codex build, fix or review if
   Codex loses its sign-in during the work. When a CLI has both a proxy and the API, setup also
   asks which of the two is the second route (`--fallback-route proxy` or `--fallback-route api`).
+  If the route that you name does not work, setup stops and names the one that does. One answer counts for both CLIs:
+  when only the other CLI can take it, setup uses the route that works for this one and says so.
+  A CLI has one second route for both roles. When both roles run on the same CLI and the other role uses `proxy` or
+  `api`, name that same route here, or give no answer. Setup stops when you name the other one. When no role takes the
+  fallback, setup says that it does not use this answer.
 - `proxy`: the role's sessions always run through the proxy. When more than one proxy works for the CLI, setup asks
   which one (`--claude-proxy`, `--codex-proxy`, with the proxy's base URL as setup shows it).
 - `api`: the role's sessions always run on the provider's API with your key.
 - `subscription`: the role's sessions run on the CLI's own login only.
 
-For a CLI that takes the API, setup asks where the key is kept (`--claude-key`, `--codex-key`), when you did not
-answer it before:
+`--claude-key` and `--codex-key` say where the API key is kept. Setup asks for this only when it finds the key in your
+shell's environment alone, because the machine's service cannot read it there. The answers are `none` and:
 
 - `settings`: in the `env` of Claude Code's settings file, `~/.claude/settings.json`.
 - The path of a key file. The file holds the key as its first line. It must be yours, and only you may read or
@@ -692,8 +709,7 @@ the issue asks for that change.
   checks, and build-only setup questions. It keeps an existing control record unchanged. For a new
   project with no control record, it pauses the project with a reason, leaves the seats unset, holds the open issues,
   and starts new issues held before registering the project in the host file, so no card starts until you configure
-  seats and run `conveyor.sh control resume`. When the project has no pack yet, `--board-only` still requires
-  `--owner`. Give `--product` and `--test`, or use `--no-tests` in place of both if the project has no tests yet.
+  seats and run `conveyor.sh control resume`. When the project has no pack yet, give `--product` and `--test`, or use `--no-tests` in place of both if the project has no tests yet.
 - `--pin` pins a new project to the commit of the plugin copy, in place of following releases (below).
 
 `conveyor.sh doctor` ends with two separate status lines:
@@ -718,10 +734,10 @@ judge or reviewer checks so it can verify the Board without authenticated AI CLI
 From a shell, in your project's checkout, the same steps are
 `conveyor.sh setup [--questions --json] [--board-only] [--owner <name>] [--no-tests | --product <path>... --test <command>] [--tracker-file <file>] [--spine yes|no|later [--spine-files <test file>]...] [--survey yes|no] [--test-patterns yes|no] [--file-command yes|no] [--test-machine yes|no] [--test-map yes|no] [--fast-lane yes|no] [--research-lane yes|no] [--link yes|no] [--worktree-setup <command>] [--lint no | --lint <command> --lint-files <pathspec>...] [--rule-files yes|no] [--lint-ready yes|no] [--lint-shared yes|no] [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--claude-proxy-key settings|<key file>] [--codex-proxy-key settings|<key file>] [--lean-settings yes|no] [--auto-allow yes|no] [--pin] [--foreman]`,
 then `conveyor.sh doctor`. Pass `--questions --json` to print the setup questions as a JSON array with each flag, text, kind (`text`, `choice`, or `list`), choices, detected answer, `required`, and `safeDefault`, without writing files or making model calls; it skips live route probes and uses static text and choices for route questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`).
-When a key is missing, setup asks for `--claude-key`, `--codex-key` or both and leaves out all other route questions.
+When setup finds no key for a CLI, the list has `--claude-key` or `--codex-key`, with the default `none`, and leaves out the other route questions of that CLI.
 Run `conveyor.sh setup --questions --json` again with the key answers to see the other route questions.
 
-Run bare `conveyor setup` on an interactive terminal to answer the setup questions at prompts without making model calls; it skips the route and key questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-key`, `--codex-key`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`) and writes no route. When you pass flags or run without a TTY, setup does not prompt; if any required answer is missing, it prints the missing flags and exits 2.
+Run bare `conveyor setup` on an interactive terminal to answer the setup questions at prompts. It does not ask the route and key questions (`--builder-route`, `--reviewer-route`, `--fallback-route`, `--claude-key`, `--codex-key`, `--claude-proxy`, `--codex-proxy`, `--claude-proxy-key`, `--codex-proxy-key`). When it finds no API key for a CLI, it takes `none`, prints that it did, and checks the CLI's own login with one call. If the login works, it writes the route `subscription`. When it finds an API key, it makes no model call for that CLI, writes no route, and names the flags that set one. When you pass flags or run without a TTY, setup does not prompt; it takes `owner` for `--owner` and `none` for the two API keys when you do not give them, and prints each default that it took. If any required answer is missing, it prints the missing flags and exits 2.
 
 To sign in to GitHub or an AI CLI (this works outside a Git checkout without creating a state folder), run
 `conveyor login <claude|codex|opencode|agy|gh> [--account <name>]`. It runs that CLI's native interactive login with
@@ -769,9 +785,8 @@ The wizard has six steps. Nothing changes on the build machine, in Git, or on yo
    plan to create, **Test connection** checks the login only.
 4. **Project**: confirm the project name and answer the required setup questions. The Board fills in the answers it
    detects, such as the test command, the product paths and the lint command, and shows where it found them. Check each
-   one. If the project has no tests, set **No tests yet** to **yes**. For no lint, enter `no`. For a new project, enter
-   the owner's name.
-   Open **Advanced** to change the defaults. If you enter a test command, you can choose whether Conveyor uses it
+   one. If the project has no tests, set **No tests yet** to **yes**. For no lint, enter `no`.
+   Open **Advanced** to change the defaults, including the owner's name and where your API keys are kept. If you enter a test command, you can choose whether Conveyor uses it
    for individual files when the command accepts file names. You can also use the test file patterns that setup finds.
    If you select **yes** for the Card Spine, enter the test file paths separated by commas.
 5. **Review**: check the summary and click **Set up project**. When an existing project's `.conveyor/project.json`
@@ -868,7 +883,8 @@ and the message names the file to delete after you answer Claude Code. When the 
 makes no copy and Claude Code asks as usual.
 
 If a step of the job fails, the folder and any files or repository created so far stay in place. Click **Try again** to
-resume from the first unfinished step.
+resume from the first unfinished step. If the step failed because of an answer, such as a key file that is not there,
+click **Change the answers**.
 
 The finish page lists what was created, what is **Still to do**, how many open issues are held with a link to
 **Queue**, and links to **Set up rules** (the Setup Wizard in Rules) and **Open Plan**. **Still to do** shows

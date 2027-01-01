@@ -97,7 +97,7 @@ class Answers:
         except _auth.Refused:
             return ''
         try:
-            done, errors = _term_chat_io.term_chat_answer_question(grant['user'], question, body['answer'])
+            done, errors = _term_chat_io.term_chat_answer_question(grant['user'], body['repo'], body['id'], question, body['answer'])
         except _auth.Refused as e:
             done, errors = [], [str(e)]
         for res in done:

@@ -880,36 +880,48 @@ project_status() { # <job id> --json
   jq . "$state"
 }
 
-project_retry() { # <job id> [--token-stdin]
-  local id='' tok_stdin=0 job='' spec='' method='' rc=0
+project_inspect_job() { # <job id> --json
+  local job=''
+  [ $# = 2 ] && [ "$2" = --json ] || { echo "usage: conveyor.sh project inspect --job <job id> --json" >&2; return 2; }
+  _pa_valid_id "$1" || return 2
+  job=$(_pa_job_path "$1")
+  [ -r "$job" ] || { echo "conveyor: project job $1 not found" >&2; return 1; }
+  pymod_run project pylib.project _inspect-job --job "$job" --state "$(_pa_state_path "$1")"
+}
+
+project_retry() { # <job id> [--answers <file>] [--token-stdin]
+  local id='' tok_stdin=0 answers='' job='' method='' rc=0
   while [ $# -gt 0 ]; do
     case $1 in
+      --answers) [ -n "${2:-}" ] || { echo "conveyor: project: --answers requires a file path" >&2; return 2; }; answers=$2; shift 2 ;;
       --token-stdin) [ "$tok_stdin" = 0 ] || { echo "conveyor: project: --token-stdin may be given only once" >&2; return 2; }; tok_stdin=1; shift ;;
       --*) echo "conveyor: project: unknown option '$1'" >&2; return 2 ;;
       *) [ -z "$id" ] || { echo "conveyor: project: unexpected extra argument" >&2; return 2; }; id=$1; shift ;;
     esac
   done
-  [ -n "$id" ] || { echo "usage: conveyor.sh project retry <job id> [--token-stdin]" >&2; return 2; }
+  [ -n "$id" ] || { echo "usage: conveyor.sh project retry <job id> [--answers <file>] [--token-stdin]" >&2; return 2; }
   _pa_valid_id "$id" || return 2
   job=$(_pa_job_path "$id")
   [ -r "$(_pa_state_path "$id")" ] && [ -r "$job" ] || { echo "conveyor: project job $id not found" >&2; return 1; }
-  spec=$(<"$job") || return 1
-  method=$(jq -r '.authRef.method // ""' <<<"$spec") || return 1
+  method=$(jq -r '.authRef.method // ""' "$job") || return 1
   PA_TOKEN=''
   if [ "$tok_stdin" = 1 ]; then
     [ "$method" = token ] || { echo "conveyor: project: --token-stdin is only valid when authRef.method is 'token'" >&2; return 2; }
     _pa_read_token_stdin
     [ -n "$PA_TOKEN" ] || { echo "conveyor: project: empty token on stdin" >&2; return 2; }
   fi
-  _pa_with_start_lock _pa_retry_locked "$id" "$tok_stdin" "$spec" "$method" || rc=$?
+  _pa_with_start_lock _pa_retry_locked "$id" "$tok_stdin" "$answers" "$method" || rc=$?
   PA_TOKEN=''
   [ "$rc" = 0 ] || return "$rc"
   printf '%s\n' "$id"
 }
 
-# Reads the job's steps under the start lock: another retry can save a login and stop while this one waits for the lock.
-_pa_retry_locked() { # <start_lock_fd> <job_id> <has_tok:0|1> <spec_json> <auth_method>
-  local sfd=$1 id=$2 has_tok=$3 spec=$4 method=$5 prev='' jst='' cred_st='' home='' cur=''
+# Reads the job and its steps under the start lock: another retry can save a login or new answers and stop while this one
+# waits for the lock. No worker runs under it, so the job file changes only between two workers.
+_pa_retry_locked() { # <start_lock_fd> <job_id> <has_tok:0|1> <answers file, or empty> <auth_method>
+  local sfd=$1 id=$2 has_tok=$3 answers=$4 method=$5 job='' old='' spec='' name='' dir='' msg='' prev='' jst='' cred_st='' home='' cur=''
+  job=$(_pa_job_path "$id")
+  old=$(<"$job") && spec=$old || return 1
   prev=$(<"$(_pa_state_path "$id")") || return 1
   jst=$(jq -r '.state // ""' <<<"$prev") || return 1
   [ "$jst" != "done" ] || { echo "conveyor: project job $id already finished" >&2; return 1; }
@@ -923,8 +935,19 @@ _pa_retry_locked() { # <start_lock_fd> <job_id> <has_tok:0|1> <spec_json> <auth_
       return 2
     fi
   fi
+  if [ -n "$answers" ]; then
+    spec=$(pymod_run project pylib.project _validate-retry --answers "$answers" --job "$job" --state "$(_pa_state_path "$id")" --host "$PA_HOST") || return $?
+    # The step check does not run again when it is done, so a new name is checked here, before setup writes anything.
+    IFS=$'\037' read -r name dir < <(jq -r '[.name, .targetDir] | join("\u001f")' <<<"$spec")
+    if [ "$name" != "$(jq -r .name <<<"$old")" ]; then
+      msg=$(_pa_check_host_name "$name" "$dir") || { echo "conveyor: project: $msg" >&2; return 1; }
+    fi
+  fi
   home=$(jq -r '.home // ""' <<<"$spec") || return 1
-  cur=$(jq -c --arg ua "$(_pa_now_utc)" --arg home "$home" '
+  cur=$(jq -c --arg ua "$(_pa_now_utc)" --arg home "$home" --arg new "$answers" --slurpfile sp <(printf '%s' "$spec") '
+    (if $new == "" then . else
+      .name = $sp[0].name | .source = $sp[0].safeSource | (if $sp[0].tracker then .tracker = $sp[0].tracker else . end)
+    end) |
     ($home == "github" and ((.repositoryState // "") != "created" or (.repositoryId // "") == "") and any(.steps[]; .name == "push" and .state != "done")) as $redo_repo
     | .state = "running" | .workerPid = null | .workerStarted = null | .completedAt = null | .updatedAt = $ua
     | .steps |= map(
@@ -932,5 +955,9 @@ _pa_retry_locked() { # <start_lock_fd> <job_id> <has_tok:0|1> <spec_json> <auth_
         else {name: .name, state: "waiting", lastLine: .lastLine, reason: null}
         end)
   ' <<<"$prev") || return 1
-  _pa_claim_and_spawn "$sfd" "$id" "$has_tok" "$cur" "$prev"
+  [ -z "$answers" ] || _pa_write_private "$job" "$spec" || return 1
+  if ! _pa_claim_and_spawn "$sfd" "$id" "$has_tok" "$cur" "$prev"; then
+    [ -z "$answers" ] || _pa_write_private "$job" "$old" || echo "conveyor: project: could not put back the first answers of job $id in $job" >&2
+    return 1
+  fi
 }

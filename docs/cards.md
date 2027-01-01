@@ -2127,7 +2127,9 @@ landed. When its change applies there, its review and its passes stand, even whe
 same test files. Two changes that
 each passed alone can fail together. That failure shows on main, as main red, and the main-red fix card fixes it.
 If the resolver cannot merge the changes, a code file conflicts or the card hits a second conflict, Conveyor
-starts a rebuild session. While a card in the `order` list holds the files, a card outside the list waits for it.
+starts a rebuild session. A card that you ordered to land with `retry --land` has no such rebuild and no limit on
+conflicts. At each conflict that the resolver does not merge, a session brings the change onto main, and Conveyor
+reviews the merge again. While a card in the `order` list holds the files, a card outside the list waits for it.
 So the Board shows a ready card as
 "waiting on card" only when the other card became ready first or is in the `order` list. When a card starts its Test
 step, the cards that wait on its files and are not ready get their places in turn, and each waits on the card before
@@ -2279,7 +2281,9 @@ back, Conveyor searches only the later landings. It does the same after a landin
 those cases. If the file broke twice in one push and the record has no fix between, the push line can name the earlier
 landing. When other commits follow the named landing, the push line says "if it broke only once since the last push".
 The fix card names that landing too, unless one of those commits changed a file. Then the fix card names no landing, but
-it still links the test file to the files that the landing changed. If an open fix card has the whole file but not the case that failed now, the search runs
+it still links the test file to the files that the landing changed. If the pack sets a
+[Card Spine](configuration.md#the-card-spine) (`test.cardSpine`), no fix card adds links.
+If an open fix card has the whole file but not the case that failed now, the search runs
 and that case gets its own fix card.
 A case that ran out of time gets the same time limit in each run. If a run cannot start, the push line says why the
 landing is not known. A run has only the failed cases if `test.fileCommand` can run a case by name. As each run starts
@@ -2298,7 +2302,9 @@ After all searches finish, Conveyor files one main-fix card that names the faile
 it found. If Conveyor refuses a file, such as a shared helper, it reports why and records the other tests.
 If the search stops early, the next push tests the files again.
 Before Conveyor starts a fix card for a failed push, it checks main again. It makes no new card for a test file that
-a later commit changed, or that a fix card landed for after the failed commit. The next push runs that file again.
+a later commit changed, or when a fix card for one of its failed cases landed after the failed commit. The next push
+runs that file again. If the landed fix card had only other cases of the file, the failure keeps its own fix card.
+If Conveyor does not know which cases failed, a landed fix card for any case of the file counts.
 While another fix card for the file runs, Conveyor starts no second one. If that card closes or blocks and the file
 is still not repaired, the failure gets its own fix card.
 After it files the card, Conveyor holds the push until main changes. If a fix card for a failed check or test file is

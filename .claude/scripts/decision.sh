@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] [--prev <row or null>]
 #           | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>]
-#           | reopen <id> | list | said <id> | rulings <term>...
+#           | reopen <id> | list [--all] | said <id> | rulings <term>...
 #           | digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]
 # digest: the owner's day's page; dashboard.sh writes it beside data.js.
 # answer records the answer in the ledger. --picker also writes the ruling log. No answer is delivered to any pane
@@ -42,7 +42,7 @@
 # Test seams: CONVEYOR_MAIN; XDG_CONFIG_HOME (where the host file is); CONVEYOR_RULING_LOG.
 set -uo pipefail
 DIGEST_USAGE='digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]'
-USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] [--prev <row or null>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> | list | said <id> | rulings <term>... | $DIGEST_USAGE
+USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] [--prev <row or null>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> | list [--all] | said <id> | rulings <term>... | $DIGEST_USAGE
 answer records the answer in the ledger without sending it to a pane or session. --question checks the question text.
 --picker requires --asked-at and --question. It reads the picker event from stdin and also writes the ruling log."
 case ${1:-} in
@@ -142,9 +142,9 @@ answered() {
   append "$2"
 }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-# PICKED: the end of an answer given in a session's picker, " (<ruling id>)" (.claude/hooks/ruling-log.sh). Twin of
-# FOREMANPICK (conveyor/lib/foremanfirst.sh).
-PICKED=' \([A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{6}\)$'
+# PICKED: the end of an answer given in a session's picker, " (<ruling id>)", " (typed, <ruling id>)" or
+# " (may be typed, <ruling id>)" (.claude/hooks/ruling-log.sh). Twin of FOREMANPICK (conveyor/lib/foremanfirst.sh).
+PICKED=' \((typed, |may be typed, )?[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{6}\)$'
 # said <row>: what became of a decision, for a refusal: the answer, who gave it (its mark, else a picker's ruling id) and when.
 said() {
   local mk=${L%.jsonl}.answeredby.jsonl; [ -e "$mk" ] || mk=/dev/null
@@ -396,9 +396,11 @@ case "${1:-}" in
       ($pk[] | strings | "- NOT READ: \(.)")'
     rc=$?; [ -z "$pf" ] || rm -f "$pf"; exit $rc ;;
   list)
-    [ $# -eq 1 ] || usage
+    # list --all: every snapshot in the order written, so also a question that its decision no longer asks.
+    [ $# -eq 1 ] || [ "$*" = 'list --all' ] || usage
     lock -s
-    fold ;;
+    cur=$(fold) || exit 1
+    if [ $# -eq 1 ]; then printf '%s\n' "$cur"; else jq -cs . "$L" || die "could not read $L"; fi ;;
   said)
     # said <id>: the answer to the decision, who gave it and when, in the words answer refuses a second one with.
     [ $# -eq 2 ] || usage

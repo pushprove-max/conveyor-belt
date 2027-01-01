@@ -1179,8 +1179,12 @@ The Foreman asks with `foreman.sh note <card> --ask <question> --options <file>`
 }
 ```
 
-Give two to four answers, with one recommended. The command refuses a file that breaks a rule, names the rule and
-changes nothing. Conveyor runs the step of the answer that you choose:
+Two cards cannot have an open question with the same text, so that your answer goes to one card alone. The command
+refuses the second question. Put the card's ID in the question to make it different. When the first question ends, a
+different card can use its text. If two such questions are open from an earlier
+version, an answer in a picker goes to neither card. The Foreman must post them again. Give two to four answers, with
+one recommended. The command refuses a file that breaks a rule, names the rule and changes nothing. Conveyor runs the
+step of the answer that you choose:
 
 | Step | What Conveyor does |
 | --- | --- |
@@ -1190,15 +1194,23 @@ changes nothing. Conveyor runs the step of the answer that you choose:
 | `stop` | Closes the card. |
 | `foreman` | Sends the answer to the Foreman. |
 
-`retry` and `fresh` need an `instruction`. An answer in your own words always goes to the Foreman.
+`retry` and `fresh` need an `instruction`. An answer in your own words always goes to the Foreman. This is
+also true in the picker of a terminal Foreman when your words are the same as the text of an answer. Claude Code does not
+always tell typed words from a selection. Thus an answer in its picker that has the step `land` or `stop` goes to the
+Foreman, which then does what the answer says. To have Conveyor run that step itself, answer on the Board. `retry` and
+`fresh` run from the picker of Claude Code, also when you type the exact text of the answer.
 
 The question is on the Board and in the Foreman's session. The first answer counts, and closes the question in the
 other place. A second answer changes nothing, and tells you who answered and when. This is also true for an answer on a
 card that is no longer blocked. If a step fails, the question stays open and shows the reason. An answer in the
 Foreman's own picker goes to the card at once. If the card's host did not answer, the Foreman sends it again with
 `foreman.sh note <card> --answer <answer>`. An answer that you gave before the Foreman posted the question does not
-count. If you answer on the Board while terminals are unlocked there, the Board also answers the picker in the
-Foreman's session. In other cases the picker stays open. Your answer there changes nothing, and tells you and the
+count. An answer in the picker of a session that no longer has the Foreman role does not count either: the question
+stays open on the Board. If you answer on the Board while terminals are unlocked there, the Board also answers that
+card's picker in the session of the project's Foreman. For a Claude Foreman, the question must contain the ID of that
+card. It can also contain the ID of a related card. If a different card has a question with the same text, or had one
+before, the picker stays open, because it can be the old picker of that card. The picker also stays open in all other
+cases. Your answer there changes nothing, and tells you and the
 Foreman who answered first and when.
 
 When the Foreman takes a blocked card (it runs the card by hand, files a fix card, or asks you with a picker), it

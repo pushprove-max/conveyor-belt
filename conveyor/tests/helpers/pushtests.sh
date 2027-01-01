@@ -109,3 +109,15 @@ expectfixhold() {
   [ ! -e "$STUB/pushcalls" ] && grep -q 'fix card' "$T/$CASE/push.out" ||
     fail "open fix did not hold the due batch: $(cat "$T/$CASE/push.out")"
 }
+# main is red on <case> of lib/cart.test.js at c2, which broke it, and the fix card cf is picked.
+redcase() { # <case>
+  jq -n --arg s "$l2" --arg c "lib/cart.test.js: $1" '{reds: [{sha: $s, card: "cf", cases: [{case: $c, file: "lib/cart.test.js", by: "c9",
+    files: ["lib/cart.test.js"], last: "", landing: {sha: $s, card: "c2", issue: 2}, links: {}}]}]}' > "$ST/mainred.json" || fail "red record"
+  fx_in 'record cf 0 picked ok'
+  [ "$RC" = 0 ] || fail "fix card cf: $(cat "$T/$CASE/run.out")"
+}
+# The same for the whole file, in which only the case other had failed.
+redwhole() {
+  redcase other
+  jq '.reds[0].cases[0] |= (.case = .file | .failed = ["other"])' "$ST/mainred.json" > "$ST/extra" && mv "$ST/extra" "$ST/mainred.json" || fail "whole file"
+}

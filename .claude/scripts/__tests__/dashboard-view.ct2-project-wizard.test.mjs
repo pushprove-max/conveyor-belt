@@ -141,6 +141,103 @@ async function toTrackerStep(w) {
   await settle(); await settle();
 }
 
+const keyQuestions = () => [
+  { flag: '--claude-key', text: 'Where is your Anthropic API key kept?', kind: 'text', choices: [], detected: 'none', required: false, safeDefault: true },
+  { flag: '--codex-key', text: 'Where is your OpenAI API key kept?', kind: 'text', choices: [], detected: 'none', required: false, safeDefault: true },
+  { flag: '--owner', text: 'Owner name', kind: 'text', choices: [], detected: 'owner', required: false, safeDefault: true },
+];
+
+function typeIn(w, name, value) {
+  const el = act(wiz(w), name);
+  el.value = value;
+  el.dispatchEvent(new w.Event('input'));
+}
+
+function choose(w, name, value) {
+  const el = act(wiz(w), name);
+  el.value = value;
+  el.dispatchEvent(new w.Event('change'));
+}
+
+// Bugs caught: the step asked for API keys and an owner that most users do not need, before Next worked; and a phone's
+// keyboard changed the text of a name or a path.
+test('the keys and the owner are under Advanced with their defaults, and Next works with none of them touched', async () => {
+  const { w } = await bootWizard({ handlers: { 'POST /api/projects/inspect': () => jsonRes(200, sampleInspect({ questions: keyQuestions() })) } });
+  await toTrackerStep(w);
+  assert.equal(act(wiz(w), 'tracker-repo').getAttribute('autocapitalize'), 'off');
+  act(wiz(w), 'pw-next').click();
+  const adv =wiz(w).querySelector('details.tracker-adv');
+  assert.equal(adv.open, false);
+  const fields = ['pw-q-claude-key', 'pw-q-codex-key', 'pw-q-owner'].map((name) => act(adv, name));
+  assert.deepEqual(fields.map((el) => el.value), ['none', 'none', 'owner']);
+  assert.deepEqual([...fields[0].options].map((o) => o.textContent), ['No key', 'From the settings', 'A key file']);
+  const hints = [...adv.querySelectorAll('.tracker-hint')];
+  assert.deepEqual(hints.map((el) => el.textContent), ['Needed only to pay through an API and not with your login.']);
+  assert.ok(hints[0].compareDocumentPosition(fields[0]) & w.Node.DOCUMENT_POSITION_FOLLOWING, 'the line must be above the keys');
+
+  // Only A key file shows a text field, and its path is required.
+  assert.equal(act(adv, 'pw-q-claude-key-file'), null);
+  choose(w, 'pw-q-claude-key', 'file');
+  act(wiz(w), 'pw-next').click();
+  assert.match(wiz(w).querySelector('.pw-field-err').textContent, /path of the key file/);
+  for (const name of ['pw-name', 'pw-q-claude-key-file', 'pw-q-owner']) {
+    const el = act(wiz(w), name);
+    assert.deepEqual(['autocapitalize', 'autocorrect', 'spellcheck'].map((a) => el.getAttribute(a)), ['off', 'off', 'false'], name);
+  }
+  choose(w, 'pw-q-claude-key', 'none');
+  assert.equal(act(wiz(w), 'pw-q-claude-key-file'), null);
+  act(wiz(w), 'pw-next').click();
+  assert.ok(act(wiz(w), 'pw-start'), 'Next must open Review');
+});
+
+// Bugs caught: after a key file that is not there, the only way on was a new job; only the tab that started the job (this
+// one did not) had its answers; and a refused answer closed the step.
+test('Change the answers opens the step Project with the values kept, and the same job goes on with the new ones', async () => {
+  const reason = 'the key file /keys/none.txt is not there';
+  const refusal = 'setup wrote --owner in the pack before it failed';
+  let failed = true, refuse = true;
+  const { w, calls } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-key',
+    handlers: {
+      'POST /api/projects/inspect': () => jsonRes(200, {
+        kind: 'add', name: 'demo', targetDir: '/repos/demo', questions: keyQuestions(),
+        answers: { '--claude-key': ['/keys/none.txt'], '--owner': ['team-a'] },
+      }),
+      'POST /api/projects/retry': () => {
+        if (refuse) { refuse = false; return jsonRes(409, { error: refusal }); }
+        failed = false;
+        return jsonRes(202, { id: 'job-key', state: 'running' });
+      },
+      'GET /api/projects/job': () => jsonRes(200, {
+        id: 'job-key', kind: 'add', state: failed ? 'failed' : 'running', name: 'demo', targetDir: '/repos/demo',
+        steps: [{ name: 'check', state: 'done' }, { name: 'setup', state: failed ? 'failed' : 'running', lastLine: '', reason: failed ? reason : null }],
+      }),
+    },
+  });
+  assert.ok(act(wiz(w), 'pw-retry'), 'Try again must stay beside it');
+  act(wiz(w), 'pw-change-answers').click();
+  await settle(); await settle();
+  assert.deepEqual(calls.find((c) => c.url === '/api/projects/inspect').body, { job: 'job-key' });
+  assert.match(wiz(w).textContent, /the key file \/keys\/none\.txt is not there/);
+  assert.deepEqual(['pw-name', 'pw-q-claude-key-file', 'pw-q-owner'].map((n) => act(wiz(w), n).value), ['demo', '/keys/none.txt', 'team-a']);
+
+  choose(w, 'pw-q-claude-key', 'none');
+  typeIn(w, 'pw-name', 'demo-2');
+  act(wiz(w), 'pw-setup-again').click();
+  await settle(); await settle();
+  assert.ok(wiz(w).textContent.includes(refusal) || w.document.body.textContent.includes(refusal), 'the refusal must show');
+  assert.equal(act(wiz(w), 'pw-name').value, 'demo-2', 'a refused answer must not close the step or drop the values');
+
+  advance(w, 3000); // the button takes no click while it shows the result
+  act(wiz(w), 'pw-setup-again').click();
+  await settle(); await settle();
+  assert.deepEqual(calls.filter((c) => c.url === '/api/projects/retry').at(-1).body, {
+    id: 'job-key', answers: { setupArgs: ['--owner', 'team-a'], name: 'demo-2' },
+  });
+  assert.equal(calls.filter((c) => c.url === '/api/projects/start').length, 0, 'no second job');
+  assert.match(wiz(w).textContent, /Job job-key: running/);
+});
+
 test('shots must recognize Setup and Add project even though neither has a panel', async () => {
   const { w } = await bootWizard({ query: '?tab=rules&view=setup' });
   const main = w.document.querySelector('main');

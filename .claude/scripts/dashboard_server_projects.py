@@ -4,12 +4,12 @@
 # Projects after Terms and before Plans.
 #   GET  /api/projects/options       admin: `conveyor.sh project options --json` (starters, questions and GitHub sign-in state)
 #   GET  /api/projects/logins        admin: names and tracker types from `conveyor.sh tracker auth list --json`
-#   POST /api/projects/inspect       admin, own_page: `conveyor.sh project inspect <target> --json`
+#   POST /api/projects/inspect       admin, own_page: `conveyor.sh project inspect <target>|--job <id> --json`
 #   POST /api/projects/folders       admin, own_page: list folders on the build machine
 #   POST /api/projects/test          admin, own_page: `pylib.project _check-tracker` for authOnly, else `conveyor.sh tracker test`
 #   POST /api/projects/start         admin, own_page: start `project add|create` (202 with job id; 409 if one runs)
 #   GET  /api/projects/job?id=<id>   admin: `conveyor.sh project status <id> --json` (read-only; adds `registered` and the `board-copy` or `board-plugin` step)
-#   POST /api/projects/{retry,copy}  admin, own_page: `conveyor.sh project retry <id>`, or make that added step again (202)
+#   POST /api/projects/{retry,copy}  admin, own_page: `conveyor.sh project retry <id>`, with new answers when sent, or make that added step again (202)
 # Answers and tokens go on stdin only; tokens are never written to files, command arguments, logs, or responses.
 import json
 import os
@@ -22,6 +22,7 @@ import urllib.parse
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_server_control as _control
+import dashboard_server_projects_address as _address
 import dashboard_server_projects_pending as _pending
 import dashboard_server_tracker as _tracker
 import dashboard_server_update as _update
@@ -43,8 +44,9 @@ _CREATE_KEYS = frozenset({'kind', 'name', 'folder', 'starter', 'home', 'public',
 _ADD_ANSWER_KEYS = frozenset({'name', 'targetDir', 'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack', 'reviewed'})
 _CREATE_ANSWER_KEYS = frozenset({'setupArgs', 'tracker', 'authRef', 'preset', 'commitPack', 'reviewed'})
 _TEST_KEYS = frozenset({'tracker', 'auth', 'remoteUrl', 'authOnly'})
-_INSPECT_KEYS = frozenset({'target'})
-_RETRY_KEYS = frozenset({'id', 'token'})
+_INSPECT_KEYS = frozenset({'target', 'job'})
+_RETRY_KEYS = frozenset({'id', 'answers', 'token'})
+_RETRY_ANSWER_KEYS = frozenset({'name', 'setupArgs'})
 
 _FOLDERS_DRIVER = r'''
 import json, os, sys
@@ -286,87 +288,6 @@ def _redact_secret(val, secret):
     return val
 
 
-def _project_mod():
-    _tracker._tracker_auth_mod()  # ensures PLUGIN_ROOT/conveyor is on sys.path
-    from pylib import project
-    return project
-
-
-def _slug_mod():
-    _tracker._tracker_auth_mod()  # ensures PLUGIN_ROOT/conveyor is on sys.path
-    from pylib.forge import slug
-    return slug
-
-
-def _looks_like_url(raw):
-    if '://' in raw:
-        return True
-    return '@' in raw and not raw.startswith(('/', './', '../'))
-
-
-def _validate_target_text(raw, label='target'):
-    if not isinstance(raw, str) or not raw or len(raw) > 1024:
-        return None, f'{label} must be a non-empty string up to 1024 characters'
-    if _tracker._has_ctrl(raw) or raw.startswith('-'):
-        return None, f'{label} must not start with - or contain control characters'
-    return raw, None
-
-
-def _validate_url_no_creds(raw, label):
-    val, err = _validate_target_text(raw, label)
-    if err:
-        return None, err
-    proj = _project_mod()
-    try:
-        return proj._validate_url_no_creds(val), None
-    except proj._UsageError as e:
-        msg = str(e)
-        return None, msg if label == 'target' else f'{label}: {msg}'
-
-
-def _is_local_remote(raw):
-    return raw.startswith(('/', './', '../', '~/')) or raw.lower().startswith('file://')
-
-
-def _validate_remote_scheme(val, parsed, scheme, label):
-    if scheme == 'file':
-        if parsed.username is not None or parsed.password is not None or '@' in parsed.netloc:
-            return None, f'{label}: repository address must not contain credentials'
-        return val, None
-    if any(c.isspace() for c in val) or '\\' in val:
-        return None, f'{label}: repository address contains invalid characters'
-    userinfo = parsed.netloc.rsplit('@', 1)[0] if '@' in parsed.netloc else ''
-    if scheme == 'git+ssh':
-        has_creds = parsed.password is not None or ':' in userinfo
-    else:
-        has_creds = parsed.username is not None or parsed.password is not None or '@' in parsed.netloc
-    if has_creds:
-        return None, f'{label}: repository address must not contain credentials'
-    if _slug_mod().parse_remote(val) is None:
-        return None, f'{label}: invalid repository address'
-    return val, None
-
-
-def _validate_remote_url(raw, label='remoteUrl'):
-    val, err = _validate_target_text(raw, label)
-    if err:
-        return None, err
-    if '://' in val:
-        try:
-            parsed = urllib.parse.urlsplit(val)
-            scheme = parsed.scheme.lower()
-            _ = parsed.hostname
-            _ = parsed.port
-        except ValueError:
-            return None, f'{label}: invalid repository address'
-        if scheme in ('file', 'http', 'git', 'git+ssh'):
-            return _validate_remote_scheme(val, parsed, scheme, label)
-        return _validate_url_no_creds(val, label)
-    if _is_local_remote(val):
-        return val, None
-    return _validate_url_no_creds(val, label)
-
-
 def _validate_folder_path(raw, label='folder'):
     if not isinstance(raw, str) or not raw or not os.path.isabs(raw) or len(raw) > 1024:
         return None, f'{label} must be a non-empty absolute path'
@@ -443,7 +364,7 @@ def _validate_auth_ref_answer(raw, tracker, has_token):
 def _apply_reviewed_answer(clean):
     if 'reviewed' not in clean:
         return None
-    proj = _project_mod()
+    proj = _address._project_mod()
     try:
         reviewed = proj.projectreview.validate_reviewed(clean['reviewed'], proj._UsageError)
     except proj._UsageError as e:
@@ -463,7 +384,7 @@ def _validate_answers(raw, allowed_keys, has_token):
     err = _base.check_extra(raw, allowed_keys, 'answers.')
     if err:
         return None, err
-    if _project_mod()._contains_key(raw, 'token'):
+    if _address._project_mod()._contains_key(raw, 'token'):
         return None, 'answers must not contain a token field; pass token at the top level'
     clean = dict(raw)
     tracker = None
@@ -494,14 +415,17 @@ def _validate_inspect_body(body):
     err = _base.check_extra(body, _INSPECT_KEYS)
     if err:
         return None, err
-    target, terr = _validate_target_text(body.get('target'))
+    if 'job' in body:
+        valid = len(body) == 1 and isinstance(body['job'], str) and JOB_ID_RE.fullmatch(body['job'])
+        return ({'args': ['--job', body['job']]}, None) if valid else (None, 'job must be a valid project job id, with no target beside it')
+    target, terr = _address._validate_target_text(body.get('target'))
     if terr:
         return None, terr
-    if _looks_like_url(target):
-        target, terr = _validate_url_no_creds(target, 'target')
+    if _address._looks_like_url(target):
+        target, terr = _address._validate_url_no_creds(target, 'target')
         if terr:
             return None, terr
-    return {'target': target}, None
+    return {'args': [target]}, None
 
 
 def _validate_test_auth(tracker, auth):
@@ -540,7 +464,7 @@ def _validate_test_body(body):
         return None, auerr
     remote_url = None
     if body.get('remoteUrl') is not None:
-        remote_url, rerr = _validate_remote_url(body['remoteUrl'], 'remoteUrl')
+        remote_url, rerr = _address._validate_remote_url(body['remoteUrl'], 'remoteUrl')
         if rerr:
             return None, rerr
     auth_only, aoerr = _validate_test_auth_only(body, tracker)
@@ -553,24 +477,24 @@ def _validate_start_add(body, token):
     err = _base.check_extra(body, _ADD_KEYS)
     if err:
         return None, err
-    target, target_err = _validate_target_text(body.get('target'))
+    target, target_err = _address._validate_target_text(body.get('target'))
     if target_err:
         return None, target_err
-    if _looks_like_url(target):
-        target, target_err = _validate_url_no_creds(target, 'target')
+    if _address._looks_like_url(target):
+        target, target_err = _address._validate_url_no_creds(target, 'target')
         if target_err:
             return None, target_err
     answers, aerr = _validate_answers(body.get('answers'), _ADD_ANSWER_KEYS, token is not None)
     if aerr:
         return None, aerr
-    return {'kind': 'add', 'cliArgs': ['add', target], 'answers': answers, 'token': token, 'ruling': _slug_mod().redact_remote_url(target)}, None
+    return {'kind': 'add', 'cliArgs': ['add', target], 'answers': answers, 'token': token, 'ruling': _address._slug_mod().redact_remote_url(target)}, None
 
 
 def _validate_url_or_choice(raw, choices, label):
     if raw in choices:
         return raw, raw, None
-    val, err = _validate_url_no_creds(raw, label)
-    return (None, None, err) if err else (val, _slug_mod().redact_remote_url(val), None)
+    val, err = _address._validate_url_no_creds(raw, label)
+    return (None, None, err) if err else (val, _address._slug_mod().redact_remote_url(val), None)
 
 
 def _validate_create_flags(body, home, token):
@@ -638,7 +562,10 @@ def _validate_retry_body(body):
     token, terr = _validate_token_opt(body)
     if terr:
         return None, terr
-    return {'id': job_id, 'token': token}, None
+    answers, aerr = _validate_answers(body['answers'], _RETRY_ANSWER_KEYS, False) if 'answers' in body else (None, None)
+    if aerr:
+        return None, aerr
+    return {'id': job_id, 'answers': answers, 'token': token}, None
 
 
 def _host_py_script(engine, driver_src):
@@ -831,7 +758,7 @@ class Projects:
             return None
         host, target, engine = info
         q = shlex.quote
-        script = f'{_base.portable_path(engine)}env -u CONVEYOR_MAIN bash {q(engine + "/conveyor/conveyor.sh")} project inspect {q(data["target"])} --json'
+        script = f'{_base.portable_path(engine)}env -u CONVEYOR_MAIN bash {q(engine + "/conveyor/conveyor.sh")} project inspect {shlex.join(data["args"])} --json'
         err, run = self._tracker_exec(host, target, script, None, PROJECTS_INSPECT_LIMIT)
         if err:
             return self._projects_reply_err(*err)
@@ -943,7 +870,7 @@ class Projects:
             return None
         host, target, engine = info
         err, obj = self._projects_job_driver(
-            host, target, engine, ['retry', data['id']], answers=None, token=data['token'],
+            host, target, engine, ['retry', data['id']], answers=data['answers'], token=data['token'],
         )
         if err:
             return self._projects_reply_err(err[0], _redact_secret(err[1], data['token']))

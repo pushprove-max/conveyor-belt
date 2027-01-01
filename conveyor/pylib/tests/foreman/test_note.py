@@ -21,10 +21,14 @@ from pylib.foreman import (
     note,
     picker,
     run,
+    step,
 )
 
 CARD = "c20261212T063917-project-7"
 CARD2 = "c20261212T063917-beta-7"
+CARD3 = "c20261212T063917-beta-77"
+ASK, ASK2 = f"Which table for {CARD}?", f"Which table for {CARD2}?"
+ASK23 = f"Should {CARD2} wait for {CARD3}?"
 GOOD: dict[str, Any] = {"does": "Adds a report.", "wrong": "The build changed nothing.", "answers": [
     {"label": "Use the old table", "does": "Builds again.", "step": "retry", "instruction": 'Say "x";\n$(id)', "recommended": True},
     {"label": "Stop", "does": "Closes the card.", "step": "stop"}]}
@@ -79,22 +83,22 @@ class Question(unittest.TestCase):
 
         answer = {"card": CARD, "ask": False, "text": "Stop", "answer": True}
         with mock.patch.object(common, "ask", side_effect=ask):
-            self.assertIn("waits for the owner", note.dispatch({"card": CARD, "ask": True, "text": "Which table?", "options": GOOD}))
+            self.assertIn("waits for the owner", note.dispatch({"card": CARD, "ask": True, "text": ASK, "options": GOOD}))
             self.assertIn("ruling log has no", note.dispatch(answer))
             (args, sent), = seen
-            self.assertEqual(args, (CARD, "--ask", "Which table?", "--options", "-"))
+            self.assertEqual(args, (CARD, "--ask", ASK, "--options", "-"))
             self.assertEqual(sent["answers"][0]["instruction"], GOOD["answers"][0]["instruction"])
             Path(common.FD, "rulings.jsonl").write_text(json.dumps(
-                {"id": "r-1", "source": "ask", "question": "Which table?", "answer": "Stop"}) + "\n")
+                {"id": "r-1", "source": "ask", "question": ASK, "answer": "Stop"}) + "\n")
             self.assertIn("is kept", note.dispatch(answer))
-            self.assertEqual(seen[-1][0], (CARD, "--answer", "Stop (r-1)", "--question", "Which table?"))
+            self.assertEqual(seen[-1][0], (CARD, "--answer", "Stop (r-1)", "--question", ASK))
 
     def belt(self):
-        """The record of the project beta, whose blocked card CARD2 is: common.ask runs the engine's own foreman-note.sh there."""
+        """The record of the project beta, whose blocked cards CARD2 and CARD3 are: common.ask runs the engine's own foreman-note.sh there."""
         beta = Path(common.FD, "beta")
         for root in (beta, Path(common.CONVEYOR_MAIN)):
             subprocess.run(["git", "init", "-q", root], check=True)
-        (beta / "cards").write_text(json.dumps({"card": CARD2, "step": "blocked"}) + "\n")
+        (beta / "cards").write_text("".join(json.dumps({"card": c, "step": "blocked"}) + "\n" for c in (CARD2, CARD3)))
         self.ledger = str(beta / "ledger.jsonl")
 
         def ask(repo, main, *args, infile=None, **kw):
@@ -114,22 +118,23 @@ class Question(unittest.TestCase):
                            env=dict(os.environ, CONVEYOR_MAIN=str(Path(common.FD, "beta")), CONVEYOR_LEDGER=self.ledger))
         return json.loads(r.stdout)
 
-    def post(self, step="retry"):
-        answers = [dict(GOOD["answers"][0], step=step, instruction="Go" if step == "retry" else None), GOOD["answers"][1]]
-        self.assertIn("waits for the owner", note.dispatch({"card": CARD2, "ask": True, "text": "Which table?", "options": dict(GOOD, answers=answers)}))
+    def post(self, does="retry", card=CARD2, text=ASK2, said="waits for the owner"):
+        answers = [dict(GOOD["answers"][0], step=does, instruction="Go" if does == "retry" else None), GOOD["answers"][1]]
+        self.assertIn(said, note.dispatch({"card": card, "ask": True, "text": text, "options": dict(GOOD, answers=answers)}))
 
-    def pick(self, first=lambda: None):
-        """The owner takes the recommended answer in the terminal's picker; first runs while it is open."""
+    def pick(self, first=lambda: None, choice=(["Use the old table (Recommended)"], ""), question=ASK2):
+        """The owner answers CARD2's question in the terminal's picker, by default with the recommended answer; first runs
+        while it is open."""
         h = history.History(common_claim.terminal_sid)
         h._load()
         h._open_turn(None, None)
-        ask = {"header": "Card", "question": "Which table?", "multiple": False, "options": [
+        ask = {"header": "Card", "question": question, "multiple": False, "options": [
             {"label": "Use the old table (Recommended)", "description": "Builds again."}, {"label": "Stop", "description": "Closes the card."}]}
         call = h.dispatch(None, {"ask": ask})
 
         def choose(*_, **kw):
             first()
-            return ["Use the old table (Recommended)"], ""
+            return choice
 
         with mock.patch.object(picker, "_input", side_effect=choose):
             out = json.loads(picker.answer(h, call))
@@ -145,7 +150,7 @@ class Question(unittest.TestCase):
         self.assertIn("taken", out)
         self.assertFalse(Path(common.CONVEYOR_MAIN, ".claude").exists(), "a decision was opened in the launch checkout")
         row, = self.decide("list")
-        self.assertEqual((row["id"], row["answer"]), ("blocked-" + CARD2, f"Use the old table (Recommended) ({out['pick']['rulingId']})"))
+        self.assertEqual((row["id"], row["answer"]), ("blocked-" + CARD2, f"Use the old table ({out['pick']['rulingId']})"))
         answer = {"card": CARD2, "ask": False, "text": "Use the old table", "answer": True}
         self.assertIn("is kept", note.dispatch(answer), "the same answer again")
         # The engine took the answer and the card blocked again: the Foreman asks the same words, for another step.
@@ -154,6 +159,73 @@ class Question(unittest.TestCase):
         self.post("land")
         self.assertIn("ruling log has no", note.dispatch(answer))
         self.assertIsNone(self.decide("list")[0]["answer"])
+
+    def test_answer_goes_to_its_own_card(self):
+        """Bug: with one text on two cards, the picker of the first card sent the owner's answer to the second, whose step of
+        the same label can land it. Kept true: a question that names a related card too is taken."""
+        self.belt()
+        self.post(text=ASK23)
+        self.post("land", CARD3, ASK23, said=f"{CARD2} has a question with the same text")
+        self.assertEqual([row["id"] for row in self.decide("list")], ["blocked-" + CARD2], "a refused question reached the Board")
+        self.post("land", CARD3, f"Which table for {CARD3}?")
+        self.assertIn("taken", self.pick(question=ASK23))
+        answers = {row["id"]: row["answer"] for row in self.decide("list")}
+        self.assertRegex(answers["blocked-" + CARD2], r"^Use the old table \(")
+        self.assertIsNone(answers["blocked-" + CARD3])
+
+    def test_text_of_a_closed_card_is_free(self):
+        """Bug: a card that was shut kept its text for ever, so another card could not ask the same question. Kept true: a
+        host that does not say whether the first question is still open frees no text."""
+        self.belt()
+        self.post(text="Which table?")
+        self.decide("answer", "blocked-" + CARD2, "Stop", "--by", "owner")
+        self.post(card=CARD3, text="Which table?", said=f"{CARD2} has a question with the same text")  # its step has not run
+        beta = str(Path(common.FD, "beta"))
+        # What a shut runs to end the card's question.
+        subprocess.run(["bash", "-c", 'ST=$1 MAIN=$1 HERE=$2; . "$HERE/lib/foremanfirst.sh"; foremanclosing "$3" "Closed: the card was shut" true',
+                        "_", beta, common.CODE, CARD2], check=True, env=dict(os.environ, CONVEYOR_LEDGER=self.ledger))
+        with mock.patch.object(common, "ask", return_value=(255, "ssh: no route\n")):
+            self.post(card=CARD3, text="Which table?", said="beta did not say whether it is still open (ssh: no route)")
+        self.post(card=CARD3, text="Which table?")
+        self.assertIn("taken", self.pick(question="Which table?"))
+        answers = {row["id"]: row["answer"] for row in self.decide("list")}
+        self.assertEqual(answers["blocked-" + CARD2], "Stop")
+        self.assertRegex(answers["blocked-" + CARD3], r"^Use the old table \(")
+
+    def test_answer_of_an_earlier_session(self):
+        """Bug: the answer in a picker left open in the session that held the role before stood as the first one to this
+        session's question of the same text, so the owner's own answer here was refused."""
+        self.belt()
+        self.post()
+        Path(common.FD, "rulings.jsonl").write_text(json.dumps(
+            {"id": "r-1", "source": "ask", "session": "earlier", "question": ASK2, "answer": "Stop", "pick": "option"}) + "\n")
+        self.assertIn("ruling log has no", note.dispatch({"card": CARD2, "ask": False, "text": "Stop", "answer": True}))
+        self.assertIn("taken", self.pick())
+
+    def test_shared_text_from_an_older_version(self):
+        """Bug: two questions with one text, both posted before the update, sent the first card's answer to the second, from
+        a picker opened after the update and from one that was open across it."""
+        self.belt()
+        self.post()
+        self.post("land", CARD3, f"Which table for {CARD3}?")
+        path = Path(common.FD + note.ASKED)
+
+        def old():
+            asked = json.loads(path.read_text())
+            path.write_text(json.dumps({card: dict(ask, question=ASK2) for card, ask in asked.items()}))
+
+        out = self.pick(old)
+        self.assertIn(f"{CARD3} has a question with the same text", out["notTaken"])
+        with self.assertRaisesRegex(step.Pause, "has a question with the same text"):
+            self.pick()
+        self.assertEqual([row["answer"] for row in self.decide("list")], [None, None])
+
+    def test_typed_words_are_no_label(self):
+        """Bug: words typed in the picker went to the engine as the label they read like: "Stop" closed the card."""
+        self.belt()
+        self.post()
+        out = self.pick(choice=([], "Stop"))
+        self.assertEqual(self.decide("list")[0]["answer"], f"Stop (typed, {out['pick']['rulingId']})")
 
     def test_board_answers_first(self):
         """Bug: a picker answer after the Board's was taken, or refused with no word of who answered first and when."""

@@ -2123,8 +2123,9 @@ For cards without an issue that left their tests to the push, it also runs the t
 Each file runs in its own process,
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
 `conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. While
-Conveyor looks for the landing that broke a file, it also shows `run`, `of` (the most runs the search can need) and
-`commit`. It
+a test runs to find the landing that broke a file, it also shows `run`, `of` (the most runs the search can need),
+`commit` and `started`. Between two runs, and when the next run waits for a landing to end, it keeps `run` and `of`
+only, and `run` counts the runs done. The push
 skips a file when the pack sets `test.cache` to `"manifest"` and sets `test.fileCommand`, and a pass from a card,
 the full suite or a push still matches the command and inputs. A file with `noCache` always runs.
 With Push after a combined test run on and `pushbatchtests` set to `all`, every file runs.
@@ -4127,6 +4128,8 @@ Every card lands alone: one card at a time lands, with its own commit on main an
 A card is ready once its review gave a GO and its own product checks and changed tests passed. A Markdown conflict
 keeps the card's place in line. At landing, Conveyor tries the fast resolver once for a Markdown conflict.
 If it cannot resolve the conflict, a second conflict occurs or a code file conflicts, Conveyor starts the rebuild.
+A card that the owner ordered to land with `retry --land` has no such rebuild and no limit on conflicts. At each
+conflict that the resolver does not merge, a session brings the change onto main, and Conveyor reviews the merge again.
 A card that waits on another card's files runs no lint, checks or tests while it waits. If it needs a pass, it runs its Test
 step once, at its turn, on main as it is then. A card with a GO on its current change can take the turn of a
 card that gave way and has no GO on its current change. This applies even if only the card that gave way is in

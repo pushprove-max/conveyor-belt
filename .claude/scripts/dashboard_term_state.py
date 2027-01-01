@@ -452,6 +452,21 @@ def term_kill_pg(proc, sig=signal.SIGKILL):
             pass
 
 
+def _term_clock_ahead(text, sent, received):
+    """The least and the most seconds that a host's clock is ahead of this one, or None if text is not its time.
+    tmux expands %s to that time in whole seconds, at an unknown moment between sent and received."""
+    clock = _term_epoch(text)
+    return None if clock is None else (clock - received, clock + 1 - sent)
+
+
+def _term_clock_closer(first, second):
+    """What two readings of a clock allow together. Readings that do not meet: a clock changed, so the second holds."""
+    if first is None or second is None:
+        return first or second
+    least, most = max(first[0], second[0]), min(first[1], second[1])
+    return (least, most) if least <= most else second
+
+
 def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True,
                      list_fmt=None, panes_fmt=None,
                      marker=None, apply_dead_fn=None, previous_fn=None, read_lists_fn=None,
@@ -460,7 +475,8 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
     """Run a batched list-sessions/list-panes query and optional quiet-pane capture via source-file -.
 
     Returns (sessions, observations). Calls on_error(CompletedProcess) when output ends before the end marker.
-    Calls on_clock with the seconds that the clock of the tmux server's host is ahead of this one, or None if unread.
+    Calls on_clock with the least and the most seconds that the clock of the tmux server's host can be ahead of this one,
+    or None if unread.
     """
     apply_dead = term_apply_dead_sessions if apply_dead_fn is None else apply_dead_fn
     read_lists = _term_read_lists if read_lists_fn is None else read_lists_fn
@@ -479,6 +495,7 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
     args = argv(['list-sessions', '-F', lfmt,
                  ';', 'display-message', '-p', marker, ';', 'list-panes', '-a', '-F', pfmt,
                  ';', 'display-message', '-p', '%s', ';', 'display-message', '-p', marker + 'end', ';', 'source-file', '-'])
+    sent = now_fn()
     with tempfile.TemporaryFile() as err, subprocess.Popen(
             args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, start_new_session=True) as proc:
         timed_out = False
@@ -490,9 +507,7 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
                 run = subprocess.CompletedProcess(args, proc.returncode, data, err.read().decode(errors='replace'))
                 return on_error(run), {}
             if on_clock is not None:
-                # tmux expands %s to its host's time in whole seconds: half a second more is the middle of that second.
-                clock = _term_epoch(data.splitlines()[-1])
-                on_clock(None if clock is None else round(clock + 0.5 - now_fn()))
+                ahead = _term_clock_ahead(data.splitlines()[-1], sent, now_fn())
             rows, dead = data.split(separator)
             dead = dead[:dead.rstrip('\n').rfind('\n') + 1]  # Drop the clock's line.
             panes = {}
@@ -502,15 +517,26 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
             now = now_fn()
             targets = _term_capture_targets(panes, now) if capture else []
             commands = ''.join(f'capture-pane -p -J -t ={key[0]}:\ndisplay-message -p {marker}\n' for key in targets)
+            if on_clock is not None:
+                # One slow trip does not show which way was slow. A second one, on the open connection, does.
+                commands = f"display-message -p '%s'\ndisplay-message -p {marker}\n{commands}"
             # One batch deadline bounds every capture, even if the first pane stalls.
             try:
                 remaining = max(0.0, deadline - mono())
+                sent = now_fn()
                 out, _ = proc.communicate(commands.encode(), timeout=remaining if prefix else min(1.0, remaining))
+                if on_clock is not None:
+                    clock, _, out = out.partition(separator.encode())
+                    ahead = _term_clock_closer(
+                        ahead, _term_clock_ahead(clock.decode(errors='replace').strip(), sent, now_fn()))
             except subprocess.TimeoutExpired:
                 timed_out = True
                 return sessions, previous
             except OSError:
                 return sessions, previous
+            finally:
+                if on_clock is not None:
+                    on_clock(ahead)
             if proc.returncode or mono() >= deadline:
                 return sessions, previous
         except subprocess.TimeoutExpired:

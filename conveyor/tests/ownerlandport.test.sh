@@ -51,10 +51,11 @@ t_ownerportrepeat() {
   grep -qxF "A1 $ACCEPTED" "$STUB/told" && grep -qF 'kept/c7/c7.patch' "$STUB/told" || fail "the review was not given the accepted finding and the kept patch"
 }
 
-# Main moves again, once, while the card's tests run, so its landing conflicts.
-movesagain() {
+# Main moves again while the card's tests run, so its landing conflicts: at each of its first <times> Test steps.
+movesagain() { # [times]
   # shellcheck disable=SC2016 # the test stub expands it
-  echo '[ -e "$STUB/moved" ] || { : > "$STUB/moved"; echo third >> "$R/a.txt"; git -C "$R" commit -qam "main moves again"; }' > "$STUB/test-cmd"
+  echo 'm=$(cat "$STUB/moved" 2>/dev/null || echo 0)
+    [ "$m" -ge '"${1:-1}"' ] || { echo $((m + 1)) > "$STUB/moved"; echo third >> "$R/a.txt"; git -C "$R" commit -qam "main moves again"; }' > "$STUB/test-cmd"
 }
 
 # Bug: a second move of main after the review sent the card back into fix rounds on the kept patch. Bug: a card that
@@ -68,6 +69,20 @@ t_ownerporttwice() {
   [ "$(portsteps)" = "review review landed" ] || fail "the second fit did not land with no fix round: $(said)"
   [ "$(git -C "$R" show main:a.txt)" = $'one\nmain\nthird\ntwo' ] || fail "main lacks the ported patch: $(git -C "$R" show main:a.txt)"
   jq -se 'length == 1 and (.[0].title | contains("drops the total"))' "$STUB/filed" >/dev/null || fail "expected one follow-up: $(jq -r .title "$STUB/filed")"
+}
+
+# Bug: an ordered card got one port after its landing conflicts, so it blocked when main moved during the tests of that port.
+t_ownerportthrice() {
+  orderport
+  movesagain 3
+  local k
+  nogo 1 '[P1] [kept] a.txt:3 has no unit'
+  for k in 2 3 4; do echo "$GO" > "$STUB/review.$k"; done
+  rulecard 7
+  [ "$(portsteps)" = "review review review review landed" ] || fail "a later move of main stopped the ordered landing: $(said)"
+  [ "$(git -C "$R" show main:a.txt)" = $'one\nmain\nthird\nthird\nthird\ntwo' ] || fail "main lacks the ported patch: $(git -C "$R" show main:a.txt)"
+  jq -se 'length == 2 and any(.title | contains("drops the total")) and any(.title | contains("has no unit"))' "$STUB/filed" >/dev/null \
+    || fail "a later port lost a finding: $(jq -r .title "$STUB/filed")"
 }
 
 # A port that lost a part of the patch must not land as it is. Bug: the review after the fix read the whole change, so
@@ -118,14 +133,13 @@ t_ownerportrestart() {
   [ "$(git -C "$R" show main:a.txt)" = $'one\nmain\ntwo' ] || fail "the wrong port landed: $(git -C "$R" show main:a.txt)"
 }
 
-# Bug: a restart after the first review lost the findings about the kept patch that it had deferred, so the next card
-# landed and never filed them. The restart comes at the weakest point: the second port has just begun.
-t_ownerportdeferred() {
+# The first review defers a finding about the kept patch, and the process of the card ends in its second port, at the
+# point that <hook> sets. The next card must land and file that finding too.
+deferredrestart() { # <hook>
   orderport
   movesagain
   nogo 1 "$ACCEPTED" '[P1] [kept] a.txt:3 has no unit'
-  # shellcheck disable=SC2016 # expanded in the card's process
-  rulecard 7 'eval "real_$(declare -f caphold)"; caphold() { [ "$4" != rebase ] || exit 0; real_caphold "$@"; }'
+  rulecard 7 "$1"
   [ "$(portsteps)" = review ] || fail "the card did not end in its second port: $(said)"
   fx_in 'cd "$R" && revive ""'
   echo "$GO" > "$STUB/review.2"
@@ -133,6 +147,20 @@ t_ownerportdeferred() {
   [[ $(portsteps) == *"review landed" ]] || fail "the order did not outlive the restart: $(said)"
   jq -se 'length == 2 and any(.title | contains("drops the total")) and any(.title | contains("has no unit"))' "$STUB/filed" >/dev/null \
     || fail "expected a follow-up for the accepted finding and one for the deferred one: $(jq -r .title "$STUB/filed")"
+}
+
+# Bug: a restart after the first review lost the findings about the kept patch that it had deferred, so the next card
+# landed and never filed them. The restart comes when the second port has just begun.
+t_ownerportdeferred() {
+  # shellcheck disable=SC2016 # expanded in the card's process
+  deferredrestart 'eval "real_$(declare -f caphold)"; caphold() { [ "$4" != rebase ] || exit 0; real_caphold "$@"; }'
+}
+
+# Bug: the port removed the rounds folder before it saved the deferred findings again, so a restart between the two
+# lost them. The process ends where the port saves them.
+t_ownerportdeferredgap() {
+  # shellcheck disable=SC2016 # expanded in the card's process
+  deferredrestart 'eval "real_$(declare -f savedeferred)"; savedeferred() { [ "${FUNCNAME[1]}" != landconflict ] || exit 0; real_savedeferred; }'
 }
 
 # An accepted finding that is a privacy hit must not move to a follow-up, as the hit would then land on a public main.

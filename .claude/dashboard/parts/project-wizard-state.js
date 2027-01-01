@@ -339,7 +339,22 @@
     const noLint = ['', 'no'].includes(strOr(answers['--lint']).trim());
     return qs.filter((q) => !(noTests && TEST_FLAGS.has(q?.flag))
       && !(q?.flag === '--spine-files' && answers['--spine'] !== 'yes')
-      && !(q?.flag === '--lint-files' && noLint));
+      && !(q?.flag === '--lint-files' && noLint)
+      && routeShown(q, qs, answers));
+  }
+
+  const ROLE_FLAGS = new Set(['--builder-route', '--reviewer-route']);
+
+  // A route question with ifKey (a CLI: routeask() in conveyor/lib/setup.sh) counts once the user names that CLI's key,
+  // or a failed setup asked for it (named: jobAnswers()). The questions about the second route wait for a role to take it.
+  function routeShown(q, qs, answers) {
+    if (!q?.ifKey) return true;
+    const shown = (r) => Boolean(r.named) || keyKind(answers[`--${r.ifKey}-key`]) !== 'none';
+    if (ROLE_FLAGS.has(q.flag)) return shown(q);
+    const takes = (cli, route) => qs.some((r) => ROLE_FLAGS.has(r?.flag) && r.ifKey
+      && (!cli || r.ifKey === cli) && shown(r) && answers[r.flag] === route);
+    if (q.flag === '--fallback-route') return takes('', 'fallback');
+    return takes(q.ifKey, 'proxy') || (takes(q.ifKey, 'fallback') && answers['--fallback-route'] === 'proxy');
   }
 
   function inspectCommands(inspectResult) {
@@ -357,8 +372,21 @@
     return { commit, commands };
   }
 
+  const KEY_FLAGS = new Set(['--claude-key', '--codex-key']);
+  const isKeyQuestion = (q) => KEY_FLAGS.has(q?.flag);
+
+  // `none` and `settings` count with any capital letters and with spaces around them, as in setup_key_answer()
+  // (conveyor/lib/setup.sh). A path stays as it is: a file's name can end in a space.
+  function keyAnswer(raw) {
+    const v = String(raw ?? ''), word = v.trim().toLowerCase();
+    return ['', 'none', 'settings'].includes(word) ? word : v;
+  }
+
+  // The choice of a key question: `none`, `settings`, or `file` for a path, typed or not yet.
+  const keyKind = (raw) => (['none', 'settings'].includes(keyAnswer(raw)) ? keyAnswer(raw) : 'file');
+
   function answerValues(q, answers) {
-    const raw = String(answers[q.flag] ?? '').trim();
+    const raw = isKeyQuestion(q) ? keyAnswer(answers[q.flag]) : String(answers[q.flag] ?? '').trim();
     if (!raw) return [];
     return q.kind === 'list' ? raw.split(',').map((s) => s.trim()).filter(Boolean) : [raw];
   }
@@ -378,23 +406,57 @@
       ok = false;
     }
     questionsOf(inspectResult, qAnswers).forEach((q) => {
-      if (!q || typeof q.flag !== 'string' || !q.required) return;
+      if (!q || typeof q.flag !== 'string' || !(q.required || isKeyQuestion(q))) return;
       if (!answerValues(q, qAnswers).length) {
-        fieldErrors.set(`q:${q.flag}`, 'This answer is required.');
+        fieldErrors.set(`q:${q.flag}`, isKeyQuestion(q) ? 'Enter the path of the key file.' : 'This answer is required.');
         ok = false;
       }
     });
     return ok;
   }
 
+  // Setup takes the default of a text question itself, and says so: an answer that is the default is not sent.
+  const isTextDefault = (q, values) => q.kind === 'text' && q.safeDefault === true && values.length === 1 && values[0] === q.detected;
+
   function buildSetupArgs(qAnswers, inspectResult) {
     const args = [];
     questionsOf(inspectResult, qAnswers).forEach((q) => {
       if (!q || typeof q.flag !== 'string') return;
-      answerValues(q, qAnswers).forEach((item) => args.push(q.flag, item));
+      const values = answerValues(q, qAnswers);
+      if (!isTextDefault(q, values)) values.forEach((item) => args.push(q.flag, item));
     });
     return args;
   }
+
+  const detectedAnswer = (q) => (Array.isArray(q.detected) ? q.detected.join(', ') : strOr(q.detected));
+
+  // The step Project of a failed job, for Change the answers: data is what `project inspect --job` prints, with the values
+  // of each option in answers, and reason why the job failed. keptArgs are the answers that this step does not show. A key
+  // answer that failed and has no question now is left out: setup finds that key by itself.
+  function jobAnswers(data, reason) {
+    const old = new Map(Object.entries(data.answers));
+    const failed = (flag) => new RegExp(`${flag}(?![\\w-])`).test(reason);
+    const questions = data.questions.map((q) => {
+      const noKey = q.ifKey && keyKind((old.get(`--${q.ifKey}-key`) || []).at(-1) ?? 'none') === 'none';
+      return noKey && (old.has(q.flag) || failed(q.flag)) ? { ...q, named: true } : q;
+    });
+    const qAnswers = {};
+    questions.forEach((q) => {
+      const vals = old.get(q.flag);
+      // Setup takes the last answer to a question that is no list. An option with no value is a yes.
+      if (vals) qAnswers[q.flag] = q.kind === 'list' ? vals.join(', ') : (vals.at(-1) ?? 'yes');
+      else qAnswers[q.flag] = q.safeDefault ? detectedAnswer(q) : '';
+    });
+    const asked = new Set(questions.map((q) => q.flag));
+    const keptArgs = [...old].filter(([flag]) => !asked.has(flag) && !(KEY_FLAGS.has(flag) && failed(flag)))
+      .flatMap(([flag, vals]) => (vals.length ? vals.flatMap((v) => [flag, v]) : [flag]));
+    return { inspectResult: { questions }, qAnswers, keptArgs };
+  }
+
+  const buildRetryAnswers = (W) => ({
+    setupArgs: [...buildSetupArgs(W.qAnswers, W.inspectResult), ...W.keptArgs],
+    name: (W.flow === 'create' ? W.createName : W.projectName).trim(),
+  });
 
   function buildCreatePayload(W, packTracker, authRef, token) {
     const starter = W.starterChoice === 'template' ? W.templateUrl.trim() : W.starterChoice;
@@ -644,5 +706,10 @@
     validateProject,
     buildSetupArgs,
     buildStartPayload,
+    buildRetryAnswers,
+    detectedAnswer,
+    jobAnswers,
+    isKeyQuestion,
+    keyKind,
   }));
 })();

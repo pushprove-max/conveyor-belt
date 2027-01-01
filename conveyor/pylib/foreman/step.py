@@ -24,10 +24,11 @@ question), options.
 You get each blocked card first. Look at each one at once. Fix what the owner's standing yes allows, else note it with ask
 true and options: does (what the card does), wrong (what is wrong), answers (2-4 objects with label, does, step,
 instruction, recommended). One answer is recommended. step is retry, fresh, land, stop or foreman. retry and fresh
-need an instruction that names what removes the block. A plain retry is no answer. Then ask the same question with the
-same labels. The owner's answer goes to the card at once, and the engine runs the step of the first answer. The pick
-says taken, or notTaken with the reason. When the question was answered already, do nothing else on it. When the host
-did not answer, send a note with answer true and the answer as text. Else set answer to false and options to null.
+need an instruction that names what removes the block. A plain retry is no answer. Name the card's ID in the text: a
+text that another card's question has is refused. Then ask the same question with the same labels. The owner's answer goes
+to the card at once, and the engine runs the step of the first answer. The pick says taken, or notTaken with the reason.
+When the question was answered already, do nothing else on it. When the host did not answer, send a note with answer true
+and the answer as text. Else set answer to false and options to null.
 Follow the waiting, blocked-push and follow-up procedures. Diagnose before retrying. Never run the build.
 act takes project (one group member), verb, args (array), rulingId (null for reads and proposals).
 Ask status separately for each project. status, health, pitfalls and pack-commit take no args. procedures takes

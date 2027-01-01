@@ -128,6 +128,39 @@ def _validate_create_tracker(raw: Any, usage_error: type[Exception]) -> dict[str
     return tracker
 
 
+def local_repo_dir(name: str) -> str:
+    """The bare repository of a project with --home local."""
+    data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
+    return os.path.normpath(os.path.join(data_home, "conveyor", "repos", f"{name}.git"))
+
+
+# The options of setup that take no value (setup() in lib/setup.sh). --no-tests can have a yes or a no.
+_BARE_FLAGS = frozenset({"--questions", "--json", "--board-only", "--start-held", "--foreman", "--pin"})
+
+
+def args_by_flag(setup_args: list[str]) -> dict[str, list[str]]:
+    """Each option's values, read as setup() reads them: what comes after an option is its value, also when it starts
+    with --. An option with no value has an empty list."""
+    out: dict[str, list[str]] = {}
+    rest = iter(setup_args)
+    flag = next(rest, None)
+    while flag is not None:
+        vals = out.setdefault(flag, [])
+        arg = next(rest, None)
+        if arg is not None and flag not in _BARE_FLAGS and (flag != "--no-tests" or arg in ("yes", "no")):
+            vals.append(arg)
+            arg = next(rest, None)
+        flag = arg
+    return out
+
+
+def starter_setup_args(starter_kind: str | None, setup_args: list[str]) -> list[str]:
+    """The setup answers of a job: a built-in starter has no tests yet."""
+    if starter_kind == "builtin" and "--no-tests" not in args_by_flag(setup_args):
+        return [*setup_args, "--no-tests"]
+    return setup_args
+
+
 def _resolve_home_fields(
     home_kind: str,
     url: str,
@@ -146,8 +179,7 @@ def _resolve_home_fields(
             raise usage_error("answers.authRef cannot be used with --home local")
         tracker = _validate_create_tracker(data.get("tracker"), usage_error)
         check_tracker = dict(tracker) if tracker is not None else None
-        data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
-        repo_dir = os.path.normpath(os.path.join(data_home, "conveyor", "repos", f"{raw_name}.git"))
+        repo_dir = local_repo_dir(raw_name)
         return repo_dir, repo_dir, repo_dir, tracker, check_tracker, None
     auth_ref: dict[str, Any] | None = None
     if data.get("authRef") is not None:
@@ -193,9 +225,7 @@ def cmd_validate_create(
     data = read_answers_file(answers_path, allowed_keys=_CREATE_KEYS)
     if contains_key(data, "token"):
         raise usage_error("answers file must not contain a token field; pass --token-stdin instead")
-    setup_args = validate_setup_args(data.get("setupArgs"))
-    if starter_kind == "builtin" and "--no-tests" not in setup_args:
-        setup_args.append("--no-tests")
+    setup_args = starter_setup_args(starter_kind, validate_setup_args(data.get("setupArgs")))
     preset = data.get("preset")
     if preset is not None and (not isinstance(preset, str) or not preset_re.fullmatch(preset)):
         raise usage_error("preset must match ^[a-z0-9][a-z0-9-]{0,63}$")

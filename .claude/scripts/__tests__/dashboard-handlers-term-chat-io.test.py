@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for POST /api/terms/:id/chat/send, /chat/stop, and remote chat mutations."""
 import json
+import os
+import shutil
+import socket
 import subprocess
 import threading
 import unittest
@@ -10,6 +13,8 @@ import dashboard_handlers as dh
 from dashboard_handlers import ds
 
 PW2 = 'ana horse battery'
+CARD7 = 'blocked-c20261212T063917-alpha-beta-7'
+BARE = os.path.join(dh.M, 'bare')
 
 
 def _ok_tmux(stdout):
@@ -503,32 +508,98 @@ class TerminalChatTransportTests(unittest.TestCase):
         _, jar = dh.login()
         _, ana = dh.login(user='ana', password=PW2)
         dh.ledgers()
-        rows = [{'id': f'ct-{n}', 'kind': 'foreman', 'agentState': 'waiting', 'chatSupported': True} for n in (1, 2)]
+        pickers = [('pick:' + CARD7, 'Which table?', 'sample'), ('pick:' + CARD7, 'Which branch?', 'sample')]
+        for who, answer, want in ((jar, 'Try', [('%1', '-l', '--', '1'), ('%1', 'Enter')]),
+                                  (jar, 'Mine', [('%1', 'Tab'), ('%1', '-l', '--', 'Mine'), ('%1', 'Enter')]), (ana, 'Stop', [])):
+            r, keys = self._board_answer(who, 'Which table?', answer, pickers)
+            self.assertEqual((r.status, keys), (200, want), (answer, r.text))
+            self.assertNotIn('could not be answered', r.text)
+            self.assertEqual(dh.last_row(dh.L)['answer'], answer)
+
+    def _board_answer(self, who, question, answer, pickers, more=''):
+        """The Board's answer to the project sample's decision CARD7 with that question, and the keys it sent: session n
+        shows the picker n of pickers, (prompt id, question, the session's project), in the pane %n: a terminal Foreman's
+        for an id "pick:...", else Claude's as hooks/term-state.sh writes it. The projects "first" and "bare", which names
+        no ledger, are in sample's Foreman group, and "other" is not. more: other rows of the ledger."""
+        rows = [{'id': f'ct-{n}', 'kind': 'foreman', 'repo': p[2], 'agentState': 'waiting', 'chatSupported': True}
+                for n, p in enumerate(pickers, 1)]
+        keys = []
+        dh.write(os.path.join(dh.M, 'conveyor', 'host.json'), json.dumps({
+            'host': socket.gethostname(), 'main': dh.M, 'foreman': {'groups': [['first', 'sample', 'bare']]},
+            'records': [*({'repo': r, 'main': dh.M, 'ledger': dh.L} for r in ('first', 'sample', 'other')),
+                        {'repo': 'bare', 'main': BARE}]}))
 
         def fake_tmux(*args, stdin=None):
             if args[0] == 'send-keys':
                 keys.append(args[2:])
             if args[0] != 'display-message':
                 return _ok_tmux('')
-            asked = 'Which table?' if '=ct-1:' in args else 'Which branch?'
-            pobj = {'id': 'pick:blocked-c7', 'rev': 1, 'kind': 'pick', 'cli': 'foreman', 'title': 'Card', 'command': '',
+            n = next(n for n, _ in enumerate(pickers, 1) if f'=ct-{n}:' in args)
+            pid, asked, _ = pickers[n - 1]
+            kind, cli, cmd = ('pick', 'foreman', 'python3') if pid.startswith('pick:') else ('question', 'claude', 'claude')
+            pobj = {'id': pid, 'rev': 1, 'kind': kind, 'cli': cli, 'title': 'Card', 'command': '',
                     'body': asked, 'multiSelect': False, 'allowOther': True, 'choices': [
                         {'id': '1', 'label': 'Try (Recommended)', 'description': ''}, {'id': '2', 'label': 'Stop', 'description': ''}]}
-            pane = self._pane_line(kind='foreman', command='python3', fm_dir='/tmp/fm', fm_cli='codex')
-            return _ok_tmux(f'{pane}waiting\tquestion\t100\t100\tpython3\t1\t{json.dumps(pobj)}\n')
+            pane = self._pane_line(pane=f'%{n}', kind='foreman', command=cmd, **(
+                {'cli': 'claude'} if cli == 'claude' else {'fm_dir': '/tmp/fm', 'fm_cli': 'codex'}))
+            return _ok_tmux(f'{pane}waiting\tquestion\t100\t100\t{cmd}\t1\t{json.dumps(pobj)}\n')
 
-        for who, answer, want in ((jar, 'Try', [('%1', '-l', '--', '1'), ('%1', 'Enter')]),
-                                  (jar, 'Mine', [('%1', 'Tab'), ('%1', '-l', '--', 'Mine'), ('%1', 'Enter')]), (ana, 'Stop', [])):
-            keys = []
-            ds._term_chat_io._CHAT_IO_STATES.clear()
-            dh.write(dh.L, dh.dec('blocked-c7', dh.ASKED, 'Which table?'))
-            with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_tmux), \
-                    mock.patch.object(ds, 'term_list_sessions', return_value=rows), \
-                    mock.patch.object(ds._term_chat_io.subprocess, 'run', return_value=_ok_ps('33049 1 33049 33049 Ss+ python3\n')):
-                r = dh.post('/answer', dh.ans('blocked-c7', answer), who)
-            self.assertEqual((r.status, keys), (200, want), (answer, r.text))
-            self.assertNotIn('could not be answered', r.text)
-            self.assertEqual(dh.last_row(dh.L)['answer'], answer)
+        real_run = subprocess.run
+
+        def fake_run(argv, *args, **kw):  # ps alone: the Board also reads the host file by a program
+            return _ok_ps('33049 1 33049 33049 Ss+ python3\n') if argv[0] == 'ps' else real_run(argv, *args, **kw)
+
+        ds._term_chat_io._CHAT_IO_STATES.clear()
+        dh.write(dh.L, dh.dec(CARD7, dh.ASKED, question) + more)
+        with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_tmux), \
+                mock.patch.object(ds, 'term_list_sessions', return_value=rows), \
+                mock.patch.object(ds._term_chat_io.subprocess, 'run', side_effect=fake_run):
+            return dh.post('/answer', dh.ans(CARD7, answer), who), keys
+
+    def test_board_answer_leaves_another_cards_picker_alone(self):
+        # Bug: a Board answer went to each open picker with the same words, so another card took a step the owner never
+        # chose: one of another project with the same card ID, one whose terminal picker names its own card though its
+        # question names this one too, and one whose ID (…-77) starts with this one's (…-7). A Claude picker, whose prompt
+        # id names no card, counts by the card ID in its question. The last picker of each row is the card's own.
+        # Bug: with a related card's ID in its question too, the card's own Claude picker stayed open; so it did when a
+        # project of the group names no ledger, and when the related card's question only starts with the same text. It
+        # stays open only when that card has asked in the same text, also when that question has ended, was asked again
+        # after a failed step or in other words, or is in the checkout of a project that names no ledger: the picker can
+        # then be that card's old one.
+        _, jar = dh.login()
+        dh.ledgers()
+        self.addCleanup(shutil.rmtree, BARE, ignore_errors=True)
+        mine, card = 'pick:' + CARD7, CARD7.removeprefix('blocked-')
+        both, one = f'Should {card} wait for {card}7?', f'Which table for {card}?'
+
+        def asks(question, **ended):
+            return json.dumps(json.loads(dh.dec(CARD7 + '7', dh.ASKED, question)) | ended) + '\n'
+
+        shut = {'answer': 'Closed', 'answeredAt': dh.ASKED}
+        for question, pickers, more in (
+                ('Which table?', [(mine, 'other'), (mine + '7', 'sample'), ('claude-ask-1', 'sample'), (mine, 'first')], ''),
+                (one, [('claude-ask-1', 'other'), (mine + '7', 'sample'), ('claude-ask-1', 'sample')], ''),
+                (one, [('claude-ask-1', 'sample'), (mine, 'sample')], asks(one, **shut)),
+                (both, [('claude-ask-1', 'other'), ('claude-ask-1', 'sample')], asks('Which table?')),
+                (both, [('claude-ask-1', 'sample')], asks(both + ' (For the next release.)')),
+                (both, [('claude-ask-1', 'sample'), (mine, 'sample')], asks(both)),
+                (both, [('claude-ask-1', 'sample'), (mine, 'sample')], asks(both, **shut)),
+                (both, [('claude-ask-1', 'sample'), (mine, 'sample')], asks(both) + asks('Which table?')),
+                (both, [('claude-ask-1', 'sample'), (mine, 'sample')],
+                 asks(both) + asks(both, **shut) + asks(both + ' (The answer "Try" failed: no)')),
+                (f'Which table for {card}7?', [('claude-ask-1', 'sample'), (mine, 'sample')], '')):
+            with self.subTest(question, more=more):
+                self._own_picker_alone(jar, question, pickers, more)
+        with self.subTest('asked in a project that names no ledger'):
+            dh.write(os.path.join(BARE, '.claude', 'metrics', 'decisions.jsonl'), asks(both))
+            self._own_picker_alone(jar, both, [('claude-ask-1', 'sample'), (mine, 'sample')], '')
+
+    def _own_picker_alone(self, who, question, pickers, more):
+        """A Board answer Try sends keys to the last picker alone, each picker with that question."""
+        r, keys = self._board_answer(who, question, 'Try', [(pid, question, repo) for pid, repo in pickers], more)
+        pane, terminal = f'%{len(pickers)}', pickers[-1][0].startswith('pick:')
+        self.assertEqual((r.status, keys), (200, [(pane, '-l', '--', '1')] * terminal + [(pane, 'Enter')]), r.text)
+        self.assertNotIn('could not be answered', r.text)
 
     def test_chat_allows_launcher_bash_with_foreground_cli_and_refuses_ended(self):
         # Bug (#4640): research.sh keeps bash as pane_current_command for antigravity (agy) and opencode;

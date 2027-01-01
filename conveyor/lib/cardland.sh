@@ -840,7 +840,7 @@ docsdoubt() { # <worktree> <old> <why>
   [ ! -s "$1.whole" ] && git -C "$1" diff --quiet "$rt" "$nt" -- '*.md' && git -C "$1" diff --quiet "$h" "$nt" -- '*.md'
 }
 # A landing that did not land (its reason in t): the one rebuild of a GO card whose change no longer applies to main,
-# or else the one port of a finished loop; else the card blocks. go: next (review the rebuilt or ported change).
+# or else the one port of a finished loop (each port of a card the owner ordered to land); else the card blocks. go: next (review the rebuilt or ported change).
 landconflict() {
   # The one rebuild: a card that got a GO (no last NO-GO), whose reviewed change does not apply to main as it is now.
   # The follow-ups of the judge's outside findings are filed when it comes back to land.
@@ -874,11 +874,17 @@ landconflict() {
   # last review's follow-ups to file) and whose landing still conflicts. It filed no follow-up yet; one session
   # brings the reviewed change (the patch land() wrote) onto main, a rebase step; one review of that port alone
   # follows, against that change or, on a card the owner ordered to land, against the kept patch of the order (kp), told PORTREVIEW (prv) on a card that began as a merge too (bug: it was told MERGEREVIEW), its own loop as on a retried card, then the tests and the landing, after which the loop's last NO-GO is
-  # filed, after a GO too. Once a card, and never on a card that is itself the port of an earlier card's conflict, but
-  # for one the owner ordered to land: a conflict after the port blocks for the owner.
-  if [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]] && { [ "${rland:-}" = owner-land ] || [[ $was != "rebase onto main conflicts: "* ]]; } && [ -s "$wt.patch" ]; then
-    # The findings an ordered landing deferred stay on disk: a restart during the port reads them (prior(), lib/retrynotes.sh).
-    rm -rf "$wt.rounds"; [ "${rland:-}" != owner-land ] || savedeferred || { block "$c" "$n" "$wt" "$t [the engine could not keep the deferred findings for the port]"; return; }
+  # filed, after a GO too. Once a card, and never on a card that is itself the port of an earlier card's conflict: a
+  # conflict after the port blocks for the owner. A card the owner ordered to land is ported at each conflict, as each
+  # needs a new commit on main. Bug: it blocked when main moved during the tests of its port.
+  if [[ $t == "rebase onto main conflicts: "* ]] && { [ "${rland:-}" = owner-land ] || { [ -z "$ported" ] && [[ $was != "rebase onto main conflicts: "* ]]; }; } && [ -s "$wt.patch" ]; then
+    # The findings an ordered landing deferred stay on disk at every moment: a restart during the port reads them
+    # (prior(), lib/retrynotes.sh). Bug: the whole folder was removed first, so a restart before the save lost them.
+    if [ "${rland:-}" != owner-land ]; then rm -rf "$wt.rounds"
+    else
+      savedeferred && { [ ! -d "$wt.rounds" ] || find "$wt.rounds" -mindepth 1 -maxdepth 1 ! -name deferred -exec rm -rf {} +; } \
+        || { block "$c" "$n" "$wt" "$t [the engine could not keep the deferred findings for the port]"; return; }
+    fi
     ported=1; caught=1; pass=0; rounds=0; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; [ "${rland:-}" = owner-land ] || kp=$wt.patch; prv=$PORTREVIEW; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     finend=$ended
     left=''; dec=''; fileup=''

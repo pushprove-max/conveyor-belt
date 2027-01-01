@@ -830,6 +830,65 @@ class ProjectUnitTests(unittest.TestCase):
             os.symlink(outside, pack_path)
             self.assertEqual(projectreview.verify_reviewed_checkout(repo, sha_pack), (False, projectreview.CHANGED_MSG))
 
+    def test_validate_retry_takes_new_answers_or_names_what_it_cannot_change(self):
+        # Bug caught: a retry took an answer that setup had written before it failed, or could no longer read, so the
+        # user's new answer was lost and the job ended with the old one.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, "repo")
+            os.makedirs(os.path.join(repo, ".conveyor"))
+            files = {name: os.path.join(tmp, name) for name in ("answers", "job", "state", "host")}
+            files["pack"] = os.path.join(repo, ".conveyor", "project.json")
+            old = ["--owner", "Dana", "--claude-key", "/gone"]
+            args = [part for name in ("answers", "job", "state", "host") for part in (f"--{name}", files[name])]
+
+            def retry(new, name="demo", kind="add", setup="failed", host=None, pack=None, check="done", **job):
+                docs = {
+                    "answers": {"name": name, "setupArgs": new} if name else {"setupArgs": new},
+                    "job": {"kind": kind, "name": "demo", "targetDir": repo, "setupArgs": old, "tracker": {"type": "github"}, **job},
+                    "state": {"steps": [{"name": "check", "state": check}, {"name": "setup", "state": setup}]},
+                    "host": host or {},
+                    "pack": pack or {},
+                }
+                for key, doc in docs.items():
+                    with open(files[key], "w", encoding="utf-8") as fh:
+                        json.dump(doc, fh)
+                with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(project._cmd_validate_retry(args), 0)
+                return json.loads(out.getvalue())
+
+            new = ["--owner", "Dana", "--claude-key", "none"]
+            spec = retry(new, name="demo-2", pack={"owner": {"name": "Dana"}})
+            self.assertEqual((spec["name"], spec["setupArgs"], spec["tracker"]), ("demo-2", new, {"type": "github"}))
+            made = retry(new, name=None, kind="create", starterKind="builtin")
+            self.assertEqual((made["name"], made["setupArgs"]), ("demo", [*new, "--no-tests"]))
+            # A CLI on its own login takes a new key answer: setup checks its routes again.
+            self.assertEqual(retry(new, host={"claudeProxy": {"kind": "subscription"}})["setupArgs"], new)
+            # A value that starts with -- is a value, as setup reads it.
+            dashed = ["--owner", "--team", "--claude-key"]
+            self.assertEqual(retry([*dashed, "none"], setupArgs=[*dashed, "/gone"], pack={"owner": {"name": "x"}})["setupArgs"], [*dashed, "none"])
+            # The tracker of a new GitHub project goes with its new name; another repository does not. The account is the
+            # one on the tracker's host.
+            for owner, moved in (("me", "me/demo-2"), ("team", "team/demo")):
+                tracker = {"type": "github", "host": "ghe.example.com", "repo": f"{owner}/demo"}
+                accounts = {"ghe.example.com": {"account": "me"}}
+                with mock.patch.object(project, "_github_options", side_effect=lambda host=None, by_host=accounts: by_host.get(host, {"account": None})):
+                    spec = retry(new, name="demo-2", kind="create", check="failed", home="github", tracker=tracker, checkTracker=tracker)
+                self.assertEqual((spec["tracker"]["repo"], spec["checkTracker"]["repo"]), (moved, moved))
+            api = {"claudeProxy": {"kind": "api", "roles": {"builder": "api", "reviewer": "subscription"}}}
+            with self.assertRaisesRegex(project._UsageError, "null for setupArgs"):
+                retry(None)
+            for said, call in {
+                "--owner": lambda: retry(["--owner", "Lee", "--claude-key", "none"], pack={"owner": {"name": "Dana"}}),
+                "setup wrote --owner in": lambda: retry(["--owner", "--crew"], setupArgs=["--owner", "--team"], pack={"owner": {"name": "--team"}}),
+                "--claude-key": lambda: retry(new, host=api),
+                "--builder-route": lambda: retry([*old, "--builder-route", "subscription"], setupArgs=[*old, "--builder-route", "api"], host=api),
+                "setup step is done": lambda: retry(new, setup="done"),
+                "name of a new project": lambda: retry(new, name="demo-2", kind="create"),
+                "keep that name": lambda: retry(new, name="demo-2", host={"records": [{"main": repo, "repo": "demo"}]}),
+            }.items():
+                with self.subTest(said=said), self.assertRaisesRegex(project.ProjectError, said):
+                    call()
+
     def test_validate_add_and_create_handle_reviewed(self):
         # Bug caught: _validate-add or _validate-create dropped or rejected valid reviewed, or accepted invalid reviewed.
         sha = "c" * 40

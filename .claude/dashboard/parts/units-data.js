@@ -253,21 +253,25 @@
     const done = files.done.length, chosen = files.chosen.length, failed = files.failed.length;
     const count = chosen === 1 ? 'file' : 'files';
     const progress = done + ' of ' + chosen;
-    const running = search && Number.isInteger(files.run) && Number.isInteger(files.of) && typeof files.commit === 'string';
+    const runs = search && Number.isInteger(files.run) && Number.isInteger(files.of);
+    // Between two runs the record keeps run and of with no commit: that run is done.
+    const running = runs && typeof files.commit === 'string';
     let text;
     if (retry) {
       text = `Running ${chosen} failed ${count} again, each alone: ${done} done · ${done - failed} passed · ${failed} failed again`;
     } else if (search) {
       text = `Looking for the landing that broke ${chosen} ${count}: ` +
-        (running ? `run ${files.run} of at most ${files.of}, at ${files.commit.slice(0, 9)}` : progress);
+        (running ? `run ${files.run} of at most ${files.of}, at ${files.commit.slice(0, 9)}` :
+          runs ? `${files.run} of at most ${files.of} runs done` : progress);
     } else {
       text = progress + ' test files · ' + failed + ' to check again';
       if (files.skipped) text += ' · ' + files.skipped + ' skipped, passed before';
     }
     if (files.resume) text += ' · ' + files.resume;
     if (retry || search) for (const file of files.failed) facts.push(['Failed again', file]);
-    return { tag, text, facts, file: files.now, fileStarted: files.started,
-      bar: running ? { done: files.run - 1, chosen: files.of, progress: text } : done < chosen ? { done, chosen, progress: text } : null };
+    // A search keeps its file in now between two runs, when no test runs.
+    return { tag, text, facts, file: search && !running ? null : files.now, fileStarted: files.started,
+      bar: runs ? { done: running ? files.run - 1 : files.run, chosen: files.of, progress: text } : done < chosen ? { done, chosen, progress: text } : null };
   }
   const landsAsPr = b => (b.control?.landAs ?? b.packLandAs) === 'pr';
   // The open pull request that waits for its merge, or null.

@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
 from typing import Any
 
 from . import local_checkout, nofollow, projectcheck, projectreview
@@ -30,11 +30,12 @@ from .tracker.github import GitHubTracker
 
 _USAGE = (
     "usage: conveyor.sh project inspect <folder | address> --json\n"
+    "       conveyor.sh project inspect --job <job id> --json\n"
     "       conveyor.sh project options --json\n"
     "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]\n"
     "       conveyor.sh project create --name <name> --folder <path> --starter empty|<template address> --home github|<repository address>|local --answers <file> [--public] [--token-stdin]\n"
     "       conveyor.sh project status <job id> --json\n"
-    "       conveyor.sh project retry <job id> [--token-stdin]"
+    "       conveyor.sh project retry <job id> [--answers <file>] [--token-stdin]"
 )
 _ADD_KEYS = frozenset({"name", "targetDir", "setupArgs", "tracker", "authRef", "preset", "commitPack", "reviewed"})
 _CHECK_TRACKER_KEYS = frozenset({"tracker", "authRef", "remoteUrl", "authOnly"})
@@ -451,6 +452,31 @@ def _clone_url(url: str, copy_dir: str) -> None:
         raise ProjectError(f"could not clone {redact_remote_url(url)}: {detail}")
 
 
+@contextlib.contextmanager
+def _inspect_copy() -> Generator[str]:
+    """The path for a private copy of a repository, removed at the end, also when the Board stops the command."""
+    tmpdir = tempfile.mkdtemp(prefix="conveyor-project-inspect-")
+    prev_term = signal.getsignal(signal.SIGTERM)
+
+    def _on_term(_signum: int, _frame: Any) -> None:
+        raise SystemExit(143)
+
+    signal.signal(signal.SIGTERM, _on_term)
+    try:
+        yield os.path.join(tmpdir, "repo")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        signal.signal(signal.SIGTERM, prev_term)
+
+
+def _checkout_questions(folder: str) -> list[dict[str, Any]]:
+    """The setup questions of a checkout on this machine, read without its remote."""
+    with _inspect_copy() as copy_dir:
+        origin_url, _, detect_url = _clone_folder(folder, copy_dir)
+        raw_urls = tuple(u for u in (origin_url, detect_url) if u is not None)
+        return _read_setup_questions(copy_dir, raw_urls, source_root=folder)
+
+
 def _inspect_target(target: str) -> dict[str, Any]:
     is_folder = "://" not in target and os.path.isdir(target)
     if is_folder:
@@ -467,15 +493,7 @@ def _inspect_target(target: str) -> dict[str, Any]:
         dirty = False
         kind = "url"
 
-    tmpdir = tempfile.mkdtemp(prefix="conveyor-project-inspect-")
-    copy_dir = os.path.join(tmpdir, "repo")
-    prev_term = signal.getsignal(signal.SIGTERM)
-
-    def _on_term(_signum: int, _frame: Any) -> None:
-        raise SystemExit(143)
-
-    signal.signal(signal.SIGTERM, _on_term)
-    try:
+    with _inspect_copy() as copy_dir:
         if source_root is not None:
             origin_url, remote_name, detect_url = _clone_folder(source_root, copy_dir)
             raw_urls = tuple(u for u in (origin_url, detect_url) if u is not None)
@@ -508,9 +526,6 @@ def _inspect_target(target: str) -> dict[str, Any]:
             detect_url=detect_url,
         )
         questions = _read_setup_questions(copy_dir, raw_urls, source_root=source_root)
-    finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
-        signal.signal(signal.SIGTERM, prev_term)
 
     safe_remote = redact_remote_url(detect_url) if detect_url is not None else None
     safe_source = source_root if source_root is not None else safe_remote
@@ -774,6 +789,21 @@ def _cmd_validate_add(args: list[str]) -> int:
     return 0
 
 
+def _cmd_validate_retry(args: list[str]) -> int:
+    from . import projectretry
+
+    return projectretry.cmd_validate_retry(
+        args, _UsageError, ProjectError, _read_answers_file, _validate_setup_args, _resolve_add_name,
+        lambda host: _github_options(host)["account"],
+    )
+
+
+def _cmd_inspect_job(args: list[str]) -> int:
+    from . import projectretry
+
+    return projectretry.cmd_inspect_job(args, _UsageError, ProjectError, _inspect_target, _checkout_questions, _empty_project_questions)
+
+
 def _cmd_check_tracker(args: list[str]) -> int:
     return projectcheck.cmd_check_tracker(args, _UsageError, _read_answers_file, _CHECK_TRACKER_KEYS)
 
@@ -817,11 +847,11 @@ def _parse_gh_auth_status(output: str, host: str) -> tuple[bool, str | None]:
     return saw_any_login, picked
 
 
-def _github_options() -> dict[str, Any]:
+def _github_options(host: str | None = None) -> dict[str, Any]:
     if shutil.which("gh") is None:
         return {"installed": False, "signedIn": False, "account": None}
     try:
-        host = resolve_host()
+        host = resolve_host(host)
     except ValueError as err:
         raise ProjectError(str(err)) from None
     if not GitHubTracker(host=host, timeout=_GH_STATUS_TIMEOUT).auth_status()["ok"]:
@@ -845,21 +875,24 @@ def _github_options() -> dict[str, Any]:
     return {"installed": True, "signedIn": True, "account": account}
 
 
-def _cmd_options(args: list[str]) -> int:
-    from . import projectcreate
-
-    _parse_options_args(args)
+def _empty_project_questions() -> list[dict[str, Any]]:
     try:
         with tempfile.TemporaryDirectory(prefix="conveyor-project-options-") as folder:
             init = _run_git(["init", "-q", folder])
             if init.returncode:
                 raise ProjectError(f"git init failed: {init.stderr.strip() or init.returncode}")
-            questions = _read_setup_questions(folder, (), setup_args=("--no-tests",))
+            return _read_setup_questions(folder, (), setup_args=("--no-tests",))
     except OSError as err:
         raise ProjectError(f"cannot use temporary repository: {err}") from None
+
+
+def _cmd_options(args: list[str]) -> int:
+    from . import projectcreate
+
+    _parse_options_args(args)
     payload = {
         "starters": projectcreate.STARTERS,
-        "questions": questions,
+        "questions": _empty_project_questions(),
         "github": _github_options(),
     }
     sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")
@@ -889,6 +922,8 @@ def main(argv: list[str] | None = None) -> int:
             "options": _cmd_options,
             "_validate-add": _cmd_validate_add,
             "_validate-create": _cmd_validate_create,
+            "_validate-retry": _cmd_validate_retry,
+            "_inspect-job": _cmd_inspect_job,
             "_check-tracker": _cmd_check_tracker,
             "_verify-reviewed": lambda r: projectreview.cmd_verify_reviewed(r, _UsageError),
             "_reviewed-state": lambda r: projectreview.cmd_reviewed_state(r, _UsageError),

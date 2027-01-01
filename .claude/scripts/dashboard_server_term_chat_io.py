@@ -662,20 +662,68 @@ def _prompt_of(session_id):
         prompt_meta, {'cli': _resolve_chat_source(meta) or '', 'kind': meta.get('kind') or ''}, screen=screen, now=now_ts)
 
 
-def term_chat_answer_question(actor, question, answer):
-    """Answer the open picker of each waiting session that asks exactly this question, as chat/reply does: with the option
-    of that label, else as the owner's own words. Returns (replies, errors); a session that asks something else is left alone."""
+def _question_ledgers(projects):
+    """The ledgers with the questions of the projects' blocked cards. For a record that names no ledger, that is the one
+    in its checkout, where the engine keeps them (foremanrow(), lib/foremanfirst.sh), when this machine has it."""
+    import dashboard_server_control as _control
+    named = {r['repo'] for r in _control.host_file()['records'] if 'ledger' in r}
+    mains = _control.conveyor_host()[3]
+    own = {os.path.join(mains[repo], '.claude', 'metrics', 'decisions.jsonl') for repo in projects if repo not in named}
+    return {_control.record_ledger(repo) for repo in projects if repo in named} | {f for f in own if os.path.exists(f)}
+
+
+def _another_asked(projects, decision_id, body):
+    """Whether another blocked card of the projects has ever asked that question. An ended or reworded question counts:
+    its old picker can still be open. ValueError when a ledger cannot be read."""
+    import dashboard_server_control as _control
+    for ledger in _question_ledgers(projects):
+        try:
+            run = _control.run_script(['bash', os.path.join(_base.HERE, 'decision.sh'), 'list', '--all'], 15,
+                                      dict(os.environ, CONVEYOR_LEDGER=ledger))
+        except subprocess.TimeoutExpired:
+            raise ValueError('decision.sh did not list the questions in 15 s') from None
+        if run.returncode != 0:
+            raise ValueError((run.stderr.strip().splitlines() or ['decision.sh could not list the questions'])[0])
+        if any(row['id'].startswith('blocked-') and row['id'] != decision_id
+               and _sanitize_agent_text(row['question'], max_bytes=800, keep_newlines=True) == body
+               for row in json.loads(run.stdout)):
+            return True
+    return False
+
+
+def _asks_decision(active, decision_id, projects):
+    """Whether a picker is the blocked card's own: two cards can ask in the same words. A terminal Foreman's names the
+    decision in its prompt id (pylib/foreman/picker.py). A Claude one names it only by the card's id in its question,
+    which can be a related card's question: so no other card may have asked in that text, now or before."""
+    if active['id'].startswith('pick:'):
+        return active['id'] == f'pick:{decision_id}'
+    named = {f'blocked-{card}' for card in _base.BELTCARD.findall(active['body'])}
+    return decision_id in named and not _another_asked(projects, decision_id, active['body'])
+
+
+def term_chat_answer_question(actor, repo, decision_id, question, answer):
+    """Answer the open picker of each waiting session that asks this blocked card's question, as chat/reply does: with the
+    option of that label, else as the owner's own words. Only a session of the project repo or of its Foreman group counts:
+    two projects can give one card id. Returns (replies, errors); any other session is left alone."""
     import dashboard_server_term as _term
+    import dashboard_server_term_foreman as _term_foreman
     import dashboard_server_term_host as _term_host
+    try:
+        projects = _term_foreman._term_group_for_repo(_term_foreman._term_host_meta(), repo)
+    except ValueError as e:
+        return [], [str(e)]
     host_sessions, host_error = _term_host.term_host_status_sessions()
     done, errors = [], [host_error] if host_error else []
     body = _sanitize_agent_text(question, max_bytes=800, keep_newlines=True)
     for session in _term.term_list_sessions() + host_sessions:
-        if session.get('dead') or session.get('agentState') != 'waiting' or not session.get('chatSupported'):
+        if (session.get('repo') not in projects or session.get('dead') or session.get('agentState') != 'waiting'
+                or not session.get('chatSupported')):
             continue
         try:
             pane_id, active = _prompt_of(session['id'])
             if active is None or active['kind'] == 'permission' or 'questions' in active or active['body'] != body:
+                continue
+            if not _asks_decision(active, decision_id, projects):
                 continue
             picks = [c['id'] for c in active['choices'] if c['label'].removesuffix('(Recommended)').rstrip() == answer]
             reply = _parse_reply_body({
@@ -689,7 +737,7 @@ def term_chat_answer_question(actor, question, answer):
                 session['id'], actor, prompt_id=reply['promptId'], rev=reply['rev'], action=reply['action'],
                 choices=reply['choices'], text=reply['text'], pane_id=reply['paneId'],
             ))
-        except _auth.Refused as e:
+        except (_auth.Refused, ValueError) as e:
             errors.append(str(e))
     return done, errors
 

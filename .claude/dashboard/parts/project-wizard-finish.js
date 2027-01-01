@@ -155,6 +155,18 @@
     return (Array.isArray(steps) ? steps : []).map(stepViewModel);
   }
 
+  // A name that the step check refuses, before the job makes anything: on the Board already (_pa_check_host_name() in
+  // conveyor/lib/projectadd.sh), or a repository of that name is there (_pa_step_check(), _pa_check_github_home()).
+  const NAME_TAKEN_RE = /^(record name '.+' is already taken in |repository .+ already exists(;| on |$))/;
+
+  // The failed step can come from an answer of the step Project. An old engine is not an answer.
+  function canChangeAnswers(job) {
+    if (job?.state !== 'failed') return false;
+    const vm = stepsViewModels(job.steps).find((s) => s.state === 'failed');
+    if (vm?.name === 'setup') return !vm.showUpdate;
+    return vm?.name === 'check' && NAME_TAKEN_RE.test(vm.reason);
+  }
+
   function setupTailKey(job, W, ps, machine) {
     if (!job) return 'none';
     if (ps.showFinishPage(job)) {
@@ -162,7 +174,7 @@
       return `finish:${job.state}:${job.registered === false ? 0 : 1}:${job.registrationPending ? 1 : 0}:${job.registrationError || ''}:${canOpen ? 1 : 0}:${W.retrying ? 1 : 0}:${ps.copyMissing(job) ? 1 : 0}`;
     }
     if (job.state === 'failed') {
-      return `failed:${ps.credentialPending(job) ? 1 : 0}:${W.retrying ? 1 : 0}`;
+      return `failed:${ps.credentialPending(job) ? 1 : 0}:${W.retrying ? 1 : 0}:${canChangeAnswers(job) ? 1 : 0}`;
     }
     return `state:${job.state || ''}`;
   }
@@ -236,7 +248,7 @@
   }
 
   function create(d) {
-    const { ps, hEl, mkBtn, chipEl, textField, fillText, trackerForm, resetWizard, runRetry, machineData, W } = d;
+    const { ps, hEl, mkBtn, chipEl, textField, fillText, trackerForm, resetWizard, runRetry, changeAnswers, machineData, W } = d;
 
     // text: what a command or the server said, so a "[likely]" in it (a folder's name) stays as it is.
     function setFilled(el, text) {
@@ -376,7 +388,15 @@
       if (ps.credentialPending(job)) {
         out.push(textField('Token (optional, only if needed to retry credential step)', W.retryToken, 'Paste token', 'pw-retry-token', null, (v) => { W.retryToken = v; }, 'password'));
       }
-      out.push(retryBtn());
+      const row = hEl('div', 'pw-inline-actions');
+      row.append(retryBtn());
+      out.push(row);
+      if (canChangeAnswers(job)) {
+        const cb = mkBtn('Change the answers', 'btn-quiet', 'pw-change-answers', 'Open the step Project with the answers of this job', () => changeAnswers(cb), W.retrying);
+        cb.dataset.focus = 'pw:change';
+        window.ACT_FEEDBACK?.apply?.(cb, 'pw:change');
+        row.append(cb);
+      }
       return out;
     }
 
@@ -457,5 +477,5 @@
     return { renderFinish, bodySetup, patchSetup, keepSelection };
   }
 
-  window.DASH_APP.part('project-wizard-finish', () => ({ create, stepTone, stepViewModel }));
+  window.DASH_APP.part('project-wizard-finish', () => ({ create, stepTone, stepViewModel, canChangeAnswers }));
 })();

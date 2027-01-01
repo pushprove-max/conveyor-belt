@@ -134,6 +134,88 @@ t_projectaddtodo() {
     <<<"$out" >/dev/null || fail "setup's own warnings are missing or wrong: $out"
 }
 
+# Bugs caught: after a key file that is not there, Try again ran the first answers again, so the job could never end; and
+# a retry wrote its new answers while a worker of the machine ran. The job file must stay as it is while a worker holds
+# project-add.lock, as the worker reads its answers from it. A real worker, as only its log shows which steps ran twice.
+t_projectaddretryanswers() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans=$T/$CASE/answers.json new=$T/$CASE/new.json id before err held
+  pa_fresh_sample "$CASE"
+  if [ -e "$PA_HOST" ]; then
+    jq 'del(.claudeProxy)' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST" || fail "could not drop the route"
+  fi
+  pa_answers_github "$ans"
+  jq --arg f "$T/$CASE/no-such-key" '.setupArgs += ["--claude-key", $f]' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" \
+    || fail "could not prepare answers"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project add "$S" --answers "$ans") || fail "project add failed to start"
+  pa_wait_terminal "$id"
+  jq -e '.state == "failed" and any(.steps[]; .name == "setup" and .state == "failed" and (.reason | contains("no-such-key")))' \
+    <<<"$PA_ST" >/dev/null || fail "setup did not name the missing key file: $PA_ST"
+
+  jq -n --slurpfile a "$ans" '{name: "renamed", setupArgs: ($a[0].setupArgs[:-1] + ["None"])}' > "$new" || fail "could not write new answers"
+  before=$(<"$PA_JOBS/$id.job.json")
+  exec {held}>>"$PA_MACH/project-add.lock" && flock -n "$held" || fail "could not hold the worker's lock"
+  ! err=$(PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" --answers "$new" 2>&1) && [[ $err == *"already running"* ]] \
+    || fail "retry was not refused while a worker ran: $err"
+  exec {held}>&-
+  # Bug caught: the step check was done, so a new name that is taken went to setup, which wrote the pack and then failed.
+  jq --arg m "$T/$CASE/other" '.records += [{repo: "taken", main: $m}]' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST" || fail "could not take the name"
+  jq '.name = "taken"' "$new" > "$new.taken" || fail "could not write the taken name"
+  ! err=$(PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" --answers "$new.taken" 2>&1) && [[ $err == *"record name 'taken' is already taken"* ]] \
+    || fail "retry took a name that is on the Board: $err"
+  [ "$(<"$PA_JOBS/$id.job.json")" = "$before" ] && [ ! -e "$S/.conveyor/project.json" ] || fail "a refused retry changed the job or the project"
+
+  [ "$(PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" --answers "$new")" = "$id" ] || fail "retry with new answers did not keep the job"
+  pa_wait_terminal "$id"
+  jq -e '.state == "done" and .name == "renamed"' <<<"$PA_ST" >/dev/null || fail "the job did not end with the new answers: $PA_ST"
+  jq -e --arg m "$S" '.claudeProxy.kind == "subscription" and any(.records[]; .main == $m and .repo == "renamed")' "$PA_HOST" >/dev/null \
+    || fail "the new answers are not in the host file: $(cat "$PA_HOST")"
+  [ "$(jq -r .owner.name "$S/.conveyor/project.json")" = Dana ] || fail "the typed owner name is not in the pack"
+  [ "$(grep -cx '=== setup ===' "$PA_JOBS/$id.log")" = 2 ] \
+    && [ -z "$(grep -x '=== .* ===' "$PA_JOBS/$id.log" | grep -vx '=== setup ===' | sort | uniq -d)" ] \
+    || fail "a step that was done ran again: $(grep -x '=== .* ===' "$PA_JOBS/$id.log")"
+}
+
+# Bugs caught: with the Git host gone, the answers of a job could not be read after its clone; and an owner name that
+# starts with -- was read as an option of setup.
+t_projectinspectjob() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST id=20260101T000000Z-1-1 out
+  pa_fresh_sample "$CASE"
+  mkdir -p "$PA_JOBS" || fail "could not make the job folder"
+  jq -n --arg d "$S" '{kind: "url", name: "demo", source: "ssh://git@127.0.0.1:1/gone.git", targetDir: $d,
+    setupArgs: ["--owner", "--team", "--claude-key", "/gone", "--pin", "--no-tests", "--product", "a/", "--product", "b/"]}' > "$PA_JOBS/$id.job.json" \
+    && jq -n '{state: "failed", steps: [{name: "check", state: "done"}, {name: "clone", state: "done"}, {name: "setup", state: "failed"}]}' > "$PA_JOBS/$id.state.json" \
+    || fail "could not write the job"
+  out=$(PATH="$PA_BIN:$PATH" bash "$X" project inspect --job "$id" --json) || fail "the job's questions could not be read without its Git host"
+  jq -e '.answers == {"--owner": ["--team"], "--claude-key": ["/gone"], "--pin": [], "--no-tests": [], "--product": ["a/", "b/"]}
+    and any(.questions[]; .flag == "--owner")' <<<"$out" >/dev/null || fail "wrong answers of the job: $out"
+}
+
+# Bugs caught: a new project whose name was taken at the first check needed a new job; and only the browser tab that
+# started a job had its questions and answers.
+t_projectcreaterename() {
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_ST ans=$T/$CASE/answers.json id out dst=$T/$CASE/folder repos
+  pa_fresh_sample "$CASE"
+  repos=$XDG_DATA_HOME/conveyor/repos
+  mkdir -p "${PA_HOST%/*}" && { [ -e "$PA_HOST" ] || echo '{}' > "$PA_HOST"; } \
+    && jq --arg m "$T/$CASE/other" '.records = [{repo: "taken", main: $m}]' "$PA_HOST" > "$PA_HOST.tmp" && mv "$PA_HOST.tmp" "$PA_HOST" \
+    || fail "could not take the name"
+  jq -n '{setupArgs: ["--owner", "Dana", "--fast-lane", "no", "--research-lane", "no"]}' > "$ans" || fail "could not write answers"
+  id=$(PATH="$PA_BIN:$PATH" bash "$X" project create --name taken --folder "$dst" --starter empty --home local --answers "$ans") || fail "project create failed"
+  pa_wait_terminal "$id"
+  jq -e '.steps[0] | .name == "check" and .state == "failed" and (.reason | startswith("record name '\''taken'\'' is already taken in "))' <<<"$PA_ST" >/dev/null \
+    || fail "check did not refuse the name: $PA_ST"
+  out=$(PATH="$PA_BIN:$PATH" bash "$X" project inspect --job "$id" --json) || fail "the job's questions could not be read"
+  jq -e --arg d "$dst" '.kind == "create" and .name == "taken" and .targetDir == $d and .answers["--owner"] == ["Dana"]
+    and any(.questions[]; .flag == "--owner")' <<<"$out" >/dev/null || fail "wrong answers of the job: $out"
+
+  jq '.name = "free"' "$ans" > "$ans.tmp" && mv "$ans.tmp" "$ans" || fail "could not change the name"
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$id" --answers "$ans" >/dev/null || fail "retry with a new name failed to start"
+  pa_wait_terminal "$id"
+  jq -e --arg s "$repos/free.git" '.state == "done" and .name == "free" and .source == $s' <<<"$PA_ST" >/dev/null || fail "the job did not end with the new name: $PA_ST"
+  [ -d "$repos/free.git" ] && [ ! -e "$repos/taken.git" ] && [ "$(git -C "$dst" remote get-url origin)" = "$repos/free.git" ] \
+    && jq -e --arg m "$dst" 'any(.records[]; .repo == "free" and .main == $m)' "$PA_HOST" >/dev/null || fail "the new name is not in use: $(cat "$PA_HOST")"
+}
+
 # Bug caught: with no systemd --user and conveyor-term live in the foreground, doctor calls the service running, and the
 # job dropped setup's warnings that it was not installed and how to run it.
 t_projectaddtodoterm() {

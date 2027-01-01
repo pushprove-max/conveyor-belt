@@ -6,11 +6,12 @@
 
 project_usage() {
   echo "usage: conveyor.sh project inspect <folder | address> --json" >&2
+  echo "       conveyor.sh project inspect --job <job id> --json" >&2
   echo "       conveyor.sh project options --json" >&2
   echo "       conveyor.sh project add <folder | address> --answers <file> [--token-stdin]" >&2
   echo "       conveyor.sh project create --name <name> --folder <path> --starter empty|<template address> --home github|<repository address>|local --answers <file> [--about <text>] [--public] [--token-stdin]" >&2
   echo "       conveyor.sh project status <job id> --json" >&2
-  echo "       conveyor.sh project retry <job id> [--token-stdin]" >&2
+  echo "       conveyor.sh project retry <job id> [--answers <file>] [--token-stdin]" >&2
 }
 
 # shellcheck source=../lib/pymod.sh
@@ -47,6 +48,13 @@ case ${1:-} in
     project_usage 2>&1
     exit 0 ;;
   inspect)
+    if [ "${2:-}" = --job ]; then
+      # shellcheck source=../lib/projectadd.sh
+      . "$HERE/lib/projectadd.sh"
+      shift 2
+      project_inspect_job "$@"
+      exit
+    fi
     pymod_run project pylib.project "$@"
     exit ;;
   options)

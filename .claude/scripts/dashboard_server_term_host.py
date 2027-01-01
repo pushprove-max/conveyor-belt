@@ -43,7 +43,7 @@ _TERM_HOST_PROBE_LOCK = threading.Lock()
 _TERM_HOST_SOCK_CACHE = {}       # target -> validated remote_sock
 _TERM_HOST_PROBE_ONLY = object()  # marker: back off pane_dead probe only (host/list still reachable)
 _TERM_HOST_PROBE_BACKOFF = {}    # target -> (fail_count, retry_after_monotonic, Refused | None | _TERM_HOST_PROBE_ONLY)
-_TERM_HOST_CLOCK_AHEAD = {}      # target -> seconds its clock is ahead of this host's, from the last activity check
+_TERM_HOST_CLOCK_AHEAD = {}      # target -> (least, most) seconds its clock is ahead of this host's, None if not known
 # Interactive user-facing attachCommand keeps ControlMaster=no and ControlPath=none (so ssh_mux_clear() and
 # polling never touch it) while omitting BatchMode=yes (allow prompts/2FA) and EscapeChar=none (allow ~.).
 _TERM_SSH_COMMON_OPTS = (
@@ -515,7 +515,7 @@ def _term_host_stamp_waits(target, sessions):
         if s.get('agentSource') == 'pane':
             s['waitingSince'] = s['agentUpdatedAt']
         elif ahead is not None:
-            s['waitingSince'] = _auth.stamp(_state._term_iso_epoch(s['agentUpdatedAt']) - ahead)
+            s['waitingSince'] = _auth.stamp(_state._term_iso_epoch(s['agentUpdatedAt']) - round(sum(ahead) / 2))
     return sessions
 
 
@@ -541,6 +541,11 @@ def _term_host_state(target, host, active_sock, deadline, observations):
     def on_clock(ahead):
         if ahead is None:
             print(f'dashboard: could not read the clock of {host}; its waits have no known time', file=sys.stderr, flush=True)
+        elif ahead[1] - ahead[0] > 2:
+            # The middle could be over a second off, and put waits in the wrong order.
+            print(f'dashboard: the connection to {host} was too slow to compare clocks; its waits have no known time',
+                  file=sys.stderr, flush=True)
+            ahead = None
         _TERM_HOST_CLOCK_AHEAD[target] = ahead
 
     try:

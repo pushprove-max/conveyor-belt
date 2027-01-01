@@ -7,7 +7,8 @@
 #   flag         CLI flag starting with -- (required)
 #   kind         "text", "choice", or "list" (required)
 #   choices      allowed string answers (non-empty for "choice", [] otherwise)
-#   default      default answer string for interactive choice prompts (optional)
+#   default      default answer string for choice and text questions (optional); setup takes the default of a text
+#                question that has no answer, and says so (setup_q_take())
 #   required     boolean: true when setup exits 2 without an answer (default true)
 #   safeDefault  boolean: true when the question is advanced with a safe default (default false)
 #   when         condition name from SETUP_Q_WHENS (default "always")
@@ -19,8 +20,8 @@ SETUP_QUESTIONS=(
   '{"id":"size-files","flag":"--size-files","kind":"list","choices":[],"default":"","required":true,"safeDefault":false,"when":"need_size_files","prompt":"Size limit files (git pathspec, comma-separated)","need":"--size-files <a git pathspec of the files that the size limit reads> (one for each)"}'
   '{"id":"fast-lane","flag":"--fast-lane","kind":"choice","choices":["yes","no"],"default":"no","required":true,"safeDefault":true,"when":"always","prompt":"Make a fast lane (your own worktree for changes made by hand)?","need":"--fast-lane <yes or no: make a fast lane, your own worktree for changes made by hand?>"}'
   '{"id":"research-lane","flag":"--research-lane","kind":"choice","choices":["yes","no"],"default":"no","required":true,"safeDefault":true,"when":"always","prompt":"Make a research lane (a read-only sandboxed worktree)?","need":"--research-lane <yes or no: make a research lane, a read-only sandboxed worktree?>"}'
-  '{"id":"claude-key","flag":"--claude-key","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"route_key","prompt":"Where is your Anthropic API key kept? (none, settings, or a key file path)"}'
-  '{"id":"codex-key","flag":"--codex-key","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"route_key","prompt":"Where is your OpenAI API key kept? (none, settings, or a key file path)"}'
+  '{"id":"claude-key","flag":"--claude-key","kind":"text","choices":[],"default":"none","required":false,"safeDefault":true,"when":"route_key","prompt":"Where is your Anthropic API key kept?"}'
+  '{"id":"codex-key","flag":"--codex-key","kind":"text","choices":[],"default":"none","required":false,"safeDefault":true,"when":"route_key","prompt":"Where is your OpenAI API key kept?"}'
   '{"id":"builder-route","flag":"--builder-route","kind":"choice","choices":["subscription","fallback","proxy","api"],"default":"","required":true,"safeDefault":false,"when":"route_role","prompt":"Which route does the builder use?"}'
   '{"id":"reviewer-route","flag":"--reviewer-route","kind":"choice","choices":["subscription","fallback","proxy","api"],"default":"","required":true,"safeDefault":false,"when":"route_role","prompt":"Which route does the reviewer use?"}'
   '{"id":"fallback-route","flag":"--fallback-route","kind":"choice","choices":["proxy","api"],"default":"","required":true,"safeDefault":false,"when":"route_fallback","prompt":"Which second route does fallback use?"}'
@@ -38,7 +39,7 @@ SETUP_QUESTIONS=(
   '{"id":"lint-shared","flag":"--lint-shared","kind":"choice","choices":["yes","no"],"default":"yes","required":true,"safeDefault":true,"when":"lint_shared","prompt":"Put pyproject.toml in lint.policy?"}'
   '{"id":"lint-workflows","flag":"--lint-workflows","kind":"choice","choices":["yes","no"],"default":"no","required":true,"safeDefault":false,"when":"lint_workflows","prompt":"Put .github/workflows in lint.policy so a card that changes CI workflows stops for your yes?"}'
   '{"id":"rule-files","flag":"--rule-files","kind":"choice","choices":["yes","no"],"default":"yes","required":false,"safeDefault":false,"when":"rule_files","prompt":"Give the project'\''s CLAUDE.md and AGENTS.md to each card?"}'
-  '{"id":"owner","flag":"--owner","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"no_pack","prompt":"Owner name (whose yes a visible change needs)","need":"--owner <whose yes a visible change needs>"}'
+  '{"id":"owner","flag":"--owner","kind":"text","choices":[],"default":"owner","required":false,"safeDefault":true,"when":"no_pack","prompt":"Owner name (whose yes a visible change needs)"}'
   '{"id":"no-tests","flag":"--no-tests","kind":"choice","choices":["yes","no"],"default":"no","required":false,"safeDefault":false,"when":"no_tests","prompt":"No tests yet (yes: add the project with no test command and no product paths)"}'
   '{"id":"product","flag":"--product","kind":"list","choices":[],"default":"","required":true,"safeDefault":false,"when":"product","prompt":"Product path prefixes (comma-separated, e.g. src/)","need":"--product <a path prefix of product code> (one for each)"}'
   '{"id":"test","flag":"--test","kind":"text","choices":[],"default":"","required":true,"safeDefault":false,"when":"test","prompt":"Test command (runs a change'\''s tests)","need":"--test <the command that runs a change'\''s tests>"}'
@@ -86,6 +87,22 @@ setup_q_flag_spec() { # <flag>
   ' --args "${SETUP_QUESTIONS[@]}") || return 2
   [ -n "$out" ] || return 1
   printf '%s\n' "$out"
+}
+
+# Prints the default of the question <flag>.
+setup_q_default() { # <flag>
+  jq -rn --arg f "$1" '$ARGS.positional | map(fromjson | select(.flag == $f)) | .[0].default // ""' --args "${SETUP_QUESTIONS[@]}"
+}
+
+# Answers the text question <flag> with its default. setup() prints each one in took before it writes anything.
+setup_q_take() { # <flag> <default>
+  case $1 in
+    --owner) owner=$2 ;;
+    --claude-key) keyarg[claude]=$2 ;;
+    --codex-key) keyarg[codex]=$2 ;;
+    *) _sq_extra_ans[$1]=$2 ;;
+  esac
+  took+=("$1: $2")
 }
 
 setup_q_tp_list() { # <tp json>
@@ -410,6 +427,7 @@ print("yes" if _workflow_protected({"lint.policy": pol}) else "no")
 # Evaluates the current row's `_sq_when` in setup()'s scope. Sets `_sq_show`, and updates `_sq_text`, `_sq_need`,
 # and `_sq_detected` for dynamic questions.
 setup_q_eval() {
+  local k
   _sq_show=0
   # The wizard hides the same rows (TEST_FLAGS, .claude/dashboard/parts/project-wizard-state.js).
   if [ "$no_tests" = yes ]; then
@@ -428,6 +446,9 @@ setup_q_eval() {
       [[ -n "${_sq_route_need[$_sq_flag]+x}" ]] || return 0
       _sq_need=${_sq_route_need[$_sq_flag]}
       [ -z "${_sq_route_choices[$_sq_flag]:-}" ] || _sq_choices=${_sq_route_choices[$_sq_flag]}
+      # A key found only in this shell: the service cannot read it there, so where it is kept has no default.
+      k=${_sq_flag#--}
+      if [ "$_sq_when" = route_key ] && [ -n "${ak[${k%-key}]:-}" ] && [ -z "${akf[${k%-key}]:-}" ]; then _sq_default='' _sq_detected=null _sq_req=true _sq_safe=false; fi
       _sq_show=1 ;;
     link) setup_q_eval_link ;;
     test_patterns) setup_q_eval_test_patterns ;;
@@ -555,8 +576,10 @@ setup_q_prompt_one() {
   esac
   case $_sq_kind in
     text)
-      if [ -n "$_sqp_var" ]; then setup_ask_text "$_sqp_var" "$_sq_text" "$_sqp_req" "$_sqp_def"
-      else setup_ask_text _sqp_val "$_sq_text" "$_sqp_req" && _sq_extra_ans[$_sq_flag]=$_sqp_val; fi ;;
+      setup_ask_text _sqp_val "$_sq_text" "$_sqp_req" "$_sqp_def" || return 1
+      if [ -n "$_sq_default" ] && [ "$_sqp_val" = "$_sq_default" ]; then setup_q_take "$_sq_flag" "$_sqp_val"
+      elif [ -n "$_sqp_var" ]; then printf -v "$_sqp_var" '%s' "$_sqp_val"
+      else _sq_extra_ans[$_sq_flag]=$_sqp_val; fi ;;
     choice)
       mapfile -t _sqp_cs < <(jq -r '.[]' <<<"$_sq_choices")
       if [ -n "$_sqp_var" ]; then setup_ask_choice "$_sqp_var" "$_sq_text" "${_sq_default:-${_sqp_cs[0]}}" "${_sqp_cs[@]}"
@@ -601,7 +624,7 @@ setup_q_run() { # <mode> <phase>...
     for _sq_raw in "${_sq_rows[@]}"; do
       IFS=$'\x1f' read -r _sq_flag _sq_kind _sq_choices _sq_default _sq_req _sq_safe _sq_when _sq_text _sq_need <<<"$_sq_raw"
       setup_q_in_phase "$_sq_p" "$_sq_when" || continue
-      if [ "$_sq_kind" = choice ] && [ -n "$_sq_default" ]; then
+      if [ "$_sq_kind" != list ] && [ -n "$_sq_default" ]; then
         _sq_detected=$(jq -cn --arg v "$_sq_default" '$v')
       elif [ "$_sq_kind" = list ]; then
         _sq_detected='[]'
@@ -615,13 +638,16 @@ setup_q_run() { # <mode> <phase>...
         _sq_out+=("$(jq -cn \
           --arg flag "$_sq_flag" --arg text "$_sq_text" --arg kind "$_sq_kind" \
           --argjson choices "$_sq_choices" --argjson detected "$_sq_detected" \
-          --argjson required "$_sq_req" --argjson safeDefault "$_sq_safe" \
-          '{flag: $flag, text: $text, kind: $kind, choices: $choices, detected: $detected, required: $required, safeDefault: $safeDefault}')") || return 1
+          --argjson required "$_sq_req" --argjson safeDefault "$_sq_safe" --arg ifKey "${_sq_route_if[$_sq_flag]:-}" \
+          '{flag: $flag, text: $text, kind: $kind, choices: $choices, detected: $detected, required: $required, safeDefault: $safeDefault}
+            + (if $ifKey == "" then {} else {ifKey: $ifKey} end)')") || return 1
         continue
       fi
       setup_q_answered "$_sq_flag" && continue
       if [ "$_sq_mode" = interactive ]; then
         setup_q_prompt_one || return 1
+      elif [ "$_sq_kind" = text ] && [ -n "$_sq_default" ]; then
+        setup_q_take "$_sq_flag" "$_sq_default"
       elif [ "$_sq_req" = true ]; then
         need+=("$(setup_q_need_text)")
       fi
