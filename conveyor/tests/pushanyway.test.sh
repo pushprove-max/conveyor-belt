@@ -107,9 +107,14 @@ t_anywayhistory() {
   # Bug: in a diff, the added line "++ b/Zed" reads as a file header, and the scan dropped it.
   psland 1 lib/names.txt '++ b/Zed'
   psland 2 lib/names.txt 'written by no one'
+  # Bug: the same line in a file that is gone before the push, so the scan of the tip's files cannot find it.
+  psland 3 lib/gone.txt '++ b/Zed'
+  git -C "$R" rm -q lib/gone.txt || fail "the file could not be removed"
+  psland 4 lib/other.txt 'written by no one'
+  [ -z "$(git -C "$R" ls-tree "$tip" lib/gone.txt)" ] || fail "the removed file is still in the tip"
   out=$(loop push-anyway 2>&1); rc=$?
   paended
-  [ "$rc" = 1 ] && [[ $out == *"(lib/names.txt)"* ]] && [[ $out != *Zed* ]] && [ "$(ftorigin)" != "$tip" ] \
+  [ "$rc" = 1 ] && [[ $out == *"(lib/names.txt)"* && $out == *"(lib/gone.txt)"* ]] && [[ $out != *Zed* ]] && [ "$(ftorigin)" != "$tip" ] \
     || fail "a private name in the commits to push was not refused with its file, or its text was printed (exit $rc): $out"
 }
 # Bug it catches: a private name in a file marked linguist-vendored went to GitHub, as the release's check passes over it
