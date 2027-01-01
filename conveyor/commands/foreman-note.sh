@@ -102,7 +102,7 @@ noteask() {
 # never take the words for a label. An answer for the Foreman reaches it as a wake alone, so its picker only points there.
 boardanswer() {
   local row e step at='' f=$ASKED/blocked-$card.ask.json pick=$text
-  row=$(foremanrow "$card") && { [ ! -e "$f" ] || at=$(jq -er '.at | strings' "$f"); } \
+  row=$(foremanrow "$card") && { [ ! -e "$f" ] || at=$(jq -er --slurpfile r <(printf '%s' "$row") "$FOREMANWHYJQ"' foremanwhy($r) | .at | strings' "$f"); } \
     || { echo "conveyor: the question on $card could not be read; nothing changed" >&2; return 1; }
   if jq -e '. != null and .answer != null' <<<"$row" >/dev/null; then
     e=$(foremandec said "blocked-$card") || { echo "conveyor: the decision ledger could not be read; nothing changed" >&2; return 1; }

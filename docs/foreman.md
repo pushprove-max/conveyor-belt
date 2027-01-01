@@ -1250,7 +1250,8 @@ the next build gets the instruction.
 The question is on the Board and in the Foreman's session. The first answer counts, and closes the question in the
 other place. A second answer changes nothing, and tells you who answered and when. This is also true for an answer on a
 card that is no longer blocked. If a step fails, the question stays open and shows the reason. A long reason shows
-only its start and its end, and the loop's log has all of it. An answer in the
+only its start and its end, and the loop's log has all of it. An answer from a Board tab that still shows the
+question from before the failure changes nothing, and tells you to read the card again. An answer in the
 Foreman's own picker goes to the card at once. If the card's host did not answer, the Foreman sends it again with
 `foreman.sh note <card> --answer <answer>`. An answer that you gave before the Foreman posted the question does not
 count. An answer in the picker of a session that no longer has the Foreman role does not count either: the question

@@ -14,10 +14,10 @@
 #   NOTELEASE     how long, in seconds, each of the two counts after its last renewal.
 #   ASKED         the folder of what goes with a decision of the ledger. blocked-<card>.ask.json: the steps of the
 #                 Foreman's question, {card, at, does, wrong, question, answers: [{label, does, step, instruction,
-#                 adds, recommended}], failed, typed, decided}, typed the words the owner typed on the Board, decided
-#                 {<instruction>: <time>}, from before the first write of an instruction as the owner's decision of the
-#                 card, the time each write of it has (foremandecide()). The question and its answer are the ledger's row
-#                 blocked-<card>, whose readers
+#                 adds, recommended}], typed, decided}, at the time these steps were asked first, typed the words the
+#                 owner typed on the Board, decided {<instruction>: <time>}, from before the first write of an
+#                 instruction as the owner's decision of the card, the time each write of it has (foremandecide()). The
+#                 question and its answer are the ledger's row blocked-<card>, whose readers
 #                 refuse a key they do not know, so the steps are kept beside it. blocked-<card>.back.json: the owner's
 #                 answer that goes to the Foreman, {card, back: true, at, question, answer, seen}. blocked-<card>.shut.json:
 #                 the session's picker of a question that had its answer already ended, {card, shut: true, at}, at the
@@ -50,13 +50,22 @@ FOREMANJQ='def foremanhas($f):
 # owner typed on the Board (typed) are never a label, also when they read the same.
 # shellcheck disable=SC2016 # jq reads $l
 FOREMANSTEPJQ='(if .typed == $l then null else first(.answers[] | select(.label == $l)) end) // {step: "foreman"}'
+# FOREMANWHYJQ: foremanwhy($rows): ask.json's object, and when the step of its answer failed, why (failed) and the time
+# the question was asked again (at), from the ledger's open row. The snapshot and boardanswer() (commands/foreman-note.sh)
+# both read the time here, so an answer from before the failure is refused. The two files are read one after the other,
+# with no lock, so a row counts only for the steps it was asked with: its source names them by the at of ask.json
+# (foremanput()), which a failure does not change. Bugs: a snapshot between two writes gave the steps of one question
+# the time of another. A row of an engine that named no steps counts when it is not older than the steps.
+# shellcheck disable=SC2016 # jq reads $rows
+FOREMANWHYJQ='def foremanwhy($rows): . as $q | (first($rows[] | objects | select(.id == "blocked-" + $q.card and .answer == null)
+      | select((.source | capture(" blocked, steps of (?<at>[^;]+);").at) // null | if . then . == $q.at else true end)
+      | select(.askedAt >= $q.at and (.question | startswith($q.question + " (The answer \"")))
+      | {failed: .question[($q.question | length) + 2:-1], at: .askedAt}) // {}) as $w | . + $w;'
 # foremanstate: FOREMANNOW, the object foremanhas() reads: {live, now, wait, note, ask, back, done}, note the notes whose
 # lease stands, done the lines of FOREMANDONE that are not over DONEKEEP, session also true where the session reported
 # its picker's end for that answer (shut.json, read first), and FOREMANRAW, line 2 of NOTES whatever its lease. No
-# program runs while there is no note, no question and no answer. Why the step of an answer failed (failed) is read from
-# the ledger's open row, whose question ends with it (foremanput()). Bug: with ASKED not writable, ask.json did not get
-# it, and the Board showed the question with no reason. Fails, saying which, when a kept question or answer, or the
-# ledger with a question kept, cannot be read.
+# program runs while there is no note, no question and no answer. Fails, saying which, when a kept question or answer,
+# or the ledger with a question kept, cannot be read.
 foremanstate() {
   local s='' t='' j='' live=false f files=() rows='[]'
   FOREMANNOW='' FOREMANRAW=''
@@ -74,14 +83,12 @@ foremanstate() {
     FOREMANNOW="{\"live\":$live,\"now\":$EPOCHSECONDS,\"wait\":$FOREMANWAIT,\"note\":{},\"ask\":{},\"back\":{},\"done\":[]}"; return 0
   fi
   if [[ "${files[*]-}" == *.ask.json* ]]; then rows=$(foremanrows) || { echo "conveyor: the decision ledger could not be read, so the Foreman's questions are not shown" >&2; return 1; }; fi
-  FOREMANNOW=$({ [ ${#files[@]} = 0 ] || cat -- "${files[@]}"; } | jq -cn --argjson live "$live" --argjson now "$EPOCHSECONDS" --argjson wait "$FOREMANWAIT" --argjson keep "$DONEKEEP" --rawfile n <(printf '%s' "$j") --slurpfile rows <(printf '%s' "$rows") '
-    def why: . as $q | (first($rows[0][] | select(.id == "blocked-" + $q.card and .answer == null) | .question
-      | select(startswith($q.question + " (") and endswith(")")) | .[($q.question | length) + 2:-1]) // null) as $w | if $w then .failed = $w else . end;
+  FOREMANNOW=$({ [ ${#files[@]} = 0 ] || cat -- "${files[@]}"; } | jq -cn --argjson live "$live" --argjson now "$EPOCHSECONDS" --argjson wait "$FOREMANWAIT" --argjson keep "$DONEKEEP" --rawfile n <(printf '%s' "$j") --slurpfile rows <(printf '%s' "$rows") "$FOREMANWHYJQ"'
     reduce inputs as $x ({live: $live, now: $now, wait: $wait, note: (($n | try fromjson catch null | objects | map_values(objects)) // {}), ask: {}, back: {}, done: [], shut: {}};
       if $x.done == true then (if $now - ($x.at | fromdateiso8601) < $keep then .shut[$x.card] as $s
         | .done += [$x | del(.done) | .session = (.session == true or ($s != null and $s == .answeredAt))] else . end)
       elif $x.shut == true then .shut[$x.card] = $x.at
-      elif $x.back == true then .back[$x.card] = $x.at else .ask[$x.card] = ($x | why) end) | del(.shut)') \
+      elif $x.back == true then .back[$x.card] = $x.at else .ask[$x.card] = ($x | foremanwhy($rows[0])) end) | del(.shut)') \
     || { echo "conveyor: the Foreman's questions or the answers to them in $ASKED could not be read" >&2; return 1; }
 }
 # askput <file name> <text>: the text in $ASKED/<file name>, written to a new file, then renamed: auto decide and the
@@ -104,23 +111,22 @@ foremanrow() {
 # never replaced; the steps are renamed into place only after that. The recommended answer is the ledger's default, which
 # auto mode may take, only when it is a retry: it is never auto's to land or stop a card, to send the Foreman its own
 # question, or to take a step again that failed. auto decide reads the whole text (<id>.txt) for a word it must leave.
-# A question asked again as its step failed has its files already: with ASKED not writable, they stay as they are, and
-# the ledger's row alone gets the reason (foremanstate() reads it there). Bug: the question stayed answered, with no reason.
+# A question asked again as its step failed (failed) has its files already, and they stay as they are: the ledger's row
+# alone gets the reason and the new time (foremanwhy() reads them there). Bug: with ASKED not writable, the question
+# stayed answered, with no reason.
 foremanput() {
-  local id f d opts e kept=1
-  id=blocked-$(jq -r .card <<<"$1") && f=$ASKED/$id.ask.json \
+  local id f d opts e at failed
+  id=blocked-$(jq -r .card <<<"$1") && f=$ASKED/$id.ask.json && at=$(jq -er .at <<<"$1") && failed=$(jq -r '.failed // ""' <<<"$1") \
     && d=$(jq -r 'if .failed then "none" else first(.answers[] | select(.recommended == true and (.step | IN("retry", "fresh"))) | .label) // "none" end' <<<"$1") \
     && opts=$(jq -c '[.answers[].label]' <<<"$1") \
     || { echo "conveyor: the question to put to the owner could not be read; nothing changed" >&2; return 1; }
-  askput "$id.ask.new" "$1" \
-    && askput "$id.txt" "$(jq -r '[.does, .wrong, .question, (.answers[] | .label, .does, .instruction // "")] | join(" ") | gsub("\\s+"; " ")' <<<"$1")" \
-    || { kept=''; jq -e .failed <<<"$1" >/dev/null && [ -e "$f" ]; } \
+  [ -n "$failed" ] || { askput "$id.ask.new" "$1" \
+    && askput "$id.txt" "$(jq -r '[.does, .wrong, .question, (.answers[] | .label, .does, .instruction // "")] | join(" ") | gsub("\\s+"; " ")' <<<"$1")"; } \
     || { echo "conveyor: the question on ${id#blocked-} could not be kept in $ASKED; nothing changed" >&2; return 1; }
-  [ -n "$kept" ] || echo "conveyor: $ASKED could not be written, so the reason in the question on ${id#blocked-} is in the decision ledger alone" >&2
-  e=$(foremandec add "$id" "$(jq -r '.question + (if .failed then " (\(.failed))" else "" end)' <<<"$1")" "$d" "the Foreman: card ${id#blocked-} blocked" \
+  e=$(foremandec add "$id" "$(jq -r '.question + (if .failed then " (\(.failed))" else "" end)' <<<"$1")" "$d" "the Foreman: card ${id#blocked-} blocked, steps of $at" \
     --options "$opts" --reask "the Foreman asks about card ${id#blocked-}" --prev "$2" 2>&1 >/dev/null) \
     || { rm -f "$ASKED/$id.ask.new"; echo "conveyor: the question on ${id#blocked-} is not put to the owner: ${e//$'\n'/ }" >&2; return 1; }
-  [ -z "$kept" ] || mv -f "$ASKED/$id.ask.new" "$f"
+  [ -n "$failed" ] || mv -f "$ASKED/$id.ask.new" "$f"
 }
 # foremanclear <card>: the steps of its question and its whole text go, once the question has its end.
 foremanclear() { rm -f "$ASKED/blocked-$1.ask.json" "$ASKED/blocked-$1.txt"; }
@@ -303,7 +309,7 @@ foremanstep() {
   # and Linux refuses one over 128 KiB (bug: the question stayed answered, with no reason). The label, at most 500
   # characters, is not cut with it: a cut of the two together took the reason away behind a long label.
   e=${e#conveyor: }; e=${e//$'\n'"conveyor: "/; }; e=${e//$'\n'/; }
-  row=$(foremanrow "$c") && foremanput "$(jq -c --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" --arg l "$ans" --rawfile e <(printf %s "${e:-exit $rc}") '
-    .at = $at | .failed = ("The answer \"\($l)\" failed: " + ($e | if length > 2000 then .[:1000] + " [cut here: the loop'"'"'s log has the whole reason] " + .[-1000:] else . end)
+  row=$(foremanrow "$c") && foremanput "$(jq -c --arg l "$ans" --rawfile e <(printf %s "${e:-exit $rc}") '
+    .failed = ("The answer \"\($l)\" failed: " + ($e | if length > 2000 then .[:1000] + " [cut here: the loop'"'"'s log has the whole reason] " + .[-1000:] else . end)
       | gsub("[\\s\\p{C}]+"; " "))' "$f")" "$row"
 }
