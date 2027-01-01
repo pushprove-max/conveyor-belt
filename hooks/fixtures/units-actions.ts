@@ -12,6 +12,7 @@ export const ACTIONS = [
   "  {\"id\": \"machine-resume\", \"presses\": 1, \"undo\": \"machine-pause\", \"key\": \"a\"},",
   "  {\"id\": \"full-test-push\", \"presses\": 2, \"undo\": null, \"key\": \"l\"},",
   "  {\"id\": \"push-now\", \"presses\": 2, \"undo\": null, \"key\": \"n\"},",
+  "  {\"id\": \"push-anyway\", \"presses\": 2, \"undo\": null, \"key\": \"w\"},",
   "  {\"id\": \"full-test\", \"presses\": 2, \"undo\": null, \"key\": \"t\"},",
   "  {\"id\": \"merge-pr\", \"presses\": 2, \"undo\": null, \"key\": \"g\"},",
   "  {\"id\": \"retry\", \"presses\": 2, \"undo\": null, \"key\": null},",

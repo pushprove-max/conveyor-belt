@@ -590,7 +590,8 @@ def lname(ln, nth):
         return "GitHub checks " + {"pass": "passed", "fail": "failed", "skipped": "skipped"}.get(r, tstr(r))
     if st == "pushed":
         fl = ln.get("flaky")
-        return "pushed" + (f" (flaky: passed alone: {', '.join(fl.get('files'))})" if isinstance(fl, dict) else "")
+        return ("pushed" + (f" (flaky: passed alone: {', '.join(fl.get('files'))})" if isinstance(fl, dict) else "")
+                + (f" (Tests skipped by the {ln['testsSkipped']})" if ln.get("testsSkipped") else ""))
     # An issue a card landed with unmet Done-when items (open, lib/dwopen.sh dwkept()) stays open.
     if st == "issue" and r == "ok" and isinstance(ln.get("open"), list) and ln.get("open"):
         return "issue kept open"

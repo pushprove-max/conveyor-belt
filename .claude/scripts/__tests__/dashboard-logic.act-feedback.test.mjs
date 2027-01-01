@@ -92,7 +92,7 @@ test('verbs maps actions and retry flags to action-specific running and done lab
   assert.deepEqual(Array.from(V('card', ['1', 'builder', 'm'])), ['Saving', 'Saved']);
   assert.deepEqual(Array.from(V('depends', ['1', 'add', '2'])), ['Adding', 'Added']);
   assert.deepEqual(Array.from(V('depends', ['1', 'remove', '2'])), ['Removing', 'Removed']);
-  assert.deepEqual(Array.from(V('full-test', ['anyway', 'abc'])), ['Pushing', 'Started']);
+  assert.deepEqual(Array.from(V('push-anyway', [])), ['Pushing', 'Started']);
   assert.deepEqual(Array.from(V('flaky-off', ['c'])), ['Keeping off', 'Kept off']);
   assert.deepEqual(Array.from(V('test-settings', ['record-times'])), ['Recording', 'Recorded']);
   assert.deepEqual(Array.from(V('release-run', ['stop', '1.0.0'])), ['Stopping', 'Stopped']);

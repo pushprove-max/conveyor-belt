@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The release privacy check for tracked files and commits since the last tag, with vendored-file handling (issue #4603).
-# Sourced by commands/release-prep.sh, and by lib/cardchecks.sh for relprivcommit().
+# Sourced by commands/release-prep.sh, by lib/cardchecks.sh for relprivcommit(), and by lib/pushanyway.sh for
+# quickprivacy().
 declare -gA RELPRIV_VEND_FILES=() RELPRIV_VEND_COMMITS=()
 # relmessage <commit>: the commit's message for the privacy check, with the email taken out of each Signed-off-by: or
 # Co-authored-by: trailer whose last <email> is the commit's own author or committer email (case aside), which the
@@ -47,7 +48,8 @@ relvendored() {
   [ "$_rc" = 0 ] && [ "$_n" = "$#" ]
 }
 # reladdedlines <commit> <out-file> <path>...
-# Writes added lines (leading "+" stripped, file headers excluded) for <path>... in <commit> to <out-file>.
+# Writes added lines (their mark stripped, file headers excluded) for <path>... in <commit> to <out-file>.
+# Git marks an added line with >, which starts no header line: by +, an added line "++ b/x" reads as the header +++ b/x.
 # Fails closed on git show or grep errors (grep exit 1 means no added lines and succeeds).
 reladdedlines() {
   local _c=$1 _out=$2 _pf _gf _rc _grc
@@ -57,13 +59,13 @@ reladdedlines() {
   _pf=$(mktemp) && _gf=$(mktemp) || { rm -f "${_pf:-}" "${_gf:-}"; return 1; }
   printf '%s\0' "$@" > "$_pf"
   xargs -0 git --literal-pathspecs show --format= --no-color --no-ext-diff --text -U0 --diff-merges=first-parent \
-    --no-renames "$_c" -- < "$_pf" > "$_gf"; _rc=$?
+    --no-textconv --output-indicator-new='>' --no-renames "$_c" -- < "$_pf" > "$_gf"; _rc=$?
   rm -f "$_pf"
   if [ "$_rc" != 0 ]; then rm -f "$_gf"; return 1; fi
-  grep -a '^+' "$_gf" | grep -avE '^\+\+\+ (b/|/dev/null)' | LC_ALL=C cut -c2- > "$_out"
+  LC_ALL=C grep -a '^>' "$_gf" | LC_ALL=C cut -c2- > "$_out"
   _grc=("${PIPESTATUS[@]}")
   rm -f "$_gf"
-  [ "${_grc[0]}" -le 1 ] && [ "${_grc[1]}" -le 1 ] && [ "${_grc[2]}" = 0 ]
+  [ "${_grc[0]}" -le 1 ] && [ "${_grc[1]}" = 0 ]
 }
 # _relpriv_parse <err-file> <map-name> [tmp-to-repo-map-name]
 # Adds "privacy: passed over <n> hit(s) in <path>" lines to <map-name>; writes any other stderr line to stdout.
@@ -96,11 +98,12 @@ relprivacy_report() { # [<last tag>]
   _relpriv_say RELPRIV_VEND_FILES ""
   [ -z "${1:-}" ] || _relpriv_say RELPRIV_VEND_COMMITS " in commits since $1"
 }
-# relprivcommit <commit> <the commit whose .gitattributes counts> <terms> <temporary folder>: checks a commit's message
-# and added lines, for relprivacy() and the push of a card to GitHub (cc_privacy_check(), lib/cardchecks.sh). 0 clean,
-# 1 something found, 2 the check failed. Adds its passed-over counts to RELPRIV_VEND_COMMITS.
+# relprivcommit <commit> <the commit whose .gitattributes counts> <terms> <temporary folder> [<check.sh's option for
+# vendored files>]: checks a commit's message and added lines, for relprivacy() and the push of a card to GitHub
+# (cc_privacy_check(), lib/cardchecks.sh). 0 clean, 1 something found, 2 the check failed. Adds its passed-over counts to
+# RELPRIV_VEND_COMMITS.
 relprivcommit() {
-  local _c=$1 _terms=$3 _td=$4 _cf=$4/cp _mf=$4/msg _verr=$4/verr _rc _rc1=0 _rc2=0 _i _off _p
+  local _vopt=${5:---vendored} _c=$1 _terms=$3 _td=$4 _cf=$4/cp _mf=$4/msg _verr=$4/verr _rc _rc1=0 _rc2=0 _i _off _p
   local _cpaths=() _cvend=() _cnonvend=() _vfiles=() _batch=()
   local -A _alias=()
   git show --name-only -z --format= --diff-merges=first-parent --no-renames "$_c" -- \
@@ -121,7 +124,7 @@ relprivcommit() {
     if [ "$_rc2" != 2 ] && [ "${#_vfiles[@]}" -gt 0 ]; then
       for ((_off = 0; _off < ${#_vfiles[@]}; _off += 200)); do
         _batch=("${_vfiles[@]:_off:200}")
-        "$HERE/privacy/check.sh" ${_terms:+--terms "$_terms"} --vendored "${_batch[@]}" > /dev/null 2> "$_verr"; _rc=$?
+        "$HERE/privacy/check.sh" ${_terms:+--terms "$_terms"} "$_vopt" "${_batch[@]}" > /dev/null 2> "$_verr"; _rc=$?
         if [ "$_rc" = 0 ] || [ "$_rc" = 1 ]; then
           _relpriv_parse "$_verr" RELPRIV_VEND_COMMITS _alias > /dev/null
           [ "$_rc" = 0 ] || [ "$_rc2" = 2 ] || _rc2=1
@@ -133,16 +136,34 @@ relprivcommit() {
   fi
   case "$_rc1:$_rc2" in 0:0) return 0 ;; [01]:[01]) return 1 ;; *) return 2 ;; esac
 }
-# relprivacy <sha> <last> <terms>: checks tracked files and commits since <last>, appending reasons to caller's why
+# relprivwhere, given what relprivcommit() was: names the files whose added lines hold what relprivcommit() found in the
+# commit, from the paths it left in the folder, or "its message".
+relprivwhere() {
+  local _p _all=() _wvend=() _wnonvend=() _at=()
+  mapfile -d '' -t _all < "$4/cp"
+  relvendored "$2" _wvend _wnonvend "${_all[@]}" 2>/dev/null || { echo "its files"; return; }
+  for _p in "${_wnonvend[@]}"; do
+    reladdedlines "$1" "$4/one" "$_p" && "$HERE/privacy/check.sh" ${3:+--terms "$3"} "$4/one" > /dev/null 2>&1 || _at+=("$_p")
+  done
+  for _p in "${_wvend[@]}"; do
+    reladdedlines "$1" "$4/one" "$_p" && "$HERE/privacy/check.sh" ${3:+--terms "$3"} "$5" "$4/one" > /dev/null 2>&1 || _at+=("$_p")
+  done
+  [ "${#_at[@]}" != 0 ] || _at=("its message")
+  _p=$(printf ', %s' "${_at[@]}"); echo "${_p:2}"
+}
+# relprivacy <sha> <last> <terms> [<base>]: checks tracked files and commits since <last>, appending reasons to caller's why
 # and allow-listed commits to caller's passed (reading caller's allow). Records passed-over counts in
-# RELPRIV_VEND_FILES and RELPRIV_VEND_COMMITS without ever printing matched text.
+# RELPRIV_VEND_FILES and RELPRIV_VEND_COMMITS without ever printing matched text. With <base>, a commit or tree, only the
+# files that <sha> adds or changes since then are checked, an empty <last> means each commit of <sha>, a commit's
+# reason names its files, and a private term in a vendored file is found too (quickprivacy(), lib/pushanyway.sh).
 relprivacy() {
-  local _sha=$1 _last=$2 _terms=$3 _td _lf _vout _verr _err _other _out _msg _rc _c _bad _hits=()
-  local _tracked=() _tvend=() _tnonvend=()
+  local _vopt=--vendored${4:+-emails} _sha=$1 _last=$2 _terms=$3 _base=${4:-} _td _lf _vout _verr _err _other _out _msg _rc _c _bad _hits=()
+  local _tracked=() _tvend=() _tnonvend=() _list=(ls-files -z)
+  [ -z "$_base" ] || _list=(diff --name-only -z --no-renames --diff-filter=d "$_base" "$_sha" --)
   RELPRIV_VEND_FILES=() RELPRIV_VEND_COMMITS=()
   _td=$(mktemp -d) || { why+=("the privacy check could not make a temporary folder"); return 0; }
   _lf=$_td/ls _vout=$_td/vout _verr=$_td/verr
-  if ! git ls-files -z > "$_lf"; then
+  if ! git "${_list[@]}" > "$_lf"; then
     why+=("the tracked files could not be listed for the privacy check")
     rm -rf "$_td"; return 0
   fi
@@ -152,13 +173,15 @@ relprivacy() {
     why+=("the privacy check could not read linguist-vendored attributes from ${_sha:0:12}: ${_err:0:300}")
     rm -rf "$_td"; return 0
   fi
+  # A name that starts with - gets ./ before it: check.sh reads - as its stdin, and --json as an option.
+  _tnonvend=("${_tnonvend[@]/#-/./-}") _tvend=("${_tvend[@]/#-/./-}")
   _bad=()
   if [ "${#_tnonvend[@]}" -gt 0 ]; then
     _out=$(printf '%s\0' "${_tnonvend[@]}" | xargs -0 "$HERE/privacy/check.sh" ${_terms:+--terms "$_terms"} 2>&1); _rc=$?
     [ "$_rc" = 0 ] || _bad+=("${_out:-privacy check exited $_rc}")
   fi
   if [ "${#_tvend[@]}" -gt 0 ]; then
-    printf '%s\0' "${_tvend[@]}" | xargs -0 "$HERE/privacy/check.sh" ${_terms:+--terms "$_terms"} --vendored > "$_vout" 2> "$_verr"; _rc=$?
+    printf '%s\0' "${_tvend[@]}" | xargs -0 "$HERE/privacy/check.sh" ${_terms:+--terms "$_terms"} "$_vopt" > "$_vout" 2> "$_verr"; _rc=$?
     _relpriv_parse "$_verr" RELPRIV_VEND_FILES > "$_td/other"
     _other=$(cat "$_td/other")
     if [ "$_rc" != 0 ]; then
@@ -171,18 +194,20 @@ relprivacy() {
     _msg=$(printf '%s\n' "${_bad[@]}" | awk 'NR <= 5 { s = (NR == 1 ? $0 : s ";" $0) } END { print s }')
     why+=("the privacy check finds something in the tracked files, or cannot read one: $_msg")
   fi
-  if [ -n "$_last" ]; then
+  if [ -n "$_last$_base" ]; then
+    git rev-list "$_sha" ${_last:+"^$_last"} > "$_td/revs" || why+=("the commits could not be listed for the privacy check")
     while read -r _c; do
-      relprivcommit "$_c" "$_sha" "$_terms" "$_td"; _rc=$?
+      relprivcommit "$_c" "$_sha" "$_terms" "$_td" "$_vopt"; _rc=$?
       case $_rc in
         0) ;;
         1)
-          if [[ " ${allow[*]} " == *" $_c "* ]]; then passed+=("$_c"); else _hits+=("${_c:0:12}"); fi ;;
+          if [[ " ${allow[*]} " == *" $_c "* ]]; then passed+=("$_c")
+          else _hits+=("${_c:0:12}${_base:+ ($(relprivwhere "$_c" "$_sha" "$_terms" "$_td" "$_vopt"))}"); fi ;;
         *)
           _hits+=("${_c:0:12} (the check failed)") ;;
       esac
-    done < <(git rev-list "$_last..$_sha")
-    [ "${#_hits[@]}" = 0 ] || why+=("the privacy check finds something in commits since $_last: ${_hits[*]} (run conveyor/privacy/check.sh on each to see where)")
+    done < "$_td/revs"
+    [ "${#_hits[@]}" = 0 ] || why+=("the privacy check finds something in commits${_last:+ since $_last}: ${_hits[*]} (run conveyor/privacy/check.sh on each to see where)")
   fi
   rm -rf "$_td"
 }

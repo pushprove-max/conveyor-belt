@@ -133,8 +133,8 @@ depsreason() { # <the folders, from depsmissing or depsblame>
 # commit the run did not test, so the push fails, saying so, and main is left as it is. One push at a time, the loop's or the Board's: they share the push worktree, so each holds $PUSHED.lock throughout.
 # While a release run is under way nothing is pushed (relhold(), below): the push fails with exit 3, saying so
 # (RELNOPUSH), with no push line, and the loop tries it again later. A caller that said it pushes before this runs
-# (pushnow(), fulltest() anyway: lib/fulltest.sh) took its share of the hold first (holdtake()) and names it in
-# RELKEPT: the push keeps that one, so a release run that began meanwhile waits for it rather than refusing it.
+# (pushnow(), lib/fulltest.sh; pushanyway(), lib/pushanyway.sh) took its share of the hold first (holdtake()) and names
+# it in RELKEPT: the push keeps that one, so a release run that began meanwhile waits for it rather than refusing it.
 RELNOPUSH="a release run is under way, so nothing is pushed until it ends"
 RELKEPT=''
 # Each push writes its output, as it comes, to a log of its own in $PUSHLOGS (plog; the newest PUSHLOG_KEEP are kept),
@@ -154,6 +154,16 @@ PUSHFULL=$PUSHLAST.full
 # The last push that push-stop ended (commands/push-stop.sh), {sha, time}, for pushturn() and the loop's push():
 # pushstopped() reads it, and pushturn() removes it as it starts the loop's next push.
 PUSHSTOP=$PUSHLAST.stopped
+# There while the last push that ended is not known to have failed in Conveyor's own push tests, for anywaycause()
+# (lib/pushanyway.sh). Each push writes it before it sends or tests anything, and only pushtests() removes it, once the
+# push line that names the failed test files is written. So a push that ends with no line of its own, for any cause, is
+# still seen as the last one. It holds the push's id (CONVEYOR_PUSH_JOB), or an empty line when the push before left one.
+PUSHOPEN=$PUSHLAST.open
+pushopen() {
+  local job=$CONVEYOR_PUSH_JOB
+  [ ! -e "$PUSHOPEN" ] || job=''
+  printf '%s\n' "$job" > "$PUSHOPEN" || { pwhy="the start of this push could not be written to $PUSHOPEN"; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
+}
 push() { # <card> <issue> [<commit>]
   local activepush=1
   local lk prlock='' rc hk=$RELKEPT plog logs pwhy='' pcheck='' pproc=$BASHPID pstart='' pushjob=''
@@ -221,7 +231,7 @@ push() { # <card> <issue> [<commit>]
   [ -z "$lk" ] || exec {lk}>&-; [ -n "$RELKEPT" ] || [ -z "$hk" ] || exec {hk}>&-; return $rc
 }
 # The record of the push that ended ($PUSHLAST), written by push() at its end, with the push record of this shell's
-# push cleared: {time, by (PUSHBY: loop; now for Push now; full for Push landed and Push anyway), card, issue, started (a push record of this push was
+# push cleared: {time, by (PUSHBY: loop; now for Push now; full for Push landed; anyway for Push anyway), card, issue, started (a push record of this push was
 # written: false when it never got as far as main's commit; why then says why, else null), sha, ok (the remote holds
 # that commit), main (main's commit then, else null), ahead (the commits of main the remote lacks then; health counts
 # them again from main, as a push by hand moves the remote: lib/views.sh), check (the failed check of a pre-push hook
@@ -275,22 +285,50 @@ pushrules() {
 # pushone()'s run before the push on <commit>, which is the one pushed then (at). When main dealt with a failed file while
 # the run looked for the landing that broke it (pushtests() exit 3), it runs again at once on that main. The files that
 # passed alone on the first commit stay with the push (beforemerge). A full test run's push (PUSHBY full) runs no test
-# file here, so it searches nothing and stays on the commit that run had.
+# file here, so it searches nothing and stays on the commit that run had. Push anyway runs no test file either, but its
+# two quick checks (pushquick(), lib/pushanyway.sh), and any other push gives way to it, after its record is written. A
+# push that runs no pre-push hook for the files Push anyway skipped (pushhookheld()) needs these two checks as well.
 pushtested() { # <card> <issue> <commit>
-  local m=$3 r
+  local m=$3 r quickwhy=''
   while :; do
     r=0
-    pushing "$m" worktree; pushtests "$1" "$2" "$m" "${before[@]}" || r=$?
+    pushing "$m" worktree
+    if [ "${PUSHBY:-}" = anyway ]; then
+      anywayconfirmed "$m" && pushquick "$m" && { pushskipfailed "$m" || { quickwhy='the failed test files of the last push could not be read'; false; }; } || r=1
+    elif pushanywayruns; then
+      rm -f "$PUSHING"; pwhy='Push anyway pushes what landed, so this push does not start'; echo "conveyor: $pwhy" >&2
+      return 1
+    else pushhookheld "$m"; [ -z "$nohook" ] || pushnohook "$m" || r=1; fi
+    [ $r = 0 ] || { echo "conveyor: $quickwhy; nothing pushed" >&2
+      record "$1" "$2" push fail "$(jq -cn --arg s "$m" --arg r "$quickwhy" --argjson g "$mark" '{sha: $s, reason: $r, sec: 0, kind: "transport"} + $g')"; return 1; }
+    pushtests "$1" "$2" "$m" "${before[@]}" || r=$?
     [ $r != 0 ] || { at=$m; return 0; }
     [ $r = 3 ] || return 1
     beforemerge+=$PUSHFLAKY m=$PUSHMOVED
     echo "conveyor: the push starts again on main at ${m:0:12}" >&2
   done
 }
+# pushone()'s end when mainsha() gave no commit. Its push line is written in a subshell, as record() exits when it cannot
+# write, which the same cause can bring: push() must still write the last push's result (pushlast()).
+pushunread() { # <card> <issue>
+  pwhy="main could not be read under the card records' lock"
+  echo "conveyor: $pwhy; nothing pushed" >&2
+  ( record "$1" "$2" push fail "$(jq -cn --arg r "$pwhy" --argjson g "$mark" '{sha: "", reason: $r, sec: 0, kind: "transport"} + $g')" ) \
+    || echo "conveyor: this failed push has no line in the card records" >&2
+}
+# The worktree git push runs in, made anew. Run it, and the worktree's removal, under pushshut(): quickaddr()
+# (lib/pushanyway.sh) reads the push address there while another push can run.
+pushwtnew() { # <worktree> <commit>
+  git worktree remove --force "$1" 2>/dev/null; rm -rf "$1"; git worktree prune
+  git worktree add -q --detach "$1" "$2"
+}
 pushone() { # <card> <issue> [<commit>]
-  local PUSHFLAKY='' beforemerge='' PUSHPASS='[]'
-  local wt=$CARDS/push sha out rc=0 a c n s before=() nb=() got=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim='' tmo
-  pushrules || return 1
+  local PUSHFLAKY='' beforemerge='' PUSHPASS='[]' PUSHSKIP='{"failed":[],"notRun":[]}' skipheld='' nohook='' hookheld=''
+  local mark='{}' wt=$CARDS/push sha out rc=0 a c n s before=() nb=() got=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim='' tmo stage=hook opts=()
+  # Push anyway starts no hook, which can run the tests, so it waits for no test slot either.
+  # mark: what each of its failed push lines adds (schema.py, stage).
+  [ "${PUSHBY:-}" != anyway ] || { stage=push; opts=(--no-verify); mark='{"stage":"anyway"}'; }
+  pushrules && pushopen || return 1
   to=$BRANCH; [ "$la" != pr ] || to=$LANDING
   pushfirst "$la" "$want"; case $? in 0) return 0 ;; 2) return 1 ;; esac
   # nb: what the pushed lines leave out: pushed() alone when it names a commit, else before (issue 3153).
@@ -298,9 +336,10 @@ pushone() { # <card> <issue> [<commit>]
   a=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) && before+=("$a") && [ ${#nb[@]} != 0 ] || nb=("${before[@]}")
   # Main as it is now, with its landed lines (mainsha()), runs the test files changed by its landings or failed in the last push first (pushtests()),
   # and that commit is pushed: one that lands meanwhile waits for the next push. A full run still owes batch checks.
-  at=${want:-refs/heads/$BRANCH}
+  # at, the commit pushed, comes from pushtested() alone: with main unread there is none, so nothing is pushed.
   sha=$want
-  if [ -n "$want" ] || sha=$(mainsha); then pushtested "$1" "$2" "$sha" || return 1; fi
+  [ -n "$want" ] || sha=$(mainsha) || { pushunread "$1" "$2"; return 1; }
+  pushtested "$1" "$2" "$sha" || return 1
   # A pre-push hook that failed naming test files that each pass alone (hookalone()) failed under load, not in the
   # code: the same commit is pushed again through the hook, once (rh), never with --no-verify, as a hook that exited at
   # its first failed test never ran its later checks. When it passes, the files go on the flaky-test record (ff, fl:
@@ -309,17 +348,20 @@ pushone() { # <card> <issue> [<commit>]
   # test slot are got, then hook for as long as git push runs, then pushed or ended as git push exits.
   # git push and its hook run under pushTimeout times the hook's load factor (pf, plim: LOADSCALE, lib/testrun.sh), read
   # once the test slot is held, not before a wait for it; plim comes back from the subshell in $wt.limit.
+  # skipheld: the test files that Push anyway skipped, which the hook is told to leave out (pushhookheld(), lib/pushanyway.sh).
+  # A hook that fails in no other file is not run again: the same commit is pushed without it.
   while :; do
   for try in 1 2; do
     rm -f "$wt.trace" "$wt.limit"
     # The push's output goes to its log (plog) as it comes, and is kept in out for its push line.
     rc=0; sha=$(git rev-parse "$at" 2>&1) && pushing "$sha" ready && out=$(exec 8>&-; {
-      git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt"; git worktree prune
-      pushenv e \
-        && git worktree add -q --detach "$wt" "$sha" && deps "$wt" && cd "$wt" \
-        && slot_pool && { [ -n "$SLOT_HOME" ] || { slot_first && slot_mine; }; } && { pf=$(loadfactor); plim=$(awk -v n="$PUSH_TIMEOUT" -v f="$pf" "$LOADSCALE") || plim=$PUSH_TIMEOUT; echo "$plim" > "$wt.limit"; } \
-        && pushshut pushing "$sha" hook && {
-          env "${e[@]}" CONVEYOR_LOAD_FACTOR="$pf" GIT_TRACE2_EVENT="$wt.trace" timeout --kill-after=30 "$plim" git push "$REMOTE" "$sha:refs/heads/$to"
+      pushenv e && { [ -z "$skipheld" ] || { printf '%s\n' "$skipheld" > "$wt.held" && e+=("CONVEYOR_SUITE_CACHED=$wt.held"); }; } \
+        && pushshut pushwtnew "$wt" "$sha" && deps "$wt" && cd "$wt" \
+        && { [ "$stage" = push ] || { slot_pool && { [ -n "$SLOT_HOME" ] || { slot_first && slot_mine; }; }; }; } && { pf=$(loadfactor); plim=$(awk -v n="$PUSH_TIMEOUT" -v f="$pf" "$LOADSCALE") || plim=$PUSH_TIMEOUT; echo "$plim" > "$wt.limit"; } \
+        && pushshut pushing "$sha" "$stage" && {
+          # Stage push runs no hook: the privacy scan stands in for it, and holds for one address (addrsame(), lib/pushanyway.sh).
+          { [ "$stage" != push ] || addrsame "$wt"; } \
+            && env "${e[@]}" CONVEYOR_LOAD_FACTOR="$pf" GIT_TRACE2_EVENT="$wt.trace" timeout --kill-after=30 "$plim" git push "${opts[@]}" "$REMOTE" "$sha:refs/heads/$to"
           a=$?; pushing "$sha" "$([ $a = 0 ] && echo pushed || echo ended)"; exit $a; }
     } 2>&1 < /dev/null | tee -a "${plog:-/dev/null}"; exit "${PIPESTATUS[0]}") && { [ "$la" = pr ] || echo "$sha $REMOTE $BRANCH" > "$PUSHED"; } || rc=$?
     # The remote refused the push (git's "[rejected]": its main holds a commit this one lacks): main takes the
@@ -328,17 +370,20 @@ pushone() { # <card> <issue> [<commit>]
     # With Land as pr, origin's default branch is not pushed to, so there is nothing of it to merge. The hook's run
     # again (rh) merges nothing either: its files ran alone on this commit, not on the merge, so the next push makes it.
     [ $rc != 0 ] && [ $try = 1 ] && [ "$la" != pr ] && [ -z "$rh" ] && grep -qF '[rejected]' <<<"$out"; a=$?
-    [ $a != 0 ] || [ -z "$want" ] || { out+=$'\n'"$REMOTE/$BRANCH holds a commit ${sha:0:12} lacks: a merge with it is a commit the full test run did not test, so nothing is pushed"; a=1; }
+    # Push anyway runs no test, so it may push that merge: pushtested() looks at it as at any commit it pushes.
+    [ $a != 0 ] || [ -z "$want" ] || [ "${PUSHBY:-}" = anyway ] || { out+=$'\n'"$REMOTE/$BRANCH holds a commit ${sha:0:12} lacks: a merge with it is a commit the full test run did not test, so nothing is pushed"; a=1; }
     [ $a != 0 ] || m=$(theirs "$sha" "$wt") || { out+=$'\n'"the remote's commits were not merged into main: ${m:0:600}"; a=1; }
-    git worktree remove --force "$wt" 2>/dev/null; plim=$(cat "$wt.limit" 2>/dev/null) || plim=''; rm -f "$wt.limit"
+    pushshut git worktree remove --force "$wt" 2>/dev/null; plim=$(cat "$wt.limit" 2>/dev/null) || plim=''; rm -f "$wt.limit" "$wt.held"
     [ $a = 0 ] || break
     # Main is the merge with the remote's commits now (remerge()): a tree the run before the push has not run on, so it
     # runs there (pushtests()) before the merge is pushed, and a file that fails on it holds the push as on main's commit.
-    at=refs/heads/$BRANCH
     beforemerge+=$PUSHFLAKY
-    if m=$(mainsha); then pushtested "$1" "$2" "$m" || return 1; fi
+    m=$(mainsha) || { pushunread "$1" "$2"; return 1; }
+    pushtested "$1" "$2" "$m" || return 1
   done
-  [ $rc != 0 ] && [ -z "$rh" ] && [ $rc != 124 ] && [ $rc != 137 ] && hookfailed "$wt.trace" || break
+  [ $rc != 0 ] && [ $rc != 124 ] && [ $rc != 137 ] && hookfailed "$wt.trace" || break
+  if pushheldonly "$sha" "$out"; then hookheld=1; pushtested "$1" "$2" "$sha" || return 1; continue; fi
+  [ -z "$rh" ] || break
   pushing "$sha" tests; m=$(hookalone "$sha" "$out") || { [ -z "$m" ] || out+=$'\n'"conveyor: $m"; break; }
   mapfile -t ff <<<"$m"; ho=$out; rh=1; at=$sha; echo "conveyor: the files the pre-push hook named passed alone; the hook runs again, once" >&2
   done
@@ -352,9 +397,9 @@ pushone() { # <card> <issue> [<commit>]
   [ $rc = 0 ] || { pushshut pushclosing true; pushkind $rc "$wt.trace" "$out"
     [ $a != check ] || pcheck=$(hookcheck "$wt.trace" "$out"); rm -f "$wt.trace"
     m=''; [ "$a" != check ] || m=$(failat "$wt" "$sha" <<<"$out" | sed 's/^/conveyor: a test of the hook failed at /')
-    record "$1" "$2" push fail "$(jq -cn --arg s "$([[ $sha =~ ^[0-9a-f]{40,64}$ ]] && echo "$sha")" --argjson t "$took" --arg k "$a" --arg c "$pcheck" --arg l "${plog:-}" --argjson tmo "$tmo" \
+    record "$1" "$2" push fail "$(jq -cn --arg s "$([[ $sha =~ ^[0-9a-f]{40,64}$ ]] && echo "$sha")" --argjson t "$took" --arg k "$a" --arg c "$pcheck" --arg l "${plog:-}" --argjson tmo "$tmo" --argjson g "$mark" \
     --arg x "$([ $a != check ] || hookexcerpt "$out")" --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
-      + (if $tmo then {timedOut: true} else {} end) + (if $k == "check" then {check: $c[0:100]} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
+      + $g + (if $tmo then {timedOut: true} else {} end) + (if $k == "check" then {check: $c[0:100]} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
   rm -f "$wt.trace"
   rm -f "$PUSHED.tested.failed" || echo "conveyor: cannot clear failed push results after pushing $sha" >&2
   # The run before the push and the hook can both find flaky files.
@@ -366,6 +411,13 @@ pushone() { # <card> <issue> [<commit>]
     fl=$(jq -cs '{files: (map(.files[]) | unique), issues: (map(.issues[]) | unique)}' <<< "$beforemerge$PUSHFLAKY$fl")
     fl=",\"flaky\":$fl"
   fi
+  if [ "${PUSHBY:-}" = anyway ]; then
+    pushskipsave "$sha" || echo "conveyor: $sha is pushed, but the test files it skipped could not be written to $PUSHED.skipped: $PUSHSKIP" >&2
+    fl+=",\"testsSkipped\":\"$ANYWAYWHO\""
+  else
+    # A file that Push anyway skipped and a landing changed has passed now, so no later push owes it a run.
+    pushskippass "$sha" "$(jq -c 'map({(.): "ok"}) | add // {}' <<<"$PUSHPASS")" push || echo "conveyor: the passes of ${sha:0:12} could not be written to $PUSHED.skipped" >&2
+  fi
   mapfile -t got < <(pushcards "$sha" "${nb[@]}")
   # With Land as pr: LANDING is read where the pull request is opened from (landingat(): git push can exit 0 and leave it
   # elsewhere), then the pull request is opened or updated. When either fails, the push line says why, and the push is owed
@@ -374,7 +426,7 @@ pushone() { # <card> <issue> [<commit>]
     # Git runs the project's tests inside push. Serialize only the PR and card writes
     # with mergeone(), which asks the forge to merge exactly the head it read.
     exec {prlock}>>"$LANDPR.lock" && flock "$prlock" || { echo "conveyor: cannot lock the landing pull request after pushing $sha" >&2; return 1; }
-    { m=$(landingat "$sha") && { m=$(landpr "${got[@]}") || { m="the commit is on $REMOTE/$LANDING, but $m"; false; }; }; } || { record "$1" "$2" push fail "$(jq -cn --arg s "$sha" --argjson t "$took" --arg r "$m" --arg l "${plog:-}" '{sha:$s,reason:$r,sec:$t,kind:"transport"} + (if $l == "" then {} else {log: $l} end)')"; return 1; }
+    { m=$(landingat "$sha") && { m=$(landpr "${got[@]}") || { m="the commit is on $REMOTE/$LANDING, but $m"; false; }; }; } || { record "$1" "$2" push fail "$(jq -cn --arg s "$sha" --argjson t "$took" --arg r "$m" --arg l "${plog:-}" --argjson g "$mark" '{sha:$s,reason:$r,sec:$t,kind:"transport"} + $g + (if $l == "" then {} else {log: $l} end)')"; return 1; }
     echo "$sha $REMOTE $LANDING" > "$PUSHED"
     for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\",\"pr\":$m$fl}"; [ "$n" = 0 ] || dwkept "$c" "$n" "$s"; done
   else
@@ -437,6 +489,7 @@ pushclosed() { # <card issue sha>...
   done
 }
 . "$HERE/lib/pushrun.sh" || exit 1 # the run before a push (pushtests()) and a failed hook's files run alone (hookalone())
+. "$HERE/lib/pushanyway.sh" || exit 1 # Push anyway (pushanyway()) and the test files it skipped (pushskips())
 # pushenv <array name>: the pack's push.env as NAME=value items for `env "${<array>[@]}"`, which the push, its hook
 # and each fetch and push check made as the push is made run under (pushone(), theirs(), prfetch(), landingat(),
 # pushgaterun() in lib/contract.sh), with core.fsmonitor=false after its own pairs (nofsmonitor(),
@@ -644,7 +697,7 @@ prtext() { # <text>
 # in it, in landing order (the cards whose pushed line names it, and those still on LANDING of another one closed
 # unmerged, then those this push carries), each with its
 # issue reference (a card of no issue has none), title, card id, Done-when check with its D<n> lines (doneLines, each with
-# its state), fix rounds and the tests it ran (each file, with the cases it selected of it; "skipped by the owner" when its Test step ended on skip-tests land); in its
+# its state), fix rounds, who pushed it with Push anyway ("Tests skipped by the owner" or "by the Foreman") and the tests it ran (each file, with the cases it selected of it; "skipped by the owner" when its Test step ended on skip-tests land); in its
 # title, D<n> lines and unmet items a closing word's issue is named without its # (DWNOCLOSE, lib/dwopen.sh), so the merge closes only the Closes lines' issues. Prints the
 # pull request's number, or why it failed. $LANDPR then names it, with its link, for the Board's Merge (prstate()).
 landpr() { # <"card issue sha" of each card this push carries>...
@@ -680,7 +733,7 @@ landpr() { # <"card issue sha" of each card this push carries>...
     keymap=$(printf '%s\n' "${entries[@]}" | jq -cRs 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: {ref: .[1], close: .[2]}}) | from_entries') \
       || { echo "the pull request's body could not be made from the card records"; return 1; }
   fi
-  text=$(jq -rs --argjson n "$n" --arg b "$BRANCH" --argjson car "$car" --argjson forge "$forge" --argjson km "$keymap" "$DWNOCLOSE"'. as $all | $ARGS.positional as $new
+  text=$(jq -rs --argjson n "$n" --arg b "$BRANCH" --argjson car "$car" --argjson forge "$forge" --argjson km "$keymap" --arg skip "$([ "${PUSHBY:-}" != anyway ] || echo "$ANYWAYWHO")" "$DWNOCLOSE"'. as $all | $ARGS.positional as $new
     | (map(select(.step == "pushed" and $n != 0 and .pr == $n) | .card) + $car + $new) as $in
     | reduce (.[] | select(.step == "landed" and (.card | IN($in[])))) as $l ([]; if any(.[]; .card == $l.card) then . else . + [$l] end)
     | "Conveyor: \(length) card\(if length == 1 then "" else "s" end) landed on \($b)",
@@ -701,6 +754,8 @@ landpr() { # <"card issue sha" of each card this push carries>...
           ($dl.doneLines // [] | .[] | strings | "  - \(.[0:300] | noclose)"),
           ($d.failed // [] | .[] | "  - not met: \(.[0:300] | noclose)"),
           "- Fix rounds: \([$c[] | select(.step == "fix")] | length)",
+          (([$c[] | select(.step == "pushed") | .testsSkipped // empty] | last) // (if $skip != "" and IN($l.card; $new[]) then $skip else empty end)
+            | "- Before the push: Tests skipped by the \(.)"),
           (if $x.result == "skipped" and $x.skipped == "owner" then "- Tests: skipped by the owner"
            else (if ($l.reason // "" | startswith("Tests: landed with ")) then "- \($l.reason | noclose)"
                  elif $x == null then "- Tests: none ran"
@@ -1131,7 +1186,7 @@ idleone() {
 # started, when the push began (pstart; else now), which a new stage leaves as it was, and base, the commits the remote
 # held when it began (pushone()'s before), so its cards are known after $PUSHED moves and before their pushed lines: tests,
 # the test files run before the push (pushtests()); retry, the files that failed there or in the hook (hookalone()) run
-# again; ready, the push worktree, its dependencies and a test slot being got; hook, git push and its pre-push hook running; ended, git push
+# again; ready, the push worktree, its dependencies and a test slot being got; hook, git push and its pre-push hook running; push, git push running with no hook (Push anyway, pushhookheld()); ended, git push
 # failed and the push goes on to its end or to a next try; pushed, the remote holds the commit and the push ends.
 # Before tests, worktree, choosing and checking name the preparation steps (pushupdate()).
 # For push-stop (commands/push-stop.sh), push() adds its card and issue, by, procStarted (when pproc started, as ps says
@@ -1158,6 +1213,13 @@ hookfailed() { # <trace2 event file>
   local c
   c=$(hookcode "$1") && [ -n "$c" ]
 }
+# Whether the push's pre-push hook runs now, by the same events: git push sends nothing before it has read the hook's exit.
+hookruns() { # <trace2 event file>
+  jq -Rne 'first(inputs | fromjson? | objects | .sid | strings) as $s
+    | reduce (inputs | fromjson? | objects | select(.sid == $s)) as $e ([];
+        if $e.event == "child_start" and $e.child_class == "hook" and ($e.hook_name // ($e.argv[0] | tostring | split("/") | last)) == "pre-push" then . + [$e.child_id]
+        elif $e.event == "child_exit" then . - [$e.child_id] else . end) | . != []' "$1" > /dev/null 2>&1
+}
 # The push line displays only the first failure. Older lines have only that name, cut at 100 for files.
 PUSHMATCH='def pushmatch($p):
   ($p.failedChecks // [$p.check | strings]) as $keys
@@ -1166,15 +1228,16 @@ PUSHMATCH='def pushmatch($p):
     or any(.cases[]?; (.file | strings | if $p.failedChecks then . else .[0:100] end) | IN($keys[]));'
 # The last push failed its check (kind check) on the commit main is at now: the loop does not push again until main
 # moves (a fix lands), for the check fails the same way on the same commit. A failure of the run before the push
-# (pushtests()) holds it while the push check is on (pushcheck()) or a landing still owes deferred checks. One of
+# (pushtests()) holds it while the push check is on (pushcheck()), a file of Push anyway is due (pushskipdue(),
+# lib/pushanyway.sh) or a landing still owes deferred checks. One of
 # every test file (PUSHALL) holds it only while that run is still the one that runs (pushall()): once the owner picks
 # changed and failed files, those run. Bug: that failure held the commit, so the run the owner picked never started.
 # On a later tip, while the failed commit is unpushed, a fix card for a failed file or check that is on the belt holds
 # the push too, and heldfix names it. Bug: an unrelated landing had the push run again beside that card (issue 4793).
 checkheld() { # [batchcheck: a later tip waits for each open fix, one not picked yet or blocked too]
-  local tip on=true all=true
+  local tip on=true all=true due
   tip=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
-  pushcheck || on=false
+  pushcheck || { due=$(pushskipdue "$tip") || return 2; [ -n "$due" ] || on=false; }
   pushall || all=false
   local held disabled='' cards c
   pushbatch || disabled=$PUSHBATCHFAIL

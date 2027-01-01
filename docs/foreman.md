@@ -151,7 +151,7 @@ review block, it retries once and shows the **Done without asking** line, even w
 It records `review-retry` as the standing rule in `turns.jsonl` before it sends the retry.
 It can also stop a slow push under `push-stop`, with the reason in its own words, and shows the **Done without asking**
 line. While `push-stop` is off, or when the reason names anything that `auto.reserved` holds, only you can
-stop a push.
+stop a push. It can also use [Push anyway](#standing-yes).
 For other retries, decisions, shut, hold or release, check the project, machine and arguments in the question.
 Select **Approve** to allow that action once. Typing the word does not approve it.
 You can also type `hold <project> <issue number>` as your whole message. That order can only set a hold.
@@ -665,8 +665,8 @@ seconds again:
   wake gives the time, the stage, the test files that run, the failed files and the commits that wait. For each failed
   file, it names each later commit on main that changes the file or a file linked to it, or that comes from its fix
   card. It also names each fix card that is still open. The wake comes again each time the same push has run that long
-  again. The Foreman finds the cause and fixes or files it. It stops the push only as [`push-stop`](#standing-yes)
-  says, and tells you in one line.
+  again. The Foreman finds the cause and fixes or files it. It stops the push, or pushes with no tests, only as
+  [Standing yes](#standing-yes) says, and tells you in one line.
 - Landed work waits while pushes fail: the oldest landed commit that is not pushed has waited for the minutes in
   `tunables.pushWaitMin`, and at least two pushes failed or were stopped since it landed. The wake names those pushes
   and why each one failed. It comes again each time that many minutes pass. There is no such wake while the
@@ -1606,6 +1606,12 @@ kinds, and **Autopilot** in Needs You shows all but `push-stop`. The pack keeps 
   on in every project until you turn it off. While it is off, the Foreman cannot stop a push: it gives you
   the reason, and you run `conveyor.sh push-stop` or turn the kind on. A stop whose reason names
   anything that `auto.reserved` holds goes to you too, even while the kind is on. The next push runs all its tests.
+
+The Foreman can also push what landed with no tests (`conveyor.sh push-anyway`) in two cases only: the failure is in a
+test and the changed product code is right, or the test run cannot end. It must give a reason, and it tells you in one
+line. Conveyor refuses it unless the last push failed in Conveyor's own push tests and its result names a failed test
+file. A pre-push hook that failed, stalled or timed out does not count, and nor does a Push anyway that failed. When the last push ended with no result in the card records, Conveyor refuses it too. It looks again when the push that runs has ended, as that push can fail in its hook meanwhile. To end a push that runs, or the full test run of
+**Push landed**, it also needs `push-stop` on. In each other case, you press **Push anyway** yourself.
 
 Some steps always go to you, whatever kinds are on: new engine behavior that you did not ask for, a design choice, a
 release that you did not ask for, and anything that `auto.reserved` holds.

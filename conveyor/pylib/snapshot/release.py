@@ -131,7 +131,7 @@ def fulldead(f):
         m = {}
     pid = f" ({enc(m['pid'])})" if m.get("pid") else ""
     since = f"its running marker of {m['since']}" if m.get("since") else "an empty running marker"
-    return {"time": todate(t), "kind": "run", "push": m.get("how") in ("push", "anyway"), "sha": m.get("sha"), "state": "error",
+    return {"time": todate(t), "kind": "run", "push": m.get("how") == "push", "sha": m.get("sha"), "state": "error",
             "reason": f"the run ended without a result: its process{pid} is gone, and it left {since}", "exit": None, "cases": [],
             "pushed": None}
 

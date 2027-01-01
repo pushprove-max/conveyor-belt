@@ -2373,8 +2373,9 @@ It closes the card if each test file passed in that run or has a kept pass valid
 If the last open fix card lands, the loop pushes at once, even if the batch is not due.
 The Health panel and Needs you name the main-fix card as they do for a "Push
 blocked" card. When a run of every file failed and you then set `pushbatchtests` to `linked`, the next push runs the
-files that `linked` selects on the same commit. Push landed and Push anyway skip the file run. With batching on or deferred
-checks due, both still run the batch checks on the commit the full suite tested. The file run
+files that `linked` selects on the same commit. Push landed skips the file run. With batching on or deferred
+checks due, it still runs the batch checks on the commit the full suite tested. Push anyway runs no test file and no
+batch check ([`push-anyway`](commands.md)). The file run
 needs `test.fileCommand`, or a `test.list` form that can give the test command one file. Without them, the push goes
 on without the run. With `push.check` off, or the Rules tab's **Test before a push** Off, the push goes on without
 the run too ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). These two do not apply while the
@@ -2455,6 +2456,7 @@ open flaky issue for those files. It files one new `flaky-test` issue for the re
 the control record holds when the Foreman reads it. After `conveyor.sh control release`, the issue is not held.
 `conveyor.sh foreman status` reads the hold the same way. When a file fails alone too, the push stays blocked as a `check` failure. The push also stays
 blocked when the hook prints `FAILED <name>` for a check that is not one of those files, or names no test file.
+Files that [`push-anyway`](commands.md) skipped do not run alone and do not block the push.
 
 When a file's last issue is closed, Conveyor leaves it closed. The new issue lists the file with the line
 "Flaky again since its fix #N." Use that link to read the previous fix.

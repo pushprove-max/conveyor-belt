@@ -167,6 +167,7 @@
     'whole-dismiss': ['Dismissing', 'Dismissed'],
     'ask-push': ['Asking', 'Asked'],
     'push-now': ['Pushing', 'Started'],
+    'push-anyway': ['Pushing', 'Started'],
     'merge-pr': ['Merging', 'Started'],
     standing: ['Saving', 'Saved'],
     part: ['Saving', 'Saved'],
@@ -193,7 +194,6 @@
       if (a.includes('--fresh')) return VERBS['retry-fresh'];
       if (a.includes('--land')) return VERBS['retry-land'];
     }
-    if (action === 'full-test') return a.includes('anyway') ? ['Pushing', 'Started'] : ['Starting', 'Started'];
     if (action === 'depends') return a.includes('add') ? ['Adding', 'Added'] : ['Removing', 'Removed'];
     if (action === 'test-settings' && a.includes('record-times')) return ['Recording', 'Recorded'];
     if (action === 'release-run') {

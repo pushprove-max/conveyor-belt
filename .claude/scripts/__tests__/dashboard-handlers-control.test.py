@@ -741,6 +741,19 @@ class WholeDismissControl(unittest.TestCase):
         self.assertIn("whole dismiss --by 'Board user owner' 3801", script)
 
 
+class PushAnywayControl(unittest.TestCase):
+    # Bugs it catches: the Board's Push anyway was refused or named nobody, the old one of a red suite still pushed, or a
+    # press did not say which commit it showed, so a card that landed after it was pushed with no test.
+    def test_push_anyway_control_validation_and_script(self):
+        sha = 'ab' * 20
+        self.assertTrue(h.ds.control_ok({'action': 'push-anyway', 'args': [sha], 'repo': 'sample'}))
+        for action, args in (('push-anyway', []), ('push-anyway', ['--by']), ('push-anyway', [sha, sha]), ('push-anyway', [sha[:12]]),
+                             ('full-test', ['anyway', '0123456789ab'])):
+            self.assertFalse(h.ds.control_ok({'action': action, 'args': args, 'repo': 'sample'}), (action, args))
+        script = h.ds.control_script('push-anyway', [sha], '/srv/main', '2026-12-20', record='/srv/rec', user='owner')
+        self.assertRegex(script, rf"conveyor\.sh push-anyway --at {sha} --by 'Board user owner'$")
+
+
 class DiffEndpoint(unittest.TestCase):
     CARD = 'c20261220T120000-sample-42'
 

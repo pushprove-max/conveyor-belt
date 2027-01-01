@@ -136,23 +136,32 @@ const FIXES = [
     foremanDone: (d) => answeredOf(d),
     foremanHas: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => foremanOwned(x, g)); },
     pushes: (d) => { const g = givenOf(d); return (d.cards?.blocked || []).filter((x) => x.push && !foremanOwned(x, g)); },
+    // A push (or the full suite of Push landed) that runs, while Push anyway can stop it, and one that failed and waits
+    // for nothing of the owner: ask is what the second press of Push anyway does, at the commit it pushes.
+    pushRuns: (d) => (d.cards?.pushRuns || []).map((x) => {
+      const runs = x.pushing || x.fullTest?.running?.how === 'push';
+      return { ...x, ...globalThis.DASH_PUSH_ANYWAY.offer(x),
+        title: `Push of ${x.landed} landed ${x.landed === 1 ? 'commit' : 'commits'} ${runs ? 'in progress' : 'failed'}`,
+        reason: runs ? 'Push anyway stops this push and its tests, then pushes what landed with no tests.' : 'Push anyway pushes what landed now, with no tests.' };
+    }).filter((x) => x.ask),
     asks: asksOf };
-  const deckKinds = (d) => [{ kind: 'foremanAsks', title: 'Questions from the Foreman' }, ...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'foremanDone', title: 'Answered' }, { kind: 'foremanHas', title: 'Foreman has it' }];
-  // The groups that do not count: nothing in them waits for the owner.
-  const QUIET = ['foremanDone', 'foremanHas'];
+  const deckKinds = (d) => [{ kind: 'foremanAsks', title: 'Questions from the Foreman' }, ...kindsOf(d), { kind: 'pushes', title: 'Push failures' }, { kind: 'pushRuns', title: 'Pushes not finished' }, { kind: 'foremanDone', title: 'Answered' }, { kind: 'foremanHas', title: 'Foreman has it' }];
+  // The groups that wait for nothing of the owner: shown, and in no count. A count does not read them, as /terminal counts
+  // without parts/push-anyway.js.
+  const UNCOUNTED = ['foremanDone', 'foremanHas', 'pushRuns'];
   // The ledger's row of a question shown with its card is the same question: it is not listed again as an open decision.
   const decisionsOf = (d) => {
     const shown = new Set(OWN.foremanAsks(d).map((c) => `${c.repo}\nblocked-${c.card}`));
     return (d.decisions || []).filter((x) => !shown.has(`${x.repo}\n${x.id}`));
   };
-  const itemsOf = (d) => Object.fromEntries([...deckKinds(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
+  const itemsOf = (d, skip = []) => Object.fromEntries([...deckKinds(d).filter(({ kind }) => !skip.includes(kind)).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
     : (Array.isArray(d.entries?.[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', decisionsOf(d)]]);
   const openedOf = (d) => (d.cards && Array.isArray(d.cards.opened) ? d.cards.opened.filter((x) => x && Number.isInteger(x.issue) && x.issue > 0 && typeof x.repo === 'string') : []);
   const openedRepos = (d) => Array.from(new Set(openedOf(d).map((x) => x.repo)));
-  // Each group's count ({kind: n, decisions, opened}); the cards the Foreman has and the answered ones are in none.
+  // Each group's count ({kind: n, decisions, opened}), but those of UNCOUNTED.
   const countsOf = (d) => {
     const g = givenOf(d);
-    return { ...Object.fromEntries(Object.entries(itemsOf(d)).filter(([k]) => !QUIET.includes(k)).map(([k, xs]) => [k, Array.isArray(xs) ? xs.filter((x) => !pushSince(x, g)).length : 0])), opened: openedRepos(d).length };
+    return { ...Object.fromEntries(Object.entries(itemsOf(d, UNCOUNTED)).map(([k, xs]) => [k, Array.isArray(xs) ? xs.filter((x) => !pushSince(x, g)).length : 0])), opened: openedRepos(d).length };
   };
   const sumOf = (counts) => Object.values(counts).reduce((n, size) => n + size, 0);
   // The projects with held issues a collaborator or someone outside opened: one item a project.
@@ -179,10 +188,13 @@ const FIXES = [
     }
     return files.map(name => [name, last.get(name) || 'No failure line in the log excerpt']);
   }
+  // The actions of a failed push's row: [id, name, key, args], and what the second press of Push anyway does.
   function pushActions(c) {
-    if (c.fix?.state !== 'blocked') return [['push-now', 'Push now', 'n', []]];
+    // With no landed commit known (an older engine's row), there is none to confirm.
+    const anyway = c.landedAt ? [['push-anyway', 'Push anyway', 'w', [c.landedAt], globalThis.DASH_PUSH_ANYWAY.ask(c.landed, c.failedChecks, c.timedOut !== true)]] : [];
+    if (c.fix?.state !== 'blocked') return [['push-now', 'Push now', 'n', []], ...anyway];
     return [['retry', 'Retry the fix', 'r', [c.fix.card]], ['retry-fresh', 'Start the fix over', 'f', [c.fix.card]],
-      ['ask-push', 'Ask the Foreman', 'a', [c.fix.card]]];
+      ['ask-push', 'Ask the Foreman', 'a', [c.fix.card]], ...anyway];
   }
   function poolAlertRow(alert, ctx, isAdmin) {
     const h = ctx.h;

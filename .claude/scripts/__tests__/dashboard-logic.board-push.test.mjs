@@ -7,7 +7,7 @@ import vm from 'node:vm';
 
 const src = readFileSync(new URL('../../dashboard/parts/board-push.js', import.meta.url), 'utf8');
 const parts = {};
-// parse: app.js's (DASH_APP.parse and ctx.parse: a time as ms, null for none), which newestRun and runHolds order by.
+// parse: app.js's (DASH_APP.parse and ctx.parse: a time as ms, null for none), which newestRun orders by.
 const parse = (t) => { const v = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(v) ? null : v; };
 const dash = {
   core: (init) => init({ bind: () => {} }),
@@ -108,6 +108,9 @@ test('lastHead: a cut run says it was cut short, with how many cases ran', () =>
   const got = lastHead({ kind: 'run', state: 'cut', reason }, 'abc1234def', [], '');
   assert.equal(got, `Cut short on abc1234def: ${reason}, and Conveyor pushed nothing`);
   assert.equal(lastHead({ kind: 'run', state: 'error', reason: 'no worktree' }, 'abc1234def', [], ''), 'Did not run on abc1234def: no worktree');
+  // Bug it catches: a red run that pushed, as only files that Push anyway skipped failed, was said to have pushed nothing.
+  assert.equal(lastHead({ kind: 'run', state: 'failed', push: true, pushed: { ok: true } }, 'abc1234def', [{ case: 'a' }], 'pushed abc1234def'),
+    'Failed on abc1234def: 1 case failed, each flaky or in a test file that Push anyway skipped; pushed abc1234def');
 });
 
 // Bug it catches: a full test record saved by an older engine, its flaky case passed when the failed cases ran again
@@ -233,6 +236,11 @@ test('pushResult: a stopped push is stopped, not failed, unless the remote holds
 
 // issues: panels/board.js's, which the parts read.
 const list = (l) => (Array.isArray(l) ? l : []);
+// parts/push-anyway.js, and the commits of n landings that wait, oldest first.
+const anywayCtx = {};
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/push-anyway.js', import.meta.url), 'utf8'), anywayCtx);
+const pushAnyway = anywayCtx.DASH_PUSH_ANYWAY;
+const waits = (n) => (n === undefined ? n : Array.from({ length: n }, (_, i) => ({ sha: `landed${i}`, since: at(8) })));
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-reasons.js', import.meta.url), 'utf8'), ctx.window);
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-filters.js', import.meta.url), 'utf8'), ctx);
 function statusParts(S) {
@@ -275,7 +283,7 @@ test('tilesOf: a hold or a release on the Board moves its issue between the coun
 // (self-heals entry h938c6fed2b5e). Bug it catches too (E6): matching the run's commit to a landing's hid Push anyway
 // beside a red run on a merge made on top of a waiting landing, which fullowed accepts, as the landing is in the merge's history.
 test('runHolds: a red run can hold a waiting landing unless each one landed after the run started', () => {
-  const { runHolds } = parts['board-push']({ S: { ctx: { parse } }, num, issues: list });
+  const { runHolds } = pushAnyway;
   const red = { kind: 'run', state: 'failed', sha: 'merge', started: at(9), time: at(11) };
   assert.equal(runHolds(red, [{ sha: 'bbb', since: at(10) }]), false, 'a landing while the suite ran is not in its commit');
   assert.equal(runHolds(red, [{ sha: 'bbb', since: at(12) }]), false, 'a landing after the run ended is not in its commit');
@@ -288,22 +296,80 @@ test('runHolds: a red run can hold a waiting landing unless each one landed afte
 });
 
 // Bug it catches (#3062 follow-up F10): Push anyway eligibility lived only inside anywayButton() and was checked only
-// through a jsdom render. A failed action run with a 12-hex id is eligible when waiting landings can be in its commit,
-// a full test command is configured and no run is under way; nothing landed, unknown unpushed, a running suite, no
-// command, a bad id or another run state/kind refuses it.
+// through a jsdom render. A failed action run is eligible when waiting landings can be in its commit, a full test
+// command is configured; nothing landed, unknown unpushed, no command or another run state/kind refuses it.
+// Bug it catches (E30): it was gone from each view once Run full test suite started after Push landed failed.
 test('canAnyway: Push anyway eligibility on plain data', () => {
-  const { canAnyway } = parts['board-push']({ S: { ctx: { parse } }, num, issues: list });
+  const { canAnyway } = pushAnyway;
   const last = act({ id: '0123456789ab' }), land = [{ sha: 'aaa', since: at(8) }];
   const base = { command: true, running: null };
   assert.equal(canAnyway(last, base, land), true, 'eligible failed action run with waiting landings');
   assert.equal(canAnyway(last, base, []), false, 'no Push anyway with nothing landed to push');
   assert.equal(canAnyway(last, base, null), false, 'no Push anyway when unpushed is unknown');
-  assert.equal(canAnyway(last, { ...base, running: { sha: 'bbb' } }, land), false, 'no Push anyway while a run is under way');
+  assert.equal(canAnyway(last, { ...base, running: { sha: 'bbb' } }, land), true, 'a run under way takes no failed push away');
+  assert.equal(canAnyway({ ...last, pushed: { ok: true } }, base, land), false, 'a red run that pushed holds nothing back');
   assert.equal(canAnyway(last, { ...base, command: false }, land), false, 'no Push anyway with no full test command');
-  assert.equal(canAnyway({ ...last, id: 'short' }, base, land), false, 'run id must be 12 hex digits');
   assert.equal(canAnyway({ ...last, state: 'passed' }, base, land), false, 'only a failed run offers Push anyway');
   assert.equal(canAnyway({ ...last, kind: 'skip' }, base, land), false, 'only an action run offers Push anyway');
   assert.equal(canAnyway(null, base, land), false, 'no action run');
+});
+
+// Bugs it catches: Push anyway was not offered while a push ran its tests or looked for the cause, or was offered once
+// git push had started, where it stops nothing; its second click left out the failed files, named those of an older
+// failure, or did not say that the tests had no end.
+test('Push anyway: offered while a push runs its tests and after one failed, and its second click says what it does', () => {
+  const offer = ({ count, ...o }) => pushAnyway.offer({ unpushed: waits(count), ...o })?.ask ?? null;
+  const error = { sha: 'bbb', kind: 'check', check: 'a.test.sh', failedChecks: ['a.test.sh', 'b.test.sh'] };
+  const last = { sha: 'bbb', ok: false, started: true, check: 'a.test.sh' };
+  const failed = 'push 2 landed commits with no tests. Failed tests: a.test.sh, b.test.sh.';
+  const open = 'push 2 landed commits with no tests. The tests did not end.';
+  assert.equal(offer({ count: 2, pushing: { stage: 'tests', sha: 'bbb' } }), open);
+  assert.equal(offer({ count: 1, pushing: { stage: 'search', files: { failed: ['a.test.sh'] } }, last, error }),
+    'push 1 landed commit with no tests. Failed tests: a.test.sh. The tests did not end.');
+  assert.equal(offer({ count: 2, pushing: { stage: 'hook', stale: true } }), open, 'its process is gone');
+  assert.equal(offer({ count: 2, pushing: { stage: 'hook', sha: 'bbb' } }), open, 'the pre-push hook can run the tests');
+  for (const pushing of [{ stage: 'push' }, { stage: 'ended' }, { stage: 'ready', by: 'anyway' }, { unknown: 'not read' }])
+    assert.equal(offer({ count: 2, pushing, last, error }), null, JSON.stringify(pushing));
+  assert.equal(offer({ count: 2, last, error }), failed);
+  assert.equal(offer({ count: 2, last: { ok: false, started: false, sha: null, check: null }, error }), failed, 'a push that did not start hides no failure');
+  assert.equal(offer({ count: 2, last: { ...last, sha: 'ccc', check: 'c.test.sh' }, error }), 'push 2 landed commits with no tests. Failed tests: c.test.sh.');
+  assert.equal(offer({ count: 2, last: { sha: 'ccc', ok: false, check: null, stopped: { by: 'x', why: 'y' } }, error }), open, 'push-stop ended it');
+  assert.equal(offer({ count: 2, last: { ok: true, sha: 'aaa' } }), null, 'no push failed and none runs');
+  for (const count of [0, undefined]) assert.equal(offer({ count, last, error }), null, 'nothing waits');
+});
+
+// Bugs it catches: Push anyway was not offered while the full suite of Push landed ran, or only the Board's own panel
+// offered it after that suite failed; a suite that pushes nothing offered it; or a red suite was hidden by a failed push.
+test('Push anyway: the full suite of Push landed is a part of its push, while it runs and after it failed', () => {
+  const offer = (o) => pushAnyway.offer({ unpushed: waits(2), last: { ok: true, sha: 'aaa' }, ...o })?.ask ?? null;
+  const red = act({ cases: [{ case: 'd.test.sh' }] }), full = { command: true, running: null, last: null };
+  const runs = (how, counts) => ({ ...full, running: { how, sha: 'bbb', counts } });
+  assert.equal(offer({ fullTest: runs('push') }), 'push 2 landed commits with no tests. The tests did not end.');
+  assert.equal(offer({ fullTest: runs('push', { files: { failed: ['a.test.sh'] } }) }), 'push 2 landed commits with no tests. Failed tests: a.test.sh. The tests did not end.');
+  assert.equal(offer({ fullTest: runs('run') }), null, 'Run full test suite pushes nothing');
+  assert.equal(offer({ fullTest: runs('push'), pushing: { stage: 'push' } }), null, 'its push sends');
+  assert.equal(offer({ fullTest: { ...full, last: red } }), 'push 2 landed commits with no tests. Failed tests: d.test.sh.');
+  assert.equal(offer({ fullTest: { ...runs('run'), last: { ...red, push: true } } }), 'push 2 landed commits with no tests. Failed tests: d.test.sh.', 'Run full test suite started after it failed');
+  assert.equal(offer({ fullTest: { ...full, last: red }, last: { ok: false, sha: 'bbb', check: 'a.test.sh' } }),
+    'push 2 landed commits with no tests. Failed tests: a.test.sh, d.test.sh.', 'both failures stand');
+  assert.equal(offer({ fullTest: { ...full, last: { ...red, started: at(7) } } }), null, 'each landing came after that suite');
+});
+
+// Bug it catches: the suite of Push landed reached its time limit, or ended in an error, so its push never started, and
+// there was no Push anyway; or Run full test suite, which pushes nothing, offered it then.
+test('Push anyway: a suite of Push landed that did not end is a push that failed', () => {
+  const offer = (o, last = { ok: true, sha: 'aaa' }) => pushAnyway.offer({ unpushed: waits(2), last, fullTest: { command: true, running: null, last: act(o) } })?.ask ?? null;
+  assert.equal(offer({ push: true, state: 'cut', cases: [{ case: 'd.test.sh' }] }), 'push 2 landed commits with no tests. Failed tests: d.test.sh. The tests did not end.');
+  assert.equal(offer({ push: true, state: 'error', cases: [] }), 'push 2 landed commits with no tests. The tests did not end.');
+  assert.equal(offer({ push: true, state: 'cut', cases: [] }, { ok: false, sha: 'bbb', check: 'a.test.sh' }), 'push 2 landed commits with no tests. Failed tests: a.test.sh. The tests did not end.');
+  for (const state of ['cut', 'error']) assert.equal(offer({ push: false, state }), null, state);
+});
+
+// Bug it catches: the press did not say which commit it showed, or named another one than the newest landing.
+test('Push anyway: the offer names the newest landed commit, and with no commit known there is no offer', () => {
+  const pushing = { stage: 'tests' };
+  assert.equal(pushAnyway.offer({ unpushed: waits(3), pushing }).at, 'landed2');
+  assert.equal(pushAnyway.offer({ unpushed: [{ issue: 1 }], pushing }), null);
 });
 
 // Bug it catches: Push & Checks drew a box for a project whose release was still drafting its notes (state running,
@@ -345,10 +411,10 @@ test('sliceState: a part its parent counts built is landed on the parent\'s card
   assert.equal(sliceState(75, raw, 41).state, 'held', 'another parent does not count it built');
 });
 
-// Bug it catches (#4582): msOf (via pushScope > pushBusy > newestRun > ownRecord/releaseLine) and runHolds/canAnyway
-// read S.ctx.parse, which is null before a draw sets S.ctx.
-test('pushScope, pushBusy, newestRun, runHolds and canAnyway work when S.ctx is null', () => {
-  const { pushScope, pushBusy, newestRun, runHolds, canAnyway } = parts['board-push']({ S: { ctx: null }, num, issues: list });
+// Bug it catches (#4582): msOf (via pushScope > pushBusy > newestRun > ownRecord/releaseLine) read S.ctx.parse, which is
+// null before a draw sets S.ctx.
+test('pushScope, pushBusy and newestRun work when S.ctx is null', () => {
+  const { pushScope, pushBusy, newestRun } = parts['board-push']({ S: { ctx: null }, num, issues: list });
   const run = { kind: 'full test', sha: 'aaa', started: at(9), time: at(11), state: 'failed', red: [] };
   const last = act({ id: '0123456789ab', state: 'passed', sha: 'aaa', started: at(9), time: at(10) });
   const rel = { kind: 'release', step: 'release-prep', version: '1.0.0', sha: 'ccc', suiteResult: 'failed', since: at(11), ended: at(12), files: { failed: ['x.test.sh'] } };
@@ -359,8 +425,6 @@ test('pushScope, pushBusy, newestRun, runHolds and canAnyway work when S.ctx is 
   assert.equal(pushBusy(bOwn), false, 'ownRecord path runs without S.ctx');
   assert.equal(pushBusy(bRel), true, 'releaseLine path runs without S.ctx');
   assert.deepEqual(Array.from(pushScope(whole(bRel), whole(bRel), null).recs, (d) => d.repo), ['a', 'b']);
-  assert.equal(runHolds(act({ sha: 'merge' }), [{ sha: 'land', since: at(8) }]), true);
-  assert.equal(canAnyway(act({ id: '0123456789ab' }), { command: true, running: null }, [{ sha: 'aaa', since: at(8) }]), true);
 });
 
 // Bug it catches (#4583): Umbrellas read only open.umbrellas (GitHub sub-issues), leaving out open issues split into

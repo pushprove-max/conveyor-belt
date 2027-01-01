@@ -4,7 +4,7 @@
 // limit, and the action's record of another run on the same commit. The main cases are in
 // dashboard-view.board-push-runs.test.mjs.
 import assert from 'node:assert/strict';
-import { deliver, cases, full, iso, T0 } from './dashboard-view.helpers.mjs';
+import { deliver, cases, full, iso, settle, T0 } from './dashboard-view.helpers.mjs';
 import { v2, shown, flat } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -100,16 +100,38 @@ const two = (fullTest, fix) => {
 const redRelease = (o) => { o.fullTest.runs = [line({ kind: 'release', version: '1.36.0', sha: RED, red: ['a.test.sh'] })]; };
 const anywayIn = (el) => Array.from(el.querySelectorAll('button')).find((x) => x.textContent === 'Push anyway') || null;
 
-// Bug (#3062 follow-up F2): a release suite newer than the action's failed run drew no Push anyway, though the engine
-// still pushes over that failed run: release-prep passed after it, with landed commits waiting.
+// Bug (#3062 follow-up F2): a release suite newer than the action's failed run drew no Push anyway, though the failed
+// run still holds landed commits: release-prep passed after it. The press sends the one Push anyway action.
 test('Push & Checks: a release suite newer than the failed action run keeps Push anyway', () => {
   const runs = [line({ kind: 'release', version: '1.36.0', state: 'passed', failed: 0 })];
   const ctl = two({ last: actionLast(), runs }, () => {}).querySelector('section[data-repo="sample"] [data-push="full-test"] .board-push-last');
   assert.match(said(ctl), /by release 1\.36\.0/, said(ctl));
   const b = anywayIn(ctl.closest('.board-push').querySelector('[data-push="landed"]'));
   assert.ok(b, 'Push anyway in the same project’s action row');
-  assert.equal(b.dataset.run, '0123456789ab', 'it pushes over the action run');
-  // Push anyway eligibility (canAnyway): dashboard-logic.board-push.test.mjs.
+  b.click();
+  assert.match(b.ownerDocument.querySelector('[data-act="push-anyway"]').textContent, /Failed tests: t_one, t_two\./, 'it names the action run’s cases');
+  // When it is offered (offer, canAnyway): dashboard-logic.board-push.test.mjs.
+});
+
+// Bug it catches: Push & Checks had no way past a push that failed on a test or whose tests do not end; or one click
+// pushed, two clicks pushed twice, or another project's button pushed the project shown; the suite of Push landed had
+// none while it ran; or the press did not name the newest commit the Board showed.
+test('Push & Checks: Push anyway of a push that runs or failed sends one push on the second click', async () => {
+  const states = {
+    runs: [{ pushing: { stage: 'tests', sha: NEW, since: iso(T0 - H), started: iso(T0 - H) } }, 'The tests did not end.'],
+    suite: [{ fullTest: { command: true, why: null, last: null, running: { how: 'push', sha: NEW, since: iso(T0 - H) } } }, 'The tests did not end.'],
+    failed: [{ pushLast: { time: iso(T0 - H), by: 'loop', started: true, ok: false, sha: NEW, check: 'a.test.sh' } }, 'Failed tests: a.test.sh.'],
+  };
+  for (const [name, [state, said]] of Object.entries(states)) {
+    const el = two({}, (o) => { o.unpushed = LANDED; Object.assign(o, { pushing: null, pushLast: null }, state); });
+    const w = el.ownerDocument.defaultView, b = () => el.querySelector('section[data-repo="b"] [data-act="push-anyway"]');
+    b().click();
+    assert.equal(b().textContent, `Click again: push 1 landed commit with no tests. ${said}`, name);
+    assert.equal(w.posts.length, 0, name);
+    b().click();
+    await settle();
+    assert.deepEqual(w.posts.map((x) => x.body), [{ action: 'push-anyway', args: [OLD], repo: 'b' }], name);
+  }
 });
 
 // Bug (#3062 follow-up F3): the Release link kept the steered project (no ?repo=), so under another project's red

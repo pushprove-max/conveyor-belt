@@ -60,6 +60,21 @@ class Procedures(Base):
         # The receipt of the stop must read back, or the next turn finds damaged history.
         history.History(self.turn.mark)._load()
 
+    def test_push_anyway(self):
+        """The terminal Foreman must be able to push past a test with a reason, in one call, and not without one."""
+        self.ask.return_value = (0, "main is being pushed, its tests skipped by the Foreman: the test is wrong\n")
+        self.assertEqual(self.turn.begin(None, None, None), 0)
+        act = {"project": "alpha", "verb": "push-anyway", "args": ["the test is wrong"], "rulingId": None}
+        for args in ([], [" "], ["41.17", "the test is wrong"]):
+            with self.subTest(args=args), self.assertRaises(step.Pause):
+                self.turn.dispatch(None, {"act": dict(act, args=args)})
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            said = self.turn.dispatch(None, {"act": act})
+        self.assertIn("Exit 0\nmain is being pushed", said)
+        self.assertIn("skipped by the Foreman", out.getvalue())
+        self.assertEqual([c.args[2:] for c in self.ask.call_args_list], [("push-anyway", "--why", "the test is wrong")])
+        history.History(self.turn.mark)._load()
+
     def test_push_stop_off(self):
         """With the kind off, the engine's refusal must come back as the result, with no question that asks for a second try."""
         self.ask.return_value = (2, "the standing kind push-stop is off")

@@ -92,6 +92,15 @@ test('A covered card alone must not leave the Needs you tile or Overview at zero
   assert.equal(panel.attention(needs), 1);
 });
 
+// Bug it catches: /terminal counts Needs you without parts/push-anyway.js, so its badge threw while a push ran.
+test('needsTotal: a push that runs is counted as nothing, on a page with no push-anyway part', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/needs-actions.js', import.meta.url), 'utf8'), { window });
+  const run = { repo: 'a', card: 'push 7.1', since: 1, landed: 2, pushing: { stage: 'tests', by: 'push', files: [] } };
+  const needs = { cards: { waiting: [], blocked: [], pushRuns: [run] }, entries: { covered: [{ card: 'cQ', repo: 'a' }] } };
+  assert.equal(window.DASH_APP.needActions.needsTotal(needs), 1);
+});
+
 test('A precedent that moves the second answer first must not renumber the answers', () => {
   const ask = { card: 'c3-16', options: ['One', 'Two'], triage: {
     recommended: { action: 'answer', args: ['c3-16'] }, ruling: { answer: 'Two' },

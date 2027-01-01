@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the rule "Push when a card lands" (the control record's rules.push) and the Board's full test suite
-# (the pack's test.full): Run full test suite, Push landed behind it, Push anyway, and how a red run is judged; and Push
-# now, which pushes what landed with no run.
+# (the pack's test.full): Run full test suite, Push landed behind it, and how a red run is judged; and Push now, which
+# pushes what landed with no run.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -82,8 +82,7 @@ t_fullpush() {
 }
 
 # Bugs this guards: a red suite pushed anyway; a failed case was filed without being run alone, so a flaky or a
-# machine's failure became a fix card; the cause named no commit. (A second fix card: t_fullredagain; Push anyway:
-# t_fullanyway.)
+# machine's failure became a fix card; the cause named no commit. (A second fix card: t_fullredagain.)
 t_fullred() {
   ftcopy ft_landed ftlandmake
   tune '.tests.patterns = ["*.test"]'
@@ -153,7 +152,7 @@ EOF
 # <id> <commit>: a red run's line at <commit> (its id given), with t_fullred's cases, its fix cases filed as 100101 and
 # 100102. The old case was filed under a different area. Its open issue still covers it.
 # Each case's why is null, so it is not the line t_fullred writes: there fulljudge() gives the
-# flaky and the declined case a why. t_fullredagain and t_fullanyway check no why.
+# flaky and the declined case a why. t_fullredagain checks no why.
 ftredline() {
   jq -cn --arg i "$1" --arg s "$2" '{time: "2026-11-01T00:00:00Z", id: $i, kind: "run", push: true, sha: $s, state: "failed", exit: 1, pushed: null, reused: null,
     cases: [["code.test: breaks", "fix", 100101, "failed", "other"], ["flaky.test: flips", "flaky", null, "passed"], ["net.test: fetch", "declined", null, "failed"], ["old.test: old", "fix", 100102, "failed", "old"]]
@@ -202,28 +201,6 @@ t_fullnoprog() {
     grep -Eio "$FULL_OUTSIDE" <<<"$l" || echo none; done'
   [ "$(paste -sd'|' "$T/$CASE/run.out")" = 'command not found|exec: node: not found|sh: 1: node: not found|is not on PATH|spawn node ENOENT|none|bash: ./run-tests.sh: No such file or directory|/usr/bin/env: node: No such file or directory|none|none' ] \
     || fail "FULL_OUTSIDE did not match each missing program's line, and only those: $(cat "$T/$CASE/run.out")"
-}
-
-# Bug this guards: Push anyway pushed over whichever red run was last, not the one its confirm showed. The red runs are
-# lines with t_fullred's cases (ftredline): Push anyway runs no suite, so no run is needed to make them.
-t_fullanyway() {
-  ftcopy ft_landed ftlandmake
-  local A O0 out
-  echo 'echo ran > "$STUB/fulls"; exit 1' > "$STUB/full-cmd"
-  A=$(ftmain); O0=$(ftorigin)
-  ftredline 0123456789ab "$A"; ftredline 0123456789ac "$A"
-  # One that is no longer the last run (a later red run ended since, its cases not shown) pushes nothing.
-  out=$(loopstdb full-test anyway 0123456789ab 2>&1); [ $? = 2 ] && grep -q 'not the last full test run' <<<"$out" \
-    && [ "$(ftorigin)" = "$O0" ] && [ "$(ftlines)" = 2 ] || fail "push anyway over a red run that is not the last was not refused: $out"
-  out=$(loopstdb full-test anyway 2>&1); [ $? = 2 ] && grep -q usage <<<"$out" || fail "push anyway naming no red run was not refused: $out"
-  # Push anyway: the commit of the red run, with no run, logged as the owner's push over a red suite. ftended blocks on
-  # fulltest.jsonl.lock until the background push writes its record line and removes .running.
-  loopstdb full-test anyway 0123456789ac --by "Board user t" > /dev/null || fail "push anyway did not start"; ftended 3
-  [ "$(ftorigin)" = "$A" ] && [ ! -e "$STUB/fulls" ] \
-    && [ "$(ftl 'select(.kind == "anyway") | [.sha, .state, .by, .pushed.ok, (.cases | length)]')" = "[\"$A\",\"failed\",\"Board user t\",true,4]" ] \
-    || fail "push anyway did not push the red run's commit alone, or is not logged: $(cat "$ST/fulltest.jsonl" "$ST/fulltest.jsonl.log" "$STUB/fulls" 2>&1)"
-  # It is offered beside a red result only: with the last line not a red run, it is refused.
-  out=$(loopstdb full-test anyway 0123456789ac 2>&1); [ $? = 2 ] && grep -q 'not a red one' <<<"$out" || fail "push anyway with no red run to push over was not refused: $out"
 }
 
 # Bug this guards: while a red run's failed case ran alone, the snapshot counted that run's new log folder, so the

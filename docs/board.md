@@ -2122,7 +2122,7 @@ Choose the green **Recommended** button or another action on the card. If the bu
 type your answer and choose **Run**.
 The pressed button shows the progress (for example **Retrying**), then the result (**✓ Retried**). If the row leaves view or the build machine sends a note or Undo, the shared message shows it. The card can still block again.
 
-For a failed push, choose **Push now** or merge the open landing pull request.
+For a failed push, choose **Push now**, **Push anyway** or merge the open landing pull request.
 **Always do this** saves `push-retry` so the Foreman can retry a safe push once per failed head.
 For a shut dependency, you can close the waiting issue. If its `Depends on:` line names the shut issue,
 you can also remove that dependency and release the waiting issue.
@@ -4801,7 +4801,7 @@ when the snapshot knows it. **Landing pull request** links to the open pull requ
 merge". Any check run appears in its own card below the push controls.
 
 Each landing has a row with its short commit ID, issue number, title and age. Below the rows are **Push landed** and
-**Push now**, with **Run full test suite** there unless the failed-tests action box shows it. When you can push over a failed run, **Push anyway** is on the same row.
+**Push now**, with **Run full test suite** there unless the failed-tests action box shows it. **Push anyway** is on the same row while a push runs its tests, after a push failed, and after a failed full run that holds landed commits.
 Click an action twice to confirm it.
 
 With every project shown, **Push & Checks** shows these controls for each
@@ -4826,9 +4826,11 @@ The run record lists the cases left out. The last log line says how many batches
 
 When each failed case passes its rerun, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. A flaky case's row says "passed its one rerun". When a saved result ran a case again
-more than one time, or with the other failed cases, the row says that. **Push anyway** pushes those commits after you confirm. It does not show when each landed commit
-that waits landed after that run ended. With Batch pushes after combined tests On, Push landed and Push anyway
-both require the batch checks to pass on the selected commit. **Run full
+more than one time, or with the other failed cases, the row says that. **Push anyway** pushes what landed now, with no tests.
+Push landed leaves out the test files that Push anyway skipped, until a landing changes them. If the suite runs them all the
+same and they fail, the result says **Failed**, lists them and says that the commit was pushed.
+With Batch pushes after combined tests On, Push landed
+requires the batch checks to pass on the selected commit. **Run full
 test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
 test file. The files that run go on. A run that waited shows "Waited <time> for card test runs to get a test slot" in
 its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons grayed
@@ -4878,6 +4880,20 @@ commit, the next runs no test: Push landed pushes at once, and the result says "
 commits since then add or change, and the files that `test.command` picks for those changes. The result says "Reran 1
 file, reused 2 passed files from <commit>". A change to the `test` settings of the pack, or to a file that its test
 commands name, runs the whole suite ([Releases](releases.md)).
+
+**Push anyway** pushes what landed now and runs no test file. Use it when a test holds the push and the product code is
+right, or when the tests do not end. It shows while a push runs its tests, also those of its pre-push hook, and after a push failed. The full test run that **Push landed** starts is a part of
+its push: the button shows while it runs, and after it failed, reached its time limit or ended in an error. Needs
+You has the same button in these cases. When the failed push waits for you, it is in the Push row. Else it is under
+**Pushes not finished**, which adds nothing to the count of open items: for a push that runs, and for a failed push that
+Conveyor still works on, for example while its fix card builds. The first click changes the button. It then gives the number of landed commits and the
+failed tests, or says that the tests did not end. The second click pushes. When the number or the failed tests change
+between the two clicks, the button asks again. The second click pushes the commits that the button showed. When a card
+landed that the page does not show yet, nothing is pushed and the Board says so: click again. A push that runs, or the full
+test run of Push landed, stops first. Conveyor still scans each commit that it pushes for private
+data, and the newest commit of Conveyor itself must start. If one of these checks fails, or git does not push to the one
+address that it fetches from, nothing is pushed and the Board gives the reason. In the last case, a push that runs goes on. The skipped test files stay on record, and the next release runs them. During the test suite of a release,
+Push anyway pushes nothing and says so.
 
 **Push now**, beside Push landed, pushes the landed commits at once, with no full test run. Click it, then click again.
 It pushes main as Conveyor does after each card when the rule is On. When **Test before a push** or **Batch pushes

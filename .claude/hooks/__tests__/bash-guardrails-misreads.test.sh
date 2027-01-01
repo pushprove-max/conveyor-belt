@@ -178,6 +178,7 @@ check_priv 0 'bash conveyor/privacy/check.sh --json -' '--json with explicit - m
 check_priv 0 "printf 'ok\\n' | bash conveyor/privacy/check.sh --json" 'piped stdin with --json must be allowed'
 # Bug (#4603, E1): --vendored was counted as a file argument instead of an option, letting bare check.sh --vendored stall on stdin.
 check_priv 2 'bash conveyor/privacy/check.sh --vendored' '--vendored with no files or stdin pipe must be refused'
+check_priv 2 'bash conveyor/privacy/check.sh --vendored-emails' '--vendored-emails with no files or stdin pipe must be refused'
 check_priv 2 'bash conveyor/privacy/check.sh --terms /tmp/terms --vendored' '--terms --vendored with no files or stdin must be refused'
 check_priv 2 'bash conveyor/privacy/check.sh --vendored --terms /tmp/terms' '--vendored --terms with no files or stdin must be refused'
 check_priv 2 'bash conveyor/privacy/check.sh --vendored --terms /tmp/terms --mask reason' '--vendored --terms --mask without stdin must be refused'

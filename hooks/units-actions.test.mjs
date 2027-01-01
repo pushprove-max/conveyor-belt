@@ -136,6 +136,34 @@ test('with the pane off the Desktop menu reopened after Pause after current does
   assert.ok(drawn.some(t => t.startsWith(`${MENU_CAP}Stop now`)), `the menu drew no row of the paused board: ${JSON.stringify(drawn)}`)
 }))
 
+// Bug it catches: a push that failed on a test, or whose tests do not end, had no Push anyway beside Push now; the
+// first press pushed, or did not say what the second one does; Push landed's suite had none; or the press did not send
+// the newest commit it showed.
+test('Push anyway stands beside Push now for a push that runs or failed, and two presses send one push', () => keep(async () => {
+  const { actionsEl, presses } = await import('./units-actions.tsx?case=anyway')
+  const ui = { Box: 'Box', Text: 'Text', Button: 'Button' }, landed = [{ card: 'c1-1', issue: 1, sha: 'aaa' }, { card: 'c1-2', issue: 2, sha: 'bbb' }]
+  const failed = { sha: 'abc', ok: false, started: true, check: 'a.test.sh', time: SNAP.time }
+  // The full suite of Push landed is its push too: while it runs, and after it failed.
+  const red = { kind: 'run', push: true, state: 'failed', sha: 'bbb', cases: [{ case: 'c.test.sh' }] }
+  for (const [health, said, fullTest = null] of [[{ pushing: { stage: 'tests', sha: 'abc' } }, 'The tests did not end.'], [{ pushLast: failed }, 'Failed tests: a.test.sh.'],
+    [{}, 'The tests did not end.', { command: true, running: { how: 'push', sha: 'bbb' }, last: null }], [{}, 'Failed tests: c.test.sh.', { command: true, running: null, last: red }]]) {
+    const acts = [], { $ } = fakeEngine(acts), snap = snapOf({ control: { mode: 'run' }, health: { ...health, unpushed: landed }, fullTest })
+    const row = async () => nodes(await actionsEl($, ui, snap, NOW, 200, ctx)).find(n => n.type === 'Box' && n.props.key === 'push')
+    const button = async text => buttonsOf(await row()).find(b => b.props.label.includes(text))
+    const first = await button('Push anyway')
+    assert.ok(first && await button('Push now'), `no Push anyway beside Push now: ${said}`)
+    first.props.onPress()
+    await flush()
+    assert.deepEqual(acts, [], 'the first press pushed')
+    const again = await button(`again: push 2 landed commits with no tests. ${said}`)
+    assert.ok(again, `the second press does not say what it does: ${JSON.stringify(buttonsOf(await row()).map(b => b.props.label))}`)
+    again.props.onPress()
+    for (let i = 0; i < 10 && !acts.length; i++) await flush()
+    assert.deepEqual(acts, [['act', 'bookstore', 'push-anyway', 'bbb']])
+    await update(null, presses, p => ({ ...p, armed: null }))
+  }
+}))
+
 // Bug: the suite parser dropped the snapshot's closing, so an ended release prep that still held the release lock
 // (closing: true) was offered Release without tests, which the held lock then refused.
 test('an ended release prep that still holds the release lock offers no Release without tests', async () => {

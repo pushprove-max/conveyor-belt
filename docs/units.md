@@ -538,7 +538,7 @@ bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s
 every project [ Pause all projects ] a
 
 PUSH AND TESTS · bookstore
-2 landed, not pushed [ Push landed ] l [ Push now ] n
+2 landed, not pushed [ Push landed ] l [ Push now ] n [ Push anyway ] w
 full test suite [ Run full test suite ] t passed 2h 0m ago
 pull request #2011 · 2 [ Merge the pull request ] g
 
@@ -556,7 +556,10 @@ NEEDS YOU
   stopped project has `[ Resume ]` only. The last line, `every project`, has `[ Pause all projects ]`, or
   `[ Resume all projects ]` when the machine is paused.
 - **PUSH AND TESTS · bookstore**, for the session's own project: the count of landed cards not pushed, with
-  `[ Push landed ]` and `[ Push now ]` when the count is above 0. Then `[ Run full test suite ]` with the state of
+  `[ Push landed ]` and `[ Push now ]` when the count is above 0. `[ Push anyway ]` shows beside them while a push runs
+  its tests and after a push failed, also for the full test run of Push landed. Its first press gives the number of landed commits and the failed tests, or says that the
+  tests did not end. The second press pushes those commits with no tests. When a card landed that the page does not show yet,
+  nothing is pushed. Then `[ Run full test suite ]` with the state of
   the suite that started last, including a release suite. If a full test has no start time, Conveyor uses its end time.
   The age starts when the run ends. For a pass the release kept, the age starts when that suite began.
   A stop while Conveyor drafts release notes leaves the last suite result in view.
@@ -634,7 +637,7 @@ Each press sends the same command as the Board's button. The pane does not show 
 the belt on the Board: Skip tests, land, Skip tests, fix, Stop, keep work and Start over ([The Board](board.md)). The
 file `.claude/dashboard/actions.json` sets which actions take two presses, the Undo of each action and its key:
 
-- Stop now, Push landed, Push now, Run full test suite, Merge, Release without tests, Retry, Retry fresh, Fix,
+- Stop now, Push landed, Push now, Push anyway, Run full test suite, Merge, Release without tests, Retry, Retry fresh, Fix,
   Close, Approve and Decline take two presses. After the first press the button reads `Press s again: stop now and requeue 3 cards`. A button
   with no key reads `Click again: ...`. When the pane is too narrow for this, the button reads `Press s again` (or
   `Click again`), and a line under the whole row, after all of its buttons and text, says what the second press does.
@@ -648,7 +651,7 @@ file `.claude/dashboard/actions.json` sets which actions take two presses, the U
   answer and its `[ Undo ]`.
 
 The keys work only on the actions tab, while the pane has the focus, and only for the session's own project: `p`
-Pause or Resume, `s` Stop now, `a` Pause all projects, `l` Push landed, `n` Push now, `t` Run full test suite, `g`
+Pause or Resume, `s` Stop now, `a` Pause all projects, `l` Push landed, `n` Push now, `w` Push anyway, `t` Run full test suite, `g`
 Merge and `u` Undo. Another project's buttons and the buttons of a card take a click. When
 `.claude/dashboard/actions.json` cannot be read, the tab shows a line that names the line of the file that is wrong,
 and no buttons. When the Board's list of fixes in `.claude/dashboard/parts/needs-actions.js` cannot be read, the tab shows

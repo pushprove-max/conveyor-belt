@@ -208,8 +208,8 @@
         armed = { token, until: Date.now() + 5000 };
         const w = id === 'merge-pr' ? ciWarnOf(view) : null;
         const effect = id === 'merge-pr' && w ? ` · ${w.chip} · ${w.note}`
-          : id === 'retry-land' ? ' · Open findings become released follow-ups' : '';
-        show('Press again within 5 seconds · ' + repo + ' · ' + caption + ' ' + args.join(' ') + effect);
+          : id === 'retry-land' ? ' · Open findings become released follow-ups' : id === 'push-anyway' ? ' · ' + context : '';
+        show('Press again within 5 seconds · ' + repo + ' · ' + caption + ' ' + (id === 'push-anyway' ? '' : args.join(' ')) + effect);
         timer = window.setTimeout(() => { clearNotice(); disarm(); }, 5000);
         refresh();
         return;
@@ -291,7 +291,7 @@
     const row = buttons(), place = keys ? 'needs' : 'actions';
     if (!c.actionable) return row;
     if (c.push) {
-      for (const [id, name, key, args] of needActions.pushActions(c)) row.append(button(c.repo, id, name, args, keys && key, undefined, place));
+      for (const [id, name, key, args, ask] of needActions.pushActions(c)) row.append(button(c.repo, id, name, args, keys && key, ask, place));
       return row;
     }
     const target = needActions.target(c);
@@ -345,6 +345,7 @@
     const pushes = buttons(part('muted grow', (v.pending ?? '—') + ' landed, not pushed'));
     if (v.canPush && suite) pushes.append(act('full-test-push', 'Push landed', [], v.pending));
     if (v.canPush) pushes.append(act('push-now', 'Push now', [], v.pending));
+    if (v.anyway) pushes.append(act('push-anyway', 'Push anyway', [v.anyway.at], v.anyway.ask));
     out.append(line('stack', pushes));
     if (suite) {
       let result;

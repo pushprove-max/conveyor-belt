@@ -3349,11 +3349,10 @@ does not run again. Such a run does not run the whole suite again.
   commit the run did not test, so nothing is pushed and the Board shows the push failed and why. Red, when each
   failed case passes its one rerun (flaky): the commit it tested is pushed as on green, and the result says
   "Flaky". Else red: nothing is pushed; press Push landed again once main is green. A press with no landed commit to push is refused.
-- **Push anyway** (`full-test anyway <run id>`), beside a red result: after a confirm that names the failed cases, the
-  commit that red run tested is pushed with no new suite run, logged (`fulltest.jsonl` in the state folder) as the owner's
-  push over a red suite, with the Board user who confirmed it. The Board sends the id of the red run the confirm named;
-  when a later run has ended since, nothing is pushed. With `pushbatch` on or deferred checks due, Push landed and Push anyway
-  both require the batch checks to pass on the selected commit.
+  With `pushbatch` on or deferred checks due, Push landed requires the batch checks to pass on the selected commit.
+- **Push anyway** (`push-anyway`), while a push or the suite of Push landed runs its tests, after a push failed and beside
+  a red result: after a confirm that names the failed tests, or says that the tests did not end, the newest landed commit
+  that the button showed is pushed and no test file runs ([`push-anyway`](../docs/commands.md)).
 
 A release's suite runs its test files one by one or in parallel. `release-prep` and `release-run` take `--serial` or
 `--parallel` for the run. With neither, they use the control record's `suiteMode` (`conveyor.sh control suite-mode
@@ -3391,8 +3390,7 @@ reads or spot checks). With `--no-cache`, they skip `suites.jsonl` reuse and run
   commands (`test.full` and `test.wholeCommands`, not `test.command` or `test.changed`) name (for example
   `.conveyor/test-full.sh`): the whole suite runs.
 
-Push anyway does not read the record: it pushes over the red run with no new suite run. When `pushbatch` is on or
-deferred checks are due, it still runs the batch checks and can be refused by them.
+Push anyway does not read the record and runs no batch check. The next release runs each test file that it skipped.
 
 Each whole-suite run whose tests ran, of a release (`release-prep`, or `release` when it runs the suite) or of Run full
 test suite and Push landed, adds one line to `suite-runs.jsonl` in the cards folder as it ends, or as it is stopped

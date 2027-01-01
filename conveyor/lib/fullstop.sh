@@ -5,11 +5,12 @@
 # starts it under timeout, which makes a group of its own. So each group of a process under the run's pid (its
 # $FULLTEST.running marker's pid, which must still run conveyor.sh) is stopped, then sent TERM, then KILL when the run's lock is
 # still held 10 s on. Every process of the run holds that lock to its end, so the lock is how the stop knows they ended.
-# With the lock, the run is recorded as an error line "stopped by the owner" and its marker removed, as fullreap()
+# With the lock, the run is recorded as an error line "stopped by the owner" (or <reason>, which anywaysuite() gives,
+# lib/pushanyway.sh) and its marker removed, as fullreap()
 # does for a run that died (fullgone(), lib/fulltest.sh): only while the marker is still the stopped run's (its pid and start).
 # 2: no run is under way (no marker with a pid, or its process is gone: the loop's fullreap() records that one);
 # 1: the run's lock is still held 15 s on, or its line could not be written (the marker is left for fullreap()).
-fullstop() {
+fullstop() { # [<reason>]
   local m p since g gs='' new me lk
   m=$(jq -ce 'objects | select(.pid | type == "number")' "$FULLTEST.running" 2>/dev/null) && p=$(jq -r .pid <<<"$m") && since=$(jq -r '.since // ""' <<<"$m") \
     && kill -0 "$p" 2>/dev/null && [[ $(ps -o args= -p "$p" 2>/dev/null) == *conveyor.sh* ]] \
@@ -35,7 +36,7 @@ fullstop() {
     flock -w 5 "$lk" || { exec {lk}>&-; echo "conveyor: full-test stop: a process of the run still holds $FULLTEST.lock; the run is not recorded as stopped" >&2; return 1; }
   fi
   if jq -e --argjson p "$p" --arg s "$since" '.pid == $p and (.since // "") == $s' "$FULLTEST.running" > /dev/null 2>&1; then
-    m=$(fulldead | jq -c '.reason = "stopped by the owner"') && fullgone "$m" \
+    m=$(fulldead | jq -c --arg r "${1:-stopped by the owner}" '.reason = $r') && fullgone "$m" \
       || { exec {lk}>&-; echo "conveyor: full-test stop: the run is stopped, but its line could not be written; its marker is left" >&2; return 1; }
   fi
   exec {lk}>&-

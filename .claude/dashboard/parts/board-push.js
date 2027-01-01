@@ -10,8 +10,8 @@
   // ---- what landed and is not pushed, and the full test suite (the part's unpushed and fullTest) ----
   // Actions, not rules: Push landed (the full test suite on main, then, green, the push of the commit it tested), Push
   // now (the push alone, below) and Run full test suite (the suite on main by itself, pushing nothing), with the run under way and the last
-  // result: each failed case and what was done with it. For a red run, Push anyway acts on a second click whose words
-  // name the failed cases, sent with that run's id so a later red run is not what it pushes over. A full run costs time
+  // result: each failed case and what was done with it. For a push that runs or failed, and for a red run, Push anyway
+  // acts on a second click whose words name the failed tests or say that they did not end. A full run costs time
   // and a push cannot be undone: each acts on a second click (guarded). A button that cannot work is greyed, and says
   // why beside it.
   // The Board record of the project whose controls pushTest draws now (R, set only while it draws them), else the
@@ -155,6 +155,8 @@
       const one = window.DASH_APP.text.rerunSaid({}), how = cases.every((c) => window.DASH_APP.text.rerunSaid(c) === one) ? 'passed their one rerun' : 'passed when run again';
       return `Flaky on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed in the run and ${how}; ${pushed}`;
     }
+    // Push landed pushes over failures in the test files that Push anyway skipped (fullrun, conveyor/lib/fulltest.sh).
+    if (x.state === 'failed' && x.pushed) return `Failed on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed, each flaky or in a test file that Push anyway skipped; ${pushed}`;
     if (x.state === 'failed') return `Failed on ${at}: ${cases.length} ${cases.length === 1 ? 'case' : 'cases'} failed, and Conveyor pushed nothing${x.push ? '. When main is green, press Push landed again.' : ''}`;
     // A pass its time limit stopped (fulltest.sh, state cut) ran some cases: its reason says how many.
     if (x.state === 'cut') return `Cut short on ${at}: ${x.reason || 'stopped at its time limit'}, and Conveyor pushed nothing`;
@@ -172,29 +174,13 @@
     scope.dataset.figure = 'suite-scope';
     return scope;
   }
-  // Whether red run x's commit can hold a landing of un (unpushed: {sha, since}), which `full-test anyway` asks
-  // (fullowed, conveyor/lib/fulltest.sh: a landing in the history of that commit). The Board cannot see that history, so
-  // the engine judges, and the Board leaves out only what the engine surely refuses: each landing landed after the run
-  // started (x.started, falling back to x.time when absent), so none can be in the commit the run checked out. A landing
-  // that is the run's commit, or that landed before that cutoff, can be in it; a time not known counts as can.
-  const runHolds = (x, un) => {
-    const parse = window.DASH_APP.parse, at = parse(x.started) ?? parse(x.time);
-    return issues(un).some((u) => isObj(u) && ((typeof x.sha === 'string' && u.sha === x.sha) || at === null || !(parse(u.since) > at)));
-  };
-  // Whether red run x can be pushed over (Push anyway): a failed action run with a 12-hex id, landed commits in un
-  // that its commit can hold (runHolds), a configured full test command and no run under way.
-  const canAnyway = (x, f, un) => Boolean(isObj(x) && x.kind === 'run' && x.state === 'failed'
-    && /^[0-9a-f]{12}$/.test(String(x.id || '')) && Array.isArray(un) && runHolds(x, un) && isObj(f) && f.command === true && !f.running);
-  // Push anyway for a red run x whose commit holds landed commits to push (canAnyway); null when it is not offered.
-  function anywayButton(x, cases) {
-    const f = fullOf(), un = unpushed();
-    if (!canAnyway(x, f, un)) return null;
-    // A push cannot be undone: a second click whose words say what it pushes over.
-    const names = cases.map((c) => c.case).filter(Boolean);
-    const ask = `Click again: push ${un.length} landed ${un.length === 1 ? 'card' : 'cards'} over a red suite, with no new run. ${names.length ? `These cases failed: ${names.join(', ')}.` : 'The run named no failed case.'}`;
-    const b = guarded(`anyway:${x.id}`, 'final', 'Push anyway', ask, 'push-anyway', 'Push what landed over this red suite, with no new run', (at) => send('full-test', ['anyway', at.dataset.run], null, toOf(at)));
-    b.dataset.run = String(x.id);
-    return b;
+  // Push anyway for the push or Push landed's suite that runs or failed, or the red action run f.last; null when it is
+  // not offered (parts/push-anyway.js). Its arm key holds its words and its commit, so a second click never does more
+  // than the first one showed, and its click reads the commit there, as a kept button has the last draw's (guarded).
+  function anywayButton(f, un) {
+    const d = rec(), v = globalThis.DASH_PUSH_ANYWAY.offer({ unpushed: un, pushing: d.pushing, last: d.pushLast, error: d.pushError, fullTest: f });
+    return v && guarded(`push-anyway:${v.ask}:${v.at}`, 'final', 'Push anyway', `Click again: ${v.ask}`, 'push-anyway',
+      'Push what landed with no tests', (b) => send('push-anyway', [b.dataset.arm.split(':').pop()], null, toOf(b)));
   }
   // What runs at each stage of a push (pushing() in conveyor/lib/push.sh); a record with no stage is the hook's.
   const PUSH_STAGE = { worktree: 'Getting the worktree ready', choosing: 'Choosing the test files',
@@ -291,7 +277,7 @@
   // The last push that ended, l (pushState), in box.
   function pushEnded(box, l) {
     const h = S.ctx.h;
-    const who = l.by === 'now' ? 'Push now' : l.by === 'full' ? 'Push landed' : 'The push';
+    const who = l.by === 'now' ? 'Push now' : l.by === 'anyway' ? 'Push anyway' : l.by === 'full' ? 'Push landed' : 'The push';
     const ahead = pushAhead(l), result = pushResult(l);
     box.dataset.state = result;
     const text = result === 'unknown' ? `${l.unknown}.`
@@ -413,9 +399,8 @@
     (un || []).forEach((x) => cards.append(view.commit(x)));
     const { push, pushNow, whyNot } = pushPair(un, f, off);
     const runBtn = runSuiteButton('full-test', off);
-    // A newer release does not change which action run Push anyway acts on.
-    const action = newest.run?.kind === 'release' ? f?.last : newest.last;
-    const anyway = action && anywayButton(action, issues(action.cases));
+    // A newer release does not change which action run Push anyway names.
+    const anyway = anywayButton(f, un);
     push.classList.add('btn-primary');
     landed.append(h('span', 'board-label', `Live Push & Unpushed Commits (${rec().repo})`), h('span', 'board-value', un === null ? 'not known' : `${un.length} landed, not pushed`),
       ...(un && un.length ? [cards] : []));
@@ -498,7 +483,7 @@
     const h = S.ctx.h, full = h('div', 'board-ctl');
     full.dataset.push = 'full-test';
     const run = f && f.running && typeof f.running === 'object' ? f.running : null;
-    const now = run ? h('span', 'board-from', `${run.how === 'anyway' ? 'pushing' : 'running'} on ${short(run.sha)}${run.how === 'push' ? ', to push it if green' : ''}`) : null;
+    const now = run ? h('span', 'board-from', `running on ${short(run.sha)}${run.how === 'push' ? ', to push it if green' : ''}`) : null;
     if (now && typeof run.since === 'string') now.append(` · started ${S.ctx.clock(run.since)} · `, S.ctx.since(run.since, ' ago'));
     if (now) full.append(now);
     const relNow = releaseRunning(rel);
@@ -960,6 +945,6 @@
         .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
     return { suiteSummary, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, pushResult, mergeHold, mergeHeld, mergeFree, guarded, splitNote, statusChip, countMap, counted, colShown, countLine, countPressed: pressed,
-      revealCard, slicesOf, sliceState, partChip, partsDone, partState, umbrellaPart, parents, lastHead, newestRun, runHolds, canAnyway, pushBusy, earlierOf, countNow, tilesOf };
+      revealCard, slicesOf, sliceState, partChip, partsDone, partState, umbrellaPart, parents, lastHead, newestRun, pushBusy, earlierOf, countNow, tilesOf };
   });
 })();

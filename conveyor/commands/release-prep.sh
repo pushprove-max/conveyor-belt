@@ -623,7 +623,7 @@ relsuite() { # <command name> <commit>
   # suite record (SUITERUNS), whose times order its files in parallel mode, and the most files it runs at once.
   export CONVEYOR_SUITE_MODE=$RELMODE CONVEYOR_SUITE_RECORD=$SUITERUNS CONVEYOR_SUITE_AT_ONCE=$at
   hostsetup "$n" "$sha" && hostcheckout "$n" "$wt" "$sha" || return 1
-  l=$(suitereuse "$wt" "$sha"); rc=$?
+  l=$(suitereuse "$wt" "$sha" release); rc=$?
   [ $rc != 2 ] || { git worktree remove --force "$wt" 2>/dev/null; hostrelease "$n"; echo "conveyor: $n: the worktree of ${sha:0:12} could not be put back on it after the changed-tests selection; nothing run" >&2; return 1; }
   if [ $rc = 3 ]; then
     # A pass of every file on this very commit (a full test run's, or Push landed's): nothing runs.

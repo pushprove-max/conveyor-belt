@@ -262,6 +262,17 @@ test('/pulse guards the current target and count, and reopens evidence without s
     await check('resume', [], null, { undo: true });
     await twice('Push landed l', 'l', 'full-test', ['push']);
     await twice('Push now n', 'n', 'push-now');
+    // Bug it catches: a push whose tests do not end had no way past them here, or the first press did not say so.
+    board.data.unpushed.forEach((x, i) => { x.sha = String(i).repeat(40); });
+    Object.assign(board.data, { pushing: { stage: 'tests', sha: 'abc' } });
+    update();
+    click('Push anyway w');
+    assert.match($('#notice').textContent, /push 2 landed commits with no tests\. The tests did not end\./);
+    assert.equal(posts.length, 0);
+    press('w');
+    await check('push-anyway', ['1'.repeat(40)]);
+    delete board.data.pushing;
+    update();
     await twice('Run full test suite t', 't', 'full-test');
     const link = $('main a');
     link.onclick = e => e.preventDefault();

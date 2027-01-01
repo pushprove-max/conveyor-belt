@@ -463,7 +463,7 @@
       ...(Array.isArray(todayParts) ? { todayParts } : {}),
     };
   }
-  function dock({ control, unpushed, pushing, fullTest, landingPr, remoteCi, repoUrl }) {
+  function dock({ control, unpushed, pushing, pushLast, pushError, fullTest, landingPr, remoteCi, repoUrl }) {
     const mode = control?.mode;
     const pending = unpushed?.length;
     const running = fullTest?.running;
@@ -477,6 +477,7 @@
       suiteEnded: hasSuite ? last.ended : null,
       suiteState: hasSuite ? last.state : '',
       canPush: !!pending && (!pushing || pushing.stale === true) && !(running && typeof running === 'object'),
+      anyway: globalThis.DASH_PUSH_ANYWAY.offer({ unpushed, pushing, last: pushLast, error: pushError, fullTest }),
       action: mode === 'run' ? 'pause' : ['pause', 'stop'].includes(mode) ? 'resume' : null,
     };
   }

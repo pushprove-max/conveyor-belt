@@ -14,20 +14,6 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 
-# <n> <test file> <its text>: card c<n> landed a commit that adds the file. Sets tip to that commit.
-psland() {
-  mkdir -p "$R/lib" && printf '%s\n' "$3" > "$R/$2" && git -C "$R" add -A && git -C "$R" commit -qm "c$1" \
-    && tip=$(git -C "$R" rev-parse HEAD) || fail "the landing c$1 could not be made"
-  fx_in "record c$1 $1 landed ok '{\"sha\":\"$tip\",\"product\":false}'"
-  [ "$RC" = 0 ] || fail "the landing c$1 could not be recorded: $(cat "$T/$CASE/run.out")"
-}
-# The project of each case with a real push: each test file it runs is noted with its commit.
-psfix() {
-  setup '[]'
-  printf '%s\n' 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; bash "$1"' > "$STUB/one"
-  tune '.push.check = true | .test.fileCommand = "bash \"$STUB/one\""'
-}
-pslive() { [[ $(ps -o stat= -p "$1" 2>/dev/null) =~ ^[[:space:]]*[^TZ[:space:]] ]]; } # <pid>: it runs, and is not stopped
 psended() { [[ $(ps -o stat= -p "$1" 2>/dev/null) =~ ^[[:space:]]*(Z.*)?$ ]]; } # <pid>: it is gone or a zombie; a frozen one is not
 # A process that is no push of the engine: each signal it can catch is a line of $STUB/got. Sets the caller's other, its
 # pid, go, the pipe that ends it, and otherout, its output.

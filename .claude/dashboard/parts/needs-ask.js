@@ -179,13 +179,15 @@
     const n = x.unpushed?.length;
     return n ? ctx.chip(n === 1 ? '1 landing waits' : n + ' landings wait', 'warn') : null;
   }
-  function actionButton(h, x, form, submit) {
-    return (label, action, args, cls) => {
-      const b = h('button', 'btn ' + cls, label);
+  // ask: what a second click does, for an action that takes two. A redraw with another ask takes the first click back
+  // (data-arm: morph(), parts/app-parts.js), so the second click does only what the button says.
+  function actionButton(ctx, x, form, submit) {
+    return (label, action, args, cls, ask) => {
+      const b = ctx.h('button', 'btn ' + cls, label), go = () => submit(action, args, undefined, b);
       b.type = 'button';
       b.dataset.act = JSON.stringify([x.repo, action, args]);
       b.dataset.focus = `needs-triage:${x.repo}:${x.card || x.issue || x.id}:${action}:${JSON.stringify(args)}`;
-      b.addEventListener('click', () => submit(action, args, undefined, b));
+      if (ask) { b.dataset.arm = [...args, ask].join(' '); ctx.twice(b, 'final', `Click again: ${ask}`, go); } else b.addEventListener('click', go);
       form.append(b);
       af()?.apply(b, `needs:triage:${x.repo}:${x.card || x.issue || x.id}:${action}:${JSON.stringify(args)}`);
       return b;
@@ -214,15 +216,17 @@
     const pr = x.landingPr?.number, merge = Number.isSafeInteger(pr) && pr > 0;
     const n = x.unpushed?.length, commits = n === 1 ? 'commit' : 'commits';
     if (x.fix?.state === 'blocked') {
-      for (const [id, name, key, args] of window.DASH_APP.needActions.pushActions(x)) {
+      for (const [id, name, key, args, ask] of window.DASH_APP.needActions.pushActions(x)) {
         const fresh = id === 'retry-fresh';
-        const control = button(name, fresh ? 'retry' : id, fresh ? [...args, '--fresh'] : args, recommended && id === 'retry' ? 'rec-btn btn-ok' : 'alt-btn');
+        const control = button(name, fresh ? 'retry' : id, fresh ? [...args, '--fresh'] : args, recommended && id === 'retry' ? 'rec-btn btn-ok' : 'alt-btn', ask);
         control.dataset.key = key;
         control.setAttribute('aria-keyshortcuts', key);
       }
       return;
     }
     button(n ? `Push now · Pushes ${n} ${commits}` : 'Push now', 'push-now', [], recommended ? 'rec-btn btn-ok' : 'alt-btn');
+    const anyway = window.DASH_APP.needActions.pushActions(x).find(([a]) => a === 'push-anyway');
+    if (anyway) button(anyway[1], anyway[0], anyway[3], 'alt-btn', anyway[4]);
     if (merge) {
       const warn = ctx ? ciWarnEl(x, ctx) : null;
       const btn = button(`Merge PR #${pr}`, 'merge-pr', [String(pr)], 'alt-btn');
@@ -296,7 +300,7 @@
     const { h } = ctx, box = h('div', 'triage');
     if (x.push) {
       const form = h('div', 'act-row'), { submit } = submission(x, ctx, sent, box);
-      const warn = pushActionButtons(x, actionButton(h, x, form, submit), false, ctx);
+      const warn = pushActionButtons(x, actionButton(ctx, x, form, submit), false, ctx);
       if (warn) form.append(warn);
       box.append(form);
       return box;
@@ -304,7 +308,7 @@
     // Work already on main: Shut card, as opsRow() has it. Only --done records a split part as landed, and starts the parts that wait on it.
     if (x.onMain === true) {
       const form = h('div', 'act-row'), { submit } = submission(x, ctx, sent, box);
-      shutCardButton(x, actionButton(h, x, form, submit), 'alt-btn');
+      shutCardButton(x, actionButton(ctx, x, form, submit), 'alt-btn');
       box.append(form);
       return box;
     }
@@ -380,7 +384,7 @@
     const fill = (el, s) => ctx.text.fill(el, s, x.repoUrl || null, new Set(), 'why-said');
     const li = h('li', 'row ops-item'), head = h('div', 'item-title');
     const box = h('div', 'triage'), form = h('div', 'act-row'), { submit } = submission(x, ctx, sent, box);
-    const button = actionButton(h, x, form, submit);
+    const button = actionButton(ctx, x, form, submit);
     if (kind === 'whole') {
       wholeDismissControls(x, ctx, sent, li, head, form);
     } else if (kind === 'stopped' || kind === 'nightly') {
@@ -388,6 +392,9 @@
       head.append(ctx.chip(stopped ? 'STOPPED' : 'NIGHTLY OFF', stopped ? 'bad' : 'warn'), fill(h('span'), x.title || ''));
       if (stopped) button('Resume loop', 'resume', [], 'rec-btn btn-ok');
       else button('Enable nightly', 'rules', ['nightly=on'], 'rec-btn btn-ok');
+    } else if (kind === 'pushRuns') {
+      head.append(ctx.chip('Push', 'info'), fill(h('span'), x.title));
+      button('Push anyway', 'push-anyway', [x.at], 'alt-btn', x.ask);
     } else if (kind === 'onMain') {
       head.append(ctx.chip('ALREADY ON MAIN', 'ok'), ctx.cardLink(x), fill(h('span'), x.title || x.card));
       shutCardButton(x, button, 'rec-btn btn-ok');

@@ -97,7 +97,7 @@ flaky add <case> <source> <note>
 flaky off
 full-test
 full-test push
-full-test anyway <run id> [--by <who>]
+push-anyway [--at <commit>] [--by <who>] [--why <text>]
 gh-write <gh arguments>
 github <folder>
 health

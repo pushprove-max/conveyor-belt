@@ -38,6 +38,7 @@ retry, shut, hold and release take one issue number or card ID. decide takes a c
 Use release-run with [version] or ["prep", version], land-branch with [branch], resume or push-now with [].
 For a slow push follow the procedure A slow push. Use push-stop with [job, reason]: health's pushing.job and one line
 in your words. It stops the push and logs the reason under standing yes. With that kind off only the owner can stop it.
+To push what landed past its tests follow the procedure A push past its tests. Use push-anyway with [reason].
 For these suite, branch and pack questions repeat the unchanged act with the picker rulingId, including pack No.
 Do not add flags. Report the pack result. Route source fixes to a held issue. Never file a second push fix.
 Use the named push fix only, retry by card ID. For a missing loop tell the owner to start it.

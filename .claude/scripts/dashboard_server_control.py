@@ -753,9 +753,11 @@ def _run_script(action, args, conv, user, main='', record=''):
     if action == 'bench':
         return _base.bench_script(args, conv)
     if action == 'full-test':
-        # The run goes on on the host after the answer (conveyor.sh full-test starts it and returns); a push over a red
-        # suite names the red run the confirm showed and is logged under the Board user who confirmed it.
-        return '%s full-test%s%s' % (conv, ''.join(' ' + q(x) for x in args), ' --by %s' % q('Board user %s' % user) if args[:1] == ['anyway'] else '')
+        # The run goes on on the host after the answer (conveyor.sh full-test starts it and returns).
+        return f'{conv} full-test' + ''.join(' ' + q(x) for x in args)
+    if action == 'push-anyway':
+        # Recorded under the Board user who confirmed it. The push goes on on the host after the answer.
+        return f'{conv} push-anyway --at {q(args[0])} --by {q(f"Board user {user}")}'
     if action == 'merge-pr':
         # GitHub's refusal fails the command (the Board shows why), as does another pull request open now than the one shown.
         return f'{conv} pr merge ' + ' '.join(q(x) for x in args)

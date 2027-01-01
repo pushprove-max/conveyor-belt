@@ -451,7 +451,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local lf mode trace='' skip run=() how=one TC_CMD skipped=0 FS_STORED
   local -x CONVEYOR_DEPS_LINKS
   shift 3
-  local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() own=()
+  local batch='' base=${1:-} pass=$sha rc=0 POSTFAIL=() own=() due='' # due: pushoffdue()'s
   local rows owed='' linkcommits='' saved=() retry=() recovered=() start
   local failedrun=$tested.failed resultkey='' resume='' carried='[]' priorfailed=''
   PUSHPASS='[]'
@@ -468,7 +468,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     pass="$sha batch$all $*"
   else
     [ "${PUSHBY:-}" != full ] || return 0
-    pushcheck || { echo "conveyor: the push check is off (push.check, control push-check): no test file runs before the push" >&2; return 0; }
+    [ -n "${nohook:-}" ] || pushcheck || pushoffdue || return $(($? - 1)) # lib/pushanyway.sh
   fi
   packget test.command tc test.fileCommand fc test.list lm test.cache mode || { why='packget failed before the push'; pushreadfail; return 1; }
   if [ -z "$tc" ]; then
@@ -493,7 +493,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   # and is tried again later, once the pack can run one test file.
   if [ -n "$tc" ] && [ -z "$fc" ] && { [ -z "$lm" ] || [ "$lm" = runner ] || [ -n "$(listwhy "$MAIN" "$tc" "$lm")" ]; }; then
     echo "conveyor: $PUSHNOFILE" >&2
-    [ -n "$batch" ] || return 0
+    [ -n "$batch" ] && [ "${PUSHBY:-}" != anyway ] || return 0
     why='the rule Push after a combined test run holds the push until they can run'
     [ -z "$owed" ] || why='the push must wait for the tests and project checks a landing put off'
     record "$c" "$n" push fail "$(jq -cn --arg s "$sha" --arg r "$PUSHNOFILE; $why" '{sha: $s, reason: $r, sec: 0, kind: "transport"}')"
@@ -523,7 +523,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     mapfile -t fs < <(testtracked "$wt" | grep -vxF -f <(printf '%s\n' "${SUITERUNNERS:-}"))
     what="of ${sha:0:12} $PUSHALL"
   else
-    if ! s=$(pushchanged "$wt" "$priorfailed" "${lands[@]}"); then
+    if ! s=$([ -z "$due" ] || { printf '%s\n' "$due"; exit; }; pushchanged "$wt" "$priorfailed" "${lands[@]}"); then
       why='cannot select the test files for the landings before the push'
       pushwt "$wt"
       pushreadfail
@@ -564,6 +564,9 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
       fi
     fi
   fi
+  # Push anyway runs none of these and keeps their names. Any other push leaves out those it skipped (lib/pushanyway.sh).
+  pushskips
+  case $? in 0) pushwt "$wt"; return 0 ;; 2) pushwt "$wt"; pushreadfail; return 1 ;; esac
   if [ ${#fs[@]} != 0 ]; then
     pushprog "$(printf '%s\n' "${fs[@]}")" '' '' ''
     [ -n "$SLOT_HOME" ] || until slot_try || slot_wait; do :; done
@@ -715,7 +718,8 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     --arg r "$PUSHRAN ${#bad[@]} test file(s) $what: $why. Main must move before the next try, and no fix card for a failed file can be running. A batch also waits for its fix cards to close or land. A landing that changes a failed test file or a linked file clears a blocked card's hold" \
     --arg owed "$owed" '{sha: $s, reason: $r, sec: $t, kind: "check", check: ($f | .[0:100]), failedChecks: $ARGS.positional}
       + (if $owed != "" then {batchChecks:true} else {} end)
-      + (if $x == "" then {} else {excerpt: $x} end)' --args "${bad[@]}")"
+      + (if $x == "" then {} else {excerpt: $x} end)' --args "${bad[@]}")" \
+    && rm -f "$PUSHOPEN"
   return 1
 }
 # Whether the run before a push (pushtests()) runs: always while the rule Push after a combined test run is on
@@ -973,7 +977,7 @@ pushkind() { # <exit> <trace2 event file> <the hook's output>
 # alone too or the worktree or the slots could not be had (printing why).
 hookalone() { # <commit> <the hook's output>
   local wt=$CARDS/pushhook fs=() f bad=()
-  mapfile -t fs < <(hookfiles "$1" "$2")
+  mapfile -t fs < <(hookfiles "$1" "$2" | grep -vxF -f <(printf '%s\n' "${skipheld:-}")) # skipheld: pushone()'s, which do not run
   [ ${#fs[@]} != 0 ] || return 1
   f=$(printf '%s\n' "${fs[@]}")
   pushprog "$f" "$f" "$f" ''

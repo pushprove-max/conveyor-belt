@@ -119,8 +119,8 @@ def pushitem(h, ctl, prefixes):
         return []
     if fx and not blocked and (not fx.get("needsYou") or (fx.get("card") and fx["state"] not in ("closed", "gone", "landed"))):
         return []
-    carried = {y.get("card") for y in each(pe.get("cards"), True)}
-    u = [{"card": y.get("card"), "issue": y.get("issue")} for y in each(h.get("unpushed")) if y.get("card") in carried]
+    carried, waits = {y.get("card") for y in each(pe.get("cards"), True)}, list(each(h.get("unpushed")))
+    u = [{"card": y.get("card"), "issue": y.get("issue")} for y in waits if y.get("card") in carried]
     files = pe.get("failedChecks") or ([pe["check"]] if pe.get("check") else [])
     title = "Push failed"
     if files:
@@ -134,7 +134,10 @@ def pushitem(h, ctl, prefixes):
     return [{"card": g(fx, "card") if blocked else "push", "issue": 0, "name": "Push", "title": title,
              "reason": (g(fx, "reason") or "Retry the fix or start it over.").splitlines()[0] if blocked else pushwhy(h, chk, fx, ctl),
              "tail": ". ".join(tail) or None, "since": h.get("pushFailingSince"), "push": True,
-             "check": pe.get("check"), "fix": fx, "failedChecks": files, "excerpt": pe.get("excerpt"), "unpushed": u}]
+             "check": pe.get("check"), "fix": fx, "failedChecks": files, "excerpt": pe.get("excerpt"), "unpushed": u,
+             # What Push anyway names (parts/push-anyway.js): every landing that waits, whether the tests ended, and the
+             # commit its press pushes, the newest landing.
+             "landed": len(waits), "landedAt": g(waits[-1], "sha") if waits else None, "timedOut": pe.get("kind") == "timeout"}]
 
 
 def stopped(h):

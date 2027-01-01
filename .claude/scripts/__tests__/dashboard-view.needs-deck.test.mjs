@@ -17,7 +17,7 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   const id = 'c20261219T090000-sample-0';
   cards.blocked.push({ repo, since, issue: 0, name: 'Push', card: id, push: true, fix: { card: id, state: 'blocked' },
     title: '2 test files failed, and the fix is blocked', failedChecks: ['a.test', 'b.test'], reason: 'Build stopped',
-    excerpt: '== a.test\nFAIL first\nFAIL last\n== b.test\nERROR second', unpushed: [{ issue: 1 }] });
+    excerpt: '== a.test\nFAIL first\nFAIL last\n== b.test\nERROR second', unpushed: [{ issue: 1 }], landed: 2, landedAt: 'abc', timedOut: false });
   cards.asks = [{ ...base, card: 'c3-17', question: 'Which format?', options: ['CSV', 'PDF'] }];
   cards.before = [{ ...base, section: 'A change' }];
   cards.pipeline = [base];
@@ -42,10 +42,21 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   assert.match(push.textContent, /a\.test.*FAIL last.*b\.test.*ERROR second/);
   assert.match(push.textContent, /Build stopped/);
   const actions = [...push.querySelectorAll('.act-row button')];
-  assert.deepEqual(actions.map(b => b.textContent), ['Retry the fix', 'Start the fix over', 'Ask the Foreman']);
+  assert.deepEqual(actions.map(b => b.textContent), ['Retry the fix', 'Start the fix over', 'Ask the Foreman', 'Push anyway']);
   actions[0].click();
   await settle();
   assert.deepEqual(w.posts, [{ url: 'control', body: { repo, action: 'retry', args: [id] } }]);
+  // Bug it catches: Push anyway pushed past the failed tests on one click, or did not name them and every landing.
+  cards.blocked[1] = { ...cards.blocked[1], card: id.replace('T09', 'T08'), fix: { card: id.replace('T09', 'T08'), state: 'blocked' } };
+  w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+  const anyway = [...row('pushes').querySelectorAll('.act-row button')].find(b => b.textContent === 'Push anyway');
+  anyway.click();
+  await settle();
+  assert.equal(anyway.textContent, 'Click again: push 2 landed commits with no tests. Failed tests: a.test, b.test.');
+  assert.equal(w.posts.length, 1, 'the first click pushes nothing');
+  anyway.click();
+  await settle();
+  assert.deepEqual(w.posts.slice(1), [{ url: 'control', body: { repo, action: 'push-anyway', args: ['abc'] } }]);
   for (const [index, action, flags] of [[1, 'retry', ['--fresh']], [2, 'ask-push', []]]) {
     const card = 'c20261219T09000' + index + '-sample-0';
     cards.blocked[1] = { ...cards.blocked[1], card, fix: { card, state: 'blocked' } };
@@ -75,7 +86,7 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   // Bug it catches (#4512 E6): Foreman-owned push row keeps non-Recommended owner actions and keyboard shortcuts.
   assert.equal(row('foremanHas').querySelector('.rec-btn'), null, 'Foreman-owned push has no Recommended button');
   assert.deepEqual([...row('foremanHas').querySelectorAll('.act-row button')].map((b) => b.textContent),
-    ['✓ Retried', 'Start the fix over', '✓ Asked']);
+    ['✓ Retried', 'Start the fix over', '✓ Asked', 'Push anyway']);
   const postsBefore = w.posts.length;
   row('foremanHas').focus();
   key(w, 'r', w.document.activeElement);
@@ -90,6 +101,63 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
   assert.equal(row('pushes').classList.contains('is-foreman'), false);
   assert.ok(w.DASH_APP.stoppedOf(data).some(x => x.push));
+});
+
+// Bugs it catches: Needs you gave no Push anyway while a push ran; a push that runs counted as an item that waits for the
+// owner; the row stayed once git push sent the commits; or a refresh took the focus or the first click away.
+test('Needs you: a push that runs has a row with Push anyway, and is in no count', async () => {
+  const d = full(), data = d.panels.needs.data, repo = data.cards.blocked[0].repo;
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d), before = w.DASH_APP.needsCount(data);
+  const send = (stage, card = 'push 7.1') => {
+    data.cards.pushRuns = [{ repo, card, issue: 0, name: 'Push', since: d.updatedAt, landed: 2, unpushed: [{ sha: 'aaa' }, { sha: 'bbb' }], pushing: { stage, by: 'loop', files: null } }];
+    w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+  };
+  const button = () => $(w, '.needs-deck-canvas [data-group="pushRuns"] .rows > li .act-row button');
+  send('tests');
+  assert.match(button().closest('li').textContent, /Push of 2 landed commits in progress/);
+  assert.equal(w.DASH_APP.needsCount(data), before);
+  button().focus();
+  button().click();
+  send('hook');
+  assert.equal(button().textContent, 'Click again: push 2 landed commits with no tests. The tests did not end.');
+  assert.equal(w.document.activeElement, button());
+  assert.equal(w.posts.length, 0, 'the first click pushes nothing');
+  button().click();
+  await settle();
+  assert.deepEqual(w.posts, [{ url: 'control', body: { repo, action: 'push-anyway', args: ['bbb'] } }]);
+  send('pushed');
+  assert.equal(button(), null);
+  send('tests', 'push 8.1');
+  assert.equal(button().textContent, 'Push anyway', 'the next push does not keep the note of the one before it');
+});
+
+// Bugs it catches: a card landed, or another test failed, between the two clicks on Push anyway, and the second click
+// pushed it though the button still gave the old count or files; or a failed push whose fix card builds had no row.
+test('Needs you: a redraw with another count or other failed files takes the first click on Push anyway back', async () => {
+  const d = full(), data = d.panels.needs.data, repo = data.cards.blocked[0].repo, error = { sha: 'abc', kind: 'check', failedChecks: ['a.test.sh'] };
+  const w = live({ query: '?tab=overview', open: ['needs'] }, d);
+  const send = (group, landed, files) => {
+    const push = { repo, issue: 0, name: 'Push', since: d.updatedAt, landed };
+    data.cards.blocked = group === 'pushes' ? [{ ...push, card: 'push', push: true, title: 'Push failed', reason: 'x', failedChecks: files, timedOut: false, unpushed: [], landedAt: 'bbb' }] : [];
+    data.cards.pushRuns = group === 'pushes' ? [] : [{ ...push, card: 'push 1', unpushed: Array(landed).fill({ sha: 'bbb' }), last: { ok: false, started: true, sha: 'abc' }, error: { ...error, failedChecks: files } }];
+    w.sources[0].emit('panel', { id: 'needs', part: d.panels.needs, updatedAt: d.updatedAt });
+  };
+  for (const group of ['pushRuns', 'pushes']) {
+    const button = () => [...w.document.querySelectorAll(`.needs-deck-canvas [data-group="${group}"] .act-row button`)].find((b) => /Push anyway|Click again/.test(b.textContent));
+    send(group, 1, ['a.test.sh']);
+    for (const [landed, files, said] of [[2, ['a.test.sh'], 'push 2 landed commits with no tests. Failed tests: a.test.sh.'],
+      [2, ['a.test.sh', 'b.test.sh'], 'push 2 landed commits with no tests. Failed tests: a.test.sh, b.test.sh.']]) {
+      button().click();
+      assert.match(button().textContent, /^Click again/, group);
+      send(group, landed, files);
+      assert.equal(button().textContent, 'Push anyway', group);
+      button().click();
+      await settle();
+      assert.equal(button().textContent, `Click again: ${said}`, group);
+      assert.equal(w.posts.length, 0, group);
+      send(group, landed + 1, files);
+    }
+  }
 });
 
 test('A refused retry shows the reason without exposing the origin guard’s HTML page', async () => {

@@ -803,7 +803,8 @@ changes and each fix card closes or lands. A blocked fix card for a batch check 
 closes or lands, because a later landing only clears a hold when it changes a failed test file or a linked file.
 If the checks cannot run, Conveyor tries the push again later. Turning off batching releases a batch check hold
 only if no landing in the push still needs its deferred checks.
-Push landed and Push anyway run the batch checks on the commit the full suite tested, without repeating the tests.
+Push landed runs the batch checks on the commit the full suite tested, without repeating the tests. Push anyway runs no
+batch check.
 With no test command, Conveyor skips the test files and still runs the batch checks.
 
 Two settings in the control record change the run:

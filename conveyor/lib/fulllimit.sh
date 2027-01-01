@@ -61,6 +61,19 @@ fullcut() {
        notRun: (if $o != null then $o - $d else null end),
        cases: map({case: .name, line, runs: [], verdict: "cut", why: "not run again: the pass was stopped at its time limit", issue: null, reused: false})}'
 }
+# fullunrun <worktree> <commit> <testfails() of the run>: the files that a red pass did not run, a JSON array, for Push
+# anyway's record of them (pushskipfailed(), lib/pushanyway.sh): those it logged `-- notrun`. When it named a result for
+# fewer files than it selected (its `TESTRUN files=N` lines), also each other file it was to run that it named no result
+# for. Read before a failed case runs alone, which starts a new log folder.
+fullunrun() {
+  local r p all=''
+  p=$(suiteprog "$1" 2>/dev/null) # its exit is not read, as in fullcut()
+  jq -e objects <<<"$p" > /dev/null && r=$(suiteresults "$1") && all=$(testtracked "$MAIN" "$2") || return 1
+  [ ! -s "$1.files" ] || all=$(grep -xF -f "$1.files" <<<"$all") || [ $? = 1 ] || return 1
+  jq -cn --slurpfile r <(printf '%s' "$r") --slurpfile p <(printf '%s' "$p") --slurpfile f <(printf '%s' "$3") --rawfile all <(printf '%s' "$all") --arg runners "${SUITERUNNERS:-}" '
+    def l: split("\n") | map(select(. != ""));
+    ($f[0].notRun // []) + (if ($p[0].files.of // 0) > ($r[0] | length) then ($all | l) - ($runners | l) - ($r[0] | keys) else [] end) | unique'
+}
 # fullown <worktree> <commit> <command> <testfails() of the run>: the judge of a full test pass that ended by itself
 # (fullrun()), as fulljudge() prints it. A failed case of no file (testfails() gives a run whose command wrote no file
 # list, as .conveyor/test-full.sh writes test-full.log only once every file has ended, the command as its one file; a
@@ -69,14 +82,31 @@ fullcut() {
 # lists at the commit tested. Each other one is listed, verdict unconfirmed, why "file not known", and does not run;
 # so is the command's failure that names no case, unless a record names a file of the run.
 # Bug (#2719): with no test-full.log, the judge ran its one failed case alone under the suite's command: the whole
-# suite again, for one case.
+# suite again, for one case. A file in FULLHELD (fullrun()) is not judged: fullheld() lists it.
 fullown() {
   local f k
-  f=$(fullrecs "$1" "$3" "$4" | jq -c --arg cmd "$3" '.noFile = {files: [.files[] | select(.file == $cmd or .file == "")]}
+  f=$(fullrecs "$1" "$3" "$4" | jq -c --arg cmd "$3" --arg h "${FULLHELD:-}" '($h | split("\n") - [""]) as $h
+    | .files |= map(select(.file | IN($h[]) | not)) | if .timeout.file | IN($h[]) then del(.timeout) else . end
+    | .noFile = {files: [.files[] | select(.file == $cmd or .file == "")]}
     | .files |= map(select(.file != $cmd and .file != ""))') && [ -n "$f" ] || return 1
   k='[]'
   if jq -e '.files != [] or .timeout.file != null' <<<"$f" > /dev/null; then k=$(fulljudge "$1" "$2" "$3" "$(jq -c 'del(.noFile)' <<<"$f")") || return 1; fi
   fullunits "$3" "$(jq -c '.noFile' <<<"$f")" | jq -cs --slurpfile k <(printf '%s' "$k") '$k[0] + map({case: .name, line, runs: [], verdict: "unconfirmed", why: "file not known: not run again", issue: null, reused: false})'
+}
+# fullnamed <worktree> <command> <testfails() of the run>: that record, with the files that the suite's output names as
+# failed (suiteresults()) in place of the command, when it names no other file: a suite that writes no log per file.
+fullnamed() {
+  suiteresults "$1" | jq -c --arg cmd "$2" --slurpfile f <(printf '%s' "$3") '[to_entries[] | select(.value == "fail") | {file: .key, cases: []}] as $r
+    | $f[0] | if $r != [] and all(.files[]; .file == $cmd or .file == "") then .files = $r else . end'
+}
+# fullheld <worktree> <command> <testfails() of the run>: the failed cases of the files in FULLHELD, as fulljudge() lists
+# cases. A test.full that does not read CONVEYOR_SUITE_CACHED ran those files. None runs again or files an issue, and
+# none holds the push.
+fullheld() {
+  local f
+  f=$(fullrecs "$@" | jq -c --arg h "${FULLHELD:-}" '($h | split("\n") - [""]) as $h
+    | .files |= map(select(.file | IN($h[]))) | if .timeout.file | IN($h[]) then . else del(.timeout) end') && [ -n "$f" ] || return 1
+  fullunits "$2" "$f" | jq -cs 'map({case: .name, line, runs: [], verdict: "unconfirmed", why: "Push anyway skipped this file: not run again", issue: null, reused: false})'
 }
 # fullrecs <worktree> <command> <testfails() of the run>: that record with each failed case a record of results/ names
 # (as fullown() says) under its own file: a file the record has none of is added with those cases, and a case of no

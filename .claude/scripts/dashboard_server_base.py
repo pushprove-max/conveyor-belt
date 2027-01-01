@@ -147,8 +147,10 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # or depends (the Board's "Depends on…": `conveyor.sh control depends`, which writes the issue's Depends on: line on GitHub),
 # or card (a card's Settings: `conveyor.sh control card`, one issue's own builder, reviewer or judge; and its Pick for
 # me, `control card <issue> pick`, whose answer is the judge's settings, changing nothing),
-# or full-test (the Rules tab's Run full test suite, Push landed and Push anyway: `conveyor.sh full-test [push | anyway <run id>]`),
+# or full-test (the Rules tab's Run full test suite and Push landed: `conveyor.sh full-test [push]`),
 # or push-now (the Control tab's Push now: `conveyor.sh push-now`, what landed pushed with no full test run),
+# or push-anyway (Push anyway: `conveyor.sh push-anyway --at <commit>`, the newest landed commit the page showed, pushed
+# with no test run, a running push or the full suite of Push landed stopped first),
 # or replay (the Cost panel's judge replay study: `conveyor.sh pick replay judge <model> [<effort>] [--last <n>]
 # [--estimate]`; the estimate answers its JSON, a run starts on the host and answers that it started),
 # or merge-pr (the Control tab's Merge: `conveyor.sh pr merge <n> [--time <zone>]`, the open pull request of Land as pr
@@ -549,6 +551,7 @@ CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, '
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
                    'shut': 60, 'stop-card': 60, 'start-over': 120,  # shut ends the card's processes; Start over then retries it
                    'comment-retry': 120,  # gh-write and retry can each take 60 s
+                   'push-anyway': 180,  # the two quick checks (the engine's is cut at 60 s), then the stop of a running push
                    'merge-pr': 1050,  # prmerge(): landingprs (20 s), gh_write pr merge (60 s), then prmain()/prfetch() under default PUSH_TIMEOUT (900 s + 30 s kill-after) and issue closes
                    'card': 360}  # Pick for me (card <issue> pick) waits up to conveyor.sh's PICK_TIMEOUT, 300 s, for the judge
 # A control waits first for the card records lock, and the loop's idle merge holds that lock while its merge runs,

@@ -209,7 +209,7 @@ const needsPanel = {
   // The same part drawn again: the walk-through still reads the address (its walk), and pool alerts follow Health/me.
   same(el, d, ctx) { drawPoolAlerts(el, ctx); needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); if (window.CT_SHELL) window.DASH_APP.use('needs-autopilot', { ctx }); },
   // A list that was not read (cards.before null) is never "nothing".
-  isEmpty(d) { return !unreadOf(d).length && !itemsOf(d).pushes.length && !itemsOf(d).foremanHas.length && !itemsOf(d).foremanDone.length && this.count(d) === 0; },
+  isEmpty(d) { return !unreadOf(d).length && ['pushes', 'pushRuns', 'foremanHas', 'foremanDone'].every((k) => !itemsOf(d)[k].length) && this.count(d) === 0; },
   // Drawn again while empty, in place (parts/app-feed.js drawBody): the fix cards opened with "N more" keep the focus.
   emptyInPlace: true,
   empty(el, ctx, d) {
@@ -241,7 +241,7 @@ const needsPanel = {
       if (groupOf(key)) continue;
       const group = h('section', 'group'), decisions = groupOf('decisions'); group.dataset.group = key;
       group.append(h('h3', 'group-title', title), h('p', 'warn-note'), h('ul', 'rows'));
-      const before = key === 'foremanHas' || key === 'foremanDone' ? null : key === 'pushes' ? groupOf('shutDeps') || decisions : decisions;
+      const before = key === 'foremanHas' || key === 'foremanDone' ? null : key === 'pushes' || key === 'pushRuns' ? groupOf('shutDeps') || decisions : decisions;
       el.insertBefore(group, before || null);
     }
     // A blocked card its host already gave back (retried: the record's retried lines, read at once, before the
@@ -739,7 +739,7 @@ const needsPanel = {
       li.append(ctx.copyActs([x.repo, x.title, x.reason].join('\n'), 'Copy pick settings'));
       return li;
     };
-    for (const kind of ['stopped', 'nightly', 'heldCards']) make[kind] = (x) => askPart.opsRow(x, ctx, sendChoice, kind);
+    for (const kind of ['stopped', 'nightly', 'heldCards', 'pushRuns']) make[kind] = (x) => askPart.opsRow(x, ctx, sendChoice, kind);
     make.whole = (x) => askPart.opsRow(x, ctx, sendChoice, 'whole');
     make.covered = (x) => {
       const af = window.ACT_FEEDBACK;

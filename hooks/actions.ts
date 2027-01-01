@@ -177,7 +177,8 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
     const rows: Row[] = [
       { addr: 'push', lead: push?.unknown || `${unpushed} landed, not pushed`, tail: '', acts: unpushed > 0 ? [
         ...(full ? [act('push-landed', 'full-test-push', own, 'Push landed', 'run the full suite, then push', 'Push landed started: the full suite runs, then the push.')] : []),
-        act('push-now', 'push-now', own, 'Push now', 'push now, with no full suite run', 'Push now started.')] : [] },
+        act('push-now', 'push-now', own, 'Push now', 'push now, with no full suite run', 'Push now started.'),
+        ...(push?.anyway ? [act(`push-anyway:${push.anyway.at}`, 'push-anyway', own, 'Push anyway', push.anyway.ask, 'Push anyway started.', [push.anyway.at])] : [])] : [] },
       { addr: 'full-test', lead: 'full test suite', tail: result, acts: full ? [act('full-test', 'full-test', own, 'Run full test suite', 'run the full suite', 'The full test suite started.')] : [] },
       ...(loop.landingPr ? [{ addr: 'merge', lead: `pull request #${loop.landingPr} · ${loop.prWait ?? 0}`,
         tail: ciWarningText(ciWarning(loop.remoteCi, loop.repoUrl)),

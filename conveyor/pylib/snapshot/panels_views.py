@@ -351,6 +351,7 @@ def _board_of(rec, host_name):
         "ahead": g(s, "health", "ahead"),
         "pushing": g(s, "health", "pushing"),
         "pushLast": g(s, "health", "pushLast"),
+        "pushError": g(s, "health", "pushError"),
         "open": _open_of(rec),
         "readAt": g(rec, "readAt"),
         "streamLive": g(rec, "live") is True,

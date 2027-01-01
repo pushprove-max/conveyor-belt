@@ -167,6 +167,66 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual([r.get("pushAnsweredAt") for r in answered["needs"]["data"]["cards"]["blocked"]
                           if r.get("push") and r["repo"] == "p0"], [AT])
 
+    def test_a_push_that_runs_has_its_own_needs_you_row(self):
+        # Bug it catches: Needs You had no row, so no Push anyway, while a push ran; or its row read as a push that failed.
+        conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
+        runs, gone = (r["snap"]["health"] for r in conv["records"][:2])
+        landed = [{"card": "c1", "issue": 1}, {"card": "c2", "issue": 2}]
+        push = {"job": "7.1", "started": AT, "stage": "hook", "by": "loop", "files": None, "stale": False, "tail": ["x"]}
+        runs.update(pushing=push, unpushed=landed)
+        gone.update(pushing={**push, "stale": True}, unpushed=landed)
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        cards = json.loads(self._run_py_panels("full", paths))["panels"]["needs"]["data"]["cards"]
+        self.assertEqual([{k: r[k] for k in ("repo", "card", "since", "landed", "pushing")} for r in cards["pushRuns"]],
+                         [{"repo": "p0", "card": "push 7.1", "since": AT, "landed": 2, "pushing": {"stage": "hook", "by": "loop", "files": None}}])
+        self.assertNotIn("push 7.1", [r["card"] for r in cards["blocked"]])
+
+    def test_the_suite_of_push_landed_has_the_row_of_its_push(self):
+        # Bug it catches: while the full suite of Push landed ran, and after it failed, reached its time limit or ended in
+        # an error, Needs You had no row, so no Push anyway; or Run full test suite, which pushes nothing, got one.
+        conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
+        landed = [{"card": "c1", "issue": 1, "sha": "abc", "since": AT}]
+        runs = {"how": "push", "since": AT, "sha": "abc", "counts": {"files": {"failed": ["a.test.sh"]}}}
+        red = {"kind": "run", "push": True, "state": "failed", "sha": "abc", "started": AT, "time": AT, "cases": [{"case": "a.test.sh"}]}
+        for r in conv["records"]:
+            r["snap"]["health"].update(pushing=None, pushLast=None, pushError=None, unpushed=landed)
+            r["snap"]["needsYou"]["blocked"] = []
+        got = []
+        for running, last in ((runs, None), ({**runs, "how": "run"}, None), (None, {**red, "push": False}),
+                              (None, {**red, "pushed": {"ok": True}}), # it pushed: only skipped files failed in it
+                              *((None, {**red, "state": s}) for s in ("failed", "cut", "error"))):
+            for r in conv["records"]:
+                r["snap"]["fullTest"] = None
+            conv["records"][0]["snap"]["fullTest"] = {"command": True, "running": running, "last": last}
+            paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+            rows = json.loads(self._run_py_panels("full", paths))["panels"]["needs"]["data"]["cards"]["pushRuns"]
+            got.append([(r["repo"], r["since"], r["unpushed"], r["fullTest"]) for r in rows])
+        waits = [{"sha": "abc", "since": AT}]
+        self.assertEqual(got, [
+            [("p0", AT, waits, {"command": True, "running": {"how": "push", "counts": runs["counts"]}, "last": None})], [], [], [],
+            *([("p0", AT, waits, {"command": True, "running": None, "last": {**red, "state": s}})] for s in ("failed", "cut", "error"))])
+
+    def test_a_failed_push_that_asks_nothing_of_the_owner_has_a_needs_you_row(self):
+        # Bug it catches: while the fix card of a failed push was queued or building, or after a first failure of git or
+        # the network, Needs You had no row, so no Push anyway, though landed commits waited; or it had two.
+        conv, lim, dec, lanes, fm, upd, _ = _rich_fixture()
+        landed = [{"card": "c1", "issue": 1}]
+        last = {"ok": False, "started": True, "sha": "abc", "check": "a.test.sh", "time": AT, "log": "x"}
+        error = {"sha": "abc", "kind": "check", "check": "a.test.sh", "failedChecks": ["a.test.sh"], "time": AT, "reason": "x",
+                 "fix": {"card": "c9", "state": "building", "needsYou": False}}
+        for r in conv["records"]:
+            r["snap"]["health"].update(pushing=None, pushLast=None, pushError=None, unpushed=[])
+        for r in conv["records"][:2]:
+            r["snap"]["health"].update(pushLast=last, pushError=error, unpushed=landed)
+        for r, rows in zip(conv["records"][:2], ([], [{"card": "push", "issue": 0, "push": True}])):
+            r["snap"]["needsYou"]["blocked"] = rows
+        paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
+        cards = json.loads(self._run_py_panels("full", paths))["panels"]["needs"]["data"]["cards"]
+        self.assertEqual([{k: r.get(k) for k in ("repo", "landed", "pushing", "last", "error")} for r in cards["pushRuns"]],
+                         [{"repo": "p0", "landed": 1, "pushing": None,
+                           "last": {"ok": False, "started": True, "sha": "abc", "check": "a.test.sh", "stopped": None},
+                           "error": {"sha": "abc", "kind": "check", "check": "a.test.sh", "failedChecks": ["a.test.sh"]}}])
+
     def test_compact_board_does_not_drop_the_push_step_before_pulse_loads_landed(self):
         steps = [{}, {}, {}, {}, {}, {"state": "now"}]
         snap = _snap(landed=[{"card": "c1", "step": "landed", "pushed": False, "track": {"steps": steps}}])

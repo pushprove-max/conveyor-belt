@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 
-USAGE = "usage: check.sh [--terms <file>] [--json | --vendored] [<file>...] | check.sh --terms <file> --mask <key>..."
+USAGE = "usage: check.sh [--terms <file>] [--json | --vendored | --vendored-emails] [<file>...] | check.sh --terms <file> --mask <key>..."
 _MEDIA_PICTURES = r"gif|png|jpe?g|webp"
 MEDIA_RE = re.compile(rf"\.({_MEDIA_PICTURES}|mp4|webm)$", re.IGNORECASE)
 
@@ -370,10 +370,10 @@ def parse_args(argv):
                 return None
             as_json = True
             args = args[1:]
-        elif args[0] == "--vendored":
+        elif args[0] in ("--vendored", "--vendored-emails"):
             if vendored or as_json:
                 return None
-            vendored = True
+            vendored = args[0][2:]
             args = args[1:]
         else:
             break
@@ -382,7 +382,7 @@ def parse_args(argv):
             return None
         mask = True
         args = args[1:]
-        if "--json" in args or "--vendored" in args:
+        if {"--json", "--vendored", "--vendored-emails"} & set(args):
             return None
     return terms, mask, as_json, vendored, args
 
@@ -699,7 +699,7 @@ def _scan_file_lines(src, shown, terms, media, *, vendored=False):
                 raise PrivacyError("privacy: the terms file cannot be read")
             raw = _run_pipeline([(["grep", opts, "--", term], None)], src)
             found = _grep_lines(raw)
-            if vendored:
+            if vendored == "vendored":
                 passed += len(found)
             else:
                 for n in found:
@@ -770,7 +770,7 @@ def _scan_inputs(files, terms, as_json=False, vendored=False):
             else:
                 src = f
             if vendored:
-                out, passed = _scan_file_lines(src, f, terms, bool(MEDIA_RE.search(f)), vendored=True)
+                out, passed = _scan_file_lines(src, f, terms, bool(MEDIA_RE.search(f)), vendored=vendored)
                 if passed:
                     passed_notes.append((f, passed))
             else:

@@ -7,7 +7,8 @@
 # is set (suitereuse()), and its exit. With test.cache "manifest" (where fullrun() reuses no earlier run, so no such
 # list is set), each test file of the commit (testpaths()) that tc_check() keeps as passed is not run: its line `-- ok <file> (cached)` is printed and goes
 # to the run's log (fullkept()), so the suite's record (suitekeep()) counts it as passed. Never kept off: a file of the
-# pack's test.files with noCache true, and a file whose reads could not be verified. The files that run,
+# pack's test.files with noCache true, one that Push anyway skipped (pushskiplist(), lib/pushanyway.sh), and a file whose
+# reads could not be verified. The files that run,
 # run under the read-manifest tracer (cachedeps()), each in a process
 # of its own with a manifest of its own, so their passes are kept for the next run (fullstore()):
 # - test.fullPerFile true: test.full runs, given the files kept off in the file CONVEYOR_SUITE_CACHED names, the tracer
@@ -24,9 +25,16 @@
 # testCacheSpotCheck that is not one of those numbers, or neither test.fullPerFile nor test.fileCommand set: the run
 # says why and test.full runs every file, as with test.cache "off". A run of failed cases alone (fullalone(), its
 # CONVEYOR_TEST_RERUN list) never comes here, so it is never served a kept pass.
+# The files in FULLHELD (fullrun() of Push landed: those Push anyway skipped and no landing changed) are not run and count
+# as no pass: test.full is given them too in the file CONVEYOR_SUITE_CACHED names, with the cache off as well. A test.full
+# that does not read that list runs them, and a failure of theirs holds no push (fullrun()).
 fullcached() { # <worktree> <commit>
   local wt=$1 mode per fc full so why='' p f rc all=() hit=() spot=() run=() bad=() nc
   local -A off=()
+  if [ -n "${FULLHELD:-}" ]; then
+    printf '%s\n' "$FULLHELD" > "$wt.held" || return 1
+    local -x CONVEYOR_SUITE_CACHED=$wt.held
+  fi
   packget test.cache mode test.fullPerFile per test.fileCommand fc test.full full 2>/dev/null || mode=off
   [ "$mode" = manifest ] || { tests "$wt" test.full; return; }
   if [ -n "${FULLNOCACHE:-}" ]; then why='full-test --no-cache'
@@ -42,7 +50,9 @@ fullcached() { # <worktree> <commit>
   TC_CMD=$(if [ "$per" = true ]; then fullcmdkey "$wt" "test.full: $full"; else fullcmdkey "$wt" "test.fileCommand: $fc" noreport; fi) \
     || { echo "conveyor: full-test: cannot read the test cache inputs, every file runs"; tests "$wt" test.full; return; }
   while IFS= read -r nc; do [ -z "$nc" ] || off[$nc]=1; done < <(tc_nocache)
-  mapfile -t all < <(git -C "$wt" -c core.quotePath=false ls-files | testpaths | grep .)
+  nc=$(pushskiplist "$2") || { echo "conveyor: full-test: cannot read the test files that Push anyway skipped, every file runs"; tests "$wt" test.full; return; }
+  while IFS= read -r nc; do [ -z "$nc" ] || off[$nc]=1; done <<<"$nc"
+  mapfile -t all < <(git -C "$wt" -c core.quotePath=false ls-files | testpaths | grep . | grep -vxF -f <(printf '%s\n' "${FULLHELD:-}"))
   local check_list=() cached_out='' hf hs hm
   local -A cached=()
   for f in "${all[@]}"; do [ -n "${off[$f]:-}" ] || check_list+=("$f"); done
@@ -70,11 +80,13 @@ fullcached() { # <worktree> <commit>
   rm -rf "$wt.deps" && mkdir -p "$wt.deps" && { [ ${#hit[@]} = 0 ] || printf '%s\n' "${hit[@]}"; } > "$wt.cached" || { tests "$wt" test.full; return; }
   local TC_FULL_GIT=$wt.gitconfig
   if [ "$per" = true ]; then
+    [ -z "${FULLHELD:-}" ] || printf '%s\n' "$FULLHELD" >> "$wt.cached" || return 1
     CONVEYOR_SUITE_CACHED=$wt.cached CONVEYOR_DEPS_DIR=$wt.deps CONVEYOR_DEPS_LIB=$so tests "$wt" test.full; rc=$?
   elif [ ${#run[@]} = 0 ]; then : > "$wt.test"; rc=0
   else
     printf '%s\n' "${run[@]}" > "$wt.run" || return 1
-    scoped FULLCMD "export CONVEYOR_TEST_FILELIST=$(printf %q "$wt.run") CONVEYOR_DEPS_DIR=$(printf %q "$wt.deps") CONVEYOR_DEPS_LIB=$(printf %q "$so")"$'\n'"$(filecmd "$fc" files)" \
+    # A test file that runs a suite of its own is given no list of this run's.
+    scoped FULLCMD "unset CONVEYOR_SUITE_CACHED; export CONVEYOR_TEST_FILELIST=$(printf %q "$wt.run") CONVEYOR_DEPS_DIR=$(printf %q "$wt.deps") CONVEYOR_DEPS_LIB=$(printf %q "$so")"$'\n'"$(filecmd "$fc" files)" \
       tests "$wt" test.full; rc=$?
   fi
   fullstore "$wt" '' "${!off[@]}"

@@ -9,6 +9,8 @@ import '../.claude/dashboard/parts/app-followups.js'
 // The Board's one source of a split's umbrella rules (splitUmbrella, splitNotBuilt): it sets DASH_SPLIT.
 import '../.claude/dashboard/parts/app-split.js'
 import '../.claude/dashboard/parts/app-worker.js'
+// The Board's one source of when Push anyway is offered and what its second press says: it sets DASH_PUSH_ANYWAY.
+import '../.claude/dashboard/parts/push-anyway.js'
 // The Board's one read of a window's Cost by step, Time in each step and By model, which /pulse shares with the Board
 // and the Desktop view (rateWinOf): it sets DASH_METRICS_READ.
 import '../.claude/dashboard/parts/metrics-read.js'
@@ -199,9 +201,10 @@ export type Drafts = { repo: string; tag: string; versions: string[] }
 // it did not end; stage, a key of PUSH_STAGE; line, the newest line of its log; search, the run in progress of the search
 // for the landing that broke a file, else null), last, the last push that ended
 // (pushLast: by loop, now for Push now, full for Push landed; started false when it never reached a commit, why then;
-// ahead, the commits of main at its end the remote still lacks), and unpushed, how many landed commits wait for a push.
+// ahead, the commits of main at its end the remote still lacks), unpushed, how many landed commits wait for a push, and
+// anyway, what a second press of Push anyway does and the commit it pushes (null: not offered).
 export type Push = {
-  repo: string; unpushed: number; batch: boolean; unknown?: string
+  repo: string; unpushed: number; batch: boolean; unknown?: string; anyway?: { ask: string; at: string } | null
   running: { since: number | null; sha: string; stage: string; pid: number | null; log: string; line: string; sec: number | null; stale: boolean; search: PushSearch | null } | null
   last: { at: number | null; by: string; started: boolean; why: string; sha: string; ok: boolean; ahead: number | null; check: string; log: string; stopped: { by: string; why: string } | null } | null
 }
@@ -488,12 +491,15 @@ const pushSearchOf = (r: any): PushSearch | null => {
   return r.stage === 'search' && Array.isArray(f?.chosen) && run !== null && of !== null && one(f.commit)
     ? { files: f.chosen.length, run, of, commit: one(f.commit), file: one(f.now), at: time(f.started) } : null
 }
+const pushAnyway = (globalThis as unknown as { DASH_PUSH_ANYWAY: {
+  offer: (h: { unpushed: any; pushing: any; last: any; error: any; fullTest: any }) => { ask: string; at: string } | null } }).DASH_PUSH_ANYWAY
 const pushOf =(repo: string, j: any): Push => {
   const h = j.health
   const r = h?.pushing, l = h?.pushLast
   return {
     repo, batch: j.control?.rules?.pushbatch === true, unpushed: Array.isArray(h?.unpushed) ? h.unpushed.length : 0,
     unknown: one(r?.unknown),
+    anyway: pushAnyway.offer({ unpushed: h?.unpushed, pushing: r, last: l, error: h?.pushError, fullTest: j.fullTest }),
     running: r && !r.unknown && typeof r === 'object' ? { since: time(r.since), sha: one(r.sha), stage: one(r.stage), pid: num(r.pid), log: one(r.log), line: one(r.line), sec: num(r.sec), stale: r.stale === true, search: pushSearchOf(r) } : null,
     last: l && typeof l === 'object' ? { at: time(l.time), by: one(l.by), started: l.started !== false, why: one(l.why), sha: one(l.sha), ok: l.ok === true, ahead: num(l.ahead), check: one(l.check), log: one(l.log), stopped: l.stopped ? { by: one(l.stopped.by), why: one(l.stopped.why) } : null } : null,
   }
@@ -1895,7 +1901,7 @@ const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (sna
     ]
   }
   if (!l || l.at === null || (s.now - l.at >= LAST_PUSH_MS && (l.ok || !p.unpushed))) return []
-  const who = l.by === 'now' ? 'Push now' : l.by === 'full' ? 'Push landed' : 'Push'
+  const who = l.by === 'now' ? 'Push now' : l.by === 'anyway' ? 'Push anyway' : l.by === 'full' ? 'Push landed' : 'Push'
   const ahead = l.ahead ? [`main is still ${l.ahead} ${l.ahead === 1 ? 'commit' : 'commits'} ahead of the remote`] : []
   if (!l.started) return wrap([`✗ ${of}${who} started no push${l.why ? `: ${l.why}` : ''}`, ...ahead], C.bad)
   const at = l.sha ? ` ${l.sha.slice(0, 12)}` : ''

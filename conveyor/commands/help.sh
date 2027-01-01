@@ -33,6 +33,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [machine-restart]='Restart the machine service once active runs finish'
     [land-branch]='Land a branch onto the default branch through review and tests'
     [push-now]='Push landed commits now'
+    [push-anyway]='Push landed commits now and skip their tests'
     [push-stop]='Stop the push that runs before it reaches GitHub'
     [pr]='Merge a pull request through Conveyor'
     [retry]='Retry a blocked or shut issue or card'
@@ -150,7 +151,7 @@ help_summary() {
     'Usage: conveyor <command> [arguments]  (or conveyor.sh <command> [arguments])' \
     '       conveyor help <command>         (or conveyor <command> --help)'
   help_print_group 'Core loop' \
-    run serve machine machine-restart land-branch push-now push-stop pr
+    run serve machine machine-restart land-branch push-now push-anyway push-stop pr
   help_print_group 'Issues & cards' \
     retry shut unblock parts planissues part card cardissue cardyes decide skip-tests whole mockup hidden plan heals
   help_print_group 'Rules & control' \

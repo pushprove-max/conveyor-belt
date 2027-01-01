@@ -1,16 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Push controls and the local handoff to a project's Foreman."""
 import os
+import re
 
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 
 
 def push_ok(a, v):
-    if a == 'full-test':  # Run the suite, push landed cards or push over the red run shown.
-        return v in ([], ['push']) or (len(v) == 2 and v[0] == 'anyway' and _base.RUN_ID.fullmatch(v[1]) is not None)
-    if a == 'push-now':  # Push what landed with no full test run. The push check and pre-push hook still run.
+    if a == 'full-test':  # Run the suite, or push landed cards when it passes.
+        return v in ([], ['push'])
+    # push-now: push what landed with no full test run; the push check and pre-push hook still run.
+    if a == 'push-now':
         return not v
+    # push-anyway: with no test run at all; the two quick checks of lib/pushanyway.sh still run. Its argument is the
+    # newest landed commit the page showed at the press, which is what it pushes.
+    if a == 'push-anyway':
+        return len(v) == 1 and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', v[0]) is not None
     if a == 'ask-push':
         return len(v) == 1 and _base.REDCARD.fullmatch(v[0]) is not None
 

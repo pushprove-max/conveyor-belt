@@ -574,8 +574,10 @@ Tests:
 - `full-test` runs the full test suite on main: the pack's `test.full`, or each test file through `test.fileCommand`
   when the test cache is on and `test.fullPerFile` is not `true`. `full-test push` runs it and pushes what landed when
   it is green. When that push stops before it starts, the run shows why this push stopped, not an older push failure.
-  `full-test anyway <run id> [--by <who>]` pushes over a red run. `full-test --no-cache` and
-  `full-test --no-cache push` run each test file, also the files that the test cache or an earlier green run keeps
+  To push over a red run, use `push-anyway`. `full-test push` leaves out the test files that `push-anyway` skipped and no
+  landing changed since. It gives `test.full` their list, as the test cache does. When `test.full` runs them all the
+  same, their failures are listed and do not hold the push. `full-test --no-cache` and
+  `full-test --no-cache push` run each other test file, also the files that the test cache or an earlier green run keeps
   ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)). A run goes on
   when the command that started it ends. `full-test stop` stops the run, its test command too, and records it as
   stopped by the owner. The run's log then names the processes it ended (`told to end: ending <pids>`, or
@@ -593,6 +595,42 @@ Tests:
   refusal to `pushnow.log` and the last-push record. If Conveyor cannot write an issue reference in the pull
   request, the failed push record names the card and gives the error. Use `push-now` for
   a small change. Use `full-test push` when the whole suite must pass first.
+- `push-anyway [--at <commit>] [--by <who>] [--why <text>]` pushes what landed now and runs no test file. Use it when a push runs its tests,
+  looks for the landing that broke a test, or failed. It ends a push that runs first, as `push-stop` does. The loop and
+  its cards go on. It also ends a push whose pre-push hook still runs, and a full test run that Push landed started. When
+  `git push` sends the commits already, it waits for that push. It does not run the project's pre-push hook.
+  - `--at` names the newest landed commit that you agreed to push. When more cards landed after it, nothing is pushed,
+    and the command gives their number. The Board and Pulse send the commit that they show.
+  - Two checks run first, and no option skips them. The privacy scan reads the files that the push changes and each commit
+    that it sends, so it also finds a private name that a later commit removed. It finds a private name from your terms file in a file
+    marked `linguist-vendored` too, which a release passes over. When the commit holds Conveyor itself, its
+    engine must start and answer one command. A push that removes `conveyor/conveyor.sh` fails this check. When a check
+    fails, nothing is pushed, and the reason names the file or the command.
+  - It works only with one address for fetch and push. When `git remote get-url --push --all` gives more than one address,
+    one that git does not fetch from, or a relative path, it stops no push and sends nothing, and it gives the reason. Use
+    `push-now` then. When the address changes after the privacy scan, it sends nothing, and the push line gives the reason.
+  - When it cannot fetch the remote's default branch, it stops no push and sends nothing, and it gives the reason.
+  - It refuses with exit 2 when nothing waits for a push, while a release runs its test suite, and while a different
+    `push-anyway` runs. It says which.
+  - The test files that failed, also in the last full test run, and those that did not run stay on record for that commit,
+    with who pushed. The record covers the tests that Conveyor itself runs before a push and the full test run of Push
+    landed, and a test that only a pre-push hook runs is not in it. Their fix card goes on. The next push does not run them or wait for them. When a landing changes one
+    of them, the next push runs it again, also with **Test before a push** Off or `push.check` false. The next release runs
+    them all, also when an older full test run or the test cache has a pass of them. After a full test run on a commit with
+    that push passes a file, pushes can run it again. A later landing that changes the file still makes the next push run
+    it, until the test suite of a release passes it. The record keeps the file and who skipped it.
+  - The next pushes give the pre-push hook the list of these files, which the hook must not run. It is the list that
+    `test.fullPerFile` gives a full test run, and its text in `conveyor/schema/pack.schema.json` names the variable to
+    read. When the hook's own text does not name that variable, or when the hook fails in these files alone, the push goes
+    on without the hook, and so without its other checks. Such a push needs the two checks of `push-anyway` and its one
+    address. When one of them fails, nothing is pushed, and the push line gives the reason. This ends when a landing changes each of these files or a full
+    test run passes them. Until then, Conveyor runs the push's own test files first, also with **Test before a push** Off,
+    and the push log says that no hook ran.
+  - The landed cards and the landing pull request say "Tests skipped by the owner" or "Tests skipped by the Foreman".
+    `--by` names who pushed, and `--why` gives the reason. The Foreman must give `--why`, and is
+    refused with exit 2 unless the last push failed on a test file in Conveyor's own push tests. A pre-push hook that
+    failed or timed out does not count, whatever it printed, and nor does a `push-anyway` that failed or a push with no result in the card records. The command looks again after
+    the push that runs has ended ([when the Foreman can use it](foreman.md#standing-yes)).
 - `push-stop [--job <id>] [--why <text>]` stops the push that runs: the loop's, a `push-now` or the push
   of a full test run. It ends the push and each process that the push started. The loop and its cards go on. It frees the test slots, removes the
   worktrees of the push, and records the push as stopped, with who stopped it and the reason you give. It blames no

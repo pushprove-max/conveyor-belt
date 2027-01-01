@@ -166,7 +166,7 @@ priv_check_guard() {
     while [ $# -gt 0 ]; do
       case "$1" in
         --terms) [ $# -ge 2 ] && shift 2 || shift $# ;;
-        --json|--vendored) shift ;;
+        --json|--vendored|--vendored-emails) shift ;;
         *) break ;;
       esac
     done

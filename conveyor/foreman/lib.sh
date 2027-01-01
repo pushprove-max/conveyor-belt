@@ -301,7 +301,7 @@ down_since() {
 # the commit its own pack pins (or its current engine, for a pack that follows the plugin's main), run over ssh at
 # the host file's ssh target when it names one, else on this machine. testissue and suite-plan (`suite-plan file`) run
 # with the Foreman's mark, CONVEYOR_FOREMAN=1, so each holds what it files: the engine on the host, or of another project of the group,
-# cannot see this machine's mark file. push-stop has the mark too, so it stops a push only under its standing kind. ask
+# cannot see this machine's mark file. push-stop has the mark too, so it stops a push only under its standing kind, and push-anyway, so its push names the Foreman. ask
 # adds the mark to control as well and to no other command: a session one starts (a card's) would claim the role. CONVEYOR_REVIEWRETRY, when set (reviewretry(), watch-conveyor.sh: the card), goes to the command too: the
 # host's `retry` marks its retry as review-retry's (commands/retry.sh). `retry` runs with CONVEYOR_RETRYBY=foreman, so
 # the host does not take a Foreman's retry (a standing rule's, fixed-block) for the owner's own. A command run on this
@@ -321,7 +321,7 @@ benefit_line() { # <body> [<who>]: 0 when a line of it starts with `Benefit:` or
 }
 ask() {
   local cmd fm=
-  case $3 in testissue | suite-plan | control | push-stop) fm='CONVEYOR_FOREMAN=1 ' ;; esac
+  case $3 in testissue | suite-plan | control | push-stop | push-anyway) fm='CONVEYOR_FOREMAN=1 ' ;; esac
   [ -z "${CONVEYOR_REVIEWRETRY:-}" ] || fm+="CONVEYOR_REVIEWRETRY=$(printf %q "$CONVEYOR_REVIEWRETRY") "
   [ "$3" != retry ] || fm+='CONVEYOR_RETRYBY=foreman '
   if [ -n "${CONVEYOR_FOREMAN_ASK:-}" ]; then CONVEYOR_REPO=$1 CONVEYOR_MAIN=$2 CONVEYOR_CMD="${*:3}" bash -c "$CONVEYOR_FOREMAN_ASK" < "${ASK_IN:-/dev/null}"; return; fi

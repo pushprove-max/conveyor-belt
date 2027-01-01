@@ -113,6 +113,39 @@ def _collect_live_needs(records):
     return waiting, blocked, behind
 
 
+def _push_runs(records):
+    """The push of each project that runs, or that failed and asks nothing of the owner (its fix card is queued or
+    building, or the engine tries again), for its row of Needs you (pushRuns, parts/needs-actions.js): not a row of
+    needsYou.blocked (pushitem(), snapneeds.py), which the Foreman and the notices read as a push that waits for the owner.
+    The full suite of Push landed, which runs before its push starts, is a part of that push."""
+    out = []
+    for r in (records or []):
+        h, full = g(r, "snap", "health"), g(r, "snap", "fullTest")
+        p, last, err, landed = (g(h, k) for k in ("pushing", "pushLast", "pushError", "unpushed"))
+        if not isinstance(landed, list):
+            continue
+        run, ended = g(full, "running"), g(full, "last")
+        # Also one that did not end, at its time limit or in an error: it never started its push. Not one that pushed,
+        # as only test files that Push anyway skipped failed in it (fullheld(), lib/fulllimit.sh).
+        red = g(ended, "push") is True and g(ended, "state") in ("failed", "cut", "error") and g(ended, "pushed", "ok") is not True
+        row = {"issue": 0, "name": "Push", "landed": len(landed), "unpushed": [{k: g(x, k) for k in ("sha", "since")} for x in landed],
+               "fullTest": {"command": g(full, "command"), "running": {k: g(run, k) for k in ("how", "counts")} if isinstance(run, dict) else None,
+                            "last": {k: g(ended, k) for k in ("kind", "push", "state", "sha", "started", "time", "cases")} if red else None}}
+        if isinstance(p, dict) and not p.get("stale"):
+            if not p.get("unknown"):
+                out.append({**_tag({"card": f"push {p.get('job') or p.get('started')}", **row}, r), "since": p.get("started"),
+                            "pushing": {k: p.get(k) for k in ("stage", "by", "files")}})
+        elif g(run, "how") == "push":
+            out.append({**_tag({"card": f"push {run.get('since')}", **row}, r), "since": run.get("since")})
+        elif (isinstance(err, dict) or (isinstance(last, dict) and last.get("ok") is not True) or red) \
+                and not any(g(x, "push") is True for x in each(g(r, "snap", "needsYou", "blocked"), True)):
+            since = g(err, "time") or (g(last, "time") if g(last, "ok") is not True else None) or g(ended, "time")
+            out.append({**_tag({"card": f"push {since}", **row}, r), "since": g(h, "pushFailingSince") or since,
+                        "last": {k: last.get(k) for k in ("ok", "started", "sha", "check", "stopped")} if isinstance(last, dict) else None,
+                        "error": {k: err.get(k) for k in ("sha", "kind", "check", "failedChecks")} if isinstance(err, dict) else None})
+    return out
+
+
 def _opened_rows(records):
     out = []
     for r in (records or []):
@@ -217,7 +250,7 @@ def _panel_needs(records, cerr, dec, kinds, belt, waiting, blocked, behind):
         "error": None,
         "data": {
             "cards": None if records is None else {
-                "waiting": waiting, "blocked": blocked, "before": before,
+                "waiting": waiting, "blocked": blocked, "before": before, "pushRuns": _push_runs(records),
                 "pipeline": [_tag(x, r) for r in records for x in each(g(r, "snap", "needsYou", "pipeline"), True)],
                 "farDeps": [_tag(x, r) for r in records for x in each(g(r, "snap", "needsYou", "farDeps"), True)],
                 "asks": [_tag(x, r) for r in records for x in each(g(r, "snap", "needsYou", "asks"), True)],

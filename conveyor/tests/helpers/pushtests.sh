@@ -22,6 +22,20 @@ pushfix() { # <push.check> [<early>]
   printf '%s\n' "{\"card\":\"c1\",\"issue\":1,\"step\":\"landed\",\"time\":\"2026-11-18T10:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"$l1\",\"reason\":\"\",\"product\":false}" \
     "{\"card\":\"c2\",\"issue\":2,\"step\":\"landed\",\"time\":\"2026-11-18T11:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"$l2\",\"reason\":\"\",\"product\":false}" >> "$ST/cards.jsonl"
 }
+# <n> <test file> <its text>: card c<n> landed a commit that adds the file. Sets tip to that commit.
+psland() {
+  mkdir -p "$R/lib" && printf '%s\n' "$3" > "$R/$2" && git -C "$R" add -A && git -C "$R" commit -qm "c$1" \
+    && tip=$(git -C "$R" rev-parse HEAD) || fail "the landing c$1 could not be made"
+  fx_in "record c$1 $1 landed ok '{\"sha\":\"$tip\",\"product\":false}'"
+  [ "$RC" = 0 ] || fail "the landing c$1 could not be recorded: $(cat "$T/$CASE/run.out")"
+}
+# The project of each case with a real push: each test file it runs is noted with its commit.
+psfix() {
+  setup '[]'
+  printf '%s\n' 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; bash "$1"' > "$STUB/one"
+  tune '.push.check = true | .test.fileCommand = "bash \"$STUB/one\""'
+}
+pslive() { [[ $(ps -o stat= -p "$1" 2>/dev/null) =~ ^[[:space:]]*[^TZ[:space:]] ]]; } # <pid>: it runs, and is not stopped
 # Seed whole-file results and manifests for cardstore or fullstore.
 pushpasslogs() { # <file>...
   local f

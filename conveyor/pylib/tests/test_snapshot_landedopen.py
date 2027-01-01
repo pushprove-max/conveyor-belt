@@ -93,6 +93,8 @@ class PushBatch(unittest.TestCase):
             self.assertEqual({r["issue"]: r["track"]["steps"][5]["state"] for r in record["landed"]},
                              {4: "failed", 5: "failed", 6: "todo"})
             self.assertEqual([c["issue"] for c in record["needsYou"]["blocked"][0]["unpushed"]], [4, 5])
+            # Bug it catches: Push anyway named only the failed push's landings, though it pushes the later one too.
+            self.assertEqual([record["needsYou"]["blocked"][0][k] for k in ("landed", "timedOut")], [3, False])
             asmfix.write(os.path.join(st, "pushing"), json.dumps({"pid": os.getpid(), "sha": tip, "since": record["time"]}))
             now = {"ended": [asmfix.LANDED, asmfix.OPEN, asmfix.UNPUSHED], "endClosed": []}
             belt = acts.endedrows([json.loads(x) for x in lines], st, record, now, args)["endBelt"]
