@@ -777,6 +777,12 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
     return None, [], None
 
 
+def chat_envelope(session_id, meta, source):
+    return {'source': source, 'sessionId': session_id, 'paneId': meta.get('paneId'),
+            'agentSessionId': meta.get('agentSessionId'), 'cursor': '', 'reset': False,
+            'hasMore': False, 'beforeCursor': None}
+
+
 def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=None,
                         claude_roots=None, claude_config_dir=None, codex_root=None, opencode_root=None,
                         agy_roots=None, foreman_roots=None, claude_candidates_fn=None,
@@ -786,9 +792,7 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
     if source is None:
         raise ValueError('chat transcript is not supported for this session')
     agent_sid = meta.get('agentSessionId')
-    envelope = {'source': source, 'sessionId': session_id, 'paneId': meta.get('paneId'),
-                'agentSessionId': agent_sid, 'cursor': '', 'reset': False,
-                'hasMore': False, 'beforeCursor': None}
+    envelope = chat_envelope(session_id, meta, source)
     if source in ('claude', 'codex', 'opencode', 'antigravity'):
         tpath, roots, file_id = _resolve_transcript_target(
             source, meta, claude_roots=claude_roots, codex_root=codex_root, opencode_root=opencode_root,
@@ -982,7 +986,8 @@ def _remote_main():
                                   tail=bool(opts.get('tail')), before=opts.get('before'),
                                   foreman_roots=foreman_roots, max_media_bytes=max_media)
     except FileNotFoundError as exc:
-        print(json.dumps({'error': 'not-found', 'message': str(exc)}))
+        page = chat_envelope(opts['sessionId'], meta, _resolve_chat_source(meta))
+        print(json.dumps(dict(page, error='not-found', message=str(exc))))
         return 0
     except (ValueError, sqlite3.Error, OSError) as exc:
         print(json.dumps({'error': 'invalid', 'message': str(exc)}))

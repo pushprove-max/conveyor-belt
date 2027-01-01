@@ -64,9 +64,10 @@
     return changed;
   }
 
-  // True when the next message must wait: an earlier one can still be in the CLI's input box, so a paste would join it.
+  // A paste could go into a startup menu or join an earlier message still in the input box.
   function holdsQueue(chat) {
-    return Boolean(chat) && chat.pending.some((p) => p.sendState === 'stuck' || p.sendState === 'unconfirmed');
+    return Boolean(chat) && (chat.promptState?.prompt?.menu
+      || chat.pending.some((p) => p.sendState === 'stuck' || p.sendState === 'unconfirmed'));
   }
 
   // A command that the CLI took can be missing from the transcript, so a newer message ends its bubble. For a command that

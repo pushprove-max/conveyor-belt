@@ -388,7 +388,7 @@ def _settle_enter(look, may_enter, cancelled, cancel_ev, *, box, unread=''):
         if box == 'unsure':
             failed['unsure'] = True  # Chat asks the owner to check the line breaks before the next Send again
         return {'submitted': False, 'cancelled': False, 'reason': 'still-in-box', 'boxId': box_id, **failed}
-    if box == 'none' and not entered:
+    if box in ('none', 'menu') and not entered:
         return {'submitted': False, 'cancelled': False, 'reason': 'box-not-readable', **failed}
     # A box that never showed the text proves nothing: the CLI may not have drawn the paste yet.
     return {'submitted': True, 'cancelled': False, 'confirmed': box == 'gone' and seen and entered, **failed}
@@ -453,7 +453,11 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
                 }
             # After the paste, a line break at the end of the owner's text can look like a wrap. An image path ends in ' '.
             first = pastes[0] == want['text']
-            _, want['join'], unread = look(timeout=TERM_CHAT_ENTER_WAIT_MAX, want=None) if first else ('', ' ', '')
+            before, join, unread = look(timeout=TERM_CHAT_ENTER_WAIT_MAX, want=None)
+            if before == 'menu':
+                import dashboard_server_term_grants as _term_grants
+                raise _term_grants._term_refuse('Answer the question before sending a message.', 409, 'screen-mismatch')
+            want['join'] = join if first else ' '
             unread = unread and f'could not read the input box before the paste: {unread}'
             screen = capture_fn(target_pane) if len(pastes) > 1 else None
             for idx, part in enumerate(pastes):
@@ -470,6 +474,8 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
             if abort_reason is not None:
                 return _ended_result(session_id, target_pane, source, buf_name, delay_ms, unread, abort_reason)
             with _enter_slot(state, cancelled) as claim:
+                if box == 'menu':
+                    return _ended_result(session_id, target_pane, source, buf_name, delay_ms, unread, 'prompt-open')
                 if not claim():
                     return _ended_result(session_id, target_pane, source, buf_name, delay_ms, unread)
                 send_keys_fn(target_pane, [('named', 'Enter')])
@@ -527,7 +533,7 @@ def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), t
         if key in state.partial_codex:
             raise refuse(state.partial_codex[key], 409, 'screen-mismatch')
         active = resolve_active_prompt(
-            prompt_meta, {'cli': source, 'kind': meta.get('kind') or ''}, screen=screen, now=now_ts,
+            prompt_meta, meta, screen=screen, now=now_ts,
         )
         if not active and prompt_id.startswith('codex:q:') and _session_cli(meta) == 'codex':
             import dashboard_server_term_chat as chat
@@ -535,16 +541,17 @@ def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), t
             if page.get('paneId') == target_pane:
                 active = page['prompt']
         if active is None or active['id'] != prompt_id or active['rev'] != rev:
-            raise refuse('prompt changed or is no longer active', 409, 'prompt-stale')
+            raise refuse('The prompt changed or is no longer active. Answer in Terminal.', 409, 'prompt-stale')
         try:
             steps = plan_prompt_steps(active, action=action, choices=choices, text=text, answers=answers)
         except PromptReplyError as exc:
             raise refuse(str(exc), exc.status, exc.reason) from None
         key_labels = []
-        codex = active['cli'] == 'codex' and active['kind'] == 'question'
+        menu = 'marked' in active
+        codex = not menu and active['cli'] == 'codex' and active['kind'] == 'question'
         claude = active['cli'] == 'claude' and action == 'submit' and bool(active.get('questions'))
-        baseline = None
-        if len(steps) > 1 or steps[0][1]:
+        baseline = screen if menu else None
+        if not menu and (len(steps) > 1 or steps[0][1]):
             baseline = capture_fn(target_pane) if capture_fn else None
             if baseline is None:
                 raise refuse('Could not read the terminal before sending answers.', 409, 'screen-mismatch')
@@ -564,8 +571,13 @@ def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), t
             key_labels.extend(v for _, v in specs)
 
         def wait_for_step(match):
+            # SSH command substitution drops trailing newlines. Check the first real
+            # redraw of a startup menu so a different question stops the answer.
+            def redrawn(screen):
+                return screen.rstrip() != baseline.rstrip()
+
             return _wait_for_screen_change(
-                capture_fn, target_pane, baseline, threading.Event(), match_fn=match,
+                capture_fn, target_pane, baseline, threading.Event(), match_fn=redrawn if menu else match,
                 timeout=4 if claude else TERM_CHAT_PASTE_WAIT_MAX,
             )[1]
 
@@ -842,7 +854,7 @@ def term_chat_answer_question(actor, repo, decision_id, question, answer):
             continue
         try:
             pane_id, active = _prompt_of(session['id'])
-            if (active is None or active['kind'] == 'permission' or 'questions' in active
+            if (active is None or active['kind'] == 'permission' or 'questions' in active or 'marked' in active
                     or not prompt_asks(active, question)):
                 continue
             if not _asks_decision(active, decision_id, projects):

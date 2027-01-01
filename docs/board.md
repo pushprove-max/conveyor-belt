@@ -746,6 +746,11 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
     If the file or the brief changed after you sent it, you can send the new text.
   - Select **Open in Plan →** or **Update & open Plan →** to save the plan and open it on the Board in a new tab. If the
     browser blocks the tab, the dialog shows a card that opens the plan. Errors show in the dialog, which stays open.
+- If an agent asks a question when it starts, such as whether you trust the folder, the session shows **Waiting**.
+  After three seconds with no change on the screen, Chat shows the question and its choices. Select a choice and
+  press **Submit answer**. Chat moves the arrow and checks that it points to your choice before it sends Enter.
+  If Chat cannot read the choices or the arrow does not move, select **Answer in Terminal**.
+  The card closes when you answer in either view. **Queue** holds your message until the agent is ready.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional

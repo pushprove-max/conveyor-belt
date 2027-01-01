@@ -61,6 +61,7 @@
     }
 
     function agentStateOf(entry) {
+      if (entry.chat?.promptState?.prompt?.menu) return 'waiting';
       const agent = agentStatusOf(entry);
       return agent ? agent.state : null;
     }
@@ -389,7 +390,7 @@
       if (!chat.events.length && !chat.pending.length) {
         chat.streamInner.textContent = '';
         chat.background?.sync();
-        chat.streamInner.append(chatRunApi().buildEmptyEl(
+        if (!chat.promptState?.prompt?.menu) chat.streamInner.append(chatRunApi().buildEmptyEl(
           document, chat, () => setEntryMode(entry.id, 'terminal', { forceFocus: true }),
         ));
         chat.scrollAnchor = null;
@@ -498,6 +499,7 @@
         return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor });
       }
       const seq = (chat.olderSeq += 1);
+      const pollStarted = window.performance.now();
       chat.olderLoading = true;
       chat.olderError = false;
       syncPageStatusEl(entry);
@@ -538,9 +540,11 @@
             chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : null;
             chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
             chat.tailFollow = true;
+            if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
+              promptDock.applyPrompt(entry, data.prompt, pollStarted);
+            }
             renderChat(entry);
             if (typeof actions.onChatStatusChange === 'function') actions.onChatStatusChange(entry);
-            if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) promptDock.applyPrompt(entry, data.prompt);
             clearSendWorkingIfNewer(entry);
             if (composer) composer.syncAgentState(entry);
             scheduleNextPoll(entry);
@@ -574,6 +578,7 @@
       const chat = ensureChatDom(entry);
       if (chat.pollInFlight) return;
       const seq = (chat.pollSeq += 1);
+      const pollStarted = window.performance.now();
       chat.pollInFlight = true;
       const hadCursor = Boolean(chat.cursor);
       const qs = hadCursor ? `cursor=${encodeURIComponent(chat.cursor)}` : 'tail=1';
@@ -588,6 +593,10 @@
         chat.loadedOnce = true;
         const kind = chatRunApi().classifyChatError(err);
         if (kind === 'no-transcript' || kind === 'chat-unsupported') {
+          if (chat.promptState?.prompt?.menu) {
+            promptDock.applyPrompt(entry, null, pollStarted);
+            composer?.syncAgentState(entry);
+          }
           const resetToEmpty = kind === 'no-transcript' && (Boolean(chat.pendingSessionResetAt) || chat.events.length > 0);
           chat.emptyReason = kind;
           chat.errBanner.hidden = true;
@@ -658,12 +667,12 @@
         const changed = isReset || resetRemoved || pendingRemoved || expiredRemoved || isDrawStale(entry)
           || (Array.isArray(data.events) && data.events.length > 0) || (!chat.events.length && !chat.pending.length);
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
+        if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
+          promptDock.applyPrompt(entry, data.prompt, pollStarted);
+        }
         if (changed) renderChat(entry);
         else chatRunApi().updateActiveTimes(chat.wrap, Date.now());
         if (isReset || prevErr || infoChanged) actions.onChatStatusChange?.(entry);
-        if (promptDock && Object.prototype.hasOwnProperty.call(data, 'prompt')) {
-          promptDock.applyPrompt(entry, data.prompt);
-        }
       }
       clearSendWorkingIfNewer(entry);
       if (composer) composer.syncAgentState(entry);

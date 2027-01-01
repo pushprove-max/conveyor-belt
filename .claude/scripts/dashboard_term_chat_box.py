@@ -2,8 +2,9 @@
 # Reads the input box of a CLI from its screen: is the text of a Chat message still in it, not submitted?
 # dashboard_server_term_chat_io.py calls look() for a session of this machine. For a build host,
 # dashboard_server_term_host_chat.py sends this file over SSH stdin (remote_script), so the read and the Enter that
-# depends on it are one call. For that reason it uses the standard library and _ANSI_RE only.
+# depends on it are one call. The remote script includes the shared screen patterns.
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -11,7 +12,7 @@ import subprocess
 import sys
 import unicodedata
 
-from dashboard_term_state import _ANSI_RE
+from dashboard_term_state import _ANSI_RE, _MENU_FOOTER, _MENU_MARK, startup_menu
 
 # The character at the start of the input box, for the CLIs that draw the box between two rules.
 RULED_BOX_MARKS = {'claude': '❯', 'codex': '›', 'antigravity': '>'}
@@ -258,9 +259,11 @@ def look(run, pane, cli, want, *, press=None):
     """(state and id of box_state() of the pane now, error text). `press` is a function: when the state is 'held', it is
     called after the read, and Enter goes out if it returns true. `run` takes tmux arguments and returns a
     CompletedProcess."""
-    shot = run('capture-pane', '-p', '-e', '-t', pane)
+    shot = run('capture-pane', '-p', '-e', '-J', '-t', pane)
     if shot.returncode != 0:
         return 'none', '', f'could not read the terminal screen: {(shot.stderr or "").strip()}'
+    if startup_menu(_ANSI_RE.sub('', shot.stdout)):
+        return 'menu', '', ''
     state, box_id = box_state(cli, shot.stdout, want)
     if press and state == 'held' and press():
         sent = run('send-keys', '-t', pane, 'Enter')
@@ -277,7 +280,10 @@ def remote_script(sock, pane, cli, want, *, press):
         source = f.read()
     return (
         "import re, sys, types\n_m = types.ModuleType('dashboard_term_state')\n"
-        f"_m._ANSI_RE = re.compile({_ANSI_RE.pattern!r})\nsys.modules['dashboard_term_state'] = _m\n"
+        f"_m._ANSI_RE = re.compile({_ANSI_RE.pattern!r})\n"
+        f"_m._MENU_FOOTER = re.compile({_MENU_FOOTER.pattern!r}, {_MENU_FOOTER.flags})\n"
+        f"_m._MENU_MARK = re.compile({_MENU_MARK.pattern!r}, {_MENU_MARK.flags})\n"
+        f"exec({inspect.getsource(startup_menu)!r}, _m.__dict__)\nsys.modules['dashboard_term_state'] = _m\n"
         f'{source}\n_print_look({sock!r}, {pane!r}, {cli!r}, {want!r}, {press!r})\n'
     )
 
