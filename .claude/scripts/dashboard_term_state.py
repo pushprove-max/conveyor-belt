@@ -19,20 +19,26 @@ from collections import deque
 
 TERM_QUIET_PANE_SEC = 3
 TERM_STALE_WORKING_SEC = 60
+TERM_DONE_SEC = 60  # A finished turn is idle after this, about when Claude's own idle_prompt event comes.
 TERM_SESSION_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+# The end of the turn just finished. If a later turn began, the end of the last finished one, with a + after it.
+_DONE_AT_FMT = ('#{?@conveyor_agent_done_at,#{@conveyor_agent_done_at},'
+                '#{?@conveyor_agent_last_done_at,#{@conveyor_agent_last_done_at}+,}}')
 TERM_TMUX_LIST_FMT = (
     '#{session_name}\t#{session_created}\t#{session_attached}\t'
     '#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_owner}\t#{@conveyor_label}\t#{@conveyor_cli}\t'
     '#{socket_path}\t#{pane_dead}\t#{pane_dead_status}\t#{@conveyor_mode}\t'
     '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
     '#{pane_current_command}\t#{window_activity}\t#{window_width}\t#{window_height}\t'
-    '#{@conveyor_agent_done_at}\t#{@conveyor_agent_note}\t'
+    + _DONE_AT_FMT + '\t#{@conveyor_agent_note}\t'
     '#{@conveyor_model}\t#{@conveyor_effort}\t#{@conveyor_browser}'
 )
+TERM_TMUX_CLOCK_FMT = '#{T:#{l:%s}}'  # The time on the tmux server's host, in seconds. A list expands a bare %s to itself.
 TERM_TMUX_PANES_STATE_FMT = (
     '#{session_name}\t#{pane_dead}\t#{pane_id}\t#{pane_index}\t#{window_active}\t#{pane_active}\t'
     '#{@conveyor_agent_state}\t#{@conveyor_agent_detail}\t#{@conveyor_agent_at}\t'
-    '#{@conveyor_agent_done_at}\t#{pane_current_command}\t#{window_activity}\t#{@conveyor_agent_note}'
+    + _DONE_AT_FMT + '\t#{pane_current_command}\t#{window_activity}\t#{@conveyor_agent_note}\t'
+    + TERM_TMUX_CLOCK_FMT
 )
 _TERM_TMUX_ABSENT = (
     'tmux socket absent',
@@ -44,7 +50,8 @@ _TERM_TMUX_ABSENT = (
 )
 _AGENTS = ('foreman', 'lane-fast', 'lane-research')
 _SEVERITY = {'waiting': 4, 'working': 3, 'done': 2, 'idle': 1}
-_AGENT_KEYS = ('agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentNote', 'agentPaneIndex', 'agentSource')
+_DONE_KEYS = ('agentDoneAt', 'agentDoneSince', 'agentJustDone', 'agentLaterTurn')
+_AGENT_KEYS = ('agentState', 'agentDetail', 'agentUpdatedAt', *_DONE_KEYS, 'agentMoreDone', 'agentNote', 'agentPaneIndex', 'agentSource')
 _ANSI_RE = re.compile(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]')
 _UNSAFE_TEXT_RE = re.compile(r'[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]')
 _LOOPBACK_BROWSER_URL_RE = re.compile(r'^http://127\.0\.0\.1:([1-9][0-9]{0,4})$')
@@ -203,8 +210,9 @@ def _term_permission_output(item, updated, active):
 
 
 def term_agent_state(kind, state, detail, at, command, activity, *, screen=None, now=None, done_at='', note='',
-                     stamp_fn=None):
-    """List reads pass only tmux fields. A pane read also supplies the screen and observation time."""
+                     stamp_fn=None, clock=''):
+    """List reads pass only tmux fields. A pane read also supplies the screen and observation time.
+    clock: the time on the tmux server's host at the read, which stamped at and done_at (TERM_TMUX_CLOCK_FMT)."""
     stamp = term_stamp if stamp_fn is None else stamp_fn
     shell = kind in ('shell-local', 'shell-host')
     interactive = shell and _SHELL_COMMAND.fullmatch(command)
@@ -218,10 +226,24 @@ def term_agent_state(kind, state, detail, at, command, activity, *, screen=None,
             result['agentDetail'] = detail
         if updated is not None:
             result['agentUpdatedAt'] = stamp(updated)
-        if state == 'done':
-            done_ts = _term_epoch(done_at) if done_at else updated
-            if done_ts is not None:
-                result['agentDoneAt'] = stamp(done_ts)
+        done_ts = _term_epoch(done_at.removesuffix('+')) if done_at or state != 'done' else updated
+        if done_ts is not None:
+            # It stays when the session is idle or starts a new turn: the Board's unread mark needs it until the owner opens
+            # the session.
+            result['agentDoneAt'] = stamp(done_ts)
+            if done_at.endswith('+'):
+                result['agentLaterTurn'] = True  # Idle does not mean that the newest turn finished: it can be interrupted.
+            here = time.time() if now is None else now
+            there = _term_epoch(clock)
+            if there is not None:
+                # The same end by this host's clock, for the time that Chat shows. It can differ by a second between
+                # reads, so agentDoneAt names the turn.
+                result['agentDoneSince'] = stamp(int(here) - there + done_ts)
+            if (here if there is None else there) - done_ts > TERM_DONE_SEC:
+                if state == 'done':
+                    result['agentState'] = 'idle'
+            elif state != 'idle':
+                result['agentJustDone'] = True  # An alert can come now. A turn first seen as idle gives none.
         clean_note = _sanitize_agent_text(note, max_bytes=80)
         if clean_note:
             result['agentNote'] = clean_note
@@ -238,11 +260,13 @@ def term_agent_state(kind, state, detail, at, command, activity, *, screen=None,
 
 
 def _pane_rank(item, raw_at='', raw_done_at='', *, stamp_time_fn=None):
+    """Of two idle panes, one with a finished turn comes first: else the session loses the turn's unread mark."""
     sev = _SEVERITY.get(item.get('agentState'), 0)
-    ts = _term_epoch(raw_done_at) if item.get('agentState') == 'done' and raw_done_at else _term_epoch(raw_at)
+    finished = item.get('agentState') in ('done', 'idle') and 'agentDoneAt' in item
+    ts = _term_epoch(raw_done_at) if finished and raw_done_at else _term_epoch(raw_at)
     if ts is None:
         ts = _term_iso_epoch(item.get('agentDoneAt') or item.get('agentUpdatedAt'), stamp_time_fn=stamp_time_fn)
-    return (sev, ts or 0)
+    return (sev, finished, ts or 0)
 
 
 def aggregate_session_panes(sessions, pane_rows, *, id_prefix='', active_overrides=None,
@@ -276,7 +300,7 @@ def aggregate_session_panes(sessions, pane_rows, *, id_prefix='', active_overrid
             if raw_sid in overrides or (active_overrides is None and s.get('agentSource') == 'pane'):
                 continue
             parsed = calc_state(s.get('kind', ''), p_state, p_detail, p_at, p_cmd, p_act,
-                                done_at=p_done, note=p_note)
+                                done_at=p_done, note=p_note, clock=''.join(row[13:]))
             if parsed:
                 for key in _AGENT_KEYS:
                     s.pop(key, None)
@@ -285,21 +309,23 @@ def aggregate_session_panes(sessions, pane_rows, *, id_prefix='', active_overrid
         best_rank = (-1, -1)
         best_item = None
         best_pos = 0
+        turns = []
         for pos, row in enumerate(live, 1):
             if len(row) >= 13:
                 _, _, _, _, win_active, pane_active, p_state, p_detail, p_at, p_done, p_cmd, p_act, p_note = row[:13]
             else:
                 continue
             is_active = win_active == '1' and pane_active == '1'
+            cand = calc_state(s.get('kind', ''), p_state, p_detail, p_at, p_cmd, p_act,
+                              done_at=p_done, note=p_note, clock=''.join(row[13:]))
+            if 'agentDoneAt' in cand:
+                turns.append({key: cand[key] for key in _DONE_KEYS if key in cand})
             if is_active and raw_sid in overrides:
                 cand = dict(overrides[raw_sid])
                 if p_state == cand.get('agentState') and p_note:
                     clean_note = _sanitize_agent_text(p_note, max_bytes=80)
                     if clean_note:
                         cand['agentNote'] = clean_note
-            else:
-                cand = calc_state(s.get('kind', ''), p_state, p_detail, p_at, p_cmd, p_act,
-                                  done_at=p_done, note=p_note)
             if not cand and is_active and s.get('agentState'):
                 cand = {k: s[k] for k in _AGENT_KEYS if k in s and k != 'agentPaneIndex'}
             if not cand:
@@ -312,7 +338,14 @@ def aggregate_session_panes(sessions, pane_rows, *, id_prefix='', active_overrid
         if best_item is not None:
             for key in _AGENT_KEYS:
                 s.pop(key, None)
-            s.update(best_item)
+            s.update({key: value for key, value in best_item.items() if key not in _DONE_KEYS})
+            if turns:
+                # Each pane's finished turn has its own alert and unread mark, also when the pane shown works or waits.
+                # The newest is the session's own, and agentMoreDone has the others.
+                newest, *others = sorted(turns, key=lambda turn: (turn['agentDoneAt'], 'agentJustDone' in turn), reverse=True)
+                s.update(newest)
+                if others:
+                    s['agentMoreDone'] = others
             if best_pos:
                 s['agentPaneIndex'] = best_pos
 
@@ -423,7 +456,7 @@ def term_parse_session_fields(line, *, panes=None, stamp_fn=None, state_fn=None)
 
 
 def term_apply_dead_sessions(sessions, stdout, id_prefix='', *, active_overrides=None, aggregate_fn=None):
-    rows = [line.split('\t', 12) for line in stdout.splitlines()]
+    rows = [line.split('\t', 13) for line in stdout.splitlines()]
     live = {row[0] for row in rows if len(row) >= 2 and row[1] != '1'}
     for s in sessions:
         if not s.get('dead'):
@@ -592,16 +625,13 @@ def _cli_batch_sessions(svc_script, deadline):
             return []
         raise RuntimeError(stderr or f'conveyor-term tmux exited {run.returncode}')
 
-    try:
-        sessions, _ = term_batch_state(
-            deadline,
-            lambda args: ['bash', svc_script, 'tmux', *args],
-            parse,
-            on_error,
-            marker=marker,
-        )
-    except subprocess.TimeoutExpired:
-        raise RuntimeError('conveyor-term tmux did not finish in time') from None
+    sessions, _ = term_batch_state(
+        deadline,
+        lambda args: ['bash', svc_script, 'tmux', *args],
+        parse,
+        on_error,
+        marker=marker,
+    )
     return sessions
 
 
@@ -665,7 +695,15 @@ def _cli_wait(svc_script, session_id, target, timeout_sec):
     deadline = time.monotonic() + timeout_sec
     while True:
         poll_deadline = min(deadline, time.monotonic() + _BATCH_TIMEOUT_SEC)
-        sessions = _cli_batch_sessions(svc_script, max(poll_deadline, time.monotonic() + 0.1))
+        try:
+            sessions = _cli_batch_sessions(svc_script, max(poll_deadline, time.monotonic() + 0.1))
+        except subprocess.TimeoutExpired:
+            if poll_deadline < deadline:
+                raise
+            # The end of the wait cut this read short, so the wait timed out. tmux did not fail.
+            print(f'conveyor term: timed out waiting for session {session_id} to reach state {target} after {timeout_sec}s; '
+                  'the last read of tmux did not finish', file=sys.stderr)
+            return 124
         match = next((s for s in sessions if s['id'] == session_id), None)
         if match is None:
             if target == 'exit':
@@ -680,7 +718,10 @@ def _cli_wait(svc_script, session_id, target, timeout_sec):
             if row['dead']:
                 print(f'conveyor term: session {session_id} exited before reaching state {target}', file=sys.stderr)
                 return 1
-            if row['state'] == target:
+            # agentDoneAt on an idle session: its turn is finished, and the minute of 'done' is over. With agentLaterTurn it is
+            # the end of an earlier turn.
+            if row['state'] == target or (target == 'done' and row['state'] == 'idle' and match.get('agentDoneAt')
+                                          and not match.get('agentLaterTurn')):
                 return 0
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -709,6 +750,9 @@ def main(argv):
         return 2
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
+        return 1
+    except subprocess.TimeoutExpired:
+        print('conveyor-term tmux did not finish in time', file=sys.stderr)
         return 1
     except OSError as exc:
         print(f'conveyor term: could not run conveyor-term tmux helper: {exc}', file=sys.stderr)

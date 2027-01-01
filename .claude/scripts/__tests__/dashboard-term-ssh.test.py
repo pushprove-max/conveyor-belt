@@ -278,15 +278,15 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         with mock.patch.object(ds, '_STATE_CACHE', {}) as cache, mock.patch.object(
                 ds._term_state, 'time', wraps=time) as clock:
             clock.time.return_value = time.time() + 10
-            self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'sessions': [hook]})  # Cold socket.
+            self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'doneSec': 60, 'sessions': [hook]})  # Cold socket.
             cache.clear()
             waiting = dict(hook, agentState='waiting', agentSource='pane', agentDetail='permission',
                            agentUpdatedAt=ds.stamp(clock.time()), waitingSince=ds.stamp(clock.time()))
-            self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'sessions': [waiting]})
+            self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'doneSec': 60, 'sessions': [waiting]})
             clock.time.return_value += 10
             cache.pop('expires')
             with mock.patch.dict(ds._TERM_HOST_PROBE_BACKOFF, {target: (1, time.monotonic() + 30, ds._TERM_HOST_PROBE_ONLY)}):
-                self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'sessions': [hook]})
+                self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'doneSec': 60, 'sessions': [hook]})
             cache.pop('expires')
             assert_shared_poll(self, path, jar, log, hook)
             row, = ds.term_host_list_sessions(target, 'buildbox')
@@ -305,7 +305,7 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
                 self.assertIn('timed out', partial['hostError'])
             self.assertEqual(dh.get('/api/terms', jar).json()['sessions'][0]['agentUpdatedAt'], waiting['agentUpdatedAt'])
             cache.pop('expires')
-            self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'sessions': [waiting]})
+            self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'doneSec': 60, 'sessions': [waiting]})
             with mock.patch.object(ds, '_term_batch_state') as batch:
                 self.assertEqual(dh.post('/api/terms', {'kind': 'shell-host', 'repo': 'api'}, jar).status, 201)
                 self._write_default_local_host()

@@ -485,7 +485,7 @@ class TerminalWsprotoAndSessions(TmuxTestCase):
                     ds, 'term_foreman_status_fields') as foreman, ThreadPoolExecutor(3) as pool:
                 replies = [pool.submit(poll) for _ in range(3)]
                 for reply in replies:
-                    self.assertEqual(reply.result(), {'mode': 'local', 'unlocked': True, 'sessions': [working]})
+                    self.assertEqual(reply.result(), {'mode': 'local', 'unlocked': True, 'doneSec': 60, 'sessions': [working]})
                 catalog.assert_not_called()
                 foreman.assert_not_called()
                 host.assert_called_once()
@@ -502,7 +502,7 @@ class TerminalWsprotoAndSessions(TmuxTestCase):
                     clock.time.return_value = int(active) + elapsed - 1
                     waiting = dict(working, agentState='waiting', agentSource='pane', agentDetail='prompt',
                                    agentUpdatedAt=ds.stamp(int(active) + 3))
-                    self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'sessions': [waiting]})
+                    self.assertEqual(dh.get(path, jar).json(), {'mode': 'local', 'unlocked': True, 'doneSec': 60, 'sessions': [waiting]})
                 self.assertEqual(len(dh.lines(log)), 3)
                 full = dh.get('/api/terms', jar).json()['sessions'][0]
                 self.assertEqual({k: full[k] for k in waiting}, waiting)

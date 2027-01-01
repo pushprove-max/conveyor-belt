@@ -120,7 +120,7 @@
         p.accepted = true;
         p.acceptedAtMs = now;
         p.sawWorking = isWorking(entry);
-        p.acceptedDoneAt = agent && agent.state === 'done' && agent.doneAt ? agent.doneAt : '';
+        p.acceptedDoneAt = agent && agent.doneAt ? agent.doneAt : '';
         p.expireAfterPoll = false;
         p.expireAfterPollSeq = 0;
         if (p.isSessionReset) {
@@ -195,9 +195,9 @@
     function markPendingTurnState(entry, st, healthy) {
       if (!entry || !entry.chat) return;
       const settled = Boolean(healthy && isSettledState(st));
-      const agent = settled && st === 'done' ? agentStatusOf(entry) : null;
+      const agent = settled ? agentStatusOf(entry) : null;
       const doneAt = agent && agent.doneAt ? agent.doneAt : '';
-      if (RULES.markPendingTurnState(entry.chat, { working: isWorkingState(st), settled, state: st, doneAt })) {
+      if (RULES.markPendingTurnState(entry.chat, { working: isWorkingState(st), settled, doneAt })) {
         refreshSoon(entry);
       }
       syncNotices(entry);

@@ -308,7 +308,7 @@
     return changed;
   }
 
-  function markPendingTurnState(chat, { working, settled, state, doneAt }) {
+  function markPendingTurnState(chat, { working, settled, doneAt }) {
     if (!chat || !chat.pending.length) return false;
     let needsPoll = false;
     for (const p of chat.pending) {
@@ -317,7 +317,8 @@
       if (working) {
         p.sawWorking = true;
       } else if (settled && !p.expireAfterPoll) {
-        const turnedDone = p.sawWorking || (state === 'done' && Boolean(doneAt) && doneAt !== p.acceptedDoneAt);
+        // A page that was hidden for over a minute sees the finished turn first as idle, with its doneAt.
+        const turnedDone = p.sawWorking || (Boolean(doneAt) && doneAt !== p.acceptedDoneAt);
         if (turnedDone) {
           p.expireAfterPoll = true;
           p.expireAfterPollSeq = chat.pollSeq;

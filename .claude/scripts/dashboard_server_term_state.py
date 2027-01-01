@@ -35,11 +35,12 @@ def _term_iso_epoch(value):
     return _core._term_iso_epoch(value, stamp_time_fn=_auth.stamp_time)
 
 
-def term_agent_state(kind, state, detail, at, command, activity, *, screen=None, now=None, done_at='', note=''):
+def term_agent_state(kind, state, detail, at, command, activity, *, screen=None, now=None, done_at='', note='',
+                     clock=''):
     """List reads pass only tmux fields. A pane read also supplies the screen and observation time."""
     return _core.term_agent_state(
         kind, state, detail, at, command, activity,
-        screen=screen, now=now, done_at=done_at, note=note, stamp_fn=_auth.stamp,
+        screen=screen, now=now, done_at=done_at, note=note, stamp_fn=_auth.stamp, clock=clock,
     )
 
 
@@ -257,7 +258,8 @@ def term_status_read():
         all_rows = sessions + remote
         import dashboard_server_term_history as _term_history
         _term_history.record_observed_sessions(all_rows)
-        response = {'sessions': [{k: v for k, v in row.items()
+        # doneSec: the page uses it for a finished turn that only the program in the terminal reported (OSC 7501).
+        response = {'doneSec': _core.TERM_DONE_SEC, 'sessions': [{k: v for k, v in row.items()
                                  if k in ('id', 'label', 'dead', 'paneCount', 'mode', 'model', 'effort', 'browserUrl',
                                           'waitingSince', 'waitingBy')
                                  or (k.startswith('agent') and k != 'agentSessionId')}

@@ -1129,7 +1129,8 @@ Tests:
   - `term wait <id> --for <idle|waiting|done|exit> [--timeout <seconds>]` polls the session state every 1 second
     until it matches. `--timeout` defaults to 300 seconds and accepts 1 to 86,400. It exits 0 when the state matches
     (or when the session is dead or absent for `--for exit`), 124 on timeout, and 1 if the session exits or disappears
-    before matching `idle`, `waiting`, or `done`.
+    before matching `idle`, `waiting`, or `done`. A session is `done` for one minute after its turn ends, then `idle`.
+    `--for done` also matches after that minute, until the next turn starts.
 - `cardissue <card id>` is the Board's File on GitHub on a landed card with no GitHub issue. It files an issue with
   the card's title and text, closes it with a comment that names the commit, and prints its address.
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes

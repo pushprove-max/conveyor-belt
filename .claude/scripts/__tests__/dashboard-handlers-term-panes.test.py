@@ -121,9 +121,10 @@ class TerminalPaneLiveness(unittest.TestCase):
 
         fake_host_tmux, polls = self._make_host_tmux_stub(tmux_ok)
 
-        with mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
+        with mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux) as host_run:
             host_rows = ds.term_host_list_sessions(target, 'buildbox', '/tmp/tmux.sock')
         self.assertEqual([(s['id'], s['dead'], s['exitStatus']) for s in host_rows], [('host-mixed', False, None)])
+        host_run.assert_called_once()  # A second SSH call only for the panes made each full list slower (#4762).
         with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', target, '', {})), \
                 mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
             probe_start = len(polls)
@@ -142,7 +143,7 @@ class TerminalPaneLiveness(unittest.TestCase):
         self.assertEqual((dead_row['dead'], dead_row['exitStatus']), (True, 9))
         self.assertEqual(ds.term_pane_dead_status('mixed'), (True, 9))
 
-        # No extra list-panes call when all sessions are already reported alive.
+        # Bug (#4762): the full list of a live split session started a second tmux command to read its panes.
         orig_tmux_run = ds.term_tmux_run
         seen_cmds = []
 
@@ -152,9 +153,10 @@ class TerminalPaneLiveness(unittest.TestCase):
 
         tmux_ok('kill-session', '-t', '=mixed')
         tmux_ok('new-session', '-d', '-s', 'all-live', '-c', sample_dir)
+        tmux_ok('split-window', '-t', '=all-live:', 'cat')
         with mock.patch.object(ds, 'term_tmux_run', side_effect=spy_tmux_run):
             live_rows = ds.term_list_sessions()
-        self.assertEqual([(s['id'], s['dead']) for s in live_rows], [('all-live', False)])
+        self.assertEqual([(s['id'], s['dead'], s['paneCount']) for s in live_rows], [('all-live', False, 2)])
         self.assertEqual(seen_cmds, ['list-sessions'])
 
     def test_all_dead_panes_report_active_pane_exit_status(self):
@@ -231,6 +233,12 @@ class TerminalPaneLiveness(unittest.TestCase):
             row = dh.get('/api/terms?state=1', jar).json()['sessions'][0]
             self.assertEqual(row['agentState'], 'done')
             self.assertTrue(row.get('agentDoneAt'))
+        # Bug (#4762): the full list, which the page reads on focus, had only the active pane, so the unread mark of a turn
+        # that finished in the background pane went until the next activity poll.
+        tmux('select-pane', '-t', bg_pane)
+        full = dh.get('/api/terms', jar).json()['sessions'][0]
+        self.assertEqual((full['agentState'], full.get('agentDoneAt'), full['paneCount']), ('done', row['agentDoneAt'], 2))
+        tmux('select-pane', '-t', act_pane)
 
         # POST /api/terms/rename enforces auth, origin, strict body, 1-64 sanitized chars, and persists @conveyor_label.
         self.assertEqual(dh.post('/api/terms/rename', {'sessionId': 'split-s', 'label': 'x'}).status, 401)
@@ -255,6 +263,8 @@ class TerminalPaneLiveness(unittest.TestCase):
                     ds, 'term_host_status_sessions', return_value=([], None)):
                 row = dh.get('/api/terms?state=1', jar).json()['sessions'][0]
                 self.assertEqual((row['agentState'], row['agentNote']), ('working', semi_note))
+                # Bug (#4762): the next prompt erased the end of the last turn, and its unread mark with it.
+                self.assertEqual(row.get('agentDoneAt'), full['agentDoneAt'])
         with mock.patch.object(ds._term_host, 'term_host_rename_session',
                                return_value={'sessionId': 'host-abc', 'label': 'remote-lbl'}) as rem:
             r = dh.post('/api/terms/rename', {'sessionId': 'host-abc', 'label': 'remote-lbl'}, jar)

@@ -34,13 +34,21 @@
     } catch { /* Private storage can be unavailable. */ }
   }
 
-  function doneKey(session, agent) {
-    return agent?.state === 'done' && agent.doneAt ? `${session.id}|${agent.doneAt}` : '';
+  function doneKey(session, doneAt) {
+    return doneAt ? `${session.id}|${doneAt}` : '';
   }
 
+  // The marks of the server's finished turns (the end of each): a split session can have one in each pane.
+  function doneTimes(session) {
+    return rules.doneTurns(session).map(turn => turn.mark);
+  }
+
+  // The mark stays when the finished turn becomes idle: it goes only when the owner opens the session.
   function isDoneUnread(session, agent) {
-    const key = doneKey(session, agent);
-    return Boolean(key && !ackedDone.has(key));
+    if (!agent) return false;
+    // With one pane, a time that the program reported is of the server's own turn, which can come after the owner left.
+    const times = session.paneCount > 1 ? [agent.doneAt, ...doneTimes(session)] : [agent.doneAt];
+    return times.some(at => at && !ackedDone.has(doneKey(session, at)));
   }
 
   function isSessionVisiblyViewed(state, sessionId) {
@@ -63,9 +71,12 @@
       const entry = state.tabs.get(session.id);
       const eff = entry?.status === 'ended' ? 'ended' : (session.dead ? 'exited' : (entry ? entry.status : 'idle'));
       const agent = window.CT_TERM_STATUS.resolveSessionAgentStatus(session, entry, eff);
-      const key = doneKey(session, agent);
-      if (key && !ackedDone.has(key)) {
-        ackedDone.add(key);
+      // The program and the server can each give a time for the same turn. Both are seen, or a reconnect shows the mark
+      // again. So is the turn of each pane, or the mark comes back when the pane with the newest one closes.
+      const keys = agent ? [agent.doneAt, ...doneTimes(session)].map(at => doneKey(session, at)) : [];
+      const fresh = keys.filter(key => key && !ackedDone.has(key));
+      if (fresh.length) {
+        for (const key of fresh) ackedDone.add(key);
         acked.push(session.id);
       }
     }
@@ -566,7 +577,7 @@
     if (window.Notification?.permission !== 'granted' || pushSub) return;
     try {
       const detail = event.agentDetail ? ` (${rules.cleanText(event.agentDetail, 40)})` : '';
-      const body = rules.cleanText(`${event.body} needs input${detail}`);
+      const body = rules.cleanText(event.done ? `${event.body} finished its turn` : `${event.body} needs input${detail}`);
       const alert = new window.Notification(event.title, { body, tag: event.key });
       alert.onclick = () => {
         window.DASH_FOCUS.focusWindow();
@@ -581,7 +592,7 @@
   function syncActivity(state) {
     const acked = ackVisibleDone(state);
     const sessions = state.unlocked ? state.sessions : [];
-    const activity = window.CT_TERM_STATUS.sessionActivity(sessions, state.tabs);
+    const { rows, ...activity } = window.CT_TERM_STATUS.sessionActivity(sessions, state.tabs);
     if (window.DASH_TERM_CHROME.isEmbedded()) {
       const message = { type: 'conveyor-term-agent-state', ...activity, activeSessionId: state.activeId };
       const signature = JSON.stringify(message);
@@ -596,9 +607,9 @@
     if (document.title !== title) document.title = title;
     const active = !document.hidden && document.hasFocus() ? state.activeId : null;
     push().reportViewing(pushSub, active);
-    rules.rearmTerminalSeen(waitingSessions, seen);
-    const events = rules.terminalDiff(previous, waitingSessions, notify, seen, active);
-    previous = state.unlocked ? waitingSessions : null;
+    rules.rearmTerminalSeen(rows, seen, previous);
+    const events = rules.terminalDiff(previous, rows, notify, seen, active);
+    previous = state.unlocked ? rows : null;
     for (const event of events) {
       seen.add(event.key);
       const waitRow = waitingSessions.find(w => w.id === event.sessionId);
@@ -630,6 +641,7 @@
         if (rows.size !== state.sessions.length || state.sessions.some(s =>
           !rows.has(s.id) || Boolean(rows.get(s.id).dead) !== Boolean(s.dead))) return loadTerms();
         const prevBrowser = onBrowserUrl ? new Map(state.sessions.map(s => [s.id, s.browserUrl || ''])) : null;
+        state.doneSec = data.doneSec;
         updateActivity(rows);
         if (onBrowserUrl && prevBrowser) {
           for (const s of state.sessions) {
@@ -874,6 +886,6 @@
     panePill, liveTitleOf, ackVisibleDone, isDoneUnread, isSessionVisiblyViewed,
     activeProgress, syncElementProgress, forSessionNodes,
     renderSwitcher, refreshPhoneRows, railGrip, phoneRow,
-    initAlerts, syncActivity, watchTerms, createRenameController,
+    initAlerts, syncActivity, doneTimes, watchTerms, createRenameController,
   });
 })();

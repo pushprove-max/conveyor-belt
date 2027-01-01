@@ -197,7 +197,7 @@ for bad_d in "unknown" "perm" "PERMISSION" "permission " $'permission\n' $' \x07
   eq "$got_detail" "" "non-allowlisted detail written as empty"
 done
 
-# Bug caught: clear must unset all eight pane-scoped activity options in one tmux call.
+# Bug caught: clear must unset all nine pane-scoped activity options in one tmux call.
 reset_logs
 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
   bash "$script" clear >/dev/null 2>&1 || true
@@ -205,8 +205,8 @@ CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMU
 CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%4 \
   bash "$script" set clear
 eq "$(grep -c '^CALL$' "$T/tmux.log")" "1" "set clear runs exactly one tmux call"
-want_clear=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_state\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_detail\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_session\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_done_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_note\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_transcript\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_prompt\nEND'
-eq "$(cat "$T/tmux.log")" "$want_clear" "set clear unsets all eight pane-scoped activity options"
+want_clear=$'CALL\nTMUX=<unset>\nARG:-N\nARG:-S\nARG:'"$ct_sock"$'\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_state\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_detail\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_session\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_done_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_last_done_at\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_note\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_transcript\nARG:;\nARG:set-option\nARG:-p\nARG:-u\nARG:-t\nARG:%4\nARG:@conveyor_agent_prompt\nEND'
+eq "$(cat "$T/tmux.log")" "$want_clear" "set clear unsets all nine pane-scoped activity options"
 
 # Bug caught: tmux failure must exit 0 with stdout and stderr suppressed.
 out=$(CONVEYOR_TERM_TMUX_BIN="$T/bin/tmux-fail" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%1 \
@@ -268,6 +268,23 @@ CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMU
   bash "$script" claude Stop <<<'{"session_id":"s-done"}'
 eq "$(opt_get @conveyor_agent_state)" "done" "Stop after working sets done"
 [[ $(opt_get @conveyor_agent_done_at) =~ ^[0-9]{10,}$ ]] || fail "Stop after working missing @conveyor_agent_done_at"
+# Bug caught (#4762): idle_prompt erased the end of the turn, so the unread mark went before the owner opened the session.
+printf '1700000000\n' > "$T/opts/@conveyor_agent_done_at"
+CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+  bash "$script" claude Notification <<<'{"session_id":"s-done","notification_type":"idle_prompt"}'
+eq "$(opt_get @conveyor_agent_state)" "idle" "idle_prompt after a finished turn sets idle"
+eq "$(opt_get @conveyor_agent_done_at)" "1700000000" "idle_prompt after a finished turn keeps its end"
+# Bug caught (#4762): a new prompt or session erased the end of the last turn, so its unread mark went before the owner
+# opened the session. done_at is empty then, so a wait for done does not match the turn before.
+last_done=$(opt_get @conveyor_agent_last_done_at)
+[[ $last_done =~ ^[0-9]{10,}$ ]] || fail "Stop after working missing @conveyor_agent_last_done_at"
+for event in UserPromptSubmit SessionStart; do
+  printf '1700000000\n' > "$T/opts/@conveyor_agent_done_at"
+  CONVEYOR_TERM_TMUX_BIN="$tmux_stub" env -u CONVEYOR_TERM TMUX="$ct_sock,1,0" TMUX_PANE=%7 \
+    bash "$script" claude "$event" <<<'{"session_id":"s-done"}'
+  eq "$(opt_get @conveyor_agent_done_at)" "" "$event empties the end of the turn just finished"
+  eq "$(opt_get @conveyor_agent_last_done_at)" "$last_done" "$event keeps the end of the last turn"
+done
 claude_expect SessionStart '{"agent_id":null,"parent_session_id":""}' idle ''
 claude_expect PreToolUse '{"tool_name":"AskUserQuestion","agent_id":"sub-1"}' '' ''
 claude_expect Stop '{"parent_session_id":"parent-1"}' '' ''

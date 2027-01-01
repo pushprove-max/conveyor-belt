@@ -431,6 +431,9 @@ def _term_parse_host_sessions(stdout, host, target=None, remote_sock=None, *, pa
             continue
         item['id'] = prefixed
         item['host'] = host
+        if 'agentDoneAt' in item and 'agentDoneSince' not in item:
+            print(f'dashboard: tmux on {host} gave no time; the finished turn of {prefixed} becomes idle by the clock of '
+                  'this machine, and Chat shows no time since its end', file=sys.stderr, flush=True)
         for (sid, created, *fields), row in active.items():
             panes[(sid, (target, remote_sock, created), *fields)] = row
         attach_cmd = term_host_attach_command(target, remote_sock, raw_sid) if (target and remote_sock) else None
@@ -469,7 +472,7 @@ def _term_host_list_run(target, active_sock, tmux_args):
 
 
 def _term_host_list_error(res, target, sock, *, require_service, from_cold=False):
-    """Handle a non-zero remote list-sessions or list-panes exit, updating cache/backoff."""
+    """Handle a non-zero exit of the remote read of sessions and panes, updating cache/backoff."""
     if res.returncode == 1 and _term._term_tmux_matches(res.stderr, ('no sessions', 'no current target')):
         new_sock = _term_host_split_probe_stdout(res.stdout)[0] if from_cold else None
         with _TERM_HOST_PROBE_LOCK:
@@ -578,28 +581,15 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     cold = active_sock is None
     if deadline is not None:
         return _term_host_state(target, host, active_sock, deadline, observations)
-    run = _term_host_list_run(target, active_sock, ['list-sessions', '-F', _term.TERM_TMUX_LIST_FMT])
+    run = _term_host_list_run(target, active_sock, list(_term.TERM_TMUX_LIST_ARGS))
     if run.returncode != 0:
         return _term_host_list_error(run, target, active_sock, require_service=require_service, from_cold=cold)
     panes = {}
-    sessions, active_sock = _term_host_rows(run.stdout, target, host, active_sock, panes)
+    sessions, _ = _term_host_rows(run.stdout, target, host, active_sock, panes)
     _state.term_reuse_panes(panes)
-    hit_error = False
-
-    def _on_reconcile_error(res):
-        nonlocal hit_error
-        hit_error = True
-        return _term_host_list_error(res, target, active_sock, require_service=require_service)
-
-    result = _term._term_reconcile_dead_sessions(
-        sessions,
-        lambda *a: _term_host_list_run(target, active_sock, list(a)),
-        id_prefix=TERM_HOST_SESSION_PREFIX,
-        on_error=_on_reconcile_error,
-    )
-    if not hit_error:
-        with _TERM_HOST_PROBE_LOCK:
-            _TERM_HOST_PROBE_BACKOFF.pop(target, None)
+    result = _term._term_reconcile_sessions(sessions, run.stdout, id_prefix=TERM_HOST_SESSION_PREFIX)
+    with _TERM_HOST_PROBE_LOCK:
+        _TERM_HOST_PROBE_BACKOFF.pop(target, None)
     return _term_host_stamp_waits(target, result)
 
 

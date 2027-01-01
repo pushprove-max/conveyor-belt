@@ -110,6 +110,23 @@ test('a host timeout keeps the remote wait without alerting again on recovery', 
   assert.equal(alerts.created.length, 1);
 });
 
+// Bug it catches (#4762): a turn that finished in the background gave no alert, or its change to idle gave a second one.
+test('a finished turn gives one alert at its end and none when it becomes idle', async () => {
+  const { w, alerts, poll } = await terminalBoard('working', true);
+  Object.assign(w.sessionRow, { agentDoneAt: '2026-12-31T12:00:00Z', agentJustDone: true });
+  await poll('done');
+  const shown = () => alerts.created.map((a) => [a.title, a.opts.body]);
+  assert.deepEqual(shown(), [['Agent finished its turn', 'Build']]);
+  delete w.sessionRow.agentJustDone;
+  await poll('idle');
+  // A later turn that this page first sees when the session is idle already.
+  await poll('working');
+  w.sessionRow.agentDoneAt = '2026-12-31T12:30:00Z';
+  await poll('idle');
+  assert.deepEqual(shown(), [['Agent finished its turn', 'Build']]);
+  assert.equal($(w, '#toast-stack').children.length, 1);
+});
+
 // The page of #term-frame is loading, or loaded: jsdom loads no frame, so its page never gets there itself.
 function frameState(w, state) {
   const frame = $(w, '#term-frame');
@@ -163,14 +180,14 @@ test('five working polls cannot clear or repeat an attached wait before detach o
   assert.equal($(w, '#nav-terminal .info').textContent, '1');
 });
 
-test('existing browser opt-in stays quiet until Agent waiting for input is enabled and Open targets the session', async () => {
+test('existing browser opt-in stays quiet until Agent waiting or finished is enabled and Open targets the session', async () => {
   const { w, alerts, poll } = await terminalBoard('working', undefined, 'default');
   await poll('waiting');
   assert.equal($(w, '#toast-stack').children.length, 0);
   assert.equal(alerts.created.length, 0);
   $(w, '#customize-open').click();
   const toggle = $(w, '#notify-terminal');
-  assert.equal(toggle.parentNode.textContent, 'Agent waiting for input');
+  assert.equal(toggle.parentNode.textContent, 'Agent waiting or finished');
   toggle.click();
   await settle();
   assert.equal(alerts.requested(), 1);
@@ -903,7 +920,7 @@ for (const { name, first, polledAt } of [
     const row = (id) => ({ id, kind: 'shell-local', repo: 'alpha', label: id, agentState: 'working', agentUpdatedAt: at('11:00:00') });
     const sessions = [row('ct-1'), row('ct-2'), row(first), row('ct-4')];
     const hostNow = Date.parse(at('12:00:11'));
-    const terms = () => ({ ...jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] }),
+    const terms = () => ({ ...jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map((s) => ({ ...s })), targets: [], foremen: [] }),
       headers: new Map([['X-Host-Time', String(hostNow)]]) });
     let page;
     try {

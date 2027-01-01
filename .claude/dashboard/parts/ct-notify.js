@@ -11,7 +11,7 @@
     ['needs', 'Needs you'],
     ['suite', 'Suite finished'],
     ['idle', 'Belt idle'],
-    ['terminal', 'Agent waiting for input'],
+    ['terminal', 'Agent waiting or finished'],
   ];
 
   let env = null;
@@ -365,19 +365,22 @@
     }
     push().reportViewing(pushSub, activeSessionId);
     const prefs = prefsNow();
-    rules().rearmTerminalSeen(sessions, seen);
+    rules().rearmTerminalSeen(sessions, seen, prev);
     const rowOf = (event) => sessions.find(s => s.id === event.sessionId);
-    // By when each wait began. Those of a build host whose clock is not known come first, by their own stamps.
-    const began = (event) => { const row = rowOf(event); return `${rules().waitSince(row) || ''} ${row.agentUpdatedAt || ''}`; };
+    const sinceOf = (event) => (event.done ? event.since : rules().waitSince(rowOf(event)));
+    // By when each wait began or turn ended. Those of a build host whose clock is not known come first, by their own stamps.
+    const began = (event) => `${sinceOf(event) || ''} ${rowOf(event).agentUpdatedAt || ''}`;
     const events = rules().terminalDiff(prev, sessions, prefs, seen, activeSessionId)
       .sort((a, b) => (began(a) < began(b) ? -1 : Number(began(a) > began(b))));
     deliver(events.map((event) => {
       seen.add(event.key);
       const session = event.sessionId;
-      const row = rowOf(event), detail = rules().cleanText(row.agentDetail);
-      return { ...event, title: 'Agent waiting for input', tone: 'warn', kind: 'terminal', ref: event.body, since: rules().waitSince(row),
-        by: rules().waitBy(row), body: [event.body, detail].filter(Boolean).join(' · '),
+      const alert = { ...event, ref: event.body, since: sinceOf(event),
         target: { kind: 'view', dest: 'terminal', openParams: { session } } };
+      if (event.done) return { ...alert, title: 'Agent finished its turn', tone: 'ok', kind: 'finished' };
+      const row = rowOf(event), detail = rules().cleanText(row.agentDetail);
+      return { ...alert, title: 'Agent waiting for input', tone: 'warn', kind: 'terminal',
+        by: rules().waitBy(row), body: [event.body, detail].filter(Boolean).join(' · ') };
     }), prefs);
     if (events.length && prefs.sound) playChime();
   }

@@ -310,13 +310,15 @@
         isWorking: false,
       };
     }
-    if (agent && agent.state === 'done') {
-      const doneMs = parseIsoMs(agent.doneAt || session.agentDoneAt);
+    const idleSinceTurn = Boolean(agent && agent.state === 'idle' && agent.doneAt && effStatus !== 'connecting');
+    if (agent && (agent.state === 'done' || idleSinceTurn)) {
+      // The server's stamp can be by a build host's clock. One that the program reported is by this browser's clock.
+      const doneMs = parseIsoMs(agent.doneAt === session.agentDoneAt ? window.CT_NOTIFY_RULES.turnEnd(session) : agent.doneAt);
       const age = Number.isFinite(doneMs) ? formatRelativeAge(Math.max(0, (nowMs - doneMs) / 1000)) : '';
       const note = sanitize(agent.note, 80);
       return {
-        dotClass: 'dot-done',
-        word: 'Done',
+        dotClass: idleSinceTurn ? 'dot-ok dot-idle' : 'dot-done',
+        word: idleSinceTurn ? 'Idle' : 'Done',
         detail: age || note,
         syncPaused: false,
         syncClass: 'chip-ok',

@@ -551,7 +551,7 @@ class PushService:
             merged = list(rows.values())
             self.prev_sessions = merged
             for s in subs:
-                rearm_terminal_seen(merged, self._seen_for(s['id']))
+                rearm_terminal_seen(merged, self._seen_for(s['id']), prev)
             if prev is None:
                 return
             for s in subs:
@@ -566,11 +566,14 @@ class PushService:
                 for ev in events:
                     seen.add(ev['key'])
                     row = rows.get(ev['sessionId'], {})
-                    detail = clean_text(row.get('agentDetail'))
+                    # The detail is of a wait, which can be in another pane than the finished turn.
+                    detail = '' if ev.get('done') else clean_text(row.get('agentDetail'))
                     body = ' · '.join(part for part in (ev['body'], detail) if part)
                     nav = url_for_target(s.get('origin', ''), {'kind': 'view', 'dest': 'terminal', 'openParams': {'session': ev['sessionId']}})
-                    payload = build_declarative_payload('Agent waiting for input', body, nav, ev['key'])
-                    self._enqueue(s, payload, urgency='high', category='terminal')
+                    title, urgency = (('Agent finished its turn', 'normal') if ev.get('done')
+                                      else ('Agent waiting for input', 'high'))
+                    payload = build_declarative_payload(title, body, nav, ev['key'])
+                    self._enqueue(s, payload, urgency=urgency, category='terminal')
 
     def _deliver_http(self, sub, payload, urgency='normal'):
         vapid = ensure_vapid()

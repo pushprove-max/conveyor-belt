@@ -511,9 +511,16 @@ write_state() {
     set-option -p -t "$TMUX_PANE" @conveyor_agent_state "$state" \;
     set-option -p -t "$TMUX_PANE" @conveyor_agent_detail "$detail" \;
     set-option -p -t "$TMUX_PANE" @conveyor_agent_at "$now" \;
-    set-option -p -t "$TMUX_PANE" @conveyor_agent_done_at "$done_at" \;
-    set-option -p -t "$TMUX_PANE" @conveyor_agent_note "$note"
   )
+  # done_at is the end of the turn just finished: idle keeps it, and a new turn or session empties it. last_done_at stays
+  # then too: the Board's unread mark needs it until the session is opened.
+  if [ "$state" != idle ] || [ "$is_start" = 1 ]; then
+    cmd+=( set-option -p -t "$TMUX_PANE" @conveyor_agent_done_at "$done_at" \; )
+  fi
+  if [ "$state" = done ]; then
+    cmd+=( set-option -p -t "$TMUX_PANE" @conveyor_agent_last_done_at "$done_at" \; )
+  fi
+  cmd+=( set-option -p -t "$TMUX_PANE" @conveyor_agent_note "$note" )
   if [ "$write_owner" = 1 ]; then
     cmd+=( \; set-option -p -t "$TMUX_PANE" @conveyor_agent_session "$sid" )
   fi
@@ -587,6 +594,7 @@ write_clear() {
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_at \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_session \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_done_at \; \
+    set-option -p -u -t "$TMUX_PANE" @conveyor_agent_last_done_at \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_note \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_transcript \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_prompt \

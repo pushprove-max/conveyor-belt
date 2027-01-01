@@ -4239,6 +4239,7 @@ test('Option A chat status line renders live state, timer, model/effort, mode, q
       if (url === '/api/terms') {
         return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: [session, shellSession], targets: [], foremen: [] });
       }
+      if (url === '/api/terms?state=1') return jsonResp({ sessions: [{ ...session }, { ...shellSession }] });
       if (url === '/api/terms/ticket' && opts?.method === 'POST') return jsonResp({ ticket: 'tk-1' });
       if (String(url).includes('/chat?')) {
         return jsonResp({ source: 'claude', cursor: 'c1', reset: false, usage: { tokens: 108_000, limit: 200_000, pct: 54 }, events: [] });
@@ -4344,6 +4345,26 @@ test('Option A chat status line renders live state, timer, model/effort, mode, q
     assert.equal(sbar.querySelector('.sbar-chat-left .dot').className, 'dot dot-done');
     assert.equal(sbar.querySelector('.sbar-chat-left strong').textContent, 'Done');
     assert.equal(sbar.querySelector('.sbar-chat-left .muted').textContent, ' · 14s ago');
+
+    // Bug it catches (#4762): after the minute the line dropped the time, or kept the time of the change for hours.
+    for (const socket of page.sockets) socket.open();
+    await settle();
+    const activityPoll = intervals.find((r) => !r.cleared && r.ms === 5000);
+    session.agentState = 'idle';
+    for (const [ageMs, text] of [[75_000, ' · 1m ago'], [50 * 60_000, ' · 50m ago']]) {
+      nowMs = Date.parse(session.agentDoneAt) + ageMs;
+      activityPoll.fn();
+      await settle();
+      assert.equal(sbar.querySelector('.sbar-chat-left .dot').className, 'dot dot-ok dot-idle');
+      assert.equal(sbar.querySelector('.sbar-chat-left strong').textContent, 'Idle');
+      assert.equal(sbar.querySelector('.sbar-chat-left .muted').textContent, text);
+    }
+    // Bug it catches (#4762): a build host's clock that is ten minutes ahead gave "0s ago" for a turn of two minutes ago.
+    session.agentDoneAt = new Date(nowMs + 8 * 60_000).toISOString();
+    session.agentDoneSince = new Date(nowMs - 2 * 60_000).toISOString();
+    activityPoll.fn();
+    await settle();
+    assert.equal(sbar.querySelector('.sbar-chat-left .muted').textContent, ' · 2m ago');
     timers.flush(0);
   } finally {
     Date.now = origNow;

@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Terminal activity rules with fixed tmux and observation times."""
+import contextlib
+import io
+import subprocess
 import unittest
 from unittest import mock
 
@@ -72,6 +75,116 @@ class TerminalState(unittest.TestCase):
             model, effort, browser,
         ]
 
+    def _row_at(self, state, at, now, *, done_at='', cli='codex'):
+        fields = self._base_session_fields(cli=cli)
+        fields[12], fields[14], fields[19] = state, str(at), str(done_at)
+        with mock.patch.object(ds._term_state._core.time, 'time', return_value=now):
+            return ds._term_parse_session_line('\t'.join(fields))
+
+    def test_a_finished_turn_is_idle_after_one_minute_for_each_cli(self):
+        # Bug (#4762): only Claude sends an event after the end of a turn, so the others said "Finished turn" for hours.
+        for cli in ('antigravity', 'codex', 'opencode', 'claude'):
+            for now, state in ((1060, 'done'), (1061, 'idle'), (4600, 'idle')):
+                row = self._row_at('done', 1000, now, done_at=1000, cli=cli)
+                self.assertEqual((row['agentState'], row['agentDoneAt'], row.get('agentJustDone', False)),
+                                 (state, ds.stamp(1000), state == 'done'), (cli, now))
+        # Claude's idle_prompt event came: the stored state is idle, and the end of the turn stays for the unread mark.
+        row = self._row_at('idle', 1058, 1059, done_at=1000, cli='claude')
+        self.assertEqual((row['agentState'], row['agentDoneAt']), ('idle', ds.stamp(1000)))
+        self.assertNotIn('agentJustDone', row)
+        # An idle session that finished no turn gets no end time, so no unread mark.
+        self.assertNotIn('agentDoneAt', self._row_at('idle', 1000, 4600))
+
+    def test_a_wait_and_work_do_not_become_idle_with_age(self):
+        # Bug it catches: an age rule on each state, which hides a question that is an hour old.
+        for state in ('waiting', 'working'):
+            self.assertEqual(self._row_at(state, 1000, 4600)['agentState'], state)
+
+    def _split_row(self, now, *panes):
+        """The session row for panes of (state, at, done_at)."""
+        rows = [['ct-1', '0', f'%{i}', str(i), '1', str(int(i == 1)), state, '', str(at), str(done_at), 'codex', '1000', '']
+                for i, (state, at, done_at) in enumerate(panes, 1)]
+        session = {'id': 'ct-1', 'kind': 'lane-research'}
+        with mock.patch.object(ds._term_state._core.time, 'time', return_value=now):
+            ds._term_state.aggregate_session_panes([session], rows)
+        return session
+
+    def test_a_finished_pane_keeps_its_end_time_beside_a_later_idle_pane(self):
+        # Bug it catches: after the minute both panes are idle, the later one wins, and the unread mark goes.
+        session = self._split_row(4600, ('done', 1000, 1000), ('idle', 3000, ''))
+        self.assertEqual((session['agentState'], session.get('agentDoneAt')), ('idle', ds.stamp(1000)))
+
+    def test_a_finished_pane_keeps_its_end_time_beside_a_pane_that_works_or_waits(self):
+        # Bug it catches: the other pane, or a later turn in a third one, hid the end of the turn. Its alert never came, and
+        # its unread mark came back when the pane with the later turn closed.
+        for state in ('working', 'waiting'):
+            for now, just in ((1030, {'agentJustDone': True}), (4600, {})):
+                session = self._split_row(now, ('done', 990, 990), (state, 1020, ''), ('done', 1000, 1000))
+                self.assertEqual((session['agentState'], session['agentPaneIndex']), (state, 2), now)
+                turns = [{k: v for k, v in session.items() if k in ('agentDoneAt', 'agentJustDone')},
+                         *session.get('agentMoreDone', [])]
+                self.assertEqual(turns, [{'agentDoneAt': ds.stamp(at), **just} for at in (1000, 990)], (state, now))
+
+    def test_panes_that_finish_in_the_same_second_are_two_turns(self):
+        # Bug it catches: the turns were kept by their end in whole seconds, so the second pane's alert never came.
+        session = self._split_row(1030, ('done', 1000, 1000), ('working', 1020, ''), ('done', 1000, 1000))
+        turn = {'agentDoneAt': ds.stamp(1000), 'agentJustDone': True}
+        self.assertEqual(({k: session[k] for k in turn}, session['agentMoreDone']), (turn, [turn]))
+
+    def test_a_new_turn_keeps_the_end_of_the_last_one(self):
+        # Bug it catches: the next prompt took the unread mark away before the owner opened the session, and no alert came
+        # when it followed the end of the turn between two polls.
+        for now, just in ((1030, True), (4600, False)):
+            for state in ('working', 'waiting'):
+                row = self._row_at(state, 1020, now, done_at='1000+')
+                self.assertEqual((row['agentState'], row['agentDoneAt'], row.get('agentJustDone', False)),
+                                 (state, ds.stamp(1000), just), now)
+        # The active pane of a split session, whose state comes from its screen, keeps it too.
+        pane = ['ct-1', '0', '%1', '1', '1', '1', 'working', '', '1020', '1000+', 'codex', '1000', '']
+        session = {'id': 'ct-1', 'kind': 'lane-research'}
+        ds._term_state.aggregate_session_panes([session], [pane, [*pane[:5], '0', *pane[6:9], '', *pane[10:]]],
+                                               active_overrides={'ct-1': {'agentState': 'waiting', 'agentSource': 'pane'}})
+        self.assertEqual((session['agentState'], session.get('agentDoneAt')), ('waiting', ds.stamp(1000)))
+
+    def test_a_wait_for_done_does_not_match_the_turn_before_an_interrupted_one(self):
+        # Bug it catches: the kept end of an earlier turn ended the wait, though the newest turn did not finish.
+        core = ds._term_state._core
+        row = self._row_at('idle', 2000, 4600, done_at='1000+')
+        with mock.patch.object(core, '_cli_batch_sessions', return_value=[row]), \
+                mock.patch.object(core.time, 'monotonic', side_effect=(0, 0, 0, 9)), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(core._cli_wait('svc', 'ct-1', 'done', 5), 124)
+
+    def test_a_wait_for_done_goes_on_while_another_pane_works(self):
+        # Bug it catches: the end of a turn in one pane ended the wait for a session that works.
+        core, rows = ds._term_state._core, []
+        for state in ('working', 'idle'):
+            rows.append([{'id': 'ct-1', 'agentState': state, 'agentDoneAt': ds.stamp(1000)}])
+        with mock.patch.object(core, '_cli_batch_sessions', side_effect=rows) as read, mock.patch.object(core.time, 'sleep'):
+            self.assertEqual(core._cli_wait('svc', 'ct-1', 'done', 5), 0)
+        self.assertEqual(read.call_count, 2)
+
+    def test_a_read_that_the_end_of_the_wait_cuts_short_is_a_timeout_of_the_wait(self):
+        # Bug it catches: on a busy machine the last read, which gets only the time that is left, did not finish, and the
+        # wait said that tmux failed (exit 1) in place of its own timeout (exit 124). A read with its full time still does.
+        core = ds._term_state._core
+        for timeout, code, text in (('1', 124, 'timed out waiting for session ct-1'), ('60', 1, 'tmux did not finish in time')):
+            err = io.StringIO()
+            with mock.patch.object(core, 'term_batch_state', side_effect=subprocess.TimeoutExpired('tmux', 2)), \
+                    contextlib.redirect_stderr(err):
+                self.assertEqual(core.main(['svc', 'wait', 'ct-1', 'done', timeout]), code, err.getvalue())
+            self.assertIn(text, err.getvalue())
+
+    def test_the_full_list_keeps_what_the_poll_saw_in_the_active_pane_of_a_split_session(self):
+        # Bug it catches: reading all panes for the full list put the hook's working over the prompt on the screen.
+        line = '\t'.join(self._base_session_fields() + ['%1', '', '', '', '', '1700000020'])
+        session = ds._term_parse_session_line(line)
+        session.update(agentState='waiting', agentSource='pane', agentDetail='prompt')
+        panes = ''.join('\t'.join(['', 'ct-1', '0', f'%{i}', str(i), '1', active, state, '', '1700000010', '', 'claude',
+                                   '1700000011', '', '1700000020']) + '\n'
+                        for i, active, state in ((0, '1', 'working'), (1, '0', 'idle')))
+        row, = ds._term_reconcile_sessions([session], line + '\n' + panes)
+        self.assertEqual((row['agentState'], row['agentDetail'], row['paneCount']), ('waiting', 'prompt', 2))
+
     def test_parse_session_fields_sanitizes_metadata_and_omits_blank_values(self):
         # Bug (#4629/#4665): term_parse_session_fields dropped @conveyor_model/@conveyor_effort/@conveyor_browser
         # or leaked raw/blank values.
@@ -126,7 +239,10 @@ class TerminalState(unittest.TestCase):
     def test_parse_session_line_preserves_pane_and_chat_identity_with_29_fields(self):
         # Bug (#4629/#4665): expanding base TERM_TMUX_LIST_FMT to 24 fields without shifting _term_parse_session_line's
         # extra slice to parts[24:29] breaks paneId, agentSessionId, and chatSupported.
-        self.assertEqual(len(ds.TERM_TMUX_LIST_FMT.split('\t')), 29)
+        # The host's clock and the pane and window counts come after the 29.
+        self.assertEqual(ds.TERM_TMUX_LIST_FMT.split('\t')[24:29], [
+            '#{pane_id}', '#{@conveyor_agent_session}', '#{@conveyor_foreman_session}', '#{@conveyor_foreman_cli}',
+            '#{@conveyor_foreman_dir}'])
         extra = ['%42', 'sess-abc', '', '', '']
         full_line = '\t'.join(self._base_session_fields(
             mode='yolo', model='opus', effort='xhigh', browser='http://127.0.0.1:20222',

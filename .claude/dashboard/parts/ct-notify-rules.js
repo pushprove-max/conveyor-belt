@@ -94,9 +94,22 @@
   // For a wait whose time is not known: a time by which it had begun, by the Board host's clock, if the server gave one.
   const waitBy = (s) => (waitSince(s) ? '' : s.waitingBy || '');
 
+  // When a session's last turn ended, by the Board host's clock, as agentDoneAt can be by a build host's clock. '' when
+  // the time is not known.
+  const turnEnd = (s) => s.agentDoneSince ?? (onBuildHost(s.id) ? '' : s.agentDoneAt);
+
   const terminalPrefix = 'conveyor-term-waiting:';
   const waiting = s => !s.dead && s.agentState === 'waiting';
   const terminalKey = s => terminalPrefix + s.id + (s.agentUpdatedAt ? ':' + s.agentUpdatedAt : '');
+  // One key for each finished turn. It is the same when the session becomes idle, so that change gives no alert.
+  const doneKey = turn => `conveyor-term-done:${turn.id}:${turn.mark}`;
+  // The finished turns of a session, the newest first: a split session can have one in each pane. mark names the turn: its
+  // end, with #2 and so on for more panes that finished in the same second.
+  const doneTurns = s => (s.dead ? [] : [s, ...(s.agentMoreDone || [])]).filter(turn => turn.agentDoneAt)
+    .map(({ agentDoneAt, agentDoneSince, agentJustDone }, i, all) => {
+      const same = all.slice(0, i).filter(turn => turn.agentDoneAt === agentDoneAt).length;
+      return { id: s.id, agentDoneAt, agentDoneSince, agentJustDone, mark: same ? `${agentDoneAt}#${same + 1}` : agentDoneAt };
+    });
 
   function terminalDiff(prevSessions, nextSessions, prefs, seen, activeSessionId) {
     const p = normalizePrefs(prefs);
@@ -104,7 +117,14 @@
     const prior = new Set(prevSessions.filter(waiting).map(s => s.id));
     const events = [];
     for (const s of nextSessions) {
-      if (!waiting(s) || s.id === activeSessionId || prior.has(s.id)) continue;
+      if (s.id === activeSessionId) continue;
+      for (const turn of doneTurns(s)) {
+        // Only in the minute after the end: a page that was hidden can first see the turn when the session is idle.
+        if (!turn.agentJustDone || seen.has(doneKey(turn))) continue;
+        events.push({ key: doneKey(turn), title: 'Finished turn', body: cleanText(s.label || s.id), sessionId: s.id,
+          done: true, since: turnEnd(turn) });
+      }
+      if (!waiting(s) || prior.has(s.id)) continue;
       prior.add(s.id);
       const key = terminalKey(s);
       if (!seen.has(key)) {
@@ -114,7 +134,10 @@
     return events;
   }
 
-  function rearmTerminalSeen(nextSessions, seen) {
+  // Call it before terminalDiff(). A wait that ended can alert again. A finished turn that an earlier read had (on loading
+  // the page, with alerts off or in the session in view) never does, also if another pane hides it for a time.
+  function rearmTerminalSeen(nextSessions, seen, prevSessions) {
+    for (const turn of (prevSessions || []).flatMap(doneTurns)) seen.add(doneKey(turn));
     const current = new Set(nextSessions.filter(waiting).map(terminalKey));
     for (const key of seen) {
       if (key.startsWith(terminalPrefix) && !current.has(key)) seen.delete(key);
@@ -177,6 +200,7 @@
     blocked: 'cards blocked', push: 'pushes failed', ask: 'questions waiting', waiting: 'approvals needed',
     before: 'approvals needed before build', pipeline: 'pipeline approvals held', 'main-red': 'main test failures',
     release: 'release suites finished', fulltest: 'full test suites finished', terminal: 'agents waiting for input',
+    finished: 'turns finished',
   };
   const TONE_ORDER = ['bad', 'warn', 'info', 'ok'];
 
@@ -480,6 +504,8 @@
     keepRemoteSessions,
     waitSince,
     waitBy,
+    turnEnd,
+    doneTurns,
     terminalDiff,
     rearmTerminalSeen,
     activeCount,

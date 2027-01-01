@@ -240,7 +240,7 @@ t_termcmdsend() {
 # failing when a session died/disappeared while waiting for a live state, or missed dead sessions on --for exit.
 t_termcmdwait() {
   setup '[]'
-  local tcmd_d='' tcmd_sock='' out='' rc=0 now
+  local tcmd_d='' tcmd_sock='' out='' rc=0 now state
   tcmd_start_tmux tcmd_d tcmd_sock
   trap 'tcmd_stop_tmux "${tcmd_d:-}" "${tcmd_sock:-}"' EXIT
   now=$(date +%s)
@@ -259,6 +259,13 @@ t_termcmdwait() {
   # Matches done immediately (exit 0).
   out=$(tcmd_run "$tcmd_sock" wait ct-done --for done --timeout 5 2>&1); rc=$?
   [ "$rc" = 0 ] || fail "term wait --for done failed (rc=$rc): $out"
+
+  # Bug it catches (#4762): a wait for done that starts over a minute after the turn ended hung, as the state is idle then.
+  env -u TMUX tmux -N -S "$tcmd_sock" set-option -t =ct-done: @conveyor_agent_done_at "$((now - 3600))" || fail "opt old done_at"
+  for state in done idle; do
+    out=$(tcmd_run "$tcmd_sock" wait ct-done --for "$state" --timeout 2 2>&1); rc=$?
+    [ "$rc" = 0 ] || fail "term wait --for $state an hour after the turn failed (rc=$rc): $out"
+  done
 
   # Timeout exits 124 when session stays working.
   out=$(tcmd_run "$tcmd_sock" wait ct-work --for done --timeout 1 2>&1); rc=$?

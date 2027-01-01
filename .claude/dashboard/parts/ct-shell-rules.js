@@ -173,7 +173,7 @@
     }
     const live = [...sessions.values()].filter(s => !s.dead);
     const waitingSessions = live.filter(s => s.agentState === 'waiting');
-    return { valid, explicitOff, on, count: sessions.size, live: live.length, waitingSessions, waitingCount: waitingSessions.length };
+    return { valid, explicitOff, on, count: sessions.size, live: live.length, liveSessions: live, waitingSessions, waitingCount: waitingSessions.length };
   }
   const termRefreshDue = (now, lastAt, interval = TERM_REFRESH_MS) => num(now) && (!num(lastAt) || now - lastAt >= interval);
   // Whether the shell is still waiting on the first /api/terms response before showing Live Floor.

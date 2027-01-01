@@ -88,6 +88,20 @@ def _terminal_key(s):
     return TERMINAL_PREFIX + s['id'] + (':' + updated if updated else '')
 
 
+def _done_turns(s):
+    """(key, turn) for each finished turn of a session: a split session can have one in each pane. The key is the same
+    when the session becomes idle, so that change gives no alert. Panes that finished in the same second get #2 and so on."""
+    if not _is_obj(s) or s.get('dead') or not isinstance(s.get('id'), str):
+        return []
+    out, same = [], {}
+    for turn in (s, *_list_of(s.get('agentMoreDone'))):
+        at = turn.get('agentDoneAt')
+        if at:
+            same[at] = same.get(at, 0) + 1
+            out.append((f'conveyor-term-done:{s["id"]}:{at}' + (f'#{same[at]}' if same[at] > 1 else ''), turn))
+    return out
+
+
 def terminal_diff(prev_sessions, next_sessions, prefs, seen, active_session_id=None):
     p = normalize_prefs(prefs)
     if prev_sessions is None or not p['enabled'] or not p['events']['terminal']:
@@ -95,6 +109,17 @@ def terminal_diff(prev_sessions, next_sessions, prefs, seen, active_session_id=N
     prior = {s['id'] for s in _list_of(prev_sessions) if _waiting(s)}
     events = []
     for s in _list_of(next_sessions):
+        for done, turn in _done_turns(s):
+            # Only in the minute after the end: after a host outage, the first read of the turn can be of an idle session.
+            if not turn.get('agentJustDone') or s['id'] == active_session_id or done in seen:
+                continue
+            events.append({
+                'key': done,
+                'title': 'Finished turn',
+                'body': clean_text(s.get('label') or s['id']),
+                'sessionId': s['id'],
+                'done': True,
+            })
         if not _waiting(s) or s['id'] == active_session_id or s['id'] in prior:
             continue
         prior.add(s['id'])
@@ -109,7 +134,10 @@ def terminal_diff(prev_sessions, next_sessions, prefs, seen, active_session_id=N
     return events
 
 
-def rearm_terminal_seen(next_sessions, seen):
+def rearm_terminal_seen(next_sessions, seen, prev_sessions=None):
+    """Call it before terminal_diff(). A wait that ended can alert again. A finished turn that an earlier read had
+    never does, also if another pane hides it for a time."""
+    seen.update(key for s in _list_of(prev_sessions) for key, _ in _done_turns(s))
     current = {_terminal_key(s) for s in _list_of(next_sessions) if _waiting(s)}
     for key in list(seen):
         if isinstance(key, str) and key.startswith(TERMINAL_PREFIX) and key not in current:

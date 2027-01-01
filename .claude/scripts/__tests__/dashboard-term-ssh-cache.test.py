@@ -76,20 +76,44 @@ class RemoteHostListCacheBackoff(unittest.TestCase):
                 reply = dh.get(path, self.jar)
                 self.assertTrue(before <= int(reply.headers['X-Host-Time']) <= time.time() * 1000, path)
 
+    def _real_host_tmux(self, **options):
+        """A tmux with one session and these @conveyor_ options, reached by an ssh that runs the command here. Gives its socket."""
+        sock = os.path.join(fixture_dir(self.addCleanup, 'clk.', 24), 'tmux.sock')
+        dh.write(os.path.join(dh.BIN, 'ssh'), '#!/bin/sh\nfor cmd; do :; done\nexec sh -c "$cmd"\n', mode=0o755)
+        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
+        args = ['tmux', '-S', sock, '-f', '/dev/null', 'new-session', '-d', '-s', 'busy', 'cat']
+        for name, value in options.items():
+            args += [';', 'set-option', '-t', '=busy:', f'@conveyor_{name}', str(value)]
+        subprocess.run(args, env=env, check=True)
+        self.addCleanup(subprocess.run, ['tmux', '-S', sock, 'kill-server'], env=env, capture_output=True, check=False)
+        return sock
+
+    @unittest.skipUnless(shutil.which('tmux'), 'tmux not installed')
+    def test_a_build_hosts_finished_turn_becomes_idle_by_the_build_hosts_clock(self):
+        # Bug (#4762): the age came from the clock of this machine, so a build host whose clock is 10 minutes ahead said
+        # "Finished turn" for 11 minutes, or until a later read after a Board restart, and Chat showed 0 seconds since the
+        # end. A real tmux answers here: its own clock is what each first read must use.
+        real_time = time.time
+        ended = int(real_time()) - 120
+        sock = self._real_host_tmux(agent_state='done', agent_at=ended, agent_done_at=ended)
+        with mock.patch.dict(os.environ, CONVEYOR_TERM_SOCKET_DIR=fixture_dir(self.addCleanup, 'local.', 24)), \
+                mock.patch.object(ds, '_STATE_CACHE', {}), \
+                mock.patch.dict(ds._TERM_HOST_SOCK_CACHE, {TARGET: sock}), \
+                mock.patch.dict(ds._term_host._TERM_HOST_CLOCK_AHEAD, clear=True), \
+                mock.patch.object(ds._term_state._core, 'time', wraps=time) as core_clock, \
+                mock.patch.object(ds._term_state, 'time', wraps=time) as clock:
+            core_clock.time.side_effect = clock.time.side_effect = lambda: real_time() - 600
+            for path in ('/api/terms', '/api/terms?state=1'):  # The state poll is what fills _TERM_HOST_CLOCK_AHEAD.
+                row, = dh.get(path, self.jar).json()['sessions']
+                self.assertEqual((row['agentState'], row['agentDoneAt']), ('idle', ds.stamp(ended)), path)
+                self.assertAlmostEqual(ds.stamp_time(row['agentDoneSince']), ended - 600, delta=5, msg=path)
+
     @unittest.skipUnless(shutil.which('tmux'), 'tmux not installed')
     def test_both_session_reads_give_a_build_hosts_wait_by_the_boards_clock(self):
         # Bug (#4733): a hook wait had only the stamp of its build host, whose clock can be ahead, so an earlier wait there
         # was the newest of a group. A real tmux answers here: its own clock is what the poll must read.
-        base = fixture_dir(self.addCleanup, 'clk.', 24)
-        sock = os.path.join(base, 'tmux.sock')
-        dh.write(os.path.join(dh.BIN, 'ssh'), '#!/bin/sh\nfor cmd; do :; done\nexec sh -c "$cmd"\n', mode=0o755)
-        env = {k: v for k, v in os.environ.items() if k != 'TMUX'}
         began = int(time.time())
-        subprocess.run(['tmux', '-S', sock, '-f', '/dev/null', 'new-session', '-d', '-s', 'busy', 'cat', ';',
-                        'set-option', '-t', '=busy:', '@conveyor_agent_state', 'waiting', ';',
-                        'set-option', '-t', '=busy:', '@conveyor_agent_detail', 'question', ';',
-                        'set-option', '-t', '=busy:', '@conveyor_agent_at', str(began)], env=env, check=True)
-        self.addCleanup(subprocess.run, ['tmux', '-S', sock, 'kill-server'], env=env, capture_output=True, check=False)
+        sock = self._real_host_tmux(agent_state='waiting', agent_detail='question', agent_at=began)
         real_time = time.time
         with mock.patch.dict(os.environ, CONVEYOR_TERM_SOCKET_DIR=fixture_dir(self.addCleanup, 'local.', 24)), \
                 mock.patch.object(ds, '_STATE_CACHE', {}), \
@@ -266,9 +290,7 @@ esac
             self.assertEqual(run_ssh.call_count, 2, 'recovery should have reset backoff to base 5s')
 
     def test_remote_list_sessions_invalidates_socket_on_absent_errors(self):
-        # Bug (#3780 D3): socket-absent errors left a stale remote_sock cached or wiped backoff when list-panes
-        # failed during dead-session reconciliation and returned [].
-        dead_row = _row(dead=1, exit_status='7')
+        # Bug (#3780 D3): socket-absent errors left a stale remote_sock cached or wiped backoff.
         now = [100.0]
         ds._TERM_HOST_SOCK_CACHE[TARGET] = OLD_SOCK
         with mock.patch('time.monotonic', side_effect=lambda: now[0]), \
@@ -283,23 +305,19 @@ esac
 
             now[0] += 0.6
             run_ssh.reset_mock()
-            run_ssh.side_effect = [
-                subprocess.CompletedProcess([], 0, f'{NEW_SOCK}\n{dead_row}', ''),
-                subprocess.CompletedProcess([], 1, '', f'error connecting to {NEW_SOCK}'),
-            ]
+            run_ssh.return_value = subprocess.CompletedProcess([], 1, '', f'error connecting to {NEW_SOCK}')
             r_panes = dh.get('/api/terms', self.jar)
             self.assertEqual((r_panes.json().get('sessions'), r_panes.json().get('hostError')), ([], None))
             self.assertNotIn(TARGET, ds._TERM_HOST_SOCK_CACHE)
             self.assertIn(TARGET, ds._TERM_HOST_PROBE_BACKOFF)
-            self.assertEqual(run_ssh.call_count, 2)
-            # list-panes failure incremented backoff from 1 to 2 (10s window) instead of resetting it.
+            self.assertEqual(run_ssh.call_count, 1)
+            # The second failure in a row makes the backoff 10s.
             now[0] += 9.5
             self.assertEqual(dh.get('/api/terms', self.jar).json()['sessions'], [])
-            self.assertEqual(run_ssh.call_count, 2, 'list-panes absent error must preserve 10s backoff')
+            self.assertEqual(run_ssh.call_count, 1, 'a second absent error must give a 10s backoff')
 
             now[0] += 0.6
             run_ssh.reset_mock()
-            run_ssh.side_effect = None
             run_ssh.return_value = subprocess.CompletedProcess([], 0, f'{NEW_SOCK}\n', '')
             self.assertEqual(dh.get('/api/terms', self.jar).json()['sessions'], [])
             self.assertIn('CONVEYOR_TERM_SOCKET', run_ssh.call_args.args[0][-1])

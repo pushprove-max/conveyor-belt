@@ -210,6 +210,65 @@
       "active": null,
       "expectedKeys": [],
       "expectedBodies": []
+    },
+    {
+      "name": "a finished turn alerts one time, not in the active session and not for a dead one",
+      "prev": [],
+      "next": [
+        { "id": "a", "agentState": "done", "agentDoneAt": "t1", "agentJustDone": true, "label": "a" },
+        { "id": "b", "agentState": "done", "agentDoneAt": "t1", "agentJustDone": true, "label": "b" },
+        { "id": "c", "agentState": "done", "agentDoneAt": "t1", "agentJustDone": true, "dead": true, "label": "c" },
+        { "id": "d", "agentState": "done", "agentDoneAt": "t1", "agentJustDone": true, "label": "d" },
+        { "id": "e", "agentState": "idle", "label": "e" }
+      ],
+      "prefs": { "enabled": true, "events": { "needs": false, "suite": false, "idle": false, "terminal": true }, "sound": false },
+      "seen": ["conveyor-term-done:d:t1"],
+      "active": "b",
+      "expectedKeys": ["conveyor-term-done:a:t1"],
+      "expectedBodies": ["a"]
+    },
+    {
+      "name": "a turn first seen as idle gives no alert, and one that just ended beside a working or waiting pane does",
+      "prev": [{ "id": "a", "agentState": "working" }, { "id": "b", "agentState": "working" }, { "id": "c", "agentState": "working" }, { "id": "d", "agentState": "working" }],
+      "next": [
+        { "id": "a", "agentState": "idle", "agentDoneAt": "t1", "label": "a" },
+        { "id": "b", "agentState": "working", "agentDoneAt": "t1", "agentJustDone": true, "label": "b" },
+        { "id": "c", "agentState": "working", "agentDoneAt": "t1", "label": "c" },
+        { "id": "d", "agentState": "waiting", "agentUpdatedAt": "t2", "agentDoneAt": "t1", "agentJustDone": true, "label": "d" }
+      ],
+      "prefs": { "enabled": true, "events": { "needs": false, "suite": false, "idle": false, "terminal": true }, "sound": false },
+      "seen": [],
+      "active": null,
+      "expectedKeys": ["conveyor-term-done:b:t1", "conveyor-term-done:d:t1", "conveyor-term-waiting:d:t2"],
+      "expectedBodies": ["b", "d", "d"]
+    },
+    {
+      "name": "turns that ended in two panes between two reads give an alert each, but not one from before the minute or one seen",
+      "prev": [{ "id": "a", "agentState": "working" }],
+      "next": [
+        { "id": "a", "agentState": "working", "agentDoneAt": "t4", "agentJustDone": true, "label": "a", "agentMoreDone": [
+          { "agentDoneAt": "t3", "agentJustDone": true }, { "agentDoneAt": "t2", "agentJustDone": true }, { "agentDoneAt": "t1" }
+        ] }
+      ],
+      "prefs": { "enabled": true, "events": { "needs": false, "suite": false, "idle": false, "terminal": true }, "sound": false },
+      "seen": ["conveyor-term-done:a:t2"],
+      "active": null,
+      "expectedKeys": ["conveyor-term-done:a:t4", "conveyor-term-done:a:t3"],
+      "expectedBodies": ["a", "a"]
+    },
+    {
+      "name": "two panes that finish in the same second give an alert each",
+      "prev": [{ "id": "a", "agentState": "working" }],
+      "next": [
+        { "id": "a", "agentState": "done", "agentDoneAt": "t4", "agentJustDone": true, "label": "a", "agentMoreDone": [
+          { "agentDoneAt": "t4", "agentJustDone": true }
+        ] }
+      ],
+      "prefs": { "enabled": true, "events": { "needs": false, "suite": false, "idle": false, "terminal": true }, "sound": false },
+      "seen": [],
+      "active": null,
+      "expectedKeys": ["conveyor-term-done:a:t4", "conveyor-term-done:a:t4#2"],
+      "expectedBodies": ["a", "a"]
     }
   ]
 }

@@ -60,6 +60,7 @@ test('embedded activity reports connected OSC overrides without counting disconn
   assert.equal(countWaitingSessions(sessions, tabs), 1);
   assert.deepEqual(JSON.parse(JSON.stringify(activity)), {
     waitingCount: 1, waitingSessions: [sessions[2]], attached: [{ id: 'a', agentState: 'working' }],
+    rows: [{ id: 'a', agentState: 'working' }, { id: 'b', agentState: null }, sessions[2]],
   });
 });
 
@@ -3840,6 +3841,36 @@ test('CT_TERM_STATUS preserves done state, sanitizes 80-char action notes, and k
   ));
   assert.equal(fromLive.state, 'done');
   assert.equal(fromLive.doneAt, '2026-12-29T10:01:00Z');
+});
+
+// Bug it catches (#4762): while another pane worked, a turn that the program reported as done said "Finished turn" for good.
+test('a reported finished turn in a split session shows the state of the other pane after the minute', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/ct-term-status.js', import.meta.url), 'utf8'), { window });
+  const S = window.CT_TERM_STATUS;
+  const session = { id: 's', agentState: 'working', paneCount: 2, agentDoneAt: '2026-12-29T10:00:00Z' };
+  const entry = { programStatus: { state: 'done' }, programDoneAt: '2026-12-29T10:00:00Z', programWaitAt: '' };
+  const at = (time, row) => {
+    S.settleProgramDone(entry, row, 60, Date.parse(time));
+    return plain(S.resolveSessionAgentStatus(row, entry, 'connected'));
+  };
+  assert.equal(at('2026-12-29T10:00:59Z', session).state, 'done');
+  assert.deepEqual(at('2026-12-29T10:01:01Z', session), { state: 'working', label: '', paneCount: 2, doneAt: '2026-12-29T10:00:00Z' });
+  // Another pane waits: the server's time of that wait holds, as the program here reported none.
+  assert.equal('waitAt' in at('2026-12-29T10:01:01Z', { ...session, agentState: 'waiting' }), false);
+  assert.equal(at('2026-12-29T10:01:01Z', { ...session, paneCount: 1 }).state, 'idle');
+});
+
+// Bug it catches (#4762): a page hidden for over a minute sees a quick turn first as idle, and the sent message stayed
+// pending for good, as only the state done ended it. An old turn's end must not end it.
+test('a sent message ends with a turn that the page first sees as idle, not with the turn before it', () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/terminal-chat-pending.js', import.meta.url), 'utf8'), { window });
+  const sent = { accepted: true, sendState: 'confirmed', sawWorking: false, acceptedDoneAt: '2026-12-29T10:00:00Z', expireAfterPoll: false };
+  const chat = { pending: [sent], pollSeq: 1 };
+  const mark = (doneAt) => window.DASH_TERM_CHAT_PENDING.markPendingTurnState(chat, { working: false, settled: true, doneAt });
+  assert.equal(mark('2026-12-29T10:00:00Z'), false);
+  assert.equal(mark('2026-12-29T10:05:00Z'), true);
 });
 
 // Bug it catches (#4551): right-button mousedown/mouseup reached vendored xterm.js while mouse reporting

@@ -2,6 +2,7 @@
 # Part of dashboard_server.py: lazy wsproto import, local tmux session lifecycle (via
 # dashboard_term_service.sh ensure / term_tmux()), and the Terms HTTP mixin (/api/terms*, /ws/term*). Policy storage,
 # origin checks, and CLI enrollment live in dashboard_server_term_policy.py.
+import functools
 import importlib
 import json
 import os
@@ -41,6 +42,7 @@ import dashboard_server_term_ws as _term_ws
 from dashboard_term_state import (
     _TERM_TMUX_ABSENT,
     TERM_SESSION_ID,
+    TERM_TMUX_CLOCK_FMT,
     TERM_TMUX_PANES_STATE_FMT,
     term_apply_dead_sessions,
     term_parse_session_fields,
@@ -58,8 +60,13 @@ TERM_TMUX_TIMEOUT = 10    # seconds for a local conveyor-term tmux control comma
 TERM_SERVICE_SCRIPT = os.path.join(_base.HERE, 'dashboard_term_service.sh')
 TERM_TMUX_LIST_FMT = (
     _BASE_TERM_TMUX_LIST_FMT + '\t'
-    '#{pane_id}\t#{@conveyor_agent_session}\t#{@conveyor_foreman_session}\t#{@conveyor_foreman_cli}\t#{@conveyor_foreman_dir}'
+    '#{pane_id}\t#{@conveyor_agent_session}\t#{@conveyor_foreman_session}\t#{@conveyor_foreman_cli}\t#{@conveyor_foreman_dir}\t'
+    + TERM_TMUX_CLOCK_FMT
 )
+# One tmux command for the sessions and all their panes. list-sessions reads only the active pane, but a session marked dead
+# can have a live pane, and a split session can wait, work or have a finished turn in a background pane. A pane's line starts
+# with a tab, so it is no session's line.
+TERM_TMUX_LIST_ARGS = ('list-sessions', '-F', TERM_TMUX_LIST_FMT, ';', 'list-panes', '-a', '-F', '\t' + TERM_TMUX_PANES_STATE_FMT)
 TERM_TMUX_PANES_FMT = '#{session_name}\t#{pane_dead}'
 TERM_TMUX_DEAD_FMT = '#{pane_dead}\t#{pane_dead_status}\t#{window_active}\t#{pane_active}'
 TERM_TMUX_PASSIVE_FMT = TERM_TMUX_DEAD_FMT + '\t#{window_width}\t#{window_height}\t#{status}'
@@ -142,10 +149,11 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
 
 
 def _term_parse_session_line(line, *, panes=None):
-    parts = line.split('\t', 28)
-    parts += [''] * (29 - len(parts))
+    parts = line.split('\t')
+    parts += [''] * (30 - len(parts))
     item, sock_path = term_parse_session_fields(
-        '\t'.join(parts[:24]), panes=panes, stamp_fn=_auth.stamp, state_fn=_term_state.term_agent_state,
+        '\t'.join(parts[:24]), panes=panes, stamp_fn=_auth.stamp,
+        state_fn=functools.partial(_term_state.term_agent_state, clock=parts[29]),
     )
     if item is None:
         return None
@@ -164,15 +172,13 @@ def _term_parse_session_line(line, *, panes=None):
     return item
 
 
-def _term_reconcile_dead_sessions(sessions, run_fn, *, id_prefix='', on_error):
-    """Re-check sessions marked dead by list-sessions (active pane only) across all panes so a session
-    with at least one live pane stays reported alive."""
-    if not any(s.get('dead') for s in sessions):
-        return sessions
-    panes_run = run_fn('list-panes', '-a', '-F', TERM_TMUX_PANES_STATE_FMT)
-    if panes_run.returncode != 0:
-        return on_error(panes_run)
-    return _term_apply_dead_sessions(sessions, panes_run.stdout, id_prefix)
+def _term_reconcile_sessions(sessions, stdout, *, id_prefix=''):
+    """Apply the pane lines of a TERM_TMUX_LIST_ARGS read (stdout) to its sessions."""
+    panes = ''.join(line[1:] + '\n' for line in stdout.splitlines() if line.startswith('\t'))
+    # What the last activity poll saw on the screen of an active pane holds here too (term_reuse_panes()).
+    observed = {s['id'].removeprefix(id_prefix): {k: v for k, v in s.items() if k.startswith('agent')}
+                for s in sessions if s.get('agentSource') == 'pane'}
+    return _term_apply_dead_sessions(sessions, panes, id_prefix, active_overrides=observed)
 
 
 def _term_apply_dead_sessions(sessions, stdout, id_prefix='', *, active_overrides=None):
@@ -183,7 +189,8 @@ def _term_apply_dead_sessions(sessions, stdout, id_prefix='', *, active_override
 
 
 def _term_list_error(run, require_service=False):
-    if run.returncode == 1 and 'no sessions' in (run.stderr or '').lower():
+    # 'no current target': the server runs with no session, so list-sessions gives nothing and list-panes fails.
+    if run.returncode == 1 and _term_tmux_matches(run.stderr, ('no sessions', 'no current target')):
         return []
     if _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
         if not require_service:
@@ -201,7 +208,7 @@ def term_list_sessions(*, require_service=False, auto_start=False):
     def _handle_rc(run):
         return _term_list_error(run, require_service)
 
-    run = term_tmux_run('list-sessions', '-F', TERM_TMUX_LIST_FMT)
+    run = term_tmux_run(*TERM_TMUX_LIST_ARGS)
     if run.returncode != 0:
         if auto_start and _term_tmux_matches(run.stderr, _TERM_TMUX_ABSENT):
             term_ensure_service()
@@ -210,7 +217,7 @@ def term_list_sessions(*, require_service=False, auto_start=False):
     panes = {}
     sessions = _term_file.term_local_sessions(run.stdout, lambda line: _term_parse_session_line(line, panes=panes))
     _term_state.term_reuse_panes(panes)
-    return _term_reconcile_dead_sessions(sessions, term_tmux_run, on_error=_handle_rc)
+    return _term_reconcile_sessions(sessions, run.stdout)
 
 
 def term_local_targets():

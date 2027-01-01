@@ -341,6 +341,37 @@ class WebPushServerTest(unittest.TestCase):
         self.assertLessEqual(len(note['title']), 140)
         self.assertLessEqual(len(note['body']), 140)
 
+    # Bug it catches (#4762): a finished turn gives no push, or a second one when it becomes idle or shows again after
+    # another pane hid it, or a push for a turn from before the first read or one that is first read as idle.
+    def test_finished_turn_pushes_one_time_at_its_end(self):
+        priv, auth, _keys, _sid = self._subscribe()
+
+        def read(state, done_at=None, **more):
+            self.svc.on_sessions([{'id': 'ct-1', 'label': 'Build', 'agentState': state, **more,
+                                   **({'agentDoneAt': done_at} if done_at else {}),
+                                   **({'agentJustDone': True} if state == 'done' else {})}])
+
+        old, new, late = '2026-12-31T12:00:00Z', '2026-12-31T12:30:00Z', '2026-12-31T12:40:00Z'
+        for state, done_at in (('done', old), ('idle', old), ('working', None), ('idle', old), ('working', None)):
+            read(state, done_at)
+        _drain_service(self.svc)
+        self.assertEqual(len(self.standin.requests), 0)
+        read('done', new)
+        _drain_service(self.svc)
+        self.assertEqual(len(self.standin.requests), 1)
+        note = _decrypt_aes128gcm(self.standin.requests[0]['body'], priv, auth)['notification']
+        self.assertEqual((note['title'], note['body']), ('Agent finished its turn', 'Build'))
+        for state, done_at in (('idle', new), ('working', None), ('idle', new), ('working', None), ('idle', late)):
+            read(state, done_at)
+        _drain_service(self.svc)
+        self.assertEqual(len(self.standin.requests), 1)
+        # A turn that ended while another pane waits: the wait's reason is not part of the finished turn's text.
+        read('waiting', '2026-12-31T12:50:00Z', agentJustDone=True, agentDetail='question')
+        _drain_service(self.svc)
+        notes = [_decrypt_aes128gcm(r['body'], priv, auth)['notification'] for r in self.standin.requests[1:]]
+        self.assertEqual(sorted((n['title'], n['body']) for n in notes),
+                         [('Agent finished its turn', 'Build'), ('Agent waiting for input', 'Build · question')])
+
     # Bug it catches: Needs you, Suite finished, or Belt idle events fail to push, or a disabled category still pushes.
     def test_needs_suite_idle_events_and_disabled_choice_suppression(self):
         priv, auth, _keys, _sid = self._subscribe()

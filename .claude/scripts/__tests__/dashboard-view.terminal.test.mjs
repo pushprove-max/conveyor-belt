@@ -6071,7 +6071,7 @@ test('embedded Alerts toggles Board preference both ways, requests permission, a
     assert.equal(button.getAttribute('aria-pressed'), 'false');
     assert.equal(button.classList.contains('on'), false);
 
-    // Clicking Alerts on then clicking again turns Agent waiting for input on then off.
+    // Clicking Alerts on then clicking again turns Agent waiting or finished on then off.
     button.click();
     assert.equal(read().notify.events.terminal, true);
     assert.equal(button.getAttribute('aria-pressed'), 'true');
@@ -8337,7 +8337,7 @@ test('done unread pip, pane badge, sanitized note, live OSC title, and inline re
     // Bug it catches (#4505 E2): visibilitychange while refreshOnReturn is throttled must still clear .unread-pip.
     hidden = false;
     focused = false;
-    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: '2026-12-29T14:00:00Z' };
+    sessions[1] = { ...sessions[1], agentState: 'done', agentDoneAt: '2026-12-29T14:00:00Z', agentJustDone: true };
     await w.activityTimer.fn();
     assert.ok(doc.querySelector('.sitem[data-session-id="s-done"] .unread-pip'));
     hidden = true;
@@ -8393,9 +8393,8 @@ test('done unread pip, pane badge, sanitized note, live OSC title, and inline re
       tabs: new Map(),
       sessions: nextPoll,
     });
-    assert.equal(notes.length, 1);
-    assert.equal(notes[0].body, 'research (renamed) needs input (question)');
-    assert.doesNotMatch(notes[0].body, /SECRET_CMD_TOKEN/);
+    // The first note is of the turn that finished above while the page had no focus.
+    assert.deepEqual(notes.map(n => n.body), ['research (codex) finished its turn', 'research (renamed) needs input (question)']);
 
     // Stale rename response after Cancel must not mutate label.
     let resolveRename;
@@ -8518,6 +8517,112 @@ test('opening split pane menu closes rename popover so Escape closes the menu', 
     doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     assert.equal(doc.getElementById('pane-menu').hidden, true);
     assert.equal(doc.activeElement, menuBtn2);
+  } finally {
+    page.close();
+  }
+});
+
+// Bug it catches (#4762): the unread mark went with the state done, a turn whose end the program itself reported said
+// "Finished turn" for good, the end of the turn gave no alert, or the change to idle gave one.
+test('a finished turn alerts once, becomes Idle at a poll, and keeps its unread mark until the session is opened', async () => {
+  const sessions = [
+    { id: 's-hook', cli: 'codex', label: 'hook', agentState: 'working' },
+    { id: 's-live', cli: 'opencode', label: 'live', agentState: 'idle' },
+    { id: 's-other', cli: 'claude', label: 'other', agentState: 'idle' },
+  ];
+  const notes = [];
+  let ticketSeq = 0;
+  const page = await bootTerminalPage({
+    width: 1280,
+    setup: (w) => {
+      captureActivityTimer(w);
+      w.document.hasFocus = () => true;
+      w.Notification = class FakeNotification {
+        constructor(title, opts) { notes.push([title, opts.body]); }
+        static permission = 'granted';
+      };
+      w.localStorage.setItem('conveyor-board-layout-2', JSON.stringify({ notify: { enabled: true, events: { needs: false, suite: false, idle: false, terminal: true } } }));
+    },
+    fetchHandler: (url, opts) => {
+      if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
+        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: sessions.map(s => ({ ...s })), targets: [], foremen: [] });
+      }
+      if (url === '/api/terms?state=1') return jsonResp({ doneSec: 60, sessions: sessions.map(s => ({ ...s })) });
+      if (url === '/api/terms/ticket') return jsonResp({ ticket: `t-${++ticketSeq}` });
+      return jsonResp({});
+    },
+  });
+  try {
+    const { doc, w, adapters, sockets } = page;
+    const row = id => doc.querySelector(`.sitem[data-session-id="${id}"]`);
+    const shown = id => [row(id).querySelector('.sitem-state').textContent, Boolean(row(id).querySelector('.unread-pip')),
+      Boolean(doc.querySelector(`.gtab[data-session-id="${id}"] .unread-pip`))];
+    const open = async (id) => {
+      row(id).querySelector('.sitem-sel').click();
+      await settle();
+    };
+    await open('s-live');
+    sockets.at(-1).open();
+    await settle();
+    const live = adapters.at(-1);
+    await open('s-other');
+    live.emitProgramStatus({ state: 'working' });
+    live.emitProgramStatus({ state: 'done' });
+    sessions[0] = { ...sessions[0], agentState: 'done', agentDoneAt: '2026-12-29T12:00:00Z', agentJustDone: true };
+    await w.activityTimer.fn();
+    assert.deepEqual(shown('s-hook'), ['Finished turn', true, true]);
+    assert.deepEqual(shown('s-live'), ['Finished turn', true, true]);
+    assert.deepEqual(notes, [['Finished turn', 'hook finished its turn']]);
+    // Two more panes finish between two polls while a fourth works: an alert for each, and the mark stays.
+    sessions[0] = { ...sessions[0], agentState: 'working', paneCount: 4, agentDoneAt: '2026-12-29T12:00:02Z',
+      agentMoreDone: [{ agentDoneAt: '2026-12-29T12:00:01Z', agentJustDone: true }, { agentDoneAt: '2026-12-29T12:00:00Z', agentJustDone: true }] };
+    await w.activityTimer.fn();
+    assert.deepEqual(shown('s-hook'), ['Working', true, true]);
+    const hookNotes = Array(3).fill(['Finished turn', 'hook finished its turn']);
+    assert.deepEqual(notes, hookNotes);
+
+    const realNow = w.Date.now;
+    const now = realNow() + 61_000;
+    w.Date.now = () => now;
+    // The page sees the last turn of s-other first as idle, as after a time in the background: no alert.
+    sessions[0] = { ...sessions[0], agentState: 'idle', agentJustDone: undefined };
+    sessions[2] = { ...sessions[2], agentDoneAt: '2026-12-29T12:00:30Z' };
+    w.document.hasFocus = () => false;
+    await w.activityTimer.fn();
+    w.document.hasFocus = () => true;
+    assert.deepEqual(shown('s-hook'), ['Idle', true, true]);
+    assert.deepEqual(shown('s-live'), ['Idle', true, true]);
+    assert.deepEqual(notes, hookNotes);
+
+    // The program's own idle report after the turn keeps the mark too.
+    live.emitProgramStatus({ state: 'idle' });
+    assert.deepEqual(shown('s-live'), ['Idle', true, true]);
+
+    // A report that comes late: the page counted a new minute, though the server already said idle.
+    w.Date.now = realNow;
+    live.emitProgramStatus({ state: 'working' });
+    assert.deepEqual(shown('s-live'), ['Working', true, true], 'a new turn keeps the mark of the last one');
+    live.emitProgramStatus({ state: 'done' });
+    sessions[1] = { ...sessions[1], agentDoneAt: '2026-12-29T12:00:00Z' };
+    await w.activityTimer.fn();
+    assert.deepEqual(shown('s-live'), ['Idle', true, true]);
+
+    for (const id of ['s-hook', 's-live']) {
+      const before = sockets.length;
+      await open(id);
+      if (sockets.length > before) sockets.at(-1).open();
+      await w.activityTimer.fn();
+      assert.deepEqual(shown(id), ['Idle', false, false], id);
+    }
+
+    // The panes with the newer turns close after the owner opened the session: the older turn is not unread again.
+    // In s-live, another pane finishes a turn after the one that the program reported: that one is unread.
+    await open('s-other');
+    sessions[0] = { ...sessions[0], paneCount: 2, agentDoneAt: '2026-12-29T12:00:00Z', agentMoreDone: undefined };
+    sessions[1] = { ...sessions[1], paneCount: 2, agentDoneAt: '2026-12-29T12:10:00Z', agentMoreDone: [{ agentDoneAt: '2026-12-29T12:00:00Z' }] };
+    await w.activityTimer.fn();
+    assert.deepEqual(shown('s-hook'), ['Idle', false, false]);
+    assert.deepEqual(shown('s-live'), ['Idle', true, true]);
   } finally {
     page.close();
   }

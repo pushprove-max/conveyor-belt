@@ -481,8 +481,9 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
 - The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
   A dim green dot means **Idle**, a blue ring means **Working**, a lavender dot means **Finished turn**, and an amber dot means **Waiting for input**.
+  One minute after the turn ends, **Finished turn** becomes **Idle**. This is the same for each CLI, and for sessions on a build host.
   When an agent finishes a turn after working, a small lavender unread dot appears on its tab and rail row.
-  It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.
+  The dot stays when the session becomes **Idle** or starts a new turn, and when another pane of a split session works or waits. It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.
   The rail shows the CLI, its state, and a one-line action preview below the session name. It highlights waiting sessions in amber.
   Hover over the marker for details.
   In a split tmux session with more than one live pane, tabs and rail rows show a **2 panes** (or **N panes**) badge.
@@ -496,7 +497,7 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   When no agent needs input, the blue badge shows the session count.
   While terminals are unlocked, Conveyor checks activity every five seconds in a visible tab.
   When you return to the tab, Conveyor checks again. If alerts are on, you can then get an alert for a session
-  that started to wait while the tab was hidden.
+  that started to wait while the tab was hidden, or that finished a turn in the last minute.
   An online build host with no open sessions shows no warning. If it refuses the connection, Conveyor shows a warning.
   If the build host takes too long to reply, Conveyor shows a warning and keeps the last activity for remote sessions.
   If you open `/terminal` in its own tab, the tab title shows how many sessions need input.
@@ -504,12 +505,13 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   the Board. If you open the page with **Pop out** while the Board shows one project, the badge counts that project only.
   If that project is no longer on the host, the badge counts every project, as the Board does.
   If Conveyor cannot read the full list, a notice above the terminal gives the reason. Select **×** to close it.
-  Open **More ▾** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input.
+  Open **More ▾** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input or finishes a turn.
   When you turn it on, the browser asks for permission. On a device that supports push (such as an iPhone home-screen app on iOS 18.4 or later), Conveyor also subscribes that device so alerts arrive when the screen is locked.
   If a step fails (permission, push key, browser subscribe, or saving on the Board), the notice names the step that failed.
-  Inside the Board, the Board sends the alert, so each wait gives one alert. When a device has a push subscription, the page skips its own browser notification for the same event, and Conveyor skips pushing a session that is open and visible on that device.
+  Inside the Board, the Board sends the alert, so each wait and each finished turn gives one alert. When a device has a push subscription, the page skips its own browser notification for the same event, and Conveyor skips pushing a session that is open and visible on that device.
   If the browser has no notifications or blocks them, **Alerts** still turns on and shows a short notice because alerts inside the Board still work.
   In a separate `/terminal` tab, the alert shows `<session> needs input` and the reason (`permission`, `question`, or `auth`) when reported, without command text. On the Board, the alert also shows the reason when the session reports one.
+  For a finished turn, the alert shows `<session> finished its turn`. It comes one time, in the minute after the turn ends. In a split session, the finished turn of each pane gives its own alert. You get no alert when the session then becomes **Idle**, or for a turn that Conveyor first sees after that minute.
   If the connection drops and returns while the session still waits, you get no second alert for that wait.
   Click the alert to open that session. The Board and terminal tabs share this setting, and each updates when the other changes.
   If browser notifications were off, **Alerts** turns on only terminal alerts. Click **Alerts** again to turn them off and remove the push subscription when no other alert choice is on.
@@ -584,17 +586,18 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   screens, `Enter` starts a new line and **Send** sends. `Ctrl+Enter` and `Cmd+Enter` always send. On phones, Chat
   uses the system keyboard directly and hides the terminal touch bar until you select **Term**.
 - In Chat mode, the bottom status line replaces the terminal size and `xterm.js` readout. The left side shows the status
-  dot and state word (`Done`, `Working`, `Waiting`, `Disconnected`, `Exited`, or `Ready`), the current note or
-  relative age (with a live elapsed timer while the agent works), and a queued message count when follow-ups wait. The
-  right side shows the model and effort, the permission mode chip, a context meter when usage data is present (amber
-  from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. The model and
-  effort are those the session last recorded, so a change with `/model` or `/effort` shows from the next answer on. An
-  Antigravity effort comes from the end of the model name, and an OpenCode effort is the variant of the model, when it
-  has one. A Codex or OpenCode Foreman shows those of its own conversation. The line shows the model and effort picked
-  at the launch before the first answer, for an Antigravity Foreman, and when the messages that Chat loads on opening
-  name no model. A model with no effort shows alone, and with neither value this part is hidden. For Claude sessions, the context window comes from the newest
-  `cache/model-catalog/*-cc.json` file under `CLAUDE_CONFIG_DIR` or `~/.claude` on the
-  session's machine (a model ending in `[1m]` keeps 1,000,000). For Codex sessions, it comes from
+  dot and state word (`Done`, `Idle`, `Working`, `Waiting`, `Disconnected`, `Exited`, or `Ready`), the current note or
+  relative age (with a live elapsed timer while the agent works), and a queued message count when follow-ups wait.
+  `Done` becomes `Idle` one minute after the turn ends and keeps the time since then. The right side shows the model
+  and effort, the permission mode chip, a context meter when usage data is present (amber from 65% and red from 80%),
+  the transcript sync state (`Live` or `Paused`), and **End**. The model and effort are those the session last recorded,
+  so a change with `/model` or `/effort` shows from the next answer on. An Antigravity effort comes from the end of the
+  model name, and an OpenCode effort is the variant of the model, when it has one. A Codex or OpenCode Foreman shows
+  those of its own conversation. The line shows the model and effort picked at the launch before the first answer,
+  for an Antigravity Foreman, and when the messages that Chat loads on opening name no model. A model with no effort
+  shows alone, and with neither value this part is hidden. For Claude sessions, the context window comes from the
+  newest `cache/model-catalog/*-cc.json` file under `CLAUDE_CONFIG_DIR` or `~/.claude` on the session's machine (a model
+  ending in `[1m]` keeps 1,000,000). For Codex sessions, it comes from
   `model_context_window` in the session log. When no window is known (including OpenCode sessions, or when the model
   list cannot be read or has no entry) or when the token count is above the window, the line shows only the token
   count (for example, `246k tokens`) with no bar and no percentage. On screens 960 px wide or less, the permission
@@ -1679,7 +1682,8 @@ to get alerts across all tabs, including when the Board tab is in the background
   against the last good read.
 - **Suite finished** (on by default): alerts when a full-test or release suite moves from running to passed, failed, or flaky.
 - **Belt idle** (off by default): alerts when the belt drops from at least one active card to zero with an empty queue.
-- **Agent waiting for input** (off by default) alerts you when an agent starts to wait for input.
+- **Agent waiting or finished** (off by default) alerts you when an agent starts to wait for input, and when it
+  finishes a turn.
   Conveyor skips the session you are viewing in the foreground. Click **Open** in the Board alert or click the
   browser notification to go to that session. **More ▾ › Alerts** in the Board's **Terminal** tab and in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
@@ -1902,7 +1906,7 @@ Board shortcuts. A badge on a destination counts what to look at there:
 - **Terminal**: the number of agents waiting for input, or the total session count when none need input.
   The Board checks when you return and every five seconds while a session is live and unlocked.
   With terminals off, locked or empty, the Board checks every 30 seconds.
-  In a background tab, it checks only if you turn on **Agent waiting for input** under **Browser notifications**.
+  In a background tab, it checks only if you turn on **Agent waiting or finished** under **Browser notifications**.
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
 - **Tests**: the active tracked test files that are flaky or slower than usual.
 - **Self-heals**: the entries on its list for the project that **Show** picks, or for all projects when **Show** is at

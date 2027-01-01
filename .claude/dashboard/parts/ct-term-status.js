@@ -80,6 +80,25 @@
     return null;
   }
 
+  // At each activity poll: whether a turn whose end the program reported here (OSC 7501) is idle by now. The server's row
+  // can say so first, as the report can come late. Else the time since the report decides, with the server's own limit
+  // (doneSec): a CLI without the hooks has no such row, and in a split session another pane can work.
+  function settleProgramDone(entry, row, doneSec, nowMs) {
+    if (entry?.programStatus?.state !== 'done') return;
+    const idle = (row.agentDoneAt && row.agentState === 'idle') || nowMs - Date.parse(entry.programDoneAt) > doneSec * 1000;
+    entry.programIdleDoneAt = idle ? entry.programDoneAt : '';
+  }
+
+  // The program's own report, until its finished turn is idle. A split session then shows what the server says of all its
+  // panes, as the list on each other device does.
+  function liveStatus(session, entry, paneCount) {
+    const live = entry.programStatus;
+    if (live.state === 'blocked') return { ...live, state: 'waiting', waitAt: entry.programWaitAt };
+    if (live.state !== 'done' || !entry.programDoneAt || entry.programIdleDoneAt !== entry.programDoneAt) return { ...live };
+    if (paneCount && session.agentState) return { state: session.agentState, label: sanitizeProgramLabel(session.agentDetail) };
+    return { ...live, state: 'idle' };
+  }
+
   function resolveSessionAgentStatus(session, entry, effStatus) {
     if (session.dead || (effStatus !== 'idle' && effStatus !== 'connected')) return null;
     const paneCount = Number.isInteger(session.paneCount) && session.paneCount > 1 ? session.paneCount : 0;
@@ -87,24 +106,19 @@
     const note = sanitizeProgramLabel(session.agentNote, PROGRAM_STATUS_NOTE_MAX);
     const live = effStatus === 'connected' && entry && entry.programStatus;
     if (live && PROGRAM_STATUS_STATES.has(live.state)) {
-      const state = live.state === 'blocked' ? 'waiting' : live.state;
-      const out = { ...live, state };
+      const out = liveStatus(session, entry, paneCount);
       if (paneCount) out.paneCount = paneCount;
       if (paneIndex) out.paneIndex = paneIndex;
       if (note) out.note = note;
-      if (state === 'done') {
-        const doneAt = entry.programDoneAt || session.agentDoneAt || '';
-        if (doneAt) out.doneAt = doneAt;
-      }
-      if (state === 'waiting') out.waitAt = entry.programWaitAt;
+      const doneAt = entry.programDoneAt || session.agentDoneAt || '';
+      if (doneAt) out.doneAt = doneAt;
       return out;
     }
     const state = session.agentState;
     if (!['idle', 'working', 'done', 'waiting'].includes(state)) return null;
     const out = { state, label: sanitizeProgramLabel(session.agentDetail) };
-    if (state === 'done' && typeof session.agentDoneAt === 'string' && session.agentDoneAt) {
-      out.doneAt = session.agentDoneAt;
-    }
+    // In each state: the turn can have ended in one pane of a split session while another pane works or waits.
+    if (typeof session.agentDoneAt === 'string' && session.agentDoneAt) out.doneAt = session.agentDoneAt;
     if (note) out.note = note;
     if (paneCount) out.paneCount = paneCount;
     if (paneIndex) out.paneIndex = paneIndex;
@@ -114,6 +128,7 @@
   function sessionActivity(sessions, tabs) {
     const waitingSessions = [];
     const attached = [];
+    const rows = [];
     for (const session of sessions) {
       const { id, label, agentUpdatedAt } = session;
       const entry = tabs.get(id);
@@ -129,10 +144,13 @@
       const since = agent?.waitAt ?? (row.agentState === 'waiting' ? session.waitingSince : undefined);
       if (since !== undefined) row.waitingSince = since;
       else if (row.agentState === 'waiting' && session.waitingBy) row.waitingBy = session.waitingBy;
+      // The server's own end of each turn, for the alert: a reconnect must not give the same turn a second time.
+      for (const key of ['dead', 'agentDoneAt', 'agentDoneSince', 'agentJustDone', 'agentMoreDone']) if (session[key]) row[key] = session[key];
+      rows.push(row);
       if (status === 'connected') attached.push(row);
       if (row.agentState === 'waiting') waitingSessions.push(row);
     }
-    return { waitingCount: waitingSessions.length, waitingSessions, attached };
+    return { waitingCount: waitingSessions.length, waitingSessions, attached, rows };
   }
 
   function countWaitingSessions(sessions, tabs) {
@@ -142,6 +160,7 @@
   window.CT_TERM_STATUS = Object.freeze({
     countWaitingSessions,
     sessionActivity,
+    settleProgramDone,
     normalizeProgramStatus,
     resolveSessionAgentStatus,
     sanitizeProgramLabel,
