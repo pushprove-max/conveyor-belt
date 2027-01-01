@@ -68,7 +68,6 @@ TERM_CHAT_MUTATE_PANE_FMT = TERM_CHAT_PANE_FMT + '\t#{@conveyor_owner}\t#{pane_c
 TERM_CHAT_CLI_NOT_RUNNING_MSG = 'The CLI of this session is not running. Open Term, or start a new session.'
 TERM_PANE_ID_RE = re.compile(r'^%[0-9]+$')
 TERM_CHAT_BUF_RE = re.compile(r'^conveyor-chat-[0-9a-f]{16}$')
-TERM_CHAT_BOX_ID_RE = re.compile(r'[0-9a-f]{64}')
 
 
 class _SessionChatState:
@@ -160,7 +159,7 @@ def _parse_send_body(body):
         return None
     box_id = body.get('boxId', '')
     # Send again names the box and the pane that the first send reported: Enter goes to no other.
-    if 'boxId' in body and not (isinstance(box_id, str) and TERM_CHAT_BOX_ID_RE.fullmatch(box_id) and body.get('paneId')):
+    if 'boxId' in body and not (isinstance(box_id, str) and _box.BOX_ID_RE.fullmatch(box_id) and body.get('paneId')):
         return None
     text = body.get('text', '')
     if not isinstance(text, str) or '\x00' in text:
@@ -376,11 +375,16 @@ def _enter_slot(state, cancelled):
             state.enter_lock.release()
 
 
-def _stopped_result(session_id, target_pane, source, buf_name, delay_ms):
+def _check_error(error):
+    """The result field that names a failed read of the input box."""
+    return {'checkError': error} if error else {}
+
+
+def _ended_result(session_id, target_pane, source, buf_name, delay_ms, unread, reason='stopped'):
     return {
         'ok': True, 'sessionId': session_id, 'paneId': target_pane, 'source': source,
         'buffer': buf_name, 'enterDelayMs': delay_ms,
-        'submitted': False, 'cancelled': True, 'reason': 'stopped',
+        'submitted': False, 'cancelled': True, 'reason': reason, **_check_error(unread),
     }
 
 
@@ -430,7 +434,7 @@ def _settle_enter(look, may_enter, cancelled, cancel_ev, *, box, unread=''):
             error = str(exc)
             break
         if reason is not None:
-            return {'submitted': False, 'cancelled': True, 'reason': reason}
+            return {'submitted': False, 'cancelled': True, 'reason': reason, **_check_error(error or unread)}
         if not allowed or cancelled():
             break
         box, box_id, error = look(press=True)
@@ -441,8 +445,7 @@ def _settle_enter(look, may_enter, cancelled, cancel_ev, *, box, unread=''):
         # The CLI can have taken the text since that read, so the answer needs one more.
         box, box_id, read_error = look(timeout=TERM_CHAT_ENTER_WAIT_MAX)
         error = error or read_error
-    error = error or (unread and f'could not read the input box before the paste: {unread}')
-    failed = {'checkError': error} if error else {}
+    failed = _check_error(error or unread)
     if box in ('held', 'unsure'):
         if box == 'unsure':
             failed['unsure'] = True  # Chat asks the owner to check the line breaks before the next Send again
@@ -513,6 +516,7 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
             # After the paste, a line break at the end of the owner's text can look like a wrap. An image path ends in ' '.
             first = pastes[0] == want['text']
             _, want['join'], unread = look(timeout=TERM_CHAT_ENTER_WAIT_MAX, want=None) if first else ('', ' ', '')
+            unread = unread and f'could not read the input box before the paste: {unread}'
             screen = capture_fn(target_pane) if len(pastes) > 1 else None
             for idx, part in enumerate(pastes):
                 buf_name = _new_buffer_name()
@@ -520,20 +524,16 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
                 if idx + 1 < len(pastes):
                     stopped, screen = _wait_for_screen_change(capture_fn, target_pane, screen, cancel_ev)
                     if stopped or cancelled():
-                        return _stopped_result(session_id, target_pane, source, buf_name, delay_ms)
+                        return _ended_result(session_id, target_pane, source, buf_name, delay_ms, unread)
             if cancel_ev.wait(timeout=delay) or cancelled():
-                return _stopped_result(session_id, target_pane, source, buf_name, delay_ms)
+                return _ended_result(session_id, target_pane, source, buf_name, delay_ms, unread)
             box = look(timeout=TERM_CHAT_ENTER_WAIT_MAX)[0]
             abort_reason = _recheck_before_enter(inspect_fn, actor, target_pane, orig_agent, source, procs_fn=procs_fn)
             if abort_reason is not None:
-                return {
-                    'ok': True, 'sessionId': session_id, 'paneId': target_pane, 'source': source,
-                    'buffer': buf_name, 'enterDelayMs': delay_ms,
-                    'submitted': False, 'cancelled': True, 'reason': abort_reason,
-                }
+                return _ended_result(session_id, target_pane, source, buf_name, delay_ms, unread, abort_reason)
             with _enter_slot(state, cancelled) as claim:
                 if not claim():
-                    return _stopped_result(session_id, target_pane, source, buf_name, delay_ms)
+                    return _ended_result(session_id, target_pane, source, buf_name, delay_ms, unread)
                 send_keys_fn(target_pane, [('named', 'Enter')])
             return {
                 'ok': True, 'sessionId': session_id, 'paneId': target_pane, 'source': source,

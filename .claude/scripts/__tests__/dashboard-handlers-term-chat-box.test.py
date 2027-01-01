@@ -169,25 +169,86 @@ class TerminalChatBoxTests(unittest.TestCase):
                     self.assertEqual(self._send(cli, self.again), UNCONFIRMED)
                     cli.box = now + text
                     self.assertEqual(self._send(cli, self.again), CONFIRMED)
-            # The first width showed the text, and the narrower screen agrees with it: nothing to ask.
-            for earlier in (f'{line} ', f'{line}\n', f'{line} {more} '):
+            # Unchanged drafts on a narrower screen, the last two with white space that the wrap hides, or a wrap inside a
+            # word: one question, and not a refusal for good.
+            for earlier in (f'{line} ', f'{line}\n', f'{line} {more} ', f'{line}  {more} ', f'{line * 2} '):
                 with self.subTest(cli=name, narrower=earlier):
                     cli = _FakeCli(name, ignore=3)
-                    cli.cols, cli.box = 80, earlier
+                    cli.cols, cli.box = 110, earlier
                     self.assertEqual(self._send(cli, {'text': text}), STUCK)
                     cli.cols = 50
+                    self.assertEqual(self._send(cli, self.again), {**STUCK, 'unsure': True})
                     self.assertEqual(self._send(cli, self.again), CONFIRMED)
 
-    def test_a_failed_read_before_the_paste_is_reported(self):
-        # Bug (follow-up of #4760): the read before the paste hit its time limit, and no answer said so.
-        cli = _FakeCli('claude', ignore=3)
+    def test_send_again_asks_before_a_draft_that_wraps_where_the_old_one_had_a_break(self):
+        # Bug (follow-up of #4760): at 50 cells an edit of the line break to a space shows the same rows, and the first
+        # Send again submitted the edited draft.
+        line, text = 'a' * 40, 'b' * 20
+        for name in ('claude', 'codex', 'antigravity', 'opencode'):
+            with self.subTest(cli=name):
+                cli = _FakeCli(name, ignore=3)
+                cli.cols, cli.box = 80, f'{line}\n'
+                self.assertEqual(self._send(cli, {'text': text}), STUCK)
+                cli.cols, cli.box = 50, f'{line} {text}'
+                self.assertEqual(self._send(cli, self.again), {**STUCK, 'unsure': True})
+                self.assertEqual((len(cli.keys()), cli.said), (3, []), 'no Enter before the owner looked')
+                # The question must not lose the line break that the first width showed: back there, the edit shows.
+                cli.cols = 80
+                self.assertEqual(self._send(cli, self.again), UNCONFIRMED)
+                self.assertEqual(cli.said, [])
 
-        def on_read(timeout):
-            if not cli.box:
-                raise ds._term_grants._term_refuse('ssh did not finish in time', 504, 'service-unavailable')
-        cli.on_read = on_read
-        self.assertEqual(self._send(cli, {'text': 'yes'}), {
-            **STUCK, 'checkError': 'could not read the input box before the paste: ssh did not finish in time'})
+    def test_send_again_never_asks_about_an_edit_that_shows(self):
+        # Bug (follow-up of #4760): with one unclear row end, a space added inside a row got the line-break question, and
+        # the second Send again submitted the edited draft. The same happened to an indentation added or removed after a
+        # row end that is unclear at both widths.
+        line, more, text = 'a' * 40, 'c' * 10, 'b' * 20
+        edited, flat, indented = f'a {line[1:]}', f'{line}\n{more * 2} ', f'{line}\n {more * 2} '
+        for name in ('claude', 'codex', 'antigravity', 'opencode'):
+            for before, after, earlier, now in (
+                    (80, 50, f'{line}\n', f'{edited}\n'), (50, 80, f'{line} {more} ', f'{edited} {more} '),
+                    (50, 55, flat, indented), (55, 50, flat, indented), (50, 55, indented, flat),
+                    # many unclear row ends
+                    (110, 50, f'{line} ' * 12, f'{edited} ' + f'{line} ' * 11)):
+                with self.subTest(cli=name, widths=(before, after), now=now):
+                    cli = _FakeCli(name, ignore=3)
+                    cli.cols, cli.box = before, earlier
+                    self.assertEqual(self._send(cli, {'text': text}), STUCK)
+                    cli.cols, cli.box = after, now + text
+                    for _ in range(2):
+                        self.assertEqual(self._send(cli, self.again), UNCONFIRMED)
+                    self.assertEqual((len(cli.keys()), cli.said), (3, []))
+
+    def test_a_failed_read_before_the_paste_is_reported(self):
+        # Bug (follow-up of #4760): the read before the paste hit its time limit, and no answer said so, or only an answer
+        # of a send that reached its Enter did.
+        late = {'checkError': 'could not read the input box before the paste: ssh did not finish in time'}
+        ended = {'submitted': False, 'cancelled': True}
+
+        def other_pane(cli):
+            cli.pane = '%2'
+
+        def stop(cli):
+            ds._term_chat_io._session_chat_state('ct-1').cancel_event.set()
+
+        for name, at_read, on_enter, want, keys in (
+                ('stuck', None, None, STUCK, 3),
+                ('pane changed before Enter', other_pane, None, {**ended, 'reason': 'pane-replaced'}, 0),
+                ('pane changed after Enter', None, other_pane, {**ended, 'reason': 'pane-replaced'}, 1),
+                ('stopped', stop, None, {**ended, 'reason': 'stopped'}, 0)):
+            with self.subTest(name):
+                cli = _FakeCli('claude', ignore=3)
+
+                def on_read(timeout, cli=cli, at_read=at_read):
+                    if not cli.box:
+                        if at_read:
+                            at_read(cli)
+                        raise ds._term_grants._term_refuse('ssh did not finish in time', 504, 'service-unavailable')
+                cli.on_read = on_read
+                if on_enter:
+                    cli.on_enter = lambda cli=cli, on_enter=on_enter: on_enter(cli)
+                self.assertEqual(self._send(cli, {'text': 'yes'}), {**want, **late})
+                self.assertEqual(len(cli.keys()), keys)
+                self.assertEqual(json.loads(dh.lines(dh.AU)[-1]).get('checkError'), late['checkError'])
 
     def test_presses_enter_once_when_another_enter_could_do_harm(self):
         # Bug (#4760): a second Enter that answers a prompt, or goes to another pane, does what nobody asked.
@@ -371,6 +432,29 @@ esac
         self.assertEqual([sent for _, sent in boxes].count(True), 1, 'the second Enter goes out in the call that read the box')
         self.assertTrue(all(timeout <= 0.01 for timeout, sent in boxes if not sent), 'a read stops at the limit of the wait')
         self.assertFalse(any('secret' in cmd for cmd, _, _ in calls), 'the text must not show in a process list')
+
+    def test_build_host_reports_a_late_first_read_when_the_pane_changes(self):
+        # Bug (follow-up of #4760): on a build host, the first read of the box hit its time limit while the owner switched
+        # to another pane, and neither the answer nor the audit entry said so.
+        tmp, _ = self._build_host()
+        ssh = ds._term_host._term_run_isolated_ssh
+        run_here, late = ssh.side_effect, []
+
+        def run(argv, timeout, label, **kw):
+            if label == 'remote conveyor-term chat input box' and not late:
+                late.append(label)
+                raise ds._term_grants._term_refuse('ssh did not finish in time', 504, 'service-unavailable')
+            done = run_here(argv, timeout, label, **kw)
+            if late and ' display-message ' in argv[-1]:
+                done.stdout = done.stdout.replace('%1', '%2')
+            return done
+        ssh.side_effect = run
+        res = dh.post('/api/terms/host-ct-1/chat/send', {'text': 'my secret text'}, self.jar)
+        self.assertEqual(res.status, 200, res.body)
+        for got in (res.json(), json.loads(dh.lines(dh.AU)[-1])):
+            self.assertEqual((got['reason'], got.get('checkError')), (
+                'pane-replaced', 'could not read the input box before the paste: ssh did not finish in time'))
+        self.assertEqual(self._keys(tmp), [])
 
     def test_build_host_stop_during_the_read_forbids_its_enter(self):
         # Bug (#4760): the SSH call that read the box pressed Enter after Stop cancelled the send, when no other SSH call

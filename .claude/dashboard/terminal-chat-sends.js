@@ -8,7 +8,7 @@
   const { isWorkingState, isSettledState } = window.DASH_TERM_CHAT_COMPOSER;
   const NOTE_TEXT = {
     stuck: 'Not sent: the text is still in the terminal\'s input box.',
-    // The terminal has a new width, and its first one did not show if a row end was a line break of the owner.
+    // The terminal has a new width, and at one of the two widths a row end can be a wrap or a line break of the owner.
     unsure: 'Not sent: the terminal width changed. Check the line breaks in its input box, then select Send again.',
     unconfirmed: 'Not confirmed: look at the terminal.',
   };

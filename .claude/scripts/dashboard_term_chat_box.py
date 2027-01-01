@@ -4,7 +4,6 @@
 # dashboard_server_term_host_chat.py sends this file over SSH stdin (remote_script), so the read and the Enter that
 # depends on it are one call. For that reason it uses the standard library and _ANSI_RE only.
 import hashlib
-import itertools
 import json
 import os
 import re
@@ -22,10 +21,11 @@ TAIL_CHARS = 60
 FOLD_MIN_CHARS = 100
 # The cells at the right of a box that a CLI can leave empty when it wraps a row.
 WRAP_MARGIN = 2
-# In the id of a box: its text has a row end that can be a line break or a wrap.
-UNKNOWN_TEXT = '0' * 16
-# The readings of such row ends that one look compares. A text with more of them is 'unsure', not 'changed'.
-MAX_READINGS = 256
+# A row end that can be a line break or a wrap, in the white space of a text. At OPEN_SPLIT, the wrap can also be inside a
+# word. Both count as white space, and no screen shows them.
+OPEN, OPEN_SPLIT = '\x1e', '\x1f'
+# The id of a box: see _compare().
+BOX_ID_RE = re.compile(r'[0-9a-f]{64}\s*(?:[0-9]{1,6}\s+)*[0-9]{1,6}\s*')
 # The line with which the program on a build host asks to press Enter, and the server's answer that allows it.
 ASK = 'enter?\n'
 GO = 'go\n'
@@ -137,10 +137,9 @@ def _draft_end(cli, rows):
 
 
 def _row_ends(rows, width, message, join):
-    """For each row end, a tuple of what the text can have there: a line break, or the white space that a wrap hides. At
-    a wrap, the next word has no room in the row before. In `message` the text has the white space of `message` there.
-    Right before it, the text has `join`. In the owner's text before that, a line break can look the same as a wrap, so
-    the tuple has both."""
+    """For each row end, what the text has there: a line break, or the white space that a wrap hides. At a wrap, the next
+    word has no room in the row before. In `message` the text has the white space of `message` there. Right before it,
+    the text has `join`. In the owner's text before that, a line break can look the same as a wrap: OPEN or OPEN_SPLIT."""
     shown, gaps = _squeeze(''.join(rows)), re.findall(r'(\s*)\S', message)
     same = len(os.path.commonprefix([shown[::-1], _squeeze(message)[::-1]]))
     ends, seen = [], len(_squeeze(rows[0]))
@@ -155,17 +154,17 @@ def _row_ends(rows, width, message, join):
             before.strip() and text and '\n' not in gap
             and _cells(before.rstrip() + gap + text.split(' ')[0]) > width - WRAP_MARGIN)
         if not wrapped:
-            can = ('\n',)
+            hidden = '\n'
         elif own:
             fits = len(start + end) <= len(gap) and gap.startswith(start) and gap.endswith(end)
-            can = (gap[len(start):len(gap) - len(end)] if fits else '\n',)
+            hidden = gap[len(start):len(gap) - len(end)] if fits else '\n'
         else:
             known = '\n' if '\n' in gaps[0] else '' if gaps[0] else join
             # A row that is full, or ends in a hyphen, can also wrap where the text has no space.
             split = before.endswith('-') or _cells(before + text[0]) > width - WRAP_MARGIN
             sure = left == same == len(gaps) and known and not (start or end or split)
-            can = (known,) if sure else ('' if start + end else ' ', '\n')
-        ends.append(can)
+            hidden = known if sure else OPEN_SPLIT if split else OPEN
+        ends.append(hidden)
     return ends
 
 
@@ -173,29 +172,69 @@ def _digest(text, size):
     return hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:size]
 
 
+def _gaps(shape):
+    """{number of characters before it: white space} of a text's shape, which is the text with the length of each word in
+    place of the word. The end of the text is always in it."""
+    gaps, at = {}, 0
+    for gap, word in re.findall(r'(\s*)([0-9]+|$)', shape):
+        gaps.setdefault(at, gap)
+        at += int(word or 0)
+    return gaps
+
+
+def _shape(gaps):
+    """The opposite of _gaps()."""
+    out, start, last = '', 0, max(gaps)
+    for at, gap in sorted(gaps.items()):
+        if gap or at == last:
+            out += f'{at - start or ""}{gap}'
+            start = at
+    return out
+
+
+def _is_open(gap):
+    return OPEN in gap or OPEN_SPLIT in gap
+
+
+def _can_be_same(old, new):
+    """Can the white space at one place of a text, read at two widths, be the same?"""
+    if not _is_open(new):
+        old, new = new, old
+    if not _is_open(new):
+        return old == new
+    start, mark, end = re.split(f'([{OPEN}{OPEN_SPLIT}])', new)
+    if _is_open(old):
+        # The white space that shows on each side of the row end, such as an indentation, must be equal.
+        return re.split(f'[{OPEN}{OPEN_SPLIT}]', old) == [start, end]
+    return bool(re.fullmatch(f'{re.escape(start)}( *|\n){re.escape(end)}', old)) and (old != '' or mark == OPEN_SPLIT)
+
+
 def _compare(rows, width, ends, old):
     """(state, id) of a box that ends with the message's text; `old` is the id from an earlier look(), or ''. An id is
-    64 hex digits: the width (4), the rows as drawn (28), the text without its wraps (16, or UNKNOWN_TEXT when a row end
-    does not tell) and the text without white space (16)."""
-    texts = (_digest(rows[0] + ''.join(map(''.join, zip(picks, rows[1:]))), 16) for picks in itertools.product(*ends))
-    sure = all(len(can) == 1 for can in ends)
-    drawn, words = f'{width:04x}{_digest(chr(10).join(rows), 28)}', _digest(_squeeze(''.join(rows)), 16)
+    64 hex digits, which are the width (4), the rows as drawn (28) and the text without white space (32), and then the
+    text's shape: see _gaps()."""
+    drawn, words = f'{width:04x}{_digest(chr(10).join(rows), 28)}', _digest(_squeeze(''.join(rows)), 32)
+    shape = re.sub(r'\S+', lambda m: str(len(m[0])), rows[0] + ''.join(map(''.join, zip(ends, rows[1:]))))
     if not old:
-        return 'held', f'{drawn}{next(texts) if sure else UNKNOWN_TEXT}{words}'
-    # At one width the rows must be equal. At another width the box wraps its text at other places.
-    if old[:32] == drawn if old[:4] == drawn[:4] else old[32:48] in itertools.islice(texts, MAX_READINGS):
-        # The text part stays the one of the first read, which knew how the owner's text ended before the paste.
-        return 'held', drawn + old[32:]
-    if old[:4] != drawn[:4] and old[48:] == words and (old[32:48] == UNKNOWN_TEXT or not sure):
-        return 'unsure', _compare(rows, width, ends, '')[1]
-    return 'changed', ''
+        return 'held', drawn + words + shape
+    if old[:4] == drawn[:4]:  # at one width the rows must be equal
+        return ('held', old) if old[:32] == drawn else ('changed', '')
+    # At another width the box wraps its text at other places, so only the text can be compared.
+    was, now = _gaps(old[64:]), _gaps(shape)
+    both = {at: (was.get(at, ''), now.get(at, '')) for at in {*was, *now}}
+    if old[32:64] != words or not all(_can_be_same(*pair) for pair in both.values()):
+        return 'changed', ''
+    # The id keeps what either width showed: the first read knew how the owner's text ended before the paste.
+    new = drawn + words + _shape({at: min(pair, key=_is_open) for at, pair in both.items()})
+    return 'unsure' if any(_is_open(gap) for pair in both.values() for gap in pair) else 'held', new
 
 
 def box_state(cli, screen, want):
     """(state, id of the box's content). The state is 'held' when the input box ends with the message's text, 'gone' when
     it does not, and 'none' when no box shows. It is 'changed' when the box ends with the text but is not the box that
-    `want` names, and 'unsure' when the width changed and only a row end that looks like a wrap leaves that open. The id
-    is '' unless the state is 'held' or 'unsure'. With no `want`, before the paste: ('draft', _draft_end())."""
+    `want` names, and 'unsure' when the width changed, nothing that shows differs, and a row end at either width can be a
+    wrap or a line break. The id is '' unless the state is 'held' or 'unsure'. With no `want`, before the paste:
+    ('draft', _draft_end())."""
     if cli == 'opencode':
         # Spaces in place of the hint keep the columns to its right where they are.
         box = _opencode_box(_screen_lines(_OPENCODE_HINT_RE.sub(lambda m: m[1] + ' ' * len(m[2]), screen)))
