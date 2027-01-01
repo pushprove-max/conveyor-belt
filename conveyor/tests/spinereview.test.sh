@@ -75,6 +75,36 @@ t_spinereview() {
   ! grep -qF '*.test.sh' <<<"$s" || fail "the Spine text lists the test-hygiene area glob *.test.sh as a core path"
 }
 
+# Bug it catches: #4813's landing message left out its change to the brief's pointer (SPINEBRIEF), and the follow-up's
+# own message could leave it out too. What must stay true: the follow-up's landing message has a `Rule-changed:` line
+# with the old and the new words that #4813's commit has. Once it landed, that message is read from main's history.
+# Before, the real landing makes it here as for the follow-up: a card with no GitHub issue and its whole trailers file.
+t_spinelanding() {
+  local root=${SRC%/*} at=3b772e90e277681454fab7586146d0a87c3d97ca old new msg
+  # A copy with no such commit in its history (a shallow clone, an export) has no landing message to check.
+  git -C "$root" merge-base --is-ancestor "$at" HEAD 2>/dev/null \
+    || { echo "spinelanding: not checked, the commit of #4813 is not in this history"; return 0; }
+  old=$(git -C "$root" show "$at^:conveyor/lib/spine.sh" | sed -n "s/^SPINEBRIEF='\(.*\)'\$/\1/p")
+  new=$(git -C "$root" show "$at:conveyor/lib/spine.sh" | sed -n "s/^SPINEBRIEF='\(.*\)'\$/\1/p")
+  [ -n "$old" ] && [ -n "$new" ] && [ "$old" != "$new" ] || fail "#4813's commit shows no change of SPINEBRIEF: '$old' -> '$new'"
+  msg=$(git -C "$root" log -1 --format=%B -F --grep="\"$old\" -> \"$new\"" "$at..HEAD") || fail "the history after #4813 could not be read"
+  if [ -z "$msg" ]; then
+    ckpt ready_to_land
+    [ ! -f "$root.trailers" ] || cp "$root.trailers" "$FXWT.trailers" || fail "the card's trailers file could not be copied"
+    # shellcheck disable=SC2016 # expanded in fx_in's shell, with the engine loaded
+    fx_in 'c=c7 n=0 wt=$FXWT vis=no from="" heldto="" fromk="" vrule=off nyes=0 seen=none ybase="" inh="" yesfrom="" tsess="" pro="[]" last="" waitsec=0 mainsec=0 br="" sprompt=""
+      mkdir -p "${TACARDS%/*}" && jq -n "{cards: [{card: \"c7\", title: \"Follow-up\", body: \"Follow-up to #4813\"}]}" > "$TACARDS" || exit 4
+      issue=$(testcardissue c7) && msg=$(cardsubject c7 "$issue") || exit 5
+      block() { echo "blocked: $4"; }
+      rm -f "$wt.ready"; cardready; [ -s "$wt.ready" ] || exit 3
+      land c7 0 "$wt" "$(jq -r .msg "$wt.ready")"'
+    msg=$(git -C "$R" log -1 --format=%B main)
+    [ "$RC" = 0 ] && [[ $msg == *$'\nConveyor card c7' ]] || fail "the follow-up did not land (exit $RC): $msg @@ $(cat "$T/$CASE/run.out")"
+  fi
+  [[ $(grep '^Rule-changed: ' <<<"$msg") == *"\"$old\" -> \"$new\""* ]] \
+    || fail "the follow-up's landing message has no Rule-changed: line with \"$old\" -> \"$new\": $msg"
+}
+
 # Bug it catches: the card rules and the review prompt named the Spine as the core's guard while no card ran it (the
 # rule Skip the Test step on) or while the Spine guarded no core path (pipelineFiles empty, named as "none"); or the
 # review prompt, kept by names() on an unchanged pack, still held the Spine text a turn after the rule was turned on.
