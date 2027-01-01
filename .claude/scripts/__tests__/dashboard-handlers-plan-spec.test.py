@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import unittest
 import urllib.parse
 from types import SimpleNamespace
@@ -263,6 +264,126 @@ class PlanSpecRoutes(PlanSpecCase):
         self.assertIsNotNone(kept, r)
         self.assertEqual(self.read(kept.group(1))['markdown'], SPEC)
 
+    def test_a_plan_marked_for_admins_only_does_not_exist_for_a_member(self):
+        # Bug it catches (#4725): a member read a Local Markdown issue, which only an admin may read, in the plan started
+        # from it: in its record, or quoted in its talk, log, draft, spec, mockup or screenshot.
+        dh.cli_add('ana', PW2)
+        ana = dh.login(user='ana', password=PW2)[1]
+        plan, page, words = self.seed('# Keep the order.'), '<p>Keep the order.</p>', 'Keep the order.'
+        folder = os.path.join(PROJ, 'conveyor', 'state', 'plans', plan)
+        line = json.dumps({'run': 1, 'role': 'assistant', 'kind': 'text', 'text': words}) + '\n'
+        for name, text in (('messages.jsonl', line), ('events.jsonl', line), ('artifacts/mockup/page.html', page),
+                           ('artifacts/decision/batch', json.dumps({'plan': 'layout', 'mockup': None, 'issues': [{'title': 'Queue order', 'body': words}]}))):
+            dh.write(os.path.join(folder, name), text)
+        os.makedirs(os.path.join(folder, 'attachments'), exist_ok=True)
+        with open(os.path.join(folder, 'attachments', f'{NOBODY}.png'), 'wb') as f:
+            f.write(base64.b64decode(PNG))
+        reads = [f'/api/plans/%s/{x}repo=sample' for x in ('talk?', 'log?cursor=0&', 'draft?', 'spec?', f'shots/{NOBODY}?')]
+        reads.append(f'/plan/mockup?repo=sample&id=%s&name=page.html&sha256={sha(page)}')
+        live = '/plan/mockup-live?repo=sample&id=%s&run=1&seq=1'  # no run here: a member of a readable plan gets no page either
+        lists = ('/api/plans?repo=sample', '/api/plans?repo=sample&includeTrash=1')
+        record = os.path.join(folder, 'plan.json')
+        kept = json.loads(dh.read(record))
+        for who in (self.adm, ana):
+            for path in reads:
+                r = dh.get(path % plan, who)
+                self.assertEqual(r.status, 200, (path, r))
+                self.assertTrue('/shots/' in path or words in r.text, (path, r))
+            for path in lists:
+                self.assertEqual([p['id'] for p in dh.get(path, who).json()], [plan], path)
+        missing = 'conveyor: no plan %s on this host'
+        for path in (*reads, live):
+            r = dh.get(path % NOBODY, ana)
+            self.assertEqual((r.status, r.text), (404, missing % NOBODY), path)
+        # Each mark that is not a plain false, and a record that cannot be read, is for admins only too. So is a record of
+        # more than one object: the last of them, which has no mark, gave a member the plan.
+        for text, paths in ((json.dumps({**kept, 'adminOnly': True}), (*reads, live)), (json.dumps({**kept, 'adminOnly': None}), reads[:1]),
+                            ('{"id"', reads[:1]), (json.dumps({**kept, 'adminOnly': True}) + '\n{}', reads[:1]), ('', reads[:1])):
+            dh.write(record, text)
+            for path in paths:
+                r = dh.get(path % plan, ana)
+                self.assertEqual((r.status, r.text), (404, missing % plan), (path, text))
+            for path in lists:
+                r = dh.get(path, ana)
+                self.assertEqual((r.status, r.text and r.json()), (200, []), (path, text))
+        dh.write(record, json.dumps({**kept, 'adminOnly': True}))
+        for path in reads:
+            self.assertEqual(dh.get(path % plan, self.adm).status, 200, path)
+        self.assertEqual([p['id'] for p in dh.get(lists[0], self.adm).json()], [plan])
+
+    def test_a_member_gets_nothing_of_an_admin_plan_through_another_plan(self):
+        # Bugs it catches (#4725): the seat costs of a member's list named the reviews of a hidden plan, a local plan that
+        # had lost its mark was listed, and a live preview of a readable plan read each hidden plan too.
+        dh.cli_add('ana', PW2)
+        ana = dh.login(user='ana', password=PW2)[1]
+        hidden, plan = self.seed('# Keep the order.'), self.seed('# Sort by name.')
+        plans = os.path.join(PROJ, 'conveyor', 'state', 'plans')
+        record = os.path.join(plans, hidden, 'plan.json')
+        kept = json.loads(dh.read(record))
+        seat = {'cli': 'codex', 'effort': 'low', 'review': 1, 'seat': 1, 'usd': 2}
+        dh.write(os.path.join(plans, 'spend.jsonl'), ''.join(json.dumps({**seat, 'plan': p, 'model': m}) + '\n'
+                                                             for p, m in ((hidden, 'model-hidden'), (plan, 'model-open'))))
+
+        def seats(who):
+            rows = dh.get('/api/plans?repo=sample', who).json()
+            return [(p['id'], sorted(s['model'] for s in p['seatUsd'])) for p in rows if p['id'] == plan or who is ana]
+        for mark in ({'adminOnly': True}, {'issueTarget': 'local:/srv/issues'}):  # the second: the mark is missing
+            dh.write(record, json.dumps({**kept, **mark}))
+            self.assertEqual(seats(ana), [(plan, ['model-open'])], mark)
+            self.assertEqual(seats(self.adm), [(plan, ['model-hidden', 'model-open'])], mark)
+            self.assertEqual(dh.get(f'/api/plans/{hidden}/spec?repo=sample', ana).status, 404, mark)
+        for ext in ('json', 'html'):
+            dh.write(os.path.join(plans, plan, 'runs', f'1.preview.{ext}'), '{}')
+        dh.write(record, '{"id"')  # a read of this record fails the whole list, with 409
+        live = f'/plan/mockup-live?repo=sample&id={plan}&run=1&seq=1'  # no live run: 404 once the list is read
+        self.assertEqual([dh.get(live, who).status for who in (self.adm, ana)], [409, 404])
+
+    def test_the_issue_list_and_the_found_issue_are_those_of_the_projects_tracker(self):
+        # Bugs it catches (#4725): the list asked GitHub whatever the project's tracker, a failed read did not name the
+        # tracker, and the answer to a stopped filing took only a GitHub link.
+        path = os.path.join(PROJ, '.conveyor', 'project.json')
+        pack = json.loads(dh.read(path))
+        dh.write(path, json.dumps({**pack, 'tracker': {'type': 'local', 'storage': 'state', 'forge': 'none'}}))
+        r = dh.get('/api/plans/issues?repo=sample', self.adm)
+        self.assertEqual((r.status, r.text and r.json()), (200, {'issues': []}), r)
+        # Bug it catches (#4725): a member, whom /api/tracker/local/issues refuses, read the local issues here.
+        dh.cli_add('ana', PW2)
+        ana = dh.login(user='ana', password=PW2)[1]
+        self.assert_refused(dh.get('/api/plans/issues?repo=sample', ana), 403, 'Only an admin can read the Local Markdown issues')
+        # Bug it catches (#4725): an admin's switch to Local Markdown, saved after the check of the type and before the
+        # list, gave the member the local issues. This python3 saves that switch when the check of the type has ended.
+        local, switch, py = dh.read(path), os.path.join(F, 'switch.json'), os.path.join(dh.BIN, 'python3')
+        dh.write(path, json.dumps({**pack, 'tracker': {'type': 'gitlab', 'host': 'gitlab.example.com', 'repo': 'o/r', 'forge': 'none'}}))
+        dh.write(switch, local)
+        self.addCleanup(lambda: os.path.exists(py) and os.remove(py))
+        dh.write(py, f'#!/usr/bin/env bash\n{shlex.quote(sys.executable)} "$@"; rc=$?\n'
+                     f'[[ " $* " != *" tracker_type "* ]] || cp {shlex.quote(switch)} {shlex.quote(path)}\nexit $rc\n', 0o755)
+        r = dh.get('/api/plans/issues?repo=sample', ana)
+        os.remove(py)
+        self.assertEqual(dh.read(path), local, 'the switch was not saved between the check and the list')
+        self.assert_refused(r, 409, "the project's issue tracker was changed during the read")
+        dh.write(path, json.dumps({**pack, 'tracker': {'type': 'jira', 'host': 'https://jira.example.com', 'project': 'ABC', 'forge': 'none'}}))
+        self.assert_refused(dh.get('/api/plans/issues?repo=sample', self.adm), 409, 'Jira gave no issue list: ')
+        plan = self.seed()
+        answer = {'repo': 'sample', 'rev': 1, 'journalSha': 'a' * 64, 'at': 1, 'resolution': 'found'}
+        for bad in ('ABC-12;id', 'ABC-', 'ABC-12?x', '-12'):
+            self.assertEqual(dh.post(f'/api/plans/{plan}/file', {**answer, 'url': bad}, self.adm).status, 400, bad)
+        for good in ('ABC-12', '#2', 'https://jira.example.com/browse/ABC-12'):
+            r = dh.post(f'/api/plans/{plan}/file', {**answer, 'url': good}, self.adm)
+            self.assert_refused(r, 409, 'conveyor: ')
+        # Bug it catches (#4725): only the number of the picked ABC-12 was read, so a project moved to DEF gave DEF-12.
+        dh.write(path, json.dumps({**pack, 'tracker': {'type': 'jira', 'host': 'https://jira.example.com', 'project': 'DEF', 'forge': 'none'}}))
+        start = {'repo': 'sample', **SEAT, 'message': 'Refine.'}
+        link = 'https://jira.example.com/browse/ABC-12'
+        self.assert_refused(dh.post('/api/plans', {**start, 'issue': 'ABC-12', 'issueFrom': link}, self.adm), 409, "'ABC-12' belongs to project 'ABC', expected 'DEF'")
+        # Bug it catches (#4725): a pick from the GitHub list, whose rows have no issueFrom, was read from the new tracker.
+        self.assert_refused(dh.post('/api/plans', {**start, 'issue': 12}, self.adm), 409, 'Issue 12 was picked from the list of another issue tracker')
+        for bad in ('', 'a\nb', 7):
+            self.assertEqual(dh.post('/api/plans', {**start, 'issue': 'ABC-12', 'issueFrom': bad}, self.adm).status, 400, bad)
+        for bad in ('ABC-12;id', 'ABC-0', '12', '', 0, True, None):
+            self.assertEqual(dh.post('/api/plans', {**start, 'issue': bad}, self.adm).status, 400, bad)
+        dh.write(path, json.dumps(pack))
+        self.assert_refused(dh.post('/api/plans', {**start, 'issue': 'ABC-12'}, self.adm), 409, 'on GitHub, which has no issue ABC-12')
 
 class TerminalPlanBridge(PlanSpecCase):
     def test_sync_reads_the_source_file_again(self):

@@ -3,6 +3,16 @@
 planvisibility() {
   jq -er 'if .deletedAt == null then "active" else "trash" end' "$PLANS/$1/plan.json"
 }
+# <id>: whether a Board member, who is no admin, may read the plan. One started from a Local Markdown issue has adminOnly
+# (planstart(), kept by plancopysave()), as only an admin may read that issue. A mark that cannot be read, or is not
+# false, means no, with no word: the Board answers as for a plan that does not exist (plan_dir_script(), dashboard_server_plans.py).
+# planstart() marks each plan it gives an issueTarget, true or false, so there a missing mark means no too. A plan with
+# neither is of a GitHub issue, of no issue, or from before. The record must be exactly one object: of a stream of them,
+# `jq -e` alone answers for the last.
+planmember() {
+  jq -es 'length == 1 and (.[0] | type == "object" and (if has("adminOnly") then .adminOnly == false else has("issueTarget") | not end))' \
+    "$PLANS/$1/plan.json" > /dev/null 2>&1
+}
 # Under both locks, only restore and purge may change a plan in Trash.
 planvisible() {
   local state
@@ -203,10 +213,11 @@ planlive() {
 }
 # Read once under the index lock. Unpriced lines make spent null, but only priced runs
 # count toward runUsd. A review seat that reached no model costs zero and does not count.
-planledgeragg() {
+# With a JSON array of plan ids, only the lines of those plans count.
+planledgeragg() { # [<ids>]
   local ledger=$PLANS/spend.jsonl
   [ -e "$ledger" ] || ledger=/dev/null
-  jq -sc 'map(objects) | {
+  jq -sc --slurpfile only <(printf '%s\n' "${1:-null}") 'map(objects | select($only[0] == null or (.plan | IN($only[0][]?)))) | {
     reviews: (map(select((.plan | type) == "string" and (.review | type) == "number"))
       | group_by([.plan, .review]) | reduce .[] as $r ({};
           .[$r[0].plan][$r[0].review | tostring] = {
@@ -288,7 +299,8 @@ planlistrow() {
     planmockups "$1" && printf '%s\n' "$decisions" && planround "$1" && planbatch "$1" list &&
     planfiling "$1" list && planshared "$1" && planbatchfresh "$1" "$manifest"
 }
-# List active plans by default. With --all, include plans in Trash.
+# List active plans by default. With --all, include plans in Trash. With --member, leave out each plan that a member may
+# not read (planmember()), before any read of it, so a fault in one does not show either, and its spend (seatUsd).
 # Return one JSON array, newest first, each record with spent, runUsd and seatUsd (planledgeragg()), saved (plansaved()),
 # mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()) and seatsMax (PRVSEATS, the most reviewers a
 # review takes, both for the Board's Review plan), batch (and batchMissingMockup
@@ -303,7 +315,7 @@ planlistrow() {
 # Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
 # --rev` made on that list wrote over the newer choice; or a Decisions tick that its decisions did not give.
 planlist() {
-  local f id state costs b live frozen out=()
+  local f id state costs b live frozen ids='' out=()
   [ -d "$PLANS" ] || { echo '[]'; return 0; }
   (
     exec {PIX}>>"$PLANS/index.lock" && flock -s "$PIX" || exit 1
@@ -313,14 +325,21 @@ planlist() {
       flock "$PIX" || exit 1
       break
     done
-    costs=$(planledgeragg) || exit 1
+    if [[ " $* " == *' --member '* ]]; then
+      ids=$(for f in "$PLANS"/*/plan.json; do
+        id=${f%/plan.json}; id=${id##*/}
+        ! planmember "$id" || printf '%s\n' "$id"
+      done | jq -Rsc 'split("\n")[:-1]') || exit 1
+    fi
+    costs=$(planledgeragg "$ids") || exit 1
     for f in "$PLANS"/*/plan.json; do
       [ -f "$f" ] || continue
       id=${f%/plan.json}; id=${id##*/}
+      [[ -z $ids || $ids == *"\"$id\""* ]] || continue
       if [[ -e $PLANS/$id/.edit.pending || -L $PLANS/$id/.edit.pending ]]; then
         ( exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" && planeditfinish "$id" ) || exit 1
       fi
-      if [ -z "${1:-}" ]; then
+      if [[ " $* " != *' --all '* ]]; then
         state=$(planvisibility "$id") || exit 1
         [ "$state" = active ] || continue
       fi

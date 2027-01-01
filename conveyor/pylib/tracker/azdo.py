@@ -670,6 +670,10 @@ class AzdoTracker(TrackerBase):
             "checks": checks,
         }
 
+    def check_place(self) -> None:
+        """Raise TrackerError unless the project answers a query for its open items, with one read."""
+        self._query_wiql_ids(self._build_wiql(state="open"))
+
     def reach_check(self) -> dict[str, Any]:
         """Verify auth, WIQL query execution, configured `stateMap` states, and project visibility."""
         auth_status = self.auth_status()
@@ -742,6 +746,11 @@ class AzdoTracker(TrackerBase):
             return [{"op": "add", "path": "/multilineFieldsFormat/System.Description", "value": "Markdown"}]
         return []
 
+    def stored_bodies(self, bodies: list[str]) -> list[str]:
+        """Return each body as a read gives it back: a description not kept as Markdown is read as HTML."""
+        fmt = "markdown" if "System.Description" in self.markdown_fields else "html"
+        return [_normalize_description(body, fmt) for body in bodies]
+
     def create_issue(
         self,
         title: str,
@@ -812,6 +821,24 @@ class AzdoTracker(TrackerBase):
         if not isinstance(updated, Mapping):
             raise TrackerError(f"Azure DevOps work item #{num} edit response was not a JSON object")
         return self._normalize_batch([updated])[0]
+
+    def remove_label(self, number: int | str, label: str) -> None:
+        """Take one tag off a work item: one read of its tags alone, as Azure DevOps only replaces them all, and one
+        write, which Azure DevOps refuses when the item was saved after the read: it would delete a tag added since."""
+        num = parse_number(number, "work item id")
+        url = f"{self._project_base_url()}/_apis/wit/workitems/{num}?api-version={API_VERSION}"
+        item = self._request_json("GET", f"{url}&fields=System.Tags")
+        if not isinstance(item, Mapping) or not isinstance(item.get("fields", {}), Mapping):
+            raise TrackerError(f"Azure DevOps work item #{num} response was not a JSON object with fields")
+        tags = parse_tags(item.get("fields", {}).get("System.Tags"))
+        left = [tag for tag in tags if tag.lower() != label.strip().lower()]
+        if left != tags:
+            rev = item.get("rev")
+            if type(rev) is not int:
+                raise TrackerError(f"Azure DevOps work item #{num} response has no revision, so its tags were not changed")
+            ops = [{"op": "test", "path": "/rev", "value": rev},
+                   {"op": "add", "path": "/fields/System.Tags", "value": "; ".join(left)}]
+            self._request_json("PATCH", url, body=ops, content_type="application/json-patch+json")
 
     def comment_issue(self, number: int | str, body: str) -> dict[str, Any]:
         """Add a comment to a work item with `format=markdown` when markdownFields is enabled."""

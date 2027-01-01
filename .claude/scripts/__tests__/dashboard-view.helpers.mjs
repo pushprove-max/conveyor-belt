@@ -913,6 +913,12 @@ export function queueCards(d, order) {
   return d;
 }
 
+// full() with each project's tracker named, as health's trackerType names it in the collector's own data.
+export function fullOn(trackerType, now = T0) {
+  const d = full(now);
+  d.panels.health.data.records.forEach((r) => { r.trackerType = trackerType; });
+  return d;
+}
 export function full(now = T0) {
   return {
     updatedAt: iso(now - 20000),

@@ -4,7 +4,7 @@
 (() => {
   'use strict';
   function resolveEl(h, ctx, api, filing, x, multi, deps) {
-    const { repo, digest } = filing;
+    const { repo, digest, tracker } = filing, { name } = deps.trackerOf('', filing);
     const row = h('div', 'plan-bar-row');
     const ref = deps.issueRef(x.at, multi);
     const answer = { journalSha: digest, at: x.at };
@@ -13,10 +13,10 @@
       if (queueBlocked) return;
       const box = h('dialog', 'modal-card plan-confirm');
       const head = h('div', 'plan-start-foot');
-      const label = h('label', 'plan-name', 'Issue link');
+      const label = h('label', 'plan-name', tracker ? 'Issue key or link' : 'Issue link');
       const input = h('input', 'field');
       const error = h('div', 'why-block');
-      input.type = 'url';
+      input.type = tracker ? 'text' : 'url';
       input.maxLength = 2048;
       label.append(input);
       error.setAttribute('role', 'alert');
@@ -29,14 +29,11 @@
         h('h2', 'grow', `Match ${ref}`),
         api.button(h, 'Close', 'btn btn-quiet', 'plan-match-close', false, close),
       );
-      box.append(head, label, error, api.button(h, 'Check link', 'btn btn-primary', 'plan-check-link', false, () => {
-        const url = input.value.trim();
-        const n = window.PLAN_ACTIONS.issueNumber(url);
-        if (!n || url.length > 2048 || url !== `${repo}/issues/${n}` || filing.issues.some((j) => String(j.number) === n)) {
-          return deps.fill(ctx, error, `Use the link of another issue in ${repo}.`);
-        }
+      box.append(head, label, error, api.button(h, tracker ? 'Check issue' : 'Check link', 'btn btn-primary', 'plan-check-link', false, () => {
+        const got = window.DASH_TRACKER.foundIssue(filing, input.value);
+        if (!got) return deps.fill(ctx, error, tracker ? `Use the key or link of another issue in ${name}.` : `Use the link of another issue in ${repo}.`);
         close();
-        api.resolve({ ...answer, resolution: 'found', url }, `Claim issue #${n} for ${ref} after verification. Finish the remaining work.`);
+        api.resolve({ ...answer, resolution: 'found', url: got.url }, `Claim issue ${got.ref} for ${ref} after verification. Finish the remaining work.`);
       }));
       box.addEventListener('cancel', close);
       document.body.append(box);
@@ -46,7 +43,7 @@
     }
     const found = api.button(h, 'Found issue', 'btn', 'plan-found', api.busy || queueBlocked, match);
     const absent = api.button(h, 'Checked · no issue', 'btn btn-primary', 'plan-absent', api.busy || queueBlocked, () =>
-      api.resolve({ ...answer, resolution: 'absent' }, `You checked GitHub and found no ${ref}. Create it now. Finish the remaining work.`));
+      api.resolve({ ...answer, resolution: 'absent' }, `You checked ${name} and found no ${ref}. Create it now. Finish the remaining work.`));
     if (queueBlocked) found.title = absent.title = deps.NO_RELEASE_WHY;
     row.append(found, absent);
     return row;
@@ -63,7 +60,7 @@
     if (filing.state === 'stopped' && a && filing.repo && filing.digest) {
       const x = list[a.at - 1];
       r.append(
-        deps.fill(ctx, h('strong'), `Check the title and body in ${filing.repo} before you continue.`),
+        deps.fill(ctx, h('strong'), `Check the title and body in ${filing.tracker ? deps.trackerOf('', filing).name : filing.repo} before you continue.`),
         deps.fill(ctx, h('span'), x.title),
         deps.mdBody(h, x.body),
         resolveEl(h, ctx, api, filing, x, multi, deps),
@@ -75,7 +72,7 @@
       filing.issues.forEach((j) => {
         const rel = deps.releaseState(list[j.at - 1], j, filing, multi);
         if (rel === 'queued') queuedCount += 1;
-        else if (rel === 'benefit-hold') bheld.push(`${deps.issueRef(j.at, multi)} (#${j.number})`);
+        else if (rel === 'benefit-hold') bheld.push(`${deps.issueRef(j.at, multi)} (${window.DASH_TRACKER.issueKeyOf(j.key, j.number)})`);
       });
       const summary = bheld.length
         ? `${queuedCount ? `${queuedCount} queued` : 'No issue queued'}; held for no live benefit: ${bheld.join(', ')}.`

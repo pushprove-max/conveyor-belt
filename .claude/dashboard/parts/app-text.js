@@ -822,11 +822,13 @@
     return item && typeof item.name === 'string' && item.name ? item.name + at : k ? k : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
   }
   // An https:// issue URL on a valid DNS host from any tracker (GitHub, GHES, GitLab /-/issues/, Linear, Azure DevOps); never http://, userinfo, ports, invalid hosts, empty path segments, or non-https schemes.
-  const TRACKER_URL = new RegExp(`^https://(${GH_HOST})/[^/\\s?#]+(?:/[^/\\s?#]+)*(?:[?#][^\\s]*)?$`);
+  const trackerUrl = (port) => new RegExp(`^https://(${GH_HOST})${port}/[^/\\s?#]+(?:/[^/\\s?#]+)*(?:[?#][^\\s]*)?$`);
+  // TRACKER_LINK also takes a port: only for issueUrl, the link that the project's own tracker gave (a Jira Server can have one).
+  const TRACKER_URL = trackerUrl(''), TRACKER_LINK = trackerUrl('(?::[1-9][0-9]{0,4})?');
   const issueUrl = (u) => Boolean(ghMatch(TRACKER_URL, u)); // also app-facts.js issueRef
   function issueHref(item, repo) {
     if (!item) return undefined;
-    if (Object.prototype.hasOwnProperty.call(item, 'issueUrl')) return issueUrl(item.issueUrl) ? item.issueUrl : undefined;
+    if (Object.prototype.hasOwnProperty.call(item, 'issueUrl')) return ghMatch(TRACKER_LINK, item.issueUrl) ? item.issueUrl : undefined;
     if (issueUrl(item.url)) return item.url;
     return repo && Number.isInteger(item.issue) && item.issue > 0 ? `${repo}/issues/${item.issue}` : undefined;
   }

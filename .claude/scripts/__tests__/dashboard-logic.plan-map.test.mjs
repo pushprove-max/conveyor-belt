@@ -5,8 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { trackerWords } from './dashboard-logic.tracker.mjs';
 
-const ctx = { window: {} };
+const ctx = { window: { DASH_TRACKER: trackerWords() } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), ctx);
 const PF = ctx.window.PLAN_FILE;
 const A = 'a'.repeat(64), C = 'c'.repeat(64);

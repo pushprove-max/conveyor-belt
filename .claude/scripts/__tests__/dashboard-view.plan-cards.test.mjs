@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan page tabs, composer expectations, Saved Plan card metadata and Empty Trash.
 import assert from 'node:assert/strict';
-import { deliver, settle, full, cases, advance, cssAt, cssBlock, cssRule, cssVars, contrast, $ } from './dashboard-view.helpers.mjs';
+import { deliver, settle, fullOn, cases, advance, cssAt, cssBlock, cssRule, cssVars, contrast, $ } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+const full = () => fullOn('github');
 
 // jsdom cannot composite ancestor opacity or measure contrast across themes.
 test('Archived plans and dismissed findings keep readable text and status tones without dimming the card', () => {

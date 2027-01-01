@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // The saved document and its draft editor.
 import assert from 'node:assert/strict';
-import { deliver, settle, advance, tick, full, cases, $, read, STUB_RO } from './dashboard-view.helpers.mjs';
+import { deliver, settle, advance, tick, fullOn, cases, $, read, STUB_RO } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+const full = () => fullOn('github');
 const ID = '0123456789ab';
 const SEE = '## What customers or staff will see';
 const B1 = '## Cause\nThe plan needs one parent.\n\nBenefit: one place to follow the plan.\n\n## Done when\n- Each child is a part of it.';
@@ -25,7 +26,7 @@ const PLAN = { id: ID, planRev: 3, cli: 'claude', model: 'claude-opus-5-5', effo
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12,
   saved: { decision: true, filed: false, mockup: true, review: true }, mockups: [], batch: batch(WORDS), filing: null };
 const issue = (at, title, more) => ({ at, title, state: 'unfiled', url: null, number: null, ready: false, attached: at === 1 ? null : false, ui: at === 2, mockup: false, ...more });
-async function page(plan, extra = '', draftReady, step = '#plan-document') {
+async function page(plan, extra = '', draftReady, step = '#plan-document', d = full()) {
   const w = v2({ query: '?tab=plan', extra }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   w.planPosts = [];
@@ -44,14 +45,58 @@ async function page(plan, extra = '', draftReady, step = '#plan-document') {
     const a = w.editReply || { status: 200, text: 'OK' };
     return Promise.resolve({ ok: a.status === 200 || a.status === 202, status: a.status, text: () => Promise.resolve(a.text) });
   };
-  deliver(w, full());
+  deliver(w, d);
   await settle(); await settle();
   $(w, '.saved-card .btn-primary').click();
   $(w, step).click();
   await settle();
   return w;
 }
-const filePage = (plan) => page(plan, '', undefined, '#plan-file-step');
+const filePage = (plan, d) => page(plan, '', undefined, '#plan-file-step', d);
+// Bug it catches (#4725): the update of a Linear plan's issue, and the receipt of its filing, named a GitHub issue and
+// `#n`, and a filed issue opened a GitHub address made from its number.
+test('a plan of a Linear project updates and files Linear issues by key', async () => {
+  const plan = { ...PLAN, batchFresh: true, issueNum: 99, issueKey: 'ENG-99', issueUrl: 'https://example.com/ENG-99', issueTarget: 'linear:ENG' };
+  const w = await page(plan, '', undefined, '#plan-document', fullOn('linear'));
+  const go = $(w, '#btn-update-issue');
+  assert.match(go.textContent, /Update Linear issue ENG-99/);
+  assert.equal(go.disabled, false);
+  assert.doesNotMatch(w.document.querySelector('#ct-plan, main').outerHTML, /GitHub issue/);
+  go.click();
+  assert.equal($(w, '#plan-confirm-title').textContent, 'Update Linear issue');
+  const main = (await filePage(LINEAR_DONE, fullOn('linear'))).document.querySelector('#ct-plan, main');
+  assert.deepEqual(linksOf(main), ['https://example.com/ENG-12', 'https://example.com/ENG-13', 'https://example.com/ENG-14']);
+  assert.match(main.textContent, /ENG-13/);
+  assert.doesNotMatch(main.outerHTML, /GitHub issue|#13\b|github\.com/);
+});
+const filed = (at, title, key) => issue(at, title, { state: 'filed', number: Number(key.slice(4)), key, url: `https://example.com/${key}`, ready: true, attached: at === 1 ? null : true });
+const LINEAR_DONE = { ...PLAN, batchFresh: true, saved: { ...PLAN.saved, filed: true },
+  filing: { state: 'done', reason: null, running: false, repo: 'linear:ENG', tracker: 'linear',
+    issues: [filed(1, 'Plan stepper', 'ENG-12'), filed(2, 'Start button', 'ENG-13'), filed(3, 'Plan batch store', 'ENG-14')] } };
+const linksOf = (main) => [...new Set([...main.querySelectorAll('a[href*="ENG-1"]')].map((a) => a.href))].sort();
+// Bug it catches (#4725): once the project had moved to Local Markdown, the receipt of a Linear filing opened the
+// project's own issue of the same number.
+test('the receipt of a Linear filing links to Linear after the project moved to Local Markdown', async () => {
+  const main = (await filePage(LINEAR_DONE, fullOn('local'))).document.querySelector('#ct-plan, main');
+  assert.equal(main.querySelector('.local-issue-link'), null);
+  assert.deepEqual(linksOf(main), ['https://example.com/ENG-12', 'https://example.com/ENG-13', 'https://example.com/ENG-14']);
+});
+// Bug it catches (#4725): a plan kept from when its project was on GitHub showed "Update GitHub issue #12" in a project
+// that now uses Linear, and a stopped GitHub filing named "GitHub issue" in its badges' tips.
+test('a GitHub plan kept in a project that moved to Linear opens and shows no GitHub issue', async () => {
+  const plan = { ...PLAN, batchFresh: true, issueNum: 12, issueRepo: 'github.com/o/r' };
+  const w = await page(plan, '', undefined, '#plan-document', fullOn('linear')), go = $(w, '#btn-update-issue');
+  assert.match(go.textContent, /Update issue #12/);
+  assert.equal(go.disabled, true);
+  assert.match(go.title, /is in GitHub, but sample now keeps its issues in Linear/);
+  assert.doesNotMatch(w.document.querySelector('#ct-plan, main').outerHTML, /GitHub issue/);
+  const url = 'https://github.com/o/r/issues/12';
+  const stopped = await filePage({ ...PLAN, batchFresh: true, filing: { state: 'stopped', reason: 'test', running: false, repo: 'https://github.com/o/r', digest: 'a'.repeat(64),
+    issues: [issue(1, 'Plan stepper', { state: 'filed', number: 12, url, ready: true }), issue(2, 'Start button'), issue(3, 'Plan batch store')] } }, fullOn('linear'));
+  const main = stopped.document.querySelector('#ct-plan, main');
+  assert.match(main.textContent, /Created #12/);
+  assert.doesNotMatch(main.outerHTML, /GitHub (sub-)?issue/);
+});
 test('Fix with the planner skips manual item checks and posts only raw issues without filing text or the plan', async () => {
   const draftPoints = [{ kind: 'benefit', issue: 3, line: null, text: 'Missing benefit' }];
   const w = await page({ ...PLAN, batchFresh: true, draftPoints: [...draftPoints, { kind: 'planItems', issue: 2 }] });

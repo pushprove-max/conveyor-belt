@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan navigation, new drafts and revision checks.
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, $, LIST, read, cssRule, cssAt } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, fullOn, cases, advance, $, LIST, read, cssRule, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, choose } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
+const full = () => fullOn('github');
 const composerClick = (w) => (label) => [...w.document.querySelectorAll('.new-plan button')].find((b) => b.textContent === label).click();
 
 // jsdom does not paint keyboard outlines or measure the prose column.
@@ -192,7 +193,7 @@ test('on the live feed Plan asks only for Rules and loads issues for the steered
   assert.equal($(w, '#plan-start-project').value, 'b');
   choose(w, '#plan-start-project', '');
   $(w, '#plan-src-issue').click();
-  assert.match($(w, '#composer-issue-pane').textContent, /Select a project to load its GitHub issues/);
+  assert.match($(w, '#composer-issue-pane').textContent, /Select a project to load its issues/);
   choose(w, '#plan-start-project', 'b');
   await settle();
   assert.equal($(w, '#gh-list').textContent, '#7 Only in b');
@@ -1660,6 +1661,67 @@ test('loaded GitHub issue body renders formatted Markdown safely in #gh-sel-body
   assert.ok(body.querySelector('.plan-md-table-wrap table.cmp-table'));
   assert.equal(body.querySelector('b'), null);
   assert.match(body.textContent, /<b>literal<\/b>/);
+});
+
+// Bug it catches (#4725): the composer of a Linear project offered "Load GitHub issue", showed `#12` for ENG-12 and
+// lost the pick, as it looked for the issue by its number.
+test('the composer of a Linear project loads a Linear issue by its key and never names GitHub', async () => {
+  const w = await page('?tab=plan', { sample: [] }, fullOn('linear'));
+  w.issues = [{ number: 12, key: 'ENG-12', url: 'https://example.com/ENG-12', title: 'Slow list', labels: [], body: 'Why it is slow' }];
+  const click = composerClick(w), box = () => $(w, '.new-plan');
+  assert.match($(w, '#plan-composer-expect').textContent, /does not change Linear\./);
+  click('Load Linear issue');
+  await settle();
+  assert.equal($(w, '#gh-search').getAttribute('aria-label'), 'Search Linear issues');
+  assert.match($(w, '#gh-12').textContent, /^ENG-12/);
+  $(w, '#gh-12').click();
+  assert.equal($(w, '#gh-sel-num').textContent, 'ENG-12');
+  assert.match($(w, '#gh-refine-note').placeholder, /refine in this Linear issue\?/);
+  assert.match($(w, '#plan-start').textContent, /^Refine ENG-12/);
+  assert.doesNotMatch(box().outerHTML, /GitHub/);
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts.length, 1);
+  assert.equal(w.planPosts[0].body.issue, 'ENG-12');
+  assert.match(w.planPosts[0].body.message, /ENG-12/);
+  assert.doesNotMatch(w.planPosts[0].body.message, /GitHub/);
+});
+
+// Bug it catches (#4725): a GitHub #12 picked before the project's tracker was changed stayed picked, so Refine started a
+// plan of the local issue 12.
+test('a change of the issue tracker drops the picked issue and reads the list of the new tracker', async () => {
+  const w = await page('?tab=plan', { sample: [] });
+  w.issues = [{ number: 12, title: 'On GitHub', labels: [], body: 'Old' }];
+  composerClick(w)('Load GitHub issue');
+  await settle();
+  $(w, '#gh-12').click();
+  assert.match($(w, '#plan-start').textContent, /^Refine #12/);
+  w.issues = [{ number: 12, key: '#12', url: null, from: 'local:/store', title: 'In the folder', labels: [], body: 'New' }];
+  next(w, fullOn('local'));
+  await settle(); await settle();
+  assert.equal($(w, '#gh-loaded-box'), null);
+  assert.equal($(w, '#plan-start').disabled, true);
+  assert.equal($(w, '#gh-list').textContent, '#12 In the folder');
+  $(w, '#gh-12').click();
+  $(w, '#plan-start').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts.length, 1);
+  assert.equal(w.planPosts[0].body.issue, 12);
+  assert.equal(w.planPosts[0].body.issueFrom, 'local:/store');
+});
+
+// Bug it catches (#4725): a failed read of a Jira project's issues hid Jira's reason, or named GitHub in its place.
+test('a failed issue read of a Jira project shows the reason of Jira and no issue', async () => {
+  const w = await page('?tab=plan', { sample: [] }, fullOn('jira')), fetch = w.fetch;
+  const why = 'Jira gave no issue list: The site is in maintenance.';
+  w.fetch = (url, opt) => (url === 'api/plans/issues?repo=sample'
+    ? Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve(why) }) : fetch(url, opt));
+  composerClick(w)('Load Jira issue');
+  await settle();
+  const pane = $(w, '#composer-issue-pane');
+  assert.ok(pane.textContent.includes(why), pane.textContent);
+  assert.equal(pane.querySelector('.gh-item'), null);
+  assert.doesNotMatch($(w, '.new-plan').outerHTML, /GitHub/);
 });
 
 // Bug it catches (#4645 E6): an HTTP 200 reply that did not identify the run called fb.fail() (Try again)

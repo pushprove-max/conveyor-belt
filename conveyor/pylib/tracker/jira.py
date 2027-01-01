@@ -363,6 +363,11 @@ class JiraTracker(TrackerBase):
     def _body_payload(self, text: str, is_cloud: bool) -> Any:
         return markdown_to_adf(text) if is_cloud else text
 
+    def stored_bodies(self, bodies: list[str]) -> list[str]:
+        """Return each body as a read gives it back: Cloud keeps ADF, whose Markdown numbers a list again."""
+        _hdr, is_cloud, _status = self._resolve_auth()
+        return [adf_to_markdown(self._body_payload(body, is_cloud)) for body in bodies]
+
     def _fetch_comments(self, key: str) -> list[dict[str, Any]]:
         comments: list[dict[str, Any]] = []
         start_at = 0
@@ -621,6 +626,12 @@ class JiraTracker(TrackerBase):
         mode = "Cloud v3" if is_cloud else "Server/DC v2"
         return {**local_status, "ok": True, "login": login, "detail": f"authenticated as {login} on {self.host} ({mode})"}
 
+    def check_place(self) -> None:
+        """Raise TrackerError unless the project answers, with one read."""
+        proj, _code, _h = self._request("GET", f"/project/{urllib.parse.quote(self.project)}")
+        if not isinstance(proj, Mapping):
+            raise TrackerError(f"Jira project {self.project!r} returned unexpected payload")
+
     def reach_check(self) -> dict[str, Any]:
         """Verify auth, project access, queue match count, label spaces, anonymous visibility, and forge."""
         _hdr, is_cloud, _st = self._resolve_auth()
@@ -629,9 +640,7 @@ class JiraTracker(TrackerBase):
         if not auth_res["ok"]:
             return {"ok": False, "type": "jira", "host": self.host, "project": self.project, "visibility": None, "checks": checks}
         try:
-            proj, _code, _h = self._request("GET", f"/project/{urllib.parse.quote(self.project)}", is_cloud=is_cloud)
-            if not isinstance(proj, Mapping):
-                raise TrackerError(f"Jira project {self.project!r} returned unexpected payload")
+            self.check_place()
             jql = build_jql(self.project, state="open", queue_filter=self.queue_filter)
             rows, total = self._search_jql(jql, fields=["summary"], expand_changelog=False)
             count = total if total is not None else len(rows)
@@ -687,11 +696,13 @@ class JiraTracker(TrackerBase):
 
     def get_issue(self, number: int | str) -> dict[str, Any]:
         """Fetch one Jira issue by integer, `#N`, or `PROJ-N` key (independent of queue filter)."""
-        key = self._issue_key(number)
+        return self._read_issue(self._issue_key(number), include_comments=True)
+
+    def _read_issue(self, key: str, *, include_comments: bool = False) -> dict[str, Any]:
         data, _code, _h = self._request("GET", f"/issue/{urllib.parse.quote(key)}?expand=changelog")
         if not isinstance(data, Mapping):
             raise TrackerError(f"Jira issue {key} returned unexpected payload")
-        return self._normalize_issue(data, include_comments=True)
+        return self._normalize_issue(data, include_comments=include_comments)
 
     def create_issue(self, title: str, body: str = "", *, labels: list[str] | None = None) -> dict[str, Any]:
         """Create a Jira issue in the configured project using ADF on Cloud or text on Server/DC."""
@@ -713,7 +724,7 @@ class JiraTracker(TrackerBase):
         if not isinstance(data, Mapping) or not data.get("key"):
             raise TrackerError("Jira issue create response missing key")
         key, _num = self._verify_issue_project(data["key"])
-        return self.get_issue(key)
+        return self._read_issue(key)
 
     def edit_issue(
         self,
@@ -739,7 +750,12 @@ class JiraTracker(TrackerBase):
         if not fields:
             raise ValueError("edit_issue requires at least one field to update")
         self._request("PUT", f"/issue/{urllib.parse.quote(key)}", body={"fields": fields}, is_cloud=is_cloud)
-        return self.get_issue(key)
+        return self._read_issue(key)
+
+    def remove_label(self, number: int | str, label: str) -> None:
+        """Take one label off a Jira issue, with one write and no read."""
+        key = self._issue_key(number)
+        self._request("PUT", f"/issue/{urllib.parse.quote(key)}", body={"update": {"labels": [{"remove": label}]}})
 
     def comment_issue(self, number: int | str, body: str) -> dict[str, Any]:
         """Post a comment (ADF on Cloud, plain/wiki text on Server/DC) on a Jira issue."""

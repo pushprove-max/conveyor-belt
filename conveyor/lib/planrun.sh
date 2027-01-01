@@ -16,6 +16,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       runner), kind and startedAt of that run, created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
 #                       there is one, draftRun (the last draft turn's run, plango()), draftFrom ({of: plandraftof(),
 #                       mockup: the newest version, decisions or null, acceptedFindings: the accepted versions at launch}),
+#                       adminOnly (with issueTarget: true for a Local Markdown issue, else false, planmember()),
 #                       incorporatedFindings (the last successful draft's acceptedFindings, planfinish()),
 #                       draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
 #                       batchStale (true from a spec change, planspecstore(), until the next batch is saved),
@@ -558,19 +559,21 @@ planpick() {
 planusdok() {
   [[ $1 =~ ^[0-9]+(\.[0-9]+)?$ ]] && jq -en --argjson c "$1" '$c > 0' > /dev/null || plandie "--usd is a number of dollars above 0, not $1; nothing started"
 }
-# --cli <cli> --model <model> --effort <effort> [--usd <dollars>] [--shot <name> <file>]... <message file | ->: a new plan, its first run
-# started; prints its id.
+# --cli <cli> --model <model> --effort <effort> [--usd <dollars>] [--issue <n or key> [--from <place>]] [--shot <name> <file>]...
+# <message file | ->: a new plan, its first run started; prints its id. --from is what the list of issues gave for the
+# issue (tracker_planrows(), lib/tracker.sh), or github: with another place now, the number is another issue, so it is refused.
 planstart() {
-  local cli='' model='' effort='' cap=$PLANUSD0 m id issue='' link='{}' repo
+  local cli='' model='' effort='' cap=$PLANUSD0 m id issue='' link='{}' repo from='' tt
+  local moved='was picked from the list of another issue tracker or project. Refresh the issues and pick it again. No plan started.'
   local -a shots=()
   while [ $# -gt 1 ]; do
     case $1 in
-      --cli) cli=$2 ;; --model) model=$2 ;; --effort) effort=$2 ;; --usd) cap=$2 ;;
-      --issue) [[ $2 =~ ^[1-9][0-9]{0,9}$ && -z $issue ]] || { plandie "Give one positive issue number after --issue."; return; }
+      --cli) cli=$2 ;; --model) model=$2 ;; --effort) effort=$2 ;; --usd) cap=$2 ;; --from) from=$2 ;;
+      --issue) [[ $2 =~ ^([1-9][0-9]{0,9}|$TRACKER_KEY_RE)$ && -z $issue ]] || { plandie "Give one issue number or key (ABC-12) after --issue."; return; }
         issue=$2 ;;
       --shot) [[ $# -ge 4 && ${#shots[@]} -lt 16 ]] || { plandie "Give up to eight screenshot names and files."; return; }
         shots+=("$2" "$3"); shift ;;
-      *) plandie "plan start takes --cli, --model, --effort, --issue, --shot and --usd, then the message file, not $1; nothing started"; return ;;
+      *) plandie "plan start takes --cli, --model, --effort, --issue, --from, --shot and --usd, then the message file, not $1; nothing started"; return ;;
     esac
     shift 2
   done
@@ -578,7 +581,17 @@ planstart() {
   planusdok "$cap" || return
   planseat "$cli" "$model" "$effort" || return
   m=$(planmsg "$1") || return
-  if [ -n "$issue" ]; then
+  tt=$(_tracker_type)
+  if [ -n "$issue" ] && [ "$tt" != github ]; then
+    [ "$from" != github ] || { plandie "Issue $issue $moved"; return; }
+    repo=$(tracker_target) && link=$(TRACKERTARGET=$repo TRACKER_TIMEOUT=15 tracker_ask '' "issue $issue" tracker_issuerow "$issue") || { plandie "Could not read issue $issue. No plan started." 1; return; }
+    [ "$tt" != local ] || tt=$repo # as plan_issues() (pylib/tracker/__init__.py) gives it
+    [ -z "$from" ] || jq -e --arg f "$from" --arg t "$tt" "$TRACKERROW"'issuefrom($t) | . == $f or . == ({url: $f} | issuefrom($t))' <<<"$link" > /dev/null || { plandie "Issue $issue $moved"; return; }
+    link=$(jq -ce --arg t "$(tracker_holder "$repo")" '{issueNum: .number, issueTitle: .title, description: .body, issueKey: .key, issueUrl: .url, issueTarget: $t,
+      adminOnly: ($t | startswith("local:"))}' <<<"$link") || return 1 # planmember()
+  elif [ -n "$issue" ]; then
+    [ -z "$from" ] || [ "$from" = github ] || { plandie "Issue $issue $moved"; return; }
+    [[ $issue != *-* ]] || { plandie "This project keeps its issues on GitHub, which has no issue $issue: give the issue's number. No plan started."; return; }
     repo=$(pfghrepo "plan start") || return 1
     repo=${repo#https://}
     link=$(GH_REPO=${repo#github.com/} gh_run --timeout 30 issue view "$issue" --json number,title,body < /dev/null) &&
@@ -748,6 +761,7 @@ planbatch() {
 # repo, digest, running, queue, queued, issues: [{at, title, state, url, number, ready, attached, ui, mockup}]}, running true while the filing
 # command its journal names runs (a filing whose command ended is stopped by the next `plan file`, pfclaim()), queue
 # defaulting to false and queued to null when missing, mockup true once the issue's mockup is stored; null with no journal.
+# A filing in a tracker that is not GitHub also gives tracker (its type) and each issue's key, and its repo is its target.
 # A filing is done only when each issue has ready != false and, with queue true, queued is set.
 planfiling() {
   local j=$PLANS/$1/filing/journal.json st pid ps r=false digest='' repo=''
@@ -757,11 +771,13 @@ planfiling() {
   if [ "${2-}" = list ]; then
     digest=$(p_sha256 < "$j") && repo=$(pfrepo "$j" known) || return 1
   fi
-  jq -c --argjson r "$r" --arg digest "$digest" --arg repo "$repo" '(.queue == true) as $q | (.queued // null) as $qd
+  jq -c --argjson r "$r" --arg digest "$digest" --arg repo "$repo" '(.queue == true) as $q | (.queued // null) as $qd | .target as $t
     | (.state == "done" and all(.issues[]; .ready != false) and (($q | not) or $qd != null)) as $done
     | {state: (if .state == "done" and ($done | not) then "stopped" else .state end), reason, $repo, $digest, running: $r,
       queue: $q, queued: $qd,
-      issues: [.issues[] | {at, title, state, url, number, ready: (if $done and (has("ready") | not) then true else .ready end), attached, ui, mockup: (.mockup != null)}]}' "$j"
+      issues: [.issues[] | {at, title, state, url, number, ready: (if $done and (has("ready") | not) then true else .ready end), attached, ui, mockup: (.mockup != null)}
+        + (if $t then {key} else {} end)]}
+    + (if $t then {tracker: ($t | split(":")[0])} else {} end)' "$j"
 }
 # <id>: true when the plan's newest start event has sharedAccount (its run spends the cards' Claude account, plango()),
 # else false, as the Board's Plan page reads it after a reload. A line still being added is not JSON yet: it is
@@ -806,7 +822,7 @@ plancmd() {
     start:*) planstart "$@" ;;
     seed:*) planseed "$@" ;;
     list:0) planlist ;;
-    list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
+    list:1 | list:2) if [[ " $* " =~ ^\ (--all\ )?(--member\ )?$ ]]; then planlist "$@"; else plandie "Use plan list [--all] [--member]."; fi ;;
     shots:*) planshots "$@" ;;
     update-issue:3 | edit:4 | edit:5 | read-draft:1 | spec:[2-9] | spec:10 | read-spec:1 | delete:3 | restore:3 | archive:3 | unarchive:3 | purge:3 | rename:4 | rename:6 | copy:4 | move:5 | step:2 | step:4 | step:8 | step:10 | mockup:2 | mockup:4 | draft:[1-4] | draft:[7-9] | draft:10 | recover:1 | recover:3 | resend:1 | resend:3 | repair:1 | repair:3 | repair:4 | resume:1 | resume:3 | resume:7 | resume:9 | stop:[1-5] | pick:3 | pick:5 | budget:2 | budget:4 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | preflight:3 | file:[1-6] | file:[89] | file:10)
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }

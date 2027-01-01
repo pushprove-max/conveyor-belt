@@ -6,6 +6,7 @@ from typing import Any
 from .auth import AUTH_TYPES
 
 TRACKER_TYPES = AUTH_TYPES
+PLACE_CHANGED = "the project's issue tracker was changed after this work began; nothing sent. Set it back to go on"
 
 CAPABILITY_KEYS = (
     "comments",
@@ -154,6 +155,12 @@ class TrackerBase(ABC):
     def reach_check(self) -> dict[str, Any]:
         """Verify the configured tracker endpoint or local store is reachable."""
 
+    def check_place(self) -> None:
+        """Raise TrackerError unless the place new issues go to answers. A driver with a network reads it once."""
+        bad = [item for item in self.reach_check()["checks"] if not item["ok"]]
+        if bad:
+            raise TrackerError("; ".join(str(item.get("detail") or item["name"]) for item in bad))
+
     @abstractmethod
     def list_issues(
         self,
@@ -234,6 +241,14 @@ class TrackerBase(ABC):
     def attach_subissues(self, parent: int | str, children: list[int | str]) -> dict[str, Any]:
         """Optional: link child issues under a parent issue."""
         raise UnsupportedCapabilityError(f"{type(self).__name__} does not support attach_subissues")
+
+    def remove_label(self, number: int | str, label: str) -> None:
+        """Optional: take one label off an issue and keep its others, with no more requests than that needs."""
+        raise UnsupportedCapabilityError(f"{type(self).__name__} does not support remove_label")
+
+    def stored_bodies(self, bodies: list[str]) -> list[str]:
+        """Return each body as a read gives it back once it was filed, with no network call."""
+        return list(bodies)
 
     def rate_limit(self) -> dict[str, Any]:
         """Optional: return current API rate-limit status."""

@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Keep the revision locked through the edit and use the repository recorded at start.
 planupdateissue() {
-  local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision n repo decisions body
+  local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision n repo target key decisions body TRACKERTARGET=''
   planidle "$1" || return
-  n=$(jq -er '.issueNum | numbers' "$d/plan.json") && [[ $n =~ ^[1-9][0-9]{0,9}$ ]] &&
-    repo=$(jq -er '.issueRepo | strings' "$d/plan.json") && [[ $repo =~ ^[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+$ ]] ||
-    { plandie "Start a plan with --issue <number> to link a GitHub issue."; return; }
+  target=$(jq -r '.issueTarget // empty' "$d/plan.json") && key=$(jq -r '.issueKey // empty' "$d/plan.json") || return 1
+  n=$(jq -er '.issueNum | numbers' "$d/plan.json") && [[ $n =~ ^[1-9][0-9]{0,9}$ ]] && { [ -n "$target" ] ||
+    { repo=$(jq -er '.issueRepo | strings' "$d/plan.json") && [[ $repo =~ ^[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+$ ]]; }; } ||
+    { plandie "Start a plan with --issue <number> to link an issue."; return; }
+  tracker_same "$target" "The issue of plan $1 is" || return
+  TRACKERTARGET=${target:-github}
   [[ -f $a/plan && ! -L $a/plan ]] && { [ ! -e "$a/batch" ] || [ "$(planbatchfresh "$1")" = true ]; } ||
     { plandie "Run plan draft $1 to save the current plan before you update the issue."; return; }
   decisions=$(plandecisions "$1") || return 1
@@ -15,7 +18,8 @@ planupdateissue() {
        | "- \($d.title): \(.name)"]
     | if length > 0 then "## Settled decisions\n\n" + join("\n") + "\n\n" + $md else $md end' <<<"$decisions") ||
     { plandie "Run plan draft $1 to save the plan Markdown."; return; }
-  GH_REPO=${repo#github.com/} gh_write issue edit "$n" --body-file - <<<"$body"
+  if [ -z "$target" ]; then GH_REPO=${repo#github.com/} gh_write issue edit "$n" --body-file - <<<"$body"; return; fi
+  jq -Rsc --arg k "$key" '{number: $k, body: rtrimstr("\n")}' <<<"$body" | TRACKER_TIMEOUT=60 tracker_ask '' "update of $key" tracker_write edit_issue - > /dev/null
 }
 
 # Bound and decode before locking. jq alone replaces invalid UTF-8 with U+FFFD.

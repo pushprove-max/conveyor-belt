@@ -845,10 +845,19 @@ umbrellas() { # <open issues, a json list> [<done line>]
 # number. The id is read through graphql (privacy.test.sh's ghwrite refuses a REST call outside gh_write in lib/), in
 # gh_write()'s 60 s, as askfiling() counts, as fullDatabaseId, a BigInt that GitHub sends as a string: databaseId is a
 # 32-bit Int, and an id over 2147483647 does not fit it. Prints why and fails at the first not attached; those before stay.
+# Only the filing of a plan, which is bound to its tracker (TRACKERTARGET), attaches in another one: a split and
+# `conveyor.sh parts` give GitHub's numbers, whatever tracker the project has. So only that filing asks whether its
+# tracker has sub-issues: GitHub has them.
 attachparts() { # <parent> <issue>...
-  local p=$1 n id out sub=true; shift
-  if declare -F _tracker_cap >/dev/null 2>&1; then sub=$(_tracker_cap subissues); fi
-  if [ "$sub" = false ]; then echo "sub-issues are not supported by this tracker"; return 1; fi
+  local p=$1 n id out; shift
+  if [ "${TRACKERTARGET:-github}" != github ]; then
+    [ "$(_tracker_cap subissues)" != false ] || { echo "sub-issues are not supported by this tracker"; return 1; }
+    for n; do
+      out=$(TRACKER_TIMEOUT=60 tracker_write attach_subissues "{\"parent\": $p, \"children\": [$n]}" 2>&1 >/dev/null) \
+        || { echo "#$n could not be attached to #$p as its sub-issue: ${out:0:300}"; return 1; }
+    done
+    return 0
+  fi
   for n; do
     id=$(gh_run --timeout 60 api graphql -F owner='{owner}' -F repo='{repo}' -F number="$n" -f query='query($owner: String!, $repo: String!, $number: Int!) {
       repository(owner: $owner, name: $repo) { issue(number: $number) { fullDatabaseId } } }' 2>/dev/null \

@@ -67,7 +67,7 @@ ATDEPS='{body: ($l | gsub("(?<![A-Za-z0-9_./#@-])@(?<k>[1-9][0-9]?)(?![0-9A-Za-z
 heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
   local use=$1 p=$2 i j k t body h l r ty w=part pm='' pf ca
   shift 2
-  [ "$p" != - ] || { w=issue; pm=$(privmode) || draftpoint check null null "conveyor: privacy: the check could not be made; nothing filed" || return; }
+  [ "$p" != - ] || { w=issue; pm=$(if [ "$(_tracker_type)" = github ]; then privmode; else _tracker_vis; fi) || draftpoint check null null "conveyor: privacy: the check could not be made; nothing filed" || return; }
   for ((i = 1; i < $#; i += 2)); do
     t=${!i} j=$((i + 1)); body=${!j} k=$(((i + 1) / 2))
     [[ -n ${t//[[:space:]]/} && $t != *$'\n'* && -n ${body//[[:space:]]/} ]] || { draftpoint shape "$k" null "usage: $use ($w $k: a title of one line and a body)" || return; }
@@ -133,7 +133,10 @@ sys.exit(0 if benefit_line(sys.stdin.buffer.read().decode("utf-8", "surrogateesc
 # it set, heldcheck() makes no Data check and no Chain check of any body, as the bodies are frozen.
 heldissues() { # <usage> <parent | -> <tail> <title> <body> [<title> <body>]...
   # The caller's nums keeps the filing order, including the issues filed before.
-  local use=$1 p=$2 tail=$3 t body out rc u n a l ty w=part labs=() all
+  local use=$1 p=$2 tail=$3 t body out rc u n a l ty w=part labs=() all pr tt name k key=''
+  # The tracker that planissues() bound. The parts of a split are GitHub issues, whatever tracker the project has (attachparts()).
+  tt=${TRACKERTARGET:-github} tt=${tt%%:*}
+  name=$(tracker_name "$tt") || return 1
   shift 3
   all=$(($# / 2))
   [ "$p" != - ] || w=issue
@@ -149,13 +152,22 @@ heldissues() { # <usage> <parent | -> <tail> <title> <body> [<title> <body>]...
     # Made with the built label, which the pick skips, until the hold is in the control record (as cardnew() does).
     # gh_write's Data check reads its place, so a `written by part <k>` bullet heldcheck passed is not refused there;
     # in a plan's filing that goes on (HELDDONE), ISSUEFROZEN, so it makes no Data check of a frozen body, as heldcheck.
-    out=$(ISSUEFROZEN=$([ "$p" != - ] || echo "${HELDDONE:+1}") ISSUEPART=$((${#nums[@]} + 1)) ISSUEPARTS=$all gh_write issue create --title "$t" ${ty:+--label "$ty"} --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?
-    u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
-    [ -n "$n" ] || { echo "conveyor: $w $((${#nums[@]} + 1)) could not be filed (gh ended $rc; when it was stopped at its time limit, look for the issue in GitHub before you file it again): ${out:0:300}" >&2; [ ${#nums[@]} = 0 ] || echo "conveyor: the ${w}s filed before it: $(printf '#%s ' "${nums[@]}")" >&2; return 1; }
+    pr=$(jq -r '.[-1]' <<<"$PRIOS") k=$((${#nums[@]} + 1))
+    if [ "$tt" = github ]; then
+      out=$(ISSUEFROZEN=$([ "$p" != - ] || echo "${HELDDONE:+1}") ISSUEPART=$k ISSUEPARTS=$all gh_write issue create --title "$t" ${ty:+--label "$ty"} --label "$pr" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?
+      u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
+    else
+      out=$(printf '%s\0' "$t" "$body" "$ty" "$pr" "$a" "$BUILT" | jq -Rsc 'split("\u0000")[:-1] | {title: .[0], body: .[1], labels: [.[2:][] | select(. != "")]}' \
+        | TRACKER_TIMEOUT=60 ISSUEFROZEN=$([ "$p" != - ] || echo "${HELDDONE:+1}") ISSUEPART=$k ISSUEPARTS=$all tracker_ask "$tt" 'new issue' tracker_write create_issue - 2>&1); rc=$?
+      # The answer pfcreate() (commands/plan-file.sh) reads: the key, whose last digits are the number, then the link if the tracker has one.
+      u=''; [ "$rc" != 0 ] || u=$(jq -r '"conveyor: filed \(.key)" + (if .url then " \(.url)" else "" end)' <<<"$out" 2>/dev/null)
+      [[ $u =~ ^conveyor:\ filed\ (#|[A-Za-z][A-Za-z0-9_]*-)([1-9][0-9]*)(\ [^[:space:]]+)?$ ]] && n=${BASH_REMATCH[2]} key=${BASH_REMATCH[1]}$n || n=''
+    fi
+    [ -n "$n" ] || { echo "conveyor: $w $k could not be filed ($([ "$tt" = github ] && echo gh || echo "$name") ended $rc; when it was stopped at its time limit, look for the issue in $name before you file it again): ${out:0:300}" >&2; [ ${#nums[@]} = 0 ] || echo "conveyor: the ${w}s filed before it: $(printf '#%s ' "${nums[@]}")" >&2; return 1; }
     echo "$u" # at once: an ask stopped at its limit still has the link (askfiling(), foreman/lib.sh)
     [ "$p" = - ] || out=$(attachparts "$p" "$n") || { echo "conveyor: #$n is filed with the $BUILT label, but $out: attach it (conveyor.sh parts $p $n), hold it (conveyor.sh control hold $n) and take the label off" >&2; [ ${#nums[@]} = 0 ] || echo "conveyor: the parts filed and attached before it: $(printf '#%s ' "${nums[@]}")" >&2; return 1; }
     if ! locked control hold "$n" > /dev/null 2>&1; then echo "conveyor: #$n is filed, but could not be held: hold it (conveyor.sh control hold $n) unless the owner has said yes to it, and take the $BUILT label off it" >&2
-    elif ! gh_write issue edit "$n" --remove-label "$BUILT" > /dev/null 2>&1; then echo "conveyor: #$n is held, but the $BUILT label could not be taken off it: take it off before you release it, as the belt skips an issue with it" >&2; fi
+    elif ! out=$(TRACKERTARGET=${TRACKERTARGET:-github} tracker_unlabel "$n" "$BUILT" "$key" 2>&1 > /dev/null); then echo "conveyor: #$n is held, but the $BUILT label could not be taken off it: take it off before you release it, as the belt skips an issue with it${out:+ (${out:0:300})}" >&2; fi
     nums+=("$n"); shift 2
   done
   if [ "$p" = - ]; then echo "conveyor: $(printf '#%s, ' "${nums[@]}" | sed 's/, $//') filed held, in the order given: release them (conveyor.sh control release <issue>) once the owner says yes"
@@ -166,6 +178,12 @@ newparts() { # <parent> <title> <body> [<title> <body>]...
   shift
   [ $# -ge 4 ] && [ $(($# % 2)) = 0 ] || { echo "usage: $use" >&2; return 2; }
   heldissues "$use" "$p" "" "$@"
+}
+# <what cannot be done>: exit 1, saying it, when the project's tracker has no sub-issues. Asked before the first issue is
+# filed, as the attachment comes after it.
+attachable() {
+  [ "$(_tracker_type)" = github ] || [ "$(_tracker_cap subissues)" != false ] \
+    || { echo "conveyor: $(tracker_name) has no sub-issues, so $1" >&2; return 1; }
 }
 # MOCKUPCTL: a line of a mockup that draws a control, as awk reads the line after tolower(): `<button`, `<h1` to `<h6`,
 # `<a`, `<select`, `<summary` or `<nav` as a whole tag name, or `role="tab"`. A line in a script counts too: a mockup
@@ -306,6 +324,7 @@ planissues() { # <plan file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...
   [ $# -ge 2 ] && [ $# -le 80 ] && [ $(($# % 2)) = 0 ] || { echo "usage: $use (at most 40 issues)" >&2; return 2; }
   [ -z "$umbrella" ] || [ $# -ge 4 ] || { echo "usage: $use (--umbrella needs 2 to 40 issues)" >&2; return 2; }
   [ -z "$fl" ] || [ $(($(tr -cd , <<<"$fl" | wc -c) + 1)) -lt $(($# / 2)) ] || { echo "usage: $use (--filed names fewer issues than are given)" >&2; return 2; }
+  [ -z "$umbrella" ] || attachable "no issue can be attached to the first; nothing filed. Run the command without --umbrella to file separate issues" || return
   nm=${f##*/} rp=$(p_realpath "$f")
   # A control character anywhere in the plan's real path (a folder name with a line break) is refused: the Plan filed:
   # line prints that path, and a line break in it would print a second line that the filing hook reads as a receipt.
@@ -362,11 +381,17 @@ planissues() { # <plan file> [--mockup <file>] [--umbrella] [--filed <n>[,<n>...
     }
   m="Plan: $nm ${h:0:12}"
   local hrc=0 arc=0
+  # For the writes of the issues and of their attachments. A `plan file` has both (pfparts(), commands/plan-file.sh).
+  [ -n "${TRACKERTARGET:-}" ] || { local TRACKERTARGET=''; tracker_bind || { echo "conveyor: planissues: nothing filed" >&2; return 1; }; }
+  [ -n "${TRACKERVIS:-}" ] || { local TRACKERVIS; tracker_visonce; }
   HELDDONE=$fl heldissues "$use" - "$m" "$@" || hrc=$?
   if [ "$hrc" = 0 ] && [ -n "$umbrella" ]; then
     for ((i = 1; i < ${#nums[@]}; i++)); do
       out=$(attachparts "${nums[0]}" "${nums[i]}") || {
-        echo "conveyor: $out. All issues were filed. Attach the remaining children with conveyor.sh parts ${nums[0]} ${nums[*]:i}" >&2
+        # `conveyor.sh parts` attaches on GitHub alone (attachparts()).
+        if [ "$TRACKERTARGET" = github ]; then t="with conveyor.sh parts ${nums[0]} ${nums[*]:i}"
+        else t="to #${nums[0]} in $(tracker_name): $(printf '#%s ' "${nums[@]:i}")"; fi
+        echo "conveyor: $out. All issues were filed. Attach the remaining children ${t% }" >&2
         arc=1
         break
       }

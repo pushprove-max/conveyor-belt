@@ -60,6 +60,15 @@ t_filingdata() {
   two=$'## Cause\nThe panel shows no readings.\nBenefit: the owner decides.\n## Controls\n- "Plan": no action\n## Data\n- readings (M3-M9): written by part 1\n## Done when\n- The panel shows the readings.\n## Chain\n- readings (M3-M9): conveyor.sh plan show -> the panel shows the readings'
   out=$(loop parts 41 --new Store "$one" Panel "$two" 2>&1) && [ "$(grep -c . "$STUB/filed" 2>/dev/null)" = 2 ] \
     || fail "parts --new with no Mockup lines and a Chain bullet of the whole data name \"readings (M3-M9)\" did not file both parts: $out"
+  # Bugs it catches (#4725): in a project with Local Markdown issues, which have no sub-issues, `parts` filed part 1 on
+  # GitHub and then refused to attach it; in one on Jira it sent GitHub's numbers to Jira, which has other issues of them.
+  rm -f "$STUB/filed" "$STUB/subs"
+  out=$(tuned '.tracker = {"type":"local","storage":"state"}' loop parts 41 --new Store "$one" Panel "$two" 2>&1) \
+    && [ "$(grep -c . "$STUB/filed" 2>/dev/null)/$(grep -c . "$STUB/subs" 2>/dev/null)" = 2/2 ] \
+    || fail "parts --new of a project with Local Markdown issues did not file and attach both parts on GitHub: $out"
+  rm -f "$STUB/subs"
+  out=$(tuned '.tracker = {"type":"jira","host":"127.0.0.1:9","project":"ABC"}' loop parts 41 42 2>&1) && [ -s "$STUB/subs" ] \
+    || fail "parts of a project on Jira did not attach #42 on GitHub: $out"
   # Bug it catches (#4688): inline-code colons in data names, backticked writers, and multi-writer bullets were refused
   # through gh-write; a missing writer among two must still be refused and named.
   mkdir -p "$R/.claude/scripts" && printf 'def term_parse_session_fields(line):\n    pass\n' > "$R/.claude/scripts/dashboard_term_state.py" \

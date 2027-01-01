@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # unit: conveyor/pylib/tracker/linear.py
 # unit: conveyor/pylib/tracker/linear_config.py
+# unit: conveyor/pylib/tracker/linear_plan.py
 # unit: conveyor/pylib/tracker/base.py
 # unit: conveyor/pylib/tracker/__init__.py
 # unit: conveyor/pylib/tracker/cli.py
 # unit: conveyor/pylib/tests/httphelp.py
 """Unit tests for the Linear GraphQL Tracker driver, factory wiring, and `tracker test`.
 
-Run by conveyor/unit/unit.sh when linear.py, linear_config.py, base.py, __init__.py, or cli.py changes:
+Run by conveyor/unit/unit.sh when linear.py, linear_config.py, linear_plan.py, base.py, __init__.py, or cli.py changes:
 PYTHONPATH=conveyor python3 -S -m unittest pylib.tests.test_tracker_linear.
 """
 from __future__ import annotations
@@ -240,6 +241,35 @@ class LinearTrackerAuthAndConfigTests(unittest.TestCase):
             resolve_tracker_config({"type": "linear", "syncPriority": "yes"}, repo_root="/tmp/repo")
         with self.assertRaises(TrackerError):
             resolve_tracker_config({"type": "linear", "forge": "github"}, repo_root="/tmp/repo")
+
+
+class LinearTrackerBoundTests(unittest.TestCase):
+    def test_a_write_bound_to_another_place_of_the_same_names_is_refused(self):
+        # Bug caught: a create or a label removal sent after the team, the project or the credentials came to mean another one.
+        def handler(_m, _u, _h, body, _t):
+            q = body["query"]
+            if "mutation" in q:
+                raise AssertionError(f"a write was sent: {q}")
+            if "labels(" in q:
+                return FakeResponse({"data": {"organization": {"id": "ws"}, "issue": {"id": "iss-42", "labels": _conn([{"id": "lb", "name": "bug"}])}}})
+            if "projects(" in q:
+                return FakeResponse({"data": {"team": {"projects": _conn([{"id": PROJ_ID, "name": "Core", "slugId": "core"}])}}})
+            return FakeResponse({"data": {"teams": _conn([{"id": TEAM_ID, "key": "ENG", "name": "Engineering"}])}})
+
+        rec = OpenerRecorder(handler)
+        calls = {
+            ("ws", "other-team", PROJ_ID): ("Core", lambda tr: tr.create_issue("T", "B")),
+            ("ws", TEAM_ID, "other-project"): ("Core", lambda tr: tr.create_issue("T", "B")),
+            ("ws", TEAM_ID, PROJ_ID): (None, lambda tr: tr.create_issue("T", "B")),
+            ("other-ws", TEAM_ID, PROJ_ID): ("Core", lambda tr: tr.remove_label("ENG-42", "bug")),
+        }
+        with mock.patch("pylib.tracker.linear.urllib.request.build_opener", side_effect=rec.build):
+            for bound, (project, call) in calls.items():
+                with self.subTest(bound=bound, project=project):
+                    tr = LinearTracker(team="ENG", project=project, env={"LINEAR_API_KEY": "lin_api_bound_1"})
+                    tr.bound = bound
+                    with self.assertRaisesRegex(TrackerError, "tracker was changed after this work began"):
+                        call(tr)
 
 
 class LinearTrackerPaginationAndReachTests(unittest.TestCase):

@@ -70,7 +70,7 @@ plancopysave() (
   done
   jq -ec --arg id "$id" --arg name "$2" --arg now "$(clock)" \
     '{id: $id, name: $name, created: $now, updated: $now, planRev: 1, state: "done", cli, model, effort, planusd, run, pid: null, pstart: null, reason: null}
-     + (with_entries(select(.key | IN("shots", "issueNum", "issueTitle", "description", "issueRepo", "spec"))))' \
+     + (with_entries(select(.key | IN("shots", "issueNum", "issueTitle", "description", "issueRepo", "issueKey", "issueUrl", "issueTarget", "adminOnly", "spec"))))' \
     "$src/plan.json" > "$stage/plan.json" || return 1
   planmoveshots "$stage" "$PLANS/$id" \
     || { plandie "Plan $1 has an invalid or missing screenshot or its paths could not be saved; nothing copied" 1; return; }

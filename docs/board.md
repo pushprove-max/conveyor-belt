@@ -2186,6 +2186,12 @@ On wider screens it returns to the state it had before you opened **Plan**.
 
 **Plan** opens on **1. Brief & Plans**, which holds the new-plan composer and the saved plans list. With several projects and **Show** at all projects, click the project name in the heading to switch projects. When **Show** filters the Board to one project, a project menu appears above the draft and changes only Plan.
 To the right of **Start a Plan**, choose **New idea**, **Import spec** or **Load GitHub issue**.
+The page names the project's own issue tracker. For a Jira project, the choice is **Load Jira issue**, the page shows
+keys such as `ABC-12`, and links open Jira. If the tracker gives no issue list, the page shows the tracker's reason.
+A filing stays in the tracker where it started. If you change the tracker before the filing ends, it can stop. Set the
+tracker back to go on.
+For a project with **Local Markdown** issues, only an admin can load the issue list. Only an admin can see a plan that
+started from one of these issues, or a copy of it.
 When you see all projects, use the project menu beside these buttons to choose where to start the plan.
 If you have saved plans, click **Start a Plan** to fold or reopen the form.
 The highlighted card shows which plan the steps open.
@@ -2217,7 +2223,7 @@ From the command line, run `conveyor.sh plan move <id> --to <project> --rev <rev
 After the planner replies, click **Duplicate** on a card to add a copy to **Active**. Wait for any run, review or filing to
 finish first. In an open plan, click **More**, then **Duplicate**. Check the name and click **Duplicate** again.
 The suggested name ends in ` (Copy)`. The copy keeps the conversation, picks, mockups, screenshots, description,
-linked GitHub issue, planner and cap. It starts at $0. Drafts, reviews and issues filed from the plan stay with the original.
+linked issue, planner and cap. It starts at $0. Drafts, reviews and issues filed from the plan stay with the original.
 If the Board loses the reply from **Duplicate** on a card, it reads the plan list again and tells you to check **Saved plans** before duplicating again.
 If it loses the reply from the open-plan **Duplicate** dialog, it reads the plan list again and keeps **Duplicate** and the name field off. It also tells you to check **Saved plans** before duplicating again.
 
@@ -2229,8 +2235,8 @@ In **Trash**, click **Restore** to return the plan to its previous list.
 When **Trash** holds plans, a note reminds you that **Trash** does not auto-expire, and **Empty Trash** opens a confirmation dialog with the number of plans to delete permanently. Only admins can empty **Trash**.
 Saved-plan buttons (**Rename**, **Duplicate**, **Move to…**, **Archive**, **Unarchive**, **Delete**, **Restore**, **Delete forever**, **Empty Trash**, **Edit limit**, and **Save draft**) show a ring and their action word while the request runs. When a dialog closes or a row leaves on success, the result, **Undo** (for **Archive** and **Delete**), and any server reply stay in the toast. On failure, the dialog stays open with your entered values and shows the reason beside the button.
 
-Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue. **Discard draft** stays off while the brief, imported files, steering notes, issue choice and screenshots are empty.
-When you have text, imported files or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded GitHub issues intact.
+Starting a plan does not change the issue tracker. Confirm before you file issues or update an existing issue. **Discard draft** stays off while the brief, imported files, steering notes, issue choice and screenshots are empty.
+When you have text, imported files or screenshots in the draft, **Discard draft** asks you to confirm before clearing them. It keeps your **Planner** selection and loaded issues intact.
 If the read fails, click **Retry list**.
 If one automatic check times out or the host is busy, the Board marks the last list as stale.
 You can still change plans. If the next check also fails, you can only read plans or click **Stop** until a check succeeds.
@@ -2352,14 +2358,15 @@ Use the **Planner** menus to pick a CLI, then a model and an effort. The choices
 
 The open plan header stays left-aligned across **2. Decisions**, **3. Draft & Review** and **4. Preflight & File**. It shows the plan title, a project chip before the plan id, actions, **Plan spend** and **Edit limit**. When an open plan's project is removed from the host file, the plan stays open read-only and the project chip shows its folder's project name followed by `(not on this Board)`. It adds a planner chip only when the plan's recorded CLI, model or effort differs from the **Planner** menus. The spend shows the cost so far (including the running planner turn's cost when known) and the cap. Point to **Plan spend** to see when the cap stops new paid runs and how to raise it. Click **Edit limit** on an idle plan to change its cost limit. Use the dollar field or the **+$5**, **+$10** and **+$25** buttons, then click **Save limit**. Both **Edit limit** and **Raise limit & continue** stay disabled while a run, review or filing is active or when the Board is read-only.
 
-Choose **New idea** and write your **Brief**. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start planning →** stays off until you pick a project and write a brief (or pick a GitHub issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub issue**.
-Under **All projects**, choose a **Project** to see its saved plans and load its GitHub issues. Changing the project clears the selected issue and its notes.
+Choose **New idea** and write your **Brief**. When **Show** is set to **All projects** across multiple projects, choose a **Project** in the composer before you start a plan. The **Project** menu starts on **Choose a project**, and **Start planning →** stays off until you pick a project and write a brief (or pick an issue). When **Show** filters to one project, the composer has no **Project** menu and starts the plan in that project; **Start planning →** stays off until the plan brief has text. To start from an open issue, click **Load GitHub issue**.
+Under **All projects**, choose a **Project** to see its saved plans and load its issues. Changing the project clears the selected issue and its notes.
 When you switch projects in the heading or start a plan, **1. Brief & Plans** shows that project's saved plans.
 If you open **2. Decisions** before you choose a project, **Project** shows the open plan's project when you return.
 If you already chose a project, you keep that choice, the selected issue and your notes.
 If you delete the open plan, the list tells you how to restore it from **Trash**. If the notice names another project, choose that project before you open **Trash**.
 The list shows the open issue count and each open issue's number, labels and title. Search by number, title or label.
-**Refresh issues** reads the open issues from GitHub again.
+**Refresh issues** reads the open issues from the tracker again.
+When the project changes to another issue tracker, the page clears the selected issue and reads the new list. If an issue came from the list of another tracker, **Refine** starts no plan and asks you to pick the issue again.
 Pick an issue to read its formatted Markdown body in a scrollable box. **Load & refine issue →** changes to **Refine** with the issue number. Click **Clear** to remove the selection.
 Enter any changes in **Refinement notes**, then click **Refine #3341 →** (for issue 3341) to open **2. Decisions**.
 The plan brief or notes can have up to 20,000 characters including the source line.
@@ -2522,8 +2529,9 @@ The summary uses `Benefit:`, then the first prose line under `## Cause` or `## W
 In Plan Markdown, headings, blockquotes, strikethrough, task-list checkboxes and scrollable tables render as formatted text. `__` inside paths or filenames such as `__tests__` or `__init__.py` stays literal text, and inline code and fenced blocks render in upright monospace. Task summaries format bold, italic, strikethrough and inline code too.
 The start message disappears when the run ends. If the run fails, the Board shows the error.
 **Attached reference screenshots** appears only if you attached images. Click a screenshot to enlarge it.
-If the plan has a linked issue, click **Update GitHub issue**. Check the project and issue number, then click **Confirm action**
-to replace the issue body with the decisions and draft.
+If the plan has a linked issue, click **Update GitHub issue** (the button names your tracker and the issue). Check the project and issue, then click **Confirm action**
+to replace the issue body with the decisions and draft. The button is off when the linked issue is on GitHub but the project
+now uses another tracker. Point to it to read why.
 
 **Review with another model** stays disabled with a tooltip until a current draft exists and no run is active, unless
 the plan already has a review round. For a second opinion, click **Review with another model**. The review drawer
@@ -2573,7 +2581,7 @@ you decide on another finding.
 For one standalone issue, the Board shows **Issue 1**. Click **File 1 held issue**.
 For a batch, the first card shows **@1 · Parent**. The children start at **@2 · Child**. Point to a label to see how a `Depends on:` line refers to it when the batch uses those references.
 Click **File N held issues** for that batch.
-Beside the held filing button, at the end of the action row, the unfilled button **File and queue 1 issue** (or **File and queue N issues**, counting the parent) creates the GitHub issues and releases them so Conveyor builds them when a slot is free.
+Beside the held filing button, at the end of the action row, the unfilled button **File and queue 1 issue** (or **File and queue N issues**, counting the parent) creates the issues and releases them so Conveyor builds them when a slot is free.
 For a parent with children, the parent stays held as **Held as the parent** and each child with a live benefit is released as **Queued**.
 While filing runs, both buttons are disabled. If you do not have permission to release an issue, the queue button is disabled with the reason.
 A plan that is already filed shows no queue button; release its held issues from **Queue**.
@@ -2581,7 +2589,7 @@ Point to the filing button, the queue button, the revision chip or an issue badg
 Once released, the receipt line says **queued** and names any issue left held for no live benefit.
 Each issue card has one **Issue body (as filed)** disclosure that shows formatted Markdown.
 A second **Draft source Markdown (differs from filed body)** disclosure appears only when the saved draft differs from the filed body beyond whitespace and the `Plan:` footer.
-When a stopped filing journal shows an ambiguous issue body to check on GitHub, that body also renders as formatted Markdown.
+When a stopped filing journal shows an ambiguous issue body to check in the tracker, that body also renders as formatted Markdown.
 **Mockup controls** shows the **Mockup control map** when the plan has a mockup, UI issues or a mockup refusal. When a mockup has no interactive controls, it states that none were detected.
 
 Click **4. Preflight & File** or **Go to Preflight & File →** to move focus to **Issues**. Return to **3. Draft & Review** to read or revise the draft.
@@ -2600,9 +2608,9 @@ Check the project and the issue count before you confirm filing. To check the ba
 **File N held issues** keeps the issues on hold until you release them in Queue. **File and queue N issues** releases each eligible issue after filing.
 The bar shows the current issue and elapsed time, for example **Filing 2 of 3 · 0m 12s**.
 If you open the plan during filing, the timer starts when the Board first sees the run.
-When filing ends, check the **Filing receipt**. Links to the GitHub issues and **Open Queue →** replace the buttons.
+When filing ends, check the **Filing receipt**. Links to the issues and **Open Queue →** replace the buttons.
 If filing stops, check the receipts and click **Continue filing**.
-If an issue has no link and the Board asks you to check GitHub, look for it there first.
+If an issue has no link and the Board asks you to check the tracker, look for it there first.
 
 ## Control Tower views and controls
 

@@ -56,15 +56,20 @@
   }
   const filingIssueOk = (x, i) => obj(x) && x.at === i + 1 && ISSUE.includes(x.state) && typeof x.title === 'string'
     && (x.url === null || typeof x.url === 'string') && (x.number === null || Number.isInteger(x.number))
+    && (x.key === undefined || x.key === null || typeof x.key === 'string')
     && typeof x.ready === 'boolean' && (x.attached === null || typeof x.attached === 'boolean') && typeof x.ui === 'boolean' && typeof x.mockup === 'boolean';
   const filingQueueOk = (f) => (f.queue === undefined || typeof f.queue === 'boolean')
     && (f.queued === undefined || f.queued === null || typeof f.queued === 'string');
   const filingOk = (f, n) => obj(f) && JOURNAL.includes(f.state) && (f.reason === null || typeof f.reason === 'string')
     && typeof f.running === 'boolean' && filingQueueOk(f)
     && (f.digest === undefined || (typeof f.digest === 'string' && /^[a-f0-9]{64}$/.test(f.digest)))
-    && (f.repo === undefined || typeof f.repo === 'string')
+    && (f.repo === undefined || typeof f.repo === 'string') && (f.tracker === undefined || Boolean(window.DASH_TRACKER.knownType(f.tracker)))
     && Array.isArray(f.issues) && f.issues.length === n && f.issues.every(filingIssueOk)
     && f.issues.filter((j) => j.state === 'ambiguous').length <= 1;
+  // The words of the tracker (DASH_TRACKER.words) that a filing is in, or that the project's next one goes to. A journal
+  // with no tracker is a filing on GitHub.
+  const trackerOf = (repo, filing) => (filing ? window.DASH_TRACKER.wordsOf(filing.tracker || 'github', repo) : window.DASH_TRACKER.words(repo));
+  const keyOf = (j) => window.DASH_TRACKER.issueKeyOf(j.key, j.number);
   // The filing journal of plan record p for its batch of n issues: {state, reason, repo, digest, ended, issues by at}, null with none,
   // or error when it is of another shape. ended: its state is filing, but its command no longer runs.
   function filingOf(p, n) {
@@ -94,11 +99,10 @@
     if (typeof yes === 'string') return { need: yes === text ? 'yes' : 'changed', text };
     return { need: 'ask', text };
   }
-  const HELD_TIP = 'Filed on GitHub in held state so Conveyor does not start building until you release it in Queue.';
-  const HELD_FILE_TIP = 'Creates GitHub issues in held state so Conveyor does not start building until you release them in Queue.';
-  const QUEUE_FILE_TIP = 'Creates the GitHub issues and releases them, so Conveyor starts to build them when a slot is free.';
+  const heldFileTip = (w) => `Creates ${w.issues} in held state so Conveyor does not start building until you release them in Queue.`;
+  const queueFileTip = (w) => `Creates the ${w.issues} and releases them, so Conveyor starts to build them when a slot is free.`;
   const NO_RELEASE_WHY = 'You need permission to release an issue to file and queue.';
-  const DEP_TIP = 'Depends on lines replace @k with the GitHub issue number once @k is filed.';
+  const depTip = (w) => `Depends on lines replace @k with the ${w.issue} number once @k is filed.`;
   const DEP_REF = /^Depends on:.*[:,\s]@\d+\b/i;
   const hasDepRefs = (body) => typeof body === 'string' && window.PLAN_MD.unfencedLines(body).some((line) => DEP_REF.test(line));
   const batchHasDepRefs = (list) => list.length > 1 && list.some((x) => hasDepRefs(x.body));
@@ -108,10 +112,9 @@
     if (!multiHasDeps) return { text: `${x.pos} · ${x.role}`, title: '' };
     return { text: `${x.pos} · ${x.role}`, title: `Issue ${x.at} (${x.role}). Referenced as ${x.pos} in Depends on lines until filed.` };
   }
-  const CREATED_BADGE = {
-    ambiguous: { text: 'Created? Look on GitHub', tone: 'bad', title: 'GitHub did not return an issue link. Check GitHub before continuing.' },
-    unfiled: { text: 'Not created', tone: 'warn', title: 'Filing stopped before this GitHub issue was created.' },
-  };
+  const createdBadge = (state, w) => (state === 'ambiguous'
+    ? { text: `Created? Look ${w.look.trim()}`, tone: 'bad', title: `${w.name} did not return an issue ${w.ref}. Check ${w.name} before continuing.` }
+    : { text: 'Not created', tone: 'warn', title: `Filing stopped before this ${w.issue} was created.` });
   const VISIBLE_NOT_STATED_TIP = 'The issue has no section What customers or staff will see. Add the section, or write Nothing visible changes. in it.';
   const VISIBLE_BADGE = {
     nothing: { text: 'No visible change (as the issue says)', tone: null, title: 'The issue states Nothing visible changes. in its What customers or staff will see section.' },
@@ -136,14 +139,14 @@
   // Each state of issue x apart, a {text, tone, title} each: Created, Held (or Queued / Held as the parent after a
   // queued filing releases), Attachment, Visible change, Benefit and Mockup registration, from the journal's issue j
   // (none before a filing), yes (your yes to its wording), visibleRule (rules.visible, or null when unread) and
-  // opts ({filing, multi}). Only ready (the filing held it, its built label off) says an issue is held or queued.
+  // opts ({filing, multi, repo}). Only ready (the filing held it, its built label off) says an issue is held or queued.
   function issueBadgeCopy(x, j, yes, visibleRule, opts = {}) {
-    const filed = j?.state === 'filed';
+    const filed = j?.state === 'filed', w = trackerOf(opts.repo, opts.filing);
     const created = !j || j.state === 'pending'
-      ? { text: 'Not created yet', tone: null, title: 'No GitHub issue has been created for this task yet.' }
+      ? { text: 'Not created yet', tone: null, title: `No ${w.issue} has been created for this task yet.` }
       : filed
-        ? { text: `Created #${j.number}`, tone: 'ok', title: `Filed on GitHub as issue #${j.number}.` }
-        : CREATED_BADGE[j.state];
+        ? { text: `Created ${keyOf(j)}`, tone: 'ok', title: `Filed${w.on} as issue ${keyOf(j)}.` }
+        : createdBadge(j.state, w);
     const rel = releaseState(x, j, opts.filing, opts.multi);
     const held = rel === 'queued'
       ? { text: 'Queued', tone: 'ok', title: 'Released so Conveyor starts to build it when a slot is free.' }
@@ -153,9 +156,9 @@
           ? { text: 'Held', tone: 'warn', title: 'Left held because this issue states no live benefit. Release it in Queue when ready.' }
           : filed
             ? (j.ready
-              ? { text: 'Held', tone: 'ok', title: 'Held on GitHub so Conveyor waits until you release it in Queue.' }
+              ? { text: 'Held', tone: 'ok', title: `Held${w.on} so Conveyor waits until you release it in Queue.` }
               : { text: 'Hold not confirmed yet', tone: 'warn', title: 'Issue was filed, but Conveyor has not confirmed its held state yet.' })
-            : { text: 'Held once created', tone: null, title: HELD_TIP };
+            : { text: 'Held once created', tone: null, title: `Filed${w.on} in held state so Conveyor does not start building until you release it in Queue.` };
     const v = visibleNeed(x, yes, visibleRule);
     const visible = VISIBLE_BADGE[v.need];
     const benefit = BENEFIT_BADGE[x.benefit];
@@ -167,12 +170,14 @@
         ? { text: 'Mockup registered', tone: 'ok', title: 'The plan mockup is registered on this filed issue.' }
         : filed
           ? { text: 'Mockup not registered yet', tone: 'warn', title: `Issue was filed, but ${mockName} is not registered on it yet. Continue filing to register it.` }
-          : { text: 'Mockup attached', tone: 'info', title: `Will register ${mockName} on GitHub when filed.` };
+          : { text: 'Mockup attached', tone: 'info', title: `Will register ${mockName}${w.on} when filed.` };
     const attached = j?.attached
-      ? { text: 'Attached to parent', tone: 'ok', title: 'Attached as a GitHub sub-issue of the parent issue.' }
-      : filed
-        ? { text: 'Not attached yet', tone: 'warn', title: 'Issue was filed, but it is not attached as a GitHub sub-issue of the parent issue yet. Continue filing to attach it.' }
-        : { text: 'Not attached yet', tone: null, title: 'Will attach as a GitHub sub-issue of the parent issue once filed.' };
+      ? { text: 'Attached to parent', tone: 'ok', title: `Attached as ${w.aSub} of the parent issue.` }
+      : j && j.attached === null
+        ? { text: 'No sub-issues', tone: null, title: `${w.name} has no sub-issues, so this issue is not attached to its parent.` }
+        : filed
+          ? { text: 'Not attached yet', tone: 'warn', title: `Issue was filed, but it is not attached as ${w.aSub} of the parent issue yet. Continue filing to attach it.` }
+          : { text: 'Not attached yet', tone: null, title: `Will attach as ${w.aSub} of the parent issue once filed.` };
     return { created, held, attached, visible, benefit, mockup, need: v.need, text: v.text };
   }
   // A disposition or new round can change the filing gate without advancing planRev.
@@ -190,12 +195,12 @@
   // not known (bug: it showed as a batch of 0 issues).
   const counted = (b, many, none) => (b.refused ? none : many(b.list.length));
   function continueGate(filing, answer, no, multi) {
-    const a = filing?.issues.find((j) => j.state === 'ambiguous');
+    const a = filing?.issues.find((j) => j.state === 'ambiguous'), { name } = trackerOf('', filing || {});
     if (answer?.resolution && (filing?.state !== 'stopped' || answer.journalSha !== filing.digest ||
-      a?.at !== answer.at)) return no('The filing changed. Check GitHub again.');
+      a?.at !== answer.at)) return no(`The filing changed. Check ${name} again.`);
     if (filing.state === 'done') return no('The batch is filed.');
     if (filing.state === 'filing' && !filing.ended) return no('A filing of the batch runs now.');
-    if (a && !answer?.resolution) return no(`The filing stopped: say what GitHub holds for ${issueRef(a.at, multi)} first, as below.`);
+    if (a && !answer?.resolution) return no(`The filing stopped: say what ${name} holds for ${issueRef(a.at, multi)} first, as below.`);
     const left = filing.issues.filter((j) => j.state !== 'filed').length;
     return { ok: true, why: '', label: 'Continue filing', count: `${left} of ${filing.issues.length} ${filing.issues.length === 1 ? 'issue' : 'issues'} left to file` };
   }
@@ -238,7 +243,7 @@
     if (!pre) {
       return { state: 'idle', passed: false, label: 'Run preflight', pill: 'Not checked', tone: 'info', summary: '',
         title: b.refused ? 'Run preflight to see why the batch validator refused this batch.'
-          : 'Check batch format, Benefit lines, mockup references, and dependencies without creating GitHub issues.' };
+          : 'Check batch format, Benefit lines, mockup references, and dependencies without creating issues.' };
     }
     if (!pre.ok) {
       return { state: 'failed', passed: false, label: 'Run preflight', pill: 'Preflight failed', tone: 'bad', summary: '',
@@ -247,7 +252,7 @@
     }
     return { state: 'passed', passed: true, label: '✓ Preflight passed', pill: 'Preflight passed', tone: 'ok',
       summary: preflightParts(b.list, yes),
-      title: 'Preflight checked batch format, Benefit lines, mockup references, and dependencies. No GitHub issues were created.' };
+      title: 'Preflight checked batch format, Benefit lines, mockup references, and dependencies. No issues were created.' };
   }
   // Whether File may be armed on plan p now, why not, and its button's words.
   function gate(p, st, answer, noRelease = false) {
@@ -275,22 +280,23 @@
   }
   // What to do after a filing that stopped or whose command ended, a line each; none for a journal that did neither.
   function recovery(p, filing, multi = batchOf(p).list.length > 1) {
+    const { name, look, ref } = trackerOf('', filing || {}), at = look.trim();
     if (filing && filing.ended) {
       return ['The filing command ended before the filing did.',
-        `Go on with the filing below, or run \`conveyor.sh plan file ${p.id}\`. If it was asking GitHub to create an issue when it ended, the filing stops and asks you to look for that issue on GitHub first.`];
+        `Go on with the filing below, or run \`conveyor.sh plan file ${p.id}\`. If it was asking ${name} to create an issue when it ended, the filing stops and asks you to look for that issue ${at} first.`];
     }
     if (!filing || filing.state !== 'stopped') return [];
     const a = filing.issues.find((j) => j.state === 'ambiguous'), out = [];
     if (filing.reason) out.push(`The filing stopped: ${filing.reason}`);
     if (a) {
-      out.push(`${issueRef(a.at, multi)}, "${a.title}", may be on GitHub: its create was asked and gave no link. Look for it on GitHub.`);
-      if (!filing.repo || !filing.digest) out.push(`If it is there, run \`conveyor.sh plan file ${p.id} --found <its link>\`. If it is not, run \`conveyor.sh plan file ${p.id} --not-filed\`.`);
+      out.push(`${issueRef(a.at, multi)}, "${a.title}", may be ${at}: its create was asked and gave no ${ref}. Look for it ${at}.`);
+      if (!filing.repo || !filing.digest) out.push(`If it is there, run \`conveyor.sh plan file ${p.id} --found <its ${ref}>\`. If it is not, run \`conveyor.sh plan file ${p.id} --not-filed\`.`);
     } else out.push(`Go on with the filing below, or run \`conveyor.sh plan file ${p.id}\`: it goes on from the first step not done.`);
     return out;
   }
   // A journal issue as one line of the receipt.
   function record(j, filing, x, multi) {
-    const said = { filed: `filed ${j.url || `#${j.number}`}`, ambiguous: 'ambiguous: may be on GitHub', unfiled: 'not filed', pending: 'pending' }[j.state];
+    const said = { filed: `filed ${j.url || keyOf(j)}`, ambiguous: `ambiguous: may be ${trackerOf('', filing).look.trim()}`, unfiled: 'not filed', pending: 'pending' }[j.state];
     const rel = releaseState(x, j, filing, multi);
     const heldWord = rel === 'queued' ? 'queued' : rel === 'parent' ? 'held as the parent'
       : rel === 'benefit-hold' ? 'held for no live benefit' : j.ready ? 'held' : 'hold not confirmed yet';
@@ -437,7 +443,7 @@
   }
   function issueEl(h, ctx, x, j, st, api, source, multi, multiDeps, visibleRule, filing) {
     const raw = source?.issues[x.at - 1];
-    const s = issueBadgeCopy(x, j, st.yes[x.at], visibleRule, { filing, multi }), card = h('article', `plan-file-issue af-card${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
+    const s = issueBadgeCopy(x, j, st.yes[x.at], visibleRule, { filing, multi, repo: api.repo }), card = h('article', `plan-file-issue af-card${x.role === 'Parent' ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
     card.dataset.at = String(x.at);
     const id = issueChipOf(x, multiDeps), idChip = ctx.chip(id.text, 'info');
     if (id.title) idChip.title = id.title;
@@ -445,7 +451,7 @@
     if (canEdit(api.plan, source)) top.append(editIssue(h, ctx, api, source, x.at));
     const states = h('div', 'plan-bar-row plan-file-states');
     ['created', 'held', 'attached', 'visible', 'benefit', 'mockup'].forEach((k) => {
-      if (k === 'attached' && (!j || j.attached === null)) return;
+      if (k === 'attached' && (!j || (j.attached === null && !(filing.tracker && x.role === 'Child')))) return;
       const c = ctx.chip('', s[k].tone);
       fill(ctx, c.lastChild, s[k].text);
       c.dataset.state = k; c.title = s[k].title;
@@ -454,7 +460,7 @@
     card.append(top, states);
     const fKey = window.PLAN_ACTIONS.fileFbKey(api.repo, api.plan.id);
     if (filing || window.ACT_FEEDBACK?.isActive?.(fKey)) {
-      const slot = window.ACT_FEEDBACK?.rowState?.(card, fKey, x.at, j?.state === 'filed' && j.number ? `#${j.number}` : '', filing?.repo || '', Boolean(filing?.state === 'filing'));
+      const slot = window.ACT_FEEDBACK?.rowState?.(card, fKey, x.at, j?.state === 'filed' && j.number ? keyOf(j) : '', filing?.tracker === 'local' ? api.repo : filing?.repo || '', Boolean(filing?.state === 'filing'));
       if (slot) top.append(slot);
     }
     if (!j && ['ask', 'changed', 'yes'].includes(s.need)) {
@@ -467,15 +473,15 @@
         api.busy || approved, () => api.approve(x.at, s.text)));
       card.append(v);
     }
-    card.append(disclosure(h, 'Issue body (as filed)', x.body, x.pos, multi && hasDepRefs(x.body) ? DEP_TIP : ''));
+    card.append(disclosure(h, 'Issue body (as filed)', x.body, x.pos, multi && hasDepRefs(x.body) ? depTip(trackerOf(api.repo, filing)) : ''));
     if (raw && bodyDiffers(x.body, raw.body)) {
-      card.append(disclosure(h, 'Draft source Markdown (differs from filed body)', raw.body, `source-${x.at}`, multi && hasDepRefs(raw.body) ? DEP_TIP : ''));
+      card.append(disclosure(h, 'Draft source Markdown (differs from filed body)', raw.body, `source-${x.at}`, multi && hasDepRefs(raw.body) ? depTip(trackerOf(api.repo, filing)) : ''));
     }
-    window.PLAN_ACTIONS.appendIssueLink(h, card, j);
+    window.PLAN_ACTIONS.appendIssueLink(h, card, j, ctx, filing, api.repo);
     return card;
   }
   const receiptEl = (h, ctx, api, filing, list, multi) => window.PLAN_FILE_RECEIPT.receiptEl(
-    h, ctx, api, filing, list, multi, { issueRef, mdBody, fill, NO_RELEASE_WHY, recovery, record, releaseState },
+    h, ctx, api, filing, list, multi, { issueRef, mdBody, fill, NO_RELEASE_WHY, recovery, record, releaseState, trackerOf },
   );
   // What a redraw of root must keep of the issues drawn in it: the preview's scroll and each open Markdown body, by
   // its issue's at, of the same plan. The function it gives puts both back on the new draw, once it is in the page.
@@ -706,17 +712,17 @@
     return g.why;
   }
   function fileBtnEl(h, api, g, filing, noRelease) {
-    const queueBlocked = Boolean(filing?.queue && !filing?.queued && noRelease);
+    const queueBlocked = Boolean(filing?.queue && !filing?.queued && noRelease), w = trackerOf(api.repo, filing);
     const continueTip = filing?.queue && !filing?.queued
       ? (filing.issues.length > 1
         ? 'Continue filing; the parent stays held and eligible children are released after filing.'
         : 'Continue filing; the issue is released after filing when live benefit is stated.')
-      : 'Continue filing the remaining held issues on GitHub.';
+      : `Continue filing the remaining held issues${w.on}.`;
     const btn = api.button(h, g.label, 'btn btn-ok', 'plan-file', api.busy || queueBlocked || !(g.ok || g.preflight), () => api.file(g.preflight));
     btn.dataset.focus = window.PLAN_ACTIONS.fileFbKey(api.repo, api.plan.id);
     btn.title = queueBlocked ? g.queueWhy
       : filing ? (g.why || continueTip)
-        : g.ok || g.preflight ? HELD_FILE_TIP : `${g.why} ${HELD_FILE_TIP}`;
+        : g.ok || g.preflight ? heldFileTip(w) : `${g.why} ${heldFileTip(w)}`;
     return btn;
   }
   function fileQueueBtnEl(h, api, g, filing, noRelease) {
@@ -731,9 +737,10 @@
       () => api.file(g.preflight, true),
     );
     btn.dataset.focus = `${window.PLAN_ACTIONS.fileFbKey(api.repo, api.plan.id)}-queue`;
-    btn.title = noRelease ? `${NO_RELEASE_WHY} ${QUEUE_FILE_TIP}`
-      : running ? (g.why || QUEUE_FILE_TIP)
-        : g.ok || g.preflight ? QUEUE_FILE_TIP : `${g.why} ${QUEUE_FILE_TIP}`;
+    const tip = queueFileTip(trackerOf(api.repo, filing));
+    btn.title = noRelease ? `${NO_RELEASE_WHY} ${tip}`
+      : running ? (g.why || tip)
+        : g.ok || g.preflight ? tip : `${g.why} ${tip}`;
     return btn;
   }
   const COPY_MS = 2000;
@@ -824,8 +831,10 @@
     if (reviewWhy) review.title = reviewWhy;
     actions.append(review, ...markdownActions(h, api, st, read));
     if (p.issueNum) {
-      const updateBtn = api.button(h, `Update GitHub issue #${p.issueNum}`, 'btn btn-primary', 'btn-update-issue',
-        api.busy || !list.length || !p.batchFresh, api.update);
+      const { key, w, moved } = window.DASH_TRACKER.planIssue(p, api.repo);
+      const updateBtn = api.button(h, `Update ${w.issue} ${key}`, 'btn btn-primary', 'btn-update-issue',
+        Boolean(api.busy || !list.length || !p.batchFresh || moved), api.update);
+      if (moved) updateBtn.title = moved;
       updateBtn.dataset.focus = `plan:${api.repo}:${p.id}:update-issue`;
       actions.append(updateBtn);
     }
@@ -887,7 +896,7 @@
     pre.id = 'plan-file-bar';
     pre.tabIndex = -1;
     const check = preflightBtn(h, api, ps, api.busy || !(list.length || refused) || Boolean(p.filing));
-    if (window.PLAN_ACTIONS.filingStatus(h, ctx, pre, st, ps, filing)) return pre;
+    if (window.PLAN_ACTIONS.filingStatus(h, ctx, pre, st, ps, filing, api.repo)) return pre;
     if (ps.issue && canEdit(p, source)) pre.append(editIssue(h, ctx, api, source, ps.issue, true));
     pre.append(check);
     const outdated = draft.primary && list.length > 0;
@@ -950,5 +959,5 @@
     section.append(box);
     return section;
   }
-  window.PLAN_FILE = { versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleRuleOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, settledRow, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, copyMarkdownState, markdownFilename, downloadMarkdown, el };
+  window.PLAN_FILE = { trackerOf, versionsOf, sourceOf, canEdit, batchOf, filingOf, visibleRuleOf, visibleNeed, issueBadgeCopy, stateOf, preKey, currentPreflight, preflightSummary, hasDepRefs, issueChipOf, gate, recovery, hold, decisionsHead, settledRow, controlRows, mockupOf, mapOf, bodyDiffers, taskSummaryOf, showControls, docState, readDoc, copyMarkdownState, markdownFilename, downloadMarkdown, el };
 })();

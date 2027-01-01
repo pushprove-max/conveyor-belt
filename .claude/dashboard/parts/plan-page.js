@@ -491,7 +491,7 @@
   };
   const sourceOf = (dr) => CT().PLAN_SOURCES.find(([k]) => k === dr.source) || CT().PLAN_SOURCES[0];  // the draft's source
   async function loadIssues(dr, repo) {
-    const request = { repo, loading: true };
+    const request = { repo, loading: true, tracker: window.DASH_TRACKER.typeOf(repo) };
     dr.issues = request;
     try {
       const data = await window.PLAN_STATE.get(`api/plans/issues?repo=${encodeURIComponent(repo)}`, async (res) => {
@@ -573,7 +573,10 @@
         ctx.focusInto(document.getElementById('plan-question'));
       },
       review: () => { dr.note = null; window.PLAN_ACTIONS.dropArm(dr); dr.reviewOpen = true; paint(); },
-      update: () => armOn('update-issue', plan, `Replace the body of GitHub issue ${repo}#${plan.issueNum} with the decisions and draft.`),
+      update: () => {
+        const { key, w } = window.DASH_TRACKER.planIssue(plan, repo);
+        armOn('update-issue', plan, `Replace the body of ${w.issue} ${key.startsWith('#') ? repo + key : key} with the decisions and draft.`);
+      },
       resolve: (body, label) => {
         const wantsQueue = Boolean(plan.filing?.queue && !plan.filing?.queued);
         if (wantsQueue && readOf(repo).noRelease) return;
@@ -785,6 +788,7 @@
     const plan = state.plan || null, selected = state.selected || null, current = scr === 'work' ? plan : null;
     return {
       repo: state.repo || '', repos: Array.isArray(state.repos) ? state.repos : [], hostRepos: Array.isArray(state.hostRepos) ? state.hostRepos : null, localPicker: Boolean(state.localPicker), theme: state.theme || '',
+      trackers: [state.repo, dr.targetRepo].map((x) => window.DASH_TRACKER.typeOf(x)), // the health data that names them can come after the first draw
       rules: rulesSnap(state.d, dr.reviewOpen), read: readSnap(r), scr, filing: dr.filingPending,
       draft: draftSnap(dr, current, current || selected),
       body: scr === 'work' ? workSnap(dr, plan, state.mockup ?? null, state.now ?? Date.now()) : listSnap(dr, r, selected),
@@ -812,6 +816,8 @@
     const r = readOf(repo);
     if (window.PLAN_ACTIONS.hostMissing(repo, view.hostRepos)) return { repo, d, r, problem: `${repo} is no longer on this host.` };
     if (repo !== view.repo) load(repo);
+    // A list read from the project's last tracker goes, with its pick: the same number is another issue in the new one.
+    if (window.DASH_TRACKER.switched(dr.issues, repo)) Object.assign(dr, { issues: null, record: '' });
     if (dr.source === 'issue' && !dr.issues) loadIssues(dr, repo);
     const why = !d && view.ctx.askRules(repo);
     const problem = d ? window.PLAN_START.startProblem(dr, repo, r, view) : why || `Reading rules for ${repo}…`;

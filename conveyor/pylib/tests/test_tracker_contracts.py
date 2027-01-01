@@ -21,6 +21,7 @@ from unittest import mock
 
 from pylib.forge.base import ForgeBase
 from pylib.tracker import auth, cli
+from pylib.tracker.azdo import AzdoTracker
 from pylib.tracker.base import (
     CAPABILITY_KEYS,
     TRACKER_TYPES,
@@ -81,6 +82,20 @@ class TrackerAndForgeContractsTests(unittest.TestCase):
             inst.attach_subissues(1, [2])
         with self.assertRaises(UnsupportedCapabilityError):
             inst.rate_limit()
+
+    def test_azure_devops_takes_one_tag_off_with_one_read(self):
+        # Bugs caught: a removal that read the relations, children and team members, that dropped the other tags, or that
+        # wrote over a tag saved after the read, as the write did not name the revision it rests on.
+        drv = AzdoTracker(org="acme", project="proj", env={"AZDO_PAT": "pat"})
+        item = {"id": 50, "rev": 7, "fields": {"System.Tags": "bug; Awaiting-Deploy; P1"}}
+        with mock.patch.object(drv, "_request_json", side_effect=[item, {}]) as request:
+            drv.remove_label("#50", "awaiting-deploy")
+        read, write = request.call_args_list
+        self.assertEqual(read.args[0], "GET")
+        self.assertTrue(read.args[1].endswith("&fields=System.Tags"), read.args[1])
+        self.assertEqual((write.args[0], write.kwargs["body"]),
+                         ("PATCH", [{"op": "test", "path": "/rev", "value": 7},
+                                    {"op": "add", "path": "/fields/System.Tags", "value": "bug; P1"}]))
 
     def test_forge_base_abstract_methods(self):
         # Bug caught: ForgeBase missing a required abstract forge operation.

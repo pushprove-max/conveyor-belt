@@ -958,7 +958,7 @@ jq ".[:${BASH_REMATCH[1]:-30}]" "F/issues"
             sysdir, brewbin = os.path.join(d, 'sys'), os.path.join(d, 'bin')
             os.makedirs(sysdir)
             os.makedirs(brewbin)
-            for tool in ('bash', 'cat', 'dirname', 'grep', 'head', 'mkdir', 'mktemp', 'printf', 'rm', 'seq', 'sleep', 'wc'):
+            for tool in ('bash', 'cat', 'dirname', 'find', 'grep', 'head', 'mkdir', 'mktemp', 'printf', 'rm', 'seq', 'sleep', 'wc'):
                 os.symlink(shutil.which(tool), os.path.join(sysdir, tool))
             dh.write(os.path.join(sysdir, 'uname'), '#!/bin/sh\necho Darwin\n', 0o755)
             dh.write(os.path.join(sysdir, 'gtimeout'), '#!/bin/sh\nexit 0\n', 0o755)

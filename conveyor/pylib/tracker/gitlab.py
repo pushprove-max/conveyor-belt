@@ -518,6 +518,16 @@ class GitLabTracker(TrackerBase):
             "detail": f"authenticated as {username} on {self.host}",
         }
 
+    def _read_project(self, project_path: str) -> dict[str, Any]:
+        _headers, project = self._api("GET", project_path)
+        if not isinstance(project, dict):
+            raise TrackerError("GitLab project API did not return a JSON object")
+        return project
+
+    def check_place(self) -> None:
+        """Raise TrackerError or ForgeError unless the project answers, with one read."""
+        self._read_project(self._project_path())
+
     def reach_check(self) -> dict[str, Any]:
         """Verify auth, nested-subgroup project access, visibility, and labels on self.host."""
         checks: list[dict[str, Any]] = []
@@ -538,9 +548,7 @@ class GitLabTracker(TrackerBase):
         try:
             project_path = self._project_path()
             resolved_repo = self._repo
-            _headers, project = self._api("GET", project_path)
-            if not isinstance(project, dict):
-                raise TrackerError("GitLab project API did not return a JSON object")
+            project = self._read_project(project_path)
             pwn = project.get("path_with_namespace")
             if isinstance(pwn, str) and pwn:
                 resolved_repo = validate_repo(pwn)
@@ -709,6 +717,7 @@ class GitLabTracker(TrackerBase):
         title: str | None = None,
         body: str | None = None,
         labels: list[str] | None = None,
+        remove_labels: list[str] | None = None,
     ) -> dict[str, Any]:
         """Edit an existing GitLab issue and return its normalized updated record."""
         num = parse_number(number, "issue number")
@@ -719,8 +728,10 @@ class GitLabTracker(TrackerBase):
             payload["description"] = body
         if labels is not None:
             payload["labels"] = ",".join(labels)
+        if remove_labels:
+            payload["remove_labels"] = ",".join(remove_labels)
         if not payload:
-            raise ValueError("edit_issue requires at least one of title, body, or labels")
+            raise ValueError("edit_issue requires at least one of title, body, labels, or remove_labels")
         try:
             _headers, data = self._api("PUT", f"{self._project_path()}/issues/{num}", body=payload)
         except ForgeError as err:
@@ -728,6 +739,10 @@ class GitLabTracker(TrackerBase):
         if not isinstance(data, dict):
             raise TrackerError("GitLab edit issue API did not return a JSON object")
         return self._normalize_issue(data)
+
+    def remove_label(self, number: int | str, label: str) -> None:
+        """Take one label off a GitLab issue, with one write and no read."""
+        self.edit_issue(number, remove_labels=[label])
 
     def comment_issue(self, number: int | str, body: str) -> dict[str, Any]:
         """Add a note to a GitLab issue and return its normalized comment record."""

@@ -554,7 +554,7 @@
       counts[status]++;
       if (status !== filter) continue;
       const title = window.PLAN_ACTIONS.titleOf(p);
-      if (![title, p.id, p.description, p.issueNum ? `#${p.issueNum}` : ''].some((v) => typeof v === 'string' && v.toLowerCase().includes(query))) continue;
+      if (![title, p.id, p.description, p.issueNum ? `#${p.issueNum}` : '', p.issueKey].some((v) => typeof v === 'string' && v.toLowerCase().includes(query))) continue;
       rows.push(planCard(p, title, opts));
     }
     rows.sort((a, b) => b.time - a.time || a.p.id.localeCompare(b.p.id));
@@ -604,7 +604,7 @@
     if (needProject && !project) return { disabled: true, reason: 'project', title: 'Choose a project before starting.' };
     if (d.source === 'spec') return planImportGate(d.imported || undefined);
     if (!issue && !planDraftState(d).hasBrief) return { disabled: true, reason: 'brief', title: 'Write a plan brief before starting.' };
-    if (issue && !selected) return { disabled: true, reason: 'issue', title: 'Pick a GitHub issue before starting.' };
+    if (issue && !selected) return { disabled: true, reason: 'issue', title: `Pick ${window.DASH_TRACKER.aIssue(project)} before starting.` };
     return { disabled: false, reason: '', title: '' };
   }
   function planShortTitle(title, max = 32) {
@@ -612,8 +612,8 @@
     const chars = Array.from(text);
     return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : text;
   }
-  // A GitHub issue adds its number before the brief. A new idea needs only the brief.
-  const PLAN_SOURCES = Object.freeze([['prompt', 'New idea', null], ['spec', 'Import spec', null], ['issue', 'GitHub issue', 'open issue']]);
+  // An issue adds its key before the brief. A new idea needs only the brief.
+  const PLAN_SOURCES = Object.freeze([['prompt', 'New idea', null], ['spec', 'Import spec', null], ['issue', 'Issue', 'open issue']]);
   // The model family of seat ({cli, model}), by the rule of the mockup's M539-549: by its model's name (claude, gpt,
   // gemini, and the OpenCode families of the mockup's model list: deepseek, qwen), else by its CLI's own models
   // (Claude's, Codex's); 'unknown' for any other.
@@ -634,7 +634,7 @@
   function planRecords(issues, query = '') {
     const q = query.trim().toLowerCase();
     return issues.filter((x) => Number.isSafeInteger(x?.number) && x.number > 0 && x.number < 1e10 &&
-      typeof x.title === 'string' && (`#${x.number} ${x.title}`.toLowerCase().includes(q) ||
+      typeof x.title === 'string' && (`${window.DASH_TRACKER.issueKeyOf(x.key, x.number)} ${x.title}`.toLowerCase().includes(q) ||
         (Array.isArray(x.labels) && x.labels.some((label) => typeof label?.name === 'string' && label.name.toLowerCase().includes(q)))));
   }
   // Plan's local choice lasts until the Board scope changes or the project leaves the host.
@@ -706,19 +706,21 @@
   function planStartText(d) {
     const src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
     const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
-    const message = src[2] && rec ? (brief ? `From ${src[1]} ${rec}:\n\n${brief}` : `Refine ${src[1]} ${rec}.`) : brief;
-    return { src, rec, brief, message, length: Array.from(message).length };
+    const kind = window.DASH_TRACKER.issuePhrase(d.targetRepo);
+    const message = src[2] && rec ? (brief ? `From ${kind} ${rec}:\n\n${brief}` : `Refine ${kind} ${rec}.`) : brief;
+    return { src, rec, kind, brief, message, length: Array.from(message).length };
   }
   // The body of POST api/plans (without repo) from the draft and planner role. The host sets the cap.
   // Refuse a blank idea, a missing source record, an overlong message or an invalid planner seat.
   function planStartBody(draft, role) {
-    const d = obj(draft) || {}, { src, rec, brief, message, length } = planStartText(d);
+    const d = obj(draft) || {}, { src, rec, kind, brief, message, length } = planStartText(d);
     if (!src[2] && !brief) return { error: 'Write a plan brief before you start a plan.' };
-    if (src[2] && !/^#[1-9]\d{0,9}$/.test(rec)) return { error: `Name the ${src[1]} before you start a plan.` };
+    if (src[2] && !/^(?:#|[A-Z][A-Z0-9_]*-)[1-9]\d{0,9}$/.test(rec)) return { error: `Name the ${kind} before you start a plan.` };
     const over = length - PLAN_MESSAGE_MAX;
     if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
     const got = planSeatSent(d.planner, role, 'Planner', 'start a plan');
-    if (!got.error && src[2]) got.seat.issue = Number(rec.slice(1));
+    // A key goes whole: its number alone names another issue once the project's tracker has another prefix.
+    if (!got.error && src[2]) got.seat.issue = rec.startsWith('#') ? Number(rec.slice(1)) : rec;
     return got.error ? got : { body: { ...got.seat, message } };
   }
   // The body of POST api/plans/<id>/draft (without repo) from plan, optional dr.reseat[plan.id], planner role and

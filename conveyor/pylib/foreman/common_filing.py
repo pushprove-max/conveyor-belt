@@ -30,6 +30,9 @@ GHWAIT = 60  # gh_write()'s own limit on gh (lib/issues.sh): a filing ask's limi
 GHWRITES = 2
 GHATTACH = 2
 LINK = re.compile(r"[^\s]*/issues/[0-9]+")
+# The line of an issue that a split or a plan filed: its link on GitHub (ref is its number), else `conveyor: filed
+# <key>[ <link>]` (heldissues(), commands/parts.sh).
+FILED = re.compile(r"(?:\S*/issues/(?P<gh>[0-9]+)|conveyor: filed (?P<key>(?:#|[A-Za-z][A-Za-z0-9_]*-)(?P<no>[0-9]+))(?: \S+)?)")
 
 
 def last_line(text):
@@ -191,12 +194,13 @@ def askfiling(repo, cmd, limit, parts, infile, plan=False, *, umbrella=False, ho
         print(out, flush=True)
     links = [x for x in out.split("\n") if LINK.fullmatch(x)] if out else []
     # Each issue it filed, ended well or not, is the Foreman's own: the watcher's wake of new held issues leaves it out.
-    common.filed_put(repo, [x.rsplit("/", 1)[1] for x in links])
+    filed = [m for x in out.split("\n") if (m := FILED.fullmatch(x))]
+    common.filed_put(repo, [m["gh"] or m["no"] for m in filed])
     if rc == 0:
         return 0
     how = {124: f"was stopped at its {lim}-second limit", 137: f"was stopped at its {lim}-second limit",
            255: "lost its connection to the host"}.get(rc, f"ended {rc}")
-    u = " ".join("#" + x.rsplit("/", 1)[1] for x in links)  # the issues a split or a plan filed, "#<n>" each
+    u = " ".join(m["key"] or "#" + m["gh"] for m in filed)  # the issues a split or a plan filed, "#<n>" or the key each
     if parts and plan:
         return _planfailed(repo, how, rc, u, umbrella)
     if parts:  # `parts --new`: the parts filed before it stopped stay; only the rest are owed

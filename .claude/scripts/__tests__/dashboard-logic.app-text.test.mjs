@@ -236,6 +236,13 @@ test('issueLabel, issueLink, and issueRef: support issueKey, custom issueUrl, an
   const gl = issueLink({ issue: 42, issueKey: 'ENG-42', issueUrl: 'https://gitlab.example.com/grp/proj/-/issues/42' });
   assert.deepEqual([gl.tag, gl.text, gl.href], ['a', 'ENG-42', 'https://gitlab.example.com/grp/proj/-/issues/42']);
 
+  // Bug it catches (#4725): an issue of a Jira Server on a port of its own had no link. No other address gets a link for it.
+  const jira = (at) => issueLink({ issue: 12, issueKey: 'ABC-12', issueUrl: `${at}/browse/ABC-12` });
+  assert.deepEqual([jira('https://jira.example.com:8443').tag, jira('https://jira.example.com:8443').href], ['a', 'https://jira.example.com:8443/browse/ABC-12']);
+  for (const bad of ['http://jira.example.com:8443', 'https://user:pw@jira.example.com', 'https://user@jira.example.com:8443', 'https://jira.example.com:', 'https://jira.example.com:x']) {
+    assert.equal(jira(bad).tag, 'span', bad);
+  }
+
   // Explicit issueUrl: null (local offline tracker) renders a span with no broken external link even when url is set.
   const local = issueLink({ issue: 42, issueKey: 'ENG-42', issueUrl: null, url: 'https://github.com/o/r/issues/42' });
   assert.deepEqual([local.tag, local.text, local.href], ['span', 'ENG-42', undefined]);

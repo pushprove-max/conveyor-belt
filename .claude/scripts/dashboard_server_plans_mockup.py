@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_server_plans.py: HTML and CSS allowlist rewriting for GET /plan/mockup, and the host's commands that
-# read a mockup's size limit and a live preview.
+# read a mockup, its size limit and a live preview.
 import html
 import html.parser
 import re
@@ -24,13 +24,34 @@ def plan_mockup_limit(conv, main):
         f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; ')
 
 
-def plan_preview_script(conv, main, plan, run, seq):
-    # plan list reads the descriptor once, only for the live mockup. Read the page once even across a rename.
+def plan_mockup_script(conv, main, plan, name, sha):
+    """The host's command for a mockup read: the file artifacts/mockup/<name> of the plan, only when it is a file and
+    no link, in a folder under the state folder's plans/, and at most MOCKUP_MAX bytes, the limit by which
+    `conveyor.sh mockup` stores an issue's mockup (a plan's mockup is not held to it as it is stored, so the Board
+    holds it to it here): read from main's shared conveyor/lib/mockup-max.json, as mockup-diff.mjs's limitOf() reads
+    it; missing or invalid JSON is refused. Exit 4 when there is no such mockup. The file is read once, to a temp file, and given only
+    when its sha256 (p_sha256(), as planmockups() in lib/planrun.sh names a version) is sha: the Mockup lab keys its
+    pins by that digest, so a version saved again under the same name is refused, never shown under the old pins."""
+    p, n = shlex.quote(plan), shlex.quote(name)
+    return plan_mockup_limit(conv, main) + (
+            f'f="$d/plans/"{p}"/artifacts/mockup/"{n}; '
+            'r=$(cd "$d/plans" 2>/dev/null && pwd -P) && a=$(cd "${f%/*}" 2>/dev/null && pwd -P) '
+            '&& [[ $a == "$r"/* ]] && [ -f "$f" ] && [ ! -L "$f" ] '
+            f'|| {{ echo "conveyor: plan "{p}" has no mockup "{n}" on this host" >&2; exit 4; }}; '
+            '[ "$(($(wc -c < "$f")))" -le "$max" ] || { echo "the mockup is over $max bytes" >&2; exit 1; }; '
+            't=$(mktemp) || exit 1; trap \'rm -f "$t"\' EXIT; head -c "$max" "$f" > "$t" && h=$(p_sha256 < "$t") || exit 1; '
+            f'[ "$h" = {shlex.quote(sha)} ] || {{ echo "conveyor: mockup "{n}" of plan "{p}" was saved again; '
+            'read the plan again to see it" >&2; exit 1; }; cat "$t"')
+
+
+def plan_preview_script(conv, main, plan, run, seq, admin):
+    # plan list reads the descriptor once, only for the live mockup, and for a member no plan that only an admin may
+    # read. Read the page once even across a rename.
     return plan_mockup_limit(conv, main) + (
         f'p="$d/plans/{plan}"; f="$p/runs/{run}.preview"; '
         'for a in "$d/plans" "$p" "$p/runs" "$f.json" "$f.html"; do [[ ! -L $a ]] || exit 4; done; '
         '[[ -f $f.json && -f $f.html ]] || exit 4; '
-        f'list=$({conv} plan list) || exit 1; '
+        f'list=$({conv} plan list{"" if admin else " --member"}) || exit 1; '
         f"""v=$(jq -ce '[.[] | select(.id == "{plan}") | .live | select(.kind == "mockup" and .alive == true
             and .run == {run}) | .preview] | select(length == 1) | .[0] // empty' <<<"$list") || exit 4; """
         f"""jq -e '.seq == {seq} and .bytes > 0 and .bytes <= '"$max" <<<"$v" >/dev/null || exit 1; """

@@ -8,13 +8,22 @@ Backs `conveyor/lib/tracker.sh` (`tracker_call`, `tracker_caps`, `tracker_auth_o
 from __future__ import annotations
 
 import json
+import os
 import sys
 from typing import Any
 
 from ..forge.base import ForgeError
-from . import cli, get_forge, get_tracker, shares_issue_repo
+from . import (
+    bound_tracker,
+    cli,
+    get_forge,
+    issue_target,
+    plan_issues,
+    resolve_tracker_config,
+    shares_issue_repo,
+)
 from .auth import AuthError
-from .base import TrackerError, UnsupportedCapabilityError
+from .base import TrackerBase, TrackerError, UnsupportedCapabilityError
 
 _USAGE = (
     "usage: python3 -S -c \"$PYMOD\" pylib.tracker <cmd> [args...]\n"
@@ -44,6 +53,8 @@ _TRACKER_OPS = frozenset({
     "edit_history",
     "attach_subissues",
     "rate_limit",
+    "stored_bodies",
+    "remove_label",
 })
 _FORGE_OPS = frozenset({
     "repo_slug",
@@ -86,10 +97,14 @@ def _parse_call_kwargs(rest: list[str]) -> dict[str, Any]:
     return data
 
 
+def _tracker() -> TrackerBase:
+    return bound_tracker(os.environ.get("TRACKERTARGET", ""))
+
+
 def _cmd_caps(args: list[str]) -> int:
     if args:
         return cli.main(["capabilities", *args])
-    driver = get_tracker()
+    driver = _tracker()
     _write_json(driver.capabilities())
     return 0
 
@@ -97,7 +112,7 @@ def _cmd_caps(args: list[str]) -> int:
 def _cmd_auth_ok(args: list[str]) -> int:
     if args:
         raise _UsageError("auth-ok takes no arguments")
-    status = get_tracker().auth_status()
+    status = _tracker().auth_status()
     _write_json(status)
     return 0 if status.get("ok") else 1
 
@@ -105,7 +120,7 @@ def _cmd_auth_ok(args: list[str]) -> int:
 def _cmd_reach(args: list[str]) -> int:
     if args:
         raise _UsageError("reach takes no arguments")
-    result = get_tracker().reach_check()
+    result = _tracker().reach_check()
     _write_json(result)
     return 0 if result.get("ok") else 1
 
@@ -128,7 +143,7 @@ def _cmd_openissues(args: list[str]) -> int:
             idx += 2
         else:
             raise _UsageError(f"unknown openissues option {flag!r}")
-    driver = get_tracker()
+    driver = _tracker()
     if fields is not None:
         from .github import GitHubTracker
 
@@ -148,6 +163,12 @@ def _cmd_call(args: list[str]) -> int:
     kwargs = _parse_call_kwargs(rest)
     if op == "shares_issue_repo":
         result = shares_issue_repo()
+    elif op == "issue_target":
+        result = issue_target(**kwargs)
+    elif op == "plan_issues":
+        result = plan_issues(**kwargs)
+    elif op == "tracker_type":
+        result = resolve_tracker_config()["type"]
     elif op.startswith("forge."):
         name = op[len("forge."):]
         if name not in _FORGE_OPS:
@@ -159,7 +180,7 @@ def _cmd_call(args: list[str]) -> int:
     else:
         if op not in _TRACKER_OPS:
             raise _UsageError(f"unknown tracker op {op!r}")
-        driver = get_tracker()
+        driver = _tracker()
         result = getattr(driver, op)(**kwargs)
     _write_json(result)
     return 0

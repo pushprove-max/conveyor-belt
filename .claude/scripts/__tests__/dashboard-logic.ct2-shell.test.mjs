@@ -6,8 +6,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { trackerWords } from './dashboard-logic.tracker.mjs';
 
-const ctx = { window: {}, URL };  // the Benchmarks and Code Audits registries come from panels/index.js, loaded before it
+const ctx = { window: { DASH_TRACKER: trackerWords([{ repo: 'sample', trackerType: 'github' }, { repo: 'lin', trackerType: 'linear' }]) }, URL };  // the Benchmarks and Code Audits registries come from panels/index.js, loaded before it
 vm.runInNewContext(readFileSync(new URL('../../dashboard/panels/index.js', import.meta.url), 'utf8'), ctx);
 ctx.window.DASH_BENCH_PAGES = [];
 for (const file of ['ct-shell-heals.js', 'ct-shell-figures.js', 'ct-shell-rules.js']) {
@@ -232,9 +233,15 @@ test('planArmedLive and planStartBody: a start is bound to the newest plan; a so
   assert.equal(CT.planArmedLive(armed, []), armed);
   assert.equal(CT.planArmedLive(armed, [PLAN]), null, 'a plan made since ends it');
   const planner = CT.planSeatMove(ROLE, CT.planSeatOf(ROLE), { cli: 'opencode' });
-  assert.match(CT.planStartBody({ source: 'issue', record: ' ', brief: 'x', planner }, ROLE).error, /Name the GitHub issue/);
-  assert.deepEqual(plain(CT.planStartBody({ source: 'issue', record: '#12', brief: 'x', planner }, ROLE).body),
+  assert.match(CT.planStartBody({ source: 'issue', record: ' ', brief: 'x', planner, targetRepo: 'sample' }, ROLE).error, /Name the GitHub issue/);
+  assert.deepEqual(plain(CT.planStartBody({ source: 'issue', record: '#12', brief: 'x', planner, targetRepo: 'sample' }, ROLE).body),
     { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'medium', issue: 12, message: 'From GitHub issue #12:\n\nx' });
+  // Bug they catch (#4725): a key of another tracker was refused or sent as its number alone, which names another issue
+  // once the project's prefix changes, or the planner was told of a GitHub issue.
+  assert.deepEqual(plain(CT.planStartBody({ source: 'issue', record: 'ENG-12', brief: '', planner, targetRepo: 'lin' }, ROLE).body),
+    { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'medium', issue: 'ENG-12', message: 'Refine Linear issue ENG-12.' });
+  assert.equal(CT.planStartGate({ source: 'issue' }, { project: 'lin' }).title, 'Pick a Linear issue before starting.');
+  assert.deepEqual(plain(CT.planRecords([{ number: 12, key: 'ENG-12', title: 'Queue' }, { number: 13, key: 'ENG-13', title: 'Belt' }], 'eng-12')).map((x) => x.key), ['ENG-12']);
   // A cached custom model must not start a paid plan after it leaves the host roster.
   assert.match(CT.planStartBody({ brief: 'x', planner: { ...planner, model: 'prov/gone', other: true } }, ROLE).error, /listed model/);
 });

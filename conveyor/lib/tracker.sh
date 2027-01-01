@@ -22,9 +22,9 @@ _tracker_py() {
   fi
   command -v python3 >/dev/null 2>&1 || { echo "conveyor: python3 is required for tracker" >&2; return 1; }
   if [ -n "${TRACKER_TIMEOUT:-}" ]; then
-    PYTHONPATH="$root" timeout "$TRACKER_TIMEOUT" python3 -S -c "$PYMOD" pylib.tracker "$@"
+    TRACKERTARGET=${TRACKERTARGET:-} PYTHONPATH="$root" timeout "$TRACKER_TIMEOUT" python3 -S -c "$PYMOD" pylib.tracker "$@"
   else
-    PYTHONPATH="$root" python3 -S -c "$PYMOD" pylib.tracker "$@"
+    TRACKERTARGET=${TRACKERTARGET:-} PYTHONPATH="$root" python3 -S -c "$PYMOD" pylib.tracker "$@"
   fi
 }
 
@@ -169,13 +169,117 @@ closetrailer() { # <issue_num> [<issue_key>] [<keyword>]
   fi
 }
 
-# Print the active tracker's configured type (default "github").
+# Print the active tracker's configured type (default "github"), or the type of TRACKERTARGET when that is set.
+# TRACKERTARGET binds all the steps of one piece of work (a filing, an issue's update) to one place: "github", or a target
+# as tracker_target() prints it. The pack is read again at each step, so a tracker saved in between would get the steps
+# that are left: bound_tracker() (pylib/tracker/__init__.py) refuses each call once the project names another place.
 _tracker_type() {
   local t=''
+  [ -z "${TRACKERTARGET:-}" ] || { printf '%s\n' "${TRACKERTARGET%%:*}"; return; }
   if declare -F packget >/dev/null 2>&1; then
     packget tracker.type t 2>/dev/null || t=''
   fi
   printf '%s\n' "${t:-github}"
+}
+
+# The name a user knows a tracker type by, as the Board shows it (PROVIDERS, .claude/dashboard/parts/rules-tracker-pack.js).
+tracker_name() { # [<type>]
+  local t=${1:-}
+  [ -n "$t" ] || t=$(_tracker_type)
+  case $t in
+    github) echo GitHub ;; gitlab) echo GitLab ;; azure-devops) echo 'Azure DevOps' ;;
+    linear) echo Linear ;; jira) echo Jira ;; local) echo 'Local Markdown' ;;
+    *) printf '%s\n' "$t" ;;
+  esac
+}
+
+# A command's answer, or on stderr "<tracker> gave no <what>: <its reason>" and exit 1. type names the tracker, "" for
+# the active one. For a tracker that is not GitHub: gh prints its own reason.
+tracker_ask() { # <type> <what> <command...>
+  local n what=$2 out err rc=0
+  n=$(tracker_name "$1") && err=$(mktemp) || return 1
+  shift 2
+  out=$("$@" 2> "$err") || rc=$?
+  if [ "$rc" = 0 ]; then rm -f "$err"; printf '%s\n' "$out"; return 0; fi
+  out=$(sed -e 's/^conveyor: tracker: //' -e 's/^conveyor: //' "$err" | tr '\n' ' '); rm -f "$err"
+  [ "$rc" != 124 ] || out="it did not answer in time. $out"
+  out=${out:0:500}; out=${out% }
+  echo "$n gave no $what: ${out:-it gave no reason (exit $rc)}" >&2
+  return 1
+}
+
+# The open issues of the project that the shell stands in, a JSON list for the Plan page (GET /api/plans/issues). The
+# Board runs it with no engine loaded, so the tracker's own reader of the pack gives the type: a pack with an invalid
+# tracker is refused, never read as GitHub. The PATH of an ssh shell can lack python3, which that reader needs. There jq
+# tells a project of GitHub, which needs gh alone, and any other pack stops with what is missing. It reads only a pack
+# file that the tracker's reader takes: no link, no second hard link, and at most 1 MiB (PACK_MAX).
+# ghissues() is in lib/splithelpers.sh.
+# With --no-local (a reader who is no admin) the issues of a Local Markdown project are refused, exit 77. The list is
+# asked for the type that was checked, so a tracker saved in between gives no row (plan_issues(), pylib/tracker/__init__.py).
+tracker_planissues() { # [--no-local]
+  local t pack=.conveyor/project.json
+  if ! command -v python3 > /dev/null 2>&1 && [ ! -L .conveyor ] && { { [ ! -e "$pack" ] && [ ! -L "$pack" ]; } \
+      || { [ -n "$(find "$pack" -type f -links 1 -size -2049)" ] \
+        && jq -se 'length == 1 and (.[0] | type == "object" and ((has("tracker") | not) or (.tracker | type == "object" and ((has("type") | not) or .type == "github"))))' "$pack" > /dev/null 2>&1; }; }; then
+    t=github
+  else
+    t=$(tracker_call tracker_type) && t=$(jq -er strings <<<"$t") || return 1
+  fi
+  [ "$t" != github ] || { ghissues open number,title,labels,body; return; }
+  if [ "$t" = local ] && [ "${1-}" = --no-local ]; then echo "Only an admin can read the Local Markdown issues of a project." >&2; return 77; fi
+  TRACKER_TIMEOUT=${TRACKER_TIMEOUT:-12} tracker_ask "$t" 'issue list' tracker_planrows "$t"
+}
+# Each row's from says where it was read (issuefrom, TRACKERROW): plan start takes it back as --from.
+tracker_planrows() { # <type>
+  local rows
+  rows=$(tracker_call plan_issues "{\"type\": \"$1\"}") || return
+  jq -ce "$TRACKERROW"'.from as $t | .issues | if type == "array" and all(.[]; (.number | type) == "number" and (.key | type) == "string") then map({number, key, url, title, labels, body, from: issuefrom($t)})
+    else error("the list has an issue with no number or key") end' <<<"$rows"
+}
+
+# jq: row, a normalized issue as the plan commands keep it, its createdAt in the UTC form that fromdateiso8601 reads (some
+# trackers give fractions of a second or an offset), or null. issuefrom: where the issue is, its link with no title at its
+# end (Linear writes one, which a rename changes), or $t (the from of plan_issues()) when it has no link.
+TRACKERROW='def issuefrom($t): if (.url | type) == "string" then .url | sub("(?<k>/issue/[^/]+)/[^/]*$"; "\(.k)") else $t end;
+  def utc: capture("^(?<d>[0-9-]{10}T[0-9:]{8})(\\.[0-9]+)?(Z|(?<s>[+-])(?<h>[0-9]{2}):?(?<m>[0-9]{2}))$")
+    | ((.d + "Z" | fromdateiso8601) - (if .s then ((.h | tonumber) * 3600 + (.m | tonumber) * 60) * (if .s == "-" then -1 else 1 end) else 0 end)) | todate;
+  def row: select((.number | type) == "number" and (.key | type) == "string" and (.title | type) == "string" and (.body | type) == "string")
+    | {number, key, url, title, body, createdAt: ((.createdAt | strings | (utc // null)) // null)};'
+# One issue of a tracker that is not GitHub, as row (TRACKERROW).
+tracker_issuerow() { # <number or key>
+  local v
+  v=$(tracker_call get_issue "$(jq -cn --arg n "$1" '{number: $n}')") || return
+  jq -ce "$TRACKERROW"'row' <<<"$v" || { echo "its answer for $1 has no number, key, title or body" >&2; return 1; }
+}
+
+# The place that holds the project's issues (issue_target(), pylib/tracker/__init__.py), "" for GitHub, whose
+# repository the callers read and keep in their own way. With check, only once the tracker answers for that place.
+tracker_target() { # [check]
+  local t
+  [ "$(_tracker_type)" != github ] || return 0
+  t=$(TRACKER_TIMEOUT=30 tracker_ask '' 'place for its issues' tracker_call issue_target "{\"check\": $([ "${1-}" = check ] && echo true || echo false)}") \
+    && jq -er 'strings' <<<"$t"
+}
+# The part of a target that an issue's key is read in: a Linear or Azure DevOps target ends in #<the Linear project or
+# the area path that new issues go to, or nothing>, and an issue keeps its key when it moves to another one.
+tracker_holder() { # <target>
+  case $1 in linear:* | azure-devops:*) printf '%s\n' "${1%%#*}" ;; *) printf '%s\n' "$1" ;; esac
+}
+# Exit 0 when the project keeps its issues where <target> says, else 2 with why: a write for an issue of one tracker
+# never goes to another one. A filing keeps the whole target, an issue its holder.
+tracker_same() { # <target or holder, "" for GitHub> <what is kept there>
+  local now was=${1:-github:its repository}
+  now=$(tracker_target) || return 1
+  [ "$1" != "$now" ] && [ "$1" != "$(tracker_holder "$now")" ] || return 0
+  now=${now:-github:its repository}
+  echo "conveyor: $2 in $(tracker_name "${was%%:*}") (${was#*:}), but the project now keeps its issues in $(tracker_name "${now%%:*}") (${now#*:}); nothing changed. Set the project's issue tracker back to go on" >&2
+  return 2
+}
+
+# Take one label off an issue. A tracker that is not GitHub gets the issue's key, by which Linear finds it in one read.
+tracker_unlabel() { # <number> <label> <key>
+  if [ "$(_tracker_type)" = github ]; then gh_write issue edit "$1" --remove-label "$2"; return; fi
+  jq -cn --arg k "$3" --arg l "$2" '{number: $k, label: $l}' | tracker_ask '' "removal of the label $2" tracker_write remove_label -
 }
 
 # Print "false" when the active tracker explicitly reports capability <key> as false, else "true".
@@ -187,14 +291,41 @@ _tracker_cap() { # <capability key>
 }
 
 # Print "private" only when tracker_reach succeeds and reports private/internal visibility; fail closed to "public".
+# Read afresh at each call, but in a filing, which has its one answer in TRACKERVIS (tracker_visonce()).
 _tracker_vis() {
   local r v
+  if [ -n "${TRACKERVIS:-}" ] && [ "${TRACKERVIS#* }" = "$(_tracker_place)" ]; then printf '%s\n' "${TRACKERVIS%% *}"; return 0; fi
   r=$(tracker_reach 2>/dev/null) || { echo public; return 0; }
   v=$(jq -r '.visibility | strings | ascii_downcase' <<<"$r" 2>/dev/null) || v=''
   case $v in
     private | internal) echo private ;;
     *) echo public ;;
   esac
+}
+# Bind the work that follows to the place where the project keeps its issues now: sets TRACKERTARGET (_tracker_type()),
+# which the caller has as a local variable. Exit 1 with why when that place cannot be read.
+tracker_bind() {
+  local t
+  t=$(_tracker_type)
+  if [ "$t" != github ]; then t=$(tracker_target) || return 1; fi
+  TRACKERTARGET=$t
+}
+# The place that a visibility is of. Each Linear workspace is private, and its name takes a read.
+_tracker_place() {
+  if [ "$(_tracker_type)" = linear ]; then echo linear
+  elif [ -n "${TRACKERTARGET:-}" ]; then printf '%s\n' "$TRACKERTARGET"
+  else tracker_target 2>/dev/null; fi
+}
+# Read the visibility once, now, for all the writes of one filing: TRACKERVIS is "<private | public> <place>", "" for
+# GitHub, whose privmode() keeps its own. tracker_reach takes up to five reads, and a filing makes some writes for each
+# issue. A failed read is public. Keep it in a local variable, never in a file: the next filing must see a project that
+# was made public since. Nor in the environment: conveyor.sh drops one that it was started with.
+tracker_visonce() {
+  local v place
+  TRACKERVIS=''
+  [ "$(_tracker_type)" != github ] || return 0
+  if place=$(_tracker_place); then v=$(_tracker_vis); else place='' v=public; fi
+  TRACKERVIS="$v $place"
 }
 
 # Print "private" only when forge.repo_visibility succeeds and reports "private" or "internal" (and privmode() agrees

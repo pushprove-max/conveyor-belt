@@ -342,7 +342,7 @@
       run: () => api.turn(firstMessage(st.steer), 'Surface open decisions'),
     }), choice(h, api, {
       title: 'Skip to Draft & issues', opens: 'Opens 3. Draft & Review', label: 'Draft plan & issues →', id: 'plan-spec-draft', cls: 'btn-ok', kind: 'draft',
-      text: 'If the spec settles every choice, draft the plan and its GitHub issues now.',
+      text: `If the spec settles every choice, draft the plan and its ${window.DASH_TRACKER.words(api.repo).issues} now.`,
       off: window.PLAN_REVIEW.draftAction(plan, api.busy, 0, plan.filing).why,
       run: () => api.document(true, st.steer.trim()),
     }));

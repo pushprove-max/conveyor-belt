@@ -2,7 +2,7 @@
 // Saved plan tools, confirmation dialog and live run status.
 (() => {
   'use strict';
-  const CT = () => window.CT_SHELL;
+  const CT = () => window.CT_SHELL, DT = () => window.DASH_TRACKER;
   // The settled spend of plan plus live in-flight planner spend (CT_SHELL.planSpendAmount, shared with Saved Plan cards).
   const spendAmount = (plan) => CT().planSpendAmount(plan);
   // The plan spend of the plan in view (the mockup's M1562), from its plan list record's spent (with live in-flight
@@ -134,7 +134,7 @@
     }
     row.append(h('span', 'chip chip-quiet plan-id-chip', plan.id));
     if (window.PLAN_SPEC.seeded(plan)) row.append(h('span', 'board-from', `rev ${plan.planRev}`), ctx.chip('Spec imported', 'info'));
-    if (plan.issueNum) row.append(h('span', 'issue-pill', `Refining #${plan.issueNum}`));
+    if (plan.issueNum) row.append(h('span', 'issue-pill', `Refining ${DT().issueKeyOf(plan.issueKey, plan.issueNum)}`));
     const recorded = api.seatWords(plan);
     if (recorded && !CT().planSameSeat(plan, seat)) {
       const seatChip = ctx.chip(recorded, 'info');
@@ -175,7 +175,7 @@
           ? 'The parent stays held; eligible children are released after filing.'
           : 'Released after filing when live benefit is stated.')
         : 'All stay held.';
-      detail.append(fill('div', 'why-block', `Project ${repo} · ${file.count}. ${after} This writes to GitHub.`));
+      detail.append(fill('div', 'why-block', `Project ${repo} · ${file.count}. ${after} This writes to ${window.PLAN_FILE.trackerOf(repo, plan?.filing).name}.`));
     }
     else if (a.act !== 'update-issue') {
       const seat = a.reseat || plan;
@@ -200,7 +200,8 @@
   function confirmation(h, ctx, repo, plan, dr, api) {
     const a = dr.armed;
     const file = a.act === 'file' && window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id), a.body);
-    const titles = { draft: a.title || 'Draft issues', file: a.body?.queue === true && !plan?.filing ? file?.queueLabel : file?.label, 'update-issue': 'Update GitHub issue',
+    const titles = { draft: a.title || 'Draft issues', file: a.body?.queue === true && !plan?.filing ? file?.queueLabel : file?.label,
+      'update-issue': a.act === 'update-issue' && `Update ${DT().planIssue(plan, repo).w.issue}`,
       start: 'Start plan', resume: 'Planner', step: a.title || (a.choices ? 'Send choices' : 'More options') };
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
     dialog.setAttribute('aria-labelledby', 'plan-confirm-title');
@@ -217,8 +218,11 @@
     return dialog;
   }
   const issueNumber = (url) => /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/issues\/([1-9]\d*)$/.exec(url)?.[1];
-  function appendIssueLink(h, row, j) {
-    if (j?.state === 'filed' && j.ready && issueNumber(j.url) === String(j.number)) {
+  // The link of a filed issue of filing. The Board opens the issue itself, by the project's name repo, for a Local Markdown
+  // filing alone: a project that moved to Local Markdown since has another issue of the same number.
+  function appendIssueLink(h, row, j, ctx, filing, repo) {
+    if (j?.state === 'filed' && j.ready && j.key) row.append(ctx.issueLink({ issue: j.number, issueKey: j.key, issueUrl: j.url, repo: filing.tracker === 'local' ? repo : undefined }));
+    else if (j?.state === 'filed' && j.ready && issueNumber(j.url) === String(j.number)) {
       const link = h('a', 'btn btn-quiet', `View #${j.number}`);
       link.href = j.url;
       link.target = '_blank';
@@ -226,7 +230,7 @@
       row.append(link);
     }
   }
-  function filingStatus(h, ctx, row, st, ps, filing) {
+  function filingStatus(h, ctx, row, st, ps, filing, repo) {
     row.append(ctx.chip(ps.pill, ps.tone));
     if (ps.state === 'filing') {
       // The journal has no start time. Count from dispatch or the first live read.
@@ -237,7 +241,7 @@
       row.append(' · ', time);
     } else delete st.filingStarted;
     if (ps.state !== 'filed') return false;
-    for (const j of filing.issues) appendIssueLink(h, row, j);
+    for (const j of filing.issues) appendIssueLink(h, row, j, ctx, filing, repo);
     const queue = h('a', 'btn', 'Open Queue →');
     queue.href = CT().addressOf(window.location.href, 'queue', 'board');
     row.append(queue);
@@ -467,17 +471,18 @@
       const cur = Array.isArray(list) ? list.find((x) => x && x.id === plan.id) : null;
       const src = cur ? pf.filingOf(cur, b.list.length).filing : (Array.isArray(list) ? null : f.filing);
       const j = src?.issues?.[Number(k) - 1];
-      return j?.state === 'filed' && j.number ? { state: 'filed', ref: `#${j.number}`, url: j.url || '' } : null;
+      return j?.state === 'filed' && j.number ? { state: 'filed', ref: DT().issueKeyOf(j.key, j.number), url: j.url || '' } : null;
     };
     return { items, hasRows: true, readItem, list: b.list, filing: f.filing, error: '' };
   }
   function fileOutcomes(filing) {
     const outcomes = {};
     if (!filing || !Array.isArray(filing.issues)) return outcomes;
+    const w = window.PLAN_FILE.trackerOf('', filing);
     for (const j of filing.issues) {
       const k = String(j.at);
-      if (j.state === 'filed') outcomes[k] = { state: 'filed', ref: j.number ? `#${j.number}` : '', url: j.url || '' };
-      else if (j.state === 'ambiguous') outcomes[k] = { state: 'not-filed', reason: 'GitHub did not return an issue link. Check GitHub before continuing.' };
+      if (j.state === 'filed') outcomes[k] = { state: 'filed', ref: j.number ? DT().issueKeyOf(j.key, j.number) : '', url: j.url || '' };
+      else if (j.state === 'ambiguous') outcomes[k] = { state: 'not-filed', reason: `${w.name} did not return an issue ${w.ref}. Check ${w.name} before continuing.` };
       else if (j.state === 'unfiled') outcomes[k] = { state: 'not-filed', reason: filing.reason || 'Not created.' };
       else outcomes[k] = { state: 'not-sent' };
     }
@@ -489,7 +494,7 @@
     for (const j of filing?.issues || []) {
       if (j.state === 'filed') {
         filedCount += 1;
-        if (j.number) refs[String(j.at)] = { ref: `#${j.number}`, url: j.url || '' };
+        if (j.number) refs[String(j.at)] = { ref: DT().issueKeyOf(j.key, j.number), url: j.url || '' };
       } else if (currentKey === null) currentKey = String(j.at);
     }
     return { refs, filedCount, currentKey };
@@ -721,7 +726,7 @@
       button(h, 'Discard draft', 'btn btn-final', 'plan-discard-confirm', false, runDiscard));
     head.append(heading, button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close));
     dialog.append(head, h('div', 'plan-bar plan-delete-info',
-      `Clear ${what}. Your Planner selection and loaded GitHub issues stay intact.`), actions);
+      `Clear ${what}. Your Planner selection and loaded ${DT().issuePhrase(dr.targetRepo, undefined, true)} stay intact.`), actions);
     return dialog;
   }
   function bannerText(h, ctx, plan, dr, s, match) {

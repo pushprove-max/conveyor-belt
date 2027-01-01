@@ -32,6 +32,16 @@ pl_bare() {
     && printf '%s\n' '{"id":"0123456789ab","planRev":0,"cli":"claude","model":"claude-sonnet-5-5","effort":"high","planusd":5,"state":"done","run":1,"pid":null,"pstart":null,"created":"2026-12-01T00:00:00Z","updated":"2026-12-01T00:00:00Z","reason":null}' > "$ST/plans/$PFID/plan.json" \
     || fail "the bare plan could not be written"
 }
+# pl_bare in the project alpha, and a second project beta to move the plan to. Sets the caller's src, tgt and tplans.
+pl_move_setup() {
+  pl_bare
+  src=$ST/plans/$PFID
+  tgt=$T/$CASE/beta
+  tplans=$tgt/conveyor/state/plans
+  mkdir -p "$tgt/.conveyor" "$tplans" "$XDG_CONFIG_HOME/conveyor" && git init -q "$tgt" && cp "$R/.conveyor/project.json" "$tgt/.conveyor/project.json" || fail "target dir failed"
+  jq -n --arg a "$R" --arg b "$tgt" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}]}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "host file failed"
+}
 
 # The hostless setup of a plan case: a main with no issue and no host file (avoiding loop state-dir and keeping the
 # slot Zygote active for cases that do not test account routing), and one stand-in for the four CLIs (claude, codex,

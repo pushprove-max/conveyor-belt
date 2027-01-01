@@ -51,7 +51,8 @@
   }
   function loadedIssueBox(h, api, selected, brief, count, fill) {
     const box = h('div', 'gh-loaded-box'), head = h('div', 'gh-head'), name = h('div', 'gh-name');
-    const num = h('span', 'issue-pill', api.dr.targetRepo + api.dr.record), title = fill(h('strong'), selected.title);
+    const { targetRepo, record } = api.dr;
+    const num = h('span', 'issue-pill', record.startsWith('#') ? targetRepo + record : record), title = fill(h('strong'), selected.title);
     const body = window.PLAN_MD.el(h, typeof selected.body === 'string' ? selected.body : '');
     box.id = 'gh-loaded-box';
     num.id = 'gh-sel-num';
@@ -67,13 +68,13 @@
     const pane = h('div', 'gh-panel'), row = h('div', 'gh-search-row'), search = h('input'), issueCount = h('p', 'board-from gh-count'), list = h('div', 'gh-list');
     pane.id = 'composer-issue-pane';
     if (!dr.targetRepo) {
-      pane.append(h('p', 'board-from', 'Select a project to load its GitHub issues.'));
+      pane.append(h('p', 'board-from', 'Select a project to load its issues.'));
       return pane;
     }
     search.type = 'search';
     search.id = 'gh-search';
     search.placeholder = 'Filter open issues by number, title or label...';
-    search.setAttribute('aria-label', 'Search GitHub issues');
+    search.setAttribute('aria-label', `Search ${trackerOf(dr).issues}`);
     search.value = dr.issueQuery;
     row.append(search, button(h, 'Refresh issues', 'btn btn-sm', 'btn-gh-refresh', loading, loadIssues));
     issueCount.id = 'gh-count';
@@ -86,7 +87,7 @@
       issueCount.hidden = !ready;
       issueCount.textContent = ready ? CT().planIssueCount(matched.length, rows.length, Boolean(dr.issueQuery.trim())) : '';
       for (const issue of matched) {
-        const id = `#${issue.number}`, active = issue === selected;
+        const id = recordOf(issue), active = issue === selected;
         const item = button(h, '', active ? 'gh-item selected' : 'gh-item', 'gh-' + issue.number, false, () => pickIssue(api, id));
         item.dataset.gh = issue.number;
         item.setAttribute('aria-pressed', String(active));
@@ -443,11 +444,12 @@
     api.paint();
   }
   function composerHead(h, api) {
-    const { src } = api;
+    const { src, dr } = api;
     const tabs = h('div', 'ct-seg');
     tabs.setAttribute('role', 'group');
     tabs.setAttribute('aria-label', 'New plan source');
-    for (const [key, name, record] of CT().PLAN_SOURCES) {
+    for (const [key, sourceName, record] of CT().PLAN_SOURCES) {
+      const name = key === 'issue' ? trackerOf(dr).issue : sourceName;
       const active = key === src[0];
       const tab = api.button(h, record ? `Load ${name}` : name, active ? 'active' : '', 'plan-src-' + key, false, () => {
         if (!active) setSource(api, key);
@@ -492,7 +494,7 @@
   function briefField(h, dr, issue) {
     const brief = h('textarea', 'composer-textarea');
     brief.id = issue ? 'gh-refine-note' : 'plan-brief';
-    brief.placeholder = issue ? 'Optional: what do you want to clarify, change, or refine in this GitHub issue? (⌘V pastes screenshots too)'
+    brief.placeholder = issue ? `Optional: what do you want to clarify, change, or refine in this ${trackerOf(dr).issue}? (⌘V pastes screenshots too)`
       : 'Write your plan brief in plain English, or press ⌘V anywhere here to paste a screenshot...';
     brief.maxLength = CT().PLAN_MESSAGE_MAX;
     brief.value = dr.brief;
@@ -573,12 +575,15 @@
     foot.append(summary, strip, actions);
     return foot;
   }
-  const selectedIssue = (dr, repo) => dr.issues?.repo === repo && dr.issues?.rows?.find((x) => `#${x.number}` === dr.record);
+  // The words of the tracker of the draft's project, and an issue's key there, which the draft names it by.
+  const trackerOf = (dr) => window.DASH_TRACKER.words(dr.targetRepo);
+  const recordOf = (issue) => window.DASH_TRACKER.issueKeyOf(issue.key, issue.number);
+  const selectedIssue = (dr, repo) => dr.issues?.repo === repo && dr.issues?.rows?.find((x) => recordOf(x) === dr.record);
   // The card of each source, with its Start button (action) and the line of its error.
   function composerCard(h, ctx, api, action) {
     const card = h('section', 'plan-stage plan-start composer-card');
     card.dataset.stage = '1';
-    const expect = h('p', 'composer-expect', 'Starting a plan does not change GitHub. Confirm before you file issues or update an existing issue.');
+    const expect = h('p', 'composer-expect', `Starting a plan does not change ${trackerOf(api.dr).name}. Confirm before you file issues or update an existing issue.`);
     expect.id = 'plan-composer-expect';
     card.append(expect);
     const startErr = h('span', 'composer-start-error');
@@ -686,7 +691,9 @@
       const { cli, model, effort } = b.seat;
       return arm({ ...a, words: 'new plan', label: `Import ${b.spec.name} and start planning on ${cli} · ${model} · ${effort}` });
     }
-    Object.assign(b, shotsBody(dr.shots));
+    // Where the picked issue was listed: the server refuses it when the project keeps its issues elsewhere by then.
+    const from = b.issue === undefined ? null : selectedIssue(dr, targetRepo)?.from;
+    Object.assign(b, from ? { issueFrom: from } : {}, shotsBody(dr.shots));
     dr.armed = { ...a, label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}` };
     confirm();
   }

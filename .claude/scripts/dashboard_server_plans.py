@@ -3,13 +3,16 @@
 # over ssh, or here on one machine. Handler (dashboard_server_handler.py) takes them from Plans. Every route needs a
 # login (401 with none). A POST or DELETE is taken from the Board's own page only (own_page(), 403), and only from an admin (403
 # for a member): each starts a model's run or a review, stops one, stores a pick, records a finding's disposition or files cards. A GET (the list, a run's log by its cursor, the
-# saved talk, a mockup) is any logged-in user's, and needs no own_page(): a browser sends it with no JSON type.
+# saved talk, a mockup) is any logged-in user's, but for a plan marked for admins only (plan_read()), and needs no own_page(): a browser sends it with no JSON type.
 #   GET  /api/plans?repo=<repo>[&includeTrash=1]         the plans, newest first (`plan list`)
 #   GET  /api/plans/<id>/log?repo=<repo>&cursor=<n>      the plan's events after its first n lines (events.jsonl)
 #   GET  /api/plans/<id>/talk?repo=<repo>                the plan's saved talk, {messages} (messages.jsonl)
-#   POST /api/plans {repo, cli, model, effort, message[, usd, issue, shots]}   `plan start`, the message on stdin
+#   POST /api/plans {repo, cli, model, effort, message[, usd, issue, issueFrom, shots]}   `plan start`, the message on
+#                                                        stdin. issueFrom is the from of the issue's row in the list below; an
+#                                                        issue with none was read from GitHub, whose rows have none
 #   POST /api/plans/<id>/step {repo, rev, message[, seat]}  `plan step [--cli --model --effort] --rev <rev> -`
-#   GET  /api/plans/issues?repo=<repo>                   open GitHub issues
+#   GET  /api/plans/issues?repo=<repo>                   the open issues of the project's tracker (tracker_planissues()),
+#                                                        those of Local Markdown for an admin alone
 #   POST /api/plans/<id>/draft {repo, rev[, message, seat]}  `plan draft [--cli --model --effort] --rev <rev> [-]`
 #   POST /api/plans/<id>/resume {repo, rev[, seat]}     `plan resume [--cli --model --effort] --rev <rev>`
 #   POST /api/plans/<id>/edit {repo, rev, markdown, issues}       `plan edit <id> --rev <rev> -`
@@ -65,8 +68,8 @@ import dashboard_server_term_plan as _term_plan
 from dashboard_server_plans_mockup import (
     mockup_clean,
     mockup_picker_html,
-    plan_mockup_limit,
     plan_mockup_max_script,
+    plan_mockup_script,
     plan_preview_script,
 )
 
@@ -87,8 +90,12 @@ PLAN_ROUND_MAX = 999999  # the highest review round `plan decide --round` takes,
 PLAN_READ_LIMIT = 20  # seconds a list or a log read may take
 PLAN_STOP_LIMIT = 60  # a stop ends the run's CLI and drops its worktree
 PLAN_REVIEW_STOP_LIMIT = 135  # prvhalt waits up to 120 s before escalation and worktree cleanup
-PLAN_PREFLIGHT_LIMIT = 120  # a preflight checks each issue of the batch and reads gh's repository
-PLAN_FILE_LIMIT = 300  # a filing makes each issue of the plan on GitHub
+PLAN_PREFLIGHT_LIMIT = 120  # a preflight checks each issue of the batch and reads the place they are filed in
+PLAN_FILE_LIMIT = 300  # a filing makes each issue of the plan in the project's tracker
+# The issue that --found names, as pfclaim() (conveyor/commands/plan-file.sh) takes it: a key (ABC-12, #14) or a link.
+PLAN_FOUND = re.compile(r'(?:https?://[\w.-]+(?::[0-9]+)?/(?:[\w.~%-]+/)*)?(?:#?[1-9][0-9]*|[A-Z][A-Z0-9_]*-[1-9][0-9]*)(?:(?<=[0-9])/[\w.~%-]*)?', re.ASCII)
+PLAN_ISSUE_KEY = re.compile(r'[A-Z][A-Z0-9_]{0,63}-[1-9][0-9]{0,9}')  # the issue a plan starts from, by its key, as planstart() takes it
+PLAN_ISSUE_FROM = re.compile(r'[^\x00-\x1f\x7f]{1,4096}')  # where that issue was listed: its link, or the store of one with no link
 PLAN_LOG_LINES = 200  # the most events one log read gives; the page reads on from the cursor it is given
 PLAN_ARTIFACT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')  # an artifact's name, as prvartifact() (lib/planreview.sh) takes it
 PLAN_SHA = re.compile(r'[0-9a-f]{64}')  # a mockup version's sha256, as planmockups() (lib/planrun.sh) gives it
@@ -113,7 +120,7 @@ PLAN_SPEC_ACTS = ('seed', 'spec', 'spec-sync')
 PLAN_SPEC_START = 'Plan from the attached spec. Ask only about the choices that it leaves open.'  # a first step sent with no message
 PLAN_SPEC_SAID = re.compile(r'Spec (updated|source updated|unchanged) · rev ([0-9]{1,9})')  # planspecstore()'s answer (conveyor/lib/planspec.sh)
 PLAN_CHANGES = ('archive', 'unarchive', 'purge', 'update-issue')
-PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'issue', 'shots'}), 'step': ({'repo', 'rev', 'message'}, {'seat'}),
+PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd', 'issue', 'issueFrom', 'shots'}), 'step': ({'repo', 'rev', 'message'}, {'seat'}),
              'resume': ({'repo', 'rev'}, {'seat'}), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
              'draft': ({'repo', 'rev'}, {'message', 'seat'}), 'preflight': ({'repo', 'rev'}, set()),
              'file': ({'repo', 'rev'}, {'journalSha', 'at', 'resolution', 'url', 'queue'}),
@@ -205,7 +212,7 @@ def plan_file_ok(body):
     if body.get('resolution') == 'absent':
         return 'url' not in body
     return (body.get('resolution') == 'found' and isinstance(url, str) and len(url) <= 2048
-            and re.fullmatch(r'https://[\w.-]+(?::[0-9]+)?/[\w.-]+/[\w.-]+/issues/[1-9][0-9]*', url, re.ASCII) is not None)
+            and PLAN_FOUND.fullmatch(url) is not None)
 
 
 def plan_image(data):
@@ -373,7 +380,10 @@ def plan_usd_ok(usd):
 def plan_start_ok(body):
     if not plan_shots_ok(body.get('shots', [])):
         return False
-    if 'issue' in body and not (type(body['issue']) is int and 0 < body['issue'] < 10**10):
+    issue = body.get('issue', 1)
+    if not (0 < issue < 10**10 if type(issue) is int else isinstance(issue, str) and PLAN_ISSUE_KEY.fullmatch(issue)):
+        return False
+    if 'issueFrom' in body and not ('issue' in body and isinstance(body['issueFrom'], str) and PLAN_ISSUE_FROM.fullmatch(body['issueFrom'])):
         return False
     usd, cli, model, effort = body.get('usd', 1), body['cli'], body['model'], body['effort']
     return (all(isinstance(x, str) for x in (cli, model, effort)) and cli in _base.SEAT_CLIS and _base.MODEL.fullmatch(model) is not None
@@ -452,7 +462,7 @@ def plan_upload_script(act, conv, plan, body):
         return prep + f'{conv} plan shots add {plan} {q(body["name"])} "$t/0"'
     args = f' --usd {q(str(body["usd"]))}' if 'usd' in body else ''
     if 'issue' in body:
-        args += f' --issue {body["issue"]}'
+        args += f' --from {q(body.get("issueFrom", "github"))} --issue {body["issue"]}'
     for i, shot in enumerate(shots):
         args += f' --shot {q(shot["name"])} "$t/{i}"'
     msg = '"$t/message"' if shots else '-'
@@ -560,12 +570,13 @@ def plan_file_queue_script(conv, main, plan):
             'jq -r \'if .queue == true and (.queued == null) then "queued" else "" end\' "$j"')
 
 
-def plan_dir_script(conv, plan):
+def plan_dir_script(conv, plan, main=None):
     """The start of the host's command for a read of one plan's files: p set to the plan's folder. Exit 4 when the
-    record has no such plan."""
+    record has no such plan or, with main (the host's Conveyor checkout), only an admin may read it (planmember())."""
     p = shlex.quote(plan)
-    return (f'd=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
-            f'p="$d/plans/"{p}; [ -f "$p/plan.json" ] || {{ echo "conveyor: no plan "{p}" on this host" >&2; exit 4; }}; ')
+    path, may = (_base.portable_path(main), f' && . {shlex.quote(main + "/conveyor/lib/planlist.sh")} && PLANS="$d/plans" planmember {p}') if main else ('', '')
+    return (f'{path}d=$({conv} state-dir) && [ -n "$d" ] || {{ echo "the state folder could not be named" >&2; exit 1; }}; '
+            f'p="$d/plans/"{p}; [ -f "$p/plan.json" ]{may} || {{ echo "conveyor: no plan "{p}" on this host" >&2; exit 4; }}; ')
 
 
 def plan_log_script(conv, plan, cursor):
@@ -603,26 +614,6 @@ def plan_events(out, cursor):
         except ValueError:
             continue
     return {'events': events, 'cursor': cursor + len(whole), 'more': len(whole) >= PLAN_LOG_LINES}
-
-
-def plan_mockup_script(conv, main, plan, name, sha):
-    """The host's command for a mockup read: the file artifacts/mockup/<name> of the plan, only when it is a file and
-    no link, in a folder under the state folder's plans/, and at most MOCKUP_MAX bytes, the limit by which
-    `conveyor.sh mockup` stores an issue's mockup (a plan's mockup is not held to it as it is stored, so the Board
-    holds it to it here): read from main's shared conveyor/lib/mockup-max.json, as mockup-diff.mjs's limitOf() reads
-    it; missing or invalid JSON is refused. Exit 4 when there is no such mockup. The file is read once, to a temp file, and given only
-    when its sha256 (p_sha256(), as planmockups() in lib/planrun.sh names a version) is sha: the Mockup lab keys its
-    pins by that digest, so a version saved again under the same name is refused, never shown under the old pins."""
-    p, n = shlex.quote(plan), shlex.quote(name)
-    return plan_mockup_limit(conv, main) + (
-            f'f="$d/plans/"{p}"/artifacts/mockup/"{n}; '
-            'r=$(cd "$d/plans" 2>/dev/null && pwd -P) && a=$(cd "${f%/*}" 2>/dev/null && pwd -P) '
-            '&& [[ $a == "$r"/* ]] && [ -f "$f" ] && [ ! -L "$f" ] '
-            f'|| {{ echo "conveyor: plan "{p}" has no mockup "{n}" on this host" >&2; exit 4; }}; '
-            '[ "$(($(wc -c < "$f")))" -le "$max" ] || { echo "the mockup is over $max bytes" >&2; exit 1; }; '
-            't=$(mktemp) || exit 1; trap \'rm -f "$t"\' EXIT; head -c "$max" "$f" > "$t" && h=$(p_sha256 < "$t") || exit 1; '
-            f'[ "$h" = {shlex.quote(sha)} ] || {{ echo "conveyor: mockup "{n}" of plan "{p}" was saved again; '
-            'read the plan again to see it" >&2; exit 1; }; cat "$t"')
 
 
 class Plans:
@@ -667,8 +658,9 @@ class Plans:
 
     def plan_host(self, host, target, script, limit, stdin=None):
         """The host's run of script (host_argv(), run_script(), bounded by limit): the run, or None when the reply has
-        been sent (504 when it did not end in time, 502 when ssh did not reach the host, 404 for no such plan, 409 with
-        the host's reason, each line of its error output, for any other refusal)."""
+        been sent (504 when it did not end in time, 502 when ssh did not reach the host, 404 for no such plan (exit 4), 403
+        for what the user may not read (exit 77), 409 for any other refusal; with the host's reason, each line of its error
+        output)."""
         argv = _ssh.host_argv(target, script)
         try:
             run = _control.run_script(argv, limit, **({} if stdin is None else {'stdin': stdin}))
@@ -684,7 +676,7 @@ class Plans:
             # Each line: a refusal can name what to fix before its last line (each mockup control no issue builds, then
             # their count: mockupfile(), commands/parts.sh).
             why = run.stderr.strip() or f'{host} refused it (exit {run.returncode})'
-            return self.reply(404 if run.returncode == 4 else 409, why)
+            return self.reply({4: 404, 77: 403}.get(run.returncode, 409), why)
         return run
 
     def plan_mockup_max(self):
@@ -701,12 +693,17 @@ class Plans:
             return self.reply(502, 'the host gave no mockup limit')
         return int(run.stdout)
 
-    def plan_shot(self, rec, plan, shot):
+    def plan_read(self, rec, user, plan, script):
+        """plan_host() of a read: of one plan, which answers a member as a missing one when it is for admins only, or of the list (None)."""
+        gate = '' if plan is None or _auth.is_admin(user) else plan_dir_script(rec[2], plan, rec[3])
+        return self.plan_host(rec[0], rec[1], gate + script, PLAN_READ_LIMIT)
+
+    def plan_shot(self, rec, user, plan, shot):
         script = plan_dir_script(rec[2], plan) + (
             'a="$p/attachments"; [[ ! -L $d/plans && ! -L $p && ! -L $a ]] || exit 4; '
             f'for f in "$a/{shot}".*; do [[ -f $f && ! -L $f ]] || continue; '
             f'head -c {PLAN_SHOT_MAX + 1} "$f" | base64; exit; done; exit 4')
-        run = self.plan_host(rec[0], rec[1], script, PLAN_READ_LIMIT)
+        run = self.plan_read(rec, user, plan, script)
         if run is None:
             return
         image = plan_image(''.join(run.stdout.split()))
@@ -716,10 +713,11 @@ class Plans:
         self.wfile.write(self.reply_head(200, _base.SHOT_TYPES[ext], data,
                                          {'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store'}))
 
-    def plan_issues(self, rec):
+    def plan_issues(self, rec, admin):
+        """The open issues, those of a Local Markdown project for an admin alone, as in tracker_get()."""
         script = (f'cd -- {shlex.quote(rec[4])} || exit 1; {_base.portable_path(rec[3])}'
-                  f'. {shlex.quote(rec[3] + "/conveyor/lib/splithelpers.sh")} '
-                  '&& ghissues open number,title,labels,body')
+                  f'. {shlex.quote(rec[3] + "/conveyor/lib/splithelpers.sh")} && tracker_planissues'
+                  + ('' if admin else ' --no-local'))
         run = self.plan_host(rec[0], rec[1], script, 15)
         if run is None:
             return
@@ -728,7 +726,7 @@ class Plans:
             if not isinstance(rows, list):
                 raise TypeError
         except (TypeError, ValueError):
-            return self.reply(502, 'GitHub gave no issue list')
+            return self.reply(502, 'the project gave no issue list')
         return self.json_reply(200, {'issues': rows}, {'Cache-Control': 'no-store'})
 
     def plans_get(self, path):
@@ -752,14 +750,14 @@ class Plans:
         if rec is None:
             return None
         if shot:
-            return self.plan_shot(rec, *shot.groups())
+            return self.plan_shot(rec, user, *shot.groups())
         if issues:
-            return self.plan_issues(rec)
+            return self.plan_issues(rec, _auth.is_admin(user))
         script = (plan_log_script(rec[2], log.group(1), cursor) if log else plan_talk_script(rec[2], talk.group(1)) if talk
                   else f'{rec[2]} plan read-draft {draft.group(1)}' if draft
                   else plan_spec_read_script(rec[2], spec.group(1)) if spec
-                  else f'{rec[2]} plan list' + (' --all' if query.get('includeTrash') == ['1'] else ''))
-        run = self.plan_host(rec[0], rec[1], script, PLAN_READ_LIMIT)
+                  else f'{rec[2]} plan list' + (' --all' if query.get('includeTrash') == ['1'] else '') + ('' if _auth.is_admin(user) else ' --member'))
+        run = self.plan_read(rec, user, next((m.group(1) for m in (log, talk, draft, spec) if m), None), script)
         if run is None:
             return None
         if log:
@@ -793,12 +791,12 @@ class Plans:
         rec = self.plan_record(repo)
         if rec is None:
             return
-        page = self.plan_host(rec[0], rec[1], plan_preview_script(rec[2], rec[3], plan, run, seq), PLAN_READ_LIMIT)
+        page = self.plan_read(rec, user, plan, plan_preview_script(rec[2], rec[3], plan, run, seq, _auth.is_admin(user)))
         if page is not None:
             self.mockup_reply(page.stdout, seq=seq)
 
     def plan_mockup(self):
-        """GET /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>: any logged-in user's, and no own_page(),
+        """GET /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>: any logged-in user's (plan_read()), and no own_page(),
         as an iframe sends it; the version's text only while its sha256 is the one asked for (plan_mockup_script()).
         The mockup is model-written HTML: as a page it goes out only as mockup_clean() writes it; with source=1, as the
         stored text, as text/plain under nosniff, which no browser runs. Both go under PLAN_MOCKUP_CSP (no script, no
@@ -816,7 +814,7 @@ class Plans:
         rec = self.plan_record(repo)
         if rec is None:
             return
-        run = self.plan_host(rec[0], rec[1], plan_mockup_script(rec[2], rec[3], plan, name, sha), PLAN_READ_LIMIT)
+        run = self.plan_read(rec, user, plan, plan_mockup_script(rec[2], rec[3], plan, name, sha))
         if run is None:
             return
         self.mockup_reply(run.stdout, source is not None, pick=pick is not None)

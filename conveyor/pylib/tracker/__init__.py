@@ -286,9 +286,19 @@ def get_tracker(
     env: Mapping[str, str] | None = None,
 ) -> TrackerBase:
     """Instantiate the active tracker driver for the project or explicit config."""
+    cfg, pack = _resolve_with_pack(config, repo_root=repo_root, env=env)
+    return _driver(cfg, pack, config, env)
+
+
+def _driver(
+    cfg: Mapping[str, Any],
+    pack: Mapping[str, Any],
+    config: Mapping[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> TrackerBase:
+    """Instantiate the driver of settings that _resolve_with_pack() gave, with no other read of the pack."""
     from .base import TrackerError
 
-    cfg, pack = _resolve_with_pack(config, repo_root=repo_root, env=env)
     tracker_type = cfg["type"]
     if tracker_type == "github":
         from .github import GitHubTracker
@@ -375,6 +385,87 @@ def shares_issue_repo() -> bool:
         return False
     return (parsed is not None and parsed.provider == cfg["type"] and parsed.host == cfg["host"]
             and (not cfg.get("repo") or parsed.repo == cfg["repo"].lower()))
+
+
+def issue_target(*, check: bool = False) -> str:
+    """Name the place that holds the active tracker's issues, as `<type>:<place>`.
+
+    A plan keeps it, so a write after the project changed its tracker is refused, not sent to another place. In Linear
+    and Azure DevOps it ends in `#<project or area path>`, where new issues go (tracker_holder(), lib/tracker.sh).
+    Linear is read once, for the ids of its workspace, team and project (LinearPlanCalls.place()). No other tracker is
+    read, unless check is set: then the tracker must answer for the place (check_place()).
+    """
+    cfg, pack = _resolve_with_pack()
+    return _target(cfg, _driver(cfg, pack), check)
+
+
+def bound_tracker(target: str) -> TrackerBase:
+    """Return the active driver, or raise TrackerError when the project no longer keeps its issues at target.
+
+    target is TRACKERTARGET (_tracker_type(), lib/tracker.sh): "" for any place, "github", a target of issue_target(),
+    or its part before the `#` for work on an issue that is there already. One read of the pack gives the check and the
+    driver, so no tracker saved in between gets the call. Linear's ids are checked in the call itself (bound).
+    """
+    from .base import PLACE_CHANGED, TrackerError
+
+    cfg, pack = _resolve_with_pack()
+    tracker: Any = _driver(cfg, pack)
+    kind = cfg["type"]
+    if not target:
+        return tracker
+    if kind == "github":
+        same = target == kind
+    elif kind == "linear":
+        holder, mark, project = target.partition("#")
+        head, *ids = holder.rsplit("/", 2)
+        same = head == f"{kind}:{cfg['host']}" and len(ids) == 2
+        if same:
+            tracker.bound = (*ids, project if mark else None)
+    else:
+        now = _target(cfg, tracker, False)
+        same = target == now or (kind == "azure-devops" and target == now.partition("#")[0])
+    if not same:
+        raise TrackerError(PLACE_CHANGED)
+    return tracker
+
+
+def plan_issues(*, type: str) -> dict[str, Any]:
+    """Return the open issues of a project whose tracker is of this type, for the Plan page.
+
+    One read of the pack gives the type and the driver: the caller has decided who may read a list of this type, and a
+    tracker saved since then must not answer in its place. `from` is where an issue with no link is: the target of a
+    Local Markdown store, else the type.
+    """
+    from .base import TrackerError
+
+    cfg, pack = _resolve_with_pack()
+    if cfg["type"] != type:
+        raise TrackerError("the project's issue tracker was changed during the read; load the list again")
+    tracker: Any = _driver(cfg, pack)
+    # Jira's queue filter says what the belt may pick. A plan can start from any open issue.
+    options = {"use_queue_filter": False} if type == "jira" else {}
+    return {
+        "from": _target(cfg, tracker, False) if type == "local" else type,
+        "issues": tracker.list_issues(state="open", **options),
+    }
+
+
+def _target(cfg: Mapping[str, Any], tracker: Any, check: bool) -> str:
+    kind = cfg["type"]
+    if kind == "linear":
+        return f"{kind}:{cfg['host']}/{tracker.place()}"
+    if check:
+        tracker.check_place()
+    if kind == "jira":
+        place = f"{cfg['host']}/{cfg['project']}"
+    else:
+        if kind == "local":
+            place = tracker.issues_dir  # storage and path alone are the same in each project
+        else:
+            place = str(tracker.issue_url(1)).removesuffix("/1")
+        if kind == "azure-devops":
+            place += f"#{tracker.area_path or ''}"
+    return f"{kind}:{place}"
 
 
 def get_forge(

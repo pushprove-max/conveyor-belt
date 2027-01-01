@@ -225,7 +225,7 @@
     title.append(h('div', 'eyebrow', 'Optional second opinion'), h('h2', null, 'Review plan with another model'));
     head.append(title, api.button(h, 'Close', 'btn btn-sm', 'plan-review-close', false, api.dismiss));
     const menus = h('div', 'drawer-selects');
-    box.append(head, h('p', 'board-from', 'Pick any CLI, model, and effort to inspect the plan for gaps before filing or updating the GitHub issue. Totally optional.'), menus);
+    box.append(head, h('p', 'board-from', `Pick any CLI, model, and effort to inspect the plan for gaps before filing or updating the ${window.DASH_TRACKER.issuePhrase(api.repo)}. Totally optional.`), menus);
     dr.reviewSeats ??= {};
     const seat = dr.reviewSeats[plan.id] || reviewerOf(role, api.seat);
     const roster = ct.planRoster(role, seat);

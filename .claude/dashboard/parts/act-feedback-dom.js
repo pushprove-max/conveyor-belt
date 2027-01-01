@@ -25,10 +25,13 @@
 
   function linkForRef(ref, repoUrl, url) {
     const text = String(ref || '');
-    const m = /^#([1-9][0-9]*)$/.exec(text);
+    const m = /^(?:#|[A-Z][A-Z0-9_]*-)([1-9][0-9]*)$/.exec(text);
     const linkFn = window.CT_OVERLAYS?.issueLink;
     if (m && typeof linkFn === 'function') {
-      const el = linkFn({ issue: Number(m[1]), ...(url ? { url } : {}) }, repoUrl);
+      // repoUrl is a repository's link; or the name of a project that keeps the issue itself (Local Markdown), or a
+      // filing's place in another tracker: then only the tracker's own link opens the issue, as no address can be made.
+      const from = /^https?:/.test(repoUrl || '') || !repoUrl ? (url ? { url } : {}) : { issueUrl: url || '' };
+      const el = linkFn({ issue: Number(m[1]), ...(text.startsWith('#') ? {} : { issueKey: text }), ...from }, repoUrl);
       el.classList.add('issue-link');
       return el;
     }

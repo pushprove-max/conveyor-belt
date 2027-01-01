@@ -713,11 +713,11 @@ test('Board texts follow each project trackerType for jira, local, missing, mixe
     assert.match(w.document.querySelector('.sh-pane-security .chip.chip-purple').textContent, /no public Jira issue/);
   }
   {
-    // Plan page controls stay "GitHub issue" even when the project uses Jira.
+    // Bug (#4725): the Plan page's controls stayed "GitHub issue" when the project uses Jira.
     const w = v2({ tab: 'plan', query: '?tab=plan' });
     deliver(w, makeSnap('jira'));
     await settle();
-    assert.match(w.document.body.textContent, /Load GitHub issue/);
+    assert.match(w.document.body.textContent, /Load Jira issue/);
   }
   // 2. Local Markdown: "local issue" and "locally".
   {

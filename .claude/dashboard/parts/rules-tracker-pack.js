@@ -183,7 +183,68 @@
     return t === 'local' ? 'Local issue' : PROVIDER_NAMES[t];
   }
 
+  // The arguments of the helpers above for a tracker type itself: a filing and a plan's issue keep the tracker they are in,
+  // whatever the project uses now.
+  const ofType = (type) => ['own', [{ repo: 'own', trackerType: type }]];
+
+  // An issue's name in its tracker, as the Board labels a card's issue: its key (ABC-12), or #n for one with no key.
+  const issueKeyOf = (key, number) => window.DASH_APP.text.issueLabel({ issueKey: key, issue: number });
+
+  // The words of a sentence about the issues of a tracker, from the helpers' arguments. on starts with a space, or is
+  // empty; look says where to look; ref is what the engine takes for a found issue (plan file --found).
+  function words(repos, records) {
+    const t = resolveType(repos, records), name = nameOf(repos, records) || 'the issue tracker', on = onTracker(repos, records);
+    const issue = issuePhrase(repos, records, false), an = aIssue(repos, records);
+    return {
+      name, issue, an, on: on && ` ${on}`, issues: issuePhrase(repos, records, true),
+      look: t && t !== 'local' ? on : `in ${name}`, ref: t === 'github' ? 'link' : 'key',
+      aSub: t ? an.replace(/issue$/, 'sub-issue') : 'a sub-issue',
+    };
+  }
+  // The words for an issue or a filing kept in a tracker of that type. Once the project uses another tracker, only name
+  // and the places say where it is: a plain "issue" does not read as one of the project's own.
+  function wordsOf(type, repo, records) {
+    const w = words(...ofType(type)), now = resolveType(repo, records);
+    if (!now || now === type) return w;
+    const { issue, an, issues, aSub } = words([]);
+    return { ...w, issue, an, issues, aSub };
+  }
+
+  // The issue a plan was started from: its key, the words of the tracker it is in, and moved, why its update is off
+  // ('' when it is not). A plan kept from before other trackers has only a GitHub repository (issueRepo).
+  function planIssue(plan, repo, records) {
+    const own = ownName(typeof plan.issueTarget === 'string' ? plan.issueTarget.split(':')[0] : plan.issueRepo ? 'github' : null);
+    const w = own ? wordsOf(own, repo, records) : words(repo, records), now = resolveType(repo, records);
+    return { key: issueKeyOf(plan.issueKey, plan.issueNum), w,
+      moved: own && now && own !== now
+        ? `This issue is in ${w.name}, but ${repo} now keeps its issues in ${PROVIDER_NAMES[now]}. Set the issue tracker back to update it.` : '' };
+  }
+
+  // Whether list ({repo, tracker}, the type when it was read) is of repo and was read from another tracker than it has now.
+  function switched(list, repo, records) {
+    const now = resolveType(repo, records);
+    return Boolean(list?.tracker && list.repo === repo && now && now !== list.tracker);
+  }
+
+  // What the owner typed for the issue a stopped filing made: {url (as plan file --found takes it), ref}, or null when it
+  // names no issue there, or one the filing has already. GitHub takes the link alone, in the filing's repository.
+  function foundIssue(filing, text) {
+    const url = text.trim();
+    const m = filing.tracker
+      ? /^(?:https?:\/\/[^\s?#]+\/)?((?:[A-Z][A-Z0-9_]*-|#)?([1-9]\d*))(?:\/[^/\s?#]*)?$/.exec(url)
+      : url.startsWith(`${filing.repo}/issues/`) && /\/issues\/(([1-9]\d*))$/.exec(url);
+    if (!m || url.length > 2048 || (!filing.tracker && url !== `${filing.repo}/issues/${m[2]}`)) return null;
+    if (filing.issues.some((j) => String(j.number) === m[2])) return null;
+    return { url, ref: /^\d/.test(m[1]) ? `#${m[1]}` : m[1] };
+  }
+
   const TRACKER_API = {
+    issueKeyOf,
+    words,
+    wordsOf,
+    planIssue,
+    switched,
+    foundIssue,
     PROVIDER_NAMES,
     knownType: ownName,
     typeOf,

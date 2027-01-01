@@ -422,8 +422,10 @@ askfiling() { # <repo> <command>
   [ -z "$out" ] || printf '%s\n' "$out"
   [ "$rc" != 0 ] || return 0
   case $rc in 124 | 137) how="was stopped at its $lim-second limit" ;; 255) how='lost its connection to the host' ;; *) how="ended $rc" ;; esac
-  # The issues a split or a plan filed, "#<n> " each.
-  [ -z "${ASKPARTS:-}" ] || u=$(grep -xE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | sed 's|.*/|#|' | tr '\n' ' ')
+  # The issues a split or a plan filed, "#<n> " each, or "<key> " in a tracker that is not GitHub, whose receipt is
+  # "conveyor: filed <key>[ <link>]" (heldissues(), commands/parts.sh).
+  [ -z "${ASKPARTS:-}" ] || u=$(sed -nE -e 's|^[^[:space:]]*/issues/([0-9]+)$|#\1|p' \
+    -e 's/^conveyor: filed (#[0-9]+|[A-Za-z][A-Za-z0-9_]*-[0-9]+)( [^[:space:]]+)?$/\1/p' <<<"$out" | tr '\n' ' ')
   if [ -n "${ASKPARTS:-}" ] && [ -n "${ASKPLAN:-}" ]; then # `planissues`: the issues filed before it stopped stay
     [ -n "$u" ] || case $rc in
       124 | 137 | 255) echo "foreman: the plan's filing $how before it printed an issue link: look for its issues in $1 before you file them again" >&2 ;;

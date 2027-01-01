@@ -506,7 +506,8 @@ Cards:
 
 - `parts <parent> <issue>...` attaches the issues as GitHub sub-issues of the parent. `parts <parent> --new <title> <body>...` files the parts in order, each held and each waiting on the one before it, and attaches them ([Issues](#issues)).
 - `planissues <plan-file> [--mockup <file | ->] [--umbrella] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given, with no type label unless a body's `Labels:` line names it; that line can also name the area label ([Foreman](foreman.md#filing-a-plan)). It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section, when a body has no `Benefit:` or `Guards:` line, or, in a public repository, when the privacy check flags a title or a body. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine. With `--check`, it makes each check, files nothing and writes nothing to GitHub. With `--filed`, the numbers are the issues filed before for the first titles and bodies: it makes each check of all of them except the Data and Chain checks, files only the issues after them, and reads each `Depends on: @<k>` line as those numbers. A body with a `Mockup lines:` line outside a fenced code block needs `--mockup`. If another plan's HTML file stops `foreman.sh ask`, open this plan in the same session, ask the owner in the picker "Does the plan `plan.md` have no mockup?" with the actual file name and retry after a Yes.
-  With `--umbrella`, give 2 to 40 issues. Conveyor attaches issues 2 through the last as GitHub sub-issues of the first.
+  With `--umbrella`, give 2 to 40 issues. Conveyor attaches issues 2 through the last as sub-issues of the first.
+  When the project's issue tracker has no sub-issues, as Local Markdown, it refuses `--umbrella` and files nothing.
   If you resume with `--filed`, the first number you give is the umbrella. Conveyor closes it when all its children land.
   If Conveyor refuses the plan before filing any issues, correct the plan or command. There are no children to attach.
   Without `--umbrella`, `planissues` leaves the issues separate.
@@ -1626,13 +1627,18 @@ Plans:
   bring it back. Wait for runs and reviews to end and finish any filing first.
   Conveyor keeps the files, costs and issue numbers. It sets `deletedAt` to the UTC time on delete and to `null` on restore.
 - `plan purge <id> --rev <planRev>` permanently removes the plan folder and its screenshots from Trash.
-- With `plan start --issue <n>`, Conveyor reads the issue from the repository that `gh` uses. It saves the body
-  as the plan description. The planner gets the issue number, title and plan description on each turn.
+- With `plan start --issue <n>`, Conveyor reads the issue from the project's issue tracker. On GitHub, that is the
+  repository that `gh` uses. On another tracker, give the issue's key, such as `ABC-12`, or the number in
+  it. A key with another project's prefix is refused. Add `--from <place>` to refuse an issue that the project no longer
+  keeps in that place. The place is `github`, or the issue's link on another tracker. A Local Markdown issue has no link, so its place is `local:<folder>`. The Board sends it with each issue you pick. Conveyor saves the body as the plan description. The planner gets the issue number, title and plan description on each turn.
 - `plan update-issue <id> --rev <planRev>` replaces the linked issue body with the choices you made and the
-  plan Markdown. Run `plan draft <id>` first. Check the issue for changes on GitHub before you replace its body.
-  The revision checks the local plan only.
-- `plan list` prints active plans as a JSON array, newest first, with `issueNum`, `description`, `shots`, `archivedAt`
+  plan Markdown. Run `plan draft <id>` first. Check the issue for changes in the tracker before you replace its body.
+  The revision checks the local plan only. If the project now keeps its issues in another tracker or place than the
+  linked issue, the command names both and changes nothing.
+- `plan list` prints active plans as a JSON array, newest first, with `issueNum` (and `issueKey` and `issueUrl` on another tracker than GitHub), `description`, `shots`, `archivedAt`
   and what each one spent. Use `plan list --all` to include Trash and read the revision for a restore or purge.
+  A plan started from a Local Markdown issue has `adminOnly: true`. Board members cannot see it. `plan list --member`
+  leaves out these plans, and their reviews do not count in `seatUsd`.
   `unappliedCount` counts accepted findings still waiting for a draft. Each entry in `unappliedFindings` gives
   the review `round`, the `findingId` and the decision count (`decidedVersion`).
   `incorporatedFindings` lists the versions the last successful draft used.
@@ -1681,7 +1687,8 @@ Plans:
   batch names a mockup the plan no longer has), and `null` when there is neither. Its `filing`
   gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), `queue`
   (`true` or `false`), `queued` (the UTC time of the release, or `null`), and the
-  state of each issue: `null` before a filing.
+  state of each issue: `null` before a filing. For a filing in another tracker than GitHub, `filing` also gives its
+  `tracker` type, and each issue its `key`.
 - `plan artifact <id> decision|mockup|spec <name> <file | ->` keeps a decision, a mockup or a spec of the plan, in
   `artifacts/` of its folder. It refuses symlinks and non-regular files. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
   decision or mockup text again changes nothing. A spec follows the rules of `plan spec`, also for the same text again: the
@@ -1730,7 +1737,7 @@ Plans:
   Use `plan decide` to accept, defer or decline each P0. If the round is stale or a later review stopped or
   failed, run `plan review` again. A completed review replaces the previous result. When the gate passes,
   it names the last completed round and lists the findings you declined in that round.
-- `plan preflight <id> [--rev <planRev>]` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
+- `plan preflight <id> [--rev <planRev>]` makes each check of `plan file` and files nothing. It writes nothing to the issue tracker. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
   over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`
   (an item of the plan in no body, a `Mockup lines:` range outside a fenced code block that is not `M<a>-<b>` or `M<a>`,
@@ -1738,7 +1745,8 @@ Plans:
   no `## Controls` bullet of its issue, an issue with `Mockup lines:` and no `## Controls` section or with a control that
   needs an action and no `## Done when` bullet operates, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
-  repository), or a repository that `gh` files in and cannot read.
+  repository), or a repository that `gh` files in and cannot read. For another issue tracker, the last refusal is a place for
+  new issues that gives no answer, such as a Linear project that was deleted.
   If you change a decision, mockup or spec after `plan draft <id>`, both `plan preflight` and the first `plan file`
   refuse the draft. Run `plan draft <id>` again. If a filing stopped after Conveyor saved its journal,
   `plan file` resumes with the frozen batch even if a decision or mockup changed.
@@ -1767,16 +1775,24 @@ Plans:
   asks GitHub for one, the filing stops with no issue ambiguous and exits 2: run `plan file <id>` again when the cause
   is fixed. When no issue is filed yet, a refusal removes the filing folder and exits 2, so you can fix the batch and
   run `plan file <id>` again.
+  The command files in the project's issue tracker. When the tracker has no sub-issues, the children are not attached
+  to `@1`, and the receipt says so. To go on with a filing after the project moved to another tracker, or to
+  another Linear workspace, Linear project or Azure DevOps area path, set it back first: the command refuses the filing until then.
+  If you change the tracker while a filing runs, the next issue is not sent to it. The filing stops with no issue
+  ambiguous and exits 2. Set the tracker back, then run `plan file <id>` again.
   When a create fails or stops part way, the command stops and exits 1. It prints each issue as reconciled
-  (filed, with its link), ambiguous (asked of GitHub with no link back: look for it on GitHub) or not filed. After
+  (filed, with its link), ambiguous (asked of the tracker with no answer back: look for it there) or not filed. After
   that, `plan file <id>` prints the journal and files nothing again, so no issue is filed twice. Look for the
-  ambiguous issue on GitHub. Then run `plan file <id> --found <its link>` if it is there, or
+  ambiguous issue in the tracker. Then run `plan file <id> --found <its link>` if it is there, or
   `plan file <id> --not-filed` if it is not. To answer only for the journal you read, put
   `--rev <planRev> --journal-sha <sha> --at <k>` before either answer. Use `filing.digest` from `plan list`
   and the position of the single ambiguous issue. If either changed, the command refuses your answer.
-  The link must be an issue link of the repository of the filing: the
+  On another tracker than GitHub, give `--found` the issue's key, such as `ABC-12`, or its link. When the tracker
+  keeps no title history, `--found` compares only the issue's title and body as they are now. A space at the
+  end of a line of code counts as a different body.
+  On GitHub, the link must be an issue link of the repository of the filing: the
   one `gh` filed in when the filing started (`GH_REPO`, else the repository of `gh repo set-default`). `--found`
-  reads the issue from GitHub, and refuses it and changes nothing when its title or body is not that of the
+  reads the issue from the tracker, and refuses it and changes nothing when its title or body is not that of the
   ambiguous issue as `plan file` files it, or when the issue was opened with another title and renamed since. It
   also refuses the issue when the filing of another plan in the same repository has an issue under that number. It
   also refuses the issue when that filing began before the issue was opened and has an issue with the same title and

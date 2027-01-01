@@ -132,15 +132,6 @@ t_plantitle() {
   printf '# Drafted heading\n' > "$p" && pf_put decision plan "$p"
   loop plan list | jq -e '.[0] | .name == "Custom name" and .title == "Drafted heading"' >/dev/null || fail "manual name lost"
 }
-pl_move_setup() {
-  pl_bare
-  src=$ST/plans/$PFID
-  tgt=$T/$CASE/beta
-  tplans=$tgt/conveyor/state/plans
-  mkdir -p "$tgt/.conveyor" "$tplans" "$XDG_CONFIG_HOME/conveyor" && git init -q "$tgt" && cp "$R/.conveyor/project.json" "$tgt/.conveyor/project.json" || fail "target dir failed"
-  jq -n --arg a "$R" --arg b "$tgt" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}]}' \
-    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "host file failed"
-}
 # A move left screenshots pointing into the deleted source, even when the copy lacked an image.
 t_planmoveshots() {
   local src tgt tplans rev png jpg image=$T/$CASE/image dst

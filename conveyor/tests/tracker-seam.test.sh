@@ -311,8 +311,8 @@ t_trackerdispatch() {
   [ "$out" = '[]' ] && jq -e '.readAt | strings | length > 0' "$ST/issuesread.json" >/dev/null \
     || fail "empty openissues did not write issuesread.json: out=$out"
 
-  # attachparts(): refuses cleanly when tracker reports subissues=false without calling gh.
-  out=$(PATH="$TS_BIN:$PATH" TS_DIR="$TS_DIR" la_eng attachparts 10 11 2>&1); rc=$?
+  # attachparts(): refuses cleanly, without calling gh, when the tracker that the filing is bound to reports subissues=false.
+  out=$(PATH="$TS_BIN:$PATH" TS_DIR="$TS_DIR" TRACKERTARGET=linear la_eng attachparts 10 11 2>&1); rc=$?
   [ "$rc" = 1 ] && [[ $out == *"sub-issues are not supported by this tracker"* ]] \
     || fail "attachparts did not refuse subissues=false: rc=$rc out=$out"
   [ ! -e "$TS_DIR/gh.log" ] || fail "non-GitHub dispatch unexpectedly called gh: $(cat "$TS_DIR/gh.log")"

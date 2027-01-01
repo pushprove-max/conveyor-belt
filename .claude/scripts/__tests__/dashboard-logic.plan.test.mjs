@@ -4,14 +4,16 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
+import { trackerWords } from './dashboard-logic.tracker.mjs';
 
 const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', import.meta.url), 'utf8');
-const ctx = { window: { DASH_BENCH_PAGES: [] } };  // the Benchmarks views come from panels/index.js, loaded before it
+const DASH_TRACKER = trackerWords([{ repo: 'sample', trackerType: 'github' }, { repo: 'jr', trackerType: 'jira' }, { repo: 'lc', trackerType: 'local' }]);
+const ctx = { window: { DASH_BENCH_PAGES: [], DASH_TRACKER } };  // the Benchmarks views come from panels/index.js, loaded before it
 vm.runInNewContext(src, ctx);
 const CT = ctx.window.CT_SHELL;
 // Stage 4's rules (parts/plan-review.js, window.PLAN_REVIEW), loaded with the shell's rules they call (CT_SHELL): they
 // reach no page until el() draws.
-const rvCtx = { window: { CT_SHELL: CT } };
+const rvCtx = { window: { CT_SHELL: CT, DASH_TRACKER } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-review.js', import.meta.url), 'utf8'), rvCtx);
 // Stage 2's rules (parts/plan-decisions.js, window.PLAN_DEC), whose decisionsOf names the Board passes to linksOf.
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-decisions.js', import.meta.url), 'utf8'), rvCtx);
@@ -315,7 +317,7 @@ test('Next Decision includes saved questions and stops at the Plan instead of wr
 
 // Stage 5's rules (parts/plan-file.js, window.PLAN_FILE) with parts/plan-md.js for unfencedLines (matching DASH_PARTS):
 // they reach no page until el() draws. controlRows reads a mockup's labels with the browser's HTML parser, here jsdom's.
-const pfCtx = { window: { CT_SHELL: CT, DOMParser: new JSDOM('').window.DOMParser } };
+const pfCtx = { window: { CT_SHELL: CT, DASH_TRACKER, DOMParser: new JSDOM('').window.DOMParser } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-md.js', import.meta.url), 'utf8'), pfCtx);
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
 const PF = pfCtx.window.PLAN_FILE;
@@ -814,7 +816,7 @@ test('plan decisions: unsentCustom, nextAction and staleNotice/staleOf gate draf
 // .plan-studio DOM, while a too-coarse key (e.g. planRev alone) would miss review/filing/cap/busy/theme changes.
 test('PLAN_PAGE.renderKey: stable across idle/live ticks and spend updates, distinct on structural changes', () => {
   const pageCtx = {
-    window: { CT_SHELL: CT, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
+    window: { CT_SHELL: CT, DASH_TRACKER, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
     document: { addEventListener() {} },
   };
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-page.js', import.meta.url), 'utf8'), pageCtx);
@@ -916,6 +918,41 @@ test('plan decisions and settled rows (#3605): optimistic chosenOf, Previous/Nex
   assert.deepEqual(plain(PF.settledRow(d1, 0)), {
     id: 'D-01', title: '1. Store', status: 'Not chosen yet', chosen: false, hint: 'Open decision 1: Store',
   });
+});
+
+// Bug it catches (#4725): the filing's badges, receipt and answer named GitHub and `#n` for an issue of another tracker,
+// and a plan's issue could be updated once the project had moved to another tracker.
+test('a filing and a plan issue name their own tracker, key and what it lacks', () => {
+  const at = (n, more) => ({ at: n, title: `t${n}`, state: 'filed', url: null, number: 11 + n, key: `ABC-${11 + n}`, ready: true, attached: null, ui: false, mockup: false, ...more });
+  const bad = { state: 'ambiguous', number: null, key: null, ready: false };
+  const item = { at: 2, seen: 'nothing', benefit: 'ok', ui: false };
+  const filing = (tracker, more) => ({ state: 'stopped', reason: null, running: false, repo: `${tracker}:place`, tracker, issues: [at(1), at(2, more)] });
+  const jira = PF.filingOf({ filing: filing('jira', bad) }, 2);
+  assert.equal(jira.error, '');
+  assert.match(PF.recovery({ id: 'p' }, jira.filing, true).join(' '), /may be on Jira: its create was asked and gave no key\..*--found <its key>/);
+  assert.match(PF.gate({ batch: [], filing: null }, {}).why, /Draft|batch/);
+  assert.match(PF.issueBadgeCopy(item, jira.filing.issues[1], undefined, true, { filing: jira.filing }).created.title, /^Jira did not return an issue key/);
+  const local = filing('local'), badge = plain(PF.issueBadgeCopy(item, local.issues[1], undefined, true, { filing: local }));
+  assert.deepEqual([badge.created.text, badge.attached.text, badge.attached.title],
+    ['Created ABC-13', 'No sub-issues', 'Local Markdown has no sub-issues, so this issue is not attached to its parent.']);
+  assert.ok(PF.filingOf({ filing: filing('bogus') }, 2).error, 'an unknown tracker is not shown as another');
+  assert.equal(PF.trackerOf('jr', { issues: [] }).name, 'GitHub', 'a journal with no tracker was filed on GitHub, whatever the project uses now');
+  const T = DASH_TRACKER, found = (text) => plain(T.foundIssue(jira.filing, text));
+  assert.deepEqual(found(' ABC-20 '), { url: 'ABC-20', ref: 'ABC-20' });
+  assert.deepEqual(found('https://example.com/browse/ABC-20'), { url: 'https://example.com/browse/ABC-20', ref: 'ABC-20' });
+  for (const no of ['ABC-12', 'ABC', 'https://example.com/browse/', 'ABC-20 x']) assert.equal(found(no), null, no);
+  const gh = { repo: 'https://github.com/o/r', issues: [at(1)] };
+  assert.deepEqual(plain(T.foundIssue(gh, 'https://github.com/o/r/issues/9')), { url: 'https://github.com/o/r/issues/9', ref: '#9' });
+  for (const no of ['9', 'https://github.com/o/other/issues/9', 'https://github.com/o/r/issues/12']) assert.equal(T.foundIssue(gh, no), null, no);
+  const old = { issueNum: 7, issueRepo: 'github.com/o/r' }, own = { issueNum: 7, issueKey: 'ABC-7', issueTarget: 'jira:example.com/ABC' };
+  assert.deepEqual([T.planIssue(old, 'sample').w.issue, T.planIssue(old, 'sample').key, T.planIssue(old, 'sample').moved], ['GitHub issue', '#7', '']);
+  assert.match(T.planIssue(old, 'jr').moved, /in GitHub, but jr now keeps its issues in Jira/);
+  assert.deepEqual([T.planIssue(own, 'jr').w.issue, T.planIssue(own, 'jr').key, T.planIssue(own, 'jr').moved], ['Jira issue', 'ABC-7', '']);
+  // Bug they catch (#4725): a Jira project's page named a "GitHub issue" for a plan or a filing kept from before.
+  assert.equal(T.planIssue(old, 'jr').w.issue, 'issue');
+  const kept = PF.trackerOf('jr', { issues: [] });
+  assert.deepEqual([kept.issue, kept.issues, kept.aSub, kept.on], ['issue', 'issues', 'a sub-issue', ' on GitHub']);
+  assert.equal(PF.trackerOf('sample', { issues: [] }).aSub, 'a GitHub sub-issue');
 });
 
 // Bug it catches (#3607, E1, E5): unfiled issue chips showed cryptic "Mockup decisions to register", filed UI/child
@@ -1028,7 +1065,7 @@ test('plan file visibleNeed and issueBadgeCopy: distinguishes missing section fr
 
   // PLAN_PAGE.renderKey changes when control.rules.visible flips so the Plan page redraws the badge.
   const pageCtx = {
-    window: { CT_SHELL: CT, PLAN_FILE: PF, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
+    window: { CT_SHELL: CT, DASH_TRACKER, PLAN_FILE: PF, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
     document: { addEventListener() {} },
   };
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-page.js', import.meta.url), 'utf8'), pageCtx);
@@ -1598,7 +1635,7 @@ test('PLAN_ACTIONS.projectChip and resolveView: flag projects removed from the h
   assert.equal(restored.missingHost, false);
 
   const pageCtx = {
-    window: { CT_SHELL: CT, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
+    window: { CT_SHELL: CT, DASH_TRACKER, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), fresh: {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
     document: { addEventListener() {} },
   };
   vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-page.js', import.meta.url), 'utf8'), pageCtx);

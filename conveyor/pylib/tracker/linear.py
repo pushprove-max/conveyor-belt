@@ -20,7 +20,6 @@ from . import auth
 from .azdo import _NoRedirect
 from .azdo_config import _load_owners
 from .base import (
-    TrackerBase,
     TrackerError,
     UnsupportedCapabilityError,
     capabilities_for,
@@ -75,6 +74,7 @@ from .linear_config import (
     validate_forge_mode,
     validate_opt_text,
 )
+from .linear_plan import LinearPlanCalls
 
 __all__ = [
     "DEFAULT_LINEAR_HOST",
@@ -88,7 +88,7 @@ __all__ = [
 _DEFAULT_BASE_URL = f"https://{DEFAULT_LINEAR_HOST}"
 
 
-class LinearTracker(TrackerBase):
+class LinearTracker(LinearPlanCalls):
     """Linear GraphQL implementation of TrackerBase over stdlib HTTPS."""
 
     def __init__(
@@ -334,6 +334,7 @@ class LinearTracker(TrackerBase):
             if not isinstance(tid, str) or not tid:
                 continue
             if (isinstance(key, str) and key.lower() == wanted) or tid.lower() == wanted or (isinstance(name, str) and name.lower() == wanted):
+                self._check_bound(1, tid)
                 self._team_cache = team
                 return team
         raise TrackerError(f"Linear team {self.team!r} not found")
@@ -387,6 +388,7 @@ class LinearTracker(TrackerBase):
         if self._project_resolved:
             return self._project_cache
         if not self.project:
+            self._check_bound(2, "")
             self._project_resolved = True
             return None
         team = self._require_team()
@@ -398,6 +400,7 @@ class LinearTracker(TrackerBase):
         wanted = self.project.lower()
         for proj in projects:
             if any(isinstance(proj.get(k), str) and proj[k].strip().lower() == wanted for k in ("id", "name", "slugId")):
+                self._check_bound(2, proj["id"])
                 self._project_cache = proj
                 self._project_resolved = True
                 return proj

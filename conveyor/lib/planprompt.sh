@@ -80,7 +80,8 @@ planprompt() {
   local x hd='' f s n w findings=${5:-} h t='' wt=$4
   printf '%s\n\n' "$PLANASK"
   planspecask "$1" || return 1
-  jq -r 'if .issueNum then "## GitHub issue #\(.issueNum) (reference only)\n\n\(.issueTitle)\n\n\(.description)\n" else empty end' "$PLANS/$1/plan.json" || return 1
+  x=$(jq -r '(.issueTarget // "github") | split(":")[0]' "$PLANS/$1/plan.json") && x=$(tracker_name "$x") || return 1
+  jq -r --arg name "$x" 'if .issueNum then "## \($name) issue \(.issueKey // "#\(.issueNum)") (reference only)\n\n\(.issueTitle)\n\n\(.description)\n" else empty end' "$PLANS/$1/plan.json" || return 1
   planshoteach "$PLANS/$1/plan.json" planshotline "$wt" || return 1
   if [ "${2:-}" = mockup ]; then
     printf '%s\n\n' "$PLANMOCKASK"

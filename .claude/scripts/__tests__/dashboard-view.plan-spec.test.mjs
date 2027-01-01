@@ -498,6 +498,7 @@ test('Surface open decisions confirms, then sends turn 1 with the notes and the 
 // Bug it catches: a first draft with notes throws on the missing Revise text, so its start is never reported.
 test('Draft plan & issues confirms, then sends a direct draft run with the notes', async () => {
   const w = await openSpec(SEEDED);
+  assert.match($(w, '.plan-spec-next').textContent, /draft the plan and its issues now/, 'project b has no known tracker, so none is named');
   steer(w, 'Two issues at most.');
   w.host.post = STARTED;
   $(w, '#plan-spec-draft').click();
@@ -544,7 +545,7 @@ const seeds = (w, run) => () => {
 test('Import spec previews a chosen file and prefills its title from the H1', async () => {
   const w = await openBrief();
   assert.deepEqual(Array.from(w.document.querySelectorAll('[aria-label="New plan source"] button'), (b) => b.textContent),
-    ['New idea', 'Import spec', 'Load GitHub issue']);
+    ['New idea', 'Import spec', 'Load issue'], 'project b has no known tracker, so none is named');
   type(w, '#plan-brief', 'My idea');
   await click(w, '#plan-src-spec');
   assert.equal($(w, '#plan-import-spec-file').accept, '.md,.markdown,.txt');

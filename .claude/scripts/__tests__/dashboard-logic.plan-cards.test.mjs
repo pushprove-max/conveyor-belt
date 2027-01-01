@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { trackerWords } from './dashboard-logic.tracker.mjs';
 
 const load = (rel, ctx) => vm.runInNewContext(readFileSync(new URL(rel, import.meta.url), 'utf8'), ctx);
 const ctx = { window: { DASH_BENCH_PAGES: [] } };
@@ -76,7 +77,7 @@ test('planCardMeta includes live planner spend during an active turn without dou
 // state for stage 'document', so step 4 ('file') produced identical renderKey values and skipped redraws on changes.
 test('PLAN_PAGE.renderKey: step 4 (file) tracks preflight/wording approvals, mockup state, and review drawer', () => {
   const pageCtx = {
-    window: { CT_SHELL: CT, PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), discardDraft() {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
+    window: { CT_SHELL: CT, DASH_TRACKER: trackerWords(), PLAN_STATE: { draftOf: () => ({}), readOf: () => ({}), discardDraft() {} }, PLAN_ACTIONS: { tick() {} }, DASH_APP: { panel() {} } },
     document: { addEventListener() {} },
   };
   load('../../dashboard/parts/plan-page.js', pageCtx);

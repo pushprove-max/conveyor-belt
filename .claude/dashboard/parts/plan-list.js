@@ -142,7 +142,7 @@
     const name = h('strong', 'plan-title');
     name.id = `plan-title-${p.id}`;
     info.append(ctx.text.fill(name, title, '', new Set(), 'title'));
-    if (p.issueNum) info.append(h('span', 'issue-pill', `Refining #${p.issueNum}`));
+    if (p.issueNum) info.append(h('span', 'issue-pill', `Refining ${window.DASH_TRACKER.issueKeyOf(p.issueKey, p.issueNum)}`));
     head.append(info, ctx.chip(repo, 'quiet'));
     return head;
   }
@@ -475,7 +475,7 @@
     dialog.append(h('div', remove ? 'plan-bar plan-delete-info' : 'plan-bar plan-name-info',
       copy ? 'Copy the conversation, picks and mockups. Start at $0 with the same cap. Drafts, reviews and issues stay here.'
         : named ? 'Only the name changes. The brief stays as written.'
-        : 'Move to Trash. Restore any time. This keeps all files, costs and GitHub issues. No automatic purge.'), actions, error);
+        : `Move to Trash. Restore any time. This keeps all files, costs and ${window.DASH_TRACKER.issuePhrase(repo, undefined, true)}. No automatic purge.`), actions, error);
     document.body.append(dialog);
     if (dialog.showModal) dialog.showModal();
     else dialog.open = true;

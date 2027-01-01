@@ -50,6 +50,7 @@ WRITE_OPS = frozenset({
     "close_issue",
     "reopen_issue",
     "create_label",
+    "remove_label",
     "attach_subissues",
     "forge.pr_create",
     "forge.pr_edit",

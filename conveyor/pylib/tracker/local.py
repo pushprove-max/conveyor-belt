@@ -757,6 +757,10 @@ class LocalTracker(TrackerBase):
         except FileNotFoundError:
             raise TrackerError(f"issue #{num} not found") from None
 
+    def remove_label(self, number: int | str, label: str) -> None:
+        """Take one label off a local issue."""
+        self.edit_issue(number, remove_labels=[label])
+
     def comment_issue(self, number: int | str, body: str, *, author: str | None = None) -> dict[str, Any]:
         """Append a comment to the issue's `<!-- conveyor:comments -->` section under flock."""
         num = parse_number(number, "issue number")

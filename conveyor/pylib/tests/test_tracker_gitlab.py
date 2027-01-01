@@ -298,6 +298,10 @@ class GitLabTrackerContractTests(unittest.TestCase):
             self.assertEqual(edited["labels"], [])
             put_edit = next(r for r in rec.requests if r[0] == "PUT" and r[3] == {"labels": ""})
             self.assertIsNotNone(put_edit)
+            # Bug caught: taking one label off reads the issue first, or replaces the labels it did not name.
+            seen = len(rec.requests)
+            tr.edit_issue(9, remove_labels=["P1"])
+            self.assertEqual([(r[0], r[3]) for r in rec.requests[seen:]], [("PUT", {"remove_labels": "P1"})])
 
             note = tr.comment_issue(9, "Hello")
             self.assertEqual(note["url"], f"https://{self.host}/{self.repo}/-/issues/9#note_77")
