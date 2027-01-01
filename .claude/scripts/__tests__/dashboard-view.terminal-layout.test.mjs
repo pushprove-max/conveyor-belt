@@ -3806,6 +3806,26 @@ function parseTerminalSheet(sheet) {
   };
 }
 
+// jsdom cannot hit-test. Check which box the touch rule enlarges in the parsed stylesheet.
+test('the Chat Plan touch target grows without stretching the file box', () => {
+  const css = parseTerminalSheet(read('terminal.css'));
+  try {
+    const touch = '(pointer: coarse)';
+    assert.equal(css.decl(touch, '.chat-spec-plan', 'min-height'), '', 'the visible button stretches the file box');
+    const target = '.chat-spec-plan::after';
+    assert.equal(css.decl(touch, target, 'position'), 'absolute');
+    assert.equal(css.decl(touch, target, 'inset-inline'), '0px');
+    assert.equal(css.decl(touch, target, 'inset-block'), 'min(-5px, 50% - 22px)');
+    for (const link of ['.chat-link', '.chat-file-link']) {
+      assert.equal(css.decl(touch, link, 'position'), 'relative', `an inline ${link} ignores z-index when static`);
+      assert.ok(Number(css.decl(touch, link, 'z-index')) > 0, `the Plan target intercepts taps on ${link} in the preceding row`);
+    }
+    assert.equal(css.decl(touch, '.plan-seg button', 'min-height'), '44px');
+  } finally {
+    css.close();
+  }
+});
+
 // Bug it catches (#4550 D3/D6): landscape touch screens under 500 px high kept the 38 px top bar,
 // the 26 px status row, and 32 px touch keys (leaving only ~5 terminal rows at 844x390), and
 // narrow landscape wrapped the tab strip onto a second line.

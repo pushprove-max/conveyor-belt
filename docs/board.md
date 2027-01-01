@@ -717,7 +717,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   after it reads the file and finds a plan or spec. A name that ends in a word such as `plan` or `spec` counts
   even if the title says “Review”. Otherwise, Chat skips reviews and results and checks the title and headings
   for signs of a plan, such as **Done when**. **Continue in… → Plan page** lists every Markdown link in Chat,
-  even those without a button.
+  even those without a button. On a touch screen, you can also tap a few pixels above or below **→ Plan**.
   Select the button to open **Send spec to Plan**. The dialog shows the file's name, its size and its number of lines. It
   writes nothing before you confirm, and it runs no model.
   - Change the **Plan title** (1 to 80 characters) or the **Project** if necessary. The title comes from the spec.

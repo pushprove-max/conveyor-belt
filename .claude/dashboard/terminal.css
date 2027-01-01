@@ -3555,7 +3555,19 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 [hidden] + .mfoot-acts { margin-left: auto; }
 @media (pointer: coarse) {
-  .chat-spec-plan,
+  /* Links on adjacent lines keep their taps where the Plan target overlaps them. */
+  .chat-link,
+  .chat-file-link {
+    position: relative;
+    z-index: 1;
+  }
+  .chat-spec-plan { position: relative; }
+  .chat-spec-plan::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block: min(-5px, 50% - 22px);
+  }
   .plan-seg button { min-height: 44px; }
   /* iOS zooms the page in when a focused field has a font below 16px. */
   #handoff-plan-panel .field input,
