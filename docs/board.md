@@ -491,6 +491,7 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   One minute after the turn ends, **Finished turn** becomes **Idle**. This is the same for each CLI, and for sessions on a build host.
   When an agent finishes a turn after working, a small lavender unread dot appears on its tab and rail row.
   The dot stays when the session becomes **Idle** or starts a new turn, and when another pane of a split session works or waits. It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.
+  In a split session, a report of a finished turn with OSC 7501 does not name its pane, so Conveyor shows each such report as a new finished turn. If a report comes late or comes again, a turn that you already read can show **Finished turn** and the dot again.
   The rail shows the CLI, its state, and a one-line action preview below the session name. It highlights waiting sessions in amber.
   Hover over the marker for details.
   In a split tmux session with more than one live pane, tabs and rail rows show a **2 panes** (or **N panes**) badge.

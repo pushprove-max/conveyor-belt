@@ -96,21 +96,27 @@
   const hasLaterEnd = (row, known) => Boolean(row?.agentDoneAt) && row.agentDoneAt > (known || '');
 
   // Whether the server's row has the end of the turn that the program reports here (OSC 7501). An end that was known when
-  // the program began to work is of the turn before. A report does not name its pane. So in a split session the end counts
-  // only when the hooks gave one for each pane and no turn was seen to run here: else it can be another pane's.
+  // the program began to work is of the turn before. A report does not name its pane. So in a split session the end never
+  // counts, as it can be another pane's: a read turn that shows as new again is better than a new turn that does not show.
   function serverHasEnd(entry, session) {
-    const ends = 1 + (session?.agentMoreDone?.length || 0);
     return hasLaterEnd(session, entry.programPriorDoneAt) && ['done', 'idle'].includes(session.agentState)
-      && !(session.paneCount > 1 && (ends < session.paneCount || inTurn(entry.programStatus)));
+      && !(session.paneCount > 1);
   }
+
+  // Whether `next` is a finished turn of its own. In a split session a second "done" in a row can be another pane's, so it
+  // is one too. With one pane it repeats the same turn. A change that only removed other reports (removed) is no report.
+  const isNewDone = (entry, session, next) => next?.state === 'done'
+    && (entry.programStatus?.state !== 'done' || (session?.paneCount > 1 && !next.removed));
 
   // Before the program's next report is stored: when the finished turn ended. A report can come after the server's row
   // gave the end of the same turn. programDoneAt is then '', and the server's state and time hold. Else the turn gets its
   // own time, and the end that the server has by now (programDoneAfter) is of an earlier turn.
+  // programInSplit: the session was split when the turn began or ended, so an end on the server can be another pane's.
   function stampProgramDone(entry, session, next, nowMs) {
+    entry.programInSplit = session?.paneCount > 1 || (inTurn(entry.programStatus) && entry.programInSplit);
     if (!next) entry.programDoneAt = ''; // A new turn keeps it: the unread mark of the last one stays until the session is opened.
     else if (inTurn(next) && !inTurn(entry.programStatus)) entry.programPriorDoneAt = session?.agentDoneAt;
-    else if (next.state === 'done' && entry.programStatus?.state !== 'done') {
+    else if (isNewDone(entry, session, next)) {
       const known = serverHasEnd(entry, session);
       entry.programDoneAt = known ? '' : new Date(nowMs).toISOString();
       entry.programDoneAfter = session?.agentDoneAt;
@@ -164,13 +170,17 @@
   }
 
   // At each activity poll: whether a turn with its own time (programDoneAt) is idle by now. With one pane, the server's row
-  // can say so first, as the report can come late. Else the time since the report decides, with the server's own limit
-  // (doneSec): a CLI without the hooks has no such row, and in a split session the row can be of another pane. A turn that
-  // is idle when the session is split stays idle. programDoneAt itself stays: it names the turn for the unread mark.
-  function settleProgramDone(entry, row, doneSec, nowMs) {
+  // can say so first, as the report can come late. The same end as before then means that the hooks know of no new turn,
+  // if the row was asked for (askedAt) after the report: an answer that was on its way is of the time before the turn.
+  // But after a split (programInSplit) only a later end counts: the other pane can have closed and left an older one.
+  // Else the time since the report decides, with the server's own limit (doneSec): a CLI without the hooks has no such
+  // row, and in a split session the row can be of another pane. A turn that is idle when the session is split stays idle.
+  // programDoneAt itself stays: it names the turn for the unread mark.
+  function settleProgramDone(entry, row, doneSec, nowMs, askedAt) {
     if (entry?.programStatus?.state !== 'done' || !entry.programDoneAt) return;
+    const sameEndCounts = !entry.programInSplit && askedAt >= Date.parse(entry.programDoneAt);
     const idle = (row.paneCount > 1 ? entry.programIdleDoneAt === entry.programDoneAt
-      : row.agentState === 'idle' && hasLaterEnd(row, entry.programDoneAfter))
+      : row.agentState === 'idle' && hasLaterEnd(row, sameEndCounts ? '' : entry.programDoneAfter))
       || nowMs - Date.parse(entry.programDoneAt) > doneSec * 1000;
     entry.programIdleDoneAt = idle ? entry.programDoneAt : '';
   }
@@ -269,6 +279,7 @@
     countWaitingSessions,
     sessionActivity,
     settleHeldTurns,
+    isNewDone,
     settleProgramDone,
     stampProgramDone,
     normalizeProgramStatus,

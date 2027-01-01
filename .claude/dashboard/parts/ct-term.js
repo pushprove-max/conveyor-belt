@@ -538,12 +538,16 @@
     }
     const addon = new ProgramStatusAddon();
     let sub = null;
+    let count = 0;
     try {
       if (typeof addon.onChange === 'function') {
         sub = addon.onChange((records) => {
-          if (!state.disposed) {
-            notifySet(state.programStatusListeners, statusApi.normalizeProgramStatus(records, clampInt));
-          }
+          if (state.disposed) return;
+          const status = statusApi.normalizeProgramStatus(records, clampInt);
+          // A report adds or replaces a record. Fewer records: some were removed, and the newest that is left is an old one.
+          if (status && records.length < count) status.removed = true;
+          count = records?.length || 0;
+          notifySet(state.programStatusListeners, status);
         });
       }
       loadAddon(term, addon);

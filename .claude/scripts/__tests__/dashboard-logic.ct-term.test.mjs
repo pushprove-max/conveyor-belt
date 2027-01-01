@@ -3006,7 +3006,8 @@ test('ProgramStatusAddon loads once, normalizes OSC 7501 records, unsubscribes, 
     addon.emit([{ state: 'bogus' }]);
     assert.deepEqual(seen, [
       { state: 'blocked', kind: 'permission', progress: 100, label: 'A'.repeat(39) + '\u{1F973}' },
-      { state: 'done', label: 'Tests passed' },
+      // One record fewer than before, so a removal. Without the mark, a split session shows an old "done" as a new turn.
+      { state: 'done', label: 'Tests passed', removed: true },
       null,
       null,
     ]);

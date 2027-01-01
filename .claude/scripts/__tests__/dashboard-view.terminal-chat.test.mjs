@@ -4415,7 +4415,7 @@ async function withReportedTurns(fields, run) {
     const text = sel => doc.querySelector(sel).textContent;
     await run({
       session: sessions[0], clock, open, poll: () => poll(),
-      emit: state => adapters[0].emitProgramStatus({ state }),
+      emit: (state, more) => adapters[0].emitProgramStatus({ state, ...more }),
       rail: () => text('.sitem[data-session-id="ct-late"] .sitem-state'),
       unread: () => Boolean(doc.querySelector('.sitem[data-session-id="ct-late"] .unread-pip')),
       chat: () => text('#sbar .sbar-chat-left strong') + text('#sbar .sbar-chat-left .muted'),
@@ -4442,6 +4442,58 @@ test('a late report of a finished turn keeps Idle and the age of the turn', () =
   await t.poll();
   assert.deepEqual([t.rail(), t.chat()], ['Idle', 'Idle · 5m ago'], 'after the next poll');
 }));
+
+// Bug it catches: late reports of both working and done kept "Finished turn" for a turn that was Idle already, as the
+// next poll gave the same hook finish again and only a newer one counted.
+test('late working and done reports in a single pane go back to Idle at a poll with the same hook finish', () =>
+  withReportedTurns({ agentState: 'done', agentDoneAt: '2026-12-29T12:00:00Z' }, async (t) => {
+    await t.poll();
+    t.clock.ms += 61_000;
+    t.session.agentState = 'idle';
+    await t.poll();
+    assert.equal(t.rail(), 'Idle', 'before the reports');
+    t.emit('working');
+    t.emit('done');
+    await t.poll();
+    assert.equal(t.rail(), 'Idle', 'after the next poll');
+  }));
+
+// Bug it catches: the answer to a poll that was sent before a new turn still had the finish of the turn before it, and it
+// made the new turn Idle before its minute was over.
+test('a new turn in a single pane stays finished when the answer of an earlier poll comes after it', () =>
+  withReportedTurns({ agentState: 'idle', agentDoneAt: '2026-12-29T11:50:00Z' }, async (t) => {
+    await t.poll();
+    const answer = t.poll(); // The server's rows are read at this call, and the page gets them at the await.
+    t.clock.ms += 1000;
+    t.emit('working');
+    t.emit('done');
+    await answer;
+    assert.equal(t.rail(), 'Finished turn', 'after the earlier answer');
+    Object.assign(t.session, { agentState: 'done', agentDoneAt: '2026-12-29T12:00:01Z' });
+    t.clock.ms += 5000;
+    await t.poll();
+    assert.equal(t.rail(), 'Finished turn', 'after the next poll');
+  }));
+
+// Bug it catches: the page dropped a second "done" in a row, so the turn of the other pane got no "Finished turn" and no
+// unread mark. With a title of its own it was stored, but it kept the finish time of the turn before it.
+for (const [title, label] of [['the same title', undefined], ['another title', 'tests']]) {
+  test(`a split session shows a second turn reported only as done with ${title}`, () =>
+    withReportedTurns({ paneCount: 2, agentState: 'idle' }, async (t) => {
+      t.emit('done'); // The session is in view, so this turn is read.
+      t.clock.ms += 61_000;
+      await t.poll();
+      await t.open('ct-other');
+      assert.deepEqual([t.rail(), t.unread()], ['Idle', false]);
+      // The removal of another program's report leaves this old one as the newest: no new turn.
+      t.emit('done', { removed: true });
+      assert.deepEqual([t.rail(), t.unread()], ['Idle', false], 'after a removal');
+      t.emit('done', { label });
+      assert.deepEqual([t.rail(), t.unread()], ['Finished turn', true], 'at the second report');
+      await t.poll();
+      assert.deepEqual([t.rail(), t.unread()], ['Finished turn', true], 'after the next poll');
+    }));
+}
 
 // Bug it catches: the idle row of a pane that finished before took the place of a new turn that only the program in
 // another pane reported, so "Finished turn" and its unread mark went at the next poll. The same when the first pane
@@ -4488,37 +4540,23 @@ test('Chat counts from the finish that the hook gave, when the report came first
   }));
 
 // Bug it catches: in a split session, the end of a pane's turn that was already read and Idle was taken for the end of a
-// turn that another pane reported with "done" alone, so the rail stayed Idle and the new turn got no unread mark.
-test('a split session shows a turn that another pane reports only as done', () =>
-  withReportedTurns({ paneCount: 2, agentState: 'done', agentDoneAt: '2026-12-29T12:00:00Z' }, async (t) => {
-    await t.poll(); // The session is in view, so the first pane's turn is read.
-    t.clock.ms += 61_000;
-    t.session.agentState = 'idle';
-    await t.poll();
-    await t.open('ct-other');
-    assert.deepEqual([t.rail(), t.unread()], ['Idle', false]);
-    t.emit('done');
-    assert.deepEqual([t.rail(), t.unread()], ['Finished turn', true], 'at the report');
-    await t.poll();
-    assert.deepEqual([t.rail(), t.unread()], ['Finished turn', true], 'after the next poll');
-  }));
-
-// Bug it catches: with a hook finish known for each pane, a late report of a turn that was read and Idle brought
-// "Finished turn" back with a new unread mark.
-test('a late report in a split session keeps Idle and read when the hooks gave the finish of each pane', () =>
-  withReportedTurns({
-    paneCount: 2, agentState: 'done', agentDoneAt: '2026-12-29T12:00:00Z', agentMoreDone: [{ agentDoneAt: '2026-12-29T11:50:00Z' }],
-  }, async (t) => {
-    await t.poll(); // The session is in view, so both turns are read.
-    t.clock.ms += 61_000;
-    t.session.agentState = 'idle';
-    await t.poll();
-    await t.open('ct-other');
-    t.emit('done');
-    assert.deepEqual([t.rail(), t.unread()], ['Idle', false], 'at the late report');
-    await t.poll();
-    assert.deepEqual([t.rail(), t.unread()], ['Idle', false], 'after the next poll');
-  }));
+// turn that another pane reported with "done" alone, so the rail stayed Idle and the new turn got no unread mark. The same
+// when the hooks gave an old finish for each pane. A late report of a read turn looks the same, so it shows as new too.
+for (const [panes, agentMoreDone] of [['one pane', undefined], ['each pane', [{ agentDoneAt: '2026-12-29T11:50:00Z' }]]]) {
+  test(`a split session shows a turn reported only as done when the hooks gave an old finish for ${panes}`, () =>
+    withReportedTurns({ paneCount: 2, agentState: 'done', agentDoneAt: '2026-12-29T12:00:00Z', agentMoreDone }, async (t) => {
+      await t.poll(); // The session is in view, so each turn so far is read.
+      t.clock.ms += 61_000;
+      t.session.agentState = 'idle';
+      await t.poll();
+      await t.open('ct-other');
+      assert.deepEqual([t.rail(), t.unread()], ['Idle', false]);
+      t.emit('done');
+      assert.deepEqual([t.rail(), t.unread()], ['Finished turn', true], 'at the report');
+      await t.poll();
+      assert.deepEqual([t.rail(), t.unread()], ['Finished turn', true], 'after the next poll');
+    }));
+}
 
 // A split session whose pane A finished at 12:00 and pane B at 11:59. closeA leaves B, with its older finish.
 const twoEnds = {

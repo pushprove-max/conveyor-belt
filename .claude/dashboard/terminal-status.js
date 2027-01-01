@@ -639,6 +639,7 @@
       const current = () => seq === state.loadTermsSeq && state.unlocked && !state.unloading;
       polling = true;
       try {
+        const askedAt = Date.now();
         const data = await fetchJson('/api/terms?state=1');
         if (!current()) return;
         if (data.unlocked === false) return loadTerms(data);
@@ -654,7 +655,7 @@
           !rows.has(s.id) || Boolean(rows.get(s.id).dead) !== Boolean(s.dead))) return loadTerms();
         const prevBrowser = onBrowserUrl ? new Map(state.sessions.map(s => [s.id, s.browserUrl || ''])) : null;
         state.doneSec = data.doneSec;
-        updateActivity(rows);
+        updateActivity(rows, askedAt);
         if (onBrowserUrl && prevBrowser) {
           for (const s of state.sessions) {
             if (s.browserUrl && s.browserUrl !== prevBrowser.get(s.id)) onBrowserUrl(s);
