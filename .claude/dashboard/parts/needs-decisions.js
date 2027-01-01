@@ -144,6 +144,13 @@
     for (const k of Object.keys(acts)) af()?.apply(buttons[k], `needs:yes:${entry}:${k}`);
     return box;
   }
+  // What a reply of POST /answer, read by saidOf, means for the row. A 2xx can still say that a picker stayed open
+  // (_answer_picker() in dashboard_server_answer.py): the answer is recorded, and the owner must see why.
+  function answerResult({ ok, status, said, taken }) {
+    const pickerOpen = ok && said.includes("; a session's picker could not be answered: ");
+    if (ok && !pickerOpen) return { ok: true, taken: true, msg: 'Answered: it leaves Needs you in about a minute.' };
+    return { ok: false, taken, msg: pickerOpen || status >= 500 ? said : `Not recorded: ${said}` };
+  }
   function decisionRow(ctx, askPart, saidOf, sendChoice, x) {
     const { h } = ctx;
     const draftOf = (d) => `${d.repo}:${d.id}@${d.askedAt}`;
@@ -164,8 +171,7 @@
       ctx.post('answer', { id: x.id, answer: text, askedAt: x.askedAt, repo: x.repo })
         .then((r) => saidOf(r).then(({ ok, status, said, taken }) => {
           if (taken) ctx.keep('draft', draft, '');
-          if (ok) return { ok: true, taken: true, msg: 'Answered: it leaves Needs you in about a minute.' };
-          return { ok: false, taken, msg: status >= 500 ? said : `Not recorded: ${said}` };
+          return answerResult({ ok, status, said, taken });
         }), () => ({ ok: false, taken: false, msg: `Not recorded: ${window.DASH_APP.NO_ANSWER}.` }))
         .then(({ ok, taken, msg }) => {
           if (ok) {
@@ -240,5 +246,5 @@
     }
     return li;
   }
-  window.DASH_APP.part('needs-decisions', () => ({ yesActions, decisionRow }));
+  window.DASH_APP.part('needs-decisions', () => ({ yesActions, decisionRow, answerResult }));
 })();

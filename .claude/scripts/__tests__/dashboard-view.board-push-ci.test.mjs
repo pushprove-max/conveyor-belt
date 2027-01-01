@@ -4,7 +4,7 @@
 // GitHub links, Change in Rules navigation, unpushed commits beside SHA, multi-project red visibility,
 // and two-click manual Merge warning in non-green states.
 import assert from 'node:assert/strict';
-import { deliver, cases, full, settle, advance } from './dashboard-view.helpers.mjs';
+import { deliver, cases, full, settle, advance, openedBy } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -74,14 +74,14 @@ test('Push & Checks: PR, run, failed run, commit checks links and unpushed count
   assert.equal(viewRun.getAttribute('href'), 'https://github.com/example/app/actions/runs/1003');
   assert.equal(g.el.querySelectorAll('.push-tile').length, 4);
 
-  // Failed on PR: View failed run link
+  // Failed on PR: the button View failed run, as in scene 5 of the approved mockup
   const r = showPush((b) => {
     b.landingPr = prObj();
     b.remoteCi = ci({ state: 'red', url: RUN_URL });
   });
-  const rLink = r.el.querySelector('[data-push="merge"] .ci-strip a.ci-link');
-  assert.equal(rLink.textContent, 'View failed run');
-  assert.equal(rLink.getAttribute('href'), RUN_URL);
+  const rRun = r.el.querySelector('[data-push="merge"] .ci-strip button');
+  assert.equal(rRun.textContent, 'View failed run');
+  assert.deepEqual(openedBy(r.w, rRun), [[RUN_URL, '_blank', 'noopener']]);
 
   // Missing on direct-main: Open commit checks falls back to repoUrl/commit/<sha>
   const m = showPush((b) => {
@@ -103,11 +103,64 @@ test('Push & Checks: PR, run, failed run, commit checks links and unpushed count
   assert.equal(bad.el.querySelector('[data-push="ci"] a.ci-link'), null);
 });
 
+// A check `build` that failed on the last push of 3 cards, its repair x, and the fix card on the belt under its queue id.
+const failed = (b, x, pr = null) => {
+  b.landingPr = pr;
+  b.remoteCi = ci({ names: ['build'], checks: [{ name: 'build', state: 'red' }], cards: 3,
+    repair: { enabled: true, maxFixes: 2, checks: { build: { status: 'open', card: 'c-7f21', landedInRow: 0, needsYou: false, url: RUN_URL, reason: '', ...x } } } });
+};
+const stripText = (x) => [...x.children].filter((n) => n.tagName !== 'BUTTON').map((n) => n.textContent);
+
+// Bugs caught: Push & Checks did not name the failed check, its push or its fix card, or put the chip before the text,
+// where scene 5 of the approved mockup has it between the text and the button; Open the card opened no card when the belt's row has another id than the queue; the row was missing beside a landing pull request.
+test('Push & Checks: a failed check shows its push and the row Repair, which opens the fix card', () => {
+  for (const pr of [null, prObj()]) {
+    const { w, el } = showPush((b, d) => {
+      failed(b, {}, pr);
+      Object.assign(d.panels.belt.data.cards[0], { entry: 'c-7f21', issue: 0, title: 'build fails on windows after #509', step: 'build', track: null });
+    });
+    assert.equal(el.querySelector('.ci-head').textContent, 'Last push');
+    const [strip, repair] = el.querySelectorAll(`[data-push="${pr ? 'merge' : 'ci'}"] .ci-strip`);
+    assert.deepEqual(stripText(strip), ['Remote checks', 'On the last push, a3f9c21, with 3 landed cards. Idle merge and Release wait for a green commit.', 'build failed']);
+    assert.equal(strip.querySelector('button').textContent, 'View failed run');
+    assert.deepEqual(stripText(repair), ['Repair', 'Fix card c-7f21: "build fails on windows after #509". Fix 1 of 2 for this check.', 'Building']);
+    const open = repair.querySelector('button');
+    assert.equal(open.textContent, 'Open the card');
+    open.click();
+    assert.match(w.document.getElementById('card-inspect').textContent, /build fails on windows after #509/);
+    assert.deepEqual(w.posts.filter((p) => p.url === 'control'), []);
+  }
+});
+
+// Bugs caught: Open the card went to the Board and left the queued or held fix card unmarked among the others, or in its
+// closed group; it showed for a card a rule skips, which has no row on the Board; a check past its fix cards did not say
+// it waits for the user.
+test('Push & Checks: Repair goes to the row of a queued or held fix card, and says when it waits for you', async () => {
+  const at = (o) => showPush((b) => { failed(b, {}); b.cards = [...Array(12).keys()].map((i) => ({ card: `c-${i}`, title: 'other', held: o.held })).concat({ card: 'c-7f21', title: 'build fails', ...o }); });
+  for (const held of [false, true]) {
+    const { w, el } = at({ held }), repair = el.querySelector('.ci-repair');
+    assert.equal(repair.querySelector('.chip').textContent, held ? 'Held' : 'Queued');
+    repair.querySelector('button').click();
+    await settle();
+    assert.equal(new URL(w.location.href).searchParams.get('view'), 'board');
+    const row = w.document.activeElement;
+    assert.equal(row.dataset.card, 'c-7f21');
+    assert.match(row.textContent, /build fails/);
+    assert.equal(row.closest('.board-col').dataset.col, held ? 'held' : 'queue');
+    assert.equal(row.closest('details').open, true);
+  }
+  assert.equal(at({ held: false, rule: 'x' }).el.querySelector('.ci-repair button'), null);
+  const stop = showPush((b) => failed(b, { status: 'limit', card: null, landedInRow: 2, needsYou: true })).el.querySelector('.ci-repair');
+  assert.deepEqual(stripText(stop), ['Repair', '2 fix cards landed and build still fails. It waits for you.', 'Needs you']);
+  assert.equal(stop.querySelector('button'), null);
+});
+
 // Bug caught: Change in Rules link when Remote checks is off did not navigate to Rules -> Landing & push.
 test('Push & Checks: Change in Rules navigates to Rules -> Landing & push', async () => {
   const { w, el } = showPush((b, d) => {
     b.landingPr = null;
     b.remoteCi = { mode: 'off' };
+    d.panels.rules.data.repoUrl = 'https://github.com/o/r';
     d.panels.rules.data.packPushCi = ['ci-gate'];
     d.panels.rules.data.control.pushCi = false;
   });
@@ -126,7 +179,7 @@ test('Push & Checks: Change in Rules navigates to Rules -> Landing & push', asyn
   const rulesPanel = shown(w, 'rules');
   assert.ok(rulesPanel, 'Rules panel must be shown after clicking Change in Rules');
   const landingRow = rulesPanel.querySelector('.rules-row[data-rule="push-ci"]');
-  assert.ok(landingRow, 'Landing & push Remote checks row must be visible');
+  assert.ok(landingRow, 'Landing & push Checks after a push row must be visible');
 });
 
 // Bug caught: direct-main project with red remote checks was hidden in multi-project view when another project had unpushed commits.

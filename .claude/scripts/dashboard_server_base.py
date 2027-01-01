@@ -136,6 +136,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 '''
 # POST /control is {action, args, repo}: an action of `conveyor.sh control`, or record (no args: `conveyor.sh control`
 # alone, the record as it is now; no ruling row), decide, comment-retry, shut, skip-tests, undo-auto,
+# skip-github of a card that waits on GitHub (the belt's Land without it, an admin's alone: `conveyor.sh github-checks skip <card> --by <Board user>`),
 # or approve, decline, retry (also with --land, --usd or --no-decision; with --fresh:
 # a blocked card's Fix, by its issue, or a blocked split part's Retry fresh, by its card id), unblock (a blocked card's Hold: `conveyor.sh unblock <issue> --hold`) or close of a card, or close-issue of one issue (the Queue page's Close issue),
 # or build of a declined finding (the Declined panel's "File as issue": the id of its line in the record's declined list),
@@ -268,7 +269,7 @@ def setup_script(keys, script):
 # (panels/rules.js) matches this list.
 UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'codex-guard', 'codex-guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
                           'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'standing', 'split-limits',
-                          'pick-models', 'relnotes'})
+                          'pick-models', 'relnotes', 'card-checks', 'deploy-checks', 'push-checks'})
 
 
 def _undo_target_ok(action, args, _control):
@@ -846,17 +847,19 @@ def suite_plan_ok(a, v):
     return a == 'suite-plan-file' and len(v) >= 1 and RUN_ID.fullmatch(v[0]) is not None and suite_file_rest_ok(v, start=1)
 
 
-def suite_file_rest_ok(args, ssot=False, start=0):
+def suite_file_rest_ok(args, ssot=False, start=0, profile=False):
     """Check args[start:] and normalize each edited title in args as it is checked.
     Allow --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
     as a test-issue's, a text of printable lines (tabs allowed) with a character that is not a space. With ssot, also
-    allows --batch once, --held or --queue once, --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY characters."""
+    allows --batch once, --held or --queue once and --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY
+    characters. With profile too (an audit that takes a profile), also allows --auto <n>,... once, with --prio and with
+    each of its cards in --cards, as spfileargs() does."""
     import dashboard_server_control as _control
-    cards, edited, held, prio, batch = False, set(), False, False, False
+    cards, edited, held, prio, batch, auto = set(), set(), False, False, False, set()
     while start < len(args):
         v = args[start:]
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
-            cards = True
+            cards = set(v[1].split(','))
             start += 2
         elif (v[0] == '--edit' and len(v) >= 4 and re.fullmatch(r'[1-9][0-9]{0,2}', v[1]) and v[1] not in edited
               and said_ok(args, start + 2) and len(v[2]) <= _control.TEST_ISSUE_TITLE and v[3].strip()
@@ -873,9 +876,12 @@ def suite_file_rest_ok(args, ssot=False, start=0):
         elif ssot and v[0] == '--prio' and not prio and len(v) >= 2 and v[1] in ('P0', 'P1', 'P2', 'P3'):
             prio = True
             start += 2
+        elif ssot and profile and v[0] == '--auto' and not auto and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
+            auto = set(v[1].split(','))
+            start += 2
         else:
             return False
-    return True
+    return not auto or (prio and auto <= cards)
 
 
 def portable_path(main):

@@ -432,6 +432,9 @@ LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time",
     # seen (hiddenblocked()), and a landed line's landedDiffers (hiddenlanded()): the Board's Hidden tests pill.
     ("hidden", _when(_is("test", "blocked"), "hidden")),
     ("landedDiffers", _when(_is("landed"), "landedDiffers")),
+    # A failed run on GitHub that gets a fix round, for the belt row of the card in that fix (snapbelt.py githubfix()).
+    ("githubFix", lambda x, c: {k: x.get(k) for k in ("workflow", "job", "jobStep", "fixRound", "fixRounds", "url")}
+     if _step(x) == "github" and x.get("fixRound") is not None else None),
     ("loopEnd", lambda x, c: loopend(x) if _is("review", "filed", "loopend")(x) else None),
     ("grown", lambda x, c: _grown(x)),
     ("took", _took),

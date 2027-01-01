@@ -6,8 +6,11 @@ named below changes, or alone: python3 conveyor/pylib/tests/foreman/test_watch_p
 # unit: conveyor/pylib/snapshot/health.py
 # unit: conveyor/pylib/snapshot/healthrun.py
 # unit: conveyor/pylib/snapshot/acts.py
+# unit: conveyor/pylib/snapshot/records.py
+# unit: conveyor/pylib/foreman/common.py
 # unit: conveyor/pylib/foreman/watch_jq.py
 # unit: conveyor/pylib/foreman/watch_record.py
+# unit: conveyor/foreman/lib.sh
 import calendar
 import fcntl
 import importlib
@@ -27,6 +30,7 @@ asmfix = importlib.import_module("pylib.tests.asmfix")
 acts = importlib.import_module("pylib.snapshot.acts")
 views = importlib.import_module("pylib.views")
 common = importlib.import_module("pylib.foreman.common")
+delivery = importlib.import_module("pylib.foreman.delivery")
 watch_jq = importlib.import_module("pylib.foreman.watch_jq")
 watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 R = importlib.import_module("pylib.foreman.watch_record")
@@ -120,9 +124,8 @@ class PushDelay(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         return snap
 
-    def poll(self, minutes, snap=None):
-        """The late-push lines of the wakes that one poll of the watcher queues, minutes after START, given the snapshot
-        built then or snap."""
+    def queue(self, minutes, snap=None):
+        """One poll of the watcher, minutes after START, given the snapshot built then or snap: its wakes stay pending."""
         now = START + minutes * 60
         snap = snap or self.built(minutes)
 
@@ -131,6 +134,10 @@ class PushDelay(unittest.TestCase):
             return (0, snap.rstrip("\n")) if a[0] == "snapshot" else (0, json.dumps(json.loads(snap)["health"]))
         with mock.patch.object(R, "ask", side_effect=ask), mock.patch.object(watch_conveyor, "ended", return_value=False):
             watch_conveyor.Poll(now).run()
+
+    def poll(self, minutes, snap=None):
+        """The late-push lines of each wake that queue() puts in pending, which are then taken out."""
+        self.queue(minutes, snap)
         out = []
         for name in sorted(os.listdir(self.pend)):
             if name.endswith(".wake"):
@@ -156,6 +163,11 @@ class PushDelay(unittest.TestCase):
         self.assertEqual(got, [20, 40])
         # The wake is decided from the two reads alone: no other command, so no test run and no model call.
         self.assertLessEqual(self.asked, {"snapshot", "health"})
+
+    def test_the_snapshot_carries_the_push_id(self):
+        # Bug it catches: the snapshot's push had no id, so the Foreman could not name the push it looked at to push-stop.
+        self.pushing(job="41.17")
+        self.assertEqual(json.loads(self.built(1))["health"]["pushing"]["job"], "41.17")
 
     def test_slow_push_names_its_files_commits_and_fixes(self):
         # Bug it catches: the wake left out what the Foreman must know to judge the push: a failed file with a later
@@ -201,6 +213,19 @@ class PushDelay(unittest.TestCase):
                      f"c.test.sh (later commit {self.later[:12]})", "d.test.sh (no later commit or fix card)"):
             self.assertIn(want, line)
 
+    def test_slow_push_tells_long_file_names_apart(self):
+        # Bug it catches: main-red was matched by a test file's first 100 characters, so the commit and the fix card of
+        # one failed file were credited to another one in the same long folder. a.test.sh stands for the linked source.
+        first, second = (f"{'deep/' * 24}{x}.test.sh" for x in ("first", "second"))
+        self.assertEqual(first[:100], second[:100])
+        asmfix.write(os.path.join(self.st, "mainred.json"), json.dumps({"reds": [
+            {"sha": self.sha, "card": None, "cases": [{"case": "x", "file": first, "links": {"a.test.sh": [first]}}]}]}))
+        files = [first, second]
+        self.pushing("retry", files={"chosen": files, "done": [], "failed": files, "now": second})
+        [[line]] = self.poll(20)
+        self.assertIn(f"failed files: {first} (later commit {self.later[:12]}; fix card not picked yet), "
+                      f"{second} (no later commit or fix card); waiting", line)
+
     def test_slow_push_names_failed_files_that_run_again(self):
         # Bug it catches: the retry stage moves the failed files to chosen, so the wake said that none had failed.
         self.pushing("retry", files={"chosen": ["a.test.sh", "b.test.sh"], "done": ["a.test.sh"], "failed": [], "now": "b.test.sh"})
@@ -220,18 +245,50 @@ class PushDelay(unittest.TestCase):
 
     def test_a_kept_snapshot_gives_both_wakes_as_of_now(self):
         # Bug it catches: a read of a kept snapshot takes the push of now (endedrows()), but kept pushSlow and pushLate
-        # of its build, so a push slow since then gave no wake until the next build. Bug it catches too: two wakes due in
-        # one poll went to the Foreman in one turn, as the waiter relays all that is pending together.
+        # of its build, so a push slow since then gave no wake until the next build. Bug it catches too: one wake file held
+        # both, so the waiter could not relay them in two turns.
         kept = json.loads(self.built(5))
         self.failed(10, 30)
         self.pushing()
         lines = views.health(views.records("".join(x + "\n" for x in self.cardlines()).encode()))
         now = acts.endedrows(lines, self.st, kept, {"ended": [], "endClosed": []}, self.argsat(60))["pushNow"]
         snap = json.dumps({**kept, "health": {**kept["health"], **now}})
-        [[slow]], [[late]] = self.poll(60, snap), self.poll(60, snap)
+        [[late], [slow]] = sorted(self.poll(60, snap))
         self.assertIn("a push has run for 60 minutes", slow)
         self.assertIn("landed 60 minutes ago", late)
         self.assertEqual(self.poll(60, snap), [])
+
+    def test_two_due_wakes_each_get_a_turn_when_the_push_ends_first(self):
+        # Bug it catches: two late wakes due in one Foreman turn were relayed together in the next one; and the second,
+        # left for the next poll, was lost when the push went through before that poll.
+        home = os.path.dirname(self.pend)
+        asmfix.write(os.path.join(home, "session"), "s1\n")
+        env = {"HOME": home, "XDG_CONFIG_HOME": home, "XDG_DATA_HOME": home, "XDG_STATE_HOME": home, "CONVEYOR_FOREMAN_ASK": "exit 1"}
+        # Bugs it catches too: with names random after the second, the newer wake could go first (mkstemp's names fall here,
+        # so they sort the two the wrong way round); and the blocked wake of a project named like a late one waited.
+        self.failed(10, 30)
+        self.pushing()
+        with mock.patch.object(common.tempfile, "_get_candidate_names", return_value=iter(["zz", "yy", "xx", "ww"])):
+            self.queue(60)
+        common.pending_put(watch_conveyor.wake(["Work: slow push\tblocked:c4\tblocked\t#4\t#4 is blocked: no build"]))
+        # The push goes through: its failed pushes stay in the records, and neither wake is due at the next poll.
+        os.unlink(os.path.join(self.st, "pushing"))
+        self.records(*self.cardlines()[len(self.lines):], asmfix.line(asmfix.LANDED, 4, "pushed", "07:00:30", sha=self.sha))
+        git = asmfix.snapfix.gitdo
+        self.addCleanup(git, self.main, "update-ref", "refs/remotes/origin/main", git(self.main, "rev-parse", "refs/remotes/origin/main"))
+        git(self.main, "update-ref", "refs/remotes/origin/main", self.later)
+        self.assertIsNone(json.loads(self.built(61))["health"]["pushLate"])
+        self.queue(61)
+        turns = []
+        with mock.patch.dict(os.environ, env), mock.patch.object(common, "MARK", os.path.join(home, "session")), \
+                mock.patch.object(common, "CONVEYOR_MAIN", self.main):
+            # The real waiter (--pending) picks the wakes of each turn.
+            while got := delivery.batch("s1"):
+                turns.append([x in got["text"] for x in ("a push has run for 60 minutes", "landed 60 minutes ago", "#4 is blocked")])
+                delivery.settle("s1", got["files"])
+                self.assertLess(len(turns), 4, "a settled wake came back")
+        # The slow push's wake was put first. The blocked card's wake waits for neither.
+        self.assertEqual(turns, [[True, False, True], [False, True, False]])
 
     def test_limits_come_from_the_pack(self):
         # Bug it catches: a project's own limits were ignored for the defaults.

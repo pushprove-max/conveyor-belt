@@ -310,12 +310,12 @@ cards() {
 # none), or it landed while the rule Push when a card lands is off, so no loop pushes it: owed(), lib/push.sh); the last failed push since the oldest of those landed, else null), pushFailingSince (the first such failure, else null) and pushFails (how many such failures); pushFlaky (time, card,
 # issue, files, issues, held: those of the issues the control record holds now, none when it cannot be read; the last pushed line with files that
 # passed alone after failing before the push or in its hook, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
-# {pid, since, started, sha, stage: as pushing() in lib/push.sh writes it, log, sec: the seconds since its stage
+# {pid, job, since, started, sha, stage: as pushing() in lib/push.sh writes it, log, sec: the seconds since its stage
 # began, line: the newest line of its log or its last "N/M passed", tail: the last 20 lines of its log that are not
 # blank, each cut at 300 characters, stale: its process is gone and it did not end, cards: the cards it carries, each {card, issue},
 # ahead: the commits main has now that the remote lacks, landings since the last push included},
 # whoever started it, else null; a landing during it waits for the next push); pushLast (the last push that ended, as
-# pushlast() in lib/push.sh writes it, its ahead counted now, else null); pushWaits ({card, issue, sha: the newest
+# pushlast() in lib/push.sh writes it, its ahead counted now; {unknown: why} when its result could not be written; else null); pushWaits ({card, issue, sha: the newest
 # unpushed landing, since: the oldest's landing time, lastTurn: the loop's last push check (PUSHWAIT, pushheld() in
 # lib/push.sh), held: why no push starts, turns: the checks in a row that held it, null for a loop whose check has not
 # ended}: while the loop runs with the push rule on, no push runs and none of the newest landing's commit failed (its
@@ -458,7 +458,7 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # linesum() runs it as the view health of pylib.views (the form health of pylib/snapshot/linesum.py), which makes the
 # same lines; this jq names that form to linesum().
 HEALTHLINE='select(. != "") | fromjson | select(.step != "ask") | select(.step != "seats" or .card != "seats-\(.issue)") | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
-    elif .step == "blocked" then {reason, retriedAt, retriedBy, filing} elif .step == "landed" then {sha, filing} elif .step == "push" then {sha, reason, kind, timedOut, check, failedChecks, log, excerpt, started} elif .step == "pushed" then {pr, flaky}
+    elif .step == "blocked" then {reason, retriedAt, retriedBy, filing} elif .step == "landed" then {sha, filing} elif .step == "push" then {sha, reason, kind, timedOut, check, failedChecks, log, excerpt, started} elif .step == "pushed" then {pr, flaky, head}
     elif .step == "picked" then {mainRed, testFile, noIssue, entry, branch, title} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
@@ -670,7 +670,7 @@ health() {
   # did not end (push() clears the record at its end); line, the newest line of its log, or its last "N/M passed";
   # tail, the last 20 lines of its log that are not blank, so the Board shows each line the hook wrote; files, the run before the push's chosen, done and failed test files (pushprog(), lib/pushrun.sh), else null.
   # started: when the push began (a record with none: its stage's since).
-  if pu=$(jq -ce 'select((.pid | type == "number") and (.since | type == "string")) | {pid, since, started: ((.started | strings) // .since), sha, stage: (.stage // null), log: (.log // null), base: ([.base | arrays | .[] | strings]), files: (.files | objects // null)}' "$PUSHING" 2>/dev/null); then
+  if pu=$(jq -ce 'select((.pid | type == "number") and (.since | type == "string")) | {pid, job, since, started: ((.started | strings) // .since), sha, stage: (.stage // null), log: (.log // null), base: ([.base | arrays | .[] | strings]), files: (.files | objects // null)}' "$PUSHING" 2>/dev/null); then
     kill -0 "$(jq -r .pid <<<"$pu")" 2>/dev/null && a=false || a=true
     pu=$(jq -c --argjson stale "$a" --rawfile out <(f=$(jq -r '.log // empty' <<<"$pu"); [ -z "$f" ] || tail -c 65536 "$f" 2>/dev/null) '
       (($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
@@ -678,7 +678,8 @@ health() {
       | . + {stale: $stale, sec: ([$now - (.since | fromdate), 0] | max | floor),
              line: (([$l[] | select(test("\\b[0-9]+/[0-9]+ passed\\b"))] | last) // $l[-1] // null | if . then .[0:300] else . end), tail: ($l[-20:] | map(.[0:300]))}' <<<"$pu") || pu=null
   else pu=null; fi
-  pl=$(jq -ce 'objects | select(.time | type == "string")' "$PUSHLAST" 2>/dev/null) || pl=null
+  if [ -e "$PUSHLAST" ] && [ ! -s "$PUSHLAST" ]; then pl='{"unknown":"The result of the last push could not be written"}'
+  else pl=$(jq -ce 'objects | select(.time | type == "string")' "$PUSHLAST" 2>/dev/null) || pl=null; fi
   # Signed in (ghok, read without the network); only then whether GitHub answers (ghreach): null when signed out.
   # Not signed in: why (ghok's GHWHY, health ghWhy), so a wake can say it (#490). ghRead names the GitHub read both
   # answers are from (ghok's GHREAD).

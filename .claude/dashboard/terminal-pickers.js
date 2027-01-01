@@ -810,12 +810,11 @@
       if (!p.dom) return;
       const writable = isSessionWritable(entry);
       const session = sessionOf(entry.id);
-      const remote = isRemoteSession(session);
       p.dom.filesBtn.disabled = !writable;
       p.dom.skillsBtn.disabled = !writable;
       p.dom.commandsBtn.disabled = !writable;
       p.dom.quickBtn.disabled = !state.unlocked;
-      p.dom.handoffBtn.disabled = !state.unlocked || !session || session.dead || remote || typeof actions.openHandoff !== 'function';
+      p.dom.handoffBtn.disabled = !state.unlocked || !session || session.dead || typeof actions.openHandoff !== 'function';
       renderPop(entry);
     }
 

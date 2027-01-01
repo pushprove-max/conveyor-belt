@@ -25,7 +25,8 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
   agy-hook.sh beside the foreman.sh launcher and registers the conveyor group in ~/.gemini/config/hooks.json.
   For interactive Codex it installs codex-hook.sh and merges the five events into CODEX_HOME/hooks.json.
   For interactive OpenCode it installs opencode-hook.sh and the Foreman plugin in OpenCode's plugins folder.
-launch [--cli <name>] [--new] (`conveyor.sh foreman`): only Claude starts in the main checkout.
+launch [--cli <name>] [--new] (`conveyor.sh foreman`): only Claude starts in the main checkout. First, for each CLI, the
+  clone moves to the project's newest main and gets the engine that its hooks run from (foremanclone.py).
   Claude gets CONVEYOR_FOREMAN=1, uses those settings and resumes the marked
   session (`--resume <id>`) when its holder is gone and its transcript exists. With --new, Claude starts fresh.
   With --strict-mcp-config (when the claude's --help lists it), so no user MCP server loads, unless foreman.mcpConfig
@@ -128,7 +129,7 @@ import subprocess
 import sys
 import tempfile
 
-from .. import claudeplugin
+from .. import claudeplugin, foremanclone, local_checkout
 from ..control import seats
 from ..snapshot.facts import writeatomic
 from ..snapshot.jqv import gsub
@@ -137,6 +138,7 @@ from . import (
     common,
     common_claim,
     common_filing,
+    common_local,
     context,
     filing,
     filing_plan,
@@ -524,19 +526,41 @@ def _local(main, pct, sub):
     return 0
 
 
-def _launch_ok(binary):
-    main = run.MAIN
+def _place_error(main):
+    """Why no Foreman of main starts in this session or folder, else None."""
     cwd = os.getcwd()
     if os.environ.get("CONVEYOR_CARD") or os.environ.get("CONVEYOR_LANE"):
-        _err("foreman: start outside a card or lane")
-    elif cwd != common._real(main):
-        _err(f"foreman: run from the main checkout root {main} (current directory is {cwd})")
-    elif common._real(common.git_main()) != cwd:
-        _err(f"foreman: {cwd} is not the repository's main checkout (for example, a worktree)")
-    elif pin_err := _pin_error(main):
-        _err(f"foreman: {pin_err}. Run /conveyor-belt:setup")
-    elif not common.mine(require_record=True):
+        return "start outside a card or lane"
+    if cwd != common._real(main):
+        return f"run from the main checkout root {main} (current directory is {cwd})"
+    if common._real(common.git_main()) != cwd:
+        return f"{cwd} is not the repository's main checkout (for example, a worktree)"
+    return None
+
+
+def _update_clone(main):
+    """The clone at main at its project's newest main, or a line that says why not. With no remote build host main is the
+    checkout that the loop uses, which stays as it is."""
+    if local_checkout.is_remote_host(common_local._host_cfg()):
+        line = foremanclone.update(main)
+        if line:
+            run.out(f"foreman: {line}\n")
+
+
+def _launch_ok(binary, update=False):
+    """The path of binary when a Foreman of run.MAIN can start here, else None with the reason on stderr. With update the
+    clone moves to its newest main first: only that of a project with a record, and before its pack is read."""
+    main = run.MAIN
+    if place_err := _place_error(main):
+        _err(f"foreman: {place_err}")
+        return None
+    if not common.mine(require_record=True):
         _err(f"foreman: check the record for {main} in {common.HOSTF}")
+        return None
+    if update:
+        _update_clone(main)
+    if pin_err := _pin_error(main):
+        _err(f"foreman: {pin_err}. Run /conveyor-belt:setup")
     else:
         path = shutil.which(binary)
         if path:
@@ -618,8 +642,15 @@ def login_cmd(args):
 
 def _launch_cli(cli, new, extra, model=None, effort=None):
     binary = "agy" if cli == "antigravity" else cli
-    path = _launch_ok(binary)
+    path = _launch_ok(binary, update=True)
     if not path:
+        return 1
+    try:
+        # The hooks of each CLI's own sessions do nothing without it. In a Foreman that terminal.py runs, the CLI's hooks
+        # are off: Conveyor itself runs the guards of hooks.json (actions.guard) and delivers the wakes (delivery.listen).
+        foremanclone.take(run.MAIN)
+    except foremanclone.NoEngine as e:
+        _err(f"foreman: {cli} did not start: {e}")
         return 1
     if cli == "claude":
         head = (["--model", model] if model else []) + (["--effort", effort] if effort else [])

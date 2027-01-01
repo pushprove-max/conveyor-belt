@@ -22,6 +22,8 @@
   // (including inside Markdown parentheses) route through openSafeLink().
   const LINK_URL_REGEX = /(https?|HTTPS?|file|FILE):[/]{2}[^\s"'!*(){}|\\^<>`]*[^\s"':,.!?{}|\\^~[\]`()<>]/;
   const TOUCH_SCROLL_MAX_STEPS = 10;
+  const PLAN_LINK_RE = /^\/\?repo=([^&#\s]+)&plan=([0-9a-f]{12})#plan\/(?:brief|decisions|draft|file)$/;
+  const REPO_RE = /^[A-Za-z0-9._-]+$/; // a record's repo, as REPO in dashboard_server_base.py: the plan routes refuse any other
   const TERM_PREFS = window.CT_TERM_PREFS;
   const TERM_OSC52 = window.CT_TERM_OSC52;
   const MAX_OSC52_BYTES = TERM_OSC52.MAX_OSC52_BYTES;
@@ -100,6 +102,24 @@
     if (parsed.protocol === 'file:') return safeFileUrl(parsed, state.sessionId, state.sessionHost);
     if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) return null;
     return parsed.href;
+  }
+
+  // The {href, repo, plan} of a Board plan address, as research-file and plan_url() in dashboard_server_plans.py write it:
+  // relative, or absolute on this page's own origin. Null for any other text.
+  function planLink(raw) {
+    if (typeof raw !== 'string' || hasControlChar(raw)) return null;
+    let href = raw.trim();
+    const absolute = safeLinkUrl(href, {});
+    if (absolute) {
+      const parsed = new URL(absolute);
+      if (parsed.origin !== window.location.origin || parsed.username || parsed.password) return null;
+      href = parsed.pathname + parsed.search + parsed.hash;
+    }
+    const m = PLAN_LINK_RE.exec(href);
+    if (!m) return null;
+    let repo;
+    try { repo = decodeURIComponent(m[1]); } catch { return null; }
+    return REPO_RE.test(repo) ? { href, repo, plan: m[2] } : null;
   }
 
   function openSafeLink(state, ev, rawUri, filePath, line) {
@@ -888,6 +908,7 @@
     createTermAdapter,
     terminalFileUrl,
     safeLinkUrl,
+    planLink,
     hasControlChar,
     SCROLLBACK_LINES,
     CHUNK_BYTES,

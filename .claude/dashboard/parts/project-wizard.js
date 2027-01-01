@@ -479,35 +479,47 @@
     });
   }
 
-  // copy: the Board's own last step alone, not the job. answers: the job's new answers (Change the answers).
-  function runRetry(btn, copy = false, answers = null) {
+  // What a button of the page Set up does with the job: the text while it runs and when it is taken, and what failed.
+  const JOB_ACTIONS = {
+    retry: ['Retrying', 'Started', 'retry this job'],
+    copy: ['Retrying', 'Started', 'repeat this step'], // the Board's own last step alone, not the job
+    register: ['Adding', 'Added', 'add this project to the Board'],
+  };
+
+  // action: a key of JOB_ACTIONS. answers: the job's new answers (Change the answers).
+  function runRetry(btn, action = 'retry', answers = null) {
     if (W.retrying || !W.jobId || !isAdmin()) return;
     W.retrying = true; W.jobError = null; W.jobNotice = null;
     const id = W.jobId;
-    const fb = pwFb(btn, copy ? 'pw:copy' : 'pw:retry', 'Retrying', 'Started');
+    const [busyText, doneText, goal] = JOB_ACTIONS[action];
+    const fb = pwFb(btn, `pw:${action}`, busyText, doneText);
     render();
-    const tok = copy ? '' : W.retryToken.trim();
-    apiCall(copy ? '/api/projects/copy' : '/api/projects/retry', {
+    const tok = action === 'retry' ? W.retryToken.trim() : '';
+    apiCall(`/api/projects/${action}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ id, ...(tok ? { token: tok } : {}), ...(answers ? { answers } : {}) }),
     }).then((r) => {
       W.retrying = false;
       if (W.jobId === id) W.jobNotice = r.data.notice || null;
       if (!r.ok) {
-        const reason = r.data.error || `Could not retry job (HTTP ${r.status}).`;
+        const reason = r.data.error || `Could not ${goal} (HTTP ${r.status}).`;
         W.jobError = fb ? null : reason;
         fb?.fail({ reason });
         render();
         return;
       }
       if (W.jobId === id && W.changing) pq.leaveAnswers();
-      if (W.job && W.jobId === id) Object.assign(copy ? ps.boardStep(W.job) : W.job, { state: 'running', reason: null });
-      fb?.ok({ doneText: 'Started' });
+      if (W.job && W.jobId === id) {
+        // An added project shows as waiting until a read gives it with its last step.
+        if (action === 'register') Object.assign(W.job, { registrationPending: true, registrationError: '' });
+        else Object.assign(action === 'copy' ? ps.boardStep(W.job) : W.job, { state: 'running', reason: null });
+      }
+      fb?.ok({ doneText });
       render();
       startPolling();
     }).catch(() => {
       W.retrying = false;
-      const reason = `Could not reach the Board server to ${copy ? 'repeat this step' : 'retry this job'}.`;
+      const reason = `Could not reach the Board server to ${goal}.`;
       W.jobError = fb ? null : reason;
       fb?.fail({ reason });
       render();
@@ -516,7 +528,7 @@
 
   function clearState(keepFb = null) {
     inspectGen += 1; testGen += 1;
-    pwClear(...['pw:inspect', 'pw:tracker-test', 'pw:start', 'pw:retry', 'pw:copy', 'pw:change'].filter((k) => k !== keepFb));
+    pwClear(...['pw:inspect', 'pw:tracker-test', 'pw:start', 'pw:retry', 'pw:copy', 'pw:register', 'pw:change'].filter((k) => k !== keepFb));
     draftPos = null;
     stopPolling(); ps.clearDraft();
     Object.assign(W, {
@@ -575,7 +587,7 @@
       W.step = 3; W.maxStep = Math.max(W.maxStep, 3); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
     } else if (W.step === 3) {
       if (!ps.validateProject(currentName(), W.qAnswers, W.inspectResult, W.fieldErrors, W)) { render(); return; }
-      if (W.changing) { runRetry(btn, false, ps.buildRetryAnswers(W)); return; }
+      if (W.changing) { runRetry(btn, 'retry', ps.buildRetryAnswers(W)); return; }
       W.step = 4; W.maxStep = Math.max(W.maxStep, 4); ps.saveDraft(W, ensureTracker()); render(); focusFirst();
     }
   }

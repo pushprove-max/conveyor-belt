@@ -244,6 +244,9 @@ Some pack settings that this site names:
   `shut-on-main` (shut a card whose change is already on main), `push-retry` (retry a safe push once
   per failed head) and `first-test-retry` (log the failure and
   retry once when tests first block a card). Each kind starts off. See [Standing yes](foreman.md#standing-yes).
+- `auto.pushStop`: the standing kind `push-stop`, `true` (the default) or `false`. While it is on, the Foreman stops a
+  slow push without asking you when a fix of its failure already landed or its result is no longer needed.
+  `conveyor.sh auto standing push-stop on|off` sets it.
 - `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. The loop runs it only while the control rule `rules.nightly` is on, and that rule is off by default ([The control record](#the-control-record)). `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the test-speed survey, `"weekly"` or `"monthly"` (`true` is `"monthly"`); unset or `false`, it is off.
   `test.firstSurvey`: whether setup filed a first test-speed survey. Setup asks for a survey only when you give
   `--survey`. Without it, setup files no survey. It keeps a saved answer, and writes `false` when there is none. Setup does not write `test.main` or `test.rules`,
@@ -2312,7 +2315,8 @@ If the Board finds a prompt, it reports `waiting` with `agentSource` set to `pan
 `agentUpdatedAt` stays the same until the wait ends. For a wait on a build host, `waitingSince` gives the
 start of the wait by the clock of the Board's machine, because the clock of the build host can differ. It is correct to
 about a second. It is absent until the Board has read that clock, and when the connection was too slow in the last
-check to compare the clocks. If the last working hook and the last output are both
+check to compare the clocks. `waitingBy` is then there in its place: a time, by the clock of the Board's machine, by which
+the wait had begun. If the last working hook and the last output are both
 over 60 seconds old, a pane without a prompt counts as idle. The full list uses the last pane result.
 
 ### The conveyor-term service
@@ -3085,7 +3089,8 @@ You can also store GitHub checks choices in the control record (admin only; pres
 - `pushChecks`: list of check names to wait for after a push (empty by default). When non-empty, Conveyor uses this list
   in place of `push.ci`. When empty, `push.ci` works as before.
 
-Set them with `conveyor.sh control card-checks`, `conveyor.sh control deploy-checks`, and
+Set them in **GitHub checks** on the Board's Rules tab ([The Board](board.md)), or with
+`conveyor.sh control card-checks`, `conveyor.sh control deploy-checks`, and
 `conveyor.sh control push-checks`. Use `conveyor.sh github-checks` to list workflows and checks, render or update
 workflow files without manual YAML edits, and run resumable setup.
 
@@ -3127,7 +3132,8 @@ build and land. `cardChecksWait` sets how many cards run on GitHub at once. The 
   blocked, as above. The run keeps its place under `cardChecksWait`, and its branch, until it ends on GitHub, also when
   it goes past `testTimeout` while the loop is stopped.
 
-To land a card without its check, run `conveyor.sh github-checks skip <card>`. The card's records name who did it.
+To land a card without its check, run `conveyor.sh github-checks skip <card>`, or press **Land without it** on the card
+in **On the Belt** as an admin. The card's records name who did it.
 
 Conveyor deletes the branch when the card lands, is blocked or is shut. A card that stopped with the loop keeps its
 branch for the card that takes its work up. Each hour, Conveyor deletes the `conveyor/ci/` branches that no open card

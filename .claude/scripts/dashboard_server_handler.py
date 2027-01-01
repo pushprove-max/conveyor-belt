@@ -28,6 +28,7 @@ import dashboard_server_clis as _clis
 import dashboard_server_control as _control
 import dashboard_server_feed as _feed
 import dashboard_server_feedback as _feedback
+import dashboard_server_ghchecks as _ghchecks
 import dashboard_server_history as _history
 import dashboard_server_pages as _pages
 import dashboard_server_patterns as _patterns
@@ -187,6 +188,12 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         # Turning remote checks on, off, or back to default changes merge and release gates: an admin's.
         if action == 'push-ci' and not _auth.is_admin(user):
             return 'only an admin changes remote checks'
+        # These settings gate what lands and releases, and a job writes to GitHub or starts an agent session: an admin's.
+        if action in _ghchecks.ACTIONS and not _auth.is_admin(user):
+            return _ghchecks.ADMIN_WHY
+        # It lands a card that no run on GitHub passed: an admin's.
+        if action == 'skip-github' and not _auth.is_admin(user):
+            return 'only an admin lands a card without its GitHub check'
         # A benchmark's run, preflight or Compare starts model sessions on the build machine: an admin's.
         if action == 'bench' and role_of(read_store(), user) != 'admin':
             return 'only an admin runs benchmarks'
@@ -369,6 +376,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return self.clis_get()
         if path == '/api/automations' or path.startswith('/api/automations/'):
             return _automations.handle_get(self, path)
+        if path.startswith(_ghchecks.PATH):
+            return self.github_checks(path.removeprefix(_ghchecks.PATH))
         if path == '/api/remote' or path.startswith('/api/remote/'):
             return _remote.handle_get(self, path)
         if path.startswith('/api/tracker/'):
@@ -566,6 +575,39 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         if run.returncode != 0:
             return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
         Handler.send_json(self, 200, run.stdout.encode(), {'Cache-Control': 'no-store'})
+
+    def github_checks(self, what):
+        """GET /api/github-checks/<what>?repo=<repo>: a read of the Rules tab's group GitHub checks, run on the project's
+        host (dashboard_server_ghchecks.py). state, how far the setups are, is for every user; the others are the
+        dialogs' reads of GitHub, an admin's. The answer is {"data": <the command's JSON, or its text for show>}."""
+        user = self.authed()
+        if not user:
+            return self.reply(401, 'log in to see the GitHub checks')
+        if what not in _ghchecks.READS:
+            return self.send_error(404)
+        if what != 'state' and not _auth.is_admin(user):
+            return self.reply(403, _ghchecks.ADMIN_WHY)
+        keys, limit, is_json = _ghchecks.READS[what]
+        qs, why = _tracker._parse_query(self.path, ('repo', *keys), required=('repo',))
+        args = None if why else _ghchecks.read_args(what, qs)
+        if args is None:
+            return self.reply(400, why or 'Check the workflow of the GitHub checks.')
+        try:
+            host, target, main, records = _control.conveyor_host()
+        except ValueError as e:
+            return self.reply(503, str(e))
+        if qs['repo'] not in records:
+            return self.reply(404, f'conveyor/host.json has no record {qs["repo"]}')
+        err, run = _tracker.exec_host_script(host, target, _ghchecks.script(args, main, records[qs['repo']]), None, limit)
+        if err:
+            return self.reply(*err)
+        if run.returncode != 0:
+            return self.reply(502, (run.stderr.strip().splitlines() or [f'{host} refused it (exit {run.returncode})'])[-1])
+        try:
+            data = json.loads(run.stdout) if is_json else run.stdout
+        except ValueError:
+            return self.reply(502, f'{host} gave no JSON for the GitHub checks')
+        return Handler.json_reply(self, 200, {'data': data}, {'Cache-Control': 'no-store'})
 
     def donewhen(self):
         """GET /donewhen?repo=<repo>&card=<card id>: a card's last Done-when check item by item, which data.js does not

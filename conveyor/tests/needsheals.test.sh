@@ -163,6 +163,7 @@ t_needsstanding() {
   [[ $out != *'- shut-on-main:'* && $out == *'- first-test-retry:'* ]] || fail "wrong remaining rules: $out"
   loop auto standing first-test-retry off >/dev/null || fail "could not disable first-test-retry"
   loop auto standing push-retry off >/dev/null || fail "could not disable push-retry"
+  loop auto standing push-stop off >/dev/null || fail "could not disable push-stop" # the one kind that is on by default
   out=$(loop auto standing) || fail "could not list disabled rules"
   [ -z "$out" ] || fail "rules still on: $out"
 }

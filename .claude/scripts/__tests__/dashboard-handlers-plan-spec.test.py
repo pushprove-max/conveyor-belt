@@ -456,6 +456,53 @@ class TerminalPlanBridge(PlanSpecCase):
         got = self.read(r.json()['plan'])
         self.assertEqual([got[k] for k in ('name', 'markdown', 'sourcePath', 'sourceSessionId')], ['session-ct-1.md', '# Edited', None, 'ct-1'])
 
+    def test_a_spec_that_changed_after_its_preview_is_not_saved(self):
+        # Bug it catches: a file that the agent edits between the preview and the confirmation updates a plan, and makes its
+        # drafts stale, while the dialog showed Already in sync; or a new plan gets a text that the user did not see.
+        for m in self.machines():
+            with self.subTest(m.sid):
+                path, disk = os.path.join(m.folder, 'login.md'), os.path.join(m.disk, 'login.md')
+                dh.write(disk, '# One')
+                plan = self.seed('# One', source={'sourcePath': path})
+                seen = self.bridge(m.sid, {'path': path, 'preview': True}).json()['spec']['sha256']
+                dh.write(disk, '# Two')
+                new = {'repo': 'sample', 'path': path, 'specSha256': seen}
+                sync = {**new, 'targetPlanId': plan, 'targetRev': 1}
+                before = len(dh.get('/api/plans?repo=sample', self.adm).json())
+                for body in (new, sync):
+                    self.assert_refused(self.bridge(m.sid, body), 409, 'The spec changed after the preview')
+                self.assertEqual((self.read(plan)['markdown'], self.record(plan)['planRev']), ('# One', 1))
+                self.assertEqual(len(dh.get('/api/plans?repo=sample', self.adm).json()), before)
+                self.assertEqual(self.bridge(m.sid, {**sync, 'specSha256': sha('# Two')}).status, 201)
+        for bad in ({'repo': 'sample', 'path': path, 'specSha256': 'f' * 63}, {'repo': 'sample', 'markdown': '# A', 'specSha256': 'f' * 64}):
+            self.assertEqual(self.bridge('ct-1', bad).status, 400)
+
+    def test_a_remote_session_gives_its_brief_but_starts_no_cli(self):
+        # Bug it catches: the brief that Continue in… sends to Plan refused for a session of the build host, or made from the
+        # folder and transcript of this machine.
+        host = self.machines()[1]
+        for args in (['init', '-q'], ['-c', 'user.name=T', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'One']):
+            subprocess.run(['git', '-C', host.disk, *args], check=True)
+        head = subprocess.run(['git', '-C', host.disk, 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True).stdout.strip()
+        dh.write(os.path.join(host.disk, 'login.md'), SPEC)
+        body, url = {'targetCli': 'codex', 'targetLane': 'lane-research', 'preview': True}, f'/api/terms/{host.sid}/handoff'
+        r = dh.post(url, body, self.adm)
+        self.assertEqual(r.status, 200, r)
+        self.assertEqual((r.json()['packet']['gitSha'], r.json()['packet']['originalTask']), (head, ''), 'a session with no transcript')
+        transcript = os.path.join(os.path.expanduser('~'), '.claude', 'projects', 'work', 'cl-h.jsonl')
+        dh.write(transcript, json.dumps({'type': 'user', 'uuid': 'u1', 'timestamp': '2027-01-01T00:00:00Z',
+                                         'message': {'role': 'user', 'content': 'Redesign the login'}}) + '\n')
+        self.addCleanup(os.remove, transcript)
+        for key, value in (('kind', 'lane-fast'), ('cli', 'claude'), ('agent_session', 'cl-h'), ('agent_transcript', transcript)):
+            host.tmux('set-option', '-t', '=ct-h:', f'@conveyor_{key}', value)
+        got = dh.post(url, body, self.adm).json()
+        self.assertEqual([got['packet'][k] for k in ('repo', 'gitSha', 'changedFiles', 'originalTask', 'warnings')],
+                         ['sample', head, ['?? login.md'], 'Redesign the login', []])
+        self.assertIn('## Original task\nRedesign the login', got['brief'])
+        self.assert_refused(dh.post(url, {**body, 'preview': False}, self.adm), 400, 'not supported for remote sessions')
+        host.start('ct-ana', owner='ana')
+        self.assert_refused(dh.post('/api/terms/host-ct-ana/handoff', body, self.adm), 403, 'only the session owner')
+
     def test_unsafe_files_and_requests_make_no_plan(self):
         # Bugs it catches: a link, folder, device, large, binary or missing file taken as a spec, a mockup read past its checks,
         # an update that drops a title in silence, and a session of another user read.

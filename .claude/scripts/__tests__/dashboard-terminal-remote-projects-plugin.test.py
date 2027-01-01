@@ -1,8 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Add a project wizard's last step turns the Conveyor plugin on for the Claude Code that New terminal starts."""
+"""The Add a project wizard's last step takes the engine for a copy, and turns the Conveyor plugin on for the Claude Code
+that New terminal starts."""
+import concurrent.futures
+import contextlib
 import json
 import os
 import shutil
+import subprocess
+import threading
 import unittest
 from unittest import mock
 
@@ -53,6 +58,32 @@ class RemoteProjectsPlugin(RemoteProjectsCase):
             self.assertEqual(self._start().status, 201)
         # A Board that no service runs gives its project to the start's own check.
         self.assertIn(f'CONVEYOR_BOARD_MAIN={self.board} ', self.sessions[0]['command'])
+
+    def test_copy_is_done_only_with_the_engine(self):
+        # Bug: the copy had no engine, so the hooks of the first Codex, OpenCode or Antigravity Foreman there did nothing.
+        source = os.path.join(os.path.dirname(self.parent), 'source')
+        dh.write(os.path.join(source, '.conveyor', 'project.json'), '{"plugin": {"follow": "main"}}')
+        for args in (['commit', '-qam', 'follow'], ['push', '-q', self.origin, 'main']):
+            subprocess.run(['git', '-C', source, *args], check=True)
+        # stub: `conveyor.sh take wait`, whose real run installbootstrap.test.sh has (foremanengine).
+        engine, commit = os.path.join(os.path.dirname(self.parent), 'conveyor.sh'), 'c' * 40
+        # New terminal's data folder is not the Board service's. Bug: the engine was taken into the service's own.
+        data = self.term_env['XDG_DATA_HOME'] = os.path.join(os.path.dirname(self.parent), 'terminal-data')
+        installed = os.path.join(data, 'conveyor', 'versions', commit, 'conveyor', 'conveyor.sh')
+        dh.write(engine, 'echo "the plugin\'s main could not be read" >&2\nexit 1\n')
+        with mock.patch('pylib.foremanclone.ENGINE_SH', engine), self._finished_job() as (poll, step):
+            poll()
+            self._copy_ends()
+            # The step's own later check must not turn the failed take into a done copy.
+            self.assertIn("the plugin's main could not be read", self._failed(step))
+            versions = '$XDG_DATA_HOME/conveyor/versions'
+            dh.write(engine, f'[ "$*:$CONVEYOR_SETUP_NO_RENEW" = "take wait:1" ] || exit 1\n'
+                             f'mkdir -p "{versions}/{commit}/conveyor" && : > "{versions}/{commit}/conveyor/conveyor.sh"\n'
+                             f'echo \'{{"commit": "{commit}"}}\' > "$CONVEYOR_MAIN/.git/conveyor-engine.json"\n')
+            self._try_again()
+            self.assertEqual(step(), (True, [('board-copy', 'done', None)]))
+            self.assertEqual(self._json(os.path.join(self.dest, '.git', 'conveyor-engine.json')), {'commit': commit})
+            self.assertTrue(os.path.isfile(installed))
 
     def test_plugin_is_checked_in_the_account_of_the_login_profile(self):
         # Bug: the terminal service's Claude account had the plugin and the wizard was done, but New terminal starts the
@@ -132,6 +163,80 @@ class RemoteProjectsPlugin(RemoteProjectsCase):
             self.assertIn('verified local checkout for shop is missing', self._failed(step))
             self.assertFalse(os.path.exists(os.path.join(other, '.claude', 'settings.local.json')))
         self.assertEqual(self._count('clone'), 0)
+
+    @contextlib.contextmanager
+    def _unqueued_job_whose_plugin_cannot_be_turned_on(self):
+        """A finished job that is not on the Board and does not wait, for a checkout whose git tracks the settings file
+        that the last step must write. Yields (press, step, copies): press() is Add it to the Board, copies counts the
+        runs of the last step."""
+        shop = os.path.join(self.parent, 'shop-here')
+        dh.write(os.path.join(shop, '.claude', 'settings.local.json'), '{}')
+        init_main_repo(shop)  # commits the settings file
+        self._plugin_records({'id': PLUGIN, 'projectPath': self.board})
+        self._board_plugin_on()
+        pending = ds._projects_pending
+        with mock.patch.object(pending, '_copy_here', side_effect=pending._copy_here) as copies, \
+                self._finished_job(shop) as (_, step):
+            self._one_machine(shop)
+            self.hosts['records'] = [{'repo': 'board', 'main': self.board}]
+            self._write_hosts()
+            ds.remove_pending(JOB)
+            yield lambda: dh.post('/api/projects/register', {'id': JOB}, self.jar), step, copies
+
+    def test_second_add_it_to_the_board_does_not_repeat_a_failed_last_step(self):
+        # Bug: a press in a second tab replaced the pending entry and ran the failed last step again.
+        with self._unqueued_job_whose_plugin_cannot_be_turned_on() as (press, step, copies):
+            self.assertEqual(press().status, 200)
+            self._copy_ends()
+            self.assertIn('git tracks it', self._failed(step))
+            entries = ds.read_pending()
+            self.assertEqual([e['job'] for e in entries], [JOB])
+            self.assertEqual(press().status, 200)
+            self._copy_ends()
+            self.assertEqual((copies.call_count, ds.read_pending()), (1, entries))
+            self.assertIn('git tracks it', self._failed(step))
+            self._try_again()
+            self.assertEqual(copies.call_count, 2, 'Try again must still repeat it')
+
+    def test_add_it_to_the_board_in_two_tabs_at_once_runs_the_last_step_once(self):
+        # Bug: a press that came after the other one added the record, but before it saved the last step, took that step
+        # for one that could not be saved. Each press then ran it.
+        pending = ds._projects_pending
+        added, second_waits_or_ended, go_on = threading.Event(), threading.Event(), threading.Event()
+        lock, enqueue = pending._REGISTER_LOCK, pending.enqueue_pending
+
+        class Watched:
+            """The real lock, which tells when a press has to wait for it."""
+            def __enter__(self):
+                if not lock.acquire(blocking=False):
+                    second_waits_or_ended.set()
+                    lock.acquire()
+
+            def __exit__(self, *_exc):
+                lock.release()
+
+        def held(*args, **kw):
+            if not added.is_set():
+                added.set()
+                go_on.wait(timeout=30)
+            return enqueue(*args, **kw)
+
+        with self._unqueued_job_whose_plugin_cannot_be_turned_on() as (press, _, copies), \
+                mock.patch.object(pending, '_REGISTER_LOCK', Watched()), \
+                mock.patch.object(pending, 'enqueue_pending', side_effect=held), \
+                concurrent.futures.ThreadPoolExecutor(2) as pool:
+            try:
+                first = pool.submit(press)
+                self.assertTrue(added.wait(timeout=30))
+                second = pool.submit(press)
+                second.add_done_callback(lambda _: second_waits_or_ended.set())
+                self.assertTrue(second_waits_or_ended.wait(timeout=30))
+                self._copy_ends()
+            finally:
+                go_on.set()
+            self.assertEqual([first.result(timeout=30).status, second.result(timeout=30).status], [200, 200])
+            self._copy_ends()
+            self.assertEqual(copies.call_count, 1)
 
     def test_wizard_starts_no_session_in_a_checkout_that_is_not_trusted(self):
         # Bug: the wizard made the plugin's first record with `claude -p --init-only`. Print mode trusts the folder, so

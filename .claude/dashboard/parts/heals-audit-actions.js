@@ -25,7 +25,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   const {
     inst, RUN_ID, str, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
     groupBatchByScan, parseFileResult, formatRunNote, validateArea,
-    validateDismissReason, localFor, draftKey, draftOf, redrawNow, snapAuditsSig, savedChainOf, savedSkepticOf,
+    validateDismissReason, localFor, draftKey, draftOf, filePrio, redrawNow, snapAuditsSig, savedChainOf, savedSkepticOf,
   } = ctxObj;
 
   const pfx = () => inst.cfg.prefix;
@@ -224,7 +224,8 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const info = cardFileInfo(item, cur.data.run);
     if (!info.canFile) { failLocal(fbOpts, 'Not filed: this finding has no audit run card number.'); return; }
     const d = draftOf(inst, repo, item, info);
-    const built = buildFileArgs(inst, info.scanId, [{ ...info, title: d.title, body: d.body }], { prio: d.prio, mode });
+    const { prio, auto } = filePrio(inst, item, d);
+    const built = buildFileArgs(inst, info.scanId, [{ ...info, title: d.title, body: d.body, auto }], { prio, mode });
     if (!built.ok) { failLocal(fbOpts, `Not filed: ${built.error}`); return; }
     const ctrl = startFb(fbOpts);
     if (window.ACT_FEEDBACK && !ctrl) return;

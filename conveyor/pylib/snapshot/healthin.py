@@ -701,7 +701,7 @@ def pushing(f, now):
     if not (isinstance(v, dict) and isnum(v.get("pid")) and isinstance(v.get("since"), str)):
         return None
     st = v.get("started")
-    o = {"pid": v["pid"], "since": v["since"], "started": st if isinstance(st, str) else v["since"], "sha": v.get("sha"),
+    o = {"pid": v["pid"], "job": v.get("job"), "since": v["since"], "started": st if isinstance(st, str) else v["since"], "sha": v.get("sha"),
          "stage": v.get("stage"), "log": v.get("log"), "base": [x for x in (v.get("base") if isinstance(v.get("base"), list) else [])
                                                                 if isinstance(x, str)],
          "files": v.get("files") if isinstance(v.get("files"), dict) else None}
@@ -728,7 +728,11 @@ def pushing(f, now):
 
 
 def pushlast(f):
-    v = readjson(f.path("PUSHLAST"))
+    """The last push that ended; {unknown} for the empty file pushlast() (lib/push.sh) leaves when it cannot write one."""
+    p = f.path("PUSHLAST")
+    if readtext(p) == "":
+        return {"unknown": "The result of the last push could not be written"}
+    v = readjson(p)
     return v if isinstance(v, dict) and isinstance(v.get("time"), str) else None
 
 

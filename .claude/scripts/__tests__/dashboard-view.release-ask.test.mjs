@@ -3,7 +3,7 @@
 // the next one. The panel's rules that use no page: dashboard-logic.release.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, full, cases, act, settle, advance, next, clone, cssAt, iso, T0, panel } from './dashboard-view.helpers.mjs';
+import { deliver, full, cases, act, settle, advance, next, clone, cssAt, iso, T0, panel, openedBy } from './dashboard-view.helpers.mjs';
 import { telemetryPage, v2, showAt, shown, coreOf, flat, $, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -512,7 +512,7 @@ test('Show filter: every registered panel hides the excluded project unless allo
 });
 
 // Bug it catches (#4613): Release step 2 showed devbox/ssh step chips instead of the GitHub Actions progress bar,
-// machine-count chips, Open on GitHub link, Stop, and failed file list with File fix cards.
+// machine-count chips, Open on GitHub, Stop, and failed file list with File fix cards.
 test('Release: GitHub Actions run renders progress, machine chips, Open on GitHub, and File fix cards', async () => {
   const d = full(), r = d.panels.release.data.records[0], T = '2026-12-30T10:00:00Z';
   const RUN_URL = 'https://github.com/example/app/actions/runs/777';
@@ -534,8 +534,8 @@ test('Release: GitHub Actions run renders progress, machine chips, Open on GitHu
   assert.match(p().textContent, /5 running/);
   assert.match(p().textContent, /0 failed/);
   assert.equal(p().querySelector('.release-machine-steps'), null, 'no devbox/ssh step chips for GitHub Actions');
-  const openRun = [...p().querySelectorAll('a')].find((a) => a.textContent.trim() === 'Open on GitHub');
-  assert.equal(openRun && openRun.href, RUN_URL);
+  const openRun = [...p().querySelectorAll('button')].find((b) => b.textContent.trim() === 'Open on GitHub');
+  assert.deepEqual(openedBy(w, openRun), [[RUN_URL, '_blank', 'noopener']]);
   assert.ok(act(p(), 'release-stop'));
 
   // Bug it catches (#4613 E6): during non-suite open release phases (tagging/publishing), step 2 must not say "running on".

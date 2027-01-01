@@ -166,6 +166,22 @@ t_pushslowhook() {
     || fail "the push record does not name the file that runs again alone: $(cat "$STUB/at" "$T/$CASE/push.out" 2>&1)"
 }
 
+# Bug it catches: the main-red entry of a check the pre-push hook named kept its first 100 characters alone, so while a
+# later push ran that long path again, the snapshot gave its queued fix card to no file (or to each file of its folder).
+t_pushslowlong() {
+  local base l1 long out
+  pfix
+  printf -v long 'deep/%.0s' {1..24}
+  echo "push-checks: FAILED ${long}first.test.sh" > "$STUB/hook-says"
+  pnow
+  jq -e --arg k "${long:0:100}" '.reds[0].push.check == $k' "$ST/mainred.json" > /dev/null \
+    || fail "the failed push made no main-red entry of its check, cut: $(cat "$ST/mainred.json" "$T/$CASE/push.out" 2>&1)"
+  jq -cn --argjson p $$ --arg s "$l1" --arg t "$(utcat $((EPOCHSECONDS - 1500)))" --arg d "$long" '[$d + ("first", "second") + ".test.sh"] as $f
+    | {pid: $p, since: $t, started: $t, sha: $s, stage: "retry", base: [], files: {chosen: $f, done: [], failed: $f, now: $f[1]}}' > "$ST/pushing"
+  out=$(loop snapshot --fresh | jq -c '[.health.pushSlow.failed[] | [(.file | split("/") | last), (.cards | map(.state))]]')
+  [ "$out" = '[["first.test.sh",["queued"]],["second.test.sh",[]]]' ] || fail "the queued fix is not the first file's alone: $out"
+}
+
 # Bug it catches: the wake named one of the files that run side by side, as the push record did not say which ones do.
 # Each file ends only once the record has named both, so with no such record both run past their wait and fail.
 t_pushslowside() {

@@ -113,22 +113,23 @@ def redheld(f):
 
 
 def redpush(v):
-    """Return [{check, card}] from main-red as redheld() does. Include each push check, each post check
-    as "batch <check>" and each case file cut to 100 characters, with paths, the other files main-red links to that
-    case, when it has some."""
+    """Return [{check, card}] from main-red as redheld() does. Include each push check, with file, its whole name, when
+    check is cut (pushred(), lib/redfix.sh), each post check as "batch <check>" and each case file cut to 100
+    characters, with file, its whole name, and paths, the other files main-red links to that case, when it has some."""
     out = []
     try:
         for r in (v or {}).get("reds") or []:
             if not isinstance(r, dict):
                 continue
             if r.get("push") is not None:
-                out.append({"check": r["push"].get("check"), "card": r.get("card")})
+                whole = r["push"].get("name")
+                out.append({"check": r["push"].get("check"), "card": r.get("card"), **({"file": whole} if whole else {})})
             out += [{"check": "batch " + check, "card": r.get("card")}
                     for check in (r.get("post") or {}).get("checks") or [] if isinstance(check, str)]
             for c in r.get("cases") or []:
                 if isinstance(c, dict) and isinstance(c.get("file"), str):
                     paths = [*(c.get("files") or []), *(c.get("links") or {})]
-                    out.append({"check": c["file"][:100], "card": r.get("card"), **({"paths": paths} if paths else {})})
+                    out.append({"check": c["file"][:100], "file": c["file"], "card": r.get("card"), **({"paths": paths} if paths else {})})
     except (AttributeError, TypeError):
         return []
     return out

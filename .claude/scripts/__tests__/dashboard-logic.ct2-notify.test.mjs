@@ -96,6 +96,22 @@ test('alertLine() counts an alert with no known time as begun when it came', () 
   assert.equal(newest(live, remote, wait('after', '2026-12-31T12:00:12Z')), 'after');
 });
 
+// Bug it catches: a build host's wait with no known time (its connection was slow) began at 12:00:12, and the local wait
+// of 12:00:11 was named the newest, also when a later poll brought it. Or the line named no newest for an alert that began
+// after 12:00:13, by when that wait had begun, or for two waits of that host alone.
+test('a wait with no known time leaves no newest until an alert began after it for certain', () => {
+  const at = (sec) => `2026-12-31T12:00:${sec}Z`;
+  const row = { id: 'host-ct-2', agentUpdatedAt: '2026-12-31T11:59:42Z', waitingBy: at(13) };
+  const wait = (ref, s) => ({ kind: 'terminal', tone: 'warn', ref, since: R.waitSince(s), by: R.waitBy(s), line: ref });
+  const remote = wait('remote', row), local = (sec) => wait(`local ${sec}`, { id: 'ct-1', agentUpdatedAt: at(sec) });
+  const said = (...alerts) => R.alertLine(alerts).text;
+  assert.deepEqual(plain(R.alertLine([remote, local(11)])), { text: '2 agents waiting for input', tone: 'warn' });
+  assert.equal(said(remote, local(11), local(12)), '3 agents waiting for input');
+  assert.equal(said(remote, local(11), local(13)), '3 agents waiting for input · newest: local 13');
+  assert.equal(said(remote, wait('remote 2', row)), '2 agents waiting for input · newest: remote 2');
+  assert.equal(R.waitBy({ ...row, waitingSince: at(12) }), '', 'a known time needs no bound');
+});
+
 // Bug it catches: suite completions not firing for passed/failed/flaky transitions or duplicating full-test events between release and belt.pushes.
 test('suite transitions emit once for passed, failed, and flaky and avoid release/belt duplicates', () => {
   const prev = emptySnap({

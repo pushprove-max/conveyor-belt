@@ -7,6 +7,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ghorigin.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
 
 # The fixture with a GitHub origin and ci.yml chosen for the cards. $STUB/cc.json is what GitHub holds: runs, by id from
 # 501, the branches deleted and the runs cancelled. Its next field is what a run started next ends as (status and
@@ -48,9 +49,10 @@ case $ep in
       */cancel) # A cancel first does what $STUB/oncancel says, once.
         [ ! -e "$STUB/oncancel" ] || { mv "$STUB/oncancel" "$STUB/oncancel.done"; bash "$STUB/oncancel.done"; }
         id=${id%/cancel}; put --argjson id "$id" '.cancelled += [$id]' ;;
-      */jobs*) jq -nc '{total_count: 3, jobs: [{id: 1, name: "linux", conclusion: "success"},
-        {id: 3, name: "macos", conclusion: "cancelled", steps: [{name: "Set up", conclusion: "cancelled"}]},
-        {id: 2, name: "windows", conclusion: "failure", steps: [{name: "Compile", conclusion: "success"}, {name: "Run tests", conclusion: "failure"}]}]}' ;;
+      */jobs*) [ ! -e "$STUB/nojobs" ] || { echo 'gh: Service Unavailable (HTTP 503)' >&2; exit 1; }
+        jq -nc '{total_count: 3, jobs: [{id: 1, name: "linux", status: "completed", conclusion: "success"},
+        {id: 3, name: "macos", status: "in_progress", conclusion: "cancelled", steps: [{name: "Set up", conclusion: "cancelled"}]},
+        {id: 2, name: "windows", status: "completed", conclusion: "failure", steps: [{name: "Compile", conclusion: "success"}, {name: "Run tests", conclusion: "failure"}]}]}' ;;
       *) # A read of one run first does what $STUB/onread says, once. A run in progress passes once #8 has landed (ccloop).
         [ ! -e "$STUB/onread" ] || { mv "$STUB/onread" "$STUB/onread.done"; bash "$STUB/onread.done"; }
         jq -se 'any(.[]; .issue == 8 and .step == "landed")' "$ST/cards.jsonl" >/dev/null 2>&1 && over=true || over=false
@@ -188,6 +190,32 @@ t_ccrestart() {
   [ -z "$(branches)" ] && [ "$(cc .cancelled)" = '[]' ] || fail "a branch is left, or a run that ended was cancelled: $(branches) $(cc .cancelled)"
 }
 
+# Bugs: the Board was not told the commit, the start and the jobs of the run a card waits on, or what failed in the run
+# that a fix repairs; jobs that GitHub did not give read as a count; a kept snapshot built before the wait offered no
+# Land without it. The card's process ends in its first wait, then in its fix session, and the snapshot is read there.
+t_cclive() {
+  local s
+  ccsetup '[]'
+  ccset '.next = {status: "in_progress", conclusion: null}'
+  ccstep src/a.js 'record c7 7 picked ok; record c7 7 build ok'
+  loop snapshot --fresh > "$STUB/before" || fail "the snapshot before the wait failed: $(cat "$STUB/before")"
+  snapback
+  ccrun 'sleep() { exit 7; }; gh_step'
+  s=$(snapkept | jq -c '.belt[] | select(.card == "c7") | [.step, (.acts | index("github") != null)]') && [ "$s" = '["github",true]' ] \
+    || fail "the kept row of the card that waits since has no github among its acts: $s $(cat "$T/$CASE/run.out")"
+  s=$(loop snapshot --fresh | jq -c '.belt[] | select(.card == "c7") | [.step, (.acts | index("github") != null), (.live.github | .workflow, .commit, .url, (.startedAt | fromdate > 0), .jobs)]')
+  [ "$s" = "[\"github\",true,\"ci.yml\",$(cc '.runs[0].head_sha'),\"https://github.com/o/r/actions/runs/501\",true,{\"done\":2,\"of\":3}]" ] \
+    || fail "the belt row does not hold the run the card waits on: $s"
+  : > "$STUB/nojobs"
+  ccrun 'sleep() { exit 7; }; gh_step'
+  [ "$(jq -c .github.jobs "$T/$CASE/cards/c7.live")" = null ] || fail "jobs that GitHub did not give are not null: $(cat "$T/$CASE/cards/c7.live")"
+  rm "$STUB/nojobs"; ccset '.runs[0] += {status: "completed", conclusion: "failure"}'
+  ccrun 'me=$BASHPID; redbrief() { :; }; mockupshots() { :; }; session() { kill -KILL "$me"; }; gh_step'
+  s=$(loop snapshot --fresh | jq -c '.belt[] | select(.card == "c7") | [.step, .githubFix]')
+  [ "$s" = '["fix",{"workflow":"ci.yml","job":"windows","jobStep":"Run tests","fixRound":1,"fixRounds":3,"url":"https://github.com/o/r/actions/runs/501"}]' ] \
+    || fail "the belt row does not say what the fix repairs: $s $(st 'select(.card == "c7")') $(cat "$T/$CASE/run.out")"
+}
+
 # Bug: a card that stopped while it read the log of its failed run lost that result, and its next card ran the same change
 # again: always at first, later when GitHub did not answer 6 reads of the run, as here. The stop is the end of the card's
 # process in that read, and its work is given back as stoppedback() does.
@@ -288,19 +316,26 @@ t_cclate() {
 
 # Bug: the read at the time limit came before the cancel, so a slow read kept the run going past testTimeout; a read just
 # before the limit could pass it too. The clock is the case's: only a wait moves it. $STUB/reads has a line for each read
-# of a run: the second, the seconds the read may take, and the runs cancelled before it. The first change's run ends in
-# time in the last wait, so it still passes; the second's never ends.
+# of a run: the second, the seconds the read may take, and the runs cancelled before it; $STUB/jobreads the first two of
+# each read of its jobs. The first change's run ends in time in the last wait, so it still passes; the second's never
+# ends. Bug: in the last minute of a run the jobs were not read, so the Board lost their count.
 CCCLOCK='CONVEYOR_CARDCHECKS_POLL_SEC=20 TEST_TIMEOUT=30; unset EPOCHSECONDS; EPOCHSECONDS=1000
-    timeout() { [[ "$*" != *" gh api repos/o/r/actions/runs/"[0-9]* || "$*" == */cancel* ]] || echo "$EPOCHSECONDS $1 $(jq -c .cancelled "$STUB/cc.json")" >> "$STUB/reads"; command timeout "$@"; }'
+    timeout() {
+      case "$*" in */cancel*) ;; *" gh api repos/o/r/actions/runs/"[0-9]*/jobs*) echo "$EPOCHSECONDS $1" >> "$STUB/jobreads" ;;
+        *" gh api repos/o/r/actions/runs/"[0-9]*) echo "$EPOCHSECONDS $1 $(jq -c .cancelled "$STUB/cc.json")" >> "$STUB/reads" ;; esac
+      command timeout "$@"
+    }'
 t_ccdeadline() {
   ccsetup '[]'
   ccset '.next = {status: "in_progress", conclusion: null}'
   ccstep src/a.js "$CCCLOCK"'
-    sleep() { EPOCHSECONDS=$((EPOCHSECONDS + $1)); [ "$EPOCHSECONDS" != 1030 ] || [ -n "$never" ] || { jq -c ".runs[0] += {status: \"completed\", conclusion: \"success\", updated_at: (1025 | todate)}" "$STUB/cc.json" > "$STUB/cc.new" && mv "$STUB/cc.new" "$STUB/cc.json"; }; }
+    sleep() { jq -c .github.jobs "$wt.live" >> "$STUB/jobs"; EPOCHSECONDS=$((EPOCHSECONDS + $1)); [ "$EPOCHSECONDS" != 1030 ] || [ -n "$never" ] || { jq -c ".runs[0] += {status: \"completed\", conclusion: \"success\", updated_at: (1025 | todate)}" "$STUB/cc.json" > "$STUB/cc.new" && mv "$STUB/cc.new" "$STUB/cc.json"; }; }
     never=""; gh_step
     never=1 EPOCHSECONDS=1000; echo more > "$wt/src/a.js"; git -C "$wt" add -A; gh_step'
   [ "$(paste -sd ';' "$STUB/reads")" = '1020 10 [];1030 20 [501];1020 10 [501];1030 20 [501,502]' ] \
     || fail "a read could pass the time limit, or came before the cancel at it: $(cat "$STUB/reads" "$T/$CASE/run.out")"
+  [ "$(paste -sd ';' "$STUB/jobreads")" = '1000 20;1020 10;1000 20;1020 10' ] && [ "$(sort -u "$STUB/jobs")" = '{"done":2,"of":3}' ] \
+    || fail "the jobs were not read in each wait, or a read of them could pass the time limit: $(cat "$STUB/jobreads" "$STUB/jobs")"
   [ "$(st 'select(.step == "github") | "\(.result) \(.runId)"')" = 'pass 501' ] || fail "the run that ended in time did not pass: $(st 'select(.step == "github" or .step == "blocked")')"
   blockedfor 'went past the time limit of a test run, 30 s.*actions/runs/502' && [ "$(cc .cancelled)" = '[501,502]' ] \
     || fail "the run past the limit did not block its card after one cancel: $(cc .cancelled) $(st 'select(.step == "blocked") | .reason')"
@@ -359,6 +394,17 @@ t_ccagain() {
   ccstep src/a.js 'gh_step'
   [ "$(cc '.runs | length')" = 2 ] && blockedfor 'ended as cancelled, after it was started again once.*actions/runs/502' \
     || fail "a cancelled run was not started again once, then blocked: $(cc '.runs | length') $(st 'select(.step == "blocked") | .reason') $(cat "$T/$CASE/run.out")"
+}
+# Bug: Open on GitHub opened the cancelled run while GitHub did not list the one started in its place. That one is never
+# listed here, and the card's process ends in its first wait for it.
+t_ccunlisted() {
+  ccsetup '[]'
+  ccset '.next.conclusion = "cancelled"'
+  ccstep src/a.js 'eval "real_$(declare -f cc_dispatch)"; cc_dispatch() { [ "$restarts" = 1 ] || real_cc_dispatch "$@"; }
+    sleep() { exit 7; }; gh_step'
+  [ "$RC" = 7 ] && [ "$(jq -c '[.prevRunId, .restarts]' "$T/$CASE/cards/c7.github")" = '["501",1]' ] \
+    || fail "the card does not wait for the run started again (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -r .github.url "$T/$CASE/cards/c7.live")" = '' ] || fail "the Board has the link of the run before: $(cat "$T/$CASE/cards/c7.live")"
 }
 t_ccreads() {
   ccsetup '[]'

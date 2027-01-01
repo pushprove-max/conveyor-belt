@@ -419,7 +419,7 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
         do = [{**x, "heal": healof(x)} for x in _open(ds)]
         dropped = harmends(kept, en)
         acts = os.path.join(f.st, "testactions")
-        audits = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security", "leak-audit": "leaks", "concurrency-audit": "concurrency"}
+        audits = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security", "leak-audit": "leaks", "concurrency-audit": "concurrency", "perf-audit": "perf"}
         records = {action: [] for action in audits}
         if actions is None:
             actions = actrecords(acts)
@@ -438,7 +438,7 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
                 "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fix,
                 "fixable": fixable(f, es, m), "stepModels": stepmodels(f),
                 "patternScan": ps,
-                **{subdir: auditpart(acts, records[action], subdir) for action, subdir in audits.items()}}
+                **{subdir: auditpart(acts, records[action], subdir, f.clock()) for action, subdir in audits.items()}}
     except JqError:
         return None
 
@@ -612,6 +612,9 @@ AUDIT_RUN_KEYS = ("id", "state", "start", "end", "commit", "area", "cli", "model
 AUDIT_FILED_STATES = ("Filed", "Landed", "Verified", "Still present", "Could not verify")
 AUDIT_OPEN_CAP = 200
 AUDIT_CORR_VERDICTS = ("confirmed", "disputed", "unavailable")
+AUDIT_PERF_KEYS = ("resource", "complexity", "amplifier", "invariant", "measured", "profileState")
+AUDIT_RESOURCES = ("CPU", "RAM", "Disk I/O", "Responsiveness")
+AUDIT_MEASURED = ("hot", "measured", "context", "stale")  # the states of measure() (tools/perfprofile.py)
 
 
 def _audit_cov(v):
@@ -654,6 +657,35 @@ def _audit_corroboration(v):
     return out
 
 
+def _audit_perf(x, now):
+    """The checked fields of a performance finding, with profileState: none (no measured cost), stale (an old profile, or
+    a file that changed since) or fresh. It is None when the measured cost does not read. A stale cost has no text."""
+    out = {"resource": x["resource"]} if x.get("resource") in AUDIT_RESOURCES else {}
+    for k in ("complexity", "amplifier", "invariant"):
+        v = x.get(k)
+        if isinstance(v, str):
+            out[k] = v[:399] + "…" if len(v) > 400 else v
+    m = x.get("measured")
+    if m is None:
+        return {**out, "profileState": "none"}
+    until = fromdate_or(m.get("freshUntil"), None) if isinstance(m, dict) else None
+    if until is None or m.get("state") not in AUDIT_MEASURED or not isinstance(m.get("text"), str):
+        return {**out, "profileState": None}
+    # As ca_rank() (lib/codeaudit-profile.sh) at a filing: a profile expires after its audit too.
+    if m["state"] == "stale" or int(now) > until:
+        return {**out, "profileState": "stale", "measured": {"state": "stale", "freshUntil": m["freshUntil"]}}
+    return {**out, "profileState": "fresh",
+            "measured": {"state": m["state"], "text": m["text"][:240], "freshUntil": m["freshUntil"]}}
+
+
+def _audit_perf_counts(items):
+    """The Board's filter counts of the performance findings, taken before the list is cut."""
+    return {"resourceCounts": {r: sum(x.get("resource") == r for x in items) for r in AUDIT_RESOURCES},
+            "signalCounts": {"hot": sum(x.get("measured", {}).get("state") == "hot" for x in items),
+                             "stale": sum(x["profileState"] == "stale" for x in items),
+                             "disputed": sum(x.get("corroboration", {}).get("verdict") == "disputed" for x in items)}}
+
+
 def _audit_preview(item):
     """Limit the snapshot copy of each location and card, including standalone run cards."""
     for obj, key, limit in ((item, "quote", 1024),
@@ -674,13 +706,19 @@ def _audit_recent(item):
     return max((v for k, v in item.items() if k.endswith("At") and isinstance(v, str)), default="")
 
 
-def _audit_run(r, folder):
-    """Use the run's own coverage or its pre-scanner facts while it runs."""
+def _audit_run(r, folder, now):
+    """Use the run's own coverage or its pre-scanner facts while it runs. Only a run with a profile needs now."""
     out = {k: r.get(k) for k in AUDIT_RUN_KEYS}
     for k in ("batch", "batches"):
         val = r.get(k)
         if type(val) is int and val > 0:
             out[k] = val
+    prof = r.get("profile")
+    if isinstance(prof, dict):  # {used, warning, freshUntil} of ca_profile(), which never names the profile
+        warn, until = prof.get("warning"), fromdate_or(prof.get("freshUntil"), None)
+        # A profile that is not used has no freshUntil, and its state is None, as is that of one that does not read.
+        out["profile"] = {"used": prof.get("used") is True, "warning": warn[:400] if isinstance(warn, str) else None,
+                          "state": None if until is None else "stale" if int(now) > until else "fresh"}
     rid = r.get("id")
     rcov = _audit_cov(r.get("coverage"))
     if rcov is None and r.get("state") == "running" and isinstance(rid, str) and re.fullmatch("[0-9a-f]{12}", rid):
@@ -721,8 +759,8 @@ def _repo_visibility(st):
     return "public"
 
 
-def auditpart(acts, recs, subdir):
-    """Project one audit's findings and action records into the live snapshot."""
+def auditpart(acts, recs, subdir, now=None):
+    """Project one audit's findings and action records into the live snapshot. Only perf needs now, in epoch seconds."""
     folder = os.path.join(acts, subdir)
     recs = markdead(recs)
     card_ns = _audit_card_numbers(recs)
@@ -747,6 +785,8 @@ def auditpart(acts, recs, subdir):
                 item.pop("corroboration", None)
             else:
                 item["corroboration"] = corr
+        if subdir == "perf":
+            item = {**{k: v for k, v in item.items() if k not in AUDIT_PERF_KEYS}, **_audit_perf(x, now)}
         st = x.get("status")
         if st == "Open":
             opened.append(item)
@@ -762,10 +802,12 @@ def auditpart(acts, recs, subdir):
           else bool(unjudged))
     ep = cov.get("expectedPairs") if isinstance(cov, dict) and type(cov.get("expectedPairs")) is int else None
     dp = max(0, ep - len(unjudged)) if ep is not None else None
-    out = {"run": None if raw_run is None else _audit_run(raw_run, folder), "coverage": cov,
+    out = {"run": None if raw_run is None else _audit_run(raw_run, folder, now), "coverage": cov,
            "unjudged": unjudged, "watermarkHeld": wh, "expectedPairs": ep, "decidedPairs": dp}
     if subdir == "security":
         out["repoVisibility"] = _repo_visibility(os.path.dirname(acts))
+    if subdir == "perf":
+        out.update(_audit_perf_counts(opened))
     for key, items, cap in (("open", opened, AUDIT_OPEN_CAP), ("dismissed", dismissed, 100), ("filed", filed, 100)):
         if len(items) > cap:
             out[key + "Total"] = len(items)

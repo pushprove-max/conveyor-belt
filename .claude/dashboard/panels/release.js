@@ -285,6 +285,8 @@
       : { said: 'checks main before the suite', chip: 'Checking main' };
   }
   // The chip of a release's state (st: the flags stateOf() reads, passed before main moved): its text and its tone.
+  // READY is of the suite alone: record() puts a deployment test that did not pass in its place.
+  const READY = ['Ready to release', 'ok'];
   function chipOf(st, cur, notes, green) {
     const { going, mapping, mapFailed, suite, doing, passed, failed, notStarted, moved, released, waiting } = st;
     if (mapping) return mapFailed ?['Suite failed', 'bad'] : ['Suite passed', 'info'];
@@ -302,7 +304,7 @@
     // Before the suite's own word: a release made without tests (`release-run skip`) ran no suite, and is released.
     if (cur && cur.state === 'released') return ['Released', 'ok'];
     if (!passed && !green) return ['Suite not run', 'quiet'];
-    return ['Ready to release', 'ok'];
+    return READY;
   }
 
   // The wait on a notes card of the last run (run) and of the run of the typed version (cur), for stateOf().
@@ -409,13 +411,14 @@
     return `${bad} ${bad === 1 ? 'failure' : 'failures'}`;
   }
 
-  function step(ctx, name, { state, label, n = 3 }, line, ...more) {
+  // done: the chip's word of a step that is done, when it is not Done.
+  function step(ctx, name, { state, label, done, n = 3 }, line, ...more) {
     const h = ctx.h, li = h('li', 'row section-box'), head = h('div', 'section-head');
     li.dataset.step = name.toLowerCase().replace(/\s+/g, '-');
     li.dataset.state = state;
     const title = { 'Release notes': '1. Release notes', 'Full suite': '2. Full test suite', 'Deployment test': '3. Deployment test', Release: `${n}. Release` };
     const [status, tone] = STATUS[state];
-    head.append(h('span', 'step-name', title[name]), ctx.chip(label || status, tone));
+    head.append(h('span', 'step-name', title[name]), ctx.chip(label || (state === 'done' && done) || status, tone));
     const text = typeof line === 'string' ? h('span', null, line) : line;
     text.classList.add('release-line');
     li.append(head, text, ...more.filter(Boolean));
@@ -609,9 +612,6 @@
     const since = m.tag && !summary ? ` since ${m.tag}` : '';
     const count = ctx.chip(num(m.count) ? `${m.count} ${m.count === 1 ? 'commit' : 'commits'}${since}` : 'Commits not counted', 'info');
     count.dataset.figure = 'count';
-    const chip = summary && open && !run.waitStopped
-      ? ctx.chip(`Waits for ${open} ${open === 1 ? 'fix' : 'fixes'}`, 'bad') : ctx.chip(...s.chip);
-    chip.dataset.figure = 'status';
     if (summary && m.tag) {
       if (multiple) info.append(ctx.chip(rec.repo, 'quiet'));
       info.append(h('strong', null, m.tag.replace(/^v/, '') + ' to'));
@@ -679,11 +679,13 @@
       ? why[1].find((r) => /^refused before the suite; remote CI\b/i.test(String(r))) || '' : '';
     const ciPrepKind = /remote CI .*is red:/i.test(ciPrep) ? 'red' : /remote CI .*is pending:/i.test(ciPrep) ? 'pending' : '';
     const go = h('div', 'release-go');
-    const dep = ACTIONS.deployOf(s.cur);
+    // four: the step Deployment test shows, of a project with a workflow chosen for it, or while a test runs (its Stop).
+    const dep = ACTIONS.deployOf(s.cur), four = !!(rec.deployWorkflow || (dep && dep.running));
+    const done = four ? 'Passed' : ''; // beside a deployment test, which passes or fails too
     let s2, depStop = null; // depStop: Stop, in the step Deployment test while that test runs
     if (s.going && s.suite && ACTIONS.isActions(run)) {
       const ar = ACTIONS.runParts(h, ctx, run, { repo: rec.repo, version: v }, send);
-      s2 = step(ctx, 'Full suite', { state: s.openSuiteState }, ar.line, ...ar.extra);
+      s2 = step(ctx, 'Full suite', { state: s.openSuiteState, done }, ar.line, ...ar.extra);
     } else if (s.going) {
       const line = h('span', null, s.mapping ? `${s.mapFailed ? 'Failed' : 'Passed'} on ${short(run.sha)} · makes the coverage map · `
         : s.suite ? `Running on ${short(run.sha) || 'main\'s head'} · `
@@ -711,7 +713,7 @@
         stopBox.append(sl);
       }
       // While the map is made, the suite's counts are its result.
-      s2 = step(ctx, 'Full suite', { state: s.openSuiteState }, line, ...lines, modeLine(h, run, !s.mapping),
+      s2 = step(ctx, 'Full suite', { state: s.openSuiteState, done }, line, ...lines, modeLine(h, run, !s.mapping),
         ...(s.mapping ? counts(ctx, run, false) : rerunLines(h, ctx, run)), moved, stopBox.childElementCount ? stopBox : null);
     } else if (s.notStarted) {
       // A run that did not start: its failed step's chip says why, with one fix line, and the two ways on.
@@ -759,7 +761,7 @@
         line.replaceChildren(`${result.passed} of ${result.of} files passed${result.flaky ? ` and ${result.flaky} ${result.flaky === 1 ? 'is' : 'are'} flaky` : ''}.`);
         if (c.ended) line.append(' Ended ', ctx.since(c.ended, ' ago'), '.');
       }
-      const status = { state: s.failed ? 'failed' : s.moved ? 'todo' : 'done',
+      const status = { state: s.failed ? 'failed' : s.moved ? 'todo' : 'done', done,
         label: summary ? `${bad} ${bad === 1 ? 'file fails' : 'files fail'}` : result.label };
       s2 = step(ctx, 'Full suite', status, line, ...counts(ctx, c, false, result),
         ms && machineSteps(h, ctx, ms.m, false, s.failed), reasonsList(h, why[1], repoUrl));
@@ -778,11 +780,14 @@
       p.dataset.kind = 'full test';
       s2.append(p, ...counts(ctx, full, true));
     }
-    // 3. The deployment test, of a project with a workflow chosen for it or a run that made one; Release is then step 4.
+    // 3. The deployment test (four); Release is then step 4.
     const relDone = releasedAlready(m, s, v);
     const depSt = ACTIONS.deployState(dep, { why: why[3], moved: s.moved, skipped: s.skipped, workflow: rec.deployWorkflow, released: relDone });
+    const chip = summary && open && !run.waitStopped ? ctx.chip(`Waits for ${open} ${open === 1 ? 'fix' : 'fixes'}`, 'bad')
+      : s.chip === READY && depSt.chip && depSt.block && !relDone ? ctx.chip(depSt.chip, 'bad') : ctx.chip(...s.chip);
+    chip.dataset.figure = 'status';
     let sd = null;
-    if (dep || rec.deployWorkflow || why[3].length) {
+    if (four) {
       const acts = ACTIONS.deployActs(h, ctx, depSt, { repo: rec.repo, version: v, release: dep && dep.release, closing: s.closing }, send);
       const dp = ACTIONS.deployParts(h, ctx, dep, rec.deployWorkflow, depSt, reasonsList(h, why[3], repoUrl), depStop, acts);
       sd = step(ctx, 'Deployment test', depSt, dp.line, ...dp.extra);
@@ -800,7 +805,8 @@
         : summary ? ctx.text.fill(h('span'), `Creates the tag v${v} and publishes the notes.`)
         : ctx.text.fill(h('span'), `Conveyor creates the tag \`v${v}\` and publishes the GitHub release with the notes from step 1.`, null, new Set(), 'why'),
       ciPending ? ciView.releaseCiNote(ci, 'candidate-pending') : null, ciStrip3,
-      depSt.block && !relDone ? h('p', 'row-meta', `Blocked: ${depSt.block}`) : waits && !relDone && (!summary || !notes || actFail || s.going || s.closing) ? h('p', 'row-meta', `Blocked: ${actFail && ACTIONS.sha7(s.cur.sha) ? `the suite failed on ${ACTIONS.sha7(s.cur.sha)}` : waits}`) : null, reasonsList(h, why[2], repoUrl));
+      depSt.block && !relDone ? h('p', 'row-meta', `Blocked: ${depSt.block}`) : waits && !relDone && (!summary || !notes || actFail || s.going || s.closing) ? h('p', 'row-meta', `Blocked: ${actFail && ACTIONS.sha7(s.cur.sha) ? `the suite failed on ${ACTIONS.sha7(s.cur.sha)}` : waits}`) : null,
+      reasonsList(h, sd ? why[2] : why[2].concat(why[3]), repoUrl)); // with no step for it, why the last run's test refused it
     // What Release does with the suite: uses the green suite run, or runs it first (about as long as the last run took).
     let suiteSaid = '';
     if (notes && s.passed) {

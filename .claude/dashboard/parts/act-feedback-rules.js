@@ -152,6 +152,7 @@
     'stop-card': ['Stopping', 'Stopped'],
     'skip-tests-land': ['Stopping tests', 'Started'],
     'skip-tests-fix': ['Stopping tests', 'Started'],
+    'skip-github': ['Landing', 'Lands without it'],
     'start-over': ['Starting over', 'Started'],
     pause: ['Pausing', 'Started'],
     resume: ['Resuming', 'Started'],

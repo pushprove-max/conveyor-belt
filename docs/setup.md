@@ -845,8 +845,9 @@ the project, or shows the conflict reason if that name already points to another
 
 The Board then copies the project to its own machine, so that a Foreman can start there from **+ New terminal**. The
 last step, **Copy to this machine**, shows this. If the machine already has a checkout of the project, the Board uses
-it. The step also turns on the Conveyor plugin for Claude Code in the checkout, with the entry that the Board's own
-project uses. It is done only when the plugin is on in the Claude account that **+ New terminal** uses, also when your
+it. The step installs the Conveyor commit that the project uses, so that the hooks of each CLI run there. If that
+fails, the step fails and shows the reason. The step also turns on the Conveyor plugin for Claude Code in the checkout,
+with the entry that the Board's own project uses. It is done only when the plugin is on in the Claude account that **+ New terminal** uses, also when your
 login profile names that account with `CLAUDE_CONFIG_DIR`. If Claude Code is not installed on that machine, the step
 fails and says so. Until the step succeeds, the finish page says that a Foreman cannot start here, and **Set up** is not
 marked as done.

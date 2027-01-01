@@ -6,6 +6,7 @@
 #       file has no such record: no plan matches then. fromSession takes the newest .md file of the session's folder.
 #   POST /api/terms/<id>/plan-seed {repo, path | markdown[, title, includeMockupPath]}  201 {plan, repo, rev, updated, url}: a new plan
 #   POST /api/terms/<id>/plan-seed {repo, path | markdown, targetPlanId, targetRev}     the same for that plan's spec, with changed
+#       Either form with a path also takes specSha256, the preview's spec.sha256: a file that changed since is refused (409).
 # It also reads a plan's source file again for POST /api/plans/<id>/spec-sync (term_plan_sync()).
 import hashlib
 import inspect
@@ -211,6 +212,10 @@ def _matching_plans(handler, repo, paths, name, sha):
     return sorted((p for p in found if p['sourcePath'] in paths or p['name'] == name), key=lambda p: p['sourcePath'] not in paths)
 
 
+def _sha(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def _preview(handler, user, session_id, body):
     """The answer of a preview. None when the reply has been sent."""
     own_repo = _session_repo(session_id, user)
@@ -224,13 +229,12 @@ def _preview(handler, user, session_id, body):
     name, mockups = os.path.basename(real), _siblings(handler, session_id, real)
     if mockups is None:
         return None
-    data = text.encode()
-    sha = hashlib.sha256(data).hexdigest()
+    sha = _sha(text)
     plans = [] if repo is None else _matching_plans(handler, repo, {real, path}, name, sha)
     if plans is None:
         return None
     return {'repo': repo, 'repos': sorted(records), 'title': _title(text, name),
-            'spec': {'name': name, 'path': real, 'bytes': len(data), 'lines': text.count('\n') + (not text.endswith('\n')),
+            'spec': {'name': name, 'path': real, 'bytes': len(text.encode()), 'lines': text.count('\n') + (not text.endswith('\n')),
                      'sha256': sha, 'excerpt': text[:TERM_PLAN_EXCERPT]},
             'siblingMockups': mockups, 'matchingPlans': plans}
 
@@ -240,6 +244,9 @@ def _submit(handler, user, session_id, body):
     _session_repo(session_id, user)
     if 'path' in body:
         real, text = _read_text(session_id, body['path'], 'The spec', _plans.plan_spec_max())
+        if body.get('specSha256', _sha(text)) != _sha(text):
+            raise _term_grants._term_refuse('The spec changed after the preview, so nothing was saved. Check the new preview, then confirm again.',
+                                            409, 'spec-changed')
         spec = {'name': os.path.basename(real), 'markdown': text, 'sourcePath': real, 'sourceSessionId': session_id}
     else:
         spec = {'name': f'session-{session_id}.md', 'markdown': body['markdown'], 'sourceSessionId': session_id}
@@ -279,6 +286,10 @@ def _body_ok(body):
     keys = body.keys() - source - {'preview', 'repo'}
     if preview:
         return not keys
+    if 'specSha256' in keys:
+        if 'path' not in body or not isinstance(body['specSha256'], str) or not _plans.PLAN_SHA.fullmatch(body['specSha256']):
+            return False
+        keys -= {'specSha256'}
     if 'targetPlanId' in keys:
         rev = body.get('targetRev')
         return ('repo' in body and keys == {'targetPlanId', 'targetRev'} and isinstance(body['targetPlanId'], str)

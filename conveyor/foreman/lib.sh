@@ -301,8 +301,8 @@ down_since() {
 # the commit its own pack pins (or its current engine, for a pack that follows the plugin's main), run over ssh at
 # the host file's ssh target when it names one, else on this machine. testissue and suite-plan (`suite-plan file`) run
 # with the Foreman's mark, CONVEYOR_FOREMAN=1, so each holds what it files: the engine on the host, or of another project of the group,
-# cannot see this machine's mark file. ask adds the mark to no other command: a session one starts (a card's) would
-# claim the role. CONVEYOR_REVIEWRETRY, when set (reviewretry(), watch-conveyor.sh: the card), goes to the command too: the
+# cannot see this machine's mark file. push-stop has the mark too, so it stops a push only under its standing kind. ask
+# adds the mark to control as well and to no other command: a session one starts (a card's) would claim the role. CONVEYOR_REVIEWRETRY, when set (reviewretry(), watch-conveyor.sh: the card), goes to the command too: the
 # host's `retry` marks its retry as review-retry's (commands/retry.sh). `retry` runs with CONVEYOR_RETRYBY=foreman, so
 # the host does not take a Foreman's retry (a standing rule's, fixed-block) for the owner's own. A command run on this
 # machine still inherits the Foreman session's own environment, mark included.
@@ -321,7 +321,7 @@ benefit_line() { # <body> [<who>]: 0 when a line of it starts with `Benefit:` or
 }
 ask() {
   local cmd fm=
-  case $3 in testissue | suite-plan | control) fm='CONVEYOR_FOREMAN=1 ' ;; esac
+  case $3 in testissue | suite-plan | control | push-stop) fm='CONVEYOR_FOREMAN=1 ' ;; esac
   [ -z "${CONVEYOR_REVIEWRETRY:-}" ] || fm+="CONVEYOR_REVIEWRETRY=$(printf %q "$CONVEYOR_REVIEWRETRY") "
   [ "$3" != retry ] || fm+='CONVEYOR_RETRYBY=foreman '
   if [ -n "${CONVEYOR_FOREMAN_ASK:-}" ]; then CONVEYOR_REPO=$1 CONVEYOR_MAIN=$2 CONVEYOR_CMD="${*:3}" bash -c "$CONVEYOR_FOREMAN_ASK" < "${ASK_IN:-/dev/null}"; return; fi
@@ -461,20 +461,24 @@ pending_put() { # stdin becomes one pending wake; nonzero when not written
   mkdir -p "$PENDING" && f=$(mktemp "$PENDING/.put.XXXXXX") && cat > "$f" \
     && mv "$f" "$PENDING/$(date -u +%Y%m%dT%H%M%SZ)-$$-${f##*.put.}.wake"
 }
-# pending_run <ack file> [<checked>]: prints each pending wake whole, oldest first, lists each in <ack file>; 0 when any.
+# pending_run <ack file> [<checked>]: prints each pending wake due this turn whole, oldest first, lists each in <ack file>; 0 when any.
 # An empty ack path lists just the basenames for a consumer to read under claim.lock.
 # With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line it does not name waits. An idle line
 # (any form: idle, or paused with released cards that wait, each with or without released cards held) ends as $IDLERE, idle.py's ERE (`idle-fresh.sh --text`),
 # which the caller reads at its start (waiter.sh); when it is empty, every wake waits (nonzero, nothing printed): no
 # wake can be told from an idle one.
+# Of the wakes of a late push (named *-late.wake by pylib/foreman/common.py pending_put, as a wake's text can hold a
+# project named like one), only the oldest goes: each is due a turn of its own, so the others wait in pending for the
+# next turn.
 pending_run() {
-  local f n=0
+  local f n=0 late=''
   for f in "$PENDING"/*.wake; do
     [ -f "$f" ] || continue
     if [ $# -ge 2 ]; then
       [ -n "${IDLERE-}" ] || return 1
       ! grep -qE -- "$IDLERE" "$f" || grep -qxF -- "$f" <<<"$2" || continue
     fi
+    if [[ $f == *-late.wake ]]; then [ -z "$late" ] || continue; late=1; fi
     if [ -z "$1" ]; then printf '%s\0' "${f##*/}"
     else cat "$f" && printf '%s\n' "$f" >> "$1" || continue; fi
     n=$((n + 1))

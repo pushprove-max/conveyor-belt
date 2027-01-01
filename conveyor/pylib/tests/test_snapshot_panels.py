@@ -33,6 +33,7 @@ def _rich_fixture():
     conv["records"][0]["snap"]["selfheals"]["security"] = {"open": [{"pairId": "e"}], "repoVisibility": "public"}
     conv["records"][0]["snap"]["selfheals"]["leaks"] = {"open": [{"pairId": "f"}]}
     conv["records"][0]["snap"]["selfheals"]["concurrency"] = {"open": [{"pairId": "g"}], "run": {"id": "0123456789ab", "state": "done"}}
+    conv["records"][0]["snap"]["selfheals"]["perf"] = {"open": [{"pairId": "h"}], "resourceCounts": {"CPU": 1}}
     return fixture
 
 
@@ -305,7 +306,7 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(len(out["panels"]["landed"]["data"]["cards"]), 3)
         # Catch history losing audit findings or inventing them for older snapshots.
         rows = out["panels"]["declined"]["data"]["heals"]
-        for key in ("fallbacks", "guards", "deadcode", "contracts", "security", "leaks", "concurrency"):
+        for key in ("fallbacks", "guards", "deadcode", "contracts", "security", "leaks", "concurrency", "perf"):
             self.assertEqual(rows[0][key], conv["records"][0]["snap"]["selfheals"][key])
             self.assertIsNone(rows[1][key])
 
@@ -750,6 +751,54 @@ class SnapshotPanelsTest(unittest.TestCase):
         split_heals = json.loads(proc.stdout)
         for k in ("clis", "models", "testsSeat", "audits", "ssot", "patternScan"):
             self.assertEqual(split_heals[k], full_heals[k], f"split snapshot mismatch on {k}")
+
+    def test_perf_audit_fields_states_and_full_counts(self):
+        """Catch a raw profile field in the snapshot, a hot cost kept after its profile expired (the store still says
+        hot), a broken cost shown as none, and filter counts made after the 200 cut."""
+        late = "2026-12-09T11:59:59Z"  # one second before AT
+
+        def cost(state, until=AT, **more):
+            return {"state": state, "text": "480 ms CPU", "freshUntil": until, **more}
+
+        def finding(pid, resource="CPU", **more):
+            return {"pairId": pid, "status": "Open", "writtenAt": AT, "resource": resource, **more}
+
+        fs = [finding("hot", measured=cost("hot", entries=["raw"], path="/private/run.json"), invariant="i" * 401,
+                      amplifier="a" * 400, complexity="O(n) -> O(1)", profileState="stale"),
+              finding("expired", "RAM", measured=cost("hot", late)),
+              finding("stale", "Disk I/O", measured=cost("stale"),
+                      corroboration={"mode": "skeptic", "verdict": "disputed"}),
+              finding("static", "Responsiveness"),
+              finding("broken", "GPU", measured={"state": "hot", "text": "480 ms CPU"}, amplifier=7)]
+        rec = {"action": "perf-audit", "id": "abcdef012345", "state": "done", "start": AT,
+               "profile": {"used": True, "warning": "w" * 401, "name": "/private/run.json"}}
+        acts = os.path.join(self.tmp, "testactions")
+        os.makedirs(os.path.join(acts, "perf"))
+
+        def part_of(findings):
+            with open(os.path.join(acts, "perf", "findings.json"), "w", encoding="utf-8") as f:
+                json.dump({"findings": findings}, f)
+            return snapshot_heals.auditpart(acts, [rec], "perf", NOW)
+
+        part = part_of(fs)
+        got = {x["pairId"]: x for x in part["open"]}
+        self.assertEqual(got["hot"]["measured"], cost("hot"))
+        self.assertEqual({k: x["profileState"] for k, x in got.items()},
+                         {"hot": "fresh", "expired": "stale", "stale": "stale", "static": "none", "broken": None})
+        self.assertEqual(got["expired"]["measured"], {"state": "stale", "freshUntil": late})
+        self.assertEqual((got["hot"]["invariant"], got["hot"]["amplifier"]), ("i" * 399 + "…", "a" * 400))
+        self.assertTrue({"resource", "amplifier", "measured"}.isdisjoint(got["broken"]))
+        self.assertEqual(part["run"]["profile"], {"used": True, "warning": "w" * 400, "state": None})
+        self.assertNotIn("/private", json.dumps(part))
+        for until, state in ((AT, "fresh"), (late, "stale")):  # a used profile with no finding of its own
+            rec["profile"]["freshUntil"] = until
+            self.assertEqual(part_of([])["run"]["profile"]["state"], state, until)
+        self.assertEqual(part["resourceCounts"], {"CPU": 1, "RAM": 1, "Disk I/O": 1, "Responsiveness": 1})
+        self.assertEqual(part["signalCounts"], {"hot": 1, "stale": 2, "disputed": 1})
+        cut = part_of(fs + [finding(f"new{i}", writtenAt="2099-01-01T00:00:00Z", measured=cost("hot")) for i in range(250)])
+        self.assertEqual((len(cut["open"]), cut["openTotal"]), (200, 255))
+        self.assertEqual((cut["resourceCounts"]["CPU"], cut["resourceCounts"]["RAM"]), (251, 1))
+        self.assertEqual(cut["signalCounts"], {"hot": 251, "stale": 2, "disputed": 1})
 
     def test_heals_auditpart_and_snapshots_project_corroboration_and_skeptic(self):
         """Bug caught (#4682): auditpart() or full/split snapshots dropped run.skeptic, failed to bound corroboration/counterQuote, or passed invalid corroboration."""

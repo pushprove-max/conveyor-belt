@@ -259,7 +259,7 @@ def term_status_read():
         _term_history.record_observed_sessions(all_rows)
         response = {'sessions': [{k: v for k, v in row.items()
                                  if k in ('id', 'label', 'dead', 'paneCount', 'mode', 'model', 'effort', 'browserUrl',
-                                          'waitingSince')
+                                          'waitingSince', 'waitingBy')
                                  or (k.startswith('agent') and k != 'agentSessionId')}
                                  for row in ordered_sessions(all_rows)]}
         if error:

@@ -984,20 +984,49 @@ for (const prefix of ['', 'host-']) {
 
 // Bug it catches (#4733): one poll brought a wait of a build host whose clock is 30 seconds ahead and a local wait, and
 // the build host's stamp put its wait last. The server gives its time by the Board host's clock (waitingSince), if known.
+// Or a slow connection left that time unknown, and the local wait was named the newest although it can be the earlier one.
 for (const { name, waitingSince, newest } of [
-  { name: 'the build host waits first', waitingSince: '2026-12-31T12:00:10Z', newest: 'Local' },
-  { name: 'the build host waits last', waitingSince: '2026-12-31T12:00:14Z', newest: 'Remote' },
-  { name: 'the build host\'s clock is not known', waitingSince: undefined, newest: 'Local' },
+  { name: 'the build host waits first', waitingSince: '2026-12-31T12:00:10Z', newest: ' · newest: Local' },
+  { name: 'the build host waits last', waitingSince: '2026-12-31T12:00:14Z', newest: ' · newest: Remote' },
+  { name: 'the build host\'s clock is not known', waitingSince: undefined, newest: '' },
 ]) {
   test(`a build host's wait and a local wait of one poll are in the order they began: ${name}`, async () => {
     const { w, frame, posted } = await alertBoard();
     frame.contentWindow.DASH_TERM_ALERT = true;
     const local = { id: 'ct-1', label: 'Local', agentUpdatedAt: '2026-12-31T12:00:12Z' };
-    const remote = { id: 'host-ct-2', label: 'Remote', agentUpdatedAt: '2026-12-31T12:00:40Z', waitingSince };
+    const remote = { id: 'host-ct-2', label: 'Remote', agentUpdatedAt: '2026-12-31T12:00:40Z', waitingSince, waitingBy: waitingSince ? undefined : '2026-12-31T12:00:13Z' };
     const poll = (agentState) => w.CT_NOTIFY.onTerminalSessions([local, remote].map((s) => ({ ...s, agentState })), null);
     poll('working');
     poll('waiting');
-    assert.equal(w.CT_NOTIFY_RULES.alertLine(posted[0][0]).text, `2 agents waiting for input · newest: ${newest}`);
+    assert.equal(w.CT_NOTIFY_RULES.alertLine(posted[0][0]).text, `2 agents waiting for input${newest}`);
+  });
+}
+
+// Bug it catches: a card blocked at 19:10:11 was named the newest although a build host's wait with no known time began at
+// 19:10:12, or that wait was named although it can be the earlier one. The two come by separate feeds, in either order.
+for (const { name, order, waits, next, said } of [
+  { name: 'the card comes first', order: ['card', 'waits'], waits: ['ct-1', 'host-ct-2'], said: '3 alerts' },
+  { name: 'the card comes last', order: ['waits', 'card'], waits: ['ct-1', 'host-ct-2'], said: '3 alerts' },
+  { name: 'the card comes before the one wait', order: ['card', 'waits'], waits: ['host-ct-2'], said: '2 alerts' },
+  { name: 'the card comes after the one wait', order: ['waits', 'card'], waits: ['host-ct-2'], said: '2 alerts' },
+  // Bug: a local wait that began after all of these was not named, though the build host's wait had begun by 19:10:13.
+  { name: 'until a later local wait', order: ['card', 'waits', 'next'], waits: ['host-ct-2'], next: '14',
+    said: '3 alerts · newest: Agent waiting for input · ct-3' },
+  // Bug: naming each wait of a later poll. This one began before 19:10:13, so the build host's wait can be the newer one.
+  { name: 'nor with a local wait that only came later', order: ['card', 'waits', 'next'], waits: ['host-ct-2'], next: '12', said: '3 alerts' },
+]) {
+  test(`a blocked card and a build host's wait with no known time have no newest: ${name}`, async () => {
+    const { w, frame, posted, block } = await alertBoard();
+    frame.contentWindow.DASH_TERM_ALERT = true;
+    await block();
+    const rows = { 'ct-1': { agentUpdatedAt: '2026-12-30T19:10:10Z' }, 'ct-3': { agentUpdatedAt: `2026-12-30T19:10:${next}Z` },
+      'host-ct-2': { agentUpdatedAt: '2026-12-30T19:09:42Z', waitingBy: '2026-12-30T19:10:13Z' } };
+    const poll = (...ids) => w.CT_NOTIFY.onTerminalSessions(ids.map((id) => ({ id, label: id, agentState: 'waiting', ...rows[id] })), null);
+    poll();
+    const come = { card: () => block(71), waits: () => poll(...waits), next: () => poll(...waits, 'ct-3') };
+    for (const feed of order) await come[feed]();
+    assert.equal(posted.length, order.length);
+    assert.equal(w.CT_NOTIFY_RULES.alertLine(posted.flatMap(([list]) => Array.from(list))).text, said);
   });
 }
 

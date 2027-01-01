@@ -8,10 +8,13 @@ from datetime import date
 from . import common, common_claim, context, files, note, picker, step
 
 PICKERS = ("pack-commit", "release-run", "land-branch")
-WRITES = (*PICKERS, "resume", "push-now")
+WRITES = (*PICKERS, "resume", "push-now", "push-stop")
 
 
 def valid(verb, args):
+    if verb == "push-stop":
+        return (len(args) == 2 and isinstance(args[0], str) and bool(re.fullmatch(r"[1-9][0-9]*\.[0-9]+", args[0]))
+                and isinstance(args[1], str) and bool(args[1].strip()) and args[1].isprintable())
     if verb == "release-run":
         return (len(args) in (1, 2) and args[:-1] in ([], ["prep"]) and isinstance(args[-1], str)
                 and bool(re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", args[-1])))

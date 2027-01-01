@@ -700,6 +700,11 @@ class CardRecord(Shape):
     runId: AStr = ABSENT  # github line's: GitHub Actions run id
     commit: AStr = ABSENT  # github line's: commit SHA pushed to conveyor/ci/<card>
     skippedBy: AStr = ABSENT  # github line's: who skipped the card's GitHub checks
+    workflow: AStr = ABSENT  # a failed github line's: the workflow file
+    job: AStr = ABSENT  # a failed github line's: the first failed job
+    jobStep: AStr = ABSENT  # a failed github line's: the step that failed in that job
+    fixRound: Annotated[float, lambda v: v >= 1 and whole(v)] = ABSENT  # a failed github line's: the fix round it gets, of fixRounds
+    fixRounds: Annotated[float, lambda v: v >= 1 and whole(v)] = ABSENT
     parent: Annotated[float, lambda v: v >= 1 and whole(v)] = ABSENT  # the picked line's: a local review follow-up's parent issue (fupickfields(), lib/splithelpers.sh)
     rootIssue: Annotated[float, lambda v: v >= 1 and whole(v)] = ABSENT  # the picked line's: a local review follow-up's root issue (splitroot(), lib/splithelpers.sh)
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
@@ -811,6 +816,8 @@ def card_rules(r):
         all(k not in r or step == "picked" for k in ("lockSec", "serverSec", "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "parent", "rootIssue")),
         "url" not in r or step in ("picked", "github"),
         all(k not in r or step == "github" for k in ("runId", "commit", "skippedBy")),
+        all(k not in r or (step == "github" and result == "fail") for k in ("workflow", "job", "jobStep", "fixRound", "fixRounds")),
+        ("fixRound" in r) == ("fixRounds" in r),
         "reloadSec" not in r or step == "start", "answerAt" not in r or (step == "start" and of == "build"),
         "bookSec" not in r or step == "review",
         all(k not in r or step in ("build", "fix") for k in ("willcheckLockSec", "willcheckSec")),

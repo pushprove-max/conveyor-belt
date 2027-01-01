@@ -109,6 +109,7 @@ class TerminalForemanModels(unittest.TestCase):
         if cli == 'claude':
             foreman_args.extend(['--permission-mode', 'auto'])
             with mock.patch.object(fm_main, '_launch_ok', return_value='/usr/bin/claude'), \
+                    mock.patch.object(fm_main.foremanclone, 'take'), \
                     mock.patch.object(fm_main, '_claude', return_value=0) as cl_mock, \
                     mock.patch.object(fm_main.run, 'out'):
                 self.assertEqual(fm_main.launch(foreman_args), 0)
@@ -117,6 +118,7 @@ class TerminalForemanModels(unittest.TestCase):
             )
             return
         with mock.patch.object(fm_main, '_launch_ok', return_value=f'/usr/bin/{cli}'), \
+                mock.patch.object(fm_main.foremanclone, 'take'), \
                 mock.patch.object(fm_main, '_state', return_value=True), \
                 mock.patch.object(fm_main.terminal, 'launch', return_value=0) as tl_mock, \
                 mock.patch.object(fm_main.run, 'out'):
@@ -232,6 +234,7 @@ class TerminalForemanModels(unittest.TestCase):
             sys.path.insert(0, conveyor_dir)
         from pylib.foreman import main as fm_main
         with mock.patch.object(fm_main, '_launch_ok', return_value='/usr/bin/claude'), \
+                mock.patch.object(fm_main.foremanclone, 'take'), \
                 mock.patch.object(fm_main, '_claude', return_value=0) as cl_eq_mock, \
                 mock.patch.object(fm_main.run, 'out'):
             self.assertEqual(fm_main.launch(['--model=claude-sonnet-5-5']), 0)

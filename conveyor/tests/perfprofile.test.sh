@@ -256,18 +256,30 @@ t_perfprivatefile() {
   [ "$RC" = 0 ] && grep -qF 'names a person, an email' "$T/$CASE/run.out" || fail "perfprivate() < names.json did not refuse the author name (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# The record and the store as they were before a filing.
+pp_restore() { cp "$T/$CASE/record" "$ta/$id.json" && cp "$T/$CASE/store" "$store" && rm -f "$STUB/filed" || fail "restore the record"; }
+# <labels> <file args...>: files the record with the args; the issues have these priority labels, in this order.
+pp_labels() {
+  local want=$1 out
+  shift
+  pp_restore
+  out=$(loop perf-audit file "$id" "$@" 2>&1) || fail "perf-audit file $*: $out"
+  out=$(jq -r '[.labels[].name | select(test("^P[0-9]$"))] | join("+")' "$STUB/filed" | tr '\n' ' ')
+  [ "$out" = "$want " ] || fail "perf-audit file $* filed '$out', not '$want ': $(cat "$STUB/filed")"
+}
 # <single | batch> <label> <why>: files the record's two cards that way; each issue has the label and the measured lines.
 pp_filed() {
   local how=() want=2 out
   [ "$1" = single ] || how=(--batch) want=1
-  cp "$T/$CASE/record" "$ta/$id.json" && cp "$T/$CASE/store" "$store" && rm -f "$STUB/filed" || fail "restore the record"
+  pp_restore
   out=$(loop perf-audit file "$id" "${how[@]}" 2>&1) || fail "$1 filing, $3: $out"
   jq -se --arg l "$2" --argjson n "$want" 'length == $n and all(.[]; ([.labels[].name | select(test("^P[0-9]$"))] == [$l]) and (.body | contains("- Static condition: Repeated work\n")))' \
     "$STUB/filed" > /dev/null || fail "$1 filing, $3, is not $2 with its static condition: $(cat "$STUB/filed")"
 }
 
 # Bug it catches: a card filed alone and a batch get different priorities, a judge names `Measured hot`, a profile that expired
-# after the audit still promotes, a bad name stops the audit or is shown, or another audit takes --profile.
+# after the audit still promotes, a bad name stops the audit or is shown, another audit takes --profile, or an audit with
+# no profile keeps the cost of an earlier one.
 t_perfprofilefile() {
   local id ta store out how CONVEYOR_NOW=1769938200
   export CONVEYOR_NOW
@@ -286,6 +298,8 @@ t_perfprofilefile() {
   pp_audit --profile run.json
   [ ! -s "$T/$CASE/err" ] && [ ! -e "$ta/perf/$id.profile" ] || fail "a good profile gave a warning or was left behind: $(cat "$T/$CASE/err")"
   jq -e '(.findings | length == 2) and all(.findings[]; .condition == "Repeated work" and .measured.state == "hot")' "$store" > /dev/null || fail "the findings are not hot: $(cat "$store")"
+  # Bug: the run does not say when its profile expires, so the Board cannot call an old one out of date.
+  jq -e '.profile == {used: true, warning: null, freshUntil: "2026-02-08T09:30:00Z"}' "$ta/$id.json" > /dev/null || fail "the run's profile: $(jq -c .profile "$ta/$id.json")"
   cp "$ta/$id.json" "$T/$CASE/record" && cp "$store" "$T/$CASE/store" || fail "keep the record"
   for how in single batch; do
     CONVEYOR_NOW=1770543000 pp_filed "$how" P1 'on the seventh day'
@@ -293,6 +307,23 @@ t_perfprofilefile() {
     CONVEYOR_NOW=1770543001 pp_filed "$how" P2 'one second later'
     jq -se 'all(.[]; .body | contains("- Measured cost: Profile is out of date\n") and (contains("480 ms") | not))' "$STUB/filed" > /dev/null || fail "$how: not marked old: $(cat "$STUB/filed")"
   done
+  # Bug: --prio P1 also pins a card of --auto whose profile expired, or a batch of both kinds is two cards or loses the P1.
+  # With batchsize=1, each card is a batch of its own.
+  CONVEYOR_NOW=1770543001 pp_labels 'P2 P1' --cards 1,2 --prio P1 --auto 1
+  CONVEYOR_NOW=1770543000 pp_labels 'P1 P0' --cards 1,2 --prio P0 --auto 1
+  CONVEYOR_NOW=1770543001 pp_labels 'P1' --cards 1,2 --batch --prio P1 --auto 1
+  loop control rules batchsize=1 > /dev/null || fail "control rules batchsize=1"
+  CONVEYOR_NOW=1770543001 pp_labels 'P2 P1' --cards 1,2 --batch --prio P1 --auto 1
+  # Bug: an --auto that changes nothing is taken in silence.
+  for how in '--cards 1,2 --auto 1' '--cards 1 --prio P1 --auto 2' '--prio P1 --auto 1'; do
+    pp_restore
+    # shellcheck disable=SC2086 # the words of one command
+    ! out=$(loop perf-audit file "$id" $how 2>&1) && [[ $out == usage:*--auto* ]] && [ ! -e "$STUB/filed" ] || fail "perf-audit file $how: $out"
+  done
+  # The Board reads the store: an old cost left there shows a finding as hot that the last audit files as P2.
+  cp "$T/$CASE/store" "$store" && pp_audit
+  jq -e --arg id "$id" '(.findings | length == 2) and all(.findings[]; .scanId == $id and (has("measured") | not))' "$store" > /dev/null \
+    || fail "an audit with no profile left the old cost: $(cat "$store")"
 }
 
 # Bug it catches: perf-export resolves its files outside the caller's folder, exports code that is not at HEAD, or writes

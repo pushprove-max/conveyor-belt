@@ -61,19 +61,6 @@ class BuildHostSilent(_auth.Refused):
         super().__init__(NO_ADDRESS + why)
 
 
-def _git_reason(stderr, url):
-    """git's own reason from its error output, in one line with credentials redacted."""
-    from pylib import project
-    lines = [ln.strip() for ln in (stderr or '').splitlines() if ln.strip()]
-    at = next((i for i, ln in enumerate(lines) if ln.startswith('fatal:')), len(lines) - 1)
-    if at < 0:
-        return 'git gave no reason'
-    # On a failed connection git's line says only that it could not read. The line above it is ssh's reason.
-    if at > 0 and 'Could not read from remote repository' in lines[at]:
-        at -= 1
-    return project._redact_text(lines[at].removeprefix('fatal: '), url)[:300]
-
-
 def _run_git(args, url):
     # An empty GIT_ASKPASS also turns off core.askPass and SSH_ASKPASS. run_script() leaves ssh no terminal to ask on.
     env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_ASKPASS': '', 'SSH_ASKPASS_REQUIRE': 'never', 'LC_ALL': 'C'}
@@ -84,7 +71,8 @@ def _run_git(args, url):
     except OSError as e:
         raise _copy_refused(f'git could not run: {e.strerror}') from None
     if run.returncode != 0:
-        reason = _git_reason(run.stderr, url)
+        from pylib import foremanclone
+        reason = foremanclone.git_reason(run.stderr, url)
         if UNREACHABLE.search(run.stderr or ''):
             raise _term_grants._term_refuse(f'{ONLY_BUILD_MACHINE} Git: {reason}', 502, 'copy-failed')
         raise _copy_refused(reason)
@@ -554,8 +542,11 @@ def save_project_identities(meta):
         list(pool.map(save, meta['recordsMap']))
 
 
-def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude'):
+def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude', silent=None):
     """Return (checkout, remote identity) for repo when the build host is another machine.
+
+    silent is the BuildHostSilent of a call before this one. The checkout is then the one that has the identity saved for
+    repo, with no ssh and no new copy, and with none the same fault is raised. The caller tells the user.
 
     cli is the CLI that a copy is for. A fault with the trust that Claude Code has stops only a start of Claude Code.
 
@@ -566,7 +557,10 @@ def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude
     lc = _term_foreman._term_local_checkout_mod()
     main = meta['recordsMap'][repo]
     board = _control.board_main()
-    expected, url, why = _term_foreman._term_expected_remote(main, meta['target'])
+    saved = lc.cached_identity(meta['target'], repo, main)
+    if silent and saved is None:
+        raise silent
+    expected, url, why = (saved, '', '') if silent else _term_foreman._term_expected_remote(main, meta['target'])
     if expected is None:
         text = why if copy or wizard else f'could not verify git remote identity for {repo}'
         raise refuse(text, 409, 'invalid-repo')
@@ -585,7 +579,11 @@ def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude
         return real, expected
     # A copy is in its place before Claude Code trusts it, so each start waits here until both are done.
     with _COPY_LOCKS.setdefault(repo, threading.Lock()):
-        real = find() or _copy_project(repo, url, expected, board)
+        real = find()
+        if real is None:
+            if silent:
+                raise silent
+            real = _copy_project(repo, url, expected, board)
         try:
             take_trust_back(real)  # also for a folder that replaced the copy, which has no mark below
             # A new copy, or one whose trust was not saved. A failed write is tried again, so a start shows a current
@@ -597,8 +595,9 @@ def remote_project_checkout(repo, meta, *, copy=False, wizard=False, cli='claude
                 raise
             print(f'dashboard: {real}: {e}', file=sys.stderr, flush=True)  # the next start of Claude Code gives it
     # GET /api/terms and the Foreman's own launcher look without ssh, by the repository's name. Where that misses this
-    # checkout (the project has another name, or a fork is beside it), the saved identity finds it.
-    if find(None) != real:
+    # checkout (the project has another name, or a fork is beside it), the saved identity finds it. So does a start while
+    # the build host gives no answer.
+    if saved != expected:
         _save_identity(repo, meta, expected)
     return real, expected
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The words of a card that asks the owner (parts/needs-ask.js) that use no page, run as plain data: what its row says
-// once an answer is taken (sentNote).
+// once an answer is taken (sentNote), and what a reply to a decision's answer means (answerResult, parts/needs-decisions.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,7 +9,20 @@ import vm from 'node:vm';
 const parts = {};
 const win = { DASH_APP: { part: (name, make) => { parts[name] = make(); } } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/needs-ask.js', import.meta.url), 'utf8'), { window: win });
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/needs-decisions.js', import.meta.url), 'utf8'), { window: win });
 const { sentNote, choices } = parts['needs-ask'];
+const { answerResult } = parts['needs-decisions'];
+
+// Bug it catches: each 2xx read as a plain success, which dropped the reason a Claude picker stayed open; or the
+// opposite, a plain success (or one a connector names) read as a warning.
+test('A recorded answer is a warning only when its reply says a picker stayed open', () => {
+  const result = (said) => ({ ...answerResult({ ok: true, status: 200, said, taken: true }) });
+  const warning = "recorded, ruling R7 logged; a session's picker could not be answered: build1 did not answer";
+  assert.deepEqual(result(warning), { ok: false, taken: true, msg: warning });
+  for (const said of ['recorded, ruling R7 logged', 'recorded, ruling R7 logged (Answered by sam via Chat)']) {
+    assert.equal(result(said).ok, true, said);
+  }
+});
 
 test('A kept conflict can retry without raising the old review limit', () => {
   const source = readFileSync(new URL('../../dashboard/panels/needs.js', import.meta.url), 'utf8');

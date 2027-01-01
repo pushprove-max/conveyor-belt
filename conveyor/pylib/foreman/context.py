@@ -248,7 +248,7 @@ def context_head(terminal=False):
         f"# Procedures: {procedure} \"<section>\" (the section for that step) and follow what it prints before "
         "you run conveyor.sh release-run or take a blocked card, when conveyor.sh setup pack-commit (in a project's main "
         "checkout) does not print ok:, on a wake that a card waits for main to change or on another card, on a wake that a push is blocked or went through (a "
-        "push wake), before you file an issue, and on a \"no live benefit\" hold.\n"
+        "push wake), on a wake that a push is slow or landed work waits, before you file an issue, and on a \"no live benefit\" hold.\n"
         f"# Manual, in {root}: docs/foreman.md, docs/commands.md, docs/releases.md, conveyor/README.md; release notes: "
         "docs/releases/<version>.md. Read it before you search the code or its history.\n"
         "# A wake (a watcher's message) gets a reply of what needs the owner, the \"Done without asking\" line for each "

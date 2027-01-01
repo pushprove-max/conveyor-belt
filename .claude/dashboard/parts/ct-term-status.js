@@ -128,6 +128,7 @@
       // '' is a wait whose time is not known. The server gives the time of a build host's wait by the Board host's clock.
       const since = agent?.waitAt ?? (row.agentState === 'waiting' ? session.waitingSince : undefined);
       if (since !== undefined) row.waitingSince = since;
+      else if (row.agentState === 'waiting' && session.waitingBy) row.waitingBy = session.waitingBy;
       if (status === 'connected') attached.push(row);
       if (row.agentState === 'waiting') waitingSessions.push(row);
     }

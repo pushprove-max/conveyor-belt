@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Pure-DOM Markdown, diff, tool-run, thinking-fold, and inline-image renderer for the /terminal Chat view.
 // Uses createElement/textContent/append exclusively (zero innerHTML) and reuses CT_TERM.terminalFileUrl,
-// CT_TERM.safeLinkUrl, CT_TERM.hasControlChar, CT_TERM_LINKS.filePaths, and DASH_TERM_PASTE.writeClipboardText.
+// CT_TERM.safeLinkUrl, CT_TERM.planLink, CT_TERM.hasControlChar, CT_TERM_LINKS.filePaths, DASH_TERM_PASTE.writeClipboardText,
+// and DASH_TERM_CHAT_PLAN.buildPlanCard.
 (() => {
   'use strict';
 
@@ -33,7 +34,9 @@
     + '|\\*(\\S(?:[^*]*?\\S)?)\\*'
     + '|(?<![\\w/\\\\.])_([^\\s_](?:[^_]*?[^\\s_])?)_(?![\\w/\\\\]|\\.\\w)'
     + '|(?<!~)~~(?!~)(\\S(?:(?:(?!~~)[\\s\\S])*?\\S)?)(?<!~)~~(?!~)'
-    + '|(https?:\\/\\/[^\\s<>"\'`]+)',
+    + '|([Hh][Tt][Tt][Pp][Ss]?:\\/\\/[^\\s<>"\'`]+)'
+    // A relative plan address. wordBefore() keeps out the tail of another site's address.
+    + '|(?<![^\\s("\'])(\\/\\?repo=[^\\s<>"\'`]+)',
     'g',
   );
 
@@ -302,6 +305,25 @@
     return a;
   }
 
+  function withPlanButton(doc, link, path, opts) {
+    return window.DASH_TERM_CHAT_PLAN.withPlanButton(doc, link, path, opts);
+  }
+
+  function planCard(doc, link, label) {
+    // A label that repeats the address or the button says nothing about the plan.
+    const named = label && !window.CT_TERM.planLink(label) && !/^open in plan\b/i.test(label.trim());
+    const title = named ? appendInline(doc, h(doc, 'span'), label, { insideLink: true }) : null;
+    return window.DASH_TERM_CHAT_PLAN.buildPlanCard(doc, link, title);
+  }
+
+  // The part of the word at s[i] that is before i, with what came before s (opts.wordBefore) when s starts inside that
+  // word. An apostrophe or emphasis ends a URL match, but the address goes on: its tail is no address of its own.
+  function wordBefore(s, i, opts) {
+    let at = i;
+    while (at > 0 && /\S/.test(s[at - 1])) at -= 1;
+    return (at === 0 ? opts.wordBefore || '' : '') + s.slice(at, i);
+  }
+
   function appendPlainWithFileLinks(doc, node, text, opts) {
     const fpFn = window.CT_TERM_LINKS && window.CT_TERM_LINKS.filePaths;
     if (opts.insideLink || !opts.sessionId || typeof fpFn !== 'function') {
@@ -339,7 +361,7 @@
             kind: mkind,
           }));
         } else if (href) {
-          node.append(makeSafeLink(doc, href, m.text, true));
+          node.append(withPlanButton(doc, makeSafeLink(doc, href, m.text, true), m.filePath, opts));
         } else {
           node.append(m.text);
         }
@@ -376,8 +398,11 @@
       if (m.index > at) appendPlainWithFileLinks(doc, node, s.slice(at, m.index), opts);
       if (m[2] !== undefined) {
         const codeText = unpad(m[2]);
+        const plan = opts.insideLink ? null : window.CT_TERM.planLink(codeText);
         const fm = !opts.insideLink && opts.sessionId ? singleFileMatch(codeText) : null;
-        if (fm) {
+        if (plan) {
+          node.append(planCard(doc, plan));
+        } else if (fm) {
           const href = fileHref(opts.sessionId, fm.filePath, fm.line);
           const mkind = mediaKindForPath(fm.filePath);
           if (href && mkind === 'image' && opts.inlineImages !== false) {
@@ -400,7 +425,8 @@
               kind: mkind,
             }));
           } else if (href) {
-            node.append(makeSafeLink(doc, href, h(doc, 'code', 'chat-inline-code', codeText), true));
+            const a = makeSafeLink(doc, href, h(doc, 'code', 'chat-inline-code', codeText), true);
+            node.append(withPlanButton(doc, a, fm.filePath, opts));
           } else {
             node.append(h(doc, 'code', 'chat-inline-code', codeText));
           }
@@ -447,8 +473,11 @@
           appendInline(doc, node, label, opts);
         } else {
           const innerOpts = Object.assign({}, opts, { insideLink: true });
+          const plan = window.CT_TERM.planLink(target);
           const safeUrl = safeHttpUrl(target);
-          if (safeUrl) {
+          if (plan) {
+            node.append(planCard(doc, plan, label));
+          } else if (safeUrl) {
             const a = makeSafeLink(doc, safeUrl, h(doc, 'span'), false);
             appendInline(doc, a.firstChild, label, innerOpts);
             node.append(a);
@@ -468,7 +497,7 @@
             } else if (href) {
               const a = makeSafeLink(doc, href, h(doc, 'span'), true);
               appendInline(doc, a.firstChild, label, innerOpts);
-              node.append(a);
+              node.append(withPlanButton(doc, a, filePath, opts));
             } else {
               appendInline(doc, node, label, opts);
               node.append(` (${target})`);
@@ -477,20 +506,26 @@
         }
       } else if (m[10] !== undefined || m[11] !== undefined) {
         const el = h(doc, 'strong');
-        appendInline(doc, el, m[10] ?? m[11], opts);
+        appendInline(doc, el, m[10] ?? m[11], { ...opts, wordBefore: wordBefore(s, m.index, opts) });
         node.append(el);
       } else if (m[12] !== undefined || m[13] !== undefined) {
         const el = h(doc, 'em');
-        appendInline(doc, el, m[12] ?? m[13], opts);
+        appendInline(doc, el, m[12] ?? m[13], { ...opts, wordBefore: wordBefore(s, m.index, opts) });
         node.append(el);
       } else if (m[14] !== undefined) {
         const el = h(doc, 'del');
-        appendInline(doc, el, m[14], opts);
+        appendInline(doc, el, m[14], { ...opts, wordBefore: wordBefore(s, m.index, opts) });
         node.append(el);
-      } else if (m[15] !== undefined) {
-        const [cleanUrl, punct] = trimTrailingUrlPunct(m[15]);
+      } else if (m[15] !== undefined || m[16] !== undefined) {
+        const [cleanUrl, punct] = trimTrailingUrlPunct(m[15] ?? m[16]);
+        const before = wordBefore(s, m.index, opts);
+        const end = m.index + m[0].length;
+        const whole = (m[16] === undefined ? !before.includes('://') : /^["'(]*$/.test(before))
+          && !/^["'][\w/?#&%=-]/.test(s.slice(end, end + 2));
+        const plan = !opts.insideLink && whole ? window.CT_TERM.planLink(cleanUrl) : null;
         const safeUrl = !opts.insideLink ? safeHttpUrl(cleanUrl) : null;
-        if (safeUrl) node.append(makeSafeLink(doc, safeUrl, cleanUrl, false));
+        if (plan) node.append(planCard(doc, plan));
+        else if (safeUrl) node.append(makeSafeLink(doc, safeUrl, cleanUrl, false));
         else node.append(cleanUrl);
         if (punct) node.append(punct);
       }
@@ -762,7 +797,8 @@
       }
       return el;
     };
-    const sigOf = (ev) => (DRAW ? DRAW.eventSigPart(ev) : String((ev && ev.id) || ''));
+    const planSig = opts.onSendToPlan ? '|plan' : ''; // a message drawn before the page knew the role is drawn again
+    const sigOf = (ev) => (DRAW ? DRAW.eventSigPart(ev) : String((ev && ev.id) || '')) + planSig;
     const flushRun = () => {
       if (!run.length) return;
       const runEl = renderToolGroup(doc, run, opts);

@@ -379,9 +379,9 @@ EOF
     --mockup reports/research/tabs.html --view-click initial --view-click Tests --view-click 'Tests > Patterns' --attach notes.txt --last <<<"$body" 2>&1) || fail "direct research-file failed: $out"
   local posted
   posted=$(cat "$STUB/rf-body")
-  # The host has no local engine. Both pages must open Patterns before comparison.
+  # The host has no local engine. Both pages must open Patterns; steps with no view or no audit= compare the wrong pane.
   [[ $posted == *'node "$CONVEYOR_ENGINE/../.claude/scripts/mockup-diff.mjs"'*'--mockup-click Tests --page-click Tests --mockup-click Patterns --page-click Patterns'*'bash "$CONVEYOR_ENGINE"/conveyor.sh'* ]] || fail "wrong host commands: $posted"
-  [[ $posted == *mockup-diff.mjs*'Take pictures with '*'shots "$PWD.mockup.html" .claude/dashboard/index.html'*'Mockup: stored'*'Attached: notes.txt'* && $posted != *private* ]] || fail "wrong posted text: $posted"
+  [[ $posted == *mockup-diff.mjs*'Take pictures with '*'shots "$PWD.mockup.html" .claude/dashboard/index.html'*'name the view in the page argument of both commands'*'&audit=perf'*'Mockup: stored'*'Attached: notes.txt'* && $posted != *private* ]] || fail "wrong posted text: $posted"
   ( . "$SRC/lib/mockup.sh"; MOCKUPS=$ST/mockups cardmockup "$w" 99 "$(jq -cn --arg body "$posted" '{body:$body}')" ) || fail "card copy failed"
   cmp "$w/reports/research/tabs.html" "$w.mockup.html" && cmp "$w/notes.txt" "$w.attachments.d/notes.txt" || fail "wrong card inputs"
   [[ $out == *'https://github.com/example/alpha/issues/99'* ]] || fail "missing issue URL: $out"

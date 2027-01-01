@@ -592,13 +592,21 @@ Tests:
   refusal to `pushnow.log` and the last-push record. If Conveyor cannot write an issue reference in the pull
   request, the failed push record names the card and gives the error. Use `push-now` for
   a small change. Use `full-test push` when the whole suite must pass first.
-- `push-stop [--why <text>]` stops the push that runs: the loop's, a `push-now` or the push of a full test run. It ends
-  the push and each process that the push started. The loop and its cards go on. It frees the test slots, removes the
+- `push-stop [--job <id>] [--why <text>]` stops the push that runs: the loop's, a `push-now` or the push
+  of a full test run. It ends the push and each process that the push started. The loop and its cards go on. It frees the test slots, removes the
   worktrees of the push, and records the push as stopped, with who stopped it and the reason you give. It blames no
   landed card and makes no fix card. Before it signals a process, it checks the process number and start time.
   - It refuses with exit 2, gives the reason and stops nothing when no push runs, when the recorded process is gone, when
     `git push` to GitHub has started (the pre-push hook runs inside `git push`), or while the push writes its result or
     a fix card.
+  - A stop by the Foreman needs `--job <id>` and `--why`. It stops only the push with that id (`pushing.job` in
+    `conveyor.sh health`). Each push has its own id. When a different push runs, the command refuses with exit 2. A
+    command with `--job` counts as the Foreman's.
+  - While the standing kind [`push-stop`](foreman.md#standing-yes) is off, the command refuses each stop by the Foreman
+    with exit 2. It also refuses one whose reason holds a word of `auto.reserved` or an item of your profile, and names
+    it. You can still run `push-stop` yourself.
+  - Each stop by the Foreman writes its reason to the ruling log as `push-stop`, before it ends the push. When that
+    write fails, the command stops nothing and ends with exit 1.
   - When main has moved since the stopped push, the loop starts the next push at once. When main has not moved, the next
     push waits for the time in the pack's `tunables.pushRetry`, counted from the stop. The rules that hold a push still
     apply. The next push runs the same tests as it would without the stop.
@@ -932,8 +940,9 @@ Tests:
   A profile that names another commit, or no commit, cannot make a finding hot. If the file of the finding is the same in the other commit, the card shows the cost as context only. If the file changed, or the profile is more than 7 days old, the card says `Profile is out of date`.
   If the profile is missing, is not valid, is over 64 MiB, is outside the folder (also through a symbolic link), or has a path or function name that the privacy check refuses, the audit runs without it and prints a warning. The warning does not repeat the name.
   A profile never changes a pair ID or the result of `perf-audit verify`.
-- `perf-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
+- `perf-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3 [--auto <n>[,<n>...]]] [--held | --queue]`
   files the proposed cards. Each card gets the priority of its finding: **Measured hot** (P1), **Repeated work** (P2), **Startup work** (P2) or **Large input** (P3). With `--batch`, Conveyor groups findings by area, and each batch gets the highest priority of its findings. `--prio` replaces these priorities.
+  `--auto` names the cards of `--cards` that `--prio` does not change: each keeps the priority of its finding when you file it. A batch that holds such a card and a card with your priority gets the higher of the two.
   The text you give with `--edit` must pass the same checks for its finding. If it does not, Conveyor files nothing.
 - `perf-audit dismiss <pair id> --why <reason>` dismisses a finding. `perf-audit restore <pair id>` opens it again.
   A pair ID belongs to the code it was found in. When the code of the site or its loop changes, the next audit can propose it again under a new ID. A change to a comment keeps the ID.
@@ -1059,7 +1068,8 @@ Tests:
   Set `testsSource` to the snapshot's `testsRev`. A Self-heals reply has `panels.declined.data.heals`.
   Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
-  that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. `shots` refuses that
+  that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. It also refuses that page when neither the
+  address nor `--page-click` names the view. `shots` refuses that
   page with no `--data` only when no `data.js` file is in the same folder. With a `data.js` file there, as with the
   Board in the state folder, the page reads its data from that file. `shots` never opens the mockup from disk. The mockup's scripts and clicks run only in the
   same locked-down process that `mockup-diff.mjs` uses, and that process connects to no host. `shots` serves each view they draw alone
@@ -2167,14 +2177,26 @@ GitHub and releases:
 ### GitHub checks workflows
 
 - `github-checks list [--json]` lists workflow files on the default branch (with name and whether Conveyor can start
-  each one) and the checks that GitHub reported on the last commits of the default branch and landing branch.
+  each one) and the checks that GitHub reported on the last commits of the default branch and landing branch. With
+  `--json`, it also says whether the repository is private.
+- `github-checks start setup <card new --os <list> | <card|deploy> use <file> | deploy write --draft <hash>>` runs
+  `setup` in the background and sets the workflow in the control record after its own test run passes. A run that someone
+  else starts does not count. `--draft` takes the hash that `state --json` prints with the draft: if the draft was
+  written again since, `start` adds nothing and says so. `github-checks start write` drafts the deployment test in the
+  background. The Board's **GitHub checks** rows use both. When a run failed, a new `start` continues from the step that
+  failed. A test run that ends later than `testTimeout` after `start` asked for it does not count, also when it succeeds. If it still runs at that time, it is cancelled. A new `start` makes a new run once the last one has ended on GitHub. If that run goes on, or GitHub does not show it yet, `start` makes no second run and the reason says so. Only a `start` that repeats the failed setup can use its test run. Each other `start` makes a new run. A card session and the Foreman cannot run `start`.
+- `github-checks state --json` prints the last background run for cards and for deployment, with its step, its state and
+  the reason of a failure, and the drafted deployment test with its hash.
+- `github-checks paths --json` prints the folders of the repository and the files at its top.
+- `github-checks secrets deploy <write|use <file>> --json` prints the names of the secrets that the workflow needs and
+  GitHub does not have. It never reads a value.
 - `github-checks show card new [--os linux,windows,macos]` prints a new card checks workflow rendered with the pack's
   `worktree.setup` and `test.full`. It uses `workflow_dispatch` only, `permissions: contents: read`, no secrets, no AI,
   and actions pinned to full commit SHAs. Linux is the default.
 - `github-checks show <card|deploy> use <file>` reads `<file>` from the default branch and prints the diff needed to
   add `workflow_dispatch` with optional input `conveyor_run`, and `run-name` with that input when the file has no
-  `run-name`. Other lines, comments, and key order stay unchanged. If the file already has all of it, Conveyor reports
-  that no change is needed.
+  `run-name`. Other lines, comments, and key order stay unchanged. If the file already has all of it, Conveyor prints
+  the whole file and reports that no change is needed.
 - `github-checks show deploy write` starts one read-only session on the project's builder seat in a temporary worktree
   to draft a staging or preview deployment test workflow, a short summary, and the secret names it needs. The session
   writes no files and starts nothing on GitHub; its cost is recorded in `testactions-spend.jsonl`. Conveyor refuses the
@@ -2183,7 +2205,8 @@ GitHub and releases:
   target, the session says so and writes no file.
 - `github-checks setup <card new [--os linux,windows,macos] | <card|deploy> use <file> | deploy write>` opens or reuses
   a pull request for the workflow file (through Conveyor's privacy check), merges only that pull request at the same
-  head commit, waits for the file on the default branch, and starts one test run. A later call continues from the step
+  head commit, waits for the file on the default branch, brings the project's checkout to that branch, and starts one
+  test run. If the checkout cannot take the merged file, `setup` stops and says why. A later call continues from the step
   where an earlier call stopped. For `deploy`, Conveyor reads repository secret names only (never values) and stops
   before starting if any required secret is missing, printing the missing names and GitHub's new-secret page URL.
 - `github-checks skip <card> [--by <who>]` lands a card that waits on its GitHub check without it. Conveyor cancels the

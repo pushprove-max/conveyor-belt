@@ -13,6 +13,14 @@ from pylib.foreman import common
 GLOBALS = ("CONVEYOR_MAIN", "HOSTF", "FD", "NAME", "MARK", "PENDING")
 
 
+def install_engine(data, commit):
+    """An install of the Conveyor commit under the data folder data (XDG_DATA_HOME), as far as a start looks at it."""
+    folder = os.path.join(data, "conveyor", "versions", commit, "conveyor")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "conveyor.sh"), "x", encoding="utf-8"):
+        pass
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())

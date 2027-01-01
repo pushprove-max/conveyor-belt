@@ -209,12 +209,14 @@ spstopok() { # <id> <plan | other>
 # ca_file() files audit cards in condition order. Refuse dismissed, filed, landed or verified findings.
 # Mark each filed finding in the selected store. With --batch, ca_filebatch() groups two or more
 # unfiled findings by area. The optional --prio P0|P1|P2|P3 and --held | --queue override the default priority
-# label and hold/queue state (matching healsbatchone(), lib/heals.sh).
+# label and hold/queue state (matching healsbatchone(), lib/heals.sh). An audit that takes a profile also takes --auto:
+# the cards of --cards that --prio does not change, as a profile can expire before their filing (ca_rank()).
 spfileargs() { # <act> <file args...>
-  local act=$1 extra=''
+  local act=$1 extra='' ranks=''
   shift
-  id=${2:-} sel='' ed='{}' held='' queued='' lvl='' batch=''
-  [ -z "$priority" ] || extra=' [--batch] [--prio P0|P1|P2|P3] [--held | --queue]'
+  id=${2:-} sel='' ed='{}' held='' queued='' lvl='' batch='' auto=''
+  [ -z "$priority" ] || [ "${CA_PROFILE:-false}" != true ] || ranks=' [--auto <n>[,<n>...]]'
+  [ -z "$priority" ] || extra=" [--batch] [--prio P0|P1|P2|P3$ranks] [--held | --queue]"
   [ "${1:-}" = file ] && [[ $id =~ ^[0-9a-f]{12}$ ]] && shift 2 || set -- bad
   # --cards once; --edit once a card, with a title of one line and a text, each with a character that is not a space.
   while [ $# -gt 0 ]; do
@@ -225,8 +227,10 @@ spfileargs() { # <act> <file args...>
     elif [ -n "$priority" ] && [ "$1" = --held ] && [ -z "$held$queued" ]; then held=held; shift
     elif [ -n "$priority" ] && [ "$1" = --queue ] && [ -z "$held$queued" ]; then queued=1; shift
     elif [ -n "$priority" ] && [ "$1" = --prio ] && [ -z "$lvl" ] && [[ ${2:-} =~ ^P[0-3]$ ]]; then lvl=${2#P}; shift 2
+    elif [ -n "$ranks" ] && [ "$1" = --auto ] && [ -z "$auto" ] && [[ ${2:-} =~ ^[1-9][0-9]{0,2}(,[1-9][0-9]{0,2})*$ ]]; then auto=$2; shift 2
     else set -- bad; break; fi
   done
+  [ -z "$auto" ] || { [ -n "$lvl" ] && jq -ne --arg a "$auto" --arg s "$sel" '($a | split(",")) - ($s | split(",")) == []' > /dev/null; } || set -- bad
   [ $# = 0 ] || { echo "usage: conveyor.sh $act file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...$extra" >&2; return 2; }
 }
 # Resolve effective hold reason (why) and priority label (prio, lbls) for spfile() and ca_filebatch() from control record <c> and flags.
@@ -459,8 +463,8 @@ spfilecheck() { # <all: 0|1>
   [ -z "$out" ] || out="the text of card $out of the $what $id has no ## Done when section with an item, which $([ "$nocard" = true ] && echo 'a card' || echo 'an issue') needs"
   [ -z "$out$u" ] || { echo "conveyor: $out${out:+${u:+; }}$u; nothing filed" >&2; return 2; }
 }
-spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]
-  local id='' sel='' ed='{}' held='' queued='' lvl='' batch='' isbatch=0 prio='' lbls='' qerr=0 f rec plan todo=() moved_n=() moved=0 i c k n w ref body rc a lock fm why nocard r=0 act=${spact:-suite-plan} what pslockfd=''
+spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3 [--auto <n>[,<n>...]]] [--held | --queue]
+  local id='' sel='' ed='{}' held='' queued='' lvl='' auto='' batch='' isbatch=0 prio='' lbls='' qerr=0 f rec plan todo=() moved_n=() moved=0 i c k n w ref body rc a lock fm why nocard r=0 act=${spact:-suite-plan} what pslockfd=''
   local priority='' byrank='' # byrank: each card filed alone gets the priority of its wave, which a batch gets too
   what=${act/-/ }
   if [[ $act != suite-plan && $act != pattern-scan ]]; then
@@ -481,6 +485,12 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   if [ -n "$priority" ] && [ "${CA_PROFILE:-false}" = true ]; then
     byrank=1
     rec=$(ca_rank "$rec") || { echo "conveyor: the measured costs of the $what $id do not read; nothing filed" >&2; exec {lock}>&-; return 1; }
+  fi
+  # picked: the level of --prio, on each card that it applies to. A card of --auto has none and keeps its rank.
+  if [ -n "$lvl" ]; then
+    rec=$(jq -c --argjson l "$lvl" --arg auto "$auto" '($auto | split(",") | map(tonumber)) as $a
+      | .cards |= (arrays | map(if .n | IN($a[]) then . else .picked = $l end))' <<<"$rec") \
+      || { echo "conveyor: the cards of the $what $id do not read; nothing filed" >&2; exec {lock}>&-; return 1; }
   fi
   jq -e --arg priority "$priority" '
     (.state == "done" or ($priority != "" and (.state | IN("failed", "stopped", "timed out"))))
@@ -533,7 +543,7 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
   [ -n "$priority" ] && [ -n "$batch" ] && [ "${#todo[@]}" -ge 2 ] && isbatch=1
   spfilecheck "$isbatch" || { rc=$?; exec {lock}>&-; return "$rc"; }
   if [ "$isbatch" = 1 ]; then
-    ca_filebatch "$id" "$f" "$rec" "$plan" "$c" "$lvl"; rc=$?; exec {lock}>&-; return "$rc"
+    ca_filebatch "$id" "$f" "$rec" "$plan" "$c"; rc=$?; exec {lock}>&-; return "$rc"
   fi
   jq -r '.before[]' <<<"$plan"
   spfileopts "$c"
@@ -549,7 +559,7 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--
       | if $d == "" then .body elif $i == null then .body + "\n\n" + $d else $l[:$i] + [$d, ""] + $l[$i:] | join("\n") end' <<<"$k") \
       || { echo "conveyor: card $n of the $what $id: the record could not be read again; it and the cards after it were not filed" >&2; r=1; break; }
     a=''; [ "$nocard" = true ] || { a=$(filearea "" "$body") || a=''; }
-    [ -z "$byrank" ] || spfileopts "$c" "${lvl:-$w}"
+    [ -z "$byrank" ] || spfileopts "$c" "$(jq -r '.picked // .wave' <<<"$k")"
     spfileone "$(jq -r .title <<<"$k")" "$body" "$a" "card $n of the $what $id" cards "Card $n, wave $w" || { r=1; break; }
     moved=$((moved + ${moved_n[$i]:-0}))
     rec=$(jq -c --arg n "$n" --arg v "$ref" '.filed[$n] = $v' "$f") && taput "$f" "$rec" \

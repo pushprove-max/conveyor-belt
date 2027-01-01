@@ -20,11 +20,13 @@
 #   on the host that has the record, as the Board turns them on or off there. <run>: how the rules name the engine to
 #   run their commands with (default: this engine); the Foreman's start gives `foreman.sh ask <repo>`, which reaches
 #   the record from the Foreman's machine.
-#   standing <kind> on|off: the Board's Rules tab turns one standing kind on or off in the pack (auto.standing).
+#   standing <kind> on|off: the Board's Rules tab turns one standing kind on or off in the pack (auto.standing;
+#   push-stop, on by default: auto.pushStop).
 #   standing <kind> how: the rest of that kind's rule, which the rule names (lib/standing.sh standinghow).
 #   act <kind> <what>: the Foreman logs one act under a kind that is on (the ruling log, source "standing") and gets the
 #   line it tells the owner; a kind that is off is refused, so the step goes to the owner. A review-retry act names
 #   its card in CONVEYOR_REVIEWRETRY and is logged once, only after review-retry gave that card back, on or off by then.
+#   A push-stop act is refused: the stop logs itself (commands/push-stop.sh).
 #   reserved: what waits for the owner, as one JSON list (lib/standing.sh heldlist): the pack's auto.reserved and the
 #   owner's profile items. The Foreman's watcher asks it, on the record's host, before it retries a review block.
 #   reserved add|remove <term> edits only the pack's list.
@@ -222,7 +224,8 @@ EOF
     [ "$4" != how ] || { standinghow "$3"; exit; }
     # The pack's list as it was, with the kind added or taken out; each kind once, in STANDING_KINDS' order.
     packset --arg k "$3" --argjson on "$([ "$4" = on ] && echo true || echo false)" --argjson all "$(jq -cn '$ARGS.positional' --args "${STANDING_KINDS[@]}")" \
-      '.auto.standing = ((.auto.standing // []) - [$k] + (if $on then [$k] else [] end) | . as $s | $all | map(select(IN($s[]))))' || exit 1
+      'if $k == "push-stop" then .auto.pushStop = $on
+        else .auto.standing = ((.auto.standing // []) - [$k] + (if $on then [$k] else [] end) | . as $s | $all | map(select(IN($s[])))) end' || exit 1
     echo "auto: the standing kind $3 is $4. $([ "$4" = on ] && echo 'The Foreman takes it without asking, and logs each act.' || echo 'Each such step goes to the owner again.')" ;;
   act)
     # A card review-retry gave back (CONVEYOR_REVIEWRETRY, its card id, as its runners set it; the retried line says so)
@@ -243,6 +246,7 @@ EOF
       jq -r '"Done without asking (\(.kind)): \(.answer); logged as \(.id)."' <<<"$row"
       exit
     fi
+    [ "$3" != push-stop ] || { echo "conveyor: auto: push-stop logs its own act as it stops the push, so this one was not logged" >&2; exit 1; }
     standingon "$3" || { echo "conveyor: auto: the standing kind $3 is not on in the pack (auto.standing), so this step goes to the owner: ask them" >&2; exit 1; }
     id=$(standinglog "$3" "${4//$'\n'/ }") || exit 1
     echo "Done without asking ($3): ${4//$'\n'/ }; logged as $id." ;;

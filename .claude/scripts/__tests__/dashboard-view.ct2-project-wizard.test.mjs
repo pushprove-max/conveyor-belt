@@ -1367,6 +1367,42 @@ test('finish page shows Adding it to the Board until registered is true and rend
   );
 });
 
+// Bug caught: a refused press lost its reason, or the page did not read the job again after the press that added the
+// project, also when the first read got no answer.
+test('Add it to the Board shows a refusal, then adds the project and reads its job again', async () => {
+  const replies = [jsonRes(409, { error: 'already has a different record named demo' }), jsonRes(200, { id: 'job-add', registered: true })];
+  let posts = 0, readsAfterAdd = 0;
+  const { w, calls } = await bootWizard({
+    query: '?tab=rules&view=add-project&job=job-add',
+    handlers: {
+      'GET /api/projects/job': () => {
+        const added = posts === 2;
+        if (added && ++readsAfterAdd === 1) return jsonRes(502, { error: 'Connection closed by remote host' });
+        return jsonRes(200, {
+          id: 'job-add', state: 'done', registered: added, registrationPending: false, name: 'demo', targetDir: '/srv/demo',
+          ...(added ? {} : { registrationError: 'The setup is done, but the project is not on the Board yet.' }),
+          steps: [{ name: 'setup', state: 'done', lastLine: 'ok', reason: null }],
+        });
+      },
+      'POST /api/projects/register': () => replies[posts++],
+    },
+  });
+  const press = async () => { act(wiz(w), 'pw-register').click(); await settle(); await settle(); };
+  assert.equal(act(wiz(w), 'pw-register').textContent, 'Add it to the Board');
+  await press();
+  assert.match(w.document.body.textContent, /already has a different record named demo/);
+  assert.equal(act(wiz(w), 'pw-finish-rules'), null, 'a refused project must not show as added');
+
+  await press();
+  assert.match(wiz(w).textContent, /Adding it to the Board/);
+  advance(w, 2000);
+  await settle(); await settle();
+  assert.ok(act(wiz(w), 'pw-finish-rules'), 'the added project must open from the page');
+  assert.equal(act(wiz(w), 'pw-register'), null);
+  assert.deepEqual(calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/projects/')).map((c) => [c.url, c.body]),
+    [['/api/projects/register', { id: 'job-add' }], ['/api/projects/register', { id: 'job-add' }]]);
+});
+
 // Bug caught: the page stopped its reads while the copy to the Board's machine ran, or a failed copy had no way to
 // repeat it but the job's own retry. Also: the Set up stage was marked done while the copy ran, and Try again took the
 // Foreman warning away before the copy was made.

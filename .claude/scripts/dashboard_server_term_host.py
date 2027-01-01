@@ -507,15 +507,18 @@ def _term_host_rows(stdout, target, host, sock, panes):
 def _term_host_stamp_waits(target, sessions):
     """Give each waiting row waitingSince: when its wait began, by this host's clock, so that the Board can order it
     with local waits. A pane wait has that time already; a hook's time is the build host's. Without that host's clock,
-    a hook wait gets none."""
+    a hook wait gets waitingBy: the end of this second, by which it had certainly begun."""
     ahead = _TERM_HOST_CLOCK_AHEAD.get(target)
     for s in sessions:
-        if s.get('agentState') != 'waiting' or not s.get('agentUpdatedAt'):
+        if s.get('agentState') != 'waiting':
             continue
-        if s.get('agentSource') == 'pane':
-            s['waitingSince'] = s['agentUpdatedAt']
-        elif ahead is not None:
-            s['waitingSince'] = _auth.stamp(_state._term_iso_epoch(s['agentUpdatedAt']) - round(sum(ahead) / 2))
+        at = s.get('agentUpdatedAt')
+        if at and s.get('agentSource') == 'pane':
+            s['waitingSince'] = at
+        elif at and ahead is not None:
+            s['waitingSince'] = _auth.stamp(_state._term_iso_epoch(at) - round(sum(ahead) / 2))
+        else:
+            s['waitingBy'] = _auth.stamp(int(time.time()) + 1)
     return sessions
 
 

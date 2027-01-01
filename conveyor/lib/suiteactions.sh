@@ -490,12 +490,16 @@ sa_stop() { # <gh_run_id>
   return 0
 }
 
-sa_api_pages() { # <endpoint with query> <array_key>
-  local ep=$1 key=$2 page=1 sep='&' total=0 got=0 acc='[]' out len
+sa_api_pages() { # <endpoint with query> <array_key> [the seconds all pages may take together]
+  local ep=$1 key=$2 end=${3:+$((EPOCHSECONDS + $3))} sec=20 page=1 sep='&' total=0 got=0 acc='[]' out len
   [[ $ep == repos/* ]] || { printf 'expected repos/ endpoint, got %s\n' "$ep" >&2; return 1; }
   [[ $ep == *\?* ]] || sep='?'
   while :; do
-    out=$(</dev/null gh_run --timeout 20 api "repos/${ep#repos/}${sep}page=${page}" 2>&1) || { printf '%s\n' "$out" >&2; return 1; }
+    if [ -n "$end" ] && [ $((end - EPOCHSECONDS)) -lt 20 ]; then
+      sec=$((end - EPOCHSECONDS))
+      [ "$sec" -gt 0 ] || { printf 'no time left to read %s\n' "$ep" >&2; return 1; }
+    fi
+    out=$(</dev/null gh_run --timeout "$sec" api "repos/${ep#repos/}${sep}page=${page}" 2>&1) || { printf '%s\n' "$out" >&2; return 1; }
     total=$(jq -r '.total_count // 0' <<<"$out" 2>/dev/null) || { printf 'invalid JSON from %s\n' "$ep" >&2; return 1; }
     len=$(jq -r --arg k "$key" '(.[$k] // []) | length' <<<"$out" 2>/dev/null) || { printf 'invalid JSON from %s\n' "$ep" >&2; return 1; }
     acc=$(jq -cs --arg k "$key" '.[0] + (.[1][$k] // [])' <(printf '%s' "$acc") <(printf '%s' "$out")) || return 1

@@ -307,8 +307,7 @@
     const handoffBtn = buildMenuItem('Continue in…');
     handoffBtn.id = 'pane-menu-handoff';
     const targetSession = state.sessions.find((s) => s.id === targetId);
-    const isRemote = Boolean(targetSession && (targetSession.kind === 'shell-host' || (typeof targetSession.id === 'string' && targetSession.id.startsWith('host-'))));
-    handoffBtn.disabled = !targetSession || Boolean(targetSession.dead) || isRemote;
+    handoffBtn.disabled = !targetSession || Boolean(targetSession.dead);
     handoffBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       const opener = split.menuOpener;

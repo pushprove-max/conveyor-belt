@@ -62,6 +62,7 @@
 <script defer src="/terminal-panes.js"></script>
 <script defer src="/terminal-chat-time.js"></script>
 <script defer src="/terminal-chat-run.js"></script>
+<script defer src="/terminal-chat-plan.js"></script>
 <script defer src="/terminal-chat-draw.js"></script>
 <script defer src="/terminal-chat-md.js"></script>
 <script defer src="/terminal-chat-prompt.js"></script>
@@ -665,42 +666,107 @@
 <div class="ov-bg" id="modal-handoff" hidden>
   <form class="modal wide" id="form-handoff" role="dialog" aria-modal="true" aria-labelledby="handoff-title" novalidate>
     <div class="mhead">
-      <h2 id="handoff-title">Continue in another CLI</h2>
-      <span class="chip chip-cli-codex" id="handoff-target-chip">Target: Codex</span>
+      <div class="mhead-title">
+        <h2 id="handoff-title">Continue in…</h2>
+        <span class="chip chip-cli-codex" id="handoff-target-chip">Target: Codex</span>
+      </div>
       <button type="button" class="btn" id="handoff-close">Close</button>
     </div>
     <div class="mbody">
-      <div class="field-grid">
+      <div class="seg plan-seg" role="group" aria-label="Destination">
+        <button type="button" id="handoff-dest-cli" class="active" aria-pressed="true">Another CLI</button>
+        <button type="button" id="handoff-dest-plan" aria-pressed="false" disabled>Plan page</button>
+      </div>
+      <p class="modal-small" id="handoff-dest-note" hidden></p>
+      <div class="handoff-panel" id="handoff-cli-panel">
+        <div class="field-grid">
+          <div class="field">
+            <label for="handoff-cli">Target CLI</label>
+            <select id="handoff-cli" name="targetCli">
+              <option value="codex">Codex</option>
+              <option value="claude">Claude</option>
+              <option value="opencode">OpenCode</option>
+              <option value="antigravity">Antigravity</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="handoff-lane">Target lane</label>
+            <select id="handoff-lane" name="targetLane">
+              <option value="lane-fast">Fast lane</option>
+              <option value="lane-research">Research lane</option>
+            </select>
+          </div>
+        </div>
+        <div class="handoff-meta" id="handoff-meta"></div>
+        <div class="warn-box" id="handoff-blocked" role="alert" hidden></div>
+        <div class="info-box" id="handoff-warnings" role="status" hidden></div>
         <div class="field">
-          <label for="handoff-cli">Target CLI</label>
-          <select id="handoff-cli" name="targetCli">
-            <option value="codex">Codex</option>
-            <option value="claude">Claude</option>
-            <option value="opencode">OpenCode</option>
-            <option value="antigravity">Antigravity</option>
-          </select>
+          <label for="handoff-brief">Editable context brief</label>
+          <textarea class="handoff-brief" id="handoff-brief" name="brief" rows="8"></textarea>
+        </div>
+        <p class="err-box" id="handoff-error" role="alert" hidden></p>
+      </div>
+      <div class="handoff-panel" id="handoff-plan-panel" hidden>
+        <p class="warn-box" id="handoff-plan-read" role="alert" hidden></p>
+        <div class="field">
+          <label for="handoff-plan-source">Spec source</label>
+          <select id="handoff-plan-source"></select>
         </div>
         <div class="field">
-          <label for="handoff-lane">Target lane</label>
-          <select id="handoff-lane" name="targetLane">
-            <option value="lane-fast">Fast lane</option>
-            <option value="lane-research">Research lane</option>
-          </select>
+          <label for="handoff-plan-title">Plan title</label>
+          <input type="text" id="handoff-plan-title" autocomplete="off">
         </div>
+        <div class="field">
+          <label for="handoff-plan-repo">Target project</label>
+          <select id="handoff-plan-repo"></select>
+        </div>
+        <div class="plan-checks" id="handoff-plan-mockups" hidden></div>
+        <p class="err-box" id="handoff-plan-error" role="alert" hidden></p>
+        <div class="plan-result" id="handoff-plan-result" role="status"></div>
       </div>
-      <div class="handoff-meta" id="handoff-meta"></div>
-      <div class="warn-box" id="handoff-blocked" role="alert" hidden></div>
-      <div class="info-box" id="handoff-warnings" role="status" hidden></div>
-      <div class="field">
-        <label for="handoff-brief">Editable context brief</label>
-        <textarea class="handoff-brief" id="handoff-brief" name="brief" rows="8"></textarea>
-      </div>
-      <p class="err-box" id="handoff-error" role="alert" hidden></p>
     </div>
-    <div class="mfoot">
-      <button type="button" class="btn" id="handoff-refresh">Refresh brief</button>
-      <button type="button" class="btn" id="handoff-cancel">Cancel</button>
-      <button type="submit" class="btn btn-primary" id="handoff-submit">Open in Codex</button>
+    <div class="mfoot mfoot-note">
+      <span class="modal-small" id="handoff-plan-foot" hidden></span>
+      <div class="mfoot-acts">
+        <button type="button" class="btn" id="handoff-refresh">Refresh brief</button>
+        <button type="button" class="btn" id="handoff-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="handoff-submit">Open in Codex</button>
+      </div>
+    </div>
+  </form>
+</div>
+<div class="ov-bg" id="modal-plan-send" hidden>
+  <form class="modal wide" id="form-plan-send" role="dialog" aria-modal="true" aria-labelledby="plan-send-heading" novalidate>
+    <div class="mhead">
+      <h2 id="plan-send-heading">Send spec to Plan</h2>
+      <button type="button" class="btn" id="plan-send-close">Close</button>
+    </div>
+    <div class="mbody">
+      <div class="plan-file">
+        <strong id="plan-send-file"></strong>
+        <span class="modal-small" id="plan-send-facts" role="status"></span>
+      </div>
+      <div class="seg plan-seg" id="plan-send-target" role="group" aria-label="New plan or existing plan" hidden></div>
+      <span class="chip chip-ok plan-insync" id="plan-send-insync" hidden>Already in sync</span>
+      <div class="warn-box" id="plan-send-stale" role="status" hidden>The spec changed since this plan read it. Sync gives the plan a new revision, and its saved drafts and reviews become stale. The plan keeps its title and mockups.</div>
+      <div class="field">
+        <label for="plan-send-title">Plan title</label>
+        <input type="text" id="plan-send-title" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="plan-send-repo">Project</label>
+        <select id="plan-send-repo"></select>
+      </div>
+      <div class="plan-checks" id="plan-send-mockups" hidden></div>
+      <p class="err-box" id="plan-send-error" role="alert" hidden></p>
+      <div class="plan-result" id="plan-send-result" role="status"></div>
+    </div>
+    <div class="mfoot mfoot-note">
+      <span class="modal-small">$0.00 · no model run until confirmed</span>
+      <div class="mfoot-acts">
+        <button type="button" class="btn" id="plan-send-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="plan-send-submit">Open in Plan →</button>
+      </div>
     </div>
   </form>
 </div>

@@ -611,6 +611,29 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   join the end of the queue so the order holds. If a queued send fails, the message returns to its place with the error.
 - A Markdown link to a `file://` address shows its label as a link to that file through the terminal file route, with
   no address visible.
+- When an agent runs `research-file --plan`, Chat shows a green card for the plan below the agent's steps. Chat also
+  shows the card when an agent puts a plan's address in its message. The card shows the plan's title, its ID, its repo,
+  the spec file and its size, the newest mockup, and the spend. If Chat cannot read these details, the card gives the
+  reason and still opens the plan. Select **Open in Plan →** on the card to open that plan on the Board in a new tab.
+  The card shows for an address that starts with `/?repo=` and for a full address on this Board. An address on another
+  site stays a normal link, and a relative address that is not complete stays text.
+- When you are an admin and the session still runs, a link to a `.md` or `.markdown` file in Chat shows the file's size
+  and a **→ Plan** button. If Chat cannot read the size, it shows **Size not read**, with the reason in its tooltip.
+  Select the button to open **Send spec to Plan**. The dialog shows the file's name, its size and its number of lines. It
+  writes nothing before you confirm, and it runs no model.
+  - Change the **Plan title** (1 to 80 characters) or the **Project** if necessary. The title comes from the spec.
+  - If an HTML mockup is beside the spec, a checkbox attaches it. You can attach one mockup. A mockup over the size limit
+    is off, and its row gives the reason.
+  - If an open plan came from this file, select **Create new plan** or **Sync to existing (`<id>`)**. Sync is the default.
+  - If the file changed after the plan read it, the dialog warns you that a sync makes saved drafts and reviews stale.
+    If the plan already has the same text, the dialog shows **Already in sync**. A sync does not change the plan's title
+    or its mockups.
+  - If the file changes while the dialog is open, the dialog saves nothing when you confirm. It shows the new state of the
+    file, and you confirm again.
+  - If you close the dialog before the plan is saved and then open it again for the same file, the dialog waits. It then
+    shows a card for the saved plan, so that you do not make a second plan.
+  - Select **Open in Plan →** or **Update & open Plan →** to save the plan and open it on the Board in a new tab. If the
+    browser blocks the tab, the dialog shows a card that opens the plan. Errors show in the dialog, which stays open.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
@@ -803,8 +826,8 @@ Use `--ascii` in terminals that lack Unicode box-drawing characters. Use `--them
 ### Composer pickers, Quick Commands, Session History and CLI handoff
 
 In `/terminal`, the Chat composer, session rail, and pane menus add cross-CLI authoring and recovery tools for local
-sessions. Remote `host-` sessions do not support `@`/`/` suggestions or **Continue in…** handoff; when selected, the
-UI disables handoff or displays the refusal text inline.
+sessions. Remote `host-` sessions do not support `@`/`/` suggestions or a handoff to another CLI; when selected, the UI
+displays the refusal text inline. **Continue in… → Plan page** works for local and remote sessions.
 
 - **@ Files and / Skills:** Type `@` or select **@ Files** to search tracked workspace files through
   `GET /api/terms/<id>/suggest?kind=file&q=`. Selecting a match inserts a backticked repo-relative path without
@@ -833,12 +856,19 @@ UI disables handoff or displays the refusal text inline.
   chip, timestamp, title, matching snippet, and the actions valid for that session: **Open live**, **Resume**
   (`POST /api/terms/history/<ref>/resume`), **Start fresh with context**, or **Copy prompt**. When a recorded folder
   no longer exists, **Resume** is omitted and the missing path is shown.
-- **Continue in…:** Open **Continue in…** from the Chat composer, the split pane menu (`⋯`), or **More ▾** to hand
+- **Continue in…:** Open **Continue in…** from the Chat composer, the split pane menu (`⋯`), or **More ▾**. At the top
+  of the dialog, select **Another CLI** or **Plan page**. **Another CLI** is the default. Use it to hand
   off an idle local session to another CLI (`claude`, `codex`, `opencode`, or `antigravity`). The dialog loads an
   editable context brief (`POST /api/terms/<id>/handoff` with `preview: true`) showing the project, git SHA, changed
   file count, and warnings (for example, when Research startup moves to a newer `main`). **Open in …** refuses while
   the source turn is running or when the Fast lane already has an active writer. After launch, the brief is staged in
   the target composer without pressing Enter; if staging fails, a notice explains why.
+- **Continue in… → Plan page:** An admin can make a plan from the session at $0.00, with no model run. In **Spec source**,
+  select a Markdown file that the Chat messages link, or **Extracted session summary brief**. The list shows the files of
+  the newest messages first, then adds the files of the older messages as it reads them. Change the **Plan title** or the
+  **Target project** if necessary. For a file, you can also attach an HTML mockup from the same folder. Select
+  **Open in Plan →** to make a new plan and open it on the Board in a new tab. To update a plan that you already have,
+  use the **→ Plan** button in Chat.
 
 ### Terminal browser
 
@@ -1328,6 +1358,8 @@ controls to read about the steps, the count and the pause buttons.
       rounds for failed tests, or whose failures repeat those of a run before an earlier fix round on the same base
       commit, main commit and staged tree, is blocked with
       them instead.
+    - **Land without it** shows to an admin while the card waits for its check on GitHub. It cancels the run, and
+      the card lands without it (`conveyor.sh github-checks skip <card id>`).
     - **Stop, keep work** stops the card and keeps its work (`conveyor.sh shut <card id>`). The loop does not pick
       the card again until you retry it.
     - **Start over** stops the card, then builds it again without its kept work (`conveyor.sh shut <card id>`, then
@@ -1337,6 +1369,11 @@ controls to read about the steps, the count and the pause buttons.
 
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
     can press the button again.
+  - A card that waits for its check on GitHub shows the chip **Waiting on GitHub**. Under its title, a line names the
+    workflow, the commit, the time so far and the jobs that are done. The card uses no place on the belt while it
+    waits. **Open on GitHub** opens the run, and an admin also sees **Land without it** on the card.
+    When the run fails and a session fixes the card, the chip is **Fixing**. The line then names the job and the step
+    that failed, and the number of the fix.
 - **3D View** opens the Factory Floor. Each crate moves along its lane from **Build** to **Push**. An amber arc
   shows a return to an earlier step or a review that sent a card to **Fix**. Stuck cards have red lanes.
   The four bays show up to three cards each. On a phone the bays form two rows.
@@ -1597,9 +1634,11 @@ If more than five alerts arrive in one Board update, the fifth says how many mor
 On the Board's **Terminal** tab, an alert shows in the status line at the bottom for eight seconds, so it does not
 cover the message box or move the page. Select **Open** to go to the item, or **×** to close the alert. If you
 press the alert or move the keyboard focus to it, it stays until you leave it. If more alerts arrive, one line shows how
-many there are and the newest, such as `3 cards blocked · newest: #512`, and the eight seconds start again. **Open**
-then goes to **Needs you**. While the phone keyboard hides the status line, the alert waits until the line
-is back. A phone on its side has no status line, so the alert shows near the top of the output or the messages,
+many there are and the newest, such as `3 cards blocked · newest: #512`, and the eight seconds start again. If the
+Board cannot tell which alert is the newest, for example because the connection to the build host was too slow to
+compare the clocks, the line gives only the count, such as `2 agents waiting for input` or `3 alerts`. **Open** then
+goes to **Needs you**. While the phone keyboard hides the status line, the alert waits until the line is back. A phone
+on its side has no status line, so the alert shows near the top of the output or the messages,
 clear of the session list, the top bar, the message box, the touch keys, **↓ Latest** and the **Start of the session**
 row. If a long draft leaves no room for it there, the alert waits until there is room. While the terminal page loads,
 the alert waits for it. If you leave the tab first, or the tab shows another page, such as the login page, the alert
@@ -2026,6 +2065,11 @@ Blocked cards without an issue have no **Custom…** button.
 For a question or decision, **Run** sends your text as the answer. Choose **Custom…** again to hide the field.
 Keep your answer on one line. The Board accepts joined emoji and treats tabs and nonbreaking spaces as ordinary spaces.
 For a question, you can type the option number. If you reload the page, the Board shows your unfinished decision answer.
+
+When you answer a blocked card's question, the Board also answers the open Claude picker that asks it. The picker stays
+open if a different card of the same Foreman group asked the same question, now or before. It also stays open if the
+Board cannot read the questions of the other cards, for example when the build host does not answer. The Board then
+saves your answer and shows the reason. Give your answer in the picker too.
 
 When you record a decision with `decision.sh add`, use 1 to 500 printable characters on one line for the default
 answer and each option. If an answer breaks a limit, the command names the limit and leaves the decision out of the ledger.
@@ -3298,7 +3342,12 @@ When the job finishes (or when `doctor` fails), the finish page shows:
 - **Set up rules** (opens the Rules Setup Wizard for the new project) and **Open Plan** (opens Plan for the new
   project) once the Board lists the project in `host.json`. On a remote build machine, the Board server tracks pending
   jobs in the background (even if you close the page or restart the Board) and shows **Adding it to the Board** until
-  registration finishes, or shows the conflict reason if the name already points to another folder.
+  registration finishes, or shows the conflict reason if the name already points to another folder. If a setup fails,
+  the Board keeps its job for 7 days and checks it every 5 minutes. When you retry the job in a terminal and it
+  finishes, the Board adds the project.
+- **Add it to the Board**, when the job is finished but the project is not on the Board and the Board is not waiting to
+  add it. Click it to add the project. If another folder already uses the name, the page shows the reason and nothing
+  changes.
 - On a remote build machine, a last step, **Copy to this machine**. It copies the project to the Board's machine, so
   that a Foreman can start there. Until the copy succeeds, the page says that a Foreman cannot start here. If the copy
   fails, the step shows the reason and **Try again** ([details](setup.md#adding-a-project-from-the-board)).
@@ -3859,7 +3908,10 @@ not filed: these actions use GitHub for every project. See
 5. **Landing & push**
    - **Approvals & publishing**: **Approve visible changes**, **Auto-push landed cards**, **Send landed cards to** and
      **Merge pull request**.
-   - **Pre-push verification**: **Test before a push**, **Remote checks** and **Batch pushes after combined tests**.
+   - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
+   - **GitHub checks**, for a project on GitHub: **Check each card on GitHub**, **Only for cards that change**, **Cards
+     waiting on GitHub at once**, **Checks after a push**, **Repair a failed check** and **Deployment test before a
+     release**.
 6. **Spend & limits**
    - **Usage & dollar guards**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
      use reaches this percent. Beside it, the measure **Used** shows the use now, with a bar.
@@ -4049,14 +4101,41 @@ push, and the tab says "off: Batch pushes after combined tests is On, so its tes
 here. Your change goes in the control record and wins over the pack
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
 
-**Remote checks** appears below **Test before a push** when `.conveyor/project.json` configures `push.ci`. It lists
-each configured check name as a pill and shows a green protection chip when `.github/workflows/` is in
-`lint.policy`, or a warning chip noting it is missing from `lint.policy`. Setup offers to add `.github/workflows/` to `lint.policy` when it finds files there and `push.ci` is configured. An admin can switch
-**Remote checks On** or **Remote checks Off** to store a machine-local override in `control.json` without editing
-`.conveyor/project.json`. Non-admins see the switch disabled. When **Remote checks** is Off, idle merge and Release use
-local tests only on this machine. When **Remote checks** is On and a pushed commit's remote checks fail, Conveyor sends
-one Foreman wake for that repository and full commit SHA. It does not wake on pending, unavailable, or off states, and
-it does not repeat the wake for the same commit if checks move through pending or unavailable and fail again.
+**GitHub checks** shows for each project on GitHub, also before you choose anything. You set up all of it with choices:
+no field asks for a path, a check name or YAML. Only an admin can change these rows.
+
+- **Check each card on GitHub** runs a workflow on GitHub for each finished card before it lands. **Set it up** opens a
+  dialog with two kinds of choice: **Make a new check**, or one of the workflows that the project has. A new check runs
+  on Linux, Windows or macOS, as you choose; Linux and Windows are chosen at first. **Show the file** shows the new
+  file, or the change that Conveyor makes to your workflow. A workflow that needs no change shows whole. The dialog also
+  says what the check costs.
+- **Set it up** in the dialog is the one confirmation. Conveyor then adds the file through a pull request, merges it and
+  starts one test run. It also brings the merged file to the project's checkout on the build machine, so the next card
+  has it. The row shows each step, and you can close the page meanwhile. The check applies to cards only
+  after the test run passes. When a step fails, the row shows the reason, and **Try again** continues from that step.
+  A test run that ends later than the test time limit after its start does not count, also when it succeeds. The time
+  that GitHub needs to begin the run counts too. If it still runs at the limit, it is cancelled. **Try again** starts a new one, but only when the
+  last one has ended on GitHub. Until then the row says what it waits for. A setup that you start anew never uses an
+  earlier test run. **Cancel** changes nothing.
+- When the check is set up, the row has a menu to use another workflow or turn the check off. If
+  the workflows could not be read on GitHub, the row shows the error, and **Read again** repeats the read. **Only for cards that
+  change** limits the check to the folders you pick with **Choose folders**; a card that changes no file there lands
+  with no GitHub run. **Cards waiting on GitHub at once** sets how many cards wait for GitHub at the same time.
+- **Checks after a push** lists the checks that must pass on GitHub before a release and before an automatic merge.
+  **Choose checks** opens a list of the checks that GitHub reported on the last commits. Your choice replaces `push.ci`
+  from `.conveyor/project.json`. When checks are chosen, the row also has **On** and **Off**. **Off** makes this machine
+  use local tests only, and changes no file. If you remove the last check while the switch is **On**, no release and no
+  automatic merge can start. The row says so, and **Off** stays there. When a chosen check fails on the pushed commit, Conveyor wakes the Foreman
+  once for that commit.
+- **Repair a failed check** files one fix card when a check fails after a push. It also lets Conveyor repair a card
+  whose own check fails ([GitHub checks settings](configuration.md#remote-ci-checks)).
+- **Deployment test before a release** keeps the workflow that deploys to staging and tests it. In its dialog, **Let
+  Conveyor write it** starts one agent session, which reads how the project deploys. When the file is ready, **Set it
+  up** on the row opens its summary, also when the row already uses another workflow. If GitHub does not have a key that the workflow needs, the dialog names the key.
+  **Add the key on GitHub** opens the GitHub page for it in a new tab, and **Check again** looks for it. Conveyor never
+  sees the key. **Set it up** adds the file that the dialog shows: if the file was written again since you opened the
+  dialog, the setup stops, and **Try again** opens the new file. When the agent finds no staging target, the
+  dialog says so. You can also use a workflow that the project has.
 
 **Batch pushes after combined tests** is a switch per project, Off by default. Off, Conveyor pushes each card when it
 lands. On, the cards that land wait until the combined run is due. Then Conveyor runs the tests on main, also when
@@ -4724,7 +4803,7 @@ started, with the time since then, also for a hook that writes nothing. The **Pu
 lines of the push's log that are not blank, so you can read each line the pre-push hook writes. When the newest
 "N/M passed" line of a test run is older than those lines, it shows above the box. If the push stops without
 a result, you see **No sign from the push** and the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
-"started no push" and why. "Main is still N commits ahead of the remote" shows when it is, also while a push runs.
+"was stopped" when `push-stop` ended it, or "started no push" and why. If Conveyor could not save the result, for example on a full disk, you see "The result of the last push could not be written", and the **Last push** tile says **Unknown**. "Main is still N commits ahead of the remote" shows when it is, also while a push runs.
 While a push runs, N counts each commit on main that the remote does not have, also on a first push. Each push has its own log in
 the state folder ([Push](cards.md#push)).
 
@@ -4744,12 +4823,24 @@ When `.conveyor/project.json` sets `push.ci`, **Push & Checks** adds a compact *
 **Landing PR** card, or in its own row for projects that push directly to `main`. Projects without `push.ci` show no
 strip. Older remote snapshots that omit remote check data show **Unknown**, never **Passed**. The strip shows the state
 chip (**Passed**, **Running**, **Failed**, **Missing**, **Unavailable**, **Off (local only)** or **No push yet**),
-the short commit SHA, and any landed commits not pushed yet. It links to **View run**, **View failed run**,
-**Open commit checks**, or **Change in Rules** when Remote checks is Off. A direct-main project with failed remote
+the short commit SHA, and any landed commits not pushed yet. It links to **View run**, **Open commit checks**, or
+**Change in Rules** when **Checks after a push** is Off. After a failed check, the button **View failed run** opens the
+run on GitHub in a new tab. A direct-main project with failed remote
 checks stays visible in the multi-project view. Manual **Merge the pull request** stays clickable in every state. When
 you arm it while remote checks are failed, running, missing or unavailable, an inline warning shows the commit SHA and
 notes that GitHub blocks the merge only if the check is required there. The Board updates the strip automatically when
 the feed refreshes.
+
+When a check fails after a push, the chip names the check, such as **build failed**. The text gives the commit and how
+many landed cards were in that push. Under it, the row **Repair** shows what Conveyor does about the failure:
+
+- It names the fix card, its title and its count, such as "Fix 1 of 2 for this check". A chip shows the step the card
+  is in. **Open the card** opens the Card Inspector, or goes to the card's row on the Board when it is queued or held.
+  A queued card that Conveyor does not pick, for example because of a rule, has no row and no button.
+- When the fix card lands, the row says that it waits for the next push.
+- When the last fix card in the count lands and the check still fails, the chip is **Needs you** and the row says that
+  it waits for you. **Needs You** then shows the check with the link to the run.
+- When Conveyor files no fix card, the row gives the reason.
 
 ## Release
 
@@ -4777,7 +4868,8 @@ The status chip shows the first of these that applies: Suite failed or Suite pas
 the coverage map or `release-prep` ends after its suite, Suite running (only while its tests run), Drafting notes (or Checking main when the version has
 notes, Setting up the suite while `release-prep` sets up the machine of its suite or uses a pass with no test run, or
 Release under way while `release` runs no tests), Suite failed, Main moved since the suite, Waits on its
-notes card, Released, Notes missing, Suite not run, Ready to release.
+notes card, Released, Notes missing, Suite not run, Deployment test failed (or another result that is not a pass),
+Ready to release.
 
 Below the version box and any Diff Scan warnings, three numbered steps each have a status chip. A project with a
 [deployment test](releases.md#the-deployment-test) has four: **Deployment test** is step 3, and **Release** is step 4.
@@ -4810,7 +4902,7 @@ Below the version box and any Diff Scan warnings, three numbered steps each have
    the passes of the other files, shows its mode. A full test run in progress shows here too. When **Release** is
    enabled (or waits on the coverage map after a passed suite), the step also says what it does: "Uses the suite that
    passed at <time> on <commit>", or "Runs the suite first (about N min)".
-   When `push.ci` is configured and **Remote checks** is On, Step 2 shows the **Remote checks** strip and stops before
+   When `push.ci` is configured and **Checks after a push** is On, Step 2 shows the **Remote checks** strip and stops before
    running the local suite if remote checks failed on the pushed commit.
 3. **Release** shows what happens to the tag and the GitHub release. When the suite fails, the version box
    holds the buttons to run the suite again or to release over the failure. When `push.ci` is configured, this step shows
@@ -4823,9 +4915,9 @@ run. While the test runs, the step also shows the jobs done, and **Stop** cancel
 failure, the step names the job and the step that failed, and **Release** waits. **Run it again** runs the release again
 with one new GitHub run. **File a fix card** files a release fix card with the link of the GitHub run and the failure.
 When the card lands, the test does not start by itself: click **Run it again**
-([After a failed deployment test](releases.md#after-a-failed-deployment-test)). With no workflow set,
-**Run it again** does not show, and the failed test does not block **Release**. When the suite failed, the second click
-of **Release anyway** says that the deployment test must still pass.
+([After a failed deployment test](releases.md#after-a-failed-deployment-test)). With no workflow set, **Release**
+shows three steps. A test that failed before does not block it, and its reason shows in step 3. When the suite failed,
+the second click of **Release anyway** says that the deployment test must still pass.
 
 Below the steps, **Open card** shows a fix card. Conveyor runs the suite again when the fixes have landed,
 their commits are on the branch it tests and no other card is open. With no fix card, click **Run full test suite**
@@ -6334,7 +6426,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
 - **Sub-views**: the view ribbon splits **Self-heals** into six views with live counts: **Overview &
   Areas** (`view=areas`), **Entries** (`view=entries`), **Docs** (`view=docs`), **Code Audits** (`view=audits`), **Checks &
   Auto-Fix** (`view=tools`), and **Dropped & Harm** (`view=dropped`). A legacy address with `list=docs` maps to
-  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards`, `view=deadcode`, `view=contracts`, `view=security`, `view=leaks` or `view=concurrency` maps to `view=audits` with
+  `view=docs`. A legacy address with `view=ssot`, `view=fallbacks`, `view=guards`, `view=deadcode`, `view=contracts`, `view=security`, `view=leaks`, `view=concurrency` or `view=perf` maps to `view=audits` with
   `audit=<scanner>`. When the active Self-heals list is empty, only **Overview & Areas** and **Entries** show the empty-list
   message; **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm** stay usable.
 - **Overview & Areas** has six tiles. **Active** opens all entries. **Ready to batch** counts areas
@@ -6572,9 +6664,28 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
   Check **Filed & Landed** for witness verification results.
 
+- **Performance** (`audit=perf`, or legacy `view=perf`) checks a pinned commit for repeated work that wastes CPU, RAM, disk I/O or startup time. It reads the code and never runs or times it.
+  Choose one project and enter an optional area path to filter candidates. Select **Run Performance audit** twice to start a scan.
+  The tab and scanner pill show **LIVE** during the run and the open count afterward. You can stop the audit.
+  Filter by one resource: **CPU**, **RAM**, **Disk I/O** or **Responsiveness**. **Measured hot** and **Disputed** narrow the list further, and **All** removes these filters. Disputed findings are in the list from the start.
+  Each chip counts all open findings. If the Board shows only part of them, the chip reads, for example, `200 of 250`.
+  Each card shows the cost before and after the fix, such as `O(n*m) → O(n+m)`, and one of these measured costs:
+  - The cost of the function and its share of the profile, such as `480 ms CPU in this function · 24% of profile`. The finding is **Measured hot** and P1 only if it meets [all the conditions](commands.md): for example, the profile must name the audited commit. In all other cases, the finding keeps the priority of its condition.
+  - **Profile is out of date**: the profile is more than 7 days old, or the file changed since. It makes no finding P1.
+  - **Static only**: no profile gave a cost for this finding.
+
+  The line above the tabs says what the profile did in the latest audit. To use a profile, run [`testaction perf-audit --profile <name>`](commands.md) in a terminal. The Board takes no profile name or path.
+  **Cost & Safety Invariant** shows what makes the cost grow (**Amplifier**), the cost (**Measured**) and the behavior that the fix must keep (**Keep invariant**). Click it to close or open it.
+  Read the **Site** quote. The **Context** quote appears when that evidence is present.
+  Open **Edit proposed card** to edit the title, priority and body. **File held** and **File & queue** are on each card. Select one twice. Select several findings to file a batch.
+  **Priority** of a **Measured hot** finding starts at **Automatic (P1)**: if the profile expires before you file the finding, the card gets the priority of its condition. To keep P1, pick **P1**.
+  A batch puts findings of one area and priority in one card, also when only some of them are **Automatic**. The card gets the highest priority of its findings.
+  Open **Dismiss** and use **Dismiss as intentional** to record a reason. You can restore the finding under **Dismissed**.
+  Check **Filed & Landed** for verification results.
+
 For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
 The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
-as you type. **Reset** clears the search and the priority or condition filter.
+as you type. **Reset** clears the search and the other filters.
 
 Compare the verified quotes side by side. **Copy** copies the code without the line numbers.
 If an audit view warns that a quote may be cut, open the source file to copy the full code.
@@ -6595,7 +6706,7 @@ one read-only session in the same worktree). When **Skeptic** is on, the collaps
 and saving sends `--skeptic <cli>:<model>:<effort>` (or `--skeptic off` when you turn it off).
 Cards show **2/2 Confirmed** (green), **Disputed by Skeptic** (amber, with the verified counter-evidence quote), or
 **Not cross-checked** (when the Skeptic refuses, times out or fails). When disputed findings exist, use
-**Show Disputed (N)** in the filter bar to show or hide them. Disputed findings stay in **Open** so you can dismiss,
+**Show Disputed (N)** (**Disputed** in **Performance**) in the filter bar to show or hide them. Disputed findings stay in **Open** so you can dismiss,
 **File held** or **File & queue** them.
 If a model refuses or cannot finish a candidate, the amber **Review incomplete · N unjudged (model refused)** banner lists each
 `path:line`, detector, models tried, and a **Watermark held** badge. Pick an alternate model and select **Retry with model** to rerun

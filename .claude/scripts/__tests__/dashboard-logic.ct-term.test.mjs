@@ -71,6 +71,9 @@ test('sessionActivity() keeps the time of a wait from the server, but not over a
   const since = (entry) => window.CT_TERM_STATUS.sessionActivity([session], new Map(entry ? [['host-a', entry]] : [])).waitingSessions[0].waitingSince;
   assert.equal(since(), '2026-12-31T12:00:10Z');
   assert.equal(since({ status: 'connected', programStatus: { state: 'blocked' }, programWaitAt: '2026-12-31T12:00:20Z' }), '2026-12-31T12:00:20Z');
+  // Bug: the page dropped waitingBy, so no later alert could be told to be newer than a wait with no known time.
+  const late = { id: 'host-b', agentState: 'waiting', waitingBy: '2026-12-31T12:00:13Z' };
+  assert.equal(window.CT_TERM_STATUS.sessionActivity([late], new Map()).waitingSessions[0].waitingBy, late.waitingBy);
 });
 
 test('attached alerts keep the OSC 7501 wait reason with or without a program title', () => {

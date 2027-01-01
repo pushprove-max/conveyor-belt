@@ -129,7 +129,9 @@
     'land-as': (a) => (a[0] === 'pr' ? 'land as one pull request' : 'land on main'),
     'pr-merge': (a) => `merge the pull request ${PRMERGE[a[0]] || a[0]}`,
     'push-check': (a) => `test before a push ${a[0]}`,
-    'push-ci': (a) => `remote checks ${a[0]}`,
+    'push-ci': (a) => `checks after a push ${a[0]}`,
+    'card-checks': (a, action) => window.DASH_GITHUB_RULES.words(action, a), 'deploy-checks': (a, action) => window.DASH_GITHUB_RULES.words(action, a),
+    'push-checks': (a, action) => window.DASH_GITHUB_RULES.words(action, a),
     onboarded: () => 'setup finished',
     force: (a) => `build #${a[0]} before the issues it waits on land`,
     depends: (a) => `#${a[0]} ${a[1] === 'add' ? 'depends on' : 'no longer depends on'} ${a.slice(2).map((n) => `#${n}`).join(', ')}`,
@@ -230,6 +232,7 @@
     'pr-merge': (r, action, a) => { r.prMerge = a[0] === 'default' ? null : a[0]; return [r, 'pr-merge']; },
     'push-check': (r, action, a) => { r.pushCheck = a[0] === 'default' ? null : a[0] === 'on'; return [r, 'push-check']; },
     'push-ci': (r, action, a) => { r.pushCi = a[0] === 'default' ? null : a[0] === 'on'; return [r, 'push-ci']; },
+    'card-checks': (...x) => window.DASH_GITHUB_RULES.guess(...x), 'deploy-checks': (...x) => window.DASH_GITHUB_RULES.guess(...x), 'push-checks': (...x) => window.DASH_GITHUB_RULES.guess(...x),
     onboarded: (r, action, a) => { r.onboarded = { at: new Date(Date.now()).toISOString(), rules: a.slice() }; return [r, ONB]; },
   };
   // The rules changed by a `rules` action (guessed), and the row of the first.
@@ -453,7 +456,8 @@
     relnotes: ['relnotes', 'rules.relnotes'],
     'review-account': ['reviewAccount'], 'codex-guard': ['codexGuard', 'codexGuard5h'], start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
     split: R('split'), pick: R('pick'), healsdays: R('healsdays'), batchsize: R('batchsize'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), healbatch: R('healbatch'), nightly: R('nightly'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
-    push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'], 'push-ci': ['pushCi'],
+    push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'], 'push-ci': ['pushCi', 'pushChecks'],
+    'card-checks': ['cardChecksWorkflow'], 'card-checks-paths': ['cardChecksPaths'], 'card-checks-wait': ['cardChecksWait'], 'card-checks-repair': ['cardChecksRepair'], 'deploy-checks': ['deployChecksWorkflow'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), willcheck: R('willcheck'), visible: R('visible'),
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
     releaseissues: R('releaseissues'), splitissues: R('splitissues'), flakyheld: R('flakyheld'),
@@ -467,7 +471,7 @@
   // draws, as its data-find, and Search rules reads them (index(), rules-rows.js).
   const ROWFIND = {
     cardusd: 'budget dollars cost spend', issueusd: 'budget dollars cost spend', dayusd: 'budget dollars cost spend', guard: 'budget usage claude', guard5h: 'guard usage claude five hour',
-    'land-as': 'PR github branch', 'pr-merge': 'PR github', push: 'github', 'push-check': 'tests', 'push-ci': 'github actions ci remote checks', pushbatch: 'github tests',
+    'land-as': 'PR github branch', 'pr-merge': 'PR github', push: 'github', 'push-check': 'tests', 'push-ci': 'github actions ci remote checks', 'card-checks': 'github actions ci workflow', 'deploy-checks': 'github actions staging workflow', 'card-checks-repair': 'github ci', pushbatch: 'github tests',
     builder: 'claude codex opencode', reviewer: 'claude codex opencode', judge: 'claude codex opencode', account: 'claude login', 'review-account': 'claude login',
     'heals-check-first': 'claude codex opencode antigravity self-heals', 'heals-check-second': 'claude codex opencode antigravity self-heals',
     'heals-fix-fixer': 'claude codex opencode antigravity self-heals', 'heals-fix-judge': 'claude codex opencode antigravity self-heals',
@@ -475,8 +479,9 @@
     cap: 'parallel concurrency', quiet: 'schedule hours utc window pause overnight', flakyheld: 'flaky', testissues: 'github', foremanissues: 'github', followupissues: 'github', releaseissues: 'github', splitissues: 'github',
   };
   // Shared by project rules, the preset editor and the machine settings.
-  window.DASH_APP.ruleKey = function (ctx, key, label, what) {
-    const h = ctx.h, head = h('div', 'rules-key'), brief = ctx.text.firstRaw(what);
+  // brief: what shows under the name, the start of what; its first sentence, unless it is given.
+  window.DASH_APP.ruleKey = function (ctx, key, label, what, brief = ctx.text.firstRaw(what)) {
+    const h = ctx.h, head = h('div', 'rules-key');
     head.append(label, h('span', 'rules-what', brief));
     if (brief.length < what.length) {
       const help = h('details', 'rule-help'), ask = h('summary');

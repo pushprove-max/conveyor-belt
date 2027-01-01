@@ -69,6 +69,7 @@ CODE_AUDITS = {
     'security': ('security-audit', re.compile(r'(untrusted-command|untrusted-query|untrusted-markup|untrusted-path|untrusted-url|unsafe-decode|authz-parity|weak-verification|exposed-secret|ci-privilege):[0-9a-f]{16}')),
     'leak': ('leak-audit', re.compile(r'(undisposed-listener|unreleased-handle|unreaped-child-temp|unbounded-growth):[0-9a-f]{16}')),
     'concurrency': ('concurrency-audit', re.compile(r'(missing-timeout|unsafe-write|blocking-lock|stale-async):[0-9a-f]{16}')),
+    'perf': ('perf-audit', re.compile(r'(quadratic-lookup|growing-copy|db-n-plus-one|repeated-full-read|late-limit|process-fanout|eager-startup):[0-9a-f]{16}')),
 }
 PS_DIFFS = frozenset({'none', 'hotspots', 'all'})
 PS_SOURCES = frozenset({'commits', 'selfheals', 'both'})  # --source, as patternscan() takes it
@@ -288,7 +289,9 @@ def pattern_scan_ok(a, v):
             return _base.RUN_ID.fullmatch(v[1]) is not None
         return ps_fault(a, v) is None
     if a == 'pattern-scan-file' or is_audit_file_action(a):
-        return len(v) >= 1 and _base.RUN_ID.fullmatch(v[0]) is not None and _base.suite_file_rest_ok(v, start=1, ssot=is_audit_file_action(a))
+        # profile: perf-audit alone takes one (CA_PROFILE, conveyor/lib/codeaudit.sh).
+        return (len(v) >= 1 and _base.RUN_ID.fullmatch(v[0]) is not None
+                and _base.suite_file_rest_ok(v, start=1, ssot=is_audit_file_action(a), profile=a == 'perf-file'))
     if is_audit_stop_action(a):
         return len(v) == 1 and _base.RUN_ID.fullmatch(v[0]) is not None
     if is_audit_action(a) and a.endswith('-restore'):

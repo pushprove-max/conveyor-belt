@@ -18,7 +18,7 @@ ca_batchplan() { # <id> <rec json> <plan json> <control json>
   jq -cn --arg id "$id" --arg c "${CARDS:-}" --argjson m "$m" --argjson bsize "$bsize" --argjson bmax "$bmax" --arg topic "$CA_TOPIC" --argjson priority "$CA_PRIORITY" \
     --argjson sides "$sides" --argjson sideLabels "$side_labels" \
     --slurpfile rec <(printf '%s' "$2") --slurpfile plan <(printf '%s' "$3") "$AREAJQ$DWSECT"'
-    def priolvl: ($priority[.ranked // .condition // .finding.condition // ""] // 3);
+    def priolvl: .picked // ($priority[.ranked // .condition // .finding.condition // ""] // 3);
     def spanobj($f; $k): if $k != "" and ($f | type) == "object" then $f[$k] else null end;
     def sidelabel($k): (($sideLabels[$k] | strings | select(. != "")) // (($k[:1] | ascii_upcase) + $k[1:]));
     def txtfield($v; $label): if ($v | type) == "string" and $v != "" then "- \($label): \($v)" else empty end;
@@ -116,8 +116,8 @@ ca_batchplan() { # <id> <rec json> <plan json> <control json>
 # File 2+ selected $CA_LABEL audit cards as area-grouped, batchsize-bounded batch cards (called by spfile() under $id.filing
 # lock, sharing spfile()'s nocard/held/queued/fm/why/prio/lbls locals). Records the single filed ref on every bundled
 # card in .filed and via ca_mark() for every bundled pairId.
-ca_filebatch() { # <id> <record file> <rec json> <plan json> <control json> <user lvl>
-  local id=$1 f=$2 rec=$3 plan=$4 c=$5 user_lvl=$6 what="$CA_LABEL audit"
+ca_filebatch() { # <id> <record file> <rec json> <plan json> <control json>
+  local id=$1 f=$2 rec=$3 plan=$4 c=$5 what="$CA_LABEL audit"
   local chunks list=() ch_json bi=0 area clvl title body nums cards_json ref='' pid qerr=0 r=0 pslockfd=''
   chunks=$(ca_batchplan "$id" "$rec" "$plan" "$c") \
     || { echo "conveyor: the batch cards of the $what $id could not be built; nothing filed" >&2; return 1; }
@@ -140,7 +140,7 @@ ca_filebatch() { # <id> <record file> <rec json> <plan json> <control json> <use
     nums=$(jq -r '.cardNums | map(tostring) | join(",")' <<<"$ch_json")
     cards_json=$(jq -c .cards <<<"$ch_json")
     ca_cardok "$cards_json" "$what $id" "batch $bi" batches || { r=1; break; }
-    spfileopts "$c" "${user_lvl:-$clvl}" "$area"
+    spfileopts "$c" "$clvl" "$area"
     spfileone "$title" "$body" "$area" "batch $bi (cards $nums) of the $what $id" batches "Batch $bi (cards $nums)" || { r=1; break; }
     rec=$(jq -c --argjson ns "$(jq -c '.cardNums | map(tostring)' <<<"$ch_json")" --arg v "$ref" \
       'reduce $ns[] as $n (.; .filed[$n] = $v)' "$f") && taput "$f" "$rec" \

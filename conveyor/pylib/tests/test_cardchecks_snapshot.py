@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from pylib import rowsview, schema
-from pylib.snapshot import acts, livefiles, track
+from pylib.snapshot import acts, livefiles, snapbelt, track
 
 
 def _base_rec(card, issue, step, result="ok", time="2026-12-31T10:00:00Z", **extra):
@@ -78,6 +78,20 @@ class CardChecksSnapshotTest(unittest.TestCase):
         self.assertEqual(sev.s[11]["state"], "failed")
         sev.line(_base_rec("c1", 1, "github", "pass"), {})
         self.assertEqual(sev.s[11]["state"], "done")
+
+    def test_failed_run_fields_and_the_fix_they_name(self):
+        # Bugs caught: schema refused the line of a failed run that names its job and round, so the record was lost, or
+        # took those fields elsewhere; a card past its fix, or blocked, was still said to repair the run.
+        said = {"workflow": "ci.yml", "job": "linux", "jobStep": "Build"}
+        fail = _base_rec("c1", 1, "github", "fail", url="https://github.com/o/r/actions/runs/7", fixRound=1, fixRounds=3, **said)
+        self.assertTrue(schema.good(fail))
+        self.assertTrue(schema.good(_base_rec("c1", 1, "github", "fail", **said)))
+        self.assertFalse(schema.good(_base_rec("c1", 1, "github", "fail", fixRound=1, **said)))
+        self.assertFalse(schema.good(_base_rec("c1", 1, "github", "pass", **said)))
+        log = [{"step": "github", "githubFix": {**said, "fixRound": 1, "fixRounds": 3, "url": "u"}}, {"step": "start", "of": "fix"}]
+        self.assertEqual(snapbelt.githubfix("fix", log), {"githubFix": log[0]["githubFix"]})
+        self.assertEqual(snapbelt.githubfix("review", log), {})
+        self.assertEqual(snapbelt.githubfix("fix", [*log, {"step": "fix"}, {"step": "start", "of": "fix"}]), {})
 
 
 if __name__ == "__main__":

@@ -396,7 +396,8 @@ def term_own_checkout(repo, meta):
 
 def _term_resolve_foreman_checkout(repo, *, copy=False, cli='claude'):
     """Resolve and verify the local main checkout for repo (or its group's first project) via local_checkout.py.
-    With a remote build host, copy makes the checkout when this machine has none, for a start of cli."""
+    With a remote build host, copy makes the checkout when this machine has none, for a start of cli. hostFault of the
+    answer says that the build host gave no answer, so the checkout was found by what was saved."""
     refuse = _term_grants._term_refuse
     lc = _term_local_checkout_mod()
     try:
@@ -419,8 +420,17 @@ def _term_resolve_foreman_checkout(repo, *, copy=False, cli='claude'):
             'engine': meta['engine'],
             'remote': lc.checkout_remote(real),
         }
-    real, expected = _project_checkout.remote_project_checkout(primary, meta, copy=copy, cli=cli)
+    fault = None
+    try:
+        real, expected = _project_checkout.remote_project_checkout(primary, meta, copy=copy, cli=cli)
+    except _project_checkout.BuildHostSilent as e:
+        if not copy:
+            raise
+        # No network stops no start of a Foreman whose checkout is here.
+        real, expected = _project_checkout.remote_project_checkout(primary, meta, copy=True, cli=cli, silent=e)
+        fault = f'{e}. The Foreman starts in the copy that is here, of the address read before: {"/".join(expected)}.'
     return {
+        'hostFault': fault,
         'primaryRepo': primary,
         'projects': projects,
         'group': is_group,
@@ -615,6 +625,8 @@ def term_create_foreman(repo, cli, owner, *, takeover=False, new=False, mode='au
     extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', mode))
     extra_fields = {'cli': cli, 'mode': mode, 'group': info['group'], 'projects': info['projects'],
                     **_project_checkout.trust_fields(cli, info['cwd'])}
+    if info.get('hostFault'):
+        extra_fields['hostFault'] = info['hostFault']
     if model:
         extra_options += (('@conveyor_model', model),)
         extra_fields['model'] = model

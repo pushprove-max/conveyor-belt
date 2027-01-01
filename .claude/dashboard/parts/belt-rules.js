@@ -470,6 +470,24 @@
     const t = c && typeof c === 'object' && c.track && typeof c.track === 'object' ? c.track : null;
     return !!c && c.testSkipped === true && !(t && list(t.steps)[3] && t.steps[3].state === 'now');
   }
+  // What the row of card c says of its workflow on GitHub, as data: {before, since, after, url}; null for a card with
+  // none. since: when the run started, drawn as a clock between the two texts, or null. A card that waits names the run
+  // of its live record (live: DASH_WORKER.current(c)); a card in the fix of a failed run names what failed (githubFix).
+  function githubLine(c, live) {
+    const o = c && typeof c === 'object' ? c : {}, f = o.githubFix, off = 'uses no place on the belt';
+    if (f) {
+      const at = !f.job ? 'GitHub did not give the failed job' : `the job ${f.job} ${f.jobStep ? `stopped at "${f.jobStep}"` : 'failed'}`;
+      return { before: `${f.workflow} failed: ${at}. A fix session has the log. Fix ${f.fixRound} of ${f.fixRounds}.`,
+        since: null, after: '', url: f.url || '' };
+    }
+    if (o.step !== 'github') return null;
+    const g = live && live.github;
+    if (!g) return { before: 'The run on GitHub is not read yet', since: null, after: off, url: '' };
+    if (!g.commit) return { before: `${g.workflow} waits for its turn on GitHub`, since: null, after: off, url: '' };
+    const jobs = !g.url ? 'GitHub has not listed the run yet' : !g.jobs ? 'job count not read'
+      : g.jobs.of === 0 ? 'no job started yet' : `${g.jobs.done} of ${g.jobs.of} ${g.jobs.of === 1 ? 'job' : 'jobs'} done`;
+    return { before: `${g.workflow} on ${g.commit.slice(0, 7)}`, since: g.startedAt || null, after: `${jobs} · ${off}`, url: g.url || '' };
+  }
   // What a belt row of card c says in place of a model, when its step runs none: lint or a proof run waiting for a slot
   // (its live action, testrun.sh), a card whose test was skipped, a step that runs tests, else no model. A card that
   // gets ready after a review (its Test or Land step running with ready, track.jq ready: the fit check, the lint, a
@@ -523,5 +541,5 @@
       return { repo: s.repo, at: s.at, notice: `${age} minute${age === 1 ? '' : 's'} old. ${why}` };
     }));
   }
-  window.BELT_RULES = { cliNames, usageRows, weeklyMeters, usageSummary, oldestRead, ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
+  window.BELT_RULES = { cliNames, usageRows, weeklyMeters, usageSummary, oldestRead, ageLines, STAGES, FIXES, DIFF_SOURCES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, diffBytes, diffMeta, passedChip, backChips, waitWords, testSkippedNow, githubLine, idleWords, sameCard };
 })();

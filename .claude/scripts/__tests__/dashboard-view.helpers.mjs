@@ -610,6 +610,16 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       assert.equal(opt, undefined, 'current user role is read with a plain GET');
       return Promise.resolve(w.meReply || { ok: true, status: 200, json: () => Promise.resolve({ user: 'local', role: 'admin', local: true }) });
     }
+    // The Rules panel's reads of the group GitHub checks (GET api/github-checks/<what>?…): w.ghReplies[what] is the data,
+    // or an Error for the host's refusal; w.ghAsks lists the addresses asked.
+    const gh = /^api\/github-checks\/([a-z]+)\?repo=/.exec(url);
+    if (gh) {
+      assert.equal(opt, undefined, 'the GitHub checks are read with a plain GET');
+      (w.ghAsks = w.ghAsks || []).push(url);
+      const data = w.ghReplies ? w.ghReplies[gh[1]] : gh[1] === 'state' ? { card: null, deploy: null, draft: null } : undefined;
+      const bad = data === undefined ? 'no reading' : data instanceof Error ? data.message : null;
+      return Promise.resolve({ ok: bad === null, status: bad === null ? 200 : 502, text: () => Promise.resolve(bad === null ? JSON.stringify({ data }) : bad) });
+    }
     const isFeedback = /^api\/cards\/[^/]+\/feedback$/.test(url);
     assert.ok(isFeedback || ['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file', 'release-notes'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start, plugin-dismiss, plugin-preview, plugin-file, release-notes and card feedback addresses: ${url}`);
     assert.equal(opt.method, 'POST');
@@ -1146,6 +1156,13 @@ export const bcard = (w, n) => board(w).querySelector(`.bcard[data-issue="${n}"]
 export const column = (w, k) => board(w).querySelector(`.board-col[data-col="${k}"]`);
 export const inCol = (w, k) => Array.from(column(w, k).querySelectorAll('.bcard'), (c) => Number(c.dataset.issue));
 export const act = (el, a) => el.querySelector(`[data-act="${a}"]`);
+// The pages that one click on button opens, each as window.open's arguments: jsdom itself opens none.
+export function openedBy(w, button) {
+  const was = w.open, opened = [];
+  w.open = (...args) => { opened.push(args); return null; };
+  try { button.click(); } finally { w.open = was; }
+  return opened;
+}
 // The setup's Step 0 (Starting preset or project, parts/rules-setup.js): Back from the step shown up to Step 0, the
 // starter card of `from` pressed ('' Factory defaults, 'preset:<id>' a preset, else a project's name), then Next to
 // the first step. Step 0 sends nothing.

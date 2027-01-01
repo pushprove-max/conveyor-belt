@@ -114,7 +114,7 @@ BARE = re.compile(r" \(as of [0-9]{2}:[0-9]{2}Z\)$")
 TAIL = re.compile(r"^( \(as of [0-9]{2}:[0-9]{2}Z\))?(; (the review-retry of (#[0-9]+|card [A-Za-z0-9._-]+) failed|"
                   r"(#[0-9]+|card [A-Za-z0-9._-]+) was retried \(review-retry\), but the act was not logged|review-retry left it for the owner): .*)?$")
 SINCE = re.compile(r" is blocked since (?P<t>[0-9T:-]+Z):")
-LATE = ("slow push", "landed work waits")
+LATE = ("slow push", "landed work waits")  # SLOW_WAKE (stop.py) matches these in a wake
 # Status lines with no "needs you". A late push is the Foreman's to handle, not the owner's.
 QUIET = ("suite ended", "release started again", "kind no lane takes", "push fix in flight", "push timed out", *LATE)
 
@@ -530,10 +530,11 @@ class Poll:
         self.holdlandings()
         s = common_wake.lines_of(R.SEEN)
         new = [x for x in self.cur if f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
-        # One late push row a poll: the waiter relays all that is pending in one turn, and each of these is due its own.
-        # The others stay unreported, so the next poll wakes for them.
-        wait = [x for x in new if f(x, 2) in LATE][1:]
-        self.cur, new = ([x for x in xs if x not in wait] for xs in (self.cur, new))
+        # Each late push row is due a Foreman turn of its own: it goes in a wake of its own, marked late, and lib.sh
+        # pending_run relays one such wake a turn. The other rows go in one wake that waits for none of them. All are
+        # put now, as a row may be due no more at the next poll.
+        rest = [x for x in new if f(x, 2) not in LATE]
+        wakes = ([(rest, False)] if rest else []) + [([x], True) for x in new if f(x, 2) in LATE]
         # A new wake also names each blocked card an earlier wake holds that no session has got (reminders()).
         if new and ended():
             return 2
@@ -543,8 +544,10 @@ class Poll:
         kept = [x for x in R.seen_list() if "/" in x and x.split("/", 1)[0] not in repos and x.split("/", 1)[1].startswith(("newheld:", "remoteci:"))]
         seen_out = list(dict.fromkeys([f"{f(x, 0)}/{f(x, 1)}" for x in self.cur if f(x, 1) != ""] + kept))
         with defer_stop():
-            if new and not common.pending_put(wake(new) + "".join(x + "\n" for x in late)):
-                return 1
+            for rows, alone in wakes:
+                if not common.pending_put(wake(rows) + "".join(x + "\n" for x in late), **({"late": True} if alone else {})):
+                    return 1
+                late = []  # the first wake alone names them
             if not write(R.SEEN, "".join(x + "\n" for x in seen_out)):
                 return 1
         if not (write(R.HELDF, "".join(x + "\n" for x in self.hnew)) if self.hnew else (rm(R.HELDF) or True)):

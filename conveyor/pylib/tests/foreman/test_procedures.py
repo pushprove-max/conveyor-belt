@@ -46,6 +46,31 @@ class Procedures(Base):
             pick = json.loads(picker.answer(self.turn, call))["pick"]
         return self.turn.dispatch(None, {"act": dict(act, rulingId=pick["rulingId"])})
 
+    def test_push_stop(self):
+        """A stop the standing kind allows must be one call, with no question and no second log command."""
+        self.ask.return_value = (0, "Done without asking (push-stop): stopped; logged as example.\n")
+        self.assertEqual(self.turn.begin(None, None, None), 0)
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            said = self.turn.dispatch(None, {"act": {"project": "alpha", "verb": "push-stop",
+                                                     "args": ["41.17", "a revert follows"], "rulingId": None}})
+        self.assertIn("Exit 0\nDone without asking", said)
+        self.assertIn("Done without asking", out.getvalue())
+        self.assertEqual([c.args[2:] for c in self.ask.call_args_list],
+                         [("push-stop", "--job", "41.17", "--why", "a revert follows")])
+        # The receipt of the stop must read back, or the next turn finds damaged history.
+        history.History(self.turn.mark)._load()
+
+    def test_push_stop_off(self):
+        """With the kind off, the engine's refusal must come back as the result, with no question that asks for a second try."""
+        self.ask.return_value = (2, "the standing kind push-stop is off")
+        self.assertEqual(self.turn.begin(None, None, None), 0)
+        with mock.patch("sys.stdout", io.StringIO()):
+            said = self.turn.dispatch(None, {"act": {"project": "alpha", "verb": "push-stop",
+                                                     "args": ["41.17", "a revert follows"], "rulingId": None}})
+        self.assertEqual(said, "Exit 2\nthe standing kind push-stop is off")
+        self.ask.assert_called_once()
+        history.History(self.turn.mark)._load()
+
     def test_engineering_words_are_not_credentials(self):
         text = "Check token usage, password test, reasoning effort, authorization, stdout and stderr."
         secrets = ("password=test", '"api_key": "example"', "Authorization: Basic example",

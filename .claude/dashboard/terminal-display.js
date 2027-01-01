@@ -281,10 +281,7 @@
     if (els.btnMoreCopyId) els.btnMoreCopyId.disabled = !hasSession;
     if (els.btnMoreCopyAttach) els.btnMoreCopyAttach.disabled = !hasAttach;
     if (els.btnMoreRename) els.btnMoreRename.disabled = !hasSession;
-    if (els.btnMoreHandoff) {
-      const isRemote = Boolean(session && (session.kind === 'shell-host' || (typeof session.id === 'string' && session.id.startsWith('host-'))));
-      els.btnMoreHandoff.disabled = !hasSession || Boolean(session.dead) || isRemote;
-    }
+    if (els.btnMoreHandoff) els.btnMoreHandoff.disabled = !hasSession || Boolean(session.dead);
     if (els.btnMoreReset) els.btnMoreReset.disabled = !hasEntry;
   }
 

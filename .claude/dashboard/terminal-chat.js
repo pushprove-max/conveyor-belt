@@ -69,6 +69,10 @@
       return chatRunApi().isTurnEnded(sessionOf(entry.id), entry, agentStatusOf(entry));
     }
 
+    function isDrawStale(entry) {
+      return Boolean(entry.chat.lastTurnEnded) !== isTurnEnded(entry) || Boolean(entry.chat.lastCanPlan) !== actions.canPlan(entry);
+    }
+
     function pollIntervalFor(entry) {
       const chat = entry && entry.chat;
       if (chat && chat.pending.length > 0 && chat.fastPollsLeft > 0 && Date.now() < chat.fastPollUntil) {
@@ -451,6 +455,7 @@
       const statusEl = pageStatusElFor(entry);
       const turnEnded = isTurnEnded(entry);
       chat.lastTurnEnded = turnEnded;
+      chat.lastCanPlan = actions.canPlan(entry);
       const session = sessionOf(entry.id);
       const mdOpts = {
         sessionId: entry.id,
@@ -460,6 +465,7 @@
         openKeys,
         turnEnded,
         pending: chat.pending,
+        onSendToPlan: chat.lastCanPlan ? (path, opener) => actions.openPlanSend(entry.id, path, opener) : null,
       };
       const frag = window.DASH_TERM_CHAT_MD.renderEventGroups(document, chat.events, mdOpts);
       const drawApi = window.DASH_TERM_CHAT_DRAW;
@@ -703,7 +709,7 @@
         const expiredRemoved = window.DASH_TERM_CHAT_PENDING
           ? window.DASH_TERM_CHAT_PENDING.clearExpiredPending(chat, seq, Date.now(), clearTimer)
           : false;
-        const changed = isReset || resetRemoved || pendingRemoved || expiredRemoved || Boolean(chat.lastTurnEnded) !== isTurnEnded(entry)
+        const changed = isReset || resetRemoved || pendingRemoved || expiredRemoved || isDrawStale(entry)
           || (Array.isArray(data.events) && data.events.length > 0) || (!chat.events.length && !chat.pending.length);
         if (typeof data.cursor === 'string' && data.cursor) chat.cursor = data.cursor;
         if (changed) renderChat(entry);
@@ -912,7 +918,7 @@
         const chat = entry.chat;
         if (chat && chat.loadedOnce && !entry.disposed && state.tabs.get(entry.id) === entry
             && state.unlocked && !state.unloading && isChatOpen(entry)
-            && Boolean(chat.lastTurnEnded) !== isTurnEnded(entry)) {
+            && isDrawStale(entry)) {
           renderChat(entry);
         }
       },

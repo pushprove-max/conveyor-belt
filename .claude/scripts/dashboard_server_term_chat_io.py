@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import subprocess
 import threading
 import time
@@ -662,31 +663,52 @@ def _prompt_of(session_id):
         prompt_meta, {'cli': _resolve_chat_source(meta) or '', 'kind': meta.get('kind') or ''}, screen=screen, now=now_ts)
 
 
-def _question_ledgers(projects):
-    """The ledgers with the questions of the projects' blocked cards. For a record that names no ledger, that is the one
-    in its checkout, where the engine keeps them (foremanrow(), lib/foremanfirst.sh), when this machine has it."""
+def _question_lists(projects):
+    """(host, argv, env) of each command that lists the questions of the projects' blocked cards, one JSON array a line:
+    from each ledger a record names, a file of this machine, and from the one in each checkout, where the engine keeps
+    them (foremanrow(), lib/foremanfirst.sh). The checkouts are on the Conveyor host, so the command looks for their
+    ledgers there; a checkout with none has asked nothing. host is None for a command that runs here."""
     import dashboard_server_control as _control
-    named = {r['repo'] for r in _control.host_file()['records'] if 'ledger' in r}
-    mains = _control.conveyor_host()[3]
-    own = {os.path.join(mains[repo], '.claude', 'metrics', 'decisions.jsonl') for repo in projects if repo not in named}
-    return {_control.record_ledger(repo) for repo in projects if repo in named} | {f for f in own if os.path.exists(f)}
+    import dashboard_server_ssh as _ssh
+    q = shlex.quote
+    records = {r['repo'] for r in _control.host_file()['records'] if 'ledger' in r}
+    named = {_control.record_ledger(repo) for repo in projects if repo in records}
+    for ledger in named:
+        yield None, ['bash', os.path.join(_base.HERE, 'decision.sh'), 'list', '--all'], dict(os.environ, CONVEYOR_LEDGER=ledger)
+    host, target, engine, mains = _control.conveyor_host()
+    own = {os.path.join(mains[repo], '.claude', 'metrics', 'decisions.jsonl') for repo in projects}
+    if target is None:
+        own -= named
+    if own:
+        # [ -e ] is also false for a file in a folder this user cannot search, so a ledger is absent only when the nearest
+        # parent that is there can be searched.
+        script = f'''{_base.portable_path(engine)}for f in {" ".join(map(q, sorted(own)))}; do
+  p=$f; until [ -e "$p" ] || [ -L "$p" ]; do p=$(dirname "$p") || exit 1; done
+  if [ "$p" = "$f" ]; then
+    CONVEYOR_MAIN={q(engine)} CONVEYOR_LEDGER=$f bash {q(engine + "/.claude/scripts/decision.sh")} list --all || exit 1
+  elif [ ! -d "$p" ] || [ ! -x "$p" ]; then echo "cannot look in $p for the decision ledger" >&2; exit 1; fi
+done'''
+        yield host if target else None, _ssh.host_argv(target, script), None
 
 
 def _another_asked(projects, decision_id, body):
     """Whether another blocked card of the projects has ever asked that question. An ended or reworded question counts:
-    its old picker can still be open. ValueError when a ledger cannot be read."""
+    its old picker can still be open. ValueError when a ledger cannot be read or its host does not answer."""
     import dashboard_server_control as _control
-    for ledger in _question_ledgers(projects):
+    for host, argv, env in _question_lists(projects):
+        at = f' on {host}' if host else ''
         try:
-            run = _control.run_script(['bash', os.path.join(_base.HERE, 'decision.sh'), 'list', '--all'], 15,
-                                      dict(os.environ, CONVEYOR_LEDGER=ledger))
+            run = _control.run_script(argv, 15, env)
         except subprocess.TimeoutExpired:
-            raise ValueError('decision.sh did not list the questions in 15 s') from None
+            raise ValueError(f'decision.sh did not list the questions{at} in 15 s') from None
+        if host and run.returncode == 255:
+            raise ValueError(f'{host} did not answer, so the questions of its other cards are not known')
         if run.returncode != 0:
-            raise ValueError((run.stderr.strip().splitlines() or ['decision.sh could not list the questions'])[0])
+            raise ValueError((run.stderr.strip().splitlines() or [f'decision.sh could not list the questions{at}'])[0])
+        # Not splitlines(): a question can hold a line separator such as U+2028, which jq leaves as it is.
         if any(row['id'].startswith('blocked-') and row['id'] != decision_id
                and _sanitize_agent_text(row['question'], max_bytes=800, keep_newlines=True) == body
-               for row in json.loads(run.stdout)):
+               for line in run.stdout.split('\n') if line for row in json.loads(line)):
             return True
     return False
 

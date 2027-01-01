@@ -3112,6 +3112,165 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   max-width: 480px;
   display: block;
 }
+.chat-plan-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: 830px;
+  margin: 4px 0;
+  padding: 11px 14px;
+  border: 1px solid var(--ok);
+  border-radius: 10px;
+  background: var(--ok-bg);
+  color: var(--chrome-text);
+  font-style: normal;
+  font-weight: 400;
+  white-space: normal;
+}
+.chat-plan-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-plan-info strong { font-weight: 700; }
+.chat-plan-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 3px;
+  color: var(--chrome-muted);
+  font-size: calc(12px * var(--chat-font-scale, 1));
+}
+.chat-plan-id { font-family: var(--mono); }
+.chat-plan-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--info-bg);
+  color: var(--info);
+  font-size: calc(11px * var(--chat-font-scale, 1));
+  font-weight: 600;
+}
+@media (max-width: 740px) {
+  .chat-plan-info { flex-basis: 100%; }
+}
+/* A Markdown file's link with its → Plan button, and the dialogs that send a spec to Plan */
+.chat-spec {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  max-width: 100%;
+  padding: 4px 7px 4px 10px;
+  border: 1px solid var(--chrome-border);
+  border-radius: 8px;
+  background: var(--chrome-3);
+  vertical-align: middle;
+}
+.chat-spec .chat-file-link {
+  min-width: 0;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.chat-spec .chat-file-link:hover { text-decoration: underline; }
+.chat-spec .chat-inline-code {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.chat-spec-size {
+  color: var(--chrome-muted);
+  font-size: calc(11px * var(--chat-font-scale, 1));
+  white-space: nowrap;
+}
+.chat-spec-size:empty { display: none; }
+.chat-spec-plan {
+  padding: 2px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--info-bg);
+  color: var(--accent);
+  font: 700 calc(11.5px * var(--chat-font-scale, 1)) var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.mhead-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.handoff-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.plan-seg:has(> :nth-child(3)) { flex-wrap: wrap; }
+.plan-seg button {
+  padding: 4px 9px;
+  text-align: left;
+  font: 600 12px var(--font);
+}
+.plan-seg button:disabled { cursor: not-allowed; }
+.plan-seg button:disabled:not(.active) { opacity: 0.55; }
+.plan-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--chrome-border);
+  border-radius: 7px;
+  background: var(--chrome-3);
+}
+.plan-file strong {
+  min-width: 0;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.plan-insync { align-self: flex-start; padding: 2px 8px; }
+.plan-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.plan-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--chrome-border);
+  border-radius: 8px;
+  background: var(--chrome-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.plan-check input { flex: none; margin: 0; }
+.plan-check code { font-family: var(--mono); }
+.plan-check-why { color: var(--warn); }
+.plan-result:empty { display: none; }
+.mfoot-note {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.mfoot-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+[hidden] + .mfoot-acts { margin-left: auto; }
+@media (pointer: coarse) {
+  .chat-spec-plan,
+  .plan-seg button { min-height: 44px; }
+  /* iOS zooms the page in when a focused field has a font below 16px. */
+  #handoff-plan-panel .field input,
+  #handoff-plan-panel .field select,
+  #form-plan-send .field input,
+  #form-plan-send .field select { font-size: 16px; }
+}
 .chat-step-img-sign {
   width: 14px;
   height: 14px;

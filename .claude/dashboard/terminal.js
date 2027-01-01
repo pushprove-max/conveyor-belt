@@ -7,7 +7,7 @@
   'use strict';
 
   const { wsUrlForSession, cancelPendingConnect } = window.DASH_TERM_WS;
-  const { setEntryStatus, switchActive } = window.DASH_TERM_STATE;
+  const { setEntryStatus, startFault, switchActive } = window.DASH_TERM_STATE;
   const { parseOpenParam } = window.DASH_TERM_CHROME;
 
   function focusQuiet(el) {
@@ -174,7 +174,7 @@
       body: JSON.stringify(body),
     });
     if (url === '/api/terms') invalidate();
-    if (url === '/api/terms' && result?.trustFault && lockSeq === state.lockSeq && !state.unloading) showNotice(result.trustFault, result.id, true);
+    if (url === '/api/terms' && startFault(result) && lockSeq === state.lockSeq && !state.unloading) showNotice(startFault(result), result.id, true);
     return result;
   }
 
@@ -899,14 +899,12 @@
   termHandoff = window.DASH_TERM_HANDOFF ? window.DASH_TERM_HANDOFF.createTermHandoff({
     els,
     state,
-    actions: { postJson, setErr, setModalState, activateSession, loadTerms, showNotice },
-    agentStateOf: (id) => {
-      const s = state.sessions.find((x) => x.id === id);
-      const entry = state.tabs.get(id);
-      const st = entry ? entry.status : 'idle';
-      const ag = s && window.CT_TERM_STATUS?.resolveSessionAgentStatus?.(s, entry, st === 'connecting' ? 'idle' : st);
-      return (ag && ag.state) || (s && !s.dead && s.agentState) || null;
+    actions: {
+      fetchJson, postJson, setErr, setModalState, activateSession, loadTerms, showNotice,
+      loadMe: () => termModals.loadMe(),
+      syncChats: () => { if (termChat) state.tabs.forEach((entry) => termChat.syncAgentState(entry)); },
     },
+    agentStateOf: (id) => window.DASH_TERM_HANDOFF.agentStateOf(state, id),
   }) : null;
   termRename = window.DASH_TERM_STATUS.createRenameController({
     els, state, actions: { postJson, renderChrome, showNotice, focusQuiet, focusEntry, isVisible },
@@ -978,6 +976,8 @@
       postJson,
       putJson,
       openHandoff: (id, opener) => { if (termHandoff) termHandoff.open(id, opener); },
+      canPlan: (entry) => Boolean(termHandoff && termHandoff.canPlan(entry)),
+      openPlanSend: (id, path, opener) => termHandoff.openPlanSend(id, path, opener),
       isEntryVisible,
       focusQuiet,
       focusEntry,

@@ -78,9 +78,18 @@ def stepof(c, ld, w):
 
 
 def activity(lv):
-    """The same action, step and clocks on a snapshot and its live updates."""
+    """The same action, step and clocks on a snapshot and its live updates; github: the run on GitHub that the card waits
+    on (cc_sleep(), lib/cardchecks.sh)."""
     return {"turns": lv.get("turns"), "lastOutputAt": lv.get("last"), "action": lv.get("action"),
-            "step": STEPOF.get(lv.get("step")), "actionAt": lv.get("actionAt") or lv.get("at")}
+            "step": STEPOF.get(lv.get("step")), "actionAt": lv.get("actionAt") or lv.get("at"),
+            **({"github": lv["github"]} if isinstance(lv.get("github"), dict) else {})}
+
+
+def githubfix(st, log):
+    """What failed on GitHub, {workflow, job, jobStep, fixRound, fixRounds, url}, while the card's step is the fix of that
+    run: the last line of its log that is no start is the failed run's."""
+    last = next((y for y in reversed(log) if y.get("step") != "start"), {})
+    return {"githubFix": last["githubFix"]} if st == "fix" and last.get("githubFix") else {}
 
 
 def liveof(c, w):
@@ -177,6 +186,8 @@ def beltrow(s, c):
             "beyond": None if ld else x.get("beyond"), "lane": None if ld else x.get("lane"), "cardKind": x.get("cardKind"), "followup": followup(s, c),
             "testSkipped": bool(tl) and tl[-1].get("result") == "skipped",
             "acts": [] if ld else alt(i["acts"].get(c.get("card")) if isinstance(c.get("card"), str) else None, []),
+            # The id of a card with no GitHub issue in the queue, which a check's repair names it by (lib/cirepair.sh).
+            **({"entry": x["entry"]} if isinstance(x.get("entry"), str) else {}), **githubfix(st, log),
             **({} if ld else reviewrounds(s, c)),
             **s.umbrella(c), **s.byof(c), **s.times(c), **s.partof(c, c.get("name")), **s.issmeta(c)}
 

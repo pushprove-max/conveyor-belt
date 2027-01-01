@@ -121,7 +121,7 @@ def judgedline(lines):
     return out
 
 
-LIVEKEYS = ("step", "at", "turns", "last", "usage", "files", "tests", "list", "action", "actionAt", "waits", "before", "cli", "waitFor")
+LIVEKEYS = ("step", "at", "turns", "last", "usage", "files", "tests", "list", "action", "actionAt", "waits", "before", "cli", "waitFor", "github")
 
 
 def livepart(v):

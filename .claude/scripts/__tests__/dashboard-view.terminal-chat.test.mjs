@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bootTerminalPage, jsonResp, installFakeTimers } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, jsonResp, installFakeTimers, loadLinksHelper, makeChatRouter } from './dashboard-view.terminal-helpers.mjs';
 import { cssAt, makeFakeVisualViewport, settle } from './dashboard-view.helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -55,46 +55,6 @@ function sessionRow(overrides = {}) {
     agentState: 'idle',
     ...overrides,
   };
-}
-
-function makeChatRouter({ sessions, chatReplies = [] }) {
-  let chatIdx = 0;
-  return (url, opts) => {
-    if (url === '/api/terms') {
-      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
-    }
-    if (url === '/api/terms/ticket' && opts?.method === 'POST') {
-      return jsonResp({ ticket: 'tk-1' });
-    }
-    if (String(url).includes('/chat?')) {
-      const reply = chatReplies[Math.min(chatIdx, chatReplies.length - 1)] || { source: 'claude', cursor: 'c1', reset: false, events: [] };
-      chatIdx += 1;
-      return typeof reply === 'function' ? reply(url) : jsonResp(reply);
-    }
-    return jsonResp({}, 404);
-  };
-}
-
-function loadLinksHelper(w) {
-  // Reuse the real CT_TERM link/URL helpers while keeping bootTerminalPage's fake adapter spy.
-  const fakeCT = w.CT_TERM;
-  for (const file of [
-    'parts/ct-term-osc52.js',
-    'parts/ct-term-search.js',
-    'parts/ct-term-status.js',
-    'parts/ct-term-links.js',
-    'parts/ct-term-prefs.js',
-    'parts/ct-term-webgl.js',
-    'parts/ct-term-queue.js',
-    'parts/ct-term.js',
-  ]) {
-    w.eval(readDash(file));
-  }
-  const realCT = w.CT_TERM;
-  w.CT_TERM = Object.freeze({
-    ...realCT,
-    createTermAdapter: fakeCT.createTermAdapter,
-  });
 }
 
 // Bug it catches (#4514 slice 1): toggle leaked onto plain shells, hid on eligible CLIs/Foreman,

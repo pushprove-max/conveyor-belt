@@ -523,7 +523,7 @@ def check(body, req, names, directory):
         if "conveyor.sh shots" not in body:
             steps.append(PICTURES + target + "`.")
         if steps:
-            steps[-1] += ' For the Board, add `--data "$snapshot"` to both commands. Set `snapshot` to a Board snapshot with rows for the view.'
+            steps[-1] += ' For the Board, name the view in the page argument of both commands (for Performance, `\'index.html?tab=selfheals&view=audits&audit=perf\'`), and add `--data "$snapshot"` to both. Set `snapshot` to a Board snapshot with rows for the view.'
         raw = body.splitlines()
         raw[done:done] = steps
         body = "\n".join(raw) + "\n\nMockup: stored"

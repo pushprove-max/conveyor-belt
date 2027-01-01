@@ -259,11 +259,13 @@
       S.gone, Boolean(S.lines),
     ]);
   }
+  // What the buttons of card c depend on: its commands, the link to its run on GitHub, and whether an admin looks.
+  const actsKeyOf = (c) => JSON.stringify([c.repo, c.card, c.acts, R().githubLine(c, window.DASH_WORKER.current(c))?.url, window.DASH_APP.update?.isAdmin?.()]);
   // Active-tab signature: keyed only on the card fields that tab actually renders (excluding volatile tokens/usd/live
   // on donewhen and seats so live SSE ticks never detach open <select> menus or Done-when checklists).
   function tabSig(c) {
     if (S.tab === 'donewhen') return JSON.stringify([S.tab, S.gone, c.repo, c.card, c.landed, c.doneWhen, c.step, c.stepAt, c.time]);
-    if (S.tab === 'seats') return JSON.stringify([S.tab, S.gone, Boolean(S.acts), c.repo, c.card, c.issue, c.landed, c.acts, c.stalls, c.split, c.seats, c.gaveWay, c.gaveWayFixing, c.beyond]);
+    if (S.tab === 'seats') return JSON.stringify([S.tab, S.gone, Boolean(S.acts), actsKeyOf(c), c.issue, c.landed, c.stalls, c.split, c.seats, c.gaveWay, c.gaveWayFixing, c.beyond]);
     if (S.tab === 'reviews') return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.landed, c.reviews, c.track, c.earlier]);
     if (S.tab === 'diff') return JSON.stringify([S.tab, S.gone, c.repo, c.card, c.step, c.stepAt, c.landed]);
     return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.track, c.reviews, c.landed, c.earlier, c.testSkip, c.usd, c.done && c.done.usd]);
@@ -529,7 +531,7 @@
     }
     // The buttons are drawn again only when which of them apply changed, so one armed by its first press stays armed
     // through a snapshot that redraws the tab.
-    const k = JSON.stringify([c.repo, c.card, c.acts]);
+    const k = actsKeyOf(c);
     if (!S.actsBox || S.actsKey !== k) {
       S.actsBox = h('div', 'answer card-acts');
       S.actsKey = k;

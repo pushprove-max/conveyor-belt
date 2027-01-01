@@ -28,6 +28,7 @@ from . import procedures as proc
 
 FILINGS = ("card", "parts", "planissues", "mockup")
 WRITES = ("retry", "decide", "shut", "hold", "release", "file", *FILINGS, *proc.WRITES)
+STANDING = {"retry": "review-retry", "push-stop": "push-stop"}  # the standing kind that allows the verb without asking
 REF = re.compile(rf"(?<![\w./-])(?:https://github\.com/[\w.-]+/[\w.-]+/issues/[1-9][0-9]*|{note.CARD_RE.pattern})(?![\w/-])")
 
 
@@ -127,7 +128,7 @@ def receipt(act, digest=None, target=None, *, standing=False):
     if target:
         data["target"] = target
     if standing:
-        data["standing"] = "review-retry"
+        data["standing"] = STANDING[act["verb"]]
     return data
 
 
@@ -189,6 +190,8 @@ def arguments(verb, args):
         return ["setup", "pack-commit"]
     if verb == "resume":
         return ["control", "resume"]
+    if verb == "push-stop":
+        return [verb, "--job", args[0], "--why", args[1]]
     if verb == "check-issue":
         return ["foreman", verb, args[0], *(["--kind", args[1]] if len(args) == 2 else [])]
     if verb in ("hold", "release"):
@@ -295,9 +298,24 @@ def _standing_retry(repo, proposal, target):
     return next(common_wake.retryacts(rows), None)
 
 
+def _standing_stop(history, proposal, check, key):
+    """Stops the push under the standing kind push-stop. The engine checks the kind and logs the stop in the same call.
+    With the kind off it refuses, and no question is asked: only the owner can then stop the push."""
+    act = proposal["act"]
+    argv = arguments(act["verb"], act["args"])
+    check([common_claim.launcher_path(), "ask", act["project"], *argv])
+    call = history._put("request", receipt(act, standing=True))
+    rc, output = _ask(act["project"], proposal, argv, None)
+    result = _result(history, call, key, rc, output)
+    print(output.rstrip(), flush=True)
+    return result
+
+
 def _propose(history, proposal, check, key):
     act = proposal["act"]
     repo = act["project"]
+    if act["verb"] == "push-stop":
+        return _standing_stop(history, proposal, check, key)
     if act["verb"] in proc.PICKERS and (result := proc.preview(proposal, check)) is not None:
         return _result(history, history._put("request", receipt(act)), key, *result)
     retry = _standing_retry(repo, proposal, act["args"][0]) if act["verb"] == "retry" else None

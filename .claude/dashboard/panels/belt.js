@@ -20,6 +20,7 @@
   // Inspector and Live Activity (parts/belt-inspect.js). A row there has the Inspect button, and its own lines
   // (Done when, seats) are in its Inspector. A page with no v2 shell draws them under the row.
   const INSPECT = window.DASH_APP.use('belt-inspect', {});
+  const { githubButton } = window.DASH_APP.use('release-actions');
   const v2 = INSPECT.v2;
   let view = 'list';  // v2's view of the belt: 'list' (the default) or 'stages'
   // The kinds of card a lane runs, by the id its picked line names (cardKind), as the Rules tab's lanes name them
@@ -41,6 +42,9 @@
   function doing(c, ctx) {
     // A card waiting runs no step: what it waits for (BELT_RULES.waitWords), though its track names the landing it waits to begin.
     if (c.step === 'waiting') return ctx.cap(window.BELT_RULES.waitWords(c));
+    if (c.step === 'github') return 'Waiting on GitHub';
+    // The fix of a failed run on GitHub: its line (githubLine) says what failed.
+    if (c.githubFix) return 'Fixing';
     // A fix is named by what started it (ctx.fixNow), never by the review it follows; its reason is the pill's hover.
     if (c.track && typeof c.track.label === 'string' && /^fix\b/.test(c.track.label)) { const f = ctx.fixNow(c.track); return f ? [f.name, f.why] : 'Fix'; }
     if (c.track && typeof c.track.label === 'string' && c.track.label) return ctx.cap(window.DASH_TRACKER.engineSaid(c.track.label, c.repo, c.track.reason));
@@ -106,14 +110,25 @@
   // POST /control with the card id alone (actions.json). Each is drawn only for a command the engine names in the
   // snapshot's acts, from that command's own check (actsnap(), lib/snapshot.sh), so no button is offered that its
   // command refuses: Skip tests, land (skip-tests <card> land) for land, Skip tests, fix (skip-tests <card> fix) for
-  // fix, and Stop, keep work (shut <card>) and Start over (shut <card>, then retry --fresh) for shut.
+  // fix, Land without it (github-checks skip <card>, an admin's alone) for github, and Stop, keep work (shut <card>) and
+  // Start over (shut <card>, then retry --fresh) for shut.
   // The host's answer shows under them; a refused press gives the buttons back.
   const ACTS = {
     land: [['skip-tests-land', 'Skip tests, land', 'final', 'Click again: stop the tests of this card and land it']],
     fix: [['skip-tests-fix', 'Skip tests, fix', 'spend', 'Click again: stop the tests of this card and fix what failed, or block it if its fix rounds are used or the same failures repeat on the same base commit, main commit and staged tree']],
+    github: [['skip-github', 'Land without it', 'final', 'Click again: stop the run on GitHub and land this card without it']],
     shut: [['stop-card', 'Stop, keep work', 'final', 'Click again: stop this card and keep its work'],
       ['start-over', 'Start over', 'final', 'Click again: stop this card, drop its work and build it again']],
   };
+  const isAdmin = () => Boolean(window.DASH_APP.update?.isAdmin?.());
+  const githubOf = (c) => window.BELT_RULES.githubLine(c, window.DASH_WORKER.current(c));
+  // The line of card c's workflow on GitHub (g: githubOf()), its time counting on.
+  function githubEl(ctx, c, g) {
+    const el = ctx.text.fill(ctx.h('span', 'github-line'), g.before, ctx.text.repoOf(c), new Set(), 'title');
+    if (g.since) el.append(' · ', ctx.since(g.since, ' so far'));
+    if (g.after) el.append(` · ${g.after}`);
+    return el;
+  }
   // The step's pill of card c (what: doing()), as the row's meta line (passed and back null) and the Card Inspector's
   // summary draw it: "Waiting on #N (state)", a fix by what started it (its reason on hover), "Review 3 passed" before
   // the pill (passed: BELT_RULES.passedChip), or, back in Build after a landing conflict, "Back to Build" and its reason
@@ -121,7 +136,7 @@
   function stepPill(ctx, c, what, passed, back) {
     const h = ctx.h;
     if (back) { const both = h('span', 'belt-now'); both.append(...back.map((x) => ctx.chip(...x))); return both; }
-    const [step, why] = [].concat(what), pill = ctx.chip(step, c.track && c.track.reason ? 'bad' : 'info');
+    const [step, why] = [].concat(what), pill = ctx.chip(step, c.githubFix ? 'warn' : c.track && c.track.reason ? 'bad' : 'info');
     if (why) ctx.tip(pill, why);
     if (!passed) return pill;
     const both = h('span', 'belt-now');
@@ -167,7 +182,8 @@
     const h = ctx.h, step = h('div', 'insp-now'), line = h('p', 'insp-live');
     step.append(stepPill(ctx, c, doing(c, ctx), window.BELT_RULES.passedChip(c.track), window.BELT_RULES.backChips(c.track)));
     line.append(...liveParts(ctx, c));
-    return [step, line];
+    const g = githubOf(c);
+    return [step, ...(g ? [githubEl(ctx, c, g)] : []), line];
   }
   // Keep the latest Card Inspector action box so a request finishing while another Inspector tab is open can still
   // re-enable siblings inside the detached cached S.actsBox (parts/belt-inspect.js).
@@ -180,11 +196,13 @@
     const siblings = box ? Array.from(box.querySelectorAll('button[data-act]:not([data-act="inspect"])')).filter((x) => x !== btn) : [];
     return { btn, siblings };
   }
-  // inspect: v2's Inspect button, put before the card's buttons (Inspect, Stop & keep), or null.
+  // inspect: v2's Inspect button, put before the card's buttons (Inspect, Stop & keep), or null. A card with a run on
+  // GitHub has Open on GitHub after Inspect.
   function cardActs(box, c, ctx, acts, inspect = null, surface = 'list') {
     if (surface === 'inspect') inspectActsBox = box;
     const h = ctx.h, af = window.ACT_FEEDBACK, entries = [];
-    const all = acts.flatMap((a) => ACTS[a]).filter(([action]) => !inspect || action === 'stop-card');
+    const all = acts.flatMap((a) => ACTS[a]).filter(([action]) => !inspect || action === 'stop-card' || action === 'skip-github');
+    const gh = githubButton(h, githubOf(c)?.url);
     const lockedBy = all.find(([action]) => {
       const fbKey = `belt:${c.repo}:${c.card}:${action}`;
       const st = af?.stateOf?.(fbKey);
@@ -193,7 +211,7 @@
     for (const [action, label, tier, again] of all) {
       const fbKey = `belt:${c.repo}:${c.card}:${action}`;
       const focus = `${fbKey}:${surface}`;
-      const b = h('button', 'btn', inspect ? 'Stop & keep' : label);
+      const b = h('button', 'btn', inspect && action === 'stop-card' ? 'Stop & keep' : label);
       b.type = 'button';
       b.dataset.act = action;
       b.dataset.focus = focus;
@@ -215,8 +233,8 @@
       ctx.twice(b, tier, again, run);
       entries.push([action, fbKey, b]);
     }
-    box.hidden = all.length === 0 && !inspect;
-    box.replaceChildren(...(inspect ? [inspect] : []), ...entries.map(([, , b]) => b));
+    box.hidden = all.length === 0 && !inspect && !gh;
+    box.replaceChildren(...(inspect ? [inspect] : []), ...(gh ? [gh] : []), ...entries.map(([, , b]) => b));
     // Apply feedback after inserting into box (so .af-why attaches) and before sibling locking (so paintButton keeps
     // the Try again handler for a previously refused sibling while another action holds the lock).
     for (const [action, fbKey, b] of entries) {
@@ -224,8 +242,9 @@
       if (lockedBy && lockedBy !== action) { b.disabled = true; b.dataset.afLock = '1'; }
     }
   }
-  // Only the commands this Board knows, each once (Object.hasOwn: not a name such as toString), of card c's acts.
-  const canOf = (c) => (Array.isArray(c.acts) ? [...new Set(c.acts)].filter((a) => typeof a === 'string' && Object.hasOwn(ACTS, a)) : []);
+  // Only the commands this Board knows, each once (Object.hasOwn: not a name such as toString), of card c's acts, and
+  // github for an admin alone: the server refuses another user's.
+  const canOf = (c) => (Array.isArray(c.acts) ? [...new Set(c.acts)].filter((a) => typeof a === 'string' && Object.hasOwn(ACTS, a) && (a !== 'github' || isAdmin())) : []);
   // v2: card c's Card Inspector (parts/belt-inspect.js), at tab or the one it showed, with the card's buttons on
   // Seats & Actions and its step and live lines in its summary (inspectLines). from: the control pressed.
   const inspect = (ctx, c, from, tab = null) => INSPECT.open(ctx, c, { tab, from, acts: (box, x) => cardActs(box, x, ctx, canOf(x), null, 'inspect'), lines: (x) => inspectLines(ctx, x) });
@@ -567,7 +586,7 @@
       }, (li, c) => {
         if (c.batchPush) return pushRow(li, c.batchPush, ctx);
         // A card whose part is as it was keeps its row as it is: one card's new figures redraw only that card.
-        const json = JSON.stringify(c);
+        const can = canOf(c), json = JSON.stringify([c, can]);
         if (li.json === json && !again) return;
         li.json = json;
         li.card = c;
@@ -596,7 +615,7 @@
         if (Number.isInteger(c.lane) && c.lane >= 1) heads.push(['lane', [c.lane, kindOf(c), kindLabel(ctx, kindOf(c), c.repo)], () => laneChip(ctx, c)]);
         if (ct) {
           const back = window.BELT_RULES.backChips(c.track);
-          heads.push(['pill', [what, c.track?.reason, back], () => stepPill(ctx, c, what, null, back)]);
+          heads.push(['pill', [what, c.track?.reason, back, Boolean(c.githubFix)], () => stepPill(ctx, c, what, null, back)]);
           INSPECT.noteChips(ctx, c).forEach((chip, i) => heads.push([`note${i}`, chip.outerHTML, () => chip]));
           heads.push(titlePart);
         }
@@ -628,6 +647,8 @@
           if (since) metas.push(['since', since, () => ctx.since(since, ' in this step')]);
           metas.push(['repo', c.repo, () => ctx.tag(c.repo)], modelPart);
         }
+        const g = githubOf(c);
+        if (g) metas.unshift(['github', g, () => githubEl(ctx, c, g)]);
         metas.push(['cost', [c.card, c.reading, c.atEnd], () => {
           const s = h('span', ct ? 'live-cost chip chip-quiet' : 'live-cost');
           if (c.reading) {
@@ -689,8 +710,7 @@
           }
         }
         // Keep the armed button through a refresh of the card's figures.
-        const can = canOf(c);
-        if (redo(acts, [c.repo, c.card, ct, ...can])) cardActs(acts, c, ctx, can, ct ? inspectButton(ctx, li) : null, 'list');
+        if (redo(acts, [c.repo, c.card, ct, g?.url, ...can])) cardActs(acts, c, ctx, can, ct ? inspectButton(ctx, li) : null, 'list');
         // The card's own lines from the Board: its Done-when check, stalls, split and seats, "Waiting behind #N" and the
         // slot beyond the cap (panels/board.js, cardFoot), these two drawn from the row (c: gaveWay, gaveWayFixing,
         // beyond) with this panel's ctx while the Board holds no project (every project shown). On v2 they are in the

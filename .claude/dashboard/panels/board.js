@@ -949,7 +949,7 @@
     size: 'full',
     tab: 'overview',
     part: PART,
-    reads: id === LOOP ? ['machine', 'health', 'belt'] : undefined,
+    reads: id === LOOP ? ['machine', 'health', 'belt'] : id === PUSH ? ['belt'] : undefined, // belt: the steps of fix cards
     rows: 'all',     // its own columns; a long Held group starts closed
     rowSelector: '.bcard',
     // The Overview says when the loop is paused, or the guard has paused it: the pause is in Pause and stop, which

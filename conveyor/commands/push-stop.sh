@@ -1,7 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh push-stop [--why <text>]`: ends the push job that the push record ($PUSHING, pushing() in lib/push.sh)
+# `conveyor.sh push-stop [--job <id>] [--why <text>]`: ends the push job that the push record ($PUSHING, pushing() in lib/push.sh)
 # names, with each process it started, and records the push as stopped. Exit 2: refused, with the reason and nothing
 # signaled; 1: a process did not end, or the stop could not be recorded. Sourced by conveyor.sh.
+# A Foreman's stop (one from its session or its ask, pylib/foreman/common.py ask_line(), or one with --job) ends a push
+# only while the standing kind push-stop (lib/standing.sh) is on and the act it logs holds nothing that waits for the
+# owner (heldlist()): there is no other way for it, so else the owner runs this command, or turns a kind that is off on.
+# It holds the pack's lock, which each write of these takes, from its read of them until the push has ended, so once
+# `auto standing push-stop off` or `auto reserved add` returns, no stop it forbids signals a process.
+# It needs --why and --job, the id of the push it looked at (pushing.job of health), and is refused unless the record has
+# that id, so a stop decided for one push ends no later one, also one that got the same pid. It writes its reason to the
+# ruling log before the first signal: a stop that cannot be logged stops nothing.
+# Whether one of the two allowed cases holds is the Foreman's to judge (foreman/procedures.md, A slow push).
 # It holds the push's lock (pushshut(), lib/pushrun.sh) from its read of the record to its end. The push writes the
 # stage hook under that lock before it starts `git push`, so it waits there and is ended, or has started it and is left.
 # A new push and the worker's next decision wait for the lock too.
@@ -80,8 +89,8 @@ stopjob() { # <pid> <its start> CONVEYOR_PUSH_JOB=<its job>
   return 1
 }
 
-pushstop() { # <why, or "">
-  local gate r pid start job sha card issue by stage closing since plog=null rc=0 left wt who why='' fm=''
+pushstop() { # <why, or ""> <the job of the one push to stop, or "">
+  local gate pack='' r pid start job sha card issue by stage closing since plog=null rc=0 left wt who why='' fm='' on held act id=''
   { exec {gate}>>"$PUSHED.gate"; } 2>/dev/null && flock "$gate" || { echo "conveyor: push-stop: the lock $PUSHED.gate could not be taken; nothing stopped" >&2; return 1; }
   [ -e "$PUSHING" ] || { echo "conveyor: push-stop: no push runs; nothing stopped" >&2; return 2; }
   r=$(jq -ce 'select(.pid | type == "number") | .log //= "" | .closing //= false' "$PUSHING" 2>/dev/null) \
@@ -96,11 +105,31 @@ pushstop() { # <why, or "">
   esac
   [ "$closing" != true ] || { echo "conveyor: push-stop: the push of ${sha:0:12} is writing its result; nothing stopped" >&2; return 2; }
   taheld '{}' # sets fm in a Foreman session, and a why that is not this command's
+  [ -z "$2" ] || fm=1
   who=${fm:+the Foreman}; who=${who:-${USER:-cli}}; why=${1:-no reason given}
+  if [ -n "$fm" ]; then
+    [ -n "$1" ] && [ -n "$2" ] || { echo "conveyor: push-stop: a stop by the Foreman needs --job <pushing.job of health> and --why <reason>; nothing stopped" >&2; return 2; }
+    [ "$job" = "$2" ] || { echo "conveyor: push-stop: the push that runs is job $job, of ${sha:0:12}, not $2; nothing stopped" >&2; return 2; }
+    packlock pack || { echo "conveyor: push-stop: the pack could not be locked; nothing stopped" >&2; return 1; }
+    standinglist on || { echo "conveyor: push-stop: the pack's standing kinds could not be read; nothing stopped" >&2; return 1; }
+    jq -e 'index("push-stop") != null' <<<"$on" > /dev/null \
+      || { echo "conveyor: push-stop: the standing kind push-stop is off, so only the owner can stop this push: they run conveyor.sh push-stop or turn the kind on; nothing stopped" >&2; return 2; }
+    act="Stop the push of ${sha:0:12}: $why"
+    heldlist held && held=$(jq -r --arg t "$act" "$HELDIN"'. as $l | $t | heldnames($l) | join(", ")' <<<"$held") \
+      || { echo "conveyor: push-stop: the pack's auto.reserved or the owner's profile could not be read; nothing stopped" >&2; return 1; }
+    [ -z "$held" ] || { echo "conveyor: push-stop: this stop names what always waits for the owner ($held), so only the owner can stop this push: they run conveyor.sh push-stop; nothing stopped" >&2; return 2; }
+  fi
   # Ended part way, this command would leave the push frozen or its record behind.
   trap '' INT TERM HUP
+  if [ -n "$fm" ]; then
+    id=$(standinglog push-stop "$act") \
+      || { echo "conveyor: push-stop: the reason is not in the ruling log; nothing stopped" >&2; return 1; }
+  fi
   left=$(stopjob "$pid" "$start" "CONVEYOR_PUSH_JOB=$job") \
-    || { echo "conveyor: push-stop: these processes of the push did not end: ${left:-none could be checked}; the push is not recorded as stopped" >&2; return 1; }
+    || { echo "conveyor: push-stop: these processes of the push did not end: ${left:-none could be checked}; the push is not recorded as stopped${id:+, though its reason is logged as $id}" >&2; return 1; }
+  # Let go before record() below takes the records' lock: a retry takes that one first, then the pack's (commands/retry.sh).
+  [ -z "$pack" ] || exec {pack}>&-
+  [ -z "$id" ] || echo "Done without asking (push-stop): Stopped the push of ${sha:0:12}: $why; logged as $id."
   for wt in "$CARDS/push" "$CARDS/pushtest" "$CARDS/pushtest.at" "$CARDS/pushhook"; do
     git worktree remove --force --force "$wt" 2>/dev/null # twice: git keeps a worktree locked while it makes it
     pushwt "$wt"
@@ -120,9 +149,15 @@ pushstop() { # <why, or "">
 }
 
 shift
-case $#:${1:-} in
-  0:) pushstop '' ;;
-  2:--why) [[ $2 == *[![:space:]]* && $2 != *$'\n'* ]] || { echo "conveyor: push-stop: --why needs one line of text; nothing stopped" >&2; exit 2; }
-    pushstop "$2" ;;
-  *) echo "usage: conveyor.sh push-stop [--why <text>]" >&2; exit 2 ;;
-esac
+stopwhy='' stopid=''
+while [ $# != 0 ]; do
+  case $1 in
+    --job) [[ ${2:-} =~ ^[1-9][0-9]*\.[0-9]+$ ]] || { echo "conveyor: push-stop: --job needs the push's id (pushing.job of health); nothing stopped" >&2; exit 2; }
+      stopid=$2 ;;
+    --why) [[ ${2:-} == *[![:space:]]* && $2 != *$'\n'* ]] || { echo "conveyor: push-stop: --why needs one line of text; nothing stopped" >&2; exit 2; }
+      stopwhy=$2 ;;
+    *) echo "usage: conveyor.sh push-stop [--job <id>] [--why <text>]" >&2; exit 2 ;;
+  esac
+  shift 2
+done
+pushstop "$stopwhy" "$stopid"

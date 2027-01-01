@@ -35,7 +35,7 @@ comp_init_lists() {
   COMP_SUITE_MACHINE='check workflow'
   COMP_SUITE_MACHINE_WF='show add'
   COMP_SUITE_MACHINE_KINDS='local ssh devbox actions'
-  COMP_GH_CHECKS='list show setup skip'
+  COMP_GH_CHECKS='list show setup start state paths secrets skip'
   COMP_GH_CHECKS_PURPOSES='card deploy'
   COMP_GH_CHECKS_MODES='new use write'
   COMP_LOGIN='claude codex opencode agy gh'
@@ -126,7 +126,9 @@ _conveyor_complete() {
         COMPREPLY=( \$(compgen -W "\$gh_checks_cmds" -- "\$cur") )
       elif [ "\$cword" -eq 3 ]; then
         case "\$prev" in
-          list) COMPREPLY=( \$(compgen -W "--json" -- "\$cur") ) ;;
+          list | state | paths) COMPREPLY=( \$(compgen -W "--json" -- "\$cur") ) ;;
+          start) COMPREPLY=( \$(compgen -W "setup write" -- "\$cur") ) ;;
+          secrets) COMPREPLY=( \$(compgen -W "deploy" -- "\$cur") ) ;;
           show | setup) COMPREPLY=( \$(compgen -W "\$gh_checks_purposes" -- "\$cur") ) ;;
         esac
       elif [ "\$cword" -eq 4 ]; then
@@ -227,7 +229,9 @@ _conveyor() {
         compadd -a gh_checks_cmds
       elif (( CURRENT == 4 )); then
         case "\${words[3]-}" in
-          list) compadd -- --json ;;
+          list | state | paths) compadd -- --json ;;
+          start) compadd setup write ;;
+          secrets) compadd deploy ;;
           show | setup) compadd -a gh_checks_purposes ;;
         esac
       elif (( CURRENT == 5 )); then

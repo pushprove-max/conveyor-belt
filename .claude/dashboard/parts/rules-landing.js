@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Rules panel's Landing & push rows (Send landed cards to, Merge pull request, Test before a push,
-// Approve visible changes, and Remote checks). Part of panels/rules.js, which asks for it by name
-// (DASH_APP.use) before rules-rows; boot.js loads it before the panels.
+// and Approve visible changes; the group GitHub checks is parts/rules-github.js). Part of panels/rules.js, which asks
+// for it by name (DASH_APP.use) before rules-rows; boot.js loads it before the panels.
 (() => {
   'use strict';
   let S, row, seg, choice, send, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn;
@@ -49,34 +49,8 @@
       seg('Approve visible changes', yOn, yOff), yesKnown ? offLine(yesOn, 'a change still waits for your yes if it differs from what the issue or your approval specifies') : newer(yesKnown)));
   }
 
-  function rulesCi(el, c) {
-    const h = S.ctx.h;
-    const names = Array.isArray(S.d.packPushCi) ? S.d.packPushCi.filter((x) => typeof x === 'string' && x.trim()) : [];
-    if (!names.length) return;
-    const known = !!c && Object.prototype.hasOwnProperty.call(c, 'pushCi');
-    const on = known && c.pushCi !== false;
-    const cOn = choice('Remote checks On', 'push-ci-on', 'Remote checks: on', on, () => { if (!on) send('push-ci', ['on']); });
-    const cOff = choice('Remote checks Off', 'push-ci-off', 'Remote checks: off', known && !on, () => { if (on) send('push-ci', ['off']); });
-    const upd = window.DASH_APP.update;
-    if (!known || !upd || typeof upd.adminOnly !== 'function') {
-      cOn.disabled = cOff.disabled = true;
-    } else {
-      upd.adminOnly(cOn);
-      upd.adminOnly(cOff);
-    }
-    const pills = h('div', 'rules-ci-pills');
-    names.forEach((n) => pills.append(h('span', 'rules-ci-pill', n)));
-    const protectedOk = S.d.ciWorkflowProtected === true;
-    pills.append(S.ctx.chip(protectedOk ? 'Workflow protected' : 'Workflow not in lint.policy', protectedOk ? 'ok' : 'warn'));
-    pills.append(seg('Remote checks', cOn, cOff));
-    el.append(row('push-ci', 'Remote checks',
-      'Reads push.ci from .conveyor/project.json. Gates automatic idle merge and Release. Turn Off to use local tests only on this machine.',
-      pills,
-      !known ? newer(false) : offLine(on, 'remote checks are off on this machine. Idle merge and Release use local tests only')));
-  }
-
   window.DASH_APP.part('rules-landing', function (shared) {
     ({ S, row, seg, choice, send, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn } = shared);
-    return { offLine, newer, rulesLand, rulesCheck, rulesCi };
+    return { offLine, newer, rulesLand, rulesCheck };
   });
 })();

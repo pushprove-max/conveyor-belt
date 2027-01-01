@@ -56,32 +56,41 @@
     data.expectedPairs = fin(raw.expectedPairs);
     data.decidedPairs = fin(raw.decidedPairs);
     if (typeof raw.repoVisibility === 'string') data.repoVisibility = raw.repoVisibility;
+    data.listed = data.open;
+    data.counts = { ...raw.resourceCounts, ...raw.signalCounts };
     return data;
   }
 
-  // Local dismissals, restores and filings move visible rows only.
-  function auditLabel(data, key) {
-    const n = data[key].length, hidden = data.hidden?.[key];
-    return hidden ? `${n} of ${n + hidden}` : String(n);
+  // The open findings that match, and how many more the snapshot counted (resourceCounts, signalCounts) before its cut.
+  function countOf(data, key, match) {
+    const hidden = (fin(data.counts?.[key]) ?? 0) - arr(data.listed).filter(match).length;
+    return { n: data.open.filter(match).length, hidden: Math.max(0, hidden) };
   }
+  const countLabel = ({ n, hidden }) => (hidden ? `${n} of ${n + hidden}` : String(n));
+
+  // Local dismissals, restores and filings move visible rows only.
+  const auditLabel = (data, key) => countLabel({ n: data[key].length, hidden: data.hidden?.[key] });
 
   const isRunning = (run) => Boolean(run && (run.state === 'running' || run.state === 'queued'));
   const defaultPrio = (inst, cond) => inst.conditions.get(cond)?.priority || 'P2';
+  const rankOf = (inst, f) => (inst.cfg.rankOf ? inst.cfg.rankOf(f) : f.condition);
   const condTone = (inst, cond) => inst.conditions.get(cond)?.tone || 'quiet';
   const filedTone = (st) => FILED_TONE[st] || 'quiet';
 
   function sortOpen(inst, items) {
     return arr(items).filter((x) => isObj(x) && typeof x.pairId === 'string').slice().sort((a, b) => {
-      const ca = inst.conditions.get(a.condition)?.order ?? Infinity;
-      const cb = inst.conditions.get(b.condition)?.order ?? Infinity;
+      const ca = inst.conditions.get(rankOf(inst, a))?.order ?? Infinity;
+      const cb = inst.conditions.get(rankOf(inst, b))?.order ?? Infinity;
       return ca - cb || str(a.pairId).localeCompare(str(b.pairId));
     });
   }
 
   function filterOpen(inst, items, cond = 'all', query = '', showDisputed = false) {
     const q = query.trim().toLowerCase();
-    return sortOpen(inst, items).filter((f) => (showDisputed || !inst.isDisputed?.(f)) && (!cond || cond === 'all' || f.condition === cond) &&
-      (!q || [f.summary, f.card?.title, f.pairId, f.condition, f.kind, f.cwe, f.trustBoundary, f.dataflow, f.trigger, f.impact, f.hiddenEffect, f.effect, f.checked, f.mismatch, f.fix,
+    const { signals } = inst.cfg, field = inst.cfg.resources ? 'resource' : 'condition';
+    return sortOpen(inst, items).filter((f) => (signals ? signals.every((s) => !inst.ui.signals.has(s.key) || s.match(f, inst)) : showDisputed || !inst.isDisputed?.(f)) &&
+      (!cond || cond === 'all' || f[field] === cond) &&
+      (!q || [f.summary, f.card?.title, f.pairId, f.condition, f.kind, f.cwe, f.trustBoundary, f.dataflow, f.trigger, f.impact, f.hiddenEffect, f.effect, f.checked, f.mismatch, f.fix, f.resource, f.amplifier, f.invariant,
         ...[f[inst.leftKey], f[inst.rightKey]].flatMap((loc) => [loc?.path, loc?.symbol, loc?.quote])]
         .some((s) => str(s).toLowerCase().includes(q))));
   }
@@ -90,6 +99,7 @@
     inst.ui.cond = 'all';
     inst.ui.query = '';
     inst.ui.showDisputed = false;
+    inst.ui.signals.clear();
   }
 
   function validateCardEdit(title, body) {
@@ -137,7 +147,11 @@
     if (!xs.length) return { ok: false, error: 'No fileable cards selected.' };
     const args = [scanId, '--cards', xs.map((e) => String(e.cardN)).join(',')];
     if (opts.batch && xs.length >= 2) args.push('--batch');
-    if (PRIOS.includes(opts.prio)) args.push('--prio', opts.prio);
+    const auto = xs.filter((e) => e.auto).map((e) => String(e.cardN));
+    if (PRIOS.includes(opts.prio) && auto.length < xs.length) {
+      args.push('--prio', opts.prio);
+      if (auto.length) args.push('--auto', auto.join(','));
+    }
     if (inst.cfg.forceHeld || opts.mode === 'held') args.push('--held');
     else if (opts.mode === 'queue') args.push('--queue');
     for (const e of xs) {
@@ -151,14 +165,20 @@
     return { ok: true, args };
   }
 
+  // The priority shown for the card. `auto`: nobody picked it and it can expire before the filing, so the engine ranks it.
+  const filePrio = (inst, item, d) => ({
+    prio: d && PRIOS.includes(d.prio) ? d.prio : defaultPrio(inst, rankOf(inst, item)),
+    auto: !d?.picked && Boolean(inst.cfg.expires?.(item)),
+  });
+
   function groupBatchByScan(inst, items, run, getDraft) {
     const by = new Map(), unfileable = [];
     for (const item of sortOpen(inst, items)) {
       const info = cardFileInfo(item, run);
       if (!info.canFile) { unfileable.push(item); continue; }
       const d = typeof getDraft === 'function' ? getDraft(item, info) : null;
-      const prio = d && PRIOS.includes(d.prio) ? d.prio : defaultPrio(inst, item.condition);
-      const entry = { item, ...info, title: d ? d.title : info.origTitle, body: d ? d.body : info.origBody, prio };
+      const { prio, auto } = filePrio(inst, item, d);
+      const entry = { item, ...info, title: d ? d.title : info.origTitle, body: d ? d.body : info.origBody, prio, auto };
       const gk = `${info.scanId}|${prio}`;
       let g = by.get(gk);
       if (!g) { g = { scanId: info.scanId, prio, entries: [] }; by.set(gk, g); }
@@ -311,11 +331,12 @@
   const draftKey = (repo, pairId) => `${repo}|${pairId}`;
   function draftOf(inst, repo, item, info) {
     const k = draftKey(repo, item.pairId);
-    let draft = inst.ui.drafts.get(k);
-    if (!draft) {
-      draft = { prio: defaultPrio(inst, item.condition) };
-      inst.ui.drafts.set(k, draft);
-    } else if (!info.bodyCut && !draft.bodyCut) {
+    const fresh = !inst.ui.drafts.has(k);
+    if (fresh) inst.ui.drafts.set(k, {});
+    const draft = inst.ui.drafts.get(k);
+    // A rank can change under an open editor, as when its profile expires. A priority the user picked stays.
+    if (!draft.picked) draft.prio = defaultPrio(inst, rankOf(inst, item));
+    if (!fresh && !info.bodyCut && !draft.bodyCut) {
       return draft;
     }
     // The page keeps the controls and their listeners across redraws.
@@ -345,7 +366,7 @@
       inst.actions = window.DASH_APP.use('heals-audit-actions', {
         inst, RUN_ID, str, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
         groupBatchByScan, parseFileResult, formatRunNote, validateArea,
-        validateDismissReason, localFor, draftKey, draftOf, redrawNow,
+        validateDismissReason, localFor, draftKey, draftOf, filePrio, redrawNow,
         snapAuditsSig: mm.snapAuditsSig, savedChainOf: mm.savedChainOf, savedSkepticOf: mm.savedSkepticOf,
       });
     }
@@ -605,7 +626,7 @@
   }
 
   function editorEl(inst, x, f, run) {
-    const { S, h } = inst.deps;
+    const { h } = inst.deps;
     const info = cardFileInfo(f, run), d = draftOf(inst, x.repo, f, info), sec = h('div', 'sh-ssot-editor');
     sec.append(h('h5', 'sh-label', 'Review & edit card'));
     const lt = h('label', 'sh-sheet-field', 'Title'), ti = h('input', 'sh-search sh-ssot-title-in');
@@ -614,8 +635,11 @@
     lt.append(ti);
     const lp = h('label', 'sh-sheet-field', 'Priority'), ps = h('select', 'sh-sort sh-ssot-prio');
     ps.dataset.act = `${inst.cfg.prefix}-edit-prio`; ps.dataset.focus = `${inst.cfg.prefix}-prio:${f.pairId}`;
-    PRIOS.forEach((p) => { const o = h('option', null, p); o.value = p; o.selected = d.prio === p; ps.append(o); });
-    ps.addEventListener('change', () => { d.prio = ps.value; });
+    const { prio, auto } = filePrio(inst, f, d);
+    const option = (value, label, on) => { const o = h('option', null, label); o.value = value; o.selected = on; ps.append(o); };
+    if (inst.cfg.expires?.(f)) option('', `Automatic (${defaultPrio(inst, rankOf(inst, f))})`, auto);
+    PRIOS.forEach((p) => option(p, p, !auto && prio === p));
+    ps.addEventListener('change', () => { d.prio = ps.value; d.picked = ps.value !== ''; });
     lp.append(ps);
     const lb = h('label', 'sh-sheet-field', 'Body'), ta = h('textarea', 'sh-search sh-ssot-body-in');
     ta.rows = 6; ta.maxLength = bodyMax(); ta.value = d.body; ta.dataset.act = `${inst.cfg.prefix}-edit-body`; ta.dataset.focus = `${inst.cfg.prefix}-body:${f.pairId}`;
@@ -625,21 +649,29 @@
       ti.readOnly = ta.readOnly = true;
       sec.append(h('p', 'sh-hint', 'The Board shows only part of the body. Filing uses the full original title and body.'));
     }
+    sec.append(lt, lp, lb);
+    if (!inst.cfg.cardActions) sec.append(fileActsEl(inst, x, f, info));
+    if (f.forceHeld) sec.append(h('p', 'sh-hint', 'This change relaxes a guard. File it held for owner approval.'));
+    if (!info.canFile) sec.append(h('p', 'sh-hint', noCardHint(inst)));
+    return sec;
+  }
+
+  const noCardHint = (inst) => `Run a new ${inst.cfg.name} audit to attach a card number before filing.`;
+
+  // In the card's editor, or in the card's own row of buttons (cfg.cardActions).
+  function fileActsEl(inst, x, f, info) {
+    const { S, h } = inst.deps;
     const acts = h('div', 'sh-acts'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', 'File & queue');
     [['held', held, 'Click again to file held'], ['queue', queue, 'Click again to file and queue']].forEach(([mode, b, ask]) => {
       if (mode === 'queue' && inst.cfg.forceHeld) return;
       acts.append(b);
       b.type = 'button'; b.dataset.act = `${inst.cfg.prefix}-file-${mode}`; b.dataset.key = `file:${mode}:${f.pairId}`;
       b.dataset.focus = actionsOf(inst).fileFocus(x.repo, f.pairId, mode); b.disabled = inst.ui.busy || !info.canFile;
+      if (!info.canFile) b.title = noCardHint(inst);
       S.ctx.twice(b, 'spend', ask, () => actionsOf(inst).fileOne(x.repo, f.pairId, mode, b));
     });
-    sec.append(lt, lp, lb, acts);
-    if (f.forceHeld) {
-      queue.disabled = true;
-      sec.append(h('p', 'sh-hint', 'This change relaxes a guard. File it held for owner approval.'));
-    }
-    if (!info.canFile) sec.append(h('p', 'sh-hint', `Run a new ${inst.cfg.name} audit to attach a card number before filing.`));
-    return sec;
+    if (f.forceHeld) queue.disabled = true;
+    return acts;
   }
 
   function dismissEl(inst, x, f) {
@@ -664,7 +696,7 @@
 
   function cardEl(inst, x, f, run) {
     const { S, h, said, NOT_READ } = inst.deps;
-    const id = f.pairId, severity = defaultPrio(inst, f.condition);
+    const id = f.pairId, severity = defaultPrio(inst, rankOf(inst, f));
     const det = h('li', `vfy-card sev-${severity} sh-ssot-row sh-ssot-detail`);
     det.dataset.key = draftKey(x.repo, id);
     det.dataset.pair = id;
@@ -678,20 +710,31 @@
       top.append(box);
       if (box.checked) det.classList.add('selected');
     }
-    top.append(S.ctx.chip(severity, severity === 'P1' ? 'bad' : severity === 'P2' ? 'warn' : 'quiet'),
-      S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)));
-    if (f.cwe) top.append(S.ctx.chip(f.cwe, 'quiet'));
-    if (f.direct) top.append(S.ctx.chip('Direct · 0 LLM', 'info'));
-    top.append(S.ctx.chip(f.kind || NOT_READ, 'quiet'));
-    if (f.fix) top.append(S.ctx.chip(f.lintGuard ? `${f.fix} + LINT-GUARD` : f.fix, 'info'));
+    top.append(S.ctx.chip(severity, severity === 'P1' ? 'bad' : severity === 'P2' ? 'warn' : 'quiet'));
+    if (inst.cfg.topChips) top.append(...inst.cfg.topChips(inst, f));
+    else {
+      top.append(S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)));
+      if (f.cwe) top.append(S.ctx.chip(f.cwe, 'quiet'));
+      if (f.direct) top.append(S.ctx.chip('Direct · 0 LLM', 'info'));
+      top.append(S.ctx.chip(f.kind || NOT_READ, 'quiet'));
+      if (f.fix) top.append(S.ctx.chip(f.lintGuard ? `${f.fix} + LINT-GUARD` : f.fix, 'info'));
+    }
     if (f.forceHeld) top.append(S.ctx.chip('Files held', 'warn'));
     const cBadge = inst.corrBadge?.(inst, f), corr = inst.corrOf?.(f);
     if (cBadge) top.append(cBadge);
     if (corr?.verdict === 'confirmed' || corr?.verdict === 'disputed') det.classList.add(`sh-corr-${corr.verdict}`);
-    top.append(h('code', 'sh-key', f.pairId));
-    det.append(top, said(h('h4', 'sh-detail-title'), findingTitle(f), x));
+    const title = said(h('h4', 'sh-detail-title'), findingTitle(f), x);
+    if (inst.cfg.headEnd) {
+      const lead = h('div', 'sh-detail-top sh-detail-lead');
+      lead.append(...top.childNodes, title);
+      top.append(lead, inst.cfg.headEnd(inst, f, x));
+      det.append(top);
+    } else {
+      top.append(h('code', 'sh-key', f.pairId));
+      det.append(top, title);
+    }
     const cStrip = inst.corrStrip?.(inst, f, x);
-    if (cStrip) det.append(cStrip);
+    if (cStrip && !inst.cfg.stripLast) det.append(cStrip);
     const customCallouts = inst.cfg.calloutsEl?.(inst, f, x);
     if (customCallouts) det.append(customCallouts);
     else if (inst.cfg.callouts) {
@@ -703,6 +746,7 @@
       if (f.checked) det.append(said(h('p', 'why-block'), `Checked: ${f.checked}`, x));
       if (f.mismatch) det.append(said(h('p', 'why-block'), `Mismatch: ${f.mismatch}`, x));
     }
+    if (cStrip && inst.cfg.stripLast) det.append(cStrip);
     det.append(inst.quotesEl(inst, f, x, sha));
     const slot = inst.ui.cur ? actionsOf(inst).rowFbState(det, x.repo, id, x.repoUrl) : null;
     if (slot) det.append(slot);
@@ -716,61 +760,14 @@
       if (!inst.ui.expanded.delete(id)) inst.ui.expanded.add(id);
       redrawNow(inst);
     });
-    det.append(toggle);
-    if (inst.ui.expanded.has(id)) det.append(editorEl(inst, x, f, run));
-    det.append(dismissEl(inst, x, f));
+    const editor = inst.ui.expanded.has(id) ? [editorEl(inst, x, f, run)] : [];
+    if (inst.cfg.cardActions) {
+      const row = h('div', 'sh-card-acts');
+      row.dataset.key = 'acts';
+      row.append(toggle, dismissEl(inst, x, f), fileActsEl(inst, x, f, cardFileInfo(f, run)));
+      det.append(...editor, row);
+    } else det.append(toggle, ...editor, dismissEl(inst, x, f));
     return det;
-  }
-
-  function locations(inst, f) {
-    const left = locText(inst, f[inst.leftKey]), right = inst.cfg.right && f[inst.rightKey];
-    return right ? `${left} → ${locText(inst, right)}` : left;
-  }
-
-  function dismissedRowEl(inst, x, f) {
-    const { S, h, said, NOT_READ } = inst.deps;
-    const li = h('li', 'sh-ssot-fold-row'), meta = h('p', 'sh-row-meta');
-    li.dataset.key = `dis:${x.repo}:${f.pairId}`; li.dataset.pair = f.pairId;
-    meta.append(S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)), h('code', 'sh-at', locations(inst, f)));
-    if (f.dismissedAt) meta.append(S.ctx.since(f.dismissedAt, ' ago'));
-    if (inst.ui.cur) {
-      const btn = h('button', 'btn btn-quiet', 'Restore');
-      btn.type = 'button'; btn.dataset.act = `${inst.cfg.prefix}-restore`; btn.dataset.focus = actionsOf(inst).restoreFocus(x.repo, f.pairId); btn.disabled = inst.ui.busy;
-      btn.addEventListener('click', (ev) => { if (btn.disabled || ev.currentTarget?.dataset?.afRetry) return; actionsOf(inst).restoreFinding(x.repo, f.pairId, btn); });
-      meta.append(btn);
-    }
-    li.append(said(h('span', 'sh-row-title'), findingTitle(f), x), meta);
-    if (f.dismissReason) li.append(said(h('p', 'sh-fix'), `Reason: ${f.dismissReason}`, x));
-    return li;
-  }
-
-  function filedTable(inst, x, rows, many = false) {
-    const box = document.createDocumentFragment();
-    inst.verify.table(box, ['Pair ID', 'Card', 'Issue', 'Verification', 'When'],
-      rows.map(f => filedRowEl(inst, x, f, many)), 'No filed findings.');
-    return box.firstElementChild;
-  }
-
-  function filedRowEl(inst, x, f, many) {
-    const { S, h, said, NOT_READ } = inst.deps;
-    const li = h('tr', 'sh-ssot-fold-row'), meta = h('td'), T = S.ctx.text;
-    li.dataset.key = `filed:${x.repo}:${f.pairId}`; li.dataset.pair = f.pairId;
-    const pair = h('td'), card = h('td'), issue = h('td'), when = f.verifiedAt || f.landedAt || f.filedAt;
-    if (many) pair.append(S.ctx.tag(x.repo));
-    pair.append(h('code', 'sh-key', f.pairId));
-    card.append(said(h('span', 'sh-row-title'), findingTitle(f), x), h('code', 'sh-at', locations(inst, f)));
-    meta.append(S.ctx.chip(f.status || 'Filed', filedTone(f.status)), S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)));
-    if (f.filedIssue !== null && f.filedIssue !== undefined) {
-      issue.append(typeof f.filedIssue === 'number'
-        ? T.named('issue', `#${f.filedIssue}`, x.repoUrl ? `${x.repoUrl}/issues/${f.filedIssue}` : undefined)
-        : T.named('card', String(f.filedIssue)));
-    }
-    if (typeof f.landedSha === 'string' && f.landedSha) meta.append(S.ctx.chip(`landed ${f.landedSha.slice(0, 7)}`, 'quiet'));
-    if (typeof f.verifiedSha === 'string' && f.verifiedSha) meta.append(S.ctx.chip(`at ${f.verifiedSha.slice(0, 7)}`, 'quiet'));
-    if (f.verifyReason) meta.append(said(h('p', 'sh-fix'), f.verifyReason, x));
-    li.append(pair, card, issue, meta);
-    li.appendChild(h('td')).append(when ? S.ctx.since(when, ' ago') : NOT_READ);
-    return li;
   }
 
   function firstAuditEl(inst, data) {
@@ -836,11 +833,11 @@
       if (uLen > 0 && data.watermarkHeld) head.append(S.ctx.chip('Watermark held', 'warn'));
       grp.append(head);
       const items = shown.filter(item => item.x === x);
-      if (items.length && key === 'filed') grp.append(filedTable(inst, x, items.map(item => item.f), true));
+      if (items.length && key === 'filed') grp.append(inst.rows.filedTable(x, items.map(item => item.f), true));
       else if (items.length) {
         const ul = h('ul', 'sh-rows sh-ssot-rows');
         for (const { f } of items) {
-          const li = key === 'open' ? cardEl(inst, x, f, data.run) : dismissedRowEl(inst, x, f);
+          const li = key === 'open' ? cardEl(inst, x, f, data.run) : inst.rows.dismissedRowEl(x, f);
           li.prepend(S.ctx.tag(x.repo));
           ul.append(li);
         }
@@ -883,6 +880,8 @@
     }
     const trunc = truncBannerEl(inst, data.coverage);
     if (trunc) out.push(trunc);
+    const banner = inst.cfg.bannerEl?.(inst, data, x);
+    if (banner) out.push(banner);
     const repoBadge = inst.cfg.repoBadgeEl?.(inst, data, x);
     if (repoBadge) {
       const tabsRow = h('div', 'sh-audit-tabs-row');
@@ -894,11 +893,11 @@
     const key = inst.ui.tab;
     if (key !== 'open') {
       const { shown, more } = inst.nav.page(data[key]);
-      const list = key === 'filed' ? filedTable(inst, x, shown) : h('ul', 'sh-dropped sh-ssot-fold-list');
+      const list = key === 'filed' ? inst.rows.filedTable(x, shown) : h('ul', 'sh-dropped sh-ssot-fold-list');
       list.dataset.key = key;
       list.dataset.fold = key;
       if (key === 'dismissed') {
-        shown.forEach(f => list.append(dismissedRowEl(inst, x, f)));
+        shown.forEach(f => list.append(inst.rows.dismissedRowEl(x, f)));
         if (!shown.length) list.append(h('li', 'sh-none', 'No dismissed findings.'));
       }
       out.push(list, ...more);
@@ -930,7 +929,8 @@
       pane.replaceChildren(sec);
     }
     inst.verify = window.DASH_APP.use('verify-ui', S.ctx);
-    if (!inst.nav) inst.nav = window.DASH_APP.use('heals-audit-tabs', { inst, redrawNow, resetFilters, auditLabel });
+    if (!inst.nav) inst.nav = window.DASH_APP.use('heals-audit-tabs', { inst, redrawNow, resetFilters, auditLabel, countLabel });
+    if (!inst.rows) inst.rows = window.DASH_APP.use('heals-audit-rows', { inst, findingTitle, condTone, filedTone, actionsOf });
     if (m.lists.length !== 1) renderAllProjects(inst, sec, m);
     else renderSingle(inst, sec, m.lists[0], m);
   }
@@ -938,13 +938,13 @@
   window.DASH_APP.part('heals-codeaudit', ({ cfg, deps }) => {
     const { diffQuotes, quotesEl, corroborationOf, isDisputed, corroborationBadgeEl, corroborationStripEl } = window.DASH_APP.use('heals-quotes');
     const ui = {
-      repo: null, cond: 'all', query: '', showDisputed: false, tab: 'open', checked: new Set(), busy: false, started: null, batchTarget: null,
+      repo: null, cond: 'all', query: '', showDisputed: false, signals: new Set(), tab: 'open', checked: new Set(), busy: false, started: null, batchTarget: null,
       areas: new Map(), drafts: new Map(), reasons: new Map(), expanded: new Set(), local: new Map(), cur: null,
       modelsOpen: new Set(), modelDrafts: new Map(), skepticDrafts: new Map(), modelNotes: new Map(), savedOverrides: new Map(), retryModels: new Map(),
     };
     const chips = cfg.conditions.map((c, order) => ({ ...c, key: c.label, order }));
     const inst = {
-      cfg, ui, deps, quotesEl, corrOf: corroborationOf, isDisputed, corrBadge: corroborationBadgeEl, corrStrip: corroborationStripEl, locText,
+      cfg, ui, deps, quotesEl, corrOf: corroborationOf, isDisputed, corrBadge: corroborationBadgeEl, corrStrip: corroborationStripEl, locText, countOf,
       leftKey: cfg.leftKey || 'canonical', rightKey: cfg.rightKey || 'copy',
       conditions: new Map(chips.map((c) => [c.key, c])),
       chips: [{ key: 'all', label: 'All', chip: 'all' }, ...chips],

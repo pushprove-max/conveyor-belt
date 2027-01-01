@@ -456,13 +456,14 @@ STEPSNOW=$'\n'$(<"$HERE/jq/stepsnow.jq") || { echo "conveyor: $HERE/jq/stepsnow.
 ENDEDNOW=$'\n'$(<"$HERE/jq/endednow.jq") || { echo "conveyor: $HERE/jq/endednow.jq could not be read" >&2; exit 1; }
 # snapprint()'s filter, after the started cards, of the acts of each belt row whose card has a line since (snapacts()):
 # land and fix the build read stay while the card's Test step's start is still its last start or closing line, and
-# shut is there when `shut` ends the card now. Bug: the row kept the build's acts, so the Board offered Stop, keep work
-# and Start over on a card that began landing since (shut refuses it), and none on a card started since (shut takes it).
+# github is there while the card waits on GitHub, and shut when `shut` ends the card now. Bug: the row kept the build's
+# acts, so the Board offered Stop, keep work and Start over on a card that began landing since (shut refuses it), and
+# none on a card started since (shut takes it).
 # done.step, on a row that has done, is the step its last line began, or file once it filed its slices (snapacts()'s
 # begun). Bug: a card that went to wait
 # for room under the cap since the build kept done.step land, so Stop now counted it as staying.
 ACTSNOW=' | (.belt | arrays) |= map(if type == "object" and (.card | type) == "string" and ($r.acts[.card] | type) == "object"
-    then $r.acts[.card] as $a | .acts = ([.acts | arrays | .[] | select($a.test == true and IN("land", "fix"))] + if $a.shut == true then ["shut"] else [] end)
+    then $r.acts[.card] as $a | .acts = ([.acts | arrays | .[] | select($a.test == true and IN("land", "fix"))] + if $a.github == true then ["github"] else [] end + if $a.shut == true then ["shut"] else [] end)
       | (.done | objects) |= (.step = $a.begun) else . end)'
 # snapprint()'s filter, last, of each read (a kept snapshot's too) while a card's decision has its answer from `decide`
 # and its own process has not read it ($am: answeredmarks(), lib/paths.sh): the card leaves needsYou.asks and
@@ -553,7 +554,7 @@ NOTESNOW=' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [
           | if $add != [] then ([$add[].card | strings]) as $ac | (.belt | arrays) |= map(select((.card | IN($ac[])) | not)) else . end
         else . end'
 # recordsNow (<r>, recordsnow()) with acts: of each card with a line since (its lines), read from all its lines in the
-# records, {shut, test, begun}, read by the build's own rules (keptacts(), pylib/snapshot/acts.py). shut: `shut` ends
+# records, {shut, test, github, begun}, read by the build's own rules (keptacts(), pylib/snapshot/acts.py). shut: `shut` ends
 # it now, as shutopen() decides (lib/stuck.sh, stuckstep() and shutends()). test: its last start or closing line is its
 # Test step's start (testbegun(), skiprun()'s records part). begun: the step its last line began, or file once it
 # filed its slices (begun(), pylib/snapshot/snapbelt.py). ACTSNOW sets them on the card's belt row.

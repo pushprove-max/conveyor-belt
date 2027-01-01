@@ -574,11 +574,11 @@ def files_issue(args):
 
 def ask_line(repo, main, args, e):
     """The shell command an ask of args runs where the record is, in the environment e: the record's engine, with the
-    Foreman's mark for control, testissue and suite-plan, CONVEYOR_REVIEWRETRY when e sets it, the Foreman's name as the
+    Foreman's mark for control, testissue, suite-plan and push-stop, CONVEYOR_REVIEWRETRY when e sets it, the Foreman's name as the
     retry's for retry (lib.sh ask says why), and for `foreman status` CONVEYOR_FOREMAN_FILED, the newest 500 issues
     this machine's filed.txt notes for the record repo: the status runs where the record is, which has no filed.txt,
     and leaves them out of its Needs-you lines (filed_of())."""
-    fm = "CONVEYOR_FOREMAN=1 " if args[0] in ("testissue", "suite-plan", "control") else ""
+    fm = "CONVEYOR_FOREMAN=1 " if args[0] in ("testissue", "suite-plan", "control", "push-stop") else ""
     if e.get("CONVEYOR_REVIEWRETRY"):
         fm += f"CONVEYOR_REVIEWRETRY={shlex.quote(e['CONVEYOR_REVIEWRETRY'])} "
     if args[0] == "retry":
@@ -690,8 +690,9 @@ def locked(fn, *a):
         lockfree(fd)
 
 
-def pending_put(text, *, directory=None):
-    """text becomes one pending wake, made beside its place and moved in; False when it is not written."""
+def pending_put(text, *, directory=None, late=False):
+    """text becomes one pending wake, made beside its place and moved in; False when it is not written. Its name sorts
+    after the earlier ones of this process, and ends in -late for a wake due a turn of its own (lib.sh pending_run)."""
     tmp = ""
     folder = PENDING if directory is None else directory
     try:
@@ -699,8 +700,9 @@ def pending_put(text, *, directory=None):
         fd, tmp = tempfile.mkstemp(prefix=".put.", dir=folder)
         with os.fdopen(fd, "wb") as f:
             f.write(text.encode("utf-8", "surrogateescape"))
-        stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-        os.rename(tmp, f"{folder}/{stamp}-{os.getpid()}-{os.path.basename(tmp)[len('.put.'):]}.wake")
+        sec, ns = divmod(time.time_ns(), 10 ** 9)
+        name = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(sec))}-{os.getpid()}-{ns:09d}-{os.path.basename(tmp)[len('.put.'):]}"
+        os.rename(tmp, f"{folder}/{name}{'-late' if late else ''}.wake")
     except OSError:
         if tmp:
             try:

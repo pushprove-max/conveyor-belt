@@ -31,6 +31,29 @@ test('Answer: a 500 after the host recorded the answer forgets its draft', async
   assert.deepEqual(drafts(w), [], 'no draft is kept for an answer the host recorded');
 });
 
+// Bug it catches: a 200 that says a Claude picker stayed open showed the usual success message, so the owner never
+// learned of the open picker; and the reason must not go when the answered row leaves Needs you.
+test('Answer: a 200 with a picker left open shows the reason, also after the row leaves', async () => {
+  const w = needsPage(), d = full();
+  deliver(w, d);
+  type(w, decision(w).querySelector('input.field'), 'Ship on Monday');
+  const said = "recorded, ruling R7 logged; a session's picker could not be answered: cannot look in /srv/app/.claude/metrics for the decision ledger";
+  w.replies = { answer: { ok: true, status: 200, text: () => Promise.resolve(said) } };
+  decision(w).querySelector('button.btn-primary').click();
+  await flush();
+  assert.equal(decision(w).querySelector('.af-why').textContent, said);
+  assert.equal(decision(w).querySelector('button.btn-primary').disabled, true, 'a recorded answer is not sent again');
+  assert.deepEqual(drafts(w), [], 'no draft is kept for a recorded answer');
+  const after = clone(d);
+  after.panels.needs.data.decisions = [];
+  after.updatedAt = after.panels.needs.updatedAt = iso(T0 + 60000);
+  next(w, after);
+  await flush();
+  assert.equal(decision(w), null, 'the answered row left');
+  const toast = w.document.querySelector('#toast-stack .toast');
+  assert.match(toast?.textContent || '', /Answered with warning.*cannot look in \/srv\/app\/\.claude\/metrics/s);
+});
+
 // Bug it catches: a refusal whose body could not be read (r.text() rejected) skipped lock(false), so the options,
 // the field and Answer stayed disabled until a reload.
 test('Answer: a refusal whose body cannot be read unlocks the controls', async () => {

@@ -231,10 +231,10 @@ TAKEN = {f"{s} {f}" for s, fs in {
 ONECLI = (" -tokens.claude", " -tokens.codex")
 # The schema fields the check refuses as null or as false on a picked line: as check.jq did for the fields it knew, and
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
-NULLBAD = {"runId", "commit", "skippedBy", "card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust", "judgeSkipped",
+NULLBAD = {"runId", "commit", "skippedBy", "workflow", "job", "jobStep", "fixRound", "fixRounds", "card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust", "judgeSkipped",
            "scope", "portDiff", "caseTotal", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits", "healsFix", "now", "codexCorrection",
            "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "parent", "rootIssue", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "batchChecks", "passedOn", "fixSession", "fixResumeMiss", "attemptAccounts", "attemptReasons", "buildPrompt", "hidden", "timedOut", "releaseNotes", "notesMissing", "carriedSec"}
-FALSEBAD = {"runId", "commit", "skippedBy", "card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
+FALSEBAD = {"runId", "commit", "skippedBy", "workflow", "job", "jobStep", "fixRound", "fixRounds", "card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "now", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "healsFix", "brokeMain", "class", "waitsOn", "port", "misses",

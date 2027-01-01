@@ -9,180 +9,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/suiteactions.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
-
-ghc_setup_stub() {
-  sa_setup
-  # Extend suiteactions gh stub with endpoints used by github-checks:
-  # directory listing, PR detail/merge, check-runs, statuses, secrets, and arbitrary workflow dispatches.
-  mv "$STUB/gh" "$STUB/gh.sa"
-  cat > "$STUB/ghc_cfg.json" <<'EOF'
-{
-  "dirs": {},
-  "prs": {},
-  "check_runs": {},
-  "statuses": {},
-  "secrets": [],
-  "merge_fail": 0,
-  "wait_miss": 0,
-  "dispatch_fail": 0
-}
-EOF
-  # stub: GitHub CLI stand-in adding PR merge, check-runs, statuses, secrets, and workflow dispatch routes
-  cat > "$STUB/gh" <<'EOF'
-#!/usr/bin/env bash
-set -uo pipefail
-SA="$STUB/sa"
-CFG="$SA/config.json"
-GCFG="$STUB/ghc_cfg.json"
-LOG="$SA/writes.jsonl"
-orig_args=("$@")
-
-if [ "${1:-}" = pr ] && [ "${2:-}" = create ]; then
-  body=$(cat)
-  head_br=''
-  args=("$@")
-  for ((i = 0; i < ${#args[@]}; i++)); do
-    [ "${args[i]}" != --head ] || head_br="${args[i + 1]}"
-  done
-  jq -cn --arg cmd "pr create" --arg args "$*" --arg body "$body" '{cmd: $cmd, args: $args, body: $body}' >> "$LOG"
-  n=$(jq -r '(.open_prs | length) + 51' "$CFG")
-  url="https://github.com/o/r/pull/$n"
-  head_sha=$(jq -r --arg b "$head_br" '.branches[$b] // "cccccccccccccccccccccccccccccccccccccccc"' "$CFG")
-  jq -c --argjson n "$n" --arg url "$url" --arg b "$head_br" \
-    '.open_prs += [{number: $n, html_url: $url, head: {ref: $b, repo: {full_name: "o/r"}}}]' \
-    "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
-  jq -c --arg k "$n" --argjson n "$n" --arg url "$url" --arg b "$head_br" --arg s "$head_sha" \
-    '.prs[$k] = {number: $n, html_url: $url, state: "open", merged: false, head: {ref: $b, sha: $s}}' \
-    "$GCFG" > "$GCFG.new" && mv "$GCFG.new" "$GCFG"
-  printf '%s\n' "$url"
-  exit 0
-fi
-
-if [ "${1:-}" = pr ] && [ "${2:-}" = merge ]; then
-  pr_n=${3:-}
-  match_sha=''
-  args=("$@")
-  for ((i = 0; i < ${#args[@]}; i++)); do
-    [ "${args[i]}" != --match-head-commit ] || match_sha="${args[i + 1]}"
-  done
-  jq -cn --arg cmd "pr merge" --arg n "$pr_n" --arg s "$match_sha" --arg ok "$([ "$(jq -r '.merge_fail // 0' "$GCFG")" -gt 0 ] && echo false || echo true)" '{cmd: $cmd, pr: $n, match: $s, ok: ($ok == "true")}' >> "$LOG"
-  mf=$(jq -r '.merge_fail // 0' "$GCFG")
-  if [ "$mf" -gt 0 ]; then
-    jq -c '.merge_fail = (.merge_fail - 1)' "$GCFG" > "$GCFG.new" && mv "$GCFG.new" "$GCFG"
-    echo "gh: merge temporarily blocked (HTTP 502)" >&2
-    exit 1
-  fi
-  cur_sha=$(jq -r --arg k "$pr_n" '.prs[$k].head.sha // ""' "$GCFG")
-  if [ -z "$cur_sha" ] || [ "$cur_sha" != "$match_sha" ]; then
-    echo "gh: Head branch was modified ($cur_sha != $match_sha)" >&2
-    exit 1
-  fi
-  br=$(jq -r --arg k "$pr_n" '.prs[$k].head.ref // ""' "$GCFG")
-  # Copy workflow files from PR branch onto default branch unless wait_miss delays visibility.
-  jq -c --arg k "$pr_n" '.prs[$k].merged = true | .prs[$k].state = "closed"' "$GCFG" > "$GCFG.new" && mv "$GCFG.new" "$GCFG"
-  jq -c --arg b "$br" 'reduce (.files | to_entries[] | select(.key | startswith($b + ":"))) as $e (.;
-    .files["main:" + ($e.key | ltrimstr($b + ":"))] = $e.value)' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
-  printf 'merged #%s\n' "$pr_n"
-  exit 0
-fi
-
-if [ "${1:-}" = api ]; then
-  shift
-  method=GET
-  ep=''
-  input=''
-  while [ $# -gt 0 ]; do
-    case $1 in
-      -i) shift ;;
-      -X|--method) method=$2; shift 2 ;;
-      --input) if [ "$2" = - ]; then input=$(cat); else input=$(cat "$2"); fi; shift 2 ;;
-      -f|-F|--field|--raw-field) shift 2 ;;
-      *) [ -n "$ep" ] || ep=$1; shift ;;
-    esac
-  done
-  if [ "$method" = GET ]; then
-    case $ep in
-      repos/o/r/git/ref/heads/*)
-        br=${ep#repos/o/r/git/ref/heads/}
-        br=${br//%2F/\/}
-        sha=$(jq -r --arg b "$br" '.branches[$b] // ""' "$CFG")
-        if [ -n "$sha" ]; then
-          jq -cn --arg b "$br" --arg s "$sha" '{ref: ("refs/heads/" + $b), object: {sha: $s}}'
-          exit 0
-        fi
-        printf '{"message":"Not Found","status":"404"}\ngh: Not Found (HTTP 404)\n' >&2; exit 1 ;;
-      repos/o/r/pulls/[0-9]*)
-        pr_n=${ep#repos/o/r/pulls/}
-        jq -ce --arg k "$pr_n" '.prs[$k]' "$GCFG" && exit 0
-        printf '{"message":"Not Found","status":"404"}\ngh: Not Found (HTTP 404)\n' >&2; exit 1 ;;
-      repos/o/r/contents/.github/workflows\?*)
-        rest=${ep#repos/o/r/contents/.github/workflows\?ref=}
-        ref=${rest//%2F/\/}
-        jq -c --arg p "$ref:.github/workflows/" '
-          [.files | to_entries[] | select(.key | startswith($p))
-            | ($p | length) as $pl
-            | (.key[$pl:]) as $name
-            | select($name | test("^[^/]+\\.(yml|yaml)$"))
-            | {name: $name, path: (".github/workflows/" + $name), type: "file", sha: .value.sha}]' "$CFG"
-        exit 0 ;;
-      repos/o/r/contents/.github/workflows/*)
-        wm=$(jq -r '.wait_miss // 0' "$GCFG")
-        if [ "$wm" -gt 0 ] && [[ $ep == *'?ref=main' ]]; then
-          jq -c '.wait_miss = (.wait_miss - 1)' "$GCFG" > "$GCFG.new" && mv "$GCFG.new" "$GCFG"
-          printf '{"message":"Not Found","status":"404"}\ngh: Not Found (HTTP 404)\n' >&2; exit 1
-        fi ;;
-      repos/o/r/commits/*/check-runs\?*)
-        rest=${ep#repos/o/r/commits/}
-        sha=${rest%%/check-runs*}
-        jq -c --arg s "$sha" '(.check_runs[$s] // []) as $r | {total_count: ($r | length), check_runs: $r}' "$GCFG"
-        exit 0 ;;
-      repos/o/r/commits/*/statuses\?*)
-        rest=${ep#repos/o/r/commits/}
-        sha=${rest%%/statuses*}
-        jq -c --arg s "$sha" '.statuses[$s] // []' "$GCFG"
-        exit 0 ;;
-      repos/o/r/actions/secrets\?*)
-        jq -c '{total_count: (.secrets | length), secrets: [.secrets[] | {name: .}]}' "$GCFG"
-        exit 0 ;;
-    esac
-  else
-    case $ep in
-      repos/o/r/contents/*)
-        path=${ep#repos/o/r/contents/}
-        br=$(jq -r .branch <<<"$input")
-        content=$(jq -r .content <<<"$input")
-        new_sha=$(printf '%s:%s' "$br:$path" "$content" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-40)
-        jq -cn --arg method "$method" --arg ep "$ep" --arg input "$input" '{method: $method, ep: $ep, input: $input}' >> "$LOG"
-        jq -c --arg k "$br:$path" --arg br "$br" --arg c "$content" --arg s "$new_sha" \
-          '.files[$k] = {sha: $s, content: $c} | .branches[$br] = $s' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
-        jq -c --arg br "$br" --arg s "$new_sha" \
-          '.prs |= with_entries(if .value.head.ref == $br and .value.state == "open" then .value.head.sha = $s else . end)' \
-          "$GCFG" > "$GCFG.new" && mv "$GCFG.new" "$GCFG"
-        jq -cn --arg p "$path" --arg s "$new_sha" '{content: {path: $p, sha: $s}, commit: {sha: $s}}'
-        exit 0 ;;
-      repos/o/r/actions/workflows/*/dispatches)
-        df=$(jq -r '.dispatch_fail // 0' "$GCFG")
-        if [ "$df" -gt 0 ]; then
-          jq -c '.dispatch_fail = (.dispatch_fail - 1)' "$GCFG" > "$GCFG.new" && mv "$GCFG.new" "$GCFG"
-          echo "gh: dispatch failed (HTTP 503)" >&2
-          exit 1
-        fi
-        jq -cn --arg method "$method" --arg ep "$ep" --arg input "$input" '{method: $method, ep: $ep, input: $input}' >> "$LOG"
-        printf '%s\n' "$input" >> "$SA/dispatches.jsonl"
-        exit 0 ;;
-    esac
-  fi
-fi
-
-exec "$STUB/gh.sa" "${orig_args[@]}"
-EOF
-  chmod +x "$STUB/gh"
-}
-
-ghc_cfg() { # <jq filter> [jq args...]
-  local f=$1; shift
-  jq -c "$@" "$f" "$STUB/ghc_cfg.json" > "$STUB/ghc_cfg.json.new" && mv "$STUB/ghc_cfg.json.new" "$STUB/ghc_cfg.json"
-}
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/githubchecks.sh"
 
 # Bugs caught: non-GitHub forge not refused before any write; list --json missing workflows, canStart, or checks from
 # default and landing branches.
@@ -255,7 +82,8 @@ t_ghcshowuse() {
   ! grep -qE '^-[^-]' <<<"$out" || fail "diff removed existing lines: $out"
   ! grep -qE '^[+-].*#' <<<"$out" || fail "diff modified a comment line: $out"
 
-  # Already complete file needs no change.
+  # Already complete file needs no change: it is shown whole, as the Board's Show the file prints it (bug: only a note).
+  [ "$(loop github-checks show card use ready.yml 2>/dev/null)" = "${wf_full%$'\n'}" ] || fail "a file that needs no change is not shown"
   out=$(loop github-checks show card use ready.yml 2>&1) || fail "show card use ready.yml failed: $out"
   grep -qF 'needs no change' <<<"$out" || fail "complete file should need no change: $out"
   ! grep -q '^--- ' <<<"$out" || fail "complete file should print no diff: $out"
@@ -413,11 +241,281 @@ t_ghcdeploymissingsecret() {
   wf_tok=$'name: Deploy\nrun-name: conveyor-deploy ${{ inputs.conveyor_run }}\non:\n  workflow_dispatch:\n    inputs:\n      conveyor_run:\n        required: false\n        type: string\njobs:\n  d:\n    runs-on: ubuntu-latest\n    steps:\n      - env:\n          T: ${{ secrets.GITHUB_TOKEN }}\n        run: echo ok\n'
   b64_tok=$(printf '%s' "$wf_tok" | base64 | tr -d '\n\r')
   sa_cfg '.files["main:.github/workflows/deploy.yml"] = {sha: "1111111111111111111111111111111111111111", content: $c}' --arg c "$b64_tok"
+  "$STUB/ghc_origin" || fail "could not put deploy.yml on origin"
   ghc_cfg '.secrets = []'
   out=$(CONVEYOR_GHCHECKS_WAIT_TRIES=1 CONVEYOR_GHCHECKS_POLL_SEC=0 loop github-checks setup deploy use deploy.yml 2>&1) \
     || fail "setup deploy use with GITHUB_TOKEN failed: $out"
   [ "$(jq -r .step "$ST/github-checks/deploy-setup.json")" = done ] \
     || fail "expected deploy setup done with GITHUB_TOKEN: $(cat "$ST/github-checks/deploy-setup.json")"
+}
+
+# Bugs caught: a job that sets the card check while its test run failed, also when someone else starts the same workflow on
+# the same commit just before the job does, or after it with the title of the job's run, and that run passes; Try again opening a second pull request in place of a new
+# test run; a second start beside a running job; a process that is gone shown as running for ever; an Undo of the setting
+# refused as no setting.
+t_ghcjobsetup() {
+  ghc_setup_stub
+  local out rc=0 wf=.github/workflows/conveyor-card-checks.yml fd job="$ST/github-checks/card-job.json"
+  export CONVEYOR_GHCHECKS_POLL_SEC=0
+  ghc_cfg '.run_ends = ["failure", "success"] | .rival = true | .copy = true'
+  sa_cfg '.jobs["201"] = [{id: 7, name: "test <img src=x>", conclusion: "failure", steps: [{name: "Run tests", conclusion: "failure"}]}]'
+  out=$(loop github-checks start setup card new --os linux 2>&1) || fail "start setup did not start: $out"
+  ghc_job_end card
+  out=$(loop github-checks state --json) || fail "state --json failed: $out"
+  jq -e '.deploy == null and (.card | .state == "failed" and .step == "test" and .adds == true and .url == "https://github.com/o/r/actions/runs/201"
+      and (.reason | contains("test <img src=x>, Run tests")))' <<<"$out" >/dev/null || fail "failed test run is not the job's reason: $out"
+  [ "$(loop control | jq -r .cardChecksWorkflow)" = null ] || fail "a failed test run set the card check"
+
+  # Try again: the same start goes on at the test run.
+  loop github-checks start setup card new --os linux >/dev/null || fail "second start refused"
+  ghc_job_end card
+  jq -e --arg w "$wf" '.state == "done" and .workflow == $w and .reason == ""' "$job" >/dev/null || fail "second start did not end done: $(cat "$job")"
+  [ "$(loop control | jq -r .cardChecksWorkflow)" = "$wf" ] || fail "a passed test run did not set the card check"
+  [ "$(jq -s '[.[] | select(.cmd == "pr create")] | length' "$STUB/sa/writes.jsonl")" = 1 ] && [ "$(wc -l < "$STUB/sa/dispatches.jsonl")" -eq 2 ] \
+    || fail "Try again did not go on at the test run: $(cat "$STUB/sa/writes.jsonl")"
+  CONVEYOR_UNDOES="[[\"card-checks\",[\"workflow\",\"$wf\"]]]" loop control card-checks workflow clear >/dev/null || fail "Undo of the card check refused"
+
+  # The lock is held: running, and no second job. The lock is free: the process is gone.
+  jq -c '.state = "running"' "$job" > "$job.new" && mv "$job.new" "$job"
+  exec {fd}>>"$ST/github-checks/card-job.lock"
+  flock "$fd"
+  out=$(loop github-checks start setup card new --os linux 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [[ $out == *'running already'* ]] || fail "a second job was not refused (rc=$rc): $out"
+  [ "$(loop github-checks state --json | jq -r .card.state)" = running ] || fail "a job that holds its lock is not running"
+  exec {fd}>&-
+  loop github-checks state --json | jq -e '.card.state == "failed" and .card.reason == "it stopped before it ended"' >/dev/null \
+    || fail "a job with no process is shown as running"
+  rc=0; CONVEYOR_CARD=c1 loop github-checks start write >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 2 ] && [ ! -e "$ST/github-checks/deploy-job.json" ] || fail "a card session could start a job"
+}
+
+# Bug caught: a workflow whose own run-name does not show conveyor_run is set by another run of the same commit that
+# passed, or never set, as its runs have no title to know them by.
+t_ghcjobrunid() {
+  ghc_setup_stub
+  local wf=$'name: Deploy\nrun-name: Deploy it\non:\n  workflow_dispatch:\n    inputs:\n      conveyor_run:\n        type: string\njobs:\n  d:\n    runs-on: x\n    steps:\n      - run: echo ok\n'
+  export CONVEYOR_GHCHECKS_POLL_SEC=0
+  sa_cfg '.files["main:.github/workflows/deploy.yml"] = {sha: "2222222222222222222222222222222222222222", content: $c}' --arg c "$(printf '%s' "$wf" | base64 | tr -d '\n\r')"
+  "$STUB/ghc_origin" || fail "could not put deploy.yml on origin"
+  ghc_cfg '.run_ends = ["cancelled", "success"] | .run_title = "Deploy it" | .rival = true'
+  loop github-checks start setup deploy use deploy.yml >/dev/null || fail "start refused"
+  ghc_job_end deploy
+  loop github-checks state --json | jq -e '.deploy.state == "failed" and .deploy.reason == "the test run of deploy.yml ended as cancelled"' >/dev/null \
+    || fail "the job took another run for its own: $(loop github-checks state --json)"
+  loop github-checks start setup deploy use deploy.yml >/dev/null || fail "second start refused"
+  ghc_job_end deploy
+  [ "$(loop control | jq -r .deployChecksWorkflow)" = .github/workflows/deploy.yml ] || fail "a passed run did not set the check: $(loop github-checks state --json)"
+}
+
+# Bug caught: the card check set while the workflow is on GitHub's main alone, so the next card, made from main here, has
+# a commit without the file. A card that landed here since the last push stays on main.
+t_ghcjobmain() {
+  ghc_setup_stub
+  local wf=.github/workflows/conveyor-card-checks.yml landed
+  export CONVEYOR_GHCHECKS_POLL_SEC=0
+  : > "$R/landed.txt" && git -C "$R" add landed.txt && git -C "$R" commit -qm landed || fail "could not commit"
+  landed=$(git -C "$R" rev-parse main)
+  # A file of the user's in the way: main here cannot take GitHub's.
+  mkdir -p "$R/.github/workflows" && echo mine > "$R/$wf"
+  loop github-checks start setup card new --os linux >/dev/null || fail "start refused"
+  ghc_job_end card
+  loop github-checks state --json | jq -e '.card.state == "failed" and .card.step == "merge" and (.card.reason | contains("main here could not be brought to it"))' >/dev/null \
+    || fail "main without the file did not stop the setup: $(loop github-checks state --json)"
+  [ ! -e "$STUB/sa/dispatches.jsonl" ] && [ "$(loop control | jq -r .cardChecksWorkflow)" = null ] && [ "$(cat "$R/$wf")" = mine ] \
+    || fail "the setup went on without the file on main here"
+  rm "$R/$wf"
+  loop github-checks start setup card new --os linux >/dev/null || fail "second start refused"
+  ghc_job_end card
+  [ "$(loop control | jq -r .cardChecksWorkflow)" = "$wf" ] || fail "Try again did not set the card check: $(loop github-checks state --json)"
+  git -C "$R" cat-file -e "main:$wf" && git -C "$R" merge-base --is-ancestor "$landed" main || fail "main here has not both the file and the landed card"
+  [ -z "$(git -C "$R" status --porcelain -- .github landed.txt)" ] || fail "the checkout is not at main: $(git -C "$R" status --porcelain)"
+  [ "$(jq -s '[.[] | select(.cmd == "pr create")] | length' "$STUB/sa/writes.jsonl")" = 1 ] || fail "Try again opened a second pull request"
+}
+
+# Bug caught: a test run that passed the time limit and succeeded later counts for Try again, which starts no new run.
+t_ghcjobtimeout() {
+  ghc_setup_stub
+  export CONVEYOR_GHCHECKS_POLL_SEC=0
+  tune '.tunables.testTimeout = 1'
+  ghc_cfg '.run_status = "in_progress"'
+  loop github-checks start setup card new --os linux >/dev/null || fail "start refused"
+  ghc_job_end card
+  loop github-checks state --json | jq -e '.card.state == "failed" and .card.step == "test" and (.card.reason | contains("did not end in 1 s (testTimeout); it was cancelled on GitHub (run 201)"))' >/dev/null \
+    || fail "the time limit did not stop the setup: $(loop github-checks state --json)"
+  # GitHub ended run 201 well after all; the run of Try again, 202, fails.
+  tune '.tunables.testTimeout = 60'
+  ghc_cfg '.run_status = "completed" | .run_ends = ["success", "cancelled"]'
+  loop github-checks start setup card new --os linux >/dev/null || fail "second start refused"
+  ghc_job_end card
+  [ "$(wc -l < "$STUB/sa/dispatches.jsonl")" -eq 2 ] && [ "$(loop control | jq -r .cardChecksWorkflow)" = null ] \
+    || fail "Try again took the late run for its own: $(loop github-checks state --json)"
+}
+
+# Bug caught: GitHub takes the start and shows its run only after the setup gave up, and Try again starts a second
+# deployment test beside it. What must stay true: no second start while GitHub can still run the first.
+t_ghcjobpending() {
+  ghc_setup_stub
+  local starts="$STUB/sa/dispatches.jsonl"
+  again() { # <poll seconds> <the reason of the failure>
+    CONVEYOR_GHCHECKS_POLL_SEC=$1 loop github-checks start setup card new --os linux >/dev/null || fail "start refused"
+    ghc_job_end card
+    loop github-checks state --json | jq -e --arg w "$2" '.card.state == "failed" and .card.step == "test" and (.card.reason | contains($w))' >/dev/null \
+      || fail "the reason is not \"$2\": $(loop github-checks state --json)"
+    [ "$(wc -l < "$starts")" -eq 1 ] || fail "a second test run started while the first was pending ($2)"
+  }
+  ghc_cfg '.run_hidden = true'
+  again 0 'does not show its test run yet'
+  tune '.tunables.testTimeout = 1'
+  again 1 'did not end in 1 s (testTimeout)'
+  tune '.tunables.testTimeout = 60'
+  again 0 'GitHub took its start but does not show it yet'
+  # Now GitHub shows the first run: it is cancelled, and a new one waits until it has ended.
+  ghc_cfg '.run_hidden = false | .run_status = "in_progress"'
+  again 0 'it was cancelled on GitHub (run 201), but it has not ended'
+  ghc_cfg '.run_status = "completed"'
+  loop github-checks start setup card new --os linux >/dev/null || fail "last start refused"
+  ghc_job_end card
+  [ "$(wc -l < "$starts")" -eq 2 ] && [ "$(loop control | jq -r .cardChecksWorkflow)" != null ] \
+    || fail "no new test run after the first ended: $(loop github-checks state --json)"
+  unset -f again
+}
+
+# The start after newer runs of the workflow pushed the ended run 201 off GitHub's first page makes a new test run.
+ghc_paged_out_start() {
+  ghc_cfg '.run_hidden = false | .run_status = "completed" | .paged_out = 201'
+  loop github-checks start setup card new --os linux >/dev/null || fail "last start refused"
+  ghc_job_end card
+  [ "$(wc -l < "$STUB/sa/dispatches.jsonl")" -eq 2 ] && [ "$(loop control | jq -r .cardChecksWorkflow)" != null ] \
+    || fail "the ended run 201 still holds Try again: $(loop github-checks state --json)"
+}
+
+# Bug caught: the job finds its run and does not keep GitHub's id, so after the time limit Try again cannot find the ended
+# run behind newer ones, and starts none for a day.
+t_ghcjobpaged() {
+  ghc_setup_stub
+  export CONVEYOR_GHCHECKS_POLL_SEC=0
+  tune '.tunables.testTimeout = 1'
+  ghc_cfg '.run_status = "in_progress"'
+  loop github-checks start setup card new --os linux >/dev/null || fail "start refused"
+  ghc_job_end card
+  loop github-checks state --json | jq -e '.card.reason | contains("did not end in 1 s (testTimeout)")' >/dev/null \
+    || fail "the time limit did not stop the setup: $(loop github-checks state --json)"
+  tune '.tunables.testTimeout = 60'
+  ghc_paged_out_start
+}
+
+# Bug caught: the same, where GitHub shows the run only after the time limit, so a Try again is the first to find it.
+t_ghcjobpagedlate() {
+  ghc_setup_stub
+  tune '.tunables.testTimeout = 1'
+  ghc_cfg '.run_hidden = true'
+  CONVEYOR_GHCHECKS_POLL_SEC=1 loop github-checks start setup card new --os linux >/dev/null || fail "start refused"
+  ghc_job_end card
+  export CONVEYOR_GHCHECKS_POLL_SEC=0
+  tune '.tunables.testTimeout = 60'
+  ghc_cfg '.run_hidden = false | .run_status = "in_progress"'
+  loop github-checks start setup card new --os linux >/dev/null || fail "second start refused"
+  ghc_job_end card
+  loop github-checks state --json | jq -e '.card.reason | contains("(run 201), but it has not ended")' >/dev/null \
+    || fail "Try again did not find run 201: $(loop github-checks state --json)"
+  ghc_paged_out_start
+}
+
+# Bug caught: the check is turned Off and set up again, and the passed run of the first setup turns it on with no new run.
+t_ghcjobfresh() {
+  ghc_setup_stub
+  export CONVEYOR_GHCHECKS_POLL_SEC=0
+  ghc_cfg '.run_ends = ["success", "cancelled"]'
+  loop github-checks start setup card new --os linux >/dev/null || fail "start refused"
+  ghc_job_end card
+  loop control card-checks workflow clear >/dev/null || fail "could not turn the card check off"
+  loop github-checks start setup card new --os linux >/dev/null || fail "second start refused"
+  ghc_job_end card
+  [ "$(wc -l < "$STUB/sa/dispatches.jsonl")" -eq 2 ] && [ "$(loop control | jq -r .cardChecksWorkflow)" = null ] \
+    || fail "a new setup took the run of the setup before it: $(loop github-checks state --json)"
+}
+
+# Bug caught: a test run that GitHub makes some time after the start, and that ends well after the time limit, turns the
+# check on with no failure shown, as the run itself (40 s) took less than the limit (60 s from the start).
+t_ghcjoblate() {
+  ghc_setup_stub
+  export CONVEYOR_GHCHECKS_POLL_SEC=0
+  tune '.tunables.testTimeout = 60'
+  ghc_cfg '.run_wait = 30 | .run_secs = 40'
+  loop github-checks start setup card new --os linux >/dev/null || fail "start refused"
+  ghc_job_end card
+  loop github-checks state --json | jq -e '.card.state == "failed" and .card.step == "test" and (.card.reason | contains("only after the time limit of a test run, 60 s (testTimeout)"))' >/dev/null \
+    || fail "a late success is not a failure: $(loop github-checks state --json)"
+  [ "$(loop control | jq -r .cardChecksWorkflow)" = null ] || fail "a late success turned the check on"
+  # A run that ends in the limit counts.
+  ghc_cfg '.run_secs = 10'
+  loop github-checks start setup card new --os linux >/dev/null || fail "second start refused"
+  ghc_job_end card
+  [ "$(wc -l < "$STUB/sa/dispatches.jsonl")" -eq 2 ] && [ "$(loop control | jq -r .cardChecksWorkflow)" != null ] \
+    || fail "Try again did not start a new run that counts: $(loop github-checks state --json)"
+}
+
+# Bug caught: GitHub stops answering while the test run goes, and the reason shown is the run's id of the read before.
+t_ghcjobreadfail() {
+  ghc_setup_stub
+  export CONVEYOR_GHCHECKS_POLL_SEC=0
+  ghc_cfg '.run_status = "in_progress" | .runs_down = true'
+  loop github-checks start setup card new --os linux >/dev/null || fail "start refused"
+  ghc_job_end card
+  loop github-checks state --json | jq -e '.card.state == "failed" and (.card.reason | contains("could not be read: gh: Bad Gateway (HTTP 502)"))' >/dev/null \
+    || fail "GitHub's error is not the reason: $(loop github-checks state --json)"
+}
+
+# Bug caught: the Board's reads of a project on another GitHub host ask github.com when no GH_HOST is set.
+t_ghchostreads() {
+  ghc_setup_stub
+  unset GH_HOST
+  tune '.tracker = {type: "github", host: "ghe.example.com"}'
+  git -C "$R" remote set-url origin https://ghe.example.com/o/r.git
+  ghc_cfg '.host = "ghe.example.com"'
+  sa_cfg '.files["main:.github/workflows/a.yml"] = {sha: "1111111111111111111111111111111111111111", content: $c}' \
+    --arg c "$(printf 'name: A\non:\n  push:\njobs: {}\n' | base64 | tr -d '\n\r')"
+  local out
+  out=$(loop github-checks list --json 2>&1) && jq -e '.workflows[0].name == "A"' <<<"$out" >/dev/null || fail "list asked another host: $out"
+  out=$(loop github-checks show card use a.yml 2>&1) && [[ $out == *'+run-name:'* ]] || fail "show asked another host: $out"
+}
+
+# Bugs caught: "no staging target" shown as a failed session, or its reason lost; folders without their / (a glob of them
+# matches no file); a missing key not named to the Board; a draft written again after the user opened it added in place of
+# the one they saw.
+t_ghcjobwrite() {
+  ghc_setup_stub
+  loop control model claude claude-opus-5-6 medium >/dev/null || fail "could not set builder seat"
+  # stub: the session's reply, as in t_ghcdeploywritevalidate
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+jq -cn '{type:"assistant",message:{content:[{type:"text",text:({status:"no_target",summary:"Only production.",secrets:[],workflow:""} | tojson)}]}}'
+jq -cn '{type:"result",is_error:false,result:"ok",usage:{input_tokens:1,output_tokens:1}}'
+EOF
+  chmod +x "$STUB/claude"
+  loop github-checks start write >/dev/null || fail "start write refused"
+  ghc_job_end deploy
+  loop github-checks state --json | jq -e '.draft == null and .deploy.state == "no_target" and .deploy.reason == "Only production."' >/dev/null \
+    || fail "no_target is not the job's end: $(cat "$ST/github-checks/deploy-job.json" "$ST/github-checks/deploy-job.log")"
+  jq -cn '{status:"ok",summary:"S.",secrets:["FLY"],workflow:"run-name: d ${{ inputs.conveyor_run }}\non:\n  workflow_dispatch:\n    inputs:\n      conveyor_run:\n        type: string\npermissions: {}\njobs:\n  d:\n    runs-on: x\n    steps:\n      - run: echo ${{ secrets.FLY }}\n"}' > "$ST/github-checks/deploy-draft.json"
+  [ "$(loop github-checks secrets deploy write --json)" = '{"missing":["FLY"],"url":"https://github.com/o/r/settings/secrets/actions/new"}' ] \
+    || fail "missing key not named: $(loop github-checks secrets deploy write --json 2>&1)"
+  local seen draft="$ST/github-checks/deploy-draft.json"
+  ghc_cfg '.secrets = ["FLY"]'
+  seen=$(loop github-checks state --json | jq -r .draft.hash)
+  jq -c '.workflow |= sub("echo "; "echo again ")' "$draft" > "$draft.new" && mv "$draft.new" "$draft"
+  loop github-checks start setup deploy write --draft "$seen" >/dev/null || fail "start of the draft refused"
+  ghc_job_end deploy
+  loop github-checks state --json | jq -e --arg h "$seen" '.deploy.state == "failed" and (.deploy.reason | contains("written again")) and .draft.hash != $h' >/dev/null \
+    || fail "another draft than the one seen was set up: $(loop github-checks state --json)"
+  [ ! -s "$STUB/sa/writes.jsonl" ] || fail "a draft that was not seen was sent to GitHub: $(cat "$STUB/sa/writes.jsonl")"
+  export CONVEYOR_GHCHECKS_POLL_SEC=0
+  loop github-checks start setup deploy write --draft "$(loop github-checks state --json | jq -r .draft.hash)" >/dev/null || fail "start of the new draft refused"
+  ghc_job_end deploy
+  jq -e 'select(.cmd == "pr create")' "$STUB/sa/writes.jsonl" >/dev/null || fail "the draft that was seen was not set up: $(loop github-checks state --json)"
+  mkdir -p "$R/app/a b" && : > "$R/app/a b/f" && git -C "$R" add -A && git -C "$R" commit -qm folders
+  loop github-checks paths --json | jq -e '.paths | index(["app/"]) and index(["app/a b/"]) and (map(select(test("app/a b/f"))) == [])' >/dev/null \
+    || fail "folders not listed: $(loop github-checks paths --json)"
 }
 
 # Bugs caught: control.pushChecks failing to override push.ci during release checks, empty pushChecks breaking push.ci,

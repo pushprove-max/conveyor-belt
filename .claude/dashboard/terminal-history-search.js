@@ -334,7 +334,8 @@
         await actions.activateSession(session.id);
         if (!state.unlocked || state.unloading) return;
         const started = copied ? 'Started fresh session and copied context prompt.' : 'Started fresh session.';
-        actions.showNotice(session.trustFault ? `${started} ${session.trustFault}` : started, session.id, Boolean(session.trustFault));
+        const fault = window.DASH_TERM_STATE.startFault(session);
+        actions.showNotice(fault ? `${started} ${fault}` : started, session.id, Boolean(fault));
       } catch (err) {
         if (!finishBusy(item.ref, seq)) return;
         error = err && err.message ? err.message : 'Could not start fresh session.';

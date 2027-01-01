@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // One set of filters and tabs for single-project and read-only code audits.
-window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, auditLabel }) => {
+window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, auditLabel, countLabel }) => {
   const { h } = inst.deps;
   let pager;
   function page(rows) {
@@ -20,7 +20,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   function controls(projects) {
     const showUnjudged = Boolean(inst.cfg.showUnjudgedCount);
     const tiles = h('div', `vfy-kpis cols-${showUnjudged ? 4 : 3}`), tabs = h('div', 'vfy-tabs');
-    const combined = { hidden: {} };
+    const combined = { hidden: {}, projects };
     for (const [key, label, title, status, tone, sub] of [
       ['open', 'Open', 'Open Verified', '', '', inst.cfg.lede],
       ['filed', 'Filed & Landed', 'Filed & Verified', 'Tracked', 'ok', 'Re-checked automatically after landing'],
@@ -60,10 +60,31 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     return { tiles, tabs, combined };
   }
 
-  function filters(data) {
-    const bar = h('div', 'sh-chips sh-ssot-filters');
-    bar.dataset.key = 'filters';
-    bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', `Filter ${inst.cfg.name} findings by condition`);
+  // The resource and signal chips of a scanner with cfg.resources and cfg.signals. Each signal narrows the list.
+  function facetChips(data, bar) {
+    const { prefix, resources, signals } = inst.cfg, { ui } = inst;
+    const label = (key, match) => countLabel((data.projects || [data]).map((d) => inst.countOf(d, key, match))
+      .reduce((sum, c) => ({ n: sum.n + c.n, hidden: sum.hidden + c.hidden }), { n: 0, hidden: 0 }));
+    const add = (text, key, count, on, click) => {
+      const b = h('button', 'sh-chip', `${text} `);
+      b.type = 'button'; b.dataset.focus = `${prefix}-${key}`; b.dataset.key = key;
+      b.setAttribute('aria-pressed', String(on));
+      b.append(h('span', 'sh-chip-n', count));
+      b.addEventListener('click', () => { click(); redrawNow(inst); });
+      bar.append(b);
+      return b;
+    };
+    add('All', 'cond:all', auditLabel(data, 'open'), ui.cond === 'all' && !ui.signals.size, () => { ui.cond = 'all'; ui.signals.clear(); }).dataset.cond = 'all';
+    resources.forEach((r) => {
+      add(r.label, `cond:${r.label}`, label(r.label, (f) => f.resource === r.label), ui.cond === r.label, () => { ui.cond = r.label; }).dataset.cond = r.label;
+    });
+    signals.forEach((s) => {
+      add(s.label, `signal:${s.key}`, label(s.key, (f) => s.match(f, inst)), ui.signals.has(s.key),
+        () => { if (!ui.signals.delete(s.key)) ui.signals.add(s.key); }).dataset.signal = s.key;
+    });
+  }
+
+  function conditionChips(data, bar) {
     const by = new Map();
     for (const f of data.open) {
       by.set(f.condition, (by.get(f.condition) || 0) + 1);
@@ -87,9 +108,16 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       disBtn.addEventListener('click', () => { inst.ui.showDisputed = !inst.ui.showDisputed; redrawNow(inst); });
       bar.append(disBtn);
     }
+  }
+
+  function filters(data) {
+    const bar = h('div', 'sh-chips sh-ssot-filters'), facets = Boolean(inst.cfg.resources);
+    bar.dataset.key = 'filters';
+    bar.setAttribute('role', 'group'); bar.setAttribute('aria-label', `Filter ${inst.cfg.name} findings by ${facets ? 'resource or signal' : 'condition'}`);
+    (facets ? facetChips : conditionChips)(data, bar);
     const search = h('input', 'sh-search'), reset = h('button', 'btn btn-quiet', 'Reset');
     search.type = 'search';
-    search.placeholder = 'Filter findings (/)';
+    search.placeholder = inst.cfg.searchHint || 'Filter findings (/)';
     search.setAttribute('aria-label', search.placeholder);
     search.dataset.focus = `${inst.cfg.prefix}-search`;
     search.value = inst.ui.query;

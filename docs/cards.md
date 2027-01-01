@@ -352,13 +352,20 @@ network. It loads no file that the mockup names: when the mockup has a `<script 
 With `--inert`, no script of either page runs. When the mockup has a script or an event attribute, the output ends with
 `note: the mockup's scripts did not run; a control they draw is not in the mockup's list: compare it with the mockup's source`.
 
-To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. The snapshot can also have
+To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. Also name the view in the
+page's address, or open it with `--page-click`. For example, `'index.html?tab=selfheals&view=audits&audit=perf'` opens
+Performance. Without `audit=`, Code Audits opens its first audit. A Board link that opens a view with no `?tab=`, such
+as a link to a saved plan's step, also works. When neither the address nor a click names the view, the command stops
+with exit 2. For Live Floor, use `?tab=overview`. The snapshot can also have
 an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query. For an
 `api/...` path, its value is the JSON that the page gets for that path. For example, `{"api/plans": [<a plan>]}` shows
 the Plan page (`index.html?tab=plan`) with one plan. The one other key is `plan/mockup`, whose mockup source is served
 as plain text (`text/plain`). Its value maps each mockup version's sha256 to its source text, as
 `{"<sha256>": "<text>"}`. The page gets only the raw source (`source=1`) for each version it reads, and nothing for a
-cleaned page read. When `api/plans` has one mockup version, `plan/mockup` can hold that text alone as a string. The page gets nothing for any other path. `--inert` runs no script of the page,
+cleaned page read. When `api/plans` has one mockup version, `plan/mockup` can hold that text alone as a string. The page gets nothing for any other path.
+When the mockup draws the page in several states, one after another, make the file a JSON array with one snapshot for each
+state, in the same order. The command draws the page once for each snapshot, and compares all of them with the mockup
+together. `--inert` runs no script of the page,
 so it takes no `--data`. When you give both, the command names the same command with no `--inert`.
 
 Some views open only on a click, such as a tab on the Plan page or a sub-view of the Board. To compare such a view, add

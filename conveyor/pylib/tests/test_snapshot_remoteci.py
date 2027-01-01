@@ -107,6 +107,19 @@ class RemoteCi(unittest.TestCase):
         self.assertNotIn("repair", healthin.normalize_remote_ci(base))
         self.assertEqual(healthin.normalize_remote_ci({**base, "repair": rep})["repair"], rep)
         self.assertNotIn("repair", healthin.normalize_remote_ci({**base, "repair": {"enabled": "yes", "checks": {}}}))
+        # Bug caught: the Board could not say "Fix 1 of 2", or said "of" a count that is no count.
+        self.assertEqual(healthin.normalize_remote_ci({**base, "repair": {**rep, "maxFixes": 2}})["repair"]["maxFixes"], 2)
+        self.assertNotIn("maxFixes", healthin.normalize_remote_ci({**base, "repair": {**rep, "maxFixes": "2"}})["repair"])
+        # Bug caught: a card pushed twice counted twice, and a push no card line names said 0 cards.
+        lines = [{"card": "c1", "step": "pushed", "head": base["sha"]}, {"card": "c1", "step": "pushed", "head": base["sha"]},
+                 {"card": "c2", "step": "pushed", "head": base["sha"]}, {"card": "c3", "step": "pushed", "head": "b" * 40}]
+        self.assertEqual(remoteci_mod.withcards(base, lines)["cards"], 2)
+        self.assertNotIn("cards", remoteci_mod.withcards(base, lines[3:]))
+        # Bug caught: a failed check with a pending one before it in the list gave the link of the pending one's run.
+        runs = {name: [{"id": i, "name": name, "app": {"slug": "ci", "id": 1}, "html_url": f"https://github.com/o/r/runs/{i}", **how}] for i, name, how in (
+            (1, "smoke", {"status": "in_progress", "conclusion": None}), (2, "build", {"status": "completed", "conclusion": "failure"}))}
+        got = importlib.import_module("pylib.forge.ci_eval").evaluate_ci_results("a" * 40, ["smoke", "build"], runs, [])
+        self.assertEqual((got["state"], got["url"]), ("red", "https://github.com/o/r/runs/2"))
         with tempfile.TemporaryDirectory() as d:
             fake_f = mock.Mock(st=d)
             fake_f.get.return_value = ["Gate"]

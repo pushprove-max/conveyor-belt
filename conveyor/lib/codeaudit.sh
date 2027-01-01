@@ -806,7 +806,7 @@ ca_store() { # <the record> <proposals json> <coverage json> [advance watermark:
                 filedIssue: null, filedIssues: [], landedSha: null, landedAt: null,
                 verifiedSha: null, verifiedAt: null, verifyReason: null})
             elif .findings[$i].status == "Open" and .findings[$i].scanId != $id then
-              .findings[$i] |= (del(.corroboration) + $base)
+              .findings[$i] |= (del(.corroboration, .measured) + $base)
             elif .findings[$i].status == "Open" and .findings[$i].scanId == $id and ($n | has("corroboration")) then
               .findings[$i].corroboration = $n.corroboration
             else . end)' <<<"$cur"); then
