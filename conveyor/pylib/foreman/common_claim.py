@@ -2,8 +2,8 @@
 """The functions the claim of the Foreman's role uses, ported from conveyor/foreman/lib.sh (and marks.sh) by the same
 names: the launcher file (launcher), the wait for the session's start (await_start), the list of former Foremen
 (forget, told), the claim itself (claim, claim_, claude_rec) and the session marks the shim reads (markfile, markindex,
-markdrop). launcher and await_start (lib.sh) and the marks (marks.sh) keep a bash twin, which says why, for the bash
-files that call them (commands/auto.sh, waiter.sh); the rest are here alone. The globals are common.py's (common.init).
+markdrop). Bash still has launcher and await_start in lib.sh for commands/auto.sh and markfile and markindex in
+marks.sh for waiter.sh. Only Python has markdrop. The globals are common.py's (common.init).
 former: one line per session that lost the role: "<id>" after a takeover or "<id> off" after off, then
 "<id> warned" when eligible to reclaim on a prompt, otherwise "<id> told". Only a claim removes the line."""
 import fcntl
