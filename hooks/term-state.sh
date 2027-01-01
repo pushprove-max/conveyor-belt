@@ -327,6 +327,9 @@ normalize_prompt_json() {
       (if .kind == "permission" then "perm" elif .kind == "pick" then "pick" else "ask" end) + "-";
     def clean_id:
       if type == "string" and test("^[A-Za-z0-9._:-]{1,128}$") then . else "" end;
+    (.cli == "claude" and .kind == "question") as $claude_question |
+    def cut_description($max):
+      if length > $max then .[:$max - 1] + "…" else . end;
     def clean_choice($idx; $keep_nl):
       if type == "string" then
         (clean_text(200)) as $l |
@@ -337,7 +340,9 @@ normalize_prompt_json() {
         else {
           id: (if (.id | type) == "string" and (.id | test("^[A-Za-z0-9._:-]{1,64}$")) then .id else ($idx | tostring) end),
           label: $l,
-          description: ((.description // "") | if $keep_nl then clean_multiline(200) else clean_text(200) end)
+          description: ((.description // "") |
+            if $claude_question then clean_multiline(infinite) | cut_description(600)
+            elif $keep_nl then clean_multiline(200) else clean_text(200) end)
         } end
       else empty end;
     def clean_choices($keep_nl):
@@ -392,6 +397,15 @@ normalize_prompt_json() {
     # The escaped transcript path goes in that command too and has no fixed length.
     (14000 - ($transcript | utf8bytelength)) as $budget |
     def has_room: size <= $budget;
+    def cut_descriptions($max):
+      (.choices[], .questions[]?.choices[]) |= (.description |= cut_description($max));
+    # Find the largest common cap that fits. Shorter descriptions stay whole.
+    def fit_descriptions($lo; $hi):
+      if $hi - $lo <= 1 then cut_descriptions($lo)
+      else ((($lo + $hi) / 2) | floor) as $mid |
+        if (cut_descriptions($mid) | has_room) then fit_descriptions($mid; $hi)
+        else fit_descriptions($lo; $mid) end
+      end;
     def cut_bodies($max):
       .body |= cut_bytes($max) | if has_multi then .questions |= map(cut_question(cut_bytes($max))) else . end;
     # The longest bodies give way first: the highest limit, to 64 bytes, that leaves room, and never below 800.
@@ -403,11 +417,12 @@ normalize_prompt_json() {
     # With several questions, .body is a copy of the first one and the card does not show it, so it gives way before them.
     (if has_multi and (has_room | not) then .body |= cut_bytes(800) else . end) |
     (if has_room then . else cut_bodies(body_limit(800; 16384)) end) |
+    (if $claude_question and (has_room | not) then fit_descriptions(3; 600) else . end) |
     def cut_200: if $keep_nl then cut_chars(200) else .[:200] end;
     (if has_room then .
     else
-      .choices |= map(.description = "") |
-      (if has_multi then .questions |= map(.choices |= map(.description = "")) else . end) |
+      (if $claude_question then .
+       else (.choices[], .questions[]?.choices[]) |= (.description = "") end) |
       if has_room then .
       else
         .body |= cut_200 |

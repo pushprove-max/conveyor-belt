@@ -745,8 +745,14 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   its own, **Next** stays off until the question has an answer, and all chosen answers stay when you move back, when
   the page redraws, or when you switch tabs while the same prompt stays open. Nothing goes to the terminal until
   **Submit answer**. Chat waits for each new question and for the confirmation page if the CLI has one.
-  If the page does not appear, Chat stops and keeps your answers on the card with the error. Codex takes one answer
-  at a time. Chat waits for the question to have focus before it sends an answer. If it stops partway through,
+  If the page does not appear, Chat stops and keeps your answers on the card with the error.
+  For Claude, Chat waits up to four seconds for each step. If Chat stops, press **Submit answer** again.
+  Chat continues from the open question and skips answers that Claude has marked with a check.
+  If Chat cannot tell which question is open, it sends nothing. Select **Answer in Terminal** to finish.
+  Claude option descriptions show up to 600 characters. If the questions and options are too long to send
+  together, Chat shortens the longest descriptions first. A shortened description ends with `…`.
+  Codex takes one answer at a time. Chat waits for the question to have focus before it sends an answer.
+  If it stops partway through,
   the card tells you which answers Codex received. Select **Answer in Terminal** to finish. Question text and option
   descriptions show line breaks, Markdown, and clickable `http(s):` links that open in the page panel or a new tab by
   the same link rules; opening a link in an option description does not select the option. A numbered list keeps the

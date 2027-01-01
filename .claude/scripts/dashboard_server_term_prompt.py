@@ -160,7 +160,7 @@ def prompt_asks(prompt, question):
     return prompt['body'] == text
 
 
-def _normalize_choices(raw_choices, *, keep_newlines):
+def _normalize_choices(raw_choices, *, keep_newlines, claude_question):
     if not isinstance(raw_choices, list):
         return None
     choices = []
@@ -169,14 +169,17 @@ def _normalize_choices(raw_choices, *, keep_newlines):
             return None
         cid = item.get('id')
         label = _sanitize_agent_text(item.get('label', ''), max_bytes=200)
-        desc = _sanitize_agent_text(item.get('description', ''), max_bytes=200, keep_newlines=keep_newlines)
+        desc = _sanitize_agent_text(item.get('description', ''), max_bytes=None if claude_question else 200,
+                                    keep_newlines=keep_newlines)
+        if claude_question and len(desc) > 600:
+            desc = desc[:599] + '…'
         if not (isinstance(cid, str) and TERM_CHAT_CHOICE_ID_RE.fullmatch(cid)) or not label:
             return None
         choices.append({'id': cid, 'label': label, 'description': desc})
     return choices
 
 
-def _normalize_questions(raw_questions):
+def _normalize_questions(raw_questions, claude_question):
     if not isinstance(raw_questions, list) or not (2 <= len(raw_questions) <= TERM_CHAT_PROMPT_QUESTIONS_MAX):
         return None
     out = []
@@ -187,7 +190,7 @@ def _normalize_questions(raw_questions):
         allow_other = q.get('allowOther', False)
         if type(multi) is not bool or type(allow_other) is not bool:
             return None
-        choices = _normalize_choices(q.get('choices', []), keep_newlines=True)
+        choices = _normalize_choices(q.get('choices', []), keep_newlines=True, claude_question=claude_question)
         body = _question_body(q)
         if choices is None or body is None:
             return None
@@ -231,14 +234,15 @@ def normalize_prompt(raw):
     if type(multi) is not bool or type(allow_other) is not bool:
         return None
     keep_newlines = kind != 'permission'
-    choices = _normalize_choices(obj.get('choices', []), keep_newlines=keep_newlines)
+    claude_question = cli == 'claude' and kind == 'question'
+    choices = _normalize_choices(obj.get('choices', []), keep_newlines=keep_newlines, claude_question=claude_question)
     if choices is None:
         return None
     questions = None
     if 'questions' in obj:
         if kind != 'question':
             return None
-        questions = _normalize_questions(obj['questions'])
+        questions = _normalize_questions(obj['questions'], claude_question)
         if questions is None:
             return None
     title = _sanitize_agent_text(obj.get('title', ''), max_bytes=120)
@@ -554,8 +558,78 @@ def _question_screen_matcher(q):
     return target, (lambda screen, t=target: t in _collapse_ws(screen))
 
 
-def _submit_answers_screen_match(screen):
-    return 'Submit answers' in _collapse_ws(screen)
+def claude_question_page(questions, screen):
+    """A checked prefix identifies the next tab even when the options hide the body."""
+    total = len(questions)
+    headers = [_collapse_ws(q['header']) for q in questions]
+    page = None
+    if all(headers):
+        pattern = r'\bAsk ' + ' '.join(re.escape(h) + r'(?: ?(✔))?' for h in headers) + r' Submit\b'
+        for line in screen.splitlines():
+            match = re.search(pattern, _collapse_ws(line))
+            if not match:
+                continue
+            if page is not None:
+                return None
+            checked = list(map(bool, match.groups()))
+            page = sum(checked)
+            if checked != [i < page for i in range(total)]:
+                return None
+            screen = screen.partition(line)[2]
+    title = re.split(r'(?m)^[^\w\n]*1\.\s+', screen, maxsplit=1)[0]
+    bodies = [i for i, q in enumerate(questions) if (match := _question_screen_matcher(q)[1]) and match(title)]
+    if re.search(r'(?m)^[^\w\n]*1\.\s+Submit answers\s*$', screen):
+        return total if page == total or (page is None and not bodies) else None
+    if page == total:
+        return None
+    if page is not None:
+        return page if not bodies or page in bodies else None
+    return bodies[0] if len(bodies) == 1 else None
+
+
+def claude_editing(screen):
+    return 'enter to submit' in _collapse_ws(screen).lower()
+
+
+def _claude_answer_steps(questions, idx, idxs, text):
+    q = questions[idx]
+    label = _question_screen_matcher(q)[0]
+    specs = [('lit', str(i)) for i in sorted(idxs)]
+
+    def on_question(screen):
+        return claude_question_page(questions, screen) == idx
+
+    def choosing(screen):
+        return on_question(screen) and not claude_editing(screen)
+
+    if not text:
+        if q['multiSelect']:
+            specs.append(('named', 'Right'))
+        return [(specs, (label, choosing))]
+
+    row = str(len(q['choices']) + 1)
+    specs.append(('lit', row))
+
+    def row_text(screen):
+        lines = re.findall(r'(?m)^[^\w\n]*' + row + r'\.[ \t]*(.*)$', screen)
+        return _collapse_ws(lines[0]) if len(lines) == 1 else None
+
+    def ready(screen):
+        return (on_question(screen) and claude_editing(screen)
+                and row_text(screen) in ('', 'Type something.', 'Type something…', 'Type something...'))
+
+    def filled(screen):
+        return on_question(screen) and row_text(screen) == _collapse_ws(text)
+
+    steps = [
+        (specs, (label, lambda s: choosing(s) and row_text(s) != _collapse_ws(text))),
+        ([('lit', text)], ('enter to submit', ready)),
+        ([('named', 'Enter')], ('your answer', filled)),
+    ]
+    if q['multiSelect']:
+        # The first Enter saves the text. Claude redraws the choices before Enter confirms them.
+        steps.append(([('named', 'Enter')], (label, choosing)))
+    return steps
 
 
 def _question_page(cli, q, idx, total):
@@ -707,19 +781,9 @@ def _plan_multi_question_steps(prompt, action, answers):
             steps.extend(_answer_steps(cli, q, specs, text, idx, len(questions)))
             continue
         idxs = _validate_question_answer(q, selected, text)
-        n = len(q['choices'])
-        if not q['multiSelect']:
-            specs = [('lit', str(n + 1)), ('lit', text), ('named', 'Enter')] if text else [('lit', str(idxs[0]))]
-        else:
-            specs = [('lit', str(i)) for i in sorted(idxs)]
-            if text:
-                specs.extend([('lit', str(n + 1)), ('lit', text), ('named', 'Enter'), ('named', 'Enter')])
-            else:
-                specs.append(('named', 'Right'))
-        expect = None if idx == 0 else _question_screen_matcher(q)
-        steps.append((specs, expect))
+        steps.extend(_claude_answer_steps(questions, idx, idxs, text))
     if cli == 'claude':
-        steps.append(([('lit', '1')], ('Submit answers', _submit_answers_screen_match)))
+        steps.append(([('lit', '1')], ('Submit answers', lambda s: claude_question_page(questions, s) == len(questions))))
     return steps
 
 

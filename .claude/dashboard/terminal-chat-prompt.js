@@ -61,7 +61,7 @@
 
   const PROMPT_QUESTIONS_MAX = 4;
 
-  function normalizeChoices(rawChoices, keepNewlines) {
+  function normalizeChoices(rawChoices, keepNewlines, descriptionLimit) {
     const choices = [];
     if (!Array.isArray(rawChoices)) return choices;
     for (const item of rawChoices.slice(0, 12)) {
@@ -72,7 +72,7 @@
       choices.push({
         id: item.id,
         label,
-        description: keepNewlines ? sanitizePromptMultiline(item.description, 200) : sanitizePromptText(item.description, 200),
+        description: keepNewlines ? sanitizePromptMultiline(item.description, descriptionLimit) : sanitizePromptText(item.description, 200),
       });
     }
     return choices;
@@ -88,7 +88,8 @@
       : '';
     if (!cli) return null;
     const keepNewlines = raw.kind !== 'permission';
-    const choices = normalizeChoices(raw.choices, keepNewlines);
+    const descriptionLimit = cli === 'claude' && raw.kind === 'question' ? 600 : 200;
+    const choices = normalizeChoices(raw.choices, keepNewlines, descriptionLimit);
     let questions = null;
     if (Object.prototype.hasOwnProperty.call(raw, 'questions')) {
       if (raw.kind !== 'question' || !Array.isArray(raw.questions)
@@ -101,7 +102,7 @@
         questions.push({
           header: sanitizePromptText(q.header, 120),
           ...sanitizeQuestionBody(q),
-          choices: normalizeChoices(q.choices, true),
+          choices: normalizeChoices(q.choices, true, descriptionLimit),
           multiSelect: q.multiSelect === true,
           allowOther: q.allowOther === true,
         });

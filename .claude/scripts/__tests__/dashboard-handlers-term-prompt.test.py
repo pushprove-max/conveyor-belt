@@ -585,15 +585,16 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
         self.assertEqual([s[0] for s in steps], [
             [('lit', '2')],
             [('lit', '1'), ('lit', '2'), ('named', 'Right')],
-            [('lit', '3'), ('lit', 'urgent'), ('named', 'Enter')],
-            [('lit', '1'), ('lit', '3'), ('lit', 'v2'), ('named', 'Enter'), ('named', 'Enter')],
+            [('lit', '3')], [('lit', 'urgent')], [('named', 'Enter')],
+            [('lit', '1'), ('lit', '3')], [('lit', 'v2')], [('named', 'Enter')], [('named', 'Enter')],
             [('lit', '1')],
         ])
-        self.assertIsNone(steps[0][1])
-        self.assertEqual(steps[4][1][0], 'Submit answers')
+        self.assertFalse(steps[0][1][1]('Pick colors?'))
+        self.assertEqual(steps[-1][1][0], 'Submit answers')
 
         # 3-question HTTP round trip: refusal before any key, screen mismatch stops cleanly, success consumes.
-        mq3 = dict(mq, id='claude:tu-m3:12345678', rev=1, questions=mq['questions'][:3])
+        mq3 = dict(mq, id='claude:tu-m3:12345678', rev=1, questions=[
+            dict(q, body=q['body'] + '\n' + 'More detail. ' * 20) for q in mq['questions'][:3]])
 
         # Other CLIs must keep every choice and open the write-in field before sending text.
         answers = [{'choices': ['2']}, {'choices': ['1', '2']}, {'text': 'hi'}]
@@ -615,15 +616,20 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
             return f'{line1}\nwaiting\tquestion\t100\t100\tclaude\t{prompt_obj["rev"]}\t{p_json}\n'
 
         keys_sent = []
+        reads_at_send = []
+        reads = 0
         cleared = []
         screens = iter([])
 
         def fake_tmux(*args, stdin=None):
+            nonlocal reads
             if args[0] == 'display-message':
                 return _ok_tmux(pane_pair(mq3))
             if args[0] == 'capture-pane':
+                reads += 1
                 return _ok_tmux(next(screens))
             if args[0] == 'send-keys':
+                reads_at_send.append(reads)
                 keys_sent.append(args)
                 return _ok_tmux('')
             if args[0] == 'show-option':
@@ -634,8 +640,9 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
             return _ok_tmux('')
 
         with mock.patch.object(ds, 'term_tmux_run', side_effect=fake_tmux), \
-                mock.patch.object(io_mod, 'TERM_CHAT_PASTE_WAIT_MAX', 0.05), \
-                mock.patch.object(io_mod, 'TERM_CHAT_PASTE_POLL_INTERVAL', 0.01):
+                mock.patch.object(io_mod, 'time', wraps=io_mod.time) as clock:
+            # One virtual second per poll, including a delayed page and a lost Enter.
+            clock.monotonic.side_effect = iter(range(200))
             # Missing question / bad option / mixed top-level choices -> 400 and zero keys sent.
             for bad in (
                 {'paneId': '%7', 'promptId': mq3['id'], 'rev': 1, 'action': 'submit',
@@ -664,7 +671,7 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
             self.assertEqual(keys_sent, [])
 
             # Screen mismatch before Q2 -> stops after step 0, does not consume, returns 409.
-            screens = iter(['Which scope?\n1. UI\n2. API'] + ['Wrong screen'] * 20)
+            screens = iter(['Which scope?\n1. UI\n2. API'] + ['Wrong screen'] * 3)
             r_mm = dh.post('/api/terms/ct-mq-mm/chat/reply', {
                 'paneId': '%7', 'promptId': mq3['id'], 'rev': 1, 'action': 'submit',
                 'answers': [{'choices': ['1']}, {'choices': ['2']}, {'text': 'hi'}],
@@ -674,27 +681,65 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
             self.assertFalse(io_mod.is_prompt_consumed('ct-mq-mm', '%7', mq3['id'], 1))
             self.assertEqual(cleared, [])
 
-            # Full happy path across all 3 screens + Submit answers page.
+            # The first answer arrived late. Retrying on the second tab must leave it alone.
             keys_sent.clear()
+            retry = {'paneId': '%7', 'promptId': mq3['id'], 'rev': 1, 'action': 'submit',
+                     'answers': [{'choices': ['1']}, {'choices': ['2']}, {'text': 'hi'}]}
+            screens = iter(['Which scope?\nPick colors?'])
+            self.assertEqual(dh.post('/api/terms/ct-mq-mm/chat/reply', retry, jar).status, 409)
+            self.assertEqual(keys_sent, [])
+            second = 'Ask before you Submit.\nAsk Scope ✔   Colors   Extra   Submit\n1. Red\n2. Blue'
+            third = 'Ask Scope ✔   Colors ✔   Extra   Submit\n1. No\n2. Yes'
+            submit = 'Review answers\n1. Submit answers\n2. Cancel'
+
+            def editor(page, value=''):
+                return page + '\n❯ 3. ' + value + '\nenter to submit'
+
+            screens = iter([second, third, editor(third), editor(third, 'hi'), submit])
+            resumed = dh.post('/api/terms/ct-mq-mm/chat/reply', retry, jar)
+            self.assertEqual(resumed.status, 200, resumed.text)
+            self.assertEqual([args[-1] for args in keys_sent], ['2', 'Right', '3', 'hi', 'Enter', '1'])
+            self.assertEqual(len(cleared), 1)
+            cleared.clear()
+            keys_sent.clear()
+            screens = iter([third, third, third, third])
+            stopped = dh.post('/api/terms/ct-mq/chat/reply', retry, jar)
+            self.assertEqual(stopped.status, 409)
+            self.assertIn('Claude has your answers 1 and 2. Press Submit answer', stopped.text)
+            self.assertEqual([args[-1] for args in keys_sent], ['3'])
+            self.assertEqual(cleared, [])
+
+            # On a low pane only the tabs fit above the options. A capture must separate each
+            # write, or Claude treats the number, answer and Enter as one paste.
+            keys_sent.clear()
+            reads_at_send.clear()
+            reads = 0
+            first = 'Ask Scope   Colors   Extra   Submit\n1. UI\n2. API'
+
             screens = iter([
-                'Which scope?\n1. UI\n2. API',
-                'Pick colors?\n1. Red\n2. Blue',
-                'Any extra note?\n1. No\n2. Yes',
-                'Review answers\n1. Submit answers\n2. Cancel',
+                first, editor(first), editor(first, 'one'),
+                editor(first, 'one'), second, editor(second), editor(second, 'two'),
+                second + '\n❯ 3. [✔] two',
+                third, editor(third), editor(third, 'three'),
+                *([editor(third, 'three')] * 4), submit,
             ])
-            r_ok = dh.post('/api/terms/ct-mq/chat/reply', {
+            r_ok = dh.post('/api/terms/ct-mq-long/chat/reply', {
                 'paneId': '%7', 'promptId': mq3['id'], 'rev': 1, 'action': 'submit',
-                'answers': [{'choices': ['1']}, {'choices': ['1', '2']}, {'text': 'hi'}],
+                'answers': [{'text': 'one'}, {'text': 'two'}, {'text': 'three'}],
             }, jar)
-            self.assertEqual(r_ok.status, 200)
-            self.assertEqual(r_ok.json()['keys'], ['1', '1', '2', 'Right', '3', 'hi', 'Enter', '1'])
+            self.assertEqual(r_ok.status, 200, r_ok.text)
+            self.assertEqual(r_ok.json()['keys'], [
+                '3', 'one', 'Enter', '3', 'two', 'Enter', 'Enter', '3', 'three', 'Enter', 'Enter', '1'])
+            self.assertEqual(reads_at_send, [1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 15, 16])
             self.assertEqual(len(cleared), 1)
 
         # Remote SSH multi-question verifies screens and passes consume only on the final SSH send.
         rem_screens = iter([
-            'Which scope?\n1. UI',
+            'Ask before you Submit.\nWhich scope?\n1. UI',
             'Pick colors?\n1. Red',
             'Any extra note?\n1. No',
+            editor('Any extra note?\n1. No'),
+            editor('Any extra note?\n1. No', 'ok'),
             '1. Submit answers\n2. Cancel',
         ])
         send_cmds = []
@@ -724,10 +769,10 @@ class TerminalPromptLifecycleTests(unittest.TestCase):
                 answers=[{'choices': ['1']}, {'choices': ['2']}, {'text': 'ok'}], pane_id='%3',
             )
         self.assertEqual(r_rem['consumed'], True)
-        self.assertEqual(len(send_cmds), 4)
-        for cmd in send_cmds[:3]:
+        self.assertEqual(len(send_cmds), 6)
+        for cmd in send_cmds[:-1]:
             self.assertNotIn('set-option -p -u -t %3 @conveyor_agent_prompt', cmd)
-        self.assertIn('set-option -p -u -t %3 @conveyor_agent_prompt', send_cmds[3])
+        self.assertIn('set-option -p -u -t %3 @conveyor_agent_prompt', send_cmds[-1])
 
 
 if __name__ == '__main__':

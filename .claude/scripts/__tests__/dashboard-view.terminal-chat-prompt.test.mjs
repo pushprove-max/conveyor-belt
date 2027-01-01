@@ -934,7 +934,10 @@ test('a long question from the real hook shows its whole text and list numbers, 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-'));
   let page;
   try {
-    let prompt = promptThroughHook(dir, 'tu-1', `Which do I stop?\n\n3. Third\n4. Fourth\n\n${'word '.repeat(300)}lastword`);
+    const longOptions = ['One', 'Two', 'Three', 'Four'].map((label, i) => ({ label, description: 'é'.repeat(i ? 601 : 400) }));
+    let prompt = promptThroughHook(dir, 'tu-1', [{
+      question: `Which do I stop?\n\n3. Third\n4. Fourth\n\n${'word '.repeat(300)}lastword`, options: longOptions,
+    }]);
     const { router } = makeRouter({ sessions: [sessionRow({ id: 'ct-l' })], getPrompt: () => prompt });
     page = await bootTerminalPage({
       width: 390,
@@ -953,6 +956,9 @@ test('a long question from the real hook shows its whole text and list numbers, 
       await settle();
     };
     assert.ok(body().endsWith('lastword'), body().slice(-60));
+    const rows = dock.querySelectorAll('.chat-prompt-opt-desc');
+    assert.ok(rows[0].textContent.includes('é'.repeat(400)), 'a 400-character option was cut');
+    assert.ok(rows[1].textContent.includes('é'.repeat(599) + '…'), 'a cut option lost its ending');
     assert.equal(dock.querySelector('.chat-prompt-body ol').start, 3);
     assert.equal(dock.querySelectorAll('.chat-prompt-opt').length, 4);
 

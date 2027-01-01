@@ -649,7 +649,7 @@ jq -e '.id == "claude:tu-m5" and .choices == [] and (has("questions") | not) and
 
 # Bugs caught: the size check must reserve the 9-byte ":<8-hex>" multi-question id suffix, and its limit must be 14000, not
 # 16384: tmux refuses the longer command (the stub does too), so the whole prompt was lost. 13991 bytes before the hash
-# stay as they are, at 14000; 13996 and 16375 bytes lose the descriptions and no question.
+# stay as they are, at 14000; 13996 and 16375 bytes shorten descriptions and lose no question.
 make_sized_ask() {
   python3 -S - "$1" "$2" <<'PY'
 import json, sys
@@ -728,19 +728,20 @@ assert 0 < n <= 14000, f"expected 1 to 14000, got {n}"
 p = normalize_prompt(raw)
 assert p is not None and len(p["questions"]) == 4, p
 assert p["id"].startswith("claude:tu-s2:") and len(p["id"]) == len("claude:tu-s2:") + 8, p["id"]
-assert all(not c["description"] for q in p["questions"] for c in q["choices"]), "descriptions should be stripped to fit"
+descriptions = [c["description"] for q in p["questions"] for c in q["choices"]]
+assert any(d.endswith("…") and len(d) > 1 for d in descriptions), "oversize prompt lost the descriptions"
 PY
 done
-# Bug caught (#4828): a long question was cut at 800 with no mark. Now only the longest bodies give way, before any
-# description, with a line that says so, and the prompt leaves tmux room for the other options of its command.
+# Bug caught (#4828): a long question was cut at 800 with no mark. The longest bodies give way with a notice,
+# short descriptions stay whole, and the prompt leaves tmux room for the other options of its command.
 reset_opts
 run_ts claude SessionStart <<<'{"session_id":"p-long"}'
 jq -nc '{session_id: "p-long", tool_use_id: "tu-l", tool_name: "AskUserQuestion", tool_input: {questions:
-  [("a" * 7000), ("b" * 8000), ("c" * 900)] | map({header: "H", question: ., options: [{label: "L", description: "why"}]})}}' |
+  [("a" * 7000), ("b" * 8000), ("c" * 900)] | map({header: "H", question: ., options: [{label: "L", description: "Keep existing rule"}]})}}' |
   run_ts claude PreToolUse
 pl=$(opt_get @conveyor_agent_prompt)
 jq -e '(tojson | utf8bytelength) <= 14000 and (.questions | length) == 3
-  and all(.questions[]; .choices[0].description == "why")
+  and all(.questions[]; .choices[0].description == "Keep existing rule")
   and all(.questions[0, 1]; (.body | length) > 5000 and (.body | endswith("…\nThe rest is in Term.")))
   and .questions[2].body == "c" * 900' <<<"$pl" >/dev/null || fail "long questions were cut wrong: ${pl:0:300}"
 # Bug caught (#4828): the server took any text with the cut's ending for the start of a longer question. Only the hook's

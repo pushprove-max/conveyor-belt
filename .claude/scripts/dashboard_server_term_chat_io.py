@@ -33,6 +33,8 @@ from dashboard_server_term_prompt import (
     TERM_PANE_ID_RE,
     PromptReplyError,
     _parse_reply_body,
+    claude_editing,
+    claude_question_page,
     codex_question_prompt,
     needs_prompt_screen,
     parse_prompt_meta,
@@ -540,11 +542,19 @@ def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), t
             raise refuse(str(exc), exc.status, exc.reason) from None
         key_labels = []
         codex = active['cli'] == 'codex' and active['kind'] == 'question'
+        claude = active['cli'] == 'claude' and action == 'submit' and bool(active.get('questions'))
         baseline = None
         if len(steps) > 1 or steps[0][1]:
             baseline = capture_fn(target_pane) if capture_fn else None
             if baseline is None:
                 raise refuse('Could not read the terminal before sending answers.', 409, 'screen-mismatch')
+        if claude:
+            questions = active['questions']
+            start = next((i for i, (_, (_, match)) in enumerate(steps) if match(baseline)), None)
+            if start is None:
+                raise refuse('Chat cannot tell where to continue. Answer in Terminal.', 409, 'screen-mismatch')
+            steps = steps[start:]
+            received = claude_question_page(questions, baseline)
 
         def send(specs, last):
             if send_step_fn is not None:
@@ -552,6 +562,12 @@ def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), t
             else:
                 send_keys_fn(target_pane, specs)
             key_labels.extend(v for _, v in specs)
+
+        def wait_for_step(match):
+            return _wait_for_screen_change(
+                capture_fn, target_pane, baseline, threading.Event(), match_fn=match,
+                timeout=4 if claude else TERM_CHAT_PASTE_WAIT_MAX,
+            )[1]
 
         sent = 0
         try:
@@ -562,23 +578,36 @@ def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), t
                     if idx or not match(current):
                         if codex and not idx and codex_needs_focus(baseline):
                             send([('named', 'S-Left')], False)
-                        _, current = _wait_for_screen_change(
-                            capture_fn, target_pane, baseline, threading.Event(), match_fn=match,
-                        )
+                        current = wait_for_step(match)
+                        if (claude and current == baseline and steps[idx - 1][0] == [('named', 'Enter')]
+                                and claude_editing(baseline)):
+                            # A timeout returns the old baseline. Check the live row before retrying Enter.
+                            current = capture_fn(target_pane)
+                            if current and claude_editing(current) and steps[idx - 1][1][1](current):
+                                send([('named', 'Enter')], False)
+                                baseline = current
+                                current = wait_for_step(match)
                     if not current or (idx and current == baseline) or not match(current):
                         raise refuse(f'Expected "{label}" did not appear. Stopped sending keys. Answer in Terminal.',
                                      409, 'screen-mismatch')
                     baseline = current
+                    if claude:
+                        received = claude_question_page(questions, current)
                 send(specs, idx + 1 == len(steps))
                 if codex and specs[-1] == ('named', 'Enter'):
                     sent += 1
         except _auth.Refused as exc:
-            if not codex or not sent:
+            if not ((claude and received) or (codex and sent)):
                 raise
-            numbers = ', '.join(str(i + 1) for i in range(sent))
-            noun = 'answer' if sent == 1 else 'answers'
-            message = f'Codex already received {noun} {numbers}. {exc}'
-            state.partial_codex = {key: message}
+            if claude:
+                numbers = [str(i + 1) for i in range(received)]
+                label = 'answer 1' if received == 1 else 'answers ' + ', '.join(numbers[:-1]) + ' and ' + numbers[-1]
+                message = f'Claude has your {label}. Press Submit answer to send the rest. {exc}'
+            else:
+                numbers = ', '.join(str(i + 1) for i in range(sent))
+                noun = 'answer' if sent == 1 else 'answers'
+                message = f'Codex already received {noun} {numbers}. {exc}'
+                state.partial_codex = {key: message}
             import dashboard_server_term as _term
             raise refuse(message, exc.code, _term._term_refusal_reason(exc)) from exc
         _mark_prompt_consumed(state, target_pane, prompt_id, rev)
