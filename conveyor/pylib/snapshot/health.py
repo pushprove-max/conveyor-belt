@@ -110,9 +110,7 @@ def reviewretried(n, ls):
     """reviewretried($n; $l) (jq/reviewretried.jq): the blocked line review-retry last gave back of issue n."""
     land = jqmax(x.get("time") for x in ls if x.get("issue") == n and x.get("step") in ("landed", "pushed"))
     r = [x for x in ls if x.get("issue") == n and x.get("step") == "blocked" and isinstance(x.get("retriedAt"), str)
-         and x["retriedAt"] > land]
-    own = jqmax(x["retriedAt"] for x in r if x.get("retriedBy") == "owner")
-    r = [x for x in r if x["retriedAt"] > own and x.get("retriedBy") == "review-retry"]
+         and x["retriedAt"] > land and x.get("retriedBy") == "review-retry"]
     return max(reversed(r), key=lambda x: x["retriedAt"]) if r else None
 
 

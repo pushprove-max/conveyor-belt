@@ -123,18 +123,12 @@ class Procedures(Base):
             choice.return_value = ([], text)
             self.assertEqual(json.loads(picker.answer(self.turn, call))["pick"]["answer"], text)
 
-    def test_serial(self):
-        """Prep must keep the selected order even when the project runs in parallel."""
-        def ask(repo, main, *args, **kwargs):
-            if args == ("control",):
-                return 0, '{"suiteMode":"parallel"}'
-            return 0, "6\n"
-
-        self.ask.side_effect = ask
+    def test_approve_prep(self):
+        """Approval must leave the mode and machine to the project's release rules."""
+        self.ask.return_value = (0, "started")
         self.choose("release-run", ["prep", "1.2.3"])
-        self.assertEqual(len(self.options), 2)
-        self.assertIn("6 at once", self.options[1]["label"])
-        self.assertEqual(self.ask.call_args.args[2:], ("release-run", "prep", "1.2.3", "--serial"))
+        self.assertEqual([o["label"] for o in self.options], ["Approve", "Decline"])
+        self.assertEqual(self.ask.call_args.args[2:], ("release-run", "prep", "1.2.3"))
         self.assertIsNone(self.ask.call_args.kwargs["limit"])
 
     def test_changed_pack(self):
@@ -150,11 +144,11 @@ class Procedures(Base):
         self.choose("pack-commit", [], 1)
         self.assertEqual(self.ask.call_args.args[2:], ("setup", "pack-commit", "no"))
 
-    def test_parallel(self):
-        """The recommended label and missing count must still select the parallel flag."""
-        self.ask.side_effect = [(1, ""), (0, '{"suiteMode":"parallel"}'), (0, "started")]
-        self.choose("release-run", ["1.2.3"], 1)
-        self.assertEqual(self.ask.call_args.args[2:], ("release-run", "1.2.3", "--parallel"))
+    def test_decline_release(self):
+        """The second option must decline the release, not start a parallel run."""
+        with self.assertRaisesRegex(step.Pause, "Select Approve"):
+            self.choose("release-run", ["1.2.3"], 1)
+        self.ask.assert_not_called()
 
     def test_branch(self):
         """A branch order alone does not consent to a lint change, and waits with no ask limit."""

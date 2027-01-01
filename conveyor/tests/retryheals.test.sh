@@ -94,10 +94,10 @@ t_retryopen() {
 }
 
 # Self-heals entries hace9997fce65 and hccdfa6769594. Bug it catches: the Board's Approve of a card waiting for the
-# owner's yes ran `retry` as the owner's own (retriedBy owner), which resets the review-retry count, so review-retry gave
-# the issue back a second time. Here review-retry gave #7 back once; the approval's retry (CONVEYOR_RETRYYES, as the
+# owner's yes ran `retry` as the owner's own (retriedBy owner), which used to reset the review-retry count.
+# Here review-retry gave #7 back once; the approval's retry (CONVEYOR_RETRYYES, as the
 # Board's Approve and Decline and the decision's "Approve and retry" run it) gives back the card waiting for the yes;
-# a later card blocked by its review is then refused to review-retry, as no owner's retry came after.
+# a later card blocked by its review is then refused to review-retry, as no landing came after.
 t_retryyesnoreset() {
   setup "[$(issue 7 2026-01-01)]"; local out o rv='the fix for [P1] a.txt did not hold after 3 rounds'
   fx_in 'packget owner.name o && printf %s "$o"'; o=$(<"$T/$CASE/run.out")
@@ -108,8 +108,8 @@ t_retryyesnoreset() {
     || fail "the approval's retry of card c20261101T000300-main-7 failed: $out"
   rhblocked c20261101T000500-main-7 2026-11-01T00:06:00Z "$rv" >> "$ST/cards.jsonl"
   out=$(CONVEYOR_REVIEWRETRY=c20261101T000500-main-7 loop retry 7 2>&1); local rc=$?
-  [ "$rc" = 1 ] && [[ $out == *"review-retry already gave issue #7 back once"* ]] \
-    || fail "review-retry (exit $rc) gave #7 back a second time after the approval's retry, which reset its count: $out $(cat "$ST/retried.jsonl")"
+  [ "$rc" = 1 ] && [[ $out == *"review-retry already gave issue #7 back once"*"The work has not landed since that retry."* ]] \
+    || fail "review-retry (exit $rc) did not refuse a second retry of #7 for lack of a landing: $out $(cat "$ST/retried.jsonl")"
 }
 
 # Bugs it catches: with review-retry on, an act that named no card, or a card still blocked, was logged before the retry,

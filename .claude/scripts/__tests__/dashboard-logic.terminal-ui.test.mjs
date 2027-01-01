@@ -979,6 +979,8 @@ test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and vali
     copyOnSelect: 'true',
     macOptionIsMeta: 1,
     splitRatio: 99,
+    desktopTabs: 'phone',
+    tabletTabs: 'unknown',
     splitOrientation: 'diagonal',
     mobileSizing: 'giant',
   }), {
@@ -991,6 +993,8 @@ test('pasteShortcutAction handles Shift+Insert and CT_TERM_PREFS clamps and vali
     copyOnSelect: false,
     macOptionIsMeta: false,
     splitRatio: 80,
+    desktopTabs: 'rows',
+    tabletTabs: 'phone',
     splitOrientation: 'horizontal',
     mobileSizing: 'auto',
     viewMode: 'terminal',

@@ -173,7 +173,11 @@ afterreview() {
     priv=$(privown "$wt")
   fi
   [ -z "$stop" ] || [ "$res" = GO ] || last0=$(findings "$wt.review" | harmonly "$wt" | jq -rs 'map(select(.level == "P0")) | first // empty | .line[:300]')
-  if [ -n "$stop" ] && [ "$res" != GO ] && [ -z "$hard$priv" ] &&
+  # Carried reviews can put a rebuilt retry at the limit before its first fix.
+  # Give a returning serious finding the same fix as a new one for two rounds.
+  if [ -n "$hard" ] && [ -n "$atmax" ] && [ -z "$priv$port" ] && [ "${retryfixes:-2}" -lt 2 ]; then
+    p1=$hard
+  elif [ -n "$stop" ] && [ "$res" != GO ] && [ -z "$hard$priv" ] &&
     { [ "$mode" != land ] || [ -z "${rland:-}${tland:-}" ]; } &&
     { [ -n "$atmax$port" ] || [ -z "${lintfixed:-}" ]; }; then
     p1=${last0:-$(findings "$wt.review" | harmonly "$wt" | jq -rs --arg port "$port" 'map(select($port != "" or .level == "P1")) | first // empty | .line[:300]')}

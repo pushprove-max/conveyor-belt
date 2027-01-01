@@ -33,6 +33,8 @@ from dashboard_server_term_chat_claude import (
 from dashboard_server_term_chat_codex import (
     _codex_context_from_history,
     _normalize_codex,
+    codex_question_visible,
+    open_codex_question,
 )
 from dashboard_server_term_chat_media import (
     TERM_CHAT_MEDIA_MAX_BYTES,
@@ -526,7 +528,20 @@ def _codex_foreman_running(path, allowed_roots, session_id, seen):
     return sig, running
 
 
-def _foreman_running(foreman_dir, allowed_roots, meta, session_id, cur):
+def _read_codex_question(path, roots, sid, envelope):
+    fd, st = open_validated_regular(path, roots)
+    try:
+        _check_codex_session_meta(fd, sid)
+        def read_before(end, count):
+            return _read_jsonl_lines_before(fd, end, count, TERM_CHAT_MAX_LINE_BYTES, strip_oversized_image_data)
+        call = open_codex_question(read_before, _scan_jsonl_complete_eof(fd, st.st_size))
+        if call:
+            envelope['codexQuestion'] = call
+    finally:
+        os.close(fd)
+
+
+def _foreman_running(foreman_dir, allowed_roots, meta, session_id, cur, envelope):
     """Return what the next cursor must carry, and the running model and effort. `cur` is the page's own cursor."""
     cli = meta['foremanCli'] if meta.get('foremanCli') in TERM_CHAT_CLIS else meta.get('cli')
     if cli not in ('codex', 'opencode'):
@@ -547,6 +562,8 @@ def _foreman_running(foreman_dir, allowed_roots, meta, session_id, cur):
                 live['other'] = others
         if path is None:
             return live, {}
+        if meta.get('questionVisible'):
+            _read_codex_question(path, allowed_roots, Path(path).stem[-36:], envelope)
         live['run'], running = _codex_foreman_running(path, allowed_roots, session_id, seen)
         return live, running
     if native is None:
@@ -804,6 +821,8 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
             cursor, tail, before, **jp_kw, context_fn=_cl_ctx, bg_fallbacks=cl_state['fallbacks'],
         )
     if source == 'codex':
+        if meta.get('questionVisible'):
+            _read_codex_question(tpath, roots, agent_sid, envelope)
         cx_state = {'exec_ids': set(), 'last_exec': None, 'waits': {}, 'bg': {}, 'stopped': set(), 'inc': False, 'fallbacks': []}
         def _cx_ctx(read_before, end_off, records):
             cx_state['inc'] = True
@@ -864,7 +883,7 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
         raise ValueError('transcript path is outside allowed roots')
     roots = list(foreman_roots)
     return _read_foreman_page(fdir, roots, envelope, cursor, tail, before, max_bytes=max_bytes,
-                              running_fn=lambda seen: _foreman_running(fdir, roots, meta, session_id, seen))
+                              running_fn=lambda seen: _foreman_running(fdir, roots, meta, session_id, seen, envelope))
 
 
 def read_chat_media_from_meta(meta, ref, *, claude_roots=None, codex_root=None, opencode_root=None,
@@ -932,6 +951,7 @@ def _remote_main():
         else:
             print(json.dumps({'error': 'not-found', 'message': 'terminal session not found'}))
         return 0
+    meta['questionVisible'] = len(sys.argv) > 3 and codex_question_visible(json.loads(sys.argv[3])['screen'])
     max_media = opts.get('maxMediaBytes')
     if opts.get('action') == 'media':
         try:

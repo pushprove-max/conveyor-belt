@@ -12,6 +12,7 @@ const STATUS_SRC = readFileSync(new URL('../../dashboard/parts/ct-term-status.js
 const SRC = ['ct-term-links.js', 'ct-term-prefs.js', 'ct-term-webgl.js', 'ct-term-queue.js', 'ct-term.js'].map((file) =>
   readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8')).join('\n');
 const TERMINAL_UI_SRC = readFileSync(new URL('../../dashboard/terminal-ui.js', import.meta.url), 'utf8');
+const TERMINAL_PANES_SRC = readFileSync(new URL('../../dashboard/terminal-panes.js', import.meta.url), 'utf8');
 const TERMINAL_FIND_SRC = readFileSync(new URL('../../dashboard/terminal-find.js', import.meta.url), 'utf8');
 const TERMINAL_PASTE_SRC = readFileSync(new URL('../../dashboard/terminal-paste.js', import.meta.url), 'utf8');
 const TERMINAL_TOUCHSELECT_SRC = readFileSync(new URL('../../dashboard/terminal-touchselect.js', import.meta.url), 'utf8');
@@ -3589,7 +3590,7 @@ test('getRecentContext joins soft-wrapped rows and caps output to requested row 
 });
 
 // Bug it catches (#4502): applyPrefs failed to update cursor, contrast, option-as-meta, fontSize, palette,
-// copyOnSelect, or live LigaturesAddon toggle.
+// copyOnSelect, or live LigaturesAddon toggle. The default font lacks joined signs.
 test('applyPrefs updates mounted adapter options and toggles LigaturesAddon live', async () => {
   const env = makeEnv();
   try {
@@ -3600,8 +3601,26 @@ test('applyPrefs updates mounted adapter options and toggles LigaturesAddon live
       activate() {}
       dispose() { ligDisposed += 1; }
     }
-    const adapter = env.makeAdapter({ LigaturesAddon: FakeLigaturesAddon });
-    await adapter.mount(env.host);
+    const loads = [];
+    const notices = [];
+    let fits = 0;
+    env.doc.fonts = new Set();
+    env.window.FontFace = class {
+      constructor(family, source, { weight }) {
+        Object.assign(this, { family, source, weight });
+      }
+      load() {
+        return new Promise((resolve, reject) => loads.push({ face: this, finish: () => resolve(this), reject }));
+      }
+    };
+    const adapter = env.makeAdapter({
+      LigaturesAddon: FakeLigaturesAddon,
+      onFontChange: () => { fits += 1; },
+      onNotice: (text) => notices.push(text),
+    });
+    const mount = { terminalOptions: { fontFamily: 'Menlo, monospace' } };
+    await adapter.mount(env.host, mount);
+    assert.equal(loads.length, 0);
     const term = env.terms[0];
     adapter.applyPrefs({
       palette: 'light',
@@ -3624,9 +3643,46 @@ test('applyPrefs updates mounted adapter options and toggles LigaturesAddon live
     assert.equal(ligCount, 1);
     assert.equal(ligDisposed, 0);
 
+    loads[0].finish();
+    loads[1].reject(new Error('offline'));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(term.options.fontFamily, 'Menlo, monospace');
+    assert.match(notices[0], /Fira Code.*offline/);
     adapter.applyPrefs({ ligatures: false });
     assert.equal(ligDisposed, 1);
+    adapter.applyPrefs({ ligatures: true });
+    // Switch tabs during the shared download. Only still-open, unlocked panes may take the result.
+    adapter.setVisible(false);
+    setFakeLocalStorage(env.window, () => ({ getItem: () => JSON.stringify({ ligatures: true }) }));
+    let unlocked = true;
+    const other = env.makeAdapter({ isCurrent: () => unlocked });
+    await other.mount(env.doc.createElement('div'), mount);
+    const closed = env.makeAdapter();
+    await closed.mount(env.doc.createElement('div'), mount);
+    closed.dispose();
+    unlocked = false;
+    loads[2].finish();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(term.options.fontFamily, 'Menlo, monospace', 'wait for bold too');
+    loads[3].finish();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(term.options.fontFamily, '"Fira Code", Menlo, monospace');
+    assert.equal(env.terms[1].options.fontFamily, 'Menlo, monospace', 'ignore late load after lock');
+    assert.equal(env.terms[2].options.fontFamily, 'Menlo, monospace', 'ignore late load after close');
+    other.dispose();
+    assert.equal(fits, 1);
+    assert.deepEqual([...env.doc.fonts].map((face) => face.weight), ['400', '700']);
+    adapter.applyPrefs({ ligatures: false });
+    assert.equal(term.options.fontFamily, 'Menlo, monospace');
+    assert.equal(fits, 2);
     adapter.dispose();
+
+    const reopened = env.makeAdapter({ LigaturesAddon: FakeLigaturesAddon });
+    await reopened.mount(env.host, mount);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(env.terms.at(-1).options.fontFamily, '"Fira Code", Menlo, monospace');
+    assert.equal(loads.length, 4, 'reuse the loaded faces');
+    reopened.dispose();
   } finally {
     env.cleanup();
   }
@@ -3997,7 +4053,7 @@ test('a sent message ends with a turn that the page first sees as idle, not with
 // Bug it catches (#4551): right-button mousedown/mouseup reached vendored xterm.js while mouse reporting
 // was on, sending SGR button-2 bytes to tmux and opening tmux's own menu alongside the page menu.
 test('real vendored xterm.js with terminal-context sends zero bytes on right-click and keeps left, middle, wheel, and selection', async () => {
-  const env = makeRealXtermEnv({ scripts: [TERMINAL_CONTEXT_SRC] });
+  const env = makeRealXtermEnv({ scripts: [TERMINAL_UI_SRC, TERMINAL_PANES_SRC, TERMINAL_CONTEXT_SRC, TERMINAL_PASTE_SRC] });
   const { window, doc, host } = env;
   try {
     const paneHost = doc.createElement('div');
@@ -4016,30 +4072,44 @@ test('real vendored xterm.js with terminal-context sends zero bytes on right-cli
     menu.appendChild(item);
     doc.body.append(paneHost, menu);
 
-    window.DASH_TERM_UI = {
-      isChatTarget: (t) => Boolean(t && t.closest && t.closest('.pane-chat')),
-      isEntryConnected: () => true,
-      activeEntryOf: (st) => st.tabs.get(st.activeId),
-    };
     let realTerm = null;
-    class CapturingTerminal extends window.Terminal {
+    window.Terminal = class extends window.Terminal {
       constructor(opts) { super(opts); realTerm = this; }
-    }
-    const adapter = window.CT_TERM.createTermAdapter({
-      win: window, doc, Terminal: CapturingTerminal,
+    };
+    const copies = [];
+    const notices = [];
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText: async (text) => { copies.push(text); } }, configurable: true,
     });
-    await adapter.mount(host, { cols: 40, rows: 10 });
     const inputs = [];
-    adapter.onUserInput((d) => inputs.push(d));
-
+    window.DASH_TERM_WS = {
+      initEntryPassive: () => true,
+      sendWsJson: (_, msg) => inputs.push(msg.data),
+    };
+    const entry = { id: 's-m1', canvas: host, cols: 40, rows: 10, disposed: false, status: 'exited' };
     const state = {
       unlocked: true,
       openModal: null,
       activeId: 's-m1',
       splitIds: null,
       sessions: [{ id: 's-m1', attachCommand: 'tmux attach -t s-m1' }],
-      tabs: new Map([['s-m1', { id: 's-m1', adapter, disposed: false }]]),
+      tabs: new Map([[entry.id, entry]]),
     };
+    const panes = window.DASH_TERM_PANES.createTermPanes({
+      state,
+      actions: {
+        getWsCtx: () => ({}),
+        getTermChrome: () => ({ mountOptions: () => ({}), bindProgramStatus() {}, syncAdapterTheme() {} }),
+        getTermUi: () => ({
+          desiredInputMode: () => 'normal', applyCtrlModifier: (data) => data,
+          isKeyboardOpen: () => false, handleTextareaBlur() {},
+        }),
+        setEntryError: (_, message) => assert.fail(message),
+        showNotice: (text) => notices.push(text),
+      },
+    });
+    assert.equal(await panes.ensureMounted(entry), true);
+    const { adapter } = entry;
     const ctxMenu = window.DASH_TERM_CONTEXT.createTermContextMenu({
       els: Object.assign({ paneHost }, window.DASH_TERM_CONTEXT.collectContextEls((id) => doc.getElementById(id))),
       state,
@@ -4121,8 +4191,57 @@ test('real vendored xterm.js with terminal-context sends zero bytes on right-cli
     screen.dispatchEvent(new window.WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 20, clientY: 20, deltaY: -120 }));
     assert.ok(inputs.some((s) => s.startsWith(`${ESC}[<64;`) && s.endsWith('M')), `expected wheel SGR report, got ${JSON.stringify(inputs)}`);
 
+    // In any-event mode a plain drag used to send mouse bytes and never copy.
+    await writeSeq(`\r\nselect this${ESC}[?1003h`);
+    const drag = () => {
+      mouse('mousedown', 0, { clientX: 4, clientY: 36 });
+      mouse('mousemove', 0, { clientX: 36, clientY: 36 });
+      mouse('mousemove', 0, { clientX: 84, clientY: 36 });
+      assert.deepEqual(copies, [], 'do not copy before release');
+      mouse('mouseup', 0, { clientX: 84, clientY: 36 });
+    };
+    inputs.length = 0;
+    drag();
+    assert.deepEqual(inputs, ['0;1;3M', '32;5;3M', '32;11;3M', '0;11;3m'].map((s) => `${ESC}[<${s}`));
+    assert.deepEqual(copies, []);
+    adapter.applyPrefs({ copyOnSelect: true });
+    inputs.length = 0;
+    drag();
+    assert.deepEqual(inputs, [], 'no part of the drag reaches the program');
+    assert.deepEqual(copies, ['select this']);
+    mouse('mousedown', 0);
+    mouse('mousemove', 0, { clientX: 21 });
+    assert.deepEqual(inputs, [], 'hold the press within one cell');
+    mouse('mouseup', 0);
+    assert.deepEqual(inputs, [`${ESC}[<0;3;2M`, `${ESC}[<0;3;2m`]);
+    assert.deepEqual(copies, ['select this']);
+    copies.length = 0;
+    // Only the same active, open tab may show a late clipboard failure, even after its PTY exits.
+    async function refuseCopy(change, reason) {
+      let refuse;
+      window.navigator.clipboard.writeText = () => new Promise((_, reject) => { refuse = reject; });
+      drag();
+      change();
+      refuse(new Error('Clipboard access denied'));
+      await new Promise((resolve) => setImmediate(resolve));
+      if (reason) assert.deepEqual(notices, [], reason);
+    }
+    await refuseCopy(() => { state.activeId = 's-m2'; }, 'switched tabs');
+    state.activeId = entry.id;
+    await refuseCopy(() => { state.unlocked = false; }, 'locked');
+    state.unlocked = true;
+    await refuseCopy(() => { state.unloading = true; }, 'unloading');
+    state.unloading = false;
+    await refuseCopy(() => { entry.disposed = true; }, 'closed');
+    entry.disposed = false;
+    await refuseCopy(() => { state.tabs.set(entry.id, { ...entry }); }, 'replaced tab');
+    state.tabs.set(entry.id, entry);
+    await refuseCopy(() => {});
+    assert.deepEqual(notices, [window.DASH_TERM_PASTE.COPY_FAIL_NOTICE], 'clipboard failure remains visible after exit');
+    adapter.applyPrefs({ copyOnSelect: false });
+
     // With mouse reporting off, text selection still works.
-    await writeSeq(`${ESC}[?1000l${ESC}[?1006l`);
+    await writeSeq(`${ESC}[?1003l${ESC}[?1000l${ESC}[?1006l`);
     assert.equal(realTerm._core.coreMouseService.areMouseEventsActive, false);
     adapter.selectAll();
     assert.ok(adapter.getSelection().includes('hello world'));

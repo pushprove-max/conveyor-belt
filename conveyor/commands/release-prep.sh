@@ -694,7 +694,9 @@ releaseprep() { # <version>
   else
     echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
   fi
-  last=$(lasttag); out=$(relscan "$sha" "$last") && relrec --slurpfile w <(printf '%s' "$out") "$RELREV"' .patternWarnings = ($w[0] + {rev: rev(.patternWarnings.rev?)})' && relscansaid "$out" # the diff scan since the tag (lib/relscan.sh): it never fails the run; on jq's input, not as an argument, whose size the system limits
+  last=$(lasttag)
+  relprepprivacy "$sha" "$last" || return 1
+  out=$(relscan "$sha" "$last") && relrec --slurpfile w <(printf '%s' "$out") "$RELREV"' .patternWarnings = ($w[0] + {rev: rev(.patternWarnings.rev?)})' && relscansaid "$out" # the diff scan since the tag (lib/relscan.sh): it never fails the run; on jq's input, not as an argument, whose size the system limits
   d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop (with rules.docsweeps on) or `heals docs` files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
   out=$(relstyle "$sha") || { echo "conveyor: release-prep: $out, so no draft is written and the suite is not run" >&2; return 1; } # release.notesStyle (lib/relstyle.sh): refused before the draft and the suite
   d=$(relnotesfile "$v") # the notes release writes into its commit: kept when saved; none drafted for a head that holds them (committed by hand), which must keep to the style
@@ -803,13 +805,11 @@ release() { # <version>
     elif ! git merge-base --is-ancestor "$f" "$at"; then why+=("--allow-commit $a: ${f:0:12} is not on ${at#refs/remotes/}, so its hits are not passed over")
     else allow+=("$f"); fi
   done
-  terms=$(termsfile); pmode=$(privmode) # the privacy check runs only when the repository is public on GitHub (privmode()): nothing of a private one is public, so its notes, tracked files and commits are not checked
-  if [ "$pmode" = public ] && [ -z "$terms" ] && termsnamed; then why+=("the host file's terms file cannot be read, so the privacy check cannot be made")
-  # The notes, which the GitHub release publishes: notes saved in the state folder are no tracked file, so they are checked here; committed notes are with the tracked files.
-  elif [ "$pmode" = public ] && [ -n "$nt" ] && [ -n "$saved" ] && ! out=$(printf '%s\n' "$nt" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1); then
-    why+=("the privacy check finds something in the release notes, $src, which the GitHub release publishes: $(head -n 5 <<<"$out" | paste -sd ';' -)")
-  fi
-  if [ "$pmode" = public ] && ! { [ -z "$terms" ] && termsnamed; }; then
+  if relprivacyenabled; then
+    # Saved notes are outside the tracked files. The GitHub release publishes them too.
+    if [ -n "$nt" ] && [ -n "$saved" ] && ! out=$(printf '%s\n' "$nt" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1); then
+      relprivacyhits "the privacy check finds something in the release notes, $src, which the GitHub release publishes" "$out"
+    fi
     relprivacy "$sha" "$last" "$terms"
   fi
   if ! pl=$(git ls-tree --name-only "$sha" -- "$P" "$M"); then why+=("the files of ${sha:0:12} could not be listed, so it is not known whether it is a Claude Code plugin")
@@ -833,7 +833,7 @@ release() { # <version>
   [ -z "$RELSKIP" ] || skipat=$(clock) || why+=("release-run skip: the time of the release could not be read")
   if [ -n "$known" ] && [ "$pmode" = public ] && ! { [ -z "$terms" ] && termsnamed; }; then
     out=$(printf '%s\n' "$known" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1) \
-      || why+=("--anyway: the privacy check finds something in --by or the failed files and cases, which the release notes would publish: $(head -n 5 <<<"$out" | paste -sd ';' -)")
+      || relprivacyhits "--anyway: the privacy check finds something in --by or the failed files and cases, which the release notes would publish" "$out"
   fi
   if [ ${#why[@]} != 0 ]; then printf 'conveyor: release: refused, nothing tagged or released: %s\n' "${why[@]}" >&2; return 1; fi
   relprivacy_report "$last"

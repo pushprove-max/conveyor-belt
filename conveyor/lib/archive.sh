@@ -108,15 +108,26 @@ archprep() { # <folder>
 archline() { # <log> <line>
   { flock 7 && printf '%s\n' "$2" >> "$1"; } 7>>"$1.archive.lock"
 }
+# End of a phase. The pick runs in subshells, so keep the marks beside the loop's private socket.
+pickmark() {
+  [ -z "${picktrace:-}" ] || printf '%s %s\n' "$1" "${EPOCHREALTIME/[.,]/}" >> "$picktrace" ||
+    echo "conveyor: could not record the time of $1 in $picktrace" >&2
+}
 # Epoch microseconds keep subsecond waits. The archive groups lines by UTC time.
 dispatchlog() { # <action> <card> <kind> <event: microseconds or landing UTC> <choice>
-  local row
+  local row marks=/dev/null
+  if [ "$1" = start ] && [ -n "${picktrace:-}" ]; then marks=$picktrace; fi
   row=$(jq -cn --arg action "$1" --arg card "$2" --arg kind "$3" --arg event "$4" \
-    --argjson choice "$5" --argjson started "${EPOCHREALTIME/[.,]/}" '
+    --rawfile marks "$marks" --argjson choice "$5" --argjson started "${EPOCHREALTIME/[.,]/}" '
     {action: $action, card: $card, kind: $kind,
      event: ($event | if $kind == "landed" then fromdate * 1000000 else tonumber end),
-     choice: $choice, started: $started, time: ($started / 1000000 | floor | todate)}') &&
+     choice: $choice, started: $started, time: ($started / 1000000 | floor | todate)}
+    | if $marks == "" then . else
+        .seconds = (reduce (($marks + "finish \($choice)\n") | splits("\n") | select(length > 0) | split(" ")) as [$name,$at]
+          ({}; if .at then .parts[$name] += (($at | tonumber) - .at) / 1000000 else . end | .at = ($at | tonumber)) | .parts)
+      end') &&
     archline "$DISPATCHLOG" "$row" || echo "conveyor: could not log $1 for $2 in $DISPATCHLOG" >&2
+  if [ "$marks" != /dev/null ]; then printf 'start %s\n' "$5" > "$marks" || echo "conveyor: cannot reset $marks" >&2; fi
 }
 # Moves lines of <file> (DISPATCHLOG; OVLLOG, lib/paths.sh) whose time is over ARCHIVE_DAYS days old, at
 # each archive run, to <prefix>-YYYY-MM.jsonl.gz (the month of the line), the rest kept live, in their order. A line with no time

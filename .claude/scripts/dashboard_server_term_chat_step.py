@@ -41,7 +41,11 @@ _AGENT_TOOLS = frozenset({
     'define_subagent', 'manage_subagents', 'subagent',
 })
 _AGENT_START_TOOLS = frozenset({'task', 'agent', 'invoke_subagent', 'spawn_agent'})
-_STEPS_TOOLS = frozenset({'update_steps', 'todowrite', 'update_plan'})
+_STEPS_TOOLS = {
+    'update_steps': ('steps', ('title',)),
+    'todowrite': ('todos', ('content', 'activeForm')),
+    'update_plan': ('plan', ('step',)),
+}
 
 _PATCH_FILE_RE = re.compile(r'^\*\*\* (Update|Add|Delete) File:\s*(.+)$', re.MULTILINE)
 _TOOLS_CALL_RE = re.compile(r'\btools\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')
@@ -88,6 +92,10 @@ def is_bg_running_stub(text):
     """Return True when every non-empty line is a background-running or task-id stub."""
     lines = [ln.strip() for ln in str(text or '').splitlines() if ln.strip()]
     return bool(lines) and all(_BG_RUNNING_STUB_LINE_RE.match(ln) for ln in lines)
+
+
+def is_bg_launch(output):
+    return is_bg_running_stub(output) and bool(extract_bg_task_ids(None, output))
 
 
 _BG_FAIL_STATUSES = frozenset({'failed', 'error', 'errored', 'crashed'})
@@ -374,11 +382,35 @@ def _step_command(low, tool_input):
     return cmd.strip()
 
 
-def record_step_command(ev):
-    """Put a step's whole command on ev when its label is not that: the label can be a description or a cut line."""
+def record_checklist(ev):
+    fields = _STEPS_TOOLS.get(str(ev.get('tool') or '').strip().lower())
+    if not fields:
+        return
+    key, titles = fields
+    items = (_as_input_obj(ev.get('input')) or {}).get(key)
+    if not isinstance(items, list):
+        return
+    steps = []
+    for item in items:
+        title = _one_line(_first_str(item, titles))
+        status = _first_str(item, ('status',)).strip().lower()
+        if status == 'completed':
+            status = 'done'
+        if not title or status not in ('done', 'in_progress', 'pending', 'skipped', 'failed'):
+            return  # Keep malformed calls in the ordinary tool fold with their input.
+        steps.append({'title': title, 'status': status})
+        if len(steps) == 20:
+            break
+    if steps:
+        ev['steps'] = steps
+
+
+def record_step_details(ev):
+    """Keep checklist items and the whole command when its label is a description or a cut line."""
     cmd = _step_command(str(ev.get('tool') or '').strip().lower(), ev.get('input'))
     if cmd and cmd != ev.get('label'):
         ev['command'] = cmd
+    record_checklist(ev)
 
 
 def step_kind_and_label(tool_name, tool_input):
@@ -841,8 +873,8 @@ def parse_agy_generic(rec, text):
         if em:
             exit_code = int(em.group(1))
     is_error = rec_status == 'ERROR' or (type(exit_code) is int and exit_code != 0)
-    # RUNNING means a background command continues; its step ends here and SYSTEM_MESSAGE brings the result.
-    status = 'error' if is_error else 'ok'
+    # A later SYSTEM_MESSAGE brings the result of a running command.
+    status = 'error' if is_error else ('running' if rec_status == 'RUNNING' else 'ok')
     fallback_ts = _iso_ts(rec.get('created_at') or rec.get('timestamp') or rec.get('ts'))
     hdr_start = _iso_ts(created_hdr)
     hdr_end = _iso_ts(completed_hdr)

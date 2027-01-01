@@ -555,7 +555,7 @@ splitcards() { # <card> <issue json> <slices json> <order: 1 or 0, as splitfile(
   jq -cn --argjson h "$held" --argjson l "$x" --argjson sl "$sl" '{filed: [], cards: $ARGS.positional, held: $h, labels: $l, slices: $sl}' --args "${ids[@]}"
 }
 # A resumed plan can already have placed its parts. Clear their old requests before placement or withdrawal.
-SPLITUNNOW='def unnow($s): .now -= $s
+SPLITUNNOW='def unnow($s): .now -= $s | del(.nowSince[$s[] | tostring])
   | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($s[]) | not)) end; '
 # Under the lock: the slices of <issue> start where it is now. The control record is read here, not taken from the
 # card: the card's copy is the one the loop read before the pick, and an owner's release of the issue just
@@ -582,7 +582,7 @@ splitplace() { # <issue> <order: 1 or 0> <made json> <card> <slices json> <compl
     k=$(splitmine "$k" "$@") || return 1
   fi
   new=$(jq -c --argjson n "$n" --argjson o "$o" --argjson k "$k" --argjson sl "$sl" --argjson urgent "$urgent" --argjson done "$doneids" \
-    --argjson held "$held" --argjson max "$NOWMAX" "$SPLITUNNOW"'($ARGS.positional | map(tonumber? // .)) as $s
+    --argjson held "$held" --argjson max "$NOWMAX" --argjson asked "${CONVEYOR_NOW:-$EPOCHSECONDS}" "$SPLITUNNOW"'($ARGS.positional | map(tonumber? // .)) as $s
     | (.held | index($n) != null) as $hold
     | (if $s[0] | type == "string" then . elif $hold then .held = (.held + $s | unique) else .held -= $k end)
     | if $urgent or $hold then unnow($s) else . end
@@ -591,7 +591,8 @@ splitplace() { # <issue> <order: 1 or 0> <made json> <card> <slices json> <compl
         | ([$sl | to_entries[] | select(all(.value.dependsOn[]?; $s[. - 1] | IN($done[]))) | $s[.key]] - $skip - $done)[:($max - (.now | length))] as $add
         | .now += $add | .order = ($s - $add - $done) + (.order - $s - [$n])
         | if $add == [] then . else .nowAsked = ((.nowAsked // 0) + 1)
-          | reduce ($add[] | numbers) as $id (. ; .nowAt[$id | tostring] = .nowAsked) end
+          | reduce $add[] as $id (. ; .nowSince[$id | tostring] = ($asked | todate)
+              | if ($id | type) == "number" then .nowAt[$id | tostring] = .nowAsked else . end) end
       elif $o == 1 and (.order | index($n) != null) then .order |= (. - $s | index($n) as $i | .[:$i] + $s + .[$i + 1:])
       else . end' --args "$@" <<<"$c") \
     && d=$(jq -r --argjson c "$c" '$c.held - .held | .[]' <<<"$new") \

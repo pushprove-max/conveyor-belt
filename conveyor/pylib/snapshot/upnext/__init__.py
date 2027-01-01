@@ -376,7 +376,7 @@ def assignments(ctl, slots, held, kinds):
     return {k: v[1] for k, v in choices.items()}
 
 
-REPAIR, URGENT, RED, NOW_CARD, NOW_ISSUE, NORMAL, LAST = range(7)
+REPAIR, URGENT, RED, NOW, NORMAL, LAST = range(6)
 
 
 def issue_reason(x, waits, release, retried):
@@ -456,15 +456,18 @@ def pickorder(issues, entries, reds, ctl, fu, release, cap0, maximum, held, urge
         n = x["number"]
         waits = [] if x["forced"] else x["waits"]
         reason = issue_reason(x, waits, release, retried)
-        first = URGENT if not paused and x["again"] and n in urgent else NOW_ISSUE if n in now else NORMAL
-        add(n, queue.cardkind(x, fu), pins.index(n) if n in pins else len(pins) + 1, first, reason, waits, n in now)
+        first = NOW if n in now else URGENT if not paused and x["again"] and n in urgent else NORMAL
+        place = now.index(n) if n in now else pins.index(n) if n in pins else len(pins) + 1
+        add(n, queue.cardkind(x, fu), place, first, reason, waits, n in now)
     for x in entries:
         ids = [p for p in x["pins"] if isinstance(p, str)]
         beyond = full and not paused and x["card"] in redcards
         reason = card_reason(x, ids, None if beyond else release, retried)
         place = min((pins.index(p) for p in x["pins"] if p in pins), default=len(pins))
         on_now = any(p in now for p in ids)
-        first = REPAIR if beyond else NOW_CARD if on_now else NORMAL
+        if on_now:
+            place = min(now.index(p) for p in ids if p in now)
+        first = NOW if on_now else REPAIR if beyond else NORMAL
         add(x["card"], x["cardKind"], place, first, reason, x["waitsFor"], on_now)
     answer = pick_answer(rows, ctl, slots, held, full, preview)
     retries = {x["number"] for x in issues if x["again"]}
@@ -491,13 +494,13 @@ def place_rows(rows, ctl, slots, held, full):
     for first, _, row in rows:
         row = row.copy()
         kind = row["kind"]
-        if "reason" not in row and first not in (NOW_CARD, NOW_ISSUE) and not (full and slots and first in (REPAIR, URGENT)):
+        if "reason" not in row and first != NOW and not (full and slots and first in (REPAIR, URGENT)):
             if kind in take:
                 row["lane"] = take[kind]
             elif not full and not any(slots):
                 pass  # A landing card can hold the last open lane without using a slot.
             elif first == URGENT and slots:
-                first = NOW_ISSUE if row["id"] in (ctl.get("now") or []) else LAST
+                first = LAST
             else:
                 row["reason"] = "no free slot" if full else "no free lane"
         if "reason" in row:

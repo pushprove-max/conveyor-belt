@@ -232,8 +232,6 @@
     chipBar.append(chipText, chipActs);
 
     const btnViewport = iconBtn('desk', 'Desktop layout: tap for phone', 'browser-vp-btn');
-    btnViewport.setAttribute('aria-pressed', 'false');
-    btnViewport.dataset.viewportMode = 'fit';
 
     const chooserBar = document.createElement('div');
     chooserBar.className = 'browser-strip browser-strip-info browser-chooser-bar';
@@ -291,7 +289,7 @@
 
     Object.assign(b, {
       chipBar, chipText, chipOpen, chipClose, chipUrl: '', chipDismissedUrl: '',
-      btnViewport, menuVpBtn, viewportMode: 'fit',
+      btnViewport, menuVpBtn, viewportMode: null, viewportPending: true,
       chooserBar, chooserText, btnUploadToPage, btnChooserCancel, fileInput, pendingChooser: null,
       kbdProxy, kbdComposing: false, kbdFocused: false,
       dlDrawer, dlOpen: false, downloads: new Map(),
@@ -303,6 +301,10 @@
 
   function layoutControls(b) {
     const mobile = isMobileViewport(window);
+    if (b.open && b.viewportMode === null) {
+      b.viewportMode = mobile ? 'responsive' : 'fit';
+      syncViewportLabel(b);
+    }
     const compact = window.innerWidth < 500;
     if (b.compact !== compact) {
       b.compact = compact;
@@ -763,20 +765,22 @@
   }
 
   function toggleViewportMode(b, send) {
-    const next = b.viewportMode === 'responsive' ? 'fit' : 'responsive';
-    b.viewportMode = next;
+    b.viewportMode = b.viewportMode === 'responsive' ? 'fit' : 'responsive';
     syncViewportLabel(b);
-    if (next === 'responsive') {
+    sendViewport(b, send);
+  }
+
+  function sendViewport(b, send) {
+    const message = { type: 'viewport', mode: b.viewportMode };
+    if (b.viewportMode === 'responsive') {
       // Read unscaled layout size before resetting zoom so scaled getBoundingClientRect() cannot leak.
       const size = unscaledCanvasSize(b, window.innerWidth || 390, window.innerHeight || 844);
-      if (typeof b.resetZoom === 'function') b.resetZoom();
-      const w = Math.max(320, Math.round(size.width));
-      const h = Math.max(320, Math.round(size.height));
-      send({ type: 'viewport', mode: 'responsive', width: w, height: h, mobile: w < 768 });
-    } else {
-      if (typeof b.resetZoom === 'function') b.resetZoom();
-      send({ type: 'viewport', mode: 'fit' });
+      message.width = Math.max(320, Math.round(size.width));
+      message.height = Math.max(320, Math.round(size.height));
+      message.mobile = message.width < 768;
     }
+    if (typeof b.resetZoom === 'function') b.resetZoom();
+    b.viewportPending = !send(message);
   }
 
   function bindTouchControls(entry, b, { state, actions, send, markActive, openBrowser, sessionOf }) {
@@ -835,7 +839,6 @@
     });
 
     renderDownloads(entry, b, sessionOf, actions);
-    syncViewportLabel(b);
   }
 
   window.DASH_TERM_BROWSER_TOUCH = Object.freeze({
@@ -860,5 +863,6 @@
     handleFileChooser,
     focusKeyboardSync,
     toggleViewportMode,
+    sendViewport,
   });
 })();

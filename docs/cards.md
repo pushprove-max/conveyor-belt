@@ -1372,8 +1372,10 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
 - `land`: the card lands from a kept patch on its kept review, with no new review. A card that you ordered to land
   with `retry --land` also ends this way when its review of the merge found nothing wrong with the merge.
 - `repeat`: a finding comes back after its fix, and each P0 or P1 finding of the review comes back too. A `harm` P0
-  or P1 that comes back also ends the loop this way, whatever else the review holds. The card gets no more fix
-  sessions for it. On a card that you ordered to land with `retry --land`, a `harm` finding of any level about the
+  or P1 that comes back also ends the loop this way, whatever else the review holds. At the review limit, a retry
+  with a new build gets two fix rounds of its own before a P0 or P1 can block it again. Conveyor reviews each fix.
+  This rule does not apply to split parts or retries that land the kept change.
+  On a card that you ordered to land with `retry --land`, a `harm` finding of any level about the
   merge ends the loop this way when it comes back.
 - `new-p2`: from the first review on, a `NO-GO` whose findings are all new and all P2 or P3, with the default review
   rules. `reviewsmin` moves that start to its review, and `minorstop` off turns this stop off (each the rule, else the

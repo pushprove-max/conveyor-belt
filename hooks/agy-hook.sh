@@ -3,7 +3,7 @@
 # Interactive Antigravity hooks are synchronous. Only the event reply goes to stdout.
 set -uo pipefail
 event=${1:-}
-agy_stop_idle=0
+agy_stop_mode=''
 agy_is_top_level() {
   jq -e --arg event "${1:-}" --arg root "${ANTIGRAVITY_ROOT_CONVERSATION_ID:-}" '
     ($event != "PreInvocation" or .invocationNum == 0 or
@@ -52,33 +52,42 @@ agy_question_prompt() {
       if type == "string" and test("^[A-Za-z0-9._:-]{1,120}$") then . else "" end;
     (if (.tool_input | type) == "object" then .tool_input else {} end) as $ti |
     (if ($ti.questions | type) == "array" then $ti.questions else [] end) as $qs |
-    (if ($qs | length) > 0 and ($qs[0] | type) == "object" then $qs[0] else null end) as $q |
-    (if ($qs | length) == 1 and (($q.options // []) | type) == "array" then
-       [($q.options[:12] | to_entries[]) |
-         if (.value | type) == "string" then
-           {id: ((.key + 1) | tostring), label: .value, description: ""}
-         elif (.value | type) == "object" then
-           {id: ((.key + 1) | tostring), label: (.value.label // ""), description: (.value.description // "")}
-         else empty end]
-     else [] end) as $choices |
+    def question:
+      (if type == "object" then . else {} end) as $q |
+      (if ($q.options | type) == "array" then $q.options else [] end) as $opts |
+      {
+        header: ($q.header // ""),
+        body: ($q.question // ""),
+        choices: (if ($opts | length) <= 12 then
+          [$opts | to_entries[] |
+            (if (.value | type) == "string" then {label: .value}
+             elif (.value | type) == "object" then .value else {} end) as $opt |
+            {id: ((.key + 1) | tostring), label: $opt.label, description: ($opt.description // "")}]
+          | if all(.label | type == "string" and test("\\S")) then . else [] end
+          else [] end),
+        multiSelect: ($q.is_multi_select == true or $q.multiSelect == true or $q.multi_select == true or $q.multiple == true),
+        allowOther: true
+      };
+    ($qs[0] | question) as $q |
     (.tool_use_id | valid_tuid) as $tuid |
-    {
+    ($q | del(.header)) + {
       id: (if $tuid != "" then "agy:\($tuid)" else "" end),
-      kind: "question",
-      cli: "antigravity",
-      title: (if $q != null and (($q.header // "") | strings) != "" then $q.header else "Question" end),
-      command: "",
-      body: (if $q != null then (($q.question // "") | strings) else "" end),
-      choices: $choices,
-      multiSelect: ($q != null and ($q.is_multi_select == true or $q.multiSelect == true or $q.multi_select == true or $q.multiple == true)),
-      allowOther: true
-    }
+      kind: "question", cli: "antigravity", command: "",
+      title: (if $q.header != "" then $q.header else "Question" end)
+    } |
+    if ($qs | length) == 1 then .
+    elif ($qs | length) >= 2 and ($qs | length) <= 4 then .choices = [] | .questions = ($qs | map(question))
+    else .choices = [] end
   ' <<<"$hook" 2>/dev/null || true
 }
 pass() {
   case $event in
     Stop)
-      [ "$agy_stop_idle" = 1 ] && agy_emit_state --stop idle
+      case $agy_stop_mode in
+        reactive) agy_emit_state --clear-prompt '*' --note "Running background task" working ;;
+        canceled) agy_emit_state --clear-prompt '*' idle ;;
+        normal|other) agy_emit_state --stop idle ;;
+      esac
       echo '{"decision":""}'
       ;;
     PreToolUse) echo '{"decision":"allow"}' ;;
@@ -277,19 +286,17 @@ PY
     pass
     ;;
   Stop)
-    agy_stop_idle=1
-    mode=$(jq -r '
-      select(.terminationReason == "NO_TOOL_CALL") |
-      if .continuationActive == false then "normal"
+    agy_stop_mode=$(jq -r '
+      if .terminationReason == "USER_CANCELED" then "canceled"
+      elif .terminationReason != "NO_TOOL_CALL" then "other"
+      elif .continuationActive == false then "normal"
       elif .continuationActive == true then "reactive"
-      else empty end
+      else "other" end
     ' <<<"$input") || pass
-    [ -n "$mode" ] || pass
-    if [ "$mode" = reactive ]; then
-      foreman "$sid" && repair=$(native_hook reactive) && [ -n "$repair" ] || pass
-    else
-      foreman "$sid" && repair=$(native_hook) && [ -n "$repair" ] || pass
-    fi
+    case $agy_stop_mode in
+      normal|reactive) foreman "$sid" && repair=$(native_hook "$agy_stop_mode") && [ -n "$repair" ] || pass ;;
+      *) pass ;;
+    esac
     agy_emit_state --clear-prompt '*' working
     jq -cn --arg reason "$repair" '{decision:"continue",reason:$reason}'
     ;;

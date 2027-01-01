@@ -67,6 +67,17 @@ t_splitnowfull() {
   jq -e --argjson p "$parts" '.now == [6] + $p[:2] and .order[0] == $p[2] and .nowAt[($p[0]|tostring)] == .nowAsked' "$ST/control.json" >/dev/null || fail "now overflow misplaced $parts"
 }
 
+# A split part used to jump ahead of an earlier Start now issue.
+t_splitnowfifo() {
+  local parts
+  splitpriority false "$SPLIT2" full
+  fx_in 'issues=$(cat "$STUB/issues.json")
+    locked pick "" "" "$issues" && locked pick "" "" "$issues"'
+  [ "$RC" = 0 ] && jq -se --argjson p "$parts" \
+    '[.[] | select(.step == "picked" and .now) | (.entry // .issue)] == [7,6,$p[0]]' "$ST/cards.jsonl" >/dev/null \
+    || fail "expected #6 before split part $parts: $(cat "$T/$CASE/run.out")"
+}
+
 # Without now, card parts used to lose the parent's pin.
 t_splitcardorder() {
   local parts

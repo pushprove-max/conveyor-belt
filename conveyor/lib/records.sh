@@ -200,7 +200,8 @@ recordask() {
 stdbkeeps() {
   local a
   TURNOPEN=$(recordask turncards </dev/null) || { unset TURNOPEN; return 1; }
-  stdb ask lines cards >/dev/null || return 1
+  # The loop's record server already holds the history. Direct readers have no shared server.
+  [ -n "${recorddir:-}" ] || stdb ask lines cards >/dev/null || return 1
   {
     stdb ask lines declined
     if [ -s "${STATE%/*}/limit.jsonl" ]; then

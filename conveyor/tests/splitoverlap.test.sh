@@ -42,6 +42,18 @@ t_splitoverlapsameissues() {
   fx_in 'growopen 8'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[]' ] \
     || fail "growopen misclassified regular split parts with ## Files: $(cat "$T/$CASE/run.out")"
+
+  # Only the open dependency outside the split warrants a notice, even on an owner's release.
+  local part out
+  part=$(jq -sr '.[1].number' "$STUB/filed")
+  jq -s '.[1].body += "\nEdit a.test.sh and src/app.sh\nDepends on: #9\nDepends on: #10" |
+    .[2].body = "Edit src/app.sh and a.test.sh"' "$STUB/filed" <(issue 9 2026-01-01) > "$STUB/issues.json"
+  issue 10 2026-01-02 | jq -s '.' > "$STUB/closed-issues.json"
+  rm "$STUB/list-filed"
+  loop control hold "$part" || fail "hold part"
+  out=$(loop control release "$part" 2>&1) || fail "wait stopped release: $out"
+  [[ $(grep -c 'waits for #' <<<"$out") == 1 && $out == *"#$part waits for #9."*'Beside: #9 <reason>'*'a.test.sh, src/app.sh.'* ]] \
+    || fail "expected only the external open wait with both files: $out"
 }
 
 # Bug caught (#4685): a new part overlapping queued parts of another issue's split got no Depends on line and was picked

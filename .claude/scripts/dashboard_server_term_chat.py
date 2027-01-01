@@ -31,6 +31,7 @@ from dashboard_server_term_chat_norm import (
     _read_jsonl_incremental,
     _read_opencode,
     _resolve_chat_source,
+    codex_question_visible,
     open_validated_regular,
     read_chat_from_meta,
     read_chat_media_from_meta,
@@ -167,15 +168,13 @@ def term_capture_chat(session_id, *, cursor=None, tail=False, before=None):
         raise refuse('chat transcript is not supported for this session', 400, 'chat-unsupported')
     now = time.time()
     screen = None
-    if meta.get('paneId') and _prompt.needs_prompt_screen(prompt_meta, meta, now):
+    codex = _prompt._effective_codex(prompt_meta, meta) and not (prompt_meta or {}).get('promptRaw')
+    if meta.get('paneId') and (codex or _prompt.needs_prompt_screen(prompt_meta, meta, now)):
         cap = _term.term_tmux_run('capture-pane', '-p', '-J', '-t', meta['paneId'])
         if cap.returncode == 0:
             screen = cap.stdout
+    meta['questionVisible'] = codex and codex_question_visible(screen)
     active_prompt = _prompt.resolve_active_prompt(prompt_meta, meta, screen=screen, now=now)
-    if active_prompt and meta.get('paneId'):
-        import dashboard_server_term_chat_io as _io
-        if _io.is_prompt_consumed(session_id, meta['paneId'], active_prompt['id'], active_prompt['rev']):
-            active_prompt = None
     prompt_bytes = len(json.dumps({'prompt': active_prompt}, separators=(',', ':')).encode('utf-8'))
     wi = _watch_idle_mod()
     lane_run = _lane_run_mod()
@@ -196,7 +195,8 @@ def term_capture_chat(session_id, *, cursor=None, tail=False, before=None):
             max_bytes=max(0, _term_host.TERM_HISTORY_MAX_BYTES - prompt_bytes),
             max_media_bytes=_base.TERM_MEDIA_MAX_BYTES,
         )
-        res['prompt'] = active_prompt
+        import dashboard_server_term_chat_io as _io
+        _io.attach_chat_prompt(session_id, res, active_prompt)
         return res
     except FileNotFoundError as exc:
         raise refuse(str(exc), 404, 'no-transcript') from None

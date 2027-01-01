@@ -468,6 +468,8 @@ def adopted(c, issues, fu, owners, landed, tc, fresh=False, fp=(), orderfresh=Fa
         c["order"] = [x for x in c.get("order") or [] if isinstance(x, str) or x in fp or ((x in opn or (not orderfresh and x > top)) and x not in landed)]
     if tc is not None:
         c["now"] = [x for x in c.get("now") or [] if not isinstance(x, str) or x in tc]
+        if c.get("nowSince"):
+            c["nowSince"] = {str(x): c["nowSince"][str(x)] for x in c["now"] if str(x) in c["nowSince"]}
     return c
 
 

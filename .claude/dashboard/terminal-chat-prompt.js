@@ -61,7 +61,7 @@
 
   const PROMPT_QUESTIONS_MAX = 4;
 
-  function normalizeChoices(rawChoices, keepNewlines) {
+  function normalizeChoices(rawChoices, keepNewlines, descriptionLimit) {
     const choices = [];
     if (!Array.isArray(rawChoices)) return choices;
     for (const item of rawChoices.slice(0, 12)) {
@@ -72,7 +72,7 @@
       choices.push({
         id: item.id,
         label,
-        description: keepNewlines ? sanitizePromptMultiline(item.description, 200) : sanitizePromptText(item.description, 200),
+        description: keepNewlines ? sanitizePromptMultiline(item.description, descriptionLimit) : sanitizePromptText(item.description, 200),
       });
     }
     return choices;
@@ -88,7 +88,8 @@
       : '';
     if (!cli) return null;
     const keepNewlines = raw.kind !== 'permission';
-    const choices = normalizeChoices(raw.choices, keepNewlines);
+    const descriptionLimit = cli === 'claude' && raw.kind === 'question' ? 600 : 200;
+    const choices = normalizeChoices(raw.choices, keepNewlines, descriptionLimit);
     let questions = null;
     if (Object.prototype.hasOwnProperty.call(raw, 'questions')) {
       if (raw.kind !== 'question' || !Array.isArray(raw.questions)
@@ -101,7 +102,7 @@
         questions.push({
           header: sanitizePromptText(q.header, 120),
           ...sanitizeQuestionBody(q),
-          choices: normalizeChoices(q.choices, true),
+          choices: normalizeChoices(q.choices, true, descriptionLimit),
           multiSelect: q.multiSelect === true,
           allowOther: q.allowOther === true,
         });
@@ -125,12 +126,15 @@
 
   function isAmbiguousPrompt(prompt) {
     if (!prompt) return true;
-    if (prompt.kind === 'question' && Array.isArray(prompt.questions)) {
-      if (prompt.cli !== 'claude' || prompt.questions.length < 2 || prompt.questions.length > PROMPT_QUESTIONS_MAX) {
+    if (prompt.kind === 'question') {
+      if (!['claude', 'antigravity', 'opencode', 'codex'].includes(prompt.cli)) return true;
+      const questions = prompt.questions || [prompt];
+      if (prompt.questions && (questions.length < 2 || questions.length > PROMPT_QUESTIONS_MAX)) {
         return true;
       }
-      return prompt.questions.some((q) => !q || !Array.isArray(q.choices) || q.choices.length === 0
-        || q.choices.length > (q.allowOther ? 8 : 9));
+      return questions.some((q) => !q || !Array.isArray(q.choices) || q.choices.length === 0
+        || (prompt.cli === 'codex' && q.multiSelect)
+        || (prompt.questions && prompt.cli === 'claude' && q.choices.length > (q.allowOther ? 8 : 9)));
     }
     if (!Array.isArray(prompt.choices) || prompt.choices.length === 0) return true;
     if (prompt.kind === 'pick') return prompt.cli !== 'foreman' || prompt.choices.length > 4;
@@ -140,7 +144,7 @@
       }
       return prompt.cli !== 'codex';
     }
-    return prompt.kind !== 'question';
+    return true;
   }
 
   function buildReplyBody({ prompt, action, choices = [], text = '', answers = null, paneId = null }) {
@@ -381,6 +385,7 @@
         return;
       }
       if (!isReplyTargetCurrent(entry, submittedKey, seq)) return;
+      p.submitting = false;
       applyPrompt(entry, null);
       if (typeof onAfterReply === 'function') onAfterReply(entry);
     }
@@ -464,6 +469,11 @@
       dom.otherInput = null;
     }
 
+    function keepCodexDraft(p) {
+      // Editing or reviewing an answer cannot undo answers Codex already received.
+      return p.prompt?.cli === 'codex' && p.prompt.kind === 'question' && (p.submitting || p.error);
+    }
+
     function toggleChoice(entry, cid) {
       const p = entry.chat.promptState;
       const prompt = p.prompt;
@@ -477,7 +487,7 @@
         info.ans.selected = [cid];
         info.ans.otherText = '';
       }
-      p.error = '';
+      if (!keepCodexDraft(p)) p.error = '';
       syncInteractiveState(entry);
     }
 
@@ -487,7 +497,7 @@
       const info = activeStepInfo(p);
       if (info.isMultiQ && info.index < info.total - 1) {
         p.step = info.index + 1;
-        p.error = '';
+        if (!keepCodexDraft(p)) p.error = '';
         render(entry);
         return;
       }
@@ -566,7 +576,7 @@
           const cur = activeStepInfo(st);
           cur.ans.otherText = otherInput.value;
           if (!cur.q.multiSelect && cur.ans.otherText.trim()) cur.ans.selected = [];
-          st.error = '';
+          if (!keepCodexDraft(st)) st.error = '';
           syncInteractiveState(entry);
         });
         otherInput.addEventListener('focus', () => {
@@ -603,7 +613,7 @@
           const st = entry.chat.promptState;
           if (st.submitting) return;
           st.step = Math.max(0, info.index - 1);
-          st.error = '';
+          if (!keepCodexDraft(st)) st.error = '';
           render(entry);
         });
         acts.append(backBtn);
@@ -618,7 +628,10 @@
       submitBtn.type = 'button';
       submitBtn.addEventListener('click', () => advanceOrSubmit(entry));
       const termBtn = makeTerminalBtn(phone ? 'tbtn chat-prompt-term-btn is-full' : 'tbtn chat-prompt-term-btn');
-      termBtn.addEventListener('click', () => onSwitchToTerminal(entry.id));
+      termBtn.addEventListener('click', () => {
+        entry.chat.promptState.error = '';
+        onSwitchToTerminal(entry.id);
+      });
       acts.append(submitBtn);
       if (!phone) acts.append(termBtn);
       card.append(acts);
@@ -673,6 +686,8 @@
       if (!chat) return;
       const p = chat.promptState;
       const next = normalizeClientPrompt(rawPrompt);
+      // Codex can hide the picker between answers. Keep the draft through the reply and any partial failure.
+      if (!next && keepCodexDraft(p)) return;
       const nextKey = next ? `${next.id}:${next.rev}` : '';
       if (nextKey !== p.key) {
         p.prompt = next;

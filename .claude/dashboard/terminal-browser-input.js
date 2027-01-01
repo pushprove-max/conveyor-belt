@@ -34,7 +34,7 @@
     return { meta: meta && typeof meta === 'object' ? meta : {}, jpegBytes };
   }
 
-  function mapCanvasCoords(clientX, clientY, rect, meta) {
+  function pictureBox(rect, meta) {
     const devW = Number(meta && meta.deviceWidth) || 1280;
     const devH = Number(meta && meta.deviceHeight) || 800;
     const w = rect && rect.width > 0 ? rect.width : devW;
@@ -44,9 +44,31 @@
     const drawH = devH * scale;
     const offX = (rect ? rect.left : 0) + (w - drawW) / 2;
     const offY = (rect ? rect.top : 0) + (h - drawH) / 2;
-    const x = Math.max(0, Math.min(devW, (clientX - offX) / (scale || 1)));
-    const y = Math.max(0, Math.min(devH, (clientY - offY) / (scale || 1)));
+    return { devW, devH, scale, offX, offY };
+  }
+
+  function pageScale(meta) {
+    const value = meta?.pageScaleFactor;
+    return Number.isFinite(value) && value > 0 ? value : 1;
+  }
+
+  function mapCanvasCoords(clientX, clientY, rect, meta) {
+    const { devW, devH, scale, offX, offY } = pictureBox(rect, meta);
+    const zoom = pageScale(meta);
+    const x = Math.max(0, Math.min(devW, (clientX - offX) / scale)) / zoom;
+    const y = Math.max(0, Math.min(devH, (clientY - offY) / scale)) / zoom;
     return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 };
+  }
+
+  function overlayPercent(canvas, meta, x, y) {
+    const rect = canvas.getBoundingClientRect();
+    const stage = canvas.parentElement.getBoundingClientRect();
+    const box = pictureBox(rect, meta);
+    const scale = box.scale * pageScale(meta);
+    return {
+      left: (box.offX - stage.left + x * scale) / (stage.width || box.devW) * 100,
+      top: (box.offY - stage.top + y * scale) / (stage.height || box.devH) * 100,
+    };
   }
 
   function keyModifiers(ev, isMac) {
@@ -81,7 +103,7 @@
 
   function createBrowserRenderer(canvas, cursorEl, rippleEl, onAck) {
     let decodeSeq = 0;
-    let lastMeta = { deviceWidth: 1280, deviceHeight: 800 };
+    let lastMeta = { deviceWidth: 1280, deviceHeight: 800, pageScaleFactor: 1 };
     let rippleTimer = null;
     let hasFrame = false;
 
@@ -89,6 +111,7 @@
       lastMeta = {
         deviceWidth: Number(meta.deviceWidth) || src.width || lastMeta.deviceWidth,
         deviceHeight: Number(meta.deviceHeight) || src.height || lastMeta.deviceHeight,
+        pageScaleFactor: pageScale(meta),
         targetId: meta.targetId,
       };
       if (canvas.width !== lastMeta.deviceWidth) canvas.width = lastMeta.deviceWidth;
@@ -142,6 +165,7 @@
       lastMeta = {
         deviceWidth: Number(meta.deviceWidth) || lastMeta.deviceWidth,
         deviceHeight: Number(meta.deviceHeight) || lastMeta.deviceHeight,
+        pageScaleFactor: pageScale(meta),
         targetId: meta.targetId,
       };
       hasFrame = true;
@@ -150,8 +174,9 @@
 
     function showAgentCursor(x, y, clicked) {
       if (!cursorEl) return;
-      const pctX = Math.max(0, Math.min(100, (x / (lastMeta.deviceWidth || 1280)) * 100));
-      const pctY = Math.max(0, Math.min(100, (y / (lastMeta.deviceHeight || 800)) * 100));
+      const { left, top } = overlayPercent(canvas, lastMeta, x, y);
+      const pctX = Math.max(0, Math.min(100, left));
+      const pctY = Math.max(0, Math.min(100, top));
       cursorEl.style.left = `${pctX}%`;
       cursorEl.style.top = `${pctY}%`;
       cursorEl.hidden = false;
@@ -191,8 +216,9 @@
       return;
     }
     const meta = b.renderer ? b.renderer.getMeta() : { deviceWidth: 1280, deviceHeight: 800 };
-    const leftPct = Math.max(2, Math.min(72, ((Number(info.x) || 0) / (meta.deviceWidth || 1280)) * 100));
-    const topPct = Math.max(2, Math.min(78, ((Number(info.y) || 0) / (meta.deviceHeight || 800)) * 100));
+    const { left, top } = overlayPercent(b.canvas, meta, Number(info.x) || 0, Number(info.y) || 0);
+    const leftPct = Math.max(2, Math.min(72, left));
+    const topPct = Math.max(2, Math.min(78, top));
     host.style.left = `${leftPct}%`;
     host.style.top = `${topPct}%`;
 

@@ -137,10 +137,10 @@ It records the path, size and time of a read. It leaves the file contents out of
 
 Ask for status across the group or name a project and a blocked card to check. The terminal Foreman
 can also check an issue draft, show repeated findings and check whether the pack needs a commit.
-For release prep or a release, choose **One by one** or **In parallel**. The picker shows how many
-files can run at once when the machine reports a count. For a pack commit, check the changes in the
-question. If they change, choose again. When you land a branch, give consent for its lint policy
-files only if you ordered those changes too.
+For release prep or a release, the terminal Foreman asks you to approve the command. You can
+choose **Approve** or **Decline**. The project rules set how and where the tests run.
+For a pack commit, check the changes in the question. If they change, choose again. When you land
+a branch, give consent for its lint policy files only if you ordered those changes too.
 
 For a blocked push, the terminal checks the named fix card. You can approve a retry, resume the
 loop or use **Push now**. At startup and once a day the waiter checks the date of each project's
@@ -377,6 +377,9 @@ The same second output starts with the rules on working with the owner. Every pr
    ids. "Recommended" marks the Foreman's own choice. What it did not check is tagged [likely]. When the owner is silent
    for 30 minutes or more, the questions wait and go together later.
 5. An approved mockup is the spec. Before done, the Foreman puts the live output beside it and lists every difference.
+   The Foreman and the Research lane save each mockup as one HTML file in the project's reports folder.
+   They give you a link to the full path. The Board opens the file and uses only the styles, scripts and pictures
+   in it. You get a claude.ai page only if you ask for one by name.
 6. Closing an issue does not stop its card: `conveyor.sh shut <issue>` does.
 7. A batch of cards is awaited by the idle wake ("Conveyor is idle"), not by one await line per card.
 8. A card blocked at the follow-up depth limit, or whose follow-ups repeat one kind of finding, goes to the owner, with
@@ -577,16 +580,14 @@ see only that project. It shows:
 The Foreman uses this command for its status checks. Its rules also tell it to run short commands in the foreground,
 to put several checks into one command, and to read an image only when you ask or a check needs it.
 
-Before the Foreman starts a release's suite (`conveyor.sh release-run prep <version>` or `conveyor.sh release-run
-<version>`), it asks you by the picker: "Run the test files one by one or in parallel?". **One by one** is slower and
-puts the least load on the build machine. **In parallel** (for example **In parallel (2 at once)**, with the number
-of files that run at once for that project) is faster, but puts more load on the build machine, and the
-belt is slower while the suite runs. The Foreman adds your answer to the command: `--serial` or `--parallel`.
+For release prep and releases, the Foreman uses the project's test rules without asking you to
+choose a mode or a machine. It reads `suiteMode` from `ask <project> control`. If the rule is unset,
+the files run one by one. It checks the machine with `ask <project> suite-machine check --json`.
 
-When the control record sets a suite machine other than this one, the Foreman also asks "Run the suite on which
-machine?". The first option is the machine of the rule, marked Recommended. The second is **This machine** (the belt
-is slower meanwhile), which adds `--machine local` to the command, so that this one suite runs here and the rule stays
-as it is. With the rule on this machine, the Foreman does not ask this question.
+You can name a different mode or machine in your order for this release alone. If the project's
+machine fails its check, the Foreman tells you what failed and asks how to proceed in the picker.
+When the release starts, the Foreman tells you where the tests run and whether the files run
+one by one or in parallel.
 
 A watcher wakes the Foreman when something needs it. The wake holds the outcome, so the Foreman does not have to look
 it up. The Conveyor watcher reads each project every 60 seconds. While the Board on the same machine is idle (see
@@ -1176,7 +1177,8 @@ Before `control release`, the Foreman checks each UI issue filed without `planis
 The Foreman looks for a mockup in the issue body, including a reference to an `.html` or `.png` file or a local path.
 The build machine may have no access to that path.
 
-If the issue names a mockup, the Foreman runs `ask <project> mockup <issue> <file>` with the local HTML file.
+If the issue names a mockup, the Foreman runs `ask <project> mockup <issue> <file>` with the same HTML file you approved.
+Once Conveyor confirms storage, the Foreman adds `Mockup: stored` to the issue body.
 If the Foreman cannot find the HTML, the picker asks you for it.
 The issue stays on hold until Conveyor confirms that it stored the mockup on the build machine.
 
@@ -1587,7 +1589,9 @@ kinds, and **Autopilot** in Needs You shows all but `push-stop`. The pack keeps 
   ruling log. For a card with no GitHub issue, such as a split part or a review follow-up, it runs
   `conveyor.sh retry <card>`, and the log gives the name of the card. Each retry gives such a part a new card ID, but
   the part still gets only one retry. If the belt or the Foreman already retried a review block of that part, that was
-  its one retry. Your own retry starts the count again. A card whose work a later card took over is not retried. If you
+  its one retry. You or the Foreman can still retry the work by hand. Only a landing starts the count again.
+  If you reopen the issue after it lands, the watcher can retry it once again.
+  A card whose work a later card took over is not retried. If you
   turn the kind off, or add a word to `auto.reserved`, the change holds for each retry after it, also when the watcher
   already has a list of cards. The same is true on a build host after it gets a new item of your profile. A retry made just before you turn the kind off still goes in the ruling log. The log gets one entry for each retried card, and only after the retry. If a line of the log is damaged, the engine does not add the entry. The message names the line to repair or remove. While auto is on, the engine on the host does this step too, also when the watcher is not running. The
   Foreman gets no wake for that card and does not tell you. If the retry fails, the blocked card wakes the Foreman, and

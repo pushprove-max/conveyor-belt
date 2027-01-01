@@ -907,6 +907,17 @@ test('OpenCode forwards structured prompts and protects replacement prompts from
       }
       yield { type: 'permission.replied', properties: { sessionID: 'ses_oc', requestID: 'per_1' } }
       yield { type: 'question.replied', properties: { sessionID: 'ses_oc', requestID: 'que_2' } }
+      yield {
+        type: 'question.asked',
+        properties: {
+          sessionID: 'ses_oc', requestID: 'que_3',
+          questions: [
+            { header: 'Scope', question: 'Which?', options: [{ label: 'One' }, { label: 'Two' }] },
+            { question: 'Tags?', options: ['A', 'B'], multiple: true, custom: false },
+            { question: 'When?', options: ['Now', 'Later'] },
+          ],
+        },
+      }
       yield { type: 'permission.replied', properties: { sessionID: 'ses_oc' } }
       await toolHooks['execute.after']({ sessionID: 'ses_oc', callID: 'call_9', tool: 'read', input: {} })
       await hooks.prompt({ sessionID: 'ses_oc', text: 'next' })
@@ -941,6 +952,10 @@ test('OpenCode forwards structured prompts and protects replacement prompts from
   ])
   assert.ok(bodies.some(b => b.clearPrompt === 'opencode:per_1'))
   assert.ok(bodies.some(b => b.clearPrompt === 'opencode:que_2'))
+  const parts = bodies.find(b => b.prompt?.id === 'opencode:que_3').prompt.questions
+  assert.deepEqual(parts.map(p => p.choices[1].label), ['Two', 'B', 'Later'])
+  assert.equal(parts[1].multiSelect, true)
+  assert.equal(parts[1].allowOther, false)
   assert.ok(bodies.some(b => b.clearPromptKind === 'opencode:permission'))
   assert.ok(bodies.some(b => b.clearPrompt === 'opencode:call_9'))
   assert.ok(bodies.some(b => b.clearPrompt === '*'))

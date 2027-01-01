@@ -109,6 +109,9 @@ class TerminalChatBgTests(unittest.TestCase):
         tpath.write_text(_jsonl(recs[:2]), encoding='utf-8')
         meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'antigravity', 'agentSessionId': 'bg-inc'}
         p1 = ds._term_chat_norm.read_chat_from_meta('ct-bg', meta, agy_roots=[str(aroot)])
+        # A launch used to look complete before the exit notification arrived.
+        self.assertEqual([(e['callId'], e['status']) for e in p1['events'] if e['kind'] == 'tool'],
+                         [('c-ok', 'running')])
         with open(tpath, 'a', encoding='utf-8') as f:
             f.write(_jsonl(recs[2:3]))
         p2 = ds._term_chat_norm.read_chat_from_meta('ct-bg', meta, cursor=p1['cursor'], agy_roots=[str(aroot)])
@@ -141,6 +144,8 @@ class TerminalChatBgTests(unittest.TestCase):
         ]), encoding='utf-8')
         cx_meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'codex', 'agentSessionId': 'cx-bg-1'}
         cp1 = ds._term_chat_norm.read_chat_from_meta('ct-cx-bg', cx_meta, codex_root=str(cx_root))
+        self.assertEqual([(e['callId'], e['status']) for e in cp1['events'] if e['kind'] == 'tool'],
+                         [('cx-c1', 'running')])
         with open(cx_file, 'a', encoding='utf-8') as f:
             f.write(_jsonl([
                 {'timestamp': '2026-12-30T10:00:03Z', 'type': 'event_msg', 'payload': {'type': 'task_complete'}},
@@ -165,6 +170,12 @@ class TerminalChatBgTests(unittest.TestCase):
                 'oc-bg-1', 'm1', 0, 'tool', 'oc-call-1', 1735552800000,
                 json.dumps({'tool': 'bash', 'state': {'status': 'completed', 'input': {'command': 'make'}, 'output': 'Task id: oc-tid-1'}}),
             ))
+            db.commit()
+        oc_meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'opencode', 'agentSessionId': 'oc-bg-1'}
+        # A completed OpenCode launch can still have a running background command.
+        launch = ds._term_chat_norm.read_chat_from_meta('ct-oc-bg', oc_meta, opencode_root=str(oc_root))
+        self.assertEqual([(e['id'], e['status']) for e in launch['events']], [('m1:0', 'running')])
+        with closing(sqlite3.connect(oc_db)) as db:
             db.execute('INSERT INTO session_message VALUES (?,?,?,?,?,?)', ('m2', 'oc-bg-1', 'user', 2, 1735552805000, None))
             db.execute('INSERT INTO session_part VALUES (?,?,?,?,?,?,?)', (
                 'oc-bg-1', 'm2', 0, 'text', None, 1735552805000,
@@ -186,7 +197,6 @@ class TerminalChatBgTests(unittest.TestCase):
                 json.dumps({'text': '<task-notification>\n<task-id>oct-tid-1</task-id>\n<status>failed</status>\n<summary>Background command failed (exit code 3)</summary>\n<result>oc tail boom</result>\n</task-notification>'}),
             ))
             db.commit()
-        oc_meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'opencode', 'agentSessionId': 'oc-bg-1'}
         op1 = ds._term_chat_norm.read_chat_from_meta('ct-oc-bg', oc_meta, opencode_root=str(oc_root))
         self.assertEqual([(e['id'], e['status'], e['output']) for e in op1['events']], [('m1:0', 'ok', 'oc ok')])
         with closing(sqlite3.connect(oc_db)) as db:
@@ -643,7 +653,7 @@ class TerminalChatBgTests(unittest.TestCase):
         long_step = next(e for e in evs if e.get('callId') == 'c-long')
         self.assertEqual(
             (long_step['status'], long_step['rev'], long_step['ts'], long_step['durationSec']),
-            ('ok', 2, '2026-12-30T10:00:01Z', 1.0),
+            ('running', 2, '2026-12-30T10:00:01Z', 1.0),
         )
         metas = [e for e in evs if e['kind'] == 'meta']
         self.assertEqual(

@@ -341,7 +341,7 @@
 
   function pushes(out, v, body) {
     const previous = new Map(Array.from(body.querySelectorAll('[data-push-key]'), el => [el.dataset.pushKey, el]));
-    for (const { repo, push: p } of v.groups) {
+    for (const { repo, push: p, dock } of v.groups) {
       const head = band('Push', join(repo, p.head));
       if (p === v.groups[0].push) head.id = 'push';
       const status = previous.get(repo) || line('row pb-head', part(''), part(''));
@@ -365,6 +365,7 @@
       }
       for (const [key, value] of p.facts) out.append(line('row pb-fact', dim(key), part(window.UNITS.pushFileLabel(key) ? 'mono' : 'grow', value)));
       if (p.merge) out.append(line('row pb-fact', dim('To merge'), line('grow', window.UNITS.pushMerge(h, p.merge))));
+      if (v.multi) window.UNITS.pushButtons(out, repo, dock);
       for (const [name, cards] of [['In this push', p.current], ['Waiting for the next push', p.waiting]]) {
         if (!cards.length) continue;
         const fold = h('details', 'pb-fold'), key = repo + '/' + name;

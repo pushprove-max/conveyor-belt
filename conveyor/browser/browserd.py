@@ -147,6 +147,10 @@ class BrowserDaemon:
         self.terminals: dict[str, TerminalRecord] = {}
         self._control_server: asyncio.AbstractServer | None = None
         self._reap_task: asyncio.Task[None] | None = None
+        self.digest = _slots.service_digest(Path(__file__).resolve().parent)
+        self._writers: set[asyncio.StreamWriter] = set()
+        self.viewers: set[_cdp.AsyncWebSocket] = set()
+        self._stopping = False
         self._stop_event = asyncio.Event()
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
@@ -220,6 +224,7 @@ class BrowserDaemon:
         self._control_server = await asyncio.start_unix_server(
             self._handle_control_conn,
             path=str(self.sock_path),
+            **({'cleanup_socket': False} if sys.version_info >= (3, 13) else {}),
         )
         try:
             os.chmod(self.sock_path, 0o600)
@@ -232,15 +237,22 @@ class BrowserDaemon:
             self._reap_task = asyncio.create_task(self._reap_loop())
 
     async def stop(self, *, close_browsers: bool = False) -> None:
-        self._stop_event.set()
+        if self._stopping:
+            return await self._stop_event.wait()
+        self._stopping = True
+        if not close_browsers and any(rec.cdp for rec in self.terminals.values()):
+            try:
+                self._save_state()
+            except OSError as exc:
+                print(f'browserd: could not save active tabs: {exc}', file=sys.stderr, flush=True)
+        if self.viewers:
+            await asyncio.wait([asyncio.create_task(ws.close(1012)) for ws in self.viewers], timeout=1)
+        for writer in self._writers:
+            writer.transport.abort()
         if self._reap_task is not None:
             self._reap_task.cancel()
             await asyncio.gather(self._reap_task, return_exceptions=True)
             self._reap_task = None
-        if self._control_server is not None:
-            self._control_server.close()
-            await self._control_server.wait_closed()
-            self._control_server = None
         for rec in list(self.terminals.values()):
             if rec.server is not None:
                 rec.server.close()
@@ -252,12 +264,13 @@ class BrowserDaemon:
                 await rec.cdp.close()
                 rec.cdp = None
                 rec.ctrl = None
-        if self.sock_path.exists():
-            try:
-                self.sock_path.unlink()
-            except OSError:
-                pass
         self.slots.release_all()
+        self.sock_path.unlink(missing_ok=True)
+        if self._control_server is not None:
+            self._control_server.close()
+            await self._control_server.wait_closed()
+            self._control_server = None
+        self._stop_event.set()
 
     async def _restore_terminal(self, sid: str, data: dict[str, Any]) -> None:
         port = int(data.get('port') or 0)
@@ -299,6 +312,9 @@ class BrowserDaemon:
         if rec.browser_pid and rec.browser_ws_url and self._pid_alive(rec.browser_pid):
             try:
                 await self._attach_cdp(rec, rec.browser_ws_url)
+                active = data.get('activeTargetId')
+                if isinstance(active, str) and active in rec.cdp.targets:
+                    rec.cdp.active_target_id = active
             except (OSError, TimeoutError, _cdp.CDPError, _cdp.WebSocketClosed) as exc:
                 rec.last_error = f're-adopt failed: {exc}'
                 rec.cdp = None
@@ -629,6 +645,9 @@ class BrowserDaemon:
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
     ) -> None:
+        if self._stopping:
+            return writer.close()
+        self._writers.add(writer)
         try:
             req = await read_http_request(reader)
             if req is None:
@@ -669,10 +688,8 @@ class BrowserDaemon:
 
             return await self._send_json(writer, 404, {'error': f'unknown path: {path}'}, 'Not Found')
         finally:
-            try:
-                writer.close()
-            except OSError:
-                pass
+            self._writers.discard(writer)
+            writer.close()
 
     async def _handle_cb_api(
         self,
@@ -845,6 +862,9 @@ class BrowserDaemon:
             return await self._send_json(writer, 500, {'error': str(exc)}, 'Internal Server Error')
 
     async def _handle_control_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if self._stopping:
+            return writer.close()
+        self._writers.add(writer)
         try:
             req = await read_http_request(reader)
             if req is None:
@@ -863,7 +883,7 @@ class BrowserDaemon:
                     return await self._send_json(writer, 400, {'error': 'invalid JSON body'}, 'Bad Request')
 
             if path == '/health':
-                return await self._send_json(writer, 200, {'ok': True, 'count': len(self.terminals)})
+                return await self._send_json(writer, 200, {'ok': True, 'count': len(self.terminals), 'digest': self.digest})
             if path == '/sessions':
                 return await self._send_json(writer, 200, {'sessions': [r.status_dict() for r in self.terminals.values()]})
             if path == '/reserve' and method == 'POST':
@@ -902,10 +922,8 @@ class BrowserDaemon:
                 return
             return await self._send_json(writer, 404, {'error': f'unknown control path: {path}'}, 'Not Found')
         finally:
-            try:
-                writer.close()
-            except OSError:
-                pass
+            self._writers.discard(writer)
+            writer.close()
 
     async def reap_once(self) -> list[str]:
         """Reap only terminals whose tmux session is gone or whose panes are all dead (fail closed, no idle kill)."""
@@ -960,7 +978,6 @@ async def _run_daemon(args: argparse.Namespace) -> int:
             pass
     await daemon.start()
     await daemon._stop_event.wait()
-    await daemon.stop(close_browsers=False)
     return 0
 
 

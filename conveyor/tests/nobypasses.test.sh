@@ -413,10 +413,12 @@ t_noreviewland() {
     sha:"", tokens:{claude:0,codex:0}, time:"2026-12-01T00:00:00Z",
     reason:"the fix for [P1] a.txt did not hold after 3 rounds"}' > "$ST/cards.jsonl"
   jq -c '. + {card:"c20261101T000000-main-7", time:"2026-11-01T00:01:00Z", retriedAt:"2026-11-01T00:02:00Z",
-    retriedBy:"review-retry", kept:"kept/c1"}' "$ST/cards.jsonl" > "$ST/retried.jsonl"
+    retriedBy:"review-retry", kept:"kept/c1"}
+    | ., (. + {card:"c20261101T000200-main-7", time:"2026-11-01T00:02:30Z", retriedAt:"2026-11-01T00:02:45Z",
+      retriedBy:"owner", kept:"kept/owner"})' "$ST/cards.jsonl" > "$ST/retried.jsonl"
   # shellcheck disable=SC2016 # expanded in fx_in
   fx_in 'export CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl; needsjob'
-  jq -es --arg c "$c" 'all(.card != $c)' "$ST/retried.jsonl" >/dev/null || fail "auto retried $c to land"
+  jq -es --arg c "$c" 'all(.card != $c)' "$ST/retried.jsonl" >/dev/null || fail "the owner's retry let auto retry $c again"
   CONVEYOR_LEDGER=$ledger CONVEYOR_MAIN=$R bash "$SRC/../.claude/scripts/decision.sh" list | jq -e --arg id "blocked-$c" \
     'any(.[]; .id == $id and (.question | contains("blocked by its review again")))' >/dev/null \
     || fail "no second review decision for $c: $(cat "$T/$CASE/run.out")"
@@ -454,13 +456,17 @@ t_limitrepair() {
   releasedfinding
 }
 
-# A repeated serious finding blocked with only the latest review, losing the deferred P2 on retry.
-t_limitretry() {
+limitblocked() {
   mixedfix 'limitreview "[P1] [E1] a.txt:2 drops the total" "USER-VISIBLE: no" "VERDICT: NO-GO" || exit 4
     cardfix'
   [ "$RC" = 0 ] && jq -se 'any(.step == "blocked" and (.reason | contains("did not hold")))' "$ST/cards.jsonl" >/dev/null ||
     fail "no repeat block (exit $RC): $(st '[.step,.reason]')"
   G=$STUB sandboxstubs
+}
+
+# A repeated serious finding blocked with only the latest review, losing the deferred P2 on retry.
+t_limitretry() {
+  limitblocked
   loop retry 7 --land || fail "could not land the kept fix"
   # A lint repair replaces the kept review. Deferred P2s used to mask its P1.
   echo "$GO" > "$STUB/review.1"
@@ -468,6 +474,26 @@ t_limitretry() {
   grep -qF 'drops the total' "$STUB/filed" || fail "retry lost the kept P1 after lint: $(tail "$T/$CASE/run.out")"
   grep -qF 'missing period' "$STUB/filed" || fail "retry lost P2: $(st '[.step,.reason]')"
 }
+
+# The retry inherited the review limit and blocked the first time its own fix failed.
+rebuiltretry() {
+  local end=$1 finding=$'[P1] a.txt:1 wrong word\nUSER-VISIBLE: no\nVERDICT: NO-GO'
+  limitblocked
+  loop retry 7 || fail "could not retry the blocked patch"
+  echo "$finding" > "$STUB/review.1"
+  echo "$finding" > "$STUB/review.2"
+  if [ "$end" = landed ]; then echo "$GO"; else echo "$finding"; fi > "$STUB/review.3"
+  # The card loop must carry the old reviews through a new build and review both fixes.
+  rulecard 7
+  [ "$RC" = 0 ] && jq -se --arg end "$end" '
+    map(select(.issue == 7 and (.step | IN("build","review","fix","blocked","landed")))) |
+    map(.step) == ["build","review","fix","review","fix","review",$end] and
+    (if $end == "landed" then .[-2].result == "GO" else .[-2].stop == "repeat" end)
+  ' "$ST/cards.jsonl" >/dev/null || fail "expected $end after two retry fixes: $(st '[.step,.result,.reason]')"
+}
+
+t_retryfixgo() { rebuiltretry landed; }
+t_retryfixblock() { rebuiltretry blocked; }
 
 # Two proofs of one finding used to create two batch entries after a test repair.
 t_limitduplicate() {

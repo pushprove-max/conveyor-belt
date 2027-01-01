@@ -621,7 +621,8 @@ class Daemon(Folder):
         stale = [{"sha": "sent", "push": {"check": "push"}, "cases": []},
                  {"sha": "doc", "cases": [{"file": "readme.md", "case": "doc"}]}]
         ready, waits = ask(reds=stale + opts["reds"], pushed=["sent"])
-        self.assertEqual(list(ready), ["fix", 7, "now", 9, 8, "part", "test", 24, 4, 3])
+        # The issue requested before the queued card keeps its place, even at capacity.
+        self.assertEqual(list(ready), ["fix", 7, 9, "now", 8, "part", "test", 24, 4, 3])
         self.assertEqual((ready["test"], ready[4], ready[9]), (2, 3, None))
         self.assertEqual({k: x["reason"] for k, x in waits.items()},
                          {6: "held", "held": "held", 10: "dependencies", "review": "dependencies"})
@@ -642,7 +643,7 @@ class Daemon(Folder):
         self.assertEqual(ask(ctl={**paused, "signin": "login"}, **fixes)[1][4]["reason"], "paused")
         # A red commit still precedes now when a busy repair prevents a beyond-cap pick.
         busy = [{"sha": "busy", "card": "c1"}, *opts["reds"]]
-        self.assertEqual(list(ask(reds=busy)[0])[:3], [7, "fix", "now"])
+        self.assertEqual(list(ask(reds=busy)[0])[:3], [7, "fix", 9])
         # A held lane leaves the test lane free. Lending must wait for the last test to leave.
         narrow = {**ctl, "cap": 2, "lanes": [[], ["test"]], "laneLend": True, "now": []}
         ready, waits = ask(ctl=narrow)
@@ -654,13 +655,13 @@ class Daemon(Folder):
         # At the cap, only the repair, urgent retry and now list can go past it.
         full = {**ctl, "cap": 1}
         ready, waits = ask(ctl=full)
-        self.assertEqual(list(ready), ["fix", 7, "now", 9])
+        self.assertEqual(list(ready), ["fix", 7, 9, "now"])
         self.assertEqual(waits[4]["reason"], "no free slot")
         repair = {"id": "repair", "file": "t", "title": "Fix t on main", "foreman": True}
         ready, waits = ask(ctl=full, reds=[], entries=[*entries, repair],
                            release={"issues": [7, 9], "cards": ["now", "test"]},
                            live={"c1": {**opts["live"]["c1"], "mainWait": {"cases": ["t: case"]}}})
-        self.assertEqual(list(ready), ["repair", 7, "now", 9])
+        self.assertEqual(list(ready), ["repair", 7, 9, "now"])
         self.assertEqual(waits["test"]["reason"], "no free slot")
         quiet = {**ctl, "rules": {"quiet": "22:00-06:00"}}
         ready, waits = ask(ctl=quiet)

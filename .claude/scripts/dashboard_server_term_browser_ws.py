@@ -193,7 +193,11 @@ class _BrowserWsPump:
                 self.up_eof = True
                 self.up_open = False
                 if not self.closing:
-                    self._begin_close(1000, 'browser viewer closed', 'upstream-eof')
+                    failure = self.up_relay.fatal_error
+                    if failure and failure[0] == 'service-start':
+                        self._begin_close(1011, _ws_close_reason(failure[1]), 'service-start')
+                    else:
+                        self._begin_close(1000, 'browser viewer closed', 'upstream-eof')
 
     def _begin_close(self, code, text, reason, *, send_close=True):
         if self.closing:
@@ -268,7 +272,10 @@ class _BrowserWsPump:
             elif isinstance(ev, em.CloseConnection):
                 self.up_open = False
                 if not self.closing:
-                    self._begin_close(1000, 'browser viewer closed', 'upstream-closed')
+                    if ev.code == 1012:
+                        self._begin_close(1012, 'service restart', 'server-restart')
+                    else:
+                        self._begin_close(1000, 'browser viewer closed', 'upstream-closed')
             elif isinstance(ev, em.TextMessage):
                 self.up_text_frags.append(ev.data)
                 if ev.message_finished:
@@ -379,7 +386,8 @@ class _BrowserWsPump:
             self.up_eof = True
             self.up_open = False
             if not self.closing:
-                self._begin_close(1000, 'browser viewer closed', 'upstream-eof')
+                # Pre-digest services exit without sending a WebSocket close frame.
+                self._begin_close(1012, 'service restart', 'server-restart')
             return
         try:
             self.up_ws.receive_data(data)

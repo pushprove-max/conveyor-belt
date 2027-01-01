@@ -1132,7 +1132,7 @@ for (const [name, card, live] of [['starts with that card', FM_CARD, false], ['o
       const { doc, w } = page, dialog = doc.getElementById('modal-new');
       assert.equal(dialog.hidden, live);
       assert.deepEqual(posted, [], 'the link alone starts nothing');
-      if (live) { assert.match(doc.querySelector('#tab-list .gtab.active').textContent, /api foreman/); return; }
+      if (live) { assert.match(doc.querySelector('#tab-list .gtab.active .gtab-sel').title, /api foreman/); return; }
       const note = doc.getElementById('new-cli-note'), project = doc.getElementById('new-project');
       assert.equal(note.textContent.includes(`The Foreman looks at card ${FM_CARD} first`), card === FM_CARD);
       project.value = 'web'; project.dispatchEvent(new w.Event('change'));
@@ -4245,7 +4245,7 @@ test('remote-only repos disable shell-local, default to shell-host, and render s
     sessionSel.dispatchEvent(new w.Event('change'));
     cliSel.value = 'claude';
     doc.getElementById('new-close').click();
-    doc.getElementById('btn-new').click();
+    doc.getElementById('btn-rail-new').click();
     assert.equal(projSel.value, 'remote');
     assert.equal(sessionSel.value, 'shell');
     assert.equal(localOpt.disabled, true);
@@ -5105,7 +5105,7 @@ test('New terminal Model offers CLI default for Foreman and Fast lane, posts sel
   });
   try {
     const { w, doc } = page;
-    const btnNew = doc.getElementById('btn-new');
+    const btnNew = doc.getElementById('btn-rail-new');
     const sessionSel = doc.getElementById('new-session');
     const cliSel = doc.getElementById('new-cli');
     const modelRow = doc.getElementById('new-model-row');
@@ -5213,7 +5213,7 @@ test('New terminal Effort fills from the selected model and hides on CLI default
     const change = (el, v) => { el.value = v; el.dispatchEvent(new w.Event('change')); };
     const submit = () => findButton(doc, 'Start terminal').click();
 
-    doc.getElementById('btn-new').click();
+    doc.getElementById('btn-rail-new').click();
     change(cliSel, 'antigravity');
     // Model starts on CLI default -> Effort stays hidden and disabled.
     assert.equal(modelSel.value, '');
@@ -5233,7 +5233,7 @@ test('New terminal Effort fills from the selected model and hides on CLI default
     await settle();
 
     // Switching back to CLI default hides and clears Effort; picking gemini-plain shows its own efforts.
-    doc.getElementById('btn-new').click();
+    doc.getElementById('btn-rail-new').click();
     change(cliSel, 'antigravity');
     change(modelSel, 'gemini-4-neon');
     change(effortSel, 'high');
@@ -5390,7 +5390,7 @@ test('New terminal Mode defaults to Auto, posts mode yolo for agent sessions, an
   });
   try {
     const { w, doc } = page;
-    const btnNew = doc.getElementById('btn-new');
+    const btnNew = doc.getElementById('btn-rail-new');
     const sessionSel = doc.getElementById('new-session');
     const cliSel = doc.getElementById('new-cli');
     const whereSel = doc.getElementById('new-where');
@@ -6513,6 +6513,7 @@ test('older reads cannot prune a new terminal, revive an ended one or undo a loc
     assert.equal(page.calls.filter(c => c.url === '/api/terms').length, 3);
     doc.getElementById('btn-new').click();
     doc.getElementById('new-project').value = 'api';
+    doc.getElementById('new-project').dispatchEvent(new w.Event('change'));
     findButton(doc, 'Start terminal').click();
     await settle();
     await answer([first]);
@@ -7813,9 +7814,14 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
     await settle();
     sockets[0].open();
 
-    doc.getElementById('btn-display').click();
+    more.open = true;
+    doc.getElementById('btn-more-display').click();
     assert.equal(doc.getElementById('display-popover').hidden, false);
-    const firstRow = doc.querySelector('#display-popover .pop-row');
+    const tabs = doc.querySelector('#display-popover .pop-row');
+    assert.equal(tabs.querySelector('span').textContent, 'Tabs');
+    tabs.querySelector('[data-tabs="menu"]').click();
+    assert.equal(doc.querySelector('#tab-strip #tab-list .gtab.active').dataset.sessionId, 's-disp');
+    const firstRow = tabs.nextElementSibling;
     assert.equal(firstRow.querySelector('span').textContent, 'Default view');
     assert.equal(firstRow.querySelector('[data-default-view="terminal"]').getAttribute('aria-pressed'), 'true');
     assert.equal(firstRow.querySelector('[data-default-view="chat"]').getAttribute('aria-pressed'), 'false');
@@ -7846,6 +7852,8 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
       copyOnSelect: true,
       macOptionIsMeta: true,
       splitRatio: 50,
+      desktopTabs: 'menu',
+      tabletTabs: 'phone',
       splitOrientation: 'horizontal',
       mobileSizing: 'auto',
       viewMode: 'chat',
@@ -7863,6 +7871,18 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
     assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).fontSize, 16);
     termArea.dispatchEvent(new w.KeyboardEvent('keydown', { key: '0', metaKey: true, bubbles: true, cancelable: true }));
     assert.equal(JSON.parse(w.localStorage.getItem('conveyor-terminal-prefs-1')).fontSize, null);
+
+    // A socket redraw must keep the open project search and its focus.
+    doc.querySelector('#tab-list .project-tab').click();
+    const menu = doc.getElementById('project-menu');
+    const search = menu.querySelector('input');
+    search.value = 'api shell';
+    search.dispatchEvent(new w.Event('input'));
+    sockets[0].receive(JSON.stringify({ type: 'error', message: 'Could not read terminal window size.' }));
+    assert.equal(menu.hidden, false);
+    assert.equal(doc.activeElement, search);
+    assert.equal(search.value, 'api shell');
+    assert.equal(menu.querySelector('.menu-session').title, 'api shell');
   } finally {
     page.close();
   }

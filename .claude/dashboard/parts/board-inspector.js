@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Queue Studio's Issue Inspector (parts/board-inspector.js): renders the selected held or queued issue in an inline
 // pane on wide layouts, or in Conveyor's native slide-over drawer (CT_OVERLAYS.dialog) on narrow containers. Reuses
-// parts/board-cards.js (splitChip, sliceList, heldWhy, depList, depForm, startable, startNow, changeView, rulesLink,
+// parts/board-cards.js (splitChip, sliceList, heldWhy, depList, depForm, startOn, changeView, rulesLink,
 // waitingChip, chipsOf, movesOf, metaChip, queueStatusTags, statusNotices) and parts/board-seats.js (seats, seatSummary, projectOf).
 (() => {
   'use strict';
   const NARROW_PX = 960;
   let S, num, issues, PART, elOf, hold, release, shift, button, draw, revealCard,
     unshaped, rows, projectOf, seats, seatSummary, chipsOf, splitChip, splitHold, sliceList, heldWhy,
-    depList, depForm, startable, startNow, changeView, rulesLink, waitingChip, movesOf, metaChip,
+    depList, depForm, startOn, changeView, rulesLink, waitingChip, movesOf, metaChip,
     heldChip, queueStatusTags, statusNotices, slicesOf;
   let drawerEl = null, cleared = false, lastRepo = null;
 
@@ -206,9 +206,10 @@
       bar.append(mk('Move up', 'up', `Move ${t} up`, () => shift(item, -1)),
         mk('Move down', 'down', `Move ${t} down`, () => shift(item, 1)));
     }
-    if (startable(item)) {
-      const sn = startNow(item);
-      sn.classList.add('btn-primary', 'board-insp-start');
+    const sn = startOn(item);
+    if (sn) {
+      if (sn.dataset.act === 'now') sn.classList.add('btn-primary');
+      sn.classList.add('board-insp-start');
       bar.append(sn);
     }
     return bar;
@@ -369,7 +370,7 @@
   window.DASH_APP.part('board-inspector', function (shared) {
     ({ S, num, issues, PART, elOf, hold, release, shift, button, draw, revealCard,
       unshaped, rows, projectOf, seats, seatSummary, chipsOf, splitChip, splitHold, sliceList, heldWhy,
-      depList, depForm, startable, startNow, changeView, rulesLink, waitingChip, movesOf, metaChip,
+      depList, depForm, startOn, changeView, rulesLink, waitingChip, movesOf, metaChip,
       heldChip, queueStatusTags, statusNotices, slicesOf } = shared);
     window.DASH_APP.selectQueuedIssue = (issue, col, from, repo) => openInspector(issue, col, from, repo);
     return { withInspector, isNarrow, selectedEntry, ensureSelected, drawInspector, bindInspector, closeDrawer };

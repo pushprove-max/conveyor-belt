@@ -183,6 +183,7 @@ class ControlRecord(Shape):
     now: list[float | str] = ABSENT
     nowAsked: float | None = ABSENT
     nowAt: dict[str, float] | None = ABSENT
+    nowSince: dict[str, str] | None = ABSENT
     rules: Rules = ABSENT
     model: SeatRecord | None = ABSENT
     reviewer: SeatRecord | None = ABSENT

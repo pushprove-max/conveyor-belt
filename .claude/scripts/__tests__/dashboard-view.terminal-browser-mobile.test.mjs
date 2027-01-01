@@ -89,6 +89,7 @@ test('390px mobile toggle shows Term | Chat | Browser and Term | Browser on plai
     assert.ok(bws);
     bws.open();
     await settle();
+    assert.equal(parsedSent(bws).some((m) => m.type === 'viewport'), false, 'a hidden pane must leave the page alone');
     toggle.querySelector('button[data-view-mode="browser"]').click();
     await settle();
     const pane = doc.querySelector(`.pane[data-session-id="${chatSession.id}"]`);
@@ -98,7 +99,10 @@ test('390px mobile toggle shows Term | Chat | Browser and Term | Browser on plai
     assert.ok(streamMsg);
     assert.equal(streamMsg.quality, 50);
     assert.equal(streamMsg.maxWidth, 800);
-    assert.equal(parsedSent(bws).some((m) => m.type === 'viewport'), false, 'must not auto-resize desktop viewport on phone attach');
+    // A desktop viewport shrinks the page on a phone until the user taps the layout icon.
+    const viewports = parsedSent(bws).filter((m) => m.type === 'viewport');
+    assert.deepEqual(viewports.map((m) => [m.mode, m.width, m.mobile]), [['responsive', 390, true]]);
+    assert.equal(pane.querySelector('.browser-vp-btn').getAttribute('aria-pressed'), 'true');
 
     // E3: opening Browser on 390px hides #touch-bar via active-browser-open and disables its buttons.
     const shell = doc.getElementById('term-shell');
@@ -136,7 +140,7 @@ test('iOS hidden-textarea keyboard, IME composition, paste, and local pinch zoom
   // or sent viewport resize commands during pinch zoom or keyboard animation.
   const session = makeSession();
   const page = await bootTerminalPage({
-    width: 390,
+    width: 540,
     fetchHandler: makeFetch([session]),
   });
   try {
@@ -145,12 +149,16 @@ test('iOS hidden-textarea keyboard, IME composition, paste, and local pinch zoom
     await settle();
     await settle();
     const bws = findBrowserWs(sockets);
-    bws.open();
     doc.querySelector('#mobile-view-toggle button[data-view-mode="browser"]').click();
+    bws.open();
     await settle();
 
     const pane = doc.querySelector(`.pane[data-session-id="${session.id}"]`);
     const root = pane.querySelector('.pane-browser');
+    const vpBtn = root.querySelector('.browser-vp-btn');
+    assert.equal(vpBtn.getAttribute('aria-label'), 'Phone layout: tap for desktop');
+    assert.equal(parsedSent(bws).find((m) => m.type === 'viewport').width, 540);
+    bws.sent.length = 0;
     const kbdBtn = root.querySelector('.browser-mbar-btn');
     const proxy = root.querySelector('.browser-kbd-proxy');
     assert.ok(proxy && proxy.tagName === 'TEXTAREA');
@@ -190,15 +198,13 @@ test('iOS hidden-textarea keyboard, IME composition, paste, and local pinch zoom
     assert.match(canvas.style.transform, /scale\(2\)/);
     assert.equal(parsedSent(bws).some((m) => m.type === 'viewport'), false);
 
-    // Layout icon toggles viewport mode on user click only.
-    const vpBtn = root.querySelector('.browser-vp-btn');
-    assert.equal(vpBtn.getAttribute('aria-label'), 'Desktop layout: tap for phone');
-    vpBtn.click();
-    assert.equal(vpBtn.getAttribute('aria-label'), 'Phone layout: tap for desktop');
-    assert.ok(parsedSent(bws).some((m) => m.type === 'viewport' && m.mode === 'responsive'));
+    // Only the layout icon sends another viewport.
     vpBtn.click();
     assert.equal(vpBtn.getAttribute('aria-label'), 'Desktop layout: tap for phone');
     assert.ok(parsedSent(bws).some((m) => m.type === 'viewport' && m.mode === 'fit'));
+    vpBtn.click();
+    assert.equal(vpBtn.getAttribute('aria-label'), 'Phone layout: tap for desktop');
+    assert.ok(parsedSent(bws).some((m) => m.type === 'viewport' && m.mode === 'responsive'));
   } finally {
     page.close();
   }
@@ -823,6 +829,7 @@ test('F1 Fit to Responsive while pinch-zoomed sends unscaled viewport and resets
     await settle();
 
     const root = doc.querySelector(`.pane[data-session-id="${session.id}"] .pane-browser`);
+    root.querySelector('.browser-vp-btn').click(); // Start the pinch in desktop layout.
     const canvas = root.querySelector('.browser-canvas');
     Object.defineProperty(canvas, 'clientWidth', { configurable: true, value: 390 });
     Object.defineProperty(canvas, 'clientHeight', { configurable: true, value: 600 });

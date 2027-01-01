@@ -1117,6 +1117,9 @@ test('Chat preserves native contextmenu and reuses attachment pill thumbnail nod
 // and jumped on poll, split-poll tool results dropped durationSec, leading image-refs after tool/thinking
 // attached to the prior user bubble, and attached pictures leaked /var/ or [Image text.
 test('Chat folds steps into one run, shows machine lines/folds, live spinner, open-run persistence, and attached pictures', async () => {
+  const checklist = { id: 'list2', kind: 'tool', rev: 1, tool: 'TodoWrite', status: 'pending', steps: [
+    { title: 'Read', status: 'done' }, { title: 'Check', status: 'in_progress' }, { title: 'Report', status: 'pending' },
+  ] };
   const events1 = [
     {
       id: 'u1',
@@ -1131,12 +1134,16 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     { id: 'u2', kind: 'user', rev: 1, text: 'Why did <task-notification> show up?' },
     { id: 'm-empty', kind: 'meta', rev: 1, metaType: 'system', text: '' },
     { id: 'a1', kind: 'assistant', rev: 1, text: 'Checking now.' },
+    { ...checklist, id: 'list1', status: 'ok', steps: [{ title: 'Read', status: 'in_progress' }] },
     { id: 'b1', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Search tags', input: { command: 'grep a', description: 'Search tags' }, output: 'hit-1', status: 'ok', durationSec: 2 },
     { id: 'b2', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Check hooks', input: { command: 'grep b', description: 'Check hooks' }, output: 'hit-2', status: 'ok', durationSec: 3 },
     { id: 'th-empty', kind: 'thinking', rev: 1, text: '   ' },
     { id: 'a-blank', kind: 'assistant', rev: 1, text: '\n\n' },
     { id: 'b3', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Inspect images', input: { command: 'grep c', description: 'Inspect images' }, output: 'hit-3', status: 'ok', durationSec: 1 },
     { id: 'b4', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Verify fail', input: { command: 'grep d', description: 'Verify fail' }, output: 'boom', isError: true, status: 'error', durationSec: 1 },
+    checklist,
+    { ...checklist, id: 'list3', rev: 2, status: 'error', isError: true, output: 'Rejected',
+      steps: [{ title: 'Report', status: 'done' }] },
     { id: 'b5', kind: 'tool', rev: 1, tool: 'Bash', stepKind: 'run', label: 'Run unit tests', input: { command: 'npm test', description: 'Run unit tests' }, status: 'pending', ts: '2026-12-30T05:00:00Z' },
     { id: 'm-notif-ok', kind: 'meta', rev: 1, metaType: 'task-notification', status: 'ok', text: 'Background command "Prep" completed (exit code 0)' },
     { id: 'm-bg-fail', kind: 'meta', rev: 1, metaType: 'task-notification', status: 'error', exitCode: 1, text: 'Background command failed (exit code 1)', detail: 'lint boom' },
@@ -1144,6 +1151,7 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     { id: 'a2', kind: 'assistant', rev: 1, text: 'Done.' },
   ];
   const events2 = [
+    { id: 'list2', kind: 'tool', rev: 2, status: 'ok', output: 'updated' },
     { id: 'b5', kind: 'tool', rev: 2, tool: '', input: null, output: 'passed', status: 'ok', ts: '2026-12-30T05:00:05Z' },
   ];
   let timers;
@@ -1201,6 +1209,16 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     assert.equal(runFolds.length, 1, 'blank assistant text must not split the run');
     const runFold = runFolds[0];
     assert.equal(runFold.open, false);
+    // Only the latest checklist stays above the fold, without adding either update to the command count.
+    assert.equal(stream.querySelectorAll('.chat-checklist').length, 1);
+    // A rejected update keeps its error row without replacing the last live list.
+    const rejected = runFold.previousElementSibling;
+    assert.equal(rejected.dataset.stepId, 'list3');
+    assert.equal(rejected.querySelector('.chat-err').textContent, 'failed');
+    const card = rejected.previousElementSibling;
+    assert.equal(card.querySelector('.chat-checklist-count').textContent, '1 of 3 done');
+    assert.deepEqual([...card.querySelectorAll('.chat-checklist-item')].map((row) => row.textContent),
+      ['✓Read', '◐Check', '○Report']);
     assert.match(runFold.querySelector('.chat-run-label').textContent, /^Ran 4 commands$/);
     assert.equal(runFold.querySelector('.chat-err').textContent, '1 failed');
     assert.equal(stream.querySelectorAll('.chat-thinking-text').length, 0, 'empty thought renders no line');
@@ -1244,6 +1262,7 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     assert.equal(stream.querySelectorAll('.chat-step.is-now').length, 0, 'spinner disappears once result arrives');
     const updatedFold = stream.querySelector('details.chat-run-fold');
     assert.equal(updatedFold.open, true, 'open run stays open across poll');
+    assert.equal(stream.querySelectorAll('.chat-checklist .is-in_progress').length, 1, 'result keeps the live checklist');
     assert.match(updatedFold.querySelector('.chat-run-label').textContent, /^Ran 5 commands$/);
     const b5Start = new Date('2026-12-30T05:00:00Z');
     const b5Dt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(b5Start);
@@ -2011,11 +2030,14 @@ test('Chat draws mermaid/termaid in sandboxed iframes, toggles Source, reports e
       return makeChatRouter({ sessions: [session], chatReplies: [{ cursor: 'c1', reset: false, events }] })(url, opts, calls);
     },
     setup: (w) => {
-      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({
+        viewMode: 'chat', palette: 'light', contrast: 'enhanced',
+      }));
     },
   });
   try {
     const { w, doc } = page;
+    doc.documentElement.dataset.theme = 'dark';
     doc.querySelector('#srail-list .sitem[data-session-id="ct-diag"]').click();
     await settle();
     await settle();
@@ -2145,6 +2167,37 @@ test('Chat draws mermaid/termaid in sandboxed iframes, toggles Source, reports e
     assert.equal(errBlock.querySelector('.chat-diagram-src').hidden, false);
     assert.equal(errBlock.querySelector('.chat-diagram-err').hidden, false);
     assert.equal(errBlock.querySelector('.chat-diagram-err').textContent, 'Could not draw this diagram');
+
+    // Display used to leave Chat and its diagrams on the Board colors, even with saved overrides.
+    const style = doc.createElement('style');
+    style.textContent = readDash('terminal.css');
+    doc.head.append(style);
+    const chat = okFrame.closest('.pane-chat');
+    const boardBackground = () => w.getComputedStyle(doc.documentElement).getPropertyValue('--chrome-bg');
+    const light = w.getComputedStyle(chat).getPropertyValue('--chrome-bg');
+    assert.notEqual(light, boardBackground());
+    assert.ok(chat.hasAttribute('data-chat-enhanced'));
+    assert.match(okFrame.srcdoc, /name="color-scheme" content="light"/);
+    const renders = [];
+    okFrame.contentWindow.postMessage = (msg) => renders.push(msg);
+    okFrame.dispatchEvent(new w.Event('load'));
+    doc.documentElement.dataset.theme = 'light';
+    doc.getElementById('btn-display').click();
+    doc.querySelector('#display-popover [data-palette="dark"]').click();
+    doc.querySelector('#display-popover [data-contrast="standard"]').click();
+    await settle();
+    assert.equal(doc.documentElement.dataset.theme, 'light');
+    assert.equal(chat.hasAttribute('data-chat-enhanced'), false);
+    assert.equal(renders.at(-1).theme, 'dark');
+    assert.notEqual(renders.at(-1).themeVars.background, boardBackground());
+    doc.querySelector('#display-popover [data-palette="follow"]').click();
+    await settle();
+    assert.equal(chat.hasAttribute('data-chat-palette'), false);
+    assert.equal(renders.at(-1).theme, 'light');
+    assert.equal(renders.at(-1).themeVars.background, light);
+    doc.documentElement.dataset.theme = 'dark';
+    await settle();
+    assert.equal(renders.at(-1).theme, 'dark');
   } finally {
     page.close();
   }
@@ -4147,9 +4200,9 @@ test('temporary post-send working state ignores pre-send reports, yields to newe
 // Bug it catches (#4601): background command updates broke runs, failed/stopped steps lacked exit code
 // or stopped label, and Chat Find could hit hidden background successes instead of plain hook text.
 test('background updates keep one run, show failed/stopped exit codes, and merge incrementally', async () => {
-  const session = sessionRow({ id: 'ct-4601', repo: 'conveyor-belt', cli: 'antigravity', agentState: 'working', chatSupported: true });
+  const session = sessionRow({ id: 'ct-4601', repo: 'conveyor-belt', cli: 'antigravity', agentState: 'idle', chatSupported: true });
   const events1 = [
-    { id: 'tool:c1', kind: 'tool', rev: 2, callId: 'c1', tool: 'run_command', stepKind: 'run', label: 'make ok', status: 'ok', output: 'started in background', ts: '2026-12-30T10:00:00Z' },
+    { id: 'tool:c1', kind: 'tool', rev: 2, callId: 'c1', tool: 'run_command', stepKind: 'run', label: 'make ok', status: 'running', output: 'started in background', ts: '2026-12-30T10:00:00Z' },
     { id: 'tool:orphan-ok', kind: 'tool', rev: 3, callId: 'orphan-ok', tool: '', bgUpdate: true, status: 'ok', output: 'secret-hidden-ok', ts: '2026-12-30T10:00:02Z' },
     { id: 'tool:c2', kind: 'tool', rev: 2, callId: 'c2', tool: 'run_command', stepKind: 'run', label: 'make fail', status: 'error', isError: true, exitCode: 1, output: 'boom', ts: '2026-12-30T10:00:03Z' },
     { id: 'tool:c3', kind: 'tool', rev: 2, callId: 'c3', tool: 'run_command', stepKind: 'run', label: 'sleep 99', status: 'stopped', exitCode: 143, output: '', ts: '2026-12-30T10:00:04Z' },
@@ -4158,6 +4211,7 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
   ];
   const events2 = [
     { id: 'tool:c1', kind: 'tool', rev: 3, callId: 'c1', tool: '', bgUpdate: true, status: 'ok', exitCode: 0, output: 'all green', ts: '2026-12-30T10:00:10Z' },
+    { ...events1[0], id: 'tool:c4', callId: 'c4', label: 'make next' },
   ];
   let timers;
   const page = await bootTerminalPage({
@@ -4191,9 +4245,15 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
     const c2T = bgTFmt.format(new Date('2026-12-30T10:00:03Z'));
     const c3T = bgTFmt.format(new Date('2026-12-30T10:00:04Z'));
     const orphanDt = bgDtFmt.format(new Date('2026-12-30T10:00:05Z'));
-    const stepMetas = [...stream.querySelectorAll('.chat-step .chat-step-meta')].map((el) => el.textContent.trim());
-    assert.equal(stepMetas[1], `failed (exit code 1)${c2T}`);
-    assert.equal(stepMetas[2], `stopped (exit code 143)${c3T}`);
+    const stepMetas = [...stream.querySelectorAll('.chat-run-fold .chat-step-meta')].map((el) => el.textContent.trim());
+    assert.equal(stepMetas[0], `failed (exit code 1)${c2T}`);
+    assert.equal(stepMetas[1], `stopped (exit code 143)${c3T}`);
+    // An idle turn used to hide the background step before the result arrived.
+    const live = stream.querySelector('.chat-run > .chat-step.is-now');
+    assert.equal(live.querySelector('.chat-step-badge').textContent, 'Running in background');
+    assert.equal(live.querySelector('[data-step-start-ms]').textContent, '120m');
+    page.w.DASH_TERM_CHAT_RUN.updateActiveTimes(stream, page.w.Date.now() + 5000);
+    assert.equal(live.querySelector('.chat-step-time').textContent, '120m 5s');
     assert.ok(!stream.textContent.includes('secret-hidden-ok'));
     const metaFolds = [...stream.querySelectorAll('details.chat-meta-fold.chat-meta-quiet')];
     assert.equal(metaFolds.length, 2);
@@ -4202,12 +4262,20 @@ test('background updates keep one run, show failed/stopped exit codes, and merge
     assert.equal(metaFolds[1].querySelector('summary').textContent, 'Conveyor: idle');
 
     // Incremental poll merges bgUpdate into c1 with output and total duration (10s).
-    timers.flush(1500);
+    timers.flush(5000);
     await settle();
     await settle();
-    const c1El = stream.querySelector('.chat-step[data-step-id="tool:c1"]');
+    const c1El = stream.querySelector('.chat-run-fold .chat-step[data-step-id="tool:c1"]');
     assert.equal(c1El.querySelector('pre.chat-tool-out').textContent, 'all green');
     assert.equal(c1El.querySelector('.chat-step-meta').textContent.trim(), `${c1T}\u00a0· 10s`);
+
+    // The exit banner used to leave the background spinner until the next poll.
+    page.sockets[0].open();
+    assert.ok(stream.querySelector('.is-now[data-step-id="tool:c4"]'));
+    page.sockets[0].receive(JSON.stringify({ type: 'exited', exitStatus: 0 }));
+    assert.match(doc.getElementById('banner-disc-text').textContent, /Session exited/);
+    assert.ok(stream.querySelector('.chat-run-fold [data-step-id="tool:c4"]'));
+    assert.equal(stream.querySelector('.is-now'), null);
   } finally {
     page.close();
   }

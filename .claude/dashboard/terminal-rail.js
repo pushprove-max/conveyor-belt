@@ -49,16 +49,20 @@
   function countRepoNotifications(state, list, effectiveStatus) {
     const resolve = window.CT_TERM_STATUS.resolveSessionAgentStatus;
     const isUnread = window.DASH_TERM_STATUS.isDoneUnread;
-    let waiting = 0;
+    const waitingIds = [];
+    let working = false;
     let done = 0;
     for (const session of list) {
       const entry = state.tabs.get(session.id);
       const agent = resolve(session, entry, effectiveStatus(session, entry));
       if (!agent) continue;
-      if (agent.state === 'waiting') waiting += 1;
+      if (agent.state === 'waiting') waitingIds.push(session.id);
       else if (isUnread(session, agent)) done += 1;
+      if (agent.state === 'working') working = true;
     }
-    return { total: list.length, waiting, done };
+    const waiting = waitingIds.length;
+    const status = waiting ? 'waiting' : working ? 'working' : done ? 'done' : 'idle';
+    return { total: list.length, waiting, done, waitingIds, status };
   }
 
   function collapsedAriaLabel(repo, counts) {

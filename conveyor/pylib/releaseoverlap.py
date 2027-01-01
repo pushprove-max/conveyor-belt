@@ -119,15 +119,19 @@ def beside(issue):
     return answers
 
 
-def check(main, state, cards, issues, held, batch, compare):
+def issue_files(main, issues):
     head, tracked = head_and_tracked(main)
-    files = {n: named_files(issue, tracked) for n, issue in issues.items()}
+    return head, {n: named_files(issue, tracked) for n, issue in issues.items()}
+
+
+def check(main, state, cards, issues, held, batch, compare):
+    head, files = issue_files(main, issues)
     answers = {n: beside(issues[n]) for n in compare}
     for n in compare:
         if not files[n]:
             print(f"conveyor: #{n} was not compared. It names no file on main apart from .md pages.", file=sys.stderr)
     if not any(files[n] for n in compare):
-        return
+        return files
 
     active, rows = read(state, {}, "cards")
     archive = read(state, {}, "ended")[1]
@@ -158,9 +162,33 @@ def check(main, state, cards, issues, held, batch, compare):
             label = f"#{other} ({card})" if card and other else card or f"#{other}"
             conflicts.append(f"#{n} and {label} ({status}) both change {', '.join(sorted(shared))}")
     if conflicts:
+        from .foreman.lane_files import WAIT_RULE
+
         raise ValueError("\n" + "\n".join(conflicts) +
-                         "\nAdd Depends on: #N or Beside: #N <reason> on its own line in the issue body."
+                         "\n" + WAIT_RULE +
                          "\nFor a card without an issue, use Depends on: <card id> or Beside: <card id> <reason>.")
+    return files
+
+
+def wait_notices(main, issues, batch, files=None):
+    for n in sorted(batch.intersection(issues)):
+        body = issues[n]["body"]
+        for other in needs(body)[0]:
+            if other not in issues:
+                continue
+            parent = _part_parent(body)
+            if parent and parent == _part_parent(issues[other]["body"]):
+                continue
+            if files is None:
+                try:
+                    _, files = issue_files(main, issues)
+                except (ValueError, OSError) as error:
+                    print(f"conveyor: cannot list shared files for waits: {error}", file=sys.stderr)
+                    files = {}
+            shared = sorted(files[n] & files[other]) if files else []
+            note = f" Both name {', '.join(shared)}." if shared else ""
+            print(f"#{n} waits for #{other}. If it does not need the result of #{other}, "
+                  f"change the line to `Beside: #{other} <reason>`.{note}", file=sys.stderr)
 
 
 def _section_files(lines, heading):
@@ -578,8 +606,14 @@ if __name__ == "__main__":
             print(json.dumps(result))
         except (ValueError, OSError, TypeError, KeyError) as error:
             sys.exit(f"conveyor: split overlap check failed: {error}")
+    elif sys.argv[1] == "--notices":
+        main, numbers = sys.argv[2:]
+        try:
+            wait_notices(main, open_issues(sys.stdin), set(json.loads(numbers)))
+        except (ValueError, OSError, TypeError) as error:
+            sys.exit(f"conveyor: could not list waits: {error}")
     else:
-        state, cards, main, followup, owners, *numbers = sys.argv[1:]
+        state, cards, main, followup, owners, action, *numbers = sys.argv[1:]
         try:
             issues = open_issues(sys.stdin)
             batch = set(map(int, numbers))
@@ -589,9 +623,15 @@ if __name__ == "__main__":
                     raise ValueError(f"cannot read open issue #{n}")
                 if not release_fix(issues[n], Path(cards, "release/run.json")) and not repair_title(issues[n]["title"]):
                     compare.append(n)
+            files = None
             if compare:
                 with open(3) as control:
                     held = adopted(json.load(control), list(issues.values()), followup, json.loads(owners), None, None)["held"]
-                check(main, state, Path(cards), issues, held, batch, compare)
+                files = check(main, state, Path(cards), issues, held, batch, compare)
         except (ValueError, OSError, TypeError, KeyError) as error:
             sys.exit(f"conveyor: release refused: {error}")
+        if action == "release":
+            try:
+                wait_notices(main, issues, batch, files)
+            except (ValueError, OSError, TypeError) as error:
+                print(f"conveyor: could not list waits: {error}", file=sys.stderr)

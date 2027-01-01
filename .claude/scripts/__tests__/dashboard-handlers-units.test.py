@@ -148,6 +148,23 @@ echo "43 42 python3 -m pylib.foreman.watch_conveyor"
         shutil.copy(Path(h.VIEW) / 'terminal.html', Path(h.OUT))
         accept = [('Accept-Encoding', 'gzip')]
         _, jar = h.login()
+        # A member must neither see the push and merge buttons nor dispatch their requests directly.
+        self.assertIsNone(h.cli_add('member', h.PW))
+        _, member = h.login(user='member')
+        controls = {
+            'push-now': h.act('push-now'),
+            'merge-pr': h.act('merge-pr', '12'),
+            'full-test-push': h.act('full-test', 'push'),
+            'push-anyway': h.act('push-anyway', 'a' * 40),
+        }
+        for cookies, allowed in ((jar, True), (member, False)):
+            ids = {a['id'] for a in json.loads(h.get('/actions.json', cookies).body)}
+            self.assertIn('pause', ids)
+            self.assertIn('full-test', ids)
+            for action in controls:
+                self.assertEqual(action in ids, allowed, action)
+        for action, body in controls.items():
+            self.assertEqual(h.ctl(body, member).status, 403, action)
 
         def check_page(url, expected, csp, cookies=None):
             plain = h.get(url, cookies)

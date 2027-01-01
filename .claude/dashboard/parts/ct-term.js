@@ -167,10 +167,19 @@
   function copyCurrentSelection(state) {
     const text = getSelectionAdapter(state);
     if (!text) return false;
-    if (typeof state.onCopySelection === 'function') { state.onCopySelection(text); return true; }
-    const clip = state.win && state.win.navigator && state.win.navigator.clipboard;
-    if (clip && typeof clip.writeText === 'function') { Promise.resolve(clip.writeText(text)).catch(() => {}); return true; }
-    return false;
+    const paste = state.win.DASH_TERM_PASTE;
+    const request = {};
+    state.copyRequest = request;
+    const failed = () => {
+      if (state.disposed || request !== state.copyRequest) return;
+      state.onNotice?.(paste.COPY_FAIL_NOTICE, true);
+    };
+    if (state.onCopySelection) {
+      Promise.resolve(state.onCopySelection(text)).then((ok) => { if (ok === false) failed(); }, failed);
+    } else if (state.win.navigator?.clipboard?.writeText) {
+      Promise.resolve(state.win.navigator.clipboard.writeText(text)).catch(failed);
+    } else failed();
+    return true;
   }
 
   function normalizeProgress(raw) {
@@ -396,17 +405,60 @@
       });
       if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
     }
-    if (typeof term.onSelectionChange === 'function') {
-      const sub = term.onSelectionChange(() => {
-        if (!state.disposed && state.copyOnSelect) copyCurrentSelection(state);
-      });
-      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
-    }
+    installMouseSelection(state, term);
     for (const [hook, set] of [['onCursorMove', state.cursorListeners], ['onRender', state.cursorListeners], ['onWriteParsed', state.cursorListeners], ['onScroll', state.scrollListeners]]) {
       if (typeof term[hook] !== 'function') continue;
       const s = term[hook](() => { if (!state.disposed) notifySet(set); });
       if (s && typeof s.dispose === 'function') state.disposables.push(s);
     }
+  }
+
+  function installMouseSelection(state, term) {
+    let held = null;
+    let replay = null;
+    if (typeof term.onSelectionChange === 'function') {
+      const sub = term.onSelectionChange(() => {
+        if (!held && !state.disposed && state.copyOnSelect) copyCurrentSelection(state);
+      });
+      if (sub && typeof sub.dispose === 'function') state.disposables.push(sub);
+    }
+    const screen = term._core.screenElement;
+    trackDomListener(state, screen, 'mousedown', (ev) => {
+      if (!state.copyOnSelect || ev === replay || ev.button !== 0 || ev.sourceCapabilities?.firesTouchEvents
+        || ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey || term.modes.mouseTrackingMode === 'none') return;
+      const start = touchCellAt(state, ev);
+      if (!start) return;
+      ev.stopImmediatePropagation();
+      ev.preventDefault();
+      held = { down: ev, start, dragging: false };
+      term.clearSelection();
+      focusAdapter(state);
+    }, true);
+
+    function follow(ev) {
+      if (!held || (ev.type === 'mouseup' && ev.button !== 0)) return;
+      const { down, start } = held;
+      const cur = touchCellAt(state, ev);
+      if (cur && (cur.col !== start.col || cur.screenRow !== start.screenRow)) held.dragging = true;
+      if (ev.type === 'mouseup' && !held.dragging) {
+        // Register xterm's release listener before the original mouseup bubbles.
+        held = null;
+        replay = new state.win.MouseEvent('mousedown', down);
+        screen.dispatchEvent(replay);
+        replay = null;
+        return;
+      }
+      ev.stopImmediatePropagation();
+      ev.preventDefault();
+      if (held.dragging && cur) state.win.DASH_TERM_TOUCHSELECT.selectCellRange(term, state.cols, start, cur);
+      if (ev.type === 'mouseup') {
+        held = null;
+        if (state.copyOnSelect) copyCurrentSelection(state);
+      }
+    }
+    trackDomListener(state, state.doc, 'mousemove', follow, true);
+    trackDomListener(state, state.doc, 'mouseup', follow, true);
+    trackDomListener(state, state.win, 'blur', () => { held = null; });
   }
 
   function buildTermOptions(state, dims, opts, prefs, useLigatures, hasStoredBlink) {
@@ -617,6 +669,7 @@
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
       if (state.osc52) state.osc52.suppress();
+      TERM_PREFS.applyLigatureFont(state, prefs.ligatures);
       return dims;
     } catch (err) {
       cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon, addons.ligaturesAddon, addons.progressAddon, addons.programStatusAddon);

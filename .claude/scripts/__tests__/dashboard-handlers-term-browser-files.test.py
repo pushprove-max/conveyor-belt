@@ -55,7 +55,10 @@ class BrowserFilesHandlerTests(unittest.TestCase):
         ]
         mods = ds._term_browser_files
         info = {'port': 20999, 'downloadDir': dl_dir}
-        with mock.patch.object(mods._term_browser, 'resolve_local_browser', return_value=info), \
+        # A code update must not hide a completed download before the dock reopens.
+        with mock.patch.object(mods._term_browser._cb_slots, 'check_private_socket', return_value=True), \
+                mock.patch.object(mods._term_browser._cb_relay, '_health', return_value='old'), \
+                mock.patch.object(mods._term_browser._cb_relay, '_unix_req', return_value=(200, info)), \
                 mock.patch.object(mods, '_fetch_local_downloads', return_value=entries):
             ok = dh.get('/api/terms/ct-111122223333/browser/download/dl-ok', self.jar)
             self.assertEqual(ok.status, 200, ok.text)

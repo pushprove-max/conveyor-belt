@@ -246,6 +246,7 @@ card() { # <card> <issue> [<branch> <tip>]
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt rprompt asksaid hdr fin='' finrev earlier='' prv='' caught='' owe tdrop tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' t5=() trc ran sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false ownertried=''
   local PREPASS=()
   local reviewcount='' atmax='' vfix=''
+  local retryfixes='' # Review fixes since this retry's build. Empty on other cards.
   local REDPROVED=''
   local vrule=on rounds=0 rep hard hardrounds refix='' waitsec=0 behind='[]' cpid ctree chead cseen own kept='' docpass='' docs parsecheck='' fitafter='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
   local sv sc scr ids fl kwp='' # kwp: the keepwarm() handle (warmon(), lib/claudelast.sh) that keeps the session a fix would resume warm from the build's end through the checks before the review (cardbuild()) and while a review pass's review and judge run (cardreview()), which warmoff() ends and records before each build, fix or rebase session (began()), an end line and card()'s return; sv, sc: a review's survived findings and whether it found more of the same kind (donewhen.sh sameclass()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
@@ -510,6 +511,8 @@ cardbuild() {
     local buildissue=$issue REDFAILED=''
     [ "$n" != 0 ] || redbrief "$c" "$n" "$br" # askowner may have added a decision to the card body
     causekept "$wt" "$issue"; checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$t" || return # checked() starts the keep-warm ping (warmon(), lib/claudelast.sh) that keeps the build's session warm through the checks below and in cardreview(); each repair among them ends it (began()) and starts it again (its own checked())
+    # A split part charges its parent (cardopen) and keeps its usual review limit.
+    if [ -n "$from" ] && [ "$USDISSUE" = "$n" ]; then retryfixes=0; fi
     retrynotes_drop_if_changed "$wt"
     cardproof || return
   elif [ -z "$br" ] && [ -n "${dwtest:-}" ]; then
@@ -734,6 +737,7 @@ cardfix() {
     local context
     context=$(fixcontext "$wt" "$ids" "$rl") || { block "$c" "$n" "$wt" "fix: could not read staged changes, test locks or judge reasons"; return; }
     local fp fd wct; redbrief "$c" "$n" "$br"; fp=$(willcheck "$c" "$issue" "$ids" times) || { block "$c" "$n" "$wt" "fix: the engine could not make the section What the review will check: the card records, the patterns store or the review prompt's rules could not be read"; return; }; willsplit fp wct; fd=$(mockupshots "$wt"); [ -z "$fd" ] || fp=$fd${fp:+$'\n\n'$fp}; fd=$(fixprompt "$fp" "$fl$more" "$(attemptkey "$n" "$c")" "$rl" "$context"); fd=${fd#"${fd%%[!$'\n']*}"}; [ -z "$fp" ] || fp=$'\n\n'$fp; fp=$(fixprompt "$sprompt$fp" "$fl$more" "$(attemptkey "$n" "$c")" "$rl" "$context"); rm -f "$wt.p2cold"; [ -z "${p2warm:-}" ] || { : > "$wt.p2warm"; p2warmed=1; }; t=$(ASSUMEDALL=1 session "$wt" "$fp" fix fix "$fd" "$sprompt") || { [ ! -e "$wt.p2cold" ] || { rm -f "$wt.p2cold" "$wt.p2warm"; echo "conveyor: card $c: $t: review $pass ends the loop as new-p2, its findings filed"; after=last last=1 isfu='' stop=new-p2 mode='' go='' ended=$(jq -cn --argjson p "$pass" --argjson r "$rounds" '{stop: "new-p2", pass: $p, rounds: $r}'); record "$c" "$n" loopend ok "$ended"; return 0; }; rm -f "$wt.p2warm"; block "$c" "$n" "$wt" "fix: $t"; return; }; rm -f "$wt.p2warm" # ASSUMEDALL: its reply's Assumed: lines replace the kept ones it is shown (assumedshown(), lib/donewhen.sh), and a reply with none withdraws them all (assumedkeep(), lib/donewhen.sh); p2warm: a fix round for the warm session only, which session1() runs no session for once that session went cold (lib/session.sh), so the card lands with its findings filed, as afterreview() would have ended it (isfu: new-p2 held under the follow-up depth cap), and a loopend line gives the review's line, written with no stop before the wait, its stop (the Board's reviewStops, the track's and history reviews' loopEnd); fd: the fix's delta, fixprompt() of the shots line (mockupshots(), lib/mockup.sh), the willcheck section and the attempts record as they are now, without the card prompt: session1() tells it in place of fp to a warm session it resumes that did not compact and was told sprompt as it is now, its attempts section aside (fixwarm(), lib/claudelast.sh)
+    [ -z "${retryfixes:-}" ] || retryfixes=$((retryfixes + 1))
     fixed=$((fixed + 1)); local fr nt; fr=$(roundno "$wt" "$((pass + rounds))")
     fixattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$fr" "$pass" "$res" "$(lastreply "$wt.out")" "$ids" "$rl" || :; t=$(willtimed "$wct" "$t"); checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" fix "$fp" || return
     # This fix round's findings, with their ids, and the diff it made, for the review after it (donewhen.sh repeats(), rereview()).

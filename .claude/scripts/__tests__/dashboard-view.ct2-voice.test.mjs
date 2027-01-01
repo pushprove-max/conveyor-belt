@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
-import { settle } from './dashboard-view.helpers.mjs';
+import { cssAt, settle } from './dashboard-view.helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DASH = path.join(HERE, '..', '..', 'dashboard');
@@ -273,16 +273,20 @@ test('encodeWav16kMono: produces valid 16 kHz mono 16-bit PCM RIFF/WAVE header a
 // Bug it catches: missing mic button attachment on Plan, /terminal Chat, Needs You, or diff/shot note editors.
 test('Voice mic auto-attach: mounts mic buttons across Plan, /terminal Chat, Needs You, and note editors', async () => {
   const dom = new JSDOM(`<!doctype html><html><body>
-    <textarea id="plan-brief"></textarea>
+    <section class="panel"><div class="composer-card"><textarea id="plan-brief"></textarea></div></section>
     <textarea id="gh-refine-note"></textarea>
     <textarea id="plan-revise-input"></textarea>
     <textarea id="plan-picker-note-input"></textarea>
-    <div class="chat-comp"><div class="chat-cbox"><div class="chat-input"></div><div class="chat-cbar"><div class="chat-cacts"><button class="chat-submit-btn">Send</button></div></div></div></div>
+    <div class="chat-comp"><div class="chat-cbox"><div class="chat-input"></div><div class="chat-cbar"><div class="chat-cacts"><button class="tbtn chat-submit-btn">Queue</button></div></div></div></div>
     <div class="custom-wrap"><input class="field" /></div>
     <textarea class="dn-editor-text"></textarea>
     <textarea class="dn-custom-text"></textarea>
   </body></html>`, { runScripts: 'dangerously' });
   try {
+    const { window: w } = dom;
+    const style = w.document.createElement('style');
+    style.textContent = readDash('terminal.css') + readDash('voice-mic.css');
+    w.document.head.append(style);
     dom.window.eval(readDash('parts/voice-mic-rules.js'));
     dom.window.eval(readDash('parts/voice-mic.js'));
     for (const target of [
@@ -300,6 +304,25 @@ test('Voice mic auto-attach: mounts mic buttons across Plan, /terminal Chat, Nee
     }
     const chatMic = dom.window.document.querySelector('.chat-cacts [data-voice-target="terminal-chat"]');
     assert.ok(chatMic, '/terminal Chat mic button must mount inside .chat-cacts');
+    // A touch minimum on desktop made the mic raise the entire Chat action row.
+    const queue = w.getComputedStyle($(w, '.chat-submit-btn'));
+    const mic = w.getComputedStyle(chatMic);
+    assert.equal(mic.height, queue.height);
+    assert.equal(mic.minHeight, queue.minHeight);
+    assert.equal(mic.minWidth, queue.minWidth);
+    // jsdom does not evaluate pointer media queries. Inspect the parsed touch rule.
+    const target = [...style.sheet.cssRules]
+      .filter(rule => rule.conditionText === '(pointer: coarse)')
+      .flatMap(rule => [...rule.cssRules])
+      .find(rule => rule.selectorText === '.vm-mic-btn')?.style;
+    assert.ok(target, 'touch screens must keep the larger mic target');
+    assert.equal(target.minWidth, '44px');
+    assert.equal(target.minHeight, '44px');
+    // cssAt only evaluates widths. Activate the mouse rules to check the narrow panel minimum.
+    const mouse = readDash('voice-mic.css').replace('(pointer: fine)', '(max-width: 700px)');
+    style.textContent = cssAt(700, readDash('ct-floor.css') + mouse);
+    const brief = w.getComputedStyle($(w, '[data-voice-target="plan-brief"]'));
+    assert.equal(brief.minHeight, '0px', 'the panel touch minimum must not enlarge the standalone Plan mic with a mouse');
   } finally {
     dom.window.close();
   }

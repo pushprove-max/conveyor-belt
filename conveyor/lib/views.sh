@@ -469,10 +469,8 @@ HEALTHLINE='select(. != "") | fromjson | select(.step != "ask") | select(.step !
 # after <n> rounds", card.sh, with any notes block() adds after it in brackets, lib/push.sh), as a jq regex.
 # reviewblock() (pylib/rowsview.py) reads it from its line here.
 # REVIEWAGAIN, a jq def: reviewretried($n; $lines) is the blocked line review-retry last gave back of issue $n, among
-# $lines (its card records and its retried lines), or null. It counts only a review-retry after the owner's own last
-# retry of the issue (retriedBy owner) and after the issue's last landed or pushed line: either resets it. Any other
-# give-back (a reopened or approved issue, a sign-in back, the Board's Hold, a Foreman's command, an answer auto decide
-# may have given) records no owner, so it is no reset. A card of the issue blocked now with such a line came after
+# $lines (its card records and its retried lines), or null. Only the last landed or pushed line resets the count.
+# A card of the issue blocked now with such a line came after
 # that retry, so the second block goes to the owner even with auto on (health's reviewRetried, needsask()).
 # retryagain() in commands/retry.sh refuses another review-retry under the lock.
 # For older records, reviewlanded($n; $lines) checks for a review-land retry after review-retry.

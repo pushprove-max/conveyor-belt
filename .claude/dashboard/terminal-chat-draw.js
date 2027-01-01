@@ -49,7 +49,12 @@
     return n;
   }
 
-  function currentTheme() {
+  function chatContainer(node) {
+    return node.closest('.pane-chat, .chat-lightbox-diagram-wrap') || document.documentElement;
+  }
+
+  function currentTheme(container) {
+    if (container.dataset.chatPalette) return container.dataset.chatPalette;
     const root = document.documentElement;
     const explicit = root && root.getAttribute ? root.getAttribute('data-theme') : '';
     if (explicit === 'light' || explicit === 'dark') return explicit;
@@ -63,10 +68,10 @@
     return 'dark';
   }
 
-  function themeVarsFor(theme) {
+  function themeVarsFor(theme, container) {
     if (typeof window.getComputedStyle !== 'function' || !document.documentElement) return null;
     try {
-      const cs = window.getComputedStyle(document.documentElement);
+      const cs = window.getComputedStyle(container);
       const readVar = (name) => String(cs.getPropertyValue(name) || '').trim();
       const bg = readVar('--chrome-bg');
       const card = readVar('--chrome-2');
@@ -215,7 +220,10 @@
     };
     if (typeof window.MutationObserver === 'function' && document.documentElement) {
       const mo = new window.MutationObserver(redrawAll);
-      mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+      mo.observe(document.documentElement, {
+        attributes: true, subtree: true,
+        attributeFilter: ['data-theme', 'data-chat-palette', 'data-chat-enhanced'],
+      });
     }
     if (typeof window.matchMedia === 'function') {
       try {
@@ -390,7 +398,8 @@
     });
   }
 
-  function makeDiagramFrame(doc, id) {
+  function makeDiagramFrame(parent, id) {
+    const doc = parent.ownerDocument;
     const frame = doc.createElement('iframe');
     frame.className = 'chat-diagram-frame';
     frame.setAttribute('sandbox', 'allow-scripts');
@@ -398,14 +407,15 @@
     frame.setAttribute('title', 'Diagram preview');
     frame.style.background = 'transparent';
     frame.dataset.diagramId = id;
-    frame.srcdoc = buildDiagramSrcdoc(currentTheme());
+    frame.srcdoc = buildDiagramSrcdoc(currentTheme(chatContainer(parent)));
     return frame;
   }
 
   function postDiagramRender(frame, id, lib, source, mode) {
     if (!frame || !frame.contentWindow) return;
-    const theme = currentTheme();
-    const themeVars = themeVarsFor(theme);
+    const container = chatContainer(frame);
+    const theme = currentTheme(container);
+    const themeVars = themeVarsFor(theme, container);
     frame.contentWindow.postMessage({
       type: 'render',
       id,
@@ -470,14 +480,13 @@
         delete wrap.dataset.diagramPending;
         return;
       }
-      const doc = wrap.ownerDocument || document;
       const id = `d-${(diagramSeq += 1)}`;
       const stage = wrap.querySelector('.chat-diagram-stage');
       if (!stage) {
         delete wrap.dataset.diagramPending;
         return;
       }
-      const frame = makeDiagramFrame(doc, id);
+      const frame = makeDiagramFrame(stage, id);
       let frameLoaded = false;
 
       const sendRender = () => {
@@ -502,7 +511,6 @@
           const btn = wrap.querySelector('.chat-source-btn');
           if (btn) btn.hidden = false;
           wrap.dataset.diagramState = 'drawn';
-          renderedDiagrams.add(wrap);
           const wantedSource = wrap.dataset.diagramView === 'source';
           if (!wantedSource) setDiagramView(wrap, 'diagram');
           const stream = wrap.closest('.chat-stream');
@@ -517,6 +525,7 @@
         sendRender();
       }, { once: true });
 
+      renderedDiagrams.add(wrap);
       wrap._redrawDiagram = () => {
         if (!frame.isConnected) return;
         sendRender();
@@ -764,7 +773,7 @@
     ensureThemeObserver();
     const doc = container.ownerDocument || document;
     const id = `lb-${(diagramSeq += 1)}`;
-    const frame = makeDiagramFrame(doc, id);
+    const frame = makeDiagramFrame(container, id);
     frame.className = 'chat-lightbox-diagram';
     container.textContent = '';
     container.hidden = false;

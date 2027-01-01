@@ -825,13 +825,14 @@
       return el;
     };
     const planSig = opts.onSendToPlan ? '|plan' : ''; // a message drawn before the page knew the role is drawn again
-    const sigOf = (ev) => (DRAW ? DRAW.eventSigPart(ev) : String((ev && ev.id) || '')) + planSig;
+    const sigOf = (ev) => (DRAW ? DRAW.eventSigPart(ev) : String((ev && ev.id) || '')) + planSig
+      + (ev?.steps?.length ? JSON.stringify(ev.steps) : '');
     const flushRun = () => {
       if (!run.length) return;
       const runEl = renderToolGroup(doc, run, opts);
       const rKey = `run:${(run[0] && run[0].id) || run.length}`;
-      const teSig = run.some((item) => item && item.kind === 'tool' && item.status === 'pending')
-        ? `|te:${opts.turnEnded ? 1 : 0}` : '';
+      const teSig = run.some((item) => item && item.kind === 'tool' && (item.status === 'pending' || item.status === 'running'))
+        ? `|te:${opts.turnEnded ? 1 : 0}:${opts.sessionDead ? 1 : 0}` : '';
       tagGroup(runEl, rKey, `${run.map(sigOf).join('||')}${teSig}`);
       frag.append(runEl);
       run = [];
@@ -972,6 +973,7 @@
   }
 
   window.DASH_TERM_CHAT_MD = Object.freeze({
+    FENCE, HEAD, fenceEnd,
     safeHttpUrl,
     fileHref,
     fileImageHref,

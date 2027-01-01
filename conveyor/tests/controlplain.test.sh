@@ -20,7 +20,7 @@ t_releaseoverlap() {
   loop control hold 5 || fail "hold 5"
   local -x CONVEYOR_FOREMAN=1
   out=$(loop control release 5 2>&1) && fail "released over a staged change"
-  [[ $out == *'#7 (c7) (running)'*a.txt*'Depends on: #N'*'Beside: #N'* ]] || fail "missing overlap: $out"
+  [[ $out == *'#7 (c7) (running)'*a.txt*'Beside: #N'*'Depends on: #N'*'needs the result of #N'*'same lines or function'* ]] || fail "missing overlap or wait rule: $out"
   jq -e '.held == [5]' "$ST/control.json" || fail "refusal dropped the hold"
   for answer in 'Beside: #7 ' 'Depends on: #7' 'Beside: #7 Separate sections'; do
     jq --arg a "$answer" '.[0].body = $a' <<<"$issues" > "$STUB/issues.json"
@@ -28,7 +28,10 @@ t_releaseoverlap() {
       out=$(loop control release 5 2>&1) && fail "accepted Beside without a reason"
       [[ $out == *'line 1'*'Beside:'* ]] || fail "missing line: $out"
     else
-      loop control release 5 || fail "refused $answer"
+      out=$(loop control release 5 2>&1) || fail "refused $answer: $out"
+      if [[ $answer == Depends* ]]; then
+        [[ $out == *'#5 waits for #7.'*'Beside: #7 <reason>'* ]] || fail "missing wait on running issue: $out"
+      fi
       jq -e '.held == []' "$ST/control.json" || fail "still held after $answer"
       loop control hold 5 || fail "hold 5 again"
     fi

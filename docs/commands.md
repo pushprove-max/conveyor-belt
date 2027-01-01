@@ -36,14 +36,19 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   When a Foreman or a lane releases issues, Conveyor checks the paths in each title and body against files on
   main. It skips `.md` pages. It compares those paths with the files that running cards name or change, the files
   in open issues that are neither held nor landed, and those in the same release command. It lists each overlap
-  and refuses the release until one issue names the other in a `Depends on: #N` line or the issue you release
-  gives a reason on its own line, `Beside: #N <reason>`. Use that line when the changes touch different parts.
+  and refuses the release until you explain it. If the cards change different parts of a file, write
+  `Beside: #N <what each card changes>` on its own line in the issue you release and start both.
+  Write `Depends on: #N` on its own line only if the card needs the result of #N or both cards rewrite
+  the same lines or function. Either issue can name the other as a dependency.
   For a card without an issue, use `Depends on: <card id>` or `Beside: <card id> <reason>`.
   If a running card's issue has closed, Conveyor names the card and issue and compares only the worktree changes.
   Check the files named in the closed issue before release. A landing ends the check even while the card files follow-ups.
   Conveyor tells you when it found no file to compare. If it cannot read the open issues or a running card,
   it refuses the release. This check skips releases from the Board, repairs of a red main and fixes for a release
   in progress.
+  When you or a lane release an issue, Conveyor lists each open issue it waits for and the files both name
+  on main, apart from `.md` pages. This notice does not stop the release or change the order. Conveyor skips
+  waits between parts of the same split.
   When Conveyor reads the open issues and an issue is closed, its number leaves the held list when an open issue has a
   higher number. A number above every open issue stays: that issue can be newer than the list. If you hold or release an
   issue after Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
@@ -60,8 +65,9 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   only if the split reads your hold before it queues them.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
-  ready issue of `now` before the queue order, with no lane. If you press **Start now** during
-  a pick, the loop checks the new list before it waits. If the current issue list lacks a `now` issue, the loop
+  ready entry of `now` in request order, before the queue order, with no lane. Repeating a request already
+  on the list changes nothing and does not wake the loop. If the loop has chosen a card from `now`,
+  a new request waits for the next pick. If the current issue list lacks a `now` issue, the loop
   keeps picking other ready issues. The usual `now` order applies when the issue appears.
   A main-red fix goes first only if
   a free lane would start it. Each free lane takes the first kind on its list that has a card in the queue,
@@ -80,7 +86,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
   second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
   If Conveyor splits a card that you started with `control now`, it adds the parts that can start to `now`
-  in order until the list has 3 entries. Parts that wait for another part or do not fit go first in the
+  after the waiting requests until the list is full. Parts that wait for another part or do not fit go first in the
   pick order. If you use `control now` to resume a split, the parts keep that priority even if the loop
   stops again. If you hold the parent before the split ends, Conveyor holds all its parts instead.
 - `conveyor.sh control now <card id>` does the same for a card with no GitHub issue, such as a review follow-up. Name

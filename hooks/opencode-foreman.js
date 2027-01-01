@@ -125,11 +125,8 @@ async function setup(ctx) {
     }
   }
 
-  function questionPrompt(props) {
-    const rid = rawPromptID(props)
-    const qs = Array.isArray(props?.questions) ? props.questions : []
-    const q = qs[0] && typeof qs[0] === 'object' ? qs[0] : null
-    const rawOpts = qs.length === 1 && Array.isArray(q?.options) ? q.options.slice(0, 12) : []
+  function questionPart(q) {
+    const rawOpts = Array.isArray(q?.options) && q.options.length <= 12 ? q.options : []
     const choices = rawOpts.map((opt, idx) => {
       if (typeof opt === 'string') return { id: String(idx + 1), label: opt, description: '' }
       if (opt && typeof opt === 'object' && typeof opt.label === 'string') {
@@ -140,19 +137,30 @@ async function setup(ctx) {
         }
       }
       return null
-    }).filter(Boolean)
+    })
+    return {
+      header: typeof q?.header === 'string' ? q.header : '',
+      body: typeof q?.question === 'string' ? q.question : '',
+      choices: choices.every(opt => opt?.label.trim()) ? choices : [],
+      multiSelect: q?.multiple === true || q?.multiSelect === true,
+      allowOther: q?.custom !== false,
+    }
+  }
+
+  function questionPrompt(props) {
+    const rid = rawPromptID(props)
+    const qs = Array.isArray(props?.questions) ? props.questions : []
+    const { header, body, choices, ...flags } = questionPart(qs[0])
     return {
       id: rid ? `opencode:${rid}` : '',
       kind: 'question',
       cli: 'opencode',
-      title: typeof q?.header === 'string' && q.header ? q.header : 'Question',
+      title: header || 'Question',
       command: '',
-      body: typeof q?.question === 'string' && q.question
-        ? q.question
-        : (typeof props?.title === 'string' ? props.title : ''),
-      choices,
-      multiSelect: q?.multiple === true || q?.multiSelect === true,
-      allowOther: q?.custom !== false,
+      body: body || (typeof props?.title === 'string' ? props.title : ''),
+      ...flags,
+      choices: qs.length === 1 ? choices : [],
+      ...(qs.length >= 2 && qs.length <= 4 ? { questions: qs.map(questionPart) } : {}),
     }
   }
 

@@ -81,6 +81,8 @@ cc_privacy_check() { # <sha> <worktree> [the push's NAME=value items]
   # --ignore-missing: another ref there (a pull request, a tag) can name a commit that was never fetched here.
   all=$({ printf '%s\n' "$sha"; awk 'NF { print "^" $1 }' <<<"$held"; } | git -C "$wt" rev-list --ignore-missing --stdin 2>/dev/null) && [ -n "$all" ] \
     || { CC_ERR="the commits that the push sends could not be listed for the privacy check; nothing was pushed"; return 1; }
+  local _privuser _privmail _priverr=''
+  relprivinit "$sha" || { CC_ERR="$_priverr; nothing was pushed"; return 1; }
   td=$(mktemp -d) || { CC_ERR="the privacy check could not make a temporary folder; nothing was pushed"; return 1; }
   for x in $all; do
     relprivcommit "$x" "$sha" "$terms" "$td" || { rc=$?; break; }
@@ -90,7 +92,7 @@ cc_privacy_check() { # <sha> <worktree> [the push's NAME=value items]
   case $rc in
     0) return 0 ;;
     1) CC_ERR="the privacy check finds something in $where, so it was not pushed to GitHub (run conveyor/privacy/check.sh on its files to see where)" ;;
-    *) CC_ERR="the privacy check could not run on $where; nothing was pushed" ;;
+    *) CC_ERR="the privacy check could not run on $where${_priverr:+: $_priverr}; nothing was pushed" ;;
   esac
   return 1
 }

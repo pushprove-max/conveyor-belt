@@ -88,6 +88,8 @@ def classify_relay_stderr(returncode, stderr_text):
     """Classify an exited SSH relay into (reason, error_message, hint)."""
     text = (stderr_text or '').strip()
     low = text.lower()
+    if _relay.SERVICE_ERROR in text:
+        return ('service-start', text[text.index(_relay.SERVICE_ERROR):], '')
     if returncode == 65 or MISSING_ENGINE_MARKER in low or 'unrecognized arguments: relay' in low:
         return (
             'missing-engine',
@@ -335,7 +337,7 @@ class SshRelayUpstream:
         if reason in ('missing-engine', 'missing-python'):
             self.fatal_error = (reason, msg, hint)
             return [('text', json.dumps({'type': 'browserMissing', 'reason': reason, 'error': msg, 'hint': hint})), ('eof', None)]
-        if reason == 'ssh-fatal':
+        if reason in ('ssh-fatal', 'service-start'):
             self.fatal_error = (reason, msg, hint)
             return [('text', json.dumps({'type': 'error', 'message': msg})), ('eof', None)]
         if self._reconnect_attempts < self._max_reconnects:

@@ -15,7 +15,8 @@ On desktop, choose the **Open Pulse** icon between **Preferences** and **Keys** 
 It looks like a window with a shaded pane on the right.
 At 1380 pixels wide or less, choose **Menu → Open Pulse**. Both open Pulse in a new tab.
 You can also open Pulse at `/pulse`, `/pulse/` or `/pulse.html`.
-The pane shows all projects. The controls act on the primary project unless you select a project.
+The pane shows all projects. **Pause** acts on the primary project unless you select a project.
+Its tooltip names the project when the pane shows more than one.
 The header adds the hourly rates for the projects in view and shows today's spend for the same projects.
 A project with no running hours in the last 24 hours adds zero to the combined rates.
 If the Board could not read a project's rate, the header shows a dash for that rate.
@@ -85,14 +86,21 @@ Its count leaves out the landings that wait for the next push.
 In card titles and section headings, the pane shows text between backticks as code.
 Choose **Ready** or **Wait** to see Pick order. When Pulse shows more than one project, each Pick order row shows its
 project tag. You can undo Pause or resume a paused project and undo that.
-You cannot undo Resume on a stopped project. To push now, press **Push**
-twice within five seconds. When a landing pull request is open, **Merge PR #\<number\>** appears beside **Push**.
+You cannot undo Resume on a stopped project.
+
+Only admins can push landed cards or merge a landing pull request from the Board.
+In Pulse, this also applies to the dock on `/terminal`.
+With more than one project, look under **Push** for the project you want.
+**Push now** shows how many landed cards wait for a push. With one project, use **Push** in the bottom bar.
+Press the button, then **Confirm push** within five seconds.
+When a landing pull request is open, **Merge PR #\<number\>** appears in the same section or bar.
 To merge it, press that button, then **Confirm merge** within five seconds.
 When remote checks are not green, the button tooltip and the confirmation notice show the check status and the note
 "GitHub blocks this only if the check is required there."
 The pane reads `data.js` every 15 seconds if the live feed stops.
 
-On the actions tab, press **p** to pause or resume the selected project and **a** for all projects.
+The **Actions** tab groups push and merge buttons by project. The page's project comes first if it has work to do.
+Press **p** to pause or resume the selected project and **a** for all projects.
 Press **s** to stop. Check how many cards will return to the queue. If the count changes, confirm again.
 Press **l** to test and push, **n** to push now, **t** to run the full suite or **g** to merge the pull request.
 When a button asks you to confirm, press it again within five seconds. Press **u** while **Undo** shows.
@@ -214,8 +222,8 @@ guard hooks stay active in both modes. **Mode** stays hidden and disabled for **
 **Build host (SSH)**) and non-Claude Foremen. Non-Claude Foremen run with `deny_all`
 and accept only **Auto**. One summary box below the fields says what will start. A second box appears only when a
 Foreman already runs in another terminal or a check fails (such as no listed models for **Research lane** or a dirty
-registered folder). At 820 pixels
-wide or less, the rail opens as an overlay from the rail toggle button. When a Foreman
+registered folder). On tablets and at widths of 820 pixels or less, the rail toggle button opens the rail
+as an overlay. When a Foreman
 already runs in another terminal, the rail row displays **Running in another terminal** with a **Take over** button.
 Select **Take over** and pick a CLI to confirm. Conveyor starts `conveyor.sh foreman --cli <cli>` in `conveyor-term`,
 transfers the Foreman claim and waiter to the new managed session, and leaves the old external shell untouched as an
@@ -286,26 +294,40 @@ shows the host name, **remote** or **local**.
   page at a time until it finds a match or reaches the start of the session.
 - **Display** opens a preferences popover stored in this browser under `conveyor-terminal-prefs-1`. Changes apply
   live to open panes and stay after a reload.
+  - **Tabs** sets the layout for this browser. A desktop starts with **Two rows**. Pick a project in the top row
+    to return to the session you last used there. Its sessions appear above the pane. Select **+** beside the
+    sessions to start one in that project. The **+** beside the projects opens **New terminal** without a project
+    selection. Drag projects or sessions in the left rail to change their order in the tabs.
+    **Groups** opens one project's sessions in the same row as the projects. **Menu** puts the projects under
+    one button. Type words to find a session that matches all of them. Select **3 waiting →**, for example, to go
+    to the next session that needs you in another project. A count such as **+2** opens the list when tabs do
+    not fit. It turns amber if a hidden tab needs you.
+    Tablets start in **Phone view** with the arrows and session list. You can choose any of the three other
+    layouts on a tablet. The browser saves the desktop and tablet choices separately. Phones always use the switcher.
   - **Default view** picks **Chat** or **Terminal** for sessions that open later in this browser, for every CLI.
     With nothing saved, it is **Terminal**. Sessions with no Chat open in Terminal, and `?view=` in the address still
     wins. Changing this choice does not switch open sessions.
-  - **Palette** picks **Follow Board**, **Light**, or **Dark**. **Light** uses a cool gray background (`#e6e9ef`)
-    with dark text (`#2b3040`) so pale output stays easy to read. Both **Light** and **Dark** use curated 16-color
-    ANSI palettes that keep yellow, cyan, and green legible.
+  - **Palette** sets the colors of **Terminal** and **Chat**, including code and diagrams. **Follow Board** tracks
+    the Board theme. **Light** and **Dark** keep your choice when the Board theme changes. The bars, session list
+    and menus keep the Board theme. In **Terminal**, **Light** uses a cool gray background (`#e6e9ef`) with dark
+    text (`#2b3040`). Both palettes use 16 ANSI colors that keep yellow, cyan and green legible.
   - **Font size** steps from 8 px to 22 px with **−**, **+**, and **Reset** (default 15 px on desktop and 12 px on
     phones). It scales both the terminal and **Chat** in proportion. Diagrams and the buttons and bars around the
     conversation keep their sizes, and on a touch screen the **Chat** text box stays at least 16 px. With focus in the
     terminal or **Chat**, press `Cmd+=`, `Cmd+-`, or `Cmd+0` to zoom in, zoom out, or reset.
-  - **Contrast** switches between **Standard** and **Enhanced**. On a dark background, `minimumContrastRatio` is `1`
+  - **Contrast** switches between **Standard** and **Enhanced**. In **Chat**, **Enhanced** raises the contrast
+    of gray text to at least 7 to 1 in both palettes. In **Terminal**, on a dark background, `minimumContrastRatio` is `1`
     for **Standard** and `4.5` for **Enhanced**. On a light background, it is `4.5` for **Standard** and `7` for
     **Enhanced**. The ratio updates live when **Palette** or the Board theme changes under **Follow Board**.
   - **Cursor** picks **Block**, **Bar**, or **Underline**, with a **Blink** toggle.
-  - **Ligatures** turns `@xterm/addon-ligatures` on or off. **Copy on select** copies selected text when the selection
-    changes. **Option as Meta** maps macOS `Option` to `Meta` inside the terminal.
-- **More ▾** holds secondary actions so **Find**, **Upload**, **History**, **Split**, **Display**, and **Pulse**
-  (with **Pop out ↗** beside it inside the Board) stay one click away. Open **More ▾** for **Send key**, **Alerts**,
-  **Copy
-  session ID**, **Copy attach command**, **Rename session…**, **Reset terminal**, and **Policy**.
+  - **Ligatures** loads Fira Code for the terminal to join signs such as `=>` into one shape. If the font fails to
+    load, the terminal keeps its font and tells you why. Clear **Ligatures** to use the usual font.
+  - **Copy on select** lets you drag with the left mouse button to select text, even when the program uses the mouse.
+    Conveyor copies the text once when you release the button. Clicks still go to the program. **Option as Meta**
+    maps macOS `Option` to `Meta` inside the terminal.
+- In **Two rows**, **Groups** and **Menu**, open **More ▾** for **Find**, **Upload**, **History** and **Display**.
+  **More ▾** also holds **Send key**, **Alerts**, **Copy session ID**, **Copy attach command**, **Rename session…**,
+  **Reset terminal** and **Policy**.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
   If the history response exceeds 4 MiB, the server drops the oldest lines. If the last line alone does not fit, the
@@ -403,6 +425,9 @@ for that session and starts the browser service if it is not running. On a remot
 runs on that build host over an isolated `ssh -T` relay that never shares the terminal poll connection and never falls
 back to a local browser. If the relay drops or the Board restarts, the relay reconnects without closing remote Chromium.
 
+After a browser service update, the next use of **Browser** restarts the service on the machine that runs it.
+Open views reconnect to the same pages. If the service cannot start, the dock shows the reason.
+
 - Select **Browser** to open the dock. On a wide screen, drag the divider to resize it. Select **Full size**
   to fill the pane or **Restore size** to return to the dock. **Back to the terminal** and **Hide the browser**
   both hide the dock. Hiding the dock or switching terminal tabs pauses the live view.
@@ -445,8 +470,10 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   add the screenshot to Chat or insert the path, you can tap links and swipe to scroll the page again.
 - **Mobile and tablet controls:** On phones and narrow windows, the mobile header switcher shows **Term | Chat | Browser**
   (**Term | Browser** on plain shells) without closing the terminal connection. Touch tap, swipe scroll with momentum,
-  and local two-finger pinch zoom work on the canvas without resizing the desktop page. In the address field,
-  select the screen icon for **Phone layout** or the phone icon for **Desktop layout**. Phones and slow connections
+  and local two-finger pinch zoom work on the canvas. On a phone, the Browser starts in **Phone layout**
+  to fit the page to the screen. If the Browser shrinks a wide page, you can still click or tap links
+  where you see them. Select the phone icon in the address field for **Desktop layout**.
+  Select the screen icon to switch back. Phones and slow connections
   request smaller JPEG frames. The bottom bar has **Keyboard** (opens the soft keyboard without resizing the page),
   **Paste**, **Snapshot**, **Annotate** and **Downloads**. When an agent opens a page while the
   browser is hidden on a phone, narrow window, or split pane, a chip shows **Agent opened** with **Open Browser**.
@@ -492,6 +519,7 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   motion). The bar clears when the program sends state `0`, the connection drops or the session exits.
 - The rail, tabs and split pane headers show agent activity, even for sessions you have yet to open.
   A dim green dot means **Idle**, a blue ring means **Working**, a lavender dot means **Finished turn**, and an amber dot means **Waiting for input**.
+  While Antigravity waits for a background command, a subagent or a timer, the session shows **Working** with the note **Running background task**.
   One minute after the turn ends, **Finished turn** becomes **Idle**. This is the same for each CLI, and for sessions on a build host.
   When an agent finishes a turn after working, a small lavender unread dot appears on its tab and rail row.
   The dot stays when the session becomes **Idle** or starts a new turn, and when another pane of a split session works or waits. It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.
@@ -555,7 +583,9 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   A diagram that fails to draw shows its source text and `Could not draw this diagram`. Single `$` signs (such as
   prices or shell variables) stay as text, math never runs inside code, formulas with errors show their source text,
   and wide formulas scroll sideways inside their own box. While the agent still writes a message, unclosed fences and
-  formulas stay as text. Tool calls and thoughts with
+  formulas stay as text. When the agent updates a checklist, **Steps** shows the latest list above the closed line.
+  It shows up to 20 steps, how many are done (✓) and which step the agent is working on (◐).
+  Checklist updates do not add to the tool count. Other tool calls and thoughts with
   text between two messages fold into one closed line (for example `Ran 4 commands, thought once`) with the failure
   count, start time, and elapsed time at the right. Select it to open slim step lines with descriptions, diffs, failures,
   outputs, time (with no date inside an open run), and any pictures returned by a tool call (marked with a small picture
@@ -569,8 +599,10 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   line). A Codex `exec` call counts as a command: a single plain-text `tools.exec_command` uses that command as its
   label, other scripts show `Script` with the tool names they call and open to the code, and `wait` sends its output
   to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
-  result folds in; once its turn ends, it never keeps turning. While a run goes on, the run line shows its start time
-  and the time so far. A step with no output (or only `OK` in Antigravity)
+  result arrives or the turn ends. A command marked **Running in background** keeps its spinner and timer after
+  the turn ends. It folds into the run when the result arrives or the session ends. While a run goes on, its line
+  shows the start time and the time so far. When the run ends, the timer shows how long it took.
+  A step with no output (or only `OK` in Antigravity)
   shows no output box. Empty thoughts, start-up records (session IDs, instructions, and permissions), and empty system
   records show no row. A finished background command updates the step that started it with its output, time, and exit
   code and adds no line of its own; exit code 143 or 137 after a stop shows as `stopped`. When the starting step is not
@@ -689,7 +721,11 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
 
   If Chat must read the two files to compare them and cannot, the link shows **HTML file**, with the reason in its
   tooltip.
-- When you are an admin and the session still runs, a link to a `.md` or `.markdown` file also has a **→ Plan** button.
+- If you are an admin and the session still runs, Chat shows **→ Plan** beside a `.md` or `.markdown` link
+  after it reads the file and finds a plan or spec. A name that ends in a word such as `plan` or `spec` counts
+  even if the title says “Review”. Otherwise, Chat skips reviews and results and checks the title and headings
+  for signs of a plan, such as **Done when**. **Continue in… → Plan page** lists every Markdown link in Chat,
+  even those without a button. On a touch screen, you can also tap a few pixels above or below **→ Plan**.
   Select the button to open **Send spec to Plan**. The dialog shows the file's name, its size and its number of lines. It
   writes nothing before you confirm, and it runs no model.
   - Change the **Plan title** (1 to 80 characters) or the **Project** if necessary. The title comes from the spec.
@@ -710,14 +746,22 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional
   **Other** field with **Submit answer**; on desktop, keys `1`–`9` select an option while the composer is empty and
-  focus is not in another input field. When Claude asks two to four questions in one call, the card shows one question
-  at a time with its place in the heading (such as `2 of 3 · Colors`), **Back** after the first question, **Next**
+  focus is not in another input field. When Claude, Antigravity, Codex or OpenCode asks two to four questions
+  in one call, the card shows one question at a time with its place in the heading (such as `2 of 3 · Colors`),
+  **Back** after the first question, **Next**
   until the last question, and **Submit answer** on the last question. Choosing an option does not advance the card on
   its own, **Next** stays off until the question has an answer, and all chosen answers stay when you move back, when
   the page redraws, or when you switch tabs while the same prompt stays open. Nothing goes to the terminal until
-  **Submit answer**, which sends all answers in one request. Before each next question's keys and before the final
-  submit key, the server waits for that page in the terminal; if the expected page does not show, it sends no more
-  keys, leaves the prompt open, and the card stays with your answers and the error. Question text and option
+  **Submit answer**. Chat waits for each new question and for the confirmation page if the CLI has one.
+  If the page does not appear, Chat stops and keeps your answers on the card with the error.
+  For Claude, Chat waits up to four seconds for each step. If Chat stops, press **Submit answer** again.
+  Chat continues from the open question and skips answers that Claude has marked with a check.
+  If Chat cannot tell which question is open, it sends nothing. Select **Answer in Terminal** to finish.
+  Claude option descriptions show up to 600 characters. If the questions and options are too long to send
+  together, Chat shortens the longest descriptions first. A shortened description ends with `…`.
+  Codex takes one answer at a time. Chat waits for the question to have focus before it sends an answer.
+  If it stops partway through,
+  the card tells you which answers Codex received. Select **Answer in Terminal** to finish. Question text and option
   descriptions show line breaks, Markdown, and clickable `http(s):` links that open in the page panel or a new tab by
   the same link rules; opening a link in an option description does not select the option. A numbered list keeps the
   number that it starts with. If a card is taller than the space it has, the messages above it give way first, and then
@@ -760,7 +804,8 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   Row 2 has the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. At 600 pixels wide and wider,
   all 14 keys sit in one row. On touch screens under 500 pixels high, the top bar uses one row up to 32 pixels high,
   the bottom status row hides, and the touch bar puts all 14 keys in one 28-pixel row to leave room for the terminal.
-  On touch screens, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
+  On tablets, the tabs and their buttons are at least 44 pixels high.
+  On phones, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
   rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
   **Pulse**, and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
   status row hides the lock state (such as `Board session`), truncates long session names with an ellipsis, and keeps
@@ -799,7 +844,7 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   Opening **Find**, **History**, a modal or the Pulse sheet, or switching tabs, turns the on-screen keyboard off. Closing the system keyboard also turns it off so other buttons do not reopen it. On
   phones (700 pixels wide or less), the terminal also uses smaller text. When embedded in the Board, the terminal bars
   are more compact.
-- At 700 pixels wide or less, a switcher below the toolbar takes the place of the tabs. It shows the open project,
+- On a phone or a tablet in **Phone view**, a switcher below the toolbar takes the place of the tabs. It shows the open project,
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
   terminals need input. The arrows and desktop tabs follow the project order in the list.
   Tap **‹** or **›** to move between terminals, or **+** to start one.
@@ -2027,7 +2072,8 @@ On the right of the strip:
   `whisper-cli`, `mlx_whisper`, or `faster-whisper` command; **OpenAI Endpoint** encodes the same WAV clip in memory
   and sends it through this Board host to the configured HTTPS endpoint (loopback HTTP is allowed). Conveyor never
   falls back silently from one mode to another. A saved API key stays masked; leave the key box blank to keep it, or
-  click **Clear saved key** and save to remove it. On every supported text field, tap the microphone button to start
+  click **Clear saved key** and save to remove it. With a mouse, the microphone button matches the height of the
+  buttons beside it. On a touch screen, it is at least 44 pixels wide and high. Tap the microphone button to start
   and tap **Stop** to finish, or hold for at least 350 ms to talk after permission is granted. The recording bar shows
   live audio levels, the elapsed time against the 2-minute limit, **Insert text**, **Cancel**, and **Retry** (which
   resends the same in-memory clip after a transient error). **Insert text** places editable text at the saved cursor
@@ -4695,12 +4741,17 @@ in **Up Next, Build Order** and **Held Back** also has **Start now** at the end 
 If quiet hours, low disk space or the daily limit for all projects stops picks, the pause line and the reply to
 **Start now** tell you why.
 Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
-issue. Conveyor releases the issue and builds it at the first pick with room for it, before the queue order. Room is
+issue. Queue replaces the button with **Starting, asked 5 s ago** until the first step appears.
+Live Floor shows the same message beside the issue number at the top of **On the Belt**.
+The seconds count from the time Conveyor accepted the request. A second request leaves the time and place unchanged.
+Conveyor takes ready requests in the order you made them. Split parts and follow-ups wait their turn too.
+
+Conveyor releases the issue and builds it at the first pick with room for it, before the queue order. Room is
 a free slot under **Cards at once**, or else a slot beyond it. Only a few **Start now** cards run beyond **Cards at
 once** at a time. When that many already run and no slot under **Cards at once** is free, the issue waits for a slot to free. The line above the Held and Queue
 columns says this rule. It does not promise a pick, because the Board cannot see each slot that is in use. When the
 Board shows that many **Start now** cards beyond **Cards at once**, the line also says that the issue starts ahead of the
-queue, in queue order among **Start now** items, and what frees room: fewer running cards than **Cards at once** (for
+queue, in the order you asked for **Start now**, and what frees room: fewer running cards than **Cards at once** (for
 example after you raise it or enough cards end), or one of those **Start now** cards ending. The
 umbrella of a split has no **Start now**. An issue that waits on
 an open issue in its `Depends on:` lines has none either, unless `control force` sent it past them. When Conveyor

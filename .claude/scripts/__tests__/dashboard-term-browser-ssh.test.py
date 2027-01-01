@@ -327,7 +327,7 @@ class TermBrowserSshUnitTests(unittest.TestCase):
                                 req_body += chunk
                             raw = (head + sep + req_body).decode('utf-8', errors='replace')
                             if 'GET /health' in raw:
-                                body = json.dumps({'ok': True})
+                                body = json.dumps({'ok': True, 'digest': ds._term_browser._cb_slots.service_digest(bdir)})
                             else:
                                 reserve_calls.append(raw)
                                 body = json.dumps({'cdpUrl': 'http://127.0.0.1:20345', 'port': 20345})

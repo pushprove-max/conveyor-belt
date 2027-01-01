@@ -82,6 +82,8 @@
     copyOnSelect: false,
     macOptionIsMeta: false,
     splitRatio: SPLIT_RATIO_DEFAULT,
+    desktopTabs: 'rows',
+    tabletTabs: 'phone',
     splitOrientation: 'horizontal',
     mobileSizing: 'auto',
     viewMode: 'terminal',
@@ -110,6 +112,8 @@
     return Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, Math.round(value)));
   }
 
+  const TAB_LAYOUTS = new Set(['rows', 'groups', 'menu']);
+
   function normalizePrefs(raw) {
     const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     return {
@@ -122,6 +126,8 @@
       copyOnSelect: obj.copyOnSelect === true,
       macOptionIsMeta: obj.macOptionIsMeta === true,
       splitRatio: clampSplitRatio(obj.splitRatio),
+      desktopTabs: TAB_LAYOUTS.has(obj.desktopTabs) ? obj.desktopTabs : DEFAULT_PREFS.desktopTabs,
+      tabletTabs: TAB_LAYOUTS.has(obj.tabletTabs) ? obj.tabletTabs : DEFAULT_PREFS.tabletTabs,
       splitOrientation: VALID_SPLIT_ORIENTATIONS.has(obj.splitOrientation) ? obj.splitOrientation : DEFAULT_PREFS.splitOrientation,
       mobileSizing: VALID_MOBILE_SIZING.has(obj.mobileSizing) ? obj.mobileSizing : DEFAULT_PREFS.mobileSizing,
       viewMode: VALID_VIEW_MODES.has(obj.viewMode) ? obj.viewMode : DEFAULT_PREFS.viewMode,
@@ -196,6 +202,48 @@
     return base;
   }
 
+  let firaCode;
+
+  async function loadFiraCode(win, doc) {
+    if (!win.FontFace || !doc.fonts) throw new Error('This browser cannot load web fonts.');
+    const faces = await Promise.all(['Regular', 'Bold'].map((style) => {
+      const url = `/vendor/firacode/FiraCode-${style}.woff2`;
+      return new win.FontFace('Fira Code', `url(${url})`, {
+        weight: style === 'Bold' ? '700' : '400',
+      }).load();
+    }));
+    for (const face of faces) doc.fonts.add(face);
+  }
+
+  function applyLigatureFont(state, enabled) {
+    if (enabled === Boolean(state.fontRequest)) return;
+    const opts = state.term.options;
+    if (!enabled) {
+      const { family } = state.fontRequest;
+      state.fontRequest = null;
+      if (opts.fontFamily !== family) {
+        opts.fontFamily = family;
+        state.deps.onFontChange?.();
+      }
+      return;
+    }
+    const request = { family: opts.fontFamily };
+    state.fontRequest = request;
+    const current = () => !state.disposed && state.fontRequest === request && state.deps.isCurrent?.() !== false;
+    // All panes share the download. A later opt-in can retry a failed load.
+    firaCode ??= loadFiraCode(state.win, state.doc).catch((err) => {
+      firaCode = null;
+      throw err;
+    });
+    firaCode.then(() => {
+      if (!current()) return;
+      opts.fontFamily = request.family ? `"Fira Code", ${request.family}` : '"Fira Code"';
+      state.deps.onFontChange?.();
+    }, (err) => {
+      if (current()) state.onNotice?.(`Could not load Fira Code. ${err.message || err}`);
+    });
+  }
+
   function applyPrefsLive(state, rawPrefs, helpers) {
     if (state.disposed || !state.term) return false;
     const prefs = normalizePrefs(rawPrefs);
@@ -220,6 +268,7 @@
       helpers.disposeOne(state.ligaturesAddon);
       state.ligaturesAddon = null;
     }
+    applyLigatureFont(state, prefs.ligatures);
     return true;
   }
 
@@ -392,6 +441,7 @@
     buildTheme,
     contrastRatioFor,
     applyPrefsToOptions,
+    applyLigatureFont,
     applyPrefsLive,
     activeKittyStack,
     shiftEnterSequence,

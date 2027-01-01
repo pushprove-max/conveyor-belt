@@ -846,12 +846,13 @@ async def handle_viewer_ws(
     listeners = getattr(rec, 'viewer_listeners', None)
     if listeners is not None:
         listeners.add(_on_daemon_event)
-    await _emit_status(client_ws, rec, streaming=False)
-    await _emit_tabs(client_ws, rec)
-    if rec.cdp is not None and rec.cdp.connected:
-        _attach_cdp_hooks(client_ws, rec, state)
-        await _enable_file_chooser_on_active(rec, state)
+    daemon.viewers.add(client_ws)
     try:
+        await _emit_status(client_ws, rec, streaming=False)
+        await _emit_tabs(client_ws, rec)
+        if rec.cdp is not None and rec.cdp.connected:
+            _attach_cdp_hooks(client_ws, rec, state)
+            await _enable_file_chooser_on_active(rec, state)
         while not client_ws.closed:
             op, data = await client_ws.recv()
             if op == _cdp.OP_CLOSE:
@@ -873,6 +874,7 @@ async def handle_viewer_ws(
     except (_cdp.WebSocketClosed, OSError, ConnectionError, asyncio.CancelledError):
         pass
     finally:
+        daemon.viewers.discard(client_ws)
         if listeners is not None:
             listeners.discard(_on_daemon_event)
         _detach_cdp_hooks(state)

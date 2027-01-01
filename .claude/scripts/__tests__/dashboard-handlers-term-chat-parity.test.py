@@ -250,7 +250,7 @@ class TerminalChatParityTests(unittest.TestCase):
             self.assertEqual(t['durationSec'], 1.0)
 
     def test_antigravity_generic_running_ok_summary_system_messages_and_incremental_queue(self):
-        # Bug (#4572): Antigravity RUNNING stayed spinning, OK showed noisy output, toolSummary was ignored,
+        # Antigravity RUNNING must stay active, OK showed noisy output, toolSummary was ignored,
         # SYSTEM_MESSAGE lost agent/hook headlines, and split-poll GENERIC failed to pair with PLANNER_RESPONSE.
         aroot = self.tmp / 'agy'
         tpath = aroot / 'brain' / 'ag-inc' / '.system_generated' / 'logs' / 'transcript.jsonl'
@@ -297,7 +297,7 @@ class TerminalChatParityTests(unittest.TestCase):
         self.assertEqual([(t['id'], t['status'], t['output'], t['durationSec']) for t in tools[:3]], [
             ('tool:agy-call-1-0', 'ok', 'passed\n', 2.0),
             ('tool:agy-call-1-1', 'ok', '', 1.0),
-            ('tool:agy-call-1-2', 'ok', 'started in background\n', 1.0),
+            ('tool:agy-call-1-2', 'running', 'started in background\n', 1.0),
         ])
         self.assertEqual((tools[3]['label'], tools[3]['status'], tools[3]['output']), ('orphan-cmd', 'ok', None))
         metas = [e for e in p2['events'] if e['kind'] == 'meta']

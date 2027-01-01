@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import functools
 import hashlib
 import os
 import re
@@ -23,6 +24,25 @@ else:
 
 _REPO_SAFE_RE = re.compile(r'[^a-z0-9_-]+')
 MAX_SOCKET_BYTES = 103
+
+
+def service_digest(directory: Path) -> str:
+    files = []
+    for path in sorted(directory.iterdir()):
+        if path.suffix in ('.py', '.js'):
+            info = path.stat()
+            files.append((path, info.st_mtime_ns, info.st_size))
+    return _digest(tuple(files))
+
+
+@functools.lru_cache(maxsize=1)
+def _digest(files: tuple) -> str:
+    digest = hashlib.sha256()
+    for path, _, size in files:
+        digest.update(os.fsencode(path.name) + b'\0')
+        digest.update(size.to_bytes(8, 'big'))
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
 
 
 def ensure_private_dir(path: Path) -> None:
@@ -285,6 +305,7 @@ class TerminalRecord:
             'profileDir': self.profile_dir,
             'fresh': self.fresh,
             'browserPid': self.browser_pid,
+            'activeTargetId': self.cdp.active_target_id if self.cdp else None,
             'browserPort': self.browser_port,
             'browserWsUrl': self.browser_ws_url,
             'browserUuid': self.browser_uuid,

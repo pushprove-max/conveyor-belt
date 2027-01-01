@@ -70,7 +70,9 @@
     }
 
     function isDrawStale(entry) {
-      return Boolean(entry.chat.lastTurnEnded) !== isTurnEnded(entry) || Boolean(entry.chat.lastCanPlan) !== actions.canPlan(entry);
+      return Boolean(entry.chat.lastTurnEnded) !== isTurnEnded(entry)
+        || Boolean(entry.chat.lastSessionDead) !== chatRunApi().isSessionDead(sessionOf(entry.id), entry)
+        || Boolean(entry.chat.lastCanPlan) !== actions.canPlan(entry);
     }
 
     function pollIntervalFor(entry) {
@@ -160,6 +162,7 @@
       if (!entry || entry.chat) return entry ? entry.chat : null;
       const wrap = document.createElement('section');
       wrap.className = 'pane-chat';
+      window.DASH_TERM_DISPLAY.applyChatColors(wrap);
       wrap.hidden = true;
       wrap.setAttribute('aria-label', 'Chat transcript');
       const errBanner = document.createElement('div');
@@ -313,6 +316,7 @@
       chat.lastTurnEnded = turnEnded;
       chat.lastCanPlan = actions.canPlan(entry);
       const session = sessionOf(entry.id);
+      chat.lastSessionDead = chatRunApi().isSessionDead(session, entry);
       const mdOpts = {
         sessionId: entry.id,
         sessionHost: session && session.host,
@@ -320,6 +324,7 @@
         onOpenLightbox: openLightbox,
         openKeys,
         turnEnded,
+        sessionDead: chat.lastSessionDead,
         pending: chat.pending,
         sendNoteEl: (p) => sends.noticeEl(document, entry, p),
         onSendToPlan: chat.lastCanPlan ? (path, opener) => actions.openPlanSend(entry.id, path, opener) : null,
@@ -582,6 +587,15 @@
       scheduleNextPoll(entry);
     }
 
+    function redrawIfStale(entry) {
+      const chat = entry.chat;
+      if (chat && chat.loadedOnce && !entry.disposed && state.tabs.get(entry.id) === entry
+          && state.unlocked && !state.unloading && isChatOpen(entry)
+          && isDrawStale(entry)) {
+        renderChat(entry);
+      }
+    }
+
     function syncEntrySurface(entry) {
       if (!entry || entry.disposed) return;
       const open = isChatOpen(entry);
@@ -597,6 +611,7 @@
         composer.render(entry);
       }
       if (open && chat) {
+        redrawIfStale(entry);
         if (chat.tailFollow) scrollToBottom(entry);
         else reconcileScroll(entry);
       }
@@ -766,12 +781,7 @@
         if (!entry) return;
         clearSendWorkingIfNewer(entry);
         if (composer) composer.syncAgentState(entry);
-        const chat = entry.chat;
-        if (chat && chat.loadedOnce && !entry.disposed && state.tabs.get(entry.id) === entry
-            && state.unlocked && !state.unloading && isChatOpen(entry)
-            && isDrawStale(entry)) {
-          renderChat(entry);
-        }
+        redrawIfStale(entry);
       },
       stageChatFiles: (id, files) => {
         const entry = state.tabs.get(id);

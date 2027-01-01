@@ -130,13 +130,6 @@
     return close;
   }
 
-  function syncTabTitle(el, session) {
-    const sel = el.matches('.gtab') ? el.querySelector('.gtab-sel') : null;
-    if (!sel) return;
-    const name = session.label || session.id;
-    sel.title = el.title ? `${name} · ${el.title}` : name;
-  }
-
   function refreshMarker(el, session, entry) {
     const marker = sessionMarker(session, entry, el);
     el.querySelector('.dot').replaceWith(marker.dot);
@@ -145,16 +138,21 @@
     else if (sub) window.DASH_TERM_STATUS.subtitle(sub, session, marker.state, marker.liveTitle);
     window.DASH_TERM_STATUS.syncElementExtras(el, session, marker);
     window.DASH_TERM_STATUS.syncElementProgress(el, entry);
-    syncTabTitle(el, session);
+    window.DASH_TERM_STATUS.syncTabTitle(el, session);
   }
 
-  function refreshMarkers(ctx, session, entry) {
+  function refreshMarkers(ctx, session, entry, batch = false) {
     if (!session) return;
     window.DASH_TERM_STATUS.forSessionNodes(ctx.els, session.id, el => refreshMarker(el, session, entry));
     window.DASH_TERM_RAIL.refreshHead(ctx, session.repo || 'other', effectiveStatus);
     if (entry) updatePaneHead(ctx, entry, session);
-    if (ctx.els.tabList.querySelector('#term-switch')) window.DASH_TERM_STATUS.renderSwitcher(ctx, sessionMarker);
+    if (!batch) refreshTabStatus(ctx);
     if (entry && typeof ctx.actions.onAgentStateChange === 'function') ctx.actions.onAgentStateChange(entry);
+  }
+
+  function refreshTabStatus(ctx) {
+    if (ctx.state.phoneLayout) window.DASH_TERM_STATUS.renderSwitcher(ctx, sessionMarker);
+    else ctx.projectTabs.refresh();
   }
 
   function refreshSession(ctx, id) {
@@ -186,8 +184,11 @@
         stampChanged.push(entry);
       }
     }
-    if (changed.length) window.DASH_TERM_STATUS.syncActivity(state);
-    for (const [session, entry] of changed) refreshMarkers(ctx, session, entry);
+    if (changed.length) {
+      window.DASH_TERM_STATUS.syncActivity(state);
+      for (const [session, entry] of changed) refreshMarkers(ctx, session, entry, true);
+      refreshTabStatus(ctx);
+    }
     if (typeof ctx.actions.onAgentStateChange === 'function') {
       for (const entry of stampChanged) ctx.actions.onAgentStateChange(entry);
     }
@@ -205,51 +206,41 @@
     return true;
   }
 
+  function sessionTab(ctx, session, short, cli) {
+    const { state, actions } = ctx;
+    const entry = state.tabs.get(session.id);
+    const name = session.label || session.id;
+    const isActive = session.id === state.activeId;
+    const tab = document.createElement('div');
+    tab.className = 'gtab' + (isActive ? ' active' : '');
+    tab.dataset.sessionId = session.id;
+    tab.setAttribute('role', 'presentation');
+    const sel = document.createElement('button');
+    sel.type = 'button';
+    sel.className = 'gtab-sel';
+    sel.setAttribute('role', 'tab');
+    sel.setAttribute('aria-selected', String(isActive));
+    const markerObj = sessionMarker(session, entry, tab);
+    if (entry) updatePaneHead(ctx, entry, session);
+    const label = document.createElement('span');
+    label.className = 'gtab-label';
+    label.textContent = short;
+    const cliLabel = document.createElement('span');
+    cliLabel.className = 'tab-cli';
+    cliLabel.textContent = cli;
+    sel.append(markerObj.dot, label, cliLabel);
+    window.DASH_TERM_STATUS.fillTabExtras(sel, session, markerObj);
+    tab.append(sel, buildCloseButton('gtab-close', session.id, name, actions));
+    window.DASH_TERM_STATUS.syncTabTitle(tab, session);
+    window.DASH_TERM_STATUS.syncElementProgress(tab, entry);
+    tab.addEventListener('click', () => { actions.activateSession(session.id); });
+    return tab;
+  }
+
   function renderTabs(ctx) {
-    const { els, state, actions } = ctx;
-    window.DASH_TERM_STATUS.syncActivity(state);
-    if (state.phoneLayout) {
-      window.DASH_TERM_STATUS.renderSwitcher(ctx, sessionMarker);
-      return;
-    }
-    els.tabList.setAttribute('role', 'tablist');
-    const prevScrollLeft = els.tabList.scrollLeft;
-    let activeTab = null;
-    els.tabList.textContent = '';
-    for (const session of window.DASH_TERM_STATE.sessionsInRailOrder(state)) {
-      const entry = state.tabs.get(session.id);
-      const name = session.label || session.id;
-      const isActive = session.id === state.activeId;
-      const tab = document.createElement('div');
-      tab.className = 'gtab' + (isActive ? ' active' : '');
-      tab.dataset.sessionId = session.id;
-      tab.setAttribute('role', 'presentation');
-      const sel = document.createElement('button');
-      sel.type = 'button';
-      sel.className = 'gtab-sel';
-      sel.setAttribute('role', 'tab');
-      sel.setAttribute('aria-selected', String(isActive));
-      const markerObj = sessionMarker(session, entry, tab);
-      if (entry) updatePaneHead(ctx, entry, session);
-      const label = document.createElement('span');
-      label.className = 'gtab-label';
-      label.textContent = name;
-      sel.append(markerObj.dot, label);
-      window.DASH_TERM_STATUS.fillTabExtras(sel, session, markerObj);
-      tab.append(sel, buildCloseButton('gtab-close', session.id, name, actions));
-      syncTabTitle(tab, session);
-      window.DASH_TERM_STATUS.syncElementProgress(tab, entry);
-      tab.addEventListener('click', () => { actions.activateSession(session.id); });
-      if (isActive) activeTab = tab;
-      els.tabList.appendChild(tab);
-    }
-    els.tabList.scrollLeft = prevScrollLeft;
-    if (activeTab && state.activeId !== ctx.lastScrolledActiveId) {
-      ctx.lastScrolledActiveId = state.activeId;
-      activeTab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-    } else if (!state.activeId) {
-      ctx.lastScrolledActiveId = null;
-    }
+    window.DASH_TERM_STATUS.syncActivity(ctx.state);
+    ctx.projectTabs.render();
+    if (ctx.state.phoneLayout) window.DASH_TERM_STATUS.renderSwitcher(ctx, sessionMarker);
   }
 
   function renderRail(ctx) {
@@ -407,6 +398,8 @@
     els.btnPolicy.disabled = state.unauth;
     const canNew = !state.unauth && state.enrolled && state.mode !== 'off';
     els.btnNew.disabled = !canNew;
+    const plus = els.tabList.querySelector('.gtab-plus');
+    if (plus) plus.disabled = !canNew;
     els.btnRailNew.disabled = !canNew;
     window.DASH_TERM_DISPLAY.syncPopoutHref(state);
     const session = state.sessions.find((s) => s.id === state.activeId);
@@ -933,8 +926,8 @@
       els: deps.els,
       state: deps.state,
       actions: deps.actions,
-      lastScrolledActiveId: null,
     };
+    ctx.projectTabs = window.DASH_TERM_DISPLAY.createProjectTabs(ctx, sessionTab, effectiveStatus);
     return {
       renderTabs: () => renderTabs(ctx),
       updateActivity: (rows) => updateActivity(ctx, rows),

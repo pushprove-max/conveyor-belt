@@ -17,6 +17,7 @@ from collections import deque
 import dashboard_server_auth as _auth
 import dashboard_server_base as _base
 import dashboard_term_chat_box as _box
+from dashboard_server_term_chat_codex import codex_needs_focus
 from dashboard_server_term_chat_norm import (
     TERM_CHAT_PANE_FMT,
     _parse_pane_meta,
@@ -28,14 +29,13 @@ from dashboard_server_term_chat_paste import (
     _is_image_attachment,
 )
 from dashboard_server_term_prompt import (
-    TERM_CHAT_CHOICE_ID_RE,
-    TERM_CHAT_PROMPT_ACTIONS,
-    TERM_CHAT_PROMPT_CHOICES_MAX,
-    TERM_CHAT_PROMPT_ID_RE,
     TERM_CHAT_PROMPT_META_FMT,
-    TERM_CHAT_PROMPT_QUESTIONS_MAX,
-    TERM_CHAT_PROMPT_TEXT_MAX_BYTES,
+    TERM_PANE_ID_RE,
     PromptReplyError,
+    _parse_reply_body,
+    claude_editing,
+    claude_question_page,
+    codex_question_prompt,
     needs_prompt_screen,
     parse_prompt_meta,
     plan_prompt_steps,
@@ -44,7 +44,6 @@ from dashboard_server_term_prompt import (
 )
 from dashboard_term_state import (
     _SHELL_COMMAND,
-    _UNSAFE_TEXT_RE,
     TERM_CLI_BINARY,
     TERM_PANE_PS_ARGV,
     _tmux_escape_arg,
@@ -66,7 +65,6 @@ TERM_CHAT_ENTER_WAIT_MAX = 2.0  # seconds for the text to leave the input box af
 TERM_CHAT_ENTER_RETRIES = 2
 TERM_CHAT_MUTATE_PANE_FMT = TERM_CHAT_PANE_FMT + '\t#{@conveyor_owner}\t#{pane_current_command}\t#{pane_pid}'
 TERM_CHAT_CLI_NOT_RUNNING_MSG = 'The CLI of this session is not running. Open Term, or start a new session.'
-TERM_PANE_ID_RE = re.compile(r'^%[0-9]+$')
 TERM_CHAT_BUF_RE = re.compile(r'^conveyor-chat-[0-9a-f]{16}$')
 
 
@@ -79,6 +77,7 @@ class _SessionChatState:
         self.pending_enter = 0
         self.cancel_event = threading.Event()
         self.consumed_prompts = deque(maxlen=TERM_CHAT_MAX_CONSUMED_PROMPTS)
+        self.partial_codex = {}
 
 
 _CHAT_IO_REGISTRY_LOCK = threading.Lock()
@@ -102,6 +101,15 @@ def is_prompt_consumed(session_id, pane_id, prompt_id, rev):
         return False
     with state.meta_lock:
         return (pane_id, prompt_id, rev) in state.consumed_prompts
+
+
+def attach_chat_prompt(session_id, page, prompt):
+    call = page.pop('codexQuestion', None)
+    if call and not prompt:
+        prompt = codex_question_prompt(call)
+    if prompt and is_prompt_consumed(session_id, page.get('paneId'), prompt['id'], prompt['rev']):
+        prompt = None
+    page['prompt'] = prompt
 
 
 def _mark_prompt_consumed(state, pane_id, prompt_id, rev):
@@ -187,76 +195,6 @@ def _parse_stop_body(body):
     if pane_id is not None and not (isinstance(pane_id, str) and TERM_PANE_ID_RE.fullmatch(pane_id)):
         return None
     return {'paneId': pane_id}
-
-
-def _parse_reply_choices_and_text(raw_choices, raw_text):
-    if not isinstance(raw_choices, list) or len(raw_choices) > TERM_CHAT_PROMPT_CHOICES_MAX:
-        return None
-    choices = []
-    seen = set()
-    for cid in raw_choices:
-        if not (isinstance(cid, str) and TERM_CHAT_CHOICE_ID_RE.fullmatch(cid)) or cid in seen:
-            return None
-        seen.add(cid)
-        choices.append(cid)
-    if not isinstance(raw_text, str):
-        return None
-    if raw_text and (len(raw_text.encode('utf-8')) > TERM_CHAT_PROMPT_TEXT_MAX_BYTES or _UNSAFE_TEXT_RE.search(raw_text)):
-        return None
-    return choices, raw_text.strip()
-
-
-def _parse_reply_body(body):
-    """Strict semantic allowlist parser for POST /api/terms/<id>/chat/reply (rejects raw keys)."""
-    if not isinstance(body, dict):
-        return None
-    if not (set(body) <= {'promptId', 'rev', 'action', 'choices', 'text', 'answers', 'paneId'}):
-        return None
-    prompt_id = body.get('promptId')
-    rev = body.get('rev')
-    action = body.get('action')
-    if not (isinstance(prompt_id, str) and TERM_CHAT_PROMPT_ID_RE.fullmatch(prompt_id)):
-        return None
-    if type(rev) is not int or rev < 1:
-        return None
-    if not (isinstance(action, str) and action in TERM_CHAT_PROMPT_ACTIONS):
-        return None
-    has_answers = 'answers' in body
-    if has_answers and ('choices' in body or 'text' in body):
-        return None
-    answers = None
-    choices = []
-    text = ''
-    if has_answers:
-        raw_answers = body.get('answers')
-        if not isinstance(raw_answers, list) or not (1 <= len(raw_answers) <= TERM_CHAT_PROMPT_QUESTIONS_MAX):
-            return None
-        answers = []
-        for item in raw_answers:
-            if not isinstance(item, dict) or not (set(item) <= {'choices', 'text'}):
-                return None
-            parsed_item = _parse_reply_choices_and_text(item.get('choices', []), item.get('text', ''))
-            if parsed_item is None:
-                return None
-            ic, it = parsed_item
-            answers.append({'choices': ic, 'text': it})
-    else:
-        parsed_ct = _parse_reply_choices_and_text(body.get('choices', []), body.get('text', ''))
-        if parsed_ct is None:
-            return None
-        choices, text = parsed_ct
-    pane_id = body.get('paneId')
-    if pane_id is not None and not (isinstance(pane_id, str) and TERM_PANE_ID_RE.fullmatch(pane_id)):
-        return None
-    return {
-        'promptId': prompt_id,
-        'rev': rev,
-        'action': action,
-        'choices': choices,
-        'text': text,
-        'answers': answers,
-        'paneId': pane_id,
-    }
 
 
 def _key_spec_argv(pane_id, spec):
@@ -585,9 +523,17 @@ def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), t
         target_pane = meta['paneId']
         if is_prompt_consumed(session_id, target_pane, prompt_id, rev):
             raise refuse('prompt was already answered', 409, 'prompt-consumed')
+        key = (target_pane, prompt_id, rev)
+        if key in state.partial_codex:
+            raise refuse(state.partial_codex[key], 409, 'screen-mismatch')
         active = resolve_active_prompt(
             prompt_meta, {'cli': source, 'kind': meta.get('kind') or ''}, screen=screen, now=now_ts,
         )
+        if not active and prompt_id.startswith('codex:q:') and _session_cli(meta) == 'codex':
+            import dashboard_server_term_chat as chat
+            page = chat.term_capture_chat(session_id, tail=True)
+            if page.get('paneId') == target_pane:
+                active = page['prompt']
         if active is None or active['id'] != prompt_id or active['rev'] != rev:
             raise refuse('prompt changed or is no longer active', 409, 'prompt-stale')
         try:
@@ -595,40 +541,75 @@ def _chat_reply_with(session_id, actor, *, prompt_id, rev, action, choices=(), t
         except PromptReplyError as exc:
             raise refuse(str(exc), exc.status, exc.reason) from None
         key_labels = []
-        if len(steps) == 1:
-            specs, _ = steps[0]
+        codex = active['cli'] == 'codex' and active['kind'] == 'question'
+        claude = active['cli'] == 'claude' and action == 'submit' and bool(active.get('questions'))
+        baseline = None
+        if len(steps) > 1 or steps[0][1]:
+            baseline = capture_fn(target_pane) if capture_fn else None
+            if baseline is None:
+                raise refuse('Could not read the terminal before sending answers.', 409, 'screen-mismatch')
+        if claude:
+            questions = active['questions']
+            start = next((i for i, (_, (_, match)) in enumerate(steps) if match(baseline)), None)
+            if start is None:
+                raise refuse('Chat cannot tell where to continue. Answer in Terminal.', 409, 'screen-mismatch')
+            steps = steps[start:]
+            received = claude_question_page(questions, baseline)
+
+        def send(specs, last):
             if send_step_fn is not None:
-                send_step_fn(target_pane, specs, True)
+                send_step_fn(target_pane, specs, last)
             else:
                 send_keys_fn(target_pane, specs)
             key_labels.extend(v for _, v in specs)
-        else:
-            if capture_fn is None:
-                raise refuse('could not verify terminal screen between questions; answer in terminal',
-                             409, 'screen-mismatch')
-            baseline = capture_fn(target_pane)
-            if baseline is None:
-                raise refuse('could not capture terminal screen before sending answers; answer in terminal',
-                             409, 'screen-mismatch')
-            cancel_ev = threading.Event()
+
+        def wait_for_step(match):
+            return _wait_for_screen_change(
+                capture_fn, target_pane, baseline, threading.Event(), match_fn=match,
+                timeout=4 if claude else TERM_CHAT_PASTE_WAIT_MAX,
+            )[1]
+
+        sent = 0
+        try:
             for idx, (specs, expect) in enumerate(steps):
                 if expect is not None:
-                    label, match_fn = expect
-                    _, current = _wait_for_screen_change(
-                        capture_fn, target_pane, baseline, cancel_ev, match_fn=match_fn,
-                    )
-                    if current is None or current == baseline or (match_fn is not None and not match_fn(current)):
-                        raise refuse(
-                            f'expected screen "{label}" did not appear; stopped sending keys. Answer in Terminal.',
-                            409, 'screen-mismatch',
-                        )
+                    label, match = expect
+                    current = baseline
+                    if idx or not match(current):
+                        if codex and not idx and codex_needs_focus(baseline):
+                            send([('named', 'S-Left')], False)
+                        current = wait_for_step(match)
+                        if (claude and current == baseline and steps[idx - 1][0] == [('named', 'Enter')]
+                                and claude_editing(baseline)):
+                            # A timeout returns the old baseline. Check the live row before retrying Enter.
+                            current = capture_fn(target_pane)
+                            if current and claude_editing(current) and steps[idx - 1][1][1](current):
+                                send([('named', 'Enter')], False)
+                                baseline = current
+                                current = wait_for_step(match)
+                    if not current or (idx and current == baseline) or not match(current):
+                        raise refuse(f'Expected "{label}" did not appear. Stopped sending keys. Answer in Terminal.',
+                                     409, 'screen-mismatch')
                     baseline = current
-                is_last = idx + 1 == len(steps)
-                if send_step_fn is not None:
-                    send_step_fn(target_pane, specs, is_last)
-                else:
-                    send_keys_fn(target_pane, specs)
-                key_labels.extend(v for _, v in specs)
+                    if claude:
+                        received = claude_question_page(questions, current)
+                send(specs, idx + 1 == len(steps))
+                if codex and specs[-1] == ('named', 'Enter'):
+                    sent += 1
+        except _auth.Refused as exc:
+            if not ((claude and received) or (codex and sent)):
+                raise
+            if claude:
+                numbers = [str(i + 1) for i in range(received)]
+                label = 'answer 1' if received == 1 else 'answers ' + ', '.join(numbers[:-1]) + ' and ' + numbers[-1]
+                message = f'Claude has your {label}. Press Submit answer to send the rest. {exc}'
+            else:
+                numbers = ', '.join(str(i + 1) for i in range(sent))
+                noun = 'answer' if sent == 1 else 'answers'
+                message = f'Codex already received {noun} {numbers}. {exc}'
+                state.partial_codex = {key: message}
+            import dashboard_server_term as _term
+            raise refuse(message, exc.code, _term._term_refusal_reason(exc)) from exc
         _mark_prompt_consumed(state, target_pane, prompt_id, rev)
         if consume_fn is not None:
             consume_fn(target_pane, prompt_id, rev)

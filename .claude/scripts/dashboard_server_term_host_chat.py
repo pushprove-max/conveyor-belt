@@ -19,7 +19,7 @@ _PROMPT_NEED_SCR_PY = (
     'st=p[0] if p else "";det=p[1] if len(p)>1 else "";cmd=p[4] if len(p)>4 else "";'
     f'wk=st=="working" or (st not in ("idle","working","done","waiting") and kind in {tuple(_AGENTS)!r});'
     'print("1" if (st=="waiting" and det=="permission") or '
-    '(wk and (eff=="codex" or cmd=="codex" or cmd.startswith("codex-"))) else "0")'
+    '((len(p)<7 or not p[6]) and (eff=="codex" or (wk and (cmd=="codex" or cmd.startswith("codex-"))))) else "0")'
 )
 _PROMPT_PACK_PY = (
     'import json,sys,time;'
@@ -124,9 +124,10 @@ def _capture_chat(session_id, *, cursor=None, tail=False, before=None):
         f'{_host._TERM_REMOTE_TMUX_RESOLVE} && '
         f'meta=$("$t" -N -S {q_sock} display-message -p -t {q_target} {shlex.quote(pane_fmt)}) && '
         f'{_remote_prompt_capture_snippet(q_sock, q_target, prompt_fmt)} && '
-        f'python3 -IS - "$meta" {shlex.quote(opts_json)} && '
+        f'info=$(printf "%s" "$scr" | python3 -IS -c {shlex.quote(_PROMPT_PACK_PY)} "$pmeta" "$meta") && '
+        f'python3 -IS - "$meta" {shlex.quote(opts_json)} "$info" && '
         f'printf "\\n\\036\\n" && '
-        f'printf "%s" "$scr" | python3 -IS -c {shlex.quote(_PROMPT_PACK_PY)} "$pmeta" "$meta"'
+        f'printf "%s" "$info"'
     )
     script = _term_chat_norm.remote_script(max_media_bytes=_base.TERM_MEDIA_MAX_BYTES)
     argv = _host.term_ssh_argv(target, remote_cmd, tty=False)
@@ -162,10 +163,7 @@ def _capture_chat(session_id, *, cursor=None, tail=False, before=None):
     active_prompt = _prompt.resolve_active_prompt(
         pmeta, {'cli': data.get('source'), 'kind': pinfo['kind']}, screen=pinfo.get('screen'), now=pinfo['now'],
     )
-    pane_id = data.get('paneId')
-    if active_prompt and pane_id and _io.is_prompt_consumed(session_id, pane_id, active_prompt['id'], active_prompt['rev']):
-        active_prompt = None
-    data['prompt'] = active_prompt
+    _io.attach_chat_prompt(session_id, data, active_prompt)
     return data
 
 

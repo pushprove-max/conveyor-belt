@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -40,6 +44,101 @@ def load_term_browser_module(root: Path):
     }):
         spec.loader.exec_module(tb)
     return tb, state_mod
+
+
+def verify_service_update(h, root, cdp, cli):
+    """A stale service must give both simultaneous opens the same live page after one restart."""
+    from term_browser_fake_cdp import _open_viewer
+
+    tb, _ = load_term_browser_module(root)
+    source = Path(tb._BROWSE_DAEMON)
+    code = h.tmp / 'code'
+    code.mkdir()
+    for path in source.parent.iterdir():
+        if path.suffix in ('.py', '.js'):
+            shutil.copyfile(path, code / path.name)
+    runtime = h.tmp / 'update'
+    runtime.mkdir(mode=0o700)
+    sock = str(runtime / h.daemon.sock_path.name)
+    processes = []
+    page = 'https://example.com/kept'
+
+    def spawn(*args, **kwargs):
+        proc = subprocess.Popen(*args, **kwargs)
+        processes.append(proc)
+        return proc
+
+    def ensure():
+        return tb._ensure_local_daemon_detail(sock, popen=spawn)
+
+    async def close_code(ws):
+        while True:
+            op, data = await ws.recv()
+            if op == cdp.OP_CLOSE:
+                return int.from_bytes(data[:2], 'big')
+
+    # Only a child process can demonstrate bounded SIGTERM shutdown with a connected view.
+    # A pipe reader stands in for the browser PID while the fixture serves its CDP page.
+    with subprocess.Popen([sys.executable, '-c', 'import sys; sys.stdin.read()'], stdin=subprocess.PIPE) as browser, \
+            mock.patch.dict(os.environ, CB_BROWSER_STATE_DIR=str(runtime), CB_BROWSER_PROFILES_DIR=str(h.profiles_dir)), \
+            mock.patch.object(tb, '_BROWSE_DAEMON', str(code / source.name)):
+        state = json.loads(h.daemon.state_path.read_text())
+        rec = state['terminals']['ct-proxy']
+        rec['browserPid'] = browser.pid
+        (runtime / h.daemon.state_path.name).write_text(json.dumps(state))
+        try:
+            h.tc.assertEqual(ensure(), (sock, ''))
+            before = tb.resolve_local_browser('ct-proxy', sock_path=sock)
+            h.tc.assertEqual(before['pid'], browser.pid)
+            status, tab = cli._http_call(before['cdpUrl'], 'POST', '/cb/v1/new', {'url': page})
+            h.tc.assertEqual(status, 200)
+            view = h.call_async(_open_viewer(cdp, rec['port']))
+            with next(code.glob('*.js')).open('a') as asset:
+                asset.write('\n// updated\n')
+            h.tc.assertIsNone(tb.resolve_local_browser('ct-proxy', sock_path=sock))
+            start = threading.Barrier(2, timeout=5)
+
+            def open_view():
+                start.wait()
+                return ensure()
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                answers = [pool.submit(open_view) for _ in range(2)]
+                h.tc.assertEqual([f.result() for f in answers], [(sock, '')] * 2)
+            h.tc.assertEqual(h.call_async(close_code(view)), 1012)
+            h.tc.assertEqual(processes[0].wait(timeout=5), 0)
+            h.tc.assertEqual(ensure(), (sock, ''))
+            h.tc.assertEqual(len(processes), 2, 'concurrent opens or unchanged code restarted the service twice')
+            info = tb.resolve_local_browser('ct-proxy', sock_path=sock)
+            h.tc.assertEqual((info['port'], info['pid']), (rec['port'], browser.pid))
+            status, tabs = cli._http_call(info['cdpUrl'], 'GET', '/cb/v1/tabs')
+            h.tc.assertEqual((status, tabs['activeTargetId']), (200, tab['targetId']))
+            h.tc.assertEqual([t['url'] for t in tabs['tabs'] if t['active']], [page])
+            view = h.call_async(_open_viewer(cdp, rec['port']))
+            # Interrupt the real health request before its final blank line. The
+            # service must exit and its replacement must own the same endpoint.
+            send = cli.UnixHTTPConnection.send
+
+            def interrupt_probe(conn, data):
+                if len(processes) == 2 and data.startswith(b'GET /health '):
+                    send(conn, data[:-2])
+                    processes[1].terminate()
+                    return
+                send(conn, data)
+
+            deadline = time.monotonic() + 5
+            with mock.patch.object(cli.UnixHTTPConnection, 'send', interrupt_probe):
+                h.tc.assertEqual(ensure(), (sock, ''))
+            h.tc.assertEqual(processes[1].wait(timeout=max(0, deadline - time.monotonic())), 0)
+            restored = tb.resolve_local_browser('ct-proxy', sock_path=sock)
+            h.tc.assertEqual((restored['port'], restored['pid']), (rec['port'], browser.pid))
+            h.tc.assertEqual(h.call_async(close_code(view)), 1012)
+            h.tc.assertIsNone(browser.poll(), 'SIGTERM also stopped the browser')
+        finally:
+            for proc in processes:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait(timeout=5)
 
 
 def start_one_shot_unix_release_server(sock_path: Path, ready_fifo: Path, out_file: Path) -> subprocess.Popen:

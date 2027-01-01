@@ -28,6 +28,7 @@
       btnMoreFind: byId('btn-more-find'),
       btnMoreUpload: byId('btn-more-upload'),
       btnMoreHistory: byId('btn-more-history'),
+      btnMoreDisplay: byId('btn-more-display'),
       btnMorePulse: byId('btn-more-pulse'),
       btnMorePopout: byId('btn-more-popout'),
       btnMoreCopyId: byId('btn-more-copy-id'),
@@ -121,6 +122,39 @@
     }
   }
 
+  function syncRailDialog({ els, state, syncPanesInert, focusQuiet }, phone, expanded, opener) {
+    if (phone && expanded) {
+      els.srail.setAttribute('role', 'dialog');
+      els.srail.setAttribute('aria-modal', 'true');
+    } else {
+      els.srail.removeAttribute('role');
+      els.srail.removeAttribute('aria-modal');
+    }
+    syncPanesInert();
+    if (phone && expanded && !state.railOpener) {
+      state.railOpener = opener || els.btnRail;
+      focusQuiet(els.railClose);
+    } else if (!state.railSheetOpen && state.railOpener) {
+      focusQuiet(phone ? state.railOpener : els.btnRail);
+      state.railOpener = null;
+    }
+  }
+
+  function syncTabLayout(els) {
+    const ui = window.DASH_TERM_UI;
+    const phone = ui.isPhoneViewport(window.innerWidth);
+    const tablet = !phone && ui.isCoarsePointer(window);
+    const key = tablet ? 'tabletTabs' : 'desktopTabs';
+    const layout = phone ? 'phone' : PREFS.readPrefs(window)[key];
+    const row = document.getElementById('tabs-setting');
+    row.hidden = phone;
+    row.dataset.key = key;
+    row.querySelector('[data-tabs="phone"]').hidden = !tablet;
+    setSegmented(row, 'data-tabs', layout);
+    els.shell.dataset.tabs = layout;
+    return layout;
+  }
+
   function renderPopover(els, prefs, width) {
     if (!els.displayPopover) return;
     setSegmented(els.displayPopover, 'data-default-view', prefs.viewMode);
@@ -160,11 +194,17 @@
     if (next) {
       ctx.prefs = PREFS.readPrefs(window);
       renderPopover(els, ctx.prefs, window.innerWidth);
-      const first = els.displayPopover.querySelector('button:not(:disabled), input:not(:disabled)');
+      const first = [...els.displayPopover.querySelectorAll('button:enabled, input:enabled')].find(el => !el.closest('[hidden]'));
       if (first) actions.focusQuiet(first);
     } else if (restoreFocus && !state.openModal) {
-      actions.focusQuiet(els.btnDisplay);
+      actions.focusQuiet(state.phoneLayout ? els.btnDisplay : els.moreSummary);
     }
+  }
+
+  function applyChatColors(container, prefs = PREFS.readPrefs(window)) {
+    if (prefs.palette === 'follow') container.removeAttribute('data-chat-palette');
+    else container.dataset.chatPalette = prefs.palette;
+    container.toggleAttribute('data-chat-enhanced', prefs.contrast === 'enhanced');
   }
 
   function applyPrefsToEntry(ctx, entry) {
@@ -190,6 +230,12 @@
     const prevFont = effectiveFontSize(ctx.prefs, window.innerWidth);
     ctx.prefs = PREFS.writePrefs(window, patch);
     renderPopover(ctx.els, ctx.prefs, window.innerWidth);
+    if ('palette' in patch || 'contrast' in patch) {
+      for (const entry of ctx.state.tabs.values()) {
+        if (entry.chat) applyChatColors(entry.chat.wrap, ctx.prefs);
+      }
+      applyChatColors(ctx.els.chatLightboxDiagram, ctx.prefs);
+    }
     if (patch && Object.keys(patch).length === 1 && 'viewMode' in patch) return;
     applyChatFontScale(ctx.els.shell, ctx.prefs, window);
     const nextFont = effectiveFontSize(ctx.prefs, window.innerWidth);
@@ -321,6 +367,15 @@
   function wirePopoverEvents(ctx) {
     const { els } = ctx;
     if (!els.btnDisplay || !els.displayPopover) return;
+    for (const button of els.displayPopover.querySelectorAll('[data-tabs]')) {
+      button.addEventListener('click', () => {
+        const key = button.closest('#tabs-setting').dataset.key;
+        ctx.prefs = PREFS.writePrefs(window, { [key]: button.dataset.tabs });
+        ctx.actions.syncViewportLayout();
+        ctx.actions.renderChrome();
+        ctx.actions.fitVisibleEntries();
+      });
+    }
     els.btnDisplay.addEventListener('click', (ev) => {
       ev.stopPropagation();
       setDisplayOpen(ctx, els.displayPopover.hidden, false);
@@ -379,6 +434,7 @@
       [els.btnMoreFind, els.btnFind],
       [els.btnMoreUpload, els.btnUpload],
       [els.btnMoreHistory, els.btnHistory],
+      [els.btnMoreDisplay, els.btnDisplay],
       [els.btnMorePulse, els.btnPulse],
     ]) {
       if (!item || !src) continue;
@@ -456,12 +512,13 @@
     };
     renderPopover(ctx.els, ctx.prefs, window.innerWidth);
     applyChatFontScale(ctx.els.shell, ctx.prefs, window);
+    applyChatColors(ctx.els.chatLightboxDiagram, ctx.prefs);
     wirePopoverEvents(ctx);
     wireMoreEvents(ctx);
     document.addEventListener('click', (ev) => {
       if (ctx.els.displayPopover && !ctx.els.displayPopover.hidden
         && !ctx.els.displayPopover.contains(ev.target)
-        && !ctx.els.btnDisplay.contains(ev.target)) {
+        && !ctx.els.btnDisplay.contains(ev.target) && !ctx.els.btnMoreDisplay?.contains(ev.target)) {
         setDisplayOpen(ctx, false, false);
       }
       if (ctx.els.moreMenu && ctx.els.moreMenu.open && !ctx.els.moreMenu.contains(ev.target)) {
@@ -531,11 +588,289 @@
     );
   }
 
+  function tabNames(repo, list) {
+    const seen = new Map();
+    const names = window.DASH_TERM_STATE.kindNames;
+    const defaultNames = new Map([
+      [repo + ' foreman', names.foreman],
+      [repo + ' research lane', names['lane-research']],
+      [repo + ' fast lane', names['lane-fast']],
+      [repo + ' fast lane (shell)', names['lane-fast']],
+      [repo + ' shell', 'Shell'],
+    ]);
+    return list.map(session => {
+      const label = session.label || session.id;
+      const base = window.DASH_TERM_UI.sessionNameWithSubtitle(session);
+      const hostShell = session.kind === 'shell-host' && session.host && label === `${repo} (${session.host} shell)`;
+      const name = hostShell ? 'Shell' : defaultNames.get(base) || label;
+      const hasSuffix = name === label && base !== label;
+      const cli = !session.cli || hasSuffix ? '' : window.DASH_TERM_UI.sessionCliLabel(session);
+      const key = JSON.stringify([name, cli]);
+      const number = (seen.get(key) || 0) + 1;
+      seen.set(key, number);
+      const short = number === 1 ? name : name + ' ' + number;
+      return { session, short, cli, search: [repo, short, label, cli, session.cli].join(' ').toLowerCase() };
+    });
+  }
+
+  function tabButton(cls, text, click) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = cls;
+    button.textContent = text;
+    if (click) button.addEventListener('click', click);
+    return button;
+  }
+
+  function fillProject(button, repo, counts) {
+    const dot = document.createElement('span');
+    const [classes, word] = window.DASH_TERM_STATUS.styles[counts.status];
+    dot.className = 'dot ' + classes;
+    const badge = document.createElement('span');
+    badge.className = counts.waiting ? 'term-wait' : 'tab-cli';
+    badge.textContent = counts.waiting ? counts.waiting + ' waiting' : counts.total;
+    button.replaceChildren(dot, repo, badge);
+    button.classList.toggle('is-waiting', !!counts.waiting);
+    button.title = repo + ' · ' + word + ' · ' + badge.textContent;
+  }
+
+  // Reserve space for the count as soon as the first tab folds. Keep both active
+  // buttons in Groups, where projects and sessions share the strip.
+  function fitTabs(list) {
+    const more = list.querySelector('.tabs-overflow');
+    if (!more || !list.clientWidth) return;
+    const candidates = [...list.querySelectorAll('.foldable')].reverse();
+    for (const tab of candidates) tab.hidden = false;
+    more.hidden = true;
+    let hidden = 0;
+    let waiting = 0;
+    for (const tab of candidates) {
+      if (list.scrollWidth <= list.clientWidth + 1) break;
+      tab.hidden = true;
+      if (tab.classList.contains('is-waiting')) waiting++;
+      more.hidden = false;
+      more.textContent = '+' + ++hidden;
+    }
+    more.classList.toggle('is-waiting', !!waiting);
+    more.title = hidden + ' more' + (waiting ? ', ' + waiting + ' waiting for you' : '');
+    more.setAttribute('aria-label', more.title);
+  }
+
+  function createProjectTabs(ctx, sessionTab, effectiveStatus) {
+    const { els, state, actions } = ctx;
+    const list = els.tabList;
+    const strip = list.parentElement;
+    const projects = document.getElementById('project-tabs');
+    const row = document.getElementById('session-row');
+    const menu = document.getElementById('project-menu');
+    const input = menu.querySelector('input');
+    const results = menu.querySelector('div');
+    // Keep the opener attached to the same menu across terminal redraws.
+    const dropdownButton = tabButton('project-tab', '', openMenu);
+    const projectOverflow = tabButton('tabs-overflow', '', openMenu);
+    const sessionOverflow = tabButton('tabs-overflow', '', openMenu);
+    projectOverflow.hidden = true;
+    sessionOverflow.hidden = true;
+    for (const button of [dropdownButton, projectOverflow, sessionOverflow]) {
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-expanded', 'false');
+    }
+    const recent = new Map();
+    let groups = [];
+    let current;
+    let opener;
+    let jump;
+
+    function closeMenu() {
+      menu.hidden = true;
+      opener?.setAttribute('aria-expanded', 'false');
+      opener = null;
+      results.replaceChildren();
+    }
+
+    function choose(id) {
+      closeMenu();
+      actions.activateSession(id);
+    }
+
+    function drawMenu() {
+      results.replaceChildren();
+      const words = input.value.toLowerCase().split(/\s+/);
+      for (const group of groups) {
+        const matches = group.items.filter(item => words.every(word => item.search.includes(word)));
+        if (!matches.length) continue;
+        const project = tabButton('menu-project', '', () => choose(group.last));
+        fillProject(project, group.repo, group.counts);
+        results.append(project);
+        for (const { session, short, cli } of matches) {
+          const button = tabButton('menu-session', short, () => choose(session.id));
+          const label = document.createElement('span');
+          label.className = 'tab-cli';
+          label.textContent = cli;
+          button.prepend(group.tabs.get(session.id).querySelector('.dot').cloneNode());
+          button.append(label);
+          button.title = session.label || session.id;
+          button.setAttribute('aria-label', group.tabs.get(session.id).querySelector('.gtab-sel').getAttribute('aria-label'));
+          button.classList.toggle('active', session.id === state.activeId);
+          results.append(button);
+        }
+      }
+      if (!results.childElementCount) results.textContent = 'No matching sessions.';
+    }
+
+    function openMenu(event) {
+      const button = event.currentTarget;
+      const same = opener === button;
+      closeMenu();
+      if (same) return;
+      opener = button;
+      opener.setAttribute('aria-expanded', 'true');
+      input.value = '';
+      drawMenu();
+      menu.hidden = false;
+      positionMenu();
+      actions.focusQuiet(input);
+    }
+
+    function menuAnchor() {
+      if (!opener.hidden) return opener;
+      // A wider bar can fit every tab while the search is still open.
+      const bar = opener.parentElement;
+      return bar.querySelector('[aria-selected="true"]') || bar.querySelector('.project-tab, .gtab-sel');
+    }
+
+    function positionMenu() {
+      const rect = menuAnchor().getBoundingClientRect();
+      menu.style.top = rect.bottom + 5 + 'px';
+      menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 12)) + 'px';
+    }
+
+    input.addEventListener('input', drawMenu);
+    document.addEventListener('click', event => {
+      if (opener && !opener.contains(event.target) && !menu.contains(event.target)) closeMenu();
+    });
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        actions.focusQuiet(menuAnchor());
+        closeMenu();
+      }
+    });
+
+    function fit() {
+      fitTabs(projects);
+      fitTabs(list);
+      if (opener) positionMenu();
+    }
+
+    if (window.ResizeObserver) {
+      const observer = new window.ResizeObserver(fit);
+      observer.observe(strip);
+      observer.observe(row);
+    }
+
+    function refresh() {
+      for (const group of groups) {
+        group.counts = window.DASH_TERM_RAIL.countRepoNotifications(state, group.list, effectiveStatus);
+        if (group.button) fillProject(group.button, group.repo, group.counts);
+      }
+      if (jump) {
+        const start = groups.indexOf(current) + 1;
+        const waiting = groups.slice(start).concat(groups.slice(0, start - 1)).flatMap(g => g.counts.waitingIds);
+        jump.hidden = !waiting.length;
+        jump.textContent = waiting.length + ' waiting →';
+        jump.onclick = () => choose(waiting[0]);
+      }
+      if (opener) drawMenu();
+      fit();
+    }
+
+    function render() {
+      const layout = state.tabLayout;
+      const rows = layout === 'rows';
+      const byRepo = window.DASH_TERM_STATE.groupSessionsByRepo(state);
+      const active = state.sessions.find(session => session.id === state.activeId);
+      if (active) recent.set(active.repo || 'other', active.id);
+      if (!state.unlocked) recent.clear();
+      const repo = active ? active.repo || 'other' : byRepo.keys().next().value;
+      current = null;
+      groups = [];
+      jump = null;
+      if (state.phoneLayout || !state.unlocked || !byRepo.size) closeMenu();
+      projects.replaceChildren();
+      projects.hidden = !rows;
+      row.hidden = !rows || !byRepo.size;
+      if (els.btnNew.parentElement !== strip) strip.append(els.btnNew);
+      delete els.btnNew.dataset.repo;
+      if (rows && byRepo.size) els.btnNew.dataset.repo = '';
+      els.btnNew.title = 'New terminal';
+      els.btnNew.setAttribute('aria-label', els.btnNew.title);
+      if (rows && list.parentElement !== row) row.append(list);
+      if (!rows && list.parentElement !== strip) strip.insertBefore(list, els.btnNew);
+      if (state.phoneLayout) return;
+      list.replaceChildren();
+      list.setAttribute('role', 'tablist');
+      for (const [key, sessions] of byRepo) {
+        const selected = key === repo;
+        const last = sessions.find(s => s.id === recent.get(key)) || sessions[0];
+        const group = { repo: key, list: sessions, last: last.id, items: tabNames(key, sessions), tabs: new Map() };
+        groups.push(group);
+        if (selected) current = group;
+        let container = list;
+        if (selected && layout === 'groups') {
+          container = document.createElement('div');
+          container.className = 'open-project';
+          list.append(container);
+        }
+        if (layout !== 'menu' || selected) {
+          const dropdown = layout === 'menu';
+          const button = dropdown ? dropdownButton : tabButton('project-tab', '', () => choose(group.last));
+          if (rows) {
+            button.setAttribute('role', 'tab');
+            button.setAttribute('aria-selected', String(selected));
+          } else if (!dropdown) {
+            button.setAttribute('aria-expanded', String(selected));
+          }
+          button.classList.add(selected ? 'active' : 'foldable');
+          group.button = button;
+          (rows ? projects : container).append(button);
+        }
+        for (const { session, short, cli } of group.items) {
+          const tab = sessionTab(ctx, session, short, cli);
+          group.tabs.set(session.id, tab);
+          tab.hidden = !selected;
+          if (selected && session !== active) tab.classList.add('foldable');
+          container.append(tab);
+        }
+        if (selected) {
+          const plus = rows ? tabButton('gtab-plus', '+', () => actions.newInProject(key)) : els.btnNew;
+          plus.dataset.repo = key;
+          plus.title = 'New terminal in ' + key;
+          plus.setAttribute('aria-label', plus.title);
+          container.append(plus);
+        }
+      }
+      if (layout === 'menu' && groups.length) {
+        jump = tabButton('tab-jump', '');
+        list.append(jump);
+      }
+      if (rows) projects.append(projectOverflow);
+      list.append(sessionOverflow);
+      if (opener && !opener.isConnected) closeMenu();
+      refresh();
+    }
+
+    return { render, refresh };
+  }
+
   window.DASH_TERM_DISPLAY = Object.freeze({
+    createProjectTabs,
+    syncTabLayout, syncRailDialog,
     collectDisplayEls,
     collectAllEls,
     effectiveFontSize,
     chatFontScale,
+    applyChatColors,
     themeKeyOf,
     resolveTheme,
     resolveMountOptions,

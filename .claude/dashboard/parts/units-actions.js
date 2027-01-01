@@ -64,10 +64,9 @@
   window.ACT_FEEDBACK?.setToastHandler?.(pulseToast);
   function dockSpecs() {
     if (!view) return [];
-    const list = [
-      [pause, view.repo, view.action, view.action, [], undefined, undefined, 'dock'],
-      [push, view.repo, 'push-now', 'Push now', [], null, view.pending, 'dock'],
-    ];
+    const list = [[pause, view.repo, view.action, view.action, [], undefined, undefined, 'dock']];
+    if (view.multi) return list;
+    list.push([push, view.repo, 'push-now', 'Push now', [], null, view.pending, 'dock']);
     if (view.mergePr) list.push([merge, view.repo, 'merge-pr', 'Merge PR', [String(view.mergePr)], undefined, undefined, 'dock']);
     return list;
   }
@@ -83,14 +82,20 @@
     }
     if (!af?.isActive(pause.dataset.focus)) pause.textContent = view?.action === 'resume' ? '▶ Resume' : '⏸ Pause';
     pause.disabled = busy || !defs.has(view?.action);
-    push.disabled = busy || !defs.has('push-now') || !view?.canPush;
+    pause.title = view?.multi ? view.repo : '';
+    push.hidden = !view || view.multi || !defs.has('push-now');
+    push.disabled = push.hidden || busy || !view.canPush;
     const confirm = armed && armed.token === push.dataset.token;
     push.classList.toggle('armed', confirm);
     if (!af?.isActive(push.dataset.focus)) push.textContent = confirm ? 'Confirm push' : '↑ Push (' + (view?.pending ?? '—') + ')';
     refreshMerge();
     for (const b of document.querySelectorAll('main .cbtn')) {
       b.disabled = busy || !defs.has(b.dataset.act);
-      b.classList.toggle('armed', armed?.token === b.dataset.token);
+      const armedHere = armed?.token === b.dataset.token;
+      b.classList.toggle('armed', armedHere);
+      if (b.dataset.caption && !af?.isActive(b.dataset.focus)) {
+        b.textContent = armedHere ? b.dataset.confirm : b.dataset.caption;
+      }
     }
     af?.sync(document);
   }
@@ -99,8 +104,8 @@
   }
   function refreshMerge() {
     const af = window.ACT_FEEDBACK;
-    merge.hidden = !view?.mergePr;
-    merge.disabled = merge.hidden || busy || !defs.has('merge-pr');
+    merge.hidden = !view?.mergePr || view.multi || !defs.has('merge-pr');
+    merge.disabled = merge.hidden || busy;
     const confirm = !merge.hidden && armed?.token === merge.dataset.token;
     merge.classList.toggle('armed', confirm);
     if (!merge.hidden) {
@@ -206,10 +211,11 @@
       if (def.presses === 2 && (armed?.token !== token || Date.now() >= armed.until)) {
         disarm();
         armed = { token, until: Date.now() + 5000 };
-        const w = id === 'merge-pr' ? ciWarnOf(view) : null;
+        const w = id === 'merge-pr' ? ciWarnOf(view.groups.find(g => g.repo === repo)?.dock) : null;
         const effect = id === 'merge-pr' && w ? ` · ${w.chip} · ${w.note}`
           : id === 'retry-land' ? ' · Open findings become released follow-ups' : id === 'push-anyway' ? ' · ' + context : '';
-        show('Press again within 5 seconds · ' + repo + ' · ' + caption + ' ' + (id === 'push-anyway' ? '' : args.join(' ')) + effect);
+        const target = id === 'push-anyway' || place === 'board' ? caption : [caption, ...args].join(' ');
+        show('Press again within 5 seconds · ' + repo + ' · ' + target + effect);
         timer = window.setTimeout(() => { clearNotice(); disarm(); }, 5000);
         refresh();
         return;
@@ -283,6 +289,25 @@
     return { update, drawn, key };
   }
   const buttons = (...children) => line('inline controls', ...children);
+  function pushButtons(out, repo, dock) {
+    const row = buttons();
+    function add(id, caption, confirm, args, context) {
+      const b = button(repo, id, caption, args, null, context, 'board');
+      b.dataset.caption = caption;
+      b.dataset.confirm = confirm;
+      row.append(b);
+      return b;
+    }
+    if (dock.canPush && defs.has('push-now')) {
+      add('push-now', 'Push now (' + dock.pending + ')', 'Confirm push', [], dock.pending);
+    }
+    if (dock.mergePr && defs.has('merge-pr')) {
+      const b = add('merge-pr', 'Merge PR #' + dock.mergePr, 'Confirm merge', [String(dock.mergePr)]);
+      const w = ciWarnOf(dock);
+      if (w) b.title = window.DASH_REMOTE_CI.ciWarningText(w);
+    }
+    if (row.childElementCount) out.append(row);
+  }
   function button(repo, id, caption, args, key, context, place = 'actions') {
     const tone = ['stop', 'decline', 'close'].includes(id) ? 'bad' : ['resume', 'approve'].includes(id) ? 'ok' : '';
     return bind(h('button', 'cbtn ' + tone, caption), repo, id, caption, args, key, context, place);
@@ -291,7 +316,9 @@
     const row = buttons(), place = keys ? 'needs' : 'actions';
     if (!c.actionable) return row;
     if (c.push) {
-      for (const [id, name, key, args, ask] of needActions.pushActions(c)) row.append(button(c.repo, id, name, args, keys && key, ask, place));
+      for (const [id, name, key, args, ask] of needActions.pushActions(c)) {
+        if (defs.has(id)) row.append(button(c.repo, id, name, args, keys && key, ask, place));
+      }
       return row;
     }
     const target = needActions.target(c);
@@ -327,6 +354,11 @@
     if (machineState && machineState !== 'not read') out.append(line('stack', buttons(part('grow', 'Every project'), machineState === 'paused'
       ? act('machine-resume', 'Resume all') : act('machine-pause', 'Pause all projects'))));
     pushTests(out, v, act);
+    for (const g of v.groups) {
+      if (g.repo === repo) continue;
+      pushTests(out, { repo: g.repo, ...g.dock }, (id, name, args, context) =>
+        button(g.repo, id, name, args, null, context));
+    }
     out.append(band('Needs you', v.needs.length + ' open'));
     for (const c of v.needs) out.append(line('stack accent-' + c.tone,
       line('inline compact', dim(v.groups.length > 1 ? c.repo : ''), label(c), title(c)), cardButtons(c, false)));
@@ -340,13 +372,18 @@
   }
   function pushTests(out, v, act) {
     const { repo, board, release } = v;
-    out.append(band('Push & tests · ' + repo));
-    const full = board.fullTest, suite = full?.command === true && !full.running;
-    const pushes = buttons(part('muted grow', (v.pending ?? '—') + ' landed, not pushed'));
-    if (v.canPush && suite) pushes.append(act('full-test-push', 'Push landed', [], v.pending));
-    if (v.canPush) pushes.append(act('push-now', 'Push now', [], v.pending));
-    if (v.anyway) pushes.append(act('push-anyway', 'Push anyway', [v.anyway.at], v.anyway.ask));
-    out.append(line('stack', pushes));
+    const full = board?.fullTest, suite = full?.command === true && !full.running;
+    const canPush = v.canPush && defs.has('push-now');
+    const canMerge = v.mergePr && defs.has('merge-pr');
+    const anyway = v.anyway && defs.has('push-anyway');
+    if (canPush || canMerge || anyway) {
+      out.append(band((board ? 'Push & tests · ' : 'Push · ') + repo));
+      const pushes = buttons(part('muted grow', (v.pending ?? '—') + ' landed, not pushed'));
+      if (canPush && suite) pushes.append(act('full-test-push', 'Push landed', [], v.pending));
+      if (canPush) pushes.append(act('push-now', 'Push now', [], v.pending));
+      if (anyway) pushes.append(act('push-anyway', 'Push anyway', [v.anyway.at], v.anyway.ask));
+      out.append(line('stack', pushes));
+    } else if (suite) out.append(band('Tests · ' + repo));
     if (suite) {
       let result;
       if (v.suiteEnded) {
@@ -355,7 +392,7 @@
       } else result = dim(v.suiteResult);
       out.append(line('stack', line('inline controls spread', act('full-test', 'Run full test suite'), result)));
     }
-    if (v.mergePr) {
+    if (canMerge) {
       const mergeBtn = act('merge-pr', 'Merge the pull request', [String(v.mergePr)]);
       const w = ciWarnOf(v);
       if (w) {
@@ -376,6 +413,7 @@
         out.append(line('stack', box));
       } else out.append(line('stack', mergeBtn));
     }
+    if (!board) return;
     const { VERSION, notAbove, skipOf } = window.DASH_RELEASE_SKIP;
     const skip = skipOf(board.releaseRun, '', release?.tag);
     if (skip && !skip.why) out.append(line('stack', act('release-skip', 'Release without tests', [skip.version])));
@@ -539,5 +577,5 @@
     }
     box.append(cardButtons(c, true));
   }
-  Object.assign(window.UNITS, { actions, boardLink, controls, cardBody, cardButtons });
+  Object.assign(window.UNITS, { actions, boardLink, controls, cardBody, cardButtons, pushButtons });
 })();

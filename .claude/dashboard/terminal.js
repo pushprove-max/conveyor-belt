@@ -433,7 +433,7 @@
   async function activateSession(id) {
     const session = state.sessions.find((s) => s.id === id);
     if (!session) return;
-    if (window.DASH_TERM_UI.isRailSheetViewport(window.innerWidth)) setRailSheetOpen(false);
+    if (state.railSheetOpen) setRailSheetOpen(false);
     if (state.splitIds && state.splitIds.includes(id)) {
       focusSplitPane(id);
       return;
@@ -589,8 +589,10 @@
 
   function syncViewportLayout(opener) {
     if (window.DASH_TERM_UI.isHiddenViewport(window.innerWidth, window.innerHeight)) return;
+    const layout = window.DASH_TERM_DISPLAY.syncTabLayout(els);
+    const phone = layout === 'phone';
     const railSheet = window.DASH_TERM_UI.isRailSheetViewport(window.innerWidth);
-    const phone = window.DASH_TERM_UI.isPhoneViewport(window.innerWidth);
+    state.tabLayout = layout;
     // A hidden Board frame can still refresh sessions at 0 × 0.
     state.phoneLayout = phone;
     const wide = window.DASH_TERM_UI.isSplitViewport(window.innerWidth);
@@ -609,26 +611,8 @@
     els.btnRail.setAttribute('aria-expanded', String(expanded && !sheet));
     els.btnRail.classList.toggle('on', expanded && !sheet);
     els.tabList.querySelector('#term-switch')?.setAttribute('aria-expanded', String(sheet));
-    syncRailDialog(phone, expanded, opener);
+    window.DASH_TERM_DISPLAY.syncRailDialog({ els, state, syncPanesInert, focusQuiet }, phone, expanded, opener);
     if (termPulse) termPulse.syncLayout();
-  }
-
-  function syncRailDialog(phone, expanded, opener) {
-    if (phone && expanded) {
-      els.srail.setAttribute('role', 'dialog');
-      els.srail.setAttribute('aria-modal', 'true');
-    } else {
-      els.srail.removeAttribute('role');
-      els.srail.removeAttribute('aria-modal');
-    }
-    syncPanesInert();
-    if (phone && expanded && !state.railOpener) {
-      state.railOpener = opener || els.btnRail;
-      focusQuiet(els.railClose);
-    } else if (!state.railSheetOpen && state.railOpener) {
-      focusQuiet(phone ? state.railOpener : els.btnRail);
-      state.railOpener = null;
-    }
   }
 
   function toggleRail(ev) {
@@ -733,7 +717,11 @@
     if (els.btnBrowser) els.btnBrowser.addEventListener('click', () => { if (termBrowser) termBrowser.toggleActive(); });
     els.btnSplit.addEventListener('click', () => termSplit.toggleSplit());
     els.srailBackdrop.addEventListener('click', () => setRailSheetOpen(false));
-    els.btnNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
+    els.btnNew.addEventListener('click', () => {
+      const repo = els.btnNew.dataset.repo;
+      if (state.unlocked) termModals.openNewModal(repo === undefined ? null : { repo });
+      else termModals.openUnlockModal();
+    });
     els.btnRailNew.addEventListener('click', () => (state.unlocked ? termModals.openNewModal(null) : termModals.openUnlockModal()));
     els.emptyNew.addEventListener('click', () => termModals.openNewModal(null));
     els.emptyUnlock.addEventListener('click', () => termModals.openUnlockModal());
@@ -808,6 +796,7 @@
       fitVisibleEntries,
       activateSession,
       toggleRail,
+      newInProject: repo => termModals.openNewModal({ repo }),
       postJson, renderChrome, invalidate, showNotice,
       setRailSheetOpen,
       openEndModal: (sessionId) => { if (termUi) termUi.openEndModal(sessionId); },
@@ -834,6 +823,7 @@
     els,
     state,
     actions: {
+      syncViewportLayout,
       setText,
       setErr,
       showNotice,
@@ -911,7 +901,7 @@
   });
   termDesktop = window.DASH_TERM_DISPLAY.attachDesktop({
     els, state,
-    actions: { setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, onFontSizeChange: () => { if (termChat) termChat.syncAfterFontSize(); }, openRename: (id, opener) => termRename.open(id, opener), openHandoff: (id, opener) => { if (termHandoff) termHandoff.open(id, opener); }, pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },
+    actions: { syncViewportLayout, renderChrome, setText, showNotice, focusQuiet, focusEntry, focusSplitPane, fitVisibleEntries, onFontSizeChange: () => { if (termChat) termChat.syncAfterFontSize(); }, openRename: (id, opener) => termRename.open(id, opener), openHandoff: (id, opener) => { if (termHandoff) termHandoff.open(id, opener); }, pasteClipboard: () => { if (termUi) termUi.pasteClipboard(); }, isHistoryOpen: () => Boolean(termUi && termUi.isHistoryOpen()), isPulseSheetOpen: () => Boolean(termPulse && termPulse.isSheetOpen()), shouldFocusTerminal: () => (termUi ? termUi.shouldFocusTerminal() : !window.DASH_TERM_UI.isTouchViewport(window)) },
   });
   termSplit = window.DASH_TERM_SPLIT.createTermSplit({
     els,

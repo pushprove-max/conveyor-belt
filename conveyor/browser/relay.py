@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import fcntl
 import http.client
 import json
 import os
 import re
+import select
+import signal
+import socket
 import struct
 import subprocess
 import sys
 import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -34,6 +39,7 @@ RELAY_MAX_FRAME_BYTES = 16 * 1024 * 1024
 RELAY_MAX_INFLIGHT = 2
 RELAY_MAX_CTRL_PEEK = 512
 RELAY_START_TIMEOUT = 5.0
+SERVICE_ERROR = 'could not start browser service: '
 RELAY_READ_CHUNK = 32 * 1024
 
 _SESSION_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
@@ -112,6 +118,7 @@ def _unix_req(
     path: str,
     payload: dict[str, Any] | None = None,
     timeout: float = 3.0,
+    legacy: ExitStack | None = None,
 ) -> tuple[int, dict[str, Any]]:
     if not _slots.check_private_socket(sock_path):
         raise FileNotFoundError(str(sock_path))
@@ -122,6 +129,9 @@ def _unix_req(
         if payload is not None:
             body = json.dumps(payload).encode('utf-8')
             headers['Content-Type'] = 'application/json'
+        if legacy is not None:
+            conn.connect()
+            legacy.enter_context(_legacy_exit(conn.sock))
         conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
         raw = resp.read()
@@ -131,14 +141,125 @@ def _unix_req(
         conn.close()
 
 
-def _daemon_healthy(sock_path: Path) -> bool:
+def _wait_stopped(sock_path: Path) -> None:
+    deadline = time.monotonic() + RELAY_START_TIMEOUT
+    while _slots.check_private_socket(sock_path):
+        if time.monotonic() >= deadline:
+            raise RuntimeError('old browser service did not stop within 5 seconds')
+        time.sleep(0.05)
+
+
+def _health(sock_path: Path) -> str | None:
     try:
-        if not _slots.check_private_socket(sock_path):
-            return False
-        st, data = _unix_req(sock_path, 'GET', '/health', timeout=1.5)
-        return st == 200 and bool(data.get('ok'))
-    except (OSError, ValueError, http.client.HTTPException):
-        return False
+        status, data = _unix_req(sock_path, 'GET', '/health', timeout=1.5)
+    except (FileNotFoundError, ConnectionRefusedError):
+        return None
+    except (ConnectionResetError, BrokenPipeError):
+        # RemoteDisconnected is a ConnectionResetError. SIGTERM can drop a probe
+        # before the daemon has released its ports and profile locks.
+        _wait_stopped(sock_path)
+        return None
+    if status != 200 or not data.get('ok'):
+        raise RuntimeError(f'browserd health check failed (HTTP {status})')
+    return data.get('digest') or ''
+
+
+@contextmanager
+def _legacy_exit(peer: socket.socket):
+    # Pre-digest daemons can hang after /shutdown even after unlinking the socket.
+    # Watch the peer of that exact request, never a PID from saved state.
+    with ExitStack() as stack:
+        if sys.platform == 'darwin':
+            pid = peer.getsockopt(0, 2)  # SOL_LOCAL, LOCAL_PEERPID
+        else:
+            pid, _, _ = struct.unpack('3i', peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if pid == os.getpid():
+            yield
+            return
+        if pid <= 1:
+            raise RuntimeError('cannot identify old browser service process')
+        if sys.platform == 'darwin':
+            queue = select.kqueue()
+            stack.callback(queue.close)
+            event = select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD,
+                                  fflags=select.KQ_NOTE_EXIT)
+            queue.control([event], 0, 0)
+
+            def exited():
+                return queue.control(None, 1, 2)
+        else:
+            watch = os.pidfd_open(pid)
+            stack.callback(os.close, watch)
+            poller = select.poll()
+            poller.register(watch, select.POLLIN)
+
+            def exited():
+                return poller.poll(2000)
+        yield
+        if not exited():
+            print('browserd: old service stalled on shutdown, stopping it', file=sys.stderr, flush=True)
+            try:
+                if sys.platform == 'darwin':
+                    os.kill(pid, signal.SIGKILL)
+                else:
+                    signal.pidfd_send_signal(watch, signal.SIGKILL)
+            except ProcessLookupError:
+                return
+            if not exited():
+                raise RuntimeError('old browser service did not exit')
+
+
+def _shutdown(sock_path: Path, *, legacy: bool) -> None:
+    with ExitStack() as stack:
+        status, data = _unix_req(sock_path, 'POST', '/shutdown', {'closeBrowsers': False},
+                                 legacy=stack if legacy else None)
+        if status != 200 or not data.get('stopping'):
+            raise RuntimeError(f'browserd shutdown failed (HTTP {status})')
+    if not legacy:
+        _wait_stopped(sock_path)
+
+
+def ensure_daemon(sock_path: Path, *, script: Path, python=lambda: sys.executable,
+                  profiles_dir=None, popen=subprocess.Popen, scope_check=None, use_scope=True) -> None:
+    rt_dir = sock_path.parent
+    if len(os.fsencode(sock_path)) > _slots.MAX_SOCKET_BYTES:
+        raise RuntimeError(f'browserd socket path exceeds {_slots.MAX_SOCKET_BYTES} bytes: {sock_path}')
+    _slots.ensure_private_dir(rt_dir)
+    with os.fdopen(_slots.open_private_log(rt_dir / 'browserd.lock'), 'a') as lock:
+        # Board threads, SSH reservations and relay processes share this lock through readiness.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not script.is_file():
+            raise RuntimeError(f'browser daemon script not found: {script}')
+        expected = _slots.service_digest(script.resolve().parent)
+        running = _health(sock_path)
+        if running == expected:
+            return
+        py = python()
+        if not py:
+            raise RuntimeError('browser daemon needs Python 3.9 or later on PATH')
+        cmd = [py, '-B', str(script), '--runtime-dir', str(rt_dir)]
+        prof = str(profiles_dir) if profiles_dir else (os.environ.get('CB_BROWSER_PROFILES_DIR') or '').strip()
+        if prof:
+            cmd.extend(['--profiles-dir', prof])
+        if use_scope and not (os.environ.get('CB_BROWSER_STATE_DIR') or '').strip():
+            cmd, _ = _launch.wrap_linux_scope(cmd, scope_check=scope_check)
+        log_path = rt_dir / 'browserd.log'
+        with os.fdopen(_slots.open_private_log(log_path), 'a') as log:
+            if running is not None:
+                _shutdown(sock_path, legacy=running == '')
+            proc = popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log,
+                         start_new_session=True, close_fds=True)
+        deadline = time.monotonic() + RELAY_START_TIMEOUT
+        while time.monotonic() < deadline:
+            running = _health(sock_path)
+            if running == expected:
+                return
+            if running is not None:
+                raise RuntimeError('browser service started with the wrong code digest')
+            if proc.poll() is not None:
+                raise RuntimeError(f'browser service exited with status {proc.returncode} (see {log_path})')
+            time.sleep(0.05)
+        raise RuntimeError(f'browserd did not become ready at {sock_path} (see {log_path})')
 
 
 def ensure_daemon_and_resolve(
@@ -158,39 +279,8 @@ def ensure_daemon_and_resolve(
 
     rt_dir = Path(runtime_dir) if runtime_dir else _browserd.default_runtime_dir()
     sock_path = rt_dir / 'browserd.sock'
-    if len(os.fsencode(str(sock_path))) > _slots.MAX_SOCKET_BYTES:
-        raise RuntimeError(f'browserd socket path exceeds {_slots.MAX_SOCKET_BYTES} bytes: {sock_path}')
-
-    if not _daemon_healthy(sock_path):
-        _slots.ensure_private_dir(rt_dir)
-        _slots.check_private_socket(sock_path)
-        script = str(Path(__file__).resolve().with_name('browserd.py'))
-        cmd = [sys.executable, '-B', script, '--runtime-dir', str(rt_dir)]
-        prof = str(profiles_dir) if profiles_dir else (os.environ.get('CB_BROWSER_PROFILES_DIR') or '').strip()
-        if prof:
-            cmd.extend(['--profiles-dir', prof])
-        if runtime_dir is None and not (os.environ.get('CB_BROWSER_STATE_DIR') or '').strip():
-            cmd, _ = _launch.wrap_linux_scope(cmd)
-        log_path = rt_dir / 'browserd.log'
-        fd = _slots.open_private_log(log_path)
-        try:
-            popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=fd,
-                start_new_session=True,
-                close_fds=True,
-            )
-        finally:
-            os.close(fd)
-        deadline = time.monotonic() + RELAY_START_TIMEOUT
-        while time.monotonic() < deadline:
-            if _daemon_healthy(sock_path):
-                break
-            time.sleep(0.05)
-        else:
-            raise RuntimeError(f'browserd did not become ready at {sock_path} (see {log_path})')
+    ensure_daemon(sock_path, script=Path(__file__).resolve().with_name('browserd.py'),
+                  profiles_dir=profiles_dir, popen=popen, use_scope=runtime_dir is None)
 
     st, data = _unix_req(sock_path, 'GET', f'/resolve?sessionId={quote(session_id, safe="")}')
     if st == 404:
@@ -352,7 +442,7 @@ async def _run_relay(args: argparse.Namespace) -> int:
             profiles_dir=Path(args.profiles_dir) if args.profiles_dir else None,
         )
     except (OSError, RuntimeError, ValueError, http.client.HTTPException) as exc:
-        _log_err(str(exc))
+        _log_err(SERVICE_ERROR + str(exc))
         return 1
     viewer_url = f'ws://127.0.0.1:{port}/cb/v1/viewer'
     try:
