@@ -215,6 +215,7 @@ prvask() {
     "Lens: $3" "This folder is the project at commit $4: read what you need of it. $PRVHOW" \
     'Give each flaw quotes that show it: a line of the project as {"file": "<path>", "line": <number>, "text": "<words of that line>"}, or words of a decision, mockup or spec as {"artifact": "<decision, mockup or spec>/<name>", "anchor": "<its words>"}.' \
     'Flag duplication against existing repository helpers or data sources (with repository file/line quotes) or parallel implementations across proposed parts (with artifact anchors).' \
+    'For state changes, trace concurrent writes, retries and a crash partway through. Flag any invalid state, lost update or repeated effect they can cause.' \
     'End your answer with one JSON object, with nothing after it: {"findings": [{"severity": "P0", "title": "...", "detail": "...", "quotes": [...]}]}, or {"findings": []} when you find no flaw.' ''
   prvpacket "$1"
 }

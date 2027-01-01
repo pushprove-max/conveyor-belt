@@ -10,6 +10,7 @@ Conveyor saves readable drafts. Fix all listed problems before filing. Quotes gi
 
 - Include `## Cause`, `## What to build`, `## Design` and `## Done when`.
 - In `## Design`, each code issue names existing helpers, modules, or data sources to reuse using separate file path and `function()` references, or describes the unsuccessful search.
+- For stored or shared state, name writers and valid values in `## Design`.
 - Use one `## Done when` heading, one `- <item>` per item and no fenced code in that section. A second unfenced heading always fails. A fenced duplicate fails only if it changes the bullets read.
 - Each body has a line that starts with `Benefit: <the live case it fixes, or the gain as measured>` or `Guards: <the risk>`.
 - List dependencies on one line, e.g. `Depends on: @2, #123`. Separate entries by commas or spaces only. Use `@<k>` for an earlier issue by array position (from 1), or `#N`, `<owner>/<repo>#N` or `<repo> #N`.

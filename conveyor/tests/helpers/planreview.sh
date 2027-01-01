@@ -17,8 +17,11 @@ pr_setup() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
     > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
   setup '[]'
-  # The case's own Codex home, where a Codex seat keeps its session file: the shared one is read-only (lib.sh).
+  # The case's own Codex home: the shared one is read-only (lib.sh).
   export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME" || fail "the case's Codex home could not be made"
+  # The case's own data folder: the engine runs a Codex seat with the home conveyor/codex in it (CXHOME), where the seat
+  # keeps its session file. Bug: cases that ran side by side shared it, and read and removed each other's files.
+  export XDG_DATA_HOME=$T/$CASE/data
   mkdir -p "$R/docs" && printf 'alpha\n  the gate reads the key  \n' > "$R/docs/notes.txt" && git -C "$R" add docs && git -C "$R" commit -qm notes || fail "main's notes.txt"
   PRID=0123456789ab
   mkdir -p "$ST/plans/$PRID" && jq -cn --arg id "$PRID" '{id: $id, planRev: 2, cli: "codex", model: "gpt-6.1-sol", effort: "low", planusd: 5,

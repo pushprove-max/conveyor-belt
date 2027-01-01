@@ -295,6 +295,48 @@ t_planresumeseat() {
     || fail "resumed run did not save its answer: $(cat "$d/messages.jsonl")"
 }
 
+# Issue 4789. Bugs it catches: the form's bullet on stored or shared state, which a saved draft message holds, went into
+# each later chat and mockup prompt; or leaving it out took other rules of form or the owner's own words with it. The
+# draft's form words the bullet in another way than the shipped one that later turns read, as after an upgrade. Run 1 is
+# a draft saved before the line was kept (no draftOnly). In both drafts the owner typed the bullet and a line with %%.
+t_plandraftonly() {
+  local d=$T/$CASE k own rest got
+  setup '[]'
+  own=$'Default the allocation to 100%%\n- For stored or shared state, list its writers.'
+  printf '%s' "$own" > "$d/own" && sed 's/^- For stored or shared state, .*/- For stored or shared state, list its writers./' "$SRC/lib/plan-issue-form.md" > "$d/form" \
+    && sed 's/stored or shared state/kept state/' "$d/form" > "$d/nokey" || fail "the forms could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    planrun() { :; }; planseat() { :; }; planspent() { echo 0; }
+    p=0000000000a1 kd=$T/$CASE shipped=$PLANFORM; mkdir -p "$PLANS/$p/artifacts/decision" || exit 1
+    jq -cn "{id: \"D-01\", title: \"Store\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"A\"}" > "$PLANS/$p/artifacts/decision/d1" || exit 1
+    jq -cn --arg p "$p" "{id: \$p, planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 1, pid: null, pstart: null, created: \"2026-01-01T00:00:00Z\"}" > "$PLANS/$p/plan.json" \
+      && { planline 1 user "Old: $(< "$kd/own")" "{\"mode\":\"draft\"}"; planline 1 assistant "Noted."; } > "$PLANS/$p/messages.jsonl" || exit 1
+    # <name> <plan command>...: the turn run, its prompt kept as <name>, and its end and answer as a runner gives them.
+    turn() {
+      local o=$1 n; shift
+      plancmd "$@" || exit 3
+      wait; n=$(jq -r .run "$PLANS/$p/plan.json")
+      cp "$PLANS/$p/runs/$n.$(jq -r .runId "$PLANS/$p/plan.json").prompt" "$kd/$o" \
+        && planline "$n" assistant "Noted." >> "$PLANS/$p/messages.jsonl" && planwrite "$p" ".state = \"done\"" || exit 4
+    }
+    PLANFORM=$kd/nokey; plancmd draft "$p" 2> "$kd/err"; echo "nokey $? run $(jq -r .run "$PLANS/$p/plan.json")"
+    PLANFORM=$kd/form; turn draft draft "$p" "$kd/own"
+    PLANFORM=$shipped; echo "What next?" > "$kd/say"
+    turn chat step "$p" "$kd/say"; turn mockup mockup "$p" "$kd/say"; turn again draft "$p"'
+  [ "$RC" = 0 ] && grep -qx 'nokey 2 run 1' "$d/run.out" && grep -qF 'do not have exactly one line with "stored or shared state": install the plugin again' "$d/err" \
+    || fail "the turns did not run, or a form with no line on state was not refused (exit $RC): $(cat "$d/run.out" "$d/err")"
+  rest=$(grep -v '^- For stored or shared state, ' "$d/form")
+  for k in chat mockup; do
+    got=$(<"$d/$k")
+    [[ $got == *"Old: $own"$'\n'*"from the owner:"$'\n\n'"$own"$'\n\n'*$'\n\n'"$rest"$'\n'* ]] && [ "$(grep -c '^- For stored or shared state, ' "$d/$k")" = 2 ] \
+      || fail "the $k prompt after a draft had the form's bullet on state, or lost the owner's words or another rule: $got"
+  done
+  for k in draft again; do
+    [[ $(<"$d/$k") == *"$own"$'\n\n'*$'\n\n'"$(<"$d/form")"$'\n'* ]] || fail "the $k turn's prompt did not hold the whole form: $(cat "$d/$k")"
+  done
+}
+
 # Issue 3902. Bug it catches: planrun() interpolated the raw IEEE-754 float remainder into the cap-stop reason
 # (e.g. $0.04720000000000013 instead of $0.05) instead of formatting to two decimals while keeping numeric cap checks raw.
 t_plancapformat() {

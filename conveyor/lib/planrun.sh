@@ -31,7 +31,8 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 #                       planrun() and planfinish(), with no planRev more (planground()); plan list gives pending for a record with none}.
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant, or note: the engine's, as a
 #                       decision block of the answer not saved, plandecsave(), or a repaired draft note, plandraftsave()),
-#                       text, time}, mode on new user lines ("" for chat, mockup, draft, resend or repair), formatError and
+#                       text, time}, mode on new user lines ("" for chat, mockup, draft, resend or repair), draftOnly on a
+#                       draft's (the line of its text that only draft turns are given, plandraftonly()), formatError and
 #                       draftFrom on an unreadable draft answer, and on an assistant line
 #                       usd (the run's spend, planfinish(); none on a line written before it was added) and mockup:
 #                       the version its mockup turn saved, or null (planline()). A generated version keeps its sha256 and from paths here.
@@ -77,6 +78,16 @@ plandraftmsg() {
   f=$(cat -- "$PLANFORM" 2>/dev/null) && [ -n "${f//[[:space:]]/}" ] \
     || { plandie "the rules of form of a plan's issues, $PLANFORM, are missing or empty: install the plugin again (/plugin install conveyor-belt@conveyor-belt); no draft started"; return; }
   printf '%s\n\n%s' "$PLANDRAFT" "$f"
+}
+# <a draft's message, plandraftmsg()>: its one line that no other turn is given, the one with the words PLANDRAFTKEY.
+# plango() keeps it with the message, so plantalk() can leave it out of later turns even after the form changes. Exit 2
+# when not exactly one line has the words: a reworded form must not put the line in each later prompt unseen.
+PLANDRAFTKEY='stored or shared state'
+plandraftonly() {
+  local x
+  x=$(grep -F -- "$PLANDRAFTKEY" <<<"$1") && [[ $x != *$'\n'* ]] \
+    || { plandie "the rules of form of a plan's issues, $PLANFORM, do not have exactly one line with \"$PLANDRAFTKEY\": install the plugin again (/plugin install conveyor-belt@conveyor-belt); no draft started"; return; }
+  printf '%s' "$x"
 }
 planok() { [[ ${1:-} =~ ^[0-9a-f]{12}$ ]] && [ -f "$PLANS/$1/plan.json" ]; } # <id>: a plan of this host
 # The plans folder made, it and each folder and file under it open to its owner alone (an older one made with the umask

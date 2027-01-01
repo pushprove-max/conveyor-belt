@@ -21,6 +21,8 @@ PLANMOCKASK="Make the mockup from the plan's current decisions.
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
 # Mark fences as planmarked does. Keep a slot for lines the Markdown reader hides
 # so the ranges still point into the original answer, including after HTML comments.
+# <plan folder> [kind]: the talk. Any kind but draft leaves out of each draft message the line kept with it as draftOnly
+# (plango()): its last copy, as the message ends with the rules of form, so the owner's own text stays as it was typed.
 plantalk() {
   local d=$1 x ids
   ids=$(while IFS= read -r x; do
@@ -34,6 +36,8 @@ for line in sys.stdin:
     msg = json.loads(line)
     if msg["role"] == "user":
         mode = msg.get("mode", "")
+        if "draftOnly" in msg and sys.argv[2] != "draft":
+            msg["text"] = "".join(msg["text"].rsplit("\n" + msg["draftOnly"], 1))
     if msg["role"] == "assistant" and not mode and "decision" in msg["text"].lower():
         reader = fences.Reader(False, "", True, loose=True)
         marked = []
@@ -43,7 +47,7 @@ for line in sys.stdin:
             reader.record(i, raw.rstrip("\r\n"), out)
             marked.append(out[0] if out else "")
         msg["marked"] = "\n".join(marked)
-    print(json.dumps(msg))' "${FENCES_PY%/*}" < "$d/messages.jsonl" |
+    print(json.dumps(msg))' "${FENCES_PY%/*}" "${2:-}" < "$d/messages.jsonl" |
     jq -rs --argjson ids "$ids" --argjson max "$PLANDECBYTES" "$PLANDECJQ"'
       [.[] | select(.role == "note") | [.run, (.text | capture("^decision block (?<n>[0-9]+) not saved:").n | tonumber)]] as $skip |
       .[] | .run as $run | if .marked and .mockup == null and .formatError == null then
@@ -82,7 +86,7 @@ planprompt() {
     printf '%s\n\n' "$PLANMOCKASK"
     [ -z "${3:-}" ] || printf 'Try again because %s.\n\n' "$3"
   fi
-  plantalk "$PLANS/$1" || return 1
+  plantalk "$PLANS/$1" "${2:-}" || return 1
   while IFS= read -r x; do
     [ -n "$hd" ] || { hd=1; printf '## The decisions of the plan as they are now\n\n'; }
     printf '### decision/%s\n\n%s\n\n' "$x" "$(<"$PLANS/$1/artifacts/decision/$x")"

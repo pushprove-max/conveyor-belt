@@ -215,18 +215,25 @@ t_planreviewseatterm() {
 # Issue 3663. Bug it catches: prvask() did not direct plan reviewers to flag duplication against existing repository
 # helpers/data sources (with repository file/line quotes) or parallel implementations across proposed parts (with
 # artifact anchors).
+# Issue 4789. Bug it catches: prvask() did not ask for concurrent writes, retries and crashes to be traced, or the draft
+# form did not ask for the writers and valid values of stored or shared state, which gives reviewers words to quote.
 t_planreviewssot() {
-  local pkt=$T/$CASE/pkt p=$T/$CASE/prompt prompt
+  local pkt=$T/$CASE/pkt p=$T/$CASE/prompt d=$T/$CASE/draft prompt body
   setup '[]'
   mkdir -p "$pkt/artifacts" && printf '[]\n' > "$pkt/manifest.json" || fail "the packet could not be written"
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
-    prvask "'"$pkt"'" 1 arch deadbeef > "'"$p"'"'
-  [ "$RC" = 0 ] || fail "prvask failed (exit $RC): $(cat "$T/$CASE/run.out")"
+    prvask "'"$pkt"'" 1 arch deadbeef > "'"$p"'" && plandraftmsg > "'"$d"'"'
+  [ "$RC" = 0 ] || fail "prvask or plandraftmsg failed (exit $RC): $(cat "$T/$CASE/run.out")"
   prompt=$(<"$p")
   [[ $prompt == *'duplication against existing repository helpers or data sources (with repository file/line quotes)'* \
     && $prompt == *'parallel implementations across proposed parts (with artifact anchors)'* ]] \
     || fail "prvask missed SSOT duplication or parallel-implementation guidance: $prompt"
+  [[ $prompt == *'For state changes, trace concurrent writes, retries and a crash partway through. Flag any invalid state, lost update or repeated effect they can cause.'* ]] \
+    || fail "prvask missed the state-change guidance: $prompt"
+  body=$(sed -n '/^## Each issue body$/,/^## The items of the plan$/p' "$d")
+  [[ $body == *$'\n- For stored or shared state, name writers and valid values in `## Design`.\n'* ]] \
+    || fail "plandraftmsg missed the writers and valid values of state under ## Each issue body: $body"
 }
 # Self-heals entry h0a6824439a44. Bug it catches: a Codex seat kept its session file under its home's sessions/ after
 # it was priced, and a Claude seat its transcript under its config folder, where a seat that ended later, or the

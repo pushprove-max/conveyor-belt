@@ -101,7 +101,7 @@ plango() {
       return
     fi
   fi
-  local answer=''
+  local answer='' meta="{\"mode\":\"$mk\"}"
   if [ "$mk" = repair ]; then
     if [[ ${3:-} = repair || $last = assistant ]]; then msg="Fix the open draft points."; fi
     answer=$(planrepairinput "$id" "${3:+${4:-}}") || return
@@ -118,7 +118,8 @@ plango() {
       return
     fi
     # Each draft turn, a resume too, needs the rules of form (plandraftmsg()); a resume after a failed check sends them.
-    dm=$(plandraftmsg) || return
+    dm=$(plandraftmsg) && meta=$(plandraftonly "$dm") || return
+    meta=$(jq -cn --arg x "$meta" '{mode: "draft", draftOnly: $x}') || return 1
     [[ -n $msg || $last != assistant ]] || msg=$dm
     # What the draft is given, taken under the lock before its prompt is read: an artifact saved while it runs makes
     # its batch stale (draftOf), and its batch names this mockup. Bug: the save hashed and named the artifacts as they
@@ -158,7 +159,7 @@ plango() {
   [[ $mk != draft || -z $why ]] || why="Your last draft failed this check: $why. Write the plan and its issues again so that this check passes."$'\n\n'
   if [ -n "$msg" ]; then
     [ "$last" != user ] || { plandie "the last turn of plan $id has no answer: resume it (plan resume $id); nothing started"; return; }
-    planline "$((n + 1))" user "$why$msg" "{\"mode\":\"$mk\"}" >> "$d/messages.jsonl" || return 1
+    planline "$((n + 1))" user "$why$msg" "$meta" >> "$d/messages.jsonl" || return 1
   else
     [ -n "$last" ] || { plandie "plan $id has no turn yet: send the first message (plan step $id <message file>) or start its draft (plan draft $id); nothing started"; return; }
     [ "$last" = user ] || { plandie "the last turn of plan $id has its answer: send a new message (plan step $id <message file>); nothing started"; return; }
@@ -167,7 +168,7 @@ plango() {
     # its stored message and no rules.
     lt=$(jq -r '.text // empty' <<<"$line") || return 1
     [ "$mk" != draft ] || { [ -z "$why" ] && [[ $lt == *"$dm" ]]; } \
-      || planline "$((n + 1))" user "$why$dm" '{"mode":"draft"}' >> "$d/messages.jsonl" || return 1
+      || planline "$((n + 1))" user "$why$dm" "$meta" >> "$d/messages.jsonl" || return 1
   fi
   n=$((n + 1)); mkdir -p "$d/runs" || return 1
   # The run's prompt, made here under the lock with draftOf's hash (above), not by the runner: an artifact replaced
