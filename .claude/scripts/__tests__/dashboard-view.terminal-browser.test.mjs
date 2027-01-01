@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { read, settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, installFakeTimers, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, installFakeTimers, makePacket, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
 function jsonResponse(body, status = 200) {
   return {
@@ -73,16 +73,6 @@ function sendWsJson(ws, obj) {
 
 function patchWsOwner(w, sockets) {
   return sockets;
-}
-
-function makePacket(seq, w = 1280, h = 800) {
-  const meta = new TextEncoder().encode(JSON.stringify({ deviceWidth: w, deviceHeight: h, seq }));
-  const body = new TextEncoder().encode(`jpeg-${seq}`);
-  const out = new Uint8Array(4 + meta.byteLength + body.byteLength);
-  new DataView(out.buffer).setUint32(0, meta.byteLength, false);
-  out.set(meta, 4);
-  out.set(body, 4 + meta.byteLength);
-  return out.buffer;
 }
 
 function installCanvas2dStub(w, drawOps) {

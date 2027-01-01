@@ -417,17 +417,16 @@ def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) 
         state['hook_entries'].append((ev_name, wrapper))
 
 
-# Waiting wheel steps at different places that a click or key still waits for, at about 60 ms each.
-_BACKLOG_MAX = 3
-
-
 class _PointerLane:
-    """Sends mouse moves, or wheel steps, without holding the viewer's loop: never more than one in progress."""
+    """Sends mouse moves, or wheel steps, without holding the viewer's loop.
+
+    One is in progress at a time, until a later action needs the waiting ones in Chromium before it.
+    """
 
     def __init__(self, ws: _cdp.AsyncWebSocket) -> None:
         self._ws = ws
         self._waiting: list[tuple[Any, str, dict[str, Any]]] = []
-        self._task: asyncio.Task[None] | None = None
+        self._tasks: set[asyncio.Task[None]] = set()
 
     def put(self, cdp: Any, sid: str, params: dict[str, Any]) -> None:
         """Replace the waiting move with this newer one, or add this wheel step to the last waiting step."""
@@ -441,13 +440,19 @@ class _PointerLane:
                 params['deltaY'] += old['deltaY']
                 self._waiting.pop()
         self._waiting.append((cdp, sid, params))
-        if self._task is None:
+        if not self._tasks:
             self._start_next()
 
     def _start_next(self) -> None:
-        self._task = None
         if self._waiting:
-            self._task = asyncio.get_running_loop().create_task(self._deliver(*self._waiting.pop(0)))
+            task = asyncio.get_running_loop().create_task(self._deliver(*self._waiting.pop(0)))
+            self._tasks.add(task)
+            task.add_done_callback(self._ended)
+
+    def _ended(self, task: asyncio.Task[None]) -> None:
+        self._tasks.discard(task)
+        if not self._tasks:
+            self._start_next()
 
     def drop_hover(self) -> None:
         """Drop a waiting move that is not part of a drag."""
@@ -455,29 +460,36 @@ class _PointerLane:
 
     async def write_waiting(self) -> None:
         """Return when no move waits and the last one is written to Chromium; its answer can still be due."""
-        while self._waiting and self._task is not None:
-            await asyncio.wait({self._task})
+        while self._waiting and self._tasks:
+            await asyncio.wait(self._tasks)
         # One turn of the event loop lets a task that was just made write its move.
         await asyncio.sleep(0)
 
+    async def write_all(self) -> None:
+        """Write each waiting step to Chromium now, in order, without a wait for an answer."""
+        while self._waiting:
+            self._start_next()
+        await asyncio.sleep(0)  # The new tasks write in this turn of the event loop.
+
     async def finish(self) -> None:
-        """Wait for Chromium's answers. Of a long backlog at different places, only the newest steps are sent."""
-        del self._waiting[:-_BACKLOG_MAX]
-        while self._task is not None:
-            await asyncio.wait({self._task})
+        """Write each waiting step, then wait for Chromium's answers to all of them together."""
+        await self.write_all()
+        while self._tasks:
+            await asyncio.wait(self._tasks)
+
+    def in_progress(self) -> bool:
+        return bool(self._tasks)
 
     def cancel(self) -> None:
         self._waiting.clear()
-        if self._task is not None:
-            self._task.cancel()
+        for task in self._tasks:
+            task.cancel()
 
     async def _deliver(self, cdp: Any, sid: str, params: dict[str, Any]) -> None:
         try:
             await cdp.send('Input.dispatchMouseEvent', params, session_id=sid)
         except _COMMAND_ERRORS as exc:
             await _safe_send(self._ws, {'type': 'error', 'message': str(exc)})
-        finally:
-            self._start_next()
 
 
 def _pointer_lane(ws: _cdp.AsyncWebSocket, state: dict[str, Any], ev: str) -> _PointerLane:
@@ -500,10 +512,19 @@ async def _handle_mouse(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]
         if ev == 'mousePressed':
             moves.drop_hover()
         await moves.write_waiting()
-        # The hit test and the press must see the scrolled page.
-        await _pointer_lane(ws, state, 'mouseWheel').finish()
+        # Chromium gets the scroll before the press, in order. The press does not wait for its answers.
+        await _pointer_lane(ws, state, 'mouseWheel').write_all()
     st, sid = await rec.cdp.ensure_session()
+    if ev == 'mouseMoved':
+        shown = msg.get('targetId')
+        if shown and shown != st.target_id:
+            return  # The pointer was over another tab's picture; the active tab's first picture ends this.
     if ev == 'mousePressed':
+        wheel = _pointer_lane(ws, state, 'mouseWheel')
+        # Chromium answers a hit test ahead of queued wheel steps. Where it could find a native input
+        # that the scroll moves, it must come after them.
+        if wheel.in_progress() and await rec.ctrl.may_have_native_input(sid):
+            await wheel.finish()
         native = await rec.ctrl.hit_test_native_input(sid, x, y)
         if native is not None:
             await _safe_send(ws, {'type': 'nativeInput', 'x': x, 'y': y, 'targetId': st.target_id, **native})

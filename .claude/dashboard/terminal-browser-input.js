@@ -89,6 +89,7 @@
       lastMeta = {
         deviceWidth: Number(meta.deviceWidth) || src.width || lastMeta.deviceWidth,
         deviceHeight: Number(meta.deviceHeight) || src.height || lastMeta.deviceHeight,
+        targetId: meta.targetId,
       };
       if (canvas.width !== lastMeta.deviceWidth) canvas.width = lastMeta.deviceWidth;
       if (canvas.height !== lastMeta.deviceHeight) canvas.height = lastMeta.deviceHeight;
@@ -141,6 +142,7 @@
       lastMeta = {
         deviceWidth: Number(meta.deviceWidth) || lastMeta.deviceWidth,
         deviceHeight: Number(meta.deviceHeight) || lastMeta.deviceHeight,
+        targetId: meta.targetId,
       };
       hasFrame = true;
       if (typeof onAck === 'function') onAck(1);
@@ -318,7 +320,8 @@
       if (b.annotating || ev.pointerType === 'touch') return;
       const pt = coords(ev);
       b.waitingMove = {
-        type: 'mouse', event: 'move', x: pt.x, y: pt.y,
+        // The tab of the picture on display: the service drops the move when another tab is active by then.
+        type: 'mouse', event: 'move', targetId: b.renderer ? b.renderer.getMeta().targetId : undefined, x: pt.x, y: pt.y,
         buttons: ev.buttons || 0, modifiers: keyModifiers(ev, isMac),
       };
       if (moveFrame !== null) return;

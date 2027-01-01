@@ -42,6 +42,13 @@ _NATIVE_INPUT_TYPES = frozenset({
     'week',
     'color',
 })
+# True when the page can hold a native input. What a script cannot look into counts as one: a frame, and a
+# custom element, whose shadow tree can be closed.
+_MAY_HAVE_NATIVE_JS = (
+    "[...document.querySelectorAll('*')].some((el) => el.shadowRoot || el.localName.includes('-') || el.matches('"
+    + ','.join(['select', 'iframe', 'frame', 'object', *(f'input[type="{t}"]' for t in sorted(_NATIVE_INPUT_TYPES))])
+    + "'))"
+)
 
 _KEY_DEFS: dict[str, tuple[str, int]] = {
     'Enter': ('Enter', 13),
@@ -386,6 +393,13 @@ class BrowserController:
             if ref_label:
                 raise StaleRefError(f'stale ref {ref_label}: box model unavailable ({exc})') from exc
         raise ValueError(f'element {ref_label or backend_node_id} has no visible layout box')
+
+    async def may_have_native_input(self, sid: str) -> bool:
+        """Return False only when the page says that no element in it can be a native input."""
+        res = await self.client.send(
+            'Runtime.evaluate', {'expression': _MAY_HAVE_NATIVE_JS, 'returnByValue': True}, session_id=sid,
+        )
+        return (res.get('result') or {}).get('value') is not False
 
     async def hit_test_native_input(
         self,

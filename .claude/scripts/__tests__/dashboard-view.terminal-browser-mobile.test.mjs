@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { read, settle } from './dashboard-view.helpers.mjs';
-import { bootTerminalPage, installFakeTimers } from './dashboard-view.terminal-helpers.mjs';
+import { bootTerminalPage, installFakeTimers, makePacket } from './dashboard-view.terminal-helpers.mjs';
 
 function jsonResponse(body, status = 200) {
   return {
@@ -400,10 +400,63 @@ test('mouse moves are sent once per animation frame and before a press or releas
     doc.querySelector('.browser-tab[data-target-id="T2"]').click();
     frames.shift()();
     assert.deepEqual(parsedSent(bws).map((m) => m.action || m.event), ['switchTab']);
+    bws.sent.length = 0;
     fire('pointermove', 10, 0);
     bws.receive(JSON.stringify({ type: 'tabs', tabs, activeTargetId: 'T2' }));
     frames.shift()();
     assert.deepEqual(sent(), []);
+  } finally {
+    page.close();
+  }
+});
+
+test('a mouse move names the browser tab of the picture on display, not of the tab list', async () => {
+  // Bugs: a move over the old tab's picture named no tab, or the new one once its tab update came, so the service
+  // gave it to the new tab. After an agent's tab change, which sends no tab list, each move named the old tab.
+  const session = makeSession();
+  const frames = [];
+  const decodes = [];
+  const page = await bootTerminalPage({
+    fetchHandler: makeFetch([session]),
+    setup: (w) => {
+      w.requestAnimationFrame = (fn) => frames.push(fn);
+      Object.assign(w, { ArrayBuffer, TextDecoder }); // jsdom has no TextDecoder, and the frames are made in this realm.
+      w.createImageBitmap = () => new Promise((resolve) => { decodes.push(() => resolve({ width: 1280, height: 800 })); });
+    },
+  });
+  try {
+    const { w, doc, sockets } = page;
+    doc.querySelector(`.sitem[data-session-id="${session.id}"]`).click();
+    await settle();
+    await settle();
+    const bws = findBrowserWs(sockets);
+    bws.open();
+    const canvas = doc.querySelector(`.pane[data-session-id="${session.id}"] .browser-canvas`);
+    const tabs = [{ targetId: 'T1', title: 'One' }, { targetId: 'T2', title: 'Two' }];
+    const tabUpdate = (activeTargetId) => bws.receive(JSON.stringify({ type: 'tabs', tabs, activeTargetId }));
+    const decoded = async () => { decodes.shift()(); await settle(); };
+    const tabNamedByMove = () => {
+      bws.sent.length = 0;
+      frames.length = 0;
+      canvas.dispatchEvent(Object.assign(new w.Event('pointermove'), { pointerType: 'mouse', clientX: 9, clientY: 9, buttons: 0 }));
+      frames.shift()();
+      return parsedSent(bws).filter((m) => m.event === 'move').map((m) => m.targetId);
+    };
+
+    tabUpdate('T1');
+    bws.receive(makePacket(1, 1280, 800, 'T1'));
+    await decoded();
+    doc.querySelector('.browser-tab[data-target-id="T2"]').click();
+    assert.deepEqual(tabNamedByMove(), ['T1'], 'before the tab update');
+    tabUpdate('T2');
+    bws.receive(makePacket(2, 1280, 800, 'T2'));
+    assert.deepEqual(tabNamedByMove(), ['T1'], 'after the tab update, before the first picture is decoded');
+    await decoded();
+    assert.deepEqual(tabNamedByMove(), ['T2'], 'after the first picture');
+
+    bws.receive(makePacket(3, 1280, 800, 'T1'));
+    await decoded();
+    assert.deepEqual(tabNamedByMove(), ['T1'], 'after an agent changed the tab with no tab update');
   } finally {
     page.close();
   }

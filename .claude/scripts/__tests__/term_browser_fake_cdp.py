@@ -512,12 +512,28 @@ def verify_viewer_cdp_hooks(test, cb_cdp, cb_slots, cb_viewer):
     asyncio.run(_run())
 
 
-async def verify_viewer_input_order(test: Any, cdp_mod: Any, port: int, fakes: list[FakeCDPServer]) -> None:
-    """Drive a real viewer socket while the fake answers each move and wheel step after 60 ms (#4820)."""
+async def _recv_json(ws: Any, cdp_mod: Any, wanted: Callable[[dict], bool]) -> dict:
+    """Return the next JSON message that `wanted` accepts; pass over the others and the frames."""
+    while True:
+        op, data = await asyncio.wait_for(ws.recv(), timeout=5.0)
+        if op == cdp_mod.OP_TEXT and wanted(msg := json.loads(data)):
+            return msg
+
+
+async def _open_viewer(cdp_mod: Any, port: int) -> Any:
+    """Connect a real viewer socket and return it once the page streams."""
     ws = await cdp_mod.AsyncWebSocket.connect(
         f'ws://127.0.0.1:{port}/cb/v1/viewer',
         extra_headers={'X-Conveyor-Browser': '1'},
     )
+    await ws.send_text(json.dumps({'type': 'stream', 'active': True}))
+    await _recv_json(ws, cdp_mod, lambda m: bool(m.get('streaming')))
+    return ws
+
+
+async def verify_viewer_input_order(test: Any, cdp_mod: Any, port: int, fakes: list[FakeCDPServer]) -> None:
+    """Drive a real viewer socket while the fake answers each move and wheel step after 60 ms (#4820)."""
+    ws = await _open_viewer(cdp_mod, port)
 
     async def _mouse(event: str, x: int, **extra: Any) -> None:
         await ws.send_text(json.dumps({'type': 'mouse', 'event': event, 'x': x, 'y': 5, **extra}))
@@ -532,11 +548,6 @@ async def verify_viewer_input_order(test: Any, cdp_mod: Any, port: int, fakes: l
     most = dict(in_progress)
 
     try:
-        await ws.send_text(json.dumps({'type': 'stream', 'active': True}))
-        while True:
-            op, data = await asyncio.wait_for(ws.recv(), timeout=5.0)
-            if op == cdp_mod.OP_TEXT and json.loads(data).get('streaming'):
-                break
         fake = fakes[0]
         fake.location_bid = 101  # A plain button: a press on the default <select> opens the native picker.
         answer = fake._dispatch
@@ -594,8 +605,8 @@ async def verify_viewer_input_order(test: Any, cdp_mod: Any, port: int, fakes: l
     finally:
         await ws.close()
 
-    # A press, a release or a wheel step of another kind never starts a second one before the answer.
-    test.assertEqual(most, {'mouseMoved': 1, 'mouseWheel': 1})
+    # A press or a release never starts a second move before the answer.
+    test.assertEqual(most['mouseMoved'], 1)
     kinds = [p['type'] for p in inputs]
     click = kinds.index('mousePressed')
     test.assertEqual(set(kinds[:click]), {'mouseMoved'})
@@ -615,10 +626,126 @@ async def verify_viewer_input_order(test: Any, cdp_mod: Any, port: int, fakes: l
     test.assertEqual({p['type'] for p in wheel}, {'mouseWheel'})
     test.assertEqual([sum(p['deltaY'] for p in wheel if p['x'] == x) for x in (620, 20)], [500, 30])
     test.assertLess(len(wheel), 10)
-    # Steps that cannot be added do not build a queue that the key waits for; the newest step is still sent.
+    # Bug: a key dropped all but the newest 3 waiting steps that cannot be added, so scroll distance was lost.
     backlog = inputs[later + 1:-1]
-    test.assertLess(len(backlog), 10)
-    test.assertEqual(backlog[-1]['modifiers'], 2)
+    test.assertEqual([(p['deltaY'], p['modifiers']) for p in backlog], [(1, 0), (1, 2)] * 20)
+
+
+async def verify_viewer_click_in_scroll(
+    test: Any, cdp_mod: Any, port: int, fakes: list[FakeCDPServer], rec: Any,
+) -> None:
+    """Scroll while the pointer moves, then click, while the fake holds back its answer to each wheel step."""
+    ws = await _open_viewer(cdp_mod, port)
+    inputs: list[dict] = []
+    held: list[tuple[Any, dict]] = []
+    pressed, looked = asyncio.Event(), asyncio.Event()
+    page_has_native = False
+    steps = [(600 + i, 10 + i) for i in range(8)]
+
+    async def _scroll() -> None:
+        for x, delta in steps:
+            await ws.send_text(json.dumps({'type': 'mouse', 'event': 'move', 'x': x, 'y': 5}))
+            await ws.send_text(json.dumps({'type': 'mouse', 'event': 'wheel', 'x': x, 'y': 5, 'deltaY': delta}))
+
+    try:
+        fake = fakes[0]
+        fake.location_bid = 101  # A plain button, not the default <select>.
+        answer = fake._dispatch
+
+        async def _hold_wheel_answers(fake_ws: Any, msg: dict) -> None:
+            method, params = msg.get('method'), msg.get('params') or {}
+            if method == 'Input.dispatchMouseEvent':
+                inputs.append(params)
+                if params['type'] == 'mousePressed':
+                    pressed.set()
+                if params['type'] == 'mouseWheel':
+                    held.append((fake_ws, msg))
+                    return
+            native_check = method == 'Runtime.evaluate' and 'shadowRoot' in params['expression']
+            if native_check:
+                fake.eval_results[params['expression']] = page_has_native
+            await answer(fake_ws, msg)
+            if native_check or method == 'DOM.getNodeForLocation':
+                looked.set()
+
+        fake._dispatch = _hold_wheel_answers
+        await _scroll()
+        # The copy's answer comes after Chromium read all that was written before it.
+        await ws.send_text(json.dumps({'type': 'copy'}))
+        await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'clipboard')
+        test.assertEqual([p['type'] for p in inputs].count('mouseWheel'), 1, 'a scroll alone sends one step at a time')
+
+        await ws.send_text(json.dumps({'type': 'mouse', 'event': 'down', 'x': 700, 'y': 5, 'button': 'left'}))
+        # Bug: the click waited for Chromium's answer to the wheel steps, which are all held back here.
+        await asyncio.wait_for(pressed.wait(), timeout=5.0)
+        # Bug: the click dropped the oldest waiting steps. Each one arrives at its own place, before the press.
+        before = inputs[:next(i for i, p in enumerate(inputs) if p['type'] == 'mousePressed')]
+        test.assertEqual([(p['x'], p['deltaY']) for p in before if p['type'] == 'mouseWheel'], steps)
+
+        # Bug: on a page with native inputs, the hit test ran before the queued scroll, so the click opened the
+        # picker of the input that the scroll moved away. The <select> is there until the wheel steps are answered.
+        page_has_native, fake.location_bid = True, 103
+        looked.clear()
+        await _scroll()
+        await ws.send_text(json.dumps({'type': 'mouse', 'event': 'down', 'x': 700, 'y': 5, 'button': 'left'}))
+        await asyncio.wait_for(looked.wait(), timeout=5.0)
+        for _ in range(2):  # Two round trips: a hit test that does not wait for the scroll is answered by then.
+            await rec.cdp.send('Target.getTargets')
+        fake.location_bid = 104  # The scroll brings the date input there.
+        for late in held:
+            await answer(*late)
+        picker = await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'nativeInput')
+        test.assertEqual(picker['kind'], 'date')
+    finally:
+        await ws.close()
+
+
+async def verify_viewer_stale_tab_move(
+    test: Any, cdp_mod: Any, port: int, fakes: list[FakeCDPServer], rec: Any,
+) -> None:
+    """Send moves that name the tab of the picture on display while another tab is active in the service."""
+    ws = await _open_viewer(cdp_mod, port)
+
+    async def _send(**msg: Any) -> None:
+        await ws.send_text(json.dumps(msg))
+
+    async def _all_handled() -> None:
+        await _send(type='copy')  # Its answer comes after Chromium read all that was written before it.
+        await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'clipboard')
+
+    async def _tabs_with_active(target_id: str) -> None:
+        await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'tabs' and m.get('activeTargetId') == target_id)
+
+    def _moves() -> list[tuple[float, str | None]]:
+        return [(p['x'], sid) for method, p, sid in fakes[0].commands if method == 'Input.dispatchMouseEvent']
+
+    try:
+        await _send(type='nav', action='newTab', url='about:blank')
+        await _tabs_with_active('T2')
+        await _send(type='nav', action='switchTab', targetId='T1')
+        await _send(type='mouse', event='move', x=9, y=5, targetId='T2')  # The page still shows T2.
+        await _send(type='mouse', event='move', x=10, y=5, targetId='T1')
+        await _all_handled()
+        # Bug: the move at 9, over the picture of T2, was sent to T1.
+        test.assertEqual(_moves(), [(10, 'S-T1')])
+
+        # Bug: after an agent changed to the same tab a second time, each later move was dropped. The first
+        # picture of that tab names it, and a move over that picture gets through.
+        await rec.ctrl.switch_tab('T2')
+        await _send(type='mouse', event='move', x=11, y=5, targetId='T1')
+        await _send(type='nav', action='switchTab', targetId='T1')
+        await _all_handled()
+        await rec.ctrl.switch_tab('T2')
+        jpeg = base64.b64encode(b'\xff\xd8\xff\xe0T2').decode('ascii')
+        await fakes[0].emit('Page.screencastFrame', {'sessionId': 7, 'data': jpeg}, 'S-T2')
+        op, frame = await asyncio.wait_for(ws.recv(), timeout=5.0)
+        test.assertEqual(op, cdp_mod.OP_BINARY)
+        shown = json.loads(frame[4:4 + int.from_bytes(frame[:4], 'big')])['targetId']
+        await _send(type='mouse', event='move', x=12, y=5, targetId=shown)
+        await _all_handled()
+        test.assertEqual(_moves(), [(10, 'S-T1'), (12, 'S-T2')])
+    finally:
+        await ws.close()
 
 
 def verify_http11_keepalive_proxy(test: Any, browserd_mod: Any, cli_mod: Any) -> None:

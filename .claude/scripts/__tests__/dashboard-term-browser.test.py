@@ -770,6 +770,18 @@ class ActionsCLIScreencastTest(unittest.TestCase):
         port = h.call_async(h.daemon.reserve('ct-input', 'input-repo'))['port']
         h.call_async(verify_viewer_input_order(self, cdp, port, h.fakes))
 
+    def test_viewer_click_in_a_scroll_does_not_wait_or_lose_distance(self):
+        from term_browser_fake_cdp import verify_viewer_click_in_scroll
+        h = _DaemonHarness(self)
+        port = h.call_async(h.daemon.reserve('ct-scroll', 'input-repo'))['port']
+        h.call_async(verify_viewer_click_in_scroll(self, cdp, port, h.fakes, h.daemon.terminals['ct-scroll']))
+
+    def test_viewer_move_over_the_old_tab_does_not_reach_the_new_tab(self):
+        from term_browser_fake_cdp import verify_viewer_stale_tab_move
+        h = _DaemonHarness(self)
+        port = h.call_async(h.daemon.reserve('ct-tabs', 'input-repo'))['port']
+        h.call_async(verify_viewer_stale_tab_move(self, cdp, port, h.fakes, h.daemon.terminals['ct-tabs']))
+
     def test_endpoint_reservation_lifecycle_and_no_binary_creation(self):
         # Bug (#4665): endpoint reservation launched Chromium or failed when no browser binary existed,
         # skipped Linux scope isolation when spawning browserd, or accepted non-loopback URLs.
