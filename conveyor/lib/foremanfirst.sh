@@ -55,11 +55,12 @@ FOREMANSTEPJQ='(if .typed == $l then null else first(.answers[] | select(.label 
 # both read the time here, so an answer from before the failure is refused. The two files are read one after the other,
 # with no lock, so a row counts only for the steps it was asked with: its source names them by the at of ask.json
 # (foremanput()), which a failure does not change. Bugs: a snapshot between two writes gave the steps of one question
-# the time of another. A row of an engine that named no steps counts when it is not older than the steps.
+# the time of another. A row of an engine that named no steps counts when it is not older than the steps; one that names
+# them counts whatever its time, as an older engine could give it a time before theirs when the clock moved back.
 # shellcheck disable=SC2016 # jq reads $rows
 FOREMANWHYJQ='def foremanwhy($rows): . as $q | (first($rows[] | objects | select(.id == "blocked-" + $q.card and .answer == null)
-      | select((.source | capture(" blocked, steps of (?<at>[^;]+);").at) // null | if . then . == $q.at else true end)
-      | select(.askedAt >= $q.at and (.question | startswith($q.question + " (The answer \"")))
+      | select(((.source | capture(" blocked, steps of (?<at>[^;]+);").at) // null) as $s | if $s then $s == $q.at else .askedAt >= $q.at end)
+      | select(.question | startswith($q.question + " (The answer \""))
       | {failed: .question[($q.question | length) + 2:-1], at: .askedAt}) // {}) as $w | . + $w;'
 # foremanstate: FOREMANNOW, the object foremanhas() reads: {live, now, wait, note, ask, back, done}, note the notes whose
 # lease stands, done the lines of FOREMANDONE that are not over DONEKEEP, session also true where the session reported
@@ -106,25 +107,41 @@ foremanrow() {
   rows=$(foremanrows) || return 1
   jq -c --arg id "blocked-$1" 'first(.[] | select(.id == $id)) // null' <<<"$rows"
 }
-# foremanput <question: ask.json's object> <the row it replaces, or null>: the question becomes the open decision of its
-# card, its steps kept beside it. decision.sh compares the row under its lock (--prev), so an answer that came since is
-# never replaced; the steps are renamed into place only after that. The recommended answer is the ledger's default, which
-# auto mode may take, only when it is a retry: it is never auto's to land or stop a card, to send the Foreman its own
-# question, or to take a step again that failed. auto decide reads the whole text (<id>.txt) for a word it must leave.
+# foremanat <card> <the ledger's row, or null>: the time of a new asking of the card's question: now, but at least one
+# second after each time a tab of the Board can hold, the row's and that of the kept steps (ask.json), which differ when
+# the clock moved between their writes. Each asking of it takes its time here, so no two have the same one. Bug: a clock
+# that moved back, or a second asking in one second, gave a time at which a tab of the earlier asking could still answer.
+foremanat() {
+  local f=$ASKED/blocked-$1.ask.json; [ -e "$f" ] || f=/dev/null
+  jq -rn --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson r "$2" --slurpfile q "$f" \
+    '[$now, ($r.askedAt, $q[0].at | values | fromdateiso8601 + 1 | todateiso8601)] | max'
+}
+# foremanreopen <card>: the answer to the card's question does not stand, so the question is open again.
+foremanreopen() {
+  local row at
+  row=$(foremanrow "$1") && at=$(foremanat "$1" "$row") && foremandec reopen "blocked-$1" --at "$at"
+}
+# foremanput <question: ask.json's object, with no at for a new one> <the row it replaces, or null>: the question becomes
+# the open decision of its card, its steps kept beside it, both with the time of foremanat(). decision.sh compares the
+# row under its lock (--prev), so an answer that came since is never replaced; the steps are renamed into place only after
+# that. The recommended answer is the ledger's default, which auto mode may take, only when it is a retry: it is never
+# auto's to land or stop a card, to send the Foreman its own question, or to take a step again that failed. auto decide
+# reads the whole text (<id>.txt) for a word it must leave.
 # A question asked again as its step failed (failed) has its files already, and they stay as they are: the ledger's row
 # alone gets the reason and the new time (foremanwhy() reads them there). Bug: with ASKED not writable, the question
 # stayed answered, with no reason.
 foremanput() {
-  local id f d opts e at failed
-  id=blocked-$(jq -r .card <<<"$1") && f=$ASKED/$id.ask.json && at=$(jq -er .at <<<"$1") && failed=$(jq -r '.failed // ""' <<<"$1") \
+  local id f d opts e at new failed
+  id=blocked-$(jq -r .card <<<"$1") && f=$ASKED/$id.ask.json && new=$(foremanat "${id#blocked-}" "$2") && failed=$(jq -r '.failed // ""' <<<"$1") \
+    && at=$(jq -er --arg new "$new" 'if .failed then .at else $new end' <<<"$1") \
     && d=$(jq -r 'if .failed then "none" else first(.answers[] | select(.recommended == true and (.step | IN("retry", "fresh"))) | .label) // "none" end' <<<"$1") \
     && opts=$(jq -c '[.answers[].label]' <<<"$1") \
     || { echo "conveyor: the question to put to the owner could not be read; nothing changed" >&2; return 1; }
-  [ -n "$failed" ] || { askput "$id.ask.new" "$1" \
+  [ -n "$failed" ] || { askput "$id.ask.new" "$(jq -c --arg at "$at" '.at = $at' <<<"$1")" \
     && askput "$id.txt" "$(jq -r '[.does, .wrong, .question, (.answers[] | .label, .does, .instruction // "")] | join(" ") | gsub("\\s+"; " ")' <<<"$1")"; } \
     || { echo "conveyor: the question on ${id#blocked-} could not be kept in $ASKED; nothing changed" >&2; return 1; }
   e=$(foremandec add "$id" "$(jq -r '.question + (if .failed then " (\(.failed))" else "" end)' <<<"$1")" "$d" "the Foreman: card ${id#blocked-} blocked, steps of $at" \
-    --options "$opts" --reask "the Foreman asks about card ${id#blocked-}" --prev "$2" 2>&1 >/dev/null) \
+    --options "$opts" --reask "the Foreman asks about card ${id#blocked-}" --prev "$2" --at "$new" 2>&1 >/dev/null) \
     || { rm -f "$ASKED/$id.ask.new"; echo "conveyor: the question on ${id#blocked-} is not put to the owner: ${e//$'\n'/ }" >&2; return 1; }
   [ -n "$failed" ] || mv -f "$ASKED/$id.ask.new" "$f"
 }
@@ -164,7 +181,7 @@ foremanclosing() {
     return 0
   fi
   for fc_c in ${fc_shut[@]+"${fc_shut[@]}"}; do
-    fc_e=$(foremandec reopen "blocked-$fc_c" 2>&1 >/dev/null) || echo "conveyor: the question on $fc_c could not be opened again: ${fc_e//$'\n'/ }" >&2
+    fc_e=$(foremanreopen "$fc_c" 2>&1 >/dev/null) || echo "conveyor: the question on $fc_c could not be opened again: ${fc_e//$'\n'/ }" >&2
   done
   return 1
 }
@@ -272,7 +289,7 @@ foremanstep() {
     [ -z "$FSAIDUNSURE" ] || case $s in land | stop) s=foreman FSAIDSEEN=false ;; esac
   fi
   if [ "$s" = reopen ]; then
-    e=$(foremandec reopen "blocked-$c" 2>&1 >/dev/null) || echo "conveyor: decision blocked-$c could not be reopened: ${e//$'\n'/ }" >&2
+    e=$(foremanreopen "$c" 2>&1 >/dev/null) || echo "conveyor: decision blocked-$c could not be reopened: ${e//$'\n'/ }" >&2
     return
   fi
   if [ "$by" = owner ] && [ "$s" != foreman ]; then

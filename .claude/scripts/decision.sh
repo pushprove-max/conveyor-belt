@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] [--prev <row or null>]
+# decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] [--prev <row or null>] [--at <askedAt>]
 #           | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>]
-#           | reopen <id> | list [--all] | said <id> | rulings <term>...
+#           | reopen <id> [--at <askedAt>] | list [--all] | said <id> | rulings <term>...
 #           | digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]
 # digest: the owner's day's page; dashboard.sh writes it beside data.js.
 # answer records the answer in the ledger. --picker also writes the ruling log. No answer is delivered to any pane
@@ -37,12 +37,15 @@
 # the picker's row with --reask.
 # --unit: the unit the decision holds, stored as the row's `unit`; the units mod reads it, never the id. Every
 # row add appends carries it when given; answer and reopen copy the whole row.
+# --at <askedAt>: the time of the asking, in place of now, for a caller that shows its question with a time of its own
+# (foremanat(), conveyor/lib/foremanfirst.sh). With no --at, a row never gets a time ahead of the clock: ruling-log.sh
+# compares a picker's with the time of the owner's message.
 # CONVEYOR_LEDGER: the ledger file itself, in place of the checkout's; the Board names each project's ledger by it,
 # as the host file's records[].ledger gives it.
 # Test seams: CONVEYOR_MAIN; XDG_CONFIG_HOME (where the host file is); CONVEYOR_RULING_LOG.
 set -uo pipefail
 DIGEST_USAGE='digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]'
-USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] [--prev <row or null>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> | list [--all] | said <id> | rulings <term>... | $DIGEST_USAGE
+USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] [--prev <row or null>] [--at <askedAt>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> [--at <askedAt>] | list [--all] | said <id> | rulings <term>... | $DIGEST_USAGE
 answer records the answer in the ledger without sending it to a pane or session. --question checks the question text.
 --picker requires --asked-at and --question. It reads the picker event from stdin and also writes the ruling log."
 case ${1:-} in
@@ -142,6 +145,14 @@ answered() {
   append "$2"
 }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+STAMP='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' # the form of now()
+# asktime <--at's time, or nothing> <the row the new asking replaces, or nothing>: the askedAt of an asking: now, or the
+# caller's time, refused when it is not later than the row's: an answer to the earlier asking could then close this one.
+asktime() {
+  [ -n "$1" ] || { now; return; }
+  jq -ern --arg at "$1" --argjson r "${2:-null}" '$at | select(. > ($r.askedAt // ""))' \
+    || die "--at $1 is not later than the time the decision was last asked"
+}
 # PICKED: the end of an answer given in a session's picker, " (<ruling id>)", " (typed, <ruling id>)" or
 # " (may be typed, <ruling id>)" (.claude/hooks/ruling-log.sh). Twin of FOREMANPICK (conveyor/lib/foremanfirst.sh).
 PICKED=' \((typed, |may be typed, )?[A-Za-z0-9]+-[0-9]{8}-[0-9]{6}-[0-9]+-[0-9a-f]{6}\)$'
@@ -232,7 +243,7 @@ case "${1:-}" in
   add)
     # --prev: the row of this id the caller read (null: none). A row that changed since, an answer above all, is not
     # asked over.
-    reask="" opts="" unit="" was=""
+    reask="" opts="" unit="" was="" at=""
     [ $# -ge 5 ] || usage
     id=$2 q=$3 dflt=$4 src=$5; shift 5
     while [ $# -gt 0 ]; do
@@ -241,6 +252,7 @@ case "${1:-}" in
         --reask) [ $# -ge 2 ] || usage; reask=$2; shift 2
           [ -n "${reask//[[:space:]]/}" ] || die "--reask needs the new facts" ;;
         --prev) [ $# -ge 2 ] && jq -e 'type == "object" or . == null' <<<"$2" >/dev/null 2>&1 || usage; was=$2; shift 2 ;;
+        --at) [ $# -ge 2 ] && [[ $2 =~ $STAMP ]] || usage; at=$2; shift 2 ;;
         # The ledger reader's pattern (BAD_LINES): a unit that fails it would make every read fail.
         --unit) [ $# -ge 2 ] && [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || usage; unit=$2; shift 2 ;;
         *) usage ;;
@@ -279,13 +291,14 @@ case "${1:-}" in
     [ -z "$was" ] || jq -e --arg id "$id" --argjson was "$was" '(first(.[] | select(.id == $id)) // null) == $was' <<<"$cur" >/dev/null \
       || die "decision $id changed since it was read: $(said "$(jq -c --arg id "$id" 'first(.[] | select(.id == $id)) // null' <<<"$cur")")"
     [ -n "$reask" ] || gate "$cur" "$id" "$q"
-    append "$(jq -cn --arg id "$id" --arg q "$q" --arg d "$dflt" --arg s "$src${reask:+; re-ask: $reask}" --arg at "$(now)" --argjson o "$opts" --arg u "$unit" \
+    at=$(asktime "$at" "$(jq -c --arg id "$id" '.[] | select(.id == $id)' <<<"$cur")") || exit 1
+    append "$(jq -cn --arg id "$id" --arg q "$q" --arg d "$dflt" --arg s "$src${reask:+; re-ask: $reask}" --arg at "$at" --argjson o "$opts" --arg u "$unit" \
       '{id: $id, askedAt: $at, question: $q, proposedDefault: $d, source: $s, answeredAt: null, answer: null}
        + (if $o == null then {} else {options: $o} end) + (if $u == "" then {} else {unit: $u} end)')" ;;
   answer)
     # --asked-at: answer only the snapshot the caller read. A hook that read
     # its open rows before a reopen must not close the reopened ask.
-    # ponytail: whole-second stamps; a reopen in the ask's own second passes.
+    # ponytail: whole-second stamps; a reopen in the ask's own second passes, but for one with --at.
     asked="" correct=0 by="" question="" picker=0
     [ $# -ge 3 ] || usage
     i=4
@@ -328,16 +341,17 @@ case "${1:-}" in
     fi
     answered "$by" "$(jq -c --arg a "$3" --arg at "$(now)" '.answeredAt = $at | .answer = $a' <<<"$prev")" ;;
   reopen)
-    # reopen <id>: a notification closed a chat ask without the owner's answer.
+    # reopen <id> [--at <time>]: a notification closed a chat ask without the owner's answer.
     # The fresh askedAt keeps a prompt that arrived before the
     # reopen from closing it again; the wrong answer stays in the history.
-    [ $# -eq 2 ] || usage
+    [ $# -eq 2 ] || { [ $# -eq 4 ] && [ "$3" = --at ] && [[ $4 =~ $STAMP ]]; } || usage
     lock -x
     cur=$(fold) || exit 1
     prev=$(jq -c --arg id "$2" '.[] | select(.id == $id)' <<<"$cur")
     [ -n "$prev" ] || die "unknown decision $2"
     ! jq -e '.answeredAt == null' <<<"$prev" >/dev/null || die "decision $2 is still open"
-    append "$(jq -c --arg at "$(now)" '.askedAt = $at | .answeredAt = null | .answer = null' <<<"$prev")" ;;
+    at=$(asktime "${4:-}" "$prev") || exit 1
+    append "$(jq -c --arg at "$at" '.askedAt = $at | .answeredAt = null | .answer = null' <<<"$prev")" ;;
   digest)
     # digest [<YYYY-MM-DD>]: the owner's day from the ledger and the ruling log, no model. The day is an ET day (default
     # today): open asks oldest first, then the day's answers and corrections, then picker answers no ledger row holds.

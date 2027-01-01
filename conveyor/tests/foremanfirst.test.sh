@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # shellcheck shell=bash
 # The Foreman gets each blocked card first, and its question's answer does the whole job (lib/foremanfirst.sh).
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/evhold.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/foremanfirst.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fftabs.sh"
 
 ffpass() { fx_in needsask; [ "$RC" = 0 ] || fail "needsask failed: $(cat "$T/$CASE/run.out")"; }
 # ffstatus: what `foreman status` prints of the snapshot in $T/$CASE/read.
@@ -173,6 +175,23 @@ t_foremandecideonce() {
   rm "$STUB/edit-cmd"; ffpass; ffnext "$FFC"
 }
 
+# Bug: a tab of the Board from before a failed step could still answer the question asked again, when the clock moved back
+# before the question was asked again or replaced, or when that was in the question's own second.
+t_foremanboardback() { ffold '' 30; ffreopened; ffstale; }
+t_foremanboardnew() { ffold '' 30; fftry "$FFC" retry; [[ $(loop snapshot --fresh | ffshown | jq -r '.[0]') > $FFAT ]] || fail "the new question has a time that a tab of an earlier one can hold"; ffstale; }
+t_foremanboardsecond() { ffold; ev_date "$FFAT"; PATH=$T/$CASE/bin:$PATH ffreopened; ffstale; }
+# Bug: the same, for a question that an engine from before the fix asked, with the clock moved back 2 seconds before the
+# ledger's write: the time of the question asked again was later than that write's, but not than the time the tabs show.
+t_foremanboardstep() { ffold; ffback; ev_date "$FFAT"; PATH=$T/$CASE/bin:$PATH ffreopened; ffstale; }
+# Bug: the same, when that engine also asked it again, at a time before the one the tabs show: the Board kept the old time.
+t_foremanboardwas() { ffold; ffreopened; ffback; ffstale; }
+# Bug: the same, when the question asked again is opened again in its own second, as its answer was no answer.
+t_foremanboardreopen() {
+  ffold; ffreopened; FFAT=$(loop snapshot --fresh | ffshown | jq -r '.[0]'); ev_date "$FFAT"
+  ffdec answer "blocked-$FFC" 'declined: no' > /dev/null || fail "the answer was refused"
+  PATH=$T/$CASE/bin:$PATH ffpass; ffstale
+}
+
 # Bug (#4835): the issue got the decision, but the released text that the next card reads did not, and the same answer
 # given again gave the card back with no decision in its review.
 t_foremandecidereleased() {
@@ -285,11 +304,25 @@ t_foremandecidefails() {
     || fail "auto mode's answer is not for the build alone: $(jq -r 'select(.number == 8).body' "$STUB/filed") $(cat "$T/$CASE/run.out")"
 }
 
-# ffhook <hook> <event> <question> [<answer> [typed]]: a hook of a Claude Foreman's picker, in main's session s1.
+# ffhook <hook> <event> <question> [<answer> [typed]]: a hook of a Claude Foreman's picker, in main's session s1. For the
+# event UserPromptSubmit, the question is the owner's message.
 ffhook() {
-  jq -cn --arg e "$2" --arg q "$3" --arg a "${4:-}" --arg t "${5:-}" '{hook_event_name: $e, tool_name: "AskUserQuestion", session_id: "s1", tool_input: {questions: [{header: "Card", question: $q,
+  jq -cn --arg e "$2" --arg q "$3" --arg a "${4:-}" --arg t "${5:-}" '{hook_event_name: $e, prompt: $q, tool_name: "AskUserQuestion", session_id: "s1", tool_input: {questions: [{header: "Card", question: $q,
       options: [{label: "Try the old table"}, {label: "Stop (Recommended)"}]}]}} + (if $a == "" then {} else {tool_response: ({answers: {($q): $a}} + if $t == "" then {} else {response: $a} end)} end)' \
     | CLAUDE_PROJECT_DIR=$R CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CLAUDE_CONFIG_DIR=$T/$CASE/cc XDG_CONFIG_HOME=$T/$CASE/xdg bash "$SRC/../.claude/hooks/$1"
+}
+
+# Bug: a picker asked again after the clock moved back got the time of its earlier asking, so the message the owner wrote in
+# its place did not close it, and it stayed open on the Board. The earlier asking is 300 seconds ahead here.
+t_foremanpickerback() {
+  local q='Which table?' l at
+  setup '[]'; l=$R/.claude/metrics/decisions.jsonl; at=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' $((EPOCHSECONDS + 300)))
+  ffhook ask-records-decision.sh PreToolUse "$q" && ffhook ruling-log.sh PostToolUse "$q" 'Try the old table' > /dev/null || fail "the first picker was refused"
+  jq -c --arg at "$at" '.askedAt = $at | if .answer then .answeredAt = $at else . end' "$l" > "$l.new" && mv "$l.new" "$l" || fail "the picker could not be moved ahead"
+  ev_date "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' $((EPOCHSECONDS - 5)))"
+  PATH=$T/$CASE/bin:$PATH ffhook ask-records-decision.sh PreToolUse "$q" && ffdec list | jq -e 'length == 1 and .[0].answer == null' > /dev/null || fail "the picker is not asked again: $(cat "$l")"
+  ffhook ruling-log.sh UserPromptSubmit 'Wait with that.' > /dev/null || fail "the message was refused"
+  ffdec list | jq -e '.[0].answer == "declined: the owner wrote a message instead"' > /dev/null || fail "the declined picker is still open: $(ffdec list)"
 }
 
 # Bugs: the picker of a Claude Foreman made its recommended answer the ledger's default, so auto mode could stop a card;

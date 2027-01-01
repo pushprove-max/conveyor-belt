@@ -91,8 +91,8 @@ noteask() {
   fi
   # The times of the decisions of its earlier question stay (decided, foremandecide()): the card keeps each one once.
   f=$ASKED/blocked-$card.ask.json; [ -e "$f" ] || f=/dev/null
-  ans=$(jq -c --arg c "$card" --arg q "$text" --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)" --slurpfile was "$f" \
-    '{card: $c, at: $at, does, wrong, question: $q, answers} + ($was[0] // {} | {decided} | map_values(values))' <<<"$opts") \
+  ans=$(jq -c --arg c "$card" --arg q "$text" --slurpfile was "$f" \
+    '{card: $c, does, wrong, question: $q, answers} + ($was[0] // {} | {decided} | map_values(values))' <<<"$opts") \
     || { echo "conveyor: the question on $card could not be read; nothing changed" >&2; return 1; }
   foremanput "$ans" "$row"
 }
