@@ -1207,7 +1207,7 @@ The Foreman asks with `foreman.sh note <card> --ask <question> --options <file>`
   "wrong": "The build changed nothing: the issue names a table that is gone.",
   "answers": [
     {"label": "Use the orders table", "does": "Builds again on the orders table.", "step": "retry",
-     "instruction": "Read from the orders table.", "recommended": true},
+     "instruction": "Read from the orders table.", "adds": "requirement", "recommended": true},
     {"label": "Stop the card", "does": "Closes the card.", "step": "stop"}
   ]
 }
@@ -1234,7 +1234,8 @@ step of the answer that you choose:
 | `stop` | Closes the card. |
 | `foreman` | Sends the answer to the Foreman. |
 
-`retry` and `fresh` need an `instruction`. An answer in your own words always goes to the Foreman. This is
+`retry` and `fresh` need an `instruction`. With it, `adds` can be `limit` or `requirement`. Needs you then says which of
+the two your answer added to the card. An answer in your own words always goes to the Foreman. This is
 also true on the Board, and in the picker of a terminal Foreman, when your words are the same as the text of an answer. Claude Code does not
 always tell typed words from a selection. Thus an answer in its picker that has the step `land` or `stop` goes to the
 Foreman, which then does what the answer says. To have Conveyor run that step itself, click the answer on the Board. `retry` and

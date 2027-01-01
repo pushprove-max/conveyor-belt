@@ -105,6 +105,9 @@ class InputAsks(Base):
             inputs.append(target)
         if own not in seen:
             inputs.append(own)
+        # Bug caught: the Foreman's picker that ended after the answer's step changed this file alone, so the Board said
+        # "Question closed" until another change. snapinputs() does not list it: each print reads it (foremanstate()).
+        inputs.append(os.path.join(self.state, 'auto', 'asked', 'blocked-c1.shut.json'))
 
         for path in inputs:
             os.makedirs(os.path.dirname(path), exist_ok=True)

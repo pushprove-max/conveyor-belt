@@ -109,6 +109,15 @@ boardanswer() {
   jq -r --arg p "$pick" '.question, $p | gsub("[\r\n]+"; " ")' <<<"$row"
   echo "conveyor: your answer on $card is recorded; the belt takes it in its next pass"
 }
+# noteshut <the ledger's row>: the session's picker of that question ended after the question had its answer, so the
+# Board can say that it closed in the session too. The end of a picker of an earlier question does not count. A mark that
+# cannot be kept changes no answer: the Board then says only that the question closed.
+noteshut() {
+  local at
+  at=$(jq -r --arg q "$asks" 'select(.question == $q) | .answeredAt' <<<"$1") || return 1
+  [ -z "$at" ] || askput "blocked-$card.shut.json" "$(jq -cn --arg c "$card" --arg at "$at" '{card: $c, shut: true, at: $at}')" \
+    || echo "conveyor: the end of the session's question on $card could not be kept in $ASKED, so Needs you does not show it" >&2
+}
 noteanswer() {
   local row e
   [ "$how" != --asked ] || { boardanswer; return; }
@@ -116,7 +125,7 @@ noteanswer() {
   [ "$row" != null ] || { echo "conveyor: this record has no question on $card; nothing changed" >&2; return 4; }
   # The hook of a session on this machine recorded this same answer already.
   ! jq -e --arg a "$text" '.answer == $a' <<<"$row" >/dev/null || return 0
-  jq -e '.answer == null' <<<"$row" >/dev/null || { noteanswered "$row"; return; }
+  jq -e '.answer == null' <<<"$row" >/dev/null || { noteshut "$row" || return; noteanswered "$row"; return; }
   e=$(foremandec answer "blocked-$card" "$text" --asked-at "$(jq -r .askedAt <<<"$row")" --question "$asks" 2>&1 >/dev/null) \
     || { echo "conveyor: ${e//$'\n'/ }. Do nothing else on that question" >&2; return 3; }
 }

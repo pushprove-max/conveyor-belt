@@ -2756,7 +2756,11 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   when they are the same as the text of an answer. The answers
   are off until the build machine replies. If it refuses, the item says why and you can answer again. It refuses when
   the card has a newer question, has an answer already or is not blocked now. If the step of your answer fails, the
-  question comes back with the reason. A question that came with no answers is not in this group. It is a blocked card,
+  question comes back with the reason. Under **Answered**, "Limit added to the card" or "Requirement added to the card" means
+  that the next build gets the instruction of your answer. The line says "Instruction added to the card" when the
+  Foreman did not say which of the two it is. "Question closed in the Foreman session too" means that the
+  session no longer asks. "Question closed" alone means that the session did not report this: if it still asks, answer
+  there too. That answer does not change the first one. A question that came with no answers is not in this group. It is a blocked card,
   which shows "Waits for your answer:", the question, the block reason and **Open the Foreman**.
 - **The way to the Foreman.** A card with no question has one main button. **Start the Foreman on this card** opens
   [Terminal](#standalone-terminals) with the Foreman, your CLI for it and the card chosen. When you start the session, its first

@@ -64,6 +64,12 @@ test('Only a block that needs the owner first names a step before Retry', () => 
     assert.equal(A.countsOf(d).foremanAsks, 1);
     assert.equal(A.answeredOf(d, now + 59 * 60e3).length, 1);
     assert.equal(A.answeredOf(d, now + 61 * 60e3).length, 0);
+    // Bug: an answer given 59 minutes ago was said to leave in 1 hour, or in its last seconds in 0 min.
+    assert.deepEqual([5e3, 59 * 60e3, 3599e3].map((ms) => A.answeredWhen(now, now + ms)),
+      ['just now · leaves this list in 1 hour', '59 min ago · leaves this list in 1 min', '59 min ago · leaves this list in 1 min']);
+    // Bug: the receipt called each instruction a limit, also a requirement and one whose kind the Foreman did not say.
+    assert.deepEqual(['limit', 'requirement', null].map((adds) => A.answerDid({ step: 'retry', instruction: true, adds })[0]),
+      ['Limit added to the card', 'Requirement added to the card', 'Instruction added to the card']);
     const back = A.itemsOf({ ...d, retried: [{ repo: 'sample', card: 'c1-13' }] });
     assert.equal(back.foremanAsks.length, 0);
     assert.equal(back.blocked.length, 1);

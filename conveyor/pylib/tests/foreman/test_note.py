@@ -30,7 +30,7 @@ CARD3 = "c20261212T063917-beta-77"
 ASK, ASK2 = f"Which table for {CARD}?", f"Which table for {CARD2}?"
 ASK23 = f"Should {CARD2} wait for {CARD3}?"
 GOOD: dict[str, Any] = {"does": "Adds a report.", "wrong": "The build changed nothing.", "answers": [
-    {"label": "Use the old table", "does": "Builds again.", "step": "retry", "instruction": 'Say "x";\n$(id)', "recommended": True},
+    {"label": "Use the old table", "does": "Builds again.", "step": "retry", "instruction": 'Say "x";\n$(id)', "adds": "requirement", "recommended": True},
     {"label": "Stop", "does": "Closes the card.", "step": "stop"}]}
 
 
@@ -64,6 +64,8 @@ class Question(unittest.TestCase):
                                (dict(GOOD, answers=[dict(a, recommended=True) for a in GOOD["answers"]]), "recommended one, not 2"),
                                (bad(step="deploy"), "unknown step"), (bad(instruction=" \n"), "no instruction"),
                                (bad(step="fresh", instruction=None), "no instruction"), (bad(label="Stop"), "same label"),
+                               (bad(adds="Limit"), "adds of answer 1 is limit or requirement"),
+                               (bad(step="land", instruction=None), "goes with an instruction"),
                                (bad(label="Go (Recommended)"), "does not end with (Recommended)")):
                 with self.subTest(why):
                     path.write_text(json.dumps(value))
@@ -88,6 +90,8 @@ class Question(unittest.TestCase):
             (args, sent), = seen
             self.assertEqual(args, (CARD, "--ask", ASK, "--options", "-"))
             self.assertEqual(sent["answers"][0]["instruction"], GOOD["answers"][0]["instruction"])
+            # Bug: the kind of the instruction did not reach the engine, so the Board's receipt could not name it.
+            self.assertEqual(sent["answers"][0]["adds"], "requirement")
             Path(common.FD, "rulings.jsonl").write_text(json.dumps(
                 {"id": "r-1", "source": "ask", "question": ASK, "answer": "Stop"}) + "\n")
             self.assertIn("is kept", note.dispatch(answer))
@@ -146,7 +150,8 @@ class Question(unittest.TestCase):
         return json.loads(r.stdout)
 
     def post(self, does="retry", card=CARD2, text=ASK2, said="waits for the owner"):
-        answers = [dict(GOOD["answers"][0], step=does, instruction="Go" if does == "retry" else None), GOOD["answers"][1]]
+        go = {"instruction": "Go", "adds": "limit"} if does == "retry" else {"instruction": None, "adds": None}
+        answers = [dict(GOOD["answers"][0], step=does, **go), GOOD["answers"][1]]
         self.assertIn(said, note.dispatch({"card": card, "ask": True, "text": text, "options": dict(GOOD, answers=answers)}))
 
     def pick(self, first=lambda: None, choice=(["Use the old table (Recommended)"], ""), question=ASK2):

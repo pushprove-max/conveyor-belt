@@ -66,7 +66,16 @@ const FIXES = [
     .filter((x) => x && typeof x.card === 'string' && typeof x.answer === 'string' && now - Date.parse(x.at) < DONE_MS) : []);
   const DID = { retry: ['Card started again from its kept work'], fresh: ['Card started again from nothing'],
     land: ['Kept work goes to land', 'Open findings become follow-up cards'], stop: ['Card stopped, its work kept'] };
-  const answerDid = (x) => [...(x.instruction === true ? ['Instruction added to the card'] : []), ...(Object.hasOwn(DID, x.step) ? DID[x.step] : []), 'Question closed'];
+  // answeredWhen: when an answer given at (ms) was given, and when it leaves the list, as the clock reads now (ms).
+  const answeredWhen = (at, now) => {
+    const ago = Math.max(0, Math.floor((now - at) / 60000)), left = Math.max(1, Math.ceil((at + DONE_MS - now) / 60000));
+    return `${ago ? `${ago} min ago` : 'just now'} · leaves this list in ${left < 60 ? `${left} min` : '1 hour'}`;
+  };
+  // adds: what the Foreman said the answer's instruction is; with no word of it, the line names neither.
+  // session: the Foreman's session reported the end of its question; with no report it can still be open there.
+  const ADDS = { limit: 'Limit', requirement: 'Requirement' };
+  const answerDid = (x) => [...(x.instruction === true ? [`${Object.hasOwn(ADDS, x.adds) ? ADDS[x.adds] : 'Instruction'} added to the card`] : []), ...(Object.hasOwn(DID, x.step) ? DID[x.step] : []),
+    x.session === true ? 'Question closed in the Foreman session too' : 'Question closed'];
   // Cover the interval between POST acceptance and the next shared panel.
   const sending = new Map();
   const pushKey = (repo, card) => repo + '/' + card;
@@ -233,6 +242,6 @@ const FIXES = [
   // The standalone Terminal page has no app.js, and reads only the count.
   window.DASH_APP ||= {};
   window.DASH_APP.stoppedOf = stoppedOf;
-  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, answersOf, BLOCKED_SAYS, blockedState, reasonOpen, foremanLink, BY_REVIEW, byReview, answeredOf, answerDid, sentPush, pushOwner, pushActions, pushFailures, poolAlertRow,
+  window.DASH_APP.needActions = { FIXES, fixOf, target, isPart, hasFresh, foremanOf, foremanHas, retriedOf, givenOf, isGiven, foremanOwned, answersOf, BLOCKED_SAYS, blockedState, reasonOpen, foremanLink, BY_REVIEW, byReview, answeredOf, answeredWhen, answerDid, sentPush, pushOwner, pushActions, pushFailures, poolAlertRow,
     stoppedOf, deckKinds, itemsOf, openedOf, openedRepos, countsOf, sumOf, othersOf, needsTotal, unreadOf };
 })();

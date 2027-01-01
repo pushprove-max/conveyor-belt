@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { compare, inert, items, load } from '../mockup-diff.mjs';
-import { cases, contrast, cssBlock, cssVars, frames, full, settle } from './dashboard-view.helpers.mjs';
+import { cases, contrast, cssBlock, cssVars, frames, full, settle, tick } from './dashboard-view.helpers.mjs';
 import { live, $, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -1506,11 +1506,16 @@ test('A blocked card with no question has one main button to the Foreman, and an
     assert.ok(btn(item().querySelector('.fm-more'), 'Retry') && btn(item().querySelector('.fm-more'), 'Stop this card'));
   }
   const { cards } = d.panels.needs.data;
-  cards.answered = [{ repo: c.repo, issue: 40, card: 'c1-40', title: 'Sound', at: new Date().toISOString(), answer: 'Keep it', step: 'retry' }];
+  cards.answered = [{ repo: c.repo, issue: 40, card: 'c1-40', title: 'Sound', at: new Date(w.clock).toISOString(), answer: 'Keep it', step: 'retry' }];
   cards.blocked = [];
   emit(); frames(w);
   const done = $(w, '[data-group="foremanDone"] .rows > li');
   assert.match(done.textContent, /You answered: Keep it.*Card started again from its kept work/);
+  // Bug: a question that can still be open in the session (no session: true in its record) was said to be closed there.
+  assert.equal(done.querySelector('.fm-did li:last-child').textContent, 'Question closed');
+  // Bug: the page's clock wrote a plain age over the line, or left "in 1 hour" there for the whole hour.
+  tick(w, 10 * 60e3);
+  assert.match($(w, '[data-group="foremanDone"] .row-meta').textContent, /answered 10 min ago · leaves this list in 50 min$/);
   assert.equal(done.querySelector('button'), null);
   assert.equal($(w, '.needs-hero .dock-count').textContent, '0 open');
 });
@@ -1540,7 +1545,7 @@ const STATES = {
     const [first, second, ...rest] = [...mock.querySelectorAll('.mk-opt')].map((x) => ({ label: x.querySelector('.mk-ot').firstChild.data, does: textOf(x, '.mk-od'), recommended: x.classList.contains('rec') }));
     return { blocked: { foreman: { note: question, ask: true, since: at, question: { does, wrong, question, answers: [second, first, ...rest] } } } };
   },
-  'an answer': (mock, at) => ({ answered: { at, question: 'One install?', answer: 'No, retry with one install for each computer', step: 'retry', instruction: true } }),
+  'an answer': (mock, at) => ({ answered: { at, question: 'One install?', answer: 'No, retry with one install for each computer', step: 'retry', instruction: true, adds: 'limit', session: true } }),
   'the Foreman has it': (mock, at) => ({ blocked: { foreman: { note: 'Reading the findings', ask: false, since: at } } }),
   'no Foreman': () => ({ blocked: { foreman: null, foremanWhy: 'no Foreman runs' } }),
 };
@@ -1551,9 +1556,16 @@ function seen(root) {
   copy.querySelectorAll('[aria-label]').forEach((x) => x.removeAttribute('aria-label'));
   return copy;
 }
+// fieldsOf(root): each text field it shows, with the control after it. items() reads no text field.
+const fieldsOf = (root) => [...root.querySelectorAll('input[type="text"], input:not([type]), textarea')].filter((x) => !x.closest('[hidden]'))
+  .map((x) => [x.getAttribute('aria-label'), x.placeholder, x.nextElementSibling?.textContent]);
+// receiptOf(root): the lines of its answer receipt: the answer, each thing done, and its times, whole after the project.
+const receiptOf = (root) => [...root.querySelectorAll('p > strong, li li, article li')].map((x) => x.textContent)
+  .concat([...root.querySelectorAll('article > p:last-child, .fm-item > .row-meta')].map((x) => x.textContent.slice(x.textContent.indexOf('answered '))));
 // Bugs it catches (#4811): a heading, button, chip or fold of the mockup that the dock lacks in that state, or has in
 // another order: Close as an icon alone, Autopilot with a 0 while it is off, a count or a group of another state,
-// Retry and Stop this card in a closed fold where the mockup shows them.
+// Retry and Stop this card in a closed fold where the mockup shows them; the field for a typed answer gone, renamed or
+// away from Send; a line of the answer's receipt gone, added or in other words than the mockup's.
 for (const [i, [name, dataOf]] of Object.entries(STATES).entries()) {
   test(`Needs You has each control of the approved mockup, in its order: ${name}`, async () => {
     const mock = inert(HTML('./needs-mockup.html')).window.document.querySelectorAll('.mk-dock')[i];
@@ -1571,6 +1583,8 @@ for (const [i, [name, dataOf]] of Object.entries(STATES).entries()) {
         // The Board's own (Expand dock, each section's heading, Hold) stays: the issue keeps it.
         assert.deepEqual(compare(items({ body: of(mock) }), page).filter((l) => !l.startsWith('only in page: ')), [], JSON.stringify(page));
       }
+      assert.deepEqual(fieldsOf(dock), fieldsOf(mock));
+      if (answered) assert.deepEqual(receiptOf(dock), receiptOf(mock));
       const groups = [...dock.querySelectorAll('.dock-sec:not([hidden])')].map((x) => x.firstChild.textContent);
       assert.deepEqual(groups, [textOf(mock, 'header strong')]);
       assert.equal(textOf(dock, '.fm-item .issue'), textOf(mock, '.mk-num'));

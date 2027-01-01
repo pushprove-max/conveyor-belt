@@ -56,7 +56,7 @@ ends). Every line has `type` and `at` (when it was printed):
             on, and the next change tries again.
 
 What it watches, by looking every POLL seconds (one way on every system; each look is a stat of a few files): the state folder (STATE_FILES: cards.jsonl, retried.jsonl, control.json, pushed, maintest.json,
-limit.jsonl, issues.json, declined.jsonl, flaky.json, release.hold, ghlimit, record.error, dispatch.jsonl, suiteruns.jsonl, foreman-notes: the Foreman's notes, foreman-done.jsonl: what the owner's answers to its questions did, snapshot.live.json: the kept snapshot, loop.json: what the running loop makes of the control record, and loop.wake: the loop's wake file), the cards folder (each *.live and *.answered), the
+limit.jsonl, issues.json, declined.jsonl, flaky.json, release.hold, ghlimit, record.error, dispatch.jsonl, suiteruns.jsonl, foreman-notes: the Foreman's notes, foreman-done.jsonl: what the owner's answers to its questions did, snapshot.live.json: the kept snapshot, loop.json: what the running loop makes of the control record, and loop.wake: the loop's wake file), its auto/asked folder (each *.shut.json: the Foreman's picker of an answered question ended), the cards folder (each *.live and *.answered), the
 main checkout's .conveyor folder (MAP_FILES and project.json), the other snapinputs() files added in Stream.run() (except issuesread.json, which github_files() compares), and its own GitHub folder. GitHub is asked by `conveyor.sh github <folder>`
 every GITHUB_EVERY seconds, and at once when loop.wake is touched, in a thread of its own, and every snapshot runs with CONVEYOR_GITHUB naming that folder:
 the snapshot reads GitHub's last answers and never waits on GitHub. The first snapshot waits for the first answer, at
@@ -726,6 +726,8 @@ class Stream:
         files = Poll()
         os.makedirs(self.cards, exist_ok=True)
         files.add(self.state, 'state', STATE_FILES)
+        # The end of the Foreman's picker (noteshut(), commands/foreman-note.sh) can come after foreman-done.jsonl's line.
+        files.add(os.path.join(self.state, 'auto', 'asked'), 'shut', lambda n: n.endswith('.shut.json'))
         files.add(self.cards, 'cards', lambda n: n.endswith('.live'))
         files.add(os.path.join(self.cards, 'mainrun'), 'proof', lambda n: n.endswith(PROOF_LIVE))
         files.add(os.path.join(self.main, '.conveyor'), 'map', MAP_FILES)

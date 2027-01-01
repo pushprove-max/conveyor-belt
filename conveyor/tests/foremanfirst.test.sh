@@ -264,6 +264,8 @@ t_foremanwhosaid() {
   ffask "$c-8" "$two" > /dev/null 2>&1 && fail "a question replaced the owner's own words before the Foreman got them"
   ffpass; ffpass
   jq -se --arg c "$c-7" 'any(.[]; .card == $c and .retriedBy == "owner")' "$ST/retried.jsonl" > /dev/null || fail "the picker's answer did not run its step: $(cat "$T/$CASE/run.out")"
+  # Bug: an answer given in the session was not said to be closed there.
+  out=$(loop snapshot --fresh | jq -c '[.needsYou.answered[] | [.card, .session]]'); [ "$out" = "[[\"$c-7\",true]]" ] || fail "the picker's answer is not closed in its session: $out"
   [ "$(jq -r .card "$ST/retried.jsonl" | sort -u)" = "$c-7" ] || fail "a typed answer retried its card: $(cat "$ST/retried.jsonl")"
   out=$(loop foreman note s1 renew | jq -r '.card + " " + .answer' | sort)
   [ "$out" = "$(printf '%s\n' "$c-10 declined: ask me tomorrow" "$c-8 Closed: use the other table" "$c-9 Retry keeping the work" | sort)" ] || fail "the owner's own words did not all go to the Foreman once: $out"
@@ -325,11 +327,12 @@ t_foremananswers() {
 # another step; a second answer was not told who answered first; and a card the answer gave back left Needs you with no
 # word of what was done. Words typed on the Board that read as an answer ran its step; and words for the Foreman went to
 # its picker and, as a wake, to its session again. Kept true: an old line of the answers, and a step that failed, show
-# nothing under Answered.
+# nothing under Answered. Also a bug: the answer was said to be closed in the session too before the session reported the
+# end of its picker, after the end of an earlier question's picker, or never, also when that report came after the step.
 t_foremanboardanswer() {
-  local c=c20261101T000000-main two at out n
+  local c=c20261101T000000-main two at out n q
   setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 8 2026-11-01 P2) <(issue 9 2026-11-01 P2))"
-  two='[{"label": "Retry with a limit", "does": "Builds.", "step": "retry", "instruction": "Add a limit", "recommended": true}, {"label": "Land it", "does": "Lands.", "step": "land", "recommended": false}]'
+  two='[{"label": "Retry with a limit", "does": "Builds.", "step": "retry", "instruction": "Add a limit", "adds": "limit", "recommended": true}, {"label": "Land it", "does": "Lands.", "step": "land", "recommended": false}]'
   for n in 7 8; do ffcard "$n" 5; ffask "$FFC" "$two" > /dev/null || fail "the question on $FFC was refused"; done
   ffcard 9 5; ffask "$FFC" '[{"label": "Stop it", "does": "Stops.", "step": "stop", "recommended": true}, {"label": "Land it", "does": "Lands.", "step": "land", "recommended": false}]' > /dev/null || fail "the question on $FFC was refused"
   jq -cn --arg at "$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' $((EPOCHSECONDS - 3700)))" \
@@ -347,6 +350,31 @@ t_foremanboardanswer() {
   jq -se --arg c "$c-9" 'map(select(.card == $c)) | last | .step == "blocked"' "$ST/cards.jsonl" > /dev/null || fail "words typed on the Board stopped $c-9"
   [ "$(loop foreman note s1 renew | jq -c '[.card, .answer]')" = "[\"$c-9\",\"Stop it\"]" ] || fail "the words typed on the Board do not reach the Foreman, once"
   jq -se --arg c "$c-7" 'map(select(.card == $c and .retriedBy == "owner")) | length == 1' "$ST/retried.jsonl" > /dev/null || fail "the owner's answer did not give the card back once: $(cat "$T/$CASE/run.out")"
-  out=$(loop snapshot --fresh | jq -c '[.needsYou.answered[] | [.card, .issue, .answer, .step, .instruction, .question]]')
-  [ "$out" = "[[\"$c-7\",7,\"Retry with a limit\",\"retry\",true,\"What now for $c-7?\"]]" ] || fail "the snapshot does not say what the one answer that worked did: $out"
+  out=$(loop snapshot --fresh | jq -c '[.needsYou.answered[] | [.card, .issue, .answer, .step, .instruction, .adds, .question]]')
+  # Bug: the record dropped what the instruction is, so the receipt could not tell a limit from a requirement.
+  [ "$out" = "[[\"$c-7\",7,\"Retry with a limit\",\"retry\",true,\"limit\",\"What now for $c-7?\"]]" ] || fail "the snapshot does not say what the one answer that worked did: $out"
+  for q in none "An earlier question" "What now for $c-7?"; do
+    [ "$q" = none ] || { loop foreman note s1 "$c-7" --answer 'Retry with a limit (may be typed, main-20261101-000000-1-abcdef)' --question "$q" > /dev/null 2>&1; [ $? = 3 ] || fail "the end of the picker of \"$q\" was not told of the first answer"; }
+    out=$(loop snapshot --fresh | jq -c '[.needsYou.answered[].session]')
+    [ "$out" = "[$([ "$q" = "What now for $c-7?" ] && echo true || echo false)]" ] || fail "after the end of the picker of \"$q\", the answer's session is $out"
+  done
+}
+
+# Bug: the step of an answer ran hours after the session's picker ended (the loop was stopped), and the pass deleted the
+# mark of that end by its age before it wrote the answer's line, so the Board said that the question can still be open.
+# Kept true: a mark goes once its card has no question and no line, so the marks do not pile up.
+t_foremanlateshut() {
+  local c=c20261101T000000-main-7 at out
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2))"
+  ffcard 7 5
+  ffask "$c" '[{"label": "Try", "does": "Builds.", "step": "retry", "instruction": "Add a limit", "recommended": true}, {"label": "Land it", "does": "Lands.", "step": "land", "recommended": false}]' > /dev/null || fail "the question was refused"
+  at=$(loop snapshot --fresh | jq -r '.needsYou.blocked[0].foreman.since')
+  loop foreman note board "$c" --answer Try --asked "$at" > /dev/null || fail "the answer was refused"
+  loop foreman note s1 "$c" --answer 'Try (may be typed, main-20261101-000000-1-abcdef)' --question "What now for $c?" > /dev/null 2>&1; [ $? = 3 ] || fail "the end of the picker was not told of the first answer"
+  jq -c '.card = "c20261101T000000-main-5"' "$ST/auto/asked/blocked-$c.shut.json" > "$ST/auto/asked/blocked-c20261101T000000-main-5.shut.json" || fail "the end of the picker left no mark"
+  touch -t 202611010000 "$ST/auto/asked/"*.shut.json || fail "the age of the marks could not be set"
+  ffpass
+  out=$(loop snapshot --fresh | jq -c '[.needsYou.answered[] | [.card, .session]]')
+  [ "$out" = "[[\"$c\",true]]" ] || fail "an answer whose step ran late is not closed in its session: $out"
+  out=$(cd "$ST/auto/asked" && echo *.shut.json); [ "$out" = "blocked-$c.shut.json" ] || fail "the marks left are not that of the one answer shown: $out"
 }

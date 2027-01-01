@@ -4,7 +4,7 @@
 // step ran. The states, their words and the answers' order are rules of parts/needs-actions.js.
 (() => {
   'use strict';
-  const { answersOf, BLOCKED_SAYS, blockedState, foremanLink, byReview, answerDid, foremanOf } = window.DASH_APP.needActions;
+  const { answersOf, BLOCKED_SAYS, blockedState, foremanLink, byReview, answeredWhen, answerDid, foremanOf } = window.DASH_APP.needActions;
   const af = () => window.ACT_FEEDBACK;
   const openNeeds = () => window.CT_OVERLAYS?.showDock?.(true, 'all');
   const fillFor = (ctx, c) => (el, s) => ctx.text.fill(el, s, ctx.text.repoOf(c), new Set(), 'why-said');
@@ -15,9 +15,9 @@
     return head;
   }
   // The project, and what was done when: "asked by the Foreman 2 min ago".
-  function metaLine(c, ctx, word, at, end = '') {
+  function metaLine(c, ctx, word, at) {
     const p = ctx.h('p', 'row-meta'), said = ctx.h('span', null, `${word} `);
-    said.append(ctx.since(at, ' ago'), end);
+    said.append(ctx.since(at, ' ago'));
     p.append(ctx.tag(c.repo), said);
     return p;
   }
@@ -126,10 +126,13 @@
   // doneItem: the owner's answer and what it did, for an hour.
   function doneItem(x, ctx, link) {
     const { h } = ctx, li = h('li', 'row fm-item'), did = h('ul', 'fm-did'), said = h('strong');
-    said.append('You answered: ', ctx.text.fill(h('span'), x.answer, null, new Set(), 'why-said'));
+    said.append('You answered: ', ctx.text.fill(h('span'), x.answer, null, new Set(), 'why-said'), /[.!?…]\s*$/.test(x.answer) ? '' : '.');
     const p = h('p', 'reason'); p.append(said);
     did.append(...answerDid(x).map((s) => h('li', null, s)));
-    li.append(itemHead(x, ctx, link, ['Done', 'ok']), p, did, metaLine(x, ctx, 'answered', x.at, ' · leaves this list after 1 hour'));
+    const meta = metaLine(x, ctx, 'answered', x.at), time = meta.querySelector('time');
+    time.dataset.answered = 'yes'; // the page's clock (tick(), parts/app-feed.js) keeps these words
+    time.textContent = answeredWhen(Date.parse(x.at), ctx.now());
+    li.append(itemHead(x, ctx, link, ['Done', 'ok']), p, did, meta);
     return li;
   }
   window.DASH_APP.part('needs-foreman', () => ({ blockedItem, doneItem }));
