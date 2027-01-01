@@ -458,6 +458,7 @@ see only that project. It shows:
   once only, so this line is the one place it shows
 - the number of cards on the belt, followed by `no tests yet` when `test.command` in `.conveyor/project.json` is empty
 - each card on the belt, one a line: its issue, step, time in that step and title
+- each question that the Foreman asked you on a blocked card, as `asked the owner on <card> at <time>: <question>`
 - when the card records changed after the last snapshot was made, "as of <time>, the belt has changed since" after the
   count of cards on the belt. The cards building and the blocked cards then come from the card records and
   `loop.json`, which are up to date. While the loop runs, the count on the belt comes from them too. The line says
@@ -1209,6 +1210,10 @@ The Foreman asks with `foreman.sh note <card> --ask <question> --options <file>`
   ]
 }
 ```
+
+If the card's host does not answer before the time limit, the command fails and tells you that the question may be stored
+already. Run `conveyor.sh foreman status` before you ask again. A stored question shows there as
+`asked the owner on <card> at <time>: <question>`.
 
 Two cards cannot have an open question with the same text, so that your answer goes to one card alone. The command
 refuses the second question. Put the card's ID in the question to make it different. When the first question ends, a

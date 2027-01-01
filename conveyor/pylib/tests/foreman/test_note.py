@@ -93,6 +93,33 @@ class Question(unittest.TestCase):
             self.assertIn("is kept", note.dispatch(answer))
             self.assertEqual(seen[-1][0], (CARD, "--answer", "Stop (r-1)", "--question", ASK))
 
+    def test_ask_past_its_limit(self):
+        """Bug: a slow host ended note --ask with a traceback, or with "nothing is kept" for a question it may have stored."""
+        askrun, send = common.askrun, os.killpg
+
+        def slow(cmd, limit, *a, host=None, **kw):
+            self.assertEqual(limit, 20)
+            return askrun("sleep 30", 0.1, *a, host="", **kw)
+
+        def killpg(pgid, sig):
+            send(pgid, sig)
+            raise PermissionError(1, "Operation not permitted")
+
+        path = Path(common.FD, "options.json")
+        path.write_text(json.dumps(GOOD))
+        sid = common_claim.terminal_sid
+        with mock.patch.dict(os.environ), mock.patch.object(common, "init"), mock.patch.object(common, "askrun", side_effect=slow), \
+                mock.patch.object(os, "killpg", side_effect=killpg), mock.patch.object(common, "cc_pid", return_value=1), \
+                mock.patch.object(note, "session_of", return_value=sid), mock.patch.object(common, "terminal", return_value=False):
+            os.environ.pop("CONVEYOR_FOREMAN_ASK", None)
+            self.assertEqual(note.main([CARD, "--ask", ASK, "--options", str(path)]), 1)
+            said = self.err.getvalue()
+            self.assertIn("the question may be stored already", said)
+            self.assertIn("`conveyor.sh foreman status`", said)
+            for more in ({"options": GOOD}, {}):
+                out = note.dispatch({"card": CARD, "ask": True, "text": ASK, **more})
+                self.assertRegex(out, "^Not confirmed: the question may be stored already.*`conveyor.sh foreman status`")
+
     def belt(self):
         """The record of the project beta, whose blocked cards CARD2 and CARD3 are: common.ask runs the engine's own foreman-note.sh there."""
         beta = Path(common.FD, "beta")

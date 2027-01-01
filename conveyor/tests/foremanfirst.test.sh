@@ -43,6 +43,22 @@ t_foremanhasfirst() {
   [ "$(ffrow "$new" | jq .answer),$(ffrow "$old" | jq .answer)" = null,null ] || fail "with no Foreman, a card is not put to the owner: $(ffdec list)"
 }
 
+# Bug: `foreman status`, which a note --ask past its time limit names, showed only why the card blocked, not whether the
+# host stored the question.
+t_foremanstatusask() {
+  local c=c20261101T000000-main out n
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 8 2026-11-01 P2) <(issue 9 2026-11-01 P2))"
+  for n in 7 8 9; do ffcard "$n" 5; done
+  loop foreman note s1 renew && loop snapshot --fresh > /dev/null || fail "the snapshot before the questions failed"
+  ffask "$c-7" '[{"label":"Land it","does":"Lands.","step":"land","recommended":true},{"label":"Stop","does":"Closes the card.","step":"stop"}]' \
+    && loop foreman note s1 "$c-8" --ask "Which table?" && loop foreman note s1 "$c-9" --does "Reading its log" || fail "a note failed"
+  loop snapshot > "$T/$CASE/read" || fail "the kept snapshot failed"
+  mkdir -p "$T/$CASE/xdg/conveyor" && jq -n --arg m "$R" '{records: [{repo: "alpha", main: $m}]}' > "$T/$CASE/xdg/conveyor/host.json" || fail "no host"
+  out=$(XDG_CONFIG_HOME=$T/$CASE/xdg CONVEYOR_FOREMAN_DIR=$T/$CASE/foreman CONVEYOR_FOREMAN_ASK="cat $T/$CASE/read" loop foreman status 2>&1)
+  [ "$(grep '^asked the owner' <<<"$out" | sed -E 's/ at 20[0-9TZ:-]+:/:/' | sort)" = "asked the owner on $c-7: What now for $c-7?
+asked the owner on $c-8: Which table?" ] || fail "foreman status does not show the two stored questions alone: $out"
+}
+
 # Bugs: an answer's instruction read by a shell, cut at a line break or run twice; a step run for the wrong card; two
 # answers at one time both taken, or the second refused with no word of the first.
 t_foremansteps() {

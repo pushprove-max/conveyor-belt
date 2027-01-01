@@ -453,6 +453,10 @@ STATUS_BODY = HELDWHY + r'''
   # with its answeredAt, how long ago decide took the answer, so a slow resume shows apart from a late answer.
   (.belt | arrays | .[] | objects | "  \(ref) \(if .step != "decision" then .step elif .answered == true then "answered\((.answeredAt | strings | fromdate? | " \($now - . | if . < 0 then 0 else . end | took) ago") // ""), resumes" else "waits for your decision" end)\((.waitsOn | objects | select(.issue | numbers) | " on \(ref)") // "")"
     + " \((.stepAt | fromdate? | $now - .) // null | if . == null then "?" else took end) \(.title // "" | tostring | gsub("\\s+"; " ") | .[0:60] | sub(" $"; ""))"),
+  # Each question the Foreman put to the owner on a blocked card (foremanhas(), lib/foremanfirst.sh, read at each print of
+  # the snapshot): after a note --ask that passed its time limit, this line says whether the host stored it (note.py LATE).
+  (.needsYou | objects | .blocked | arrays | .[] | objects | select(.foreman | objects | .ask == true)
+    | "asked the owner on \(.card) at \(.foreman.since // "an unknown time"): \(.foreman.note)"),
   (.queue.waiting | arrays | select(length > 0) | "waiting: " + (map(objects | "\(.issue | num) on \(.waitsFor | arrays | map(num) | join(" "))") | join(", "))),
   ([.queue.cards | arrays | .[] | objects | select(.fromParent | objects | (.waitsFor | arrays | length > 0) or .unread == true)] | select(length > 0) | "waiting: " + (map("\(.card) on " + (.fromParent.parent as $p | if .fromParent.unread == true then "the Depends on: lines of \($p | num), which do not read" else .fromParent.waitsFor | map("\(num) (from \($p | num))") | join(" ") end)) | join(", "))),
   # Each queued kind no lane takes while laneLend is off (queue.unserved, snapshot.sh). Not "cannot start": the loop can still start one with no lane (a retried issue a card waits on, a main-red fix past the cap: lib/run.sh turnpick()).

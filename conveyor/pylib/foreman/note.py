@@ -37,6 +37,7 @@ MAX = 300
 MARK = "(Recommended)"
 ASKED = "/cards-asked.json"  # _asked()
 NORULING = "the ruling log has no picker answer of the owner's with that text since you put the card's question to them"
+LATE = "the question may be stored already"  # the start of _put()'s reason when the time limit passed
 LABEL_MAX = 500  # decision.sh's limit of an option
 CARD_RE = re.compile(r"c[0-9]{8}T[0-9]{6}-[A-Za-z0-9-]+-[0-9]+")
 # The steps an answer can take (foremanstep(), lib/foremanfirst.sh), each true when it needs an instruction.
@@ -238,6 +239,8 @@ def _put(sid, card, kind, text, recs, opts):
             out = out.rstrip("\n")
             if rc != 4:
                 break
+    if kind == "--ask" and rc in (124, 137):
+        return f"{LATE}: {repo} did not answer within the time limit. Before you ask again, see whether `conveyor.sh foreman status` shows it"
     if rc != 0:
         return f"nothing is kept: {out or 'the host of the record did not answer'}"
     return ""
@@ -272,8 +275,10 @@ def dispatch(value):
         except ValueError as e:
             return f"No question kept: {e}."
         if write(common_claim.terminal_sid, value["card"], "--ask", text, opts, refused):
-            return f"No question kept: {refused[0]}."
-    elif write(common_claim.terminal_sid, value["card"], "--ask" if value["ask"] else "--does", text):
+            return f"{'Not confirmed' if refused[0].startswith(LATE) else 'No question kept'}: {refused[0]}."
+    elif write(common_claim.terminal_sid, value["card"], "--ask" if value["ask"] else "--does", text, None, refused):
+        if refused[0].startswith(LATE):
+            return f"Not confirmed: {refused[0]}."
         return "No note kept. Check the blocked card and who holds the role."
     return "The card waits for the owner's answer." if value["ask"] else "The Board shows the Foreman's action."
 
