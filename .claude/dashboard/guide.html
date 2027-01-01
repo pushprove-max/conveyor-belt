@@ -1952,9 +1952,9 @@ conveyor.sh foreman --cli antigravity</code></pre>
             <td>Treat every guard refusal as a hard stop. Fix the underlying path, rule or file instead of retrying the command in a different shape.</td>
           </tr>
           <tr>
-            <td>Filing overlapping issues at once without declaring dependencies.</td>
-            <td>Two cards edit the same function in parallel and waste a rebuild on landing conflicts.</td>
-            <td>When filing related issues that edit the same function or file, add <code>Depends on: #&lt;earlier&gt;</code> directly to the later issue body.</td>
+            <td>Making a card wait just because two cards edit one file.</td>
+            <td>One card sits idle even though Conveyor can merge edits to different lines without another review.</td>
+            <td>Write <code>Depends on: #N</code> only if the card needs the result of #N or both cards clearly rewrite the same lines or the same function. For different parts of one file, write <code>Beside: #N &lt;what each card changes&gt;</code> and start both.</td>
           </tr>
         </tbody>
       </table>

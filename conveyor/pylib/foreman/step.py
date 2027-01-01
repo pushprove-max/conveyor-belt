@@ -53,7 +53,9 @@ Use --check before filing. For a partial filing repeat all pairs with --filed an
 For plan-drop ask whether to drop the named plan with Drop and Keep choices. Give its path and the Drop rulingId.
 mockup takes an issue number and HTML path. card takes a title and body. parts takes a parent number and
 issue numbers or --new and title, body pairs. Before filing compare the issues with each other and active cards.
-For changes to the same part add Depends on: #N to the later body (or @N for an earlier part of the plan).
+Add Depends on: #N (or @N for an earlier plan part) to the later body only if the card needs the result
+of #N or both clearly rewrite the same lines or the same function. For different parts of one file, write
+Beside: #N <what each card changes> and start both.
 After Approve repeat the same act with the returned rulingId. Repeat for more pages only when indicated.
 For an exact owner message "hold <project> <target>" only, hold may cite that prompt's ID from rulings.jsonl.
 read takes root, path, offset and length (bytes, up to 65536). Use a project name and a Git-tracked path,
