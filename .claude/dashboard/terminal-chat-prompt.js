@@ -37,11 +37,14 @@
   const QUESTION_BODY_MAX = 8000;
   const QUESTION_BODY_MORE = '…\nThe rest is in Term.';
 
-  function sanitizeQuestionBody(raw) {
-    const text = sanitizePromptMultiline(raw, Infinity);
+  function sanitizeQuestionBody(question) {
+    const text = sanitizePromptMultiline(question.body, Infinity);
     const chars = Array.from(text);
-    if (chars.length <= QUESTION_BODY_MAX) return text;
-    return chars.slice(0, QUESTION_BODY_MAX - QUESTION_BODY_MORE.length).join('').trimEnd() + QUESTION_BODY_MORE;
+    if (chars.length <= QUESTION_BODY_MAX) {
+      return { body: text, bodyCut: question.bodyCut === true || Boolean(question.bodySha) };
+    }
+    const body = chars.slice(0, QUESTION_BODY_MAX - QUESTION_BODY_MORE.length).join('').trimEnd() + QUESTION_BODY_MORE;
+    return { body, bodyCut: true };
   }
 
   function appendRichText(parent, text, sessionId, sessionHost) {
@@ -49,8 +52,9 @@
   }
 
   // The ending of a cut text is not Markdown: a code block that the cut left open would take it in, and Copy code too.
-  function appendQuestionBody(parent, text, sessionId, sessionHost) {
-    const cut = text.endsWith(QUESTION_BODY_MORE);
+  function appendQuestionBody(parent, question, sessionId, sessionHost) {
+    const text = question.body;
+    const cut = question.bodyCut && text.endsWith(QUESTION_BODY_MORE);
     appendRichText(parent, cut ? text.slice(0, -QUESTION_BODY_MORE.length) : text, sessionId, sessionHost);
     if (cut) parent.append(h(document, 'div', 'chat-prompt-more', QUESTION_BODY_MORE));
   }
@@ -96,7 +100,7 @@
         if (!q || typeof q !== 'object' || Array.isArray(q)) return null;
         questions.push({
           header: sanitizePromptText(q.header, 120),
-          body: sanitizeQuestionBody(q.body),
+          ...sanitizeQuestionBody(q),
           choices: normalizeChoices(q.choices, true),
           multiSelect: q.multiSelect === true,
           allowOther: q.allowOther === true,
@@ -110,7 +114,7 @@
       cli,
       title: sanitizePromptText(raw.title, 120),
       command: sanitizePromptText(raw.command, 500),
-      body: keepNewlines ? sanitizeQuestionBody(raw.body) : sanitizePromptText(raw.body, 800),
+      ...(keepNewlines ? sanitizeQuestionBody(raw) : { body: sanitizePromptText(raw.body, 800) }),
       choices,
       multiSelect: raw.multiSelect === true,
       allowOther: raw.allowOther === true,
@@ -394,7 +398,7 @@
       card.append(h(document, 'strong', 'chat-prompt-title', 'Waiting for input in TUI'));
       const bodyEl = h(document, 'div', 'chat-prompt-muted');
       const session = sessionOf(entry.id);
-      if (prompt.body) appendQuestionBody(bodyEl, prompt.body, entry.id, session && session.host);
+      if (prompt.body) appendQuestionBody(bodyEl, prompt, entry.id, session && session.host);
       else bodyEl.textContent = 'This program opened a custom interactive menu.';
       card.append(bodyEl);
       const termBtn = makeTerminalBtn('tbtn btn-pri chat-prompt-term-btn is-full');
@@ -511,7 +515,7 @@
       const sessionHost = session && session.host;
       if (q.body) {
         const bodyEl = h(document, 'div', 'chat-prompt-body');
-        appendQuestionBody(bodyEl, q.body, entry.id, sessionHost);
+        appendQuestionBody(bodyEl, q, entry.id, sessionHost);
         card.append(bodyEl);
       }
 

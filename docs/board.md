@@ -719,7 +719,8 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   number that it starts with. If a card is taller than the space it has, the messages above it give way first, and then
   the card scrolls. It opens at its top and stays where you scrolled it when the page redraws. A question shows up to
   8,000 characters. A longer question, or one that is too large to send with its options, ends with `…` and the line
-  `The rest is in Term.` In the conversation, a
+  `The rest is in Term.` **Copy code** leaves out this notice. If the same words are part of the code, it copies them.
+  In the conversation, a
   Claude question fold uses the heading `Question` and shows the chosen answer under each question once you answer.
   Each button sends a semantic `POST /api/terms/<id>/chat/reply` with the prompt ID and
   revision; the server checks the active pane under its per-pane lock, sends the CLI's key sequence (including choice

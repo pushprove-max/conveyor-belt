@@ -734,6 +734,11 @@ p = normalize_prompt(raw)
 assert p is not None and len(p["questions"]) == 4, p
 assert any(c["description"] for q in p["questions"][1:] for c in q["choices"]), "descriptions should stay at exact 14000"
 PY
+# A long transcript path used to push all four questions out of tmux.
+reset_opts
+make_sized_ask 13991 tu-s1 | jq '.transcript_path = (("/" + ("a" * 99)) * 25)' | run_ts claude PreToolUse
+opt_get @conveyor_agent_prompt | jq -se '(.[0].questions | length) == 4' >/dev/null || fail "long transcript lost the picker"
+[ "$(opt_get @conveyor_agent_transcript | wc -c)" -eq 2501 ] || fail "lost the long transcript"
 for size in 13996 16375; do
   reset_opts
   run_ts claude SessionStart <<<'{"session_id":"p-size"}'

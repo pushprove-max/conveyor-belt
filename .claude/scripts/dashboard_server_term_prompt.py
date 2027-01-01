@@ -66,11 +66,16 @@ def parse_prompt_meta(line):
     }
 
 
-def _question_body(raw):
-    text = _sanitize_agent_text(raw, keep_newlines=True)
-    if len(text) <= TERM_CHAT_QUESTION_MAX_CHARS:
-        return text
-    return text[:TERM_CHAT_QUESTION_MAX_CHARS - len(TERM_CHAT_QUESTION_MORE)].rstrip() + TERM_CHAT_QUESTION_MORE
+def _question_body(question):
+    text = _sanitize_agent_text(question.get('body', ''), keep_newlines=True)
+    if len(text) > TERM_CHAT_QUESTION_MAX_CHARS:
+        text = text[:TERM_CHAT_QUESTION_MAX_CHARS - len(TERM_CHAT_QUESTION_MORE)].rstrip() + TERM_CHAT_QUESTION_MORE
+        return {'body': text, 'bodyCut': True}
+    if 'bodyCut' in question:
+        if question['bodyCut'] is not True or not text.endswith(TERM_CHAT_QUESTION_MORE):
+            return None
+        return {'body': text, 'bodyCut': True}
+    return {'body': text}
 
 
 def prompt_asks(prompt, question):
@@ -110,11 +115,12 @@ def _normalize_questions(raw_questions):
         if type(multi) is not bool or type(allow_other) is not bool:
             return None
         choices = _normalize_choices(q.get('choices', []), keep_newlines=True)
-        if choices is None:
+        body = _question_body(q)
+        if choices is None or body is None:
             return None
         out.append({
             'header': _sanitize_agent_text(q.get('header', ''), max_bytes=120),
-            'body': _question_body(q.get('body', '')),
+            **body,
             'choices': choices,
             'multiSelect': multi,
             'allowOther': allow_other,
@@ -165,7 +171,9 @@ def normalize_prompt(raw):
     title = _sanitize_agent_text(obj.get('title', ''), max_bytes=120)
     command = _sanitize_agent_text(obj.get('command', ''), max_bytes=500)
     raw_body = obj.get('body', '')
-    body = _question_body(raw_body) if keep_newlines else _sanitize_agent_text(raw_body, max_bytes=800)
+    body = _question_body(obj) if keep_newlines else {'body': _sanitize_agent_text(raw_body, max_bytes=800)}
+    if body is None:
+        return None
     if not title:
         title = 'Permission requested' if kind == 'permission' else ('Question' if kind == 'question' else 'Select an option')
     out = {
@@ -175,7 +183,7 @@ def normalize_prompt(raw):
         'cli': cli,
         'title': title,
         'command': command,
-        'body': body,
+        **body,
         'choices': choices,
         'multiSelect': multi,
         'allowOther': allow_other,

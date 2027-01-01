@@ -530,6 +530,12 @@ class TerminalChatTransportTests(unittest.TestCase):
                 r, keys = self._board_answer(jar, question, 'Try', [('claude-ask-1', shown, 'sample')])
                 self.assertEqual((r.status, keys), (200, want), r.text)
 
+        # Stripping a nonbreaking space on line two left the matching picker waiting.
+        question = head.rstrip() + '\n\u00a0' + 'x' * 8001
+        cut = {'body': question[:8000-len(more)] + more, 'bodySha': hashlib.sha256(question.encode()).hexdigest()}
+        r, keys = self._board_answer(jar, question, 'Try', [('claude-ask-1', cut, 'sample')])
+        self.assertEqual((r.status, keys), (200, sent), r.text)
+
     def _board_answer(self, who, question, answer, pickers, more='', on_host=False):
         """The Board's answer to the project sample's decision CARD7 with that question, and the keys it sent: session n
         shows the picker n of pickers, (prompt id, question, the session's project), in the pane %n: a terminal Foreman's
