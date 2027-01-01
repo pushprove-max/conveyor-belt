@@ -161,12 +161,12 @@ test('Commit Patterns hub: switching pills preserves form choices, card edits, a
   assert.equal($(w, '.sh-pane-patterns [data-act="pattern-card-title"]').value, 'Edited pattern card title');
 });
 
-// Bug it catches (#4683): Tests still showed Commit Patterns as a 7th subtab, or legacy ?tab=tests&view=patterns
+// Bug it catches (#4683): Tests still showed Commit Patterns as a subtab, or legacy ?tab=tests&view=patterns
 // failed to redirect to Self-heals › Code Audits › Commit Patterns.
-test('Tests subribbon has 6 pure test tabs and legacy ?tab=tests&view=patterns redirects to Code Audits', () => {
+test('Tests subribbon has 7 pure test tabs and legacy ?tab=tests&view=patterns redirects to Code Audits', () => {
   const wTests = live({ query: '?tab=tests&view=explorer&project=sample' }, makeSnap());
   const tabs = Array.from(wTests.document.querySelectorAll('#subribbon [role="tab"]'), (b) => b.dataset.sub);
-  assert.deepEqual(tabs, ['explorer', 'diffscan', 'map', 'history', 'reset', 'settings']);
+  assert.deepEqual(tabs, ['explorer', 'diffscan', 'map', 'history', 'reset', 'trim', 'settings']);
   assert.equal(tabs.includes('patterns'), false);
 
   const wLegacy = live({ query: '?tab=tests&view=patterns&project=sample' }, makeSnap());

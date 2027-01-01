@@ -421,7 +421,7 @@ bugproofed() { # <card> <worktree> <issue json>
 bugfirst() { # <issue json>
   local p
   jq -e --arg t "$TYPE" 'any(.labels[]?; .name == $t)' <<<"$1" >/dev/null 2>&1 || return 1
-  for p in "$SPEEDUP" "$OPTIMIZE" "$REWRITE" "$SPLIT" "$FIXFAILS" "$WAITFIX" "$HOLLOWFIX" "$DELFILE" "$MAKERUN"; do
+  for p in "$SPEEDUP" "$OPTIMIZE" "$REWRITE" "$SPLIT" "$FIXFAILS" "$WAITFIX" "$HOLLOWFIX" "$DELFILE" "$MAKERUN" "$TRIMFIX" "$TRIMBACK"; do
     ! speedfile "$1" "$p" >/dev/null 2>&1 || return 1
   done
   if teststeponly; then printf '%s' "$BUGFIRSTSTEP"; else printf '%s' "$BUGFIRST"; fi

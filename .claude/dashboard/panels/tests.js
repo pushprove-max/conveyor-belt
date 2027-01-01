@@ -286,7 +286,7 @@
     const at = where === 'set' && S.setEl ? S.setEl : S.el, n = at && at.querySelector('.tests-note');
     if (n) n.textContent = text;
   }
-  const adminActions = new Set(['cpu-save', 'map-build', 'map-update', 'map-stop', 'reset-save', 'reset-review', 'reset-apply', 'suite-stop']);
+  const adminActions = new Set(['cpu-save', 'map-build', 'map-update', 'map-stop', 'reset-save', 'reset-review', 'reset-apply', 'suite-stop', 'trim-find', 'trim-stop', 'trim-save', 'trim-cards', 'trim-back']);
   function button(text, cls, act, label, fn) {
     return window.DASH_APP.testsUI.button(S.ctx, text, cls, act, label, fn, adminActions);
   }
@@ -417,7 +417,7 @@
   const control = (args) => ['control', { action: 'test-settings', args, repo: S.d.repo }];
 
   // ---- the actions ----
-  const ACTS = { optimize: 'Optimize Plan', judge: 'Judge this test', explain: 'Explain the slowdown', run: 'Run this file now', debug: 'Debug a case', 'suite-plan': 'Suite speed plan', 'pattern-scan': 'Commit pattern scan' };
+  const ACTS = { optimize: 'Optimize Plan', judge: 'Judge this test', explain: 'Explain the slowdown', run: 'Run this file now', debug: 'Debug a case', 'suite-plan': 'Suite speed plan', 'pattern-scan': 'Commit pattern scan', trim: 'Trim Tests scan' };
   const FILES_MAX = 20;  // Files per request, as in dashboard_server_control.py's TEST_FILES_MAX.
   const RUNNER_WHY = 'It runs other test files, and each of them is timed on its own.';
   const ENDED = { done: 'Done', stopped: 'Stopped', failed: 'Failed', 'timed out': 'Timed out' };
@@ -905,7 +905,7 @@
     actions, mmss, limitOf, used, seatOf, tmodel, hollowOf, proxyOf, proxySaid, hollowSaid, verdictOf, causesOf,
     causeSaid, failsOf, caughtOf, partsOf, fixable, kindSaid, casesSaid, plural, failKinds, wholeCost, wallWhy,
     runBy, asking, field, stepButtons, judged, rowActions, anyIssueUrl, near, draw, cancelSearch, flushSearch, scheduleSearch };
-  ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-reset', 'tests-sort', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
+  ['tests-mutation', 'tests-actions', 'tests-debug', 'tests-suite', 'tests-reset', 'tests-trim', 'tests-sort', 'tests-rows'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { mutDone, mutAsk, progress, mutNow, send, CAME, merge, start, verdictChip, live, box, rowAction, planBox,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
     noIssue, askIssue, redraft, optsOf, fromAddress, drawSet, drawTests, debugBtn, debugBox } = shared;

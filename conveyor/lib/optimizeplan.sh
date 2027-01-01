@@ -63,8 +63,8 @@ opfresh() { # <plan record json> <commit>
   done < <(jq -rj '.blobs | to_entries[] | "\(.key)\u0000\(.value)\u0000"' <<<"$rec")
 }
 
-# Prints "<id> <state>" for a queued or live-running Optimize action targeting <file>.
-opactive() { # <file>
+# Prints "<id> <state>" for a queued or live-running Optimize action (or one of the kind <action>) targeting <file>.
+opactive() { # <file> [<action>]
   local id st pid
   while IFS=$'\t' read -r id st pid; do
     [ -n "$id" ] || continue
@@ -72,7 +72,7 @@ opactive() { # <file>
       printf '%s %s\n' "$id" "$st"
       return 0
     fi
-  done < <(tarecords | jq -r --arg f "$1" 'map(select(.action == "optimize" and .file == $f and (.state == "queued" or .state == "running"))) | sort_by(.asked) | .[] | [.id, .state, ((.pid | numbers | tostring) // "-")] | @tsv')
+  done < <(tarecords | jq -r --arg f "$1" --arg a "${2:-optimize}" 'map(select(.action == $a and .file == $f and (.state == "queued" or .state == "running"))) | sort_by(.asked) | .[] | [.id, .state, ((.pid | numbers | tostring) // "-")] | @tsv')
   return 1
 }
 

@@ -22,7 +22,7 @@ cardproof() { # [<retry mode>]
     sk=$STEADYREVIEW; steadyproof "$c" "$wt" "$sf" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "$m: $(<"$wt.unfixed")"; return 1; }
     ! cardhung "$c" "$n" "$wt" "$m" || return 1
   elif { pk=$WAITFIX sk=$WAITREVIEW; sf=$(speedfile "$issue" "$pk"); } || { pk=$HOLLOWFIX sk=$HOLLOWREVIEW; sf=$(speedfile "$issue" "$pk"); } \
-    || { pk=$DELFILE sk=$DELREVIEW; sf=$(speedfile "$issue" "$pk"); } || { pk=$ALONEFIX sk=$ALONEREVIEW; sf=$(alonefile "$issue"); } || { pk='' sk=''; false; }; then
+    || { pk=$DELFILE sk=$DELREVIEW; sf=$(speedfile "$issue" "$pk"); } || { sk=$TRIMREVIEW; pk=$TRIMFIX; sf=$(speedfile "$issue" "$pk"); } || { pk=$TRIMBACK; sf=$(speedfile "$issue" "$pk"); } || { pk=$ALONEFIX sk=$ALONEREVIEW; sf=$(alonefile "$issue"); } || { pk='' sk=''; false; }; then
     fixproof "$c" "$wt" "$issue" "$sf" "$pk" || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "$m: $(<"$wt.unfixed")"; return 1; }
     ! cardhung "$c" "$n" "$wt" "$m" || return 1
     pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "$m" || return 1

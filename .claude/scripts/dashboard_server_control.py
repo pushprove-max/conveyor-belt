@@ -445,8 +445,8 @@ def _filing_ok(a, v):
         return True
     if a == 'preset':  # the Rules tab's presets (conveyor.sh preset; the host checks each value again)
         return preset_ok(v)
-    if a in ('part', 'spine', 'tests-reset') or a.startswith(('suite-plan', 'pattern-scan', 'release-scan-')) or _patterns.is_audit_action(a) or _patterns.is_control_audits(a):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part), pattern scan, Diff Scan and code audit actions (pattern_scan_ok(), the patterns part) and the Rules tab's Card Spine (spine_ok(), the spine part)
-        ok_map = {'part': _base.part_ok, 'spine': _spine.spine_ok, 'tests-reset': _testsreset.tests_reset_ok}
+    if a in ('part', 'spine', 'tests-reset', 'tests-trim') or a.startswith(('suite-plan', 'pattern-scan', 'release-scan-')) or _patterns.is_audit_action(a) or _patterns.is_control_audits(a):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part), pattern scan, Diff Scan and code audit actions (pattern_scan_ok(), the patterns part) and the Rules tab's Card Spine (spine_ok(), the spine part)
+        ok_map = {'part': _base.part_ok, 'spine': _spine.spine_ok, 'tests-reset': _testsreset.tests_reset_ok, 'tests-trim': _teststrim.tests_trim_ok}
         return ok_map[a](v) if a in ok_map else (_base.suite_plan_ok if a.startswith('suite-plan') else _patterns.pattern_scan_ok)(a, v)
 
 
@@ -712,8 +712,8 @@ done'''
                 f'cd {q(record or main)} || exit 1; w=$({conv} shut {q(args[0])} 2>&1); r=$?; case $r:$w in 0:*) printf "%s\\n" "$w"; s=", after its card was shut" ;; 4:*"has no card; nothing changed"|4:*"has a card that landed, or that closed it as already fixed; nothing changed"|4:*"has a card that was shut already"*) s="" ;; *) printf "%s\\n" "$w" >&2; exit 1 ;; esac; {conv} gh-write issue close {q(args[0])} --comment {q("Closed from the Board by the owner.")} >/dev/null && echo "conveyor: issue #{args[0]} closed on GitHub$s"')
     if action == 'close':
         return _close_script(args, conv, record or main)
-    if action in ('preset', 'part', 'spine', 'tests-reset', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file') or _patterns.is_audit_action(action) or _patterns.is_control_audits(action):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and code audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, imported from those modules; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
-        script_map = {'preset': _base.preset_script, 'part': _base.part_script, 'spine': _spine.spine_script, 'tests-reset': _testsreset.tests_reset_script}
+    if action in ('preset', 'part', 'spine', 'tests-reset', 'tests-trim', 'suite-plan', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan', 'pattern-scan-file', 'pattern-scan-dismiss', 'release-scan-dismiss', 'release-scan-keep', 'release-scan-file') or _patterns.is_audit_action(action) or _patterns.is_control_audits(action):  # preset_script(), part_script() or suite_plan_script(), the base part's, pattern_scan_script(), the patterns part's (Diff Scan and code audit too), spine_script(), the spine part's, or tests_reset_script(), the tests reset part's, imported from those modules; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
+        script_map = {'preset': _base.preset_script, 'part': _base.part_script, 'spine': _spine.spine_script, 'tests-reset': _testsreset.tests_reset_script, 'tests-trim': _teststrim.tests_trim_script}
         return script_map[action](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and _auth.is_admin(user)) else '') + conv) if action in script_map else (_base.suite_plan_script if action.startswith('suite-plan') else _patterns.pattern_scan_script)(action, args, conv, record or main, main)
     script = _run_script(action, args, conv, user, main, record)
     if script is not None:
@@ -976,6 +976,7 @@ import dashboard_server_auth as _auth
 import dashboard_server_patterns as _patterns
 import dashboard_server_spine as _spine
 import dashboard_server_testsreset as _testsreset
+import dashboard_server_teststrim as _teststrim
 from dashboard_server_notes import (  # noqa: F401
     NOTE_CARDS,
     NOTE_CAUSE,

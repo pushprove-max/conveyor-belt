@@ -27,6 +27,7 @@
 # `conveyor.sh testaction run <test file>` is no session: it runs the file alone, now, on a test slot (tafile()).
 . "${BASH_SOURCE[0]%/*}/splithelpers.sh" || return 1 # splithelpers.sh: testpick() reads the slices a recovered filing handed on (GROWTO), as lib/slices.sh does not load with every command
 . "${BASH_SOURCE[0]%/*}/tasess.sh" || return 1 # tasess() and taspend()
+. "${BASH_SOURCE[0]%/*}/trimtests.sh" || return 1 # the kind trim: `conveyor.sh tests trim scan` asks for it, one action a test file
 # shellcheck disable=SC2034 # used in lib/mutate.sh and lib/testfiles.sh
 MUTS=$TESTACTS/mutations # the mutation checks' records (lib/mutate.sh)
 TAVERDICTS='keep|speed up|split|merge|delete|stabilise|indirect'
@@ -130,17 +131,21 @@ tahold() { # <issue number> <why>
   if ! locked control hold "$1" > /dev/null 2>&1; then echo "conveyor: #$1 is filed, but could not be held ($2): hold it (conveyor.sh control hold $1) unless the owner has said yes to it, and take the $BUILT label off it, which the belt skips" >&2
   elif gh_write issue edit "$1" --remove-label "$BUILT" > /dev/null 2>&1; then echo "conveyor: #$1 is held, as $2: release it (conveyor.sh control release $1) once the owner says yes" >&2
   else echo "conveyor: #$1 is held, as $2, but the $BUILT label could not be taken off it: take it off before you release it (conveyor.sh control release $1), as the belt skips an issue with it" >&2; fi; }
+# TESTFILED is the issue's number, or the id of the card with no GitHub issue; '' when none was made. FILEAT, when set,
+# is the commit whose <test file> the issue is about: one that the branch no longer has (trimback(), lib/trimtests.sh).
 testissue() { # <test file> <title> <body>
   local out n why='' c fm='' rc a
+  TESTFILED=''
   [ $# = 3 ] && [[ -n ${2//[[:space:]]/} && $2 != *$'\n'* && -n ${3//[[:space:]]/} ]] || { echo "usage: conveyor.sh testissue <test file> <title> <body>" >&2; return 2; }
-  [[ -n $1 && $1 != /* && /$1/ != */../* && /$1/ != */./* && $1 != *$'\n'* ]] && [ "$(git -C "$MAIN" cat-file -t "refs/heads/$BRANCH:$1" 2>/dev/null)" = blob ] \
-    || { echo "conveyor: $1 is not a file of $BRANCH; nothing filed" >&2; return 2; }
+  [[ -n $1 && $1 != /* && /$1/ != */../* && /$1/ != */./* && $1 != *$'\n'* ]] && [ "$(git -C "$MAIN" cat-file -t "${FILEAT:-refs/heads/$BRANCH}:$1" 2>/dev/null)" = blob ] \
+    || { echo "conveyor: $1 is not a file of ${FILEAT:-$BRANCH}; nothing filed" >&2; return 2; }
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; nothing filed" >&2; return 1; }
   c=$(ctl 2>/dev/null) || c=''; taheld "$c"; a=$(filearea "" "$1") || a='' # the area label of its test file (lib/areas.sh)
   if [ "$(jq -r '.rules.testissues' <<<"$c" 2>/dev/null)" = false ]; then testcard "$@" "${fm:+foreman}"; return; fi
   # An issue to be held is made with the built label, which the pick skips, until the hold is in the control record.
   out=$(gh_write issue create --title "${2:0:200}" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} ${why:+--label "$BUILT"} --body "$3" 2>&1); rc=$?; n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
   [ -n "$n" ] || { ghunfiled "the issue about $1" "$rc" "$out"; return 1; }
+  TESTFILED=$n
   grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1 # at once, as cardnew() prints it
   jq -cn --arg t "$(clock)" --arg f "$1" --argjson n "$n" '{time: $t, event: "filed", file: $f, issue: $n}' >> "$TAFILED" \
     || echo "conveyor: #$n is filed, but its record could not be written: the row of $1 does not show it" >&2
@@ -170,6 +175,8 @@ TAREDFIX="$TAREDTITLE"' def redtest($files): .foreman == true and redtitle and (
 testcard() { # <test file> <title> <body> [held [<why it is held>] | foreman]
   local id
   id=$(tcadd "$1" "$2" "$3" "${4:-}") || return 1
+  # shellcheck disable=SC2034 # read by trimfile() (lib/trimtests.sh)
+  TESTFILED=$id
   [ "${4:-}" != held ] && [ "${4:-}" != foreman ] || echo "conveyor: card $id is held, ${5:-as it was asked for a Foreman session}: release it (conveyor.sh control release $id) once the owner says yes" >&2
   echo "Card queued with no GitHub issue: ${2:0:200}"
 }
@@ -478,20 +485,23 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
     || { echo "conveyor: $f is not a file of $BRANCH; no session started" >&2; return 2; }
   taenqueue "$how" "$f" "$sha"
 }
-# Record the caller's resolved seat and revision before asking the shared queue.
+# Record the caller's resolved seat and revision before asking the shared queue. A trim takes trimblob (the file's git
+# blob id, '' for none) and trimbatch (the id of its press) from trimscan(); a file with a valid result starts nothing.
 taenqueue() { # <action> <file> <sha> [challenger seat] [bulk]
   local how=$1 f=$2 sha=$3 id rec bulk=${5:-false} lock='' dup=''
   TAENQ_NEW=0
   id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n') || return
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
-  if [ "$how" = optimize ]; then
+  if [[ $how = @(optimize|trim) ]]; then
     { exec {lock}>>"$TESTACTS/queue.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the test actions' queue could not be locked; nothing started" >&2; return 1; }
-    if dup=$(opactive "$f"); then exec {lock}>&-; echo "conveyor: skipped $f. Optimize action ${dup%% *} is already ${dup#* }" >&2; echo "${dup%% *}"; return 0; fi
+    if dup=$(opactive "$f" "$how"); then exec {lock}>&-; echo "conveyor: skipped $f. ${how^} action ${dup%% *} is already ${dup#* }" >&2; echo "${dup%% *}"; return 0; fi
+    if [ "$how" = trim ] && [ -n "$trimblob" ] && trimkept "$f" "$trimblob"; then exec {lock}>&-; return 0; fi
   fi
   rec=$(jq -cn --arg id "$id" --arg a "$how" --arg f "$f" --arg p "$REPO" --arg t "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson l "$TESTACTION_TIMEOUT" \
-    --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg z "${zone:-}" --arg hr "${hours:-}" --argjson challenger "${4:-null}" --argjson bulk "$bulk" '{id: $id, action: $a, file: $f, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, limit: $l, verdict: null}
+    --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg z "${zone:-}" --arg hr "${hours:-}" --argjson challenger "${4:-null}" --argjson bulk "$bulk" --arg blob "${trimblob:-}" --arg batch "${trimbatch:-}" '{id: $id, action: $a, file: $f, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, limit: $l, verdict: null}
       + if $a == "optimize" then {sha:$h, challenger:$challenger} + (if $bulk then {bulk:true} else {} end)
-        elif $a == "explain" then {zone: (if $z == "" then null else $z end), hours: $hr} else {} end') &&
+        elif $a == "trim" then {blob: (if $blob == "" then null else $blob end), batch: $batch}
+        elif $a == "explain" then {zone:(if $z == "" then null else $z end), hours: $hr} else {} end') &&
     taput "$TESTACTS/$id.json" "$rec" \
     || { [ -z "$lock" ] || exec {lock}>&-; echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
   [ -z "$lock" ] || exec {lock}>&-
@@ -505,6 +515,7 @@ taenqueue() { # <action> <file> <sha> [challenger seat] [bulk]
 # never start one action twice or more than TAMAX at once. An action counts as running while its record says so and
 # its runner is there. The ask prints the id once the action has started or is queued; one that could not start is
 # failed, saying why (exit 1); one whose runner wrote <id>.txt (tarun(), tarunfile()) started, even if it failed at once.
+# One optimize, and TAMAX - 1 trims, run at once at most: a scan of many files leaves a place for the other actions.
 TAMAX=3
 taask() { # <id>
   local r
@@ -514,17 +525,20 @@ taask() { # <id>
   echo "$1"
 }
 taqueue() {
-  local a n p id fs busy kind
+  local a n p id fs busy trims kind
   { exec {TALOCK}>>"$TESTACTS/queue.lock"; } 2>/dev/null && flock "$TALOCK" || { echo "conveyor: the test actions' queue could not be locked; nothing started" >&2; return 1; }
   while fs=("$TESTACTS"/*.json) && [ -e "${fs[0]}" ] && a=$(jq -cs 'map(objects)' "${fs[@]}" 2>/dev/null); do
-    n=0 busy=false
+    n=0 busy=false trims=0
     while read -r p kind; do
       kill -0 "$p" 2>/dev/null || continue
       n=$((n + 1))
       [ "$kind" != optimize ] || busy=true
+      [ "$kind" != trim ] || trims=$((trims + 1))
     done < <(jq -r '.[] | select(.state == "running") | [(.pid | numbers), .action] | select(length == 2) | @tsv' <<<"$a")
-    id=$(jq -r --argjson busy "$busy" '[.[] | select(.state == "queued" and ($busy and .action == "optimize" | not))] | sort_by(.asked) | first | .id // empty' <<<"$a")
-    [ "$n" -lt "$TAMAX" ] && [ -n "$id" ] && tastart "$id" || break
+    id=$(jq -r --argjson busy "$busy" --argjson full "$([ "$trims" -lt $((TAMAX - 1)) ] && echo false || echo true)" '[.[] | select(.state == "queued" and ($busy and .action == "optimize" | not) and ($full and .action == "trim" | not))] | sort_by(.asked) | first | .id // empty' <<<"$a")
+    [ "$n" -lt "$TAMAX" ] && [ -n "$id" ] || break
+    # One that could not start is failed, and the next one starts. One whose record still says queued would be asked again.
+    tastart "$id" || [ "$(jq -r .state "$TESTACTS/$id.json" 2>/dev/null)" = failed ] || break
   done
   exec {TALOCK}>&-
 }
@@ -543,7 +557,7 @@ tastart() { # <id>
     ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; tarunfile "$r" "$wt" ) >> "$f.err" 2>&1 < /dev/null 8>&- {TALOCK}>&- &
   elif ! tagh; then tafail "$1" "the test actions' gh could not be made"; return
   elif [ "$how" = debug ]; then tadebugstart "$1" "$r" "$wt" # lib/testdebug.sh
-  elif [[ $how != @(suite-plan|pattern-scan|judge|explain|optimize) ]]; then
+  elif [[ $how != @(suite-plan|pattern-scan|judge|explain|optimize|trim) ]]; then
     ca_spec "$how" || { tafail "$1" "unknown test action $how"; return; }
     # ca_run writes its PID before scanning so taqueue can release TALOCK.
     ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; ca_run "$r" "$wt" ) >> "$f.err" 2>&1 < /dev/null 8>&- {TALOCK}>&- &
@@ -558,6 +572,7 @@ tastart() { # <id>
       || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the session reads could not be made: ${out:0:300}"; return; }
     # A suite plan's facts are of that copy, the files its session reads (spfacts(), lib/suiteplan.sh: its r and p).
     [ "$how" != suite-plan ] || spfacts "$1" "$wt" || { tadrop "$wt"; return; }
+    [ "$how" != trim ] || trimasks "$1" "$wt" "$t" || { tadrop "$wt"; return; } # its p (lib/trimtests.sh)
     if [ "$how" = judge ]; then p=$TAJUDGE; elif [ "$how" = explain ]; then p=$TAEXPLAIN; fi
     [[ $how = @(suite-plan|pattern-scan|optimize) ]] || p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
       + (if .newest == null then "none recorded" else "\(.newest.run), \(.newest.time): \(.newest.result). When you say how its newest run ended, say it of this run and name it" end)
@@ -771,6 +786,9 @@ tarun() { # <the record> <worktree> <prompt>
     psend "$f.txt" "$r" "$state" > "$f.hv"; k=$?; hv=$(cat "$f.hv"); rm -f "$f.hv"; [ "$k" != 3 ] || state=stopped; [[ $k = [03] ]] || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; } # psend(): lib/patternscan.sh, which keeps a done one's patterns; run in this shell, so it sees a stop that came while it read the text (3)
   elif ca_spec "$how"; then
     ca_end "$f.txt" "$r" "$state" > "$f.hv"; k=$?; hv=$(cat "$f.hv"); rm -f "$f.hv"; [ "$k" != 3 ] || state=stopped; [[ $k = [03] ]] || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; } # ca_end(): lib/codeaudit.sh
+  elif [ "$how" = trim ]; then # an answer that does not give each case one verdict fails the action and gives none (pylib/trimtests.py result())
+    [ "$state" != done ] || hv=$(trimpy result "$f.txt" "$f.names" 2>&1) || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; }
+    rm -f "$f.names"
   elif [ "$how" = judge ]; then
     hv=$(tajudged "$f.txt" "$wt" "$(jq -r .file <<<"$r")") || hv='{"verdict": "no verdict"}'
   elif [ "$how" = debug ] && ! k=$(tadebugkeep "$wt" "$f" "$(jq -r .commit <<<"$r")"); then state=failed why=${k:-null} keep=1; fi # its fix in the worktree alone
@@ -924,11 +942,12 @@ tadead() { # <records json>
 # of a file's newest TADEBUGKEPT (the Debug run box shows a round whole), and each one queued or running (the Board's
 # "Queued, N ahead" counts every queued one); the others stay on disk. Each listed one has
 # text, the last TATEXT_MAX characters of its <id>.txt now (null if none), and textCut, whether that left some out:
-# the Board shows the text as it comes, and has it for View and Copy after the end and after a reload.
+# the Board shows the text as it comes, and has it for View and Copy after the end and after a reload. An ended trim is
+# left out: a scan of many files would take the places of the others, and the snapshot's tests.trim has its result.
 TATEXT_SHOWN=20 TATEXT_MAX=16000 TADEBUGKEPT=5
 testacts() {
   local a d id t tx=()
-  a=$(tarecords '' 'sort_by(.start) | reverse')
+  a=$(tarecords '' 'map(select(.action != "trim" or .state == "queued" or .state == "running")) | sort_by(.start) | reverse')
   [ "$a" != '[]' ] || { echo '[]'; return; }
   d=$(tadead "$a")
   a=$(jq -c --argjson n "$TATEXT_SHOWN" --argjson k "$TADEBUGKEPT" --argjson d "$d" 'map(if .state == "running" and (.pid | IN($d[])) then .state = "failed" | .reason = "its session ended with no record of how: the engine running it was ended" else . end)

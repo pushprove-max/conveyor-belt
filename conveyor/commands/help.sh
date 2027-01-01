@@ -59,7 +59,7 @@ help_load_descs() { # populates HELP_DESC with concise one-line descriptions
     [prices]='Set or clear per-model token prices'
     [pitfalls]='Show recorded pitfalls for this project'
     [tuning]='Print tuning recommendations as JSON'
-    [tests]='Record, run, manage the Card Spine, or reset tests'
+    [tests]='Record, run, trim or reset tests, or manage the Card Spine'
     [testaction]='Judge, explain, run, plan, or audit test files and code (with --fallback)'
     [testissue]='File an issue for a test file'
     [test-settings]='Read or change per-file test settings'

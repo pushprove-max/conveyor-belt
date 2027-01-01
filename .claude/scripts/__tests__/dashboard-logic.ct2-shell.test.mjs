@@ -386,7 +386,7 @@ test('SUBS.selfheals: six views, legacy ?list=docs and ?view=<scanner> routing, 
     assert.equal(CT.addressOf(`https://dash.test/index.html?tab=selfheals&view=${key}&project=sample`, 'selfheals', 'audits'),
       `https://dash.test/index.html?tab=selfheals&view=audits&project=sample&audit=${key}`);
   }
-  assert.deepEqual(plain(CT.subsOf('tests')).map(([k]) => k), ['explorer', 'diffscan', 'map', 'history', 'reset', 'settings']);
+  assert.deepEqual(plain(CT.subsOf('tests')).map(([k]) => k), ['explorer', 'diffscan', 'map', 'history', 'reset', 'trim', 'settings']);
   assert.deepEqual(plain(CT.route('tests', 'patterns', '', { ids: ['tests'] })), { dest: 'selfheals', sub: 'audits', audit: 'patterns' });
   assert.equal(CT.destAddress('https://dash.test/index.html?tab=tests&view=patterns&project=sample'),
     'https://dash.test/index.html?tab=selfheals&view=audits&project=sample&audit=patterns');

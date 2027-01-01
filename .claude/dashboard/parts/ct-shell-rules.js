@@ -30,6 +30,7 @@
       ['forecast', 'Queue Forecast', ['rules-produce']]],
     tests: [['explorer', 'File Explorer', ['tests']], ['diffscan', 'Diff Scan', ['release-diffscan']],
       ['map', 'Test Map & Suite Speed', ['tests']], ['history', 'Edits, Removed & Actions', ['tests']], ['reset', 'Suite Reset', ['tests']],
+      ['trim', 'Trim Tests', ['tests']],
       ['settings', 'Test Settings & Auto-file', ['tests-settings']]],
     selfheals: [['areas', 'Overview & Areas', ['selfheals']], ['entries', 'Entries', ['selfheals']], ['docs', 'Docs', ['selfheals']],
       ['audits', 'Code Audits', ['selfheals']],
@@ -194,9 +195,10 @@
   // The parts of the Tests panel that each of the Tests views showing it draws (parts/tests-rows.js reads the view
   // from the page's root): table (the figures, the table and the bar of the files selected), patterns (Commit
   // patterns), map (the Test map and Suite speed), history (Test edits by cards, Removed by Optimize, Deleted from main
-  // and Recent actions) and reset (Suite reset, parts/tests-reset.js: drawn on its own view alone, never where each part shows).
+  // and Recent actions), reset (Suite reset, parts/tests-reset.js) and trim (Trim Tests, parts/tests-trim.js): these two are drawn
+  // on their own view alone, never where each part shows.
   // null: each part (index.html, or a view that does not show the panel).
-  const TESTS_PARTS = { explorer: ['table'], map: ['map'], history: ['history'], reset: ['reset'] };
+  const TESTS_PARTS = { explorer: ['table'], map: ['map'], history: ['history'], reset: ['reset'], trim: ['trim'] };
   const testsParts = (dest, sub) => (dest === 'tests' && Object.hasOwn(TESTS_PARTS, sub) ? TESTS_PARTS[sub] : null);
   // Where a jump to panel id (of tab, whose panels are ids) lands: view, the view the jump asks for (Needs you's View in
   // Lanes asks Rules › Lanes), when a destination of tab has it and it shows the panel; else the first view that shows

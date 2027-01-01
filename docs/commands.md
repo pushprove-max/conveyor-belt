@@ -764,6 +764,16 @@ Tests:
   - `remove` holds a file that `test.cardSpine`, `test.spineHelpers`, `pipelineFiles` or `test.control` names.
   - there is no replay file, the plan changed after the replay, or main added, deleted or changed a file other than
     the plan file after the replay: "run tests reset replay first, or give --no-replay". With the replay file, the command first prints the number of past bugs that the plan misses.
+- `tests trim scan <test file>...` asks the Tests seat which cases of these test files nobody needs, one call for each
+  file. Each case gets **keep**, **direct** (write it again as a short check) or **remove**, with a reason. A file that
+  did not change since its last scan keeps its result and makes no call. `tests trim stop` ends the scan that runs.
+- `tests trim save <choices json>` keeps your choices for later. `tests trim cards <choices json>` makes one card for
+  each group in the choices. The choices are
+  `{"groups": [{"name": "<words>", "files": [{"file": "<test file>", "id": "<scan id>", "sec": <seconds or null>, "picks": {"<case>": "keep | direct | remove"}}]}]}`.
+  `picks` names only the cases where your choice is not the scan's. The command refuses a result whose test file changed
+  after the scan, and a case that the result does not hold.
+- `tests trim back <card entry id> <test file> <case>` makes a card that restores a case that a trim card removed.
+  The Board's **Trim Tests** view has the same steps ([Trim tests](board.md#trim-tests)).
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
@@ -1057,7 +1067,8 @@ Tests:
   For Board pictures, `shots` turns on reduced motion so panels appear at full contrast as soon as they open. For a page that runs
   scripts, `--data` gives the page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. For Tests, include `panels.tests.data.tests` with its `files` list.
-  Suite Reset also needs the report in `panels.tests.data.tests.reset`. For Self-heals, include the
+  Suite Reset also needs the report in `panels.tests.data.tests.reset`.
+  Trim Tests reads its results and cards from `panels.tests.data.tests.trim`. For Self-heals, include the
   list of projects and their rows in `panels.declined.data.heals`.
   You can also give either command the installed Board's `data.js` with `--data`. Both commands
   read the Tests and Self-heals rows it refers to from the projects on that host.

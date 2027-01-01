@@ -669,6 +669,7 @@ steadyproof() { # <card> <worktree> <test file> [<the most clock seconds a run m
 # run": runproof(), and ranproof() after its test step) and Delete it (DELFILE, deleteproof()).
 # shellcheck disable=SC2034 # used in lib/card.sh
 HOLLOWFIX='Fix the hollow cases of the test file ' MAKERUN='Make the test file ' DELFILE='Delete the test file '
+TRIMFIX='Trim the test cases of ' TRIMBACK='Put back the test case of ' # the cards of Trim Tests (lib/trimtests.sh), on one or more test files
 # The check of a Fix hollow cases card: each case the issue names on its HOLLOW lines (as the Board's Fix hollow cases
 # writes them, tatagged() of lib/testaction.sh) now asserts the behavior it names, or is deleted. A case is deleted
 # when the change removes the file, or its name is no longer in the file. Each deleted case needs a line of the
@@ -922,7 +923,7 @@ deleteproof() { # <card> <worktree> <issue json> <test file>
   optproof "$@"
 }
 # The check of a Fix the waiting, Fix hollow cases, Delete it or Make it run alone card (<kind>: WAITFIX, HOLLOWFIX,
-# DELFILE or ALONEFIX): card()
+# DELFILE or ALONEFIX), or a Trim Tests or Put back one (TRIMFIX, TRIMBACK: trimproof(), lib/trimtests.sh): card()
 # runs it after the build, and again before each later review when a fix or rebase session changed the card, so the
 # proof the review reads is of the change that lands. Fails when the check does not hold.
 fixproof() { # <card> <worktree> <issue json> <test file> <kind>
@@ -930,6 +931,7 @@ fixproof() { # <card> <worktree> <issue json> <test file> <kind>
     "$WAITFIX") steadyproof "$1" "$2" "$4" "$WAITRATIO" ;;
     "$HOLLOWFIX") hollowproof "$1" "$2" "$3" "$4" ;;
     "$ALONEFIX") aloneproof "$1" "$2" "$4" ;;
+    "$TRIMFIX" | "$TRIMBACK") trimproof "$1" "$2" "$3" ;;
     *) deleteproof "$1" "$2" "$3" "$4" ;;
   esac
 }

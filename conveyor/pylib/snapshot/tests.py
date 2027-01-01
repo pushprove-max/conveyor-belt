@@ -11,7 +11,7 @@ import math
 import os
 
 from ..views import PrintedRow, enc
-from . import procs, testkeys, testsreset
+from . import procs, testkeys, testsreset, teststrim
 from .acts import Bad, values
 from .facts import PackError, readtext
 from .jqv import (
@@ -496,7 +496,8 @@ def parts(f, ks, ctl, since, defs, refs, records):
     """(tests, testMap, the test actions' records) of the state folder now: tests and testMap kept in
     <state>/snapparts under their keys ks (testkeys.keys(), read before this reads any input), else computed and
     kept. The build's pause point tests (procs.snaphook()) is just after the tests part read its inputs, before it is
-    kept. tests.reset (testsreset.py) is read on each build, after the kept part: it is in no key."""
+    kept. tests.reset (testsreset.py) and tests.trim (teststrim.py) are read on each build, after the kept part: they
+    are in no key."""
     previous = {}
 
     def made():
@@ -522,6 +523,9 @@ def parts(f, ks, ctl, since, defs, refs, records):
     r = None if t is None else testsreset.reset(f)
     if r is not None:
         t["reset"] = r
+    r = None if t is None else teststrim.trim(f, records.valid, testtracked(f))
+    if r is not None:
+        t["trim"] = r
     actions = testacts(f.st, records.actions)
     if f.o.get("panel") != "tests":
         exportactions(f.st, actions)

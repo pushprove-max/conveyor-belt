@@ -153,7 +153,8 @@ def live(f, k, c, day):
     except PackError:
         t, tm, key, defs, refs = None, None, None, {}, {}
     extra = stats([*files(acts, "mutations/*"), *files(acts, "*.txt"), *files(f.st, "testrules.*"),
-                   *files(f.st, "suite*.json"), *files(f.st, "testsreset.json"), *files(f.st, "slow.json"),
+                   *files(f.st, "suite*.json"), *files(f.st, "testsreset.json"), *files(f.st, "teststrim*.json"),
+                   *files(f.st, "trimcards.jsonl"), *files(f.st, "slow.json"),
                    *files(f.st, "survey.json"), *files(acts, "patterns/*")])
     return {"testSummary": {**t, "debug": rounds, "running": active, "survey": suite.surveystate(f)} if t else None,
             "testMap": tm, "selfheals": sh,

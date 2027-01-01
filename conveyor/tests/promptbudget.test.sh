@@ -238,7 +238,7 @@ t_promptcond() {
       capbuild false "$ex" "$dir/${kind#*:}"
     done
     ! bugfirst "" >/dev/null || exit 21
-    for p in "$SPEEDUP" "$OPTIMIZE" "$REWRITE" "$SPLIT" "$FIXFAILS" "$WAITFIX" "$HOLLOWFIX" "$DELFILE" "$MAKERUN"; do
+    for p in "$SPEEDUP" "$OPTIMIZE" "$REWRITE" "$SPLIT" "$FIXFAILS" "$WAITFIX" "$HOLLOWFIX" "$DELFILE" "$MAKERUN" "$TRIMFIX" "$TRIMBACK"; do
       ex=$(jq -cn --arg t "$TYPE" --arg s "${p}a.test.sh" "{number:7,title:\$s,body:\"\",labels:[{name:\$t}]}")
       ! bugfirst "$ex" >/dev/null || exit 22
     done'

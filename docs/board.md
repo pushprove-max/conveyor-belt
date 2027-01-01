@@ -1438,7 +1438,7 @@ Keys on the page:
 - `1` to `9` open Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, System and Benchmarks.
 - `n` shows or hides the Needs you dock.
 - On **Tests**, `/` goes to the search field of the open view (**File Explorer**, **Diff Scan**, **Edits, Removed &
-  Actions** or **Suite Reset**).
+  Actions**, **Suite Reset** or **Trim Tests**).
   On Self-heals, `/` puts the cursor in the search field of the open view when it has one.
   In **Entries**, press `j` for the next row or `k` for the previous row. These keys leave you in a field while you type.
   Elsewhere, `/` goes to the Queue filter.
@@ -1866,7 +1866,7 @@ panel, with no tab bar of the panel's own. AI CLIs, Performance and Machine Tuni
 no reading. **Open Machine tuning** on Performance opens the **Machine Tuning** view. Each view of Tests shows its
 own part of the Tests panel: **File Explorer** shows the figures and the table of active tracked test files, **Test Map & Suite Speed** the Test map and the Suite speed box, and the
 view of the edits shows Test edits by cards, Removed by Optimize, Historical Deleted and Recent actions. **Suite Reset** shows the
-[Suite reset](#suite-reset) view alone. The **Diff Scan** view shows the
+[Suite reset](#suite-reset) view alone, and **Trim Tests** shows the [Trim tests](#trim-tests) view alone. The **Diff Scan** view shows the
 [Diff Scan](#diff-scan) panel, and **Test Settings & Auto-file** shows the Test settings panel. The address keeps the destination and its view, so a reload or a link opens the same view.
 
 On the right of the strip:
@@ -5236,13 +5236,14 @@ When `test.command` in `.conveyor/project.json` is empty, the Tests tab shows **
 Conveyor records the Test step as skipped and gives the reason. It skips the push checks at landing and
 the release suite. Git still runs the project's pre-push hook at the push.
 
-The Tests tab splits into six views in its ribbon:
+The Tests tab splits into seven views in its ribbon:
 
 - **File Explorer**: the figures and the table of active tracked test files.
 - **Diff Scan**: the [Diff Scan](#diff-scan) panel.
 - **Test Map & Suite Speed**: the Test map with the Suite speed box beside it.
 - The view of the edits: Test edits by cards, Removed by Optimize, Historical Deleted, and Recent actions.
 - **Suite Reset**: the [Suite reset](#suite-reset) view.
+- **Trim Tests**: the [Trim tests](#trim-tests) view.
 - **Test Settings & Auto-file**: the Test settings panel.
 
 **Test Map & Suite Speed** shows map coverage, wall time and CPU time for the last whole run, and how many
@@ -5542,7 +5543,7 @@ cached passes). A card, a run of chosen files by hand or a nightly whole run can
 moving that date, and the table shows the last run of each file. `conveyor.sh doctor` says the same in that case
 ([The Card Spine](configuration.md#the-card-spine)). With no Spine, the chip does not show.
 
-When the search box is visible in **File Explorer**, **Diff Scan**, the view of the edits or **Suite Reset**,
+When the search box is visible in **File Explorer**, **Diff Scan**, the view of the edits, **Suite Reset** or **Trim Tests**,
 press `/` to search. In **File Explorer**, **Reset filters** clears the search and shows all statuses.
 **Timed Files** clears the status filter and keeps your search. **Slot Wait (7d)** and **Run Time (7d)**
 show how long card Test steps waited for a slot and ran tests. Each gives its share of the total.
@@ -6050,6 +6051,47 @@ changes or reverts the plan file. Then open the view again to get a new report.
 
 When fewer than 3 whole-suite runs are on record, the view shows the reason, "Not enough runs on record to judge the
 test files", and no tiles and no plan. Run the whole suite, or wait for the next release.
+
+### Trim tests
+
+The **Trim Tests** view of Tests finds the test cases that nobody needs, lets you review them, and makes cards that
+remove them. Nothing changes in the project until such a card lands. Only an admin can press its buttons. Three steps
+at the top show where you are: **1. Choose**, **2. Review** and **3. Trim**. Press a step to go back to it.
+
+**1. Choose** picks the test files to look at. **Slow files** groups the files that took 60 seconds or more in their
+last run. **By area** groups all the files, and **Files I choose** lists them one by one with a search box. The
+groups are the project's areas. A project with no areas shows the folders of its test files. The slowest groups
+are chosen first, up to 40 files. The line at the end shows how many files you chose, their time, and the number of
+model calls. **Find unneeded tests** starts the scan. Without a Tests model, the button is off and the view says where
+to set one.
+
+The scan asks the Tests model about one file at a time, in a session that can only read. While it runs, the view shows
+how many files it has read. **Stop** ends it, and the files that are done keep their result. A result stays valid until
+its test file changes, so a second scan of the same files makes no call. When the scan cannot read a file, or the
+model's answer does not fit the file, the file shows **Not read** with the reason and no verdict. Scan it again.
+
+**2. Review** shows the files of your last scan. To see a file of an earlier scan again, choose it and scan again: it
+makes no call if the file did not change. Each case has a reason in one line, its time when it is known, and what it protects. Each case has
+one of three choices:
+
+- **Keep**: the case protects something real, such as a secret, your files, money, an approval, or the way a card is
+  built, reviewed, landed or pushed.
+- **Direct check**: the case protects something real, but it runs steps it does not need. The card writes it again as
+  a short check.
+- **Remove**: another case makes the same check, or the case checks a wording or one more input of the same kind.
+
+The scan never marks a case with a real risk as Remove, and it picks Keep when it is not sure. A file whose cases the Board cannot
+list gets one choice for the complete file. You can change each choice, show one kind only, and search by test or
+file. **Save for later** keeps your choices on the build machine. **Trim tests** makes the cards.
+
+**3. Trim** shows the cards. One card holds the files of one area, three at most. Each card can only remove or rewrite
+the cases on its list. In other files, it can only take out a line that holds a removed file or case alone. If it
+changes more, Conveyor blocks the card. Its review checks the list, and checks that each risk you kept still has its case. **Before**
+and **Now** compare the time of the files. A file counts with its new time after its card lands and the file runs
+again. **Removed tests** lists the cases that landed cards removed, with the reason for each. **Put back** makes a card that
+restores one case.
+
+The same steps are in the shell commands `tests trim` ([Commands](commands.md)).
 
 ### Diff Scan
 
