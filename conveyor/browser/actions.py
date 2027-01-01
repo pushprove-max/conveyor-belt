@@ -309,10 +309,12 @@ class BrowserController:
         st.url = entry.get('url', st.url)
         return {'moved': True, 'targetId': st.target_id, 'url': st.url, 'docGen': st.doc_gen}
 
-    async def reload(self) -> dict[str, Any]:
-        st, sid = await self._active_session()
+    async def reload(self, target_id: str | None = None, *, ignore_cache: bool = False) -> dict[str, Any]:
+        if target_id is not None and target_id not in self.client.targets:
+            raise ValueError(f'unknown tab {target_id}')
+        st, sid = await self._active_session(target_id)
         self.refs.clear_target(st.target_id)
-        await self.client.send('Page.reload', session_id=sid)
+        await self.client.send('Page.reload', {'ignoreCache': True} if ignore_cache else {}, session_id=sid)
         st.doc_gen += 1
         return {'reloaded': True, 'targetId': st.target_id, 'docGen': st.doc_gen}
 

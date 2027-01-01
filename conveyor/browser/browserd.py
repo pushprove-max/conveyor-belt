@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -27,6 +28,7 @@ if __package__:
     from . import relay as _relay
     from . import slots as _slots
     from . import viewer as _viewer
+    from . import watch
 else:
     import actions as _actions
     import cdp as _cdp
@@ -34,6 +36,7 @@ else:
     import relay as _relay
     import slots as _slots
     import viewer as _viewer
+    import watch
 
 # Re-export slot/HTTP helpers so callers importing browserd directly keep working.
 SlotLeaseManager = _slots.SlotLeaseManager
@@ -97,18 +100,6 @@ def _default_pid_alive(pid: int | None) -> bool:
         return False
     except PermissionError:
         return True
-
-
-def _port_bindable(port: int) -> bool:
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        s.bind(('127.0.0.1', port))
-        return True
-    except OSError:
-        return False
-    finally:
-        s.close()
 
 
 class BrowserDaemon:
@@ -193,7 +184,7 @@ class BrowserDaemon:
             preferred is not None
             and preferred not in used
             and self.port_min <= preferred <= self.port_max
-            and _port_bindable(preferred)
+            and _slots.port_bindable(preferred)
         ):
             return preferred
         if self.port_min == 0 and self.port_max == 0:
@@ -204,7 +195,7 @@ class BrowserDaemon:
             finally:
                 s.close()
         for port in range(self.port_min, self.port_max + 1):
-            if port not in used and _port_bindable(port):
+            if port not in used and _slots.port_bindable(port):
                 return port
         raise RuntimeError(f'no free loopback ports in range {self.port_min}-{self.port_max}')
 
@@ -261,6 +252,7 @@ class BrowserDaemon:
             if close_browsers:
                 await self._close_browser(rec)
             elif rec.cdp is not None:
+                watch.stop_all(rec)
                 await rec.cdp.close()
                 rec.cdp = None
                 rec.ctrl = None
@@ -274,7 +266,7 @@ class BrowserDaemon:
 
     async def _restore_terminal(self, sid: str, data: dict[str, Any]) -> None:
         port = int(data.get('port') or 0)
-        if port <= 0 or not _port_bindable(port):
+        if port <= 0 or not _slots.port_bindable(port):
             port = self._alloc_port()
         rec = TerminalRecord(
             session_id=sid,
@@ -391,6 +383,7 @@ class BrowserDaemon:
         await client.connect()
         rec.cdp = client
         rec.ctrl = _actions.BrowserController(client)
+        watch.attach(rec, client)
         _viewer.notify_viewers(rec, {'type': 'cdpAttached'})
 
     async def _clear_browsing_data(self, rec: TerminalRecord) -> tuple[bool, str]:
@@ -475,6 +468,7 @@ class BrowserDaemon:
             self._save_state()
 
     async def _close_browser(self, rec: TerminalRecord) -> None:
+        watch.stop_all(rec)
         if rec.cdp is not None:
             try:
                 await rec.cdp.close()
@@ -694,7 +688,7 @@ class BrowserDaemon:
     async def _handle_cb_api(
         self,
         rec: TerminalRecord,
-        _method: str,
+        method: str,
         path: str,
         query: str,
         body: bytes,
@@ -707,10 +701,16 @@ class BrowserDaemon:
                 parsed_body = json.loads(body.decode('utf-8'))
                 if isinstance(parsed_body, dict):
                     payload = parsed_body
+                elif path in ('/cb/v1/watch', '/cb/v1/unwatch'):
+                    return await self._send_json(writer, 400, {'error': 'expected JSON object'}, 'Bad Request')
             except (ValueError, UnicodeDecodeError):
                 return await self._send_json(writer, 400, {'error': 'invalid JSON body'}, 'Bad Request')
 
         # Non-driving routes never launch a browser lazily.
+        if path in ('/cb/v1/watch', '/cb/v1/unwatch'):
+            status, result = watch.prepare(rec, method, path, payload)
+            if status:
+                return await self._send_json(writer, status, result, HTTPStatus(status).phrase)
         if path == '/cb/v1/status':
             return await self._send_json(writer, 200, rec.status_dict())
         if path == '/cb/v1/cdp-url':
@@ -764,6 +764,8 @@ class BrowserDaemon:
         assert rec.ctrl is not None and rec.cdp is not None
         ctrl = rec.ctrl
         try:
+            if path == '/cb/v1/watch':
+                return await self._send_json(writer, 200, await watch.start(rec, result))
             if path == '/cb/v1/open':
                 url = str(payload.get('url') or 'about:blank')
                 res = await ctrl.open_url(url)

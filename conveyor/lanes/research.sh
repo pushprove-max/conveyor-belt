@@ -597,7 +597,7 @@ research_cli() {
 }
 
 start() {
-  local in src at='' cli f a cwd top
+  local in src at='' cli f a cwd top cb=cb-browser
   in=$(cat)
   cli=$(research_cli)
   src=$(jq -r '.source // empty | strings' <<<"$in" 2>/dev/null)
@@ -631,7 +631,11 @@ start() {
   a=$(printf %q "$HERE/research-ask")
   echo "# To ask another CLI or model for a read-only review (outside the sandbox): $a --cli <claude|codex|opencode|antigravity> [--model <model>] [--effort <effort>] < <prompt file> (or conveyor.sh lane ask)."
   echo "# You can run several research-ask requests in parallel. Give each one its own prompt file."
-  echo "# To open, read or test a web page, including when the owner asks to open a site, use this session's Virtual Browser by default: cb-browser open <url>, then cb-browser snapshot. The owner sees it live in the Browser dock. When set, \$CB_BROWSER_URL and \$PLAYWRIGHT_MCP_CDP_ENDPOINT point to this browser. Use another browser only if the owner names it. If cb-browser fails, tell the owner its error before switching."
+  if ! command -v cb-browser >/dev/null 2>&1 && [ -x "${HERE%/lanes}/../bin/cb-browser" ]; then
+    printf -v cb %q "${HERE%/lanes}/../bin/cb-browser"
+  fi
+  echo "# To open, read or test a web page, including when the owner asks to open a site, use this session's Virtual Browser by default: $cb open <url>, then $cb snapshot. The owner sees it live in the Browser dock. When set, \$CB_BROWSER_URL and \$PLAYWRIGHT_MCP_CDP_ENDPOINT point to this browser. Use another browser only if the owner names it. If $cb fails, tell the owner its error before switching."
+  echo "# When you create or edit a local HTML mockup, run $cb watch <file.html> once the file exists so the owner sees each edit live in the Browser dock."
   [ -z "$at" ] || printf '%s\n' "$at"
 }
 

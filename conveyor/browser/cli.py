@@ -128,7 +128,8 @@ def _http_call(
                 return resp.status, body
             return resp.status, json.loads(body.decode('utf-8')) if body else {}
     except urllib.error.HTTPError as exc:
-        body = exc.read()
+        with exc:
+            body = exc.read()
         try:
             return exc.code, json.loads(body.decode('utf-8')) if body else {}
         except ValueError:
@@ -165,6 +166,7 @@ def _usage() -> str:
     return (
         'usage: cb-browser <command> [args...]\n'
         'commands: open [--fresh] <url>, new [url], tabs [--json], tab <id|idx>, close [id|idx], '
+        'watch <path> [--interval-ms n] [--no-preserve-scroll], unwatch [--all|<id>], watches [--json], '
         'back, forward, reload, snapshot [--json], click <target>, fill <target> <value>, '
         'type <text> [--target <t>], press <key>, select <target> <value>, '
         'scroll <up|down|left|right> [amount], wait [--selector s|--text t|--ref r|--ms n] [--timeout ms], '
@@ -203,6 +205,32 @@ def main(
             if not rest:
                 return _print_err('open requires a URL', err)
             status, data = _http_call(base_url, 'POST', '/cb/v1/open', {'url': rest[0], 'fresh': fresh})
+        elif cmd == 'watch':
+            skip, rest = _parse_flag(rest, '--no-preserve-scroll')
+            interval, rest = _parse_opt(rest, '--interval-ms')
+            if len(rest) != 1 or not rest[0] or rest[0].startswith('--'):
+                return _print_err('watch requires a path and valid options', err)
+            payload = {'path': os.path.abspath(os.path.expanduser(rest[0])), 'preserveScroll': not skip}
+            if interval is not None:
+                payload['intervalMs'] = int(interval)
+            status, data = _http_call(base_url, 'POST', '/cb/v1/watch', payload)
+        elif cmd == 'unwatch':
+            all_tabs, rest = _parse_flag(rest, '--all')
+            if len(rest) > 1 or (rest and (all_tabs or rest[0].startswith('--'))):
+                return _print_err('usage: unwatch [--all|<id>]', err)
+            payload = {'all': True} if all_tabs else {'targetId': rest[0]} if rest else {}
+            status, data = _http_call(base_url, 'POST', '/cb/v1/unwatch', payload)
+        elif cmd == 'watches':
+            as_json, rest = _parse_flag(rest, '--json')
+            if rest:
+                return _print_err('usage: watches [--json]', err)
+            status, data = _http_call(base_url, 'GET', '/cb/v1/watch')
+            if status == 200 and not as_json:
+                if not data['watches']:
+                    print('no active watches', file=out)
+                for w in data['watches']:
+                    print(f'{w["targetId"]} {w["path"]} (interval={w["intervalMs"]}ms reloads={w["reloads"]})', file=out)
+                return 0
         elif cmd == 'new':
             url = rest[0] if rest else 'about:blank'
             status, data = _http_call(base_url, 'POST', '/cb/v1/new', {'url': url})

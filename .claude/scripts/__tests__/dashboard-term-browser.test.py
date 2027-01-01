@@ -28,6 +28,7 @@ if str(ROOT) not in sys.path:
 from fixture_dir import fixture_dir
 from term_browser_fake_cdp import FakeCDPServer as _BaseFakeCDPServer
 from term_browser_fake_cdp import FakeProc as _FakeProc
+from term_browser_fixture import DaemonFixture, _make_exec
 
 from conveyor.browser import browserd, cdp, cli, launch
 
@@ -35,13 +36,6 @@ from conveyor.browser import browserd, cdp, cli, launch
 _TOK_PW = 'play' + 'wright'
 _TOK_HD = '--head' + 'less'
 _TOK_CB_BIN = 'CB_BROWSER_BIN'
-
-
-def _make_exec(path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8')
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
-    return path
 
 
 def FakeCDPServer(uuid: str = 'uuid-1') -> _BaseFakeCDPServer:
@@ -57,84 +51,26 @@ def FakeCDPServer(uuid: str = 'uuid-1') -> _BaseFakeCDPServer:
     )
 
 
-class _DaemonHarness:
-    """Runs BrowserDaemon on a background thread with an isolated temp dir and fake CDP servers."""
+class _DaemonHarness(DaemonFixture):
+    daemon_class = browserd.BrowserDaemon
+    launched = launch.LaunchedBrowser
+    fake_server = staticmethod(FakeCDPServer)
 
-    def __init__(self, test_case: unittest.TestCase, *, console_limit: int = 500, network_limit: int = 500) -> None:
-        self.tc = test_case
-        self.tmp = Path(fixture_dir(test_case.addCleanup, 'cb.', 48))
-        self.runtime_dir = self.tmp / 'rt'
-        self.profiles_dir = self.tmp / 'profiles'
-        self.launch_count = 0
-        self.launched_profiles: list[str] = []
-        self.fakes: list[FakeCDPServer] = []
-        self.next_uuid_idx = 0
-        self.tmux_replies: dict[str, subprocess.CompletedProcess] = {}
-        self.killed_procs: list[_FakeProc] = []
-        self.console_limit = console_limit
-        self.network_limit = network_limit
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self._run_loop, daemon=True)
-        self.thread.start()
-        self.daemon = self._make_daemon()
-        self.call_async(self.daemon.start())
-        test_case.addCleanup(self.shutdown)
-
-    def _run_loop(self) -> None:
-        asyncio.set_event_loop(self.loop)
-        self.loop.run_forever()
-
-    def call_async(self, coro):
-        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout=10)
-
-    def _make_daemon(self) -> browserd.BrowserDaemon:
-        def _fake_launcher(profile_dir: str) -> launch.LaunchedBrowser:
-            self.launch_count += 1
-            self.launched_profiles.append(profile_dir)
-            self.next_uuid_idx += 1
-            fake = FakeCDPServer(uuid=f'uuid-{self.next_uuid_idx}')
-            self.call_async(fake.start())
-            self.fakes.append(fake)
-            proc = _FakeProc(pid=40000 + self.launch_count, stderr_lines=[f'DevTools listening on {fake.ws_url}'])
-            return launch.LaunchedBrowser(
-                proc=proc,
-                binary='/fake/bin',
-                ws_url=fake.ws_url,
-                host='127.0.0.1',
-                port=fake.port,
-                browser_uuid=fake.uuid,
-                used_no_sandbox=False,
-                used_scope=False,
-                command=['/fake/bin'],
+    def cli_runner(self, url):
+        def _run_cli(*argv, env=None):
+            out = io.StringIO()
+            err = io.StringIO()
+            e = env if env is not None else {'CB_BROWSER_URL': url}
+            rc = cli.main(
+                list(argv),
+                env=e,
+                stdout=out,
+                stderr=err,
+                control_sock=self.daemon.sock_path,
+                tmux_runner=lambda _args: subprocess.CompletedProcess([], 0, stdout='ct-cli\n', stderr=''),
             )
-
-        def _fake_tmux(args: list[str]) -> subprocess.CompletedProcess:
-            # Find session id after '-t'
-            sid = ''
-            if '-t' in args:
-                sid = args[args.index('-t') + 1].lstrip('=')
-            return self.tmux_replies.get(
-                sid,
-                subprocess.CompletedProcess(args, 0, stdout=f'{sid}\t0\n', stderr=''),
-            )
-
-        def _fake_kill(proc) -> None:
-            self.killed_procs.append(proc)
-            proc.terminate()
-
-        return browserd.BrowserDaemon(
-            runtime_dir=self.runtime_dir,
-            profiles_dir=self.profiles_dir,
-            port_min=0,
-            port_max=0,
-            launcher=_fake_launcher,
-            pid_alive_fn=lambda pid: bool(pid and pid >= 40000),
-            tmux_runner=_fake_tmux,
-            kill_fn=_fake_kill,
-            reap_interval=0,
-            console_limit=self.console_limit,
-            network_limit=self.network_limit,
-        )
+            return rc, out.getvalue(), err.getvalue()
+        return _run_cli
 
     def restart_daemon(self) -> None:
         from term_browser_lifecycle_helpers import verify_service_update
@@ -142,20 +78,6 @@ class _DaemonHarness:
         verify_service_update(self, ROOT, cdp, cli)
         self.daemon = self._make_daemon()
         self.call_async(self.daemon.start())
-
-    def shutdown(self) -> None:
-        try:
-            self.call_async(self.daemon.stop(close_browsers=True))
-        except (OSError, RuntimeError, TimeoutError):
-            pass
-        for fake in self.fakes:
-            try:
-                self.call_async(fake.stop())
-            except (OSError, RuntimeError, TimeoutError):
-                pass
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join(timeout=5)
-        self.loop.close()
 
 
 class LaunchChecksTest(unittest.TestCase):
@@ -526,6 +448,86 @@ class DaemonAndProxyTest(unittest.TestCase):
 
 
 class ActionsCLIScreencastTest(unittest.TestCase):
+    def test_watch_never_reloads_another_tab_or_outlives_its_page(self):
+        h = _DaemonHarness(self)
+        url = h.call_async(h.daemon.reserve('ct-cli', 'repo'))['cdpUrl']
+        rec = h.daemon.terminals['ct-cli']
+        run = h.cli_runner(url)
+
+        def command(*args):
+            rc, out, err = run(*args)
+            self.assertEqual(rc, 0, (args, err))
+            return json.loads(out)
+
+        def check_cancelled(task):
+            h.call_async(asyncio.wait([task], timeout=2))
+            self.assertTrue(task.cancelled(), task)
+
+        path = h.tmp / 'a é.html'
+        other = h.tmp / 'other.html'
+        other.write_text('other')
+        fifo = h.tmp / 'pipe'
+        os.mkfifo(fifo)
+        rc, _, error = run('watch', str(path))
+        self.assertEqual(rc, 1)
+        self.assertIn('cb-browser:', error)
+        for bad, status in ((path, 404), (fifo, 400), (h.tmp, 400), ('relative', 400), ('/a\n', 400)):
+            self.assertEqual(cli._http_call(url, 'POST', '/cb/v1/watch', {'path': str(bad)})[0], status)
+        for bad in ({'intervalMs': True}, {'intervalMs': '200'}, {'preserveScroll': 1}):
+            bad['path'] = str(other)
+            self.assertEqual(cli._http_call(url, 'POST', '/cb/v1/watch', bad)[0], 400)
+        self.assertEqual(run('watches')[:2], (0, 'no active watches\n'))
+        self.assertEqual(command('unwatch')['stopped'], 0)
+        self.assertEqual(h.launch_count, 0)
+
+        events = []
+        rec.viewer_listeners.add(events.append)
+        path.write_text('first')
+        opened = command('watch', os.path.relpath(path), '--interval-ms', '10')
+        uri = path.resolve().as_uri()
+        self.assertEqual(opened['targetId'], 'T1')
+        self.assertEqual(events[-1], {'type': 'agentAction', 'action': 'navigate', 'url': uri, 'targetId': 'T1'})
+        fake = h.fakes[0]
+        self.assertIn(('Page.navigate', {'url': uri}, 'S-T1'), fake.commands)
+        self.assertEqual(command('new', 'http://example.com')['targetId'], 'T2')
+        h.check_save(rec, browserd.watch, path, preserve=True)
+        self.assertIn(f'T1 {path.resolve()} (interval=100ms reloads=1)', run('watches')[1])
+        self.assertEqual(command('watch', str(other))['targetId'], 'T3')
+        self.assertEqual(rec.cdp.targets['T2'].url, 'http://example.com')
+        previous = rec.watch_tasks['T1'].task
+        h.call_async(fake.emit('Page.frameNavigated', {'frame': {'url': uri + '#part'}}, 'S-T1'))
+        h.call_async(rec.cdp.send('Target.getTargets'))  # Drain the preceding event before checking the watch.
+        self.assertIs(rec.watch_tasks['T1'].task, previous)
+        fake.commands.clear()
+        self.assertEqual(command('watch', str(path), '--no-preserve-scroll')['targetId'], 'T1')
+        self.assertIn(('Page.reload', {'ignoreCache': True}, 'S-T1'), fake.commands)
+        self.assertEqual(rec.cdp.active_target_id, 'T1')
+        self.assertEqual(len(rec.cdp.targets), 3)
+        check_cancelled(previous)
+        h.check_save(rec, browserd.watch, path, preserve=False)
+        self.assertEqual(command('unwatch')['stopped'], 1)
+        self.assertEqual([w['targetId'] for w in command('watches', '--json')['watches']], ['T3'])
+        self.assertEqual(command('unwatch', 'T3')['stopped'], 1)
+
+        for method in ('Page.frameNavigated', 'Target.targetDestroyed'):
+            tid = command('watch', str(path))['targetId']
+            task = rec.watch_tasks[tid].task
+            params = {'frame': {'url': 'https://example.com'}} if method == 'Page.frameNavigated' else {'targetId': tid}
+            h.call_async(fake.emit(method, params, 'S-' + tid))
+            check_cancelled(task)
+            self.assertFalse(rec.watch_tasks)
+        for action in ('unwatch', 'close-browser', 'release'):
+            tid = command('watch', str(other))['targetId']
+            task = rec.watch_tasks[tid].task
+            if action == 'release':
+                h.call_async(h.daemon.release('ct-cli'))
+            elif action == 'unwatch':
+                self.assertEqual(command(action, '--all')['stopped'], 1)
+            else:
+                command(action)
+            self.assertFalse(rec.watch_tasks, action)
+            check_cancelled(task)
+
     # Bug it catches: API header check missing, CLI TMUX_PANE lookup broken, tabs/popups/refs/native inputs/
     # downloads/console/network buffers regress, or stale @eN refs are silently accepted.
     def test_header_cli_actions_refs_native_and_buffers(self):
@@ -544,19 +546,7 @@ class ActionsCLIScreencastTest(unittest.TestCase):
             h.call_async(cdp.AsyncWebSocket.connect(f'ws://127.0.0.1:{res["port"]}/cb/v1/screencast'))
         self.assertIn('403', str(ws_no_hdr.exception))
 
-        def _run_cli(*argv, env=None):
-            out = io.StringIO()
-            err = io.StringIO()
-            e = env if env is not None else {'CB_BROWSER_URL': url}
-            rc = cli.main(
-                list(argv),
-                env=e,
-                stdout=out,
-                stderr=err,
-                control_sock=h.daemon.sock_path,
-                tmux_runner=lambda _args: subprocess.CompletedProcess([], 0, stdout='ct-cli\n', stderr=''),
-            )
-            return rc, out.getvalue(), err.getvalue()
+        _run_cli = h.cli_runner(url)
 
         # TMUX_PANE lookup works without CB_BROWSER_URL.
         rc, out, err = _run_cli('status', env={'TMUX_PANE': '%7', 'TMUX': '/tmp/ct.sock,1,0'})

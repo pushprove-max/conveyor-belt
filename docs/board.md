@@ -1019,7 +1019,7 @@ loopback browser endpoint on the host where that terminal runs. Conveyor sets `C
 
 The browser manager runs in the lifetime of `conveyor-term`, so it survives Board restarts and Research lane shell
 exits. Terminal creation never starts a browser binary. A terminal gets its endpoint even when no supported browser is
-installed; the browser starts lazily on the first HTTP request to that endpoint. Browsers use persistent per-repo
+installed. The browser starts when you first use it. Browsers use persistent per-repo
 profile slots across restarts, and they stay open while idle until you close them or all panes of the terminal end.
 
 The Foreman with shell access and the Fast and Research lanes use the session's Virtual Browser by default.
@@ -1030,11 +1030,24 @@ Run `cb-browser` inside `/terminal` to drive the session's browser:
 
 ```sh
 cb-browser open http://127.0.0.1:3000
+cb-browser watch reports/mockup.html
+cb-browser watches
+cb-browser unwatch
 cb-browser snapshot
 cb-browser click @e1
 cb-browser status
 cb-browser cdp-url
 ```
+
+To see a local HTML mockup in the Browser dock, run `cb-browser watch <file>` once the file exists.
+In a remote session, use a file on the build host. Each save reloads the mockup in its own tab.
+The page keeps its scroll position unless you add `--no-preserve-scroll`.
+Use `--interval-ms <n>` to set how often Conveyor checks the file in milliseconds.
+
+Run `cb-browser watches` to list the files, tab IDs and reload counts. Add `--json` for JSON.
+Run `cb-browser unwatch` to stop updates in the active tab. Give a tab ID to stop another tab
+or use `cb-browser unwatch --all` to stop all updates. Updates also stop when you leave the page,
+close the tab or end the session.
 
 If `CB_BROWSER_URL` is unset inside a terminal pane, `cb-browser` looks up the endpoint through `$TMUX_PANE` and the
 daemon's Unix control socket. Scripts using Playwright, Puppeteer, or MCP tools can connect straight to

@@ -9,6 +9,7 @@ import hashlib
 import os
 import re
 import shutil
+import socket
 import stat
 import time
 from dataclasses import dataclass, field
@@ -24,6 +25,16 @@ else:
 
 _REPO_SAFE_RE = re.compile(r'[^a-z0-9_-]+')
 MAX_SOCKET_BYTES = 103
+
+
+def port_bindable(port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(('127.0.0.1', port))
+            return True
+        except OSError:
+            return False
 
 
 def service_digest(directory: Path) -> str:
@@ -273,6 +284,7 @@ class TerminalRecord:
     proc: Any = field(default=None, repr=False, compare=False)
     cdp: _cdp.CDPClient | None = field(default=None, repr=False, compare=False)
     ctrl: _actions.BrowserController | None = field(default=None, repr=False, compare=False)
+    watch_tasks: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
     server: asyncio.AbstractServer | None = field(default=None, repr=False, compare=False)
     launch_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     fresh_tmpdir: str | None = field(default=None, repr=False, compare=False)
