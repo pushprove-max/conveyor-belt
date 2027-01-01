@@ -4372,6 +4372,121 @@ test('Option A chat status line renders live state, timer, model/effort, mode, q
   }
 });
 
+// A connected Chat session ct-late, with the server's rows (sessions), the clock and the activity poll in the case's hands.
+async function withReportedTurns(fields, run) {
+  const sessions = [
+    sessionRow({ id: 'ct-late', cli: 'claude', agentState: 'working', chatSupported: true, ...fields }),
+    sessionRow({ id: 'ct-other', cli: 'claude', agentState: 'idle', chatSupported: true }),
+  ];
+  const origNow = Date.now;
+  const clock = { ms: Date.parse('2026-12-29T12:00:00Z') };
+  const rows = () => sessions.map(s => ({ ...s }));
+  let poll;
+  let page;
+  Date.now = () => clock.ms;
+  try {
+    page = await bootTerminalPage({
+      width: 1280,
+      fetchHandler: (url, opts) => {
+        if (url === '/api/terms?state=1') return jsonResp({ doneSec: 60, sessions: rows() });
+        return makeChatRouter({ sessions: rows() })(url, opts);
+      },
+      setup: (w) => {
+        loadLinksHelper(w);
+        installFakeTimers(w);
+        w.Date.now = () => clock.ms;
+        w.document.hasFocus = () => true;
+        w.setInterval = (fn, ms) => {
+          if (ms === 5000) poll = fn;
+          return 1;
+        };
+        w.clearInterval = () => {};
+        w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+      },
+    });
+    const { doc, adapters, sockets } = page;
+    const open = async (id) => {
+      doc.querySelector(`#srail-list .sitem[data-session-id="${id}"] .sitem-sel`).click();
+      await settle();
+    };
+    await open('ct-late');
+    sockets.at(-1).open();
+    await settle();
+    const text = sel => doc.querySelector(sel).textContent;
+    await run({
+      session: sessions[0], clock, open, poll: () => poll(),
+      emit: state => adapters[0].emitProgramStatus({ state }),
+      rail: () => text('.sitem[data-session-id="ct-late"] .sitem-state'),
+      unread: () => Boolean(doc.querySelector('.sitem[data-session-id="ct-late"] .unread-pip')),
+      chat: () => text('#sbar .sbar-chat-left strong') + text('#sbar .sbar-chat-left .muted'),
+    });
+  } finally {
+    Date.now = origNow;
+    page?.close();
+  }
+}
+
+// Bug it catches: a program's report (OSC 7501) of a turn that the Board already showed as Idle brought "Finished turn"
+// back until the next poll, and Chat then counted the turn's age from that report.
+test('a late report of a finished turn keeps Idle and the age of the turn', () => withReportedTurns({}, async (t) => {
+  t.session.agentState = 'done';
+  t.session.agentDoneAt = '2026-12-29T12:00:00Z';
+  await t.poll();
+  assert.equal(t.rail(), 'Finished turn');
+  t.clock.ms += 5.5 * 60_000;
+  t.session.agentState = 'idle';
+  await t.poll();
+  assert.deepEqual([t.rail(), t.chat()], ['Idle', 'Idle · 5m ago'], 'before the report');
+  t.emit('done');
+  assert.deepEqual([t.rail(), t.chat()], ['Idle', 'Idle · 5m ago'], 'at the late report');
+  await t.poll();
+  assert.deepEqual([t.rail(), t.chat()], ['Idle', 'Idle · 5m ago'], 'after the next poll');
+}));
+
+// Bug it catches: the idle row of a pane that finished before took the place of a new turn that only the program in
+// another pane reported, so "Finished turn" and its unread mark went at the next poll. The same when the first pane
+// finishes while the other one works.
+for (const [when, firstEnd] of [['before', '2026-12-29T11:50:00Z'], ['during', '2026-12-29T11:58:30Z']]) {
+  test(`a split session keeps a reported turn when another pane finished ${when} it`, () =>
+    withReportedTurns({ paneCount: 2, agentState: 'idle', agentDoneAt: '2026-12-29T11:50:00Z' }, async (t) => {
+      await t.poll();
+      t.emit('working');
+      t.session.agentDoneAt = firstEnd;
+      await t.poll(); // The session is in view, so the first pane's turn is read.
+      await t.open('ct-other');
+      assert.equal(t.unread(), false);
+      t.emit('done');
+      await t.poll();
+      assert.deepEqual([t.rail(), t.unread()], ['Finished turn', true]);
+      t.clock.ms += 61_000;
+      await t.poll();
+      assert.deepEqual([t.rail(), t.unread()], ['Idle', true]);
+    }));
+}
+
+// Bug it catches: a report that came between the hook's finish and the poll with it kept Chat's age at the report's time.
+// And the poll with the hook's time must not show a turn as unread that the owner saw finish.
+test('Chat counts from the finish that the hook gave, when the report came first to the page', () =>
+  withReportedTurns({}, async (t) => {
+    const start = t.clock.ms;
+    t.emit('working');
+    t.clock.ms = start + 4000;
+    t.emit('done');
+    await t.open('ct-other');
+    t.session.agentState = 'done';
+    t.session.agentDoneAt = '2026-12-29T12:00:01Z';
+    t.clock.ms = start + 5000;
+    await t.poll();
+    assert.deepEqual([t.rail(), t.unread()], ['Finished turn', false]);
+    await t.open('ct-late');
+    t.session.agentState = 'idle';
+    t.clock.ms = start + 65_000;
+    await t.poll();
+    t.clock.ms = start + 121_000;
+    await t.poll();
+    assert.equal(t.chat(), 'Idle · 2m ago');
+  }));
+
 // Bug it catches (#4630, #4661): empty incremental /chat polls wiped cached usage, absent usage rendered an empty bar,
 // warn/bad thresholds (>= 65% / >= 80%) failed to highlight the meter, or missing/exceeded windows still showed a red 100% bar.
 test('Option A caches usage across empty incremental polls, omits meter when absent, and applies warn/bad thresholds', async () => {

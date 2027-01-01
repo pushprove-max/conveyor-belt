@@ -3861,6 +3861,29 @@ test('a reported finished turn in a split session shows the state of the other p
   assert.equal(at('2026-12-29T10:01:01Z', { ...session, paneCount: 1 }).state, 'idle');
 });
 
+// Bug it catches: a quick new turn, done before the next poll, was taken for a late report of the turn before it, so
+// "Finished turn" never showed. And the poll with the server's end took the turn's own time, which names its unread mark.
+test('a reported finished turn is new when the server knew only the end of the turn before it', () => {
+  const window = {};
+  vm.runInNewContext(STATUS_SRC, { window });
+  const S = window.CT_TERM_STATUS;
+  const row = { id: 's', agentState: 'idle', agentDoneAt: '2026-12-29T10:00:00Z' };
+  const entry = { programStatus: null, programDoneAt: '', programWaitAt: '' };
+  const now = Date.parse('2026-12-29T10:05:00Z');
+  const shown = (session) => {
+    const { state, doneAt, endByServer } = S.resolveSessionAgentStatus(session, entry, 'connected');
+    return [state, doneAt, endByServer];
+  };
+  for (const state of ['working', 'done']) {
+    S.stampProgramDone(entry, row, { state }, now);
+    entry.programStatus = { state };
+  }
+  assert.deepEqual(shown(row), ['done', '2026-12-29T10:05:00.000Z', undefined]);
+  const ended = { ...row, agentDoneAt: '2026-12-29T10:03:00Z' };
+  S.settleProgramDone(entry, ended, 60, now + 5000);
+  assert.deepEqual(shown(ended), ['idle', '2026-12-29T10:05:00.000Z', true]);
+});
+
 // Bug it catches (#4762): a page hidden for over a minute sees a quick turn first as idle, and the sent message stayed
 // pending for good, as only the state done ended it. An old turn's end must not end it.
 test('a sent message ends with a turn that the page first sees as idle, not with the turn before it', () => {

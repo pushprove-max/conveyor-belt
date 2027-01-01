@@ -31,11 +31,7 @@
     const session = ctx.state.sessions.find((s) => s.id === entry.id);
     const next = effectiveStatus(session, entry) === 'connected' ? status : null;
     if (sameProgramStatus(entry.programStatus, next)) return;
-    if (next?.state === 'done' && entry.programStatus?.state !== 'done') {
-      entry.programDoneAt = new Date().toISOString();
-    } else if (!next) {
-      entry.programDoneAt = ''; // A new turn keeps it: the unread mark of the last one stays until the session is opened.
-    }
+    window.CT_TERM_STATUS.stampProgramDone(entry, session, next, Date.now());
     if (next?.state !== 'blocked') entry.programWaitAt = '';
     else if (entry.programStatus?.state !== 'blocked') entry.programWaitAt = window.DASH_TERM_STATE.waitStamp(ctx.state);
     entry.programStatus = next;

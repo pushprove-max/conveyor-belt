@@ -80,22 +80,45 @@
     return null;
   }
 
-  // At each activity poll: whether a turn whose end the program reported here (OSC 7501) is idle by now. The server's row
+  // Whether the server's row has the end of the turn that the program reports here (OSC 7501). An end that was known when
+  // the program began to work is of the turn before.
+  function serverHasEnd(entry, session) {
+    return Boolean(session?.agentDoneAt) && ['done', 'idle'].includes(session.agentState)
+      && session.agentDoneAt !== entry.programPriorDoneAt;
+  }
+
+  // Before the program's next report is stored: when the finished turn ended. A report can come after the server's row
+  // gave the end of the same turn. programDoneAt is then '', and the server's state and time hold. In a split session that
+  // end can be another pane's, so a turn that was seen to run here always gets its own time.
+  function stampProgramDone(entry, session, next, nowMs) {
+    const inTurn = status => status?.state === 'working' || status?.state === 'blocked';
+    if (!next) entry.programDoneAt = ''; // A new turn keeps it: the unread mark of the last one stays until the session is opened.
+    else if (inTurn(next) && !inTurn(entry.programStatus)) entry.programPriorDoneAt = session?.agentDoneAt;
+    else if (next.state === 'done' && entry.programStatus?.state !== 'done') {
+      const known = serverHasEnd(entry, session) && !(session.paneCount > 1 && inTurn(entry.programStatus));
+      entry.programDoneAt = known ? '' : new Date(nowMs).toISOString();
+    }
+  }
+
+  // At each activity poll: whether a turn with its own time (programDoneAt) is idle by now. With one pane, the server's row
   // can say so first, as the report can come late. Else the time since the report decides, with the server's own limit
-  // (doneSec): a CLI without the hooks has no such row, and in a split session another pane can work.
+  // (doneSec): a CLI without the hooks has no such row, and in a split session the row can be of another pane. A turn that
+  // is idle when the session is split stays idle. programDoneAt itself stays: it names the turn for the unread mark.
   function settleProgramDone(entry, row, doneSec, nowMs) {
-    if (entry?.programStatus?.state !== 'done') return;
-    const idle = (row.agentDoneAt && row.agentState === 'idle') || nowMs - Date.parse(entry.programDoneAt) > doneSec * 1000;
+    if (entry?.programStatus?.state !== 'done' || !entry.programDoneAt) return;
+    const idle = (row.paneCount > 1 ? entry.programIdleDoneAt === entry.programDoneAt : row.agentDoneAt && row.agentState === 'idle')
+      || nowMs - Date.parse(entry.programDoneAt) > doneSec * 1000;
     entry.programIdleDoneAt = idle ? entry.programDoneAt : '';
   }
 
-  // The program's own report, until its finished turn is idle. A split session then shows what the server says of all its
-  // panes, as the list on each other device does.
+  // The program's own report, until its finished turn is idle or the server has the turn's end (programDoneAt is ''). A
+  // split session then shows what the server says of all its panes, as the list on each other device does.
   function liveStatus(session, entry, paneCount) {
     const live = entry.programStatus;
     if (live.state === 'blocked') return { ...live, state: 'waiting', waitAt: entry.programWaitAt };
-    if (live.state !== 'done' || !entry.programDoneAt || entry.programIdleDoneAt !== entry.programDoneAt) return { ...live };
-    if (paneCount && session.agentState) return { state: session.agentState, label: sanitizeProgramLabel(session.agentDetail) };
+    const byServer = entry.programDoneAt === '';
+    if (live.state !== 'done' || (!byServer && (!entry.programDoneAt || entry.programIdleDoneAt !== entry.programDoneAt))) return { ...live };
+    if ((paneCount || byServer) && session.agentState) return { state: session.agentState, label: sanitizeProgramLabel(session.agentDetail) };
     return { ...live, state: 'idle' };
   }
 
@@ -112,6 +135,8 @@
       if (note) out.note = note;
       const doneAt = entry.programDoneAt || session.agentDoneAt || '';
       if (doneAt) out.doneAt = doneAt;
+      // The age counts from the server's end of the same turn: the report can have come after it.
+      if (entry.programDoneAt && live.state === 'done' && !paneCount && serverHasEnd(entry, session)) out.endByServer = true;
       return out;
     }
     const state = session.agentState;
@@ -161,6 +186,7 @@
     countWaitingSessions,
     sessionActivity,
     settleProgramDone,
+    stampProgramDone,
     normalizeProgramStatus,
     resolveSessionAgentStatus,
     sanitizeProgramLabel,
