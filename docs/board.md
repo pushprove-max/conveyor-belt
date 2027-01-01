@@ -2936,9 +2936,9 @@ with a ledger. It reads a shared Foreman log once and lists any logs it could no
   wait does not show here. A parent issue whose card was shut does not show here while the loop can pick one of its
   open parts now, builds one on the belt, or will pick one when the issues it waits on are built: the loop closes the
   parent when each of its parts lands.
-- **Models with no price.** One line for each project counts the models that the belt runs or offers with no price.
-  **View in Model prices** shows only that project on the Board and opens its list on the Rules tab, where you add
-  each price ([Models](configuration.md#models)).
+- **Models with no price.** One line for the machine counts the models that ran with no price, in a step of a card, a
+  lane or the Foreman of any project. It names no project. A model that a CLI only offers is not counted.
+  **View in Model prices** opens the list on the Rules tab, where you add each price ([Models](configuration.md#models)).
 - **Nightly run off.** One line shows when the loop starts for the first time in a project whose pack sets
   `test.main` and whose control record has no `rules.nightly`. It says that the whole test on main runs only when you
   start it. Choose **Enable nightly** to turn the rule on. The line goes when you set the rule, on or off, with
@@ -4045,14 +4045,16 @@ The other rules save when you change them. A setting changed there shows its new
 refuses goes back, with the refusal beside it.
 
 **Model prices** shows what each model in use costs, in dollars per million tokens, where each price comes from, and
-how to change it. Conveyor prices each step of a card with these prices. Each release updates the built-in prices.
+how to change it. It is one list for all projects on the machine, whichever project the header shows. Conveyor prices
+each step of a card with the prices in force when it ran. So a price that you save does not change the cost of earlier
+steps, unless the model had no price then. Each release updates the built-in prices.
 With no cache write price, a 5-minute cache write costs 1.25 times the input price. A 1-hour cache write costs twice
 the input price. A price shows up to 4 decimal places.
 
 - One tile for each seat: **Builder**, **Reviewer** and **Judge**. A tile shows the model of that seat, its ID, its
   input and output price in large figures ("$4 in", "$20 out"), and its cache read and cache write prices. A chip
-  shows where the price comes from: "Built-in", "Set here" (your price, in the pack) or "No price" (each figure is
-  a dash). Two seats on one model show that model in both tiles. A seat with no model says "no model set".
+  shows where the price comes from: "Built-in", "Set here" (your price, for every project), "Set in" with the name of
+  the project (the price in the pack of the project that you see, which wins there) or "No price" (each figure is a dash). Two seats on one model show that model in both tiles. A seat with no model says "no model set".
 - **Models in use** lists the seat models and says how many models in use have no price. In each price table,
   the bar shows the output price. **Est. card** compares models for a card with 100,000 input tokens,
   10,000 output tokens and no cache. A dash means the price is unknown.
@@ -4070,16 +4072,15 @@ the input price. A price shows up to 4 decimal places.
   `claude-opus-5-5`. When Google changes a model's price on a given day, a step has the price of the day it ran, and
   the Board shows today's price.
 - A model ID that card sessions used and that no model or alias prices is a line under **Also ran**, with "No price"
-  and its session count. Needs you counts it ([Models](configuration.md#models)). So does a model with no price that a
-  seat runs, or that Needs you counts and no other line shows, such as the Codex model that a family name (`sol`)
-  runs. Its tile or line has **This is…**, which marks the ID as a known model: pick the model (the Board picks the
+  and its session count. Needs you counts it ([Models](configuration.md#models)). A model that a seat is set to, or that
+  ran in another project, a lane or the Foreman, shows "No price" too. Its tile or line has **This is…**, which marks the ID as a known model: pick the model (the Board picks the
   likely one first). **Add as new model** opens Add model with the ID filled in. An alias of a model with no price,
   or of a model with only its provider, has no price too. A seat on that alias, or card sessions that used it, show
   the alias, not its model. An alias of a fast mode with no price of its own counts as unpriced when offered. A
   built-in fast mode price counts only while its model has no price of yours. When that fast mode's model has a
   price, a seat on the alias shows the fast mode at twice its model's price, and card sessions that used it count on
   that model. When its model also has no price, the seat or sessions show the alias. When an unpriced alias is in
-  your pack, its tile or line has **Not <model>** in place of these buttons. It takes the alias off that model. If the ID has a built-in priced mapping, removing your alias restores
+  your list, its tile or line has **Not <model>** in place of these buttons. It takes the alias off that model. If the ID has a built-in priced mapping, removing your alias restores
   that mapping and prices the ID, so its unpriced line goes away. If the ID still has no price, its tile or line then
   shows **This is…** and **Add as new model**.
 - A model's fast mode is a line in its tile or open line, with **Edit :fast**. A fast mode whose model has no price
@@ -4089,6 +4090,10 @@ the input price. A price shows up to 4 decimal places.
 - An OpenCode model says where its price comes from: "As OpenCode reports" (the default), "Set here" (**Set my
   price**; **Back to OpenCode's** undoes it), or the price of a known model, when you mark the ID with **This is…**.
   An OpenCode model that you add with **Add model** is like any added model.
+- A model with an entry in a project's pack has the note "Set in" with the name of that project and the prices in that
+  pack. That price counts for that project alone. **Use the machine's price** takes the entry out of that pack, and
+  Undo puts it back. **Edit** and the other buttons change the list for all projects. When a pack does not read, a line
+  at the top says so.
 
 **Edit** opens the price in place, in its tile or line: the display name, other IDs, and the four prices
 (Input, Output, Cache read and Cache write, each "$ per 1M"). **Save** saves the changes and **Cancel** drops them. A
@@ -4110,7 +4115,7 @@ days, has no price.
 
 **+ Add model** adds a model that the Board does not know: its ID as sessions report it, a display name, a provider,
 and its prices. "Same price as…" copies the prices of a known model. **Save model** saves it. You cannot add an ID that is an alias of
-a model in your pack: first open **Edit** on that model and remove the ID from its Other IDs. When the ID
+a model in your list: first open **Edit** on that model and remove the ID from its Other IDs. When the ID
 belongs to a model with no line of its own (a fast mode, or a model with no price), there is no **Edit**
 and no Other IDs: remove the ID with `conveyor.sh prices alias <model> remove <id>`. An added model is priced like a built-in one, has
 an "added" mark when its line is open, and has **Remove**.
@@ -4120,9 +4125,9 @@ provider (`anthropic/claude-sonnet-4-6`). A session with an alias is priced as i
 name on the Board. A new display name does not change the model's ID. When two projects give one ID different
 display names, a card shows the name from its own project.
 
-Your prices, added models and aliases are saved in the pack (`prices` in `.conveyor/project.json`), so you commit them
-with the project. Each change has Undo. Undo puts back the old value only when the pack still holds the value your
-change left. When another save, for example from another tab, changed it after your change, Undo keeps that save and
+Your prices, added models and aliases are saved in the host file (`prices` in `~/.config/conveyor/host.json`,
+[Model prices for the machine](configuration.md#model-prices-for-the-machine)). Each project uses a change at its next
+snapshot. Each change has Undo. Undo puts back the old value only when the list still holds the value your change left. When another save, for example from another tab, changed it after your change, Undo keeps that save and
 tells you why it did nothing.
 
 **Approve visible changes** is a switch per project, Off by default. On, a card whose change customers or staff
@@ -6433,7 +6438,7 @@ refused check shows no report, and the report goes when you change the question 
 under the buttons says why. The cost is an estimate: each session costs the mean of
 this project's own priced card sessions, or of those on the arm's model when the arm has a model. When no session of
 the project ran on the arm's model, the tokens of those sessions are priced at the model's list price, with your
-`prices` in the pack first, and the cost of the arm shows "estimate, list rate" under it. With no price for the
+own prices first, and the cost of the arm shows "estimate, list rate" under it. With no price for the
 model, it shows "not priced".
 
 **Archive**, **Restore** and **Delete** are in the run history of **Scoreboard**.

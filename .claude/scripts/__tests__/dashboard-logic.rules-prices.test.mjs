@@ -108,6 +108,50 @@ test('priceFacts: the first pack model by ID has an alias two of them name', () 
   assert.equal(P.packOf('gpt-x'), 'gpt-a');
 });
 
+// Bug it catches: Model prices showed the pack of the project in the header as the one list, so a price set in another
+// project was not there, and nothing said which project's pack sets a price. The list is the machine's; a project's own
+// pack wins for that project alone, and each pack that sets a model is named with it.
+test('priceFacts: the machine\'s list shows in each project, a pack wins in its own, and each pack is named', () => {
+  const packs = { 'o/b': { 'gpt-m': rate(7), 'gpt-own': { provider: 'other', ...rate(2), aliases: ['own-alt'] } } };
+  const machine = { 'gpt-m': { provider: 'other', ...rate(3) } };
+  const facts = (repo) => api.priceFacts({ ...PRICES, repo }, machine, MS, {}, packs);
+  const at = (P, id) => { const x = api.seatPrice(P, id); return [x.r && x.r.input, x.from]; };
+  assert.deepEqual([at(facts('o/a'), 'gpt-m'), at(facts('o/b'), 'gpt-m')], [[3, 'mine'], [7, 'pack']]);
+  assert.deepEqual(at(facts('o/b'), 'gpt-m:fast'), [14, 'pack'], 'a fast mode costs twice the pack\'s price, as the engine prices it');
+  assert.deepEqual([at(facts('o/b'), 'own-alt'), at(facts('o/a'), 'own-alt')], [[2, 'pack'], [null, 'none']]);
+  assert.deepEqual(Array.from(api.packsOf(facts('o/a'), 'gpt-m'), (x) => [x[0], x[1]]), [['o/b', 'gpt-m']]);
+});
+
+// Bug it catches: an ID the machine's list and the project's pack both name as an alias showed the machine's model and
+// price on the seat's tile and in the Planner, where a step of it costs the pack's.
+test('priceFacts: the pack\'s alias wins over the machine\'s in its own project', () => {
+  const machine = { 'm-neon': { provider: 'other', ...rate(3), aliases: ['my-alias'] } };
+  const packs = { 'o/b': { 'm-carbon': { provider: 'other', ...rate(7), aliases: ['my-alias'] } } };
+  const facts = (repo) => api.priceFacts({ ...PRICES, seen: [{ model: 'my-alias', sessions: 2 }], repo }, machine, { builder: { model: 'my-alias' } }, {}, packs);
+  const shown = (P) => [P.seats.builder, api.seatPrice(P, P.priceAs('my-alias')).r.input, [...P.ranAt][0]];
+  assert.deepEqual(shown(facts('o/b')), ['m-carbon', 7, 'm-carbon']);
+  assert.deepEqual(shown(facts('o/a')), ['m-neon', 3, 'm-neon']);
+});
+
+// Bug it catches: Use the machine's price went to the project in the header, not to the one whose pack sets the price,
+// or a saved price showed only in the project it was saved from until the next snapshot.
+test('useMachine and savePrices: the change goes to the pack\'s project, and what it left shows in every project', () => {
+  const e = { ...rate(7) }, view = (repo) => ({ repo, prices: { overrides: {}, machine: {}, packs: { 'o/b': { 'gpt-m': e } } } });
+  S.d = view('o/a'); sent.length = 0;
+  api.useMachine('o/b', 'gpt-m', e);
+  const plain = (x) => JSON.parse(JSON.stringify(x));
+  const [steps, , , undo, to] = plain(sent[0]);
+  assert.deepEqual([steps, undo, to], [[['prices', ['machine', 'gpt-m', 'from', JSON.stringify(e)]]], [['prices', ['pack', 'gpt-m', JSON.stringify(e)]]], 'o/b']);
+  api.savePrices('o/b', S.d, 100, steps[0][1], 200);
+  assert.deepEqual(plain(api.packsShown(view('o/c'), 150)), { 'o/b': {} });
+  api.savePrices('o/a', S.d, 100, ['set', 'gpt-m', '1', '2', '3'], 210);
+  assert.deepEqual(plain(api.pricesShown(view('o/c'), 150)), { 'gpt-m': { input: 1, output: 2, cacheRead: 3 } });
+  api.savePrices('o/b', S.d, 150, undo[0][1], 220);
+  assert.deepEqual([plain(api.packsShown(view('o/a'), 150)), plain(api.pricesShown(view('o/a'), 150))], [{ 'o/b': { 'gpt-m': e } }, { 'gpt-m': { input: 1, output: 2, cacheRead: 3 } }]);
+  assert.deepEqual(plain(api.pricesShown(view('o/a'), 300)), {}, 'a snapshot read after the answer wins');
+  S.priceSaved.clear(); S.d = null;
+});
+
 // Bug it catches: the Setup box draws Pick settings (and a Foreman acts without asking kind) from a snapshot with the
 // lists copied from another project, but a list saved here on the Rules tab, before a snapshot read after the save,
 // still showed in place of the copy: the row showed the saved lists while Next sent the copied ones.

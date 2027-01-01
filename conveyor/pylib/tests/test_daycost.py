@@ -92,6 +92,23 @@ sync_outside_cost "$PAYLOAD"
 
 
 class DayCostTests(unittest.TestCase):
+    def test_outside_models_reach_the_project(self):
+        # Bug it catches: a model only a lane or the Foreman ran never reached the engine's look for models with no price
+        # (noprice(), lib/control.sh), or stayed there after the week it ran in, or went when the cost of a lost read did.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            main, st, cache, host = root / "p", root / "state", root / "cache", root / "xdg" / "conveyor" / "host.json"
+            for d in (main, st, cache):
+                d.mkdir()
+            _write_json(host, {"main": str(main), "stateDir": str(st), "records": [{"repo": "p", "main": str(main)}]})
+            row = {"day": TODAY, "readAt": "x", "usd": {"Foreman": 1, "Lanes": 0}, "unpriced": {"Foreman": 0, "Lanes": 0}}
+            for payload, want in (({"outsideModels": {"p": ["ran-lane"]}}, ["ran-lane"]),
+                                  ({"outsideLimit": {"p": row}, "outsideModels": {}}, [])):
+                res = _sync_outside_sh(str(host), str(cache), str(main), json.dumps(payload), str(st))
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(json.loads((st / "outside-models.json").read_text()), want)
+            self.assertEqual(json.loads((st / daycost.OUTSIDE_FILE).read_text()), row)
+
     def test_read_outside_strict_allowlist_and_errors(self):
         # Bug it catches (#4639): accepting unknown keys (like Plans/Self-heals) would double-count local ledgers,
         # and broken/missing files must report an error to Health instead of failing silently or stopping the belt.

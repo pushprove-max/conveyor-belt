@@ -976,8 +976,8 @@ OpenCode's events fill the same live record as Claude's: turns (each `step_finis
 action (the tool that ran last and what it names, or writing, or thinking, which is also the first action once a step starts), the last output, and usage: input, cache
 writes and reads, output (reasoning counted in it) and cost, the dollars OpenCode reports. OpenCode reports no
 1-hour cache writes (0) and no effort; once a step reports no cost, cost is left out and the Board leaves the step
-unpriced. The Board prices an OpenCode step at the cost OpenCode reported, never at a list price, unless the pack
-prices its model or names it as an alias of a known model (`prices`, docs/configuration.md). A stall is found
+unpriced. The Board prices an OpenCode step at the cost OpenCode reported, never at a list price, unless your
+prices price its model or name it as an alias of a known model (`prices`, docs/configuration.md). A stall is found
 as for Claude, from the output lines and the worktree.
 
 Conveyor counts only the seconds the host is awake when it checks for a stalled session. A new line of output,
@@ -4416,7 +4416,7 @@ the prompt to the cache again, by cause (`prefix`, `tool`, `wait`). Each cause h
 again (`tokens`) and their cost in dollars (`usd`). Steps of a card that `retry` gave back are included, and so is
 a step that failed and blocked the card. `conveyor.sh history misses` with no card prints the sum for each cause over
 the steps of the last 7 days, and the number of cards (`cards`). The cost is the cache write price of the model that
-ran the step, from the built-in prices and the pack's `prices`, at the 5-minute or the 1-hour price when all of the
+ran the step, from the built-in prices and your `prices`, at the 5-minute or the 1-hour price when all of the
 step's cache writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens gets `usd` null
 when the step wrote at both cache times, when its model has no price, when more than one model ran the step or when
 its misses come from tries on more than one model (`missModels`, for example after `control model` between two tries).

@@ -34,7 +34,7 @@
 #   later one is taken: commit, reason (its failed check, or the hooks it lacks), since; else null), and testRules
 #   (when the last pass of the test rules, lib/testrules.sh, had the switch on and matched more files than one day's
 #   cap, so it filed nothing: time, matched, cap; else null), and nightly (the nightly run's note a loop's start wrote,
-#   nightlyask(), lib/control.sh, while the rule nightly is not on: title, reason, since, time; else null), and prices (the models the belt runs or offers with no
+#   nightlyask(), lib/control.sh, while the rule nightly is not on: title, reason, since, time; else null), and prices (the models a card, a lane or the Foreman ran with no
 #   price, as serve's last look found them, noprice(): models; else null), and stopped (the engine, while a stop signal
 #   has held it for over a minute, as health's engineStopped: title, reason (with the kill -CONT command that resumes
 #   it and each stopped process under it), since, pid, pids; else null).
@@ -356,7 +356,8 @@
 #   holds: the run in progress, the versions, the expected figures; the tab reads the runs and results when shown,
 #   `bench swe history` and `bench swe show`); null before any run.
 # prices: the Rules tab's Model prices: builtIn (each row of the built-in price table: model, input, output, cacheRead,
-#   cacheWrite, in $ per million tokens), aliases (the built-in aliases: {alias: the model it is priced as}), overrides (the pack's prices, added models and aliases, which win over it),
+#   cacheWrite, in $ per million tokens), aliases (the built-in aliases: {alias: the model it is priced as}), overrides (the prices, added models and aliases in force over it: the
+#   pack's over the machine's list), was (the earlier prices), repo, machine, machineWas, packs and packsUnread (pricelists(), pylib/snapshot/parts.py),
 #   names (each model's display name) and seen (each model ID the steps and the research lane's sessions of the last
 #   30 days ran: model, sessions, routes, as: the model it is priced as, or null, and lane: true for one only the
 #   research lane's sessions ran) and research (the pack's research lane model, or null); null when the
@@ -383,7 +384,7 @@
 #   replay: the last judge replay study (the last line of REPLAYS, replay() in lib/replay.sh) with no
 #   calls (all of its differ), else null.
 # A day is this machine's local day (day names today). Dollars are list prices from the one price table
-# (dashboard_limit.py, `cards`; the pack's prices win over its rows), at the models that ran the step (its session's result, else the model its line
+# (dashboard_limit.py, `cards`; the prices in force win over its rows), at the models that ran the step (its session's result, else the model its line
 # names), never at the models in force now: a step whose line names no model is unpriced. A step that table cannot
 # price has no usd and says why (unpriced); a card's usd and a card row's sums over it are null, never the sum of
 # the priced part (the totals above count it out instead); every usd is null when the table cannot be run.

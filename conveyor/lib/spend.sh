@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The dollars of steps at list price (dashboard_limit.py work, the Board's price table with the pack's prices over it):
+# The dollars of steps at list price (dashboard_limit.py work, the Board's price table with the prices in force over it):
 # steps [{step, model, usage, tokens, ...}] as a JSON array on stdin; null when one of them has no price, or the price
 # could not be read. spent() and replayusd() (lib/replay.sh) price with it. stepswork prints the pricer's whole answer,
 # {usd, state, unpriced, basis} (usd the priced steps' sum, unpriced how many have no price), or nothing when it failed. stepswork floor prices a step whose usage was read in part (unread: a try's usage unknown) at the usage it counted, unrounded (exact: true), as the pricer leaves such an estimate out and otherwise rounds to 4 places: what a build's cap (usdleft()) takes as spent at least. Each try on another model it holds (alsoUsed: APIFOLD, BOTHTRIES) is a step of its own there, as the pricer prices it on an unread step (bug: floor dropped those tries, as the pricer reads alsoUsed only with unread set).
@@ -9,7 +9,7 @@
 # daemon killed during usdstop()'s call gave no price, and an issue at its dollar limit started a session.
 stepswork() { # [floor]
   local pp part out rc
-  packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  pricesget pp || pp='{}'
   part=$(jq -c --argjson p "$pp" --arg f "${1:-}" '{steps: (if $f == "floor" then map(. as $s | del(.unread, .alsoUsed), (if (($s.unread | strings) // "") != "" then $s.alsoUsed | arrays | .[] | objects | select((.usage | type) == "object") | {step: $s.step, model, usage, stats, time: $s.time} else empty end)) else . end), live: null, prices: $p, exact: ($f == "floor")}' 2>/dev/null) && [ -n "$part" ] || return 1
   if [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ]; then
     if out=$(stdbrpc work "$CONVEYOR_STDB_SOCK" 0 / <<<"$part"); then printf '%s' "$out"; return; else rc=$?; fi

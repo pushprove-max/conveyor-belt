@@ -14,6 +14,7 @@ import re
 import subprocess
 import time
 
+from .. import hostprices
 from ..control import presets as presetmod
 from ..foreman.context import filed_note
 from ..rowsview import filingfail
@@ -124,12 +125,12 @@ def lane_path(f):
 
 def priced(f, rows, *, lane_counts=None):
     """The cards priced, the prices part and whether the price table ran."""
-    pp = pk(f, "prices", {})
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(f.clock() - 30 * 86400)))
-    part = {"prices": pp, "since": since}
-    if lane_counts is None and (research := research_prices(f)):
-        part["research"] = research
     try:
+        pp = healthin.prices(f)
+        part = {"prices": pp, "since": since}
+        if lane_counts is None and (research := research_prices(f)):
+            part["research"] = research
         cards = [{**r, "steps": [dict(s) for s in r.get("steps") or []],
                   **({"live": dict(r["live"])} if isinstance(r.get("live"), dict) else {})} for r in rows]
         with PRICE_LOCK:
@@ -147,9 +148,27 @@ def priced(f, rows, *, lane_counts=None):
     table = out.get("table") or {}
     pr = {"builtIn": [{"model": k, "input": v[0], "output": v[1], "cacheRead": v[2],
                        "cacheWrite": v[3] if len(v) > 3 and v[3] is not None else v[0] * 1.25} for k, v in table.items()],
-          "aliases": out.get("aliases"), "overrides": pp, "names": out.get("names"), "seen": out.get("seen"),
-          "research": rm or None}
+          "aliases": out.get("aliases"), "overrides": hostprices.parted(pp)[0], "names": out.get("names"), "seen": out.get("seen"),
+          "research": rm or None, **pricelists(f, pp)}
     return cards, pr, True
+
+
+def pricelists(f, pp):
+    """What Model prices and the 7-day limit (limit_prices(), .claude/scripts/dashboard_limit.sh) need beside the prices
+    in force (pp): repo, the project they are in force in; was, pp's history (hostprices.HISTORY); machine, the
+    machine's list, with its own history machineWas, when pp is not that list; packs, {project: its pack's prices}, of
+    every project of the host file whose pack has some; packsUnread, why another project's pack did not read."""
+    (_, was), own, alone = hostprices.parted(pp), healthin.packprices(f), hostprices.inforce(f.host, {}, None)
+    mine, minewas = hostprices.parted(alone)
+    try:
+        others, bad = hostprices.packs(f.host, f.main)
+        unread = [f"{r}: {why}" for r, why in bad]
+    except (OSError, ValueError, TypeError) as exc:
+        others, unread = {}, [str(exc)]
+    packs = {**others, **({f.repo: own} if own else {})}
+    return {"repo": f.repo, **({"was": was} if was else {}), **({"machine": mine} if alone != pp else {}),
+            **({"machineWas": minewas} if alone != pp and minewas else {}), **({"packs": packs} if packs else {}),
+            **({"packsUnread": unread} if unread else {})}
 
 
 def _unpriced(r):
@@ -419,11 +438,16 @@ REPEATNOTE = re.compile(r" · Repeated block: (?P<s>.+?) \([0-9]+ cards in [0-9]
 
 
 def noprice(f):
-    """(np, pnm): the models serve's last look found with no price, and the models of its notes."""
+    """(np, pnm): the models serve's last look found with no price, less those the prices in force price now (a price
+    saved from another project, while this one's loop does not run), and the models of its notes."""
     v = readjson(os.path.join(f.st, "noprice.json"))
     if not isinstance(v, dict):
         return None, []
     m = [x for x in v.get("missing") if isinstance(x, str)] if isinstance(v.get("missing"), list) else []
+    if m:
+        dash, inforce = healthin.dashboard(f), healthin.prices(f)
+        with PRICE_LOCK:
+            m = dash.unpriced({"prices": inforce, "models": m})
     ns = [x for x in v.get("notes") if isinstance(x, str) and x.startswith("- ")] if isinstance(v.get("notes"), list) else []
     return ({"models": m} if m else None), [mm["m"] for mm in (NOPRICE.search(x) for x in ns) if mm]
 

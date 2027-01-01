@@ -27,6 +27,10 @@ class CorrectCodex(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        # The machine's own price list is never read here.
+        env = patch.dict("os.environ", {"XDG_CONFIG_HOME": str(self.root / "config")})
+        env.start()
+        self.addCleanup(env.stop)
         self.cards = self.root / "cards.jsonl"
         self.cards.touch()
         pack = self.root / "project.json"

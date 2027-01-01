@@ -276,6 +276,8 @@ and `main` in the host file on the Board's machine.
   today's spend of all of them is 90% or more of it, no project starts a new card, and cards that run go on to the
   end. Health shows the state `paused by all-projects daily limit` and the spend. A project's own `dayusd` limit also
   applies. Set it with `conveyor.sh machine daylimit` ([Commands](commands.md)). 0 or no key means off.
+- `prices`: your model prices, added models and aliases, for every project
+  ([Configuration](configuration.md#model-prices-for-the-machine)).
 - `claudeProxy` and `codexProxy`: the route of Claude's and Codex's sessions, and when they use it
   ([Configuration](configuration.md#the-control-record)). Setup writes them when it finds a second route (below).
 

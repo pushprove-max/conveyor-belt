@@ -928,8 +928,8 @@ cachemisses() { # <the step's fields> <output file> <worktree> <account folder, 
 # from the failed step's fields it keeps (spent, block() in lib/push.sh), each cause with usd, the dollars its tokens
 # cost to write to the cache again. With a card: {card, steps: [{step, time, model, misses}]}, each of its steps with
 # misses, oldest first. With none: {since, cards, misses}, each cause summed over the steps with misses of the last 7
-# days (CONVEYOR_NOW when set), cards the cards they are of. usd is priced by dashboard_limit.py cards (the pack's
-# prices over the built-in table) at the model it prices the step at (its stats, else the model it asked for), at the
+# days (CONVEYOR_NOW when set), cards the cards they are of. usd is priced by dashboard_limit.py cards (the owner's
+# prices, pricesget(), over the built-in table) at the model it prices the step at (its stats, else the model it asked for), at the
 # 5-minute or 1-hour write price when the step's usage has its cache writes all of that one time; 0 for no tokens; null
 # when the step wrote at both cache times or none (which time the misses wrote at is not known), its misses are of
 # tries on more than one model (missModels, addmisses() in jq/tryfold.jq), or the pricing code does not price the
@@ -937,7 +937,7 @@ cachemisses() { # <the step's fields> <output file> <worktree> <account folder, 
 # null, never the priced part. The lists go to jq and python on stdin: a week of steps is over the size of one argument.
 missdetail() { # [<card>]
   local pp s p
-  packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  pricesget pp || pp='{}'
   s=$({ allrecs && olds; } 2>/dev/null | jq -cRn --arg c "${1:-}" '((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 7 * 86400 | todate) as $since
     | {since: $since, lines: ([inputs | fromjson? | objects | if .step == "blocked" then (.spent | objects) + {card, time} else . end
       | select((.misses | type) == "object" and (if $c == "" then (.time | type) == "string" and .time >= $since else .card == $c end))]

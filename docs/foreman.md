@@ -548,7 +548,7 @@ see only that project. It shows:
   problem of the engine.
   A `dependency cannot land` line also wakes the Foreman. Retry the dependency's shut card to clear the line.
   If the dependency is held, you can also release it to clear the line.
-  The models with no price are one line: first how to add
+  The models that ran with no price are one line: first how to add
   them (on the Board, or with `conveyor.sh prices add` or `prices alias`), then as many names as fit, then
   `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
 - `<project> waits for a lane: <count> <kind> card(s); Card <n>, ... take <kind> and are busy; lending is off` for

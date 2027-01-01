@@ -503,7 +503,7 @@ def builtin_prices_key(f):
 
 def summary_config(f):
     _, yes, lintyes = f.names()
-    return {"consts": rowsio.consts(f, yes, lintyes), "prices": parts.pk(f, "prices", {}),
+    return {"consts": rowsio.consts(f, yes, lintyes), "prices": healthin.prices(f),
             "builtins": builtin_prices_key(f)}
 
 
@@ -740,7 +740,8 @@ def inputs(f, err, *, live=False):
             # The median changes when a step leaves the rolling window. Estimates also name its UTC date.
             since30 = ht - 30 * 86400
             lane_counts = live_lane_counts(f, k, since30)
-            pricekey = (ht // 86400, al, lane_counts, parts.pk(f, "prices", {}),
+            inforce = healthin.prices(f)
+            pricekey = (ht // 86400, al, lane_counts, inforce, parts.pricelists(f, inforce),
                         sum(fromdate(s["time"]) >= since30 for r in al for s in r.get("steps") or [] if s.get("time")))
             pc, pr, pricedok = livepart(k, "prices", pricekey, lambda: parts.priced(f, al, lane_counts=lane_counts))
             if not pricedok:
@@ -757,7 +758,7 @@ def inputs(f, err, *, live=False):
     # A progress write changes neither the ledger nor the Board's key for asking for it.
     history = k.revs["history"] if k.revs else ([x for x in current if x.get("step") in records.ENDSTEPS
                                                and x["step"] != "picked"], k.retried, k.archat)
-    k.ledger = tabs.digest(day, history, k.pushes, k.declined, parts.pk(f, "prices", {}), jqv.g(pr, "builtIn"))
+    k.ledger = tabs.digest(day, history, k.pushes, k.declined, healthin.prices(f), jqv.g(pr, "builtIn"))
     lines = current + picks["old"]
     onm, soff = parts.onmain(f, rows, ended)
     # The keys of the kept Tests parts, read before any of them reads its inputs (testkeys.py); the test owners, kept

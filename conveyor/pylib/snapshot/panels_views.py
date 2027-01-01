@@ -366,7 +366,12 @@ def _board_of(rec, host_name):
     }
 
 
-def _rules_of(rec, host_name, sd0):
+def _unpriced(records):
+    """The models with no price that a step of any project ran, sorted: one list for the machine, as the prices are."""
+    return sorted({x for r in records or [] for x in each(g(r, "snap", "needsYou", "prices", "models"), True) if isinstance(x, str)})
+
+
+def _rules_of(rec, host_name, sd0, unpriced=()):
     s = g(rec, "snap")
     q = g(s, "queue")
     q_order = g(q, "order")
@@ -378,8 +383,7 @@ def _rules_of(rec, host_name, sd0):
                 sd[k] = v
     prices = g(s, "prices")
     if isinstance(prices, dict):
-        missing = [x for x in each(g(s, "needsYou", "prices", "models"), True) if isinstance(x, str)]
-        prices_out = {**prices, "missing": missing}
+        prices_out = {**prices, "missing": list(unpriced)}
     else:
         prices_out = None
     pc = g(s, "pushCheck")

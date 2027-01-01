@@ -24,13 +24,16 @@
       reading, never summed with Claude's. With project folders, `today`
       counts only the sessions run in them. `outside` groups today's non-card Conveyor sessions on this machine
       using the host file PP_HOST. The env PP_PRICES holds
-      the pack's model prices, added models and aliases (its `prices`, as JSON), put over the built-in table (use_prices).
+      {machine, projects: {repo: ...}}: the machine's model prices, which count every session here, and each project's
+      own in force, which count its Foreman, its lanes and its `today`, each put over the built-in table (use_prices).
+  dashboard_limit.py ran <host-file> <project-folder> <cache-dir> <projects-dir> <codex-sessions-dir>
+      {repo: [model ID]}: what each project's Foreman and lanes ran this week on this machine (outside_models).
   dashboard_limit.py cards  < {cards: [...], prices, since, research}
       Conveyor's cards with each finished session, review and test run priced at list price.
   dashboard_limit.py work  < {steps: [...], live, prices}
       A benchmark trial's sessions priced the same way, as one figure that says whether it is whole (work_cost).
   dashboard_limit.py unpriced  < {prices, models: [...]}
-      The model IDs of models that no price row prices, the pack's prices put over the table (unpriced), as a JSON list.
+      The model IDs of models that no price row prices, the given prices put over the table (unpriced), as a JSON list.
 
 Every figure comes from that reading or from Claude Code's own transcripts; a
 figure with no source is null, never 0 or an estimate. Dollars are list-price
@@ -244,12 +247,63 @@ def build_host_cost(state, now, since=None):
             "Test actions": _outside.ledger_cost([state], "testactions-spend.jsonl", start, now)}
 
 
-def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None):
+def _outside_read(host, checkout, cache_dir, projects, codex_dirs, since, now):
+    """This machine's sessions from `since` on, as outside_totals() finds the Foreman's and the lanes' among them: Claude
+    Code's (rows, places), Codex's (cx, cx_places), those of each Foreman with Codex folders of its own (fm, by state
+    folder: holders) and the Antigravity and OpenCode lanes' (lanes). lost_cx, fm_lost, lane_missed, main_lost: what did not read."""
+    engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
+    if engine not in sys.path:
+        sys.path.insert(0, engine)
+    got = types.SimpleNamespace(places=[], cx_places=[], lost_cx=[], fm={}, fm_lost=[], lanes=[], lane_missed=[])
+    got.rows = _requests.requests(projects, os.path.join(cache_dir, "limit-requests.json"), since, now, places=got.places)
+    got.cx = _requests.codex_requests(codex_dirs, os.path.join(cache_dir, "codex-requests.json"), since, now, got.lost_cx, places=got.cx_places)
+    got.holders = _usage.foreman_holder_map(host, checkout)
+    codex_real = {os.path.realpath(d) for d in codex_dirs}
+    for state in sorted(got.holders):
+        pdir = os.path.join(state, "foreman/clients/codex/.codex/sessions")
+        if os.path.realpath(pdir) in codex_real:
+            continue
+        p_lost = []
+        key = hashlib.sha256(os.path.realpath(state).encode()).hexdigest()[:8]
+        p_rows = _requests.codex_requests([pdir], os.path.join(cache_dir, f"foreman-requests-{key}.json"), since, now, p_lost)
+        if p_lost:
+            got.fm_lost.append(state)
+        if p_rows:
+            got.fm[state] = p_rows
+    lmap = _outside._lane_map(host)
+    if lmap:
+        home = os.path.expanduser("~")
+        got.lanes.extend(_outside.antigravity_lane_requests(home, cache_dir, since, now, lmap, missed=got.lane_missed))
+        got.lanes.extend(_outside.opencode_lane_requests(home, cache_dir, since, now, lmap, missed=got.lane_missed))
+    got.main_lost = bool(got.lost_cx) or (got.rows is None and not _requests.gone(projects))
+    return got
+
+
+def outside_models(host_path, checkout, cache_dir, projects, sessions, now):
+    """{project: the model IDs its Foreman and its lanes ran this week on this machine}, for the engine's look for models
+    with no price (noprice(), conveyor/lib/control.sh), which needs no Board. Each source that did not read is named on
+    stderr: the models in it are not known."""
+    host = {}
+    if os.path.exists(host_path):
+        with open(host_path) as f:
+            host = json.load(f)
+    since, models = _outside.week_start(now), {}
     with _requests.request_cache_scope():
-        return _build(status, usage_path, now, cache_dir, projects, sessions, roots)
+        got = _outside_read(host, checkout, cache_dir, projects, _requests.codex_sources(sessions), since, now)
+    lost = [str(x) for x in (*got.lost_cx, *got.fm_lost, *(m[0] for m in got.lane_missed))] or ([projects] if got.main_lost else [])
+    if lost:
+        print(f"the models in these sessions are not known, as they did not read: {', '.join(lost)}", file=sys.stderr)
+    _outside.outside_totals(((got.rows, got.places), (got.cx, got.cx_places)), host, checkout, since, since, now,
+                            got.holders, got.fm, extra_lanes=got.lanes, models_out=models)
+    return models
 
 
-def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None):
+def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None, project_prices=None):
+    with _requests.request_cache_scope():
+        return _build(status, usage_path, now, cache_dir, projects, sessions, roots, project_prices)
+
+
+def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None, project_prices=None):
     usage_data, read_at = cached_usage(status, usage_path)
     readings = _usage.collected_usage()
     active = readings.get("account") or {}
@@ -368,31 +422,23 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     roots = [*roots, _usage.closing_root()] if roots else roots
     midnight = day_start(now)
     wk_start = _outside.week_start(now)
-    lost_cx = []
-    places, cx_places = [], []
-    rows = _requests.requests(projects, os.path.join(cache_dir, "limit-requests.json"), wk_start, now, places=places)
-    cx = _requests.codex_requests(codex_dirs, os.path.join(cache_dir, "codex-requests.json"), wk_start, now, lost_cx, places=cx_places)
+    checkout = roots[0] if roots else None
+    got = _outside_read(host, checkout, cache_dir, projects, codex_dirs, wk_start, now)
+    rows, places, cx, cx_places, lost_cx = got.rows, got.places, got.cx, got.cx_places, got.lost_cx
 
     def local(source, locations, since=midnight):
         return None if source is None else [r for r, (cwd, _) in zip(source, locations) if r[0] >= since and _requests.under(cwd, roots)]
 
-    today = _requests.api_week(None, local(rows, places), now, local(cx, cx_places), bool(lost_cx), midnight)
-    checkout = roots[0] if roots else None
-    holder_map = _usage.foreman_holder_map(host, checkout)
-    codex_real = {os.path.realpath(d) for d in codex_dirs}
-    fm_by_state, fm_all, fm_lost_states = {}, [], []
-    for state in sorted(holder_map):
-        pdir = os.path.join(state, "foreman/clients/codex/.codex/sessions")
-        if os.path.realpath(pdir) in codex_real:
-            continue
-        p_lost = []
-        key = hashlib.sha256(os.path.realpath(state).encode()).hexdigest()[:8]
-        p_rows = _requests.codex_requests([pdir], os.path.join(cache_dir, f"foreman-requests-{key}.json"), wk_start, now, p_lost)
-        if p_lost:
-            fm_lost_states.append(state)
-        if p_rows:
-            fm_by_state[state] = p_rows
-            fm_all.extend(r for r in p_rows if r[0] >= midnight)
+    # _outside_read() put the engine on the path.
+    from pylib import local_checkout as _lc
+
+    own = project_prices or {}
+    if not host.get("records") and len(own) == 1:
+        own = {None: next(iter(own.values()))}  # the one project of a host file that names none
+    here = _lc.find_record(host, main=checkout) or {}
+    with _pricing.using(own.get(here.get("repo"))):
+        today = _requests.api_week(None, local(rows, places), now, local(cx, cx_places), bool(lost_cx), midnight)
+    fm_all = [r for rs in got.fm.values() for r in rs if r[0] >= midnight]
     # Cost counts all working folders, including private Foreman profiles. Only the strip uses local().
     # Codex reports read errors in lost_cx / fm_lost_states. Neither CLI needs a session folder until first use.
     main_rows_day = None if rows is None else [r for r in rows if r[0] >= midnight]
@@ -401,31 +447,21 @@ def _build(status, usage_path, now, cache_dir, projects, sessions=None, roots=No
     machine_cx = list(main_cx_day or [])
     if fm_all:
         machine_cx = machine_cx + fm_all
-    machine = _requests.api_week(None, machine_rows, now, machine_cx, bool(lost_cx) or bool(fm_lost_states), midnight)
+    machine = _requests.api_week(None, machine_rows, now, machine_cx, bool(lost_cx) or bool(got.fm_lost), midnight)
     out["machineToday"] = {k: machine[k] for k in ("spentUsd", "requests", "complete")}
-    home = os.path.expanduser("~")
-    lmap = _outside._lane_map(host)
-    lane_missed = []
-    extra_lanes = []
-    if lmap:
-        extra_lanes.extend(_outside.antigravity_lane_requests(home, cache_dir, wk_start, now, lmap, missed=lane_missed))
-        extra_lanes.extend(_outside.opencode_lane_requests(home, cache_dir, wk_start, now, lmap, missed=lane_missed))
-    main_lost = bool(lost_cx) or (rows is None and not _requests.gone(projects))
-    engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
-    if engine not in sys.path:
-        sys.path.insert(0, engine)
-    from pylib import local_checkout as _lc
-    out_limit = {}
+    out_limit, out_models = {}, {}
     out_today, out_week, out_by_repo = _outside.outside_totals(
         ((rows, places), (cx, cx_places)), host, checkout, midnight, wk_start, now,
-        holder_map, fm_by_state, extra_lanes=extra_lanes, lane_missed=lane_missed,
-        fm_lost_states=fm_lost_states, main_lost=main_lost,
+        got.holders, got.fm, extra_lanes=got.lanes, lane_missed=got.lane_missed,
+        fm_lost_states=got.fm_lost, main_lost=got.main_lost,
         limit_out=out_limit, include_fm_ledgers=bool(_lc.is_remote_host(host)),
+        models_out=out_models, project_prices=own,
     )
     out["outside"] = out_today
     out["outsideWeek"] = out_week
     out["outsideByRepo"] = out_by_repo
     out["outsideLimit"] = out_limit
+    out["outsideModels"] = out_models
     out["today"] = {k: today[k] for k in ("windowStart", "spentUsd", "claudeUsd", "codexUsd", "estimatedUsd", "requests",
                                           "unpricedRequests", "unpricedModels", "complete")}
     json.dump(out, sys.stdout)
@@ -451,12 +487,14 @@ def main(argv):
     if len(argv) == 2 and argv[1] == "unpriced":
         json.dump(_pricing.unpriced(json.load(sys.stdin)), sys.stdout)
         return 0
+    if len(argv) == 7 and argv[1] == "ran":
+        json.dump(outside_models(*argv[2:7], time.time()), sys.stdout)
+        return 0
     if len(argv) >= 7 and argv[1] == "build":
-        try:
-            _pricing.use_prices(json.loads(os.environ.get("PP_PRICES") or "{}"))
-        except ValueError:
-            pass  # overrides that do not read are none: the built-in table prices every request
-        return build(argv[2], argv[3], float(argv[4]), argv[5], argv[6], argv[7] if len(argv) > 7 else None, argv[8:])
+        prices = json.loads(os.environ.get("PP_PRICES") or "{}")
+        own = {repo: _pricing.tables_of(p) for repo, p in (prices.get("projects") or {}).items()}
+        _pricing.use_prices(prices.get("machine") or {})
+        return build(argv[2], argv[3], float(argv[4]), argv[5], argv[6], argv[7] if len(argv) > 7 else None, argv[8:], own)
     print(__doc__, file=sys.stderr)
     return 2
 

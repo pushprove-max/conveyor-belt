@@ -25,7 +25,7 @@ test('Every Needs you kind offers an action and Retry the fix targets the blocke
   data.tests = [base];
   data.engines = [{ ...base, commit: 'abcd123' }];
   data.testRules = [{ ...base, time: since, matched: 4, cap: 3 }];
-  data.prices = [{ repo, models: ['sample'] }];
+  data.prices = [{ models: ['sample'] }];
   data.unserved = [{ repo, kind: 'feature', count: 1 }];
   for (const kind of ['stopped', 'nightly', 'whole', 'pick']) entries[kind] = [base];
   entries.remoteCi = [{ ...base, reason: 'Failed run: https://github.com/o/r/actions/runs/1', url: 'https://github.com/o/r/actions/runs/1' }];

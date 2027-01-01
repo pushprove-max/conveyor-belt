@@ -344,16 +344,17 @@ Some pack settings that this site names:
   (from the builder list for that CLI) and `effort`. `conveyor.sh lane research create` configures all four CLIs with
   read-only tracked files, writable `reports/research/`, `research-file` for held issue filing and Foreman messages,
   and the shared research-lane guard. Your MCP servers and the project's stay enabled ([Lanes](lanes.md)).
-- `prices`: your model prices, added models and aliases, by model ID. Set them on the Board's Rules tab (Model
-  prices, [The Board](board.md#rules)) or with `conveyor.sh prices` ([Commands](commands.md)). Each entry can have:
+- `prices`: model prices, added models and aliases for this project alone, by model ID. They win here over the
+  machine's prices, which every project uses ([Model prices for the machine](#model-prices-for-the-machine)). Write them
+  in the pack only when this project must have a price of its own. Each entry can have:
   - `input`, `output` and `cacheRead`, together, and `cacheWrite`: prices in dollars per million tokens. They win
     over the Board's built-in price of that model. A model with no built-in price is priced at them. With no
     `cacheWrite`, a 5-minute cache write costs 1.25 times `input`. An OpenCode model
     (`opencode:<provider>/<model>`) with prices uses them, not the cost that OpenCode reports.
   - `name`: the display name on the Board. The ID does not change.
   - `provider`: `claude`, `openai`, `opencode`, `antigravity` or `other`, where an added model is listed in Model prices
-    on the Board. A model with prices here shows "Set here" on the Board, and has Reset to built-in when it has a
-    built-in price.
+    on the Board. On the Board, a model with an entry here shows "Set in" with the name of this project, and **Use the
+    machine's price** takes the entry out of the pack.
   - `aliases`: other model IDs for the same model, for example a proxy's ID. A session with one of these IDs is priced
     as this model and shows its display name.
 
@@ -1343,8 +1344,8 @@ together. Each is a whole number of dollars from 1 to 100000, or `off`. At first
 
 Before each build, fix or rebase session, Conveyor adds up the cost of the steps in the card records, with the calls of
 the judge in their reviews, the split check and the fast
-resolver's call that merges conflicts with main (a `fit` line), at the list price of their models (the prices of [The Board](board.md#rules) and the pack's
-`prices`). The limits for a card, an issue and a day exclude Foreman, lane, plan and self-heal sessions.
+resolver's call that merges conflicts with main (a `fit` line), at the list price of their models (the prices of
+[The Board](board.md#rules), with the pack's `prices` over them). The limits for a card, an issue and a day exclude Foreman, lane, plan and self-heal sessions.
 The card counts its own steps. The
 issue counts the steps of all its cards, split parts and local review follow-up cards (follow-ups of follow-ups too),
 also the cards that `conveyor.sh retry` took out of the records. Each local review follow-up card records its parent
@@ -1386,7 +1387,7 @@ The rule `dayusd` sets a daily limit: near it, Conveyor starts no new card until
 flight go on, so the day's spend can pass the limit. It is a whole number of dollars from 1 to 100000, or
 `off`. At first it is `off`. `conveyor.sh control rules dayusd=<dollars|off>` sets it. The day is the local day of the
 machine that runs Conveyor, from midnight. Today's spend counts all of Conveyor's costs for the project: card steps that ended today (including cards that `conveyor.sh retry` took out of the records), Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions. It also includes model calls to check issues before filing, prepare release notes and suggest rules for repeated findings. In a host project, `planissues --check` checks paths. The judge runs when you file the plan.
-The Board writes today's Foreman and lane totals to `outside-cost.json` in each project's state folder whenever those figures change. The file holds only the day, the reading time, the dollar totals and the counts with no price (no session text, name or path). A file from another day counts as 0. When the Board is off, the last reading of today still counts, and the pause reason gives its reading time once it is more than 15 minutes old. If the file is missing or unreadable, Conveyor keeps picking on card steps and the local spend records, and Health reports that the outside cost was not read.
+The Board writes today's Foreman and lane totals to `outside-cost.json` in each project's state folder whenever those figures change. It writes the IDs of the models that they ran to `outside-models.json` there. `outside-cost.json` holds only the day, the reading time, the dollar totals and the counts with no price (no session text, name or path). A file from another day counts as 0. When the Board is off, the last reading of today still counts, and the pause reason gives its reading time once it is more than 15 minutes old. If the file is missing or unreadable, Conveyor keeps picking on card steps and the local spend records, and Health reports that the outside cost was not read.
 On one machine, OpenCode and Antigravity Foreman calls and all plan, self-heal, research review, compare reading and test action calls count once from the build machine's own spend files, never from `outside-cost.json` too.
 A step or call with no price is not counted, and the log of the loop says so.
 
@@ -2013,9 +2014,30 @@ the file before and the tests that it gives the file now.
 ## The host file
 
 The host file, `~/.config/conveyor/host.json`, holds this machine's settings: the terms file, the projects (`records`),
-the machine's `cap` and pause, `testSlots`, `reserveCores`, the Claude accounts and the Foreman's
+the machine's `cap` and pause, `testSlots`, `reserveCores`, the Claude accounts, the model `prices` and the Foreman's
 groups. Setup writes it. [Setup](setup.md#the-host-file) lists its keys, and [Run](setup.md#run) says what each
 machine setting does.
+
+### Model prices for the machine
+
+`prices` in the host file holds your model prices, added models and aliases for every project on the machine. Its
+entries have the same keys as `prices` in [the pack](#the-pack). Set them on the Board's Rules tab
+(Model prices, [The Board](board.md#rules)) or with `conveyor.sh prices` ([Commands](commands.md)). You can save from any
+project, and each project uses the change at its next snapshot.
+
+For each model, Conveyor uses the first price that it finds: the one in the project's pack, then the one in the host
+file, then the built-in price.
+
+A price that you save counts from that time on. A step that ran before keeps its cost. If the model had no price
+then, the step takes the first price that you save for it. Undo of a change also puts back the costs. Conveyor keeps the earlier
+prices in `pricesWas` in the host file, so do not remove that key. It does not see a price that you change by hand in the host file or in a
+pack: such a change also counts for earlier steps.
+
+When the host file has no `prices`, the next start of a loop makes the list from the packs of the machine's projects.
+It copies an entry that is the same in each pack that has it. An entry that differs between packs stays in those packs,
+and the log of the loop names its model. Conveyor does not change or commit a pack. If a pack does not read, or is
+not at its project's folder (for example, its disk is not mounted), no list is made and `conveyor.sh prices` saves
+nothing. The message names the pack. Mount the disk, or take the project out of `records`, and the next start or save tries again.
 
 ### Adding projects and project job state
 
@@ -3249,17 +3271,20 @@ skipping the reviewer's CLI:
 An issue's own seats ([Settings for one card](#settings-for-one-card)) can use any installed CLI and model too.
 If `agy models` lists `gemini-4-neon-high`, you can set the seat to `gemini-4-neon` with effort `high`.
 
-A model that a seat runs, or that the catalog offers, can have no price. The Rules tab shows such a
+A model that a seat is set to, or that the catalog offers, can have no price. The Rules tab shows such a
 model under Model prices with the chip "No price": a seat's model in its seat's tile, another in the fold of the
 models not in use. A model that the card sessions of the last 30 days used, and that no price prices, shows under
-"Also ran in the last 30 days" with "No price". A model that only the research lane's sessions used is not listed,
-because the belt does not run it. While the loop runs, Needs you shows one line that counts these models, with a link to Model prices.
+"Also ran in the last 30 days" with "No price".
+
+Needs you counts a model with no price only after it ran: in any step of a card in the last 30 days, archived cards
+too, or in the Foreman or a lane. For the lanes and the Foreman's Claude and Codex sessions, it counts the last 7 days,
+and a new model can take about 10 minutes to show. The Board does not have to be open for this. One line counts the models of all projects, with a link to Model prices. A model that is only
+offered or set gives no line.
 Add the price on the Rules tab (Model prices), or with `conveyor.sh prices add`. At its next check, the loop takes the
 model off the count. Conveyor does not file an issue in your repository for a missing price. When the belt runs a Claude or Codex
 model that has no built-in price, Conveyor also adds one note for it to the Plugin problems pane on the Overview tab. From
 that pane, you can file the note in the plugin's repository. After you file or dismiss the note, Conveyor does not add
-it again, from this project or from another project in its Foreman group. A Codex family name, such as `sol`, is not a model ID:
-the check uses the model that Codex runs for it. An OpenCode model does not need a price: the Board shows the cost
+it again, from this project or from another project in its Foreman group. An OpenCode model does not need a price: the Board shows the cost
 that OpenCode reports.
 
 To use OpenCode for a seat:

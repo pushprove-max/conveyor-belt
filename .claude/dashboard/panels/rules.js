@@ -48,7 +48,7 @@
 // listed in the Held column of Held and queued issues); an unheld one that waits for a release with no rule or waitsFor is
 // in none of the counts or lists. More than five in one list fold to one row with their count. A title's text in backticks is a code span.
 // When their record was not read, one line says so. When GitHub did not list the open issues, they show all the same.
-// Model prices: the built-in prices and the pack's prices, added models and aliases, one tile a seat and one line
+// Model prices: the built-in prices and the machine's prices, added models and aliases, one tile a seat and one line
 // each other model, each changed in its tile or line here (pricesSection). A row that Queue, Hold or their Undo moved in All open issues shows as
 // moved until a snapshot made after the change shows it (moveJudge). Every change is POST control; the record the host
 // answers with shows at once, and Queue forecast waits for the next snapshot: this file never computes the queue.
@@ -165,8 +165,8 @@
   // the snapshot says ({reserved, slots, unavailable}; null: an engine that does not say).
   // drafts: each project's roles picked here and not yet saved (draftOf), as DRAFT_KEY keeps them. Model prices
   // (pricesSection): priceEdit, the price open in Edit as typed, and its place (at); priceAdd, the Add
-  // model form as typed; priceFind, the Find a model typed; priceSaved, each project's pack prices as the changes saved
-  // here left them, by repo, until a snapshot read after them (savedShown); priceThis, the model picked for each ID's
+  // model form as typed; priceFind, the Find a model typed; priceSaved, one entry for the machine: its list of prices, and each project's pack
+  // entries, as the changes saved here left them, until a snapshot read after them (pricesSavedFor); priceThis, the model picked for each ID's
   // This is…; priceOpen, the fold of the other models (rest) and each line (line:<id>) opened. standingSaved, pickSaved and splitSaved, by repo too: the pack's standing kinds, its pick lists of Pick
   // settings and its limits of Split large issues, as a change saved here left them, until a snapshot read after it (savedShown);
   // presetsSaved, one entry for the machine (each project reads one presets file), under the repo it was saved in: its presets as a preset saved or deleted here left them, as long (presetsSavedFor);
@@ -456,12 +456,11 @@
         if (!res.ok) { back(res.said, res.at); return refused(res, check); }
         put({ guessed: false });
         const more = saved ? saved(res) : null; if (Array.isArray(more)) steps.splice(i, 0, ...more);  // sent next
-        // A model price saved shows at once (pricesSection), its Undo's too. It stands until a snapshot begun at or
-        // after the answer (savedShown): the pack is not an input of the snapshot, so one kept from before the change
-        // is served for a while after it. It is kept for its project (by repo), whichever project is on screen when
-        // the answer comes: picked again with a snapshot read before the answer, that project shows it.
         const [view, viewRead] = repo === S.d.repo ? [S.d, S.read] : sentFrom ? [sentFrom.d, sentFrom.read] : [null, null];
-        if (action === 'prices' && view) S.priceSaved.set(repo, { repo, for: view.prices, at: res.at, over: applied(pricesShown(view, viewRead), list(args)) });
+        // A model price saved shows at once (pricesSection), its Undo's too. It stands until a snapshot begun at or
+        // after the answer (pricesSavedFor): one kept from before the change is served for a while after it. The list
+        // is the machine's, so it shows in whichever project is on screen, one the change was not sent for too.
+        if (action === 'prices') savePrices(repo, S.d, S.read, list(args), res.at);
         // A standing kind saved shows at once too, as long.
         if (action === 'standing' && view) saveStanding(view, viewRead, list(args), res.at);
         // A seat's pick list saved shows at once too, as long (`pick models`: set or clear one seat's; each model's
@@ -814,7 +813,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
   const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, keptWhat, undoSkips, undoLabel, undoAsk, rareLevels, rareArgs,
-    held, rules, index, produce, filtersOf, orderBack, orderUndoOld, issuesSection, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
+    held, rules, index, produce, filtersOf, orderBack, orderUndoOld, issuesSection, savedShown, standingShown, pickShown, splitShown, pricesSavedFor, savePrices, presetsSavedFor, presetsShown, presetsAfter, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
     presetsPanel, presetHeard, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey,
     fbCapture, fbStart, fbStamp, fbSync } = shared;
@@ -868,7 +867,7 @@
     take(d, ctx, id, drawn);
   };
   // True while a value saved here for the project shown (savedShown) still waits on a snapshot read after it.
-  const savedWaits = () => !!S.d && !!(savedShown(S.standingSaved.get(S.d.repo), S.d.standing) || savedShown(S.priceSaved.get(S.d.repo), S.d.prices)
+  const savedWaits = () => !!S.d && !!(savedShown(S.standingSaved.get(S.d.repo), S.d.standing) || pricesSavedFor()
       || savedShown(S.pickSaved.get(S.d.repo), S.d.packPick) || savedShown(S.splitSaved.get(S.d.repo), S.d.packSplit)
       || !!presetsSavedFor());
   // A value saved here (savedWaits) or another project's answer in Presets (presetHeard) that the snapshot d still

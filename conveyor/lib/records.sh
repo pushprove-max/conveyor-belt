@@ -801,8 +801,7 @@ usdstop() { # <worktree>
 dayspent() {
   local l w=- n=${CONVEYOR_NOW:-$(date +%s)} e day start end prices
   if [ -s "${DAYSPENT:-/dev/null}" ]; then w=$(<"$DAYSPENT"); [ "$w" != - ] && printf '%s\n' "$w"; return; fi
-  if day=$(p_date "@$n" +%F) && start=$(p_date "$day" +%s) && end=$(p_date "$day +1 day" +%s) && packget prices prices; then
-    [ -n "$prices" ] || prices='{}'
+  if day=$(p_date "@$n" +%F) && start=$(p_date "$day" +%s) && end=$(p_date "$day +1 day" +%s) && pricesget prices; then
     if [ "$READ" = "$STATE" ] && [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then
       l=$(recordask dayspent "$REPO" "$start" "$end" <<<"$prices") && w=$l
     else

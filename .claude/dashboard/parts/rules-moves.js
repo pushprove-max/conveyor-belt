@@ -774,7 +774,7 @@
     [/^preset-export/, ['Exporting', 'Exported']],
     [/^preset-import/, ['Importing', 'Imported']],
     [/^(area-off|judge-kind-add|dep-add|lanes-add)$/, ['Adding', 'Added']],
-    [/^(area-on|judge-kind-remove|dep-remove|price-remove|price-fast-remove|price-unalias|price-oc-unalias)$/, ['Removing', 'Removed']],
+    [/^(area-on|judge-kind-remove|dep-remove|price-remove|price-fast-remove|price-unalias|price-oc-unalias|price-machine)$/, ['Removing', 'Removed']],
     [/^(cap-off|split-.*-default|price-reset|price-fast-reset|price-oc-back)$/, ['Resetting', 'Reset']],
     [/^quiet-off$/, ['Turning off', 'Turned off']],
     [/^force$/, ['Queueing', 'Queued']],

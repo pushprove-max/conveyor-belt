@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Part of dashboard_limit.py: the price tables, the pack's prices put over them, a request's price, the cards' and
 # a benchmark trial's costs, and the week's cost.
+import contextlib
+import copy
 import hashlib
 import json
 import os
@@ -138,11 +140,14 @@ LONG_AT.update({m + UNKNOWN_TIER: n for m, n in list(LONG_AT.items()) if ":" not
 
 
 OVERRIDDEN = set()  # the models use_prices() priced from the pack's overrides
-# Another model ID that means a model, and that model (use_prices, canon): the built-in ones, then the pack's
+# Another model ID that means a model, and that model (use_prices, canon): the built-in ones, then the owner's
 # aliases. gpt-daybreak-blue-latest has no price of its own: OpenAI's model page names it a deprecated alias whose
-# snapshot is gpt-5.6-sol. gemini-4-helium maps to agy's gemini-helium row.
+# snapshot is gpt-5.6-sol. gemini-4-helium maps to agy's gemini-helium row. The gemini-pro-orchestrator names are agy's
+# for Gemini 4 Carbon and Gemini 4 Neon.
 ALIASES = {"gpt-daybreak-blue-latest": "gpt-5.6-sol",
-           "gemini-4-helium": "gemini-helium"}
+           "gemini-4-helium": "gemini-helium",
+           "gemini-pro-orchestrator": "gemini-4-carbon",
+           "gemini-pro-orchestrator-neon": "gemini-4-neon"}
 PRICE_KEYS = ("input", "output", "cacheRead")
 
 
@@ -185,11 +190,72 @@ def _reset_builtins():
         target.update(_BUILTINS[name])
     OVERRIDDEN.clear()
     OVERRIDDEN.update(_BUILTINS["OVERRIDDEN"])
+    ERAS.clear()
+
+
+# The prices before each change of them, oldest first: [(the epoch they held until, their tables)] (use_prices).
+ERAS = []
+# The key of the earlier prices in the prices in force (conveyor/pylib/hostprices.py inforce()): no model has this ID.
+HISTORY = ""
+_TABLES = (*_MUTABLE_DICTS, "OVERRIDDEN", "ERAS")
+
+
+@contextlib.contextmanager
+def using(tables):
+    """Price with tables ({name: table}, tables_of()) in place of this module's until the block ends; None: no change."""
+    g = globals()
+    was = {k: g[k] for k in tables or ()}
+    g.update(tables or {})
+    try:
+        yield
+    finally:
+        g.update(was)
+
+
+def tables_of(prices):
+    """The tables of these prices in force over the built-in ones, for using()."""
+    with using({**{k: t.copy() for k, t in _BUILTINS.items()}, "ERAS": []}):
+        use_prices(prices)
+        return {k: globals()[k] for k in _TABLES}
+
+
+def then(when, fn, ok):
+    """fn() at the prices in force at `when` (epoch), so a later change of a price does not change a cost already
+    recorded. Where those give none (ok(what fn gives) is false), the first later prices that do; with no such time, or
+    no such prices, those of now."""
+    for until, tables in ERAS if when is not None else ():
+        if when < until:
+            with using(tables):
+                out = fn()
+            if ok(out):
+                return out
+    return fn()
+
+
+_made = ({}, [])  # the last prices with a history and their ERAS: card summaries price one card a call with the same ones
+
+
+def _eras(prices):
+    """ERAS of prices in force: each list before a change, made from the one after it, last change first."""
+    global _made
+    if not prices.get(HISTORY):
+        return []
+    if _made[0] == prices:
+        return _made[1]
+    at, out = {m: e for m, e in prices.items() if m != HISTORY}, []
+    for c in reversed(prices[HISTORY]["was"]):
+        at = {m: e for m, e in {**at, **c["prices"]}.items() if e is not None}
+        until = _usage.epoch(c["until"])
+        if until is None:
+            raise ValueError(f"an earlier model price has no time: {c['until']}")
+        out.insert(0, (until, tables_of(at)))
+    _made = (copy.deepcopy(prices), out)
+    return out
 
 
 def use_prices(prices):
-    """The pack's model prices (its `prices`: {model: {input, output, cacheRead, cacheWrite, name, aliases}}, $ per
-    million tokens) put over the table above, for card_costs and build. A model with the three prices (cacheWrite is
+    """The owner's model prices in force (the machine's list with the pack's `prices` over it, conveyor/pylib/hostprices.py
+    merge(): {model: {input, output, cacheRead, cacheWrite, name, aliases}}, $ per million tokens) put over the table above, for card_costs and build. A model with the three prices (cacheWrite is
     optional: with none, a 5-minute cache write is 1.25 times input; a 1-hour one is always twice input) is priced at
     them: one the table has not got (an added model) as a built-in one. An override wins over the model's built-in
     row, over its fast mode (estimated at twice the override, unless the override names the :fast model itself) and
@@ -199,7 +265,8 @@ def use_prices(prices):
     name is the model's display name, which the Board shows over its own (display). aliases are other model IDs that mean the model (a proxy's or another
     provider's ID for it): a request or step with one is priced as the model (canon). An alias that is a model itself,
     priced by the table or named in the pack, is left out: an alias never re-prices a model. A pack alias with
-    the ID of a built-in alias replaces that one."""
+    the ID of a built-in alias replaces that one. Under HISTORY, the prices before each change of them: a step or a
+    request is priced at those in force when it ran (then)."""
     num = lambda x: not isinstance(x, bool) and isinstance(x, (int, float)) and x >= 0
     entries, pack = prices if isinstance(prices, dict) else {}, {}
     for m, p in sorted(entries.items()):
@@ -224,14 +291,27 @@ def use_prices(prices):
             if x == m or x not in OVERRIDDEN:
                 LONG_PRICES.pop(x, None)
                 LONG_AT.pop(x, None)
+    ERAS[:] = _eras(entries)
+
+
+def priced(row, name=None):
+    """(the dollars of a request at the prices in force when it ran, None when it has no price; whether it, or an
+    advisor call inside it, is priced by estimate()). name, when given, gives the model its ID is priced as then."""
+    def now():
+        r = [row[0], name(row[1]), *row[2:]] if name else row
+        return _price(r), any(canon(x[1]) not in PRICES and estimate(canon(x[1])) is not None for x in [r] + r[7:])
+    return then(row[0], now, lambda got: got[0] is not None)
 
 
 def estimated(row):
-    """Whether this request, or an advisor call inside it, is priced by estimate()."""
-    return any(canon(x[1]) not in PRICES and estimate(canon(x[1])) is not None for x in [row] + row[7:])
+    return priced(row)[1]
 
 
 def price(row):
+    return priced(row)[0]
+
+
+def _price(row):
     m = canon(row[1])
     p = PRICES.get(m) or estimate(m)
     if p is None:
@@ -245,7 +325,7 @@ def price(row):
     inp, out, read = p[:3]
     i, w5, w1, r, o = row[2:7]
     # An advisor row with no price leaves the whole request unpriced: a partial total would read as complete.
-    advisors = [price(a) for a in row[7:]]
+    advisors = [_price(a) for a in row[7:]]
     if None in advisors:
         return None
     return (i * inp + w5 * write_rate(p) + w1 * inp * 2 + r * read + o * out) / 1e6 + sum(advisors)
@@ -394,9 +474,10 @@ def known(m):
 
 
 def unpriced(part):
-    """Of the model IDs `models` names, those with no price row (known), after the part's `prices` (the pack's) are
+    """Of the model IDs `models` names, those with no price row (known), after the part's `prices` (those in force) are
     put over the table: what Needs you counts (noprice(), lib/control.sh). An OpenCode model keeps the cost OpenCode
     reports, so it is never one."""
+    _reset_builtins()  # the snapshot asks it in the daemon, where another call can have left its prices
     use_prices(part.get("prices") if isinstance(part.get("prices"), dict) else {})
     ms = list(part.get("models")) if isinstance(part.get("models"), list) else []
     return sorted({m for m in ms if isinstance(m, str) and m and not m.startswith("opencode:") and known(m) is None})
@@ -505,6 +586,11 @@ class _CardPricing:
                 p = by.setdefault(k, {"usd": 0, "tokens": 0})
                 p["usd"], p["tokens"] = self.rnd(p["usd"] + v["usd"]), p["tokens"] + v["tokens"]
         return d, max(by, key=lambda k: by[k]["usd"]), None, by
+
+    def at_now(self, step):
+        """(step_usd() of a finished step, whether an owner's price prices it) at the prices in use."""
+        got = self.step_usd(step, None)
+        return got, got[0] is not None and bool(got[3]) and any(x in OVERRIDDEN for x in got[3])
 
     def usd(self, step, models):
         """(dollars, the model priced at, why it is unpriced, {model: {usd, tokens}}); dollars None when the step
@@ -619,7 +705,8 @@ class _CardPricing:
                              for x in (self.ran(t) or [t.get("model")]) if isinstance(x, str) and x})
                 if xs:
                     uses.append([s["time"], xs, s["route"] if isinstance(s.get("route"), str) and s["route"] else None])
-            s["usd"], m, why, by = self.step_usd(s, None)
+            at = _usage.epoch(s.get("time"))
+            (s["usd"], m, why, by), mine = then(at, lambda s=s: self.at_now(s), lambda got: got[0][0] is not None)
             s.pop("pricedAs", None)
             s.pop("pricedBy", None)
             s.pop("unpriced", None)
@@ -628,7 +715,7 @@ class _CardPricing:
             if s["usd"] is not None and by:
                 s["pricedBy"] = by
             s.pop("override", None)
-            if s["usd"] is not None and by and any(x in OVERRIDDEN for x in by):
+            if mine:
                 s["override"] = True
             if why:
                 s["unpriced"] = why
@@ -640,7 +727,8 @@ class _CardPricing:
             if approvals and approvals.get("parts"):
                 parts = []
                 for part in approvals["parts"]:
-                    cost = self.usd(dict(part, step="safety", time=s.get("time")), None)[0]
+                    check = dict(part, step="safety", time=s.get("time"))
+                    cost = then(at, lambda p=check: self.usd(p, None)[0], lambda d: d is not None)
                     parts.append(dict(part, usd=cost))
                     if cost is not None and s["usd"] is not None:
                         s["usd"] = self.rnd(s["usd"] + cost)
@@ -750,8 +838,8 @@ def card_costs(part, *, lane_path=None, lane_counts=None):
     the most used first. Zero-token non-`unread` tries with no positive cost and no non-zero or unreadable
     `stats.byModel` tokens are left out of `seen`. The part's `research` ({worktree, projects}: the research lane's folder and Claude Code's projects
     folder), taken out of the part, adds the model IDs its sessions ran from that time on (lane_models), one session
-    each: they are no card's step. An ID only they ran has lane: true, as the belt never runs it: the Board counts its
-    sessions, and does not list it as a model with no price. With lane_path, lane_models keeps the transcripts
+    each: they are no card's step. An ID only they ran has lane: true, as no card ran it: the Board counts its
+    sessions, and does not list it under Also ran. With lane_path, lane_models keeps the transcripts
     there so the next call reads only the ones new or changed.
     """
 
@@ -816,8 +904,11 @@ def work_cost(part):
             s.pop("pricedBy", None)
     got = [s["usd"] for s in steps if s.get("usd") is not None]
     n = len(steps) - len(got)
+    def rates(s):
+        ms = list(s.get("pricedBy") or {})
+        return {m: rate_at(m, s.get("time")) for m in ms if m in PRICES}, len(ms)
     basis = {m: dict(zip(PRICE_KEYS + ("cacheWrite",), list(r[:3]) + [write_rate(r)]))
-             for s in steps for m in (s.get("pricedBy") or {}) if m in PRICES for r in [rate_at(m, s.get("time"))]}
+             for s in steps for m, r in then(_usage.epoch(s.get("time")), lambda s=s: rates(s), lambda got: len(got[0]) == got[1])[0].items()}
     return {"usd": (sum(got) if exact else round(sum(got), 4)) if got or not n else None, "state": "known" if not n else "partial" if got else "unknown",
             "unpriced": n, "basis": basis}
 

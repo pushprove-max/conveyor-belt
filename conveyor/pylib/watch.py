@@ -301,7 +301,7 @@ class Stream:
         self.belt = {}        # the last snapshot's belt, by card: what a live line is laid over
         self.running = Belt(state)
         self.models = None  # None until the first snapshot
-        self.prices = {}  # the project's own prices (the snapshot's prices.overrides): a running step is priced with them too
+        self.prices = {}  # the prices in force in the project (the snapshot's prices.overrides): a running step is priced with them too
         self.sent_live = None
         self.sent_retried = None
         self.repo_url = self.origin()

@@ -37,7 +37,7 @@
 // a hook the project runs) is listed with that commit and why, until a later commit is taken.
 // A project whose test rules matched more test files in one run than one day's cap (testRules: the burst guard) filed
 // none of them: one line says how many and the cap, until a later run of the rules files or stops below it.
-// A project whose loop runs or offers models with no price (prices) has one line that counts them and links to the
+// The models that a card, a lane or the Foreman ran with no price (prices) have one line for the machine, which counts them and links to the
 // list of them in the Rules tab's Model prices, where adding each price clears it. Each kind of queued card no lane takes (unserved) has one line, its count and a link to Lanes.
 // A landed card whose push fails and is tried again by the loop (retrying: each with the fix card building for it, if
 // any) needs nothing of the owner: with nothing else here, the line under the tick says so, so a red "Failing" in
@@ -65,7 +65,7 @@ const STEPS = [
   [/^worktree: the engine could not link the dependencies|\bmissing in the card's worktree\b/, "Make the project's dependencies reach the card's worktree, as the reason says. Then press Retry."],
   [/\bdepends on\b|\bdependency\b/i, 'Land, release or close the issue it depends on. Then press Retry.'],
   [/\b(decision|approval)\b/i, 'Answer the decision or approval that the reason names. Then press Retry.'],
-  [/\bprice\b/i, "Add the model's price to the prices of the project pack. Then press Retry."],
+  [/\bprice\b/i, "Add the model's price on the Rules tab, in Model prices. Then press Retry."],
 ];
 const stepOf = (c) => {
   const head = typeof c.reason === 'string' ? c.reason.trim().split('\n')[0] : '';
@@ -267,7 +267,7 @@ const needsPanel = {
       new Set(Array.from(el.querySelectorAll('details.track-detail[open]:not(.tl-earlier)[data-card]'), (x) => x.dataset.card))];
     let opened = new Set(), stepsOpen = new Set();
     const onMain = (c) => c.onMain === true && !isGiven(c);
-    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => onMain(c) ? `onMain:${c.repo}:${c.card}` : `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
+    const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => onMain(c) ? `onMain:${c.repo}:${c.card}` : `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     keyOf.pushes = (x) => `push:${x.repo}:${x.card}:${x.since}`;
     keyOf.foremanHas = (c) => (c.push ? keyOf.pushes(c) : `blocked:${c.card}`);
     keyOf.foremanAsks = (c) => `question:${c.repo}:${c.card}@${c.foreman.since}`;
@@ -604,11 +604,12 @@ const needsPanel = {
     // A link to the Rules tab's panel id for the row's project. The Rules tab shows one project (?project= and ?repo=): the
     // link names this row's, and the click picks it in the head's picker (ctx.pickRepo, as Projects' "open its Board" does),
     // which draws every panel again, so the Rules tab drawn before for another project shows this one's. rule: the rule whose
-    // group the Rules panel opens (?rule=, read once there: rules-rows.js), put in the address the jump opens.
+    // group the Rules panel opens (?rule=, read once there: rules-rows.js), put in the address the jump opens. A row of no
+    // project (prices, one list for the machine) keeps the project shown.
     const rulesLink = (x, id, act, text, rule) => {
       // The Rules tab's view that shows the panel (?view=, parts/rules-studio.js): the Lanes row's planner shows only in Lanes.
       const view = id === 'rules-prices' ? 'prices' : rule === 'lanes' ? 'lanes' : 'rules';
-      const a = h('a', 'needs-rules-link', text), set = { project: x.repo, repo: x.repo, view, ...(rule ? { rule } : {}) };
+      const a = h('a', 'needs-rules-link', text), set = { ...(x.repo ? { project: x.repo, repo: x.repo } : {}), view, ...(rule ? { rule } : {}) };
       a.href = ctx.panelHref(id, set); a.dataset.act = act;
       // The view and the rule go in the jump's new address alone (goTo's set): put in the address left, they named
       // Live Floor's Lanes view on Board v2, and its jump then landed on the first view of the panel, Rules. The project
@@ -618,17 +619,17 @@ const needsPanel = {
         if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
         ctx.goTo(id, set);
-        ctx.pickRepo(x.repo);
+        if (x.repo) ctx.pickRepo(x.repo);
       });
       return a;
     };
-    // The models a project runs or offers with no price: one line, the count, and a link to the list in Model prices.
+    // The models that ran with no price, in any project: one line, the count, and a link to the list in Model prices.
     const pricesRow = (x) => {
       const li = h('li', 'row'), head = h('div', 'row-main'), n = x.models.length;
       head.append(h('span', 'title', `${n} ${n === 1 ? 'model has' : 'models have'} no price, so the Board cannot show what ${n === 1 ? 'it costs' : 'they cost'}.`));
-      const a = rulesLink(x, 'rules-prices', 'prices-see', 'View in Model prices'), meta = h('p', 'row-meta');
-      a.title = x.models.join(', '); meta.append(ctx.tag(x.repo));
-      li.append(head, h('p', 'hint', 'Add each price there.'), a, ctx.copyActs(x.models.join('\n'), 'Copy model names'), meta);
+      const a = rulesLink(x, 'rules-prices', 'prices-see', 'View in Model prices');
+      a.title = x.models.join(', ');
+      li.append(head, h('p', 'hint', 'Add each price there.'), a, ctx.copyActs(x.models.join('\n'), 'Copy model names'));
       return li;
     };
     // A kind of queued card that no lane takes while lanes do not lend themselves (queue.unserved of the snapshot): one

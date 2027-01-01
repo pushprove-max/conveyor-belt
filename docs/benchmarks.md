@@ -374,8 +374,9 @@ Each run also keeps a short event log, the last lines of which `bench swe show <
 a time, an arm, a task and an event: a step, a result (Resolved, Unresolved, Not run or reused), or the start and end
 of the run. The log stays after the run ends. It holds no output of the arms and no text from their containers.
 
-A run also gives its cost at list prices: the same prices as the Board's Cost panel, with your `prices` in the pack
-over them. `bench swe show <run>` and `bench swe history` give `cost` for the run and for each arm, and `bench swe
+A run also gives its cost at list prices: the same prices as the Board's Cost panel, with your own
+[prices](configuration.md#model-prices-for-the-machine) over them. A run keeps the prices in force when it starts. A
+price that you save later counts for the next run. `bench swe show <run>` and `bench swe history` give `cost` for the run and for each arm, and `bench swe
 diff <A> <B> --json` gives it in the totals of each side, for the tasks that both ran. While a run goes,
 the cost includes the active task's work so far. Each task's result keeps its `cost` and the prices used for it. A
 Conveyor arm's sessions are priced from the token usage that its card records for each session, including the judge's

@@ -176,11 +176,11 @@ t_relnoteschecks() {
     seats=$(seatseffective "$(ctl)" | cut -f1) || exit 8
     if grep -qx relnotes <<<"$seats"; then exit 8; fi
     (unset -f seat; req_need_node) || exit 5
-    # The last price check covers models in use, even when also offered in the catalogue.
+    # A model only chosen for a seat or offered by a CLI asks for no price: it has run nothing.
     NOPRICE_CMD="jq .models > \"$STUB/priced\" && echo []"
     noprice || exit 6
-    jq -e "index(\"gem-1\") != null" "$STUB/priced"'
-  [ "$RC" = 0 ] || fail "missing node or price check for notes ($RC): $(cat "$T/$CASE/run.out")"
+    jq -e ". == []" "$STUB/priced"'
+  [ "$RC" = 0 ] || fail "missing node, or a price asked for a model that never ran ($RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Invalid settings must leave the project seat alone. Reset must not change the rule.

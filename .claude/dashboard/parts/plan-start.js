@@ -645,7 +645,7 @@
     const model = seat && typeof seat.model === 'string' ? seat.model.trim() : '';
     if (!RP || !p || !model) return null;
     const id = CT().sentModel(seat.cli, model);
-    const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
+    const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}, RP.packsShown(d)), { r } = RP.seatPrice(P, P.priceAs(id));
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
   // Upfront cost cue for a paid LLM action button: estimated run cost (~$X.XX) when known for the selected seat

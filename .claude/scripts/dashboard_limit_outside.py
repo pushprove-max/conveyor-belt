@@ -486,13 +486,14 @@ def _resolve_model(m):
 def summarize_items(items, *, partial=False):
     """Sum priced calls, tokens, estimates, and unpriced call count without dropping known spend.
 
-    Each item is `(row, cost_override)` where `cost_override` is None to price via `_pricing.price(row)`
-    or a positive float for OpenCode's reported cost.
+    Each item is `(row, cost_override)` where `cost_override` is None to price via `_pricing.priced(row)`
+    or a positive float for OpenCode's reported cost; a third part is the tables of its project's own prices
+    (`_pricing.tables_of()`), None for the machine's.
     """
     tokens, has_tokens, tok_unknown = 0, False, False
     usd, priced_n, left_out = 0.0, 0, 0
     estimate = False
-    for row, cost_override in items:
+    for row, cost_override, *tables in items:
         for x in _requests.model_calls([row]):
             for i in (2, 3, 4, 6):
                 v = x[i]
@@ -501,15 +502,16 @@ def summarize_items(items, *, partial=False):
                     has_tokens = True
                 else:
                     tok_unknown = True
-        priced_row = [row[0], _resolve_model(row[1]), *row[2:]] if cost_override is None else row
-        c = cost_override if cost_override is not None else _pricing.price(priced_row)
+        c, guessed = cost_override, False
+        if c is None:
+            with _pricing.using(tables[0] if tables else None):
+                c, guessed = _pricing.priced(row, _resolve_model)
         if c is None:
             left_out += 1
         else:
             usd += c
             priced_n += 1
-        if cost_override is None and _pricing.estimated(priced_row):
-            estimate = True
+        estimate |= guessed
     return {
         "tokens": tokens if has_tokens or not tok_unknown else None,
         "usd": usd if priced_n or not left_out else None,
@@ -519,8 +521,9 @@ def summarize_items(items, *, partial=False):
     }
 
 
-def ledger_cost(states, path, since, now, previous=None):
-    """Sum entries in `[since, now]` from `<state>/<path>`, keeping known totals if an entry is unpriced."""
+def ledger_cost(states, path, since, now, previous=None, tables=None):
+    """Sum entries in `[since, now]` from `<state>/<path>`, keeping known totals if an entry is unpriced. tables:
+    {state: the tables of its project's own prices (`_pricing.tables_of()`)}, the machine's for a state not in it."""
     tokens, costs = [], []
     estimate = False
     partial = False
@@ -563,14 +566,14 @@ def ledger_cost(states, path, since, now, previous=None):
                     else:
                         tokens.append(None)
                     if path == "foreman/antigravity-spend.jsonl" and usage:
-                        model = _pricing.known(step["model"]) or step["model"]
-                        row = [at, model, *(usage[k] for k in ("input", "write", "write1h", "read", "output"))]
-                        c = _pricing.price(row)
+                        row = [at, step["model"], *(usage[k] for k in ("input", "write", "write1h", "read", "output"))]
+                        with _pricing.using((tables or {}).get(state)):
+                            c, guessed = _pricing.priced(row, lambda m: _pricing.known(m) or m)
                         if c is None:
                             left_out += 1
                         else:
                             costs.append(c)
-                        estimate |= _pricing.estimated(row)
+                        estimate |= guessed
                     else:
                         c = entry["usd"]
                         if c is None:
@@ -604,14 +607,32 @@ def _fm_match(sid, fm_repos):
     return False, None
 
 
+def _models_run(items):
+    """The model IDs the items' calls ran, sorted: for the alert of a model with no price (noprice(), lib/control.sh). A
+    call of no model, or one whose record names none, has none; a speed's ID is its model's when that has no price."""
+    out = set()
+    for x in _requests.model_calls([row for row, *_ in items]):
+        m = x[1]
+        if not isinstance(m, str) or m in ("", "<synthetic>") or m.startswith("unknown "):
+            continue
+        m = m.removesuffix(_pricing.UNKNOWN_TIER)
+        base = m.removesuffix(":fast")
+        out.add(m if _pricing.known(base) else base)
+    return sorted(out)
+
+
 def outside_totals(sources, host, checkout, midnight, week_since, now, holder_map, fm_by_state=None, *,
                    extra_lanes=(), lane_missed=(), fm_lost_states=(), main_lost=False,
-                   limit_out=None, include_fm_ledgers=False):
+                   limit_out=None, include_fm_ledgers=False, models_out=None, project_prices=None):
     """Compute today, 7-day, and per-project Foreman and Lanes spend across all CLIs.
 
     Returns (today, week, by_repo) where each window is `{"Foreman": summary, "Lanes": summary}`.
     A grouped Foreman counts once under the first project of its group. Card worktrees are excluded.
+    models_out, a dict, is given each project's models of the week ({repo: [model ID]}; "project" with no records, as
+    limit_out). project_prices ({repo: `_pricing.tables_of()`}) prices each project's calls at its own prices in
+    force; a project it does not name has the machine's.
     """
+    own = project_prices or {}
     holders_dict = holder_map if isinstance(holder_map, dict) else {st: None for st in holder_map}
     fm_repos = _usage.foreman_session_repos(host, checkout, history=True)
     lmap = _lane_map(host)
@@ -622,7 +643,7 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
     by_repo_ln_t, by_repo_ln_w = {}, {}
 
     def _add(target_t, target_w, repo_t, repo_w, item, repo):
-        at = item[0][0]
+        at, item = item[0][0], (*item, own.get(repo))
         if week_since <= at <= now:
             target_w.append(item)
             if repo:
@@ -662,7 +683,7 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
 
     def _finish_fm_ledgers(s, states, since):
         for cli in ("opencode", "antigravity"):
-            s = ledger_cost(states, f"foreman/{cli}-spend.jsonl", since, now, s)
+            s = ledger_cost(states, f"foreman/{cli}-spend.jsonl", since, now, s, {st: own.get(r) for st, r in holders_dict.items()})
         s.setdefault("leftOut", 0)
         s.setdefault("partial", False)
         return s
@@ -713,6 +734,8 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
         }
 
     for repo in all_repos:
+        if models_out is not None and (ran := _models_run(by_repo_fm_w.get(repo, []) + by_repo_ln_w.get(repo, []))):
+            models_out[repo] = ran
         r_states = [st for st, r in holders_dict.items() if r == repo]
         r_fm_part = bool(main_lost) or repo in fm_bad_repos
         r_ln_part = bool(main_lost) or lane_bad_all or repo in lane_bad_repos
@@ -735,6 +758,8 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
             row = _limit_row(r_fm_full if include_fm_ledgers else r_fm_base, r_ln_t, r_fm_part, r_ln_part)
             if row is not None:
                 limit_out[repo] = row
+    if models_out is not None and not ((host or {}).get("records")) and (ran := _models_run(fm_week + ln_week)):
+        models_out["project"] = ran
     if limit_out is not None and not ((host or {}).get("records")):
         row = _limit_row(today["Foreman"] if include_fm_ledgers else fm_today_base, today["Lanes"], fm_partial, ln_partial)
         if row is not None:

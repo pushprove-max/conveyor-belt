@@ -1156,15 +1156,19 @@ Tests:
   `partFiles`), and `split-limits files=default` takes it out, so the default counts again. `partFiles` limits the
   files of each slice. It does not decide when an issue is split. A value under 1 is refused, and the pack
   does not change ([Split large issues](configuration.md#split-large-issues)).
-- `prices` changes the model prices in the pack ([Configuration](configuration.md#the-pack)):
+- `prices` changes the model prices of the machine, which every project uses, in the host file
+  ([Configuration](configuration.md#model-prices-for-the-machine)). You can run it from any project.
+  A change counts for the steps that run after it:
   - `prices set <model> <input> <output> <cache read> [<cache write>]` saves your price of one model, and
     `prices clear <model>` removes it.
   - `prices add <model> <claude|openai|opencode|antigravity|other> <name> <input> <output> <cache read> [<cache write>]` adds a
     model that the Board does not know, and `prices remove <model>` removes it.
   - `prices name <model> [<name>]` sets or removes the model's display name.
   - `prices alias <model> add|remove <id>` adds or removes another model ID for the model.
+  - `prices machine <model>` takes the model's entry out of this project's pack, so the machine's price counts here.
+    `prices pack <model> <entry>` puts an entry (a JSON object) in the pack when the pack has none for the model.
   - `prices missing` prints the models that had no price at the loop's last check, one a line. These are the models
-    that Needs you counts. A price that you add shows in this list only after the loop's next check, but Rules, Model
+    of this project that Needs you counts. A price that you add shows in this list only after the loop's next check, but Rules, Model
     prices can show the price before then. It prints nothing when no model was missing a price at that check.
 - `testrules` sets the test rules that file issues about test files (`conveyor/README.md`, Test rules).
 

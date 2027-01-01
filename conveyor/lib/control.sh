@@ -575,26 +575,23 @@ defaultmodel() { # <CLI list key> <default name>
     printf '%s\n' "$2"
   fi
 }
-# A model the belt runs or offers that has no price (docs/configuration.md, Models): the Board cannot show its cost.
+# A model the belt ran that has no price (docs/configuration.md, Models): the Board cannot show its cost.
 # The Board lists it under Rules, Model prices, and Needs you counts it: $NOPRICE keeps {missing: [model ID]}, which
 # the snapshot gives as needsYou.prices. Conveyor files no issue for it in the project's repository: a missing price
 # is a gap in Conveyor's own price table or a setting of the Board, no work of the project. A Claude or Codex model
-# the belt runs (an ID that starts claude- or gpt-, the built-in table's reach; a seat's, a session's, the Tests
-# seat's or the research lane's, not one only offered) that the built-in table does not price, whatever the pack's
-# prices, is also noted as a plugin problem, in the Foreman's plugin-bugs.md (foremandir(); foreman/stop.sh's form),
+# the belt ran (an ID that starts claude- or gpt-, the built-in table's reach) that the built-in table does not price,
+# whatever the owner's prices, is also noted as a plugin problem, in the Foreman's plugin-bugs.md (foremandir(); foreman/stop.sh's form),
 # which the Overview's Plugin problems pane files to the plugin's repository on the owner's yes: once for each model
 # whatever the loop's wakes or restarts ($NOPRICE's noted), the projects of its group (a note in that file counts) and
 # a note filed or dismissed since (that folder's noprice-noted).
 # Each such note's line, or the line another project of the group noted, is kept too ($NOPRICE's notes): the snapshot
 # reads the models they name, and gives the notes for them as the Foreman's plugin-bugs.md holds them now (priceNotes),
 # so a Board on another machine than the belt adds them to the Foreman's folder it reads.
-# The models: those of the model catalog in force (modelcatalog(), the list the Board's Model prices marks
-# "No price" from), and those
-# run: the builder's, the reviewer's and the judge's seats, the Tests seat, the research lane's model, and each model
-# ID the card sessions of the last 30 days ran (a failed one's too). The research lane's session history does not
-# count: it holds models the belt never runs. Which have no price is dashboard_limit.py's (unpriced: the built-in table
-# with the pack's prices over it; an OpenCode model keeps the cost OpenCode reports, so it is never one). `serve` looks
-# once a minute (run()), and asks that only when the models or the pack's prices changed since the last look that did
+# The models: each ID the card steps of the last 30 days ran (modelsran()), and each the Foreman or a lane ran (outsideran()).
+# A model only chosen for a seat or offered by a CLI is none of them: it shows "No price" in Model prices, and asks
+# nothing of the owner. Which have no price is dashboard_limit.py's (unpriced: the built-in table with the prices in
+# force over it, pricesget(); an OpenCode model keeps the cost OpenCode reports, so it is never one). `serve` looks
+# once a minute (run()), and asks that only when the models or those prices changed since the last look that did
 # all it had to (noprice.json's key). One look at a time (a lock of its own). CONVEYOR_NOPRICE_CMD, when set, runs in place of
 # dashboard_limit.py unpriced, as bash -c; one that fails changes nothing.
 # First, each issue an older Conveyor filed for a missing price ($NOPRICE's filed: [{model, issue, at}]) is closed, with
@@ -653,15 +650,53 @@ noprice() {
   exec {lock}>&-
   return $rc
 }
+# The model IDs, a JSON array, that the lines <command> prints ran since <since>, for noprice(): each card step that ran a
+# model (SPENTSTEPS, lib/records.sh: a split judge's, a judge's, a warm or a fit call too; a failed step is its blocked
+# line's spent, at that line's time) and each Foreman check, with its earlier tries on another model (alsoUsed) and its
+# safety checks (approvals). A step's are the models its result names, as the Board counts them (ran(),
+# dashboard_limit_pricing.py: stats.byModel, else stats.models when it names one; <synthetic>, the name of a message no
+# model answered, is none), else the model it was run on; a review's is its own model. Only the lines that name a model
+# are parsed, and a line that is no JSON is skipped.
+# The answer is kept in <kept> while the <files> are as they were, as a record write or an expired session can leave the
+# same models in use; a restart reads them again (NOPRICE_RUN).
+modelsran() { # <kept> <since> <files>... -- <command...>
+  local kept=$1 since=$2 files=() key out; shift 2
+  while [ "$1" != -- ]; do files+=("$1"); shift; done; shift
+  key=$NOPRICE_RUN$'\n'$(p_filekeys "${files[@]}") || return 1
+  [ -f "$kept" ] && jq -ce --arg f "$key" --arg s "$since" '
+    select(.files == $f and .since <= $s and (.first == null or .first >= $s)) | .models | arrays' "$kept" && return 0
+  out=$("$@" | { grep -hF '"model' || [ $? = 1 ]; } | jq -nRc --arg f "$key" --arg s "$since" '[inputs | try fromjson catch null | objects | select((.time | strings) >= $s)] as $l
+    | [(($l | map(select(.step | type == "object") | {time} + .step)) + ($l | map(select(.step | type == "string")) | '"$SPENTSTEPS"'))[]
+      | .time as $t | .step as $k | (., (.alsoUsed | arrays | .[] | objects), (.stats | objects | .approvals | objects | .parts | arrays | .[] | objects))
+      | ((if $k != "review" then .stats | objects | ((.byModel | objects | keys | map(select(. != "<synthetic>")) | select(length > 0)) // (.models | arrays | map(select(. != "<synthetic>")) | select(length == 1))) else empty end) // [.model])
+      | .[] | strings | select(. != "" and (test("^[a-z]{2,}$") | not)) | [$t, .]]
+    | {files: $f, since: $s, first: (map(.[0]) | min), models: (map(.[1]) | unique)}') \
+    && printf '%s\n' "$out" > "$kept.new" && mv -f "$kept.new" "$kept" && jq -c .models <<<"$out"
+}
+catthere() { local f; for f in "$@"; do [ ! -e "$f" ] || cat -- "$f" || return 1; done; } # <file that may not be there>...
+archran() { archsince cards "$1" && archsince retried "$1"; } # <YYYY-MM>
+# The model IDs, a JSON array, this project's Foreman and lanes ran this week in sessions on this machine
+# (dashboard_limit.py ran). Every project's are read in one go, at most once in 10 minutes for the machine, as a week of
+# transcripts is large; what did not read is said on stderr by the read that missed it.
+outsideran() {
+  local d=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/outside-models
+  ( umask 077; mkdir -p "$d" ) || return 1
+  ( flock -w 300 9 || exit 1; umask 077
+    [ -n "$(find "$d/ran.json" -mmin -10 2>/dev/null)" ] \
+      || { timeout 1200 python3 "$CODE/../.claude/scripts/dashboard_limit.py" ran "$HOST" "$MAIN" "$d" "$HOME/.claude/projects" "${CODEX_HOME:-$HOME/.codex}/sessions" > "$d/ran.json.new" \
+        && mv -f "$d/ran.json.new" "$d/ran.json"; } || { rm -f "$d/ran.json.new"; exit 1; }
+  ) 9>>"${d%/*}/outside-models.lock" 7>&- 8>&- || return 1
+  jq -ce --arg r "$REPO" '.[$r] // .project // []' "$d/ran.json"
+}
 # noprice()'s look, under its lock.
 noprice_() {
-  local a c p q r ms rs k miss gaps m n u l out x y cli ran since st notes gone rc=0 noted=() lines=()
+  local p q ms k miss gaps m n l out y ran arch='[]' since st notes gone mine o='[]' rc=0 noted=() lines=() old=()
   while IFS=$'\t' read -r n m; do
     # A close that fails as the issue was deleted (HTTP 410) or is not found (HTTP 404, GraphQL's "Could not resolve to
     # an issue", gh's "issue was not found", REST's "Not Found"; in any case) can never work: the issue leaves filed all
     # the same. Any other failure keeps it, a shell's "gh: command not found" among them.
     gone=''
-    out=$(gh_write issue close "$n" --comment "Conveyor no longer files an issue for a model with no price: the price now shows on the Board. While the belt runs or offers \`$m\` with no price, the Board lists it under Rules, Model prices, and Needs you counts it until its price is added there." 2>&1 </dev/null) \
+    out=$(gh_write issue close "$n" --comment "Conveyor no longer files an issue for a model with no price: the price now shows on the Board. When the belt runs \`$m\` with no price, the Board lists it under Rules, Model prices, and Needs you counts it until its price is added there." 2>&1 </dev/null) \
       || { grep -Eiq 'HTTP 410|was deleted|HTTP 404|could not resolve to an|(issue was|^gh:) not found' <<<"$out" && gone='found gone on GitHub'; } \
       || { echo "conveyor: #$n, the issue for the price of $m, could not be closed: ${out:0:300}" >&2; rc=1; continue; }
     jq -c --argjson n "$n" '.filed |= map(select(type != "object" or .issue != $n))' "$NOPRICE" > "$NOPRICE.new" 2>/dev/null && mv -f "$NOPRICE.new" "$NOPRICE" \
@@ -669,58 +704,34 @@ noprice_() {
     [ -z "$gone" ] || { echo "conveyor: #$n, the issue for the price of $m, is gone on GitHub: taken off the list"; continue; }
     echo "conveyor: closed #$n, Model price missing: $m (the Board shows it now)"
   done < <(jq -r '.filed | arrays | .[] | objects | select(.issue | type == "number" and . >= 1 and . == floor) | [.issue, (.model | tostring)] | @tsv' "$NOPRICE" 2>/dev/null)
-  modelcatalog a || return 1
-  if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi
-  packget prices p lanes.research r 2>/dev/null || return 1
-  # Each model with its CLI. A seat the record and pack leave unset (no judge, say) adds none, and fails no look.
-  x=$({ for m in builder reviewer judge relnotes; do seat "$m" "$c" 2>/dev/null || :; done; } | jq -rs --argjson a "$a" --argjson c "$c" \
-      --argjson r "${r:-null}" '[(.[] | [.agent, .model, "r"]), ($a | objects | to_entries[] | (if .key == "codex" then "codex" else "" end) as $k
-        | .value[]? | [$k, ., ""]), ($c.tests | objects | if .cli == "opencode" then ["", "opencode:" + .model, "r"] else [.cli, .model, "r"] end),
-        ($r | objects | ["claude", .model, "r"])] | map(select(.[1] | strings)) | unique[] | map(. // "") | join("\u001f")') || return 1
-  # A one-word name (sol, opus) is a family or an alias, no model ID: Codex runs a family's newest model (codexmodel()),
-  # which is the one to price; one that resolves to none runs nothing (codexready() says so), and Claude's CLI
-  # resolves its aliases itself, so neither is looked at.
-  # Fields split on \037, no whitespace: IFS whitespace would drop an empty CLI field and read the model as the CLI.
-  # The third field is r for a model the belt runs (a seat's, a session's, the Tests seat's, the research lane's), empty
-  # for one only offered: ms holds them all, rs those run.
-  y=$(while IFS=$'\037' read -r cli m u; do
-      if [[ $m =~ ^[a-z]{2,}$ ]]; then [ "$cli" != codex ] || ! m=$(codexmodel "$m" 2>/dev/null) || printf '%s\037%s\n' "$u" "$m"; else printf '%s\037%s\n' "$u" "$m"; fi
-    done <<<"$x" | jq -Rsc '[splits("\n") | select(length > 0) | split("\u001f")] | [(map(.[1]) | unique), (map(select(.[0] == "r") | .[1]) | unique)]') || return 1
-  # The model IDs the card sessions of the last 30 days ran, as the Board counts them under Seen (dashboard_limit.py
-  # card_costs, the steps rows.jq takes): a build's, fix's or rebase's are the models its result names (stats.byModel,
-  # else stats.models when it names one; <synthetic>, the name of a message no model answered, is none), else the model it was run on; a review's is its own model; a test runs none.
-  # A failed session or review is the blocked line's spent, at that line's time. A seat asked for one model can run
-  # another. Only the lines that name a model are parsed, and a line that does not read is skipped. No such line (grep
-  # fails, a missing file too) is no model.
+  pricesget p || return 1
+  # The model IDs the card steps of the last 30 days ran, and those of the Foreman's OpenCode and agy checks, lines of its
+  # ledgers here (pylib/foreman/step.py). A card keeps its models when its lines go to the archive, read after the live
+  # records, so a card that moves between the two reads is in one of them.
   since=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 30 * 86400 | todate') || return 1
-  local files scan=$NOPRICE.scan
-  files=$(p_filekeys "$STATE" "$RETRIED") || return 1
-  # A record write or an expired session can leave the same models in use.
-  # Remember the scan separately so neither event alone rewrites noprice.json.
-  if [ ! -f "$scan" ] || ! ran=$(jq -ce --arg f "$files" --arg s "$since" '
-      select(.files == $f and .since <= $s and (.first == null or .first >= $s)) | .models | arrays' "$scan"); then
-    ran=$({ grep -hF '"model' "$STATE" "$RETRIED" 2>/dev/null || :; } | jq -nRc --arg f "$files" --arg s "$since" '[inputs | try fromjson catch null | objects
-      | if .step == "blocked" then (.spent | objects) + {time} else . end
-      | select((.step | IN("build", "review", "fix", "rebase")) and (.time | strings) >= $s)
-      | .time as $t | ((if .step != "review" then .stats | objects | ((.byModel | objects | keys | map(select(. != "<synthetic>")) | select(length > 0)) // (.models | arrays | map(select(. != "<synthetic>")) | select(length == 1))) else empty end) // [.model])
-      | .[] | strings | select(. != "" and (test("^[a-z]{2,}$") | not)) | [$t, .]]
-      | {files: $f, since: $s, first: (map(.[0]) | min), models: (map(.[1]) | unique)}') || return 1
-    printf '%s\n' "$ran" > "$scan.new" && mv -f "$scan.new" "$scan" || return 1
-    ran=$(jq -c .models <<<"$ran") || return 1
-  fi
-  y=$(jq -c --argjson ran "$ran" 'map(. + $ran | unique)' <<<"$y") || return 1
-  k=$NOPRICE_RUN$'\037'$y$'\037'$p
+  local live=("$STATE" "$RETRIED" "${STATE%/*}"/foreman/{opencode,antigravity}-spend.jsonl) board=${STATE%/*}/outside-models.json
+  ran=$(modelsran "$NOPRICE.scan" "$since" "${live[@]}" -- catthere "${live[@]}") \
+    && mapfile -t old < <(compgen -G "$ARCHIVE/cards-*.jsonl.gz"; compgen -G "$ARCHIVE/retried-*.jsonl.gz") \
+    && { [ "${#old[@]}" = 0 ] || arch=$(modelsran "$NOPRICE.scan-archive" "$since" "${old[@]}" -- archran "${since:0:7}"); } \
+    || { echo "conveyor: the models the cards ran were not checked for a price: their records do not read" >&2; return 1; }
+  # The Foreman's Claude and Codex sessions and the lanes' are in those CLIs' own records: on this machine the engine
+  # reads them (outsideran()), with no Board; where the Board is on another, outside-models.json has those it read
+  # there (sync_outside_cost(), .claude/scripts/dashboard_limit.sh).
+  [ ! -e "$board" ] || { o=$(jq -ce 'if type == "array" and all(type == "string") then . else error("not a list of model IDs") end' "$board") \
+    || { echo "conveyor: the models the Foreman and the lanes ran were not checked for a price: $board does not read" >&2; return 1; }; }
+  mine=$(outsideran) || { echo "conveyor: the models the Foreman and the lanes ran here were not checked for a price" >&2; return 1; }
+  ms=$(jq -cn '[$ARGS.positional[][]] | unique' --jsonargs "$ran" "$arch" "$o" "$mine") || return 1
+  k=$NOPRICE_RUN$'\037'$ms$'\037'$p
   st=$(jq -ce 'objects' "$NOPRICE" 2>/dev/null) || st='{}'
   [ "$k" != "$(jq -r '.key' <<<"$st")" ] || return $rc
-  ms=$(jq -c '.[0]' <<<"$y") && rs=$(jq -c '.[1]' <<<"$y") || return 1
-  # miss: the models with no price, the pack's prices put over the built-in table (what the Board lists). gaps: the
-  # models run that the built-in table alone does not price: a pack's price for one leaves the table's gap.
+  # miss: those with no price, the prices in force put over the built-in table (what the Board lists). gaps: those
+  # that the built-in table alone does not price: the owner's price for one leaves the table's gap.
   # The check reads its input from a here-string, not a pipe: a check that ends without reading it (one that fails to
   # start) left jq writing into a closed pipe, and with SIGPIPE ignored (the loop under systemd) jq wrote "Broken pipe"
   # into the loop's output.
   q=$(jq -cn --argjson m "$ms" --argjson p "${p:-null}" '{prices: $p, models: $m}') \
     && miss=$(CODE=$CODE timeout 30 bash -c "$NOPRICE_CMD" <<<"$q" 2>/dev/null 7>&- 8>&-) && miss=$(jq -ce 'arrays | map(strings | select(. != ""))' <<<"$miss" 2>/dev/null) || return 1
-  q=$(jq -cn --argjson m "$rs" '{prices: null, models: $m}') \
+  q=$(jq -cn --argjson m "$ms" '{prices: null, models: $m}') \
     && gaps=$(CODE=$CODE timeout 30 bash -c "$NOPRICE_CMD" <<<"$q" 2>/dev/null 7>&- 8>&-) && gaps=$(jq -ce 'arrays | map(strings | select(. != ""))' <<<"$gaps" 2>/dev/null) || return 1
   # A Claude or Codex model run with no built-in price and no note yet: one plugin problem each, in stop.sh's form,
   # under the header stop.sh writes, in the Foreman's folder (foremandir()). Only an ID of the built-in table's form is
@@ -737,7 +748,7 @@ noprice_() {
       while IFS= read -r m; do
         l=$(grep -m 1 -F -- " · No built-in price for $m: " "$notes" 2>/dev/null) \
           || grep -qxF -- "$m" "${notes%/*}/noprice-noted" 2>/dev/null \
-          || { l=$(printf -- '- %s · card - · No built-in price for %s: the belt runs or offers this %s model, and the built-in price table (dashboard_limit.py) has no price for it, so the Board cannot show what it costs · evidence: -' \
+          || { l=$(printf -- '- %s · card - · No built-in price for %s: the belt ran this %s model, and the built-in price table (dashboard_limit.py) has no price for it, so the Board cannot show what it costs · evidence: -' \
               "$(clock)" "$m" "$([[ $m == claude-* ]] && echo Claude || echo Codex)") \
             && { [ -s "$notes" ] || printf '%s\n\n' "$PLUGINNOTESHEAD"; printf '%s\n' "$l"; } >> "$notes"; } 2>/dev/null || continue
         grep -qxF -- "$m" "${notes%/*}/noprice-noted" 2>/dev/null || { printf '%s\n' "$m" >> "${notes%/*}/noprice-noted"; } 2>/dev/null || continue
@@ -1759,7 +1770,7 @@ seatok() { # <builder|reviewer|judge> <model> [effort] [cli]
 # issue's own), with no tools and PICK_TIMEOUT at most, that chooses the builder, reviewer and judge settings for the
 # issue from the models listed for each seat, given the issue's title and body, its size and areas (SPLITSIZE,
 # lib/slices.sh), the project's seats in force and each listed model's price (the price table the Board shows,
-# dashboard_limit.py, with the pack's prices over it, a model named by an alias priced as its model). Prints one JSON line, {issue, builder, reviewer, judge, model:
+# dashboard_limit.py, with the prices in force over it, a model named by an alias priced as its model). Prints one JSON line, {issue, builder, reviewer, judge, model:
 # the judge's} with the call's usage, each seat {model, effort (null: none, as an OpenCode builder takes), why}.
 # Only the spend is recorded until the owner applies it (`control card`). An answer
 # with a seat missing, a model or effort the seat does not take (seatok), or no reason, is refused with why: exit 1.
@@ -1849,10 +1860,10 @@ pickcall() { # <issue json> <control record> [<seats' models>]
   PICKANS='' PICKMODEL='' PICKUSE='' PICKWHY='' PICKPRICES=''
   modelcatalog a || { PICKWHY="the model catalog cannot be read"; return 1; }
   size=$(jq -c --arg area "$AREA" "$SPLITSIZE"' | .doneWhen |= length | .files |= length' <<<"$issue") || { PICKWHY="the issue's size cannot be read"; return 1; }
-  packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  pricesget pp || pp='{}'
   prices=$(jq -cn --argjson p "$pp" '{cards: [], prices: $p}' | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null \
     | jq -c --argjson p "$pp" '(.table | with_entries(.value = {input: .value[0], output: .value[1]}) + ($p | with_entries(select(.value.input != null and .value.output != null) | .value |= {input, output}))) as $t
-      # Each alias (the built-in ones, then the pack'"'"'s, the first naming one kept, as dashboard_limit.py does) is
+      # Each alias (the built-in ones, then the owner'"'"'s, the first naming one kept, as dashboard_limit.py does) is
       # priced as its model, unless it is a model itself: so the clamp and the prompt price a model named by an alias.
       | reduce ((.aliases // {} | to_entries[]), ($p | to_entries[] | .key as $m | .value | objects | .aliases | arrays | .[] | strings
           | select(. != "" and . != $m) | {key: ., value: $m})) as $x ({}; if has($x.key) then . else . + {($x.key): $x.value} end)

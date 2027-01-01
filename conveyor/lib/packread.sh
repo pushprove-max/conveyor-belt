@@ -178,6 +178,23 @@ packget() { # <field> <variable> [<field> <variable>]...: sets each variable to 
       --args "${f_[@]}" <<<"$PACK_T"$'\n'"$SCHEMA_T") && [ "${#x_[@]}" = "${#f_[@]}" ]; } || return 1
   for i_ in "${!v_[@]}"; do printf -v "${v_[i_]}" '%s' "${x_[i_]}"; done
 }
+# The model prices in force here, a JSON object: the machine's list (the host file's prices, conveyor.sh prices) with the
+# pack's over it, and the earlier prices, so a step is priced at those in force when it ran (pylib/hostprices.py
+# inforce()). Fails when the pack or the list does not read; the list's why on stderr.
+pricesget() { # <variable>
+  local pk_ mine_='{}'
+  packget prices pk_ 2>/dev/null || return 1
+  if [ -e "${HOST:-}" ]; then
+    mine_=$(jq -ce 'if (.pricesWas // []) != [] then "merge" else .prices // {} | if type == "object" then . else error("prices is not an object") end end' "$HOST") \
+      || { echo "conveyor: the machine's model prices in $HOST could not be read" >&2; return 1; }
+  fi
+  pk_=${pk_:-"{}"}
+  if [ "$mine_" != '"merge"' ] && [ "$pk_" = '{}' ]; then pk_=$mine_
+  elif [ "$mine_" != '{}' ]; then
+    pk_=$(PYTHONPATH="${CODE:-$HERE}" python3 -S -c "$PYMOD" pylib.hostprices inforce "$HOST" "$MAIN" <<<"$pk_") || return 1
+  fi
+  printf -v "$1" %s "$pk_"
+}
 # The pack's lock, held until the file descriptor put in <variable> is closed. Each command that saves the pack
 # (packset(), lib/testfiles.sh) or the owner's profile items sent to this host (`auto rulings`, commands/auto.sh) holds
 # it for its write, and a review-retry (retryagain(), commands/retry.sh) from its read of them until its card has moved.

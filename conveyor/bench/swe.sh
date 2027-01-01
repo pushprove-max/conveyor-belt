@@ -274,9 +274,8 @@ swe_noise() { jq -rn --argjson n "$1" "$SWE_NOISED"'noised($n) as $d | if $d >= 
   else "with \($n) tasks a difference under \($d) tasks is within the noise" end'; }
 # History reads the published step table once, without synchronising the project records.
 swe_prices() { # models JSON on stdin
-  local o pp PACK=${PACK-} pa=()
-  swe_root
-  if packget prices pp 2>/dev/null; then [ -n "$pp" ] || pp='{}'; pa=("$pp"); fi
+  local pp pa=()
+  if swe_pricesget pp; then pa=("$pp"); fi
   PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.state "$ST" kept-prices "${pa[@]}" \
     | jq -ce 'map_values(.session |= (if . == null then null else . * 10000 | round / 10000 end))'
 }
@@ -299,12 +298,11 @@ SWE_TASKPLAN='def taskplan($a; $kind; $sessions):
 # of this project's own priced card sessions (state.db, each step with dollars above 0;
 # a test run costs none), those priced at the arm's model when it is given one; null when there is none to take the mean of.
 # An arm whose model priced none of those sessions takes, as an estimate (estimate: true), the mean of the sessions whose
-# token usage reads priced at its model's list rate (dashboard_limit.py work, the pack's prices over its table, as
+# token usage reads priced at its model's list rate (dashboard_limit.py work, the prices in force over its table, as
 # swe_cost); null when none prices so.
 swe_pertask() { # <arm> <conveyor | agent> <the arm's sessions> [<the arm's model>]
-  local pr e=null pp o PACK=${PACK-} pa=()
-  swe_root
-  if packget prices pp 2>/dev/null; then [ -n "$pp" ] || pp='{}'; pa=("$pp"); else pp='{}'; fi
+  local pr e=null pp pa=()
+  if swe_pricesget pp; then pa=("$pp"); else pp='{}'; fi
   pr=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.state "$ST" priced-steps "${pa[@]}") || return 1
   if [ -n "${4:-}" ] && jq -e --arg pm "$4" '. != [] and all(.[]; .pricedAs != $pm)' <<<"$pr" > /dev/null 2>&1; then
     e=$(jq -c --arg pm "$4" --argjson p "$pp" '{prices: $p, live: null, steps: map({step, model: $pm, usage, unread, time})}' <<<"$pr" \
@@ -630,7 +628,7 @@ swe_phase() { # <phase>
     | .active = ({arm: $a, task: $t, phase: $p, since: (now | todate), start: ($o.start // (now | todate))} + (($o | objects | select(.cost != null) | {cost}) // {}))' > /dev/null
   swe_event "$1" "$SWE_ARM" "${SWE_TASK:-}"
 }
-# The list price of a trial's work (the Board's pricing, dashboard_limit.py work, with the pack's prices over its
+# The list price of a trial's work (the Board's pricing, dashboard_limit.py work, with the prices in force over its
 # table): {usd, state (known, partial or unknown), unpriced (the sessions it could not price), basis (the rates)}.
 # Its input on stdin is a conveyor arm's card record lines and live records (a live record has no card), and the
 # reviewer's last live record swe_watch kept ({reviewer: {of, live}}): the sessions are its card's build, review,
@@ -648,8 +646,7 @@ swe_phase() { # <phase>
 # none) is unpriced; pricing that fails is unknown. A card line's session and judge are priced at the rate of the day
 # of its time (a blocked line's step at its own time, else the line's); a live record's at today's.
 swe_cost() {
-  # The prices of the run's copy of the pack (swe_root): a price changed while the run goes prices none of its tasks.
-  local pp o PACK=${PACK-}; swe_root; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  local pp; swe_pricesget pp || pp='{}'
   jq -Rsc --argjson p "$pp" '[splits("\n") | fromjson? | objects] as $r | [$r[] | select(has("card") and .issue == 1)] as $c | ($c | last) as $s
     | (if $s.step == "start" and ($s.of | IN("build", "review", "fix", "rebase")) then ([$r[] | select((has("card") | not) and .step == $s.of)] | last) // {step: $s.of} else null end) as $live
     | ($s.of == "review" and ([($live.action | strings | startswith("the judge ")) and (($live.at | strings) >= ($s.time | strings))] | any)) as $judging
@@ -981,7 +978,7 @@ swe_end() { # <state> [gone: its process had ended with no end written]
     case $f in "sweb.eval."*".conveyor-$SWE_RUN-"?*|"conveyor-swe-$SWE_RUN-"?*) docker rm -f "$f" > /dev/null 2>&1 ;; esac
   done
   [ ! -d "$SWE_DIR/work" ] || { chmod -R u+w "$SWE_DIR/work"; rm -rf "$SWE_DIR/work"; }
-  rm -rf "$SWE_DIR/frozen"; rm -f "$SWE_DIR/stop"; swe_board; SWE_RUN=; trap - TERM INT
+  rm -rf "$SWE_DIR/frozen"; rm -f "$SWE_DIR/stop"; SWE_PR=; swe_board; SWE_RUN=; trap - TERM INT
 }
 # Whether the usage guard holds back a run of these kinds of arm: <conveyor> holds the seats of each conveyor arm of the
 # run (swe_armseats, a line each; empty for none), <agent> is non-empty when it has another arm that uses the Claude
@@ -1049,7 +1046,8 @@ swe_run() { # <n> <engine> <arm>...
   # --task: the run's one task is that one, not the first of the order.
   [ -z "${SWE_ONLY:-}" ] || { jq -c --arg t "$SWE_ONLY" 'select(.id == $t)' "$tf" > "$SWE_DIR/only.jsonl" && [ -s "$SWE_DIR/only.jsonl" ] \
     || { swe_unstart "$prev"; echo "conveyor: the task list has no task $SWE_ONLY" >&2; return 2; }; tf=$SWE_DIR/only.jsonl; }
-  rm -rf "$SWE_DIR/frozen"; for x; do swe_context "$x" "$eng0" || { swe_unstart "$prev"; return 1; }; ctxs+=("$SWE_CTX"); done
+  rm -rf "$SWE_DIR/frozen"; swe_keepprices "$SWE_DIR/frozen" || { swe_unstart "$prev"; return 1; }
+  for x; do swe_context "$x" "$eng0" || { swe_unstart "$prev"; return 1; }; ctxs+=("$SWE_CTX"); done
   # The run's whole record, once its arms' contexts are taken: a failed preflight is the run's recorded end (state
   # refused, with why), which the Board shows once it no longer waits for the answer.
   # cols names each arm's results key (the Board's history and run page read each arm's results by it), set the

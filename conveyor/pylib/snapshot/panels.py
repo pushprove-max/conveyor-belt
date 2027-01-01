@@ -77,6 +77,7 @@ from .panels_views import (
     _stopped,
     _tests_of,
     _track3,
+    _unpriced,
 )
 
 INST_HEX_RX = re.compile(r"[0-9a-f]{12}")
@@ -133,7 +134,7 @@ def _opened_rows(records):
 
 
 def _needs_extras(records):
-    tests_mt, engines, test_rules, prices_ny, unserved = [], [], [], [], []
+    tests_mt, engines, test_rules, unserved = [], [], [], []
     for r in (records or []):
         mt = g(r, "snap", "mainTest")
         if isinstance(mt, dict):
@@ -151,15 +152,13 @@ def _needs_extras(records):
             t = _tag(tr, r)
             test_rules.append({"repo": t.get("repo"), "triage": t.get("triage"), "time": t.get("time"),
                                "matched": t.get("matched"), "cap": t.get("cap")})
-        pr = g(r, "snap", "needsYou", "prices")
-        if isinstance(pr, dict) and isinstance(pr.get("models"), list) and pr["models"]:
-            t = _tag(pr, r)
-            prices_ny.append({"repo": t.get("repo"), "triage": t.get("triage"), "models": t.get("models")})
         for x in each(g(r, "snap", "queue", "unserved"), True):
             if isinstance(x, dict) and isinstance(x.get("kind"), str) and isnum(x.get("count")) and x["count"] > 0:
                 t = _tag(x, r)
                 unserved.append({"repo": t.get("repo"), "kind": t.get("kind"), "count": t.get("count")})
-    return tests_mt, engines, test_rules, prices_ny, unserved
+    # A price is the machine's: one item, of no project, for the models of every project.
+    unpriced = _unpriced(records)
+    return tests_mt, engines, test_rules, [{"models": unpriced}] if unpriced else [], unserved
 
 
 def _kind_entries(records, kinds):
@@ -638,6 +637,7 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, cli
                        for r in records if g(r, "snap", "checkRun") is not None]}
         if has_cr else {}
     )
+    unpriced = _unpriced(records)
     cores = next((g(r, "snap", "health", "cores") for r in (records or []) if isinstance(g(r, "snap", "health", "cores"), dict)), None)
     return {
         "needs": _panel_needs(records, cerr, dec, kinds, belt, waiting, blocked, behind),
@@ -659,7 +659,7 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, cli
         "lanes": _panel_lanes(lanes, cerr, records, belt, waiting, blocked, landed),
         "cost": _panel_cost(records, cerr, lim),
         "board": _repo_panel(records, cerr, lambda r: _board_of(r, host_name), extra=runs, others_extra=runs),
-        "rules": _repo_panel(records, cerr, lambda r: _rules_of(r, host_name, sd0), after={"cores": cores}),
+        "rules": _repo_panel(records, cerr, lambda r: _rules_of(r, host_name, sd0, unpriced), after={"cores": cores}),
         "tests": _repo_panel(records, cerr, _tests_of),
         "bench": _repo_panel(records, cerr, _bench_of),
         "metrics": _panel_metrics(records, cerr, lim, at_iso),
