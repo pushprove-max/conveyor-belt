@@ -644,6 +644,7 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
     file, and you confirm again.
   - If you close the dialog before the plan is saved and then open it again for the same file, the dialog waits. It then
     shows a card for the saved plan, so that you do not make a second plan.
+    If the file or the brief changed after you sent it, you can send the new text.
   - Select **Open in Plan →** or **Update & open Plan →** to save the plan and open it on the Board in a new tab. If the
     browser blocks the tab, the dialog shows a card that opens the plan. Errors show in the dialog, which stays open.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
@@ -872,7 +873,9 @@ displays the refusal text inline. **Continue in… → Plan page** works for loc
   of the dialog, select **Another CLI** or **Plan page**. **Another CLI** is the default. Use it to hand
   off an idle local session to another CLI (`claude`, `codex`, `opencode`, or `antigravity`). The dialog loads an
   editable context brief (`POST /api/terms/<id>/handoff` with `preview: true`) showing the project, git SHA, changed
-  file count, and warnings (for example, when Research startup moves to a newer `main`). **Open in …** refuses while
+  file count, and warnings (for example, when Research startup moves to a newer `main`). If Git cannot read the changed
+  files, the dialog shows **changed files not read**, and a warning in the dialog and the brief gives the reason. The
+  **Plan page** shows the same warning when you select the brief. **Open in …** refuses while
   the source turn is running or when the Fast lane already has an active writer. After launch, the brief is staged in
   the target composer without pressing Enter; if staging fails, a notice explains why.
 - **Continue in… → Plan page:** An admin can make a plan from the session at $0.00, with no model run. In **Spec source**,

@@ -4,7 +4,7 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { bootTerminalPage, jsonResp, loadLinksHelper, makeChatRouter } from './dashboard-view.terminal-helpers.mjs';
-import { settle } from './dashboard-view.helpers.mjs';
+import { read, settle } from './dashboard-view.helpers.mjs';
 
 const ORIGIN = 'https://localhost:8443'; // bootTerminalPage's own address
 const PLAN = 'a7f3c912b401';
@@ -28,8 +28,8 @@ const brief = { brief: '# Handoff to codex (lane-fast)\nProject: web-app', warni
   packet: { repo: 'web-app', gitSha: '39458ca7b0112233', changedFiles: [], originalTask: 'Redesign  the login\nwith passkeys' } };
 
 // What the host answers, by a test: seed(body) for POST plan-seed, older for the pages of the transcript before the newest
-// (cursor -> answer, 'b1' the first), and every body the page sent.
-const host = { seed: null, older: null, sent: [], opened: [], tab: {} };
+// (cursor -> answer, 'b1' the first), brief for POST handoff, and every body the page sent.
+const host = { seed: null, older: null, brief, sent: [], opened: [], tab: {} };
 
 // A page with one Chat session, its user's role, and the host above.
 async function boot({ role = 'admin', dead = false, id = 'ct-plan' } = {}) {
@@ -63,7 +63,7 @@ async function boot({ role = 'admin', dead = false, id = 'ct-plan' } = {}) {
         host.sent.push(body);
         return host.seed(body);
       }
-      if (String(url).endsWith('/handoff')) return jsonResp(brief);
+      if (String(url).endsWith('/handoff')) return jsonResp(host.brief);
       if (String(url).includes('/file?path=')) {
         return new URL(url, ORIGIN).searchParams.get('path') === SPEC ? { ok: true, status: 200, blob: async () => ({ size: 18842 }) }
           : jsonResp('File not found.', 404);
@@ -457,6 +457,106 @@ for (const [name, open, close, form, error, result] of [
     assert.deepEqual(host.opened, [LINK]);
   });
 }
+
+// Bug it catches: a save that ends while the reopened dialog is still on Another CLI is forgotten, so Plan page lets the
+// same source make a second plan, at once or after the user looked at another source.
+for (const source of [`file:${SPEC}`, 'brief']) {
+  test(`Continue in… opened again during a save that ends before Plan page is selected does not send again: ${source}`, async () => {
+    let finish;
+    await openPlanPage((body) => (body.preview ? jsonResp(preview()) : new Promise((done) => { finish = () => done(created(body)); })));
+    await pick('handoff-plan-source', source);
+    await send('form-handoff');
+    $('handoff-cancel').click();
+    page.doc.querySelector('.chat-handoff-btn').click();
+    await settle();
+    finish();
+    await settle();
+    $('handoff-dest-plan').click();
+    await settle();
+    await pick('handoff-plan-source', 'file:docs/old.markdown');
+    await pick('handoff-plan-source', source);
+    await send('form-handoff');
+    assert.equal(host.sent.filter((b) => !b.preview).length, 1, 'sent again after the first was saved');
+    assert.deepEqual(cardsIn($('handoff-plan-result')).map((c) => c.href), [ORIGIN + LINK]);
+    $('handoff-cancel').click();
+  });
+}
+
+// Bug it catches: the reopened dialog takes a spec that changed since the save for the saved one, as its path or its kind is
+// the same, so it links to the old plan and the user cannot send the new text.
+for (const source of [`file:${SPEC}`, 'brief']) {
+  test(`Continue in… opened again during a save lets the user send a spec that changed since: ${source}`, async () => {
+    let spec = preview().spec;
+    let finish;
+    await openPlanPage((body) => {
+      if (body.preview) return jsonResp(preview({ spec }));
+      return finish ? created(body) : new Promise((done) => { finish = () => done(created(body)); });
+    });
+    try {
+      await pick('handoff-plan-source', source);
+      await send('form-handoff');
+      $('handoff-cancel').click();
+      page.doc.querySelector('.chat-handoff-btn').click();
+      await settle();
+      finish();
+      await settle();
+      spec = { ...spec, sha256: 'e'.repeat(64) };
+      host.brief = { ...brief, brief: '# Handoff to claude (lane-fast)\nProject: web-app' };
+      $('handoff-dest-plan').click();
+      await settle();
+      await pick('handoff-plan-source', source);
+      assert.deepEqual(cardsIn($('handoff-plan-result')), [], 'the old plan shows for the new text');
+      assert.equal($('handoff-submit').disabled, false);
+      await send('form-handoff');
+      const sent = host.sent.filter((b) => !b.preview).map((b) => b.specSha256 || b.markdown);
+      assert.deepEqual(sent, source === 'brief' ? [brief.brief, host.brief.brief] : [SHA, spec.sha256]);
+    } finally {
+      host.brief = brief;
+      $('handoff-cancel').click();
+    }
+  });
+}
+
+// Bug it catches: changed files that Git could not read show as 0 changed files, or the Plan page sends the brief without
+// its list and does not say so.
+test('changed files that could not be read are told on both pages of Continue in…', async () => {
+  const warning = 'Git could not read the changed files, so their list is missing: fatal: index file corrupt';
+  host.brief = { ...brief, warnings: [warning], packet: { ...brief.packet, changedFiles: null } };
+  try {
+    await openPlanPage(answers(preview()));
+    assert.match($('handoff-meta').textContent, /changed files not read$/);
+    assert.equal($('handoff-warnings').textContent, warning);
+    assert.equal($('handoff-plan-error').textContent, '', 'a file source has no list of changed files');
+    await pick('handoff-plan-source', 'brief');
+    assert.equal($('handoff-plan-error').textContent, warning);
+    assert.equal($('handoff-submit').disabled, false);
+  } finally {
+    host.brief = brief;
+    $('handoff-cancel').click();
+  }
+});
+
+// Bug it catches: the closed Spec source field draws its file in a select, which cuts a long path and its size on a phone.
+// jsdom has no layout, so the test reads the text and the style that let it wrap.
+test('the Spec source field shows its whole file and size in text that wraps', async () => {
+  const style = page.doc.head.appendChild(page.doc.createElement('style'));
+  style.textContent = read('terminal.css');
+  try {
+    await openPlanPage(answers(preview()));
+    const select = $('handoff-plan-source');
+    const text = select.parentElement.querySelector('.wrap-select-text');
+    assert.equal(text.textContent, `${SPEC} (18 KiB)`);
+    const css = page.w.getComputedStyle(text);
+    assert.equal(css.getPropertyValue('overflow-wrap'), 'anywhere');
+    assert.notEqual(css.whiteSpace, 'nowrap');
+    assert.equal(page.w.getComputedStyle(select).opacity, '0', 'the cut text of the select shows too');
+    await pick('handoff-plan-source', 'brief');
+    assert.equal(text.textContent, 'Extracted session summary brief');
+  } finally {
+    style.remove();
+    $('handoff-cancel').click();
+  }
+});
 
 // Bug it catches: a title field that stops at 80 UTF-16 units, which is 40 emoji, where the server takes 80 characters.
 test('both title fields take 80 characters, emoji too', async () => {

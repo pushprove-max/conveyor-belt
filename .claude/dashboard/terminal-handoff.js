@@ -72,6 +72,7 @@
       handoffCliPanel: byId('handoff-cli-panel'),
       handoffPlanPanel: byId('handoff-plan-panel'),
       handoffPlanSource: byId('handoff-plan-source'),
+      handoffPlanSourceText: byId('handoff-plan-source-text'),
       handoffPlanRead: byId('handoff-plan-read'),
       handoffPlanFoot: byId('handoff-plan-foot'),
       handoffPlan: { ...collectPlanEls(byId, 'handoff-plan'), submit: byId('handoff-submit') },
@@ -129,8 +130,9 @@
     return [...found];
   }
 
-  // The source of a preview's answer: its file, or the brief of the session.
-  const sourceKey = (found) => (found.spec ? found.spec.path : BRIEF);
+  // The source of a preview's answer with its text: its file and the file's hash, or the session's brief. A file or a brief
+  // that changed is another spec, which the user can send.
+  const sourceKey = (found) => (found.spec ? `${found.spec.path}\n${found.spec.sha256}` : found.markdown);
 
   // The body of the submission: a new plan, or with plan, one of the preview's matchingPlans, its spec updated.
   // The server takes no title and no mockup for an update.
@@ -141,12 +143,13 @@
   }
 
   // The fields, the preview and the submission of a spec for one dialog. A source is {path} for a file of the session, or
-  // {read} for other text: read() gives {markdown} with the other fields of a preview's answer. sending, which the dialogs
-  // share, has the submission of each session that has no answer yet: session id -> {source, done}, done a promise of
-  // {saved, link}. A dialog that opens again waits for it, so a source is not sent twice.
+  // {read} for other text: read() gives {markdown} with the other fields of a preview's answer, and a warning to show.
+  // sending, which the dialogs share, has the submission of each session that has no answer yet: session id ->
+  // {source, done}, done a promise of {saved, link}. A dialog that opens again waits for it, so a source is not sent twice.
   function createPlanForm({ els, state, actions, modal, isShown, canSync, mockupLabel, onChange, sending }) {
     let seq = 0;
     let sessionId = null;
+    let earlier; // the session's submission that had no answer when the dialog opened; kept, as it can end before a source is chosen
     let source = null;
     let found = null; // the preview's answer
     let plan = null; // the plan to update, or null for a new one
@@ -258,7 +261,6 @@
     async function load(repo, why = '') {
       const mine = (seq += 1);
       const from = source;
-      const earlier = sending.get(sessionId);
       found = null;
       plan = null;
       loading = true;
@@ -274,6 +276,7 @@
         fillRepos();
         fillMockups();
         if (canSync) fillTargets();
+        if (found.warning) actions.setErr(els.error, found.warning);
         if (sent && sent.saved && earlier.source === sourceKey(found)) showSaved(sent.link, 'You sent this spec before. Its plan is saved. Open it here.');
       } catch (err) {
         if (!isCurrent(mine)) return;
@@ -283,9 +286,15 @@
       paint();
     }
 
+    // For a dialog that opens for the session sid.
     function reset(sid) {
-      seq += 1;
       sessionId = sid;
+      earlier = sending.get(sid);
+      clear();
+    }
+
+    function clear() {
+      seq += 1;
       source = null;
       found = null;
       plan = null;
@@ -305,7 +314,7 @@
     }
 
     function setSource(next) {
-      reset(sessionId);
+      clear();
       source = next;
       load();
     }
@@ -453,9 +462,16 @@
         const option = els.handoffPlanSource.selectedOptions[0];
         if (found && found.spec && option) option.textContent = `${option.value.slice('file:'.length)} (${window.DASH_TERM_CHAT_RUN.formatBytes(found.spec.bytes)})`;
         els.handoffPlanSource.disabled = sending || !els.handoffPlanSource.options.length;
+        syncSourceText();
         syncDest();
       },
     });
+
+    // The closed select cuts a long option, so its text is drawn in an element that wraps.
+    function syncSourceText() {
+      const option = els.handoffPlanSource.selectedOptions[0];
+      els.handoffPlanSourceText.textContent = option ? option.textContent : '';
+    }
 
     function openPlanSend(sid, path, opener) {
       if (!state.unlocked) return;
@@ -503,6 +519,7 @@
         repo: repos.includes(res.packet.repo) ? res.packet.repo : null,
         repos,
         siblingMockups: [],
+        warning: Array.isArray(res.packet.changedFiles) ? '' : (res.warnings || []).join(' '),
       };
     }
 
@@ -522,6 +539,7 @@
       sourcesAsked = true;
       actions.setErr(els.handoffPlanRead, '');
       els.handoffPlanSource.replaceChildren(h('option', '', 'Reading Chat messages…'));
+      syncSourceText();
       let page = { events: [] };
       let fault = null;
       try {
@@ -531,6 +549,7 @@
       }
       if (!isOpen()) return;
       els.handoffPlanSource.replaceChildren();
+      syncSourceText();
       if (!sessionOf(sid)) {
         actions.setErr(els.handoffPlanRead, PLAN_SESSION_GONE);
         return;
@@ -619,8 +638,8 @@
       const parts = [];
       if (packet.repo) parts.push(`Project: ${packet.repo}`);
       if (packet.gitSha) parts.push(`SHA: ${String(packet.gitSha).slice(0, 12)}`);
-      const changed = Array.isArray(packet.changedFiles) ? packet.changedFiles.length : 0;
-      parts.push(`${changed} changed file${changed === 1 ? '' : 's'}`);
+      const changed = Array.isArray(packet.changedFiles) ? packet.changedFiles.length : null; // null: the Board could not read them
+      parts.push(changed === null ? 'changed files not read' : `${changed} changed file${changed === 1 ? '' : 's'}`);
       els.handoffMeta.textContent = parts.join(' · ');
     }
 

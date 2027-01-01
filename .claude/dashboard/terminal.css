@@ -1750,7 +1750,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { font-size: 11.5px; font-weight: 600; color: var(--chrome-muted); }
 
-.field input, .field select, .field textarea {
+.field input, .field select, .field textarea, .wrap-select-text {
   padding: 7px 10px;
   border-radius: 6px;
   border: 1px solid var(--chrome-border);
@@ -1760,6 +1760,33 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 
 .field textarea { resize: vertical; min-height: 68px; }
+/* A closed select cuts a long option. The text below it wraps and gives the field its height; the select lies over it, transparent. */
+.wrap-select { position: relative; }
+.wrap-select-text {
+  display: block;
+  padding-right: 28px;
+  overflow-wrap: anywhere;
+}
+.wrap-select-text:empty::before { content: '\200b'; }
+.wrap-select-text::after {
+  content: '▾';
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  color: var(--chrome-muted);
+}
+.field .wrap-select select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.field .wrap-select select:disabled { cursor: not-allowed; }
+.wrap-select:has(select:disabled) .wrap-select-text { opacity: 0.7; }
+.wrap-select:has(select:focus-visible) .wrap-select-text { outline: 2px solid var(--accent); outline-offset: 1px; }
 .modal-note { margin: 0; font-size: 12.5px; color: var(--chrome-text); }
 .modal-small { margin: 0; font-size: 11.5px; color: var(--chrome-muted); overflow-wrap: anywhere; }
 
@@ -3268,6 +3295,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   /* iOS zooms the page in when a focused field has a font below 16px. */
   #handoff-plan-panel .field input,
   #handoff-plan-panel .field select,
+  #handoff-plan-panel .wrap-select-text,
   #form-plan-send .field input,
   #form-plan-send .field select { font-size: 16px; }
 }
