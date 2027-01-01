@@ -204,7 +204,9 @@ t_firstgozero() {
   sq_back src/app_test.go 'zero cases: src/app_test.go'
 }
 t_firstpytestzero() {
-  sq_own pyproject.toml '' tests/test_app.py $'import pytest\n@pytest.mark.skip\ndef test_app(): pass'
+  sq_own pyproject.toml '' tests/test_app.py 'import pytest
+@pytest.mark.skip
+def test_app(): pass'
   sq_runner pytest '===== 1 skipped in 0.01s ====='; sq_land
   sq_back tests/test_app.py 'zero cases: tests/test_app.py'
 }
