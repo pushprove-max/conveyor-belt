@@ -36,7 +36,8 @@
     return parts.join(' ');
   }
 
-  const isFilePath = (s) => typeof s === 'string' && !/\s/.test(s) && /(?:\/|\.[a-z0-9]{1,8}$)/i.test(s);
+  // parts/push-anyway.js has the check, as the Pulse pane loads that file and not this one.
+  const isFilePath = (s) => globalThis.DASH_PUSH_ANYWAY.isFilePath(s);
   const isJobName = (s) => typeof s === 'string' && /^[a-z0-9][a-z0-9_-]*$/i.test(s) && !isFilePath(s);
 
   function splitCase(c, key) {

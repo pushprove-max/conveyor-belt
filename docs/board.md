@@ -4887,7 +4887,8 @@ its push: the button shows while it runs, and after it failed, reached its time 
 You has the same button in these cases. When the failed push waits for you, it is in the Push row. Else it is under
 **Pushes not finished**, which adds nothing to the count of open items: for a push that runs, and for a failed push that
 Conveyor still works on, for example while its fix card builds. The first click changes the button. It then gives the number of landed commits and the
-failed tests, or says that the tests did not end. The second click pushes. When the number or the failed tests change
+failed tests, or says that the tests did not end. After a full test run ends, it names each failed test file once. It
+leaves out a file when all its failed tests passed when they ran again. The second click pushes. When the number or the failed tests change
 between the two clicks, the button asks again. The second click pushes the commits that the button showed. When a card
 landed that the page does not show yet, nothing is pushed and the Board says so: click again. A push that runs, or the full
 test run of Push landed, stops first. Conveyor still scans each commit that it pushes for private

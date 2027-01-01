@@ -21,6 +21,21 @@ t_fullcutrecs() {
     || fail "the cut pass does not list the failed case its record names (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: a full run's failed cases had no file of their own, so Push anyway (parts/push-anyway.js) could not
+# tell the file "push checks.test.mjs" from a case's words, and listed its two cases as two failed files. A cut pass, a
+# judged one and the files Push anyway skipped each give it, and null for a case of the suite's command (no file).
+t_fullcasefile() {
+  local own='["push checks.test.mjs","push checks.test.mjs: first"],["push checks.test.mjs","push checks.test.mjs: second"]' none='[null,"a.js: odd"]'
+  setup '[]'; fx_wt ':' a.test.sh 'exit 0'
+  fx_in "fullalone() { echo failed; }
+    f='{\"files\":[{\"file\":\"push checks.test.mjs\",\"cases\":[{\"name\":\"first\"},{\"name\":\"second\"}]},{\"file\":\"suite\",\"cases\":[{\"name\":\"a.js: odd\"}]}]}'
+    fullcut '$FXWT' suite \"\$f\" 600 | jq -c .cases
+    CONVEYOR_SUITE_MODE=serial fullown '$FXWT' HEAD suite \"\$f\"
+    FULLHELD='push checks.test.mjs' fullheld '$FXWT' suite \"\$f\""
+  [ "$(jq -c 'map([.file, .case]) | sort_by(.[0] == null)' "$T/$CASE/run.out" 2>/dev/null)" = "[$own,$none]"$'\n'"[$own,$none]"$'\n'"[$own]" ] \
+    || fail "a failed case does not give its file (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: a full run stopped at its limit before #2719 left a suite runs line with a wall, which fulllimit()
 # still took as the last whole run, so every next pass got twice that part's time and was cut again. The full test
 # record says that run ended 124: the limit comes from the whole run before it, 2 x 5000 s, not 2 x 3600 s.

@@ -12,13 +12,15 @@ const parts = new Map();
 const g = { DASH_APP: { panel: (mod) => { if (!g.mod) g.mod = mod; }, part: (k, make) => { parts.set(k, make()); }, use: (k) => parts.get(k) || { diffPanel: () => ({}) } } };
 g.window = g;
 vm.createContext(g);
-for (const f of ['parts/release-actions.js', 'parts/release-skip.js', 'panels/release.js']) vm.runInContext(readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8'), g);
+for (const f of ['parts/push-anyway.js', 'parts/release-actions.js', 'parts/release-skip.js', 'panels/release.js']) vm.runInContext(readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8'), g);
 const { stateOf, waitsOf, stepMore, machineSaid } = g.mod.rules;
+// parts/push-anyway.js's, which parts/failed-tests.js reads.
+const { DASH_PUSH_ANYWAY } = g;
 
 test('Failed tests: relnotes logs leaked into notes and file totals counted flaky reruns twice', () => {
   const app = { core: (init) => init({ bind: () => {} }), part: (_, make) => { app.tests = make(); } };
   for (const part of ['app-steps', 'failed-tests']) {
-    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app } });
+    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app }, DASH_PUSH_ANYWAY });
   }
   const run = { step: 'release-prep', cases: ['relnotes', 'tests:b.js'], files: { failed: ['a.sh', 'tests/b.js'] },
     alone: [
@@ -54,7 +56,7 @@ test('Failed tests: relnotes logs leaked into notes and file totals counted flak
 test('Failed tests: strips job prefixes, extracts Node error messages, and marks rerun failures', () => {
   const app = { core: (init) => init({ bind: () => {} }), part: (_, make) => { app.tests = make(); } };
   for (const part of ['app-steps', 'failed-tests']) {
-    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app } });
+    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app }, DASH_PUSH_ANYWAY });
   }
   const got = app.tests.groups({
     cases: [
@@ -82,7 +84,7 @@ test('Failed tests: strips job prefixes, extracts Node error messages, and marks
 test('Failed tests: reads Node errors and area chips from reasons and fileAreas when alone is empty', () => {
   const app = { core: (init) => init({ bind: () => {} }), part: (_, make) => { app.tests = make(); } };
   for (const part of ['app-steps', 'failed-tests']) {
-    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app } });
+    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app }, DASH_PUSH_ANYWAY });
   }
   const errLine = '✖ renders (0.7ms): TypeError [Error]: board.querySelectorAll is not a function (at ui.test.mjs:2: board.querySelectorAll())';
   const bareLine = '✖ unprefixed (0.4ms): TypeError [Error]: bad input (at x.test.mjs:5: run())';
@@ -114,7 +116,7 @@ test('Failed tests: reads Node errors and area chips from reasons and fileAreas 
 test('Failed tests: keeps every saved Node error when Release pool progress marks record only the file path', () => {
   const app = { core: (init) => init({ bind: () => {} }), part: (_, make) => { app.tests = make(); } };
   for (const part of ['app-steps', 'failed-tests']) {
-    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app } });
+    vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${part}.js`, import.meta.url), 'utf8'), { window: { DASH_APP: app }, DASH_PUSH_ANYWAY });
   }
   const nestedFile = '.claude/scripts/__tests__/dashboard-logic.board-select.test.mjs';
   const nestedCases = [

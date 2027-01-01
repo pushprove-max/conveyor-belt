@@ -9,6 +9,19 @@
   // commits. Its pre-push hook can run tests, and `git push` sends nothing until the hook ends.
   const BEFORE = ['worktree', 'choosing', 'checking', 'tests', 'retry', 'search', 'ready', 'hook'];
   const names = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
+  // Whether s can be the path of a test file, not the name of a case or a job. parts/failed-tests.js reads it too.
+  const isFilePath = (s) => typeof s === 'string' && !/\s/.test(s) && /(?:\/|\.[a-z0-9]{1,8}$)/i.test(s);
+  // The test file of a suite's failed case c: its own file (fullunits(), conveyor/lib/fulllimit.sh), or, with none known
+  // (null), its name, whole. A record that an older engine saved has no file key: its "<file>: <case>" is read by the
+  // path check.
+  const fileOf = (c) => {
+    if (c?.file !== undefined) return c.file ?? c.case;
+    const file = typeof c?.case === 'string' ? c.case.split(': ')[0] : null;
+    return isFilePath(file) ? file : c?.case;
+  };
+  // The failed test files of a suite's cases, each once. A flaky case passed its rerun, so it names no file (as the red
+  // of wholerun(), conveyor/lib/fulltest.sh).
+  const suiteFiles = (cases) => [...new Set(names((Array.isArray(cases) ? cases : []).filter((c) => c?.verdict !== 'flaky').map(fileOf)))];
   // What a second press does. count: the landed commits that wait (null: not known); failed: the failed test files;
   // ended: whether the tests came to an end.
   function ask(count, failed, ended) {
@@ -46,7 +59,7 @@
     if (pushing) return null;
     // Push landed runs the full suite before it starts its push.
     if (fullTest?.running?.how === 'push') return say(fullTest.running.counts?.files?.failed, false);
-    const suite = canAnyway(fullTest?.last, fullTest, unpushed) ? names((fullTest.last.cases || []).map((c) => c?.case)) : null;
+    const suite = canAnyway(fullTest?.last, fullTest, unpushed) ? suiteFiles(fullTest.last.cases) : null;
     const suiteEnded = !suite || fullTest.last.state === 'failed';
     const both = (files) => [...new Set([...names(files), ...(suite || [])])];
     if (last && last.ok !== true) {
@@ -58,5 +71,5 @@
     if (error) return say(both(names(error.failedChecks).length ? error.failedChecks : [error.check]), suiteEnded && error.kind !== 'timeout');
     return suite && say(suite, suiteEnded);
   }
-  globalThis.DASH_PUSH_ANYWAY = { ask, offer, runHolds, canAnyway };
+  globalThis.DASH_PUSH_ANYWAY = { ask, offer, runHolds, canAnyway, isFilePath };
 })();

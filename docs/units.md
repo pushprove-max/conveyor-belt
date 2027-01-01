@@ -558,7 +558,8 @@ NEEDS YOU
 - **PUSH AND TESTS · bookstore**, for the session's own project: the count of landed cards not pushed, with
   `[ Push landed ]` and `[ Push now ]` when the count is above 0. `[ Push anyway ]` shows beside them while a push runs
   its tests and after a push failed, also for the full test run of Push landed. Its first press gives the number of landed commits and the failed tests, or says that the
-  tests did not end. The second press pushes those commits with no tests. When a card landed that the page does not show yet,
+  tests did not end. After a full test run ends, it names each failed test file once, and leaves out a file when all its
+  failed tests passed when they ran again. The second press pushes those commits with no tests. When a card landed that the page does not show yet,
   nothing is pushed. Then `[ Run full test suite ]` with the state of
   the suite that started last, including a release suite. If a full test has no start time, Conveyor uses its end time.
   The age starts when the run ends. For a pass the release kept, the age starts when that suite began.

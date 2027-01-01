@@ -29,15 +29,16 @@ fullwall() {
   return 0
 }
 # fullunits <command> <testfails() of the run>: each failed case of the run, one JSON line each, {file, case, line,
-# name}: a file that failed naming no case is one unit of case null, and a file that ran out of time and failed no
-# case is one too; name is the case's own under the suite's command (a case of no file), else "<file>: <case>". The
+# own, name}: a file that failed naming no case is one unit of case null, and a file that ran out of time and failed no
+# case is one too; own is its test file, null for a case of no file (each list of cases gives it as file); name is the case's own under the suite's command (a case of no file), else "<file>: <case>". The
 # units fulljudge() judges and fullcut() lists.
 fullunits() {
   jq -c --arg cmd "$1" '(.files | map(.file)) as $fs
     | [(.files[] | .file as $f | if .cases == [] then {file: $f, case: null, line: (if .at then "the file failed naming no case (at \(.at))" else null end)}
          else .cases[] | {file: $f, case: .name, line} end),
        (.timeout.file // empty | select(IN($fs[]) | not) | {file: ., case: null, line: "it ran out of time"})]
-    | unique_by([.file, .case])[] | . + {name: (if .case == null then .file elif .file == $cmd or .file == "" then .case else "\(.file): \(.case)" end)}' <<<"$2"
+    | unique_by([.file, .case])[] | . + {own: (if .file == $cmd or .file == "" then null else .file end)}
+    | . + {name: (if .case == null then .file elif .own == null then .case else "\(.file): \(.case)" end)}' <<<"$2"
 }
 # fullcut <worktree> <command> <testfails() of the run> <limit>: what a full test pass stopped at its time limit (exit
 # 124) records in place of the judge step (fullrun(), #2719), as {reason, notRun, cases}. The limit is the run's own,
@@ -59,7 +60,7 @@ fullcut() {
   fullunits "$2" "$f" | jq -cs --argjson p "$p" --arg s "$s" --arg ct "$ct" '(($p.done | numbers) // 0) as $d | (($p.of | numbers | select(. >= $d)) // null) as $o
     | {reason: "stopped at its time limit, \($s) s, after \($d)\(if $o != null then " of \($o) cases; \($o - $d) not run" else " cases; the cases not run are not known" end)\(if $ct != "" then "; ran on 1 of \($ct) cores" else "" end)",
        notRun: (if $o != null then $o - $d else null end),
-       cases: map({case: .name, line, runs: [], verdict: "cut", why: "not run again: the pass was stopped at its time limit", issue: null, reused: false})}'
+       cases: map({case: .name, file: .own, line, runs: [], verdict: "cut", why: "not run again: the pass was stopped at its time limit", issue: null, reused: false})}'
 }
 # fullunrun <worktree> <commit> <testfails() of the run>: the files that a red pass did not run, a JSON array, for Push
 # anyway's record of them (pushskipfailed(), lib/pushanyway.sh): those it logged `-- notrun`. When it named a result for
@@ -91,7 +92,7 @@ fullown() {
     | .files |= map(select(.file != $cmd and .file != ""))') && [ -n "$f" ] || return 1
   k='[]'
   if jq -e '.files != [] or .timeout.file != null' <<<"$f" > /dev/null; then k=$(fulljudge "$1" "$2" "$3" "$(jq -c 'del(.noFile)' <<<"$f")") || return 1; fi
-  fullunits "$3" "$(jq -c '.noFile' <<<"$f")" | jq -cs --slurpfile k <(printf '%s' "$k") '$k[0] + map({case: .name, line, runs: [], verdict: "unconfirmed", why: "file not known: not run again", issue: null, reused: false})'
+  fullunits "$3" "$(jq -c '.noFile' <<<"$f")" | jq -cs --slurpfile k <(printf '%s' "$k") '$k[0] + map({case: .name, file: .own, line, runs: [], verdict: "unconfirmed", why: "file not known: not run again", issue: null, reused: false})'
 }
 # fullnamed <worktree> <command> <testfails() of the run>: that record, with the files that the suite's output names as
 # failed (suiteresults()) in place of the command, when it names no other file: a suite that writes no log per file.
@@ -106,7 +107,7 @@ fullheld() {
   local f
   f=$(fullrecs "$@" | jq -c --arg h "${FULLHELD:-}" '($h | split("\n") - [""]) as $h
     | .files |= map(select(.file | IN($h[]))) | if .timeout.file | IN($h[]) then . else del(.timeout) end') && [ -n "$f" ] || return 1
-  fullunits "$2" "$f" | jq -cs 'map({case: .name, line, runs: [], verdict: "unconfirmed", why: "Push anyway skipped this file: not run again", issue: null, reused: false})'
+  fullunits "$2" "$f" | jq -cs 'map({case: .name, file: .own, line, runs: [], verdict: "unconfirmed", why: "Push anyway skipped this file: not run again", issue: null, reused: false})'
 }
 # fullrecs <worktree> <command> <testfails() of the run>: that record with each failed case a record of results/ names
 # (as fullown() says) under its own file: a file the record has none of is added with those cases, and a case of no

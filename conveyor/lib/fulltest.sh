@@ -38,7 +38,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # $FULLTEST (fulltest.jsonl) keeps a line for each run as it ends: time, id (12 hex digits of its own), kind (run; an
 # older engine also wrote anyway, for a push over a red run, by who pushed),
 # push (asked to push), sha (the commit run or pushed), state (passed, flaky, failed, error with reason, or cut: stopped at its time limit, with reason and notRun, fullcut()), exit, cases (a red
-# run's: each {case, line, runs: its one rerun, passed, failed, timeout or killed, verdict: flaky, fix, declined or
+# run's: each {case, file (null: not known; an older engine wrote none), line, runs: its one rerun, passed, failed, timeout or killed, verdict: flaky, fix, declined or
 # unconfirmed, why, issue, reused, and a fix case's area}), pushed ({ok, reason}; null:
 # nothing was to be pushed), reused (a run's: null for a whole suite, else {sha, time, ran,
 # kept, machine}: the run reused, the files rerun, none when nothing ran, the passes kept, and the reused line's
@@ -539,7 +539,7 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
       v=fix; fix+=("$(jq -c --arg c "$cause" '{case: .name, line: (.line // "the file failed naming no case"), runs: $ARGS.positional, cause: $c}' --args "${runs[@]}" <<<"$u")")
     fi
     out+=("$(jq -c --arg v "$v" --arg why "$why" --argjson i "${issue:-null}" --argjson re "${reused:-false}" \
-      '{case: .name, line, runs: $ARGS.positional, verdict: $v, why: (if $why == "" then null else $why end), issue: $i, reused: $re}' --args "${runs[@]}" <<<"$u")")
+      '{case: .name, file: .own, line, runs: $ARGS.positional, verdict: $v, why: (if $why == "" then null else $why end), issue: $i, reused: $re}' --args "${runs[@]}" <<<"$u")")
   done <<<"$us"
   [ -z "${5:-}" ] || relrec '.rerun = null'; [ -z "$side" ] || rm -rf "$side"
   # Each fix case takes its area, issue, reused and why from its batch; one fullfix() gave nothing for files no issue.

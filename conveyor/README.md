@@ -3353,7 +3353,8 @@ does not run again. Such a run does not run the whole suite again.
   With `pushbatch` on or deferred checks due, Push landed requires the batch checks to pass on the selected commit.
 - **Push anyway** (`push-anyway`), while a push or the suite of Push landed runs its tests, after a push failed and beside
   a red result: after a confirm that names the failed tests, or says that the tests did not end, the newest landed commit
-  that the button showed is pushed and no test file runs ([`push-anyway`](../docs/commands.md)).
+  that the button showed is pushed and no test file runs ([`push-anyway`](../docs/commands.md)). After a full test run
+  ends, the confirm names each failed test file once, and leaves out a file when all its failed tests passed when they ran again.
 
 A release's suite runs its test files one by one or in parallel. `release-prep` and `release-run` take `--serial` or
 `--parallel` for the run. With neither, they use the control record's `suiteMode` (`conveyor.sh control suite-mode

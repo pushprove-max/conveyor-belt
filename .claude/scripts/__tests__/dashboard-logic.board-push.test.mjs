@@ -21,7 +21,7 @@ vm.runInNewContext(src, ctx);
 const app = { h: () => ({}), bind: (f) => f(), findingText: {}, num: (v) => typeof v === 'number', tagged: (s, lead, text) => text(s) };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'),
   { window: { DASH_APP: { core: (fn) => { ctx.window.DASH_APP.text = fn(app).findingText; } }, sessionStorage: { getItem: () => null, setItem() {} } } });
-for (const file of ['parts/app-steps.js', 'parts/failed-tests.js']) {
+for (const file of ['parts/app-steps.js', 'parts/push-anyway.js', 'parts/failed-tests.js']) {
   vm.runInNewContext(readFileSync(new URL(`../../dashboard/${file}`, import.meta.url), 'utf8'), ctx);
 }
 const failedTests = parts['failed-tests']();
@@ -237,9 +237,7 @@ test('pushResult: a stopped push is stopped, not failed, unless the remote holds
 // issues: panels/board.js's, which the parts read.
 const list = (l) => (Array.isArray(l) ? l : []);
 // parts/push-anyway.js, and the commits of n landings that wait, oldest first.
-const anywayCtx = {};
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/push-anyway.js', import.meta.url), 'utf8'), anywayCtx);
-const pushAnyway = anywayCtx.DASH_PUSH_ANYWAY;
+const pushAnyway = ctx.DASH_PUSH_ANYWAY;
 const waits = (n) => (n === undefined ? n : Array.from({ length: n }, (_, i) => ({ sha: `landed${i}`, since: at(8) })));
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-reasons.js', import.meta.url), 'utf8'), ctx.window);
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-filters.js', import.meta.url), 'utf8'), ctx);
@@ -363,6 +361,27 @@ test('Push anyway: a suite of Push landed that did not end is a push that failed
   assert.equal(offer({ push: true, state: 'error', cases: [] }), 'push 2 landed commits with no tests. The tests did not end.');
   assert.equal(offer({ push: true, state: 'cut', cases: [] }, { ok: false, sha: 'bbb', check: 'a.test.sh' }), 'push 2 landed commits with no tests. Failed tests: a.test.sh. The tests did not end.');
   for (const state of ['cut', 'error']) assert.equal(offer({ push: false, state }), null, state);
+});
+
+// Bug it catches: the second click listed each failed case of a red suite as a failed test file, so a file with two of
+// them was there twice, and it named a file whose one failed case had passed its rerun (verdict flaky).
+test('Push anyway: a red suite names each failed test file once, and no file with flaky cases alone', () => {
+  const cases = [{ case: 't/d.test.sh: one', verdict: 'fix' }, { case: 't/d.test.sh: two: more', verdict: 'unconfirmed' }, { case: 't/d.test.sh: three', verdict: 'flaky' },
+    { case: 't/e.test.sh: one', verdict: 'flaky' }, { case: 'no file: known', verdict: 'unconfirmed' }];
+  const offer = (last) => pushAnyway.offer({ unpushed: waits(2), last, fullTest: { command: true, running: null, last: act({ push: true, cases }) } })?.ask;
+  const said = 'push 2 landed commits with no tests. Failed tests: t/d.test.sh, no file: known.';
+  assert.equal(offer({ ok: true, sha: 'aaa' }), said, 'a case of no known file keeps its whole name');
+  assert.equal(offer({ ok: false, sha: 'bbb', check: 't/d.test.sh' }), said, 'the file that the last push failed on too');
+});
+
+// Bug it catches: the file was guessed from the case's name, so two cases of a file with a space in its name were two
+// failed tests, and a case of no known file (file null) whose words start like a path was cut. The records are those of
+// t_fullcasefile (conveyor/tests/fulllimit.test.sh).
+test('Push anyway: a red suite names the file that the engine gives each failed case', () => {
+  const cases = [{ case: 'push checks.test.mjs: first', file: 'push checks.test.mjs', verdict: 'fix' }, { case: 'push checks.test.mjs: second', file: 'push checks.test.mjs', verdict: 'fix' },
+    { case: 'a.js: odd', file: null, verdict: 'unconfirmed' }];
+  const v = pushAnyway.offer({ unpushed: waits(2), last: { ok: true, sha: 'aaa' }, fullTest: { command: true, running: null, last: act({ push: true, cases }) } });
+  assert.equal(v.ask, 'push 2 landed commits with no tests. Failed tests: push checks.test.mjs, a.js: odd.');
 });
 
 // Bug it catches: the press did not say which commit it showed, or named another one than the newest landing.
