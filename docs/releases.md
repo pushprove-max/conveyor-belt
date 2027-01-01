@@ -443,6 +443,15 @@ failed file runs again alone in one more dispatch, and flaky results and fix car
 posts the commit status itself. `release-run stop`, reaching `testTimeout`, and 6 failed GitHub reads in a row cancel
 the run on GitHub. A coverage map is not made on GitHub Actions; when the pack names one, the output says so.
 
+Each machine's job has a time limit: the pack's `tunables.testTimeout`, in minutes, rounded up. After a change of that
+setting or an update of Conveyor, run `suite-machine workflow add` again (or **Update it** on the Board) to put the new
+file on GitHub. When the suite of this repository runs, the log of the **Run suite shard** step shows at regular times
+how many test files completed and which files run now. When no file ends for too long, the step stops the suite. The
+`env` of that step in the workflow file sets both times. A running file whose `# timeout:` line gives it a longer limit
+can continue until that limit. When the step stops the suite, it fails, and the log and the machine's output give the
+reason, the files that completed, the files that still ran, and each process with its state, the kernel function it waits in and its open pipes. The
+results so far are uploaded as usual. The suite of another project gets the time limit of the job, but not these lines.
+
 ## The deployment test
 
 When `deployChecksWorkflow` names a workflow ([Commands](commands.md): `control deploy-checks workflow`), `release`

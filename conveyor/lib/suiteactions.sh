@@ -45,12 +45,14 @@ sa_strip_nl() {
 }
 
 sa_workflow_show() {
-  local ws='' tf='' out
+  local ws='' tf='' tt='' out
   [ -r "$SA_TEMPLATE" ] || { echo "conveyor: suite-machine workflow: template $SA_TEMPLATE cannot be read" >&2; return 1; }
-  packget worktree.setup ws test.full tf || { echo "conveyor: suite-machine workflow: the pack's worktree.setup or test.full cannot be read" >&2; return 1; }
+  # The pack's own testTimeout, never this run's TEST_TIMEOUT: the file must read the same in each run (sa_check()).
+  packget worktree.setup ws test.full tf tunables.testTimeout tt \
+    || { echo "conveyor: suite-machine workflow: the pack's worktree.setup, test.full or tunables.testTimeout cannot be read" >&2; return 1; }
   [ -n "$tf" ] || { echo "conveyor: suite-machine workflow: the pack's test.full is not set" >&2; return 1; }
-  out=$(jq -Rrs --arg s "$ws" --arg t "$tf" \
-    'split("__WORKTREE_SETUP__") | join($s | tojson) | split("__TEST_FULL__") | join($t | tojson) | sub("\n$"; "")' \
+  out=$(jq -Rrs --arg s "$ws" --arg t "$tf" --arg m "$(((tt + 59) / 60))" \
+    'split("__WORKTREE_SETUP__") | join($s | tojson) | split("__TEST_FULL__") | join($t | tojson) | split("__TIMEOUT_MINUTES__") | join($m) | sub("\n$"; "")' \
     "$SA_TEMPLATE") || { echo "conveyor: suite-machine workflow: template rendering failed" >&2; return 1; }
   printf '%s\n' "$out"
 }

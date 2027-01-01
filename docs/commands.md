@@ -2195,8 +2195,8 @@ GitHub and releases:
   from `defaults.suiteActions.machines` in `control-defaults.json`)
   ([Where the suite runs](releases.md#where-the-suite-runs)).
 - `suite-machine workflow show` prints `.github/workflows/conveyor-suite.yml` rendered from Conveyor's template with
-  the pack's `worktree.setup` and `test.full`. It uses `workflow_dispatch` only, `permissions: contents: read`, no
-  secrets, and actions pinned to full commit SHAs.
+  the pack's `worktree.setup` and `test.full`, and with its `tunables.testTimeout` as the time limit of each test job.
+  It uses `workflow_dispatch` only, `permissions: contents: read`, no secrets, and actions pinned to full commit SHAs.
 - `suite-machine workflow add` puts that file on branch `conveyor/suite-workflow` and opens a pull request through
   Conveyor's GitHub write gate, printing its number and link. It never commits to the default branch, and a second call
   while that pull request is open prints the same pull request.

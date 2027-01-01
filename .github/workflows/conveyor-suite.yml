@@ -66,6 +66,7 @@ jobs:
   suite:
     if: ${{ !inputs.probe }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -95,6 +96,8 @@ jobs:
           LIST_B64: ${{ matrix.list }}
           SHARD: ${{ strategy.job-index }}
           TEST_CMD: "bash .conveyor/test-full.sh"
+          CONVEYOR_SUITE_PROGRESS_SEC: "60"
+          CONVEYOR_SUITE_STALL_SEC: "600"
         run: |
           set +e
           set -o pipefail
@@ -108,13 +111,22 @@ jobs:
             echo "$rc" > "$out/wt.rc"
             exit "$rc"
           fi
+          # The suite writes its progress, and why it stopped when no test ends, to this pipe; cat shows it here as it comes.
+          # Descriptor 3 keeps the pipe open between the suite's lines. The suite does not inherit it.
+          progress="$RUNNER_TEMP/conveyor-suite-progress"
+          mkfifo "$progress" || exit 1
+          cat "$progress" &
+          exec 3> "$progress"
           CONVEYOR_SUITE_MODE="$MODE" \
           CONVEYOR_SUITE_AT_ONCE="$AT_ONCE" \
           CONVEYOR_SUITE_FILES="$files" \
+          CONVEYOR_SUITE_PROGRESS="$progress" \
           CONVEYOR_TEST_LOG="$out/testlog" \
-            bash -c "$TEST_CMD" > "$out/wt.test" 2>&1
+            bash -c "$TEST_CMD" > "$out/wt.test" 2>&1 3>&-
           rc=$?
           echo "$rc" > "$out/wt.rc"
+          exec 3>&-
+          wait
           exit "$rc"
       - name: Upload suite results
         if: always()

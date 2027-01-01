@@ -68,6 +68,18 @@ RECORD=${CONVEYOR_SUITE_RECORD:-}; unset CONVEYOR_SUITE_RECORD
 case $MODE in serial | parallel) ;; *) echo "test-full: CONVEYOR_SUITE_MODE is '$MODE', not serial or parallel; nothing run" >&2; exit 2 ;; esac
 AT=${CONVEYOR_SUITE_AT_ONCE:-2}; unset CONVEYOR_SUITE_AT_ONCE
 [[ $AT =~ ^[1-9][0-9]{0,5}$ ]] || { echo "test-full: CONVEYOR_SUITE_AT_ONCE is '$AT', not a whole number from 1; nothing run" >&2; exit 2; }
+# CONVEYOR_SUITE_PROGRESS, a file (the GitHub Actions step's, conveyor/lib/conveyor-suite.yml), turns on the run's
+# watcher (suite_watch, below): each CONVEYOR_SUITE_PROGRESS_SEC seconds (60 when unset) it adds to that file the count
+# of files that ended and the files that run. When no file ended for CONVEYOR_SUITE_STALL_SEC seconds (600 when unset)
+# and none that runs has a longer limit of its own still to reach, it writes why, and the run's processes, there and to
+# the run's output, and stops the run. Unset: no watcher.
+PROGRESS=${CONVEYOR_SUITE_PROGRESS:-} EVERY=${CONVEYOR_SUITE_PROGRESS_SEC:-60} STALL=${CONVEYOR_SUITE_STALL_SEC:-600}
+unset CONVEYOR_SUITE_PROGRESS CONVEYOR_SUITE_PROGRESS_SEC CONVEYOR_SUITE_STALL_SEC
+if [ -n "$PROGRESS" ]; then
+  [[ $EVERY =~ ^[1-9][0-9]{0,5}$ ]] || { echo "test-full: CONVEYOR_SUITE_PROGRESS_SEC is '$EVERY', not a whole number from 1; nothing run" >&2; exit 2; }
+  [[ $STALL =~ ^[1-9][0-9]{0,5}$ ]] || { echo "test-full: CONVEYOR_SUITE_STALL_SEC is '$STALL', not a whole number from 1; nothing run" >&2; exit 2; }
+  : >> "$PROGRESS" || { echo "test-full: CONVEYOR_SUITE_PROGRESS '$PROGRESS' cannot be written; nothing run" >&2; exit 2; }
+fi
 # CONVEYOR_SUITE_POOL, a command that starts one persistent test worker (the protocol of the pack's test.poolCommand,
 # docs/configuration.md), runs the files whose paths match the shell pattern CONVEYOR_SUITE_POOLFILES through such
 # workers (fileeach(), conveyor/lib/fileeach.sh), before the other files: one worker in serial mode, in parallel mode
@@ -132,8 +144,10 @@ share_init "$tmp" > "$tmp/share.why" || { echo "test-full: $(cat "$tmp/share.why
 stopped=''
 trap 'trap "" TERM; stopped=1; exit 143' TERM
 # u+w: a file's temp folder may hold read-only folders (an install), which rm cannot empty.
-pathdir=''
-trap 'for p in "${!job[@]}"; do [ -z "$stopped" ] || wait "$p"; cat "$tmp/${job[$p]}.out" 2>/dev/null; [ ! -d "$LOG" ] || casecopy "$tmp/${job[$p]}.log" "$LOG"; done; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"; [ -z "$pathdir" ] || rm -rf "$pathdir"' EXIT
+# The watcher is ended last: while the files are waited for here, it still kills the ones that outlive their TERM. A
+# process of the run it stopped (watch.pids) that nothing waited for, as a pool worker, is killed here.
+pathdir='' watchpid=''
+trap 'for p in "${!job[@]}"; do [ -z "$stopped" ] || wait "$p"; cat "$tmp/${job[$p]}.out" 2>/dev/null; [ ! -d "$LOG" ] || casecopy "$tmp/${job[$p]}.log" "$LOG"; done; [ -z "$watchpid" ] || kill "$watchpid" 2>/dev/null; [ ! -s "$tmp/watch.pids" ] || kill -KILL $(< "$tmp/watch.pids") 2>/dev/null; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"; [ -z "$pathdir" ] || rm -rf "$pathdir"' EXIT
 # Keep PATH misses of each traced file and its children out of the manifest, as in the card runner.
 if [ -n "$DEPSDIR" ]; then
   # shellcheck source=conveyor/lib/fileeach.sh
@@ -268,6 +282,119 @@ EOF
     } > "$SIGREP" || { echo "test-full: could not write $SIGREP; nothing run" >&2; exit 2; }
   fi
 fi
+# The run's watcher (CONVEYOR_SUITE_PROGRESS, above). watched adds a line of a file runone runs to $tmp/watched, as its
+# output is not read before it ends in parallel mode. The pool's files are in the pool's log and the engine batch's
+# ended files in its .res, both written as they end; its running cases have marks in the test log folder.
+watched() { [ -z "$PROGRESS" ] || printf '%s\n' "$1" >> "$tmp/watched"; }
+# watch_read: ENDED, the run's files that ended, in that order; ACTIVE, the files that run, each once; and in RUN, each
+# file, or `<file><TAB><case>` of an engine case file, that runs, as a case's limit is its own.
+watch_read() {
+  local k f d c
+  ENDED=() ACTIVE=() RUN=()
+  while IFS=$'\t' read -r k f; do
+    case $k in ended) ENDED+=("$f") ;; *) ACTIVE+=("$f"); RUN+=("$f") ;; esac
+  done < <(cat "$tmp/watched" "$RUNLOG" "$tmp/pool/log/files" "$tmp"/*.res "$tmp"/*.runlog 2>/dev/null | awk '
+    NR == FNR { ours[$0] = 1; next }
+    /^== / { f = substr($0, 4); if (f in ours && !(f in begun)) { begun[f] = 1; o[++n] = f }; next }
+    /^-- (ok|FAIL|timeout|notrun) / { f = $0; sub(/^-- [a-zA-Z]+ /, "", f); if (f in ours && !(f in end)) { end[f] = 1; print "ended\t" f } }
+    END { for (i = 1; i <= n; i++) if (!(o[i] in end)) print "active\t" o[i] }' "$tmp/watch.files" -)
+  for d in "$LOG" "$tmp"/*.log; do
+    for c in "$d"/cases/*; do
+      [ -f "$c" ] && f=${WATCHCASE[${c##*/}]:-} && [ -n "$f" ] || continue
+      RUN+=("$f"$'\t'"${c##*/}")
+      case $'\n'$(printf '%s\n' "${ACTIVE[@]}")$'\n' in *$'\n'"$f"$'\n'*) ;; *) ACTIVE+=("$f") ;; esac
+    done
+  done
+}
+watch_names() { local IFS=,; local s="$*"; printf '%s' "${s:+${s//,/, }}"; [ -n "$s" ] || printf none; }
+# watch_tree: the run's processes (but the watcher's), each under its parent with its state, the kernel function it
+# waits in and its open pipes, a named pipe (a pool worker's input, fp_spawn) by its path, then the processes outside
+# the run that hold one of those pipes. Their pids, but the run's own, go to $tmp/watch.pids. Only Linux shows a
+# process's pipes (/proc).
+watch_tree() {
+  local w=wchan:32=
+  ! p_darwin || w=wchan=
+  LC_ALL=C ps -A -ww -o pid= -o ppid= -o stat= -o "$w" -o args= > "$tmp/watch.ps" || echo "conveyor: ps could not list every process"
+  # find fails on a process that ends as it reads it, after its other lines.
+  find /proc/[0-9]*/fd -maxdepth 1 \( -type d -readable -printf '%p\t\t\t\n' \) -o \( -xtype p -printf '%h\t%f\t%m\t%l\n' \) > "$tmp/watch.fds" 2>/dev/null
+  awk -F '\t' -v root="$$" -v skip="$BASHPID" -v pids="$tmp/watch.pids" '
+    function line(i, pad) {
+      printf "%s%s parent %s state %s wait %s: %s\n", pad, pid[i], up[i], stat[i], wchan[i], substr(args[i], 1, 300)
+      printf "%s  open pipes: %s\n", pad, (pid[i] in pipes) ? pipes[pid[i]] : (pid[i] in seen) ? "none" : "cannot be read"
+    }
+    function tree(i, pad,   j, a, m) {
+      line(i, pad); shown[pid[i]] = 1
+      if (pid[i] != root) print pid[i] > pids
+      m = split(held[pid[i]], a, "\t"); for (j = 1; j <= m; j++) ours[a[j]] = 1
+      for (j = 1; j <= n; j++) if (up[j] == pid[i] && pid[j] != skip && !(pid[j] in shown)) tree(j, pad "  ")
+    }
+    BEGIN { printf "" > pids }
+    FILENAME == ARGV[1] {
+      split($1, h, "/"); p = h[3]; seen[p] = 1
+      if ($4 == "") next
+      pipes[p] = (held[p] != "" ? pipes[p] ", " : "") "fd " $2 " " ($3 ~ /^[4567]/ ? "r" : "") ($3 ~ /^[2367]/ ? "w" : "") " " $4
+      held[p] = (held[p] != "" ? held[p] "\t" : "") $4; next
+    }
+    { n++; pid[n] = $1; up[n] = $2; stat[n] = $3; wchan[n] = $4; sub(/^ *[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ */, ""); args[n] = $0; at[pid[n]] = n }
+    END {
+      if (root in at) tree(at[root], "")
+      for (i = 1; i <= n; i++) {
+        if (pid[i] in shown || pid[i] == skip || up[i] == skip) continue
+        m = split(held[pid[i]], a, "\t")
+        for (j = 1; j <= m; j++) if (a[j] in ours) { if (!said++) print "conveyor: processes outside the run that hold one of its pipes:"; line(i, ""); break }
+      }
+    }' "$tmp/watch.fds" FS=' ' "$tmp/watch.ps"
+}
+# suite_watch: the watcher, in a subshell of its own. A stall is acted on when two looks in a row see it: a file or a
+# case ended at its own limit has its end line only after that.
+suite_watch() {
+  local -A since=() lim=() WATCHCASE=()
+  local ENDED ACTIVE RUN k f n x now step=5 begun=$SECONDS ended=0 last=$SECONDS next=$((SECONDS + EVERY)) due=0 busy load='' what="$STALL s" pids=()
+  [ $((STALL % 60)) != 0 ] || what="$((STALL / 60)) minutes"
+  [ "$EVERY" -ge 60 ] && [ "$STALL" -ge 60 ] || step=1
+  # The limits are read as poolgo reads them; a case of the engine batch has its limit times the load its runner read.
+  eval "$(sed -n '/^FILELIMIT=/p; /^LOADSCALE=/p' conveyor/lib/testrun.sh 2>/dev/null)"
+  [ ${#cf[@]} = 0 ] || while IFS=$'\t' read -r f k; do WATCHCASE[$k]=$f; done < <(
+    awk '/^t_[a-z0-9]+\(\) \{/ { c = $0; sub(/^t_/, "", c); sub(/\(.*/, "", c); print FILENAME "\t" c }' "${cf[@]}")
+  # sleep: nothing tells the watcher of a file that does not end
+  while sleep "$step" && kill -0 "$$" 2>/dev/null; do
+    now=$SECONDS; watch_read; busy=''
+    [ "${#ENDED[@]}" = "$ended" ] || ended=${#ENDED[@]} last=$now
+    for k in "${RUN[@]}"; do
+      [ -z "${since[$k]:-}" ] || continue
+      f=${k%%$'\t'*} since[$k]=$now lim[$k]=0 n='' x=${CONVEYOR_LOAD_FACTOR:-1}
+      [ -z "${FILELIMIT:-}" ] || n=$(awk "$FILELIMIT" "$f")
+      [ -n "$n" ] || continue
+      if [ "$k" != "$f" ]; then
+        [ -n "$load" ] || load=$(. conveyor/lib/loadfactor.sh && loadfactor) \
+          || { load=1; echo "conveyor: the load factor cannot be read, so each case's limit is taken as its file has it" >> "$PROGRESS"; }
+        x=$load
+      fi
+      lim[$k]=$(awk -v n="$n" -v f="$x" "$LOADSCALE")
+    done
+    for k in "${RUN[@]}"; do [ "${lim[$k]}" -le "$STALL" ] || [ $((since[$k] + lim[$k])) -le "$now" ] || busy=1; done
+    if [ "$now" -ge "$next" ]; then
+      echo "conveyor: $ended of ${#files[@]} test files completed after $((now - begun)) s; active: $(watch_names "${ACTIVE[@]}")" >> "$PROGRESS"
+      while [ "$next" -le "$now" ]; do next=$((next + EVERY)); done
+    fi
+    if [ $((now - last)) -lt "$STALL" ] || [ -n "$busy" ]; then due=0; continue; fi
+    due=$((due + 1)); [ "$due" -ge 2 ] || continue
+    { echo "conveyor: no test ended for $what; the suite is stopped. $ended of ${#files[@]} test files completed"
+      echo "conveyor: completed files: $(watch_names "${ENDED[@]}")"
+      echo "conveyor: active files: $(watch_names "${ACTIVE[@]}")"
+      echo "conveyor: the suite's processes:"
+      watch_tree; } > "$tmp/watch.why" 2>&1
+    cat "$tmp/watch.why" >> "$PROGRESS"; cat "$tmp/watch.why"
+    mapfile -t pids < "$tmp/watch.pids"
+    # The run first, so it starts no other file: its trap runs once the command it waits for has ended.
+    kill -TERM "$$" "${pids[@]}" 2>/dev/null
+    for ((n = 0; n < 15; n++)); do kill -0 "$$" 2>/dev/null || return 0; sleep 1; done
+    watch_tree > /dev/null 2>&1; mapfile -t -O "${#pids[@]}" pids < "$tmp/watch.pids"
+    kill -KILL "${pids[@]}" 2>/dev/null
+    for ((n = 0; n < 15; n++)); do kill -0 "$$" 2>/dev/null || return 0; sleep 1; done
+    kill -KILL "$$"; return 0
+  done
+}
 # runone exits 0 when the file passed, 2 when it did not start (`-- notrun <file>`), else 1 (or the exit over 128 of a
 # killed file when RERUN is set).
 runone() { # <test file> <n>
@@ -309,7 +436,7 @@ runone() { # <test file> <n>
   # runpfr's runner prints it. The shell's own `times` has no CPU of the Zygote, which the runner does not wait for.
   ! share_casefile "$t" || { ct=$tmp/$2.ctimes; rm -f "$ct"; }
   [ -z "$DEPSDIR" ] || c=(env PATH="$tracepath" LD_PRELOAD="$DEPSLIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$DEPSDIR/${t//\//:}" "${c[@]}")
-  n=$(marks); touch "$stamp"; echo "== $t"
+  n=$(marks); touch "$stamp"; echo "== $t"; watched "== $t"
   if why=$(nostart); then
     echo "test-full: $t did not start: $why"; st=1 ns=1
   else
@@ -338,9 +465,10 @@ runone() { # <test file> <n>
     awk -v f="$t" -v a="$s" -v b="$e" 'function c(x, a) { sub(/s$/, "", x); split(x, a, "m"); return a[1] * 60 + a[2] } { gsub(/,/, ".") }
       NR == 2 || NR == 4 { n[NR] = c($1) + c($2) } END { printf "TESTRUN sec\t%s\t%.1f\t%.1f\n", f, b - a, n[4] - n[2] }' "$tt"; fi
   fi
-  [ -z "$ns" ] || { echo "-- notrun $t"; return 2; }
-  if [ "$st" = 0 ]; then echo "-- ok $t"; r=ok
+  [ -z "$ns" ] || { echo "-- notrun $t"; watched "-- notrun $t"; return 2; }
+  if [ "$st" = 0 ]; then echo "-- ok $t"; watched "-- ok $t"; r=ok
   else
+    watched "-- FAIL $t"
     [ -z "$RERUN" ] || [ "$st" -le 128 ] || echo "test-full: $t was killed (exit $st)"
     echo "-- FAIL $t"; r=failed
   fi
@@ -482,6 +610,10 @@ poolrun() {
     [ ! -d "$LOG" ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }
   done
 }
+if [ -n "$PROGRESS" ]; then
+  printf '%s\n' "${files[@]}" > "$tmp/watch.files" || exit 1
+  suite_watch < /dev/null & watchpid=$!
+fi
 # The machine's test slots: read in parallel mode (below), and in serial mode by a run that gives way (giveway).
 SLOTS=${CONVEYOR_TEST_SLOTS:-conveyor/lib/slots.sh}
 if [ "$MODE" = parallel ] || [ -n "$YIELD" ]; then
