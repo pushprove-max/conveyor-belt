@@ -38,7 +38,9 @@ class Notes(Base):
             save.assert_called_once_with(edit)
             self.assertIsNone(step.turn(driver, "next", lambda request: None))
             self.assertIn("Remove credentials", err.getvalue())
-            write.assert_called_once_with(common_claim.terminal_sid, card, "--does", line)
+            # No options (the fifth, None when left out). An argument after it is the list write() fills with refusals.
+            self.assertEqual([(*c.args, None)[:5] for c in write.call_args_list],
+                             [(common_claim.terminal_sid, card, "--does", line, None)])
 
 
 if __name__ == "__main__":
