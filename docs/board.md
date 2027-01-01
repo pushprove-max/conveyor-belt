@@ -627,7 +627,10 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   paste, at most three times while the text stays there, or **Open terminal** to look. **Send again** presses nothing if
   you changed the text in the input box, also when only white space in the text changed, or if the session shows another
   pane now. A plain space at the end of a line does not show on the screen, so it does not count. You can change the
-  terminal width before you select **Send again**, if the input box still shows the whole text. When Conveyor
+  terminal width before you select **Send again**, if the input box still shows the whole text. If you typed text in the
+  box before the message, a line break in it can look the same as a row that wraps. At a new width, **Send again** then
+  first shows **Not sent: the terminal width changed. Check the line breaks in its input box, then select Send again.**
+  It presses `Enter` only when you select it again. When Conveyor
   cannot confirm that the CLI took the text and the message is not in the transcript after 10 seconds, the line is
   **Not confirmed: look at the terminal.** It does not show while the CLI works.
   Both lines go away when the message comes in the transcript, also when you press `Enter` in the terminal. Until then,

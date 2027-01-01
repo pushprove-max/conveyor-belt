@@ -22,6 +22,11 @@ from dashboard_server_term_chat_norm import (
     _parse_pane_meta,
     _resolve_chat_source,
 )
+from dashboard_server_term_chat_paste import (
+    _compose_pastes,
+    _has_image_attachment,
+    _is_image_attachment,
+)
 from dashboard_server_term_prompt import (
     TERM_CHAT_CHOICE_ID_RE,
     TERM_CHAT_PROMPT_ACTIONS,
@@ -64,10 +69,6 @@ TERM_CHAT_CLI_NOT_RUNNING_MSG = 'The CLI of this session is not running. Open Te
 TERM_PANE_ID_RE = re.compile(r'^%[0-9]+$')
 TERM_CHAT_BUF_RE = re.compile(r'^conveyor-chat-[0-9a-f]{16}$')
 TERM_CHAT_BOX_ID_RE = re.compile(r'[0-9a-f]{64}')
-TERM_CHAT_IMAGE_EXTS = (
-    frozenset(f'.{ext}' for ext in _base.SHOT_TYPES)
-    | frozenset({'.jpeg', '.bmp', '.tif', '.tiff', '.svg', '.heic', '.heif'})
-)
 
 
 class _SessionChatState:
@@ -142,14 +143,6 @@ def _parse_mutate_pane_meta(stdout):
     meta['owner'] = parts[11] or None
     meta['command'] = parts[12] or None
     return meta
-
-
-def _is_image_attachment(path):
-    return os.path.splitext(path)[1].lower() in TERM_CHAT_IMAGE_EXTS
-
-
-def _has_image_attachment(attachments):
-    return any(_is_image_attachment(p) for p in attachments)
 
 
 def _valid_attachment_path(path):
@@ -339,25 +332,6 @@ def _recheck_before_enter(inspect_fn, actor, orig_pane, orig_agent, orig_source,
     return None
 
 
-def _compose_payload(text, attachments):
-    parts = []
-    if text:
-        parts.append(text)
-    parts.extend(attachments)
-    return '\n'.join(parts)
-
-
-def _compose_pastes(text, attachments):
-    """Split image paths into standalone pastes with a trailing space (matching Term), before text/files."""
-    images = [p for p in attachments if _is_image_attachment(p)]
-    files = [p for p in attachments if not _is_image_attachment(p)]
-    pastes = [f'{path} ' for path in images]
-    body = _compose_payload(text, files)
-    if body:
-        pastes.append(body)
-    return pastes
-
-
 def _wait_for_screen_change(capture_fn, target_pane, baseline, cancel_ev,
                             *, timeout=TERM_CHAT_PASTE_WAIT_MAX,
                             interval=TERM_CHAT_PASTE_POLL_INTERVAL,
@@ -436,10 +410,11 @@ def _wait_box(look, cancel_ev, seen):
     return last, seen, stale
 
 
-def _settle_enter(look, may_enter, cancelled, cancel_ev, *, box):
+def _settle_enter(look, may_enter, cancelled, cancel_ev, *, box, unread=''):
     """Confirm that the CLI took a message, and send Enter again while its text is still in the input box.
-    box: its state before the Enter that just went out, or None when none did (Send again). Returns the result fields.
-    An error here is named in `checkError`, never raised: the owner would paste a send that looks failed again."""
+    box: its state before the Enter that just went out, or None when none did (Send again). unread: the error of the read
+    before the paste. Returns the result fields. An error is named in `checkError`, never raised: the owner would paste a
+    send that looks failed again."""
     enters, entered = (TERM_CHAT_ENTER_RETRIES, True) if box else (TERM_CHAT_ENTER_RETRIES + 1, False)
     seen, stale = box == 'held', False
     while True:
@@ -466,8 +441,11 @@ def _settle_enter(look, may_enter, cancelled, cancel_ev, *, box):
         # The CLI can have taken the text since that read, so the answer needs one more.
         box, box_id, read_error = look(timeout=TERM_CHAT_ENTER_WAIT_MAX)
         error = error or read_error
+    error = error or (unread and f'could not read the input box before the paste: {unread}')
     failed = {'checkError': error} if error else {}
-    if box == 'held':
+    if box in ('held', 'unsure'):
+        if box == 'unsure':
+            failed['unsure'] = True  # Chat asks the owner to check the line breaks before the next Send again
         return {'submitted': False, 'cancelled': False, 'reason': 'still-in-box', 'boxId': box_id, **failed}
     if box == 'none' and not entered:
         return {'submitted': False, 'cancelled': False, 'reason': 'box-not-readable', **failed}
@@ -503,7 +481,7 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
         def cancelled():
             return _is_send_cancelled(state, my_gen, cancel_ev)
 
-        def look(press=False, timeout=None):
+        def look(press=False, timeout=None, want=want):
             # Stop can cancel the send while the box is read, so an Enter asks after the read.
             try:
                 with _enter_slot(state, cancelled) as claim:
@@ -532,6 +510,9 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
                     'ok': True, 'sessionId': session_id, 'paneId': target_pane, 'source': source,
                     **_settle_enter(look, may_enter, cancelled, cancel_ev, box=None),
                 }
+            # After the paste, a line break at the end of the owner's text can look like a wrap. An image path ends in ' '.
+            first = pastes[0] == want['text']
+            _, want['join'], unread = look(timeout=TERM_CHAT_ENTER_WAIT_MAX, want=None) if first else ('', ' ', '')
             screen = capture_fn(target_pane) if len(pastes) > 1 else None
             for idx, part in enumerate(pastes):
                 buf_name = _new_buffer_name()
@@ -557,7 +538,7 @@ def _chat_send_with(session_id, actor, *, text='', attachments=(), pane_id=None,
             return {
                 'ok': True, 'sessionId': session_id, 'paneId': target_pane, 'source': source,
                 'buffer': buf_name, 'enterDelayMs': delay_ms,
-                **_settle_enter(look, may_enter, cancelled, cancel_ev, box=box),
+                **_settle_enter(look, may_enter, cancelled, cancel_ev, box=box, unread=unread),
             }
         finally:
             with state.meta_lock:

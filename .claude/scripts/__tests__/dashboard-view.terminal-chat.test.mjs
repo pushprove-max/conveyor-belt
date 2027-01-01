@@ -2807,6 +2807,25 @@ test('a message still in the terminal input box shows Not sent; Send again sends
   }
 });
 
+// Bug it catches (follow-up of #4760): after a new terminal width, Send again pressed nothing and did not say what to
+// check, or the next one named the old box and was refused again.
+test('Send again at a new width asks to check the line breaks, and the next one names the box as it shows now', async () => {
+  const nowId = 'b'.repeat(64);
+  const p = await bootSendPage('ct-unsure', [
+    STILL_IN_BOX, { ...STILL_IN_BOX, boxId: nowId, unsure: true }, { submitted: true, confirmed: true }]);
+  try {
+    await p.send('yes');
+    p.doc.querySelector('.chat-send-again').click();
+    await p.pause();
+    assert.match(p.note().textContent, /^Not sent: the terminal width changed\. Check the line breaks/);
+    p.doc.querySelector('.chat-send-again').click();
+    await p.pause();
+    assert.equal(p.sent[2].boxId, nowId);
+  } finally {
+    p.page.close();
+  }
+});
+
 // Bug it catches (#4760): the line stays after the owner pressed Enter in the terminal, or Open terminal does nothing.
 test('the Not sent line goes away when the message comes in the transcript, and Open terminal shows the terminal', async () => {
   const p = await bootSendPage('ct-term-enter', [STILL_IN_BOX]);

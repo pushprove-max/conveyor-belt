@@ -43,7 +43,7 @@ class TerminalChatBoxTests(unittest.TestCase):
         got = res.json()
         if 'boxId' in got:
             self.again = {**body, 'paneId': got['paneId'], 'boxId': got['boxId']}
-        return {k: v for k, v in got.items() if k in ('submitted', 'cancelled', 'confirmed', 'reason', 'checkError')}
+        return {k: v for k, v in got.items() if k in ('submitted', 'cancelled', 'confirmed', 'reason', 'checkError', 'unsure')}
 
     def test_presses_enter_again_while_the_text_is_in_the_box(self):
         # Bug (#4760): an Enter that the CLI did not act on was reported as sent, and the text stayed in its input box.
@@ -129,6 +129,65 @@ class TerminalChatBoxTests(unittest.TestCase):
                     self.assertEqual(len(cli.keys()), 3)
                     cli.box = earlier + text
                     self.assertEqual(self._send(cli, self.again), CONFIRMED)
+
+    def test_send_again_after_a_line_break_that_looks_like_a_wrap(self):
+        # Bug (follow-up of #4760): the box read the owner's line break at the end of a nearly full row as a wrap. At a
+        # new width, Send again submitted a draft with a space in its place, and refused the unchanged draft.
+        line, text = 'a' * 40, 'b' * 20
+        for name in ('claude', 'codex', 'antigravity', 'opencode'):
+            # (the owner's text before the message, that text after an edit)
+            for earlier, edited in ((f'{line}\n', f'{line} '), (f'{line} ', f'{line}\n')):
+                with self.subTest(cli=name, earlier=earlier):
+                    cli = _FakeCli(name, ignore=3)
+                    cli.cols, cli.box = 50, earlier
+                    self.assertEqual(self._send(cli, {'text': text}), STUCK)
+                    # A Send again that stays stuck must not lose what the first send knew.
+                    cli.ignore = 3
+                    self.assertEqual(self._send(cli, self.again), STUCK)
+                    cli.cols, cli.box = 80, edited + text
+                    self.assertEqual(self._send(cli, self.again), UNCONFIRMED)
+                    cli.box = earlier + text
+                    self.assertEqual(cli.said, [])
+                    self.assertEqual(self._send(cli, self.again), CONFIRMED)
+                    self.assertEqual(cli.said, [earlier + text])
+
+    def test_send_again_at_a_new_width_after_a_wrap_in_the_owners_text(self):
+        # Bug (follow-up of #4760): the owner's text before the message had a row that wraps, and Send again refused the
+        # unchanged draft at a new width for good. At the first width a line break looks the same there, so a wider
+        # screen must ask the owner first: an Enter without that could submit an edited draft.
+        line, more, text = 'a' * 40, 'c' * 10, 'b' * 20
+        for name in ('claude', 'codex', 'antigravity', 'opencode'):
+            for earlier, now in ((f'{line} {more} ', f'{line} {more} '), (f'{line}\n{more} ', f'{line} {more} ')):
+                with self.subTest(cli=name, earlier=earlier, now=now):
+                    cli = _FakeCli(name, ignore=3)
+                    cli.cols, cli.box = 50, earlier
+                    self.assertEqual(self._send(cli, {'text': text}), STUCK)
+                    cli.cols, cli.box = 80, now + text
+                    self.assertEqual(self._send(cli, self.again), {**STUCK, 'unsure': True})
+                    self.assertEqual(len(cli.keys()), 3, 'no Enter before the owner looked')
+                    cli.box = f'{line}\n{more} {text}'  # an edit after that look is refused
+                    self.assertEqual(self._send(cli, self.again), UNCONFIRMED)
+                    cli.box = now + text
+                    self.assertEqual(self._send(cli, self.again), CONFIRMED)
+            # The first width showed the text, and the narrower screen agrees with it: nothing to ask.
+            for earlier in (f'{line} ', f'{line}\n', f'{line} {more} '):
+                with self.subTest(cli=name, narrower=earlier):
+                    cli = _FakeCli(name, ignore=3)
+                    cli.cols, cli.box = 80, earlier
+                    self.assertEqual(self._send(cli, {'text': text}), STUCK)
+                    cli.cols = 50
+                    self.assertEqual(self._send(cli, self.again), CONFIRMED)
+
+    def test_a_failed_read_before_the_paste_is_reported(self):
+        # Bug (follow-up of #4760): the read before the paste hit its time limit, and no answer said so.
+        cli = _FakeCli('claude', ignore=3)
+
+        def on_read(timeout):
+            if not cli.box:
+                raise ds._term_grants._term_refuse('ssh did not finish in time', 504, 'service-unavailable')
+        cli.on_read = on_read
+        self.assertEqual(self._send(cli, {'text': 'yes'}), {
+            **STUCK, 'checkError': 'could not read the input box before the paste: ssh did not finish in time'})
 
     def test_presses_enter_once_when_another_enter_could_do_harm(self):
         # Bug (#4760): a second Enter that answers a prompt, or goes to another pane, does what nobody asked.

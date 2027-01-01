@@ -4,6 +4,7 @@
 # dashboard_server_term_host_chat.py sends this file over SSH stdin (remote_script), so the read and the Enter that
 # depends on it are one call. For that reason it uses the standard library and _ANSI_RE only.
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -21,6 +22,10 @@ TAIL_CHARS = 60
 FOLD_MIN_CHARS = 100
 # The cells at the right of a box that a CLI can leave empty when it wraps a row.
 WRAP_MARGIN = 2
+# In the id of a box: its text has a row end that can be a line break or a wrap.
+UNKNOWN_TEXT = '0' * 16
+# The readings of such row ends that one look compares. A text with more of them is 'unsure', not 'changed'.
+MAX_READINGS = 256
 # The line with which the program on a build host asks to press Enter, and the server's answer that allows it.
 ASK = 'enter?\n'
 GO = 'go\n'
@@ -41,9 +46,10 @@ def _squeeze(text):
 
 def wanted(text, *, is_image=False, box_id=''):
     """What the end of the box shows while `text`, the last paste of a message, is still in it. With `box_id`, from an
-    earlier look(), only a box with the same content counts: the owner can have put another text in it since."""
+    earlier look(), only a box with the same content counts: the owner can have put another text in it since. `join` is
+    what the box has right before `text`: a line break, a space, or '' when that is not known."""
     fold = 'Image' if is_image else 'Pasted' if '\n' in text.strip() or len(text) > FOLD_MIN_CHARS else ''
-    return {'text': text, 'tail': _squeeze(text)[-TAIL_CHARS:], 'fold': fold, 'boxId': box_id}
+    return {'text': text, 'tail': _squeeze(text)[-TAIL_CHARS:], 'fold': fold, 'boxId': box_id, 'join': ''}
 
 
 def _faint_after(sgr, faint):
@@ -123,42 +129,73 @@ def _opencode_box(lines):
     return [row[indent:] for row in rows[:-1]], width - indent
 
 
-def _unwrap(rows, width, message):
-    """The text of the box without the row ends that only its width made. At such a row end, the next word has no room in
-    the row before, and the text has the white space that `message` has there, or one space in a text before the message."""
+def _draft_end(cli, rows):
+    """What joins the text in the box to a paste after it: a line break when the last row is empty, or else a space.
+    OpenCode draws one empty row below the text."""
+    text = rows[:-1] if cli == 'opencode' else rows
+    return ' ' if text and text[-1] else '\n'
+
+
+def _row_ends(rows, width, message, join):
+    """For each row end, a tuple of what the text can have there: a line break, or the white space that a wrap hides. At
+    a wrap, the next word has no room in the row before. In `message` the text has the white space of `message` there.
+    Right before it, the text has `join`. In the owner's text before that, a line break can look the same as a wrap, so
+    the tuple has both."""
     shown, gaps = _squeeze(''.join(rows)), re.findall(r'(\s*)\S', message)
     same = len(os.path.commonprefix([shown[::-1], _squeeze(message)[::-1]]))
-    out, seen = rows[0], len(_squeeze(rows[0]))
+    ends, seen = [], len(_squeeze(rows[0]))
     for i, row in enumerate(rows[1:]):
         before = rows[i]
         text, left = row.lstrip(), len(shown) - seen
         seen += len(_squeeze(row))
-        gap = gaps[-left] if 0 < left < same else ' '
+        own = 0 < left < same
+        gap = gaps[-left] if own else ' '
         start, end = before[len(before.rstrip()):], row[:len(row) - len(text)]
         wrapped = (
-            before.strip() and text and '\n' not in gap and len(start + end) <= len(gap)
-            and gap.startswith(start) and gap.endswith(end)
+            before.strip() and text and '\n' not in gap
             and _cells(before.rstrip() + gap + text.split(' ')[0]) > width - WRAP_MARGIN)
-        out = f'{out.rstrip()}{gap}{text}' if wrapped else f'{out}\n{row}'
-    return out
+        if not wrapped:
+            can = ('\n',)
+        elif own:
+            fits = len(start + end) <= len(gap) and gap.startswith(start) and gap.endswith(end)
+            can = (gap[len(start):len(gap) - len(end)] if fits else '\n',)
+        else:
+            known = '\n' if '\n' in gaps[0] else '' if gaps[0] else join
+            # A row that is full, or ends in a hyphen, can also wrap where the text has no space.
+            split = before.endswith('-') or _cells(before + text[0]) > width - WRAP_MARGIN
+            sure = left == same == len(gaps) and known and not (start or end or split)
+            can = (known,) if sure else ('' if start + end else ' ', '\n')
+        ends.append(can)
+    return ends
 
 
-def _box_id(rows, width, message):
-    """64 hex digits: the width (4), the rows as drawn (28) and the text without its wraps (32)."""
-    drawn, text = (hashlib.sha256(part.encode('utf-8', 'replace')).hexdigest()
-                   for part in ('\n'.join(rows), _unwrap(rows, width, message)))
-    return f'{width:04x}{drawn[:28]}{text[:32]}'
+def _digest(text, size):
+    return hashlib.sha256(text.encode('utf-8', 'replace')).hexdigest()[:size]
 
 
-def _same_box(old, new):
-    """At one width the rows must be equal. At another width the box wraps its text at other places."""
-    return old == new if old[:4] == new[:4] else old[32:] == new[32:]
+def _compare(rows, width, ends, old):
+    """(state, id) of a box that ends with the message's text; `old` is the id from an earlier look(), or ''. An id is
+    64 hex digits: the width (4), the rows as drawn (28), the text without its wraps (16, or UNKNOWN_TEXT when a row end
+    does not tell) and the text without white space (16)."""
+    texts = (_digest(rows[0] + ''.join(map(''.join, zip(picks, rows[1:]))), 16) for picks in itertools.product(*ends))
+    sure = all(len(can) == 1 for can in ends)
+    drawn, words = f'{width:04x}{_digest(chr(10).join(rows), 28)}', _digest(_squeeze(''.join(rows)), 16)
+    if not old:
+        return 'held', f'{drawn}{next(texts) if sure else UNKNOWN_TEXT}{words}'
+    # At one width the rows must be equal. At another width the box wraps its text at other places.
+    if old[:32] == drawn if old[:4] == drawn[:4] else old[32:48] in itertools.islice(texts, MAX_READINGS):
+        # The text part stays the one of the first read, which knew how the owner's text ended before the paste.
+        return 'held', drawn + old[32:]
+    if old[:4] != drawn[:4] and old[48:] == words and (old[32:48] == UNKNOWN_TEXT or not sure):
+        return 'unsure', _compare(rows, width, ends, '')[1]
+    return 'changed', ''
 
 
 def box_state(cli, screen, want):
     """(state, id of the box's content). The state is 'held' when the input box ends with the message's text, 'gone' when
     it does not, and 'none' when no box shows. It is 'changed' when the box ends with the text but is not the box that
-    `want` names. The id is '' unless the state is 'held'."""
+    `want` names, and 'unsure' when the width changed and only a row end that looks like a wrap leaves that open. The id
+    is '' unless the state is 'held' or 'unsure'. With no `want`, before the paste: ('draft', _draft_end())."""
     if cli == 'opencode':
         # Spaces in place of the hint keep the columns to its right where they are.
         box = _opencode_box(_screen_lines(_OPENCODE_HINT_RE.sub(lambda m: m[1] + ' ' * len(m[2]), screen)))
@@ -166,13 +203,16 @@ def box_state(cli, screen, want):
         box = _ruled_box(_screen_lines(screen), RULED_BOX_MARKS[cli]) if cli in RULED_BOX_MARKS else None
     if box is None:
         return 'none', ''
-    squeezed = _squeeze(''.join(box[0]))
-    if not squeezed.endswith(want['tail']) and not (
-            want['fold'] and re.search(rf'\[{want["fold"]}[^\[\]]*\](?:#\d+)?$', squeezed)):
-        return 'gone', ''
+    if want is None:
+        return 'draft', _draft_end(cli, box[0])
+    squeezed, message = _squeeze(''.join(box[0])), want['text']
+    if not squeezed.endswith(want['tail']):
+        fold = want['fold'] and re.search(rf'\[{want["fold"]}[^\[\]]*\](?:#\d+)?$', squeezed)
+        if not fold:
+            return 'gone', ''
+        message = ' '.join(fold[0])  # the CLI's own words: a row end in them is a wrap
     # The id keeps the white space: `ab` and `a b` are two messages.
-    box_id = _box_id(*box, want['text'])
-    return ('held', box_id) if not want['boxId'] or _same_box(want['boxId'], box_id) else ('changed', '')
+    return _compare(*box, _row_ends(*box, message, want['join']), want['boxId'])
 
 
 def look(run, pane, cli, want, *, press=None):

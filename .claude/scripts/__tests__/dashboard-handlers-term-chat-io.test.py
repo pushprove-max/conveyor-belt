@@ -282,7 +282,7 @@ class TerminalChatTransportTests(unittest.TestCase):
         # Failed paste cleans up its named tmux buffer.
         calls = []
 
-        def fail_paste(*args, stdin=None):
+        def fail_paste(*args, timeout=10, stdin=None):
             calls.append(args)
             if args[0] == 'display-message':
                 return _ok_tmux(self._pane_line())

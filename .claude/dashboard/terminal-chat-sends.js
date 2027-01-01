@@ -8,6 +8,8 @@
   const { isWorkingState, isSettledState } = window.DASH_TERM_CHAT_COMPOSER;
   const NOTE_TEXT = {
     stuck: 'Not sent: the text is still in the terminal\'s input box.',
+    // The terminal has a new width, and its first one did not show if a row end was a line break of the owner.
+    unsure: 'Not sent: the terminal width changed. Check the line breaks in its input box, then select Send again.',
     unconfirmed: 'Not confirmed: look at the terminal.',
   };
 
@@ -49,6 +51,7 @@
         confirmDue: false,
         paneId: '',
         boxId: '',
+        unsure: false,
         accepted: false,
         sawWorking: false,
         acceptedDoneAt: '',
@@ -174,7 +177,7 @@
       el.setAttribute('role', 'alert');
       if (p.checkError) el.title = p.checkError;
       const text = doc.createElement('span');
-      text.textContent = NOTE_TEXT[p.notice];
+      text.textContent = NOTE_TEXT[p.notice === 'stuck' && p.unsure ? 'unsure' : p.notice];
       el.append(text);
       const button = (cls, label, run) => {
         const btn = doc.createElement('button');

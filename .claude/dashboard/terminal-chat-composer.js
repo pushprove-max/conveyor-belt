@@ -723,7 +723,7 @@
         }
         const checkError = (res && res.checkError) || '';
         if (res && res.reason === 'still-in-box') {
-          return { ok: false, stuck: true, checkError, box: { paneId: res.paneId, boxId: res.boxId } };
+          return { ok: false, stuck: true, checkError, box: { paneId: res.paneId, boxId: res.boxId, unsure: res.unsure === true } };
         }
         if (!res || res.submitted === false || res.cancelled) {
           const why = res && res.reason ? ` (${res.reason})` : '';
