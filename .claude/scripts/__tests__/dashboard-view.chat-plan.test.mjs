@@ -3,6 +3,7 @@
 // the → Plan button of a Markdown file link, its Send spec to Plan dialog, and the Plan page of Continue in….
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import { bootTerminalPage, jsonResp, loadLinksHelper, makeChatRouter } from './dashboard-view.terminal-helpers.mjs';
 import { read, settle } from './dashboard-view.helpers.mjs';
 
@@ -447,6 +448,47 @@ for (const [name, opts] of [['a member', { role: 'member' }], ['a session that h
     }
   });
 }
+
+// The choice between a new plan and an existing one, as the user sees it: whether the row shows, then each button's text,
+// whether it is the choice, and whether it is off.
+const targets = (doc) => {
+  const row = doc.getElementById('plan-send-target');
+  return [!row.hidden, ...[...row.children].map((b) => [b.textContent, b.getAttribute('aria-pressed') === 'true', b.disabled])];
+};
+
+// The open dialog as a page with no script, for a card's pictures: the Terminal page's styles, and what the user typed,
+// checked and chose written as attributes.
+function dialogPage() {
+  const live = $('modal-plan-send');
+  const copy = live.cloneNode(true);
+  const fields = copy.querySelectorAll('input, option');
+  live.querySelectorAll('input, option').forEach((el, i) => {
+    if (el.matches('option')) fields[i].toggleAttribute('selected', el.selected);
+    else if (el.type === 'checkbox') fields[i].toggleAttribute('checked', el.checked);
+    else fields[i].setAttribute('value', el.value);
+  });
+  const css = [...page.doc.querySelectorAll('link[rel="stylesheet"]')].map((l) => read(l.getAttribute('href').slice(1))).join('\n');
+  return `<!doctype html><html data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<style>${css}</style></head><body>${copy.outerHTML}</body></html>`;
+}
+
+// Bug it catches: the page that the pictures of the dialog are taken from has no choice of a plan, as when its preview
+// names no plan of the file; the choice is out of its place between the file and the title; sync goes off once a new plan
+// is chosen; or the new plan is sent as a sync.
+// SEND_PLAN_PAGE=<file> saves the page checked here for a card's pictures, so they show what passed. No browser runs here.
+test('the pictured dialog has Create new plan chosen and Sync to existing available, and makes a new plan', async () => {
+  await openSend(answers(preview({ matchingPlans: [match()] })));
+  $('plan-send-target').children[0].click();
+  const html = dialogPage();
+  const pictured = new page.w.DOMParser().parseFromString(html, 'text/html');
+  assert.deepEqual(targets(pictured), [true, ['Create new plan', true, false], [`Sync to existing (${PLAN})`, false, false]]);
+  const order = [...pictured.querySelectorAll('#plan-send-file, #plan-send-target, #plan-send-title')].map((el) => el.id);
+  assert.deepEqual(order, ['plan-send-file', 'plan-send-target', 'plan-send-title']);
+  if (process.env.SEND_PLAN_PAGE) writeFileSync(process.env.SEND_PLAN_PAGE, html);
+  await send();
+  assert.deepEqual(host.sent[1],
+    { path: REAL, specSha256: SHA, repo: 'web-app', preview: false, title: 'Passkeys', includeMockupPath: MOCKUP.path });
+});
 
 // Bug it catches: the dialog writes before the user confirms, hides a fact of the file, or drops an edit of the user.
 test('the dialog previews the file, then makes a new plan with the edited title and opens its address', async () => {
