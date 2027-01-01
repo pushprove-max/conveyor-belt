@@ -1951,8 +1951,10 @@ ran because the project has no tests yet.
 
 The first card that adds product code also adds a test, even when [the rule](#which-tests-a-change-needs) asks for
 none: the Test step needs a test to run. With the rule Skip the Test step on, or when **Off with 1 card**
-skips the step, only [the rule](#which-tests-a-change-needs) decides. If another card overlaps that one card, its Test
-step runs and can send the card back for a first test. The card that adds the first test sets `test.command`,
+skips the step, only [the rule](#which-tests-a-change-needs) decides. With **Off with 1 card**,
+the Test step still runs, and can send the card back for a first test, if another card is still in progress at that
+time or landed after this card started. Another card that is blocked or closed does not make the step run.
+The card that adds the first test sets `test.command`,
 `productPaths` and `test.full`, the full test command, in `.conveyor/project.json`. It sets `test.fileCommand` only when Conveyor has no runner for the test file
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). If it is missing then, the reason names the file.
 It sets `tests.patterns` if the default patterns miss the test. A Rust unit test inside a file under `src/` counts as a
