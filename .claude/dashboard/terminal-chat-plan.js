@@ -107,6 +107,34 @@
     return a.startsWith('/') ? a.endsWith(`/${b}`) : b.endsWith(`/${a}`);
   }
 
+  const PLAN_WORD = /^(?:plan|spec|specification|proposal|design|prd|rfc)$/i;
+  const OTHER_WORD = /^(?:review|results?|audit|brainstorm|synthesis|validation|analysis|report|prompt|reply)$/i;
+  const PLAN_HEADING = /^(?:\d+(?:\.\d+)*[.):]?\s+)?(?:done when|acceptance criteria|definition of done|what to build|implementation (?:plan|steps|phases)|steps|phases)\b/i;
+
+  function isPlan(path, text) {
+    const words = baseName(path).replace(SPEC_RE, '').split(/[-_. ]/);
+    if (PLAN_WORD.test(words.at(-1))) return true;
+    if (words.some(word => OTHER_WORD.test(word))) return false;
+
+    const { FENCE, HEAD, fenceEnd } = window.DASH_TERM_CHAT_MD;
+    const lines = text.split(/\r\n?|\n/);
+    let title;
+    let hasSection = false;
+    for (let i = 0; i < lines.length; i += 1) {
+      if (FENCE.test(lines[i])) {
+        i = fenceEnd(lines, i)[0];
+        continue;
+      }
+      const heading = HEAD.exec(lines[i]);
+      if (!heading) continue;
+      if (heading[1] === '#' && title === undefined) title = heading[2];
+      if (PLAN_HEADING.test(heading[2])) hasSection = true;
+    }
+    if (title && title.split(/\W+/).some(word => OTHER_WORD.test(word))) return false;
+    // A hyphen joins words in a title such as Code-My-Spec.
+    return hasSection || Boolean(title && title.split(/[^\w-]+/).some(word => PLAN_WORD.test(word)));
+  }
+
   // The Board has no read of a file's size alone, so this takes the file as its link does, and a spec's text with it.
   // real: the file's path on its host, with no links in it, as the server encodes it. since: as in readSince().
   function readFile(sessionId, path, since) {
@@ -114,7 +142,10 @@
       const real = res.headers.get('X-File-Path');
       if (!real) throw new Error('the server did not give the path of the file');
       const file = await res.blob();
-      return { bytes: file.size, real, named: SPEC_RE.test(path) ? specMockups(await file.text(), path.slice(0, path.lastIndexOf('/') + 1)) : null };
+      if (!SPEC_RE.test(path)) return { bytes: file.size, real };
+      const text = await file.text();
+      const named = specMockups(text, path.slice(0, path.lastIndexOf('/') + 1));
+      return { bytes: file.size, real, named, plan: isPlan(path, text) };
     });
   }
 
@@ -165,9 +196,12 @@
   async function fillSize(doc, el, sessionId, path) {
     if (!el.isConnected) return; // as in fillCard()
     try {
-      const { bytes, named } = await readFile(sessionId, path, Date.now() - LIST_MS);
+      const { bytes, named, plan } = await readFile(sessionId, path, Date.now() - LIST_MS);
       el.textContent = window.BELT_RULES.diffBytes(bytes, 1);
-      if (named) noteMockups(doc, sessionId, path, named);
+      if (named) {
+        noteMockups(doc, sessionId, path, named);
+        return plan;
+      }
     } catch (e) {
       el.textContent = 'Size not read';
       el.title = e.message || String(e);
@@ -268,8 +302,7 @@
     return printed;
   }
 
-  // link, a file's link in Chat: of a Markdown file with the file's size, and the → Plan button when opts.onSendToPlan is
-  // set; of an HTML file as drawMockup() draws it; of any other file as it is.
+  // Markdown links show the size and, for plans and specs, the send button. drawMockup handles HTML links.
   function withPlanButton(doc, link, path, opts) {
     if (HTML_RE.test(path)) {
       const box = h(doc, 'span', 'chat-html');
@@ -281,17 +314,19 @@
     }
     if (!SPEC_RE.test(path)) return link;
     const chip = h(doc, 'span', 'chat-spec');
+    // Continue in… collects every Markdown path from a detached render, before any file reads.
+    chip.dataset.planPath = path;
     const size = h(doc, 'span', 'chat-spec-size');
     chip.append(link, size);
-    if (typeof opts.onSendToPlan === 'function') {
+    sizeTurn = sizeTurn.then(async () => {
+      const plan = await fillSize(doc, size, opts.sessionId, path);
+      if (!plan || !chip.isConnected || typeof opts.onSendToPlan !== 'function') return;
       const send = h(doc, 'button', 'chat-spec-plan', '→ Plan');
       send.type = 'button';
       send.title = `Send ${baseName(path)} to Plan`;
-      send.dataset.planPath = path;
       send.addEventListener('click', () => opts.onSendToPlan(path, send));
       chip.append(send);
-    }
-    sizeTurn = sizeTurn.then(() => fillSize(doc, size, opts.sessionId, path));
+    });
     return chip;
   }
 

@@ -31,10 +31,19 @@ const DOCS_PATH = 'docs/pages/login.html';
 const OTHER_PATH = 'docs/auth-mockup.html';
 const MENTION_PATH = 'reports/mockup-demo.html';
 const SPEC_TEXT = '# Passkeys\n\nMockup: `auth-mockup.html`. Change `auth.html` to match the mockup. Ignore `mockup-demo.html`.\n';
-const SIZES = { [SPEC]: 18842, [MOCKUP_PATH]: MOCKUP.bytes, [COMMAND_PATH]: 1024, [PAGE_PATH]: 2048, [OTHER_PATH]: 3072,
+const FILES = {
+  'reports/test-synthesis.md': '# Combined review of the live tests',
+  'reports/probe-results.md': '# Plan',
+  'reports/login-spec.md': '# Review',
+  'reports/issue-login.md': '# Login\n## Done when',
+  'reports/notes.md': '# REVIEW of login\n## Acceptance criteria',
+  'reports/inspect.md': '# Code-My-Spec\n~~~md\n## Done when\n~~~',
+  'reports/draft.md': '```\n# Review\n```\n## 2. Implementation phases',
+};
+const SIZES = { [SPEC]: 18842, [REAL]: 18842, [MOCKUP_PATH]: MOCKUP.bytes, [COMMAND_PATH]: 1024, [PAGE_PATH]: 2048, [OTHER_PATH]: 3072,
   [MENTION_PATH]: 4096, [DOCS_PATH]: 2048, '/tmp/review/reports/login.html': 512, '/work/web-app/reports/login.html': 1024 };
 // Each chip of the page's Chat, with plan the text of the → Plan button.
-const chipsWith = (plan) => [`docs/old.markdownSize not read${plan}`, `${MOCKUP_PATH}38.2 KiB · HTML mockup`, `${SPEC}18.4 KiB${plan}`,
+const chipsWith = (plan) => ['docs/old.markdownSize not read', `${MOCKUP_PATH}38.2 KiB · HTML mockup`, `${SPEC}18.4 KiB${plan}`,
   `${COMMAND_PATH}1.0 KiB · HTML mockup`];
 // The end of the page's last message: links with no text of their own beside them.
 const PLAIN_END = `, ${PAGE_PATH}, ${OTHER_PATH}, ${MENTION_PATH}, ${DOCS_PATH} and docs/run.txt.`;
@@ -89,10 +98,10 @@ async function boot({ role = 'admin', dead = false, id = 'ct-plan' } = {}) {
         // As TERM_SESSION_ID in dashboard_term_state.py: the real route refuses any other ID.
         if (!/^\/api\/terms\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/file\?/.test(url)) return jsonResp('invalid terminal session id', 400);
         const path = new URL(url, ORIGIN).searchParams.get('path');
-        const size = SIZES[path];
+        const size = Object.hasOwn(FILES, path) ? 1024 : SIZES[path];
         if (!size) return jsonResp('File not found.', 404);
         const headers = new Headers({ 'X-File-Path': host.links[path] || (path.startsWith('/') ? path : `/work/web-app/${path}`) });
-        return { ok: true, status: 200, headers, blob: async () => ({ size, text: async () => SPEC_TEXT }) };
+        return { ok: true, status: 200, headers, blob: async () => ({ size, text: async () => FILES[path] ?? SPEC_TEXT }) };
       }
       if (String(url).endsWith('/chat/send')) return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' });
       if (!String(url).startsWith('/api/plans?')) return chat(url, opts);
@@ -359,7 +368,7 @@ const shown = (id) => !$(id).hidden;
 // Opens the dialog from the button in Chat, with the host's answers.
 async function openSend(seed) {
   Object.assign(host, { seed, sent: [], opened: [], tab: {} });
-  page.doc.querySelector(`.chat-stream [data-plan-path="${SPEC}"]`).click();
+  page.doc.querySelector(`.chat-stream [data-plan-path="${SPEC}"] .chat-spec-plan`).click();
   await settle();
 }
 async function openPlanPage(seed) {
@@ -387,11 +396,27 @@ function type(id, text) {
 // the size of the file is not shown, a size that could not be read looks like none, an HTML file that neither the spec nor
 // the plan's command names as a mockup, such as docs/pages/login.html, gets a chip with its size and type, or a mockup
 // linked before its spec stays a plain link.
-test('an admin sees the size and → Plan beside each Markdown file link of a running session, and a chip only for an HTML mockup', () => {
+test('an admin sees → Plan only on readable plans, never on reviews or results, even after redraw', async () => {
   const stream = page.doc.querySelector('.chat-stream');
   assert.deepEqual(chips(stream), chipsWith('→ Plan'));
   assert.ok(stream.textContent.includes(PLAIN_END), stream.textContent);
   assert.equal(stream.querySelector('.chat-spec-size').title, 'File not found.');
+  const paths = Object.keys(FILES);
+  const text = paths.join(', ');
+  for (let draw = 0; draw < 2; draw += 1) {
+    const root = page.w.DASH_TERM_CHAT_MD.renderMarkdown(page.doc, text, { sessionId: 'ct-plan', onSendToPlan() {} });
+    page.doc.body.append(root);
+    try {
+      assert.equal(root.querySelector('.chat-spec-plan'), null);
+      await settle();
+      assert.deepEqual([...root.querySelectorAll('.chat-spec a')].map(a => a.textContent), paths);
+      assert.deepEqual([...root.querySelectorAll('.chat-spec-size')].map(el => el.textContent), paths.map(() => '1.0 KiB'));
+      assert.deepEqual([...root.querySelectorAll('.chat-spec-plan')].map(el => el.parentElement.dataset.planPath),
+        ['reports/login-spec.md', 'reports/issue-login.md', 'reports/draft.md']);
+    } finally {
+      root.remove();
+    }
+  }
 });
 
 // Bug it catches: a word of the command that is not the plan's --mockup names a mockup, or a form of --mockup is missed.
@@ -474,9 +499,12 @@ for (const [name, text, path] of [
   ['Markdown link', `[the spec](${SPEC})`, SPEC],
   ['file address', `[the spec](file://${REAL})`, REAL],
 ]) {
-  test(`→ Plan: ${name}`, () => {
+  test(`→ Plan: ${name}`, async () => {
     const sent = [];
     const root = page.w.DASH_TERM_CHAT_MD.renderMarkdown(page.doc, text, { sessionId: 'ct-plan', onSendToPlan: (p) => sent.push(p) });
+    page.doc.body.append(root);
+    await settle();
+    root.remove();
     root.querySelector('.chat-spec-plan').click();
     assert.deepEqual(sent, [path]);
     assert.equal(new URL(root.querySelector('.chat-spec a').href).searchParams.get('path'), path);

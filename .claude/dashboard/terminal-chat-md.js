@@ -972,6 +972,7 @@
   }
 
   window.DASH_TERM_CHAT_MD = Object.freeze({
+    FENCE, HEAD, fenceEnd,
     safeHttpUrl,
     fileHref,
     fileImageHref,
