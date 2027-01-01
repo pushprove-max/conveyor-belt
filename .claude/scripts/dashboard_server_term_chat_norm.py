@@ -18,6 +18,10 @@ if 'dashboard_server_term_chat_msg' not in sys.modules and '__file__' in globals
     _norm_dir = os.path.dirname(os.path.abspath(__file__))
     if _norm_dir not in sys.path:
         sys.path.insert(0, _norm_dir)
+if 'pylib.agymodel' not in sys.modules and '__file__' in globals():
+    _conveyor_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'conveyor')
+    if _conveyor_dir not in sys.path:
+        sys.path.insert(0, _conveyor_dir)
 from dashboard_server_term_chat_agy import (
     _agy_context_from_history,
     _normalize_antigravity,
@@ -57,12 +61,16 @@ from dashboard_server_term_chat_msg import (
     open_validated_regular,
 )
 from dashboard_server_term_chat_opencode import (
+    _connect_opencode_db,
     _nonneg_int,
     _normalize_opencode_row,  # noqa: F401
+    _opencode_running,
     _read_opencode_page,
+    _running_entry,
     _usage_entry,
 )
-from dashboard_server_term_chat_step import _iso_ts, step_kind_and_label
+from dashboard_server_term_chat_step import _iso_sec, _iso_ts, step_kind_and_label
+from pylib.agymodel import EFFORT_SUFFIX
 
 TERM_CHAT_MAX_LINE_BYTES = 1 * 1024 * 1024
 TERM_CHAT_TAIL_EVENTS = 200
@@ -82,6 +90,9 @@ TERM_CHAT_PANE_FMT = (
 _CLAUDE_DATE_SUFFIX_RE = re.compile(r'-\d{8}$')
 _CLAUDE_USAGE_KEYS = ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens')
 _CLAUDE_MODEL_CATALOG_CACHE = {}
+# Session id -> [the Codex Foreman rollout's [inode, size, mtime], the running model and effort found in it]. A build
+# host reads each page in a new process, so the Board keeps its entry and sends it along (term_host_capture_chat()).
+_CODEX_FOREMAN_RUNNING = {}
 
 
 def _claude_config_dir(claude_config_dir=None):
@@ -194,15 +205,22 @@ def _claude_running_from_record(rec):
     if rec.get('type') != 'assistant' or rec.get('isSidechain') is True or not isinstance(msg, dict):
         return None
     model = msg.get('model')
-    if not isinstance(model, str) or model.strip().lower() in ('', '<synthetic>'):
+    if isinstance(model, str) and model.strip().lower() == '<synthetic>':
         return None
-    running = {'model': model.strip()}
-    for key in ('effort', 'perTurnEffort'):
-        effort = rec.get(key)
-        if isinstance(effort, str) and effort.strip():
-            running['effort'] = effort.strip()
-            break
-    return running
+    return _running_entry(model, rec.get('effort'), rec.get('perTurnEffort'))
+
+
+def _codex_running_from_record(rec):
+    payload = rec.get('payload')
+    if rec.get('type') != 'turn_context' or not isinstance(payload, dict):
+        return None
+    return _running_entry(payload.get('model'), payload.get('effort'), payload.get('reasoning_effort'))
+
+
+def _agy_running_from_record(rec):
+    model = rec.get('model')
+    match = EFFORT_SUFFIX.match(model.strip()) if isinstance(model, str) else None
+    return _running_entry(match.string[:match.start(1) - 1], match.group(1)) if match else _running_entry(model)
 
 
 def _codex_usage_from_record(rec):
@@ -251,6 +269,20 @@ def _latest_usage(records, extract_fn):
     return latest
 
 
+def _set_running(envelope, records, extract_fn):
+    for key in ('model', 'effort'):
+        envelope.pop(key, None)
+    envelope.update(_latest_usage(records, extract_fn) or {})
+
+
+def _running_page(page, before):
+    """An older page ends before the newest record; a stale `before` token gets the newest page, with reset set."""
+    if before is not None and not page['reset']:
+        for key in ('model', 'effort'):
+            page.pop(key, None)
+    return page
+
+
 def _encode_cursor(payload):
     raw = json.dumps(payload, separators=(',', ':'), sort_keys=True).encode('utf-8')
     return base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
@@ -285,9 +317,10 @@ def _read_head_hash(fd, length):
 
 
 def _check_codex_session_meta(fd, expected_sid, max_line_bytes=TERM_CHAT_MAX_LINE_BYTES):
-    """Verify line 1 session_meta.payload.id when tail seeking skips the start of a Codex rollout."""
+    """Verify line 1 session_meta.payload.id when tail seeking skips the start of a Codex rollout, and return the
+    payload, or None when line 1 is no complete session_meta."""
     if not expected_sid:
-        return
+        return None
     os.lseek(fd, 0, os.SEEK_SET)
     buf = b''
     while len(buf) <= max_line_bytes:
@@ -300,16 +333,17 @@ def _check_codex_session_meta(fd, expected_sid, max_line_bytes=TERM_CHAT_MAX_LIN
             break
         buf += chunk
     if not buf:
-        return
+        return None
     try:
         meta = json.loads(buf.decode('utf-8'))
     except (UnicodeDecodeError, ValueError):
-        return
-    if isinstance(meta, dict) and meta.get('type') == 'session_meta':
-        payload = meta.get('payload')
-        meta_id = payload.get('id') if isinstance(payload, dict) else None
-        if meta_id and meta_id != expected_sid:
-            raise ValueError('codex rollout session id mismatch')
+        return None
+    payload = meta.get('payload') if isinstance(meta, dict) and meta.get('type') == 'session_meta' else None
+    if not isinstance(payload, dict):
+        return None
+    if payload.get('id') and payload['id'] != expected_sid:
+        raise ValueError('codex rollout session id mismatch')
+    return payload
 
 
 def _read_jsonl_incremental(path, allowed_roots, source, file_id, cursor_tok, tail, *,
@@ -371,8 +405,121 @@ def _read_foreman_file_rows(path, allowed_roots):
     return rows
 
 
+def _foreman_native_id(foreman_dir, allowed_roots, meta, cli):
+    """The CLI's conversation that client.json names for the mark of this pane, and when the file was saved. The
+    conversation is None before its first step ends, and both are None when the file is not of this pane."""
+    path = os.path.join(foreman_dir, 'client.json')
+    try:
+        fd, st = open_validated_regular(path, allowed_roots)
+    except FileNotFoundError:
+        return None, None
+    with os.fdopen(fd, 'rb') as f:
+        try:
+            client = json.loads(f.read().decode('utf-8'))
+        except ValueError as exc:
+            raise ValueError(f'cannot read the Foreman conversation from {path}: {exc}') from exc
+    mark = meta.get('foremanSession') or meta.get('agentSessionId')
+    if not isinstance(client, dict) or not mark or (client.get('mark'), client.get('cli')) != (mark, cli):
+        return None, None
+    native = client.get('nativeId')
+    if native is None:
+        return None, st.st_mtime
+    return (native, st.st_mtime) if _safe_session_id(native) else (None, None)
+
+
+def _codex_running_before(fd, end_off, floor):
+    """Search back from end_off for the newest turn_context, and no further than the line that holds floor."""
+    batch = TERM_CHAT_TAIL_EVENTS
+    while end_off > floor:
+        records, _, _, end_off = _read_jsonl_lines_before(
+            fd, end_off, batch, TERM_CHAT_MAX_LINE_BYTES, strip_oversized_image_data)
+        found = _latest_usage(records, _codex_running_from_record)
+        if found is not None:
+            return found
+        batch = min(batch * 2, 4096)
+    return None
+
+
+def _cursor_run(cur):
+    """The [inode, size, mtime] of the Codex rollout that a Foreman cursor carries, or None."""
+    run = cur.get('run')
+    return run if isinstance(run, list) and len(run) == 3 and all(type(n) is int and n >= 0 for n in run) else None
+
+
+def remember_codex_running(session_id, page, *, opened):
+    """Keep what a build host's page found in the rollout, for the next page's read. `opened`: it had no cursor."""
+    run = _cursor_run(_decode_cursor(page.get('cursor')) or {})
+    if run is not None and (opened or 'model' in page):
+        _CODEX_FOREMAN_RUNNING[session_id] = [run, {k: page[k] for k in ('model', 'effort') if k in page}]
+
+
+def codex_running_entry(session_id):
+    return _CODEX_FOREMAN_RUNNING.get(session_id)
+
+
+def _codex_foreman_running(foreman_dir, allowed_roots, native, saved, session_id, seen):
+    """Return the rollout's [inode, size, mtime] and its running model and effort, {} when `seen` has no news.
+
+    `seen` is that list from the page's cursor. With no `native` yet (the first step still runs), the rollout is the
+    newest one, and only when its conversation started after client.json was `saved`: an older one is not this pane's."""
+    sessions = Path(foreman_dir, 'clients/codex/.codex/sessions')
+    name = f'rollout-*-{glob.escape(native)}.jsonl' if native else 'rollout-*.jsonl'
+    path = max((str(p) for p in sessions.glob(f'*/*/*/{name}')), default=None)
+    if path is None:
+        return None, {}
+    st = os.stat(path, follow_symlinks=False)
+    if native is None and st.st_mtime < saved:
+        return None, {}
+    sig = [st.st_ino, st.st_size, st.st_mtime_ns]
+    if sig == seen:
+        return sig, {}
+    c_sig, c_running = _CODEX_FOREMAN_RUNNING.get(session_id, (None, None))
+    if c_sig == sig:
+        return sig, c_running
+    cached = c_sig is not None and c_sig[0] == sig[0]
+    fd, st = open_validated_regular(path, allowed_roots)
+    try:
+        sig = [st.st_ino, st.st_size, st.st_mtime_ns]
+        head = _check_codex_session_meta(fd, native or Path(path).stem[-36:])
+        if native is None:
+            started = _iso_sec(head.get('timestamp')) if head else None
+            if started is None or started < saved:
+                return None, {}
+        read = c_sig if cached else seen
+        floor = read[1] if read and read[0] == sig[0] and read[1] < sig[1] else 0
+        found = _codex_running_before(fd, _scan_jsonl_complete_eof(fd, st.st_size), floor)
+    finally:
+        os.close(fd)
+    if found is None and floor:
+        if not cached:
+            return sig, {}
+        found = c_running
+    running = found or {}
+    _CODEX_FOREMAN_RUNNING[session_id] = [sig, running]
+    return sig, running
+
+
+def _foreman_running(foreman_dir, allowed_roots, meta, session_id, seen):
+    cli = meta['foremanCli'] if meta.get('foremanCli') in TERM_CHAT_CLIS else meta.get('cli')
+    if cli not in ('codex', 'opencode'):
+        return None, {}
+    native, saved = _foreman_native_id(foreman_dir, allowed_roots, meta, cli)
+    if cli == 'codex' and saved is not None:
+        return _codex_foreman_running(foreman_dir, allowed_roots, native, saved, session_id, seen)
+    if native is None:
+        return None, {}
+    db_path = os.path.join(foreman_dir, 'clients/opencode/data/opencode/opencode.db')
+    try:
+        fd, _ = open_validated_regular(db_path, allowed_roots)
+    except FileNotFoundError:
+        return None, {}
+    os.close(fd)
+    with closing(_connect_opencode_db(db_path)) as db:
+        return None, _opencode_running(db, native) or {}
+
+
 def _read_foreman_page(foreman_dir, allowed_roots, envelope, cursor_tok, tail, before_tok, *,
-                       max_bytes=TERM_CHAT_MAX_BYTES):
+                       max_bytes=TERM_CHAT_MAX_BYTES, running_fn=None):
     merged = {}
     for name in ('turns-display.jsonl', 'turns.jsonl'):
         for row in _read_foreman_file_rows(os.path.join(foreman_dir, name), allowed_roots):
@@ -383,6 +530,7 @@ def _read_foreman_page(foreman_dir, allowed_roots, envelope, cursor_tok, tail, b
                 merged[seq] = row
     fdir_id = hashlib.sha256(os.path.realpath(foreman_dir).encode('utf-8')).hexdigest()[:16]
     reset, since_seq, before_seq, prev_skip, max_seq = False, None, None, 0, (max(merged) if merged else 0)
+    live, seen = {'v': 1, 's': 'foreman', 'id': fdir_id, 'seq': max_seq}, None
     if before_tok is not None:
         cur = _decode_cursor(before_tok)
         skip = cur.get('skip', 0) if cur is not None else -1
@@ -396,9 +544,14 @@ def _read_foreman_page(foreman_dir, allowed_roots, envelope, cursor_tok, tail, b
         cur = _decode_cursor(cursor_tok)
         if (cur is not None and cur.get('s') == 'foreman' and cur.get('id') == fdir_id
                 and not cur.get('b') and type(cur.get('seq')) is int and 0 <= cur['seq'] <= max_seq):
-            since_seq = cur['seq']
+            since_seq, seen = cur['seq'], _cursor_run(cur)
         else:
             reset = True
+    if running_fn is not None and before_seq is None:
+        sig, running = running_fn(seen)
+        envelope = dict(envelope, **running)
+        if sig is not None:
+            live['run'] = sig
     events, by_id, ev_seqs = [], {}, {}
     for seq in sorted(merged):
         if since_seq is not None and seq <= since_seq:
@@ -456,9 +609,9 @@ def _read_foreman_page(foreman_dir, allowed_roots, envelope, cursor_tok, tail, b
                            'text': str(text or ''), **base})
         _mark_new_origins(events, ev_seqs, seq)
     if since_seq is not None:
-        live_cur = _encode_cursor({'v': 1, 's': 'foreman', 'id': fdir_id, 'seq': max_seq})
+        live_cur = _encode_cursor(live)
         return _cap_chat_response(dict(envelope, cursor=live_cur, reset=False), events, max_bytes=max_bytes)
-    live_cur = '' if before_seq is not None else _encode_cursor({'v': 1, 's': 'foreman', 'id': fdir_id, 'seq': max_seq})
+    live_cur = '' if before_seq is not None else _encode_cursor(live)
     full_events = events
     if prev_skip > 0:
         events = full_events[:-prev_skip] if prev_skip < len(full_events) else []
@@ -599,22 +752,15 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
                 found = _latest_usage(r, lambda rec: _claude_usage_from_record(rec, claude_config_dir=claude_config_dir))
                 if found is not None:
                     envelope['usage'] = found
-            for key in ('model', 'effort'):
-                envelope.pop(key, None)
-            envelope.update(_latest_usage(r, _claude_running_from_record) or {})
+            _set_running(envelope, r, _claude_running_from_record)
             return _normalize_claude(r, o, file_id=file_id, max_media_bytes=max_media_bytes, origins=orig,
                                      bg_tasks_in=cl_state['bg'], stopped_tasks_in=cl_state['stopped'],
                                      session_repo=session_repo, allow_bg_update=cl_state['inc'],
                                      bg_fallbacks=cl_state['fallbacks'])
-        page = _jsonl_chat_page(
+        return _running_page(_jsonl_chat_page(
             tpath, roots, 'claude', file_id, envelope, _cl_norm,
             cursor, tail, before, **jp_kw, context_fn=_cl_ctx, bg_fallbacks=cl_state['fallbacks'],
-        )
-        # An older page ends before the newest record; a stale `before` token gets the newest page, with reset set.
-        if before is not None and not page['reset']:
-            for key in ('model', 'effort'):
-                page.pop(key, None)
-        return page
+        ), before)
     if source == 'codex':
         cx_state = {'exec_ids': set(), 'last_exec': None, 'waits': {}, 'bg': {}, 'stopped': set(), 'inc': False, 'fallbacks': []}
         def _cx_ctx(read_before, end_off, records):
@@ -628,6 +774,7 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
                 found = _latest_usage(r, _codex_usage_from_record)
                 if found is not None:
                     envelope['usage'] = found
+            _set_running(envelope, r, _codex_running_from_record)
             return _normalize_codex(r, o, expected_sid=agent_sid, file_id=file_id,
                                     max_media_bytes=max_media_bytes, origins=orig,
                                     exec_ids_in=cx_state['exec_ids'],
@@ -637,12 +784,12 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
                                     stopped_tasks_in=cx_state['stopped'],
                                     session_repo=session_repo, allow_bg_update=cx_state['inc'],
                                     bg_fallbacks=cx_state['fallbacks'])
-        return _jsonl_chat_page(
+        return _running_page(_jsonl_chat_page(
             tpath, roots, 'codex', file_id, envelope, _cx_norm,
             cursor, tail, before, **jp_kw,
             header_check=(lambda fd: _check_codex_session_meta(fd, agent_sid)) if agent_sid else None,
             context_fn=_cx_ctx, bg_fallbacks=cx_state['fallbacks'],
-        )
+        ), before)
     if source == 'opencode':
         return _read_opencode_page(
             tpath, roots, agent_sid, envelope, cursor, tail, before,
@@ -657,22 +804,25 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
             agy_state['in'], agy_state['bg'], agy_state['stopped'] = _agy_context_from_history(read_before, end_off, records)
         def _agy_norm(r, o, orig):
             agy_state['fallbacks'].clear()
+            _set_running(envelope, r, _agy_running_from_record)
             return _normalize_antigravity(
                 r, o, file_id=file_id, max_media_bytes=max_media_bytes, origins=orig,
                 pending_in=agy_state['in'], bg_tasks_in=agy_state['bg'],
                 stopped_tasks_in=agy_state['stopped'], session_repo=session_repo,
                 allow_bg_update=agy_state['inc'], bg_fallbacks=agy_state['fallbacks'],
             )
-        return _jsonl_chat_page(
+        return _running_page(_jsonl_chat_page(
             tpath, roots, 'antigravity', file_id, envelope, _agy_norm,
             cursor, tail, before, **jp_kw, context_fn=_agy_ctx, bg_fallbacks=agy_state['fallbacks'],
-        )
+        ), before)
     fdir = meta.get('foremanDir')
     if not fdir:
         raise FileNotFoundError('Foreman directory not bound')
     if not foreman_roots:
         raise ValueError('transcript path is outside allowed roots')
-    return _read_foreman_page(fdir, list(foreman_roots), envelope, cursor, tail, before, max_bytes=max_bytes)
+    roots = list(foreman_roots)
+    return _read_foreman_page(fdir, roots, envelope, cursor, tail, before, max_bytes=max_bytes,
+                              running_fn=lambda seen: _foreman_running(fdir, roots, meta, session_id, seen))
 
 
 def read_chat_media_from_meta(meta, ref, *, claude_roots=None, codex_root=None, opencode_root=None,
@@ -689,8 +839,7 @@ def read_chat_media_from_meta(meta, ref, *, claude_roots=None, codex_root=None, 
     if source == 'opencode':
         fd, _ = open_validated_regular(tpath, roots)
         os.close(fd)
-        uri = Path(os.path.realpath(tpath)).as_uri() + '?mode=ro'
-        with closing(sqlite3.connect(uri, uri=True, timeout=1.0)) as db:
+        with closing(_connect_opencode_db(tpath)) as db:
             return read_opencode_image_by_ref(db, meta['agentSessionId'], file_id, ref, max_bytes=max_media_bytes)
     fd, st = open_validated_regular(tpath, roots)
     try:
@@ -703,6 +852,7 @@ def remote_script(*, max_media_bytes=None):
     """Return a self-contained Python bundle (all chat normalizer modules) for SSH stdin execution."""
     here = os.path.dirname(os.path.abspath(__file__))
     order = (
+        'pylib.agymodel',
         'dashboard_server_term_chat_media',
         'dashboard_server_term_chat_hook',
         'dashboard_server_term_chat_step',
@@ -715,7 +865,8 @@ def remote_script(*, max_media_bytes=None):
     lim = TERM_CHAT_MEDIA_MAX_BYTES if max_media_bytes is None else int(max_media_bytes)
     parts = ['import sys, types\n']
     for name in order:
-        with open(os.path.join(here, f'{name}.py'), 'r', encoding='utf-8') as f:
+        folder = os.path.join(here, '..', '..', 'conveyor') if name.startswith('pylib.') else here
+        with open(os.path.join(folder, *name.split('.')) + '.py', 'r', encoding='utf-8') as f:
             src = f.read()
         parts.append(
             f'_m = types.ModuleType({name!r})\n'
@@ -762,6 +913,8 @@ def _remote_main():
     foreman_roots = opts.get('foremanRoots')
     if not isinstance(foreman_roots, list) or not all(isinstance(r, str) for r in foreman_roots):
         foreman_roots = []
+    if 'codexRunning' in opts:
+        _CODEX_FOREMAN_RUNNING[opts.get('sessionId', '')] = opts['codexRunning']
     try:
         res = read_chat_from_meta(opts.get('sessionId', ''), meta, cursor=opts.get('cursor'),
                                   tail=bool(opts.get('tail')), before=opts.get('before'),

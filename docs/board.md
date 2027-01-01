@@ -587,11 +587,12 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   dot and state word (`Done`, `Working`, `Waiting`, `Disconnected`, `Exited`, or `Ready`), the current note or
   relative age (with a live elapsed timer while the agent works), and a queued message count when follow-ups wait. The
   right side shows the model and effort, the permission mode chip, a context meter when usage data is present (amber
-  from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. For Claude sessions, the
-  model and effort are those of the newest answer, so a change with `/model` or `/effort` shows from the next answer
-  on. Before the first answer, for the other CLIs, and when none of the messages that Chat loads on opening is an
-  answer, the line shows the model and effort picked at the launch. A model with no effort shows alone, and with
-  neither value this part is hidden. For Claude sessions, the context window comes from the newest
+  from 65% and red from 80%), the transcript sync state (`Live` or `Paused`), and **End**. The model and
+  effort are those the session last recorded, so a change with `/model` or `/effort` shows from the next answer on. An
+  Antigravity effort comes from the end of the model name, and an OpenCode effort is the variant of the model, when it
+  has one. A Codex or OpenCode Foreman shows those of its own conversation. The line shows the model and effort picked
+  at the launch before the first answer, for an Antigravity Foreman, and when the messages that Chat loads on opening
+  name no model. A model with no effort shows alone, and with neither value this part is hidden. For Claude sessions, the context window comes from the newest
   `cache/model-catalog/*-cc.json` file under `CLAUDE_CONFIG_DIR` or `~/.claude` on the
   session's machine (a model ending in `[1m]` keeps 1,000,000). For Codex sessions, it comes from
   `model_context_window` in the session log. When no window is known (including OpenCode sessions, or when the model

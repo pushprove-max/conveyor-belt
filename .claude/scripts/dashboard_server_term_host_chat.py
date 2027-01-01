@@ -83,6 +83,9 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False, before=None):
             'maxMediaBytes': _base.TERM_MEDIA_MAX_BYTES}
     if before is not None:
         opts['before'] = before
+    known_running = _term_chat_norm.codex_running_entry(session_id)
+    if known_running is not None:
+        opts['codexRunning'] = known_running
     opts_json = json.dumps(opts, separators=(',', ':'))
     q_sock = shlex.quote(remote_sock)
     q_target = shlex.quote('=' + raw_sid + ':')
@@ -122,6 +125,7 @@ def term_host_capture_chat(session_id, *, cursor=None, tail=False, before=None):
         if msg == 'chat transcript is not supported for this session':
             raise refuse(msg, 400, 'chat-unsupported')
         raise refuse(msg, 400, 'bad-transcript')
+    _term_chat_norm.remember_codex_running(session_id, data, opened=cursor is None and before is None)
     pinfo = _unpack_prompt_info(prompt_raw, _prompt)
     pmeta = _prompt.parse_prompt_meta(pinfo['pmeta'])
     active_prompt = _prompt.resolve_active_prompt(
