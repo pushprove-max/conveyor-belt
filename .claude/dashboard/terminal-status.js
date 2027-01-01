@@ -78,6 +78,8 @@
     for (const session of state.sessions) {
       if (!isSessionVisiblyViewed(state, session.id)) continue;
       const entry = state.tabs.get(session.id);
+      // The owner saw these turns in the active session, so they give no alert after the owner leaves it.
+      if (session.id === state.activeId) entry.heldTurns = [];
       const eff = entry?.status === 'ended' ? 'ended' : (session.dead ? 'exited' : (entry ? entry.status : 'idle'));
       const agent = window.CT_TERM_STATUS.resolveSessionAgentStatus(session, entry, eff);
       // The program and the server can each give a time for the same turn. Both are seen, or a reconnect shows the mark
@@ -714,7 +716,9 @@
         timer = undefined;
         pollError('');
       } else if (timer === undefined) {
-        timer = window.setInterval(() => !document.hidden && !loading && poll(), 5000);
+        // A hidden page polls only while a program's report waits for the server's answer: its alert is due now.
+        const held = () => [...state.tabs.values()].some(entry => entry.heldTurns?.length);
+        timer = window.setInterval(() => (!document.hidden || held()) && !loading && poll(), 5000);
       }
     }
 

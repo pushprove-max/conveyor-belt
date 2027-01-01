@@ -176,6 +176,7 @@
       const beforeDone = window.DASH_TERM_STATUS.doneTimes(session).join();
       const row = rows.get(session.id);
       window.CT_TERM_STATUS.settleProgramDone(entry, row, state.doneSec, Date.now());
+      window.CT_TERM_STATUS.settleHeldTurns(entry, row, state.hostAheadMs, Date.now());
       for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentDonePane', 'agentDoneSince', 'agentJustDone', 'agentMoreDone', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource', 'waitingSince', 'waitingBy', 'mode', 'model', 'effort', 'browserUrl']) {
         session[key] = row[key];
       }

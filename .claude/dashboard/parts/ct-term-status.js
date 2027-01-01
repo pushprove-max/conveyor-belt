@@ -8,8 +8,15 @@
   const PROGRAM_STATUS_KINDS = new Set(['permission', 'question', 'auth']);
   const PROGRAM_STATUS_LABEL_MAX = 40;
   const PROGRAM_STATUS_NOTE_MAX = 80;
-  // The most time between a program's own report of a turn's end and the server's time for the end of the same turn.
-  const SAME_TURN_MS = 5000;
+  // The most time that a program's own report of a turn's end comes before and after the server's time for the same end. An
+  // end further away is another turn. A hook's time is in whole seconds, rounded down.
+  const SAME_TURN_BEFORE_MS = 1000;
+  const SAME_TURN_AFTER_MS = 2000;
+  // How long a report waits for the server's end of the same turn: a hook that ends after it, and the 5 s between polls.
+  const HOLD_MS = 10_000;
+  // A report that first settles later than this gives no alert: the browser was suspended. A slowed hidden tab still polls
+  // about once a minute, so its report settles in time.
+  const LATE_MS = 120_000;
 
   // Strip ANSI OSC/CSI sequences without control-character regexes (lint no-control-regex).
   function stripAnsi(raw) {
@@ -104,8 +111,55 @@
     if (!next) entry.programDoneAt = ''; // A new turn keeps it: the unread mark of the last one stays until the session is opened.
     else if (inTurn(next) && !inTurn(entry.programStatus)) entry.programPriorDoneAt = session?.agentDoneAt;
     else if (next.state === 'done' && entry.programStatus?.state !== 'done') {
-      entry.programDoneAt = serverHasEnd(entry, session) ? '' : new Date(nowMs).toISOString();
+      const known = serverHasEnd(entry, session);
+      entry.programDoneAt = known ? '' : new Date(nowMs).toISOString();
       entry.programDoneAfter = session?.agentDoneAt;
+      // A hook can also give this turn to the server: settleHeldTurns() finds out before the turn gives an alert.
+      entry.programHeld = !known && (session?.paneCount > 1 || session?.agentSource === 'hook');
+      if (entry.programHeld) {
+        entry.heldTurns = [...(entry.heldTurns || []), { doneAt: entry.programDoneAt, priorDoneAt: entry.programPriorDoneAt }];
+      }
+    }
+  }
+
+  // The finished turn that only the program reported, for an alert row. The server cannot push it, so a page with a push
+  // subscription must show it itself (onlyHere).
+  // hostAheadMs: how far the Board host's clock is ahead of this browser's, if known.
+  function programTurn(doneAt, hostAheadMs) {
+    const since = Number.isFinite(hostAheadMs) ? new Date(Date.parse(doneAt) + hostAheadMs).toISOString() : '';
+    return { agentDoneAt: doneAt, agentDoneSince: since, agentJustDone: true, onlyHere: true };
+  }
+
+  // Whether the program's report and the server's end are of one turn. A report does not say which pane or program it came
+  // from, and panes can open and close between two polls, so only the two times decide. Never when a time is not known.
+  function sameTurn(turn, id, end) {
+    const gap = Date.parse(turn.agentDoneSince) - Date.parse(window.CT_NOTIFY_RULES.turnEnd({ ...end, id }));
+    return gap >= -SAME_TURN_BEFORE_MS && gap <= SAME_TURN_AFTER_MS;
+  }
+
+  // At each activity poll, for each held report: if the server has the end of the same turn, the server's turn gives the
+  // alert, by the server's own limit of a minute. If it has none after HOLD_MS, the report gives its own (ownTurns). One
+  // end settles one report: a second report is of another turn.
+  function settleHeldTurns(entry, row, hostAheadMs, nowMs) {
+    if (!entry) return;
+    const ends = [row, ...(row.agentMoreDone || [])].filter(end => end.agentDoneAt);
+    const take = (at) => ends.splice(at, 1)[0].agentDoneAt;
+    const used = []; // the ends that settled a report, at this poll or an earlier one
+    for (const doneAt of entry.usedEnds || []) {
+      const at = ends.findIndex(end => end.agentDoneAt === doneAt);
+      if (at >= 0) used.push(take(at));
+    }
+    const held = entry.heldTurns || [];
+    entry.usedEnds = used;
+    entry.heldTurns = [];
+    entry.ownTurns = [];
+    for (const report of held) {
+      const turn = programTurn(report.doneAt, hostAheadMs);
+      const at = ends.findIndex(end => end.agentDoneAt !== report.priorDoneAt && sameTurn(turn, row.id, end));
+      const age = nowMs - Date.parse(report.doneAt);
+      if (at >= 0) used.push(take(at));
+      else if (age < HOLD_MS) entry.heldTurns.push(report);
+      else if (age < LATE_MS) entry.ownTurns.push(turn);
     }
   }
 
@@ -161,23 +215,20 @@
     return out;
   }
 
-  // Adds the finished turn that the program reported (OSC 7501) to an alert row. A CLI with the hooks also gives that turn
-  // to the server, which can show it first or some polls later: the two are one turn, and only the first gives an alert.
-  // A report does not say which pane of a split session it came from, so there each of the two gives an alert: two for one
-  // turn are better than none for the turn of another pane.
-  // hostAheadMs: how far the Board host's clock is ahead of this browser's, if known.
+  // Adds the finished turns that the program reported (OSC 7501) to an alert row: those that settleHeldTurns() found to be
+  // the program's own, and the newest at once if no hook was known at the report. If the server then gives an end of that
+  // newest turn after all, the two are one turn, and only the first gives an alert.
   function addProgramTurn(row, entry, session, hostAheadMs) {
-    if (!entry?.programDoneAt) return;
-    const split = session.paneCount > 1;
-    const since = Number.isFinite(hostAheadMs) ? new Date(Date.parse(entry.programDoneAt) + hostAheadMs).toISOString() : '';
-    // NaN, so never the same turn, when one of the two times is not known.
-    const gap = Math.abs(Date.parse(window.CT_NOTIFY_RULES.turnEnd(row)) - Date.parse(since));
-    if (!split && gap <= SAME_TURN_MS) delete row.agentJustDone;
-    else if (entry.status === 'connected' && entry.programStatus?.state === 'done' && entry.programIdleDoneAt !== entry.programDoneAt) {
-      const turn = { agentDoneAt: entry.programDoneAt, agentDoneSince: since, agentJustDone: true };
-      // The server cannot push a turn that no hook gives it, so a page with a push subscription must show this one itself.
-      if (split || session.agentSource !== 'hook') turn.onlyHere = true;
-      row.agentMoreDone = [...(row.agentMoreDone || []), turn];
+    const turns = entry?.ownTurns || [];
+    if (turns.length) row.agentMoreDone = [...(row.agentMoreDone || []), ...turns];
+    if (!entry?.programDoneAt || entry.programHeld) return;
+    const turn = programTurn(entry.programDoneAt, hostAheadMs);
+    const more = row.agentMoreDone || [];
+    if (sameTurn(turn, row.id, row)) delete row.agentJustDone;
+    else if (more.some(end => sameTurn(turn, row.id, end))) {
+      row.agentMoreDone = more.map(end => (sameTurn(turn, row.id, end) ? { ...end, agentJustDone: undefined } : end));
+    } else if (entry.status === 'connected' && entry.programStatus?.state === 'done' && entry.programIdleDoneAt !== entry.programDoneAt) {
+      row.agentMoreDone = [...more, turn];
     }
   }
 
@@ -217,6 +268,7 @@
   window.CT_TERM_STATUS = Object.freeze({
     countWaitingSessions,
     sessionActivity,
+    settleHeldTurns,
     settleProgramDone,
     stampProgramDone,
     normalizeProgramStatus,

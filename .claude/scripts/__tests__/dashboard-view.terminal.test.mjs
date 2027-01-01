@@ -8687,11 +8687,14 @@ test('a finished turn that the owner saw before the upgrade stays read, and a la
 });
 
 // Bug it catches: the end of a turn that came only as OSC 7501 bytes gave no alert, or gave none on a device with a push
-// subscription, where the server has no such turn to push; or a turn that the server does push gave a second alert here.
+// subscription, where the server has no such turn to push, also when a CLI with hooks works in the pane (F2). Or a turn
+// that the server does push gave a second alert here (F3), or a turn that the owner saw gave one after they left.
 test('OSC 7501 working then done from a background session alerts once, also with a push subscription', async () => {
   const sessions = [
     { id: 's-osc', cli: 'opencode', label: 'osc', agentState: 'working', agentSource: 'pane' },
     { id: 's-hooked', cli: 'codex', label: 'hooked', agentState: 'working', agentSource: 'hook' },
+    { id: 's-split', cli: 'codex', label: 'split', agentState: 'working', agentSource: 'hook', paneCount: 2 },
+    { id: 's-seen', cli: 'codex', label: 'seen', agentState: 'working', agentSource: 'hook' },
     { id: 's-front', cli: 'claude', label: 'front', agentState: 'idle' },
   ];
   const real = [];
@@ -8708,7 +8711,8 @@ test('OSC 7501 working then done from a background session alerts once, also wit
     },
     fetchHandler: (url, opts) => {
       if (url === '/api/terms' && (!opts.method || opts.method === 'GET')) {
-        return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: structuredClone(sessions), targets: [], foremen: [] });
+        return { ...jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions: structuredClone(sessions), targets: [], foremen: [] }),
+          headers: new Map([['X-Host-Time', String(Date.now())]]) };
       }
       if (url === '/api/terms?state=1') return jsonResp({ doneSec: 60, sessions: structuredClone(sessions) });
       if (url === '/api/terms/ticket') return jsonResp({ ticket: 't-1' });
@@ -8731,12 +8735,26 @@ test('OSC 7501 working then done from a background session alerts once, also wit
     };
     const osc = await open('s-osc');
     const hooked = await open('s-hooked');
+    const split = await open('s-split');
+    await turn(await open('s-seen'));
     await open('s-front');
     await turn(osc);
     await turn(hooked);
+    await turn(split);
+    // The hook of the split session's CLI gives the same turn to the server, which pushes it. No hook gives the others.
+    const end = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
+    Object.assign(sessions[2], { agentState: 'done', agentDoneAt: end, agentJustDone: true });
+    const bodies = () => alerts.created.map((a) => a.opts.body);
     await w.activityTimer.fn();
     assert.equal(doc.querySelector('.sitem[data-session-id="s-hooked"] .sitem-state').textContent, 'Finished turn');
-    assert.deepEqual(alerts.created.map((a) => a.opts.body), ['osc finished its turn']);
+    assert.deepEqual(bodies(), ['osc finished its turn']);
+    // The tab is hidden while the report waits for the server.
+    Object.defineProperty(w.document, 'hidden', { configurable: true, value: true });
+    const later = Date.now() + 11_000;
+    w.Date.now = () => later;
+    await w.activityTimer.fn();
+    await w.activityTimer.fn();
+    assert.deepEqual(bodies(), ['osc finished its turn', 'hooked finished its turn']);
   } finally {
     page.close();
   }

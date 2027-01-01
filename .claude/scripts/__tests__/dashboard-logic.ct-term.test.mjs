@@ -109,6 +109,71 @@ test('a turn that the program and the server both report gives one alert, and an
   assert.deepEqual(alerts([split, live('working')], [split, live('done')]), [1, 1], 'another pane finished first');
 });
 
+// Bugs it catches: in a split session, the report of a pane that then closed took the alert of the pane that stayed (F1),
+// also when that pane opened and closed between two polls (E1), and a turn that the program and its hook both reported
+// gave a browser alert and a push (F3), also when another pane closed before the poll (E3). Or the turn of a CLI took the
+// alert of another program in its pane (F2, E2), or a browser that was suspended gave an old alert (E4).
+test('a program report and a server end are one turn only at about the same time, whatever panes open or close', () => {
+  const window = {};
+  vm.runInNewContext(STATUS_SRC, { window });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/ct-notify-rules.js', import.meta.url), 'utf8'), { window });
+  const S = window.CT_TERM_STATUS;
+  const R = window.CT_NOTIFY_RULES;
+  const prefs = { enabled: true, events: { terminal: true } };
+  const t0 = Date.parse('2026-12-31T12:00:00.300Z');
+  // states: what the program reports, from the row that the page had before. polls: [seconds after the report, the
+  // server's row]. Gives who shows each alert: this page alone, or the server too.
+  const alertsFrom = (before, states, ...polls) => {
+    const split = { id: 'a', agentState: 'working', agentSource: 'hook', paneCount: 2, ...before };
+    const entry = { status: 'connected', programStatus: null };
+    const seen = new Set();
+    let prev = [split];
+    const out = [];
+    const sync = (session) => {
+      const { rows } = S.sessionActivity([session], new Map([['a', entry]]), 0);
+      R.rearmTerminalSeen(rows, seen, prev);
+      for (const event of R.terminalDiff(prev, rows, prefs, seen, null)) {
+        seen.add(event.key);
+        out.push(event.onlyHere ? 'page' : 'server');
+      }
+      prev = rows;
+    };
+    for (const state of states) {
+      S.stampProgramDone(entry, split, { state }, t0);
+      entry.programStatus = { state };
+      sync(split);
+    }
+    for (const [sec, more] of polls) {
+      const row = { ...split, ...more };
+      S.settleHeldTurns(entry, row, 0, t0 + sec * 1000);
+      sync(row);
+    }
+    return out;
+  };
+  const turn = ['working', 'done'];
+  const alerts = (...polls) => alertsFrom({}, turn, ...polls);
+  const ended = (at, more) => ({ agentState: 'done', agentDoneAt: at, agentJustDone: true, ...more });
+  const left = ended('2026-12-31T12:00:03Z', { paneCount: undefined });
+  assert.deepEqual(alerts([4, left], [11, left]), ['server', 'page'], 'F1: the other pane closed, and this one finished');
+  const both = ended('2026-12-31T12:00:00Z');
+  assert.deepEqual(alerts([4, both], [11, both], [16, { paneCount: undefined }]), ['server'], 'F3: one turn, also after its pane closed');
+  const older = ended('2026-12-31T12:00:05Z', { agentMoreDone: [{ agentDoneAt: '2026-12-31T12:00:00Z', agentJustDone: true }] });
+  assert.deepEqual(alerts([6, older], [11, older]), ['server', 'server'], 'F3: another pane has the newest turn');
+  const other = ended('2026-12-31T12:00:03Z');
+  assert.deepEqual(alerts([4, other], [11, other]), ['server', 'page'], 'another pane finished three seconds later');
+  const shell = { paneCount: undefined, agentSource: 'pane' };
+  assert.deepEqual(alertsFrom(shell, turn, [4, left]), ['page', 'server'], 'E1: a pane opened, reported and closed between polls');
+  assert.deepEqual(alertsFrom(shell, turn, [4, both]), ['page'], 'a pane opened after the report: one turn');
+  assert.deepEqual(alertsFrom(shell, turn, [6, older]), ['page', 'server'], 'a pane opened after the report, and it has the newest turn');
+  assert.deepEqual(alertsFrom({ paneCount: undefined }, turn, [4, left], [11, left]), ['server', 'page'], 'E2: the CLI in the same pane finished its own turn');
+  assert.deepEqual(alertsFrom({}, [...turn, ...turn], [4, both], [11, both]), ['server', 'page'], 'E2: one server end settles one of two reports');
+  const closed = { ...both, paneCount: undefined };
+  assert.deepEqual(alerts([4, closed], [11, closed]), ['server'], 'E3: another pane closed before the poll');
+  assert.deepEqual(alerts([75, { ...both, agentState: 'idle', agentJustDone: undefined }]), [], 'E4: first poll after the minute');
+  assert.deepEqual(alerts([70, {}]), ['page'], 'a slowed hidden tab polls once a minute');
+  assert.deepEqual(alerts([300, {}]), [], 'E4: a suspended browser, and no hook has the turn');
+});
+
 test('attached alerts keep the OSC 7501 wait reason with or without a program title', () => {
   const window = {};
   vm.runInNewContext(STATUS_SRC, { window });
