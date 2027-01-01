@@ -20,7 +20,7 @@
   const reads = new Map(); // address -> {at, ask}
   const cards = new WeakMap(); // card -> {at, fill}: when its details were read, and the function that reads them
   const mockups = new Map(); // session ID -> Map of a spec's path or a command's event ID -> the paths it names
-  let sizeTurn = Promise.resolve(); // one size at a time: a read on the build host is an SSH connection
+  let sizeTurn = Promise.resolve(); // one size or redraw at a time: a read on the build host is an SSH connection
 
   function h(doc, tag, cls, text) {
     const el = doc.createElement(tag);
@@ -101,51 +101,78 @@
     return found;
   }
 
-  // One of a and b can be from the root of the disk and the other from the session's folder.
-  function isSameFile(a, b) {
-    if (a.startsWith('/') === b.startsWith('/')) return a === b;
+  // One of a and b is from the root of the disk and the other from the session's folder, and they can be the same file.
+  function canBeSameFile(a, b) {
+    if (a.startsWith('/') === b.startsWith('/')) return false;
     return a.startsWith('/') ? a.endsWith(`/${b}`) : b.endsWith(`/${a}`);
   }
 
-  // box holds the link of an HTML file: a chip with the file's size while the file is named as a mockup, else only the link.
-  function drawMockup(doc, box) {
-    const { sessionId, path } = box.dataset;
-    const named = [...(mockups.get(sessionId) || new Map()).values()].flat();
-    const isMockup = named.some((m) => isSameFile(m, pathFrom('', path)));
-    if (isMockup === box.classList.contains('chat-spec')) return;
-    box.classList.toggle('chat-spec', isMockup);
-    if (!isMockup) {
-      box.querySelector('.chat-spec-size').remove();
-      return;
-    }
-    const size = h(doc, 'span', 'chat-spec-size');
-    box.append(size);
-    sizeTurn = sizeTurn.then(() => fillSize(doc, size, sessionId, path));
+  // The Board has no read of a file's size alone, so this takes the file as its link does, and a spec's text with it.
+  // real: the file's path on its host, with no links in it, as the server encodes it. since: as in readSince().
+  function readFile(sessionId, path, since) {
+    return readSince(window.CT_TERM.terminalFileUrl(sessionId, path, null), since, async (res) => {
+      const real = res.headers.get('X-File-Path');
+      if (!real) throw new Error('the server did not give the path of the file');
+      const file = await res.blob();
+      return { bytes: file.size, real, named: SPEC_RE.test(path) ? specMockups(await file.text(), path.slice(0, path.lastIndexOf('/') + 1)) : null };
+    });
   }
 
-  // Keeps the paths that source names as mockups, and draws again each HTML file's link on the page.
+  // Box holds an HTML file's link, with the file's size while it is named as a mockup.
+  function drawMockup(doc, box) {
+    sizeTurn = sizeTurn.then(async () => {
+      const { sessionId, path } = box.dataset;
+      const linked = pathFrom('', path);
+      const named = [...(mockups.get(sessionId) || new Map()).values()].flat();
+      const since = Date.now(); // an earlier read can be of a file that was replaced after it
+      let isMockup = named.includes(linked);
+      let why = '';
+      for (const mockup of isMockup ? [] : new Set(named.filter((m) => canBeSameFile(m, linked)))) {
+        let file = mockup;
+        try {
+          const { real } = await readFile(sessionId, file, since);
+          file = linked;
+          isMockup = (await readFile(sessionId, file, since)).real === real;
+        } catch (e) {
+          why = `${file}: ${e.message || e}`;
+        }
+        if (isMockup) break;
+      }
+      if (!isMockup && why) box.title = why;
+      else box.removeAttribute('title');
+      if (isMockup === box.classList.contains('chat-spec')) return;
+      box.classList.toggle('chat-spec', isMockup);
+      if (!isMockup) {
+        box.querySelector('.chat-spec-size').remove();
+        return;
+      }
+      const size = h(doc, 'span', 'chat-spec-size');
+      box.append(size);
+      await fillSize(doc, size, sessionId, path);
+    });
+  }
+
+  // Keeps the paths that source names as mockups, and draws again each HTML file's link on the page. Chat draws a
+  // command again on every poll: the same paths change nothing.
   function noteMockups(doc, sessionId, source, paths) {
     if (!mockups.has(sessionId)) mockups.set(sessionId, new Map());
-    mockups.get(sessionId).set(source, paths);
+    const sources = mockups.get(sessionId);
+    if (sources.has(source) && sources.get(source).join('\n') === paths.join('\n')) return;
+    sources.set(source, paths);
     for (const box of doc.querySelectorAll('.chat-html')) drawMockup(doc, box);
   }
 
-  // The Board has no read of a file's size alone, so this takes the file as its link does, and a spec's text with it.
   async function fillSize(doc, el, sessionId, path) {
     if (!el.isConnected) return; // as in fillCard()
-    const isSpec = SPEC_RE.test(path);
     try {
-      const { bytes, named } = await readSince(window.CT_TERM.terminalFileUrl(sessionId, path, null), Date.now() - LIST_MS, async (res) => {
-        const file = await res.blob();
-        return { bytes: file.size, named: isSpec ? specMockups(await file.text(), path.slice(0, path.lastIndexOf('/') + 1)) : null };
-      });
+      const { bytes, named } = await readFile(sessionId, path, Date.now() - LIST_MS);
       el.textContent = window.BELT_RULES.diffBytes(bytes, 1);
       if (named) noteMockups(doc, sessionId, path, named);
     } catch (e) {
       el.textContent = 'Size not read';
       el.title = e.message || String(e);
     }
-    if (!isSpec) el.append(' · HTML mockup');
+    if (!SPEC_RE.test(path)) el.append(' · HTML mockup');
   }
 
   async function findPlan(link, drawnAt) {

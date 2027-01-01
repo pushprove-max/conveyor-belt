@@ -32,7 +32,7 @@ const OTHER_PATH = 'docs/auth-mockup.html';
 const MENTION_PATH = 'reports/mockup-demo.html';
 const SPEC_TEXT = '# Passkeys\n\nMockup: `auth-mockup.html`. Change `auth.html` to match the mockup. Ignore `mockup-demo.html`.\n';
 const SIZES = { [SPEC]: 18842, [MOCKUP_PATH]: MOCKUP.bytes, [COMMAND_PATH]: 1024, [PAGE_PATH]: 2048, [OTHER_PATH]: 3072,
-  [MENTION_PATH]: 4096, [DOCS_PATH]: 2048 };
+  [MENTION_PATH]: 4096, [DOCS_PATH]: 2048, '/tmp/review/reports/login.html': 512, '/work/web-app/reports/login.html': 1024 };
 // Each chip of the page's Chat, with plan the text of the → Plan button.
 const chipsWith = (plan) => [`docs/old.markdownSize not read${plan}`, `${MOCKUP_PATH}38.2 KiB · HTML mockup`, `${SPEC}18.4 KiB${plan}`,
   `${COMMAND_PATH}1.0 KiB · HTML mockup`];
@@ -47,8 +47,9 @@ const brief = { brief: '# Handoff to codex (lane-fast)\nProject: web-app', warni
   packet: { repo: 'web-app', gitSha: '39458ca7b0112233', changedFiles: [], originalTask: 'Redesign  the login\nwith passkeys' } };
 
 // What the host answers, by a test: seed(body) for POST plan-seed, older for the pages of the transcript before the newest
-// (cursor -> answer, 'b1' the first), brief for POST handoff, and every body the page sent.
-const host = { seed: null, older: null, brief, sent: [], opened: [], tab: {} };
+// (cursor -> answer, 'b1' the first), brief for POST handoff, links (the path of a symlink -> the file it opens), and every
+// body the page sent.
+const host = { seed: null, older: null, brief, links: {}, sent: [], opened: [], tab: {} };
 
 // A page with one Chat session, its user's role, and the host above.
 async function boot({ role = 'admin', dead = false, id = 'ct-plan' } = {}) {
@@ -85,8 +86,13 @@ async function boot({ role = 'admin', dead = false, id = 'ct-plan' } = {}) {
       }
       if (String(url).endsWith('/handoff')) return jsonResp(host.brief);
       if (String(url).includes('/file?path=')) {
-        const size = SIZES[new URL(url, ORIGIN).searchParams.get('path')];
-        return size ? { ok: true, status: 200, blob: async () => ({ size, text: async () => SPEC_TEXT }) } : jsonResp('File not found.', 404);
+        // As TERM_SESSION_ID in dashboard_term_state.py: the real route refuses any other ID.
+        if (!/^\/api\/terms\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/file\?/.test(url)) return jsonResp('invalid terminal session id', 400);
+        const path = new URL(url, ORIGIN).searchParams.get('path');
+        const size = SIZES[path];
+        if (!size) return jsonResp('File not found.', 404);
+        const headers = new Headers({ 'X-File-Path': host.links[path] || (path.startsWith('/') ? path : `/work/web-app/${path}`) });
+        return { ok: true, status: 200, headers, blob: async () => ({ size, text: async () => SPEC_TEXT }) };
       }
       if (String(url).endsWith('/chat/send')) return jsonResp({ ok: true, submitted: true, cancelled: false, paneId: '%1' });
       if (!String(url).startsWith('/api/plans?')) return chat(url, opts);
@@ -405,7 +411,7 @@ for (const [name, command, want] of [
 // whose name is only the part after the space is called the mockup; or a file that is no longer named keeps its chip.
 test("a file:// link to the mockup of a plan's command, with a space in its path, says HTML mockup", async () => {
   const opts = { sessionId: 'ct-space' };
-  const command = 'research-file --plan reports/spec.md --mockup "reports/auth draft.html"';
+  const command = 'research-file --plan reports/spec.md --mockup "/work/web-app/reports/auth draft.html"';
   const root = page.doc.body.appendChild(page.doc.createElement('div'));
   root.append(
     page.w.DASH_TERM_CHAT_RUN.renderToolGroup(page.doc, [{ id: 's1', kind: 'tool', stepKind: 'run', status: 'ok', label: command, output: PRINTED }], opts),
@@ -415,11 +421,51 @@ test("a file:// link to the mockup of a plan's command, with a space in its path
   await settle();
   const got = chips(root);
   page.w.DASH_TERM_CHAT_PLAN.noteMockups(page.doc, opts.sessionId, 's1', []);
+  await settle();
   const message = root.lastElementChild.textContent;
   root.remove();
   assert.deepEqual(got, ['the mockupSize not read · HTML mockup']);
   assert.equal(message.trim(), 'the mockup and a page');
 });
+
+// Bug it catches: two paths with the same ending are treated as the same file, two paths to the same file are treated
+// as different files, a read failure gives no reason, or the comparison uses a read from before a symlink was replaced.
+for (const [id, name, mockup, linked, want, why, first] of [
+  ['ct-kind-1', 'another file with the same path ending', '/tmp/review/reports/login.html', COMMAND_PATH, false, ''],
+  ['ct-kind-2', 'the same file, from the root in the command', '/work/web-app/reports/login.html', COMMAND_PATH, true, ''],
+  ['ct-kind-3', 'the same file, from the root in the link', COMMAND_PATH, '/work/web-app/reports/login.html', true, ''],
+  ['ct-kind-4', 'a mockup that cannot be read', '/tmp/gone/reports/login.html', COMMAND_PATH, false, '/tmp/gone/reports/login.html: File not found.'],
+  ['ct-kind-5', 'a file that replaced a symlink to the mockup', '/tmp/review/reports/login.html', COMMAND_PATH, false, '', '/tmp/review/reports/login.html'],
+]) {
+  test(`the mockup chip of a linked HTML file: ${name}`, async () => {
+    const opts = { sessionId: id };
+    const root = page.doc.body.appendChild(page.doc.createElement('div'));
+    try {
+      if (first) {
+        host.links[linked] = first;
+        page.w.DASH_TERM_CHAT_PLAN.noteMockups(page.doc, id, 'first', [linked]);
+      }
+      root.append(page.w.DASH_TERM_CHAT_MD.renderMarkdown(page.doc, `See ${linked} now.`, opts));
+      await settle();
+      if (first) {
+        assert.match(chips(root).join('\n'), / · HTML mockup$/);
+        delete host.links[linked];
+        page.w.DASH_TERM_CHAT_PLAN.noteMockups(page.doc, id, 'first', []);
+        await settle();
+      }
+      assert.deepEqual(chips(root), []);
+      const command = `research-file --plan reports/spec.md --mockup ${mockup}`;
+      root.append(page.w.DASH_TERM_CHAT_RUN.renderToolGroup(page.doc, [
+        { id: 'k1', kind: 'tool', stepKind: 'run', status: 'ok', label: command, output: PRINTED }], opts));
+      await settle();
+      assert.deepEqual(chips(root), want ? [`${linked}1.0 KiB · HTML mockup`] : []);
+      assert.equal(root.querySelector('.chat-html').title, why);
+    } finally {
+      delete host.links[linked];
+      root.remove();
+    }
+  });
+}
 
 // Bug it catches: one form of a file link gets no button, or its button sends another path than its link opens.
 for (const [name, text, path] of [

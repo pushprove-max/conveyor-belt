@@ -559,6 +559,8 @@ def term_file_get(handler, path):
             ctype = 'text/html; charset=utf-8'
             sandbox_csp = True
     headers = dict(_TERM_FILE_ERR_HEADERS)
+    # Chat compares this to know if two paths open the same file. Encoded from bytes: a file name can be other than UTF-8.
+    headers['X-File-Path'] = urllib.parse.quote(os.fsencode(real_path))
     if sandbox_csp:
         headers['Content-Security-Policy'] = TERM_FILE_SANDBOX_CSP
         headers['Referrer-Policy'] = 'no-referrer'

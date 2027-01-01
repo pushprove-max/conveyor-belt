@@ -656,6 +656,9 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   other `.html` file is a normal link. Chat shows a file as a mockup only if one of these names it as a mockup:
   - The `research-file --plan` command that made a plan in that Chat gives the file to `--mockup`.
   - A spec that the same Chat links has the word "mockup" directly before the file, as in `Mockup: auth.html`.
+
+  If Chat must read the two files to compare them and cannot, the link shows **HTML file**, with the reason in its
+  tooltip.
 - When you are an admin and the session still runs, a link to a `.md` or `.markdown` file also has a **→ Plan** button.
   Select the button to open **Send spec to Plan**. The dialog shows the file's name, its size and its number of lines. It
   writes nothing before you confirm, and it runs no model.

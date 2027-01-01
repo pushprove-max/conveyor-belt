@@ -174,8 +174,13 @@ class TerminalFileRoute(TmuxTestCase):
         path = 'reports/a.md'
         with mock.patch.object(ds, 'term_check_grant', return_value=None):
             self.assertEqual(self._get_file(sid, path, jar).status, 403)
-        self.assertEqual(self._get_file(sid, path, jar).body, b'pane')
-        missing = self._get_file(sid, 'reports/missing.md', jar)
+        # Bug: Chat could not tell which file a path opens, so it called a file with the same path ending the mockup.
+        os.symlink(pane, os.path.join(root, 'linked'))
+        real = urllib.parse.quote(os.path.realpath(os.path.join(pane, path)))
+        for asked in (path, os.path.join(root, 'linked', path)):
+            got = self._get_file(sid, asked, jar)
+            self.assertEqual((got.body, got.headers.get('X-File-Path')), (b'pane', real), asked)
+        missing= self._get_file(sid, 'reports/missing.md', jar)
         self.assertEqual((missing.status, missing.body), (404, b'File not found.'))
         with mock.patch.dict(os.environ, HOME=root):
             self.assertEqual(self._get_file(sid, '~/reports/a.md', jar).body, b'home')
@@ -193,7 +198,8 @@ class TerminalFileRoute(TmuxTestCase):
             mock.patch.object(ds._control, 'conveyor_host', return_value=('build-box', target, '/srv/eng', {})),
             mock.patch.object(ds._control, 'run_script', side_effect=remote) as ssh,
         ):
-            self.assertEqual(self._get_file('host-' + sid, path, jar).body, b'pane')
+            got = self._get_file('host-' + sid, path, jar)
+            self.assertEqual((got.body, got.headers.get('X-File-Path')), (b'pane', real))
             ssh.assert_called_once()
             self.assertEqual(self._get_file('host-' + sid, '~/reports/a.md', jar).body, b'home')
 
