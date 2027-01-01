@@ -8,11 +8,11 @@
 
 # <checkout>: the project's code that a profile is matched with, committed, and one file that git does not track.
 pp_code() {
-  mkdir -p "$1/src" || fail "no folder for the code"
+  mkdir -p "$1/src/me@example.com" || fail "no folder for the code"
   printf 'class Box:\n    def run(self):\n        return sum(range(9))\n\n\ndef main():\n    # one call\n    return Box().run()\n\n\nmain()\n' > "$1/src/work.py"
   printf 'function heavy() {\n  return 1;\n}\nheavy();\n' > "$1/src/app one.js"
   printf 'def one():\n    def says():\n        return 1\n    return says()\n\n\ndef two():\n    def says():\n        return 2\n    return says()\n' > "$1/src/twins.py"
-  cp "$1/src/work.py" "$1/src/me@example.com.py"
+  cp "$1/src/work.py" "$1/src/me@example.com/work.py"
   cp "$1/src/work.py" "$1/src/@someone.py"
   git -C "$1" add -A && git -C "$1" commit -qm 'the profiled code' || fail "the code could not be committed"
   echo 'x = 1' > "$1/src/new.py"

@@ -12,7 +12,7 @@ sys.path.insert(0, os.environ['PERFPROFILE_TOOLS'])
 import perfprofile as pp
 
 MODE, ROOT, SHA = sys.argv[1:]
-PRIVATE = '/home/example/secret/other.py'
+PRIVATE = '/opt/example/secret/other.py'
 
 
 def write(name, content):
@@ -170,7 +170,7 @@ def check_values():
 
 
 def check_privacy():
-    entry = {'path': f'{ROOT}/src/work.py', 'symbol': '/home/example', 'self': 5, 'argv': '--token example', 'stack': [PRIVATE]}
+    entry = {'path': f'{ROOT}/src/work.py', 'symbol': '/opt/example', 'self': 5, 'argv': '--token example', 'stack': [PRIVATE]}
     node = v8([(1, 'example', PRIVATE, 0), (2, 'heavy', f'{ROOT}/src/app one.js', 0)], [1, 2], [1, 1])
     for got in (norm('p.json', doc(entry, {'path': PRIVATE, 'self': 1}, user='example', cwd=ROOT, command='run example')),
                 norm('p.cpuprofile', {**node, 'title': 'example', 'args': [PRIVATE]}),
@@ -180,10 +180,10 @@ def check_privacy():
         assert 'example' not in text and ROOT not in text and len(got['entries']) == 1, got
         assert set(got) == set(doc()) and set(got['entries'][0]) <= {'path', 'symbol', 'line', 'self', 'calls'}, got
     # Bug: a path with an email address or a person's handle is kept because Git tracks the file.
-    for named, kind in (('src/me@example.com.py', 'email'), ('src/@someone.py', 'it holds an email, a link or a handle')):
+    for named in ('src/me@example.com/work.py', 'src/@someone.py'):
         for name, content in (('t.json', doc({'path': named, 'self': 1})), ('t.folded', f'main ({named}:8) 1'),
                               ('t.cpuprofile', v8([(1, 'main', f'file://{ROOT}/{named}', 5)], [1], [1]))):
-            refused(name, content, f'fails the privacy check: {kind}')
+            refused(name, content, 'fails the privacy check: it holds an email, a link or a handle')
     # Bug: a free-text source or metric carries a user name.
     refused('p.json', doc(entry, source='example'), 'source is not one of')
     refused('p.json', doc(entry, metric='example'), 'metric is not one of')
