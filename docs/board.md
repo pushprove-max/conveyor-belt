@@ -300,8 +300,9 @@ shows the host name, **remote** or **local**.
     for **Standard** and `4.5` for **Enhanced**. On a light background, it is `4.5` for **Standard** and `7` for
     **Enhanced**. The ratio updates live when **Palette** or the Board theme changes under **Follow Board**.
   - **Cursor** picks **Block**, **Bar**, or **Underline**, with a **Blink** toggle.
-  - **Ligatures** turns `@xterm/addon-ligatures` on or off. **Copy on select** copies selected text when the selection
-    changes. **Option as Meta** maps macOS `Option` to `Meta` inside the terminal.
+  - **Ligatures** turns `@xterm/addon-ligatures` on or off. **Copy on select** lets you drag with the left mouse
+    button to select text, even when the program uses the mouse. Conveyor copies the text once when you release
+    the button. Clicks still go to the program. **Option as Meta** maps macOS `Option` to `Meta` inside the terminal.
 - **More ▾** holds secondary actions so **Find**, **Upload**, **History**, **Split**, **Display**, and **Pulse**
   (with **Pop out ↗** beside it inside the Board) stay one click away. Open **More ▾** for **Send key**, **Alerts**,
   **Copy

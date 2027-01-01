@@ -195,7 +195,10 @@
         },
         onPasteShortcut: (ev) => termUi.handlePasteShortcut(ev),
         onCopySelection: (t) => window.DASH_TERM_PASTE.writeClipboardText(t),
-        onNotice: (text, sticky) => { if (entry.id === state.activeId) actions.showNotice(text, null, Boolean(sticky)); },
+        onNotice: (text, sticky) => {
+          if (!state.unlocked || state.unloading || entry.disposed || window.DASH_TERM_UI.activeEntryOf(state) !== entry) return;
+          actions.showNotice(text, null, Boolean(sticky));
+        },
       });
       const promise = (async () => {
         let dims;
