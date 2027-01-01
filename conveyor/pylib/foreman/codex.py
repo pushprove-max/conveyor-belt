@@ -5,6 +5,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
+from .. import compact
 from . import client, step
 
 MIN_VERSION = (0, 177, 0)
@@ -67,6 +68,7 @@ class Codex:
         self.model = model
         self.effort = effort
         self.command = client.command(path)
+        self.compact_args = []
 
     def _check(self, cwd, env):
         version = client.probe(self, cwd, env, "--version")
@@ -85,7 +87,7 @@ class Codex:
         model = ["-m", self.model] if self.model else []
         effort = ["-c", f'model_reasoning_effort="{self.effort}"'] if self.effort else []
         tail = ["resume", "--json", _id(native), "-"] if native is not None else ["--json", "-"]
-        return [*self.command, *_POLICY, *model, *effort, *tail]
+        return [*self.command, *_POLICY, *model, *effort, *self.compact_args, *tail]
 
     @staticmethod
     def attach(argv, prompt, path):
@@ -128,8 +130,9 @@ class Codex:
         yield {"id": sid, "finished": True, "text": json.dumps(data["request"]), "error": False}
 
 
-def connect(path, model=None, effort=None):
+def connect(path, model=None, effort=None, tokens=""):
     driver = Codex(path, model=model, effort=effort)
+    driver.compact_args = compact.codex_args(tokens)
     with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
         driver._check(cwd, client.profile(driver.cli))
     return driver, lambda request: None

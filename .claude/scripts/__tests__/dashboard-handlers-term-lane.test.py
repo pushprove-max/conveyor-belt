@@ -14,6 +14,7 @@ from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import AU, ds
+from term_lane_compact import check_lane_restart_files, smaller_project_window
 from term_lane_helpers import (
     add_worktree,
     checked_fast_cmd,
@@ -132,6 +133,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
         lanes_dir = os.path.join(dh.M, 'lanes')
         os.makedirs(lanes_dir, exist_ok=True)
         default_wt = add_worktree(api, os.path.join(lanes_dir, 'api-fast-lane'), 'fast-lane')
+        smaller_project_window(default_wt)
         self._write_host([{'repo': 'api', 'main': api}], extra={'lanesDir': lanes_dir})
         jar = self._enroll_and_unlock()
 
@@ -182,6 +184,11 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             else:
                 self.assertIn(f'-c {real_wt} {checked_fast_cmd(env_prefix, cli, f"{env_prefix} {expect_cmd}")} ; set-option', launch)
             self.assertEqual(dh.post('/api/terms/kill', {'sessionId': sess['id']}, jar).status, 200)
+
+        self._write_host([{'repo': 'api', 'main': api}], extra={'lanesDir': lanes_dir, 'compact': {'claude': 99999}})
+        refused = dh.post('/api/terms', {'kind': 'lane-fast', 'repo': 'api', 'cli': 'claude'}, jar)
+        self.assertEqual(refused.status, 409)
+        self.assertIn('compact.claude', refused.text)
 
         # Explicit records[].lanes.fast.worktree is also honored when it is a verified linked worktree on fast-lane.
         custom_wt = add_worktree(api, os.path.join(dh.M, 'custom-fast'), 'fast-lane-alt')
@@ -258,12 +265,7 @@ class TerminalFastLaneLauncher(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 409)
             self.assertIn('not owned by this user', str(ctx.exception))
 
-        # Verify RESTART_FILES includes the Fast lane terminal server part.
-        svc = os.path.join(dh.SCRIPTS, 'dashboard_service.sh')
-        res = subprocess.run(['bash', '-c', 'source "$1" && printf "%s\\n" "${RESTART_FILES[@]}"', '_', svc],
-                             capture_output=True, text=True, check=False)
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertIn('.claude/scripts/dashboard_server_term_lane.py', set(res.stdout.splitlines()))
+        check_lane_restart_files(self)
 
     def test_lane_research_checks_pack_cli_and_unhashable_kind(self):
         # Bug: unhashable kind crashed POST /api/terms with TypeError instead of 400 + bad-body audit (E2), and

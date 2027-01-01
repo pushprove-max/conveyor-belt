@@ -403,21 +403,38 @@ execlane() { # --cli <claude|codex|opencode|antigravity> [--model <model> | --de
 }
 
 cliwire() {
-  local mode_out mode_args=() a
+  local mode_out mode_args=() a tokens
   mode_out=$(python3 -IS -c '
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from pylib.term_mode import cli_mode_args
-print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
-' "${HERE%/lanes}" "$cli" "${perm_mode:-auto}") || return 1
+from pylib import compact
+cli, mode, path = sys.argv[2:]
+try:
+    host = {}
+    if cli != "opencode":
+        try:
+            with open(path, encoding="utf-8") as f:
+                host = json.load(f)
+        except FileNotFoundError:
+            print(f"conveyor: no {path}. Research uses the default compact limit.", file=sys.stderr)
+    tokens = compact.limit(host, cli)
+except (OSError, ValueError) as exc:
+    sys.exit(f"conveyor: {path}: {exc}")
+args = list(cli_mode_args(cli, mode, research=True))
+if cli == "codex":
+    args.extend(compact.codex_args(tokens))
+print(json.dumps([tokens, *args]))
+' "${HERE%/lanes}" "$cli" "${perm_mode:-auto}" "$HOSTF") || return 1
+  tokens=$(jq -r '.[0]' <<<"$mode_out") || return 1
   while IFS= read -r -d '' a; do
     mode_args+=("$a")
-  done < <(jq -j '.[] | ., "\u0000"' <<<"$mode_out")
+  done < <(jq -j '.[1:][] | ., "\u0000"' <<<"$mode_out")
   case $cli in
     claude)
       local rq
       rq=$(. "$HERE/../lib/requires.sh" && req_guards --require) || { echo "conveyor: $rq" >&2; return 1; }
-      claudesettings || return 1
+      claudesettings "$tokens" || return 1
       settings=$w/.claude/settings.local.json
       launch=(claude "${mode_args[@]}") ;;
     codex)
@@ -445,6 +462,8 @@ print(json.dumps(list(cli_mode_args(sys.argv[2], sys.argv[3], research=True))))
       [ -L "$w/.agents" ] || [ ! -d "$w/.agents" ] || chmod u+w "$w/.agents" || return 1
       AGY_GUARD=${jail%/lanes/*}/agy/guard.mjs agyready "$w" --settings "$cfg/research.settings" || return 1
       settings=$w/.agents/hooks.json
+      unset AGY_CLI_AUTO_COMPACT_OVERRIDE
+      [ -z "$tokens" ] || export AGY_CLI_AUTO_COMPACT_OVERRIDE=$tokens
       launch=(agy ${model:+--model "$model"} ${agy_effort:+--effort "$agy_effort"} "${mode_args[@]}") ;;
   esac
 }
@@ -456,23 +475,28 @@ RESEARCH_PRETOOLUSE='def research_pretooluse:
    {matcher: "Edit|Write|MultiEdit|NotebookEdit", hooks: [hook(["conveyor/lanes/research.sh", "guard"])]}];'
 
 claudesettings() {
-  local restore='' rc=0 tracked
+  local restore='' rc=0 tracked old=(--argjson old '[{}]')
   tracked=$(git -C "$w" ls-files -- .claude/settings.local.json .claude/settings.local.json.new) || return 1
   [ ! -L "$w/.claude" ] && [ ! -L "$w/.claude/settings.local.json" ] &&
     [ ! -L "$w/.claude/settings.local.json.new" ] && [ -z "$tracked" ] ||
     { echo "conveyor: check the untracked settings in $w/.claude/settings.local.json" >&2; return 1; }
   mkdir -p "$w/.claude" || return 1
   [ -w "$w/.claude" ] || { chmod u+w "$w/.claude" && restore=1; } || return 1
-  jq -n --arg model "$model" --arg effort "$effort" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg jail "$jail" --arg r "$w/$REPORT_DIR" '
+  [ ! -e "$w/.claude/settings.local.json" ] || old=(--slurpfile old "$w/.claude/settings.local.json")
+  jq -n "${old[@]}" --arg tokens "$1" --arg model "$model" --arg effort "$effort" --arg ld "$ld" --arg main "$main" --arg shim "$shim" --arg jail "$jail" --arg r "$w/$REPORT_DIR" '
     def hook($c): {type: "command", command: "/usr/bin/env",
       args: (["CONVEYOR_LANE=research", "CONVEYOR_FOREMAN_DIR=\($ld)", "CONVEYOR_MAIN=\($main)", $shim] + $c)};
     '"$RESEARCH_PRETOOLUSE"'
-    ({model: $model, effortLevel: $effort} | with_entries(select(.value != ""))) + {enableAllProjectMcpServers: true,
+    (if ($old | length) == 1 and ($old[0] | type) == "object" then $old[0]
+     else error("Check .claude/settings.local.json") end)
+    | del(.model, .effortLevel, .env.CLAUDE_CODE_AUTO_COMPACT_WINDOW)
+    | if $tokens != "" then .env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = $tokens else . end
+    | . * (({model: $model, effortLevel: $effort} | with_entries(select(.value != ""))) + {enableAllProjectMcpServers: true,
      env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "1h", CLAUDE_CODE_SHELL: $jail, CONVEYOR_RESEARCH_REPORTS: $r, CONVEYOR_RESEARCH_DIR: $ld},
      hooks: {SessionStart: [{hooks: [hook(["conveyor/lanes/research.sh", "start"])]}],
        PreToolUse: research_pretooluse,
        PostToolUse: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}],
-       PostToolUseFailure: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}]}}' > "$w/.claude/settings.local.json.new" \
+       PostToolUseFailure: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}]}})' > "$w/.claude/settings.local.json.new" \
     && mv "$w/.claude/settings.local.json.new" "$w/.claude/settings.local.json" || rc=1
   [ -z "$restore" ] || chmod u-w "$w/.claude" || return 1
   return "$rc"

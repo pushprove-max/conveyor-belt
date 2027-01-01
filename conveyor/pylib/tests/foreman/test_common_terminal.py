@@ -32,6 +32,7 @@ from pylib.tests.foreman.common_fixture import Base
 class Terminal(Base):
     def setUp(self):
         super().setUp()
+        self.host({})
         os.environ.update(CLAUDE_CONFIG_DIR=self.t, XDG_STATE_HOME=self.t, XDG_DATA_HOME=self.t)
         self.ledger = self.t + "/decisions.jsonl"
         os.environ.update(XDG_CONFIG_HOME=self.t, CONVEYOR_HOOK_FIRE_LOG=self.t + "/fires", CONVEYOR_LEDGER=self.ledger)
@@ -48,7 +49,7 @@ class Terminal(Base):
         self.board = mock.Mock(return_value="Board unavailable")
         self.standing = mock.Mock(return_value=(0, ""))
         self.shell = mock.Mock(side_effect=local)
-        for patch in (mock.patch.dict(terminal.DRIVERS, {"codex": lambda path: (self.driver, self.reader)}),
+        for patch in (mock.patch.dict(terminal.DRIVERS, {"codex": lambda path, tokens: (self.driver, self.reader)}),
                       mock.patch.object(start, "board_open", self.board),
                       mock.patch.object(context, "_sh", self.shell),
                       mock.patch.object(context, "ask", self.standing),
@@ -542,7 +543,7 @@ class Terminal(Base):
                     os.remove(common.MARK)
                 seen = []
 
-                def fake_driver(path, model=None, _seen=seen, _expected=expected_model):
+                def fake_driver(path, tokens, model=None, _seen=seen, _expected=expected_model):
                     _seen.append(model)
                     if _expected is not None and len(_seen) == 1:
                         raise step.LoginRequired("codex", "login needed")

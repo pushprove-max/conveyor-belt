@@ -426,6 +426,19 @@ sys.exit(int(os.environ.get('XDG_RUNTIME_DIR', '0')))
                     self.assertEqual(main.launch(["--cli", "codex"]), 1)
                 execute.assert_not_called()
                 self.assertFalse(os.path.exists(fd))
+                # Refusing a bad host setting must not create the Foreman's folder or state.md.
+                records = json.loads(Path(host).read_text(encoding="utf-8"))
+                for cli, section, key, bad in (
+                    ("claude", "foreman", "compactAt", 150),
+                    ("claude", "foreman", "subagentModel", "bad model"),
+                    *((cli, "compact", cli, 99999) for cli in ("claude", "codex", "antigravity")),
+                ):
+                    Path(host).write_text(json.dumps({**records, section: {key: bad}}), encoding="utf-8")
+                    with mock.patch("sys.stderr", new_callable=io.StringIO) as refused:
+                        self.assertEqual(main.launch(["--cli", cli]), 1)
+                    self.assertIn(f"{section}.{key}", refused.getvalue())
+                    self.assertFalse(os.path.exists(fd), key)
+                Path(host).write_text(json.dumps(records), encoding="utf-8")
                 # A raw interactive launch would load the checkout hook and inherited MCP server.
                 os.mkdir(".claude")
                 with open(".claude/settings.json", "w", encoding="utf-8") as f:
@@ -708,6 +721,10 @@ class ClaudeTakeover(unittest.TestCase):
         }), encoding="utf-8")
 
     def test_takeover_writes_settings_and_transfers_claim(self):
+        # A process variable would lose to this project. The --settings file must win.
+        project = Path(self.repo, ".claude", "settings.json")
+        project.parent.mkdir(exist_ok=True)
+        project.write_text('{"env":{"CLAUDE_CODE_AUTO_COMPACT_WINDOW":"200000"}}')
         # Bug caught (#3773): launching Claude Code with CONVEYOR_FOREMAN_TAKEOVER=1 failed when settings.json was
         # missing instead of auto-writing settings.json from host.json and transferring the active claim.
         os.environ["CONVEYOR_FOREMAN_TAKEOVER"] = "1"
@@ -734,6 +751,8 @@ class ClaudeTakeover(unittest.TestCase):
         self.assertEqual(settings["CONVEYOR_FOREMAN_DIR"], self.fd)
         self.assertEqual(settings["CLAUDE_CODE_PROMPT_CACHE_TTL"], "1h")
         self.assertEqual(settings["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"], "72")
+        self.assertEqual(settings["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "400000")
+        self.assertEqual(json.loads(project.read_text())["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "200000")
         self.assertEqual(settings["CLAUDE_CODE_SUBAGENT_MODEL"], "claude-haiku-5-5")
         self.assertFalse(os.path.exists(os.path.join(self.repo, ".claude", "settings.local.json")))
         seen = json.loads(Path(self.seen).read_text(encoding="utf-8"))

@@ -242,6 +242,10 @@ class Codex(Base):
     older, floor, newer = "codex-cli 0.176.99", "codex-cli 0.177.0", "codex-cli 0.177.4"
     script, key, sid = CODEX, "CODEX_HOME", "01931234-abcd-7000-8000-000000000001"
 
+    def setUp(self):
+        super().setUp()
+        self.host({})
+
     def home(self):
         return Path(terminal.client.profile(self.cli)[self.key])
 

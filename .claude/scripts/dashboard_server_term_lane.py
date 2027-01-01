@@ -347,6 +347,27 @@ def _term_fast_model_effort_args(cli, model, effort, raw_agy):
     return args
 
 
+def term_cli_command(cli, argv):
+    """Direct CLI starts and History resumes. Foreman and Research set their own limits."""
+    from pylib import compact
+
+    if cli == 'opencode':
+        return argv
+    try:
+        tokens = compact.limit(_control.host_file(), cli)
+    except ValueError as exc:
+        raise _term_grants._term_refuse(str(exc), 409, 'invalid-repo') from exc
+    if cli == 'antigravity':
+        if tokens:
+            return ['env', f'{compact.AGY}={tokens}', *argv]
+        return ['env', '-u', compact.AGY, *argv]
+    if cli == 'codex':
+        return [*argv, *compact.codex_args(tokens)]
+    if tokens:
+        return [*argv, '--settings', json.dumps({'env': {compact.CLAUDE: tokens}}, separators=(',', ':'))]
+    return argv
+
+
 def check_fast_lane_free_in(existing, repo, exclude_sid=None):
     """Refuse when a live lane-fast session in existing, other than exclude_sid, holds repo's Fast lane. A launch calls
     it from before_create, so the list cannot change before the new session starts."""
@@ -389,7 +410,8 @@ def term_create_lane_fast(repo, cli, owner, *, mode=None, model=None, effort=Non
         perm_mode = mode_mod.TERM_DEFAULT_MODE if mode is None else mode
         binary = 'agy' if cli == 'antigravity' else cli
         model_args = _term_fast_model_effort_args(cli, model, effort, raw_agy)
-        command = shlex.join([*env_args, binary, *model_args, *mode_mod.cli_mode_args(cli, perm_mode)])
+        argv = [binary, *model_args, *mode_mod.cli_mode_args(cli, perm_mode)]
+        command = shlex.join([*env_args, *term_cli_command(cli, argv)])
         extra_options = (('@conveyor_cli', cli), ('@conveyor_mode', perm_mode))
         extra_fields['mode'] = perm_mode
         if model:
