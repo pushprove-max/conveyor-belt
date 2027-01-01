@@ -459,7 +459,12 @@ def psnap(f, records):
             c = (git(f, "rev-list", "--count", f"{h}..{m}") or "").strip()
             n = int(c) if c.isdigit() else None
     p = w.get("patterns")
-    return {"running": r[0] if r else None, "latest": s, "watermarkSha": h, "commitsSinceWatermark": n,
+    ended = max_by([v for v in ps if v.get("end") is not None], lambda v: [v["end"], v.get("asked"), v.get("id")])
+    status = {}
+    if ended and "total" in ended:
+        status["status"] = {k: ended.get(k) for k in ("id", "start", "state", "scannedCommits", "total", "reviewed",
+                                                     "remaining", "activeWindow", "partialReason", "canContinue")}
+    return {**status, "running": r[0] if r else None, "latest": s, "watermarkSha": h, "commitsSinceWatermark": n,
             "lastScanId": w.get("lastScanId"), "lastScanAt": w.get("lastScanAt"),
             "patterns": p, "tracked": None if p is None else [t for t in map(pstracked, p) if t is not None]}
 

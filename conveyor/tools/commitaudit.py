@@ -2,11 +2,9 @@
 """commitaudit.py [--repo <checkout>] (--since <sha|tag|Nd|all> [--head <sha>] | --diff <base>..<head> | --diff <sha>)
 [--area <path>] [--diffs none|hotspots|all] [--patterns <file>] [--shas <file>] [--dismissed <id>[,<id>...]]
 [--landed <file> [--tests <regex>]] [--state <dir> [--source commits|selfheals|both]] [--prompt] --out <file>: the bug classes of a
-project's git history, as one compact JSON object of at most MAXBYTES bytes, written to <file> through a temporary
-file beside it. It runs git only to read: it changes no repository and writes no file but <file> (and the --shas
-file). With --prompt it prints that bounded object and writes the Board copy to <file> with the full dropStale list,
-which can exceed MAXBYTES. It uses Python's standard library only. It reads:
-  the commits of the range (`git log --no-merges`, at most MAXCOMMITS, newest first), up to --head (HEAD when it is
+project's git history, as a complete JSON object. With --prompt it also prints one review window per line.
+It reads:
+  the commits of the range (`git log --no-merges`, newest first), up to --head (HEAD when it is
       not given; --diff names its own): --since all, every commit of it; --since <sha|tag>, the commits after it, never it; --since <N>d, those of the last N days;
       --diff <base>..<head>, those of that range, and --diff <sha> that commit alone. --area <path> keeps the commits
       that touch <path>, and of those only the lines of <path>;
@@ -40,14 +38,13 @@ depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, def
   cascades [{file, findings, p0, p1, days (first to last finding), diffChurn (the lines its bug commits changed in
       it), stillRate (the share of its findings that say the bug is still there), sampleShas}]: each file with
       WINDOWFINDINGS findings or more within WINDOWDAYS days, or DEEPCOMMITS commits or more of depth DEEPDEPTH or
-      more that name it, most findings first, at most MAXCASCADES;
+      more that name it, most findings first;
   diffSignatures [{id, commits, recentCommits, p01Commits, sampleShas}]: each pattern that an added (or, for side
       del, a removed) line of a commit matches; recent is within RECENTDAYS days of the head commit;
   patternHits [{patternId, file, line, reason}]: in diff mode, each line of the whole diff of <base>..<head> that a
       pattern matches, at its line in <head> (a removed line: in <base>); [] in history mode;
   defenses {cardCoreWords, cardRulesWords, areaRules [{glob, file, words}], lintScripts};
-  hotspots [{file, bugCommits, recentBugCommits, diffLines}]: the files the most bug commits changed, at most
-      MAXHOTSPOTS.
+  hotspots [{file, bugCommits, recentBugCommits, diffLines}]: the files the most bug commits changed.
 With --state <dir> and --source selfheals or both (both is the default with --state; commits, with none), it reads the
 self-heals list, its dropped entries and the docs list of the state folder <dir> (a missing file as empty) and writes
 selfHeals too (selfheals(), pylib/healaudit.py), whose hotspots count the bug commits of the range above; --source
@@ -55,9 +52,7 @@ selfheals with no --since or --diff reads the whole history (--since all), and i
 mode, range, scannedCommits, defenses, selfHeals and, each when not empty, diffSignatures, dismissed and landed: no
 commit audit. --source selfheals or both with no --state
 is a bad argument.
-sampleShas are newest first, at most MAXSAMPLES. When the JSON is over MAXBYTES, fit() cuts the sample lists, then
-the longest list, until it fits. With --shas <file>, the SHAs of the commits it read (the range's, as above: at most
-MAXCOMMITS, newest first) go to <file>, one a line, written as <file> is: lib/patternscan.sh checks a card's PROOF
+sampleShas are newest first, at most MAXSAMPLES. With --shas <file>, the SHAs of the commits it read (newest first) go to <file>, one a line, written as <file> is: lib/patternscan.sh checks a card's PROOF
 against them. A bad argument, a git failure or a patterns file it cannot read exits 1 with why.
 commitaudit.py --similar [--repo <checkout>] reads a scan's cards ([{n, tier, target, proof, rule}], lib/patternscan.sh
 psnotes()) on stdin and prints {<n>: <note>} for each card whose RULE is like a rule of the project's rule files
@@ -69,17 +64,17 @@ import itertools
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
+from collections import deque
+from contextlib import closing, nullcontext
 
 # The engine's Python library (../pylib), as `python3 -I -S` puts no PYTHONPATH on the path: its atomic writer.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from pylib.healaudit import (
-    MAXCLUSTERS,
-    MAXPROMOTE,
     MAXSAMPLES,
-    MAXSTALE,
     healrates,
     healtimes,
     selfheals,
@@ -89,10 +84,7 @@ from pylib.ruletext import defenses, notes
 from pylib.shellline import shellcode, shelllines, sleepcode, sleeplines
 from pylib.snapshot.facts import writeatomic
 
-MAXCOMMITS = 20000
-MAXCASCADES = 20
-MAXHOTSPOTS = 30
-MAXBYTES = 131072
+MAXBYTES = 65536
 WINDOWDAYS = 7
 WINDOWFINDINGS = 5
 DEEPDEPTH = 2
@@ -105,7 +97,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0', 'LC_ALL': 'C'}
 # --text: a file the change's own .gitattributes marks binary (`-diff`) still gives its lines, so it hides no trap.
 GITLOG = ['-c', 'core.quotePath=false', 'log', '--no-merges', '--no-renames', '--no-color', '--no-ext-diff',
-          '--no-textconv', '--text', f'--max-count={MAXCOMMITS}', f'--format={HEADER}%H{FIELD}%ct{FIELD}%B{FIELD}']
+          '--no-textconv', '--text', f'--format={HEADER}%H{FIELD}%ct{FIELD}%B{FIELD}']
 GITLOGM = ['-M' if x == '--no-renames' else x for x in GITLOG]  # sides(): a moved file is no new lines
 GITDIFF = ['-c', 'core.quotePath=false', 'diff', '-U0', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv',
            '--text']
@@ -473,67 +465,88 @@ def samples(commits):
     return [c['sha'] for c in sorted(commits, key=lambda c: -c['time'])][:MAXSAMPLES]
 
 
-def windowed(times):
-    times = sorted(times)
-    return any(times[i + WINDOWFINDINGS - 1] - times[i] <= WINDOWDAYS * DAY for i in range(len(times) - WINDOWFINDINGS + 1))
-
-
-def cascades(commits):
-    byfile = {}
-    for c in commits:
-        for f in c['findings']:
-            if f['file']:
-                byfile.setdefault(f['file'], []).append((c, f))
-    out = []
-    for file, fs in byfile.items():
-        times = [c['time'] for c, _ in fs]
-        own = list({c['sha']: c for c, _ in fs}.values())
-        if not windowed(times) and sum(c['depth'] >= DEEPDEPTH for c in own) < DEEPCOMMITS:
-            continue
-        sevs = [f['sev'] for _, f in fs]
-        out.append({'file': file, 'findings': len(fs), 'p0': sevs.count('P0'), 'p1': sevs.count('P1'),
-                    'days': round((max(times) - min(times)) / DAY, 1),
-                    'diffChurn': sum(sum(c['files'].get(file, [0, 0])) for c in own),
-                    'stillRate': round(sum(f['still'] for _, f in fs) / len(fs), 2), 'sampleShas': samples(own)})
-    out.sort(key=lambda x: (-x['findings'], -(x['p0'] + x['p1']), x['file']))
-    return out[:MAXCASCADES]
-
-
-def hotspots(commits, recent):
-    by = {}
-    for c in commits:
-        if c['bug']:
-            for file, (a, d) in c['files'].items():
-                h = by.setdefault(file, {'file': file, 'bugCommits': 0, 'recentBugCommits': 0, 'diffLines': 0})
-                h['bugCommits'] += 1
-                h['recentBugCommits'] += c['time'] >= recent
-                h['diffLines'] += a + d
-    return sorted(by.values(), key=lambda h: (-h['bugCommits'], -h['diffLines'], h['file']))[:MAXHOTSPOTS]
-
-
-def signatures(commits, recent):
-    by = {}
-    for c in commits:
-        for s in c['sigs']:
-            by.setdefault(s, []).append(c)
-    out = [{'id': s, 'commits': len(cs), 'recentCommits': sum(c['time'] >= recent for c in cs),
-            'p01Commits': sum(any(f['sev'] in ('P0', 'P1') for f in c['findings']) for c in cs),
-            'sampleShas': samples(cs)} for s, cs in by.items()]
-    return sorted(out, key=lambda x: (-x['commits'], x['id']))
-
-
-def history(commits, headtime):
+def history(commits, headtime, evidence, shas):
+    """Fold the stream once. Sort findings on disk so bursts can span any number of pages."""
     recent = headtime - RECENTDAYS * DAY
-    bug = [c for c in commits if c['bug']]
-    fs = [f for c in commits for f in c['findings']]
-    depths = {}
-    for c in bug:
-        depths[c['depth']] = depths.get(c['depth'], 0) + 1
-    return {'nonMergeCommits': len(commits), 'bugCommits': len(bug), 'unpackedFindings': len(fs),
-            'severityCounts': {f'P{i}': sum(f['sev'] == f'P{i}' for f in fs) for i in range(4)},
-            'fixOnFixRate': round(sum(c['depth'] >= 1 for c in bug) / len(bug), 3) if bug else 0.0,
-            'depthCounts': {str(k): depths[k] for k in sorted(depths)}, 'cascades': cascades(commits),
-            'diffSignatures': signatures(commits, recent), 'hotspots': hotspots(commits, recent)}
+    hot, sigs, depths = {}, {}, {}
+    sevs = {f'P{i}': 0 for i in range(4)}
+    count = bugs = 0
+    with closing(sqlite3.connect('')) as db:
+        db.execute('CREATE TABLE burst(file, stamp, sha, sev, still, depth, churn)')
+        for c in commits:
+            count += 1
+            if shas:
+                print(c['sha'], file=shas)
+            if evidence:
+                row = {'sha': c['sha']}
+                if c['bug']:
+                    row.update(depth=c['depth'], findings=c['findings'], files=list(c['files']))
+                if c['sigs']:
+                    row['signatures'] = sorted(c['sigs'])
+                print(compact(row), file=evidence)
+            if c['bug']:
+                bugs += 1
+                depths[c['depth']] = depths.get(c['depth'], 0) + 1
+                for file, lines in c['files'].items():
+                    h = hot.setdefault(file, {'file': file, 'bugCommits': 0, 'recentBugCommits': 0, 'diffLines': 0})
+                    h['bugCommits'] += 1
+                    h['recentBugCommits'] += c['time'] >= recent
+                    h['diffLines'] += sum(lines)
+            for f in c['findings']:
+                sevs[f['sev']] += 1
+                if f['file']:
+                    db.execute('INSERT INTO burst VALUES (?,?,?,?,?,?,?)',
+                               (f['file'], c['time'], c['sha'], f['sev'], f['still'], c['depth'],
+                                sum(c['files'].get(f['file'], ()))))
+            for key in c['sigs']:
+                s = sigs.setdefault(key, {'id': key, 'commits': 0, 'recentCommits': 0, 'p01Commits': 0, 'sampleShas': []})
+                s['commits'] += 1
+                s['recentCommits'] += c['time'] >= recent
+                s['p01Commits'] += any(f['sev'] in ('P0', 'P1') for f in c['findings'])
+                s['sampleShas'].append({'time': c['time'], 'sha': c['sha']})
+                s['sampleShas'].sort(key=lambda x: -x['time'])
+                del s['sampleShas'][MAXSAMPLES:]
+        for s in sigs.values():
+            s['sampleShas'] = samples(s['sampleShas'])
+        bursts = []
+        rows = db.execute('SELECT * FROM burst ORDER BY file, stamp DESC, rowid')
+        for file, group in itertools.groupby(rows, lambda r: r[0]):
+            times = deque(maxlen=WINDOWFINDINGS)
+            own, prev, burst = [], None, False
+            p0 = p1 = still = deep = churn = n = 0
+            for _, stamp, sha, sev, remains, depth, lines in group:
+                if not n:
+                    newest = stamp
+                n += 1
+                p0 += sev == 'P0'
+                p1 += sev == 'P1'
+                still += remains
+                times.append(stamp)
+                burst |= len(times) == WINDOWFINDINGS and times[0] - stamp <= WINDOWDAYS * DAY
+                if sha != prev:
+                    prev = sha
+                    deep += depth >= DEEPDEPTH
+                    churn += lines
+                    if len(own) < MAXSAMPLES:
+                        own.append(sha)
+            if burst or deep >= DEEPCOMMITS:
+                bursts.append({'file': file, 'findings': n, 'p0': p0, 'p1': p1, 'days': round((newest - stamp) / DAY, 1),
+                               'diffChurn': churn, 'stillRate': round(still / n, 2), 'sampleShas': own})
+    return {'nonMergeCommits': count, 'bugCommits': bugs, 'unpackedFindings': sum(sevs.values()),
+            'severityCounts': sevs, 'fixOnFixRate': round((bugs - depths.get(0, 0)) / bugs, 3) if bugs else 0.0,
+            'depthCounts': {str(k): depths[k] for k in sorted(depths)},
+            'cascades': sorted(bursts, key=lambda x: (-x['findings'], -(x['p0'] + x['p1']), x['file'])),
+            'diffSignatures': sorted(sigs.values(), key=lambda x: (-x['commits'], x['id'])),
+            'hotspots': sorted(hot.values(), key=lambda h: (-h['bugCommits'], -h['diffLines'], h['file']))}
+
+
+def reviewed(repo, revs, paths, diffs, pats):
+    if diffs != 'hotspots':
+        yield from walk(repo, revs, paths, diffs == 'all', pats)
+        return
+    # Filter the patch stream in-process. Passing every hot path to git can overflow argv.
+    hot = {f for c in walk(repo, revs, paths, False, pats) if c['bug'] for f in c['files']}
+    yield from walk(repo, revs, paths, bool(hot), pats, inside=hot.__contains__)
 
 
 def similar(repo, cards):
@@ -560,33 +573,71 @@ def hits(repo, base, head, paths, pats):
     return [{'patternId': p['id'], 'file': path, 'line': no, 'reason': p['reason']} for p, path, no in m.found]
 
 
-def fit(doc):
-    """<doc> as JSON of at most MAXBYTES bytes: shorter sample lists first, then half of the longest list, in turn."""
-    def text():
-        return json.dumps(doc, separators=(',', ':')) + '\n'
-    t = text()
-    for n in (4, 2, 1):
-        if len(t.encode()) <= MAXBYTES:
-            return t
-        for x in doc.get('cascades', []) + doc.get('diffSignatures', []):
-            x['sampleShas'] = x['sampleShas'][:n]
-        for x in doc['selfHeals']['clusters'] if 'selfHeals' in doc else []:
-            x['sampleIds'] = x['sampleIds'][:n]
-        t = text()
-    lists = [(doc, 'patternHits'), (doc, 'hotspots'), (doc, 'diffSignatures'), (doc, 'cascades'),
-             (doc['defenses'], 'areaRules'), (doc['defenses'], 'lintScripts')]
-    if 'selfHeals' in doc:
-        sh, radar = doc['selfHeals'], doc['selfHeals']['escalationRadar']
-        lists += [(sh, 'hotspots'), (sh, 'promoteHarm'), (sh, 'dropStale'), (sh, 'clusters'), (radar, 'areas'),
-                  (radar, 'files'), (radar, 'families')]
-    while len(t.encode()) > MAXBYTES:
-        full = [(d, k) for d, k in lists if d.get(k)]
-        if not full:
-            raise ValueError(f'the dossier is over {MAXBYTES} bytes with every list empty')
-        d, k = max(full, key=lambda x: len(json.dumps(x[0][x[1]])))
-        d[k] = d[k][:len(d[k]) // 2]
-        t = text()
-    return t
+def compact(value):
+    return json.dumps(value, separators=(',', ':'))
+
+
+def pages(facts, evidence, topics, width):
+    """Repeat global counts. Each list item belongs to one window, including overflow evidence."""
+    groups = []
+
+    def header(obj, path=()):
+        out = {}
+        for key, value in obj.items():
+            if isinstance(value, list):
+                groups.append((path + (key,), value))
+                out[key] = []
+            elif isinstance(value, dict) and len(compact(value)) > 4096 and all(isinstance(n, int) for n in value.values()):
+                groups.append((path + (key,), [{k: v} for k, v in value.items()]))
+                out[key] = {}
+            elif isinstance(value, dict):
+                out[key] = header(value, path + (key,))
+            else:
+                out[key] = value
+        return out
+
+    base = compact(header(facts))
+    if len(base) > MAXBYTES // 2:
+        raise ValueError('the global counts exceed the review page size')
+    groups.sort(key=lambda item: item[0][-1] != 'dropStale')
+    if topics:
+        groups.insert(0, (('known',), reversed(topics['known'])))
+        groups.insert(1, (('closed',), reversed(topics['closed'])))
+    if evidence:
+        evidence.seek(0)
+        groups.append((('commits',), map(json.loads, evidence)))
+    sent = False
+    page = json.loads(base)
+    used = len(base)
+    for path, rows in groups:
+        for index, row in enumerate(rows):
+            data = compact(row)
+            if len(data) > MAXBYTES // 2 - 256:
+                # One commit or cluster may itself span pages. Keep its identity and ordered JSON fragments.
+                if used > len(base):
+                    yield compact(page)
+                    page, used = json.loads(base), len(base)
+                sent = True
+                for start in range(0, len(data), 8192):
+                    yield compact(dict(page, fragment={'path': path, 'index': index, 'offset': start, 'length': len(data),
+                                                       'json': data[start:start + 8192]}))
+                continue
+            full = path[-1] == 'dropStale' and len(page['selfHeals']['dropStale']) >= 50
+            if path[0] in ('known', 'closed'):
+                full = len(page.get(path[0], ())) >= width
+            if used + len(data) + 32 > MAXBYTES or full:
+                yield compact(page)
+                page, used = json.loads(base), len(base)
+            target = page
+            for key in path[:-1]:
+                target = target[key]
+            if isinstance(target.get(path[-1]), dict):
+                target[path[-1]].update(row)
+            else:
+                target.setdefault(path[-1], []).append(row)
+            used += len(data) + 32
+    if used > len(base) or not sent:
+        yield compact(page)
 
 
 def revrange(repo, a):
@@ -614,7 +665,9 @@ def revrange(repo, a):
         if a.since == 'all':
             revs, rng = [head], 'all'
         elif re.fullmatch(r'\d+d', a.since):
-            revs, rng = [head, f'--since={a.since[:-1]} days ago'], f'last {a.since[:-1]} days'
+            # Pin the cutoff once for both log passes and the count.
+            cutoff = git(repo, 'rev-parse', f'--since={a.since[:-1]} days ago')
+            revs, rng = [head, cutoff], f'last {a.since[:-1]} days'
         else:
             s = revision(repo, a.since, '--since')
             revs, rng = [f'{s}..{head}'], f'{s}..{head}'
@@ -639,13 +692,19 @@ def sides(repo, head, sha, area, p):
     a = area.rstrip('/') if area else ''
     paths, inside = ([f':(top,literal){a}'], lambda f: f == a or f.startswith(a + '/')) if a else ([], None)
     parents = git(repo, 'rev-list', '--parents', '--max-count=1', sha).split()[1:]
-    after = scan(repo, [f'{sha}..{head}'], paths, True, [p], renames=True, inside=inside)
-    before = scan(repo, parents + [f'--max-count={len(after)}'], paths, True, [p], True, inside) if parents and after else []
+    def side(revs):
+        count = hits = exposed = 0
+        if revs:
+            for c in walk(repo, revs, paths, True, [p], renames=True, inside=inside):
+                count += 1
+                if any((a or d) and applies(p, f) for f, (a, d) in c['files'].items()):
+                    exposed += 1
+                    hits += p['id'] in c['sigs']
+        return count, {'hits': hits, 'exposed': exposed}
 
-    def side(cs):
-        ex = [c for c in cs if any((a or d) and applies(p, f) for f, (a, d) in c['files'].items())]
-        return {'hits': sum(p['id'] in c['sigs'] for c in ex), 'exposed': len(ex)}
-    return {'before': side(before), 'after': side(after)}
+    n, after = side([f'{sha}..{head}'])
+    _, before = side(parents + [f'--max-count={n}'] if parents and n else [])
+    return {'before': before, 'after': after}
 
 
 def landed(repo, head, headtime, pats, patfile, entries, heals, tests=''):
@@ -680,28 +739,33 @@ def landed(repo, head, headtime, pats, patfile, entries, heals, tests=''):
     return out
 
 
-def run(a):
+def run(a, evidence):
     repo = git(a.repo, 'rev-parse', '--show-toplevel')
     paths = [f':(top,literal){a.area}'] if a.area else []
     pats = patterns(a.patterns)
+    topics = None
+    if a.topics:
+        with open(a.topics, encoding='utf-8') as src:
+            topics = json.load(src)
+        a.dismissed = ','.join(topics['dismissed'])
     gone, entries = dismissed(a.dismissed), landedlist(a.landed) if a.landed else []
     mode, base, head, revs, rng = revrange(repo, a)
     headtime = int(git(repo, 'log', '-1', '--format=%ct', head))
-    commits = scan(repo, revs, paths, a.diffs == 'all', pats)
-    if a.shas and not writeatomic(a.shas, ''.join(c['sha'] + '\n' for c in commits)):
-        raise ValueError(f'{a.shas} could not be written')
-    if a.diffs == 'hotspots':
-        hot = [h['file'] for h in hotspots(commits, 0)]
-        if hot:
-            # The hotspot pass's own line counts replace --numstat's: --text reaches -p, never --numstat, which
-            # counts no lines of a file the repository's attributes mark binary.
-            seen = {c['sha']: c for c in scan(repo, revs, [f':(top,literal){f}' for f in hot], True, pats)}
-            for c in commits:
-                c['sigs'] = seen[c['sha']]['sigs'] if c['sha'] in seen else set()
-                c['files'].update(seen[c['sha']]['files'] if c['sha'] in seen else {})
-    scanned = int(git(repo, 'rev-list', '--count', f'--max-count={MAXCOMMITS}', *revs, '--', *paths))
+    commits = reviewed(repo, revs, paths, a.diffs, pats)
+    if a.shas:
+        with tempfile.NamedTemporaryFile(mode='w', encoding='ascii', dir=os.path.dirname(a.shas), delete=False) as shas:
+            try:
+                stats = history(commits, headtime, evidence, shas)
+                shas.close()
+                os.replace(shas.name, a.shas)
+            except BaseException:
+                os.unlink(shas.name)
+                raise
+    else:
+        stats = history(commits, headtime, evidence, None)
+    scanned = int(git(repo, 'rev-list', '--count', *revs, '--', *paths))
     doc = {'repo': repo, 'headSha': head, 'mode': mode, 'range': rng, 'scannedCommits': scanned}
-    doc.update(history(commits, headtime))
+    doc.update(stats)
     doc['patternHits'] = hits(repo, base, head, paths, pats) if mode == 'diff' else []
     doc['defenses'] = defenses(repo)
     heals = healtimes(a.state, TAG) if a.state and any(e.get('healIds') for e in entries) else []
@@ -717,34 +781,18 @@ def run(a):
             k for k in ('diffSignatures', 'dismissed', 'landed') if doc[k])
     facts = {k: doc[k] for k in keys}
     if a.source != 'commits':
-        sh = facts['selfHeals'] = healsof(repo, a.state, commits)
-        full = {}
-        for key, limit in [('dropStale', MAXSTALE), ('promoteHarm', MAXPROMOTE), ('clusters', MAXCLUSTERS)]:
-            full[key] = sh[key]
+        sh = facts['selfHeals'] = healsof(repo, a.state, head, stats['hotspots'])
+        for key in ('dropStale', 'promoteHarm', 'clusters'):
             sh[key + 'Count'] = len(sh[key])
-            # fit() can shorten sampleIds in place.
-            sh[key] = [row.copy() for row in sh[key][:limit]]
-    prompt = fit(facts)
     if a.prompt:
-        print(prompt, end='')
-        if a.source != 'commits':
-            # Only ids shown to the model qualify as proof in psparse().
-            sh['clustersShown'] = sh['clusters']
-            for key in ('dropStale', 'promoteHarm'):
-                sh[key + 'Shown'] = len(sh[key])
-            sh.update(full)
-            return json.dumps(facts, separators=(',', ':')) + '\n'
-    return prompt
+        for page in pages(facts, evidence, topics, a.topic_page):
+            print(page)
+    return compact(facts) + '\n'
 
 
-def healsof(repo, state, commits):
-    """selfHeals of the state folder state, its files and quoted lines read on the repository's HEAD."""
-    head = revision(repo, 'HEAD', 'HEAD')
+def healsof(repo, state, head, hot):
     tree = {p for p in git(repo, 'ls-tree', '-r', '--name-only', '-z', head).split('\0') if p}
-    churn = {}
-    for c in commits:
-        for f in c['files'] if c['bug'] else ():
-            churn[f] = churn.get(f, 0) + 1
+    churn = {h['file']: h['bugCommits'] for h in hot}
     return selfheals(state, tree, lambda p: git(repo, 'cat-file', 'blob', f'{head}:{p}'), churn, TAG, STILL)
 
 
@@ -773,13 +821,15 @@ def main(argv=None):
     p.add_argument('--patterns')
     p.add_argument('--shas')
     p.add_argument('--dismissed', default='')
+    p.add_argument('--topics')
+    p.add_argument('--topic-page', type=int, default=100)
     p.add_argument('--landed')
     p.add_argument('--tests', default='')
     p.add_argument('--head')
     p.add_argument('--state')
     p.add_argument('--source', choices=('commits', 'selfheals', 'both'))
     p.add_argument('--out', required=True)
-    p.add_argument('--prompt', action='store_true', help='print the model dossier and keep all stale entries, harm candidates and clusters in --out')
+    p.add_argument('--prompt', action='store_true', help='print one review page per line')
     a = p.parse_args(argv)
     a.source = a.source or ('both' if a.state is not None else 'commits')
     if a.source != 'commits' and (a.state is None or not os.path.isdir(a.state)):
@@ -799,10 +849,12 @@ def main(argv=None):
     except re.error as e:
         p.error(f'--tests {a.tests!r} is not a regular expression: {e}')
     try:
-        text = run(a)
+        spool = a.prompt and a.source != 'selfheals'
+        with tempfile.TemporaryFile(mode='w+', encoding='utf-8') if spool else nullcontext() as evidence:
+            text = run(a, evidence)
         if not writeatomic(a.out, text):
             raise ValueError(f'{a.out} could not be written')
-    except (ValueError, TypeError, OSError) as e:
+    except (ValueError, TypeError, OSError, sqlite3.Error) as e:
         print(f'commitaudit.py: {e}', file=sys.stderr)
         return 1
     return 0

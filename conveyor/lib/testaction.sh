@@ -770,7 +770,10 @@ tarun() { # <the record> <worktree> <prompt>
   f=$TESTACTS/$id
   taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || { tadrop "$wt"; return 1; }
   : > "$f.txt"; acct=$(ctlacct "$(ctl 2>/dev/null)"); [ "$cli" != claude ] || claudedyn # CLAUDE_DYN, CLAUDE_HL, CLAUDE_RESTRICT (lib/control.sh)
-  if [ "$how" = optimize ]; then
+  local psdir='' psfd=''
+  if [ "$how" = pattern-scan ] && jq -e 'has("checkpoint")' <<<"$r" >/dev/null; then
+    psreview || rc=$?
+  elif [ "$how" = optimize ]; then
     oprun || rc=$?
     if (( EPOCHSECONDS - t0 >= lim )); then rc=124; fi
   else
@@ -785,6 +788,11 @@ tarun() { # <the record> <worktree> <prompt>
   else state=failed; why=$(jq -cn --arg r "exit $rc: $(cliwords "$(tail -n 12 "$f.err" 2>/dev/null)")" '$r[0:600]'); fi
   if [ "$how" = suite-plan ]; then hv=$(spparse "$f.txt" "$r") || hv='{"toggles": [], "cards": [], "skipped": []}'; elif [ "$how" = pattern-scan ]; then # spparse(): lib/suiteplan.sh
     psend "$f.txt" "$r" "$state" > "$f.hv"; k=$?; hv=$(cat "$f.hv"); rm -f "$f.hv"; [ "$k" != 3 ] || state=stopped; [[ $k = [03] ]] || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; } # psend(): lib/patternscan.sh, which keeps a done one's patterns; run in this shell, so it sees a stop that came while it read the text (3)
+    if [ -n "$psdir" ]; then
+      r=$(jq -c --arg s "$state" --argjson w "$why" '.activeWindow = null
+        | .canContinue = ($s != "done") | .partialReason = (if .canContinue then ($w // $s) else null end)' <<<"$r")
+      [ -z "$psfd" ] || exec {psfd}>&-
+    fi
   elif ca_spec "$how"; then
     ca_end "$f.txt" "$r" "$state" > "$f.hv"; k=$?; hv=$(cat "$f.hv"); rm -f "$f.hv"; [ "$k" != 3 ] || state=stopped; [[ $k = [03] ]] || { state=failed why=$(jq -cn --arg r "$hv" '$r[0:600]'); hv='{}'; } # ca_end(): lib/codeaudit.sh
   elif [ "$how" = trim ]; then # an answer that does not give each case one verdict fails the action and gives none (pylib/trimtests.py result())

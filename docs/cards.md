@@ -1786,6 +1786,20 @@ on the card's staged files. When a card's change gives a concrete wrong
 output that a listed limit or a declined finding would hide, the reviewer still reports it as a finding that
 starts with its level and `LIMIT CONFLICT:`, and the judge rules on it as on any finding.
 
+## Commit Patterns
+
+Open **Self-heals** → **Code Audits** → **Commit Patterns**. Choose the history, area and sources, then select
+**Run scan**. Conveyor reads the selected history at the commit you chose. It counts recurring findings across
+the whole range and sends the evidence for review in batches. The Board shows how many commits Conveyor scanned,
+which batch is under review and how many batches remain. All batches share the scan's time limit.
+
+If you stop a scan, it fails or it runs out of time, Conveyor keeps the batches it finished. It waits for you to
+select **Run scan** again. With the same commit, options, model and evidence, review continues at the first
+unfinished batch. A different range or new evidence starts a separate review.
+
+Until the review finishes, **Proposals** shows the last completed scan. A partial review cannot close a pattern
+or move the starting commit for the next incremental scan. Use **Show more** to see more proposals.
+
 ## Declined findings and follow-ups
 
 Every finding that is declined is a line of the Declined list, with who declined it and why. A finding that the judge

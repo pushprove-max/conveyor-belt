@@ -28,6 +28,10 @@ tarecords_prep() { # <worktree>
     : > "$rv/selfheals.jsonl" || { echo "conveyor: cannot create $rv/selfheals.jsonl" >&2; tarecords_drop "$1"; return 1; }
   fi
   stdb ask lines declined > "$rv/declined.jsonl" || { echo "conveyor: cannot read declined findings for $rv" >&2; tarecords_drop "$1"; return 1; }
+  if [ -n "${psdir:-}" ]; then
+    cp "$f.pages" "$rv/pages.jsonl" && cp "$f.topics" "$rv/topics.json" &&
+      cp "$f.reviewed" "$rv/reviewed.jsonl" || { tarecords_drop "$1"; return 1; }
+  fi
   chmod -R a-w "$rv" || { echo "conveyor: cannot make records folder $rv read-only" >&2; tarecords_drop "$1"; return 1; }
 }
 

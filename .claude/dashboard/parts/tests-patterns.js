@@ -250,7 +250,7 @@
   const LATE_MS = 5 * 60 * 1000;
   const late = (s) => s.state === 'started' && S.ctx.now() - s.took >= LATE_MS;
   function sent(a) {
-    const repo = S.d.repo, s = S.psSent.get(repo), l = latest(), t = l && typeof l.start === 'string' ? Date.parse(l.start) : NaN;
+    const repo = S.d.repo, s = S.psSent.get(repo), l = ps().status || latest(), t = l && typeof l.start === 'string' ? Date.parse(l.start) : NaN;
     // A send that went out with nothing (send() refuses one while another is busy) leaves sending with nothing busy.
     // An answer for another project still sets started or refused here (Run scan's send() runs its callbacks for any).
     if (s && (a || (s.state === 'started' && t >= Math.floor(s.at / 1000) * 1000) || (s.state === 'sending' && !S.busy))) S.psSent.delete(repo);
@@ -792,13 +792,19 @@
     const active = S.el.querySelector('.tests-patterns-edit :focus');
     const editing = active?.closest('.tests-patterns-drawer').dataset.item === d.dataset.item
       ? active.closest('.tests-patterns-card').dataset.item : null;
-    const rows = proposalRows(pats, shown, pk.edits, f, editing);
+    const all = proposalRows(pats, shown, pk.edits, f, editing);
+    const kept = S.el.querySelector('.tests-patterns-drawer > .show-more');
+    let rows;
+    const more = S.ctxs.tests.more(`pattern-proposals:${l.id}`, all, (part) => {
+      if (rows) draw();
+      else rows = part;
+    }, ROWS, kept);
     const visible = rows.map(({ c }) => c).filter(Boolean);
     const ids = visible.filter((c) => !gone(c.pattern) && !filedOf(l, c.n)).map((c) => c.n);
     const sel = toFile(l, shown, pk.cards);
     const select = (next) => { pk.cards = next; draw(); };
     const bar = verify().selToolbarEl(ids, new Set(sel.map((c) => c.n)), select, expander(pk.specs, visible.map((c) => c.n), 'specs'));
-    d.append(tierBar(pats, f, true), bar, ul);
+    d.append(tierBar(pats, f, true), bar, ul, more === kept ? more.cloneNode(true) : more);
     if (!rows.length) d.append(h('p', 'board-from', noneText(patternsOf(l), pats) || 'No proposals match these filters.'));
     const af = window.ACT_FEEDBACK, fbKey = `tests:${S.d.repo}:pattern-scan-file:${l.id}`, focus = `pattern-file:${S.d.repo}:${l.id}`;
     const reloading = Boolean(!af?.isActive(fbKey) && af?.rules?.hasReloadFiling(shown.map((c) => c.n), (n) => filedOf(l, n)));
@@ -942,6 +948,13 @@
     const scan = ps(), n = num(scan.commitsSinceWatermark);
     const info = typeof scan.watermarkSha === 'string' ? `${n === null ? 'Unknown commits' : plural(n, 'commit', 'commits')} since last scan · Watermark ${scan.watermarkSha.slice(0, 7)}` : 'Not scanned yet';
     el.append(verify().panelHeadEl(chips, info), strip);
+    const review = a || scan.status;
+    if (review?.total) {
+      const active = review.activeWindow ? ` Reviewing window ${review.activeWindow}.` : '';
+      const reason = review.partialReason ? ` Review stopped. ${review.partialReason}` : '';
+      const next = review.canContinue ? ' Run the same scan to continue.' : '';
+      el.append(filled('p', 'board-from', `${review.scannedCommits} commits scanned. Reviewed ${review.reviewed} of ${review.total} evidence windows. ${review.remaining} remaining.${active}${reason}${next}`, repo));
+    }
     const day = l && dayOf(l.start || l.end);
     const mark = h('span', 'tests-patterns-mark', l ? `Last scan: ${S.ctx.when(l.end || l.start, { showZone: true })} · ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.` : 'No completed scan yet.');
     if (day) tabs.append(h('span', 'vfy-utility', `Counts as of ${day}`));
