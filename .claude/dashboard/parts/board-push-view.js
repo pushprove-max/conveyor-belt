@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // One project's Push & Checks summary and unpushed commits.
-window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
+window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary, pushResult }) => {
   const { h, chip, parse, since } = S.ctx;
   function commit(x) {
     const item = h('div', 'board-push-item'), title = h('strong'), id = num(x.issue);
@@ -65,11 +65,12 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary }) => {
       return tile('Last push', p.stale === true ? 'Stale' : 'Running', sub);
     }
     if (!l) return tile('Last push', 'None', 'No push yet');
+    if (pushResult(l) === 'unknown') return tile('Last push', 'Unknown', l.unknown);
     if (l.started === false) return tile('Last push', 'None', typeof l.why === 'string' && l.why ? l.why : 'Started no push');
     const sub = [];
     if (parse(l.time) !== null) sub.push(since(l.time, ' ago'));
     if (l.ok !== true && typeof l.check === 'string' && l.check) sub.push(...(sub.length ? [', '] : []), `${l.check} failed`);
-    return tile('Last push', l.ok === true ? 'Passed' : 'Failed', sub);
+    return tile('Last push', { passed: 'Passed', stopped: 'Stopped', failed: 'Failed' }[pushResult(l)], sub);
   }
   function tiles(d, un, f, rel, newest, _r, merge) {
     const strip = h('div', 'push-tiles'), pr = d.landingPr;

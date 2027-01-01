@@ -216,7 +216,9 @@ push() { # <card> <issue> [<commit>]
   else
     pwhy='the push lock could not be taken'; echo "conveyor: $pwhy; nothing pushed" >&2; rc=1
   fi
-  pushlast "$1" "$2"; [ -z "$lk" ] || exec {lk}>&-; [ -n "$RELKEPT" ] || [ -z "$hk" ] || exec {hk}>&-; return $rc
+  # A push whose result is not written is no success, also when the remote took the commit.
+  pushlast "$1" "$2" || [ $rc != 0 ] || rc=1
+  [ -z "$lk" ] || exec {lk}>&-; [ -n "$RELKEPT" ] || [ -z "$hk" ] || exec {hk}>&-; return $rc
 }
 # The record of the push that ended ($PUSHLAST), written by push() at its end, with the push record of this shell's
 # push cleared: {time, by (PUSHBY: loop; now for Push now; full for Push landed and Push anyway), card, issue, started (a push record of this push was
@@ -224,7 +226,7 @@ push() { # <card> <issue> [<commit>]
 # that commit), main (main's commit then, else null), ahead (the commits of main the remote lacks then; health counts
 # them again from main, as a push by hand moves the remote: lib/views.sh), check (the failed check of a pre-push hook
 # that failed, else null), log}, and stopped, {by, why}, when push-stop ended it (pstopped, commands/push-stop.sh, which
-# writes the result of the push that pproc names).
+# writes the result of the push that pproc names). An empty file: the last result could not be written.
 pushlast() { # <card> <issue>
   # The record is written first to a file of this process alone: a Push now refused while a full test run's push
   # ends writes its own, so it cannot move this one away before it is copied to $PUSHFULL or $PUSHLOOP.
@@ -243,8 +245,13 @@ pushlast() { # <card> <issue>
       + (if $stop == null then {} else {stopped: $stop} end)' > "$nw" 2>/dev/null \
     && { [ -n "${PUSHBY:-}" ] || cp -f "$nw" "$PUSHLOOP" 2>/dev/null || :; } \
     && { [ "${PUSHBY:-}" != full ] || cp -f "$nw" "$PUSHFULL" 2>/dev/null || :; } && mv -f "$nw" "$PUSHLAST" \
-    || { echo "conveyor: the push's result could not be written to $PUSHLAST, which holds an older one" >&2; rm -f "$nw"; return 1; }
-  # The push record goes once the result is written, so a reader never finds neither; with no result, it stays.
+    || { echo "conveyor: the push's result could not be written to $PUSHLAST" >&2; rm -f "$nw"
+      # Emptied, which a full disk allows: health reads an empty file as a lost result, not an older push's as this one's.
+      { : > "$PUSHLAST"; } 2>/dev/null || { echo "conveyor: $PUSHLAST could not be emptied, so it does not show that a result is lost" >&2; return 1; }
+      # The push has ended all the same, so its record goes; push-stop keeps the one of a stop it could not record.
+      [ "$st" = false ] || [ -n "${pstopped:-}" ] || rm -f "$PUSHING"
+      return 1; }
+  # The push record goes once the result is written, so a reader never finds neither.
   [ "$st" = false ] || rm -f "$PUSHING"
 }
 # Main's commit, read under the card records' lock (locked(), lib/records.sh). land() (lib/claim.sh), always run under

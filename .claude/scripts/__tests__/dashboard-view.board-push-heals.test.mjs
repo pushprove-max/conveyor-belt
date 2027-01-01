@@ -78,6 +78,20 @@ test('Push & Checks refreshes preparation steps without calling them the pre-pus
   assert.match(state(w).textContent, /No sign from the push.*gone/);
 });
 
+// Bug it catches: the Last push tile and the push summary called a push that push-stop ended failed.
+test('Push & Checks says a stopped push was stopped, in the tile and in the summary', () => {
+  const w = page((b) => {
+    b.unpushed = LANDED; b.pushing = null;
+    b.pushLast = { time: iso(T0 - 60000), by: 'now', started: true, ok: false, sha: 'abc1234def01', check: null, log: null, ahead: 1,
+      stopped: { by: 'sam', why: 'not needed' } };
+  });
+  const tile = [...shown(w, 'board-push').querySelectorAll('.push-tile')].find((x) => x.querySelector('.push-label').textContent === 'Last push');
+  assert.equal(tile.querySelector('.push-val').textContent, 'Stopped');
+  assert.match(state(w).textContent, /^Push now on abc1234\w* was stopped\./);
+  assert.equal(state(w).dataset.state, 'stopped');
+  assert.equal(state(w).firstElementChild.className, 'board-from', 'a stop is not drawn as an error');
+});
+
 test('Push & Checks shows a read error instead of a running pre-push hook', () => {
   const w = page(b => { b.unpushed = null; b.pushing = { unknown: 'Cannot read push records' }; });
   assert.equal(state(w).textContent, 'Cannot read push records');
@@ -106,6 +120,17 @@ test('the Push log keeps its Wrap over a new line of the hook', () => {
   const body = state(w).querySelector('.term-box > .term-body');
   assert.match(body.textContent, /2\/3 passed/, 'the new line is drawn');
   assert.ok(body.classList.contains('wrap'), 'Wrap stays on over the new line');
+});
+
+// Bug it catches: a push whose result could not be written showed as no push yet, or as a failed one.
+test('Push & Checks says that the last push\'s result could not be written, in the tile and in the summary', () => {
+  const unknown = 'The result of the last push could not be written';
+  const w = page((b) => { b.unpushed = LANDED; b.pushing = null; b.pushLast = { unknown }; });
+  const tile = [...shown(w, 'board-push').querySelectorAll('.push-tile')].find((x) => x.querySelector('.push-label').textContent === 'Last push');
+  assert.equal(tile.querySelector('.push-val').textContent, 'Unknown');
+  assert.ok(tile.textContent.includes(unknown), tile.textContent);
+  assert.equal(state(w).textContent, `${unknown}.`);
+  assert.equal(state(w).firstElementChild.className, 'board-push-bad', 'a lost result is drawn as an error');
 });
 
 // A redraw used to reset the first failed file row the reader closed.

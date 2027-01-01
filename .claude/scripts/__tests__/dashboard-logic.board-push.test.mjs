@@ -220,6 +220,17 @@ test('pushBlocked: a live push stops both buttons; a stale one and no push do no
   assert.equal(pushBlocked(null, null), 'the Board does not know which landed cards wait for a push');
 });
 
+// Bug it catches: a push that push-stop ended counted as failed, as only ok was read; and a stop of a push whose commit
+// the remote holds, or a push that never started, must not read as stopped.
+test('pushResult: a stopped push is stopped, not failed, unless the remote holds its commit', () => {
+  const { pushResult } = parts['board-push']({ S: {}, num });
+  const stopped = { by: 'sam', why: 'not needed' };
+  assert.equal(pushResult({ started: true, ok: false, stopped }), 'stopped');
+  assert.equal(pushResult({ started: true, ok: true, stopped }), 'passed');
+  assert.equal(pushResult({ started: false, ok: false, stopped }), 'none');
+  assert.equal(pushResult({ started: true, ok: false }), 'failed');
+});
+
 // issues: panels/board.js's, which the parts read.
 const list = (l) => (Array.isArray(l) ? l : []);
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-reasons.js', import.meta.url), 'utf8'), ctx.window);

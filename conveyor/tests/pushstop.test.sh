@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases of `conveyor.sh push-stop` (commands/push-stop.sh): what it ends and what it leaves alive, when it
-# refuses, its standing yes, and when the push after it starts (pushturn(), pushstopped(), lib/push.sh). The pushes and the worker are
+# refuses, its standing yes, and when the push after it starts (pushturn(), pushstopped(), lib/push.sh); and a push,
+# stopped or not, whose result cannot be written (pushlast(), lib/push.sh). The pushes and the worker are
 # the engine's own; the test files they run are stubs that block on a pipe.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -286,14 +287,41 @@ t_pushstopreused() {
     || fail "push-stop (exit $rc) did not end the push alone: $(cat "$T/$CASE/stop.out" "$STUB/got" 2>&1)"
 }
 
+# The write of a push's result fails, with an older result there: a wrapper of mv refuses $ST/pushlast.
+psnoresult() {
+  echo '{"time":"2026-11-18T09:00:00Z","ok":true}' > "$ST/pushlast"
+  printf '%s\n' '#!/usr/bin/env bash' '[[ "${*: -1}" != */pushlast ]] || exit 1' "exec $(printf %q "$(type -P mv)") \"\$@\"" > "$STUB/mv" && chmod +x "$STUB/mv" || fail "no mv wrapper"
+}
+
+# Bug it catches: a push that no one stopped reached the remote, its result could not be written, and push() returned
+# success and left the push record, so a push that had ended stood as the one that runs; or cleared that record, and
+# health showed the older result, or no push at all, as the last one with no warning.
+t_pushnoresult() {
+  local tip how lost='.pushing == null and (.pushLast | keys == ["unknown"] and (.unknown | contains("could not be written")))'
+  psfix
+  psland 1 lib/a.test.sh true
+  psnoresult
+  pushnow 'push c1 1; echo "push exit $?"'
+  [ "$(ftorigin)" = "$tip" ] || fail "the push did not reach the remote: $(cat "$T/$CASE/push.out")"
+  grep -qx 'push exit 1' "$T/$CASE/push.out" && grep -qF "could not be written to $ST/pushlast" "$T/$CASE/push.out" && [ ! -e "$ST/pushing" ] \
+    || fail "a push whose result was not written passed for a recorded one, or left its push record: $(cat "$ST/pushing" "$T/$CASE/push.out" 2>&1)"
+  loop health | jq -e "$lost" > /dev/null || fail "health does not say that the push's result is lost: $(loop health | jq -c '{pushing, pushLast}')"
+  # A refused Push now with no result before it writes its own through the same function.
+  rm "$ST/pushlast"
+  pushnow 'nowrefused "a release run is under way"'
+  rm "$STUB/mv"
+  for how in --fresh --live; do
+    loop snapshot "$how" | jq -e ".health | $lost" > /dev/null || fail "snapshot $how does not say that the refused push's result is lost: $(loop snapshot "$how" | jq -c '.health | {pushing, pushLast}')"
+  done
+}
+
 # Bug it catches: the stopped push's result could not be written, and push-stop cleared the push record and said that the
 # push was stopped, so the result before it stood as the last one with nothing to show that it was old.
 t_pushstopnoresult() {
   local push out rc
   setup '[]'
   psfake
-  echo '{"time":"2026-11-18T09:00:00Z","ok":true}' > "$ST/pushlast"
-  printf '%s\n' '#!/usr/bin/env bash' '[[ "${*: -1}" != */pushlast ]] || exit 1' "exec $(printf %q "$(type -P mv)") \"\$@\"" > "$STUB/mv" && chmod +x "$STUB/mv" || fail "no mv wrapper"
+  psnoresult
   out=$(loop push-stop 2>&1); rc=$?
   rm "$STUB/mv"
   psended "$push" && [ "$rc" = 1 ] && [[ $out == *"could not be written to $ST/pushlast"* && $out != *"is stopped by"* ]] && [ "$(jq .pid "$ST/pushing")" = "$push" ] \

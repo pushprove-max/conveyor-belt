@@ -728,7 +728,11 @@ def pushing(f, now):
 
 
 def pushlast(f):
-    v = readjson(f.path("PUSHLAST"))
+    """The last push that ended; {unknown} for the empty file pushlast() (lib/push.sh) leaves when it cannot write one."""
+    p = f.path("PUSHLAST")
+    if readtext(p) == "":
+        return {"unknown": "The result of the last push could not be written"}
+    v = readjson(p)
     return v if isinstance(v, dict) and isinstance(v.get("time"), str) else None
 
 

@@ -315,7 +315,7 @@ cards() {
 # blank, each cut at 300 characters, stale: its process is gone and it did not end, cards: the cards it carries, each {card, issue},
 # ahead: the commits main has now that the remote lacks, landings since the last push included},
 # whoever started it, else null; a landing during it waits for the next push); pushLast (the last push that ended, as
-# pushlast() in lib/push.sh writes it, its ahead counted now, else null); pushWaits ({card, issue, sha: the newest
+# pushlast() in lib/push.sh writes it, its ahead counted now; {unknown: why} when its result could not be written; else null); pushWaits ({card, issue, sha: the newest
 # unpushed landing, since: the oldest's landing time, lastTurn: the loop's last push check (PUSHWAIT, pushheld() in
 # lib/push.sh), held: why no push starts, turns: the checks in a row that held it, null for a loop whose check has not
 # ended}: while the loop runs with the push rule on, no push runs and none of the newest landing's commit failed (its
@@ -678,7 +678,8 @@ health() {
       | . + {stale: $stale, sec: ([$now - (.since | fromdate), 0] | max | floor),
              line: (([$l[] | select(test("\\b[0-9]+/[0-9]+ passed\\b"))] | last) // $l[-1] // null | if . then .[0:300] else . end), tail: ($l[-20:] | map(.[0:300]))}' <<<"$pu") || pu=null
   else pu=null; fi
-  pl=$(jq -ce 'objects | select(.time | type == "string")' "$PUSHLAST" 2>/dev/null) || pl=null
+  if [ -e "$PUSHLAST" ] && [ ! -s "$PUSHLAST" ]; then pl='{"unknown":"The result of the last push could not be written"}'
+  else pl=$(jq -ce 'objects | select(.time | type == "string")' "$PUSHLAST" 2>/dev/null) || pl=null; fi
   # Signed in (ghok, read without the network); only then whether GitHub answers (ghreach): null when signed out.
   # Not signed in: why (ghok's GHWHY, health ghWhy), so a wake can say it (#490). ghRead names the GitHub read both
   # answers are from (ghok's GHREAD).

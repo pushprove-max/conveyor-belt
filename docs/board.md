@@ -4779,7 +4779,7 @@ started, with the time since then, also for a hook that writes nothing. The **Pu
 lines of the push's log that are not blank, so you can read each line the pre-push hook writes. When the newest
 "N/M passed" line of a test run is older than those lines, it shows above the box. If the push stops without
 a result, you see **No sign from the push** and the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
-"started no push" and why. "Main is still N commits ahead of the remote" shows when it is, also while a push runs.
+"was stopped" when `push-stop` ended it, or "started no push" and why. If Conveyor could not save the result, for example on a full disk, you see "The result of the last push could not be written", and the **Last push** tile says **Unknown**. "Main is still N commits ahead of the remote" shows when it is, also while a push runs.
 While a push runs, N counts each commit on main that the remote does not have, also on a first push. Each push has its own log in
 the state folder ([Push](cards.md#push)).
 

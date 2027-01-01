@@ -204,7 +204,7 @@
   // The push (health's pushing and pushLast), so a slow push is told from a stuck one. In progress: what runs (its
   // stage, PUSH_STAGE), since when, on which commit, its process and the time it has taken, then the last lines of
   // its log (pushTail); stale, with its log, when its process is gone and it did not end. Else the last push
-  // that ended: passed, or failed with the failed check and its log, or started no push; and main still ahead of the
+  // that ended: passed, stopped, or failed with the failed check and its log, or started no push; and main still ahead of the
   // remote (the last push's ahead, which health counts again from main at each read: lib/views.sh). Under a push in
   // progress: the push's own ahead, counted from main now, so a landing since the last push counts, and a first push
   // has it too. null: none.
@@ -285,15 +285,21 @@
     if (typeof r.started === 'string') el.append(`${cards ? ' · ' : ''}Push started ${S.ctx.clock(r.started)} · `, S.ctx.since(r.started, ''));
     return [el];
   }
+  // How the last push l (health's pushLast) ended: none (it started no push), passed, stopped (push-stop ended it and
+  // the remote does not hold its commit), failed, or unknown (its result could not be written; l.unknown says so).
+  const pushResult = (l) => (l.unknown ? 'unknown' : l.started === false ? 'none' : l.ok === true ? 'passed' : isObj(l.stopped) ? 'stopped' : 'failed');
   // The last push that ended, l (pushState), in box.
   function pushEnded(box, l) {
     const h = S.ctx.h;
     const who = l.by === 'now' ? 'Push now' : l.by === 'full' ? 'Push landed' : 'The push';
-    const ahead = pushAhead(l);
-    box.dataset.state = l.started === false ? 'none' : l.ok === true ? 'passed' : 'failed';
-    const text = l.started === false ? `${who} started no push${pushStr(l.why) ? `: ${l.why}` : ''}.`
-      : l.ok === true ? `${who}${pushOn(l.sha)} passed.` : `${who}${pushOn(l.sha)} failed${pushStr(l.check) ? `: ${l.check} failed` : ''}.`;
-    const head = h('span', l.ok === true && l.started !== false ? 'board-from' : 'board-push-bad', text);
+    const ahead = pushAhead(l), result = pushResult(l);
+    box.dataset.state = result;
+    const text = result === 'unknown' ? `${l.unknown}.`
+      : result === 'none' ? `${who} started no push${pushStr(l.why) ? `: ${l.why}` : ''}.`
+      : result === 'passed' ? `${who}${pushOn(l.sha)} passed.`
+      : result === 'stopped' ? `${who}${pushOn(l.sha)} was stopped.`
+      : `${who}${pushOn(l.sha)} failed${pushStr(l.check) ? `: ${l.check} failed` : ''}.`;
+    const head = h('span', result === 'passed' || result === 'stopped' ? 'board-from' : 'board-push-bad', text);
     if (typeof l.time === 'string') head.append(' ', S.ctx.since(l.time, ' ago'));
     box.append(head, ...(l.ok === true ? [] : pushLog(l.log)), ...ahead);
     return box;
@@ -316,7 +322,7 @@
   function pushTest() {
     const h = S.ctx.h, el = h('section', 'board-push'), un = unpushed(), f = fullOf(), off = fullOff();
     el.setAttribute('aria-label', 'Push what landed, and the full test suite');
-    const view = window.DASH_APP.use('board-push-view', { S, num, short, suiteSummary });
+    const view = window.DASH_APP.use('board-push-view', { S, num, short, suiteSummary, pushResult });
     const d = rec(), checks = issues(d.checkRuns).filter((r) => r && r.repo === d.repo);
     const rel = releaseOf(), newest = newestRun(f, rel), merge = mergeCtl(), ciRows = merge ? [] : view.remoteCiRows(d, revealCard);
     const landed = landedCtl(un, f, off, view, newest, merge), full = fullCtl(f, rel, newest);
@@ -665,7 +671,7 @@
     merge.dataset.pr = String(pr.number);
     acts.append(merge);
     head.append(h('span', 'board-label', 'Landing PR'), link, h('span', 'board-value', `(${n} landed ${n === 1 ? 'card' : 'cards'})`), acts);
-    const view = window.DASH_APP.use('board-push-view', { S, num, short, suiteSummary });
+    const view = window.DASH_APP.use('board-push-view', { S, num, short, suiteSummary, pushResult });
     const warn = merge.getAttribute('aria-pressed') === 'true' ? view.mergeWarnNote(d) : null;
     box.append(head, ...view.remoteCiRows(d, revealCard), ...(warn ? [warn] : []));
     return box;
@@ -952,7 +958,7 @@
       new window.MutationObserver(() => { if (S.count && (root.dataset.ctDest !== 'queue' || root.dataset.ctSub !== 'board')) pickCount(null); })
         .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
-    return { suiteSummary, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, mergeHold, mergeHeld, mergeFree, guarded, splitNote, statusChip, countMap, counted, colShown, countLine, countPressed: pressed,
+    return { suiteSummary, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, pushResult, mergeHold, mergeHeld, mergeFree, guarded, splitNote, statusChip, countMap, counted, colShown, countLine, countPressed: pressed,
       revealCard, slicesOf, sliceState, partChip, partsDone, partState, umbrellaPart, parents, lastHead, newestRun, runHolds, canAnyway, pushBusy, earlierOf, countNow, tilesOf };
   });
 })();
