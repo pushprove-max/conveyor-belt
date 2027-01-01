@@ -458,7 +458,8 @@ def posterror(st):
 
 
 def health_(f, k, c, issues, host, files, pool):
-    """health: the record. files: the cards folder's {live, proof, testout}; k the copy; host the hostcli.Host."""
+    """health: the record, and the loop's own record (loop.json) its counts are from, None with no loop or none that
+    reads. files: the cards folder's {live, proof, testout}; k the copy; host the hostcli.Host."""
     r, old = recs(f, k)
     wt = opens(r)
     gone, own = [], {}
@@ -482,7 +483,7 @@ def health_(f, k, c, issues, host, files, pool):
     if not f.github:
         healthin.prsync(f, c)
     lp, lm = landprs(f)
-    return body(f, k, c, r, old, dict(locals()))
+    return body(f, k, c, r, old, dict(locals())), m.says
 
 
 def body(f, k, c, r, old, v):

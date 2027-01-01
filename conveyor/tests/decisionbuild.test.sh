@@ -222,18 +222,41 @@ t_decisionhold() {
     || fail "the answered card did not wait for room (exit $RC): $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }
 
-# The answered card resumed while another project had taken the only machine slot, so two cards built at a machine cap
-# of 1. A pause of the machine must not hold it: it is a running card.
-t_decisionmachine() {
-  dkfollow 7
-  # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'c='"$DKC"' wt=$CARDS/'"$DKC"' ran=$T/$CASE/ran n=0
+# The start of a case whose parked card, of dkfollow 7, shares a machine cap of 1 with another project (other).
+# shellcheck disable=SC2016 # expanded in fx_in's shell
+DKMACHINE='wt=$CARDS/$c ran=$T/$CASE/ran n=0
     LOOPCARD=1 REVIEW_PAUSE=0 cap=1
     wakeloop() { :; }
     mkdir -p "${HOST%/*}" && echo "{\"cap\":1}" > "$HOST" || exit 3
     declare -A mine=([$$]="$c 7") took=([$$]=1)
     session() { echo resume >> "$ran"; echo "{\"model\":\"m\",\"sec\":2}"; }
-    other() { ( MSLOT=$MACH/slots/other.json RUNNING=0; "$@" ); }
+    other() { ( MSLOT=$MACH/slots/other.json RUNNING=0; "$@" ); }'
+
+# The loop let the answered card go while the card refreshed its live record. The card then stood its idle mark again, and
+# a count that read the mark gave the card's machine slot to another project. mv and rm run the loop's count at those two
+# points of the card's own wait.
+t_decisionletgo() {
+  dkfollow 7
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "c=$DKC $DKMACHINE"'
+    turn() { cardsbusy "${2:-}"; slotupdate; echo "$1: $(jq .running "$MSLOT") held=$([ -e "$wt.capheld" ] && echo yes)" >> "$ran"; }
+    mv() { command mv "$@" && { [ "${*: -1}" != "$wt.live" ] || turn refresh wake; }; }
+    rm() {
+      [ "$*" != "-f $wt.live $wt.idle" ] || { turn clear; if other room 9 > /dev/null; then echo "slot taken"; else echo "slot kept"; fi >> "$ran"; }
+      command rm "$@"
+    }
+    sleep() { n=$((n + 1)); [ "$n" = 1 ] || exit 5; turn parked wake; decideanswer "$c" 2 >&2; }
+    askowner "$c" 7 "$wt" "{\"model\":\"m\",\"sec\":1}"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/ran")" = $'parked: 0 held=\nrefresh: 1 held=\nclear: 1 held=\nslot kept\nresume' ] \
+    || fail "the card that was let go lost its machine slot (exit $RC): $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
+
+# The answered card resumed while another project had taken the only machine slot, so two cards built at a machine cap
+# of 1. A pause of the machine must not hold it: it is a running card.
+t_decisionmachine() {
+  dkfollow 7
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "c=$DKC $DKMACHINE"'
     turn() { cardsbusy wake; slotupdate; echo "$1: $(jq -c "[.running, .wants]" "$MSLOT") held=$([ -e "$wt.capheld" ] && echo yes) room=$(jq .issue "$ROOMF" 2>/dev/null)" >> "$ran"; }
     sleep() {
       n=$((n + 1))
@@ -249,7 +272,8 @@ t_decisionmachine() {
 }
 
 # A run that builds one card at a time leaves 4 parked cards off the cap. The snapshot took the control record's cap, 3,
-# and showed all 5 off it.
+# and showed all 5 off it. A snapshot during which the loop lowered its cap showed the old count, 0, beside the new
+# cap's 4 cards off it: the build's pause hook (CONVEYOR_SNAP_HOOK, at health) holds it while the loop counts again.
 t_decisionlimit() {
   setup '[]'
   loop control cap 3 > /dev/null || fail "cap 3 was refused"
@@ -264,10 +288,19 @@ t_decisionlimit() {
       : > "$CARDS/$c.idle"; capmark $c decision
     done
     exec 8>>"$STATE.run"; flock 8
-    cardsbusy; turnsay
-    CONVEYOR_MAIN=$R CONVEYOR_CARDS=$CARDS bash "$HERE/conveyor.sh" snapshot --fresh | jq -c "[.health.loop, .health.builderCap, (.belt | length), ([.belt[] | select(.offCap)] | length)]"
+    snap() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$CARDS bash "$HERE/conveyor.sh" snapshot --fresh | jq -c "$1"; }
+    hook=$T/$CASE/hook; ev_open go && ev_open at || exit 3
+    # The hook finds the pipes (ev_pipe(), lib.sh) from its own path: bash %q writes some paths in a form sh does not read.
+    printf "%s\n" "#!/bin/sh" "[ \"\$1\" != health ] || { : > \"\$0.at\"; echo at > \"\${0%/*}/ev/at\"; read -r _ < \"\${0%/*}/ev/go\"; }" > "$hook" && chmod +x "$hook" || exit 3
+    cap=3; cardsbusy; turnsay
+    # A snapshot that ends signals at too, so the wait ends at once; hook.at tells that it stopped at health.
+    { CONVEYOR_SNAP_HOOK=$hook snap "[.health.building, ([.belt[] | select(.offCap)] | length)]"; ev_signal at; } & sp=$!
+    # Not killed on a timeout: go stays in its pipe, so a snapshot that reaches the hook late goes on and ends here.
+    ev_wait at && [ -e "$hook.at" ] || { echo "the snapshot did not stop at its health point"; ev_signal go; wait "$sp"; exit 1; }
+    cap=1; cardsbusy; turnsay; ev_signal go; wait "$sp"
+    snap "[.health.loop, .health.builderCap, (.belt | length), ([.belt[] | select(.offCap)] | length)]"
     echo "loop: $building"'
-  [ "$(cat "$T/$CASE/run.out")" = $'[true,3,5,4]\nloop: 1' ] || fail "the snapshot and the loop count the parked cards differently: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/run.out")" = $'[0,5]\n[true,3,5,4]\nloop: 1' ] || fail "the snapshot and the loop count the parked cards differently: $(cat "$T/$CASE/run.out")"
 }
 
 # A failure after the answer left the park marks, so the count took the ended card as parked. With no mark of its wait

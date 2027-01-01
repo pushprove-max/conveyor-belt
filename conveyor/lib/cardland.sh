@@ -557,7 +557,10 @@ capred() { # <card> <issue>
 caphold() { # <card> <issue> <worktree> <the step it waits to work in> [why it waits, after "card <card>"] [more fields of the start line, a JSON object]
   local at m=${6:-'{}'}
   [ -n "${LOOPCARD:-}" ] && ! capred "$1" "$2" || { rm -f "$3.capheld"; return 0; }
-  : > "$3.capheld" || { echo "conveyor: card $1 cannot wait for room under the card cap: $3.capheld could not be written" >&2; return 1; }
+  # .idle stands before .capheld and is never written again: capfree() takes both away at any time from here, and an .idle
+  # written after that would have the machine's count take the card let go for a waiting one, and give its slot away.
+  : > "$3.idle"
+  : > "$3.capheld" || { rm -f "$3.idle"; echo "conveyor: card $1 cannot wait for room under the card cap: $3.capheld could not be written" >&2; return 1; }
   waitopen "$1" cap || :
   record "$1" "$2" start ok "$(jq -cn --arg s "$4" --arg b "$([ "$4" != test ] || echo "${tbefore:-}")" --argjson m "$m" '{of: $s, waitFor: "cap"} + (if $b == "" then {} else {before: $b} end) + $m')" # before: in pretest()'s fit onto main (tstep())
   echo "conveyor: card $1 ${5:-did not land}; it waits for room under the card cap before it works again"; wakeloop
@@ -565,8 +568,7 @@ caphold() { # <card> <issue> <worktree> <the step it waits to work in> [why it w
   while [ -e "$3.capheld" ]; do
     jq -cn --arg s "$4" --arg at "$at" '{step: $s, at: $at, last: (now | todate), turns: 0, files: {run: 0, of: null}, tests: null,
       action: "waiting for room under the card cap"}' > "$3.live.tmp" 2>/dev/null && mv -f "$3.live.tmp" "$3.live"
-    # Let go since the look above: the machine's count must not take the card for a waiting one while this sleeps.
-    : > "$3.idle"; [ -e "$3.capheld" ] || break
+    [ -e "$3.capheld" ] || break # let go since the look above
     sleep "$LIVE"
   done
   rm -f "$3.live" "$3.idle"

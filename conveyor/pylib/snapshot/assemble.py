@@ -703,7 +703,7 @@ def inputs(f, err, *, live=False):
         return None
     lv = {"live": livefiles.live(f.cards), "proof": livefiles.proofs(f.cards), "testout": livefiles.testouts(f.cards)}
     k.daily = functools.cache(functools.partial(healthin.dayspent, f, k.cards + k.retried))
-    h = healthrun.health_(f, k, c, iss, host, lv, pool)
+    h, says = healthrun.health_(f, k, c, iss, host, lv, pool)
     models = h.get("models")
     acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
     ended = records.loads((k.ended or "").split("\n"))
@@ -720,9 +720,9 @@ def inputs(f, err, *, live=False):
             keep = {r["card"] for r in allrows if r.get("issue") in opened}
     # The parked cards' limit is at the cap the running loop counts at (turnsay(), lib/run.sh), which a run's own limit
     # can set below the control record's. With no loop, or none that has counted yet, it is at the control record's; with
-    # no control record that reads, health says so and has no cap: the parked cards then get the least limit.
-    says = (healthin.says(f) if h.get("loop") is True else None) or {}
-    aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards, says.get("cap") or h.get("builderCap") or 0)
+    # no control record that reads, health says so and has no cap: the parked cards then get the least limit. says is
+    # health's own read of loop.json: a second read here could give the cap of a later turn than its builder count.
+    aways, offcaps = livefiles.aways(f.cards), livefiles.offcaps(f.cards, (says or {}).get("cap") or h.get("builderCap") or 0)
     redtitles = livefiles.redtitles(k.reds)
     movedout = f.o.get("movedout") or ""
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], aways, offcaps, redtitles, movedout)
