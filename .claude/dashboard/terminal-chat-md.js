@@ -633,6 +633,7 @@
     const ordered = /^\d/.test(first[2]);
     const baseIndent = first[1].length;
     const list = h(doc, ordered ? 'ol' : 'ul', 'chat-list');
+    if (ordered && parseInt(first[2], 10) !== 1) list.start = parseInt(first[2], 10);
     let j = i;
     while (j < lines.length) {
       const m = ITEM.exec(lines[j]);

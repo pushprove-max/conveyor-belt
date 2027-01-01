@@ -319,7 +319,7 @@ valid_transcript_path() {
 }
 
 normalize_prompt_json() {
-  local raw=$1 rev=$2 out='' qhash=''
+  local raw=$1 rev=$2 out='' qhash='' full=''
   [ -n "$raw" ] || return 1
   out=$(jq -ce --argjson rev "$rev" "${sanitize_note_jq}"'
     def auto_prefix:
@@ -342,11 +342,18 @@ normalize_prompt_json() {
       else empty end;
     def clean_choices($keep_nl):
       if type == "array" then [(.[:12] | to_entries[]) | (.value | clean_choice(.key + 1; $keep_nl))] else [] end;
+    # The same limit and ending as dashboard_server_term_prompt.py and terminal-chat-prompt.js.
+    def more: "…\nThe rest is in Term.";
+    def cut_chars($max):
+      if length <= $max then . else rtrimstr(more) | .[:$max - (more | length)] | sub("[ \n]+$"; "") + more end;
+    def cut_bytes($max):
+      if utf8bytelength <= $max then . else rtrimstr(more) | cap_bytes($max - (more | utf8bytelength)) + more end;
+    def clean_body: clean_multiline(infinite) | cut_chars(8000);
     def clean_question:
       if type != "object" then empty
       else {
         header: ((.header // "") | clean_text(120)),
-        body: ((.body // "") | clean_multiline(800)),
+        body: ((.body // "") | clean_body),
         choices: ((.choices // []) | clean_choices(true)),
         multiSelect: (.multiSelect == true),
         allowOther: (.allowOther == true)
@@ -360,6 +367,7 @@ normalize_prompt_json() {
     (if (.questions | type) == "array" and (.questions | length) >= 2 and (.questions | length) <= 4
      then [.questions[] | clean_question]
      else null end) as $norm_qs |
+    ((.body // "") | if $keep_nl then clean_multiline(infinite) else clean_text(800) end) as $full |
     {
       id: $pid,
       rev: $rev,
@@ -367,29 +375,52 @@ normalize_prompt_json() {
       cli: .cli,
       title: (if ((.title // "") | clean_text(120)) != "" then (.title | clean_text(120)) else $dtitle end),
       command: ((.command // "") | clean_text(500)),
-      body: ((.body // "") | if $keep_nl then clean_multiline(800) else clean_text(800) end),
+      body: ($full | if $keep_nl then cut_chars(8000) else . end),
       choices: ((.choices // []) | clean_choices($keep_nl)),
       multiSelect: (.multiSelect == true),
       allowOther: (.allowOther == true)
     } |
-    (if $norm_qs != null and ($norm_qs | length) >= 2 then . + {questions: $norm_qs} else . end) |
+    # bodySha: the place of the SHA-256 of a question whose text is cut. Only this hook can say what the whole text was.
+    (if $norm_qs != null and ($norm_qs | length) >= 2 then . + {questions: $norm_qs}
+     elif $keep_nl then . + {bodySha: ("0" * 64)} else . end) |
     def has_multi: (.questions | type) == "array" and (.questions | length) >= 2;
-    def fits: ((if has_multi then .id = ((.id[:119]) + ":00000000") else . end) | tojson | utf8bytelength) <= 16384;
-    if fits then .
+    def size: (if has_multi then .id = ((.id[:119]) + ":00000000") else . end) | tojson | utf8bytelength;
+    # tmux refuses a whole command over about 16,000 bytes ("command too long"), and write_state sends its other options in
+    # the same one. So each step below leaves it room: a prompt at the server limit of 16,384 would be lost whole.
+    def has_room: size <= 14000;
+    def cut_bodies($max):
+      .body |= cut_bytes($max) | if has_multi then .questions |= map(.body |= cut_bytes($max)) else . end;
+    # The longest bodies give way first: the highest limit, to 64 bytes, that leaves room, and never below 800.
+    def body_limit($lo; $hi):
+      if $hi - $lo <= 64 then $lo
+      else ((($lo + $hi) / 2) | floor) as $mid |
+        if (cut_bodies($mid) | has_room) then body_limit($mid; $hi) else body_limit($lo; $mid) end
+      end;
+    # With several questions, .body is a copy of the first one and the card does not show it, so it gives way before them.
+    (if has_multi and (has_room | not) then .body |= cut_bytes(800) else . end) |
+    (if has_room then . else cut_bodies(body_limit(800; 16384)) end) |
+    def cut_200: if $keep_nl then cut_chars(200) else .[:200] end;
+    (if has_room then .
     else
       .choices |= map(.description = "") |
       (if has_multi then .questions |= map(.choices |= map(.description = "")) else . end) |
-      if fits then .
+      if has_room then .
       else
-        .body |= (if length > 200 then .[:200] else . end) |
+        .body |= cut_200 |
         .command |= (if length > 200 then .[:200] else . end) |
-        (if has_multi then .questions |= map(.body |= (if length > 200 then .[:200] else . end)) else . end) |
-        if fits then .
+        (if has_multi then .questions |= map(.body |= cut_200) else . end) |
+        if has_room then .
         else del(.questions) | .choices = [] end
       end
-    end
+    end) |
+    if has("bodySha") | not then . elif .body == $full then del(.bodySha) else ., $full end
   ' <<<"$raw" 2>/dev/null) || return 1
-  if jq -e '(.questions | type) == "array" and (.questions | length) >= 2' <<<"$out" >/dev/null 2>&1; then
+  if [[ $out == *$'\n'* ]]; then # the whole text of a cut question is on a second line
+    full=${out#*$'\n'}
+    load_portable || return 1
+    qhash=$(jq -j . <<<"$full" | p_sha256) || return 1
+    out=$(jq -ce --arg h "$qhash" '.bodySha = $h' <<<"${out%%$'\n'*}" 2>/dev/null) || return 1
+  elif jq -e '(.questions | type) == "array" and (.questions | length) >= 2' <<<"$out" >/dev/null 2>&1; then
     load_portable || return 1
     qhash=$(jq -c '.questions' <<<"$out" | p_sha256) || return 1
     qhash=${qhash:0:8}

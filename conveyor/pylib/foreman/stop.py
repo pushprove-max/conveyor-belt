@@ -21,7 +21,9 @@ reply: the turn's last reply (every text block after its last tool call or user 
   the owner, so the wake check reads the reply without it. In the plugin's own repository
   (common.plugin_home) the Foreman files it there itself, so a line that does not hold "filed as #<n>" (any words may
   follow the number) is refused too, at every stop of the turn (not only once, as the checks above are). So is a turn
-  that leaves a card of this Foreman's projects not yet reported (unreported.py).
+  that leaves a card of this Foreman's projects not yet reported (unreported.py), and a reply to a wake that confirms a
+  push with no "Push went through" line, or with one that says more than the wake shows (push_proofs()), or
+  with a sentence beside it that says the cleared check passes (pass_claim()).
 Each refused stop is noted in $FD/refused-stops (common.refused_put), which waiter.sh reads."""
 import os
 import re
@@ -51,8 +53,9 @@ class Hook:
         """jq -r '.<key> // <default> [| strings]' of the input: each value's line, joined."""
         return field_of(self.vals, key, default, strings)
 
-    def block(self, reason):
-        """Refuses the stop, noted by its stop_key, so the waiter relays again a wake it relayed at it."""
+    def block(self, reason, check="duty"):
+        """Refuses the stop, noted by its stop_key, so the waiter relays again a wake it relayed at it. check_reply() also
+        takes the terminal's history, whose block() counts its corrections by check; this one has no use for it."""
         common.refused_put(common.stop_key(self.field("transcript_path", strings=True)))
         print(enc({"decision": "block", "reason": reason}))
         sys.exit(0)
@@ -242,11 +245,13 @@ PUSHL = re.compile(r"^[\s*_>-]*(?:push blocked: (?:[^;.!?]|\.\S)+; cleared by (?
 SLOWL = re.compile(r"^[\s*_>-]*slow push: (?:(?:[^;.!?]|\.\S)+; ){2}(?:[^;.!?]|\.\S)+[.\s*_]*$", re.IGNORECASE)
 # The wakes that procedure is for, by their kinds on the wake's first line (LATE, watch_conveyor.py).
 SLOW_WAKE = re.compile(r"Conveyor:[^\n]*?(?:: |; )(?:slow push|landed work waits)(?= ?[:;|\n]|$)")
-PUSHOK = re.compile(r"^[\s*_>-]*push went through(?:: (?:[^;.!?]|\.\S)+)?[.\s*_]*$", re.IGNORECASE)
-PUSHOK_WAKE = re.compile(
-    r"(?m)(?:Conveyor:[^\n]*?(?:: |; )push went through(?=[;|\n]|$)"
-    r"|^[^\n]+: (?:the push went through:|push went on: failed tests:))"
-)
+PUSHCLEAR = re.compile(r"(?m)^[^\n]+: the push went through: the push block of (.+?) failed after ")
+PUSHFLAKY = re.compile(r"(?m)^[^\n]+: push went on: failed tests:")
+PUSHOK_WAKE = re.compile(r"Conveyor:[^\n]*?(?:: |; )push went through(?=[;|\n]|$)")
+PASSW = r"(?<![\w-])(?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?)(?![\w-])"
+# Words that say a check did not pass, or must pass yet ("does not pass", "fix it so that it passes"): no claim.
+NOPASS = re.compile(r"(?:\b(?:not|never|cannot|whether|if|unless|until|before|once|so that|to|must|should|make)|n['’]t)\s+"
+                    r"(?:[\w`-]+\s+){0,3}?" + PASSW, re.IGNORECASE)
 WAKEHIT = re.compile(r"still (?:running|working|in progress)|not done yet|\b[0-9]+ ?(?:of|/) ?[0-9]+\b[^.]*"
                      r"\b(?:done|passed|landed|tests?)\b|nothing (?:needs|for) you|no action (?:needed|required)",
                      re.IGNORECASE)
@@ -265,6 +270,37 @@ def rest_of(reply, opening):
         if sum(1 for x in lines if form.search(x)) == 1:
             lines, words = [x for x in lines if not form.search(x)], 0
     return "\n".join(lines).rstrip("\n"), words
+
+
+def push_proofs(wake):
+    """The "Push went through" lines that a wake shows to be true, the flaky one first; [] when it confirms no push. The
+    one reader of this for the reply that the terminal writes (procedures.outcome()) and for the Stop check. No line says
+    that the check passes: Push anyway clears a block without a check."""
+    lines = ["Push went through: the failed tests passed alone."] if PUSHFLAKY.search(wake) else []
+    lines += [f"Push went through: the push block of {check} is cleared." for check in PUSHCLEAR.findall(wake)]
+    return lines or (["Push went through."] if PUSHOK_WAKE.search(wake) else [])
+
+
+def push_confirmed(reply, proofs):
+    """Whether the reply has a "Push went through" line, and each such line is one of proofs or has no more words."""
+    def plain(line):
+        return line.replace("`", "").strip(" \t\r*_>-.").lower()
+
+    said = [x for x in map(plain, reply.split("\n")) if x.startswith("push went through")]
+    return bool(said) and {*said} <= {"push went through", *map(plain, proofs)}
+
+
+def pass_claim(rest, wake):
+    """The first sentence beside the push line that says a check passes whose push block the wake only clears: it names
+    that check, or "the check" with no card's number; "" for none. A flaky wake shows that failed tests "passed alone"."""
+    names = [re.compile(rf"(?<![\w-]){re.escape(c)}(?![\w-])", re.IGNORECASE) for c in PUSHCLEAR.findall(wake)]
+    if PUSHFLAKY.search(wake):
+        rest = re.sub("passed alone", "", rest, flags=re.IGNORECASE)
+    for said in re.split(r"[.!?]+(?=\s|$)|\n", rest) if names else []:
+        named = any(n.search(said) for n in names) or re.search(r"(?i)\bchecks?\b", said) and not re.search(r"#[0-9]", said)
+        if named and re.search(PASSW, NOPASS.sub("", said), re.IGNORECASE):
+            return said.strip()
+    return ""
 
 
 def wake_hit(rest):
@@ -321,14 +357,19 @@ def check_reply(hook, turn, w):
     left = unreported(turn, w)
     if left:
         hook.block(left)
+    is_wake = bool(w and w in turn["opening"] and not turn["owner"])
+    proofs = push_proofs(turn["opening"]) if is_wake else []
+    # At every stop too: a reply after any refusal of the turn can still say that a check passes which did not run.
+    if proofs and not push_confirmed(turn["reply"], proofs):
+        hook.block("This wake confirms that the push went through, so do not leave it unconfirmed or reply Idle. Include "
+                   "one line: " + " or ".join(f'"{x}"' for x in proofs) + " Do not say that the check passes: Push anyway "
+                   "clears the block and does not run the check.", "reply")
+    if proofs and (claim := pass_claim(rest, turn["opening"])):
+        hook.block(f"Leave out \"{claim}\": this wake shows only that the push block is cleared. Do not say that the check "
+                   "passes: Push anyway clears the block and does not run the check.", "reply")
     if turn["uuid"] is not None and common._read(common.FD + "/reply-mark") == turn["uuid"]:
         notes.clear_turn()
         return 0
-    is_wake = bool(w and w in turn["opening"] and not turn["owner"])
-    if is_wake and PUSHOK_WAKE.search(turn["opening"]) and not any(PUSHOK.search(x) for x in turn["reply"].split("\n")):
-        refuse(hook, turn["uuid"], "This wake confirms that the push went through, so do not leave it unconfirmed or "
-               "reply Idle. Include one line \"Push went through: <check> passes.\" (or \"Push went through: the "
-               "failed tests passed alone.\" for a flaky push).")
     hit = wake_hit(rest) if is_wake and len(rest.split()) > pushw else ""
     if hit:
         form = f"{FORM[:-1]}, filed as #<n>' (this is the plugin's own repository: file it here first)" \

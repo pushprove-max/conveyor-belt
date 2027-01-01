@@ -5,7 +5,7 @@ import re
 import sys
 from datetime import date
 
-from . import common, common_claim, context, files, note, picker, step
+from . import common, common_claim, context, files, note, picker, step, stop
 
 PICKERS = ("pack-commit", "release-run", "land-branch")
 WRITES = (*PICKERS, "resume", "push-now", "push-stop", "push-anyway")
@@ -189,11 +189,8 @@ def outcome(history):
     lines = push_lines(history)
     if not lines:
         return None
-    if re.search(r"(?m)^[\w.-]+: push went on: failed tests:", history.active[0]["data"]["text"]):
-        return "Push went through: the failed tests passed alone."
-    for line in lines.values():
-        if match := re.match(r"the push went through: the push block of (.+?) failed after ", line):
-            return f"Push went through: {match[1]} passes."
+    if proofs := stop.push_proofs(history.active[0]["data"]["text"]):
+        return proofs[0]
     for repo, card in history.push_fixes.items():
         if card and (match := re.match(r"push blocked: (.+? failed after [^;]+);", lines[repo])):
             return f"Push blocked: {match[1]}; cleared by {card}."

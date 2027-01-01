@@ -590,9 +590,10 @@ defaultmodel() { # <CLI list key> <default name>
 # The models: each ID the card steps of the last 30 days ran (modelsran()), and each the Foreman or a lane ran (outsideran()).
 # A model only chosen for a seat or offered by a CLI is none of them: it shows "No price" in Model prices, and asks
 # nothing of the owner. Which have no price is dashboard_limit.py's (unpriced: the built-in table with the prices in
-# force over it, pricesget(); an OpenCode model keeps the cost OpenCode reports, so it is never one). `serve` looks
-# once a minute (run()), and asks that only when the models or those prices changed since the last look that did
-# all it had to (noprice.json's key). One look at a time (a lock of its own). CONVEYOR_NOPRICE_CMD, when set, runs in place of
+# force over it, pricesget(); an OpenCode model keeps the cost OpenCode reports, so it is never one, nor is
+# codex-auto-review, the name Codex gives its own approval checks). `serve` looks once a minute
+# (run()), and asks that only when the models or those prices changed since the last look that did all it had to
+# (noprice.json's key). One look at a time (a lock of its own). CONVEYOR_NOPRICE_CMD, when set, runs in place of
 # dashboard_limit.py unpriced, as bash -c; one that fails changes nothing.
 # First, each issue an older Conveyor filed for a missing price ($NOPRICE's filed: [{model, issue, at}]) is closed, with
 # a comment that the price shows on the Board now, and taken off filed, so a later look closes nothing; one GitHub

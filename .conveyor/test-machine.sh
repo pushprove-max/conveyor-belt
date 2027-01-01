@@ -32,9 +32,16 @@ SUDO=sudo
 ver() { "$@" 2> /dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n 1 || :; }
 apt() { $SUDO env DEBIAN_FRONTEND=noninteractive apt-get "$@"; }
 
-apt update -qq
-apt install -y -qq curl ca-certificates xz-utils software-properties-common \
-  coreutils findutils grep sed gawk diffutils gzip file sqlite3 tzdata gh
+# Only the packages that are not there: apt-get install also upgrades one that is.
+packages=()
+for p in curl ca-certificates xz-utils software-properties-common \
+  coreutils findutils grep sed gawk diffutils gzip file sqlite3 tzdata gh; do
+  [ "$(dpkg-query -W -f '${db:Status-Status}' "$p" 2> /dev/null)" = installed ] || packages+=("$p")
+done
+if [ ${#packages[@]} != 0 ]; then
+  apt update -qq
+  apt install -y -qq "${packages[@]}"
+fi
 
 # node 24 and npm, from NodeSource.
 case $(ver node --version) in
@@ -57,7 +64,9 @@ if [ ! -x "$V/bin/pip" ]; then
 fi
 # ruff 0.17.6, in the environment: the link below points there, so a ruff 0.17.6 elsewhere on the PATH does not do.
 [ "$(ver "$V/bin/ruff" --version)" = 0.17.6 ] || "$V/bin/pip" install -q ruff==0.17.6
-for t in python3 pip ruff; do $SUDO ln -sf "$V/bin/$t" "/usr/local/bin/$t"; done
+for t in python3 pip ruff; do
+  [ "$(readlink "/usr/local/bin/$t")" = "$V/bin/$t" ] || $SUDO ln -sf "$V/bin/$t" "/usr/local/bin/$t"
+done
 
 # The tool shellcheck at 0.11.0, from its GitHub release (the one in the distribution is older).
 if [ "$(ver shellcheck --version)" != 0.11.0 ]; then
@@ -83,6 +92,27 @@ fi
 git config --global user.name > /dev/null || git config --global user.name 'Conveyor Test'
 git config --global user.email > /dev/null || git config --global user.email 'conveyor-test@example.com'
 
-# The npm dependencies from the lock file, when the script runs in a checkout of the project (the box's run of it is
-# before the checkout is made: there the pack's worktree.setup installs them in each checkout).
-if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; fi
+# The Board's virtualenv, which the Python Board tests use: made in a checkout of the project by the code of
+# `conveyor.sh setup` (boardvenv_sync(), conveyor/lib/installboard.sh) from .claude/scripts/requirements.txt, the one
+# list of its packages. It installs nothing when the virtualenv fits the list. Its exit is that of its last line: no
+# `set -e`, which the engine's files are not written for.
+venv='export CONVEYOR_MAIN=$PWD
+HERE=$PWD/conveyor
+. "$HERE/lib/portable.sh" && . "$HERE/lib/paths.sh" && . "$HERE/lib/installboard.sh" && boardvenv_sync "$BOARD_REQ"'
+if [ -f package-lock.json ]; then
+  bash -c "$venv"
+  # The npm dependencies from the lock file, when node_modules does not hold them.
+  bash .conveyor/deps-fresh.sh || npm ci --no-audit --no-fund
+else
+  # A box, before the checkout is there. Conveyor makes the checkout in the folder wt here (hostcheckout(),
+  # conveyor/lib/suitehost.sh), so a Git hook of that checkout alone makes the virtualenv as the commit is checked out.
+  # A hook that fails makes `git checkout` fail, and Conveyor then starts no test. The pack's worktree.setup makes the
+  # npm dependencies. Not the virtualenv: Conveyor reads that command from the build machine's own pack, which can be
+  # older than the commit under test.
+  box=$(pwd -P)
+  mkdir -p "$box/board-hook"
+  printf '#!/usr/bin/env bash\n%s\n' "$venv" > "$box/board-hook/post-checkout"
+  chmod +x "$box/board-hook/post-checkout"
+  git config --file "$box/board-hook/gitconfig" core.hooksPath "$box/board-hook"
+  git config --global "includeIf.gitdir:$box/wt/.git.path" "$box/board-hook/gitconfig"
+fi

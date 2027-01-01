@@ -39,6 +39,7 @@ from dashboard_server_term_prompt import (
     needs_prompt_screen,
     parse_prompt_meta,
     plan_prompt_steps,
+    prompt_asks,
     resolve_active_prompt,
 )
 from dashboard_term_state import (
@@ -46,7 +47,6 @@ from dashboard_term_state import (
     _UNSAFE_TEXT_RE,
     TERM_CLI_BINARY,
     TERM_PANE_PS_ARGV,
-    _sanitize_agent_text,
     _tmux_escape_arg,
     pane_has_foreground_cli,
 )
@@ -810,9 +810,9 @@ done'''
         yield host if target else None, _ssh.host_argv(target, script), None
 
 
-def _another_asked(projects, decision_id, body):
-    """Whether another blocked card of the projects has ever asked that question. An ended or reworded question counts:
-    its old picker can still be open. ValueError when a ledger cannot be read or its host does not answer."""
+def _another_asked(projects, decision_id, active):
+    """Whether another blocked card of the projects has ever asked that picker's question. An ended or reworded
+    question counts: its old picker can still be open. ValueError when a ledger cannot be read or its host does not answer."""
     import dashboard_server_control as _control
     for host, argv, env in _question_lists(projects):
         at = f' on {host}' if host else ''
@@ -826,7 +826,7 @@ def _another_asked(projects, decision_id, body):
             raise ValueError((run.stderr.strip().splitlines() or [f'decision.sh could not list the questions{at}'])[0])
         # Not splitlines(): a question can hold a line separator such as U+2028, which jq leaves as it is.
         if any(row['id'].startswith('blocked-') and row['id'] != decision_id
-               and _sanitize_agent_text(row['question'], max_bytes=800, keep_newlines=True) == body
+               and prompt_asks(active, row['question'])
                for line in run.stdout.split('\n') if line for row in json.loads(line)):
             return True
     return False
@@ -839,7 +839,7 @@ def _asks_decision(active, decision_id, projects):
     if active['id'].startswith('pick:'):
         return active['id'] == f'pick:{decision_id}'
     named = {f'blocked-{card}' for card in _base.BELTCARD.findall(active['body'])}
-    return decision_id in named and not _another_asked(projects, decision_id, active['body'])
+    return decision_id in named and not _another_asked(projects, decision_id, active)
 
 
 def term_chat_answer_question(actor, repo, decision_id, question, answer):
@@ -855,14 +855,14 @@ def term_chat_answer_question(actor, repo, decision_id, question, answer):
         return [], [str(e)]
     host_sessions, host_error = _term_host.term_host_status_sessions()
     done, errors = [], [host_error] if host_error else []
-    body = _sanitize_agent_text(question, max_bytes=800, keep_newlines=True)
     for session in _term.term_list_sessions() + host_sessions:
         if (session.get('repo') not in projects or session.get('dead') or session.get('agentState') != 'waiting'
                 or not session.get('chatSupported')):
             continue
         try:
             pane_id, active = _prompt_of(session['id'])
-            if active is None or active['kind'] == 'permission' or 'questions' in active or active['body'] != body:
+            if (active is None or active['kind'] == 'permission' or 'questions' in active
+                    or not prompt_asks(active, question)):
                 continue
             if not _asks_decision(active, decision_id, projects):
                 continue

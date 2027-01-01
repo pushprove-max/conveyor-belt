@@ -1312,7 +1312,10 @@ without a fix card), the wake says it replaced the earlier block as a new block.
 example, another fix card or fix state, or no fix card after one with a fix card), it gets an ordinary blocked-push wake
 that does not say it replaced the earlier block. While the fix card of a blocked push is on the belt, one wake names the card and its step, and
 says that nothing is asked of you. When the push goes through after such a wake, one more wake comes, and the reply says
-`Push went through: <what>.` If none of these is owed, the reply is the one word Idle. When you type a message or
+`Push went through: <what>.`, for example `Push went through: the push block of typecheck-web is cleared.` That line
+does not say that the check passes, because Push anyway also clears the block and does not run the check.
+If the reply leaves the line out or says that the check passes, the Foreman must write it again until it is right.
+If none of these is owed, the reply is the one word Idle. When you type a message or
 answer a picker in that turn, the reply answers you, and these limits do not apply to it. But while a wake names a
 blocked card as `not yet reported`, or names it in its own first wake (`<project>: <card> is blocked since <time>:
 <why>`), the Foreman cannot end its turn until it takes a step on that card: it logs an act

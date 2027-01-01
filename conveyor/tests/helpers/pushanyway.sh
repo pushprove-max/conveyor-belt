@@ -1,6 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of `conveyor.sh push-anyway` (pushanyway.test.sh, pushanywayaddr.test.sh). A file that uses one sources
-# this file after helpers/engine.sh, serve.sh, fulltest.sh, landas.sh and pushtests.sh.
+# Case helpers of `conveyor.sh push-anyway` (pushanyway.test.sh, pushanywayaddr.test.sh, pushanywayforeman.test.sh). A
+# file that uses one sources this file after helpers/engine.sh, serve.sh, fulltest.sh, landas.sh and pushtests.sh.
+
+# c2's push failed on its one test file, lib/cart.test.js (pushfix). Sets base, l1 and l2, and drops the note of its runs.
+pafailed() {
+  pushfix true
+  pahook 'exit 1'
+  pushnow 'push c2 2'
+  [ "$(st 'select(.step == "push") | "\(.result) \(.failedChecks)"')" = 'fail ["lib/cart.test.js"]' ] && [ "$(ftorigin)" = "$base" ] \
+    || fail "the push before it did not fail on its test file: $(paout)"
+  rm -f "$STUB/ran"
+}
 
 # Blocks until the push that a Push anyway started has ended: it holds this lock to its end.
 paended() { flock -w "${WAIT_CEILING:-120}" "$ST/pushed.anyway" true || fail "the push of push-anyway did not end: $(cat "$ST/pushanyway.log" 2>&1)"; }

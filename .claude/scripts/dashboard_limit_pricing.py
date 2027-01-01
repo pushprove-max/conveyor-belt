@@ -474,14 +474,20 @@ def known(m):
     return None
 
 
+# The name Codex gives its own approval checks. Codex does not say which model answers, so the owner can look up no
+# price: it has no row in PRICES, and the Board shows its tokens with "no price".
+CODEX_REVIEWER = "codex-auto-review"
+
+
 def unpriced(part):
     """Of the model IDs `models` names, those with no price row (known), after the part's `prices` (those in force) are
     put over the table: what Needs you counts (noprice(), lib/control.sh). An OpenCode model keeps the cost OpenCode
-    reports, so it is never one."""
+    reports, so it is never one; nor is CODEX_REVIEWER, whose price the owner is not asked for."""
     _reset_builtins()  # the snapshot asks it in the daemon, where another call can have left its prices
     use_prices(part.get("prices") if isinstance(part.get("prices"), dict) else {})
     ms = list(part.get("models")) if isinstance(part.get("models"), list) else []
-    return sorted({m for m in ms if isinstance(m, str) and m and not m.startswith("opencode:") and known(m) is None})
+    return sorted({m for m in ms if isinstance(m, str) and m and m != CODEX_REVIEWER and not m.startswith("opencode:")
+                   and known(m) is None})
 
 
 class _CardPricing:

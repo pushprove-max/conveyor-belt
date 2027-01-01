@@ -673,8 +673,9 @@ run_ts claude PreToolUse <<<'{"session_id":"p-multi","tool_use_id":"tu-m5","tool
 pm5=$(opt_get @conveyor_agent_prompt)
 jq -e '.id == "claude:tu-m5" and .choices == [] and (has("questions") | not) and .allowOther == false' <<<"$pm5" >/dev/null || fail "5-question prompt did not fall back to ambiguous: $pm5"
 
-# Bug caught (E1): fits must reserve the 9-byte ":<8-hex>" multi-question id suffix before checking 16384 bytes;
-# a 16380-byte pre-hash prompt must shrink to fit <= 16384 and pass normalize_prompt(), while 16375 bytes fits at 16384 intact.
+# Bugs caught: the size check must reserve the 9-byte ":<8-hex>" multi-question id suffix, and its limit must be 14000, not
+# 16384: tmux refuses the longer command (the stub does too), so the whole prompt was lost. 13991 bytes before the hash
+# stay as they are, at 14000; 13996 and 16375 bytes lose the descriptions and no question.
 make_sized_ask() {
   python3 -S - "$1" "$2" <<'PY'
 import json, sys
@@ -683,7 +684,7 @@ tuid = sys.argv[2]
 qs = [{
     "header": f"H{qi}",
     "question": '"' * 700,
-    "options": [{"label": '"' * 150, "description": ""} for _ in range(4)],
+    "options": [{"label": '"' * 100, "description": ""} for _ in range(4)],
     "multiSelect": False,
 } for qi in range(4)]
 def norm_len(qs):
@@ -720,34 +721,59 @@ PY
 reset_logs
 reset_opts
 run_ts claude SessionStart <<<'{"session_id":"p-size"}'
-make_sized_ask 16375 tu-s1 | run_ts claude PreToolUse
+make_sized_ask 13991 tu-s1 | run_ts claude PreToolUse
 ps1=$(opt_get @conveyor_agent_prompt)
-python3 -S - "$ps1" "${script%/*}/../.claude/scripts" <<'PY' || fail "16375-byte pre-hash prompt failed exact-16384 check"
+python3 -S - "$ps1" "${script%/*}/../.claude/scripts" <<'PY' || fail "13991-byte pre-hash prompt failed exact-14000 check"
 import sys
 sys.path.insert(0, sys.argv[2])
-from dashboard_server_term_prompt import normalize_prompt, TERM_CHAT_PROMPT_MAX_BYTES
+from dashboard_server_term_prompt import normalize_prompt
 raw = sys.argv[1]
 n = len(raw.encode("utf-8"))
-assert n == TERM_CHAT_PROMPT_MAX_BYTES, f"expected exact {TERM_CHAT_PROMPT_MAX_BYTES}, got {n}"
+assert n == 14000, f"expected exact 14000, got {n}"
 p = normalize_prompt(raw)
 assert p is not None and len(p["questions"]) == 4, p
-assert any(c["description"] for q in p["questions"][1:] for c in q["choices"]), "descriptions should stay at exact 16384"
+assert any(c["description"] for q in p["questions"][1:] for c in q["choices"]), "descriptions should stay at exact 14000"
 PY
-reset_opts
-run_ts claude SessionStart <<<'{"session_id":"p-size"}'
-make_sized_ask 16380 tu-s2 | run_ts claude PreToolUse
-ps2=$(opt_get @conveyor_agent_prompt)
-python3 -S - "$ps2" "${script%/*}/../.claude/scripts" <<'PY' || fail "16380-byte pre-hash prompt exceeded max or failed normalize_prompt"
+for size in 13996 16375; do
+  reset_opts
+  run_ts claude SessionStart <<<'{"session_id":"p-size"}'
+  make_sized_ask "$size" tu-s2 | run_ts claude PreToolUse
+  ps2=$(opt_get @conveyor_agent_prompt)
+  python3 -S - "$ps2" "${script%/*}/../.claude/scripts" <<'PY' || fail "$size-byte pre-hash prompt was lost, too large or failed normalize_prompt"
 import sys
 sys.path.insert(0, sys.argv[2])
-from dashboard_server_term_prompt import normalize_prompt, TERM_CHAT_PROMPT_MAX_BYTES
+from dashboard_server_term_prompt import normalize_prompt
 raw = sys.argv[1]
 n = len(raw.encode("utf-8"))
-assert n <= TERM_CHAT_PROMPT_MAX_BYTES, f"expected <= {TERM_CHAT_PROMPT_MAX_BYTES}, got {n}"
+assert 0 < n <= 14000, f"expected 1 to 14000, got {n}"
 p = normalize_prompt(raw)
 assert p is not None and len(p["questions"]) == 4, p
 assert p["id"].startswith("claude:tu-s2:") and len(p["id"]) == len("claude:tu-s2:") + 8, p["id"]
 assert all(not c["description"] for q in p["questions"] for c in q["choices"]), "descriptions should be stripped to fit"
+PY
+done
+# Bug caught (#4828): a long question was cut at 800 with no mark. Now only the longest bodies give way, before any
+# description, with a line that says so, and the prompt leaves tmux room for the other options of its command.
+reset_opts
+run_ts claude SessionStart <<<'{"session_id":"p-long"}'
+jq -nc '{session_id: "p-long", tool_use_id: "tu-l", tool_name: "AskUserQuestion", tool_input: {questions:
+  [("a" * 7000), ("b" * 8000), ("c" * 900)] | map({header: "H", question: ., options: [{label: "L", description: "why"}]})}}' |
+  run_ts claude PreToolUse
+pl=$(opt_get @conveyor_agent_prompt)
+jq -e '(tojson | utf8bytelength) <= 14000 and (.questions | length) == 3
+  and all(.questions[]; .choices[0].description == "why")
+  and all(.questions[0, 1]; (.body | length) > 5000 and (.body | endswith("…\nThe rest is in Term.")))
+  and .questions[2].body == "c" * 900' <<<"$pl" >/dev/null || fail "long questions were cut wrong: ${pl:0:300}"
+# Bug caught (#4828): the server took any text with the cut's ending for the start of a longer question. Only the hook's
+# hash of the whole text counts, and the server must get the same hash from that text, line breaks and "é" included.
+jq -nc '{session_id: "p-long", tool_use_id: "tu-h", tool_name: "AskUserQuestion", tool_input: {questions:
+  [{header: "H", question: ("Été?  \r\n" + "é " * 4500 + "end"), options: [{label: "L"}]}]}}' | run_ts claude PreToolUse
+python3 -S - "$(opt_get @conveyor_agent_prompt)" "${script%/*}/../.claude/scripts" <<'PY' || fail "the hash of a cut question is wrong"
+import sys
+sys.path.insert(0, sys.argv[2])
+from dashboard_server_term_prompt import normalize_prompt, prompt_asks
+p, text = normalize_prompt(sys.argv[1]), "Été?  \r\n" + "é " * 4500 + "end"
+assert p["body"].endswith("…\nThe rest is in Term.") and prompt_asks(p, text) and not prompt_asks(p, text + "s"), p
 PY
 
 # Bug caught (#4632): a CLI running as a child inside another CLI's pane (cross-CLI or same-CLI, with or

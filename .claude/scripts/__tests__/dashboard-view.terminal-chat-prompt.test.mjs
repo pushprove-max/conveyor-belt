@@ -3,7 +3,9 @@
 // control/bidi sanitization, desktop 1-9 shortcuts, semantic reply POSTs, 409 handling, and Answer in Terminal.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootTerminalPage, jsonResp } from './dashboard-view.terminal-helpers.mjs';
@@ -867,5 +869,93 @@ test('multi-question card steps with Back/Next, preserves answers, submits once,
     assert.equal(dock.hidden, true);
   } finally {
     page.close();
+  }
+});
+
+// What the page gets for a Claude question: the real hook writes it (on the tmux stub) and the real server reads it.
+function promptThroughHook(dir, toolUseId, question) {
+  const root = path.join(HERE, '..', '..', '..');
+  const sockDir = path.join(dir, 'conveyor-term');
+  const opts = path.join(dir, 'opts');
+  const run = (cmd, args, more) => {
+    const r = spawnSync(cmd, args, { encoding: 'utf8', ...more });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  if (!fs.existsSync(sockDir)) {
+    fs.mkdirSync(sockDir);
+    // Bound by a relative name: a long temporary path is over the limit of a socket address.
+    run('python3', ['-S', '-c', 'import socket; socket.socket(socket.AF_UNIX).bind("tmux.sock")'], { cwd: sockDir });
+  }
+  const env = {
+    PATH: process.env.PATH,
+    HOME: dir,
+    TMUX: `${path.join(sockDir, 'tmux.sock')},1,0`,
+    TMUX_PANE: '%1',
+    CONVEYOR_TERM_TMUX_BIN: path.join(root, 'hooks', 'term-state-tmux.helpers.sh'),
+    TERM_STATE_TEST_OPTS: opts,
+    TERM_STATE_TEST_LOG: path.join(dir, 'tmux.log'),
+  };
+  const options = ['One', 'Two', 'Three', 'Four'].map((label) => ({ label, description: `I stop ${label}` }));
+  const hook = (event, data) => run('bash', [path.join(root, 'hooks', 'term-state.sh'), 'claude', event], {
+    env,
+    input: JSON.stringify({ session_id: 's1', ...data }),
+  });
+  hook('SessionStart', {});
+  hook('PreToolUse', { tool_use_id: toolUseId, tool_name: 'AskUserQuestion', tool_input: { questions: [{ question, options }] } });
+  const read = 'import json, sys; from dashboard_server_term_prompt import normalize_prompt; '
+    + 'print(json.dumps(normalize_prompt(sys.stdin.read().strip())))';
+  return JSON.parse(run('python3', ['-c', read], {
+    env: { PATH: process.env.PATH, PYTHONPATH: path.join(root, '.claude', 'scripts'), PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1' },
+    input: fs.readFileSync(path.join(opts, '@conveyor_agent_prompt'), 'utf8'),
+  }));
+}
+
+// Bugs (#4828): a long question lost its end at 800 in the hook, the server and the page; a list that starts at 3 showed
+// 1 and 2; and a card that is drawn again must stay where the reader scrolled it, while a new question opens at its top.
+test('a long question from the real hook shows its whole text and list numbers, and keeps its scroll position', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cq-'));
+  let page;
+  try {
+    let prompt = promptThroughHook(dir, 'tu-1', `Which do I stop?\n\n3. Third\n4. Fourth\n\n${'word '.repeat(300)}lastword`);
+    const { router } = makeRouter({ sessions: [sessionRow({ id: 'ct-l' })], getPrompt: () => prompt });
+    page = await bootTerminalPage({
+      width: 390,
+      fetchHandler: router,
+      setup: (w) => {
+        loadStatusAndLinks(w);
+        w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+      },
+    });
+    await openChat(page, 'ct-l');
+    const dock = page.doc.querySelector('.chat-prompt-dock');
+    const body = () => dock.querySelector('.chat-prompt-body').textContent;
+    const view = async (mode) => {
+      page.doc.querySelector(`#mobile-view-toggle button[data-view-mode="${mode}"]`).click();
+      await settle();
+      await settle();
+    };
+    assert.ok(body().endsWith('lastword'), body().slice(-60));
+    assert.equal(dock.querySelector('.chat-prompt-body ol').start, 3);
+    assert.equal(dock.querySelectorAll('.chat-prompt-opt').length, 4);
+
+    dock.scrollTop = 120;
+    dock.dispatchEvent(new page.w.Event('scroll'));
+    await view('terminal');
+    dock.scrollTop = 0; // A browser does this to an emptied card; jsdom has no layout.
+    await view('chat');
+    assert.equal(dock.scrollTop, 120, 'the same question stays where it was');
+
+    prompt = promptThroughHook(dir, 'tu-2', `New question\n\n\`\`\`sh\n${'word '.repeat(1800)}\n\`\`\``);
+    await view('terminal');
+    await view('chat');
+    assert.ok(body().startsWith('New question'), body().slice(0, 60));
+    assert.ok(body().endsWith('…\nThe rest is in Term.'), body().slice(-60));
+    // Bug: the cut takes the closing fence, so the code block, and Copy code with it, took in the line on the cut.
+    assert.doesNotMatch(dock.querySelector('.chat-prompt-body pre').textContent, /…|The rest/);
+    assert.equal(dock.scrollTop, 0, 'a new question opens at its top');
+  } finally {
+    if (page) page.close();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

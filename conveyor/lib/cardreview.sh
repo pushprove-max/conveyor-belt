@@ -20,10 +20,9 @@ reviewroom() {
 # A block keeps the rounds even when the new review reads only the fix.
 savedeferred() {
   if [ -n "${earlier:-}" ]; then
-    mkdir -p "$wt.rounds" && printf '%s\n' "$earlier" > "$wt.rounds/deferred.new" &&
-      mv -f "$wt.rounds/deferred.new" "$wt.rounds/deferred"
+    mkdir -p "$wt.rounds" && roundput "$wt" deferred printf '%s\n' "$earlier"
   elif [ -e "$wt.rounds/deferred" ]; then
-    rm -f "$wt.rounds/deferred"
+    roundin "$wt" rm -f ./deferred
   fi
 }
 
