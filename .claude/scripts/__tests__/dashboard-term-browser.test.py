@@ -830,10 +830,11 @@ class ActionsCLIScreencastTest(unittest.TestCase):
             with self.assertRaises(OSError):
                 cb_slots.open_private_log(target_dir / 'browserd.log')
             spawned = []
-            self.assertIsNone(tb._ensure_local_daemon(str(link_dir / 'browserd.sock'), daemon_script=__file__,
-                                                      popen=lambda *a, **k: spawned.append(a)))
-            self.assertIsNone(tb._ensure_local_daemon(str(target_dir / 'browserd.sock'), daemon_script=__file__,
-                                                      popen=lambda *a, **k: spawned.append(a)))
+            for folder in (link_dir, target_dir):
+                sock, err = tb._ensure_local_daemon_detail(
+                    str(folder / 'browserd.sock'), daemon_script=__file__, popen=lambda *a, **k: spawned.append(a))
+                self.assertIsNone(sock)
+                self.assertTrue(err.startswith(tb._cb_relay.SERVICE_ERROR), err)
             self.assertEqual(spawned, [])
             self.assertEqual(victim.read_text(encoding='utf-8'), 'orig')
 
@@ -894,12 +895,14 @@ class ActionsCLIScreencastTest(unittest.TestCase):
                     mock.patch.object(tb._cb_relay, '_health', side_effect=[None, h.daemon.digest]), \
                     mock.patch.object(tb, '_find_python39', return_value=sys.executable), \
                     mock.patch.object(tb.sys, 'platform', 'linux'):
-                got = tb._ensure_local_daemon(sock, popen=fake_popen, scope_check=lambda: True)
-            self.assertEqual(got, sock)
+                got = tb._ensure_local_daemon_detail(sock, popen=fake_popen, scope_check=lambda: True)
+            self.assertEqual(got, (sock, ''))
             self.assertTrue(captured['kw'].get('start_new_session'))
             self.assertEqual(captured['cmd'][:4], ['systemd-run', '--user', '--scope', '--quiet'])
             captured.clear()
-            self.assertIsNone(tb._ensure_local_daemon('/tmp/' + 'x' * 110 + '/browserd.sock', popen=fake_popen))
+            got, err = tb._ensure_local_daemon_detail('/tmp/' + 'x' * 110 + '/browserd.sock', popen=fake_popen)
+            self.assertIsNone(got)
+            self.assertIn('socket path exceeds', err)
             self.assertEqual(captured, {})
 
     def test_term_run_browser_lifecycle_direct_child_and_cleanup(self):

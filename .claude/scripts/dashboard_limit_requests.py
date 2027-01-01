@@ -793,11 +793,6 @@ def model_calls(rows):
     return [x for r in rows for x in [r] + r[7:]]
 
 
-def ledger_cost(states, path, midnight, now, previous=None):
-    import dashboard_limit_outside as _outside
-    return _outside.ledger_cost(states, path, midnight, now, previous)
-
-
 def cache_day(rows, now):
     """The last 24 h's requests (advisor calls too) whose input, cache write and cache read counts are all known."""
     return [r for r in model_calls(rows) if r[0] >= now - 86400 and None not in (r[2], r[3], r[4], r[5])]

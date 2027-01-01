@@ -287,7 +287,7 @@ class RequestCacheAndRows(unittest.TestCase):
 
     def test_foreman_streams_survive_scratch_cleanup_without_recounting_agy_resumes(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(sys, "path", sys.path.copy()):
-            holders = limit._usage.project_states({}, tmp)
+            holders = set(limit.foreman_holder_map({}, tmp))
             from pylib.foreman import common, step
             folder = Path(next(iter(holders)), "foreman")
             folder.mkdir(parents=True)
@@ -315,7 +315,7 @@ class RequestCacheAndRows(unittest.TestCase):
             step = {"tokens": {"codex": 1100}, "stats": {"approvals": {"parts": [part]}}}
             entry = {"time": limit.iso(MIDWEEK_NOW), "step": step, "usd": 0.1}
             Path(tmp, "spend.jsonl").write_text(json.dumps(entry) + "\n")
-            row = limit._requests.ledger_cost([tmp], "spend.jsonl", MIDWEEK_NOW, MIDWEEK_NOW)
+            row = limit.ledger_cost([tmp], "spend.jsonl", MIDWEEK_NOW, MIDWEEK_NOW)
             self.assertEqual((row["tokens"], row["usd"]), (2114, 0.1))
 
     def test_codex_sort_judge_uses_recorded_tokens_without_a_one_hour_write_field(self):
@@ -325,7 +325,7 @@ class RequestCacheAndRows(unittest.TestCase):
                     "usage": {"input": 10, "write": 2, "read": 500, "output": 7}}
             entry = {"time": limit.iso(MIDWEEK_NOW), "step": step, "usd": 0.1}
             Path(tmp, "heals-spend.jsonl").write_text(json.dumps(entry) + "\n")
-            row = limit._requests.ledger_cost([tmp], "heals-spend.jsonl", MIDWEEK_NOW, MIDWEEK_NOW)
+            row = limit.ledger_cost([tmp], "heals-spend.jsonl", MIDWEEK_NOW, MIDWEEK_NOW)
             self.assertEqual((row["tokens"], row["usd"]), (19, 0.1))
 
     def test_build_host_cost_includes_test_actions_ledger(self):

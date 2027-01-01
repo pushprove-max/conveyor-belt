@@ -439,10 +439,6 @@ def foreman_holder_map(host, checkout, *, grouped=True):
     return holders
 
 
-def project_states(host, checkout, *, grouped=True):
-    return set(foreman_holder_map(host, checkout, grouped=grouped))
-
-
 def foreman_session_repos(host, checkout, *, history=False):
     """Map each Foreman session ID on this machine to its owning (first-named) repo."""
     sids = {}

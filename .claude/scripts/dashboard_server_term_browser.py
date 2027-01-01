@@ -73,13 +73,6 @@ def _ensure_local_daemon_detail(sock_path=None, *, daemon_script=None, popen=sub
     return sock, ''
 
 
-def _ensure_local_daemon(sock_path=None, *, daemon_script=None, popen=subprocess.Popen, scope_check=None):
-    sock, _ = _ensure_local_daemon_detail(
-        sock_path, daemon_script=daemon_script, popen=popen, scope_check=scope_check,
-    )
-    return sock
-
-
 def reserve_local_browser_detail(session_id, repo, tmux_socket='', *, sock_path=None):
     """Reserve a fixed loopback browser endpoint on this host; returns (status_dict, '') or (None, reason)."""
     sock, err = _ensure_local_daemon_detail(sock_path)

@@ -850,12 +850,6 @@ def _term_parse_ws_query(query):
     return (val[0], val[1], False) if kind == 'resize' else None
 
 
-def _term_parse_ws_size(query):
-    """Strict allowlist parser for optional GET /ws/term/<id>?cols=<1..500>&rows=<1..200>."""
-    parsed = _term_parse_ws_query(query)
-    return (parsed[0], parsed[1]) if parsed is not None and not parsed[2] else None
-
-
 def _term_ws_validate_upgrade(handler, path, user, store):
     """Validate path, upgrade headers, optional size/passive query, grant, subprotocol, and reserve the ticket.
     Returns (session_id, ticket, ticket_rec, ctx, (cols, rows, passive), hold) or None after sending an error reply."""

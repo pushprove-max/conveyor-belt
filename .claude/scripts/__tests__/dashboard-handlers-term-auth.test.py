@@ -449,7 +449,8 @@ class TerminalUnlockAndGrants(unittest.TestCase):
             self.assertIsNotNone(g, f'grant should stay valid at +{offset}s')
 
         # Explicit revoke clears grant and returns a max-age=0 clearing cookie.
-        clear_cookie = ds.term_revoke_grant(term_jar.header())
+        clear_cookie, revoked = ds._term_revoke_grant_info(term_jar.header())
+        self.assertEqual(revoked, res['grant'])
         self.assertIn('pp_term=;', clear_cookie)
         self.assertIn('max-age=0', clear_cookie)
         self.assertIsNone(ds.term_check_grant(term_jar.header(), host=REMOTE_HOST, origin=REMOTE_ORIGIN,
@@ -685,7 +686,9 @@ class TerminalUnlockAndGrants(unittest.TestCase):
 
         t_after = t_dev2 + 5
         # Trusted-device session with (pp_session, pp_device, pp_term) stays unlocked and can issue/consume WS tickets.
-        with mock.patch.object(ds.time, 'time', return_value=t_after):
+        with mock.patch.object(ds.time, 'time', return_value=t_after), \
+                mock.patch.object(ds, 'term_list_sessions', return_value=[]), \
+                mock.patch.object(ds._term_host, 'term_host_status_sessions', return_value=([], None)):
             r_get = dh.get('/api/terms', term_jar, headers=[('Host', REMOTE_HOST)])
             self.assertEqual((r_get.status, r_get.json()['unlocked']), (200, True))
             tk = ds.term_issue_ticket(term_jar.header(), 'term-1', peer_ip='127.0.0.1', host=REMOTE_HOST,
