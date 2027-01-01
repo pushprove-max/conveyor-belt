@@ -176,6 +176,7 @@ t_rerunrebuilt() {
 # selects: t_rerunrebuilt; told of nothing on the main it was tested on: t_rerunsame, as tests() decides it.)
 t_rerunretry() {
   rk_use '1 fail flaky' '2 fail flaky' '3 fail flaky' '4 fail flaky'
+  G=$STUB sandboxstubs
   echo 'grep -qx two a.txt || echo two >> a.txt' > "$STUB/build"
   # Each run's record of the commit that passed each kept file (testlist.sh keptadd()), as the run starts.
   echo 'cp "${RR%.rerun}.keptat" "$STUB/keptat.$n" 2>/dev/null || :' > "$STUB/pre"

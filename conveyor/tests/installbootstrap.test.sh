@@ -349,6 +349,7 @@ _ib_check_formula_ruby() {
     require "shellwords"
     require "tmpdir"
     class Formula
+      include FileUtils
       class << self
         def desc(v); end
         def homepage(v); end
