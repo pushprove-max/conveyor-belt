@@ -111,8 +111,10 @@ in chat. The release suite runs on the machine set by `control suite-machine` (t
    once** setting. The default is 2. Set it on the Board's Rules tab (Capacity), or with `conveyor.sh control atonce <n>`,
    a whole number from 1 to 999. A number above the pool's slots runs at the slots, and the Rules tab says so. On a
    box over ssh, the limit is the box's test slots, which can be fewer than its CPUs
-   ([Where the suite runs](#where-the-suite-runs)); the Rules tab shows this machine's slots, not the box's. The
-   next parallel run reads the setting. The run's record keeps the number it used as `atOnce`, beside `mode`, and
+   ([Where the suite runs](#where-the-suite-runs)); the Rules tab shows this machine's slots, not the box's.
+   Each GitHub Actions machine runs at most two files at once. If you set **Test files at once** to 1, each machine
+   runs one file at a time. The next parallel run reads the setting. The run's record keeps the number it used as
+   `atOnce`, beside `mode`, and
    `conveyor.sh release-run atonce` prints it. The output shows each file's
    lines together, with its `-- ok` or `-- FAIL` line, when the file ends. When a parallel run stops at its time
    limit, the suite waits for each running file to exit. It prints the output of those files before it removes the temp

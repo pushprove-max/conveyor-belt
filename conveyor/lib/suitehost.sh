@@ -199,7 +199,11 @@ hostrule() { # <command name>
     devbox) SH_NAME="Namespace Devbox $SH_SIZE" SH_POST=$SH_NAME SH_DIR=$SUITEDIR
       # A named box: its size is the box's own, and its name is the owner's, never posted.
       [ -z "$SH_BOX" ] || { SH_NAME="Namespace Devbox $SH_BOX" SH_POST='Namespace Devbox'; } ;;
-    actions) SH_NAME="GitHub Actions ($SH_MACHINES machines)" SH_POST='GitHub Actions' ;;
+    actions)
+      SH_NAME="GitHub Actions ($SH_MACHINES machines)" SH_POST='GitHub Actions'
+      # Both release-run atonce and a real run need the slots per machine.
+      SH_SLOTS=$(jq -e '.suiteActions.slots | numbers | select(. > 0 and . == floor)' <<<"$MODELDEFAULTS") ||
+        { echo "conveyor: $1: defaults.suiteActions.slots must be a positive whole number" >&2; return 1; } ;;
     *) SH_KIND=local SH_NAME='this machine' SH_POST='the build machine' ;;
   esac
   hostd

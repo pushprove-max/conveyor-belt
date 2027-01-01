@@ -439,7 +439,6 @@ sa_start() { # <command name>
   err=$(sa_err_line "$(cat "$ef")")
   rm -f "$ef"
   if [ "$rc" = 0 ] && jq -e '.ok == true' <<<"$out" >/dev/null 2>&1; then
-    SH_SLOTS=2
     return 0
   fi
   if jq -e '.needs | type == "array"' <<<"$out" >/dev/null 2>&1; then
@@ -751,7 +750,7 @@ sa_tests() { # <worktree> <field> [alone]
     machines=${SH_MACHINES:-12}
     mode=${CONVEYOR_SUITE_MODE:-serial}
     at_once=1
-    [ "$mode" != parallel ] || at_once=${CONVEYOR_SUITE_AT_ONCE:-2}
+    [ "$mode" != parallel ] || at_once=$CONVEYOR_SUITE_AT_ONCE
   fi
 
   lists_json=$(sa_shard_files "$ftxt" "$machines" "${CONVEYOR_SUITE_RECORD:-${SUITERUNS:-}}" "$wt.shards") \

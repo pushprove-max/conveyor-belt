@@ -12,7 +12,7 @@
     "research": {"model": "claude-fable-5-2", "effort": "medium"},
     "foremanSubagent": "claude-sonnet-5-6",
     "suiteMachine": {"size": "4x8", "idleStop": "15m", "dir": "~/conveyor-suite"},
-    "suiteActions": {"machines": 12}
+    "suiteActions": {"machines": 12, "slots": 2}
   },
   "mode": "run",
   "pauseUntil": null,

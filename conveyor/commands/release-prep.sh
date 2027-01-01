@@ -561,7 +561,7 @@ relminver() { # <command name> <commit>
 # when every failed case is flaky, the suite passes, and its status and the record (cases [], failed 0) say so. Any
 # other blocks the release.
 # The most test files a parallel suite runs at once in this project on the machine it runs on: the control record's suiteAtOnce (floor: 4.0 as 4, which bash reads),
-# at most that machine's test slots: a box over ssh's (SH_SLOTS, lib/suitehost.sh hostneeds()), else this machine's (slot_pool; relsuite's subshell holds none), as the suite.
+# capped by the remote machine's slots (SH_SLOTS from hostrule for Actions or hostneeds for a box), or the local slot_pool.
 relatonce() { # <command name>
   local at
   at=$(ctl | jq -e '.suiteAtOnce | floor') || { echo "conveyor: $1: the control record's suiteAtOnce cannot be read; nothing run" >&2; return 1; }
