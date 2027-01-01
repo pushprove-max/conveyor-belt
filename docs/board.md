@@ -651,9 +651,9 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
     before and after it. If other text touches it, such as a full stop, a parenthesis, a quotation mark, bold marks, the `>`
     of a quote or the `|` of a table, Chat shows no card. A full address or a link to one then stays a normal link, and a
     relative address stays text.
-- A link to a `.md`, `.markdown` or `.html` file in Chat shows the file's size. If Chat cannot read the size, it shows
-  **Size not read**, with the reason in its tooltip. A link to an `.html` file also shows **HTML mockup** or **HTML file**.
-  It is an **HTML mockup** only if one of these names it as a mockup:
+- A link to a `.md` or `.markdown` file in Chat shows the file's size. If Chat cannot read the size, it shows
+  **Size not read**, with the reason in its tooltip. A link to an `.html` mockup shows its size and **HTML mockup**. Any
+  other `.html` file is a normal link. Chat shows a file as a mockup only if one of these names it as a mockup:
   - The `research-file --plan` command that made a plan in that Chat gives the file to `--mockup`.
   - A spec that the same Chat links has the word "mockup" directly before the file, as in `Mockup: auth.html`.
 - When you are an admin and the session still runs, a link to a `.md` or `.markdown` file also has a **→ Plan** button.

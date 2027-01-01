@@ -24,18 +24,20 @@ const SHA = 'f'.repeat(64);
 const MOCKUP = { name: 'auth-mockup.html', path: '/work/web-app/reports/auth-mockup.html', bytes: 39117, oversize: false };
 const MOCKUP_PATH = 'reports/auth-mockup.html'; // MOCKUP, as an agent writes its path in Chat
 const COMMAND_PATH = 'reports/login.html'; // the mockup that COMMAND names
-// HTML files that no one names as a mockup: one that the spec names as a page, one with a mockup's name in another folder,
+// HTML files that no one names as a mockup: one that the spec names as a page, two with a mockup's name in another folder,
 // and one with "mockup" in its name that the spec and the title in COMMAND only mention.
 const PAGE_PATH = 'reports/auth.html';
+const DOCS_PATH = 'docs/pages/login.html';
 const OTHER_PATH = 'docs/auth-mockup.html';
 const MENTION_PATH = 'reports/mockup-demo.html';
 const SPEC_TEXT = '# Passkeys\n\nMockup: `auth-mockup.html`. Change `auth.html` to match the mockup. Ignore `mockup-demo.html`.\n';
 const SIZES = { [SPEC]: 18842, [MOCKUP_PATH]: MOCKUP.bytes, [COMMAND_PATH]: 1024, [PAGE_PATH]: 2048, [OTHER_PATH]: 3072,
-  [MENTION_PATH]: 4096 };
-// The text beside each file link of the page's Chat, with plan the text of the → Plan button.
+  [MENTION_PATH]: 4096, [DOCS_PATH]: 2048 };
+// Each chip of the page's Chat, with plan the text of the → Plan button.
 const chipsWith = (plan) => [`docs/old.markdownSize not read${plan}`, `${MOCKUP_PATH}38.2 KiB · HTML mockup`, `${SPEC}18.4 KiB${plan}`,
-  `${COMMAND_PATH}1.0 KiB · HTML mockup`, `${PAGE_PATH}2.0 KiB · HTML file`, `${OTHER_PATH}3.0 KiB · HTML file`,
-  `${MENTION_PATH}4.0 KiB · HTML file`];
+  `${COMMAND_PATH}1.0 KiB · HTML mockup`];
+// The end of the page's last message: links with no text of their own beside them.
+const PLAIN_END = `, ${PAGE_PATH}, ${OTHER_PATH}, ${MENTION_PATH}, ${DOCS_PATH} and docs/run.txt.`;
 const match = (over = {}) => ({ id: PLAN, rev: 4, title: 'Auth redesign', state: 'ready', name: 'auth-spec.md', sourcePath: REAL, inSync: false, ...over });
 // A preview's answer, with the fields that _preview() in dashboard_server_term_plan.py gives.
 const preview = (over = {}) => ({ repo: 'web-app', repos: ['api', 'web-app'], title: 'Passkeys',
@@ -66,7 +68,7 @@ async function boot({ role = 'admin', dead = false, id = 'ct-plan' } = {}) {
     { id: 't2', kind: 'tool', stepKind: 'read', status: 'ok', label: 'notes.md', output: PRINTED.replaceAll(PLAN, 'b'.repeat(12)) },
     { id: 'a0', kind: 'assistant', text: 'Older notes: docs/old.markdown' },
     { id: 'a1', kind: 'assistant', text: `The plan is ready: ${LINK}` },
-    { id: 'a2', kind: 'assistant', text: `I wrote ${MOCKUP_PATH}, ${SPEC}, ${COMMAND_PATH}, ${PAGE_PATH}, ${OTHER_PATH}, ${MENTION_PATH} and docs/run.txt.` },
+    { id: 'a2', kind: 'assistant', text: `I wrote ${MOCKUP_PATH}, ${SPEC}, ${COMMAND_PATH}${PLAIN_END}` },
   ];
   const page = await bootTerminalPage({
     width: 1280,
@@ -376,10 +378,12 @@ function type(id, text) {
 
 // Bug it catches: a message drawn before the page knew the role never gets its button, a file that is not Markdown gets one,
 // the size of the file is not shown, a size that could not be read looks like none, an HTML file that neither the spec nor
-// the plan's command names as a mockup is called one, or a mockup linked before its spec stays an HTML file.
-test('an admin sees the size and → Plan beside each Markdown file link of a running session, and which HTML file is a mockup', () => {
+// the plan's command names as a mockup, such as docs/pages/login.html, gets a chip with its size and type, or a mockup
+// linked before its spec stays a plain link.
+test('an admin sees the size and → Plan beside each Markdown file link of a running session, and a chip only for an HTML mockup', () => {
   const stream = page.doc.querySelector('.chat-stream');
   assert.deepEqual(chips(stream), chipsWith('→ Plan'));
+  assert.ok(stream.textContent.includes(PLAIN_END), stream.textContent);
   assert.equal(stream.querySelector('.chat-spec-size').title, 'File not found.');
 });
 
@@ -396,8 +400,8 @@ for (const [name, command, want] of [
   });
 }
 
-// Bug it catches: the command's quoted path is split at its space, so the file it names is called an HTML file, or the file
-// whose name is only the part after the space is called the mockup.
+// Bug it catches: the command's quoted path is split at its space, so the file it names stays a plain link, or the file
+// whose name is only the part after the space is called the mockup; or a file that is no longer named keeps its chip.
 test("a file:// link to the mockup of a plan's command, with a space in its path, says HTML mockup", async () => {
   const opts = { sessionId: 'ct-space' };
   const command = 'research-file --plan reports/spec.md --mockup "reports/auth draft.html"';
@@ -409,8 +413,11 @@ test("a file:// link to the mockup of a plan's command, with a space in its path
   );
   await settle();
   const got = chips(root);
+  page.w.DASH_TERM_CHAT_PLAN.noteMockups(page.doc, opts.sessionId, 's1', []);
+  const message = root.lastElementChild.textContent;
   root.remove();
-  assert.deepEqual(got, ['the mockupSize not read · HTML mockup', 'a pageSize not read · HTML file']);
+  assert.deepEqual(got, ['the mockupSize not read · HTML mockup']);
+  assert.equal(message.trim(), 'the mockup and a page');
 });
 
 // Bug it catches: one form of a file link gets no button, or its button sends another path than its link opens.
@@ -430,13 +437,14 @@ for (const [name, text, path] of [
 }
 
 // Bug it catches: a member, or the user of a session that has ended, gets a button whose request the host refuses, or does
-// not see the sizes and which HTML file is a mockup.
+// not see the sizes and which HTML file is a mockup, or gets a size and type beside an HTML file that is none.
 for (const [name, opts] of [['a member', { role: 'member' }], ['a session that has ended', { dead: true }]]) {
   test(`no → Plan button for ${name}`, async () => {
     const other = await boot(opts);
     try {
       const stream = other.doc.querySelector('.chat-stream');
       assert.deepEqual(chips(stream), chipsWith(''));
+      assert.ok(stream.textContent.includes(PLAIN_END), stream.textContent);
       assert.equal(stream.querySelector('.chat-spec-plan'), null);
       if (!opts.role) return;
       other.doc.querySelector('.chat-handoff-btn').click();

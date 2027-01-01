@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Open in Plan card of the /terminal Chat view: one Board plan address (CT_TERM.planLink) with the plan's details
 // from GET /api/plans. terminal-chat-md.js draws it for an address in a message, and terminal-chat-run.js for the line
-// that research-file --plan prints. Also the size beside the link of a Markdown or HTML file, whether an HTML file is a
-// mockup, and the → Plan button of a Markdown file, which opens the dialog of terminal-handoff.js.
+// that research-file --plan prints. Also the size beside the link of a Markdown file or an HTML mockup, and the → Plan
+// button of a Markdown file, which opens the dialog of terminal-handoff.js.
 (() => {
   'use strict';
 
@@ -107,17 +107,27 @@
     return a.startsWith('/') ? a.endsWith(`/${b}`) : b.endsWith(`/${a}`);
   }
 
-  function drawKind(el) {
-    const path = pathFrom('', el.dataset.path);
-    const named = [...(mockups.get(el.dataset.sessionId) || new Map()).values()].flat();
-    el.textContent = named.some((m) => isSameFile(m, path)) ? ' · HTML mockup' : ' · HTML file';
+  // box holds the link of an HTML file: a chip with the file's size while the file is named as a mockup, else only the link.
+  function drawMockup(doc, box) {
+    const { sessionId, path } = box.dataset;
+    const named = [...(mockups.get(sessionId) || new Map()).values()].flat();
+    const isMockup = named.some((m) => isSameFile(m, pathFrom('', path)));
+    if (isMockup === box.classList.contains('chat-spec')) return;
+    box.classList.toggle('chat-spec', isMockup);
+    if (!isMockup) {
+      box.querySelector('.chat-spec-size').remove();
+      return;
+    }
+    const size = h(doc, 'span', 'chat-spec-size');
+    box.append(size);
+    sizeTurn = sizeTurn.then(() => fillSize(doc, size, sessionId, path));
   }
 
-  // Keeps the paths that source names as mockups, and draws again what each HTML file on the page is.
+  // Keeps the paths that source names as mockups, and draws again each HTML file's link on the page.
   function noteMockups(doc, sessionId, source, paths) {
     if (!mockups.has(sessionId)) mockups.set(sessionId, new Map());
     mockups.get(sessionId).set(source, paths);
-    for (const el of doc.querySelectorAll('.chat-spec-kind')) drawKind(el);
+    for (const box of doc.querySelectorAll('.chat-html')) drawMockup(doc, box);
   }
 
   // The Board has no read of a file's size alone, so this takes the file as its link does, and a spec's text with it.
@@ -135,11 +145,7 @@
       el.textContent = 'Size not read';
       el.title = e.message || String(e);
     }
-    if (isSpec) return;
-    const kind = h(doc, 'span', 'chat-spec-kind');
-    Object.assign(kind.dataset, { sessionId, path });
-    drawKind(kind);
-    el.append(kind);
+    if (!isSpec) el.append(' · HTML mockup');
   }
 
   async function findPlan(link, drawnAt) {
@@ -235,15 +241,22 @@
     return printed;
   }
 
-  // link, a file's link in Chat, with the file's size beside it: of a Markdown file, which also gets the → Plan button when
-  // opts.onSendToPlan is set, or of an HTML file, which also gets whether it is a mockup.
+  // link, a file's link in Chat: of a Markdown file with the file's size, and the → Plan button when opts.onSendToPlan is
+  // set; of an HTML file as drawMockup() draws it; of any other file as it is.
   function withPlanButton(doc, link, path, opts) {
-    const isSpec = SPEC_RE.test(path);
-    if (!(isSpec || HTML_RE.test(path))) return link;
+    if (HTML_RE.test(path)) {
+      const box = h(doc, 'span', 'chat-html');
+      Object.assign(box.dataset, { sessionId: opts.sessionId, path });
+      box.append(link);
+      // A turn later the link is on the page, and the steps drawn with it have named their mockups.
+      sizeTurn = sizeTurn.then(() => drawMockup(doc, box));
+      return box;
+    }
+    if (!SPEC_RE.test(path)) return link;
     const chip = h(doc, 'span', 'chat-spec');
     const size = h(doc, 'span', 'chat-spec-size');
     chip.append(link, size);
-    if (isSpec && typeof opts.onSendToPlan === 'function') {
+    if (typeof opts.onSendToPlan === 'function') {
       const send = h(doc, 'button', 'chat-spec-plan', '→ Plan');
       send.type = 'button';
       send.title = `Send ${baseName(path)} to Plan`;
