@@ -1068,7 +1068,8 @@ Tests:
   Set `testsSource` to the snapshot's `testsRev`. A Self-heals reply has `panels.declined.data.heals`.
   Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
-  that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. `shots` refuses that
+  that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. It also refuses that page when neither the
+  address nor `--page-click` names the view. `shots` refuses that
   page with no `--data` only when no `data.js` file is in the same folder. With a `data.js` file there, as with the
   Board in the state folder, the page reads its data from that file. `shots` never opens the mockup from disk. The mockup's scripts and clicks run only in the
   same locked-down process that `mockup-diff.mjs` uses, and that process connects to no host. `shots` serves each view they draw alone

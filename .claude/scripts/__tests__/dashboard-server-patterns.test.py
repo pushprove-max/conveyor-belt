@@ -523,7 +523,8 @@ printf '%s\0' "$@" > "$OUT/argv"
                 self.assertEqual((self.ctl(bad), calls()), (400, ''), f'concurrency_refused: {bad} -> {self.out!r}')
 
     def test_perf_audit_actions(self):
-        # Bug it catches: a detector of perf-audit missing from CODE_AUDITS, or a profile name or path taken from the Board.
+        # Bug it catches: a detector of perf-audit missing from CODE_AUDITS, or a profile name or path taken from the Board,
+        # or an --auto that spfileargs() refuses (a card not in --cards, no --prio, another audit) sent to the host.
         pids = [f'{prefix}:{n:x}' + 'a' * 15 for n, prefix in enumerate((
             'quadratic-lookup', 'growing-copy', 'db-n-plus-one', 'repeated-full-read', 'late-limit', 'process-fanout', 'eager-startup'))]
         cases = [
@@ -542,6 +543,10 @@ printf '%s\0' "$@" > "$OUT/argv"
             act('perf-audit', '--profile', 'run.json'),
             act('perf-audit', '--profile', '/private/run.json'),
             act('perf-file', ID, '--cards', '1,2', '--prio', 'P1', '--auto', '/private/run.json'),
+            act('perf-file', ID, '--cards', '1', '--prio', 'P1', '--auto', '2'),
+            act('perf-file', ID, '--prio', 'P1', '--auto', '1'),
+            act('perf-file', ID, '--cards', '1', '--auto', '1'),
+            act('security-file', ID, '--cards', '1', '--prio', 'P1', '--auto', '1'),
             act('perf-restore', 'missing-timeout:' + 'a' * 16),
         ):
             with self.subTest(bad=bad):

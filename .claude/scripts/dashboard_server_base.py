@@ -847,18 +847,19 @@ def suite_plan_ok(a, v):
     return a == 'suite-plan-file' and len(v) >= 1 and RUN_ID.fullmatch(v[0]) is not None and suite_file_rest_ok(v, start=1)
 
 
-def suite_file_rest_ok(args, ssot=False, start=0):
+def suite_file_rest_ok(args, ssot=False, start=0, profile=False):
     """Check args[start:] and normalize each edited title in args as it is checked.
     Allow --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
     as a test-issue's, a text of printable lines (tabs allowed) with a character that is not a space. With ssot, also
-    allows --batch once, --held or --queue once, --prio P0..P3 once, --auto <n>,... once
-    (spfileargs() checks which audit takes it, and with what), and bounds each edited body to TEST_ISSUE_BODY characters."""
+    allows --batch once, --held or --queue once and --prio P0..P3 once, and bounds each edited body to TEST_ISSUE_BODY
+    characters. With profile too (an audit that takes a profile), also allows --auto <n>,... once, with --prio and with
+    each of its cards in --cards, as spfileargs() does."""
     import dashboard_server_control as _control
-    cards, edited, held, prio, batch, auto = False, set(), False, False, False, False
+    cards, edited, held, prio, batch, auto = set(), set(), False, False, False, set()
     while start < len(args):
         v = args[start:]
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
-            cards = True
+            cards = set(v[1].split(','))
             start += 2
         elif (v[0] == '--edit' and len(v) >= 4 and re.fullmatch(r'[1-9][0-9]{0,2}', v[1]) and v[1] not in edited
               and said_ok(args, start + 2) and len(v[2]) <= _control.TEST_ISSUE_TITLE and v[3].strip()
@@ -875,12 +876,12 @@ def suite_file_rest_ok(args, ssot=False, start=0):
         elif ssot and v[0] == '--prio' and not prio and len(v) >= 2 and v[1] in ('P0', 'P1', 'P2', 'P3'):
             prio = True
             start += 2
-        elif ssot and v[0] == '--auto' and not auto and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
-            auto = True
+        elif ssot and profile and v[0] == '--auto' and not auto and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
+            auto = set(v[1].split(','))
             start += 2
         else:
             return False
-    return True
+    return not auto or (prio and auto <= cards)
 
 
 def portable_path(main):

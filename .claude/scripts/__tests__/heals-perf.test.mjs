@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Performance pane in the Code Audits hub (parts/heals-perf.js, parts/heals-codeaudit.js, parts/heals-audit-tabs.js).
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { main as compareWithMockup } from '../mockup-diff.mjs';
 import { cases, full, settle } from './dashboard-view.helpers.mjs';
 import { choose, live, snap } from './dashboard-view.ct2-helpers.mjs';
 
@@ -213,6 +218,50 @@ test('run, stop, file, batch, dismiss and restore post the perf actions', async 
   every('.vfy-tabs button').find((b) => b.textContent.startsWith('Dismissed')).click();
   const shut = `eager-startup:${'7'.repeat(16)}`;
   await post(get(`[data-pair="${shut}"] [data-act="perf-restore"]`), 'perf-restore', [shut], 'Restored.', false);
+});
+
+// Bug it catches: mockup-diff.mjs took the Board's page with no view in its address and compared the Performance mockup
+// with Live Floor, or the page at the address of Performance lacks a filter or a button of the mockup.
+test('the mockup compares with Performance, and the bare Board page is refused', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-mock-'));
+  const mock = path.join(dir, 'mock.html'), data = path.join(dir, 'snap.json');
+  const index = fileURLToPath(new URL('../../dashboard/index.html', import.meta.url));
+  const controls = ['Run Performance audit', 'All 4', 'CPU 1', 'RAM 1', 'Disk I/O 1', 'Responsiveness 1', 'Measured hot 1', 'Disputed 1',
+    'Edit proposed card', 'File held', 'File & queue'];
+  try {
+    fs.writeFileSync(mock, controls.map((c) => `<button>${c.replace('&', '&amp;')}</button>`).join(''));
+    fs.writeFileSync(data, JSON.stringify(snapshot({ ...counted(all4), run: done() })));
+    const bare = await compareWithMockup([mock, index, '--data', data]);
+    assert.equal(bare.code, 2, bare.out);
+    assert.match(bare.out, /no view in its address, so it opens on Live Floor or Terminal: add the address of the view/);
+    // The address the refusal gives must itself open Performance: with no audit=, it opened Commit Patterns.
+    const named = /such as '([^']+)' for Performance/.exec(bare.out)[1];
+    const { out } = await compareWithMockup([mock, named, '--data', data]);
+    assert.match(out, /^ {2}tab Performance 4$/m);
+    assert.doesNotMatch(out, /heading On the Belt|^only in mockup:|^order:/m);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Bug it catches: mockup-diff.mjs kept its own list of the addresses that name a view, and refused a Board link that the
+// list left out (a saved plan, the release notes, the old ?tab=control).
+test('the mockup compares with the view of each Board link that names one', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'link-mock-'));
+  const mock = path.join(dir, 'mock.html'), data = path.join(dir, 'snap.json');
+  const index = fileURLToPath(new URL('../../dashboard/index.html', import.meta.url));
+  try {
+    fs.writeFileSync(mock, '<button>Only here</button>');
+    fs.writeFileSync(data, JSON.stringify(snapshot({ ...counted(all4), run: done() })));
+    for (const at of ['?repo=web-app&plan=0123456789ab#plan/decisions', '?notesOf=web-app&notes=1.2.3#release-notes', '?view=active', '?tab=control']) {
+      const { code, out } = await compareWithMockup([mock, index + at, '--data', data]);
+      assert.equal(code, 1, `${at}: ${out}`);
+      assert.match(out, /^only in mockup: button Only here$/m, at);
+    }
+    // A plan with no step, and the dock's start alone, name no view: the comparison would be with Live Floor.
+    for (const at of ['?repo=web-app&plan=0123456789ab', '?dock=closed']) {
+      const { code, out } = await compareWithMockup([mock, index + at, '--data', data]);
+      assert.equal(code, 2, `${at}: ${out}`);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // Bug it catches: the all-projects view counts one project only, or the new chips replace those of another scanner.

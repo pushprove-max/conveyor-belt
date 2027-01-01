@@ -352,7 +352,11 @@ network. It loads no file that the mockup names: when the mockup has a `<script 
 With `--inert`, no script of either page runs. When the mockup has a script or an event attribute, the output ends with
 `note: the mockup's scripts did not run; a control they draw is not in the mockup's list: compare it with the mockup's source`.
 
-To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. The snapshot can also have
+To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. Also name the view in the
+page's address, or open it with `--page-click`. For example, `'index.html?tab=selfheals&view=audits&audit=perf'` opens
+Performance. Without `audit=`, Code Audits opens its first audit. A Board link that opens a view with no `?tab=`, such
+as a link to a saved plan's step, also works. When neither the address nor a click names the view, the command stops
+with exit 2. For Live Floor, use `?tab=overview`. The snapshot can also have
 an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query. For an
 `api/...` path, its value is the JSON that the page gets for that path. For example, `{"api/plans": [<a plan>]}` shows
 the Plan page (`index.html?tab=plan`) with one plan. The one other key is `plan/mockup`, whose mockup source is served

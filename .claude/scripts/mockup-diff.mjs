@@ -18,7 +18,8 @@
 // that of the page with each snapshot in turn (snapshotsOf()), its --page-click labels clicked in each. With no --data, the page is read as it loads, with
 // the local files it asks for: a data.js beside it too, which it then draws. The Board's page (one that loads app.js, boardPage()) is then refused with
 // exit 2 (load(); inert() with --inert), as with no snapshot it draws whatever data.js lies beside it, or the
-// data-load error in each panel shown with none: not data the card chose.
+// data-load error in each panel shown with none: not data the card chose. With --data, the Board's page is refused with
+// exit 2 when neither its address nor a --page-click names the view (noView()).
 // --mockup-click <label> and --page-click <label> (each any number of times, after the two pages, as --data is) click
 // in that page, in their order, the button, link or tab whose text is label, as the list prints it after the kind
 // (a done Plan stage button also by its tick: "✓ Review plan"), once the page drew and each after the last click drew (click()): a view that a page opens on a click alone (the
@@ -653,6 +654,19 @@ function noBoard(arg, html) {
   }
 }
 
+// noView(arg, w): why page argument arg, drawn in window w, is refused, or '': it is the Board's page (boardPage()) at
+// what the Board itself calls a bare address (CT_SHELL.shouldAutoOpenTerm()), one that names no view. No list of
+// tabs or views is kept here: what an address opens is the Board's own rule. ?dock= names no view, as it only sets how
+// the dock starts, so it is left out first.
+function noView(arg, w) {
+  const { file, at } = address(arg);
+  if (!boardPage(readCapped(file))) return '';
+  const u = new URL(at, 'http://localhost/');
+  u.searchParams.delete('dock');
+  if (!w.CT_SHELL.shouldAutoOpenTerm(u.href)) return '';
+  return `${arg} is the Board's page with no view in its address, so it opens on Live Floor or Terminal: add the address of the view the mockup shows, such as '${file}?tab=selfheals&view=audits&audit=perf' for Performance (Live Floor itself is ?tab=overview), or open the view with --page-click <label>`;
+}
+
 // scripted(doc): true when the document has code that an inert read does not run: a <script> element or an `on...`
 // event attribute. A control such code draws is not in the inert list.
 export function scripted(doc) {
@@ -711,11 +725,16 @@ export async function main(args, script = '.claude/scripts/mockup-diff.mjs') {
     // The mockup (n 0) is read inert, for its notes, and with no --inert its list is that of ran(): a stored mockup is
     // HTML from outside the repository, so its code runs only in ran()'s locked-down child.
     // The page (n 1) with no --data is refused when it is the Board's page (noBoard(), in load() and inert()).
-    try { dom = n === 0 ? inert(file) : isInert ? inert(file, true) : await load(file, data, DATA_WAIT_MS, api); } catch (e) {
+    // One with --data is refused when no address and no click names its view (noView()).
+    try {
+      dom = n === 0 ? inert(file) : isInert ? inert(file, true) : await load(file, data, DATA_WAIT_MS, api);
+    } catch (e) {
       return { code: 2, out: e.board ? `mockup-diff: ${e.message}` : `mockup-diff: cannot read ${file}: ${e.message}` };
     }
     try {
       const doc = dom.window.document;
+      const unnamed = n === 1 && data !== null && !clicks['--page-click'].length ? noView(file, dom.window) : '';
+      if (unnamed) return { code: 2, out: `mockup-diff: ${unnamed}` };
       if (n === 0 && isInert) note = scripted(doc) ? UNRUN : '';
       else if (n === 0) note = doc.querySelector('script[src]') ? UNLOADED : '';
       if (n === 0 && !isInert) {
