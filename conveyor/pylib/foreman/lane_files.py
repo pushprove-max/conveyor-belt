@@ -20,10 +20,15 @@ from ..snapshot.cards import DEPLINE, DEPREF, cardbaddeps
 from ..snapshot.facts import research_reports
 from . import common, filing_cause, plugin_issue
 
-HELP = """Use research-file <title> < <body file> to file held, or research-file --edit <issue> < <body file>.
+WAIT_RULE = """Write `Beside: #N <what each card changes>` when cards share a file, and start both.
+Write `Depends on: #N` only when this card needs the result of #N, or both rewrite the same lines or function.
+Put each line on its own."""
+
+HELP = f"""Use research-file <title> < <body file> to file held, or research-file --edit <issue> < <body file>.
 Include Benefit: or Guards: and verifiable bullets under ## Done when. Add ## Cause for fixes and ## Design for ## What to build.
 For ## Controls include ## Data and name the writer.
-Write Depends on: #12 alone on its line. Include every fact. Attach existing local files (under ~ or $HOME, untracked files under reports/, or an absolute path outside the project) with --attach <file> (up to 10) or --mockup <file>.
+{WAIT_RULE}
+Include every fact. Attach existing local files (under ~ or $HOME, untracked files under reports/, or an absolute path outside the project) with --attach <file> (up to 10) or --mockup <file>.
 For review.pageFiles give --mockup <file> or --no-mockup "<reason>". Name each --view-click "<click > click>" (initial for the first view) or --omit-view "<view>" and finish with --last.
 `conveyor.sh shots` captures only 1280px, 660px, 390px; do not require uncaptured viewport widths unless the issue defines a custom check command.
 Run research-file --mockup-update <issue> <file> after changes. Example: research-file "Update tabs" --mockup reports/research/tabs.html --last < body.md

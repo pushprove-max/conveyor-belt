@@ -217,6 +217,8 @@ class LaneFiles(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             lane_files.main(["help"])
         self.assertIn("--attach <file>", out.getvalue())
+        self.assertIn("Beside: #N <what each card changes>` when cards share a file, and start both", out.getvalue())
+        self.assertIn("Depends on: #N` only when this card needs the result of #N, or both rewrite the same lines or function", out.getvalue())
         self.assertNotIn("Use tracked paths", out.getvalue())
 
     def test_remote_store_preserves_bytes_and_uses_remote_main(self):

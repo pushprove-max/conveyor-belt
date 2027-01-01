@@ -2354,12 +2354,14 @@ control() { # [action [arguments]]
           || { echo "conveyor: the release of an umbrella needs umbrellaparts() (lib/testcardact.sh), which this command did not load; nothing changed" >&2; return 1; }
       elif [ -z "${CONVEYOR_RELEASEBY:-}" ]; then splitrefuse "$c" "$@" || return; fi
       ov=$(ovlsums "$c" "${um:-[]}" "$@") || return 1
+      local notice=$a
       if [[ $1 != c* ]] && { [ -n "${CONVEYOR_LANE:-}" ] || [ "${CONVEYOR_FOREMAN:-}" = 1 ] ||
         { [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && ! owneronly release 2>/dev/null; }; }; then
         names || return 1
         (set -o pipefail; openissues number,title,body,labels,authorAssociation |
           PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.releaseoverlap "$ST" "$CARDS" "$MAIN" \
-            "$FOLLOWUP" "${PACKOWNERS:-[]}" "$@" 3<<<"$c") || return 1
+            "$FOLLOWUP" "${PACKOWNERS:-[]}" "$a" "$@" 3<<<"$c") || return 1
+        notice=''
       fi
       [ -n "${CONVEYOR_RELEASEBY:-}" ] || p=$(relsums "$c" "$@") || return 1
       fi ;;
@@ -3373,13 +3375,18 @@ ovlsums() { # <control record> <umbrellas json> <issue>...
 # the next pick reads again, also after the owner's yes changed the text (relrevs(), lib/relfix.sh), or an empty one. Each text and
 # place is written beside the kept ones first, and they replace them only once all are written.
 relsums() { # <control record> <issue>...
-  local d x n m ns='' s out='{}'
+  local d x n m ns='' s out='{}' issues
   d=$(jq -c --arg u "${CONVEYOR_UNLABELED:-}" '.held as $h | [$ARGS.positional[] | tonumber | select(IN($h[]) or $u != "")]' --args "${@:2}" <<<"$1") || return 1
   [ "$d" != '[]' ] || { echo '{}'; return 0; }
   # names: the pack's owners list (PACKOWNERS), which a `control release` from the shell has not read yet.
-  x=$(names && openissues number,title,body,authorAssociation 2>/dev/null | jq -ce --argjson d "$d" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays
-      | [.[] | select((.number | IN($d[])) and openedby($ow).role != "you") | {n: .number, title: (.title // ""), body: (.body // "")}]') \
+  names && issues=$(openissues number,title,body,authorAssociation 2>/dev/null) &&
+    x=$(jq -ce --argjson d "$d" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays
+      | [.[] | select((.number | IN($d[])) and openedby($ow).role != "you") | {n: .number, title: (.title // ""), body: (.body // "")}]' <<<"$issues") \
     || { echo "conveyor: cannot read the open issues, so the text you said yes to cannot be kept; nothing changed" >&2; return 1; }
+  if [ "${notice:-}" = release ]; then
+    PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.releaseoverlap --notices "$MAIN" "$d" <<<"$issues" \
+      || echo "conveyor: release continues without the list of waits" >&2
+  fi
   for n in $(jq -r '.[].n' <<<"$x"); do
     ns+=" $n"
     { mkdir -p "$RELBODIES" && jq -j --argjson n "$n" '.[] | select(.n == $n) | .body' <<<"$x" > "$RELBODIES/$n.md.new" \
