@@ -691,10 +691,19 @@ MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
 # A finding the judge of the review it fixes accepted (in <review line>, that review's record line: judge.accepted,
 # judged()) keeps the judge's reason, as reason, for the judge of the next review (review.sh fixedbefore()); one the
 # judge gave no readable line for (cost null) keeps none, as the reason it has there is not the judge's.
-# The round is one no review has answered yet: <worktree>.rounds/told and answered go (cardreview() writes them,
-# resumeplan() and keptrep() read them).
+# The round is one no review has answered yet, as the ledger of the rounds then says (roundrecorded(), lib/resumeplan.sh;
+# resumeplan() and keptrep() read it). The findings, the earlier rounds' too, are written whole to findings.<round>.jsonl
+# first. The round's line in the ledger then makes them count, and the file is renamed over findings.jsonl; a card that
+# ends between the two leaves the rename to its retry (roundsettle()). With no line in the ledger the file counts for
+# nothing. Bug: a card ended there left the round with no findings, and its retry's review was told no finding ids.
 rounded() { # <worktree> <round> <numbered() lines> [<review line>]
-  rm -f "$1.rounds/told" "$1.rounds/answered"; [ -n "$3" ] || return 0
+  local f=findings.$2.jsonl
+  [ -n "$3" ] || { rm -f -- "$1.rounds/$f" && roundrecorded "$1" "$2"; return; }
+  roundput "$1" "$f" roundfindings "$@" && roundrecorded "$1" "$2" && mv -fT -- "$1.rounds/$f" "$1.rounds/findings.jsonl"
+}
+# The lines of findings.jsonl, then those rounded() adds to it for that round.
+roundfindings() { # <worktree> <round> <numbered() lines> [<review line>]
+  roundold "$1" findings.jsonl || return 1
   # The review line goes in by file, not as an argument: a long review's reason and tail pass Linux's 128 KiB limit for one argument.
   jq -cs --argjson r "$2" --slurpfile rvs <(printf '%s\n' "${4:-null}") --rawfile d "$1.rounds/$2.diff" --rawfile ls <(git -C "$1" ls-files) --slurpfile h <(cat "$1.rounds/findings.jsonl" 2>/dev/null) "$MOVEJQ"'
     $rvs[0] as $rv | ($d | files) as $fs | ($ls | split("\n") | map(select(. != ""))) as $l | map(.id) as $ids
@@ -706,7 +715,7 @@ rounded() { # <worktree> <round> <numbered() lines> [<review line>]
       + (if $o == null then {} else {first: ($o | {round, at, line})} end)
       + ([$rv.judge.accepted[]? | objects | select(.finding == $f.line and .reason != null and .cost != null)] | first | if . then {reason} else {} end)),
     ($h | group_by(.id)[] | last | select(.moved != null and (.id | IN($ids[]) | not))
-      | {round: $r, id, words, tracked: true} + follow(.moved; .words))' <<<"$3" >> "$1.rounds/findings.jsonl"
+      | {round: $r, id, words, tracked: true} + follow(.moved; .words))' <<<"$3"
 }
 # The number of the next fix round in <worktree>.rounds: <pass + rounds> (cardfix(), card.sh), or one more than the
 # highest round with a diff there when that is as high. A retry after an automatic port carries only the reviews after
