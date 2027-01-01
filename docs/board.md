@@ -611,6 +611,12 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
   join the end of the queue so the order holds. If a queued send fails, the message returns to its place with the error.
 - A Markdown link to a `file://` address shows its label as a link to that file through the terminal file route, with
   no address visible.
+- When an agent runs `research-file --plan`, Chat shows a green card for the plan below the agent's steps. Chat also
+  shows the card when an agent puts a plan's address in its message. The card shows the plan's title, its ID, its repo,
+  the spec file and its size, the newest mockup, and the spend. If Chat cannot read these details, the card gives the
+  reason and still opens the plan. Select **Open in Plan →** on the card to open that plan on the Board in a new tab.
+  The card shows for an address that starts with `/?repo=` and for a full address on this Board. An address on another
+  site stays a normal link, and a relative address that is not complete stays text.
 - When an agent asks for tool permission, poses a question, or opens a non-Claude Foreman picker, Chat docks a card
   directly above the composer. Permission cards show **Allow once**, **Allow session** (**Session** on phones), and
   **Deny**. Question and picker cards show numbered option rows, multi-select checkboxes when allowed, and an optional

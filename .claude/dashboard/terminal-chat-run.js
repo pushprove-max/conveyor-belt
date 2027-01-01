@@ -370,6 +370,8 @@
     }
     const activeOpts = Object.assign({}, opts, { stepShowDate: completed.length === 0 });
     for (const ev of active) wrap.append(renderStepEl(doc, ev, activeOpts));
+    // Outside the fold, so the plan an agent made shows with the steps closed.
+    wrap.append(...window.DASH_TERM_CHAT_PLAN.printedPlanCards(doc, visible));
     return wrap;
   }
 

@@ -36,6 +36,7 @@ export function makeFakeWsClass(sockets) {
 export function makeFakeTermAdapter(adapters) {
   return {
     MAX_SEARCH_LEN: 500,
+    planLink: () => null, // Chat asks this of each code span; loadLinksHelper() brings the real one
     createTermAdapter(deps) {
       const inputCbs = new Set();
       const replyCbs = new Set();
@@ -209,6 +210,46 @@ export function jsonResp(body, status = 200) {
   };
 }
 
+export function makeChatRouter({ sessions, chatReplies = [] }) {
+  let chatIdx = 0;
+  return (url, opts) => {
+    if (url === '/api/terms') {
+      return jsonResp({ mode: 'local', enrolled: true, unlocked: true, sessions, targets: [], foremen: [] });
+    }
+    if (url === '/api/terms/ticket' && opts?.method === 'POST') {
+      return jsonResp({ ticket: 'tk-1' });
+    }
+    if (String(url).includes('/chat?')) {
+      const reply = chatReplies[Math.min(chatIdx, chatReplies.length - 1)] || { source: 'claude', cursor: 'c1', reset: false, events: [] };
+      chatIdx += 1;
+      return typeof reply === 'function' ? reply(url) : jsonResp(reply);
+    }
+    return jsonResp({}, 404);
+  };
+}
+
+export function loadLinksHelper(w) {
+  // Reuse the real CT_TERM link/URL helpers while keeping bootTerminalPage's fake adapter spy.
+  const fakeCT = w.CT_TERM;
+  for (const file of [
+    'parts/ct-term-osc52.js',
+    'parts/ct-term-search.js',
+    'parts/ct-term-status.js',
+    'parts/ct-term-links.js',
+    'parts/ct-term-prefs.js',
+    'parts/ct-term-webgl.js',
+    'parts/ct-term-queue.js',
+    'parts/ct-term.js',
+  ]) {
+    w.eval(read(file));
+  }
+  const realCT = w.CT_TERM;
+  w.CT_TERM = Object.freeze({
+    ...realCT,
+    createTermAdapter: fakeCT.createTermAdapter,
+  });
+}
+
 export function setViewportWidth(w, width) {
   Object.defineProperty(w, 'innerWidth', { configurable: true, writable: true, value: width });
 }
@@ -334,6 +375,7 @@ export async function bootTerminalPage({
   w.eval(read('terminal-touchselect.js'));
   w.eval(read('terminal-chat-time.js'));
   w.eval(read('terminal-chat-run.js'));
+  w.eval(read('terminal-chat-plan.js'));
   w.eval(read('terminal-chat-draw.js'));
   w.eval(read('terminal-chat-md.js'));
   w.eval(read('terminal-chat-prompt.js'));

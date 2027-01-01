@@ -3112,6 +3112,49 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   max-width: 480px;
   display: block;
 }
+.chat-plan-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: 830px;
+  margin: 4px 0;
+  padding: 11px 14px;
+  border: 1px solid var(--ok);
+  border-radius: 10px;
+  background: var(--ok-bg);
+  color: var(--chrome-text);
+  font-style: normal;
+  font-weight: 400;
+  white-space: normal;
+}
+.chat-plan-info {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chat-plan-info strong { font-weight: 700; }
+.chat-plan-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 3px;
+  color: var(--chrome-muted);
+  font-size: calc(12px * var(--chat-font-scale, 1));
+}
+.chat-plan-id { font-family: var(--mono); }
+.chat-plan-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--info-bg);
+  color: var(--info);
+  font-size: calc(11px * var(--chat-font-scale, 1));
+  font-weight: 600;
+}
+@media (max-width: 740px) {
+  .chat-plan-info { flex-basis: 100%; }
+}
 .chat-step-img-sign {
   width: 14px;
   height: 14px;
