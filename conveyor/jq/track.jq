@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # TRACK in conveyor.sh: the definitions the snapshot draws a card's track with (the comment above TRACK there).
 
     def reviews: .x.log as $log | [$log | to_entries[] | select(.value.step == "review")] as $rv
@@ -169,7 +170,7 @@
       # live record of that step waits on another card (waits.on), a wait at the claim (settle(), lib/claim.sh): named
       # "waiting on", never "waiting for", so the belt row names that card (waitWords(), belt-rules.js). $waitlabel: the label.
       # The caller gives the live record's wait as the belt row reads it: a stale one dropped (waitof(), Snap.track()).
-      | {turn: "the landing turn", cap: "room under the card cap", release: "the release"} as $waitfor
+      | {turn: "the landing turn", part: "another part to land", cap: "room under the card cap", release: "the release"} as $waitfor
       | (if $last.step != "start" or ($last.of | IN("test", "land") | not) or $last.before == "review" then null
          elif $last.waitFor == "turn" and $last.healsFix == true then "waits for the Self-heals fix run to land"
          elif ($last.waitFor | type) == "string" and ($waitfor | has($last.waitFor)) then "waiting for " + $waitfor[$last.waitFor]

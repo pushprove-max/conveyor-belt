@@ -213,6 +213,17 @@ const check = async (w, input, addBtn, noteEl, label) => {
   );
 };
 
+test('Rules removes a split wait using the two card IDs', async () => {
+  const w = v2({ query: '?tab=overview' }), d = full();
+  const card = 'c20261101T000002-sample-0', before = 'c20261101T000001-sample-0';
+  d.panels.rules.data.cards = [{ card, kind: 'Split part of #7', title: 'Consumer', waitsFor: [before], dependsOn: [before] }];
+  deliver(w, d);
+  shown(w, 'rules-produce');
+  produced(w).querySelector(`#rules-waits [data-card="${card}"] [data-act="dep-remove"]`).click();
+  await settle();
+  assert.deepEqual(w.posts[0].body, { action: 'depends', args: [card, 'remove', before], repo: 'sample' });
+});
+
 test('Rules waiting list names lint instead of losing the step of the card it waits on', () => {
   const w = v2({ query: '?tab=overview' }), d = full();
   d.panels.rules.data.beltSteps = [{ issue: 20, step: 'lint', landed: false }];

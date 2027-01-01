@@ -89,11 +89,11 @@ idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 # away until its next step begins: those run before the landing.
 # A card whose mark becomes land frees its place under the cap, so the mark, once written, wakes the loop (wakeloop(),
 # lib/control.sh) to fill it: once, not again while the mark stays land. Bug: the loop slept on to its timer.
-# So does a mark that becomes decision.
+# So does a mark that becomes decision or part (a reviewed slice waiting for a sibling to land).
 capmark() { # <card> <the step it begins>
   local o='' w=land
   case $2 in
-    land|github|decision)
+    land|github|part|decision)
       [ "$2" != decision ] || w=decision
       read -r o 2> /dev/null < "$CARDS/$1.nocap" || :; printf '%s\n' "$2" > "$CARDS/$1.nocap" && { [ "$o" = "$2" ] || wakeloop "$w"; } ;;
     review|test) printf '%s\n' "$2" > "$CARDS/$1.nocap" ;;
@@ -108,7 +108,7 @@ parkfree() { # <the cap>
   [ "$parked" -le $(($1 > 2 ? $1 * 2 : 4)) ]
 }
 # How many of the loop's cards in progress run no builder session: alive, with <worktree>.nocap standing (capmark()).
-# Prints "<those off the cap: in their land step, not waiting, in their github step or parked on a decision (both stay
+# Prints "<those off the cap: landing without a wait, in GitHub, waiting for a part or parked on a decision (these last three stay
 # off-cap with .idle)> <those that wait (<worktree>.idle)> <in their review step, not waiting> <in their test step, not
 # waiting> [off-cap card ids]|[ids of waiting land cards and of decision cards past parkfree()'s limit]".
 # A card of the second list that goes off the cap later is no new release (slotrecount()): its mark's time is old.
@@ -117,7 +117,7 @@ offcap() { # <the loop's own cards in progress, "<pid> <card>" one a line>
   while read -r p c; do
     [ -n "$c" ] && kill -0 "$p" 2>/dev/null || continue
     read -r s 2>/dev/null < "$CARDS/$c.nocap" || continue
-    if [ "$s" = github ] || { [ "$s" = decision ] && parkfree "$cap"; }; then
+    if [ "$s" = github ] || [ "$s" = part ] || { [ "$s" = decision ] && parkfree "$cap"; }; then
       n=$((n + 1)); landing+=" $c"
       [ ! -e "$CARDS/$c.idle" ] || w=$((w + 1))
     elif [ -e "$CARDS/$c.idle" ]; then

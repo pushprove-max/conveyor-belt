@@ -232,7 +232,7 @@
   // retire(read) clears them when a snapshot read at or after X-Answered-At arrives.
   function dependsOnOf(item) {
     const open = issues(S.d.open && S.d.open.issues), own = open.find((x) => x && x.issue === item.issue);
-    let out = issues(own && own.dependsOn).slice();
+    let out = issues(item.card === item.issue ? item.dependsOn : own && own.dependsOn).slice();
     const said = S.depSaid.get(item.issue);
     if (!said || !Array.isArray(said.ops)) return out;
     for (const op of said.ops) {
@@ -247,16 +247,18 @@
     const open = issues(S.d.open && S.d.open.issues);
     const titles = new Map(open.filter((x) => x && x.title).map((x) => [x.issue, x.title]));
     const deps = dependsOnOf(item);
-    deps.filter((n) => num(n) !== null).forEach((n) => {
+    deps.filter((n) => item.card === item.issue || num(n) !== null).forEach((n) => {
       const one = h('span', 'board-dep');
       one.dataset.dep = String(n);
-      const rm = button(`× #${n}`, 'btn-quiet', 'dep-remove', `Remove #${n} from the issues ${t} depends on`, () => depend(item, 'remove', [n]));
+      const ref = S.ctx.depRef(n);
+      const rm = button(`× ${ref}`, 'btn-quiet', 'dep-remove', `Remove ${ref} from the dependencies of ${item.card || t}`, () => depend(item, 'remove', [n]));
       rm.dataset.focus = `dep-remove:${S.d.repo}:${item.issue}:${n}`;
-      one.append(rm, h('span', 'board-dep-title', titles.get(n) || 'not open'));
+      one.append(rm);
+      if (item.card !== item.issue) one.append(h('span', 'board-dep-title', titles.get(n) || 'not open'));
       box.append(one);
     });
     // Another repository's ("owner/repo#N"): named, with no ×: the host removes only a number of this project.
-    deps.filter((n) => typeof n === 'string').forEach((n) => {
+    deps.filter((n) => item.card !== item.issue && typeof n === 'string').forEach((n) => {
       const one = h('span', 'board-dep');
       one.dataset.dep = n;
       one.append(h('span', 'board-dep-ref', n), h('span', 'board-dep-title', 'in another repository'));
@@ -303,7 +305,7 @@
   window.DASH_APP.depNumbers = depNumbers;
   // repo: the project it is sent to, else the one on screen (send).
   function depend(item, how, ns, repo, opts) {
-    const t = ns.map((n) => `#${n}`).join(', ');
+    const t = ns.map(S.ctx.depRef).join(', ');
     return send('depends', [String(item.issue), how].concat(ns.map(String)), (at) => {
       const prev = S.depSaid.get(item.issue);
       const ops = (prev && Array.isArray(prev.ops) ? prev.ops : []).concat([{ how, ns }]);

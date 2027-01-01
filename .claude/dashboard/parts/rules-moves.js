@@ -134,7 +134,10 @@
     'push-checks': (a, action) => window.DASH_GITHUB_RULES.words(action, a),
     onboarded: () => 'setup finished',
     force: (a) => `build #${a[0]} before the issues it waits on land`,
-    depends: (a) => `#${a[0]} ${a[1] === 'add' ? 'depends on' : 'no longer depends on'} ${a.slice(2).map((n) => `#${n}`).join(', ')}`,
+    depends: (a) => {
+      const ref = (id) => (id.startsWith('c') ? id : `#${id}`);
+      return `${ref(a[0])} ${a[1] === 'add' ? 'depends on' : 'no longer depends on'} ${a.slice(2).map(ref).join(', ')}`;
+    },
     prices: (a) => priceWords(a),
     'pick-models': (a) => (a[1] === 'clear' ? `${a[0]}: all models, any effort` : `${a[0]}: ${a.slice(1).join(', ')}`),
     'split-limits': (a) => `split limit ${a.map((w) => w.replace('=', ': ')).join(', ')}`,

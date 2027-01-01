@@ -2,33 +2,125 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: when a split files its parts, splitoverlap() (lib/slices.sh) and pylib.releaseoverlap --split keep each
-# slice's files in the split record and ## Files section, and order each new part against earlier slices of the same
-# split, open queued or running parts of other splits, and other running cards without any model call.
+# slice's files in the split record and ## Files section. Only explicit waits order siblings. File overlap still
+# orders parts against open queued or running parts of other splits and other running cards.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 
 SAME_ANS='{"verdict":"split","why":"two parts","slices":[{"title":"part one","files":["src/a.sh","src/b.sh"],"doneWhen":["one done"],"covers":[1,2]},{"title":"part two","files":["src/a.sh","src/c.sh"],"doneWhen":["two done"],"covers":[3]}]}'
 
-# Bug caught (#4685): two slices of one split sharing >= 50% of the smaller one's files with no judge dependsOn were
-# filed side by side with no Depends on line, and SPLITREAD dropped files from the split record and card bodies.
-t_splitoverlapsamecards() {
-  slices on "$SAME_ANS" "[$(big 7)]"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
+overlapcards() {
+  slices on "$1" "[$(big 7)]"
   jq -c '.rules.splitissues = false' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "control rule"
   fx_in 'splitcheck c1-7 7'
   [ "$RC" = 1 ] || fail "splitcheck cards failed (exit $RC): $(cat "$T/$CASE/run.out")"
-  st 'select(.step == "split")' | jq -e '.split.slices[0].files == ["src/a.sh","src/b.sh"] and .split.slices[1].files == ["src/a.sh","src/c.sh"] and .split.slices[1].dependsOn == [1]' >/dev/null \
-    || fail "cards split line missing files or dependsOn: $(st 'select(.step == "split")')"
-  jq -e '.cards | length == 2
-    and (.[0].body | contains("## Files\n- src/a.sh\n- src/b.sh"))
-    and (.[1].body | contains("## Files\n- src/a.sh\n- src/c.sh"))
-    and (.[0].id as $id | .[1].body | split("\n") | index("Depends on: \($id)") != null)' "$ST/testactions/cards.json" >/dev/null \
-    || fail "card bodies missing ## Files or Depends on: $(cat "$ST/testactions/cards.json")"
+  read -r first second <<<"$(jq -r '[.cards[].id] | join(" ")' "$(nicards)")"
+  [ -n "$second" ] && [ -n "$(st 'select(.step == "split")')" ] ||
+    fail "split not recorded: $(tail -10 "$T/$CASE/run.out") $(tail -c 900 "$ST/cards.jsonl")"
 }
 
-# Bug caught (#4685): same check for GitHub issue parts; also verifies growopen() does not misclassify ## Files.
+# Sharing half the files used to turn a consumer into a serial build.
+t_splitoverlapsamecards() {
+  local first second contract='Part 1 owns src/a.sh. read(x) returns text or fails on empty input. Part 2 calls read.'
+  overlapcards "$(jq -c --arg c "$contract" '.contract = $c' <<<"$SAME_ANS")"
+  st 'select(.step == "split")' | jq -e '.split.slices[0].files == ["src/a.sh","src/b.sh"] and .split.slices[1].files == ["src/a.sh","src/c.sh"] and .split.slices[1].dependsOn == []' >/dev/null \
+    || fail "cards split line missing files or dependsOn: $(st 'select(.step == "split")')"
+  jq -e --arg c "$contract" '.cards | length == 2
+    and (.[0].body | contains("## Files\n- src/a.sh\n- src/b.sh"))
+    and (.[1].body | contains("## Files\n- src/a.sh\n- src/c.sh"))
+    and all(.[]; .body | contains($c) and (contains("Depends on:") | not))
+    and (.[0].id as $id | .[1].body | contains("Beside: \($id)"))' "$(nicards)" >/dev/null \
+    || fail "missing files, contract or Beside, or a false build wait: $(cat "$(nicards)")"
+  [ "$(nipick)" = "$first 0 false" ] && [ "$(nipick)" = "$second 0 false" ] ||
+    fail "the consumer could not be picked while the producer was open: $(cat "$T/$CASE/run.out")"
+}
+
+# Removing a queued wait must not change either card after the picker has taken it.
+t_splitpartdepends() {
+  local first second out
+  overlapcards "$(jq -c '.slices[1].dependsOn = []' <<<"$SPLIT2")"
+  # A filing at the last write must not slip between the edit's read and write and be lost.
+  fx_in 'eval "real_$(declare -f taput)"
+    eval "real_$(declare -f stdb)"
+    stdb() {
+      real_stdb "$@" || return
+      if [[ $1 == sync && $2 == "$TACARDS" ]]; then cat "$2" > "$STUB/synced"; fi
+    }
+    taput() {
+      ( exec {lock}>&-
+        flock() { command flock -n "$@"; }
+        tcadd "" Other "other body" held > "$STUB/other" 2>&1 && exit 4
+        grep -q "could not be locked" "$STUB/other"
+      ) || return 1
+      real_taput "$@"
+    }
+    depends '"$second"' add '"$first"
+  [ "$RC" = 0 ] && [ -s "$STUB/other" ] || fail "a concurrent filing could be overwritten: $(cat "$T/$CASE/run.out" "$STUB/other")"
+  jq -e --arg id "$first" '.cards[1].body | contains("Depends on: \($id)\n\n## Done when")' "$STUB/synced" >/dev/null ||
+    fail "the added wait was not synced or broke the blank line needed to amend the part"
+  [ "$(nipick)" = "$first 0 false" ] && [ -z "$(nipick)" ] || fail "the explicit wait did not hold part two"
+  out=$(loop control depends "$second" remove "$first" 2>&1) || fail "cannot remove the sibling wait ($?): $out $(cat "$(nicards)")"
+  jq -e '.cards[1].body | (contains("Depends on:") | not) and contains("## Done when\n- two done")' "$(nicards)" >/dev/null ||
+    fail "removing the wait left the line or lost the part's work"
+  [ "$(nipick | tail -1)" = "$second 0 false" ] || fail "picker ignored the edit: $(cat "$T/$CASE/run.out")"
+  out=$(loop control depends "$second" remove "$first" 2>&1) && fail "edited a running part"
+  [[ $out == *"already picked"* ]] || fail "wrong running refusal: $out"
+  fx_in 'record '"$second"' 0 landed ok "{}"'
+  out=$(loop control depends "$second" remove "$first" 2>&1) && fail "edited a landed part"
+  [[ $out == *"already picked"* ]] || fail "wrong landed refusal: $out"
+}
+
+overlaplanding() {
+  overlapcards "$(jq -c '.slices[1].landsAfter = [1]' <<<"$SAME_ANS")"
+  G=$STUB sandboxstubs
+  printf '%s\n' 'USER-VISIBLE: no' 'DONE-WHEN: D1 holds' 'VERDICT: GO' > "$STUB/codex-answer"
+  [ "$(nipick)" = "$first 0 false" ] && [ "$(nipick)" = "$second 0 false" ] || fail "landing wait held the build: $(cat "$T/$CASE/run.out") $(cat "$(nicards)")"
+  jq -cn '{type:"result",is_error:false,result:"## Done when\nD1 met: a.txt contains two",usage:{input_tokens:10,output_tokens:5}}' > "$STUB/claude-usage"
+}
+
+# Only the real card shows whether review precedes the wait and Test follows the fit on the newer main.
+t_splitlandafter() {
+  local first second
+  overlaplanding
+  fx_in 'first='"$first"' second='"$second"'
+    cd "$R" || exit 1
+    eval "real_$(declare -f pushgatelive)"
+    pushgatelive() {
+      real_pushgatelive "$@" || return 1
+      [[ $2 == "Waiting for $first to land" ]] || return 0
+      [[ $(offcap "$$ $second") == "1 1 "* ]] || exit 4
+      shutends "$second" land || exit 7
+      git -C "$R" commit -qm producer --allow-empty || exit 5
+      record "$first" 0 landed ok "{\"sha\":\"$(git -C "$R" rev-parse HEAD)\"}"
+    }
+    eval "real_$(declare -f cardtest)"
+    cardtest() {
+      [ "$(git -C "$wt" rev-parse HEAD)" = "$(git -C "$R" rev-parse main)" ] || exit 6
+      real_cardtest "$@"
+    }
+    card "$second" 0'
+  jq -se --arg a "$first" --arg b "$second" '
+    [.[] | if .card == $a and .step == "landed" then "producer" elif .card == $b then .step else empty end]
+    | index("build") < index("review") and index("review") < index("producer") and index("producer") < rindex("test")
+      and rindex("test") < index("landed") and contains(["build","review","producer","test","landed"])' "$ST/cards.jsonl" >/dev/null ||
+    fail "landing wait lost review, slot release, Stop or landing order ($RC): $(st '[.step,.result,.reason] | @tsv') $(tail -15 "$T/$CASE/run.out")"
+}
+
+t_splitlandfailed() {
+  local first second
+  overlaplanding
+  fx_in 'cd "$R" && record '"$first"' 0 blocked ok "{\"reason\":\"build failed\"}" && card '"$second"' 0'
+  grep -qF "$first ended without landing" <<<"$(st 'select(.step == "blocked" and .card == "'"$second"'") | .reason')" ||
+    fail "a failed producer did not block the consumer ($RC): $(st '[.step,.result,.reason] | @tsv') $(tail -15 "$T/$CASE/run.out")"
+  fx_in 'tcfirst "$(jq -c .cards "$TACARDS")" "$(stdb ask issue cards 0)" null'
+  [ "$RC" = 0 ] && ! grep -qF "$second" "$T/$CASE/run.out" || fail "the picker would retry the consumer before the producer was fixed"
+}
+
+# A second rewrite of the same function keeps the judge's explicit wait, even on GitHub.
 t_splitoverlapsameissues() {
-  slices on "$SAME_ANS" "[$(big 8)]"
+  slices on "$(jq -c '.slices[1] += {dependsOn:[1],doneWhen:["Rewrite read again","Check read"]}' <<<"$SAME_ANS")" "[$(big 8)]"
   fx_in 'splitcheck c1-8 8'
   [ "$RC" = 1 ] || fail "splitcheck issues failed (exit $RC): $(cat "$T/$CASE/run.out")"
   st 'select(.step == "split")' | jq -e '.split.slices[0].files == ["src/a.sh","src/b.sh"] and .split.slices[1].files == ["src/a.sh","src/c.sh"] and .split.slices[1].dependsOn == [1]' >/dev/null \

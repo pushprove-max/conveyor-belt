@@ -336,8 +336,12 @@ def _issue_ok(a, v):
         return 1 <= n <= 2 and (_base.ISSUE.fullmatch(v[0]) or _base.REDCARD.fullmatch(v[0])) is not None and (n == 1 or _base.said_ok(v, 1))
     if a == 'unlabel':  # the issue and the labels that hold it back
         return 2 <= n <= 6 and ISSUE.fullmatch(v[0]) is not None and all(LABEL.fullmatch(x) for x in v[1:])
-    if a == 'depends':  # the issue, add or remove, then 1 to DEPENDS_MAX issues of its Depends on: line (the host checks each)
-        return 3 <= n <= 2 + DEPENDS_MAX and ISSUE.fullmatch(v[0]) is not None and v[1] in ('add', 'remove') and all(ISSUE.fullmatch(x) for x in v[2:])
+    if a == 'depends':
+        if not 3 <= n <= 2 + DEPENDS_MAX or v[1] not in ('add', 'remove'):
+            return False
+        if REDCARD.fullmatch(v[0]):
+            return all(_base.BELTCARD.fullmatch(x) for x in v[2:])
+        return ISSUE.fullmatch(v[0]) is not None and all(ISSUE.fullmatch(x) for x in v[2:])
     if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
         return n == 1 and _base.REDCARD.fullmatch(v[0]) is not None
 

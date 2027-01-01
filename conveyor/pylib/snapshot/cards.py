@@ -383,6 +383,8 @@ def tcentry(x, d):
          "cardKind": cardkind(x, d["fu"]), "priority": "P3" if lv == len(d["prio"]) else f"P{min(lv, 3)}", "created": x.get("time"), "held": x.get("held") is True,
          "file": x["file"] if isinstance(x.get("file"), str) else None, "pins": pins(x, d["iss"]),
          "waitsFor": unique(depwaits(x.get("body"), d) + own + pw + ([x.get("parent")] if pu else [])), "rule": tcrule(x, lb, d)}
+    if isinstance(o["kind"], str) and PART.fullmatch(o["kind"]) and (deps := carddeps(x.get("body"))):
+        o["dependsOn"] = deps
     m = FROMLINE.search(text(alt(x.get("body"), "")))
     if m:
         o["from"] = m.group(1)

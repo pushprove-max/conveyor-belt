@@ -187,7 +187,7 @@ cardsother() { # <the loop's own cards, one a line>
   for c in $1; do read -r s 2>/dev/null < "$CARDS/$c.nocap" && [ "$s" = decision ] && parked=$((parked + 1)); done
   while IFS=$'\t' read -r c n p t; do
     [ -n "$c" ] && ! grep -qxF -- "$c" <<<"$1" && p_alive "$p" "$t" || continue
-    read -r s 2>/dev/null < "$CARDS/$c.nocap" && { [ "$s" = github ] || { [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; } || { [ "$s" = decision ] && parkfree "$cap"; }; } || echo "$c"
+    read -r s 2>/dev/null < "$CARDS/$c.nocap" && { [ "$s" = github ] || [ "$s" = part ] || { [ "$s" = land ] && [ ! -e "$CARDS/$c.idle" ]; } || { [ "$s" = decision ] && parkfree "$cap"; }; } || echo "$c"
   done <<<"$rows"
 }
 # Wait for the timer, one of the loop's cards (mine), the

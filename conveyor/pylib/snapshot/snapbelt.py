@@ -108,7 +108,7 @@ def liveof(c, w):
 def begun(c, ls):
     """The step the card's last line of ls (its lines, oldest first) began (a start line's of), which Stop now lets it
     finish (halt(), lib/runjobs.sh, which the Board's and Pulse's stays read through done.step); None when that line opens
-    a wait halt() ends the card in (waitFor release, turn or cap) or the card waits for its seat's CLI (its live record
+    a wait halt() ends the card in (waitFor release, turn, part or cap) or the card waits for its seat's CLI (its live record
     names one): halt() stops such a card and puts its issue back in the queue. "file" whatever its last line once a
     split or grown line of the card filed its slices (filed or cards not empty), which halt() keeps running too. Bug: a
     split card between that line and its closing line counted as put back. A row's log (rowsview.logline()) keeps no
@@ -118,7 +118,7 @@ def begun(c, ls):
            for o in [g(c, "x", "split")] + [o for x in ls if isinstance(x, dict) for o in (x.get("split"), x.get("grown"))]):
         return "file"
     la = ls[-1] if ls else None
-    if g(la, "step") != "start" or g(la, "waitFor") in ("release", "turn", "cap") or isinstance(g(c, "live", "cli"), str):
+    if g(la, "step") != "start" or g(la, "waitFor") in ("release", "turn", "part", "cap") or isinstance(g(c, "live", "cli"), str):
         return None
     return g(la, "of")
 

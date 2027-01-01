@@ -18,7 +18,7 @@ LINTCHIP = {"pass": ["pass", "ok"], "findings": ["findings", "warn"], "error": [
 KINDAT = {v: k for k, v in START_STEP.items()}
 # What a card does between a passed review and its Test or Land step (the comment above $ready in jq/track.jq).
 READY = ("fit", "lint", "wait")
-WAITFOR = {"turn": "the landing turn", "cap": "room under the card cap", "release": "the release"}
+WAITFOR = {"turn": "the landing turn", "part": "another part to land", "cap": "room under the card cap", "release": "the release"}
 # A wait at the claim's label: "waiting on", never "waiting for", so the belt row names the card (waitWords(), belt-rules.js).
 CLAIMWAIT = "waiting on a card that changes the same files"
 CARDSWAIT = "cards"  # the name of a card's wait on another card at its claim (settle()'s waitlap, lib/claim.sh)

@@ -2865,7 +2865,12 @@ signinpause() { # <reason>
 # checkout, so gh reads and writes that project's issues.
 depends() ( # <issue> <add|remove> <issue>...
   local n=${1:-} how=${2:-} x open body new d cyc
-  [ $# -ge 3 ] && [ $# -le 22 ] && [[ $how =~ ^(add|remove)$ ]] || { echo "usage: conveyor.sh control depends <issue> <add|remove> <issue>..." >&2; exit 2; }
+  [ $# -ge 3 ] && [ $# -le 22 ] && [[ $how =~ ^(add|remove)$ ]] || { echo "usage: conveyor.sh control depends <issue or part> <add|remove> <issue or card>..." >&2; exit 2; }
+  if [[ $n =~ $CARDIDRE && $n == *-0 ]]; then
+    for x in "${@:3}"; do [[ $x =~ $CARDIDRE ]] || { echo "conveyor: $x is not a card id" >&2; exit 2; }; done
+    partedit "$@"
+    exit $?
+  fi
   for x in "$n" "${@:3}"; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh control depends <issue> <add|remove> <issue>..." >&2; exit 2; }; done
   shift 2
   if [ "$how" = add ]; then for x; do [ "$x" != "$n" ] || { echo "conveyor: #$n cannot depend on itself; nothing changed" >&2; exit 2; }; done; fi

@@ -190,7 +190,7 @@ test('Umbrellas: split issue with 5 card parts shows 1 of 5 done, states, tab co
   b.blocked = [{ card: c3, issue: 0, title: 'Third slice', reason: 'test failed', since: '2026-12-30T10:00:00Z' }];
   b.cards = [
     { card: c4, title: 'Fourth slice', kind: 'Split part of #4564', held: true, waitsFor: [] },
-    { card: c5, title: 'Fifth slice', kind: 'Split part of #4564', held: false, waitsFor: [c4] },
+    { card: c5, title: 'Fifth slice', kind: 'Split part of #4564', held: false, waitsFor: [c4], dependsOn: [c4] },
   ];
   deliver(w, data);
   const parents = shown(w, 'board').querySelector('.board-parents');
@@ -228,4 +228,8 @@ test('Umbrellas: split issue with 5 card parts shows 1 of 5 done, states, tab co
   act(parents, 'part-retry').click();
   await settle();
   assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.args]), [['retry', [c3]]]);
+  w.posts.length = 0;
+  act(rows.get(c5), 'dep-remove').click();
+  await settle();
+  assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.args]), [['depends', [c5, 'remove', c4]]]);
 });

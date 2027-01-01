@@ -551,16 +551,12 @@ def split_order(main, state, cards, tacards, payload, issues_list, control, err=
             out_lines.append({"deps": [], "beside": []})
             continue
 
-        # 1. Earlier slices of the same split (latest first for minimal transitive chains).
+        # 1. The judge knows which functions change. Shared paths alone only warrant a notice.
         for j in range(i - 1, -1, -1):
             if j in slice_done or slice_refs[j] in already:
                 continue
             kind, shared = _overlap_kind(my_files, slice_files[j])
-            if kind == "large":
-                updated_slices[i]["dependsOn"].append(j + 1)
-                graph[my_ref].add(slice_refs[j])
-                already |= {slice_refs[j]} | _reachable([slice_refs[j]], graph)
-            elif kind == "small":
+            if kind in ("large", "small"):
                 beside_cands.append({"slice": j, "ref": slice_refs[j], "files": shared})
 
         if slice_made[i]:
