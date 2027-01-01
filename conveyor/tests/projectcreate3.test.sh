@@ -121,6 +121,26 @@ t_projectcreategithubsettings() {
     || fail "retry did not push the settings commit to the job's own repository (rc=$PA_STEP_RC): $PA_ST"
 }
 
+# Bug caught: `project retry` of a job from before the repository ID was saved, which stopped after its push and commit,
+# ran the repository step again, and that step refused the repository because it already holds the pack commit.
+t_projectcreategithublegacydone() {
+  # shellcheck disable=SC2034 # PA_URL, PA_HOST, PA_MACH, PA_JOBS are set by pc_after_setup
+  local PA_URL PA_HOST PA_MACH PA_JOBS PA_BIN PA_JOB_ID PA_ST PA_STEP_RC PC_GH_ST PC_DST PC_ANS
+  pc_after_setup "$CASE"
+  pa_run_step commit
+  [ "$PA_STEP_RC" = 0 ] && [ "$(git -C "$PC_GH_ST/repos/octocat__pc-app/bare.git" rev-list --count main)" -gt 1 ] \
+    || fail "the remote does not hold the pack commit (rc=$PA_STEP_RC): $PA_ST"
+  # Only the retry's choice of steps is under test. doctor does not run: it fails on a host whose temp folder has a path
+  # too long for the conveyor-term socket.
+  pa_steps_done doctor skeleton
+  pa_edit_json "$PA_JOBS/$PA_JOB_ID.state.json" 'del(.repositoryState, .repositoryId)'
+  PATH="$PA_BIN:$PATH" bash "$X" project retry "$PA_JOB_ID" >/dev/null || fail "project retry after the finished push did not start"
+  pa_wait_terminal "$PA_JOB_ID"
+  jq -e '.state == "done" and (has("repositoryState") or has("repositoryId") | not) and all(.steps[]; .state == "done" and .reason == null)' \
+    <<<"$PA_ST" >/dev/null || fail "project retry with push done and no saved repository ID did not finish: $PA_ST"
+  [ "$(grep -cx '=== repository ===' "$PA_JOBS/$PA_JOB_ID.log")" = 1 ] || fail "project retry ran the finished repository step again"
+}
+
 # Bugs caught: the step filed the issue on a tracker that the pack got after setup, a failure after the filing lost its
 # reason, `project retry` lost the recorded issue and filed a second one or did not hold the first, a retry with no
 # record filed a second issue when the owner had closed and renamed the first, a retry took an older issue with
