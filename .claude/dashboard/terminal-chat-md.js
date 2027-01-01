@@ -825,7 +825,8 @@
       return el;
     };
     const planSig = opts.onSendToPlan ? '|plan' : ''; // a message drawn before the page knew the role is drawn again
-    const sigOf = (ev) => (DRAW ? DRAW.eventSigPart(ev) : String((ev && ev.id) || '')) + planSig;
+    const sigOf = (ev) => (DRAW ? DRAW.eventSigPart(ev) : String((ev && ev.id) || '')) + planSig
+      + (ev?.steps?.length ? JSON.stringify(ev.steps) : '');
     const flushRun = () => {
       if (!run.length) return;
       const runEl = renderToolGroup(doc, run, opts);

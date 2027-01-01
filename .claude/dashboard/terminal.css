@@ -3442,10 +3442,63 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   font-size: calc(11px * var(--chat-font-scale, 1));
 }
 .chat-run {
-  border-left: 2px solid var(--chrome-border);
-  padding-left: 10px;
   display: flex;
   flex-direction: column;
+}
+.chat-run:not(:has(> .chat-checklist)),
+.chat-checklist ~ * {
+  border-left: 2px solid var(--chrome-border);
+  padding-left: 10px;
+}
+.chat-run:has(> .chat-checklist) {
+  /* The stream already has 14px on each side of the 820px column. */
+  width: min(788px, 100% - 4px);
+  align-self: center;
+}
+.chat-checklist ~ .chat-run-fold .chat-run-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chat-checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 12px;
+  border: 1px solid light-dark(var(--chrome-border), #2a3245);
+  border-radius: 8px;
+  background: light-dark(var(--chrome-2), #151922);
+  color: light-dark(var(--chrome-muted), #8490a6);
+  line-height: 1.45;
+}
+.chat-checklist:not(:last-child) { margin-bottom: 10px; }
+.chat-checklist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: calc(11px * var(--chat-font-scale, 1));
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  font-weight: 700;
+}
+.chat-checklist-count,
+.chat-checklist-mark { font-family: var(--mono); }
+.chat-checklist-count,
+.chat-checklist-item.is-in_progress .chat-checklist-mark { color: light-dark(var(--accent), #8fa8ff); }
+.chat-checklist-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(12.5px * var(--chat-font-scale, 1));
+  overflow-wrap: anywhere;
+}
+.chat-checklist-item.is-in_progress { color: light-dark(var(--chrome-text), #e8ecf4); font-weight: 600; }
+.chat-checklist-item.is-pending { opacity: 0.72; }
+.chat-checklist-item.is-done .chat-checklist-mark { color: light-dark(var(--ok), #6be09d); }
+.chat-checklist-item.is-failed .chat-checklist-mark { color: light-dark(var(--bad), #ff8e85); }
+.chat-checklist-mark {
+  width: 14px;
+  flex: none;
+  text-align: center;
 }
 .chat-run-sum,
 .chat-step-sum,

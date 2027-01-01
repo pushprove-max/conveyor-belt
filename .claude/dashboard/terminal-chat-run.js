@@ -344,12 +344,19 @@
     if (!visible.length) return doc.createDocumentFragment();
     const wrap = h(doc, 'div', 'chat-run');
     if (visible[0] && visible[0].id) wrap.dataset.evId = visible[0].id;
+    const isChecklist = (ev) => ev.kind === 'tool' && ev.steps?.length;
+    const latest = visible.findLast((ev) => isChecklist(ev) && !ev.isError && ev.status !== 'error');
     const plans = window.DASH_TERM_CHAT_PLAN;
+    if (latest) wrap.append(plans.renderChecklist(doc, latest.steps));
     const printed = plans.printedPlans(visible);
     // A command that printed a plan is outside the folds, with the plan's card, so both show with the steps closed. The
     // steps before it and after it are in folds of their own: the order stays the order in which they ran.
     let steps = [];
     for (const ev of visible) {
+      if (isChecklist(ev)) {
+        if (ev.isError || ev.status === 'error') wrap.append(renderStepEl(doc, ev, opts));
+        continue;
+      }
       const links = printed.get(ev);
       if (!links) {
         steps.push(ev);

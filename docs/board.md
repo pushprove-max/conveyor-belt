@@ -566,7 +566,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   A diagram that fails to draw shows its source text and `Could not draw this diagram`. Single `$` signs (such as
   prices or shell variables) stay as text, math never runs inside code, formulas with errors show their source text,
   and wide formulas scroll sideways inside their own box. While the agent still writes a message, unclosed fences and
-  formulas stay as text. Tool calls and thoughts with
+  formulas stay as text. When the agent updates a checklist, **Steps** shows the latest list above the closed line.
+  It shows up to 20 steps, how many are done (✓) and which step the agent is working on (◐).
+  Checklist updates do not add to the tool count. Other tool calls and thoughts with
   text between two messages fold into one closed line (for example `Ran 4 commands, thought once`) with the failure
   count, start time, and elapsed time at the right. Select it to open slim step lines with descriptions, diffs, failures,
   outputs, time (with no date inside an open run), and any pictures returned by a tool call (marked with a small picture

@@ -266,6 +266,23 @@
     }
   }
 
+  function renderChecklist(doc, steps) {
+    const marks = { done: '✓', in_progress: '◐', pending: '○', failed: '✗', skipped: '–' };
+    const card = h(doc, 'div', 'chat-checklist');
+    const head = h(doc, 'div', 'chat-checklist-head', 'Steps');
+    const done = steps.filter((item) => item.status === 'done').length;
+    head.append(h(doc, 'span', 'chat-checklist-count', `${done} of ${steps.length} done`));
+    card.append(head);
+    for (const { title, status } of steps) {
+      const row = h(doc, 'div', `chat-checklist-item is-${status}`);
+      const mark = h(doc, 'span', 'chat-checklist-mark', marks[status]);
+      mark.setAttribute('aria-label', status.replace('_', ' '));
+      row.append(mark, h(doc, 'span', '', title));
+      card.append(row);
+    }
+    return card;
+  }
+
   // label: a node with the title to show, or null for the plan's own name.
   function buildPlanCard(doc, link, label) {
     const card = h(doc, 'div', 'chat-plan-card');
@@ -330,5 +347,5 @@
     return chip;
   }
 
-  window.DASH_TERM_CHAT_PLAN = Object.freeze({ buildPlanCard, commandMockups, noteMockups, printedPlans, refreshPlanCards, withPlanButton });
+  window.DASH_TERM_CHAT_PLAN = Object.freeze({ buildPlanCard, commandMockups, noteMockups, printedPlans, refreshPlanCards, renderChecklist, withPlanButton });
 })();

@@ -41,7 +41,11 @@ _AGENT_TOOLS = frozenset({
     'define_subagent', 'manage_subagents', 'subagent',
 })
 _AGENT_START_TOOLS = frozenset({'task', 'agent', 'invoke_subagent', 'spawn_agent'})
-_STEPS_TOOLS = frozenset({'update_steps', 'todowrite', 'update_plan'})
+_STEPS_TOOLS = {
+    'update_steps': ('steps', ('title',)),
+    'todowrite': ('todos', ('content', 'activeForm')),
+    'update_plan': ('plan', ('step',)),
+}
 
 _PATCH_FILE_RE = re.compile(r'^\*\*\* (Update|Add|Delete) File:\s*(.+)$', re.MULTILINE)
 _TOOLS_CALL_RE = re.compile(r'\btools\.([A-Za-z_][A-Za-z0-9_]*)\s*\(')
@@ -378,11 +382,35 @@ def _step_command(low, tool_input):
     return cmd.strip()
 
 
-def record_step_command(ev):
-    """Put a step's whole command on ev when its label is not that: the label can be a description or a cut line."""
+def record_checklist(ev):
+    fields = _STEPS_TOOLS.get(str(ev.get('tool') or '').strip().lower())
+    if not fields:
+        return
+    key, titles = fields
+    items = (_as_input_obj(ev.get('input')) or {}).get(key)
+    if not isinstance(items, list):
+        return
+    steps = []
+    for item in items:
+        title = _one_line(_first_str(item, titles))
+        status = _first_str(item, ('status',)).strip().lower()
+        if status == 'completed':
+            status = 'done'
+        if not title or status not in ('done', 'in_progress', 'pending', 'skipped', 'failed'):
+            return  # Keep malformed calls in the ordinary tool fold with their input.
+        steps.append({'title': title, 'status': status})
+        if len(steps) == 20:
+            break
+    if steps:
+        ev['steps'] = steps
+
+
+def record_step_details(ev):
+    """Keep checklist items and the whole command when its label is a description or a cut line."""
     cmd = _step_command(str(ev.get('tool') or '').strip().lower(), ev.get('input'))
     if cmd and cmd != ev.get('label'):
         ev['command'] = cmd
+    record_checklist(ev)
 
 
 def step_kind_and_label(tool_name, tool_input):

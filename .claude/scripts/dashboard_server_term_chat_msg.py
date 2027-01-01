@@ -23,7 +23,7 @@ from dashboard_server_term_chat_step import (
     is_bg_launch,
     parse_hook_feedback,
     parse_task_notification_info,
-    record_step_command,
+    record_step_details,
     step_kind_and_label,
     strip_codex_startup_blocks,
     unwrap_claude_pasted_content,
@@ -148,7 +148,7 @@ def _merge_tool_event(events, by_id, call_id, *, ts=None, tool=None, tool_input=
                 ev['stepKind'] = sk
             if tool or not ev.get('label'):
                 ev['label'] = lbl
-            record_step_command(ev)
+            record_step_details(ev)
         if ts and not ev.get('ts'):
             ev['ts'] = ts
         return ev
@@ -161,7 +161,7 @@ def _merge_tool_event(events, by_id, call_id, *, ts=None, tool=None, tool_input=
         'status': status or (('error' if is_error else 'ok') if output is not None else 'pending'),
         'text': output if isinstance(output, str) else (tool or ''),
     }
-    record_step_command(ev)
+    record_step_details(ev)
     if images:
         ev['images'] = list(images)
     by_id[bid] = ev

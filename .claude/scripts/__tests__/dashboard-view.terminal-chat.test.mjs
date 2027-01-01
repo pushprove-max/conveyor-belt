@@ -1117,6 +1117,9 @@ test('Chat preserves native contextmenu and reuses attachment pill thumbnail nod
 // and jumped on poll, split-poll tool results dropped durationSec, leading image-refs after tool/thinking
 // attached to the prior user bubble, and attached pictures leaked /var/ or [Image text.
 test('Chat folds steps into one run, shows machine lines/folds, live spinner, open-run persistence, and attached pictures', async () => {
+  const checklist = { id: 'list2', kind: 'tool', rev: 1, tool: 'TodoWrite', status: 'pending', steps: [
+    { title: 'Read', status: 'done' }, { title: 'Check', status: 'in_progress' }, { title: 'Report', status: 'pending' },
+  ] };
   const events1 = [
     {
       id: 'u1',
@@ -1131,12 +1134,16 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     { id: 'u2', kind: 'user', rev: 1, text: 'Why did <task-notification> show up?' },
     { id: 'm-empty', kind: 'meta', rev: 1, metaType: 'system', text: '' },
     { id: 'a1', kind: 'assistant', rev: 1, text: 'Checking now.' },
+    { ...checklist, id: 'list1', status: 'ok', steps: [{ title: 'Read', status: 'in_progress' }] },
     { id: 'b1', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Search tags', input: { command: 'grep a', description: 'Search tags' }, output: 'hit-1', status: 'ok', durationSec: 2 },
     { id: 'b2', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Check hooks', input: { command: 'grep b', description: 'Check hooks' }, output: 'hit-2', status: 'ok', durationSec: 3 },
     { id: 'th-empty', kind: 'thinking', rev: 1, text: '   ' },
     { id: 'a-blank', kind: 'assistant', rev: 1, text: '\n\n' },
     { id: 'b3', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Inspect images', input: { command: 'grep c', description: 'Inspect images' }, output: 'hit-3', status: 'ok', durationSec: 1 },
     { id: 'b4', kind: 'tool', rev: 2, tool: 'Bash', stepKind: 'run', label: 'Verify fail', input: { command: 'grep d', description: 'Verify fail' }, output: 'boom', isError: true, status: 'error', durationSec: 1 },
+    checklist,
+    { ...checklist, id: 'list3', rev: 2, status: 'error', isError: true, output: 'Rejected',
+      steps: [{ title: 'Report', status: 'done' }] },
     { id: 'b5', kind: 'tool', rev: 1, tool: 'Bash', stepKind: 'run', label: 'Run unit tests', input: { command: 'npm test', description: 'Run unit tests' }, status: 'pending', ts: '2026-12-30T05:00:00Z' },
     { id: 'm-notif-ok', kind: 'meta', rev: 1, metaType: 'task-notification', status: 'ok', text: 'Background command "Prep" completed (exit code 0)' },
     { id: 'm-bg-fail', kind: 'meta', rev: 1, metaType: 'task-notification', status: 'error', exitCode: 1, text: 'Background command failed (exit code 1)', detail: 'lint boom' },
@@ -1144,6 +1151,7 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     { id: 'a2', kind: 'assistant', rev: 1, text: 'Done.' },
   ];
   const events2 = [
+    { id: 'list2', kind: 'tool', rev: 2, status: 'ok', output: 'updated' },
     { id: 'b5', kind: 'tool', rev: 2, tool: '', input: null, output: 'passed', status: 'ok', ts: '2026-12-30T05:00:05Z' },
   ];
   let timers;
@@ -1201,6 +1209,16 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     assert.equal(runFolds.length, 1, 'blank assistant text must not split the run');
     const runFold = runFolds[0];
     assert.equal(runFold.open, false);
+    // Only the latest checklist stays above the fold, without adding either update to the command count.
+    assert.equal(stream.querySelectorAll('.chat-checklist').length, 1);
+    // A rejected update keeps its error row without replacing the last live list.
+    const rejected = runFold.previousElementSibling;
+    assert.equal(rejected.dataset.stepId, 'list3');
+    assert.equal(rejected.querySelector('.chat-err').textContent, 'failed');
+    const card = rejected.previousElementSibling;
+    assert.equal(card.querySelector('.chat-checklist-count').textContent, '1 of 3 done');
+    assert.deepEqual([...card.querySelectorAll('.chat-checklist-item')].map((row) => row.textContent),
+      ['✓Read', '◐Check', '○Report']);
     assert.match(runFold.querySelector('.chat-run-label').textContent, /^Ran 4 commands$/);
     assert.equal(runFold.querySelector('.chat-err').textContent, '1 failed');
     assert.equal(stream.querySelectorAll('.chat-thinking-text').length, 0, 'empty thought renders no line');
@@ -1244,6 +1262,7 @@ test('Chat folds steps into one run, shows machine lines/folds, live spinner, op
     assert.equal(stream.querySelectorAll('.chat-step.is-now').length, 0, 'spinner disappears once result arrives');
     const updatedFold = stream.querySelector('details.chat-run-fold');
     assert.equal(updatedFold.open, true, 'open run stays open across poll');
+    assert.equal(stream.querySelectorAll('.chat-checklist .is-in_progress').length, 1, 'result keeps the live checklist');
     assert.match(updatedFold.querySelector('.chat-run-label').textContent, /^Ran 5 commands$/);
     const b5Start = new Date('2026-12-30T05:00:00Z');
     const b5Dt = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(b5Start);
