@@ -55,11 +55,27 @@ async def _safe_send(ws: _cdp.AsyncWebSocket, msg: dict[str, Any]) -> None:
         pass
 
 
-async def _emit_tabs(ws: _cdp.AsyncWebSocket, rec: Any) -> None:
+async def _emit_tabs(ws: _cdp.AsyncWebSocket, rec: Any, *, refresh_history: bool = False) -> None:
     if rec.cdp is None or not rec.cdp.connected:
         await _safe_send(ws, {'type': 'tabs', 'tabs': [], 'activeTargetId': None})
         return
-    pages = rec.cdp.page_targets()
+    cdp = rec.cdp
+    active = cdp.targets.get(cdp.active_target_id)
+    # URLs alone cannot distinguish a new visit from Back or Forward. Only
+    # refresh on navigation or activation, never for frames or title updates.
+    if refresh_history and active and active.session_id:
+        try:
+            history = await cdp.send('Page.getNavigationHistory', session_id=active.session_id)
+            index = history['currentIndex']
+            active.extra['canBack'] = index > 0
+            active.extra['canForward'] = index + 1 < len(history['entries'])
+        except (_cdp.CDPError, OSError, TimeoutError) as exc:
+            active.extra.pop('canBack', None)
+            active.extra.pop('canForward', None)
+            await _safe_send(ws, {'type': 'error', 'message': f'Cannot read navigation history: {exc}'})
+        if rec.cdp is not cdp or active.target_id != cdp.active_target_id:
+            return
+    pages = cdp.page_targets()
     tabs = [
         {
             'index': idx,
@@ -67,7 +83,9 @@ async def _emit_tabs(ws: _cdp.AsyncWebSocket, rec: Any) -> None:
             'title': p.title,
             'url': p.url,
             'openerId': p.opener_id,
-            'active': p.target_id == rec.cdp.active_target_id,
+            'active': p.target_id == cdp.active_target_id,
+            'canBack': p.extra.get('canBack', False),
+            'canForward': p.extra.get('canForward', False),
         }
         for idx, p in enumerate(pages)
     ]
@@ -107,7 +125,7 @@ async def _start_stream(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]
     viewer = await rec.cdp.screencast.subscribe(ws.send_binary, with_meta=True)
     state['viewer'] = viewer
     await _emit_status(ws, rec, streaming=True)
-    await _emit_tabs(ws, rec)
+    await _emit_tabs(ws, rec, refresh_history=True)
     await _emit_downloads(ws, rec)
     return True
 
@@ -309,12 +327,16 @@ def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) 
                     pass
         if info.get('openerId') and info.get('targetId'):
             state['openers'][info['targetId']] = info['openerId']
-        await _emit_tabs(ws, rec)
+        await _emit_tabs(ws, rec, refresh_history=state['viewer'] is not None and _method == 'Target.targetDestroyed')
 
     async def _on_nav(_method: str, params: dict[str, Any], target_id: str | None) -> None:
         frame = params.get('frame') or {}
         if not frame.get('parentId'):
-            await _emit_tabs(ws, rec)
+            viewing = state['viewer'] is not None
+            await _emit_tabs(ws, rec, refresh_history=viewing and target_id == cdp.active_target_id)
+            # The daemon reports agent actions. A live viewer can also navigate by hand.
+            if viewing:
+                return
             url = str(frame.get('url') or '')
             if url and url != 'about:blank' and target_id == cdp.active_target_id:
                 await _safe_send(ws, {'type': 'agentAction', 'action': 'navigate', 'url': url, 'targetId': target_id})
@@ -403,6 +425,7 @@ def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) 
         ('Target.targetInfoChanged', _on_target_change),
         ('Target.targetDestroyed', _on_target_change),
         ('Page.frameNavigated', _on_nav),
+        ('Page.navigatedWithinDocument', _on_nav),
         ('Page.javascriptDialogOpening', _on_dialog_open),
         ('Page.javascriptDialogClosed', _on_dialog_closed),
         ('Page.fileChooserOpened', _on_file_chooser),
@@ -604,7 +627,7 @@ async def _handle_nav(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any], 
     elif action == 'closeTab':
         await ctrl.close_tab(msg.get('targetId'))
         await _enable_file_chooser_on_active(rec, state)
-    await _emit_tabs(ws, rec)
+    await _emit_tabs(ws, rec, refresh_history=action in ('switchTab', 'newTab', 'closeTab'))
 
 
 async def _handle_command(

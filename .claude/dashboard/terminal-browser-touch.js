@@ -87,6 +87,62 @@
     return { width: fallbackW, height: fallbackH };
   }
 
+  const paths = {
+    back: 'M15 18l-6-6 6-6',
+    fwd: 'M9 18l6-6-6-6',
+    reload: 'M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7',
+    stop: 'M6 6l12 12M18 6L6 18',
+    plus: 'M12 5v14M5 12h14',
+    term: 'M5 8l4 4-4 4M12 16h7',
+    max: 'M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5',
+    min: 'M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5',
+    hide: 'M6 9l6 6 6-6',
+    lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+    phone: 'M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM11 18h2',
+    desk: 'M3.5 5h17v11h-17zM9 20h6M12 16v4',
+    cam: 'M4 8h3.5L9 5.5h6L16.500 8H20v11H4zM12 16.500a3.200 3.200 0 1 0 0-6.400 3.200 3.200 0 0 0 0 6.400z',
+    pen: 'M4 20l1-4.500L16.500 4 20 7.500 8.500 19zM14 6.500l3.500 3.500',
+    more: 'M5 12h.01M12 12h.01M19 12h.01',
+    kbd: 'M3 6.500h18v11H3zM7 10.500h.01M10.300 10.500h.01M13.700 10.500h.01M17 10.500h.01M8 14h8',
+    paste: 'M8 5H6v15h12V5h-2M9 3.500h6v3H9zM9.500 11h5M9.500 15h5',
+    down: 'M12 4v11M7.500 11l4.500 4.500 4.500-4.500M5 20h14',
+    user: 'M12 12a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM5 20a7 7 0 0 1 14 0',
+    trash: 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',
+    power: 'M12 4v8M7 7a7 7 0 1 0 10 0',
+    box: 'M5 6h14v12H5z',
+    arrow: 'M5 19L19 5M10 5h9v9',
+    pin: 'M12 21s6-6 6-11a6 6 0 0 0-12 0c0 5 6 11 6 11zM12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+    undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3',
+    send: 'M4 12l16-7-6 15-3-6z',
+    img: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 4',
+  };
+
+  function icon(name) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'browser-icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', paths[name]);
+    if (name === 'more') path.setAttribute('stroke-width', '3');
+    svg.append(path);
+    return svg;
+  }
+
+  function setIcon(button, name, label) {
+    if (button.title === label) return;
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.replaceChildren(icon(name));
+  }
+
+  function iconBtn(name, label, cls = '') {
+    const button = mkBtn('', ('browser-btn browser-icon-btn ' + cls).trim());
+    setIcon(button, name, label);
+    return button;
+  }
+
   function mkBtn(text, cls, title) {
     const el = document.createElement('button');
     el.type = 'button';
@@ -112,6 +168,55 @@
     }
   }
 
+  function buildAnnotBar(annotApi) {
+    const annotBar = document.createElement('div');
+    annotBar.className = 'browser-strip browser-strip-annot';
+    annotBar.hidden = true;
+    const toolSeg = document.createElement('div');
+    toolSeg.className = 'browser-seg';
+    const toolBtns = {};
+    for (const [id, label] of [['box', 'Box'], ['arrow', 'Arrow'], ['pen', 'Pen'], ['pin', 'Numbered pin']]) {
+      const tb = iconBtn(id, label, id === 'box' ? 'active' : '');
+      toolBtns[id] = tb;
+      toolSeg.append(tb);
+    }
+    const swatchWrap = document.createElement('div');
+    swatchWrap.style.display = 'inline-flex';
+    swatchWrap.style.gap = '4px';
+    const swatchBtns = [];
+    const swatches = annotApi ? annotApi.SWATCHES : [{ id: 'red', label: 'Red', color: '#ff5c5c' }];
+    for (const sw of swatches) {
+      const sb = document.createElement('button');
+      sb.type = 'button';
+      sb.className = `browser-swatch${sw.id === 'red' ? ' active' : ''}`;
+      sb.style.backgroundColor = sw.color;
+      sb.setAttribute('aria-label', sw.label);
+      sb.title = sw.label;
+      sb.dataset.color = sw.color;
+      swatchBtns.push(sb);
+      swatchWrap.append(sb);
+    }
+    const btnUndo = iconBtn('undo', 'Undo');
+    const btnClear = iconBtn('trash', 'Clear');
+    const btnAnnotCancel = iconBtn('stop', 'Cancel');
+    const btnInsertTerm = iconBtn('term', 'Insert in Terminal');
+    const btnAttachChat = iconBtn('send', 'Chat', 'browser-btn-p');
+    btnAttachChat.append('Chat');
+    const more = iconBtn('more', 'More annotation tools', 'browser-annot-more');
+    const extras = document.createElement('div');
+    extras.className = 'browser-annot-extras';
+    extras.append(swatchWrap, btnClear, btnInsertTerm);
+    more.setAttribute('aria-expanded', 'false');
+    more.addEventListener('click', () => {
+      more.setAttribute('aria-expanded', String(more.getAttribute('aria-expanded') !== 'true'));
+    });
+    annotBar.addEventListener('click', (ev) => {
+      if (!more.contains(ev.target)) more.setAttribute('aria-expanded', 'false');
+    });
+    annotBar.append(toolSeg, btnUndo, more, extras, btnAnnotCancel, btnAttachChat);
+    return { annotBar, toolBtns, swatchBtns, btnUndo, btnClear, btnAnnotCancel, btnInsertTerm, btnAttachChat };
+  }
+
   function buildTouchDom(b) {
     const chipBar = document.createElement('div');
     chipBar.className = 'browser-chipbar';
@@ -120,13 +225,13 @@
     const chipText = document.createElement('span');
     chipText.className = 'browser-chip-text';
     const chipOpen = mkBtn('Open Browser', 'browser-btn browser-btn-p browser-chip-open', 'Open Virtual Browser');
-    const chipClose = mkBtn('×', 'browser-btn browser-chip-close', 'Dismiss browser notice');
+    const chipClose = iconBtn('stop', 'Dismiss browser notice', 'browser-chip-close');
     const chipActs = document.createElement('div');
     chipActs.className = 'browser-chip-acts';
     chipActs.append(chipOpen, chipClose);
     chipBar.append(chipText, chipActs);
 
-    const btnViewport = mkBtn('Fit', 'browser-pill browser-pill-done browser-vp-btn', 'Toggle Fit / Responsive viewport');
+    const btnViewport = iconBtn('desk', 'Desktop layout: tap for phone', 'browser-vp-btn');
     btnViewport.setAttribute('aria-pressed', 'false');
     btnViewport.dataset.viewportMode = 'fit';
 
@@ -165,13 +270,22 @@
     mobileBar.className = 'browser-mobile-bar';
     mobileBar.setAttribute('role', 'toolbar');
     mobileBar.setAttribute('aria-label', 'Mobile browser controls');
-    const btnKbd = mkBtn('Keyboard', 'browser-btn browser-mbar-btn', 'Open keyboard');
-    const btnMobileSnap = mkBtn('Snap', 'browser-btn browser-mbar-btn', 'Snap screenshot');
-    const btnMobileAnnot = mkBtn('Annotate', 'browser-btn browser-mbar-btn', 'Annotate screenshot');
-    const btnPaste = mkBtn('Paste', 'browser-btn browser-mbar-btn', 'Paste clipboard');
-    const btnDownloads = mkBtn('Downloads', 'browser-btn browser-mbar-btn', 'Toggle downloads');
+    const btnKbd = iconBtn('kbd', 'Keyboard');
+    const btnPaste = iconBtn('paste', 'Paste');
+    const btnSnap = iconBtn('cam', 'Snapshot');
+    const btnAnnot = iconBtn('pen', 'Annotate');
+    const btnDownloads = iconBtn('down', 'Downloads');
     btnDownloads.setAttribute('aria-expanded', 'false');
-    mobileBar.append(btnKbd, btnMobileSnap, btnMobileAnnot, btnPaste, btnDownloads);
+    for (const button of [btnKbd, btnPaste, btnSnap, btnAnnot, btnDownloads]) {
+      button.classList.add('browser-mbar-btn');
+      const caption = document.createElement('span');
+      caption.textContent = button.title;
+      button.append(caption);
+    }
+    const badge = document.createElement('span');
+    badge.className = 'browser-count';
+    btnDownloads.append(badge);
+    mobileBar.append(btnKbd, btnPaste);
 
     const menuVpBtn = mkBtn('Viewport: Fit', 'browser-btn browser-menu-vp');
 
@@ -181,17 +295,35 @@
       chooserBar, chooserText, btnUploadToPage, btnChooserCancel, fileInput, pendingChooser: null,
       kbdProxy, kbdComposing: false, kbdFocused: false,
       dlDrawer, dlOpen: false, downloads: new Map(),
-      mobileBar, btnKbd, btnMobileSnap, btnMobileAnnot, btnPaste, btnDownloads,
+      mobileBar, btnKbd, btnPaste, btnSnap, btnAnnot, btnDownloads, badge,
       zoom: { tx: 0, ty: 0, scale: 1 }, momentumRaf: null,
     });
     return b;
+  }
+
+  function layoutControls(b) {
+    const mobile = isMobileViewport(window);
+    const compact = window.innerWidth < 500;
+    if (b.compact !== compact) {
+      b.compact = compact;
+      if (compact) b.btnViewport.before(b.btnReload);
+      else b.urlForm.before(b.btnReload);
+    }
+    if (b.mobile !== mobile) {
+      b.mobile = mobile;
+      const tools = [b.btnSnap, b.btnAnnot, b.btnDownloads];
+      if (mobile) b.mobileBar.append(...tools);
+      else b.btnMenu.before(...tools);
+      b.mobileBar.hidden = !mobile;
+    }
   }
 
   function syncViewportLabel(b) {
     const isResp = b.viewportMode === 'responsive';
     const label = isResp ? 'Responsive' : 'Fit';
     if (b.btnViewport) {
-      b.btnViewport.textContent = label;
+      setIcon(b.btnViewport, isResp ? 'phone' : 'desk',
+        isResp ? 'Phone layout: tap for desktop' : 'Desktop layout: tap for phone');
       b.btnViewport.dataset.viewportMode = b.viewportMode;
       b.btnViewport.setAttribute('aria-pressed', String(isResp));
     }
@@ -201,7 +333,9 @@
   function syncDownloadsBadge(b) {
     if (!b.btnDownloads) return;
     const count = b.downloads.size;
-    b.btnDownloads.textContent = count > 0 ? `Downloads (${count})` : 'Downloads';
+    b.badge.hidden = !count;
+    b.badge.textContent = count ? String(count) : '';
+    b.btnDownloads.setAttribute('aria-label', count ? `Downloads (${count})` : 'Downloads');
     b.btnDownloads.setAttribute('aria-expanded', String(Boolean(b.dlOpen)));
     b.btnDownloads.classList.toggle('browser-btn-on', Boolean(b.dlOpen));
   }
@@ -658,8 +792,6 @@
     b.menuVpBtn.addEventListener('click', () => { b.menuPop.hidden = true; toggleViewportMode(b, send); });
 
     b.btnKbd.addEventListener('click', () => focusKeyboardSync(b));
-    b.btnMobileSnap.addEventListener('click', () => { if (b.btnSnap) b.btnSnap.click(); });
-    b.btnMobileAnnot.addEventListener('click', () => { if (b.btnAnnot) b.btnAnnot.click(); });
     b.btnPaste.addEventListener('click', () => {
       const clip = window.navigator && window.navigator.clipboard;
       if (!clip || typeof clip.readText !== 'function') {
@@ -717,7 +849,8 @@
     shortHost,
     downloadHref,
     clampZoomTransform,
-    buildTouchDom,
+    mkBtn, icon, iconBtn, setIcon, layoutControls,
+    buildAnnotBar, buildTouchDom,
     bindTouchControls,
     applyDownloadEvent,
     setDownloads,

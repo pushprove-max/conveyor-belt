@@ -169,11 +169,11 @@ test('desktop side-by-side dock, 660px/split full-pane fallback, tab hide pause,
     w.dispatchEvent(new w.Event('resize'));
     await settle();
     assert.equal(pane.classList.contains('browser-fullpane'), true);
-    const backBtn = Array.from(browserEl.querySelectorAll('button')).find((b) => b.textContent === '← Terminal');
+    const backBtn = browserEl.querySelector('button[aria-label="Back to the terminal"]');
     assert.ok(backBtn);
 
     // E5: Install browser menu item stays hidden on working sessions; browserMissing overlay has Dismiss.
-    const menuBtn = Array.from(browserEl.querySelectorAll('button')).find((b) => b.textContent === '⋯');
+    const menuBtn = browserEl.querySelector('button[aria-label="Browser menu"]');
     const menuInstall = Array.from(browserEl.querySelectorAll('.browser-menu-pop button')).find((b) => b.textContent === 'Install browser');
     assert.equal(menuInstall.hidden, true);
     sendWsJson(bws, { type: 'browserMissing', hint: 'Browser binary is not installed on this host.' });
@@ -188,7 +188,7 @@ test('desktop side-by-side dock, 660px/split full-pane fallback, tab hide pause,
 
     // Hide button pauses screencast immediately.
     bws.sent.length = 0;
-    const hideBtn = Array.from(browserEl.querySelectorAll('button')).find((b) => b.textContent === 'Hide');
+    const hideBtn = browserEl.querySelector('button[aria-label="Hide the browser"]');
     hideBtn.click();
     await settle();
     assert.equal(browserEl.hidden, true);
@@ -527,7 +527,7 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
 
     // E4: Enter Annotate pauses screencast and freezes incoming binary frames while drawing.
     bws.sent.length = 0;
-    const annotBtn = Array.from(doc.querySelectorAll('.browser-bar button')).find((b) => b.textContent === 'Annotate');
+    const annotBtn = doc.querySelector('.browser-bar button[aria-label="Annotate"]');
     annotBtn.click();
     const annotBar = doc.querySelector('.browser-strip-annot');
     assert.equal(annotBar.hidden, false);
@@ -538,7 +538,7 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
     bws.receive(makePacket(99));
     assert.ok(bws.sent.some((s) => JSON.parse(s).type === 'ack'));
 
-    const pickTool = (label) => Array.from(annotBar.querySelectorAll('.browser-seg button')).find((b) => b.textContent === label).click();
+    const pickTool = (label) => annotBar.querySelector(`.browser-seg button[aria-label="${label}"]`).click();
     pickTool('Box');
     svg.dispatchEvent(new w.MouseEvent('pointerdown', { clientX: 0, clientY: 187.5 }));
     svg.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 300, clientY: 375 }));
@@ -554,7 +554,7 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
     svg.dispatchEvent(new w.MouseEvent('pointermove', { clientX: 20, clientY: 240 }));
     svg.dispatchEvent(new w.MouseEvent('pointerup'));
 
-    pickTool('Pin');
+    pickTool('Numbered pin');
     svg.dispatchEvent(new w.MouseEvent('pointerdown', { clientX: 300, clientY: 375 }));
     const noteInput = doc.querySelector('.browser-pin-input');
     assert.ok(noteInput);
@@ -562,7 +562,7 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
     noteInput.dispatchEvent(new w.Event('input', { bubbles: true }));
 
     // Attach to Chat uploads flattened PNG (running real drawAnnotationsOnContext) and populates draft without auto-sending.
-    Array.from(annotBar.querySelectorAll('button')).find((b) => b.textContent === 'Attach to Chat').click();
+    annotBar.querySelector('button[aria-label="Chat"]').click();
     await settle();
     await settle();
     assert.equal(uploads.length, 1);
@@ -595,7 +595,7 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
 
     // Insert in Terminal validates and delivers formatted path.
     annotBtn.click();
-    Array.from(annotBar.querySelectorAll('button')).find((b) => b.textContent === 'Insert in Terminal').click();
+    annotBar.querySelector('button[aria-label="Insert in Terminal"]').click();
     await settle();
     await settle();
     assert.equal(svg.hasAttribute('hidden'), true);
@@ -753,7 +753,7 @@ test('non-1012 close shows failure reason, Reload retries, and offline URL submi
     const statusEl = pane.querySelector('.browser-strip-info');
     const urlForm = pane.querySelector('.browser-url-form');
     const urlInput = urlForm.querySelector('.browser-url-input');
-    const reloadBtn = Array.from(pane.querySelectorAll('button')).find((b) => b.textContent === 'Reload');
+    const reloadBtn = pane.querySelector('button[aria-label="Reload"]');
 
     // Close 1011 with reason updates status line and keeps Reload enabled.
     browserWsSockets()[0].close(1011, 'Python 3.9+ missing');
