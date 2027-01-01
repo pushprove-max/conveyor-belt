@@ -25,6 +25,32 @@ gonewt() { # <card> <worktree> <its last step>
     if [ -n "$GONEHUNG" ]; then rc=3; else keptadd "$wt" 137 "$h"; rerunlist "$wt" "$ch" "$f" "$h" "$t" || rc=$?; fi
   fi; [ -z "$bl" ] || exec {bl}>&-; return $rc
 }
+# Before the loop's next pick, when picklost is set (the loop just started, or its last pick failed: turnpick(),
+# lib/run.sh): each card picked and never started is blocked and given back, as revive() does for a card that named its
+# process. The loop picks in its own shell, so here no pick of it is under way: an open card with no process of its
+# own, that is not one of the loop's (mine), was lost when the loop itself picked it ($$: the pick ran out of time after
+# its picked line), when its picker is gone, or when its line names no picker. One that names none and has a branch
+# stays: a land-branch of an older engine can still be starting it, and nothing tells. Read under the records' lock, as
+# partshut() (lib/partwait.sh) writes a picked line and its blocked line in one hold of it. Bug: such a card stayed open
+# for good, its issue taken, and soloalone() (lib/testrun.sh) kept the Test step on for each later solo card.
+pickslost() {
+  local own='' rows c n p t
+  [ -n "${picklost:-}" ] || return 0
+  for p in "${!mine[@]}"; do own+="${mine[$p]% *}"$'\n'; done
+  rows=$(set -o pipefail; locked recs | jq -rs "$CARDPROCJQ"'map(objects | select((.card | type) == "string")) | opencards
+    | select([procline] == []) | first(.[] | select(.step == "picked")) | select(.pid != null or .branch == null)
+    | [.card, .issue, .pid // 0, .started // ""] | @tsv') \
+    || { echo "conveyor: the cards picked and never started could not be read; nothing is picked until they are" >&2; return 1; }
+  while IFS=$'\t' read -r c n p t; do
+    [ -n "$c" ] && ! grep -qxF "$c" <<<"$own" && { [ "$p" = "$$" ] || ! p_alive "$p" "$t"; } || continue
+    ( block "$c" "$n" "$CARDS/$c" "$GONE" ) || continue # blocked meanwhile by another process: that one gives it back
+    [ "$n" != 0 ] || n=$c
+    if locked retry "$n"; then echo "conveyor: card $c was picked and never started; it is blocked, and $n is given back"
+    else echo "conveyor: card $c was picked and never started; it is blocked, and was not given back: \`retry $n\` takes it again" >&2; fi
+    stdbkeeps
+  done <<<"$rows"
+  picklost=''
+}
 # After revive(): each card not of the loop's own whose process was gone after its landed line with filing and before
 # its filed or blocked line (a power cut while it filed its follow-ups; revive() skips a card that landed). It gets the
 # blocked line with filing that a failed filing gets (landfile(), lib/cardland.sh), its review kept, and is not given

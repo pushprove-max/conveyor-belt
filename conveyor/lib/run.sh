@@ -801,9 +801,10 @@ turnpick() {
   local pickentries=${pickentries:-} pickfarrows=${pickfarrows:-} NOWSEEN
   TURNWHY=none picked=''
   [ "$asking" = 1 ] || return 1
+  pickslost || return 1
   TURNOWN=${runcards-$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)}
   [ "$left" != 0 ] || mode=retried
-  turnchoice "$mode" "$pct" "${running:-}" || return 1
+  turnchoice "$mode" "$pct" "${running:-}" || { picklost=1; pickslost; return 1; }
   case $picked in
     stale) return 2 ;;
     wait) waits=1; return 1 ;;
@@ -926,7 +927,7 @@ run() { # [max-cards] [serve]
   local inhibitor='' inhibitfailed=''
   local utried=-1000000
   local loopid=$BASHPID reader='' issuewhy='' issuequeue='' issueready='' issueseen reportonly='' issueafter=''
-  local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer worker='' pushwoke='' tried='' batchheld='' ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
+  local left=${1:--1} serve=${2:-} cap base='' picked picklost=1 running building idles started=0 c n again timer worker='' pushwoke='' tried='' batchheld='' ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f sorter='' nudged='' runcards='' runseen='' swept=''
   local dayspend='' blockrun='[]' bhold='' mhold htold='' swarn='' stold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000
   local landingcards='' others=0 othercards='' # the loop's count of the land-branch cards in building (turncount()), which its pick counts again (turnpick()), and their ids (loop.json's others)
