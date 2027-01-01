@@ -32,7 +32,8 @@ pt_batch() {
 # teams, each with an issue 12: Ops #1 (key OPS) and Ops #2 (key DEV), the names the other way round with $STUB/swapped.
 # Its workspace is the credentials', and $STUB/linear-issue, when there, gives the title and description of its issues.
 # Each team has the Linear projects Alpha and Beta, none with $STUB/no-project, and with $STUB/reused two others of those
-# names. The first new issue of Jira makes $STUB/jira-switch, when there, the project's pack.
+# names. The first new issue of Jira makes $STUB/jira-switch, when there, the project's pack. With $STUB/jira-nolabel it
+# makes issues but refuses each label edit.
 pt_jira() {
   cat > "$T/$CASE/jira.py" <<'PY'
 import http.server, json, os, sys
@@ -100,6 +101,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             code, out = 201, add(body["fields"])
             if there("jira-switch"):
                 os.replace(os.path.join(os.path.dirname(down), "jira-switch"), sys.argv[3])
+        elif key in issues and "update" in body and there("jira-nolabel"):
+            code, out = 400, {"errorMessages": ["Labels are locked."]}
         elif key in issues and self.command == "PUT":
             fields = issues[key]["fields"]
             fields.update(body.get("fields", {}))
@@ -473,6 +476,23 @@ t_plantrackerswitch() {
   jq -e '.state == "stopped" and [.issues[] | [.key, .state]] == [["ABC-13", "filed"], [null, "unfiled"]]' "$j" > /dev/null || fail "wrong journal: $(cat "$j")"
   tune '.tracker.project = "ABC"' || fail "the project is not back"
   loop plan file "$PFID" >"$out" 2>&1 && jq -e '.state == "done" and [.issues[].key] == ["ABC-13", "ABC-14"]' "$j" > /dev/null || fail "the filing did not go on in ABC: $(cat "$out")"
+  kill "$PTPID"; unset JIRA_PAT CONVEYOR_TRACKER_TOKEN_HOST
+}
+
+# Bug: when Jira made the issue but refused the edit of its label, the first cleanup and its retry both left out the
+# reason, so the Board only said to run the filing again.
+t_plantrackerlabel() {
+  local out=$T/$CASE/out JIRA PTPID j
+  pf_setup_plain
+  pt_jira
+  pt_batch
+  : > "$STUB/jira-nolabel"
+  pf_exit 1 "$out" loop plan file "$PFID" || fail "the filing did not stop: $(cat "$out")"
+  grep -q '^conveyor: #13 is held, but the awaiting-deploy label could not be taken off it: .*Labels are locked\.' "$out" || fail "the first cleanup lost the reason of Jira: $(cat "$out")"
+  j=$ST/plans/$PFID/filing/journal.json
+  jq -e '.state == "stopped" and (.reason | test("^@1 \\(ABC-13\\) could not be held with its awaiting-deploy label taken off: .*Labels are locked\\."))' "$j" > /dev/null || fail "the journal, which the Board shows, lost the reason of Jira: $(cat "$j")"
+  rm "$STUB/jira-nolabel"
+  loop plan file "$PFID" > "$out" 2>&1 && jq -e '.state == "done" and [.issues[].key] == ["ABC-13", "ABC-14"]' "$j" > /dev/null || fail "the filing did not go on: $(cat "$out")"
   kill "$PTPID"; unset JIRA_PAT CONVEYOR_TRACKER_TOKEN_HOST
 }
 

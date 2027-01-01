@@ -97,6 +97,27 @@ class TrackerAndForgeContractsTests(unittest.TestCase):
                          ("PATCH", [{"op": "test", "path": "/rev", "value": 7},
                                     {"op": "add", "path": "/fields/System.Tags", "value": "bug; P1"}]))
 
+    def test_azure_devops_keeps_a_tag_saved_after_the_read(self):
+        # Bug caught: a tag that another user saved between the read and the write was erased by the write of the older list.
+        drv = AzdoTracker(org="acme", project="proj", env={"AZDO_PAT": "pat"})
+        item: dict[str, Any] = {"rev": 7, "tags": "bug; awaiting-deploy"}
+
+        def server(method: str, _url: str, *, body: Any = None, **_kw: Any) -> dict[str, Any]:
+            if method == "GET":
+                answer = {"id": 50, "rev": item["rev"], "fields": {"System.Tags": item["tags"]}}
+                item.update(rev=8, tags="bug; awaiting-deploy; urgent")  # the other user's save
+                return answer
+            for op in body:
+                if op["op"] == "test" and op["path"] == "/rev" and op["value"] != item["rev"]:
+                    raise TrackerError("the work item was changed")
+            item.update(rev=item["rev"] + 1, tags=body[-1]["value"])
+            return {}
+
+        with (mock.patch.object(drv, "_request_json", side_effect=server),
+              self.assertRaisesRegex(TrackerError, "the work item was changed")):
+            drv.remove_label("#50", "awaiting-deploy")
+        self.assertEqual(item["tags"], "bug; awaiting-deploy; urgent")
+
     def test_forge_base_abstract_methods(self):
         # Bug caught: ForgeBase missing a required abstract forge operation.
         expected_abstract = {
