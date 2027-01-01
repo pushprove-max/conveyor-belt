@@ -159,11 +159,14 @@
       try { adapter.dispose(); } catch { /* disposing failed or superseded adapter */ }
     }
 
+    function isEntryCurrent(entry) {
+      return state.unlocked && !state.unloading && !entry.disposed && state.tabs.get(entry.id) === entry;
+    }
+
     function isEntryWritable(entry) {
       const session = state.sessions.find((s) => s.id === entry.id);
       return Boolean(
-        state.unlocked && !state.unloading && !entry.disposed
-        && state.tabs.get(entry.id) === entry
+        isEntryCurrent(entry)
         && entry.status === 'connected'
         && window.DASH_TERM_UI.isEntryConnected(entry)
         && session && !session.dead,
@@ -195,6 +198,8 @@
         },
         onPasteShortcut: (ev) => termUi.handlePasteShortcut(ev),
         onCopySelection: (t) => window.DASH_TERM_PASTE.writeClipboardText(t),
+        isCurrent: () => isEntryCurrent(entry),
+        onFontChange: () => fitAndResize(entry),
         onNotice: (text, sticky) => {
           if (!state.unlocked || state.unloading || entry.disposed || window.DASH_TERM_UI.activeEntryOf(state) !== entry) return;
           actions.showNotice(text, null, Boolean(sticky));

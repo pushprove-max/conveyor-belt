@@ -669,6 +669,7 @@
       if (opts && typeof opts.inputMode === 'string') applyInputMode(state, opts.inputMode);
       Object.assign(state, addons, { container: el, cols: dims.cols, rows: dims.rows, mounted: true });
       if (state.osc52) state.osc52.suppress();
+      TERM_PREFS.applyLigatureFont(state, prefs.ligatures);
       return dims;
     } catch (err) {
       cleanupMount(state, term, addons.fitAddon, addons.webLinksAddon, addons.unicode11Addon, addons.searchAddon, addons.imageAddon, addons.ligaturesAddon, addons.progressAddon, addons.programStatusAddon);

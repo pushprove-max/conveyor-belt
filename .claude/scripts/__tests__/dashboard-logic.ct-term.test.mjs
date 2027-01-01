@@ -3590,7 +3590,7 @@ test('getRecentContext joins soft-wrapped rows and caps output to requested row 
 });
 
 // Bug it catches (#4502): applyPrefs failed to update cursor, contrast, option-as-meta, fontSize, palette,
-// copyOnSelect, or live LigaturesAddon toggle.
+// copyOnSelect, or live LigaturesAddon toggle. The default font lacks joined signs.
 test('applyPrefs updates mounted adapter options and toggles LigaturesAddon live', async () => {
   const env = makeEnv();
   try {
@@ -3601,8 +3601,26 @@ test('applyPrefs updates mounted adapter options and toggles LigaturesAddon live
       activate() {}
       dispose() { ligDisposed += 1; }
     }
-    const adapter = env.makeAdapter({ LigaturesAddon: FakeLigaturesAddon });
-    await adapter.mount(env.host);
+    const loads = [];
+    const notices = [];
+    let fits = 0;
+    env.doc.fonts = new Set();
+    env.window.FontFace = class {
+      constructor(family, source, { weight }) {
+        Object.assign(this, { family, source, weight });
+      }
+      load() {
+        return new Promise((resolve, reject) => loads.push({ face: this, finish: () => resolve(this), reject }));
+      }
+    };
+    const adapter = env.makeAdapter({
+      LigaturesAddon: FakeLigaturesAddon,
+      onFontChange: () => { fits += 1; },
+      onNotice: (text) => notices.push(text),
+    });
+    const mount = { terminalOptions: { fontFamily: 'Menlo, monospace' } };
+    await adapter.mount(env.host, mount);
+    assert.equal(loads.length, 0);
     const term = env.terms[0];
     adapter.applyPrefs({
       palette: 'light',
@@ -3625,9 +3643,46 @@ test('applyPrefs updates mounted adapter options and toggles LigaturesAddon live
     assert.equal(ligCount, 1);
     assert.equal(ligDisposed, 0);
 
+    loads[0].finish();
+    loads[1].reject(new Error('offline'));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(term.options.fontFamily, 'Menlo, monospace');
+    assert.match(notices[0], /Fira Code.*offline/);
     adapter.applyPrefs({ ligatures: false });
     assert.equal(ligDisposed, 1);
+    adapter.applyPrefs({ ligatures: true });
+    // Switch tabs during the shared download. Only still-open, unlocked panes may take the result.
+    adapter.setVisible(false);
+    setFakeLocalStorage(env.window, () => ({ getItem: () => JSON.stringify({ ligatures: true }) }));
+    let unlocked = true;
+    const other = env.makeAdapter({ isCurrent: () => unlocked });
+    await other.mount(env.doc.createElement('div'), mount);
+    const closed = env.makeAdapter();
+    await closed.mount(env.doc.createElement('div'), mount);
+    closed.dispose();
+    unlocked = false;
+    loads[2].finish();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(term.options.fontFamily, 'Menlo, monospace', 'wait for bold too');
+    loads[3].finish();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(term.options.fontFamily, '"Fira Code", Menlo, monospace');
+    assert.equal(env.terms[1].options.fontFamily, 'Menlo, monospace', 'ignore late load after lock');
+    assert.equal(env.terms[2].options.fontFamily, 'Menlo, monospace', 'ignore late load after close');
+    other.dispose();
+    assert.equal(fits, 1);
+    assert.deepEqual([...env.doc.fonts].map((face) => face.weight), ['400', '700']);
+    adapter.applyPrefs({ ligatures: false });
+    assert.equal(term.options.fontFamily, 'Menlo, monospace');
+    assert.equal(fits, 2);
     adapter.dispose();
+
+    const reopened = env.makeAdapter({ LigaturesAddon: FakeLigaturesAddon });
+    await reopened.mount(env.host, mount);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(env.terms.at(-1).options.fontFamily, '"Fira Code", Menlo, monospace');
+    assert.equal(loads.length, 4, 'reuse the loaded faces');
+    reopened.dispose();
   } finally {
     env.cleanup();
   }
