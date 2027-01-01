@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // jsdom tests for Rules -> Landing & push -> GitHub checks (parts/rules-github.js): the group in a project with nothing
 // chosen, a setup from choices and one confirm, Cancel, Try again, strings of GitHub and the agent as text, the checks
-// after a push with their On and Off, an older engine and a user who is no admin. The rules themselves are tested in
+// after a push with their On and Off, the styles at 390 px, the approved mockup's states, an older engine and a user who
+// is no admin. The rules themselves are tested in
 // dashboard-logic.rules-github.test.mjs.
 import assert from 'node:assert/strict';
-import { deliver, full, settle, act, advance, cases } from './dashboard-view.helpers.mjs';
+import { fileURLToPath } from 'node:url';
+import { cssAt, deliver, full, settle, act, advance, cases } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { compare, items, load } from '../mockup-diff.mjs';
 
 const test = cases(import.meta.url);
 const NONE = { card: null, deploy: null, draft: null };
@@ -139,6 +142,91 @@ test('GitHub checks: names, summaries and files of GitHub and the agent show as 
   dlg(w).querySelector(`input[type="checkbox"][aria-label="${EVIL}"]`).click();
   await click(dlg(w), 'gh-save');
   assert.deepEqual(sent(w), [['push-checks', [EVIL]]]);
+});
+
+// Bug caught: a file whose name has a pattern sign was saved as it is, which the card's gate reads as a pattern for other
+// files (the gate itself: t_ccliteralpath, conveyor/tests/cardchecks.test.sh).
+test('GitHub checks: Choose folders saves release[1].md as a path of that file alone, and shows its name', async () => {
+  const w = await page(snap({ cardChecksWorkflow: WF }), { paths: { paths: ['app/', 'release[1].md', 'release1.md'] } });
+  await click(row(w, 'card-checks-paths'), 'card-checks-paths-pick');
+  dlg(w).querySelector('input[aria-label="release[1].md"]').click();
+  await click(dlg(w), 'gh-save');
+  assert.deepEqual(sent(w), [['card-checks', ['paths', 'release\\[1].md']]]);
+
+  const saved = await page(snap({ cardChecksWorkflow: WF, cardChecksPaths: ['release\\[1].md'] }), { paths: { paths: ['release[1].md', 'release1.md'] } });
+  assert.deepEqual(Array.from(row(saved, 'card-checks-paths').querySelectorAll('.rules-ci-pill'), (x) => x.textContent), ['release[1].md']);
+  await click(row(saved, 'card-checks-paths'), 'card-checks-paths-pick');
+  assert.deepEqual(Array.from(dlg(saved).querySelectorAll('.gh-list input'), (x) => [x.getAttribute('aria-label'), x.checked]), [['release[1].md', true], ['release1.md', false]]);
+});
+
+// Bugs caught, at 390 px: Cancel and Save cut off below a long list, as the dialog did not scroll; a name with no space
+// that makes its pill wider than the row.
+test('GitHub checks: at 390 px the picker keeps its buttons in view and a long saved name wraps', async () => {
+  const LONG = 'x'.repeat(100);
+  const w = await page(snap({ cardChecksWorkflow: WF, cardChecksPaths: [LONG] }), { paths: { paths: ['a/', 'b/', 'c/', 'd/', LONG] } }, { width: 390 });
+  const st = w.document.createElement('style'); st.textContent = cssAt(390); w.document.head.append(st);
+  const css = (el) => w.getComputedStyle(el);
+  const pill = row(w, 'card-checks-paths').querySelector('.rules-ci-pill');
+  assert.equal(pill.textContent, LONG);
+  assert.deepEqual([css(pill).overflowWrap, css(pill.parentElement).maxWidth, css(pill.parentElement).flexWrap], ['anywhere', '100%', 'wrap']);
+  await click(row(w, 'card-checks-paths'), 'card-checks-paths-pick');
+  const foot = act(dlg(w), 'gh-save').parentElement;
+  assert.match(dlg(w).textContent, /Showing 5 of 5/);
+  assert.equal(foot, act(dlg(w), 'gh-cancel').parentElement);
+  // The dialog is no higher than the screen and is what scrolls, and the buttons stay at the bottom of what it shows.
+  assert.equal(foot, dlg(w).lastElementChild);
+  assert.ok(parseFloat(css(dlg(w)).maxHeight) <= w.innerHeight, `max-height ${css(dlg(w)).maxHeight} of a screen of ${w.innerHeight}px`);
+  assert.deepEqual([css(dlg(w)).overflowY, css(foot).position, css(foot).bottom], ['auto', 'sticky', '0px']);
+});
+
+// Bug caught: a button in the Ready to add dialog or on its row that the approved mockup does not have.
+test('GitHub checks: a ready draft has Set it up alone on its row, and Cancel and Set it up in its dialog', async () => {
+  const draft = { status: 'ok', summary: 'Deploys', secrets: [], workflow: 'name: d', hash: 'a1' };
+  const w = await page(snap(), { state: { ...NONE, draft, deploy: job({ purpose: 'deploy', kind: 'write', state: 'done' }) }, secrets: { missing: [] } });
+  assert.deepEqual(Array.from(row(w, 'deploy-checks').querySelectorAll('.rules-ctl button'), (b) => b.textContent), ['Set it up']);
+  await click(row(w, 'deploy-checks'), 'deploy-checks-go');
+  assert.match(dlg(w).querySelector('header').textContent, /Ready to add/);
+  assert.deepEqual(Array.from(dlg(w).querySelectorAll('.rules-wf-end button'), (b) => b.textContent), ['Cancel', 'Set it up']);
+});
+
+// Bugs caught: a heading, button, chip or fold of the approved mockup's states 1 to 3 that the Board lacks, has in
+// another order or has more of (Choose again in the Ready to add dialog); an address that draws another view. Each part
+// is all that mockup-diff.mjs lists of it in the mockup, and the first choice of a setup, which the mockup draws as a box
+// and the Board as a button that the keys reach; the other choices come with the click that opens the dialog.
+test('GitHub checks: the group and its dialogs have what the mockup has in each state, in its order, and no more', async () => {
+  const el = (tag, cls = '') => (...t) => t.map((x) => `<${tag} class="${cls}">${x}</${tag}>`).join('');
+  const h3 = el('h3'), h5 = el('h5'), b = el('button'), chip = el('span', 'chip'), fold = el('summary');
+  const CARD = 'Check each card on GitHub', DEPLOY = 'Deployment test before a release', other = '.github/workflows/deploy-test.yml';
+  const repair = fold('?') + b('On', 'Off'), file = fold('Show the file');
+  const mock = {
+    1: h5('GitHub checks') + fold('?') + chip('Off') + b('Set it up') + chip('None') + b('Choose checks') + repair + chip('Off') + b('Set it up'),
+    2: h3(CARD) + chip('Setup') + b('Make a new check Conveyor writes the file from the setup and test commands that this project already has.',
+      'Linux', 'Windows', 'macOS') + file + b('Cancel', 'Set it up'),
+    '2b': h3(DEPLOY) + chip('Setup') + b('Let Conveyor write it An agent reads how this project deploys and writes the workflow. You see it before it is added. One agent session.',
+      'Cancel', 'Write it'),
+    '2c': h3(DEPLOY) + chip('Ready to add') + b('Add the key on GitHub', 'Check again') + file + b('Cancel', 'Set it up'),
+    // The first On and Off, of the checks after a push, are not in the mockup: #4715 keeps them once checks are chosen.
+    3: h5('GitHub checks') + fold('?') + chip('Test run passed') + b('Choose folders', '−', '+', 'Choose checks', 'On', 'Off') + repair + chip('Test run passed'),
+  };
+  const board = `${fileURLToPath(new URL('../../dashboard/index.html', import.meta.url))}?tab=rules&view=rules&group=landing`;
+  // The differences of the group and the dialogs, as drawn in one state, from these parts of the mockup; '' skips one.
+  const differ = async (parts, control, st, secrets = { missing: [] }) => {
+    const dom = await load(board, `window.DASH = ${JSON.stringify(snap(control))};`, 30000, { 'api/me': { user: 'local', role: 'admin', local: true },
+      'api/github-checks/state': { data: { ...NONE, ...st } }, 'api/github-checks/secrets': { data: secrets },
+      'api/github-checks/list': { data: { ...LIST, workflows: [wf(), wf({ path: other, name: 'Deploy' })] } } });
+    try {
+      const d = dom.window.document, box = (html) => { const x = d.createElement('div'); x.innerHTML = html; return { body: x }; };
+      const drawn = [d.querySelector('.rules-row[data-rule="card-checks"]').closest('.rules-group'), ...d.querySelectorAll('dialog.rules-gh-modal')];
+      assert.equal(drawn.length, parts.length, `the group and the dialogs of the states ${parts}`);
+      return parts.flatMap((p, i) => (p ? compare(items(box(mock[p])), items(box(drawn[i].outerHTML))).map((l) => `${p}: ${l}`) : []));
+    } finally { dom.window.close(); }
+  };
+  const draft = { status: 'ok', summary: 'Deploys', secrets: ['FLY'], workflow: 'name: d', hash: 'a1' };
+  assert.deepEqual(await differ(['1', '2', '2b'], {}, {}), []);
+  assert.deepEqual(await differ(['', '2', '2c'], {}, { deploy: job({ purpose: 'deploy', kind: 'write', state: 'done' }), draft },
+    { missing: ['FLY'], url: 'https://github.com/o/r/settings/secrets/actions/new' }), []);
+  assert.deepEqual(await differ(['3'], { cardChecksWorkflow: WF, cardChecksPaths: ['ios/', 'Dockerfile'], pushChecks: ['build', 'smoke'], deployChecksWorkflow: other },
+    { card: job({ state: 'done', step: 'test', workflow: WF }), deploy: job({ purpose: 'deploy', state: 'done', step: 'test', workflow: other }) }), []);
 });
 
 // Bug caught: a new draft with no way to open it while a deployment workflow is in use.

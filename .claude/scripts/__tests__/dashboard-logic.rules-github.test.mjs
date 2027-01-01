@@ -73,6 +73,18 @@ test('guess, undo and names: an Undo gives the record before the change', () => 
   assert.deepEqual(plain(G.names(['clear'])), ['clear', 'clear']);
 });
 
+// Bugs caught: a file name with a pattern sign saved as a pattern; a pattern set with `control card-checks paths` shown
+// with a label or in another form than it was typed; a path with no such sign saved in another form than that command
+// takes. (The gate: t_ccliteralpath.)
+test('globOf and nameOf: a picked path is saved as the glob of it alone, and shows as its name', () => {
+  for (const [path, glob] of [['release[1].md', 'release\\[1].md'], ['a*b?.md', 'a\\*b\\?.md'], ['a\\b', 'a\\\\b'], ['app/[slug]/', 'app/\\[slug]/'], ['ios/', 'ios/']]) {
+    assert.equal(G.globOf(path), glob);
+    assert.equal(G.nameOf(glob), path);
+  }
+  for (const pattern of ['src/**', 'src/\\[a]/*.md']) assert.equal(G.nameOf(pattern), pattern);
+  assert.equal(G.words('card-checks', ['paths', 'release\\[1].md']), 'GitHub check only for cards that change release[1].md');
+});
+
 // Bug caught: a picked folder that has gone from the project cannot be taken off the list.
 test('found: the search, and picked items that the list has not', () => {
   assert.deepEqual(plain(G.found(['ios/', 'web/'], ['gone/', 'ios/'], '')), ['gone/', 'ios/', 'web/']);

@@ -2230,7 +2230,8 @@ Admin-only control actions for GitHub checks:
 
 - `control card-checks workflow <path|clear>` sets or clears the card checks workflow path under `.github/workflows/`.
 - `control card-checks paths <path>...` or `control card-checks paths clear` limits card checks to matching paths
-  (empty means every card).
+  (empty means every card). Each path is a Git glob. Put `\` before a `*`, `?`, `[` or `\` that is part of a name, as in
+  `release\[1].md` for the file `release[1].md`.
 - `control card-checks wait <1-20>` sets how many cards wait on checks at once (default 3).
 - `control card-checks repair <on|off>` turns automatic check repair on or off (default on).
 - `control deploy-checks workflow <path|clear>` sets or clears the deployment test workflow path under

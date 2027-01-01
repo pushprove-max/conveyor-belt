@@ -4127,7 +4127,8 @@ no field asks for a path, a check name or YAML. Only an admin can change these r
 - When the check is set up, the row has a menu to use another workflow or turn the check off. If
   the workflows could not be read on GitHub, the row shows the error, and **Read again** repeats the read. **Only for cards that
   change** limits the check to the folders you pick with **Choose folders**; a card that changes no file there lands
-  with no GitHub run. **Cards waiting on GitHub at once** sets how many cards wait for GitHub at the same time.
+  with no GitHub run. A file or folder that you pick matches by its exact name, also when the name has `*`, `?` or `[` in
+  it. **Cards waiting on GitHub at once** sets how many cards wait for GitHub at the same time.
 - **Checks after a push** lists the checks that must pass on GitHub before a release and before an automatic merge.
   **Choose checks** opens a list of the checks that GitHub reported on the last commits. Your choice replaces `push.ci`
   from `.conveyor/project.json`. When checks are chosen, the row also has **On** and **Off**. **Off** makes this machine

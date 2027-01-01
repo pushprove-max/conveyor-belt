@@ -141,6 +141,23 @@ t_ccoff() {
   [ "$(cc '.runs')" = '[]' ] || fail "a run started with no workflow chosen"
 }
 
+# Bugs: with release[1].md, build[old].sh or the folder app/[slug]/ picked on the Board, a card that changed release1.md,
+# buildo.sh or app/s/p.js alone ran on GitHub, as the gate reads a saved path as a Git glob; so did one that changed
+# release\[1].md, the spelling the Board saves for release[1].md; a pattern (docs/*.md) read as a file name matches nothing.
+t_ccliteralpath() {
+  local globs
+  globs=$(node -e 'globalThis.window = {}; require(process.argv[1]); process.stdout.write(JSON.stringify(["release[1].md", "build[old].sh", "app/[slug]/"].map(window.DASH_GITHUB_RULES.globOf).concat("docs/*.md")))' \
+    "$SRC/../.claude/dashboard/parts/rules-github-rules.js") || fail "the Board's rules gave no paths"
+  ccsetup '[]' ".cardChecksPaths = $globs"
+  fx_wt : other.txt old
+  ccrun 'for f in release1.md buildo.sh app/s/p.js "release\\[1].md" "release[1].md" "build[old].sh" "app/[slug]/p.js" docs/a.md; do
+      git -C "$wt" reset -q --hard; mkdir -p "$wt/$(dirname "$f")"; echo seven > "$wt/$f"; git -C "$wt" add -A
+      gh_step; echo "$f: $(jq ".runs | length" "$STUB/cc.json")"
+    done'
+  [ "$(grep -E ': [0-9]+$' "$T/$CASE/run.out" | paste -sd ';' -)" = 'release1.md: 0;buildo.sh: 0;app/s/p.js: 0;release\[1].md: 0;release[1].md: 1;build[old].sh: 2;app/[slug]/p.js: 3;docs/a.md: 4' ] \
+    || fail "the paths $globs did not run the picked files alone on GitHub (<changed file>: <runs so far>): $(cat "$T/$CASE/run.out")"
+}
+
 # Bugs: the fix session was not given the failed step, or got the job that GitHub cancelled with the failed one, or the
 # whole log; the run after the fix was read as the failed
 # one, which GitHub still lists. The session and the gates after it are stand-ins: the step is what is under test.

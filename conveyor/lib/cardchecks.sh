@@ -27,10 +27,13 @@ cc_cfg() {
 }
 
 # 0 when the card's staged change has a file in <paths> (a folder, a file or a glob; none: every change), 1 when it
-# has none, 2 when git cannot tell.
+# has none, 2 when git cannot tell. A path whose each *, ?, [ and \ has a \ before it, as the Board saves a picked name
+# (globOf(), .claude/dashboard/parts/rules-github-rules.js), goes to git as that name. Bug: git also matches a glob by its
+# exact spelling, so release\[1].md, saved for release[1].md, took in a file named release\[1].md.
 cc_matches_paths() { # <worktree> <paths, a JSON array>
   local specs=() rc=0
-  mapfile -t specs < <(jq -r '.[] | ":(top,glob)" + .' <<<"$2")
+  mapfile -t specs < <(jq -r '.[] | if gsub("\\\\."; "") | test("[*?\\[\\\\]") then ":(top,glob)" + .
+    else ":(top,literal)" + gsub("\\\\(?<c>.)"; .c) end' <<<"$2")
   [ ${#specs[@]} -gt 0 ] || return 0
   git -C "$1" diff --cached --quiet --no-renames HEAD -- "${specs[@]}" || rc=$?
   case $rc in 1) return 0 ;; 0) return 1 ;; *) return 2 ;; esac

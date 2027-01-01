@@ -421,7 +421,9 @@
 .rules-suite-step { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .rules-suite-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .rules-row[data-parent="suite"] { margin-left: 22px; }
-dialog:is(.rules-wf-modal, .rules-gh-modal) { max-width: 720px; width: min(720px, calc(100vw - 24px)); padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+dialog:is(.rules-wf-modal, .rules-gh-modal) { max-width: 720px; width: min(720px, calc(100vw - 24px)); padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow: auto; }
+/* A dialog taller than .modal-card's max-height scrolls, with its last row of buttons in view. */
+dialog:is(.rules-wf-modal, .rules-gh-modal) > .rules-wf-end { position: sticky; bottom: 0; background: var(--surface); }
 dialog:is(.rules-wf-modal, .rules-gh-modal):not([open]) { display: none; }
 dialog:is(.rules-wf-modal, .rules-gh-modal) :is(h3, p) { margin: 0; }
 dialog:is(.rules-wf-modal, .rules-gh-modal)::backdrop { background: var(--modal-scrim); }
