@@ -123,7 +123,7 @@ the Board's top strip, before **Live Floor**, and opens by default on a bare Boa
 `?notesOf=`, `?notes=`, `?declined=`, `?rule=`, `?group=`, `?list=`, or a `#` anchor). Switching to **Live Floor**,
 **Queue**, **3D View** or another tab keeps the Terminal frame mounted so active
 shells stay connected. Inside the Board, duplicate **Board ↗** and **Pulse ↗** links stay hidden, **Pulse** opens the
-Pulse dock inside the Terminal tab (closed at start), and **Pop out ↗** opens the standalone page in a new tab with
+Pulse dock inside the Terminal tab (closed at start), and **Pop out** opens the standalone page in a new tab with
 the active session (`?session=`). After a reload with no `session=` or `open=` query, the Terminal opens the last session you opened in that browser when it still exists. You can also open it from **Menu → Terminal** at
 1,380 pixels wide or less, or directly at `/terminal`, `/terminal/` or `/terminal.html`. Deep links also open the
 **New terminal** modal with a target selected:
@@ -325,8 +325,15 @@ shows the host name, **remote** or **local**.
   - **Copy on select** lets you drag with the left mouse button to select text, even when the program uses the mouse.
     Conveyor copies the text once when you release the button. Clicks still go to the program. **Option as Meta**
     maps macOS `Option` to `Meta` inside the terminal.
-- In **Two rows**, **Groups** and **Menu**, open **More ▾** for **Find**, **Upload**, **History** and **Display**.
-  **More ▾** also holds **Send key**, **Alerts**, **Copy session ID**, **Copy attach command**, **Rename session…**,
+- From 600 pixels wide, point to an icon in the top bar or use `Tab` to see its name. On a desktop at least
+  1,200 pixels wide, **Chat**, **Terminal**, **Browser** and **Pulse** also show their names beside the icons.
+  Select **Find**, **Upload**, **History**, **Display** or **Send key** in the bar. **Pop out** opens the session
+  in a new tab.
+  On a touch tablet, **Phone view** keeps all these icons in the bar. In **Two rows**, **Groups** and **Menu**,
+  open **More** for **Upload**, **History**, **Send key**, **Pop out** and the link to the Pulse page.
+  When the links on the left give way to the tabs, select the logo to go to the Board or open **More** for
+  the Pulse page.
+- **More** holds **Alerts**, **Copy session ID**, **Copy attach command**, **Rename session…**, **Continue in…**,
   **Reset terminal** and **Policy**.
 - **History** opens a read-only overlay of plain-text scrollback (2,000 or 10,000 lines) with a search field. The live
   terminal stays attached. Wrapped lines appear as one line, and invalid UTF-8 bytes appear as replacement characters.
@@ -340,7 +347,7 @@ shows the host name, **remote** or **local**.
   **History** keeps earlier messages from before the reset while that tab stays open. When the alternate screen is
   active, tmux has no lines, and the session has no Chat, **History** shows `This program keeps its own history` and
   hides the search field and the load button.
-- **Send key** (under **More ▾**) sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
+- **Send key** sends `Ctrl+W`, `Ctrl+T`, `Ctrl+N`, `Ctrl+C`, `Ctrl+D`, `Ctrl+L`, `Ctrl+V`,
   `Ctrl+Z` or `Esc`. Use `Ctrl+V` there to send a literal `^V`.
 - Right-click inside a terminal pane to open only the page's context menu. The page keeps the right-button press and
   release away from tmux and the running program on both local and build-host sessions, even when mouse reporting is
@@ -531,7 +538,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   In a split tmux session with more than one live pane, tabs and rail rows show a **2 panes** (or **N panes**) badge.
   If a background pane waits for input while the active pane is idle, the badge turns amber and the session reports **Waiting for input** with the pane position.
   When a program sets a terminal title that differs from the session label, the rail, pane header, and tooltip show it as a secondary live title without replacing your label.
-  Use **Rename session…** in **More ▾** or the split pane **⋯** button to save a custom session label (1–64 characters).
+  Use **Rename session…** in **More** or the split pane **⋯** button to save a custom session label (1–64 characters).
   A Codex approval prompt shows **Waiting for input** after three quiet seconds.
   When Claude Code prints new output after approval, the session shows **Working**.
   On the Board, an amber **Terminal** badge shows how many agents need input. **Menu** shows the same count.
@@ -547,7 +554,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   the Board. If you open the page with **Pop out** while the Board shows one project, the badge counts that project only.
   If that project is no longer on the host, the badge counts every project, as the Board does.
   If Conveyor cannot read the full list, a notice above the terminal gives the reason. Select **×** to close it.
-  Open **More ▾** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input or finishes a turn.
+  Open **More** and click **Alerts** (inside the Board's **Terminal** tab or in `/terminal`) to get an alert when a background session needs input or finishes a turn.
   When you turn it on, the browser asks for permission. On a device that supports push (such as an iPhone home-screen app on iOS 18.4 or later), Conveyor also subscribes that device so alerts arrive when the screen is locked.
   If a step fails (permission, push key, browser subscribe, or saving on the Board), the notice names the step that failed.
   Inside the Board, the Board sends the alert, so each wait and each finished turn gives one alert. When a device has a push subscription, the page skips its own browser notification for the same event, and Conveyor skips pushing a session that is open and visible on that device.
@@ -813,12 +820,11 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   keys, each 32 pixels high, and does not scroll horizontally. Below 600 pixels wide it shows two rows of seven keys.
   Row 1 has the keyboard icon button (**Toggle keyboard**), **Esc**, **Ctrl**, **^C**, **Tab**, **Paste** and **More**.
   Row 2 has the arrow keys (**←**, **↓**, **↑**, **→**), **⌫**, **Upload** and **Enter**. At 600 pixels wide and wider,
-  all 14 keys sit in one row. On touch screens under 500 pixels high, the top bar uses one row up to 32 pixels high,
-  the bottom status row hides, and the touch bar puts all 14 keys in one 28-pixel row to leave room for the terminal.
-  On tablets, the tabs and their buttons are at least 44 pixels high.
+  all 14 keys sit in one row. On touch screens under 500 pixels high, the bottom status row hides and the touch
+  bar puts all 14 keys in one 28-pixel row. On touch tablets the top bar has 44-pixel buttons.
   On phones, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
   rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
-  **Pulse**, and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
+  **Pulse**, **Send key** and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
   status row hides the lock state (such as `Board session`), truncates long session names with an ellipsis, and keeps
   the connection state and **End** visible. Tap **^C** to send `0x03` directly,
   or tap **⌫** to send `0x7f` directly. Tap **Upload** to choose files without opening the keyboard. Tap **Paste**
@@ -904,8 +910,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
 Select **Pulse** in the top bar, or open `/terminal?pulse=1`, to show the live [Pulse](units.md) view beside your
 terminals. The dock mounts an unsandboxed iframe of `/pulse` (Board, the actions tab, Belt, Needs, Landed, approvals
 and saved-log evidence). `/terminal` does not open a second live event feed of its own. When `/terminal` is embedded
-inside the Board tab, the **Pulse** button stays beside **Pop out ↗** and a saved dock state does not auto-open; Pulse
-opens only when you select **Pulse**.
+inside the Board tab, select **Pulse** to open the dock. A saved dock state does not open it there.
 
 - Switch between **All projects** and **This repo** (`/pulse?project=<repo>`) in the dock bar.
 - Drag the divider, or focus it and press arrow keys, to resize the dock between 280 and 560 pixels (capped at 45% of
@@ -989,7 +994,7 @@ displays the refusal text inline. **Continue in… → Plan page** works for loc
   chip, timestamp, title, matching snippet, and the actions valid for that session: **Open live**, **Resume**
   (`POST /api/terms/history/<ref>/resume`), **Start fresh with context**, or **Copy prompt**. When a recorded folder
   no longer exists, **Resume** is omitted and the missing path is shown.
-- **Continue in…:** Open **Continue in…** from the Chat composer, the split pane menu (`⋯`), or **More ▾**. At the top
+- **Continue in…:** Open **Continue in…** from the Chat composer, the split pane menu (`⋯`), or **More**. At the top
   of the dialog, select **Another CLI** or **Plan page**. **Another CLI** is the default. Use it to hand
   off an idle local session to another CLI (`claude`, `codex`, `opencode`, or `antigravity`). The dialog loads an
   editable context brief (`POST /api/terms/<id>/handoff` with `preview: true`) showing the project, git SHA, changed
@@ -1767,7 +1772,7 @@ to get alerts across all tabs, including when the Board tab is in the background
 - **Agent waiting or finished** (off by default) alerts you when an agent starts to wait for input, and when it
   finishes a turn.
   Conveyor skips the session you are viewing in the foreground. Click **Open** in the Board alert or click the
-  browser notification to go to that session. **More ▾ › Alerts** in the Board's **Terminal** tab and in `/terminal` shares this setting.
+  browser notification to go to that session. **More › Alerts** in the Board's **Terminal** tab and in `/terminal` shares this setting.
 - **Sound chime** (off by default): plays a short tone when an alert fires. If your browser blocks sound, the alert still shows.
 - **Test alert**: sends one sample alert so you can check your browser settings and sound. The button shows **Sending**
   and then **Sent**, or **Try again** with the reason if it fails. On a device with a push subscription, it also sends

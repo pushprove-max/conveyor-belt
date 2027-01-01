@@ -28,7 +28,6 @@
       btnMoreFind: byId('btn-more-find'),
       btnMoreUpload: byId('btn-more-upload'),
       btnMoreHistory: byId('btn-more-history'),
-      btnMoreDisplay: byId('btn-more-display'),
       btnMorePulse: byId('btn-more-pulse'),
       btnMorePopout: byId('btn-more-popout'),
       btnMoreCopyId: byId('btn-more-copy-id'),
@@ -152,6 +151,16 @@
     row.querySelector('[data-tabs="phone"]').hidden = !tablet;
     setSegmented(row, 'data-tabs', layout);
     els.shell.dataset.tabs = layout;
+    const narrow = window.innerWidth < 600;
+    const compact = tablet && layout !== 'phone';
+    els.shell.classList.toggle('tablet-tabs', compact);
+    els.btnPopout.hidden = narrow && !els.shell.classList.contains('embedded');
+    const afterKeys = compact ? els.btnMorePopout : narrow ? document.getElementById('btn-alerts') : els.moreMenu;
+    if (els.sendkeyMenu.nextElementSibling !== afterKeys) {
+      ui.setSendkeyOpen(els, false);
+      els.sendkeySummary.className = narrow || compact ? 'mitem' : 'tbtn';
+      afterKeys.before(els.sendkeyMenu);
+    }
     return layout;
   }
 
@@ -197,7 +206,7 @@
       const first = [...els.displayPopover.querySelectorAll('button:enabled, input:enabled')].find(el => !el.closest('[hidden]'));
       if (first) actions.focusQuiet(first);
     } else if (restoreFocus && !state.openModal) {
-      actions.focusQuiet(state.phoneLayout ? els.btnDisplay : els.moreSummary);
+      actions.focusQuiet(els.btnDisplay);
     }
   }
 
@@ -426,7 +435,7 @@
       if (open) {
         setDisplayOpen(ctx, false, false);
         syncMoreMenu(ctx);
-      } else if (els.sendkeyMenu && els.sendkeyMenu.open) {
+      } else if (els.moreMenu.contains(els.sendkeyMenu) && els.sendkeyMenu.open) {
         window.DASH_TERM_UI.setSendkeyOpen(els, false);
       }
     });
@@ -434,7 +443,6 @@
       [els.btnMoreFind, els.btnFind],
       [els.btnMoreUpload, els.btnUpload],
       [els.btnMoreHistory, els.btnHistory],
-      [els.btnMoreDisplay, els.btnDisplay],
       [els.btnMorePulse, els.btnPulse],
     ]) {
       if (!item || !src) continue;
@@ -498,7 +506,6 @@
   }
 
   function syncPopoutHref(state) {
-    if (!window.DASH_TERM_CHROME.isEmbedded()) return;
     const popout = document.getElementById('btn-popout');
     if (popout) popout.href = popoutHref(state);
   }
@@ -518,7 +525,7 @@
     document.addEventListener('click', (ev) => {
       if (ctx.els.displayPopover && !ctx.els.displayPopover.hidden
         && !ctx.els.displayPopover.contains(ev.target)
-        && !ctx.els.btnDisplay.contains(ev.target) && !ctx.els.btnMoreDisplay?.contains(ev.target)) {
+        && !ctx.els.btnDisplay.contains(ev.target)) {
         setDisplayOpen(ctx, false, false);
       }
       if (ctx.els.moreMenu && ctx.els.moreMenu.open && !ctx.els.moreMenu.contains(ev.target)) {
@@ -629,7 +636,10 @@
     const badge = document.createElement('span');
     badge.className = counts.waiting ? 'term-wait' : 'tab-cli';
     badge.textContent = counts.waiting ? counts.waiting + ' waiting' : counts.total;
-    button.replaceChildren(dot, repo, badge);
+    const name = document.createElement('span');
+    name.className = 'project-name';
+    name.textContent = repo;
+    button.replaceChildren(dot, name, badge);
     button.classList.toggle('is-waiting', !!counts.waiting);
     button.title = repo + ' · ' + word + ' · ' + badge.textContent;
   }

@@ -7801,11 +7801,11 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
   try {
     const { w, doc, sockets, adapters } = page;
     // Primary buttons remain direct children of .tbar-right; secondary actions live inside #more-menu.
-    for (const id of ['btn-find', 'btn-upload', 'btn-history', 'btn-split', 'btn-display', 'btn-pulse']) {
+    for (const id of ['btn-find', 'btn-upload', 'btn-history', 'btn-split', 'btn-display', 'sendkey-menu', 'btn-pulse']) {
       assert.equal(doc.getElementById(id).parentElement.className, 'tbar-right');
     }
     const more = doc.getElementById('more-menu');
-    for (const id of ['sendkey-menu', 'btn-alerts', 'btn-more-copy-id', 'btn-more-copy-attach', 'btn-more-reset', 'btn-policy']) {
+    for (const id of ['btn-alerts', 'btn-more-copy-id', 'btn-more-copy-attach', 'btn-more-reset', 'btn-policy']) {
       assert.ok(more.contains(doc.getElementById(id)), `${id} should be inside #more-menu`);
     }
 
@@ -7814,8 +7814,7 @@ test('Display popover persists prefs live, zooms with Cmd+=/-/0, and More holds 
     await settle();
     sockets[0].open();
 
-    more.open = true;
-    doc.getElementById('btn-more-display').click();
+    doc.getElementById('btn-display').click();
     assert.equal(doc.getElementById('display-popover').hidden, false);
     const tabs = doc.querySelector('#display-popover .pop-row');
     assert.equal(tabs.querySelector('span').textContent, 'Tabs');
@@ -8025,7 +8024,11 @@ test('right-click Paste opens paste box on empty clipboard and uploads images vi
 test('More Send key closes #more-menu and async copy suppresses notices after tab switch, close, or 1008 lock', async () => {
   let pendingWrite;
   const page = await bootTerminalPage({
-    width: 1280,
+    width: 1024,
+    setup(w) {
+      w.matchMedia = query => ({ matches: query === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} });
+      w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ tabletTabs: 'groups' }));
+    },
     clipboard: {
       writeText: () => new Promise((resolve) => { pendingWrite = resolve; }),
     },
@@ -8063,6 +8066,7 @@ test('More Send key closes #more-menu and async copy suppresses notices after ta
     // E5: clicking a Send key chord closes both #sendkey-menu and #more-menu.
     const more = doc.getElementById('more-menu');
     const sendkey = doc.getElementById('sendkey-menu');
+    assert.ok(more.contains(sendkey), 'Groups on a tablet keeps Send key in More');
     more.open = true;
     sendkey.open = true;
     doc.querySelector('.sendkey-btn[data-key="Ctrl+C"]').click();

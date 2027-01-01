@@ -393,7 +393,9 @@
       : (isMfa ? (state.unlocked ? 'Unlocked' : 'Locked') : (state.unlocked ? 'Board session' : 'Locked'));
     actions.setText(els.sbarLock, lockText);
     els.btnLock.hidden = !isMfa;
-    actions.setText(els.btnLock, state.unlocked ? 'Lock' : 'Unlock');
+    const lockLabel = state.unlocked ? 'Lock' : 'Unlock';
+    actions.setText(els.btnLock.querySelector('span'), lockLabel);
+    els.btnLock.setAttribute('aria-label', lockLabel);
     els.btnLock.disabled = state.unauth || !isMfa;
     els.btnPolicy.disabled = state.unauth;
     const canNew = !state.unauth && state.enrolled && state.mode !== 'off';
@@ -587,7 +589,6 @@
   function applyEmbeddedChrome() {
     const embedded = isEmbedded();
     document.getElementById('term-shell').classList.toggle('embedded', embedded);
-    document.getElementById('btn-popout').hidden = !embedded;
     if (!embedded) return;
     window.DASH_TERM_DISPLAY.syncPopoutHref(null);
     for (const el of document.querySelectorAll('.tbar .brand-mini, .tbar .nav-link')) {
