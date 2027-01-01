@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { cssAt, deliver, full, settle, act, advance, cases } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
-import { compare, items, load } from '../mockup-diff.mjs';
+import { compare, frame, items, load } from '../mockup-diff.mjs';
 
 const test = cases(import.meta.url);
 const NONE = { card: null, deploy: null, draft: null };
@@ -190,9 +190,11 @@ test('GitHub checks: a ready draft has Set it up alone on its row, and Cancel an
 });
 
 // Bugs caught: a heading, button, chip or fold of the approved mockup's states 1 to 3 that the Board lacks, has in
-// another order or has more of (Choose again in the Ready to add dialog); an address that draws another view. Each part
-// is all that mockup-diff.mjs lists of it in the mockup, and the first choice of a setup, which the mockup draws as a box
-// and the Board as a button that the keys reach; the other choices come with the click that opens the dialog.
+// another order or has more of (Choose again in the Ready to add dialog); a setup dialog that, once open, lacks the choice
+// of the project's own workflow (Use build.yml, Use deploy-test.yml); an address that opens another group, or a pill
+// that does not show its own. Each part is all that mockup-diff.mjs lists of it in the mockup, and the choices of a setup,
+// which the mockup draws as boxes and the Board as buttons that the keys reach. Each dialog is read once the button of its
+// row opened it.
 test('GitHub checks: the group and its dialogs have what the mockup has in each state, in its order, and no more', async () => {
   const el = (tag, cls = '') => (...t) => t.map((x) => `<${tag} class="${cls}">${x}</${tag}>`).join('');
   const h3 = el('h3'), h5 = el('h5'), b = el('button'), chip = el('span', 'chip'), fold = el('summary');
@@ -201,32 +203,48 @@ test('GitHub checks: the group and its dialogs have what the mockup has in each 
   const mock = {
     1: h5('GitHub checks') + fold('?') + chip('Off') + b('Set it up') + chip('None') + b('Choose checks') + repair + chip('Off') + b('Set it up'),
     2: h3(CARD) + chip('Setup') + b('Make a new check Conveyor writes the file from the setup and test commands that this project already has.',
-      'Linux', 'Windows', 'macOS') + file + b('Cancel', 'Set it up'),
+      'Use build.yml Build for iOS and Windows. Conveyor adds what it needs to start it.', 'Linux', 'Windows', 'macOS') + file + b('Cancel', 'Set it up'),
     '2b': h3(DEPLOY) + chip('Setup') + b('Let Conveyor write it An agent reads how this project deploys and writes the workflow. You see it before it is added. One agent session.',
-      'Cancel', 'Write it'),
+      'Use deploy-test.yml Deploy to staging and test. Conveyor adds what it needs to start it.', 'Cancel', 'Write it'),
     '2c': h3(DEPLOY) + chip('Ready to add') + b('Add the key on GitHub', 'Check again') + file + b('Cancel', 'Set it up'),
     // The first On and Off, of the checks after a push, are not in the mockup: #4715 keeps them once checks are chosen.
     3: h5('GitHub checks') + fold('?') + chip('Test run passed') + b('Choose folders', '−', '+', 'Choose checks', 'On', 'Off') + repair + chip('Test run passed'),
   };
-  const board = `${fileURLToPath(new URL('../../dashboard/index.html', import.meta.url))}?tab=rules&view=rules&group=landing`;
+  const board = `${fileURLToPath(new URL('../../dashboard/index.html', import.meta.url))}?tab=rules&view=rules`;
+  const build = wf({ name: 'Build for iOS and Windows' }), deploy = wf({ path: other, name: 'Deploy to staging and test' });
   // The differences of the group and the dialogs, as drawn in one state, from these parts of the mockup; '' skips one.
-  const differ = async (parts, control, st, secrets = { missing: [] }) => {
-    const dom = await load(board, `window.DASH = ${JSON.stringify(snap(control))};`, 30000, { 'api/me': { user: 'local', role: 'admin', local: true },
-      'api/github-checks/state': { data: { ...NONE, ...st } }, 'api/github-checks/secrets': { data: secrets },
-      'api/github-checks/list': { data: { ...LIST, workflows: [wf(), wf({ path: other, name: 'Deploy' })] } } });
+  // open: the row whose dialog its button opens first. pill: the address names no group, so Rules opens on Models & AI
+  // (ruleSet in panels/rules.js), and the pill of Landing & push then shows the group.
+  const differ = async (parts, { control = {}, st = {}, secrets = { missing: [] }, workflows = [build, deploy], open = '', pill = false }) => {
+    const dom = await load(pill ? board : `${board}&group=landing`, `window.DASH = ${JSON.stringify(snap(control))};`, 30000, {
+      'api/me': { user: 'local', role: 'admin', local: true }, 'api/github-checks/state': { data: { ...NONE, ...st } },
+      'api/github-checks/secrets': { data: secrets }, 'api/github-checks/list': { data: { ...LIST, workflows } } });
     try {
-      const d = dom.window.document, box = (html) => { const x = d.createElement('div'); x.innerHTML = html; return { body: x }; };
-      const drawn = [d.querySelector('.rules-row[data-rule="card-checks"]').closest('.rules-group'), ...d.querySelectorAll('dialog.rules-gh-modal')];
+      const w = dom.window, d = w.document, box = (html) => { const x = d.createElement('div'); x.innerHTML = html; return { body: x }; };
+      // Read before any click: a click on the pill would hide that an address opens the wrong group.
+      assert.deepEqual(Array.from(d.querySelectorAll('.rules-set:not([hidden])'), (x) => x.dataset.set), [pill ? 'models' : 'landing'],
+        `the group that the address ${pill ? 'with no group' : 'with group=landing'} opens`);
+      if (pill) { act(d, 'rules-set-landing').click(); await frame(w); }
+      if (open) {
+        act(d, `${open}-go`).click();
+        await frame(w);
+        assert.equal(d.querySelectorAll('dialog.rules-gh-modal[open]').length, 1, `the button of ${open} opens its dialog`);
+      }
+      const group = d.querySelector('.rules-row[data-rule="card-checks"]').closest('.rules-group');
+      assert.equal(group.closest('[hidden]'), null, `the group is in view in the states ${parts}`);
+      const drawn = [group, ...d.querySelectorAll('dialog.rules-gh-modal')];
       assert.equal(drawn.length, parts.length, `the group and the dialogs of the states ${parts}`);
       return parts.flatMap((p, i) => (p ? compare(items(box(mock[p])), items(box(drawn[i].outerHTML))).map((l) => `${p}: ${l}`) : []));
     } finally { dom.window.close(); }
   };
   const draft = { status: 'ok', summary: 'Deploys', secrets: ['FLY'], workflow: 'name: d', hash: 'a1' };
-  assert.deepEqual(await differ(['1', '2', '2b'], {}, {}), []);
-  assert.deepEqual(await differ(['', '2', '2c'], {}, { deploy: job({ purpose: 'deploy', kind: 'write', state: 'done' }), draft },
-    { missing: ['FLY'], url: 'https://github.com/o/r/settings/secrets/actions/new' }), []);
-  assert.deepEqual(await differ(['3'], { cardChecksWorkflow: WF, cardChecksPaths: ['ios/', 'Dockerfile'], pushChecks: ['build', 'smoke'], deployChecksWorkflow: other },
-    { card: job({ state: 'done', step: 'test', workflow: WF }), deploy: job({ purpose: 'deploy', state: 'done', step: 'test', workflow: other }) }), []);
+  // As in the mockup, each setup dialog lists one workflow.
+  assert.deepEqual(await differ(['1', '2', ''], { workflows: [build], open: 'card-checks', pill: true }), []);
+  assert.deepEqual(await differ(['1', '', '2b'], { workflows: [deploy], open: 'deploy-checks' }), []);
+  assert.deepEqual(await differ(['', '', '2c'], { st: { deploy: job({ purpose: 'deploy', kind: 'write', state: 'done' }), draft }, open: 'deploy-checks',
+    secrets: { missing: ['FLY'], url: 'https://github.com/o/r/settings/secrets/actions/new' } }), []);
+  assert.deepEqual(await differ(['3'], { control: { cardChecksWorkflow: WF, cardChecksPaths: ['ios/', 'Dockerfile'], pushChecks: ['build', 'smoke'], deployChecksWorkflow: other },
+    st: { card: job({ state: 'done', step: 'test', workflow: WF }), deploy: job({ purpose: 'deploy', state: 'done', step: 'test', workflow: other }) } }), []);
 });
 
 // Bug caught: a new draft with no way to open it while a deployment workflow is in use.
