@@ -11,6 +11,7 @@ jpasses() { # <passes> [<before>]
   FXWT=$T/$CASE/cards/c7
   mkdir -p "$T/$CASE/cards" && git -C "$R" worktree add -q --detach "$FXWT" && (cd "$FXWT" && . "$STUB/build") && git -C "$FXWT" add -A \
     || fail "the card's change could not be staged"
+  fx_settings
   fx_in 'c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" refix="" fixtree="" vmode="" rounds=0 rv=$REVIEW prv="" fixed=0 finend="{}" finrev="" earlier="" rebased="" tfix="" lfix="" privfix="" p1fix="" isfu="" why=""
     from="" vrule=on
     issue=$(jq -c ".[0]" "$STUB/issues.json")

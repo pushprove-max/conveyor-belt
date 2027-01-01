@@ -15,6 +15,8 @@
 t_assumedshown() {
   setup '[]'
   fx_wt 'echo two >> z.txt' z.txt one
+  fx_settings
+  G=$STUB sandboxstubs
   echo 'Assumed: the short reading: the issue names one file' > "$FXWT.assumed" || fail "the kept Assumed: line could not be written"
   fx_in 'session "$FXWT" "Fix the findings." fix fix >/dev/null'
   grep -qxF '# The card'"'"'s Assumed lines' "$STUB/brief" 2>/dev/null && grep -qxF 'Assumed: the short reading: the issue names one file' "$STUB/brief" \

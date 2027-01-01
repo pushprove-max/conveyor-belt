@@ -117,14 +117,17 @@ class TerminalForemanModels(unittest.TestCase):
                 ['--model', 'claude-opus-5-5', '--effort', 'high', '--permission-mode', 'auto'], False,
             )
             return
-        with mock.patch.object(fm_main, '_launch_ok', return_value=f'/usr/bin/{cli}'), \
+        # Calling launch directly skips common.init, which sets the host path for compact limits.
+        with mock.patch.object(fm_main.common, 'HOSTF', ds.host_path()), \
+                mock.patch.object(fm_main, '_launch_ok', return_value=f'/usr/bin/{cli}'), \
                 mock.patch.object(fm_main.foremanclone, 'take'), \
                 mock.patch.object(fm_main, '_state', return_value=True), \
                 mock.patch.object(fm_main.terminal, 'launch', return_value=0) as tl_mock, \
                 mock.patch.object(fm_main.run, 'out'):
             self.assertEqual(fm_main.launch(foreman_args), 0)
         want_kw = {'model': flag_val, **({'effort': flag_eff} if flag_eff else {})}
-        tl_mock.assert_called_once_with(cli, f'/usr/bin/{cli}', False, **want_kw)
+        limits = {'tokens': fm_main.compact.limit(ds.host_file(), cli)} if cli in ('codex', 'antigravity') else {}
+        tl_mock.assert_called_once_with(cli, f'/usr/bin/{cli}', False, **want_kw, **limits)
         argv = driver_cls[cli](f'/usr/bin/{cli}', **want_kw).argv(None)
         for tok in want_drv:
             self.assertIn(tok, argv, f'{cli} argv missing {tok!r}: {argv!r}')
