@@ -196,8 +196,11 @@ test('Commit patterns: a KPI opens Landed Impact and keeps its filter after swit
   await settle();
   w.document.querySelector('#subribbon [data-sub="audits"]').click();
   await settle();
+  w.document.querySelector('.sh-audits-hub [data-audit="patterns"]').click();
+  await settle();
   scan.commitsSinceWatermark = 5;
   next(w, toHeals(d)); await settle();
+  assert.equal(pp(w).closest('[hidden]'), null, 'the refreshed Commit Patterns results are visible');
   assert.ok(pp(w).querySelector('[data-item="landed:unknown"]'));
   assert.equal(pp(w).querySelector('[data-item="landed:fixed"]'), null);
 });

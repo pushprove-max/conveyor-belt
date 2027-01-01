@@ -1018,11 +1018,16 @@ conveyor.sh foreman --cli antigravity</code></pre>
               <strong>Entries</strong>. Search, sort or filter by area. Check the days left, select entries
               or open the detail panel. <strong>Docs</strong> groups the sweep queue by area.
               Select rows or whole areas. Older <code>list=docs</code> links open here.</p>
-              <p>Even with no entries, open <strong>Code Audits</strong> to run the scanners behind its switcher pills.
-              <strong>Commit Patterns</strong> scans commit history and self-heals for recurring bugs and tracks
-              landed impact. <strong>SSOT Drift</strong> compares copies
-              with their source. <strong>Silent Fallbacks</strong> finds hidden failures.
-              <strong>Guard Conflicts</strong> shows what a guard blocks. Choose a project, enter an optional
+              <p>Even with no entries, you can run <strong>Code Audits</strong>. Work from left to right.
+              Land the fixes from one audit before you start the next.</p>
+              <p><strong>Security</strong> checks for risks such as exposed secrets.
+              <strong>Dead Code</strong> finds unused code. <strong>SSOT Drift</strong> compares copies with their source.
+              <strong>Contract Drift</strong> finds mismatches between producers and consumers.
+              <strong>Concurrency</strong> checks for problems such as lost updates.
+              <strong>Silent Fallbacks</strong> finds hidden failures. <strong>Resource Leaks</strong> finds resources left open.
+              <strong>Guard Conflicts</strong> shows what a guard blocks. <strong>Performance</strong> checks for costly operations.
+              <strong>Commit Patterns</strong> scans commit history and self-heals for recurring bugs and tracks the effect of fixes.</p>
+              <p>Choose a project, enter an optional
               area and click the run button twice. Click <strong>Stop audit</strong> twice to stop.
               Conveyor saves findings, cards and skips after each wave. A <code>SKIP</code> keeps the same
               evidence out of later reviews until its fingerprint changes.</p>

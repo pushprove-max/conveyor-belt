@@ -25,7 +25,6 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     if (list.includes(fromAudit)) return fromAudit;
     const fromView = ctx.param('view');
     if (list.includes(fromView)) return fromView;
-    if (list.includes(lastKey)) return lastKey;
     return list[0];
   }
 
@@ -92,7 +91,9 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     pillBar.addEventListener('keydown', onTabKey);
     bodyEl = h('div', 'sh-audits-body');
     for (const entry of registry()) ensurePane(entry);
-    pane.append(pillBar, bodyEl);
+    const hint = S.ctx.text.fill(h('p', 'sh-hint'),
+      'Recommended order, left to right. Land the fixes from one audit before you start the next.', null, new Set(), 'notes');
+    pane.append(hint, pillBar, bodyEl);
     return { pane, scannerPanes };
   }
 

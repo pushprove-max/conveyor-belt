@@ -362,7 +362,7 @@ With `--inert`, no script of either page runs. When the mockup has a script or a
 
 To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. Also name the view in the
 page's address, or open it with `--page-click`. For example, `'index.html?tab=selfheals&view=audits&audit=perf'` opens
-Performance. Without `audit=`, Code Audits opens its first audit. A Board link that opens a view with no `?tab=`, such
+Performance. Without `audit=`, Code Audits opens Security. A Board link that opens a view with no `?tab=`, such
 as a link to a saved plan's step, also works. When neither the address nor a click names the view, the command stops
 with exit 2. For Live Floor, use `?tab=overview`. The snapshot can also have
 an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query. For an
@@ -1599,9 +1599,11 @@ issue. When that issue has no area label, the entry has no area, and the Board s
 
 The list is fixed in batches, by area. The Board's Self-heals tab splits into six subribbon sections with live counts:
 **Overview & Areas**, **Entries**, **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm**
-([Self-heals tab](board.md#self-heals-tab)). **Code Audits** groups **SSOT Drift**, **Silent Fallbacks**, and
-**Guard Conflicts** behind scanner switcher pills and accepts older `?view=ssot`, `?view=fallbacks`, and `?view=guards`
-links. When a project has no active self-heals entries, only **Overview & Areas**
+([Self-heals tab](board.md#self-heals-tab)). **Code Audits** lists the audits in the recommended order:
+**Security**, **Dead Code**, **SSOT Drift**, **Contract Drift**, **Concurrency**, **Silent Fallbacks**,
+**Resource Leaks**, **Guard Conflicts**, **Performance** and **Commit Patterns**.
+Older links such as `?view=ssot`, `?view=fallbacks` and `?view=guards` still open the named audit.
+When a project has no active self-heals entries, only **Overview & Areas**
 and **Entries** show the empty-list state, while **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm**
 stay usable. **Overview & Areas** shows each area with all of its
 entries and their count. **Review batch** on an area opens the batch sheet, which files the area's entries in batch
@@ -1692,7 +1694,7 @@ card: it only shows the number of open entries in each area. A docs sweep card h
 label. If you shut a docs sweep card before it lands, its entries go back to the docs list, as a batch card's do.
 When a docs sweep card lands, its entries leave the docs list as a batch card's do.
 
-You can look for problems before a card review adds them to Self-heals. Three read-only audits check tracked
+You can look for problems before a card review adds them to Self-heals. These three read-only audits check tracked
 files at one commit, even when the list is empty. **SSOT Drift** compares copies with their source.
 **Silent Fallbacks** finds code that hides a failure or a missing value. **Guard Conflicts** finds guards
 that block a feature or contradict another guard. Review the evidence before you file a card.
