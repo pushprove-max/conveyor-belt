@@ -576,7 +576,7 @@ warmping() { # <worktree>
   # rt: the route the session ran on (its record's); the ping runs only when cltools() gives that route now, as a ping on
   # another one would resume the session across routes and miss its cache.
   if jq -e '.sysRulesHash != null' "$1.claudelast" >/dev/null; then
-    SYSRULES=$(sysrules) || { echo "$SYSRULES" >&2; return 1; }
+    SYSRULES=$(sysrules "${1##*/}") || { echo "$SYSRULES" >&2; return 1; }
     syssize "$SYSRULES" || SYSRULES=''
   fi
   if ! rt=$(PROXY_ROLE=builder PROXY_NOW=$pn cltools "$1") ||

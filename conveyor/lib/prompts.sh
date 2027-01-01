@@ -265,12 +265,12 @@ cardstatic() {
   printf '%s' "$r"
 }
 # Only core rules, .conveyor/card-rules.md and the pack's ruleFiles may enter Claude's system prompt.
-sysrules() {
+sysrules() { # [card]
   local r
-  r=$(cardstatic) && r=$(cardrulesout "$r") || { echo "$r"; return 1; }
+  r=$(cardstatic) && r=$(cardrulesout "$r" "${1:-}") || { echo "$r"; return 1; }
   printf '# Rules\n\n%s' "$r"
 }
-cardrules() { # <issue json>
+cardrules() { # <issue json> [card]
   local r t a g f x ps c; local -A seen_area=()
   packok || { echo "the project pack $PACK could not be read"; return 1; }
   r=$(cardstatic) || { echo "$r"; return 1; }
@@ -283,7 +283,7 @@ cardrules() { # <issue json>
       r+=$'\n\n'$t; seen_area[$f]=1; break
     done
   done < <([ -z "$a" ] || printf '%s\n' "$a"); [ -z "$c" ] || r+=$'\n\n'$c
-  cardrulesout "$r" # lib/buildprompt.sh
+  cardrulesout "$r" "${2:-}" # lib/buildprompt.sh
 }
 # shellcheck disable=SC2053 # <named path> <glob>: true when the glob, a pattern, matches the path as written; or, when the path names its folders from below the top (its first folder is none at the top of main's checkout, so hooks/sources.ts never matches .claude/hooks/*), the glob cut after one or more leading folders and still with a / matches it, and those folders (p) and the path name a file in main's checkout: panels/board.js matches .claude/dashboard/panels/board.js, a quoted log's tests/test_b.py never matches conveyor/tests/* with no conveyor/tests/test_b.py, and a bare file name never matches by its tail.
 cardrulestail() { local x=$1 g=$2 p=''; [[ $x == $g ]] && return 0; [[ $x == */* && ! -d $MAIN/${x%%/*} ]] || return 1; while [[ $g == */*/* ]]; do p+=${g%%/*}/; g=${g#*/}; [[ $x == $g ]] && (cd "$MAIN" 2>/dev/null && compgen -G "$p$x" >/dev/null) && return 0; done; return 1; }

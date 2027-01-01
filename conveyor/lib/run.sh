@@ -102,7 +102,7 @@ GONE='its process was gone: the machine or the loop stopped'
 # last that names its process, pid and start (procline: its worktree line or its split check's start line), or none.
 CARDPROCJQ=$OPENCARDS'
 def procline: map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last | select(.);'
-: "$CARDPROCJQ" # Read by setup.sh, control.sh and mainred.sh.
+: "$CARDPROCJQ" # Read by setup.sh, control.sh, mainred.sh and testrun.sh.
 . "$HERE/lib/gonewt.sh" || return 1 # gonewt(): the worktree of a card whose process is gone, made ready for block() to keep
 revive() { # <the loop's own cards, one a line>
   local c n p t step split x hd wt sp st back; shotbasesweep; back=$(restartnowcards); restartnowback "$back" # shotbasesweep(), lib/push.sh: a Before capture's checkout its killed block left; the cards of this project that machine-restart --now stopped; those a stopped look blocked, given back

@@ -602,20 +602,19 @@ testsoloskip() { # <card>
   ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1 || return 1
   soloalone "$1"
 }
-# Whether <card> is the one card on the belt since it started: no other card of the records has its process running
-# and no landed, closed or blocked line, and none has a landed line at or after <card>'s first line (any landed line,
-# when <card> has none): that card moved main after this one's sessions ran their tests. A record that does not read
-# counts as another card, so the Test step runs.
+# Whether <card> is the one card on the belt since it started: no other open card of the records (CARDPROCJQ, lib/run.sh)
+# has its process running, from its split check on, or is picked and names no process yet (it is starting), and none has
+# a landed line at or after <card>'s first line (any landed line, when <card> has none): that card moved main after this
+# one's sessions ran their tests. A record that does not read counts as another card, so the Test step runs.
 soloalone() { # <card>
-  local id p t rs
-  rs=$(recs | jq -rn --arg me "$1" 'reduce (inputs | objects | select((.card | type) == "string")) as $r ({};
-      .[$r.card] |= ((. // {}) | .first //= ($r.time // "") | if ($r.step | IN("landed", "closed", "blocked")) then .ended = true else . end
-        | if $r.step == "landed" then .landed = ($r.time // "") else . end
-        | if $r.step == "worktree" and ($r.pid | type) == "number" then .pid = $r.pid | .started = ($r.started // "") else . end))
-    | (.[$me].first // "") as $t0
-    | if any(to_entries[]; .key != $me and .value.landed != null and .value.landed >= $t0) then "-landed"
-      else to_entries[] | select(.value.ended != true and .value.pid != null) | [.key, .value.pid, .value.started] | @tsv end' 2>/dev/null) || return 1
-  while IFS=$'\t' read -r id p t; do [ "$id" != -landed ] || return 1; [ -z "$id" ] || [ "$id" = "$1" ] || ! p_alive "$p" "$t" || return 1; done <<<"$rs"
+  local p t rs
+  rs=$(recs | jq -rs --arg me "$1" "$CARDPROCJQ"'map(objects | select((.card | type) == "string"))
+    | (map(select(.card == $me)) | .[0].time // "") as $t0
+    | map(select(.card != $me))
+    | if any(.[]; .step == "landed" and (.time // "") >= $t0) then "-"
+      else opencards | ([procline] | .[0]) as $p
+        | if $p then [$p.pid, $p.started] | @tsv elif any(.[]; .step == "picked") then "-" else empty end end' 2>/dev/null) || return 1
+  while IFS=$'\t' read -r p t; do [ "$p" != - ] || return 1; [ -z "$p" ] || ! p_alive "$p" "$t" || return 1; done <<<"$rs"
 }
 TESTSKIPON='the rule Skip the Test step is on: no test ran' TESTSKIPSOLO="the rule Test step is Off with 1 card and Cards at once is 1: the card's own tests did not run"
 # shellcheck disable=SC2034 # used in lib/cardland.sh and lib/bugproof.sh; TESTSKIPHEALS in lib/cardland.sh, the Test step of `heals fix`'s landing (landbranch() heals-fix, lib/lane.sh)

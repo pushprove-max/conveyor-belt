@@ -105,15 +105,11 @@ t_firstcoderules() {
     # Bug caught: the first card set no test.full, so Push landed had no full suite to run.
     grep -qF "test.full" "$prompt" || fail "$prompt does not tell the first card to set test.full"
   done
-  # Bug (#4813): with the rule Skip the Test step on, or Test step at solo and a cap of 1, the builder still had to add a
-  # test for a step that never runs. Solo with a cap of 2 runs the step, so its builder is still told.
-  fx_in 'CARDCTL="{\"rules\":{\"testskip\":true}}"; cardrules "{}" > "$STUB/skip" || exit 1
-    CARDCTL="{\"cap\":1,\"rules\":{\"teststep\":\"solo\"}}"; cardrules "{}" > "$STUB/solo" || exit 1
-    CARDCTL="{\"cap\":2,\"rules\":{\"teststep\":\"solo\"}}"; cardrules "{}" > "$STUB/solo2"'
-  [ "$RC" = 0 ] && grep -q "at least one test" "$STUB/solo2" || fail "solo rule, cap 2: $(tail "$STUB/solo2" "$T/$CASE/run.out")"
-  for prompt in "$STUB/skip" "$STUB/solo"; do
-    grep -qF "When a change adds the first one, set test.command" "$prompt" && ! grep -q "at least one test" "$prompt" || fail "$prompt asks for a first test: $(tail "$prompt")"
-  done
+  # Bug (#4813): with the rule Skip the Test step on, the builder still had to add a test for a step that never runs.
+  # firstcard.test.sh has the cases of the rule Test step at solo.
+  fx_in 'CARDCTL="{\"rules\":{\"testskip\":true}}"; cardrules "{}" > "$STUB/skip"'
+  [ "$RC" = 0 ] && grep -qF "When a change adds the first one, set test.command" "$STUB/skip" && ! grep -q "at least one test" "$STUB/skip" \
+    || fail "the skip rule asks for a first test: $(tail "$STUB/skip" "$T/$CASE/run.out")"
   tune '.test.command = "bash suite" | .productPaths = ["src/"]' || fail "configured pack"
   fx_in 'cardrules "{}"'
   [ "$RC" = 0 ] && ! grep -q "project has no tests yet" "$T/$CASE/run.out" || fail "first test rule survived setup"

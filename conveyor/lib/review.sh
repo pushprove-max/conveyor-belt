@@ -316,7 +316,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   reviewtools
   p=$(noshell "$1" "$2" "$3" "$REVIEW_SAY") || { echo "$p"; return 1; }
   pr=$(rulesfirst "$1" "$p" "$2")
-  syssplit "$pr" || { rm -rf "$1.rv"; return 1; }
+  syssplit "$pr" "${1##*/}" || { rm -rf "$1.rv"; return 1; }
   [ -z "$SYSRULES" ] || sa=(--append-system-prompt "$SYSRULES")
   sec=$SECONDS # CLAUDE_DYN: set by reviewtools() (claudedyn(), lib/control.sh)
   (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && reviewwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${sa[@]}" \

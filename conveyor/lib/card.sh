@@ -48,7 +48,7 @@ switchcode() { # <card> <the step it begins>
       ! grep -qxF "$f () " "$tmp/load" || { why="the new code changes $f(), which the card is running in"; break; }
       [ "$f" != card ] || break
     done; fi
-  [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" "$1" && lintcmdline > "$tmp/lint" ) >/dev/null 2>&1 \
+  [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" "$1" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" "$1" && lintcmdline > "$tmp/lint" ) >/dev/null 2>&1 \
     || why=${why:-"the new code could not make the card's rules, header and settings"}
   [ -n "$why" ] || [ ! -e "$CARDS/$1.briefs/lint.cmd" ] || mv -f "$tmp/lint" "$CARDS/$1.briefs/lint.cmd" 2>/dev/null || why="the new code's lint line for the card could not be saved as $CARDS/$1.briefs/lint.cmd"; [ -n "$why" ] || mv -f "$tmp/settings" "$CARDS/$1.settings" 2>/dev/null || { why="the new code's settings for the card could not be saved as $CARDS/$1.settings"; [ ! -e "$CARDS/$1.briefs/lint.cmd" ] || lintcmdline > "$CARDS/$1.briefs/lint.cmd"; } # the Stop hook's lint line (lintbrief(), lib/lint.sh) from the CODE the new settings run their hooks from, or the old one again when the card keeps its old settings. Bug: it kept the old CODE, so the new hook refused it and ran no lint
   if [ -z "$why" ]; then
@@ -409,7 +409,7 @@ cardopen() {
     || { [ "$brc" != 3 ] || ! ghback "$c" "$n" "$wt" "${b##*$'\n'}" || return 0
       [ -n "$ierr" ] || berr=$(brieferrline '^conveyor: .*Chain' "could not make the brief for $([ "$n" != 0 ] && printf '#%s' "$n" || printf 'card %s' "$c")" "${berr:-}")
       block "$c" "$n" "$wt" "brief: ${ierr:-$berr}"; return; }
-  rules=$(cardrules "$issue") || { block "$c" "$n" "$wt" "brief: ${rules:0:400}"; return; }
+  rules=$(cardrules "$issue" "$c") || { block "$c" "$n" "$wt" "brief: ${rules:0:400}"; return; }
   err=$(cardsettings "$wt.settings" "$c" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
   [ -z "$br" ] || b+=$'\n\n# This card skipped the build\nIts change is the change of branch '"$br"$' against main. It is already in this worktree, staged: review that change, or fix what you are told to fix in it. Do not build it again.'
   local base=$b attempts

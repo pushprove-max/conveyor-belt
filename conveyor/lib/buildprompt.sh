@@ -29,19 +29,23 @@ TESTSTEP='The tests, in a build or fix session:
 # The end of cardrules() and leanprompt(): <rules>, with the rule Only the Test step runs tests on (teststeponly(),
 # lib/prompts.sh) each paragraph that starts with the line TESTRUNS (up to its next empty line) left out and TESTSTEP in
 # place of the first. On failure, prints why.
-cardrulesout() { # <rules>
+cardrulesout() { # <rules> [card]
   local r=$1 tc need=$FIRSTTEST
   packget test.command tc || { echo "the project pack $PACK could not be read"; return 1; }
-  ! { testskipon || testsolo "${CARDCTL:-$(ctl 2>/dev/null)}"; } || need='When a change adds the first one'
-  [ -n "$tc" ] || r+=$'\n\n'${NOTESTSYET//'<need>'/"$need"}
+  if [ -z "$tc" ]; then
+    ! { testskipon || testsoloskip "${2:-}"; } || need=$FIRSTONE
+    r+=$'\n\n'${NOTESTSYET//'<need>'/"$need"}
+  fi
   ! teststeponly || r=$(H=$TESTRUNS T=$TESTSTEP awk '$0 == ENVIRON["H"] { skip = 1; if (!done++) print ENVIRON["T"]; next } skip && !NF { skip = 0 } !skip' <<<"$r") \
     || { echo "the card rules could not be made for the rule Only the Test step runs tests"; return 1; }
   printf '%s' "$r"
 }
 # The paragraph of cardrulesout() for a project whose test.command is empty, and its <need>: FIRSTTEST, as firsttests()
-# (lib/zerotests.sh) sends back first code with no test, but not with the rule Skip the Test step on (testskipon(),
-# lib/spine.sh) or the rule Test step at solo with a cap of 1 (testsolo()), when no Test step runs. A solo card whose
-# Test step runs after all (another card overlaps it, testsoloskip()) is told by firsttests() then.
+# (lib/zerotests.sh) sends back first code with no test, but FIRSTONE with the rule Skip the Test step on (testskipon(),
+# lib/spine.sh) or when the Test step of <card> would be skipped now by the rule Test step at solo (testsoloskip(),
+# lib/testrun.sh: the live cap is 1 and no other card is open or landed since this one started). With no <card> that rule
+# is not read. The Test step asks testsoloskip() again when it starts: if the answer is then no, firsttests() tells the card.
+FIRSTONE='When a change adds the first one'
 FIRSTTEST='So that its Test step has a test to run, a change that adds product code must add at least one test
 with the usual test tool of its language, also where `Tests a change needs` above asks for none. With the first one'
 NOTESTSYET='The project has no tests yet. <need>, set test.command and productPaths in .conveyor/project.json, and test.full to the command that runs
@@ -54,9 +58,11 @@ to documents, .conveyor/ settings or non-program files such as .gitignore or a l
 # files, whole but for runs of empty lines. Left out, each line once, is what the engine writes: the core rules with the
 # paragraphs of cardrulesout(), and the Card Spine text. No choice by words: a rule that asks for a case, a row or a
 # fixture is a rule for more tests too, and the project's rules win over the rule on the tests a change needs.
+# The first line of NOTESTSYET is left out with either <need>: testsoloskip() can change its answer after <rules> were made.
 projectrules() { # <rules>
-  local e s
+  local e s n=${NOTESTSYET%%$'\n'*}
   e=$(cat "$RULES") && e=$(cardrulesout "$e") && s=$(spinetext) || return 1
+  e+=$'\n'${n//'<need>'/"$FIRSTTEST"}$'\n'${n//'<need>'/"$FIRSTONE"}
   awk 'NR == FNR { n[$0]++; next }
     !NF { gap = some; next }
     n[$0] > 0 { n[$0]--; next }
@@ -76,7 +82,7 @@ leanprompt() { # <prompt> <card>
   own=${1#"$h"}; own=$(projectrules "${own%%"$m"*}") || { echo "the project's own rules could not be read out of the card rules; a lean build never starts without them"; return 1; }
   r=${r//'<testneed>'/"$need"}
   [ -z "$own" ] || r+=$'\n\n''The project'"'"'s own rules, which win over `Tests a change needs`:'$'\n\n'$own
-  r=$(cardrulesout "$r") || { printf '%s\n' "$r"; return 1; }
+  r=$(cardrulesout "$r" "$2") || { printf '%s\n' "$r"; return 1; }
   printf '%s' "$h$r$m${1#*"$m"}"
 }
 # Bound the total --append-system-prompt argv argument safely below Linux MAX_ARG_STRLEN (128 KiB) and macOS ARG_MAX.
@@ -85,17 +91,17 @@ syssize() { local LC_ALL=C; (( ${#1} <= SYSRULES_MAX )); }
 # Split shared static rules (sysrules()) off the front of <prompt> for Claude's --append-system-prompt when
 # CONVEYOR_CLAUDEAPPEND is 1 and the rules fit SYSRULES_MAX. Sets SYSRULES (empty when kept whole) and SYSPROMPT.
 # With resume set (buildargs()'s ASKRESUME), a prompt without "# Rules\n\n" keeps SYSRULES when it fits SYSRULES_MAX.
-syssplit() { # <prompt> [resume]
+syssplit() { # <prompt> <card> [resume]
   SYSRULES='' SYSPROMPT=$1
   [ "${CONVEYOR_CLAUDEAPPEND:-}" = 1 ] || return 0
-  SYSRULES=$(sysrules) || { echo "$SYSRULES"; return 1; }
+  SYSRULES=$(sysrules "$2") || { echo "$SYSRULES"; return 1; }
   if [[ $1 == $'# Rules\n\n'* ]]; then
     if syssize "$SYSRULES" && [[ $1 == "$SYSRULES"$'\n\n'* ]]; then
       SYSPROMPT=${1#"$SYSRULES"$'\n\n'}
     else
       SYSRULES=''
     fi
-  elif [ -z "${2:-}" ] || ! syssize "$SYSRULES"; then
+  elif [ -z "${3:-}" ] || ! syssize "$SYSRULES"; then
     SYSRULES=''
   fi
 }
@@ -113,7 +119,7 @@ buildargs() { # <agent> <session1 arguments...>
   elif [ "$agent" = claude ]; then
     claudedyn
     local SYSPROMPT
-    syssplit "$2" "${ASKRESUME:-}" || return 1
+    syssplit "$2" "${1##*/}" "${ASKRESUME:-}" || return 1
     BUILDARGS[1]=$SYSPROMPT
   fi
 }

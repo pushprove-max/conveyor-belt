@@ -89,8 +89,6 @@ ccrun() { # <commands>
     gh_step() { go=end; cardghchecks; echo "go=$go"; }
     '"$1"
 }
-# The sessions' sandbox is not under test: without it, a case of the loop runs where the machine refuses a new namespace too.
-ccnosandbox() { printf '#!/usr/bin/env bash\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' > "$STUB/bwrap" && chmod +x "$STUB/bwrap"; }
 ccout() { grep -qxF -- "$1" "$T/$CASE/run.out" || fail "$2 (no line \"$1\"): $(cat "$T/$CASE/run.out")"; }
 
 # Bugs: a card waiting on GitHub kept its place under the cap, so no other card built; a card outside the chosen
@@ -101,7 +99,7 @@ t_ccloop() {
   ccset '.next = {status: "in_progress", conclusion: null}'
   echo 'if grep -q "body of 7" "$STUB/brief"; then mkdir -p apps/desktop; echo seven > apps/desktop/x.txt; else echo eight > note.txt; fi' > "$STUB/build"
   echo "$GO" | tee "$STUB/review.1" > "$STUB/review.2"
-  ccnosandbox
+  G=$STUB sandboxstubs
   # loop: only a run of cards shows that the loop picks #8 at a cap of 1 while #7 waits, and that #7 then lands on the newer main
   CONVEYOR_CARDCHECKS_POLL_SEC=1 loop run > "$STUB/run.out" 2>&1 || fail "the run failed: $(tail -n 20 "$STUB/run.out")"
   local c7; c7=$(st 'select(.step == "picked" and .issue == 7) | .card')
@@ -119,7 +117,7 @@ t_ccstop() {
   ccsetup "[$(issue 7 2026-01-01)]"
   ccset '.next = {status: "in_progress", conclusion: null}'
   echo 'echo seven > note.txt' > "$STUB/build"; echo "$GO" | tee "$STUB/review.1" > "$STUB/review.2"
-  ccnosandbox
+  G=$STUB sandboxstubs
   printf 'bash %q control stop > "$STUB/stop" 2>&1\n' "$SRC/conveyor.sh" > "$STUB/onread"
   # loop: only the loop ends its cards at a stop, and picks the issue again after it
   CONVEYOR_CARDCHECKS_POLL_SEC=1 loop run > "$STUB/run.out" 2>&1 || fail "the stopped run failed: $(tail -n 20 "$STUB/run.out")"

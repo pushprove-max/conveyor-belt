@@ -7,6 +7,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/firstcard.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 
 DOCTEST=$'"""\n>>> 1 + 1\n2\n"""'
 RUSTTEST=$'#[cfg(test)]\nmod tests {\n  #[test]\n  fn works() {}\n}'
@@ -18,6 +19,88 @@ sq_ran() { # <file> <runs>
 # The card did not land <file>, and its builder was told <text>.
 sq_back() { # <file> <text>
   [ ! -e "$R/$1" ] && grep -q -- "$2" "$STUB/fix" || fail "want $1 sent back with: $2; got: $(cat "$STUB/runs" "$STUB/fix" 2>&1)"
+}
+
+# The prompt <file> tells first code to add a test, or leaves that to the rule on the tests a change needs.
+sq_asks() { grep -q "at least one test" "$1" && ! grep -qF "When a change adds the first one" "$1" || fail "$1 does not ask for a first test alone: $(tail "$1" "$T/$CASE/run.out")"; }
+sq_leaves() { grep -qF "When a change adds the first one, set test.command" "$1" && ! grep -q "at least one test" "$1" || fail "$1 asks for a first test: $(tail "$1")"; }
+
+# Bug: the cap went from 2 to 1 while the split judge read the issue. The brief, made after it, read the cap the card
+# started on and asked for a first test, though the Test step read the live cap and did not run.
+t_firstsolocap() {
+  local CONVEYOR_SPLIT_CMD
+  slices on '{"verdict":"keep","why":"one part"}' "[$(big 7)]"
+  tune '.test = {command:""} | .productPaths = []' && git -C "$R" add -f .conveyor/project.json && git -C "$R" commit -qm "no tests" \
+    && git -C "$R" push -q origin main || fail "empty pack"
+  loop control cap 2 >/dev/null && loop control rules teststep=solo >/dev/null || fail "solo rule, cap 2"
+  echo 'echo more >> src/app.sh' > "$STUB/build"; echo "$GO" > "$STUB/review.1"
+  G=$STUB sandboxstubs
+  # The judge's call is the barrier: the card has its start record and no brief yet.
+  CONVEYOR_SPLIT_CMD='cat > /dev/null; bash "'"$SRC"'/conveyor.sh" control cap 1 > "$STUB/cap" 2>&1 && echo x >> "$STUB/judged"; cat "$STUB/answer"'
+  loop run > "$T/$CASE/run.out" 2>&1 # loop: only a card's own run holds the order of its start record, split review, brief and Test step
+  [ "$(judged)" = 1 ] || fail "the cap did not change in the split review: $(cat "$STUB/cap" 2>&1; tail "$T/$CASE/run.out")"
+  [ -s "$STUB/brief" ] || fail "no build started: $(st '[.step, .result, .reason] | @json'; tail "$T/$CASE/run.out")"
+  sq_leaves "$STUB/brief"
+  [[ $(st 'select(.step == "test") | .reason') == *"Off with 1 card"* ]] || fail "the Test step was not skipped: $(st '[.step, .result, .reason] | @json')"
+}
+
+# Card c1-5's brief, made after its split review lowered the cap from 2 to 1 while card c1-9 was at <other>, asks for a
+# first test: c1-9 then builds and is still open at c1-5's Test step, which so runs and sends back first code with no test.
+sq_other() { # <other: engine commands that write c1-9's lines with the real record writer>
+  setup "[$(issue 5 2026-01-01)]"
+  tune '.test = {command:""} | .productPaths = []' || fail "empty pack"
+  loop control cap 2 >/dev/null && loop control rules teststep=solo >/dev/null || fail "solo rule, cap 2"
+  # The engine shell itself is the other card's live process. The split review lowers the cap by the real command.
+  fx_cardbrief 'CARDCTL=$(ctl) pid9=$BASHPID
+    record() { local l; l=$(line "$@") && append "$l"; }
+    building() { record c1-9 9 worktree ok "$(pidfields "$pid9")"; }
+    record c1-5 5 picked ok; record c1-9 9 picked ok; '"$1"'
+    record() { :; }
+    cardissueof() { issue 5 2026-01-01; }
+    splitcheck() { bash "$SRC/conveyor.sh" control cap 1; }
+    heldto=""; cardopen
+    printf "%s\n" "$sprompt" > "$STUB/first"
+    record() { local l; l=$(line "$@") && append "$l"; }
+    building; testskip "$c"; echo "skipped: $TESTSKIPPED"; ctl | jq -r "\"cap: \(.cap)\""'
+  grep -qx 'cap: 1' "$T/$CASE/run.out" || fail "the split review did not lower the cap: $(tail "$T/$CASE/run.out")"
+  grep -q '^skipped: .*no tests yet' "$T/$CASE/run.out" || fail "the Test step skips with another card open: $(tail "$T/$CASE/run.out")"
+  sq_asks "$STUB/first"
+}
+# Bug: the brief read the cap alone and made the first test optional, though the other card keeps the Test step.
+t_firstsoloother() { sq_other building; }
+# Bug: a card still in its split review, which has no worktree line yet, did not count as open.
+t_firstsolosplit() { sq_other 'splitpid c1-9 9'; }
+# Bug: a card just picked, which names no process yet, did not count as open.
+t_firstsolopicked() { sq_other :; }
+
+# Bugs: a cap raised since the card started, or a card started with Only the Test step runs tests on, has a Test step,
+# so its brief must ask; and a cap changed after the card rules left the old order in the lean prompt beside the new one.
+t_firstsolorules() {
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test = {command:""} | .productPaths = []' || fail "empty pack"
+  loop control rules teststep=solo >/dev/null && loop control cap 2 >/dev/null || fail "solo rule, cap 2"
+  fx_in 'CARDCTL=$(ctl | jq -c ".cap = 1") && cardrules "{}" c7 > "$STUB/raised" && cardprompt c7 build "$(cat "$STUB/raised")" "" > "$STUB/card"'
+  [ "$RC" = 0 ] || fail "card rules, cap 2: $(tail "$T/$CASE/run.out")"
+  loop control cap 1 >/dev/null || fail "cap 1"
+  fx_in 'CARDCTL=$(ctl | jq -c ".rules.teststeponly = true") && cardrules "{}" c7 > "$STUB/only" || exit 1
+    CARDCTL=$(ctl | jq -c ".cap = 2") && leanprompt "$(cat "$STUB/card")" c7 > "$STUB/lean"'
+  [ "$RC" = 0 ] || fail "card rules, cap 1: $(tail "$T/$CASE/run.out")"
+  sq_asks "$STUB/raised"; sq_asks "$STUB/only"; sq_leaves "$STUB/lean"
+}
+
+# Bug: of card rules with the optional first-test wording, compared with the required wording alone, the lean prompt kept
+# text of the engine's first-test paragraph among the project's own rules, so that text was there twice.
+t_firstsololean() {
+  local twice
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test = {command:""} | .productPaths = []' || fail "empty pack"
+  loop control rules teststep=solo >/dev/null && loop control cap 1 >/dev/null || fail "solo rule, cap 1"
+  fx_in 'r=$(cardrules "{}" c7) && cardprompt c7 build "$r" "" > "$STUB/card" && leanprompt "$(cat "$STUB/card")" c7 > "$STUB/lean" && printf "%s\n" "$NOTESTSYET" > "$STUB/para"'
+  [ "$RC" = 0 ] && [ -s "$STUB/para" ] || fail "lean prompt: $(tail "$T/$CASE/run.out")"
+  sq_leaves "$STUB/card"; sq_leaves "$STUB/lean"
+  # The paragraph's lines after its first, which holds <need>: each is in the prompt once.
+  twice=$(grep -xF -f <(tail -n +2 "$STUB/para") "$STUB/lean" | sort | uniq -d)
+  [ -z "$twice" ] && [ "$(grep -cF 'The project has no tests yet' "$STUB/lean")" = 1 ] || fail "the lean prompt repeats the engine's first-test paragraph: $twice"
 }
 
 # Bug, the next three: a first card with no test.fileCommand went back to build though Conveyor has a runner for its test.

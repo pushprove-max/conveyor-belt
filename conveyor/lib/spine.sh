@@ -19,7 +19,7 @@ SPINE=''
 # in the live one; a record that cannot be read is off. testskip() (lib/testrun.sh) reads the rule through it.
 testskipon() { [ "$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = true ]; }
 # True when <control record> has the rule Test step at solo and a cap of 1, so a card alone on the belt has no Test step:
-# testsoloskip() (lib/testrun.sh) reads the live record, cardrulesout() (lib/buildprompt.sh) the one the card started on.
+# testsoloskip() (lib/testrun.sh) gives it the live record, for the Test step and for the card rules.
 testsolo() { [ "$(jq -r '.rules.teststep' <<<"$1" 2>/dev/null)" = solo ] && [ "$(capnow "$1")" = 1 ]; } # <control record>
 # What the build brief's copy of the review's tests-and-words bullet says in place of SPINE (reviewrule()).
 # shellcheck disable=SC2034 # read in lib/willcheck.sh
