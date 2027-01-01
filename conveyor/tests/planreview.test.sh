@@ -271,6 +271,34 @@ t_planreviewtimeout() {
   [ "$(pr_round 2 '[.seats[] | .status]')" = '["ok"]' ] || fail "the second round's seat did not answer: $(pr_round 2 .seats)"
   [ -z "$(find "$CODEX_HOME" -type f 2>/dev/null)" ] || fail "a Codex seat left its session file: $(find "$CODEX_HOME" -type f)"
 }
+# Bugs it catches: pr_setup moved the data folder of each review case, so its seats kept their sessions outside the
+# engine's default Codex home; or the stand-in Codex named a seat's thread after its lens alone, so review cases that ran
+# side by side in that one home listed, overwrote and removed each other's session files. Here the seat arch of a second
+# fixture has written its session and is held open while this case runs a whole review with the same lens: the held
+# seat's file is still in the default home after that review, and neither seat of the review listed it.
+t_planreviewbeside() {
+  local o=$T/$CASE/other op pg rc l kept
+  mkdir -p "$o/stub" && mkfifo "$o/stub/pr-hang-arch" || fail "mkfifo"
+  ( CASE=$CASE/other; pr_setup
+    loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch --judge codex,gpt-6.1-sol,low ) > "$o/out" 2>&1 & op=$!
+  # The seat writes its process group after its session file, and then waits for good: the read is the barrier.
+  pg=$(timeout "$(loadlimit 30)" head -n 1 "$o/stub/pr-hang-arch") && [ -n "$pg" ] \
+    || { kill -TERM "$op" 2> /dev/null; wait "$op"; fail "the other case's seat did not run: $(cat "$o/out")"; }
+  # In a subshell, so a failed setup still ends the held seat below.
+  ( pr_setup
+    echo '{"findings": [{"severity": "P2", "title": "a name"}]}' > "$STUB/pr-ans-arch" # the Judge runs only on a finding
+    loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch --judge codex,gpt-6.1-sol,low ) > "$T/$CASE/out" 2>&1; rc=$?
+  # The engine's own look for the held seat's session, in the default home as no pr_setup ran in this shell. Read before
+  # that seat ends, as the engine removes the file then.
+  kept=$(. "$SRC/lib/claudelast.sh" && cxroll th-other-arch '')
+  kill -TERM -- "-$pg"; wait "$op"
+  [ "$rc" = 0 ] || fail "the review beside the held one failed: $(cat "$T/$CASE/out")"
+  [ -n "$kept" ] || fail "the held seat's session file is not in the default Codex home after the review beside it"
+  for l in arch judge; do
+    [ -f "$T/$CASE/stub/pr-sess-$l" ] && [ ! -s "$T/$CASE/stub/pr-sess-$l" ] \
+      || fail "the $l seat listed the session file of another case's seat: $(cat "$T/$CASE/stub/pr-sess-$l" 2>&1)"
+  done
+}
 # Issue 3237 (A7, A2, A10). Bug it catches: a round folder that a freeze cut off before its round.json (its packet
 # read-only) failed each later review of the plan; a finding over 128 KiB, given to jq as one argument, ended the
 # review in a jq error; or the consensus read only a finding's own `same` links, so with F1 same F2 and F2 same F3 the
