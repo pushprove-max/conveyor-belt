@@ -7,7 +7,7 @@
 // impactLabel plus checked/mismatch/effect callouts (tests-mutation.js *-audit stop routing is in
 // dashboard-logic.tests-mutation.test.mjs).
 import assert from 'node:assert/strict';
-import { cases, cssAt, full, settle } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, full, settle, tick } from './dashboard-view.helpers.mjs';
 import { $, live, key, snap, v2, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -153,6 +153,44 @@ function makeSnap(overrides = {}) {
   }];
   return d;
 }
+
+test('Code Audits hub keeps an uncertain start separate from rejection and stale findings without polling or retry', async () => {
+  const w = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, makeSnap());
+  const pane = $(w, '.sh-pane-ssot');
+  const run = () => pane.querySelector('[data-act="ssot-run"]');
+  const send = async reply => {
+    w.replies = { control: reply };
+    run().click();
+    run().click();
+    await settle();
+    await settle();
+  };
+  await send(Promise.resolve({ ok: false, status: 409, text: async () => 'seat busy' }));
+  assert.match(pane.textContent, /seat busy/);
+  assert.equal(run().disabled, false);
+  await send(Promise.reject(new Error('offline')));
+  const checks = [], refresh = w.CT_OVERLAYS.refreshHeals;
+  w.CT_OVERLAYS.refreshHeals = repo => checks.push(repo);
+  try {
+    $(w, '.sh-audits-hub [data-audit="guards"]').click();
+    assert.equal($(w, '.sh-pane-guards .sh-audit-wait'), null);
+    $(w, '.sh-audits-hub [data-audit="ssot"]').click();
+    snap(w, makeSnap());
+    assert.match(pane.textContent, /Previous audit results/);
+    assert.match(pane.textContent, /may have started/);
+    assert.equal(run().disabled, true);
+    pane.querySelector('.sh-audit-wait button').click();
+    tick(w, 300000);
+    assert.deepEqual(checks, ['sample']);
+    assert.equal(w.posts.length, 2);
+    assert.equal(pane.querySelector('.sh-audit-wait button:last-child').hidden, false);
+    snap(w, makeSnap({ ssot: { run: { id: 'cccccccccccc', state: 'failed', reason: 'seat unavailable' }, open: [] } }));
+    assert.match(pane.textContent, /seat unavailable/);
+    assert.equal(run().disabled, false);
+  } finally {
+    w.CT_OVERLAYS.refreshHeals = refresh;
+  }
+});
 
 // Bug it catches (#4673): Self-heals stayed at 8 subribbon tabs, failed to sum open counts across scanners or show
 // LIVE when a secondary scanner ran, or rendered Code Audits without matching pill badges and live dots.

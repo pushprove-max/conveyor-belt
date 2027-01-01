@@ -353,6 +353,11 @@ test('formatRunNote, shouldClearStartNote, and validateArea format status notes,
   const pending = { repo: 'sample', runId: RUN, prevId: 'aaaaaaaaaaaa' };
   assert.equal(ssot.shouldClearStartNote(pending, null), false);
   assert.equal(ssot.shouldClearStartNote(pending, { id: 'aaaaaaaaaaaa', state: 'done' }), false);
+  assert.equal(ssot.shouldClearStartNote(pending, { id: 'bbbbbbbbbbbb', state: 'running' }), false, 'another running audit is not this start');
+  const noId = { ...pending, runId: null, at: Date.parse('2026-10-01T12:00:00.450Z') };
+  assert.equal(ssot.shouldClearStartNote(noId, { id: pending.prevId, state: 'queued' }), false, 'stale queued snapshot');
+  assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, start: '2026-10-01T11:59:59Z' }), false, 'scan already finished before this click');
+  assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, start: '2026-10-01T12:00:00Z' }), true, 'scan records round down to whole seconds');
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'queued' }), true);
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'running' }), true);
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'done' }), true);

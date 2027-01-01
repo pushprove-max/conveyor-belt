@@ -3,8 +3,8 @@
 // verifies shared registry loading, Test-only and Unreferenced filter chips, Checked callout,
 // and that both File held and File & queue submit through the registered deadcode-audit actions.
 import assert from 'node:assert/strict';
-import { cases, full, settle } from './dashboard-view.helpers.mjs';
-import { live, snap } from './dashboard-view.ct2-helpers.mjs';
+import { advance, cases, cssAt, full, settle, tick } from './dashboard-view.helpers.mjs';
+import { key, live, snap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const id = '0123456789ab';
@@ -23,6 +23,90 @@ const snapshot = (deadcode) => {
   data.panels.declined.data.heals = [{ repo: 'sample', entries: [], dropped: [], areas: [], deadcode }];
   return data;
 };
+
+test('Dead Code cannot invite a second paid start during 45 seconds of stale snapshots', async () => {
+  const stale = snapshot({ open: [] });
+  const w = live({ query: '?tab=selfheals&view=deadcode&project=sample' }, stale);
+  const pane = w.document.querySelector('.sh-pane-deadcode');
+  const run = () => pane.querySelector('[data-act="deadcode-run"]');
+  const question = () => pane.querySelector('.sh-audit-confirm');
+  const controls = () => pane.querySelector('.vfy-scanbar').cloneNode(true);
+  const states = [controls()];
+  assert.equal(pane.textContent.match(/Find test-only helpers/g)?.length, 1);
+  let answer;
+  w.replies = { control: new Promise(resolve => { answer = resolve; }) };
+  run().focus();
+  const target = run();
+  // jsdom dispatches Enter but leaves the native button's default click to the test.
+  const enter = button => {
+    button.focus();
+    assert.equal(key(w, 'Enter', button), true, 'the Board must not intercept Enter');
+    button.click();
+  };
+  enter(target);
+  assert.equal(w.document.activeElement, target);
+  assert.match(question().textContent, /All areas.*Tests model.*batch/);
+  states.push(controls());
+  advance(w, 6000);
+  assert.equal(question().hidden, false);
+  enter(question().querySelector('button'));
+  assert.equal(w.document.activeElement, target);
+  assert.equal(question().hidden, true);
+  target.click();
+  // A snapshot must not redirect the next area edit to detached confirmation controls.
+  snap(w, snapshot({ open: [finding('orphan-module', 'Unreferenced', 1)] }));
+  assert.equal(question().hidden, false);
+  const area = pane.querySelector('[data-act="deadcode-area"]');
+  area.value = 'src';
+  area.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(question().hidden, true);
+  assert.equal(run().getAttribute('aria-pressed'), 'false');
+  // A retained Run button must confirm the latest default before sending a start without --model.
+  const updated = snapshot({ open: [] });
+  updated.panels.declined.data.heals[0].testsSeat = { cli: 'codex', model: 'updated-model', effort: 'high' };
+  snap(w, updated);
+  target.click();
+  assert.match(question().textContent, /src.*codex:updated-model:high/);
+  assert.equal(w.posts.length, 0);
+  enter(target);
+  assert.match(pane.textContent, /Starting/);
+  advance(w, 2804);
+  answer({ ok: true, status: 200, text: async () => id });
+  await settle();
+  for (const ms of [2528, 39668]) {
+    advance(w, ms);
+    tick(w, 0);
+    snap(w, stale);
+    assert.equal(run().disabled, true);
+    run().click();
+    assert.doesNotMatch(pane.textContent, /Run your first/);
+    assert.match(pane.querySelector('.sh-audit-wait').textContent, /Started/);
+  }
+  assert.match(pane.querySelector('.sh-audit-elapsed').textContent, /45/);
+  states.push(controls());
+  assert.deepEqual(w.posts.map(p => p.body), [{ action: 'deadcode-audit', args: ['--area', 'src'], repo: 'sample' }]);
+  snap(w, snapshot({ run: { id, state: 'queued' } }));
+  assert.ok(pane.querySelector('[data-act="deadcode-stop"]'));
+  assert.equal(pane.querySelector('.sh-audit-wait'), null);
+  snap(w, snapshot({ run: { id, state: 'done' }, open: [finding('orphan-module', 'Unreferenced', 1)] }));
+  states.push(controls());
+  // jsdom can check wrapping and width constraints but has no layout engine.
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  pane.replaceChildren(...states);
+  for (const width of [1280, 660, 390]) {
+    style.textContent = cssAt(width);
+    for (const row of pane.querySelectorAll('.vfy-scan-row, .sh-audit-confirm:not([hidden]), .sh-audit-wait')) {
+      assert.equal(w.getComputedStyle(row).flexWrap, 'wrap', `${row.className} at ${width}px`);
+    }
+    for (const b of pane.querySelectorAll('.btn')) {
+      const css = w.getComputedStyle(b);
+      assert.equal(css.maxWidth, '100%', `${b.textContent} at ${width}px`);
+      assert.equal(css.whiteSpace, 'normal', `${b.textContent} at ${width}px`);
+    }
+  }
+  style.remove();
+});
 
 // Bug it catches: heals-deadcode.js missing from DASH_CODE_AUDITS/DASH_PARTS, broken Test-only or Unreferenced chips,
 // or File held / File & queue missing or submitting under the wrong action prefix.
@@ -63,6 +147,8 @@ test('Dead Code loads from shared registry, filters Test-only/Unreferenced chips
   const unref = finding('unreferenced-symbol', 'Unreferenced', 2, false);
   const orphan = finding('orphan-module', 'Unreferenced', 3, false);
   snap(w, snapshot({ run: { id, state: 'done' }, open: [testOnly, unref, orphan], filed: [], dismissed: [] }));
+  assert.equal(get('.sh-pane-deadcode').closest('.panel').querySelector('.panel-rows').textContent, '');
+  assert.match(get('.sh-pane-deadcode .vfy-scanbar').textContent, /View findings/);
   assert.equal(badge(), '3');
   assert.equal(pillBadge(), '3');
 

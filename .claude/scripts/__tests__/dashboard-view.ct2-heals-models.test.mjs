@@ -467,7 +467,11 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
     tried: ['claude:claude-opus-5-6:medium'],
   }];
   const w2 = v2({ query: '?tab=selfheals&view=audits&audit=ssot' });
-  deliver(w2, mkAuditSnap(uItems));
+  const retryData = mkAuditSnap(uItems);
+  const retryHost = retryData.panels.declined.data.heals[0];
+  retryHost.models.codex.push('another-model');
+  retryHost.clis.codex.models = retryHost.models.codex;
+  deliver(w2, retryData);
   const banner = w2.document.querySelector('.sh-unjudged');
   assert.ok(banner, 'renders amber Unjudged banner');
   assert.match(banner.textContent, /Review incomplete · 1 unjudged \(model refused\)/);
@@ -481,10 +485,34 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
   assert.doesNotMatch(emptyMsg.textContent, /^No open .* findings\./, 'must not claim clean no open findings');
   // Retry with model posts ssot-audit with explicit --model override.
   w2.posts.splice(0);
+  const retry = act(banner, 'ssot-unjudged-retry');
+  // Changing an option and changing it back must not revive a paid confirmation.
+  for (const field of ['model', 'effort']) {
+    const select = act(banner, `ssot-retry-${field}`);
+    const original = select.value;
+    retry.click();
+    assert.equal(retry.getAttribute('aria-pressed'), 'true');
+    select.value = [...select.options].find(o => o.value !== original).value;
+    select.dispatchEvent(new w2.Event('change', { bubbles: true }));
+    assert.equal(banner.querySelector('.sh-audit-confirm').hidden, true, field);
+    assert.equal(retry.getAttribute('aria-pressed'), 'false', field);
+    select.value = original;
+    select.dispatchEvent(new w2.Event('change', { bubbles: true }));
+  }
+  // Changing CLI replaces the retry draft. Both the kept effort field and button must use it.
+  const retryCli = act(banner, 'ssot-retry-cli');
+  retryCli.value = 'opencode';
+  retryCli.dispatchEvent(new w2.Event('change', { bubbles: true }));
+  const retryEffort = act(banner, 'ssot-retry-effort');
+  retryEffort.value = 'high';
+  retryEffort.dispatchEvent(new w2.Event('change', { bubbles: true }));
+  retry.click();
+  assert.match(banner.querySelector('.sh-audit-confirm').textContent, /opencode:ollama\/qwen3-coder:high/);
+  assert.equal(controlPosts(w2).length, 0, 'Retry with model also needs confirmation before spending');
   w2.document.querySelector('[data-act="ssot-unjudged-retry"]').click();
   await settle(); await settle();
   const retryPost = controlPosts(w2).find((p) => p.action === 'ssot-audit');
-  assert.ok(retryPost && retryPost.args[0] === '--model', 'Retry with model sends explicit --model');
+  assert.deepEqual(retryPost.args, ['--model', 'opencode:ollama/qwen3-coder:high']);
   // Dismiss clears the unjudged row locally.
   w2.document.querySelector('[data-act="ssot-unjudged-dismiss"]').click();
   await settle();

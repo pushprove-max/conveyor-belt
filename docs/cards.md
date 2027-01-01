@@ -1605,6 +1605,17 @@ The list is fixed in batches, by area. The Board's Self-heals tab splits into si
 **Security**, **Dead Code**, **SSOT Drift**, **Contract Drift**, **Concurrency**, **Silent Fallbacks**,
 **Resource Leaks**, **Guard Conflicts**, **Performance** and **Commit Patterns**.
 Older links such as `?view=ssot`, `?view=fallbacks` and `?view=guards` still open the named audit.
+
+Choose a scope and model, then select **Run**. Check the choices and select the same button again to start.
+Each batch can cost money. **Cancel** or a change to the scope or model cancels the confirmation.
+To stop a run, select **Stop** twice.
+
+**Starting** means the Board sent the request. **Started** means the build machine accepted it.
+The Board shows the elapsed time until it receives progress or the result. Any findings still on the page
+come from the previous run. **Check status** requests fresh data without starting another audit.
+If the reply is lost, the audit may still run. After five minutes you can confirm that you checked for
+an active run before you start again. **View findings** takes you to the results.
+
 When a project has no active self-heals entries, only **Overview & Areas**
 and **Entries** show the empty-list state, while **Docs**, **Code Audits**, **Checks & Auto-Fix**, and **Dropped & Harm**
 stay usable. **Overview & Areas** shows each area with all of its

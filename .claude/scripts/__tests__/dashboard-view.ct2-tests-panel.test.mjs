@@ -319,6 +319,7 @@ test('Commit patterns: Run scan\'s Started box stays after a switch to another p
   await settle();
   const box = () => pp(w).querySelector('.tests-patterns-live');
   pp(w).querySelector('[data-act="pattern-run"]').click();
+  pp(w).querySelector('[data-act="pattern-run"]').click();
   await settle(); await settle(); await settle();
   assert.match(box() ? box().textContent : '', /Started/, 'no Started box after the build machine took the scan');
   showAt(w, 'widgetshop');

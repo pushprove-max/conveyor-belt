@@ -80,7 +80,7 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
   }
 
   function build() {
-    instances.clear();
+    // A rebuilt panel needs new DOM panes, but keeps in-flight scanner requests.
     scannerPanes = {};
     const pane = h('div', 'sh-pane sh-pane-audits');
     pane.dataset.view = 'audits';
@@ -143,5 +143,12 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     if (prevKey !== chosen) window.ACT_FEEDBACK?.refreshToasts?.();
   }
 
-  return { build, draw, hasKey, activeKey: () => lastKey };
+  function tick() {
+    const box = scannerPanes[lastKey]?.querySelector('.sh-audit-wait');
+    if (!box) return;
+    window.DASH_APP.auditStart.tick(S.ctx, box);
+    instances.get(lastKey)?.checkFailure?.();
+  }
+
+  return { build, draw, tick, hasKey, activeKey: () => lastKey };
 });

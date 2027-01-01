@@ -231,9 +231,12 @@
 
   function shouldClearStartNote(started, run) {
     if (!isObj(started) || !isObj(run)) return false;
-    if (started.runId) return run.id === started.runId || isRunning(run);
-    return isRunning(run) || (typeof run.id === 'string' && run.id !== '' && run.id !== started.prevId);
+    if (typeof run.id !== 'string' || !RUN_ID.test(run.id) || run.id === started.prevId || started.state === 'sending') return false;
+    if (started.runId) return run.id === started.runId;
+    const time = run.asked || run.start;
+    return !time || Date.parse(time) >= Math.floor(started.at / 1000) * 1000;
   }
+  window.DASH_APP.auditRun = { id: RUN_ID, matches: shouldClearStartNote };
 
   function validateArea(inst, raw) {
     const a = str(raw).trim();
@@ -404,14 +407,17 @@
     inp.dataset.act = `${inst.cfg.prefix}-area`;
     inp.dataset.focus = `${inst.cfg.prefix}-area`;
     inp.dataset.key = `area:${repo || 'all'}`;
-    inp.disabled = !repo || running || inst.ui.busy;
+    inp.disabled = !repo || running || inst.ui.busy || inst.ui.started.has(repo);
     inp.title = !repo ? audit.ONE : `Optional repository path to scope the ${inst.cfg.name} audit`;
-    if (repo) inp.addEventListener('input', () => { inst.ui.areas.set(repo, inp.value); });
+    if (repo) inp.addEventListener('input', () => {
+      inst.ui.auditConfirm?.reset();
+      inst.ui.areas.set(repo, inp.value);
+    });
     return inp;
   }
 
   function makeRunButton(inst, repo, run) {
-    const { S, h, audit } = inst.deps;
+    const { h, audit } = inst.deps;
     const running = isRunning(run);
     const label = running ? 'Stop audit' : `Run ${inst.cfg.title} audit`;
     const b = h('button', `btn ${running ? 'btn-quiet' : 'btn-primary'} sh-ssot-run-btn`, label);
@@ -419,21 +425,18 @@
     b.dataset.act = running ? `${inst.cfg.prefix}-stop` : `${inst.cfg.prefix}-run`;
     b.dataset.focus = repo ? actionsOf(inst).runFocus(repo, running ? run.id : null) : `${inst.cfg.prefix}-run:all`;
     b.dataset.key = running ? `stop:${repo}:${run.id}` : `run:${repo || 'all'}`;
-    b.disabled = !repo || inst.ui.busy;
-    if (!repo) { b.title = audit.ONE; return b; }
-    const ask = running ? `Click again to stop the ${inst.cfg.name} audit` : `Click again to run a bounded ${inst.cfg.subject} audit`;
-    return S.ctx.twice(b, running ? 'final' : 'spend', ask, () => actionsOf(inst).runOrStop(repo, running ? run.id : null, b));
+    b.disabled = !repo || inst.ui.busy || inst.ui.started.has(repo) || (running && !RUN_ID.test(run.id));
+    if (!repo) b.title = audit.ONE;
+    return b;
   }
 
   const mp = () => window.DASH_APP.use('model-picker');
 
   function topBarEl(inst, x, data, now) {
     const { S, h, chk } = inst.deps;
-    const bar = h('div', isRunning(data.run) ? 'vfy-scanlive' : 'vfy-scanbar');
     const left = h('div', 'sh-ssot-top sh-ssot-meta');
-    bar.dataset.key = 'top';
-    const run = data.run, sha = (run && run.commit) || (data.open[0] && data.open[0].scanSha) || null;
-    left.title = inst.cfg.lede;
+    const pending = inst.ui.started.get(x.repo), start = window.DASH_APP.auditStart;
+    const run = pending ? null : data.run, sha = (run && run.commit) || (data.open[0] && data.open[0].scanSha) || null;
     const meta = h('div', 'sh-ssot-meta');
     const badge = shaBadge(inst, sha, x.repoUrl);
     if (badge) meta.append(badge);
@@ -454,76 +457,31 @@
         redrawNow(inst);
       },
     });
-    row.append(scope, toggle, makeRunButton(inst, x.repo, run));
-    if (!isRunning(run)) {
-      const scan = inst.verify.scanBarEl(row, h('span', '', inst.cfg.lede), left);
-      scan.dataset.key = 'top';
-      return scan;
-    }
-    bar.append(left, row);
-    if (isRunning(run)) bar.append(runningBoxEl(inst, run, x, now));
-    return bar;
-  }
-
-  function unjudgedBannerEl(inst, x, data) {
-    const items = arr(data.unjudged);
-    if (!items.length) return null;
-    const { S, h } = inst.deps, picker = mp(), clis = x.clis, catalog = modelsOf(inst).catalogOf(x);
-    const box = h('section', 'sh-unjudged');
-    box.dataset.key = 'unjudged';
-    box.setAttribute('role', 'status');
-    const head = h('div', 'sh-unjudged-head'), titleBox = h('div', 'sh-unjudged-title');
-    const n = items.length;
-    titleBox.append(h('strong', 'sh-unjudged-warn', `Review incomplete · ${n} unjudged (model refused)`));
-    const rev = fin(data.decidedPairs) !== null && fin(data.expectedPairs) !== null
-      ? `${data.decidedPairs} of ${data.expectedPairs} reviewed. ` : '';
-    titleBox.append(h('div', 'sh-unjudged-sub', `${rev}Unjudged candidates are not ledgered as safe and the scan watermark is held.`));
-    head.append(titleBox);
-    if (data.watermarkHeld) head.append(S.ctx.chip('Watermark held', 'warn'));
-    box.append(head);
-    for (const u of items) {
-      const row = h('div', 'sh-unjudged-item'), info = h('div', 'sh-unjudged-info');
-      row.dataset.pair = u.pairId;
-      const top = h('div', 'sh-unjudged-loc');
-      top.append(h('strong', 'mp-mono', str(u.location) || u.pairId));
-      if (u.detector) top.append(' ', S.ctx.chip(u.detector, 'quiet'));
-      const tried = arr(u.tried).filter((s) => typeof s === 'string' && s);
-      const who = tried.length ? tried.join(' and ') : str(u.refusedBy);
-      const causeText = str(u.cause) ? str(u.cause).replace(/_/g, ' ') : 'refused';
-      info.append(top, h('div', 'sh-unjudged-sub', who ? `Refused by ${who} (${causeText}).` : `Unjudged (${causeText}).`));
-      const rk = draftKey(x.repo, u.pairId);
-      if (!inst.ui.retryModels.has(rk)) inst.ui.retryModels.set(rk, picker.alternateRow(tried.length ? tried : (who ? [who] : []), clis, catalog));
-      const rRow = inst.ui.retryModels.get(rk);
-      const ctl = h('div', 'sh-unjudged-ctl');
-      const cliList = picker.installedClis(clis);
-      const cliSel = h('select', 'field board-select');
-      cliSel.dataset.act = `${inst.cfg.prefix}-retry-cli`; cliSel.setAttribute('aria-label', `Retry CLI for ${u.pairId}`);
-      (cliList.length ? cliList : [rRow.cli || '']).forEach((c) => { const o = h('option', null, picker.cliLabel(c) || 'CLI'); o.value = c; o.selected = c === rRow.cli; cliSel.append(o); });
-      cliSel.addEventListener('change', () => {
-        const ms = picker.modelsOf(catalog, cliSel.value, clis);
-        const eff = cliSel.value === 'opencode' && picker.effortsOf(cliSel.value, clis).includes('default') ? 'default' : picker.effortFor(cliSel.value, '', clis);
-        inst.ui.retryModels.set(rk, { cli: cliSel.value, model: ms[0] || '', effort: eff });
+    const b = makeRunButton(inst, x.repo, run);
+    row.append(scope, toggle, b);
+    const scan = isRunning(run) ? h('div', 'vfy-scanlive') : inst.verify.scanBarEl(row, '', left);
+    scan.dataset.key = 'top';
+    if (isRunning(run)) scan.append(left, row);
+    if (pending) {
+      b.dataset.key = `waiting:${x.repo}`;
+      b.textContent = pending.state === 'sending' ? 'Starting…' : 'Waiting for status';
+      scan.append(start.waiting(S.ctx, inst.ui.started, x.repo, () => {
+        actionsOf(inst).clearFinishedStart(x.repo);
         redrawNow(inst);
-      });
-      const mCtl = picker.renderModelField({ h, act: `${inst.cfg.prefix}-retry-model`, label: `Retry model for ${u.pairId}`,
-        cli: rRow.cli, model: rRow.model, catalog, clis,
-        onSelect: (v) => { rRow.model = v; }, onInput: (v) => { rRow.model = v; }, cls: 'field board-select mp-mono' });
-      const es = picker.effortsOf(rRow.cli, clis);
-      const eSel = h('select', 'field board-select');
-      eSel.dataset.act = `${inst.cfg.prefix}-retry-effort`; eSel.setAttribute('aria-label', `Retry effort for ${u.pairId}`);
-      (es.length ? es : [rRow.effort || 'default']).forEach((e) => { const o = h('option', null, e); o.value = e; o.selected = e === rRow.effort; eSel.append(o); });
-      eSel.addEventListener('change', () => { rRow.effort = eSel.value; });
-      const retryBtn = h('button', 'btn sh-unjudged-retry', 'Retry with model');
-      retryBtn.type = 'button'; retryBtn.dataset.act = `${inst.cfg.prefix}-unjudged-retry`; retryBtn.disabled = inst.ui.busy;
-      retryBtn.addEventListener('click', () => actionsOf(inst).retryUnjudged(x.repo, rRow, retryBtn));
-      const disBtn = h('button', 'btn btn-quiet', 'Dismiss');
-      disBtn.type = 'button'; disBtn.dataset.act = `${inst.cfg.prefix}-unjudged-dismiss`; disBtn.disabled = inst.ui.busy;
-      disBtn.addEventListener('click', () => actionsOf(inst).dismissUnjudged(x.repo, u.pairId));
-      ctl.append(cliSel, mCtl, eSel, retryBtn, disBtn);
-      row.append(info, ctl);
-      box.append(row);
+      }));
+    } else {
+      const details = () => {
+        const rows = mm.activeModelRows(x), skeptic = mm.activeSkeptic(x);
+        const models = rows.length ? rows : [x.testsSeat];
+        const names = models.concat(skeptic?.enabled ? [skeptic] : []).map(r => r?.model ? mp().formatSpec(r) : 'Tests model');
+        return `${inst.ui.areas.get(x.repo) || 'All areas'} · ${names.join(', ')}`;
+      };
+      start.confirm(S.ctx, inst.ui, b, scan, details, btn => actionsOf(inst).runOrStop(x.repo, isRunning(run) ? run.id : null, btn), isRunning(run));
     }
-    return box;
+    if (data.open.length && inst.ui.tab === 'open') left.append(start.jump(S.ctx, '.sh-ssot-work'));
+    if (!isRunning(run) && !left.childElementCount) left.parentElement.hidden = true;
+    if (isRunning(run)) scan.append(runningBoxEl(inst, run, x, now));
+    return scan;
   }
 
   function truncBannerEl(inst, cov) {
@@ -871,11 +829,20 @@
     const acts = actionsOf(inst);
     const data = applyLocal(normalizeSsot(x[inst.cfg.key]), localFor(inst, x.repo));
 
-    if (inst.ui.repo !== x.repo) { inst.ui.repo = x.repo; resetFilters(inst); inst.ui.tab = 'open'; inst.ui.expanded.clear(); inst.ui.checked.clear(); inst.ui.started = null; inst.ui.batchTarget = null; }
-    if ((inst.ui.started && inst.ui.started.repo === x.repo && shouldClearStartNote(inst.ui.started, data.run)) || isRunning(data.run)) {
-      acts.clearFinishedStart(x.repo);
-      if (inst.ui.started && inst.ui.started.repo === x.repo && shouldClearStartNote(inst.ui.started, data.run)) inst.ui.started = null;
+    if (inst.ui.repo !== x.repo) {
+      inst.ui.auditConfirm?.reset();
+      inst.ui.repo = x.repo;
+      resetFilters(inst);
+      inst.ui.tab = 'open';
+      inst.ui.expanded.clear();
+      inst.ui.checked.clear();
+      inst.ui.batchTarget = null;
     }
+    if (shouldClearStartNote(inst.ui.started.get(x.repo), data.run)) {
+      inst.ui.started.delete(x.repo);
+      acts.clearFinishedStart(x.repo);
+    }
+    const pending = inst.ui.started.has(x.repo);
     inst.nav.begin(m.lists);
     const view = inst.nav.results(x, data);
     const open = inst.ui.tab === 'open' ? view.shown : [];
@@ -891,9 +858,14 @@
       acts.clearIdleBatchIfChanged(x.repo, Array.from(inst.ui.checked));
     }
     const { tiles, tabs } = inst.nav.controls([data]);
-    const out = [tiles, topBarEl(inst, x, data, m.now)];
+    const out = [];
+    if ((pending || isRunning(data.run)) && (data.open.length || data.filed.length || data.dismissed.length)) {
+      out.push(h('p', 'sh-hint', 'Previous audit results'));
+    }
+    out.push(tiles, topBarEl(inst, x, data, m.now));
     const drawer = modelsOf(inst).modelsDrawerEl(x);
     if (drawer) out.push(drawer);
+    const unjudgedBannerEl = window.DASH_APP.use('heals-unjudged', { arr, str, fin, mp, modelsOf, draftKey, redrawNow, isRunning, actionsOf });
     const unjudged = unjudgedBannerEl(inst, x, data);
     if (unjudged) out.push(unjudged);
     if (data.run && data.run.state === 'failed' && data.run.reason) {
@@ -929,7 +901,7 @@
     } else if (data.open.length || view.result || view.pending) out.push(workEl(inst, x, data, view));
     else {
       out.push(inst.nav.filters(data));
-      if (!isRunning(data.run)) out.push(firstAuditEl(inst, data));
+      if (!pending && !isRunning(data.run)) out.push(firstAuditEl(inst, data));
     }
     const activeRunBtn = document.activeElement?.closest?.('.sh-ssot-run-btn');
     const hadRunFocus = Boolean(activeRunBtn && sec.contains(activeRunBtn));
@@ -964,7 +936,7 @@
   window.DASH_APP.part('heals-codeaudit', ({ cfg, deps }) => {
     const { diffQuotes, quotesEl, corroborationOf, isDisputed, corroborationBadgeEl, corroborationStripEl } = window.DASH_APP.use('heals-quotes');
     const ui = {
-      repo: null, cond: 'all', query: '', showDisputed: false, signals: new Set(), tab: 'open', checked: new Set(), busy: false, started: null, batchTarget: null,
+      repo: null, cond: 'all', query: '', showDisputed: false, signals: new Set(), tab: 'open', checked: new Set(), busy: false, started: new Map(), batchTarget: null,
       areas: new Map(), drafts: new Map(), reasons: new Map(), expanded: new Set(), local: new Map(), cur: null,
       modelsOpen: new Set(), modelDrafts: new Map(), skepticDrafts: new Map(), modelNotes: new Map(), savedOverrides: new Map(), retryModels: new Map(),
     };

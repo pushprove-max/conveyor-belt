@@ -6,7 +6,7 @@
 // the Self-heals snapshot alone, switching pills preserves unsaved form/edit/triage state, Tests renders 6 subtabs
 // without Commit Patterns, legacy ?tab=tests&view=patterns redirects cleanly, and '/' focuses the filter input.
 import assert from 'node:assert/strict';
-import { T0, advance, cases, full, settle } from './dashboard-view.helpers.mjs';
+import { T0, advance, cases, full, settle, tick } from './dashboard-view.helpers.mjs';
 import { $, live, key, snap } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -75,6 +75,76 @@ function makeSnap(overrides = {}) {
   }];
   return d;
 }
+
+test('Commit Patterns keeps one paid start through 45 seconds and ignores a different running scan', async () => {
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap());
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const pane = $(w, '.sh-pane-patterns');
+  const run = () => pane.querySelector('[data-act="pattern-run"]');
+  let answer;
+  w.replies = { control: new Promise(resolve => { answer = resolve; }) };
+  run().click();
+  const model = pane.querySelector('[data-act="pattern-model"]');
+  model.value = 'claude-opus-5-6';
+  model.dispatchEvent(new w.Event('change', { bubbles: true }));
+  run().click();
+  assert.match(pane.querySelector('.sh-audit-confirm').textContent, /Incremental.*claude-opus-5-6/);
+  assert.equal(w.posts.length, 0);
+  run().click();
+  assert.match(pane.textContent, /Starting/);
+  advance(w, 2804);
+  const id = 'aaaaaaaaaaaa';
+  answer({ ok: true, status: 200, text: async () => id });
+  await settle();
+  await settle();
+  const scan = makePatternScan();
+  for (const ms of [2528, 39668]) {
+    advance(w, ms);
+    snap(w, makeSnap({ patternScan: scan }));
+    assert.equal(run(), null);
+    assert.match(pane.textContent, /Started/);
+    assert.match(pane.textContent, /Previous scan results/);
+  }
+  snap(w, makeSnap({ patternScan: { ...scan, running: { id: 'bbbbbbbbbbbb', state: 'running' } } }));
+  assert.ok(pane.querySelector('.sh-audit-wait'));
+  assert.deepEqual(w.posts.map(p => p.body.action), ['pattern-scan']);
+  snap(w, makeSnap({ patternScan: { ...scan, latest: { ...scan.latest, id } } }));
+  assert.equal(pane.querySelector('.sh-audit-wait'), null);
+  assert.equal(run().disabled, false);
+  snap(w, makeSnap({ patternScan: { ...scan, running: { id, state: 'running', action: 'pattern-scan' } } }));
+  const stop = pane.querySelector('[data-act="pattern-stop"]');
+  stop.click();
+  assert.equal(w.posts.length, 1, 'Stop scan requires a second action');
+  stop.click();
+  await settle();
+  assert.deepEqual(w.posts[1].body.args, ['stop', id]);
+});
+
+test('Commit Patterns reports a failed action when the last successful result has not changed', async () => {
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap());
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const id = 'bbbbbbbbbbbb';
+  w.reply = { ok: true, status: 200, text: async () => id };
+  const run = () => $(w, '.sh-pane-patterns [data-act="pattern-run"]');
+  run().click();
+  run().click();
+  await settle();
+  await settle();
+  const checks = [], refresh = w.CT_OVERLAYS.refreshTests;
+  w.CT_OVERLAYS.refreshTests = repo => checks.push(repo);
+  try {
+    $(w, '.sh-pane-patterns .sh-audit-wait button').click();
+    assert.deepEqual(checks, ['sample']);
+  } finally {
+    w.CT_OVERLAYS.refreshTests = refresh;
+  }
+  const d = makeSnap();
+  d.panels.tests.data.testActions.actions = [{ action: 'pattern-scan', id, state: 'failed', reason: 'Model refused' }];
+  snap(w, d);
+  tick(w, 1000);
+  assert.match($(w, '.sh-pane-patterns .tests-refused').textContent, /Failed.*Model refused/);
+  assert.equal(run().disabled, false);
+});
 
 // Bug it catches (#4683): Commit Patterns stayed on the Tests tab, appeared out of order in Code Audits,
 // omitted open proposal count / LIVE state from the pill and Code Audits tab badge, or failed without Tests data loaded.
@@ -381,6 +451,7 @@ test('Commit Patterns hub: clicks keeping focus elsewhere bind ACT_FEEDBACK to b
   const searchInput = $(w, '.sh-pane-patterns [data-act="pattern-search"]');
   searchInput.focus();
   assert.equal(w.document.activeElement, searchInput, 'focus is on pattern-search input');
+  $(w, '.sh-pane-patterns [data-act="pattern-run"]').click();
   $(w, '.sh-pane-patterns [data-act="pattern-run"]').click();
   await settle();
   w.ACT_FEEDBACK.refreshToasts();

@@ -310,8 +310,13 @@
   // back included. A list inside a row (a project's changes in Release) is part of that row: its Show all shows the
   // rest of that list, not of the panel.
   function clipPlan(p) {
-    const id = p.mod.id, l = app.layouts[tabOf(id)], want = wantOf(p);
+    const id = p.mod.id, l = app.layouts[tabOf(id)];
     const open = p.state === 'ready' && !l.collapsed.includes(id) && !p.body.hidden;
+    // Audit tabs page their own findings. Other Self-heals panes stay mounted.
+    if (id === 'selfheals' && p.body.dataset.healsView === 'audits') {
+      return { want: 'all', open, n: 0, limit: 0, total: null, cut: false, max: '' };
+    }
+    const want = wantOf(p);
     const rows = open ? rowsOf(p) : [];
     const n = rows.length, limit = want === 'all' ? n : Math.min(n, want);
     const all = listsOf(p), lists = all.filter((b) => !inRow(p, b));

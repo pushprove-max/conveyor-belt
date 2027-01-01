@@ -981,28 +981,39 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
 
   // Blank area path posts backward-compatible args: []; bare 12-hex reply renders human start note.
   const origReplyZero = wZero.reply;
-  wZero.reply = { ok: true, status: 200, text: () => Promise.resolve(SSOT_RUN) };
+  const firstId = 'cdcdcdcdcdcd';
+  wZero.reply = { ok: true, status: 200, text: () => Promise.resolve(firstId) };
   areaIn.value = ''; areaIn.dispatchEvent(new wZero.Event('input'));
   wZero.posts.splice(0);
-  // First click on Try again retries validation/start directly (re-reads blank area input).
+  // Changing the area requires fresh confirmation, including after validation failed.
+  wZero.document.querySelector('[data-act="ssot-run"]').click();
+  assert.equal(wZero.posts.length, 0);
   wZero.document.querySelector('[data-act="ssot-run"]').click();
   await settle(); await settle();
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit', args: [], repo: 'sample' }]);
   assert.match(wZero.document.querySelector('[data-act="ssot-run"]').textContent, /Audit started/);
   assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent, 'SSOT audit started.');
-  assert.doesNotMatch(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent || '', new RegExp(SSOT_RUN));
+  assert.doesNotMatch(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent || '', new RegExp(firstId));
 
   // Stale snapshot (run still null) preserves the transient start feedback until the started run appears.
   snap(wZero, dZero);
   assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent, 'SSOT audit started.');
 
-  // Clear finished start feedback so a second run can be started with two-click spend confirmation.
-  wZero.ACT_FEEDBACK.clear('ssot-audit:sample:start');
+  // Only a matching result unlocks the next start.
+  const finished = structuredClone(dZero);
+  finished.panels.declined.data.heals[0].ssot.run = { id: firstId, state: 'done' };
+  snap(wZero, finished);
+  assert.equal(wZero.document.querySelector('.sh-audit-wait'), null, 'finished run resolves the wait');
+  assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').disabled, false);
+  wZero.reply = { ok: true, status: 200, text: () => Promise.resolve(SSOT_RUN) };
   // Populated valid area path posts ['--area', area].
-  areaIn.value = 'src/api'; areaIn.dispatchEvent(new wZero.Event('input'));
+  const nextArea = wZero.document.querySelector('[data-act="ssot-area"]');
+  nextArea.value = 'src/api'; nextArea.dispatchEvent(new wZero.Event('input'));
   wZero.posts.splice(0);
   wZero.document.querySelector('[data-act="ssot-run"]').click();
   assert.equal(wZero.posts.length, 0, 'Run SSOT audit requires second click');
+  const armed = wZero.document.querySelector('[data-act="ssot-run"]');
+  assert.match(armed.closest('.vfy-scanbar').querySelector('.sh-audit-confirm').textContent, /src\/api/);
   wZero.document.querySelector('[data-act="ssot-run"]').click();
   await settle(); await settle();
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit', args: ['--area', 'src/api'], repo: 'sample' }]);

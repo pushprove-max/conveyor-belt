@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Commit Patterns adapter for the unified Code Audits hub (parts/heals-audits-hub.js):
-// mounts parts/tests-patterns.js inside S.parts.panes.patterns using only the Self-heals snapshot row
+// mounts parts/tests-patterns.js inside S.parts.panes.patterns using the Self-heals snapshot row
 // (patternScan, clis, models, testsSeat, entries, batched, repo, repoUrl) and reuses the shared helpers in
 // DASH_APP.testsUI, DASH_APP.seatSelect, DASH_APP.cardFile, and DASH_APP.openAuditPane.
 (() => {
@@ -8,7 +8,6 @@
   const ROWS = 50;
   const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;
   const NO_SEAT = 'Set the Tests model first.';
-  const SENDING = 'sent to the build machine, waiting for its answer.';
   const ACTS = { 'pattern-scan': 'Commit pattern scan' };
   const ENDED = { done: 'Done', stopped: 'Stopped', failed: 'Failed', 'timed out': 'Timed out' };
   const ADMIN_ACTS = new Set(['pattern-stop', 'pattern-dismiss', 'pattern-cluster-file']);
@@ -130,13 +129,23 @@
     const still = (root) => ui.still(root, localS.busy, { acts: STILL_ACTS });
 
     localS.openPatterns = openPatterns;
+    // patternScan.latest lists successful scans only. A matching Tests action
+    // can report why this particular start ended without publishing findings.
+    localS.scanError = (repo, id) => {
+      if (!id) return null;
+      const project = localS.ctx.project(window.DASH_APP.partData('tests'));
+      if (project?.repo !== repo) return null;
+      const run = list(project.testActions?.actions).find(a => a?.action === 'pattern-scan' && a.id === id);
+      if (!run || !['failed', 'stopped', 'timed out'].includes(run.state)) return null;
+      return [ENDED[run.state], run.reason].filter(Boolean).join(' · ');
+    };
     const shared = {
       S: localS, pct, ROWS, num, list, obj, tests: () => obj(localS.d?.tests), button, say, send, actNow, copy,
       actions, live, tmodel, field, plural, seatSelect, modelsOf, effortsOf, editor,
       editOf: (c, pk) => cardFile().editOf(c, pk),
       fileCards,
       filedOf: (p, n) => cardFile().filedOf(p, n),
-      MODEL, NO_SEAT, BODY_MAX, draw: () => drawNow(), progress, SENDING, WAIT, CAME: ui.CAME, ACTS,
+      MODEL, NO_SEAT, BODY_MAX, draw: () => drawNow(), WAIT, CAME: ui.CAME, ACTS,
     };
     const { patternsPart } = window.DASH_APP.use('tests-patterns', shared);
 
@@ -144,6 +153,11 @@
       let root = el.querySelector(':scope > .tests');
       if (root) return root;
       root = h('div', 'tests');
+      const cancel = e => {
+        if (e.target.closest('.vfy-scan-row')) localS.auditConfirm?.reset();
+      };
+      root.addEventListener('input', cancel, true);
+      root.addEventListener('change', cancel, true);
       root.addEventListener('click', (e) => {
         localS.lastBtn = e.target?.closest ? e.target.closest('button') : null;
       }, true);
@@ -210,6 +224,12 @@
       drawNow();
     }
 
-    return { draw };
+    // An update to Tests alone does not redraw Self-heals.
+    function checkFailure() {
+      const repo = localS.d.repo;
+      if (localS.scanError(repo, localS.psSent.get(repo)?.runId)) drawNow();
+    }
+
+    return { draw, checkFailure };
   });
 })();
