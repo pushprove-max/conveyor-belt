@@ -266,7 +266,7 @@ def listof(body):
         v = None
     if isinstance(v, dict) and (
             (set(v) == {"files"} and listed(v["files"], *VERDICTS) and any(x["remove"] or x["direct"] for x in v["files"]))
-            or (set(v) == {"back"} and listed(v["back"], "cases") and len(v["back"]) == 1)):
+            or (set(v) == {"back"} and listed(v["back"], "cases") and [len(x["cases"]) for x in v["back"]] == [1])):
         return v
     raise Refused(f"the TRIM line of the issue is not a list that Conveyor makes: {ls[0][:200]}")
 

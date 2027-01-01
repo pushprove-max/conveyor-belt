@@ -178,3 +178,12 @@ t_trimbackproof() {
   trimrun 'fixproof c7 "$FXWT" "$(cat "$STUB/trimissue")" f.test.sh "$TRIMBACK"'
   [ "$RC" != 0 ] && [[ $WHY == "the change edits run.sh, which is not a test file of the list" ]] || fail "product code changed (exit $RC): $WHY"
 }
+
+# Bug: a Put back list edited to name a second case of the file was accepted, and so was a change that restored both.
+t_trimbacktwo() {
+  trimfixture
+  jq -cn '{number: 8, title: "Put back the test case of f.test.sh", body: ("TRIM: " + ({back: [{file: "f.test.sh", whole: false, cases: ["new", "more"]}]} | tojson))}' > "$STUB/trimissue"
+  fx_wt 'printf "t_new() {\n  :\n}\nt_more() {\n  :\n}\n" >> f.test.sh' run.sh 'echo run'
+  trimrun 'fixproof c7 "$FXWT" "$(cat "$STUB/trimissue")" f.test.sh "$TRIMBACK"'
+  [ "$RC" != 0 ] && [[ $WHY == "the TRIM line of the issue is not a list that Conveyor makes: TRIM: "* ]] || fail "a list of two cases (exit $RC): $WHY"
+}
