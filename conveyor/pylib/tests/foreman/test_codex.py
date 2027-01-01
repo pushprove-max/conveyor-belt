@@ -338,9 +338,9 @@ class Codex(Base):
             self.assertEqual((ruling["answer"], ruling["session"]), ("Approve", mark))
             self.assertEqual([c.args[2:] for c in service.call_args_list],
                              [("diag", card), ("card", item["title"], item["body"])])
-            # No options (the fifth, None when left out). An argument after it is the list write() fills with refusals.
-            self.assertEqual([(*c.args, None)[:5] for c in write.call_args_list],
-                             [(mark, card, "--does", "Checking errors.", None)])
+            # No options, then the list write() fills with refusals. Bug: without that list, a refused note is an IndexError.
+            self.assertEqual([c.args for c in write.call_args_list],
+                             [(mark, card, "--does", "Checking errors.", None, [])])
             self.assertEqual(common_claim.claim("claude-session", mark), 0)
             with mock.patch.object(step, "_run") as paid:
                 self.assertIsNone(step.turn(driver, "retry", reader, native))

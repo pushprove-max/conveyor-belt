@@ -38,9 +38,18 @@ class Notes(Base):
             save.assert_called_once_with(edit)
             self.assertIsNone(step.turn(driver, "next", lambda request: None))
             self.assertIn("Remove credentials", err.getvalue())
-            # No options (the fifth, None when left out). An argument after it is the list write() fills with refusals.
-            self.assertEqual([(*c.args, None)[:5] for c in write.call_args_list],
-                             [(common_claim.terminal_sid, card, "--does", line, None)])
+            # No options, then the list write() fills with refusals. Bug: without that list, a refused note is an IndexError.
+            self.assertEqual([c.args for c in write.call_args_list],
+                             [(common_claim.terminal_sid, card, "--does", line, None, [])])
+
+    def test_note_on_a_card_of_no_project(self):
+        """Bug: dispatch() gave write() no list for the refusal, so a refused plain note ended in an IndexError."""
+        os.environ["XDG_STATE_HOME"] = self.t
+        self.host({})
+        with common_claim.terminal_claim("codex", ""), mock.patch("sys.stderr", io.StringIO()) as err:
+            said = note.dispatch({"card": "c20261212T063917-elsewhere-7", "ask": False, "text": "Checking errors."})
+        self.assertIn("is a card of none of the", err.getvalue())
+        self.assertTrue(said.startswith("No note kept."), said)
 
 
 if __name__ == "__main__":
