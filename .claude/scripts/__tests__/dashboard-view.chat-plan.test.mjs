@@ -289,6 +289,7 @@ for (const [name, url] of [
 
 // Bug it catches: Chat judges the text that touches an address, so the tail of another site's address gets a card.
 // The owner's rule: an address that any text touches gets no card, also where that text is only a mark.
+// A foreign site with no scheme catches a matcher that only looks for :// in the text that touches the address.
 for (const [name, text] of [
   ['parentheses', `Ready (${LINK})`],
   ['a full stop', `See ${ORIGIN}${LINK}.`],
@@ -314,15 +315,15 @@ for (const [name, text] of [
   ['a word after a Markdown link', `[Open](${LINK})now`],
   ['a foreign path before a Markdown link', `https://example.com/path'[Open](${ORIGIN}${LINK})`],
   ['a foreign address with one slash before a Markdown link', `http:/example.com/path'[Open](${ORIGIN}${LINK})`],
-  ['a foreign path before angle brackets', `https://example.com/path'<${ORIGIN}${LINK}>`],
-  ['a code span in the path', `https://example.com/path\`v1\`${ORIGIN}${LINK}`],
+  ['a foreign path with no scheme before angle brackets', `example.com/path'<${ORIGIN}${LINK}>`],
+  ['a code span with a < in a path with no scheme', `example.com/path\`v<1\`${ORIGIN}${LINK}`],
   ['a code span with a space', `https://example.com/path\`v 1\`${ORIGIN}${LINK}`],
   ['emphasis around the site and a code span with a space', `**https://example.com/path\`v 1\`**${ORIGIN}${LINK}`],
   ['emphasis with a space in the path', `https://example.com/path'**v 1**${ORIGIN}${LINK}`],
   ['a code span after the host name', `example.com\`/path\`${ORIGIN}${LINK}`],
   ['the tail in a code span', `https://example.com/path\`${ORIGIN}${LINK}\``],
   ['the tail after a path on a host with a one-word name', `intranet/path'${ORIGIN}${LINK}`],
-  ['a code span in the path, then emphasis', `https://example.com/path'**\`v1\`${ORIGIN}${LINK}**`],
+  ['a code span inside emphasis in a path with no scheme', `example.com/path'**\`v1\`${ORIGIN}${LINK}**`],
   ['the tail in the label of a link that does not open', `https://example.com/path'[${ORIGIN}${LINK}](nowhere)`],
 ]) {
   test(`no Plan card for an address that other text touches: ${name}`, () => {
