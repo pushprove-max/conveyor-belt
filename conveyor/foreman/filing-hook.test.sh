@@ -293,7 +293,7 @@ printf '%sMockup lines: M3-M9\n## Done when\n- The panel shows.\n' "$base" > "$M
   && printf '%s```\nMockup lines: M3-M9\n```\n## Done when\n- The panel shows.\n' "$base" > "$M/fenced.md" \
   && printf '%s## Done when\n- The panel shows.\n' "$base" > "$M/plain.md" || fail "the bodies were not made"
 local none='Not run: this issue builds mockup lines, and has no "## Controls" section that says what each control does. Add "## Controls" with one bullet for each control: - "<label>": <what it sends or changes, and what the user then sees>, or - "<label>": no action. Then file it again.'
-local nowork='Not run: the "## Controls" section names "Review plan", and no "## Done when" bullet operates it. Add a bullet with "Review plan" and one of clicks, presses, types, selects, submits, and the result the test checks. Then file it again.'
+local nowork='Not run: the "## Controls" section names "Review plan", and no "## Done when" bullet operates it. Add a bullet with "Review plan" and one of clicks, presses, types, selects, submits, and what the user then sees. Then file it again.'
 refuses none.md "$none"
 # The one bullet with the label in another case, and the one with no operating word, do not operate it.
 refuses nowork.md "$nowork"

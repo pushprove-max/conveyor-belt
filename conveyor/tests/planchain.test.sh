@@ -431,7 +431,7 @@ t_planchainform() {
   [[ $ex == *'Mockup lines:'* ]] || fail "the rules of form have no example of a part: $ex"
   b3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\n'"$ex"
   bad=("${b3/'Mockup lines: M1-6'/'Mockup lines: M1-M6'}" "${b3/$'- "Saved plans": no action\n'/}"
-    "${b3/'A test clicks "Start" and sees'/'A test sees "Start" and'}" "${b3/$'## Data\n- the plan batch (M3-M4): written by part 2; read again: page load only\n'/}")
+    "${b3/'The user clicks "Start" and sees'/'The user sees "Start" and'}" "${b3/$'## Data\n- the plan batch (M3-M4): written by part 2; read again: page load only\n'/}")
   says=('names no item of the plan by its exact text' 'M<a>-<b> or M<a>' 'is the label of no "## Controls" bullet' 'no "## Done when" bullet operates it' 'names no writer')
   # Fault 1 is in the plan: a "## Not filed" bullet that is no item of it.
   cp "$T/$CASE/plan.md" "$T/$CASE/plan.good" && printf '\n## Not filed\n- Export the plans as CSV.\n' >> "$T/$CASE/plan.md" || fail "the plan could not be written"

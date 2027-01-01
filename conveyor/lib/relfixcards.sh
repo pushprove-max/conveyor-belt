@@ -109,7 +109,7 @@ relfixdeploy() { # <version> [<release run>]
       + "Reason: the deployment test \($d.reason)\n\n"
       + "This card does not start the test again. After it lands, the owner clicks Run it again on the Board, or runs `conveyor.sh release-run deploy again \($v)`.\n\n"
       + "## Cause\nNot found yet. Read the log of the GitHub run first. The cause can be in the project or in the workflow file.\n\n"
-      + "## Done when\n- The cause of this failure of the deployment test\($at) is fixed, in the project or in \($d.workflow), and a check covers it."' <<<"$r") \
+      + "## Done when\n- The cause of this failure of the deployment test\($at) is fixed, in the project or in \($d.workflow)."' <<<"$r") \
     || { echo "conveyor: release-run fixcards: the deployment test in the record of $v could not be read: no card filed" >&2; return 1; }
   relfixfile "$v" "$(jq -r .ended <<<"$r")" "$t" "$body"
 }
@@ -174,7 +174,7 @@ relfixsuite() { # <version>
     body=$(jq -r --arg v "$v" --arg s "${sha:0:12}" '"The release suite of \($v) (the pack'\''s test.full) failed at \($s). Each test file below failed in it.\n\n"
       + ([.cases[] | "File: \(.file)\nFailure: \(.line)"] | join("\n\n"))
       + "\n\n## Cause\nNot found yet. The failure lines above show where each file failed. The files are of one area (\(.area)): look first for a cause they share.\n\n## Done when\n"
-      + ([.cases[] | "- \(.file) passes in the release suite (test.full), and a test covers the cause of its failure."] | join("\n"))' <<<"$b")
+      + ([.cases[] | "- \(.file) passes in the release suite (test.full), and the cause of its failure is fixed."] | join("\n"))' <<<"$b")
     relfixfile "$v" "$(jq -r .ended <<<"$r")" "$t" "$body" || rc=1
   done < <(areabatch <(printf '%s' "$ents"))
   return $rc

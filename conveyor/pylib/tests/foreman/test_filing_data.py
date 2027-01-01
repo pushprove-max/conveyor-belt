@@ -217,7 +217,7 @@ class CheckIssue(unittest.TestCase):
         # Multi-writer with a part writer and backticked part writer: both filing_data and filing_chain accept/see them.
         part_body = base + "- `DECLINED:`: written by `lib/store.sh:store_put` and `part 1`" + dw
         self.assertIsNone(filing_data.issue_no_data(part_body, h, part=2, parts=2))
-        self.assertIn("no test joins `DECLINED:` from part 1 to part 2", filing_chain.chain_missing([ONE, part_body]))
+        self.assertIn("no Chain bullet joins `DECLINED:` from part 1 to part 2", filing_chain.chain_missing([ONE, part_body]))
         chain_body = part_body + "## Chain\n- `DECLINED:`: conveyor.sh show -> shows declined\n"
         self.assertIsNone(filing_chain.chain_missing([ONE, chain_body]))
         # Refusals: missing file, missing function, test file, bad part, bare colon, unbalanced backtick, bad separators.

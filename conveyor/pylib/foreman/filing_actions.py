@@ -25,8 +25,8 @@ NO_ACTIONS = ('Not run: this issue builds mockup lines, and has no "## Controls"
               'does. Add "## Controls" with one bullet for each control: - "<label>": <what it sends or changes, and what '
               'the user then sees>, or - "<label>": no action. Then file it again.')
 NO_OPERATE = ('Not run: the "## Controls" section names "<label>", and no "## Done when" bullet operates it. Add a bullet '
-              'with "<label>" and one of clicks, presses, types, selects, submits, and the result the test checks. Then '
-              'file it again.')
+              'with "<label>" and one of clicks, presses, types, selects, submits, and what the user then sees. Then file '
+              'it again.')
 ITEM = re.compile(r"[ \t]*(?:[-*+]|[0-9]+[.)])(?:[ \t]|$)")  # a list item line of any marker or indent (filing_data too)
 _ACTION = re.compile(r'-[ \t]+"([^"]+)":[ \t]+(.*[^ \t])[ \t]*')  # a Controls bullet: - "<label>": <text>
 _OPERATE = re.compile(r"\b(?:clicks|presses|types|selects|submits)\b")

@@ -105,12 +105,12 @@ t_reviewprompt() {
     '- a change to some values of a fixed set (a status, an enum, a flag) where an unchanged value now gets a wrong result is a finding.' \
     '- an id or handle the code held, used again after a call that can make it invalid, is a finding.' \
     '- code the change deletes or replaces that kept a rule (an invariant), with no new code that keeps it and no issue line that drops it, is a finding.' \
-    '- a sibling place that does the same job and does not use the new helper or rule the change adds, with no test that shows the gap, is a finding.' \
-    '- a test whose assertion passes on the fallback value, checks only a mock, or tests a migration only on a fresh schema, is a finding.'; do
+    '- a sibling place that does the same job and does not use the new helper or rule the change adds, when you can show the gap, is a finding.' \
+    '- a test whose assertion passes on the fallback value, checks only a mock, or tests a migration only on a fresh schema, is a finding in core and risk.'; do
     grep -qF -- "$l" <<<"$sq" || fail "the review prompt lacks: $l"
   done
   # A bullet can wrap onto indented lines: read it with runs of spaces made one.
-  l='- a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behavior could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says no behavior can be run (a stylesheet rule in a test with no layout) is not.'
+  l='- a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behavior could be run, is a finding in core and risk: it passes when nothing uses that text. One whose one-line comment says no behavior can be run (a stylesheet rule in a test with no layout) is not.'
   grep -qF -- "$l" <<<"$sq" || fail "the review prompt lacks: $l"
   # Bug (#1953): the review was not told to look for an existing test a card deleted, skipped or weakened to pass.
   # A Delete it or Fix hollow cases issue asks for a test to go or to be fixed in place, and a change that removes or

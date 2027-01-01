@@ -429,7 +429,7 @@
       }
     },
     "ruleFiles": {
-      "description": "Trusted repository-relative files included in every full card's static rules after .conveyor/card-rules.md (docs/configuration.md, The pack): at most 10 relative paths, deduplicated in order, capped at 32,768 bytes in total across all entries; symlinks, FIFOs, non-regular files, traversal, control characters and local secret paths are refused. Excluded in lean build mode.",
+      "description": "Trusted repository-relative files included in every card's static rules after .conveyor/card-rules.md (docs/configuration.md, The pack): at most 10 relative paths, deduplicated in order, capped at 32,768 bytes in total across all entries; symlinks, FIFOs, non-regular files, traversal, control characters and local secret paths are refused.",
       "type": "array",
       "maxItems": 10,
       "default": [],

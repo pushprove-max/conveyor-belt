@@ -120,7 +120,7 @@ sys.exit(0 if benefit_line(sys.stdin.buffer.read().decode("utf-8", "surrogateesc
     done <<<"$body"
   done
   # The Chain check of the whole filing (pylib/foreman/filing_chain.py): each `written by part <k>` data name has a
-  # `## Chain` bullet in the last part, a test that joins the writer part to the reader part. The bodies go on stdin,
+  # `## Chain` bullet in the last part, a behavior that joins the writer part to the reader part. The bodies go on stdin,
   # each ended by a NUL, as one argument over 128 KiB is refused by Linux. A plan's filing that goes on (HELDDONE, the
   # frozen bodies of `plan file`) skips it: a filing that began after this check passed it, and the frozen bodies of
   # one that began before cannot be given a Chain bullet, so the refusal would leave the plan half filed.

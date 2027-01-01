@@ -500,6 +500,8 @@ t_chainbrief() {
   brief_parentbrief chain.json; brief_parentbrief none.json; brief_parentbrief fenced.json
   local r; r=$(<"$SRC/rules/chain.md")
   [[ $(<"$T/$CASE/chain.json.brief") == *$'# Card record\n'*$'# Chain tests\n'"$r"* ]] || fail "the brief of an issue with a ## Chain section does not hold the paragraph after its card record: $(<"$T/$CASE/chain.json.brief")"
+  # Bug it catches (#4813): the paragraph made each bullet a test case, in a feature outside core and risk too.
+  grep -qF 'Where `Tests a change needs` or the project'"'"'s own rules ask for a check, it is one test case.' "$T/$CASE/chain.json.brief" || fail "the Chain paragraph asks for a test without the rule: $r"
   ! grep -q 'Chain tests' "$T/$CASE/none.json.brief" || fail "an issue with no ## Chain section got the paragraph: $(<"$T/$CASE/none.json.brief")"
   ! grep -q 'Chain tests' "$T/$CASE/fenced.json.brief" || fail "a ## Chain heading inside a fenced block gave the paragraph: $(<"$T/$CASE/fenced.json.brief")"
 }

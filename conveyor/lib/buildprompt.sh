@@ -30,30 +30,52 @@ TESTSTEP='The tests, in a build or fix session:
 # lib/prompts.sh) each paragraph that starts with the line TESTRUNS (up to its next empty line) left out and TESTSTEP in
 # place of the first. On failure, prints why.
 cardrulesout() { # <rules>
-  local r=$1 tc
+  local r=$1 tc need=$FIRSTTEST
   packget test.command tc || { echo "the project pack $PACK could not be read"; return 1; }
-  if [ -z "$tc" ]; then
-    r+=$'\n\n''The project has no tests yet. A change that adds product code must add at least one test with the usual test tool
-of its language. Set test.command and productPaths in .conveyor/project.json, and test.full to the command that runs
+  ! { testskipon || testsolo "${CARDCTL:-$(ctl 2>/dev/null)}"; } || need='When a change adds the first one'
+  [ -n "$tc" ] || r+=$'\n\n'${NOTESTSYET//'<need>'/"$need"}
+  ! teststeponly || r=$(H=$TESTRUNS T=$TESTSTEP awk '$0 == ENVIRON["H"] { skip = 1; if (!done++) print ENVIRON["T"]; next } skip && !NF { skip = 0 } !skip' <<<"$r") \
+    || { echo "the card rules could not be made for the rule Only the Test step runs tests"; return 1; }
+  printf '%s' "$r"
+}
+# The paragraph of cardrulesout() for a project whose test.command is empty, and its <need>: FIRSTTEST, as firsttests()
+# (lib/zerotests.sh) sends back first code with no test, but not with the rule Skip the Test step on (testskipon(),
+# lib/spine.sh) or the rule Test step at solo with a cap of 1 (testsolo()), when no Test step runs. A solo card whose
+# Test step runs after all (another card overlaps it, testsoloskip()) is told by firsttests() then.
+FIRSTTEST='So that its Test step has a test to run, a change that adds product code must add at least one test
+with the usual test tool of its language, also where `Tests a change needs` above asks for none. With the first one'
+NOTESTSYET='The project has no tests yet. <need>, set test.command and productPaths in .conveyor/project.json, and test.full to the command that runs
 each test of the project. Conveyor runs the test files of pytest,
 go test, cargo test (unit tests inside src/ too), node --test, Bun, Vitest, Jest, Mocha, RSpec, Gradle, Maven, dotnet,
 swift, PHPUnit, mix, CTest, Dart and Flutter itself. For any other test tool, also set test.fileCommand to a command
 that runs one test file. Set tests.patterns there too if the default patterns miss the test files. Changes
 to documents, .conveyor/ settings or non-program files such as .gitignore or a license alone need no test.'
-  fi
-  ! teststeponly || r=$(H=$TESTRUNS T=$TESTSTEP awk '$0 == ENVIRON["H"] { skip = 1; if (!done++) print ENVIRON["T"]; next } skip && !NF { skip = 0 } !skip' <<<"$r") \
-    || { echo "the card rules could not be made for the rule Only the Test step runs tests"; return 1; }
-  printf '%s' "$r"
+# The project's own rules in <rules>, a card prompt's card rules (cardrules()): its card-rules.md, ruleFiles and area rule
+# files, whole but for runs of empty lines. Left out, each line once, is what the engine writes: the core rules with the
+# paragraphs of cardrulesout(), and the Card Spine text. No choice by words: a rule that asks for a case, a row or a
+# fixture is a rule for more tests too, and the project's rules win over the rule on the tests a change needs.
+projectrules() { # <rules>
+  local e s
+  e=$(cat "$RULES") && e=$(cardrulesout "$e") && s=$(spinetext) || return 1
+  awk 'NR == FNR { n[$0]++; next }
+    !NF { gap = some; next }
+    n[$0] > 0 { n[$0]--; next }
+    { if (gap) print ""; gap = 0; some = 1; print }' <(printf '%s\n' "$e" "$s") - <<<"$1"
 }
 # <prompt> as a builder of card <card> gets it with the rule Build prompt lean: a card prompt (cardprompt(),
 # lib/card.sh: `# Rules`, the card rules, then the line `Conveyor card <card>. `) gets the short rules (LEANRULES,
-# lib/paths.sh, through cardrulesout() as the card rules go) in place of its card rules; any other prompt (a fix's
-# delta) stays as it is. The card prompt itself stays whole: a review and the judge read it with the full rules.
-# Fails, printing why, when the short rules are missing or empty.
+# lib/paths.sh, through cardrulesout() as the card rules go), their <testneed> place filled from the core rules
+# (testneed(), lib/paths.sh), and the project's own rules (projectrules()) in place of its card rules; any other prompt (a
+# fix's delta) stays as it is. The card prompt itself stays whole: a review and the judge read it with the full rules.
+# Fails, printing why, when the short rules are missing or empty, or the other rules could not be read.
 leanprompt() { # <prompt> <card>
-  local h=$'# Rules\n\n' m=$'\n\nConveyor card '"$2. " r
+  local h=$'# Rules\n\n' m=$'\n\nConveyor card '"$2. " r need own
   [[ $1 == "$h"*"$m"* ]] || { printf '%s' "$1"; return 0; }
   r=$(cat "$LEANRULES" 2>/dev/null) && [ -n "${r//[[:space:]]/}" ] || { echo "the lean card rules file $LEANRULES is missing or empty; a lean build never starts without it"; return 1; }
+  need=$(testneed 2>&1) || { printf '%s\n' "$need"; return 1; }
+  own=${1#"$h"}; own=$(projectrules "${own%%"$m"*}") || { echo "the project's own rules could not be read out of the card rules; a lean build never starts without them"; return 1; }
+  r=${r//'<testneed>'/"$need"}
+  [ -z "$own" ] || r+=$'\n\n''The project'"'"'s own rules, which win over `Tests a change needs`:'$'\n\n'$own
   r=$(cardrulesout "$r") || { printf '%s\n' "$r"; return 1; }
   printf '%s' "$h$r$m${1#*"$m"}"
 }

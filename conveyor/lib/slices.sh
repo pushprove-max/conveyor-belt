@@ -77,12 +77,13 @@ The slices inherit the approved mockup of the parent issue as <worktree>.mockup.
 For every UI slice, include an explicit visual parity item in doneWhen that checks the layout, cards and sections,
 spacing, hierarchy and formatting against <worktree>.mockup.html. Keep the visual requirements alongside the functional checks.
 `conveyor.sh shots` captures only '"$DWSHOTWIDTHS"'; do not require uncaptured viewport widths unless the issue explicitly defines a custom check command.'
-SPLITASKDONE='- Every slice doneWhen item must be verifiable during build and test. Use code behavior, tests, docs or checks.
+SPLITASKDONE='- Every slice doneWhen item must be verifiable during build and test. It names the behavior a user or caller sees.
+  Ask for a test only where the rule `Tests a change needs` at the end of these rules does.
   Never add or copy external, post-build, or full-suite certification gates into doneWhen. These include
   live owner approval of protected-file or lint-policy changes, review sign-off, merge or landing, release and
   deployment, and repo-wide full-suite commands (such as test.full or local-checks.sh --full). Conveyor runs its own
   out-of-sandbox Test and Push-check stages and enforces approval, policy and review separately after the build.
-  Tests of approval behavior and targeted unit tests are fine.
+  An item on approval behavior of the code is fine.
   '"$DWSANDBOXRULE"
 SPLITASK='One coding session is about to build the issue below as one change. Large issues often go wrong when they are
 built as one change. Decide whether this issue is better built as 2 to 6 smaller issues (slices), each built,
@@ -177,7 +178,7 @@ splitcall() { # <the control record> <prompt>
   ans=$(cat "$d/answer" 2>/dev/null); rm -rf "$d"
   [ "$rc" = 0 ] && [ -z "$s" ] || { ans="the judge call failed (${s:-exit $rc; 124 is the ${SPLIT_TIMEOUT}s timeout})"; return 1; }
 }
-# The judge's prompt: SPLITASK (with the pack's split.partFiles), the issue with the owner's decisions as the brief has
+# The judge's prompt: SPLITASK (with the pack's split.partFiles), the rule on the tests a change needs (testneed(), lib/paths.sh), the issue with the owner's decisions as the brief has
 # them (the answers kept by `retry` and the owner's comments on it, which splitread() reads: saidbody(), lib/lane.sh,
 # and the decisions kept for it, decidedpart(), lib/decision.sh), its Done-when items and the files it names, as main
 # has them. Fails, with a line, when those decisions cannot be read: bug: the judge never saw the owner's decision, so
@@ -185,12 +186,12 @@ splitcall() { # <the control record> <prompt>
 # substitution, never as arguments: the process list shows arguments to other local accounts, and a private issue's
 # decisions are not theirs to read.
 splitprompt() { # <issue json> <size json> <force> <split.doneWhen> [<fullcmds json>]
-  local f n=0 t p pf i d parent fc=${5:-}
-  parent=$(jq -r .number <<<"$1") && i=$(saidbody "$parent" "$1" "${who:-}") && d=$(decidedpart "$1") || return 1
+  local f n=0 t p pf i d parent need fc=${5:-}
+  parent=$(jq -r .number <<<"$1") && i=$(saidbody "$parent" "$1" "${who:-}") && d=$(decidedpart "$1") && need=$(testneed) || return 1
   packget split.partFiles pf || pf=split.partFiles
   [ -n "$fc" ] || fc=$(fullsuitecmds) || return 1
   p=${SPLITASK//'<partFiles>'/$pf}
-  p=${p//'<doneWhen>'/$4}$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") --argjson fullcmds "$fc" "$DWFULLSUITE"'($s | fromjson) as $s
+  p=${p//'<doneWhen>'/$4}$'\n\n'"- $need"$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") --argjson fullcmds "$fc" "$DWFULLSUITE"'($s | fromjson) as $s
     | ($s.doneWhen | dwfullsuite) as $owned
     | "# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\($d)\n\n# Its Done-when items\n"
     + ($s.doneWhen | to_entries | map("D\(.key + 1): \(.value)" + (if IN($owned[]; .key + 1) then " [Conveyor-owned: verified by Conveyor'\''s Test and Push-check stages; do not copy into any slice'\''s doneWhen or cover as a standalone slice]" else "" end)) | join("\n") | if . == "" then "(none)" else . end)' <<<"$i")

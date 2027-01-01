@@ -3807,7 +3807,7 @@ not filed: these actions use GitHub for every project. See
    - **Card seats**: the rows **Builder**, **Build prompt**, **Fix session**, **Reviewer**, **Judge** and **Release notes**, in that
      order. The two rules of the Builder's session are directly under the Builder's row:
      - **Build prompt** (`control build-prompt`): **Full** gives each builder all card rules. **Lean** gives each
-       builder the short rules. Only Claude Code also gets a short system prompt and just the tools Bash, Read,
+       builder the short rules and your project's own rules. Only Claude Code also gets a short system prompt and just the tools Bash, Read,
        Edit and Write. The default is Full. A click on the value
        that is not in force sends it. A card keeps the value it started with
        ([The lean build start](cards.md#the-lean-build-start)).
@@ -5968,7 +5968,7 @@ When main has new commits since the run, the box shows "Main moved <n> commits s
 not have one of the headings Cause, Evidence, Fault, Runs and Fix shows "the report has no <heading>". Stop stops one
 debugger, and Stop all stops all of them. Full report shows the whole report and the diff. A long diff line scrolls sideways in its box. File this fix files an
 issue with the title "Fix <case> in <file>". Its body starts with a "## Done when" section: the case fails no more
-for the cause found, and a test forces that cause. Under the heading "## The debug report" come the Cause, Evidence,
+for the cause found. Under the heading "## The debug report" come the Cause, Evidence,
 Fault, Runs and diff of the report. After filing succeeds, the button reads "Filed" and stays off so you cannot file
 the same fix twice. It does the same when the build machine accepts the filing but its reply body is lost on the way.
 The list under the reports shows the earlier debug runs of the file. Click one to show it.

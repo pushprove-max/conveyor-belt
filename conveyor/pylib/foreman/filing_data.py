@@ -81,7 +81,7 @@ OUTSIDE = ('Not run: the `## Data` bullet "<bullet>" names mockup lines that are
 NO_LABEL = ('Not run: the `## Data` bullet "<bullet>" names the click of "<label>", which is not a label of the '
             '`## Controls` section: name a control of that section. Then file it again.')
 NO_DW = ('Not run: the `## Data` bullet of <name> reads it again on a timer or at the end of an event, and no '
-         '`## Done when` bullet holds "<name>" and the word again: add one whose test sees the page show <name> again. '
+         '`## Done when` bullet holds "<name>" and the word again: add one that says the page shows <name> again. '
          'Then file it again.')
 _NAME = r"(?:`[^`]+`|[^ \t:`])(?:`[^`]+`|[^:`])*?"  # a data name; colons inside inline code stay in it
 _BULLET = re.compile(rf"-[ \t]+({_NAME}):[ \t]+written by[ \t]+(.*[^ \t])[ \t]*")  # - <name>: written by <ref>

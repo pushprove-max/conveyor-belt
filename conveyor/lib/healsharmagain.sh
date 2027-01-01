@@ -34,7 +34,7 @@ healsharmone() { # <pipe>
       [ "$pm" != public ] || body=$(privmask "$body") || { echo "conveyor: the privacy check could not be made; entry $id is not filed" >&2; exit 1; }
       [ -z "$cost" ] || body+=$'\nCost to every card: not assessed'
       # Its Done-when item (gh_write files no issue without one): a cleanup entry (no type label, above) has no fault to test.
-      if [ -n "$t" ]; then body+=$'\n\n## Done when\n- The fault this self-heal mended cannot come back, and a test shows it.'
+      if [ -n "$t" ]; then body+=$'\n\n## Done when\n- The fault this self-heal mended cannot come back.'
       else body+=$'\n\n## Done when\n- The finding no longer holds, and the code does what it did before.'; fi
       # FUPEND: the pending line of its card or issue, on disk before either is made (fupend(), lib/fufile.sh); a card's
       # is marked so, as recovery then asks no GitHub for it.

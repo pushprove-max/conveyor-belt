@@ -545,7 +545,7 @@ Cards run the Spine
 The Spine takes 130 s: each card's Test step runs it" ] || fail "tests spine with a Spine and the Test step on printed: $out"
   loop control rules testskip=on > /dev/null || fail "control rules testskip=on failed"
   out=$(loop tests spine) || fail "tests spine with the Test step skipped failed: $out"
-  grep -qx "The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off" <<<"$out" \
+  grep -qx "The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the card rules do not name it" <<<"$out" \
     && ! grep -qx "Cards run the Spine" <<<"$out" && ! grep -q 'pipelineFiles' <<<"$out" \
     || fail "tests spine with the rule Skip the Test step on printed: $out"
   loop control rules testskip=off > /dev/null || fail "control rules testskip=off failed"
@@ -554,16 +554,16 @@ The Spine takes 130 s: each card's Test step runs it" ] || fail "tests spine wit
   [ "$out" = "s3.test.sh  no run on record
 Total: 0 s
 Cards run the Spine
-The Spine is set, but pipelineFiles names no core path: the rules for fewer tests are off" ] \
+The Spine is set, but pipelineFiles names no core path: the card rules do not name the Spine" ] \
     || fail "tests spine with the Spine set and pipelineFiles empty printed: $out"
   tune '.test.cardSpine = []'
   out=$(loop tests spine) || fail "tests spine with an empty Spine failed: $out"
   [ "$out" = "No Spine is set: a card chooses its test files" ] || fail "tests spine with an empty Spine ([]) printed: $out"
 }
 # Bug it catches: `control rules testskip=on` with a Spine set turned the rule on with no word that no card then runs
-# the Spine and the rules for fewer tests are off (spinetext()), or refused it; or warned with no Spine set.
+# the Spine and the card rules do not name it (spinetext()), or refused it; or warned with no Spine set.
 t_cardspineskipwarn() {
-  local out w='warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off'
+  local out w='warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the card rules do not name it'
   setup '[]'
   out=$(loop control rules testskip=on 2>&1) || fail "control rules testskip=on with no Spine failed: $out"
   ! grep -qF 'warning:' <<<"$out" || fail "control rules testskip=on with no Spine set warned: $out"

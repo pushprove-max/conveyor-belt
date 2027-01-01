@@ -1,18 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # A card whose tests prove nothing (issue 2907). A test file the card adds or changes that runs no case, or only
 # skipped ones, fails the run with its own reason and goes to a test-fix round (nocasewhy(), zeromark()), not to a run
-# again. A change of code with no test file linked to it goes back to a fix session once to add or link a test
-# (zerobounce()); a card that then lands with no test still says so on its landed line (zeroextra()). A selected file
+# again. A change of code with no test file linked to it goes back to a fix session once to link a test, or add one
+# that the card rules ask for (zerobounce()); a card that then lands with no test still says so on its landed line (zeroextra()). A selected file
 # in which the runner found no test is a selection error, not a red test on main (notests()). Sourced by lib/testrun.sh.
 
 # What the fix session is told, after the brief, when the change's code has no linked test (zerobounce()).
-ZEROFIX='# No test file is linked to your change: add or link a test
-Your change changes code, but no test file is linked to the files it touches, so the Test step ran no test. Add a
-test that fails without your change and passes with it, or link a test file that covers it to the files the change
-touches. Do not change the code to suit a test. The card comes back here once only: with still no linked test, it
-lands, and its landed line says that it landed with no test.'
+ZEROFIX='# No test file is linked to your change
+Your change changes code, but no test file is linked to the files it touches, so the Test step ran no test. When a
+present test file covers the change, link it to the files the change touches. Else, when the rule `Tests a change needs`
+of the card rules asks for a check, add that check. A test the change has already must match `tests.patterns` in
+.conveyor/project.json. Else change nothing, and say which run showed that the change works. Do not change the code to
+suit a test. The card comes back here once only: with still no linked test, it lands, and its landed line says that it landed with no test.'
 # The reason on the test line of that step, and on the fix session's line.
-ZEROTEST='no test file is linked to the code the change touches, so the card goes back to a fix session once to add or link a test'
+ZEROTEST='no test file is linked to the code the change touches, so the card goes back to a fix session once to link a test, or add one that the card rules ask for'
 
 FILTERWHY='def filterwhy: "its filter (\(.[1:] | map(casename) | join(", "))) ran no case";'
 # Why a card's run that passed gave no result (tests(), lib/testrun.sh), from nocases(): each test file the card adds

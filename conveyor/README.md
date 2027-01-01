@@ -169,7 +169,7 @@ If Conveyor cannot find a light model, set the seat with the command above.
   test file and the run of a main-red fix card's cases on main when its session made no change. `testskip` on with `teststeponly` on is refused,
   in either order; a preset apply keeps the rule that would make the pair as it is. With `test.cardSpine` set,
   `control rules testskip=on` turns the rule on and prints the warning `The Spine is set, but the rule Skip the Test
-  step is on: cards do not run it, and the rules for fewer tests are off` on stderr.
+  step is on: cards do not run it, and the card rules do not name it` on stderr.
 - `teststep`: the rule Test step, `on` by default. With `solo` (`Off with 1 card` on the Rules tab), Conveyor skips
   the card's own tests while Cards at once is one. It still runs the issue's hidden tests.
   When Cards at once is more than one, or off, the Test step
@@ -272,7 +272,7 @@ pack's `push.prMerge`; `default` clears it): who merges that pull request ([Merg
 
 `conveyor.sh control build-prompt full|lean` sets Build prompt (`buildPrompt` in the record; a record without it reads
 as `full`). With `full`, a Claude Code build session starts with all card rules and tools. With `lean`, it starts with
-the short rules and the file and shell tools only ([The lean build start](../docs/cards.md#the-lean-build-start)). A
+the short rules, your project's own rules and the file and shell tools only ([The lean build start](../docs/cards.md#the-lean-build-start)). A
 card reads the value of the record it started on, so a change applies to cards that start after it. Any other word is
 refused (exit 2) with the usage text, and the record does not change. The Rules tab's Build prompt row sends the same
 command.
@@ -2937,8 +2937,7 @@ case (below): the title "Flaky test: <case> fails at random" for the first case 
 the labels of the pack's type, its last priority, the area of the case's test file from the pack's `labels.areaPaths`
 (with no map, `<areaPrefix>engine` when the pack's `nonProductAreas` names it), and
 `flaky-test` (made when the repo lacks it), and a body that lists the entries of those seven days and asks for the
-test to be made reliable or removed, with a "## Done when" section: "The case fails no more for the cause found, and a
-case forces that cause." It is an ordinary
+test to be made reliable or removed, with a "## Done when" section: "The case fails no more for the cause found." It is an ordinary
 issue, not a review follow-up. While that issue is open, later entries file nothing; once it is closed, only the entries
 made after it closed count, and the next entry that meets the rule with them files a new one that lists only them. When GitHub does not say whether it is open, nothing is filed until the next entry.
 
@@ -3045,7 +3044,7 @@ are your own, and do not count. Such a problem goes to the plugin's repository, 
 ## Bug cards: the new tests fail without the fix
 
 A card whose issue has the pack's type label (`labels.type`, a bug) asks the builder for a failing test.
-On an ordinary bug card, no test file is locked. The review judges a missing test and whether each new test would fail without the fix.
+On an ordinary bug card, no test file is locked. The review judges whether each new test would fail without the fix. Outside core and risk, a missing or weak test is no finding.
 Main-red fixes keep their checks, including push and post-landing checks. Test speed checks also run as before.
 
 For a push or post-landing repair, Conveyor checks the card after its build and before its review.
@@ -3125,7 +3124,7 @@ A change that adds or changes no test file is checked another way. The check run
 or the links give the change a test file. At least one must fail without the fix, and they must pass with it. When the
 issue names no test file and no test links to the change, Conveyor skips the check if the change edits only documents
 (`.md`, `.txt`, `.rst`) or comments. For changed product code with no
-linked or named test, Conveyor asks for a focused test. If the build still supplies none, Conveyor blocks the card.
+linked or named test, Conveyor asks for one focused test. If the build still supplies none, Conveyor blocks the card.
 
 A bug card that speeds up one test file is checked another way too. This is an issue whose title starts "Speed up the
 test file", as the Board's Tests page files it (`conveyor.sh testissue`). The file is the one that filing named, else

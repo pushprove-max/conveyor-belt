@@ -203,17 +203,17 @@ range. A command's long output goes to a file in the card's briefs folder, and t
 needs.
 
 Before a build or fix session ends, the card rules tell it to read its staged change as the reviewer will and to check
-six points: odd data (empty, missing, stale and two or more items), a test that fails without the fix for each
-changed behavior, the callers and siblings of each shared function it changed, each doc, comment and rule text that
+six points: odd data (empty, missing, stale and two or more items), the check that the change needs, when
+it needs one, the callers and siblings of each shared function it changed, each doc, comment and rule text that
 names what it changed, each gate reader it changed, and reuse. The reuse rule tells each session to find the helper,
 parser, formatter, style or data source the project already has and use it, and to read each fact from the file
 that owns it, never copy it. The review gives a P1 `harm` finding for a copy of an existing helper, parser, formatter
 or fact, and a P2 `harm` finding for a style-only copy. A card adds no fallback that hides a failure: when a source,
 call or setting fails or is missing, it says what failed and why where the result is used, and adds a substitute only
-when the issue asks for one and the user sees that it is one. A card adds
-a test for odd data, a timing or a limit only where that case can give a wrong result in use, not one for each kind of
-input. The review does not give a finding for a missing case of that kind unless it shows an input the change gets
-wrong. A card never deletes, skips or weakens a test so that a bug passes. When a card removes or redesigns a
+when the issue asks for one and the user sees that it is one. In core and
+risk, a card adds a test for odd data, a timing or a limit only where that case can give a wrong result in use, not one
+for each kind of input, and the review gives a finding for a missing case of that kind only when it shows an input the
+change gets wrong. A card never deletes, skips or weakens a test so that a bug passes. When a card removes or redesigns a
 behavior, it deletes or updates the tests of the old behavior in the same change. A fix to a reader that guards a gate or a check
 accepts only the shapes it fully understands, and refuses every other one with an error that names the line. A card
 changes `CLAUDE.md`, `AGENTS.md`, or a file they link only to correct text that its change made wrong, or where the
@@ -221,14 +221,13 @@ issue asks for that change. It never adds to them otherwise, because each later 
 rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
 
 The card prompt starts with the card rules under `# Rules`: the core rules, then the pack's `.conveyor/card-rules.md`,
-then each area rule file that the issue's paths match. The line `Conveyor card <card id>. <header>` comes after the
-rules, then the issue and the rest of the brief. Builds, fixes and rebuilds get this prompt
+then the files in `ruleFiles`, then each area rule file that the issue's paths match. The line
+`Conveyor card <card id>. <header>` comes after the rules, then the issue and the rest of the brief. Builds, fixes and rebuilds get this prompt
 unless you choose the lean build start (below). The rules come first because the
 Claude and OpenAI prompt caches match a prompt from its start. So cards with the full build start share the same
 prompt start up to the first area rule file when they have the same setting of the rule Only the Test step runs tests.
-Cards with the lean build start have no area rule file, so with the same setting of that rule they share the same prompt
-start up to the line `Conveyor card`. When that rule changes, the test-run paragraph in the rules changes before that
-line. Once an earlier session writes those rules and the cache entry is still warm, a new session reads the shared rules
+Cards with the lean build start share their own prompt start up to the same place. When that rule changes, the test-run
+paragraph in the rules changes before that place. Once an earlier session writes those rules and the cache entry is still warm, a new session reads the shared rules
 from the cache and does not write them again. The first session after a rule change, or after the cache entry expires,
 still writes them. A fix that continues its session from the cache gets only its new part, not the
 card prompt again. A review on any CLI gets its own instructions after the rules and before the line `Conveyor card`,
@@ -239,8 +238,9 @@ build attempts and the instructions to make the change, run tests, write commit 
 They see the trailers the builder wrote and whether the rule Skip the Test step is on.
 
 When the issue has a `## Chain` section, the brief has a `# Chain tests` section after the card record, with the text
-of `conveyor/rules/chain.md`: each Chain bullet is one test case that calls the real command or route. The review
-gets this section too, so a Chain case that writes its own data is a finding. A review follow-up of such an issue gets
+of `conveyor/rules/chain.md`: the card shows each Chain bullet with a call of the real command or route. That call is a
+test case where [the rule on tests](#which-tests-a-change-needs) asks for one, and else one run. The review
+gets this section too, so a case or a run that writes its own data is a finding. A review follow-up of such an issue gets
 the section too, and so does a follow-up of that follow-up. A `## Chain` heading inside a fenced block or an HTML
 block such as `<pre>` does not count. When GitHub's limit stops the read of the issue that a follow-up follows, the
 card goes back to the queue. When `gh` cannot read that issue for another cause, the card blocks.
@@ -256,8 +256,10 @@ and the brief stay in the user message. If the system rules change, the next fix
 With older versions of Claude Code, all the rules stay in the user message.
 
 With `lean`, each build, fix and rebuild gets the short rules from
-`conveyor/rules/card-lean.md` under `# Rules`. They replace the core rules, the pack's `.conveyor/card-rules.md`,
-`ruleFiles`, the area rules and the Card Spine text. The header, the issue and the rest of the brief stay the same.
+`conveyor/rules/card-lean.md` under `# Rules`. They replace the core rules and the Card Spine text, but the core rule on
+[which tests a change needs](#which-tests-a-change-needs) stays. Your project's own rules also stay, whole, with the
+words that they win over that rule: `.conveyor/card-rules.md`, `ruleFiles` and the area rules that the issue's paths
+match. The header, the issue and the rest of the brief stay the same.
 
 Only Claude Code changes its tools and system prompt. It gets `Bash`, `Read`, `Edit` and `Write` only. It uses `conveyor/rules/lean-system.md` as its system prompt. The card settings file and its guard hooks
 stay the same. With the rule Only the Test step runs tests on, the test-run rule of the short rules is replaced, as it
@@ -392,8 +394,8 @@ such rule has the line `<class>: no rule`. To get the frames with no marks and n
 The build, fix and review briefs have this line after the mockup line: `Its terminal frames as text:
 <worktree>.mockup.frames.txt. A terminal view you change matches its frame line for line: the parts of each line in
 the frame's order, its labels and its marks. Name each line that differs and why.` The line then says to give each
-marked run of the view the same emphasis as its mark's line under `## Styles`, and to add a test that reads the
-view's styles for each marked run. The review reports a line of a changed terminal view that differs from its frame
+marked run of the view the same emphasis as its mark's line under `## Styles`, and to add a test that reads
+those styles only where [the rule on tests](#which-tests-a-change-needs) asks for a check. The review reports a line of a changed terminal view that differs from its frame
 as a P2 finding, unless the issue gives a reason for it. It also reports a marked run with another emphasis than its
 mark as a P2 finding, unless the issue gives a reason for it. Spacing between lines, fonts and exact color values
 are not compared, because a terminal uses the colors of its theme. A mockup with no `<pre>`, or with a frames file
@@ -1663,7 +1665,7 @@ batch entries alone does not block it). The card holds up to `rules.batchsize` (
 goes to the queue. The rule is off at first.
 The loop can pick another card while it waits for GitHub to file a batch.
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
-longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
+longer stops the bad result, the entry is `harm`, and the batch card fixes it with one check.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has
 none: no test can fail on main for them. A batch card that holds a `self-heals` or `harm` entry has the bug label.
 A filing puts the `cleanup` entries on cards of their own, so a card with the bug label never holds a `cleanup`
@@ -1881,7 +1883,8 @@ code does. A finding with no such mark is a bug, so a follow-up that holds one g
 `Cleanup:` line.
 
 
-The review checks for a missing test and whether each new test would fail without the fix.
+The review checks whether each new test would fail without the fix. Outside core and risk, a missing or weak test is no
+finding.
 The build brief of a bug card tells the session to verify the cause and reproduce the bug
 first. Before editing, the session checks any proposed cause against the code, writes or finds a failing case, and runs
 it. Then it names the verified cause in its reply on a line `Cause: <file>:<line> <what is wrong>` and fixes that
@@ -1917,12 +1920,40 @@ flags in a line the card itself adds gets one more fix round instead of a follow
 
 ## Tests
 
+### Which tests a change needs
+
+One card rule says which tests a change needs. The builder, the fix session and the review all get it, and the texts
+that Conveyor and the Foreman write for issues follow it.
+
+- **Core**: a path in the pack's `pipelineFiles`, or a path whose area rule file has the line `Core: yes`. A change to
+  core needs a check that runs it through its real caller. A project with no `pipelineFiles` and no such rule file has
+  no core.
+- **Risk**: a secret or sign-in, a loss or wrong change of the user's data or files, money, or a command that runs
+  without approval. A change to it needs one check, in any path.
+- **All other work**: a feature adds no test. A bug fix adds one check, in a test that is already there when one covers
+  the behavior. The builder runs the change one time to show that it works, and the reply says which run.
+
+An issue that asks for a test in your own words gets it. A `## Done when` item names the behavior that a user or caller
+sees, and asks for a test only in core and risk.
+
+Outside core and risk, the review gives no finding for a missing test, a missing case or a test that could be stronger.
+A test added without need is a P3 finding that says to remove it. A bug in the changed code, and a test deleted, skipped
+or weakened so that a bug passes, are findings in each path.
+
+To ask for more tests in your project, write that in `.conveyor/card-rules.md` or in an area rule file. Your rules win
+over this one, for the builder and the review.
+
+### A project with no tests yet
+
 An empty project starts with `test.command` set to `""`. A card that changes only documents, settings in
 `.conveyor/` or files such as `.gitignore` and a license can land without tests. Its Test step says that no test
 ran because the project has no tests yet.
 
-The first card that adds product code also adds a test. It sets `test.command`, `productPaths` and `test.full`, the full
-test command, in `.conveyor/project.json`. It sets `test.fileCommand` only when Conveyor has no runner for the test file
+The first card that adds product code also adds a test, even when [the rule](#which-tests-a-change-needs) asks for
+none: the Test step needs a test to run. With the rule Skip the Test step on, or when **Off with 1 card**
+skips the step, only [the rule](#which-tests-a-change-needs) decides. If another card overlaps that one card, its Test
+step runs and can send the card back for a first test. The card that adds the first test sets `test.command`,
+`productPaths` and `test.full`, the full test command, in `.conveyor/project.json`. It sets `test.fileCommand` only when Conveyor has no runner for the test file
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). If it is missing then, the reason names the file.
 It sets `tests.patterns` if the default patterns miss the test. A Rust unit test inside a file under `src/` counts as a
 test of this card and needs no pattern. If the unit tests of its crate run no case, the step fails.

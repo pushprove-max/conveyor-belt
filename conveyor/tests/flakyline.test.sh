@@ -10,10 +10,10 @@
 # Bug it catches (review E5 of self-heals entry h22eef41395c4): #9 was filed for `gone.test.sh: x` (its body opens with
 # that case), whose Done-when line names no case; a.test.sh was added to it later. flakyprune() dropped the gone case
 # but left its unnamed line on #9, so the builder was still asked to make the removed case reliable. The line goes;
-# a.test.sh's line stays.
+# a.test.sh's line stays. The body of t_flakybundleleft has the line as it was filed before #4813.
 t_flakyprunefirst() {
   setup '[]'
-  local f="- The case fails no more for the cause found, and a case forces that cause." a='- `a.test.sh` fails no more for the cause found, and a case forces that cause.'
+  local f="- The case fails no more for the cause found." a='- `a.test.sh` fails no more for the cause found.'
   jq -cn '{entries: [], filed: [{case: "gone.test.sh: x", issue: 9, area: "other"}, {case: "a.test.sh", issue: 9, area: "other"}]}' > "$ST/flaky.json" \
     && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
     && jq -cn --arg f "$f" --arg a "$a" '{number: 9, title: "Flaky test: gone.test.sh: x fails at random", labels: [],

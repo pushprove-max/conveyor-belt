@@ -169,9 +169,9 @@ $(if [ -n "$pass" ]; then echo "Commits since the last pass (${pass:0:12}..${sha
     title=$(jq -r --arg s "${sha:0:12}" --arg short "$short" 'if $short != "" then "The whole test on main " + $short + " at " + $s else
       "The whole test fails on main" + (if . == [] then " at " + $s
       else ": " + (.[:3] | join(", ")) + (if length > 3 then " and \(length - 3) more" else "" end) end) end | .[0:200]' <<<"$cases")
-    local item='The cause of the short or failing whole test run is fixed and covered by a focused test.'
+    local item='The cause of the short or failing whole test run is fixed.'
     if [ -z "$short" ] && [ "$cases" != '[]' ]; then
-      item="The failing cases named above pass in the card's Test step, and a focused test covers their cause."
+      item="The failing cases named above pass in the card's Test step, and the cause of their failure is fixed."
     fi
     n=$(printf '%s\n\n## Done when\n- %s' "$body" "$item" | gh_write issue create --title "$title" --label "$TYPE" --label "$prio" ${a:+--label "$a"} --body-file - 2>&1 | grep -oE '/issues/[0-9]+' | tail -n 1); n=${n##*/}
     [ -n "$n" ] || { told=false; echo "conveyor: the whole test on main failed; its issue could not be filed" >&2; }
@@ -580,8 +580,8 @@ declinedbuild() { # <id>
     num=$(jq -r '.built // empty' <<<"$l"); [ -z "$num" ] || { echo "conveyor: this finding is already filed as #$num; nothing filed"; exit 0; }
     src=$(jq -r '.issue' <<<"$l")
     state=$(gh_run --timeout 20 issue view "$src" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''; a=$(filearea "" "$(jq -r .finding <<<"$l")") || a=''
-    # Its Done-when item (gh_write files no issue without one): a [cleanup] finding, as followups() reads the mark, has no fault to test.
-    dw="The finding's proof input no longer shows the problem, and a test runs that input."
+    # Its Done-when item (gh_write files no issue without one): a [cleanup] finding, as followups() reads the mark, has no fault to fix. None asks for a test: the card rules say which checks the fix needs.
+    dw="The finding's proof input no longer shows the problem."
     ! cleanmark "$(jq -r .finding <<<"$l")" || dw='The finding no longer holds, and the code does what it did before.'
     out=$(gh_write issue create --title "$(jq -r '.finding[0:200]' <<<"$l")" ${a:+--label "$a"} --body "$(jq -r --arg dep "$([ "$state" = CLOSED ] || echo "Depends on: #$src")" --arg dw "$dw" \
       '"Conveyor declined this review finding. Then the owner asked on the Board to build it.\n\nFinding: \(.finding)\nFrom: Conveyor card \(.card), issue #\(.issue)\nWho declined it: \(.by)\nThe reason to decline it: \(.why)\n\n## Done when\n- \($dw)" + if $dep == "" then "" else "\n\n" + $dep end' <<<"$l")" 2>&1) \

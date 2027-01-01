@@ -175,23 +175,24 @@ flakyprune() {
   exec {lock}>&-
 }
 # The Done-when line of <case> on a bundle of its area (flakybundle() adds it, flakyunline() takes it out).
-flakydwline() { printf -- '- `%s` fails no more for the cause found, and a case forces that cause.' "$1"; } # <case>
+flakydwline() { printf -- '- `%s` fails no more for the cause found.' "$1"; } # <case>
 # The Done-when line of the case an issue was filed for (flakyfile()), which names no case: its body opens with
 # "The test case `<case>` failed".
-FLAKYDWFIRST='- The case fails no more for the cause found, and a case forces that cause.'
-# Only plain lines in the first Done-when section belong to the bundle. Keep examples verbatim.
+FLAKYDWFIRST='- The case fails no more for the cause found.'
+# Only plain lines in the first Done-when section belong to the bundle. Keep examples verbatim. An open issue can hold
+# the lines as they were filed before #4813, which also asked for a case that forces the cause: said reads both as one.
 flakyedit() { # <case> <body> <add or remove>
   local marked
   marked=$(unfenced 0 "" "$2" 1) || { echo "$marked" >&2; return 1; }
   printf '%s' "$2" | jq -Rrs --arg c "$1" --arg l "$(flakydwline "$1")" --arg f "$FLAKYDWFIRST" --arg op "$3" \
-    --rawfile m <(printf '%s' "$marked") "$DWSECT"'. as $b | split("\n") as $s | ($m | split("\n")) as $v
+    --rawfile m <(printf '%s' "$marked") "$DWSECT"'def said: sub(", and a case forces that cause\\.$"; "."); . as $b | split("\n") as $s | ($m | split("\n")) as $v
     | dwat($v; false) as $i
     | if $i == null then if $op == "add" then $b + "\n\n## Done when\n" + $l else $b end
       else (first(range($i + 1; $v | length) | select($v[.] | test("^\\s*#{1,6}\\s"))) // ($v | length)) as $e
         | [$i, (range($i + 1; $e) | select($v[.] | test("^[\u0001\u0002]|^\\s*$") | not))] as $r
         | if $op == "remove" then ($b | startswith("The test case `" + $c + "` failed")) as $first
-            | $s | del(.[ $r[] | select($v[.] == $l or ($first and $v[.] == $f)) ]) | join("\n")
-          elif any($r[]; $v[.] == $l) then $b
+            | $s | del(.[ $r[] | select(($v[.] | said) == $l or ($first and ($v[.] | said) == $f)) ]) | join("\n")
+          elif any($r[]; ($v[.] | said) == $l) then $b
           else (first(range($i + 1; $e) | select($v[.] | startswith("\u0002"))) // $e) as $example
             | ([$r[] | select(. < $example)] | last + 1) as $k | $s[:$k] + [$l] + $s[$k:] | join("\n") end end'
 }
@@ -375,7 +376,7 @@ $q
 Make each file pass in the $step on a busy machine, or remove it.
 
 ## Done when
-- The case fails no more for the cause found, and a case forces that cause." 2>&1 </dev/null); n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
+$FLAKYDWFIRST" 2>&1 </dev/null); n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
     if [ -n "$n" ]; then
       hold=$n; iss+=("$n")
       rec=$(jq -c --argjson n "$n" --arg t "$now" '.filed = [.filed[] | select(IN(.case; $ARGS.positional[]) | not)] + [$ARGS.positional[] | {case: ., issue: $n, time: $t}]' --args "${new[@]}" <<<"$rec")

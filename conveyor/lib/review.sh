@@ -173,11 +173,15 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }
-# Keep cardprompt's rules ahead of card-specific instructions and paths for prompt caching.
+# Keep cardprompt's rules ahead of card-specific instructions and paths for prompt caching. The rule on the tests a
+# change needs (TESTNEEDTEXT, names()) stays in the instructions only when those rules do not hold it.
 rulesfirst() { # <worktree> <instructions> <brief>
   local h=$'# Rules\n\n' m=$'\n\nConveyor card '"${1##*/}. "
   if [[ $3 == "$h"*"$m"* ]]; then
     local prefix=${3%%"$m"*} instructions=$2
+    if [[ -n ${TESTNEEDTEXT:-} && $prefix == *"$TESTNEEDTEXT"* ]]; then
+      instructions=${instructions/" $TESTNEEDTEXT"/}
+    fi
     if [[ -n ${SPINE:-} && $prefix == *"$SPINE" ]]; then
       instructions=${instructions/"$SPINE"/"$SPINEBRIEF"}
     fi
@@ -438,9 +442,12 @@ Accept a finding only when all of these hold. One rule holds at every level, P0 
 - Its proof can happen with what the project really runs: its real config, commands and inputs. Decline a proof that
   needs a stub built to misbehave, or a setup the project does not have.
 <rare>
-A finding that a test does not check what its name, its comment or the issue'"'"'s Done-when says it checks (it passes
-with the behavior broken) is a real defect at its level: "only a test gap" and "hypothetical" are no reason to
-decline it. <reuse> "It works" and "only a copy" are no reason to decline it.
+In core and risk, as the card rule `Tests a change needs` says, and for a test that the owner'"'"'s own
+words or the project'"'"'s own rules ask for, a finding that a test does not check what its name, its comment or the
+issue'"'"'s Done-when says it checks (it passes with the behavior broken) is a real defect at its level: "only a test
+gap" and "hypothetical" are no reason to decline it. Elsewhere, decline at any level, as `claim wrong`, a finding of a
+missing test, a missing case or a test that could be stronger: that rule makes it no finding.
+<reuse> "It works" and "only a copy" are no reason to decline it.
 A decline reason starts with its kind, then a colon and why: `claim wrong` (its claim is wrong about the code),
 `cannot happen` (its proof cannot happen with what the project really runs), `fixed` (the defect is already fixed on
 main), `rare case` (only where the rule above allows it), `not this change` or `other` (P2 or P3 only).

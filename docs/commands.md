@@ -692,12 +692,12 @@ Tests:
 - `tests spine` shows the Card Spine (the pack's `test.cardSpine`). It prints each file of the Spine with its median
   run time from `suiteruns.jsonl` in the state folder, or "no run on record" when the file has no time there. Then it
   prints the total time and one line of state: "Cards run the Spine", "The Spine is set, but the rule Skip the Test
-  step is on: cards do not run it, and the rules for fewer tests are off", or "No Spine is set: a card chooses its
+  step is on: cards do not run it, and the card rules do not name it", or "No Spine is set: a card chooses its
   test files". When the Spine is set and `pipelineFiles` is empty, it adds "The Spine is set, but pipelineFiles names
-  no core path: the rules for fewer tests are off". When the total is over 120 seconds and the rule Skip the Test step
+  no core path: the card rules do not name the Spine". When the total is over 120 seconds and the rule Skip the Test step
   is off, it adds "The Spine takes <n> s: each card's Test step runs it". It changes no project or pack file (if the
-  state files or cards folder do not exist yet, it initializes them empty). `conveyor doctor` shows the same two lines about the rules
-  for fewer tests as warnings.
+  state files or cards folder do not exist yet, it initializes them empty). `conveyor doctor` shows the same two lines, that the card
+  rules do not name the Spine, as warnings.
 - `tests spine core` shows the core paths of the Card Spine. It prints each path in `pipelineFiles` with the word
   `pipelineFiles` beside it. Then it prints each glob in `areas` whose rule file has the line `Core: yes` in its
   first 10 lines, with that rule file beside it. When no path is core, it prints "No core path: pipelineFiles is
@@ -2185,7 +2185,7 @@ GitHub and releases:
   card's build session (`resume`, the default) or in a new session with the same prompt (`fresh`)
   ([The control record](configuration.md#the-control-record)).
 - `control build-prompt full` gives each builder all card rules by default. `control build-prompt lean` gives each
-  builder the short rules. Only Claude Code also gets a short system prompt and just the file and shell tools.
+  builder the short rules and your project's own rules. Only Claude Code also gets a short system prompt and just the file and shell tools.
   A card keeps the value it started with. Any other word is refused with the usage text
   ([The lean build start](cards.md#the-lean-build-start)).
 - `control suite-machine local` runs the release suite on this machine, the default.

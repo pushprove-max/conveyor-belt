@@ -20,7 +20,7 @@ t_nightlycase() {
   setup '[]'
   tune '.test.main = "echo \"FAIL [broken]: mismatch\"; exit 1"'
   loop main-test || fail "main-test failed to record the named failure"
-  jq -e --arg item "The failing cases named above pass in the card's Test step, and a focused test covers their cause." \
+  jq -e --arg item "The failing cases named above pass in the card's Test step, and the cause of their failure is fixed." \
     '.body | endswith("## Done when\n- " + $item)' "$STUB/filed" >/dev/null || fail "named failure asks for the wrong check: $(cat "$STUB/filed")"
 }
 
@@ -30,7 +30,7 @@ t_nightlyshort() {
   tune '.test.main = "echo ok one"'
   echo '{"full":2}' > "$ST/maintest.json"
   loop main-test || fail "main-test failed to record the short run"
-  jq -e '.body | endswith("## Done when\n- The cause of the short or failing whole test run is fixed and covered by a focused test.")' \
+  jq -e '.body | endswith("## Done when\n- The cause of the short or failing whole test run is fixed.")' \
     "$STUB/filed" >/dev/null || fail "short run asks for the wrong check: $(cat "$STUB/filed")"
 }
 

@@ -81,13 +81,14 @@ A test says why the behavior matters and fails when it breaks; an existing test 
 
 - Tests come in two tiers. The Card Spine, the files of `test.cardSpine` in `.conveyor/project.json`, runs in each
   card's Test step with the card's own test files, unless the rule Skip the Test step is on; every other test file is
-  the Release Tier, which a release runs whole. A feature card that changes no core path adds no new test by
-  default. A change to a core path (a path or folder in the pack's `pipelineFiles`, or a path whose area rule file has
-  the line `Core: yes` in its first 10 lines, as `.conveyor/rules/records-state.md` does) needs a check that runs the
-  changed code through its real caller. A change with no code a caller can run (test files alone, test files and pages
-  that no test reads, or
-  comments alone in product files) needs no such check. A bug fix outside the core adds one focused case to the
-  Release-Tier file that owns the behavior, not a Spine file and not a new file. Each Spine file and the shared
+  the Release Tier, which a release runs whole. A change to a core path (a path or
+  folder in the pack's `pipelineFiles`, or a path whose area rule file has the line `Core: yes` in its first 10 lines,
+  as `.conveyor/rules/records-state.md` does) needs a check that runs it through its real caller. A change to a risk (a
+  secret or sign-in, a loss or wrong change of the user's data or files, money, or a command that runs without
+  approval) needs one check, in any path. Else a feature adds no test, and a bug fix adds one check, in a present case
+  when one covers it; one run shows that the change works. A change with no code a caller can run (test files alone,
+  test files and pages that no test reads, or comments alone in product files) needs no check. Outside the core, a
+  check goes in the Release-Tier file that owns the behavior, not in a Spine file and not in a new file. Each Spine file and the shared
   helpers and fixtures the Spine loads are in `pipelineFiles`, so a change to them needs the owner's approval.
 
 - The test lint (`.conveyor/test-lint.sh`, part of every `bash .conveyor/checks.sh` run) fails a test that
@@ -114,8 +115,8 @@ A test says why the behavior matters and fails when it breaks; an existing test 
   not a dependency of the engine: `conveyor/pylib/` uses Python's standard library alone. With no ty on `PATH`, the
   command is skipped as `missing ty`. A change to `ty.toml` is lint policy.
 - A Board change keeps the Board's rules in functions that take data and return data, with no page. These rules are
-  counts, eligibility, order, prices, labels, guards and what a state means. Test these functions with plain unit
-  tests in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behavior of the page itself:
+  counts, eligibility, order, prices, labels, guards and what a state means. A test of these functions is a plain unit
+  test in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behavior of the page itself:
   focus, keys, redrawing in place, scroll hold, the address bar and Back, overlays. This applies to new and changed
   Board code; a rule that a change does not touch stays where it is.
 - The Board puts the keyboard on an element only with its two focus helpers (`.claude/dashboard/focus.js`), never

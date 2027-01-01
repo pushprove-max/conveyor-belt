@@ -75,9 +75,10 @@ names() {
   # The two stops for the owner's yes (yesforms(), lib/records.sh).
   yesforms "$OWNER"
   fb=$(fallbackrule) || return 1
-  [ "$r" = real ] && r=$REALPROOF || r=''; NAMED_AREAS=$(spineareas) && NAMED_CORE=$(spinemarks <<<"$NAMED_AREAS") && SPINE=$(spinetext) || return 1
+  [ "$r" = real ] && r=$REALPROOF || r=''; NAMED_AREAS=$(spineareas) && NAMED_CORE=$(spinemarks <<<"$NAMED_AREAS") && SPINE=$(spinetext) && TESTNEEDTEXT=$(testneed) || return 1
   REVIEW=${REVIEWT//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<product paths>'/"$p"}; REVIEW=${REVIEW//'<real proof>'/"$r"}; REVIEW=${REVIEW//'<spine>'/"${SPINE:+ $SPINE}"}
-  REVIEW=${REVIEW//'<fallbacks>'/"$fb"}
+  # rulesfirst() (lib/review.sh) takes TESTNEEDTEXT out of a review whose card rules hold it.
+  REVIEW=${REVIEW//'<fallbacks>'/"$fb"}; REVIEW=${REVIEW//'<testneed>'/" $TESTNEEDTEXT"}
   REVIEWOFF=${REVIEW//'<yes>'/"$NOYESREVIEW"}; y=${YESREVIEW//'<owner>'/"$OWNER"}; REVIEW=${REVIEW//'<yes>'/"${y//'<product paths>'/"$p"}"}
   tunables && NAMED=1
 }
@@ -355,7 +356,7 @@ For visible changes beyond `Visible change approved:`, including wording outside
 put `[visible-unapproved]` right after the level, before other marks or ids.
 A finding whose fix changes no behavior (a comment, dead code, or a redundant check, never a copy of an existing helper, parser, formatter, style or fact) has the mark `[cleanup]` after
 its level and any other mark, as `[P3][cleanup] file:line what. Proof: <proof>`: its follow-up is a cleanup, with no
-test that must fail. When the issue has a line that starts `Cleanup:`, a change to what the code does is a finding.
+new test. When the issue has a line that starts `Cleanup:`, a change to what the code does is a finding.
 The proof ends the line: the input or command that fails, or the exact line (code, test, comment
 or doc) that is untrue after the change. Each proof ends with `At <file:line>: ` and the text of that line in
 backticks: the one line of the worktree that makes the proof true. A problem you cannot prove that way is one line
@@ -369,14 +370,13 @@ Read the change from three angles, in this one review:
   the diff before you read what the issue says the change does. Trace it with a concrete input.
   Show a concrete, reachable trigger path for each finding, flag harmful defenses (swallowed errors, dead shims,
   redundant internal guards) and put unproven hypotheses on an `UNPROVEN:` line.
-- tests and words: a changed behavior with no test, a test that cannot fail, and comments, rule text or docs the
-  change leaves untrue. A missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is not a finding by default: it is one only when you show an input the change gets wrong.<spine>
+- tests and words: a test missing, weak or not needed by the card rule `Tests a change needs`, and comments, rule text or docs the change leaves untrue. In core and risk, a missing case for one more kind of input (empty, missing, stale, two or more items, a limit, a timing) is a finding only when you show an input the change gets wrong.<testneed><spine>
 Fifteen checks hold on every review:
 - If the issue has `## Out of scope`, report each implemented exclusion as [P1]. Quote the bullet and offending diff line (At <file:line>: `...`). Flag clearly unrequested behavior or material external contract changes where the diff contradicts the issue. Exempt necessary tests, helpers and sibling fixes.
-- every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none,
-  or whose assertion cannot catch the bug it names, is a finding.
+- every test the change adds names the bug it would catch, in its name or a one-line comment. In core and risk, one
+  that names none, or whose assertion cannot catch the bug it names, is a finding.
 - a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where
-  the behavior could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says
+  the behavior could be run, is a finding in core and risk: it passes when nothing uses that text. One whose one-line comment says
   no behavior can be run (a stylesheet rule in a test with no layout) is not.
 - An existing test that the change deletes, skips or weakens so that a bug passes is a finding. A test the change deletes or updates because the change removes or redesigns the behavior it protected, or because the issue asks for that test to change or go, is not.
 - '"$REUSECHECK"'
@@ -388,8 +388,8 @@ Fifteen checks hold on every review:
 - a change to some values of a fixed set (a status, an enum, a flag) where an unchanged value now gets a wrong result is a finding.
 - an id or handle the code held, used again after a call that can make it invalid, is a finding.
 - code the change deletes or replaces that kept a rule (an invariant), with no new code that keeps it and no issue line that drops it, is a finding.
-- a sibling place that does the same job and does not use the new helper or rule the change adds, with no test that shows the gap, is a finding.
-- a test whose assertion passes on the fallback value, checks only a mock, or tests a migration only on a fresh schema, is a finding.
+- a sibling place that does the same job and does not use the new helper or rule the change adds, when you can show the gap, is a finding.
+- a test whose assertion passes on the fallback value, checks only a mock, or tests a migration only on a fresh schema, is a finding in core and risk.
 A problem outside the issue is one line `NEW CARD: what` and never holds the verdict. A step an operator must take,
 in order, for the change to work once deployed (a migration before the deploy, a new environment value, a flag) is
 no defect: write it as one line `ROLLOUT: <the action> | <what fails without it> | <file:line>`. It never holds the
@@ -588,7 +588,7 @@ FIX='# Reviewer findings: fix these findings, and every other place in this chan
 An `UNPROVEN:` line is not a finding: change nothing for it. Each finding starts with its id (E1, E2 and so on):
 the review after this fix names the finding by that id.
 A finding about the order of operations (a lock, a retry, a snapshot, a merge decision, two commands at once): name what
-must stay true and the other reader or writer, then make the test force that one to act at the weak point through the real
+must stay true and the other reader or writer, and make any test of it force that one to act at the weak point through the real
 caller, and assert the stored state or the outside action, never after a sleep.'
 # Put before the section of the findings that came back (donewhen.sh again(), card.sh cardfix()) only when the review found a finding again that an earlier fix round was told to fix
 # (donewhen.sh repeats()): its earlier fix did not hold.

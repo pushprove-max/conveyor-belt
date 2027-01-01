@@ -180,6 +180,8 @@ artifactsvisible() {
   w=$w/c7
   cmp "$w.plan.md" - <<<"approved" && grep -Fq "Plan (the approved spec): $w.plan.md" "$w.prompt" &&
     cmp "$mock" "$w.mockup.html" && grep -Fq Pay "$w.mockup.frames.txt" || fail "open lost approved files"
+  # Bug it catches (#4813): a terminal mockup asked each card for a test of the view's styles, outside core and risk too.
+  grep -Fq 'Add a test that reads those styles only where the card rule `Tests a change needs` asks for a check.' "$w.prompt" || fail "the mockup line asks for a test without the rule"
   sed -n '/^# The approved visible change$/,$p' "$w.prompt" | grep -Fx 'Show Pay' >/dev/null &&
     grep -Fq 'USER-VISIBLE: matches' "$w.readonly" || fail "review lost explicit section: $(tail "$T/$CASE/run.out")"
   cmp "$w/src/view.js" "$w/renders/view.png" && grep -Fq "$w/renders/view.png" "$w.readonly" ||

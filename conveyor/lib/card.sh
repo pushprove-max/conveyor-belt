@@ -181,7 +181,7 @@ loadseen() {
   more=$(reviewseen "$wt" "$h") \
     || { block "$c" "$n" "$wt" "review $pass: ${more:-the engine could not read the commit trailers of the card}"; return 1; }
   if [ -z "$sk$sf" ] && [ ! -s "$wt.unfixed" ] && bugfirst "$issue" >/dev/null; then
-    more+=$'\n\nJudge whether each new test would fail without the fix.'
+    more+=$'\n\nJudge whether each new test would fail without the fix. Outside core and risk, a missing or weak one is no finding.'
   fi
   cseen=$(git -C "$wt" hash-object --stdin <<<"$more") || cseen=''
 }

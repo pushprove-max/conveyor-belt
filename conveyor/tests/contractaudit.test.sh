@@ -75,7 +75,7 @@ EOF
 }
 
 # Bug it catches: contract-audit missing from codeaudit.sh/testaction dispatch, judge prompt omitting PRODUCER/CONSUMER
-# spans or cross-boundary test guidance, missing CONSUMER span accepted by bind_sides(), lost SUMMARY/MISMATCH/IMPACT
+# spans or the Done when guidance on both sides, missing CONSUMER span accepted by bind_sides(), lost SUMMARY/MISMATCH/IMPACT
 # fields, wrong batch priority order, or broken dismiss/restore/rescan/verify lifecycle.
 t_contractlifecycle() {
   contract_seed
@@ -110,8 +110,8 @@ t_contractlifecycle() {
   # wait_until: the background runner publishes findings before marking the action done.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "judge not done"
   prompt=$(cat "$STUB"/ta-prompt.*)
-  [[ $prompt == *PRODUCER:* && $prompt == *CONSUMER:* && $prompt == *"cross-boundary test"* ]] \
-    || fail "judge prompt missing span or cross-boundary test requirement: $prompt"
+  [[ $prompt == *PRODUCER:* && $prompt == *CONSUMER:* && $prompt == *"say what both sides of the contract do after the fix"* ]] \
+    || fail "judge prompt missing span or the Done when guidance on both sides: $prompt"
   jq -e 'any(.skipped[]; .line > 0 and (.why | contains("consumer, consumerQuote"))) and (.cards | length == 2)' "$ta/$id.json" >/dev/null \
     || fail "missing CONSUMER gate did not reject finding: $(cat "$ta/$id.json")"
   jq -e --arg p "$skip_id" '.skippedLedger[$p].reason == "Legacy alias kept intentionally" and

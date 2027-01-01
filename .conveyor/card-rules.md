@@ -10,13 +10,11 @@
 - A test encodes why the behavior matters and fails if the behavior breaks.
 - Tests come in two tiers. The Card Spine (`test.cardSpine` in `.conveyor/project.json`) runs in each card's Test
   step, unless the rule Skip the Test step is on; every other test file is the Release Tier, which a release runs
-  whole. A feature card that changes no core path adds no new test by default. A change to a core path (a
-  `pipelineFiles` path, or a path whose area rule file has the line `Core: yes` in its first 10 lines, as
-  `.conveyor/rules/records-state.md` does) needs a check that runs the changed code through its real caller. A change
-  with no code a caller can run
-  (test files alone, test files and pages that no test reads, or comments alone in product files) needs no such
-  check. A bug fix outside the core adds one focused case to the Release-Tier file that owns the behavior, not a
-  Spine file and not a new file.
+  whole. Which tests a change needs is the core card rule `Tests a change needs`; here the area rule file
+  `.conveyor/rules/records-state.md` has the line `Core: yes`. A change with no code a caller can run
+  (test files alone, test files and pages that no test reads, or comments alone in product files) needs no
+  check. Outside the core, the one check that a risk or a bug fix needs goes in the Release-Tier file that owns the
+  behavior, in a present case when one covers it, not in a Spine file and not in a new file.
 - A new engine test case goes in the area file it belongs to under `conveyor/tests/`, or a new file there; never in
   the runner, `conveyor/conveyor.test.sh`. No case file over 600 lines.
 - A new engine test case of one stage's behavior (a review, a landing, a block) prefers a stage checkpoint
@@ -48,8 +46,8 @@
   stub the browser) or invokes `cb-browser`, `browserd.py` or `launch.py` (except the fake-CDP test
   `.claude/scripts/__tests__/dashboard-term-browser.test.py`).
 - A Board change keeps the Board's rules in functions that take data and return data, with no page. These rules are
-  counts, eligibility, order, prices, labels, guards and what a state means. Test these functions with plain unit
-  tests in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behavior of the page itself:
+  counts, eligibility, order, prices, labels, guards and what a state means. A test of these functions is a plain unit
+  test in `.claude/scripts/__tests__/dashboard-logic.<area>.test.mjs`. A jsdom test checks only a behavior of the page itself:
   focus, keys, redrawing in place, scroll hold, the address bar and Back, overlays. This applies to the code a change
   adds or changes: do not move a rule that the change does not touch, and do not change an existing test for it.
 - A Board change shows every text the Board draws (a finding, a reason, code, a Done-when item, a builder's or

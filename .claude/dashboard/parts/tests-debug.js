@@ -173,7 +173,7 @@
   function fileFix(r, a, rep, diff) {
     const title = `Fix ${r.case} in ${a.file}`.slice(0, TITLE_MAX).trim(), d = clean(diff || '(no diff)'), fence = (s) => `\`\`\`diff\n${s}\n\`\`\``;
     const headOf = (part) => clean([`A debug run of the case "${r.case}" of ${a.file} (${a.cli} · ${a.model} · ${a.effort}) found this.`, '',
-      '## Done when', `- The case ${r.case} fails no more for the cause below, and a test forces that cause.`, '', '## The debug report', '',
+      '## Done when', `- The case ${r.case} fails no more for the cause below.`, '', '## The debug report', '',
       'Cause:', part('Cause', 0.2), '', 'Evidence:', part('Evidence', 0.35), '', `Fault: ${part('Fault', 0.05)}`, '', `Runs: ${part('Runs', 0.05)}`, '', 'Fix:', ''].join('\n'));
     const whole = headOf((k) => clean(rep[k] || '')) + fence(d);
     const head = headOf((k, share) => cutTo(clean(rep[k] || ''), Math.floor(BODY_MAX * share)));

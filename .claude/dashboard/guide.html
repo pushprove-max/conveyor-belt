@@ -1482,7 +1482,7 @@ conveyor.sh foreman --cli antigravity</code></pre>
 
     <p>When <code>test.fileCommand</code> is set and main is green, Conveyor runs the card's changed tests once before its first review. It skips that run if it has a saved failure of <code>test.checkCommand</code> for this commit and tree. If the tests pass and the review returns <code>GO</code> without further edits, the Test step checks <code>test.checkCommand</code> and can reuse the test results. When tests fail, Conveyor re-runs the failed cases once before spending a fix session. A card gets up to 3 test-fix rounds before blocking.</p>
 
-    <p>On a bug card the builder writes or finds a failing test. The review checks whether the test would fail without the fix.</p>
+    <p>On a bug card the builder writes or finds a failing test. In core and risk, the review checks whether the test would fail without the fix.</p>
 
     <p>Four switches in <strong>Testing &amp; checks</strong> on the Rules tab tune test speed and strictness:</p>
     <div class="table-wrap">

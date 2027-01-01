@@ -27,13 +27,35 @@ promptcount() { # <file> <count> <literal blocks...>
   done
 }
 
-# A card review repeated the Spine, but a standalone review needs the whole rule.
+# A card review repeated the Spine, but a standalone review needs the whole rule. Bugs (#4813): a card's brief or its
+# review lacked the rule on the tests a change needs or held it twice, with or without core paths; the rule lost the
+# core's check through its real caller; or a project's own rule for more tests, or the words that it wins, was missing
+# from a prompt; or the lean brief held its own copy of the rule, or dropped a project rule that says no "test".
 t_promptspine() {
   setup '[]'
-  tune '.pipelineFiles = ["engine/*.sh"] | .test.cardSpine = ["s1.test.sh"]'
+  more='- Each feature of this project needs two tests.' row='- A new way a run ends is a new column.'
+  export more row
   fx_in "$(declare -f promptcount)"'
     dir=$T/$CASE
-    rules=$(cardrules "{}") && brief=$(cardprompt c7 header "$rules" body) || exit 1
+    printf "\n# House rules\n\n%s\n%s\n" "$more" "$row" >> "$MAIN/.conveyor/card-rules.md" || exit 1
+    sample() { # <name>: the brief, the lean brief, the review of the card and a review with no card rules
+      rules=$(cardrules "{}") && brief=$(cardprompt c7 header "$rules" body) || exit 1
+      printf "%s" "$brief" > "$dir/$1-brief"
+      leanprompt "$brief" c7 > "$dir/$1-lean" || exit 1
+      rulesfirst "$CARDS/c7" "$REVIEW" "$brief" > "$dir/$1-card"
+      rulesfirst "$CARDS/c7" "$REVIEW" body > "$dir/$1-alone"
+      for f in brief lean card alone; do
+        promptcount "$dir/$1-$f" 1 "$TESTNEEDTEXT" "A core change needs a check that runs it through its real caller." "win over this, for builder and reviewer."
+      done
+      for f in brief lean card; do promptcount "$dir/$1-$f" 1 "$more" "$row"; done
+      promptcount "$dir/$1-lean" 1 "which win over \`Tests a change needs\`:"
+      promptcount "$dir/$1-lean" 0 "<testneed>" "test.cardSpine"
+    }
+    sample feature
+    promptcount "$dir/feature-card" 0 "$SPINEBRIEF"
+    tune ".pipelineFiles = [\"engine/*.sh\"] | .test.cardSpine = [\"s1.test.sh\"]" && names || exit 1
+    sample core
+    for f in brief card alone; do promptcount "$dir/core-$f" 1 "or a file under one (engine/*.sh)"; done
     rulesfirst "$CARDS/c7" "$REVIEW" "$brief" > "$dir/card"
     rulesfirst "$CARDS/c7" "$REVIEW" body > "$dir/standalone"
     [[ $(<"$dir/card") == "# Rules"*"$rules"*"$SPINEBRIEF"*"Conveyor card c7."* ]] || exit 1

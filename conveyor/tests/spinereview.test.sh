@@ -19,15 +19,14 @@ spineprompts() { # <name>
   [ "$RC" = 0 ] || fail "the card rules, the review prompt or the briefs could not be made ($1): $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: with test.cardSpine set, the reviewer still flagged every changed behavior with no new test (so
-# feature cards grew tests the Spine already covers); or the builder's rules, the review prompt and the build brief's
-# `# What the review will check` said different things; or the text dropped the real-caller bar on core paths, made a
-# core path depend on the issue naming it, listed a test-hygiene area glob as core, dropped the bug card's failing case
-# (for a heals batch card too), asked a failing case or a real-caller check of a change the bug-card check skips (test
+# Bug it catches: with test.cardSpine set, the builder's rules, the review prompt and the build brief's
+# `# What the review will check` said different things; or the text made a
+# core path depend on the issue naming it, listed a test-hygiene area glob as core, asked a check of a change the
+# bug-card check skips (test
 # files with pages no test reads, comments alone on a core path), tied that exception to what the bug-card check finds
 # (it finds only JavaScript comments, so a shell comment cleanup lost it), or copied the whole text into the brief,
-# where it pushed out the review's findings. With the Spine unset or [], the
-# prompts changed at all, so projects without a Spine lost their behavior-test review.
+# where it pushed out the review's findings. With the Spine unset or [], the prompts named the Spine, or the review
+# prompt lost the rule on the tests a change needs.
 t_spinereview() {
   local d f m s SPINEISSUE
   setup "[]"
@@ -50,12 +49,13 @@ t_spinereview() {
     ! grep -qF 'test.cardSpine' "$d/off.$f" || fail "with no Spine the $f names test.cardSpine: $(grep -nF 'test.cardSpine' "$d/off.$f")"
   done
   ! grep -qF '<spine>' "$d/off.review" || fail "with no Spine the review prompt keeps its <spine> place"
-  grep -qF 'a changed behavior with no test' "$d/off.review" || fail "with no Spine a changed behavior with no test is no longer a finding"
+  grep -qF 'A core change needs a check that runs it through its real caller.' "$d/off.review" && ! grep -qF '<testneed>' "$d/off.review" \
+    || fail "with no Spine the review prompt lacks the rule on the tests a change needs"
   # Both cases compared: the Spine adds its one text and changes nothing else of the rules, the review or the brief.
   s=$(tail -c +"$(($(wc -c < "$d/off.rules") + 3))" "$d/on.rules")
   [ "$(head -c "$(wc -c < "$d/off.rules")" "$d/on.rules")" = "$(cat "$d/off.rules")" ] && [ -n "$s" ] \
     || fail "the Spine changed the card rules other than adding its text: $(diff "$d/off.rules" "$d/on.rules" | head -8)"
-  [ "$(cat "$d/on.review")" = "$(m=$(cat "$d/off.review"); printf '%s' "${m/'it is one only when you show an input the change gets wrong.'/"it is one only when you show an input the change gets wrong. $s"}")" ] \
+  [ "$(cat "$d/on.review")" = "$(m=$(cat "$d/off.review"); printf '%s' "${m/$'win over this, for builder and reviewer.\n'/"win over this, for builder and reviewer. $s"$'\n'}")" ] \
     || fail "the review prompt does not end its tests-and-words bullet with the card rules' Spine text, or changed more: $(diff "$d/off.review" "$d/on.review" | head -8)"
   # The brief points to the Spine text in its card rules, not a copy: a copy pushed the review's findings out of it.
   [ "$(cat "$d/on.brief")" = "$(cat "$d/off.brief") $(cat "$d/pointer")" ] \
@@ -67,19 +67,15 @@ t_spinereview() {
   # Bug it catches (#3662): the 5-finding Spine brief omitted the reuse rule line or exceeded WILLCHECK_MAX (2,400 chars).
   grep -q '^- reuse: Search the repo for existing equivalents' "$d/on.wc" && [ "$(wc -m < "$d/on.wc")" -le 2400 ] \
     || fail "with test.cardSpine set the build brief lacks the reuse rule or exceeds 2,400 chars ($(wc -m < "$d/on.wc")): $(cat "$d/on.wc")"
-  for m in 'A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding' \
-    'A card can change the contents of a file listed in `test.cardSpine` but cannot rename, move or delete it because the Test step reads the list from main.' \
+  for m in 'A card can change the contents of a file listed in `test.cardSpine` but cannot rename, move or delete it because the Test step reads the list from main.' \
     'or a file under one (engine/core.sh), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file with a line that is exactly `Core: yes` in its first 10 lines (none), whether or not the issue names the path' \
-    'A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding' \
-    "that fails on main's code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too" \
-    'A change with no code a caller can run (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case' \
-    'Only the follow-up of a finding marked `[cleanup]` needs no test that must fail'; do
+    'A change with no code a caller can run (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files) needs no check, and the follow-up of a finding marked `[cleanup]` needs none'; do
     grep -qF -- "$m" <<<"$s" || fail "the Spine text lacks: $m"
   done
   ! grep -qF '*.test.sh' <<<"$s" || fail "the Spine text lists the test-hygiene area glob *.test.sh as a core path"
 }
 
-# Bug it catches: the card rules and the review prompt told cards to write fewer tests while no card ran the Spine (the
+# Bug it catches: the card rules and the review prompt named the Spine as the core's guard while no card ran it (the
 # rule Skip the Test step on) or while the Spine guarded no core path (pipelineFiles empty, named as "none"); or the
 # review prompt, kept by names() on an unchanged pack, still held the Spine text a turn after the rule was turned on.
 t_spinegate() {
@@ -99,8 +95,8 @@ t_spinegate() {
   m='In this project `test.cardSpine` in `.conveyor/project.json` is set'
   for f in rules review; do
     for n in on back; do grep -qF -- "$m" "$d/$n.$f" || fail "with the Spine set, the Test step on and engine/core.sh in pipelineFiles, the $f ($n) lack the Spine text"; done
-    ! grep -qF -- "$m" "$d/skip.$f" || fail "with the rule Skip the Test step on, the $f hold the Spine text, which asks for fewer tests"
-    ! grep -qF -- "$m" "$d/empty.$f" || fail "with pipelineFiles [], the $f hold the Spine text, which frees every card that is not a bug of its tests"
+    ! grep -qF -- "$m" "$d/skip.$f" || fail "with the rule Skip the Test step on, the $f hold the Spine text, which says its tests guard the core"
+    ! grep -qF -- "$m" "$d/empty.$f" || fail "with pipelineFiles [], the $f hold the Spine text, which names a core there is none of"
   done
 }
 

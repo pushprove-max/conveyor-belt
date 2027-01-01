@@ -36,7 +36,7 @@ t_planpreflight() {
   pf_batch_write "$PFB2" "$PFB3N" '.issues[0].body += "\n\nMockup lines: M1-5"' && mv "$T/$CASE/batch.json" "$T/$CASE/b-umbrella.json" || fail "write b-umbrella"
   pf_preflight_batches \
     "no Chain bullet" 2 "$T/$CASE/b-nochain.json" \
-      "no test joins the plan batch from part 2 to part 3: add it to the last part's \`## Chain\`" -- \
+      "no Chain bullet joins the plan batch from part 2 to part 3: add it to the last part's \`## Chain\`" -- \
     "no Cause" 2 "$T/$CASE/b-nocause.json" \
       'issue 2 has no "## Cause" section' -- \
     "bad range" 2 "$T/$CASE/b-badrange.json" \

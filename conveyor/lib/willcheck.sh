@@ -106,12 +106,13 @@ WILLCHECK_FOLD='def inwin: (try (.time | fromdateiso8601) catch null) as $t | $t
       elif .[$i].card == $x.card and .[$i].round == $x.round then .
       else .[$i].count += 1 end);'
 # The REVIEWT bullet that starts with <start>, its wrapped lines joined, without its "- " and a <start> that ends with a
-# colon, its <spine> place filled with SPINEBRIEF when names() set SPINE (lib/spine.sh); fails when REVIEWT has no such
-# bullet.
+# colon, its <testneed> place empty (the brief's card rules hold that rule), its <spine> place filled with SPINEBRIEF
+# when names() set SPINE (lib/spine.sh); fails when REVIEWT has no such bullet.
 reviewrule() { # <start>
+  local t=${REVIEWT//'<testneed>'/}
   P=$1 awk 'BEGIN { p = ENVIRON["P"] }
     index($0, "- " p) == 1 { r = substr($0, 3); if (p ~ /:$/) r = substr(r, length(p) + 2); on = 1; next }
-    on && /^  [^ ]/ { r = r " " substr($0, 3); next } on { exit } END { if (r == "") exit 1; print r }' <<<"${REVIEWT//'<spine>'/"${SPINE:+ $SPINEBRIEF}"}"
+    on && /^  [^ ]/ { r = r " " substr($0, 3); next } on { exit } END { if (r == "") exit 1; print r }' <<<"${t//'<spine>'/"${SPINE:+ $SPINEBRIEF}"}"
 }
 willcheck() { # <card> <issue json> [<numbered() lines of the review a fix session fixes>] [times]
   local cc=${CARDCTL:-} enabled

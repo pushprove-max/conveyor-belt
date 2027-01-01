@@ -192,7 +192,7 @@ fullsuitecmds() {
     | map(normcmd | select(. != "" and (IN("true", "false", ":") | not))) | unique'
 }
 # The text issueform() prints when an issue's body has no Done-when section with an item (gh_write(), lib/issues.sh).
-ISSUEFORM_WHY='Not run: each issue you file needs one "## Done when" section: the line "## Done when" at the start of a line, then one bullet "- <a result a test can show>" for each item, with no heading or bullet in a fenced code block among them. Add the section and file it again.'
+ISSUEFORM_WHY='Not run: each issue you file needs one "## Done when" section: the line "## Done when" at the start of a line, then one bullet "- <the behavior a user or caller sees>" for each item, with no heading or bullet in a fenced code block among them. Add the section and file it again.'
 # The text issueform() prints when the body has more than one Done-when heading; <lines> becomes their line numbers.
 ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at lines <lines> of its body (a heading in a fenced code block counts too when it is before the section or before one of its bullets). Keep one "## Done when" section with all its bullets, take out each other "Done when" heading and file it again.'
 # The text issueform() prints when a fenced line in the one Done-when section changes its items; <line> becomes the

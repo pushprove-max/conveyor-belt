@@ -37,8 +37,8 @@ Some pack settings that this site names:
   cap of 32,768 bytes across all listed files. Each path must stay inside the repository: Conveyor refuses leading `/`,
   `..`, `.`, empty path segments, backslashes, control characters, local secret paths (such as `.env*`, `.git`, `.ssh`,
   `.aws`, `.pem`, `.key` and credential files), missing files, symlinks, FIFOs and non-regular files, and stops the
-  card naming the path and reason. Builders with `buildPrompt` set to `lean` leave out full static rules, `ruleFiles`
-  included, while reviews and the judge still get them. When Claude Code accepts `--append-system-prompt`, Conveyor
+  card naming the path and reason. Builders with `buildPrompt` set to `lean` get these files too, with the short
+  rules in place of the core rules ([The lean build start](cards.md#the-lean-build-start)). When Claude Code accepts `--append-system-prompt`, Conveyor
   sends the core rules, `.conveyor/card-rules.md` and `ruleFiles` in the system prompt so cards share a prompt cache.
   If those assembled static rules exceed 65,536 bytes or no longer match the card prompt, Conveyor keeps all rules in
   the user message instead. Changing a file in `ruleFiles` changes the system-rule hash, so warm Claude sessions
@@ -689,7 +689,7 @@ most recently, then the linked files, then the others. Then the files that faile
 this order too. The card's test step
 says this, and the Board shows the note with the step. If no test file is linked to the change, the card runs no
 test. The card's test line says so. When the change also changes code, the test line fails, and the card goes back to
-a fix session once, to add a test or link one. A change of documents or of comments alone does not go back. If the
+a fix session once, to link a test that covers the change, or to add one when the card rules ask for it. A change of documents or of comments alone does not go back. If the
 next test step again finds no linked test, the card lands, and its `landed` line has `zeroTests: true`.
 
 By default, Conveyor scans past findings for the **What the review will check** section of the build prompt
@@ -742,7 +742,7 @@ session says that the Test step does not run the changed tests before the card l
 tells when tests run before a push. The Rules tab's row in Capacity sets the
 rule, as do `conveyor.sh control rules testskip=on` and `testskip=off`. When `test.cardSpine` lists a file,
 `control rules testskip=on` turns the rule on and shows a warning: "The Spine is set, but the rule Skip the Test step
-is on: cards do not run it, and the rules for fewer tests are off".
+is on: cards do not run it, and the card rules do not name it".
 
 The rule **Test step** is On in a new project. Its other choice is **Off with 1 card** (`teststep=solo`). With it, a
 card skips its own tests while Cards at once is one. Conveyor still runs hidden tests because the builder cannot
@@ -922,12 +922,13 @@ These do not change:
 - Run full test suite, Push landed and `release-prep` run every test file of both tiers. The tests that
   `release-prep` runs on its draft of the release notes are also as before.
 
-When the setting lists a file, the card rules and the review also ask for fewer new tests. This applies only when
+When the setting lists a file, the card rules and the review also name the Spine and list the core paths. This applies only when
 the rule Skip the Test step is off and `pipelineFiles` names a core path. Even with Skip the Test step off, setting **Test step** to **Off with 1 card** (`teststep=solo`) can still skip
 the Test step. When an ordinary card runs alone while Cards at once is one (and **Only the Test step runs tests**
 was off when it started), Conveyor skips that card's own tests, including the Spine. When Skip the Test
-step is on, or `pipelineFiles` is empty, the card rules and the review ask for a test of each changed behavior, as
-with no Spine. A card that starts after you change the rule follows the new rule. A core path is a path in
+step is on, or `pipelineFiles` is empty, the card rules and the review do not name the Spine, as with no Spine. Which
+tests a change needs is the same with and without a Spine ([Which tests a change
+needs](cards.md#which-tests-a-change-needs)). A card that starts after you change the rule follows the new rule. A core path is a path in
 `pipelineFiles`, a file under one, or a path that a glob in `areas` maps to an area rule file with the line
 `Core: yes`. The line must be one of the first 10 lines of the file, with no other text on it. An area rule file
 without the line is not core, whatever its words say. A project with no `areas` has only `pipelineFiles` as its core.
@@ -937,16 +938,10 @@ The card rules and the review list the core globs. This holds also when the issu
 area core, put the line `Core: yes` in the first 10 lines of its rule file. To see which paths are core, run
 `conveyor.sh tests spine core`.
 
-- A card that is not a bug and changes no core path does not need a new test. The review does not report a missing
-  test on it.
-- A change to a core path needs a check that runs the changed code through its real caller.
-- A bug card needs one regression case: a new case, or an existing one. It must fail on main's code for the cause
-  that the issue names, and pass with the fix. This applies to each bug card, a heals batch card too.
-- A change with no code that a caller can run needs no such check and no such case. That is a change to only test
-  files, to only test files and pages that no test reads, or to only comments in product files.
+With a Spine, a change with no code that a caller can run needs no check. That is a change to only test files, to only
+test files and pages that no test reads, or to only comments in product files.
 
-When `test.cardSpine` is not set, or is an empty list, a card chooses its test files as the sections above say. The
-card rules and the review then ask for a test of each changed behavior.
+When `test.cardSpine` is not set, or is an empty list, a card chooses its test files as the sections above say.
 
 #### The recommended two-tier setup
 

@@ -202,14 +202,14 @@ t_doctorspine() {
   out=$(cd "$S" && bash "$X" doctor 2>&1) && fail "doctor passed with a Spine file git does not track: $out"
   [ "$(grep '^missing: ' <<<"$out")" = "missing: u.test.sh in git, which test.cardSpine in .conveyor/project.json names (each card whose Test step runs stops at a Spine file git does not track); fix: commit u.test.sh, or take it out of test.cardSpine" ] \
     || fail "doctor did not name the Spine file git does not track, alone: $out"
-  grep -qx "warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off; fix: .*" <<<"$out" \
+  grep -qx "warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the card rules do not name it; fix: .*" <<<"$out" \
     || fail "doctor did not say the Spine is set with the Test step skipped: $out"
   # Bug it catches: with the rule Skip the Test step on, doctor said the Test step runs the Spine just after its
   # warning that no card runs it. The advice for a Spine over 120 s is t_cardspineshow's, with the rule off.
   ! grep -q "The Spine takes" <<<"$out" || fail "doctor said each card's Test step runs the Spine while the Test step is skipped: $out"
 }
-# Issue 3010. Bugs caught: doctor said nothing of a Spine set with pipelineFiles empty, whose cards are not told they
-# need fewer tests (spinetext()); or it said one of the two Spine warnings for a project in order (the Spine set, the
+# Issue 3010. Bugs caught: doctor said nothing of a Spine set with pipelineFiles empty, whose cards are not told
+# of the Spine (spinetext()); or it said one of the two Spine warnings for a project in order (the Spine set, the
 # rule Skip the Test step off, a core path in pipelineFiles). Runs spinedoctor() in one Zygote fx_in shell on setup '[]',
 # reloading pack state (names) when the pack changes.
 t_doctorspinecore() {
@@ -227,11 +227,11 @@ t_doctorspinecore() {
   '
   [ "$RC" = 0 ] || fail "spinedoctor failed (exit $RC): $(cat "$T/$CASE/run.out" "$T/$CASE/s1" "$T/$CASE/s2" "$T/$CASE/s3" 2>/dev/null)"
   out=$(cat "$T/$CASE/s1")
-  grep -qx "warning: The Spine is set, but pipelineFiles names no core path: the rules for fewer tests are off; fix: .*" <<<"$out" \
+  grep -qx "warning: The Spine is set, but pipelineFiles names no core path: the card rules do not name the Spine; fix: .*" <<<"$out" \
     || fail "doctor did not say the Spine is set with pipelineFiles empty: $out"
   ! grep -q 'Skip the Test step is on' <<<"$out" || fail "doctor said the Test step is skipped with the rule off: $out"
   out=$(cat "$T/$CASE/s2")
-  ! grep -q 'the rules for fewer tests are off' <<<"$out" || fail "doctor warned of a Spine in order: $out"
+  ! grep -q 'the card rules do not name' <<<"$out" || fail "doctor warned of a Spine in order: $out"
   # Issue 3012. Bug caught: doctor said nothing when no area rule file has the line `Core: yes` (the words "core state"
   # are no mark), so a user did not know that only pipelineFiles are core; or it said the line once for each area.
   [ "$(grep -cxF 'note: No area rule file is marked core (Core: yes): only pipelineFiles are core paths' <<<"$out")" = 1 ] \

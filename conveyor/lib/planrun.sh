@@ -72,13 +72,15 @@ PLANFORM=$HERE/lib/plan-issue-form.md # the rules of form of a plan and its issu
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
 plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
-# The message of a draft turn: PLANDRAFT, a blank line, then the text of PLANFORM. Exit 2 when that file is missing or
-# holds no text, as a draft without its rules fails the filing's checks.
+# The message of a draft turn: PLANDRAFT, the text of PLANFORM, then the rule on the tests a change needs (testneed(),
+# lib/paths.sh), a blank line between. Exit 2 when PLANFORM is missing or holds no text, as a draft without its rules
+# fails the filing's checks, or when the core card rules lack that rule.
 plandraftmsg() {
-  local f
+  local f t
+  t=$(testneed) || return 2
   f=$(cat -- "$PLANFORM" 2>/dev/null) && [ -n "${f//[[:space:]]/}" ] \
     || { plandie "the rules of form of a plan's issues, $PLANFORM, are missing or empty: install the plugin again (/plugin install conveyor-belt@conveyor-belt); no draft started"; return; }
-  printf '%s\n\n%s' "$PLANDRAFT" "$f"
+  printf '%s\n\n%s\n\n%s' "$PLANDRAFT" "$f" "$t"
 }
 # <a draft's message, plandraftmsg()>: its one line that no other turn is given, the one with the words PLANDRAFTKEY.
 # plango() keeps it with the message, so plantalk() can leave it out of later turns even after the form changes. Exit 2

@@ -76,7 +76,7 @@ cardattachments() { # <worktree> <issue> <bundle>
 }
 MOCKUPFRAMESMAX=200000
 # The sentence of the frames line that gives the marks of the frames (issue 2917) their meaning.
-MOCKUPMARKS="The marks in braces are the look: give each run of the view the same emphasis as its mark's line under ## Styles (color role, bold, filled, underlined), with the view's own style names, and add a test that reads the view's styles for each marked run. A mark whose rule only highlights what is new in the mockup is no style of the view: name it and leave it out."
+MOCKUPMARKS="The marks in braces are the look: give each run of the view the same emphasis as its mark's line under ## Styles (color role, bold, filled, underlined), with the view's own style names. Add a test that reads those styles only where the card rule \`Tests a change needs\` asks for a check. A mark whose rule only highlights what is new in the mockup is no style of the view: name it and leave it out."
 # The text of each <pre> element of an HTML file (tags removed, entities decoded, the newline after <pre> and the
 # newlines at its end left out), each led by `## <the text of the nearest heading before it>` and `width <the
 # longest line's characters>` (of the text with no marks), a blank line between two; nothing for a file with no <pre>,

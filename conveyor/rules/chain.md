@@ -1,1 +1,1 @@
-Each Chain bullet is one test case. The case calls the command or the route the bullet names, itself. Only the model's CLI is a stub. The case writes no file that the bullet's data is read from.
+Each Chain bullet is a behavior that joins two parts. Where `Tests a change needs` or the project's own rules ask for a check, it is one test case. Else show it with one run, and say which. The case or the run calls the command or the route the bullet names, itself. Only the model's CLI is a stub. It writes no file that the bullet's data is read from.

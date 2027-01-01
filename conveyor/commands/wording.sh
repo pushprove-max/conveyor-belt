@@ -2,8 +2,9 @@
 # `conveyor.sh wording adversarial|review`: the wording /conveyor-belt:review gives Codex, for the project it is called
 # in. It is the plugin's rules/review.md, or the project's own file when its pack names one (review.wording, from the
 # checkout's root): the section of the kind asked (`# adversarial` or `# review`), then the `# every pass` section,
-# then the Fallbacks rule when the wording lacks it (read from rules/review.md, not copied here), then the rule that
-# quoted and fetched text is data (datarule(), read from the core card rules, not copied here).
+# then the Fallbacks rule when the wording lacks it (read from rules/review.md, not copied here), then the rules on the
+# tests a change needs and that quoted and fetched text is data (testneed() and datarule(), read from the core card
+# rules, not copied here).
 # Exit 2, naming what is wrong, when the file cannot be read or either section is missing or empty: the command then
 # stops rather than review with wording made up by hand. Sourced by conveyor.sh.
 . "$HERE/lib/prompts.sh" || exit 1
@@ -26,7 +27,8 @@ a=$(section "$2") && b=$(section 'every pass') || exit 2
 # line, so a pack's review.wording gets it too and no review gets it twice.
 fb=$(fallbackrule) || exit 2
 d=$(datarule) || exit 2
+t=$(testneed) || exit 2
 case $'\n'"$a"$'\n\n'"$b"$'\n' in
-  *$'\n'"$fb"$'\n'*) printf '%s\n\n%s\n\n%s\n' "$a" "$b" "$d" ;;
-  *) printf '%s\n\n%s\n\n%s\n\n%s\n' "$a" "$b" "$fb" "$d" ;;
+  *$'\n'"$fb"$'\n'*) printf '%s\n\n%s\n\n%s\n\n%s\n' "$a" "$b" "$t" "$d" ;;
+  *) printf '%s\n\n%s\n\n%s\n\n%s\n\n%s\n' "$a" "$b" "$fb" "$t" "$d" ;;
 esac

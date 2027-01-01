@@ -102,8 +102,8 @@ fufile() { # <card> <issue json> <review file> <group> <from> <index>...
   local sec='' w=findings them=them dw='' d
   for k; do
     i=$((i + 1)); sec+=$'\n\n'"### F$i"$'\n'"${fx[k]}"; [ "${fl[k]}" -ge "$lv" ] || lv=${fl[k]}; bug+=${fb[k]}; msk+=${fm[k]}; wy+=${fw[k]}
-    # Its Done-when item (gh_write files no issue without one): a bug's asks for a test, a cleanup one's (no type label) for none.
-    d="The finding's proof input no longer shows the problem, and a test runs that input."; [ -n "${fb[k]}" ] || d='The finding no longer holds, and the code does what it did before.'
+    # Its Done-when item (gh_write files no issue without one): a bug's, or a cleanup one's (no type label). Neither asks for a test: the card rules say which checks the fix needs.
+    d="The finding's proof input no longer shows the problem."; [ -n "${fb[k]}" ] || d='The finding no longer holds, and the code does what it did before.'
     dw+=$'\n- '"$([ $# = 1 ] || echo "F$i: ")$d"
     [ -z "${fr[k]}" ] || { fre=$((fre + 1)); frf+="${frf:+; }F$i: ${ff[k]:0:200}"; } # each freed finding, as its ### F<i> of the body
   done

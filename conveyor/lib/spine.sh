@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# What test.cardSpine (docs/configuration.md, The Card Spine) changes in the tests a card owes (#2998); lib/prompts.sh
-# sources this file. One text says it, so the builder and the reviewer read the same rule: cardrules() adds it after the
+# What a card with test.cardSpine (docs/configuration.md, The Card Spine) is told of the Spine and the core paths
+# (#2998); which tests a change needs is the card rules' own rule, with or without a Spine (testneed(), lib/paths.sh).
+# lib/prompts.sh sources this file. One text says it, so the builder and the reviewer read the same: cardrules() adds it after the
 # card rules, and names() puts it (SPINE) at the end of the review prompt's tests-and-words bullet. The build brief's
 # `# What the review will check` copies that bullet (reviewrule(), lib/willcheck.sh) with SPINEBRIEF in its place: the
 # whole text there would take the room of the review's findings (WILLCHECK_MAX), and the brief's card rules hold it.
@@ -17,9 +18,12 @@ SPINE=''
 # True when the rule Skip the Test step is on in the record the card started on (CARDCTL, which its sessions read), else
 # in the live one; a record that cannot be read is off. testskip() (lib/testrun.sh) reads the rule through it.
 testskipon() { [ "$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = true ]; }
+# True when <control record> has the rule Test step at solo and a cap of 1, so a card alone on the belt has no Test step:
+# testsoloskip() (lib/testrun.sh) reads the live record, cardrulesout() (lib/buildprompt.sh) the one the card started on.
+testsolo() { [ "$(jq -r '.rules.teststep' <<<"$1" 2>/dev/null)" = solo ] && [ "$(capnow "$1")" = 1 ]; } # <control record>
 # What the build brief's copy of the review's tests-and-words bullet says in place of SPINE (reviewrule()).
 # shellcheck disable=SC2034 # read in lib/willcheck.sh
-SPINEBRIEF='With `test.cardSpine` set, the Card Spine text at the end of the card rules takes the place of each test rule in this one.'
+SPINEBRIEF='The Card Spine text (`test.cardSpine`) at the end of the card rules lists the core paths.'
 # The pack's areas as `<glob><tab><rule file>` lines, in the pack's order; nothing with no areas. Fails when the pack
 # cannot be read.
 spineareas() {
@@ -78,18 +82,17 @@ spinetext() {
   g=${g//$'\n'/, } c=${SPINETEXT//'<core>'/"$c"}
   printf '%s' "${c//'<areas>'/"${g:-none}"}"
 }
-# The bug-card check it names is bugproof() (lib/bugproof.sh). The changes with no code a caller can run (test files
-# alone, test files and pages that no test reads, comments alone in product files) free a change of both the
-# real-caller check and the failing case, as the project's guide says, not only those bugproof() skips: its
+# The changes with no code a caller can run (test files alone, test files and pages that no test reads, comments alone
+# in product files) need no check, as the project's guide says, not only those bugproof() (lib/bugproof.sh) skips: its
 # commentsonly() finds JavaScript comments alone, so a shell comment cleanup lost the exception when the text tied it
 # to that check.
-SPINETEXT='In this project `test.cardSpine` in `.conveyor/project.json` is set: its Card Spine tests guard the core, and these lines take the place of each rule that asks a changed behavior for a test. A card can change the contents of a file listed in `test.cardSpine` but cannot rename, move or delete it because the Test step reads the list from main. A card that is not a bug and changes no core path needs no new test, and a missing test on it is not a finding. A core path is a file that `pipelineFiles` lists, or a file under one (<core>), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file with a line that is exactly `Core: yes` in its first 10 lines (<areas>), whether or not the issue names the path. A change to a core path needs an executable check that runs the changed code through its real caller, and one with none is a finding. A bug card needs one focused regression case, new or existing, in the file that owns the behavior, that fails on main'"'"'s code for the reason the issue names and passes with the fix; a bug card with none is a finding, a heals batch card too. A change with no code a caller can run (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files), needs neither an executable check nor a failing case. Only the follow-up of a finding marked `[cleanup]` needs no test that must fail.'
+SPINETEXT='In this project `test.cardSpine` in `.conveyor/project.json` is set: its Card Spine tests guard the core. A card can change the contents of a file listed in `test.cardSpine` but cannot rename, move or delete it because the Test step reads the list from main. A core path, in the rule `Tests a change needs`, is a file that `pipelineFiles` lists, or a file under one (<core>), or a path that a glob of `areas` in `.conveyor/project.json` maps to an area rule file with a line that is exactly `Core: yes` in its first 10 lines (<areas>), whether or not the issue names the path. A change with no code a caller can run (a change to test files alone, to test files and pages that no test reads, or to comments alone in product files) needs no check, and the follow-up of a finding marked `[cleanup]` needs none.'
 
 # The state line of a Spine that no card runs, the line of a Spine with an empty pipelineFiles (spinetext() gives no
 # Spine text in either state), and the advice for a slow Spine (<n>: its total in seconds), as
 # `conveyor.sh tests spine` (spineshow()) and doctor (spinedoctor()) print them.
-SPINESKIPPED='The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off'
-SPINENOCORE='The Spine is set, but pipelineFiles names no core path: the rules for fewer tests are off'
+SPINESKIPPED='The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the card rules do not name it'
+SPINENOCORE='The Spine is set, but pipelineFiles names no core path: the card rules do not name the Spine'
 SPINESLOW="The Spine takes <n> s: each card's Test step runs it"
 # `conveyor.sh tests spine` (commands/tests.sh): each file of <spine json> (test.cardSpine, empty or null for none)
 # with its median run time in the record of suite runs ($SUITERUNS, lib/suiterecord.sh), the total, the state line
@@ -129,7 +132,7 @@ spinerunsjq() {
 # doctor's lines for a project with a Spine (test.cardSpine not unset or []), none for one with none: a `missing:` line
 # for each file of the list that git does not track in main's checkout, as a card's Test step stops at it when the step
 # runs (spinelist(), lib/cardlist.sh; with the rule on, or teststep solo alone, cardtest() runs no Spine); a `warning:` line when the rule Skip the Test step is on, as no card runs the Spine
-# then; a `warning:` line when pipelineFiles is unset or [], as the rules for fewer tests are then off (spinetext());
+# then; a `warning:` line when pipelineFiles is unset or [], as the card rules then do not name the Spine (spinetext());
 # a `note:` line of SPINESLOW when its total is over 120 s and the rule is off; one `note:` line when the pack's
 # areas map a glob and no area rule file is marked core (spinemarks()); and the Release-Tier line when the last whole-suite run is old or
 # missing (releasedoctor()). Fails when it prints a `missing:` line.

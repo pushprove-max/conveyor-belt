@@ -597,7 +597,7 @@ testskip() { # <card>
 }
 testsoloskip() { # <card>
   local c
-  [ -n "${1:-}" ] && c=$(ctl 2>/dev/null) && [ "$(jq -r '.rules.teststep' <<<"$c" 2>/dev/null)" = solo ] && [ "$(capnow "$c")" = 1 ] || return 1
+  [ -n "${1:-}" ] && c=$(ctl 2>/dev/null) && testsolo "$c" || return 1
   [ "$(jq -r '.rules.teststeponly' <<<"${CARDCTL:-$c}" 2>/dev/null)" = false ] || return 1
   ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1 || return 1
   soloalone "$1"

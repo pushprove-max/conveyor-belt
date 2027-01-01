@@ -45,7 +45,7 @@ Example: the plan has the item `- Export the plans as CSV.` and no issue builds 
 - It has one bullet for each label in its mockup lines: `- "<label>": <what it sends or changes, and what the user then sees>`. The label is the visible text of the control, word for word.
 - A label that only shows something, such as a heading, gets `- "<label>": no action`.
 - A mockup label with no bullet fails: it "is the label of no "## Controls" bullet".
-- For each bullet that is not `no action`, a top-level `## Done when` bullet holds the same `"<label>"`, case and all, and one of the words clicks, presses, types, selects or submits. It also says the result the test checks. Else the check says that "no "## Done when" bullet operates it".
+- For each bullet that is not `no action`, a top-level `## Done when` bullet holds the same `"<label>"`, case and all, and one of the words clicks, presses, types, selects or submits. It also says what the user then sees. Else the check says that "no "## Done when" bullet operates it".
 
 ## Data
 
@@ -59,7 +59,7 @@ Example: the plan has the item `- Export the plans as CSV.` and no issue builds 
 ## Chain
 
 - When a `## Data` bullet of an issue says `written by part <k>`, the last issue of the array has one `## Chain` section.
-- It has one bullet for each such data name: `- <data name>: <the engine command or the server route the test calls> -> <what the reader then holds or shows>`.
+- It has one bullet for each such data name: `- <data name>: <the engine command or the server route to call> -> <what the reader then holds or shows>`.
 
 ## Example of a part that builds the mockup
 
@@ -76,7 +76,7 @@ Mockup lines: M1-6
 - the plan batch (M3-M4): written by part 2; read again: page load only
 
 ## Done when
-- A test clicks "Start" and sees the first step.
+- The user clicks "Start" and sees the first step.
 
 ## Chain
 - the plan batch: conveyor.sh plan draft <plan id> -> the page shows the issues of the batch.

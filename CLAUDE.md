@@ -69,11 +69,12 @@ These rules hold for each session that files an issue here: a lane, the Foreman 
   (`conveyor/conveyor.test.sh` with no case) in a session: a card's Test step runs the card's own test files and the
   Card Spine (`test.cardSpine` in `.conveyor/project.json`) unless the rule Skip the Test step is on, and a release
   runs every test.
-- Two tiers: a feature card that changes no core path adds no new test by default; a change to a core path (the
+- Two tiers: a feature card that changes no core path and no risk (a secret or sign-in, user data or files, money, a
+  command that runs without approval) adds no test; a change to a risk needs one check; a change to a core path (the
   pack's `pipelineFiles`, or a path `.conveyor/rules/records-state.md` covers) needs a check through its real caller,
   unless it has no code a caller can run (test files alone, test files and pages that no test reads, or comments
-  alone in product files); a bug fix outside the core adds one focused case to the Release-Tier file that owns the
-  behavior.
+  alone in product files); a bug fix outside the core adds one check to the Release-Tier file that owns the
+  behavior, in a present case when one covers it.
 - `node --test` needs `--max-old-space-size=4096`, or use `npm run test:files`.
 - A new engine case goes in its area's file under `conveyor/tests/` (600 lines at most per file), never in
   `conveyor/conveyor.test.sh`.

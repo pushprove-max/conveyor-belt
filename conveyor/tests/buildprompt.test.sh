@@ -118,8 +118,15 @@ t_buildpromptswitch() {
     [ -z "$(fixresume "$FXWT" m "" claude "$(cltools "$FXWT")")" ]'
   [ "$RC" = 0 ] || fail "Claude rules (8 hash, 6 ping, 7 warm resume, 12 switch, 13 new rules, 1 stale resume), exit $RC: $(cat "$T/$CASE/run.out")"
 }
-# The lines of card-core.md, not empty, that card-lean.md does not have, in $T/$CASE/coreonly.
-bpcoreonly() { grep -vxF -f "$SRC/rules/card-lean.md" "$SRC/rules/card-core.md" | grep -v '^[[:space:]]*$' > "$T/$CASE/coreonly"; [ -s "$T/$CASE/coreonly" ] || fail "card-core.md has no line card-lean.md lacks"; }
+# The rules a lean build gets: card-lean.md with the core's rule on tests in its <testneed> place, then the test pack's own
+# rules (lib/test-card-rules.md), whole.
+bpleanrules() {
+  local r need
+  r=$(<"$SRC/rules/card-lean.md") && need=$(grep '^- Tests a change needs: ' "$SRC/rules/card-core.md") && [[ $r == *'- <testneed>'* ]] || fail "no rule on tests in the lean or core rules"
+  printf '%s\n\n%s\n\n%s' "${r/'- <testneed>'/"$need"}" "The project's own rules, which win over \`Tests a change needs\`:" "$(<"$SRC/lib/test-card-rules.md")"
+}
+# The lines of card-core.md, not empty, that a lean build's rules do not have, in $T/$CASE/coreonly.
+bpcoreonly() { grep -vxF -f <(bpleanrules) "$SRC/rules/card-core.md" | grep -v '^[[:space:]]*$' > "$T/$CASE/coreonly"; [ -s "$T/$CASE/coreonly" ] || fail "card-core.md has no line card-lean.md lacks"; }
 # The <name> session started lean: its arguments give the tools LEANTOOLS, the text of lean-system.md as its system
 # prompt and no MCP config, and its prompt holds the short rules (with <TESTSTEP or no>) and no line of the core rules that
 # card-lean.md does not have.
@@ -145,7 +152,7 @@ bplean() { # <name> [teststep]
       && ! grep -qxF -f "$T/$CASE/leanruns" "$T/$CASE/$1.brief" \
       && grep -qxF -- "$(head -n 1 "$SRC/rules/card-lean.md")" "$T/$CASE/$1.brief" || fail "the $1 prompt did not swap the lean own-test rule for TESTSTEP: $(cat "$T/$CASE/$1.brief")"
   else
-    [[ "$(cat "$T/$CASE/$1.brief")" == $'# Rules\n\n'"$(cat "$SRC/rules/card-lean.md")"$'\n\nConveyor card c7. '* ]] || fail "the $1 prompt does not start with the text of card-lean.md: $(head -c 600 "$T/$CASE/$1.brief")"
+    [[ "$(cat "$T/$CASE/$1.brief")" == $'# Rules\n\n'"$(bpleanrules)"$'\n\nConveyor card c7. '* ]] || fail "the $1 prompt does not start with the lean rules: $(head -c 600 "$T/$CASE/$1.brief")"
   fi
 }
 
@@ -160,7 +167,7 @@ bpcli() {
   else
     prompt=$(cat "$T/$CASE/$1.brief")
   fi
-  [[ $prompt == *$'# Rules\n\n'"$(cat "$SRC/rules/card-lean.md")"$'\n\nConveyor card c7. the header'*'the brief'* ]] \
+  [[ $prompt == *$'# Rules\n\n'"$(bpleanrules)"$'\n\nConveyor card c7. the header'*'the brief'* ]] \
     || fail "$1 did not get the lean rules and brief"
   [ -s "$T/$CASE/$1.args" ] && ! grep -Eq -- '--(tools|system-prompt|append-system-prompt)([ =]|$)' "$T/$CASE/$1.args" || fail "$1 arguments: $(cat "$T/$CASE/$1.args")"
 }
@@ -408,8 +415,9 @@ t_rulefilesreject() {
   done
 }
 
-# Bug it catches (#3665): ruleFiles were dropped, duplicated, leaked into lean builds, missing from reviews, not fallen
-# back when static rules exceed SYSRULES_MAX or drift from cardrules(), or failed to invalidate warm Claude hashes.
+# Bug it catches (#3665): ruleFiles were dropped, duplicated, missing from reviews, not fallen back when static rules
+# exceed SYSRULES_MAX or drift from cardrules(), or failed to invalidate warm Claude hashes. Bug (#4813): a lean build
+# lost a project rule that asks for more tests in words that no list of keywords has, or that the core rules have too.
 t_rulefilesprompt() {
   bpsetup
   mkdir -p "$R/docs"
@@ -454,13 +462,21 @@ t_rulefilesprompt() {
     buildargs claude "$FXWT" "$p" || exit 17
     [ -z "$SYSRULES" ] && [[ ${BUILDARGS[1]} == *"SSOT_ALPHA v2"* ]] || exit 18
     jq -e ".sysRulesHash == null" <<<"$(cltools "$FXWT")" >/dev/null || exit 19
-    # 3. Lean exclusion: lean builder omits ruleFiles and --append-system-prompt, while review card prompt keeps them.
+    # 3. Lean: the builder gets ruleFiles in its message, with no --append-system-prompt.
     CARDCTL=$(ctl | jq -c ".buildPrompt = \"lean\"")
     SYSRULES_MAX=65536 SYSRULES="" BUILDLEAN="" LEANSYS="" BUILDARGS=()
     buildargs claude "$FXWT" "$p" || exit 20
     [ "$BUILDLEAN" = 1 ] && [ -z "$SYSRULES" ] && [ -n "$LEANSYS" ] || exit 21
-    [[ ${BUILDARGS[1]} != *"SSOT_ALPHA"* && ${BUILDARGS[1]} == *"private brief"* ]] || exit 22
-    [[ $p == *"SSOT_ALPHA v2"* ]] || exit 23'
+    [[ ${BUILDARGS[1]} == *"win over \`Tests a change needs\`:"*"SSOT_ALPHA v2"*"SSOT_BETA rule"*"private brief"* ]] || exit 22
+    [[ $p == *"SSOT_ALPHA v2"* ]] || exit 23
+    # An area rule file whose rules name no test, one of them a line that the core rules have too.
+    same=$(grep -m 1 "^- Validate untrusted input" "$RULES") || exit 24
+    printf "%s\n- Each new column has its fixture.\n" "$same" > "$MAIN/docs/area.md"
+    want=$(printf "SSOT_BETA rule\n\n%s" "$(<"$MAIN/docs/area.md")")
+    jq ".areas = {\"area.txt\": \"docs/area.md\"}" "$PACK" > "$PACK.new" && mv "$PACK.new" "$PACK" || exit 25
+    rules=$(cardrules "{\"number\":7,\"title\":\"area.txt\",\"body\":\"change\"}") || exit 26
+    lean=$(leanprompt "$(cardprompt c7 "$hdr" "$rules" "private brief")" c7) || exit 27
+    [[ $lean == *"$want"$'"'"'\n\nConveyor card c7. '"'"'* ]] || exit 28'
   [ "$RC" = 0 ] || fail "ruleFiles prompt/fallback/lean/hash check failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 

@@ -272,7 +272,7 @@ SKIP: <pairId> | <one-line reason>
 
 For each real mismatch give both evidence spans with exact pinned lines at the listed producer and consumer locations and their symbols.
 Use separate, non-overlapping spans. Name no person, email address, link, handle or home path.
-In each proposed fix card's ## Done when section, require a focused cross-boundary test covering both sides of the contract.
+In each proposed fix card's ## Done when section, say what both sides of the contract do after the fix.
 
 FINDING: <pairId>
 KIND: <HTTP/WS route | JSON payload | CLI flag | Env/config>
@@ -293,7 +293,7 @@ END FINDING
 
 CARD: <one-line title>
 FOR: <pairId>
-<issue body with ## Cause, ## Design and ## Done when with at least one bullet including a focused cross-boundary test>
+<issue body with ## Cause, ## Design and ## Done when with at least one bullet that names both sides of the contract>
 END CARD"
       ;;
     deadcode-audit)

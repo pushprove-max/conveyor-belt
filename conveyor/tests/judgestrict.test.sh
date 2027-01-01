@@ -333,7 +333,7 @@ t_reusecold() {
 }
 
 # Bug it catches (#3662): conveyor/rules/review.md (# every pass) omitted the P1/P2 reuse rule or sibling-reuse check
-# (with its missing-test qualification), so `conveyor.sh wording` generated interactive review wording without SSOT
+# (with its qualification, a gap the review can show), so `conveyor.sh wording` generated interactive review wording without SSOT
 # enforcement; or ignored a pack's review.wording override.
 t_wordingreuse() {
   local mode out
@@ -342,7 +342,7 @@ t_wordingreuse() {
     out=$(loop wording "$mode" 2>&1) || fail "wording $mode failed: $out"
     grep -qF 'Reuse: search the repo for existing equivalents before approving new helpers.' <<<"$out" \
       && grep -qF 'is a P1 harm finding (a style-only copy is a P2 harm finding) that names the canonical file and line and proves it serves the same contract (a thin wrapper that delegates to the canonical implementation is valid).' <<<"$out" \
-      && grep -qF 'Sibling reuse: a sibling place that does the same job and does not use the new helper or rule the change adds, with no test that shows the gap, is a finding.' <<<"$out" \
+      && grep -qF 'Sibling reuse: a sibling place that does the same job and does not use the new helper or rule the change adds, when you can show the gap, is a finding.' <<<"$out" \
       || fail "wording $mode lacks the P1/P2 reuse rule or sibling-reuse check: $out"
   done
   printf '# review\nCustom review pass.\n\n# every pass\nCustom every pass.\n' > "$R/custom-review.md"

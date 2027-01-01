@@ -351,8 +351,8 @@
     (docs ? ['Each entry is done when the docs match what the code does. The card changes no code.',
       'The card checks each entry against main first. Its reply names an entry that is already fixed or no longer true.']
       : ['Each entry is done when its Proof no longer holds. The card checks each entry against main first. Its reply names an entry that is already fixed or no longer true.',
-        'A self-heals entry gets a test that fails without the fix.',
-        'For an already guarded entry, the card checks that its guard still stops the outcome. If the guard no longer does, the card fixes it as harm, with a test.'])
+        'The fix of a self-heals entry adds one check, in a test that is already there when one covers the behavior.',
+        'For an already guarded entry, the card checks that its guard still stops the outcome. If the guard no longer does, the card fixes it as harm, with one check.'])
       .forEach((s) => hl.append(h('li', null, s)));
     how.append(h('p', 'sh-label', 'How this card is reviewed'), hl);
     card.append(h('h4', 'sh-detail-title', 'The card'), lt, lp, dl, h('p', 'sh-label', 'Files it touches'), fl, how,

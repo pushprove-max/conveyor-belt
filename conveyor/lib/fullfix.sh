@@ -112,7 +112,7 @@ fullfix() { # <commit> <file>
     a=$(jq -r .area <<<"$b"); r=''
     body=$(jq -r --arg s "${sha:0:12}" '"The full test suite (the pack'\''s test.full) failed at \($s), and each case below fails alone too: the failure is in the code.\n\n"
       + ([.cases[] | "Case: \(.case)\nFailure: \(.line)\nRuns alone at \($s): \(.runs | join(", "))\nCause: \(.cause)"] | join("\n\n"))
-      + "\n\n## Done when\n" + ([.cases[] | "- \(.case) passes on main, and a test covers its cause."] | join("\n"))' <<<"$b")
+      + "\n\n## Done when\n" + ([.cases[] | "- \(.case) passes on main, and the cause of its failure is fixed."] | join("\n"))' <<<"$b")
     open=${active[$a]:-}
     hold=${unknown[$a]:-}
     if [ -n "$open" ]; then

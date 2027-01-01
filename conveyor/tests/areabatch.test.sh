@@ -446,7 +446,7 @@ t_flakybundle() {
   [ "$(wc -l < "$STUB/filed")" = 1 ] || fail "the second flaky case of the area other got an issue of its own: $(cat "$STUB/filed")"
   grep -qF "9 --body The test case \`$c\` of the area other" "$STUB/comments" 2>/dev/null && grep -qxF -- "- $e s1" "$STUB/comments" && grep -qE -- '^- [0-9TZ:-]+ s3: failed, then passed$' "$STUB/comments" \
     || fail "#9 got no comment with the case and its entries: $(cat "$STUB/comments" 2>&1)"
-  [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n## Done when\n- The case fails no more.\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.\n\n## Notes\nSee the logs.' ] \
+  [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n## Done when\n- The case fails no more.\n- `b.test.sh: two` fails no more for the cause found.\n\n## Notes\nSee the logs.' ] \
     || fail "#9's body did not get the case's Done-when line: $(jq -r .body "$STUB/filed")"
   [ "$(jq -c --arg c "$c" '[.filed[] | select(.case == $c)]' "$ST/flaky.json")" = '[{"case":"b.test.sh: two","issue":9,"area":"other"}]' ] \
     || fail "the record does not keep the case on #9 with its area: $(cat "$ST/flaky.json")"
@@ -497,7 +497,7 @@ t_flakybundleedit() {
   rm -f "$STUB/edit-cmd"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'flaky s4 "$(jq -cn --arg c "'"$c"'" "[{case: \$c}]")"'
-  [ "$RC" = 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n## Done when\n- The case fails no more.\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.' ] \
+  [ "$RC" = 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n## Done when\n- The case fails no more.\n- `b.test.sh: two` fails no more for the cause found.' ] \
     && [ "$(grep -c "^9 --body The test case \`$c\`" "$STUB/comments")" = 1 ] \
     && [ "$(jq -c --arg c "$c" '[.filed[] | select(.case == $c)]' "$ST/flaky.json")" = '[{"case":"b.test.sh: two","issue":9,"area":"other"}]' ] \
     || fail "the next entry did not add the case to #9 with its line, one comment and its item (rc $RC; comments: $(cat "$STUB/comments" 2>&1)): $(jq -r .body "$STUB/filed"; cat "$ST/flaky.json")"
@@ -542,11 +542,11 @@ t_flakybundlehash() {
   e=$(utcat "$((EPOCHSECONDS - 60))")
   jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
     filed: [{case: "a.test.sh: one", issue: 9, area: "other"}]}' > "$ST/flaky.json" && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
-    && jq -cn '{number: 9, title: "Flaky test: a.test.sh: one fails at random", body: "Fix it.\n\n# Done when\n- The case fails no more.\n~~~\n## Example\n~~~\n\n## Notes\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.", labels: []}' > "$STUB/filed" \
+    && jq -cn '{number: 9, title: "Flaky test: a.test.sh: one fails at random", body: "Fix it.\n\n# Done when\n- The case fails no more.\n~~~\n## Example\n~~~\n\n## Notes\n- `b.test.sh: two` fails no more for the cause found.", labels: []}' > "$STUB/filed" \
     || fail "the fixture could not be written"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'flaky s3 "$(jq -cn --arg c "'"$c"'" "[{case: \$c}]")"'
-  [ "$RC" = 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n# Done when\n- The case fails no more.\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.\n~~~\n## Example\n~~~\n\n## Notes\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.' ] \
+  [ "$RC" = 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n# Done when\n- The case fails no more.\n- `b.test.sh: two` fails no more for the cause found.\n~~~\n## Example\n~~~\n\n## Notes\n- `b.test.sh: two` fails no more for the cause found.' ] \
     || fail "#9's \"# Done when\" section did not get the case's line (rc $RC): $(jq -r .body "$STUB/filed"; cat "$T/$CASE/run.out")"
 }
 

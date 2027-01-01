@@ -233,7 +233,7 @@ repeatcount() { # <record file> <card> <reason>
     + (if $old != "" then "#\($old) was closed on \($at[0:10]), and this reason came back on \($cs | length) cards since.\n\n" else "" end)
     + "The cards:\n"
     + ([$cs[] | "- \(.card) (issue #\(.issue)), blocked at \(.time), " + ($usd[.card] | if type == "number" then "$\((. * 100 | round) / 100)" else "cost not known" end)] | join("\n"))
-    + "\n\nThe reason of the newest card:\n\n> \($cs[-1].reason)\n\nFix the cause in the engine or add a check that stops it, then close this issue.\n\n## Done when\n- The cause of this reason is fixed, or a check stops it, and a case forces that cause."') || return 1
+    + "\n\nThe reason of the newest card:\n\n> \($cs[-1].reason)\n\nFix the cause in the engine or add a check that stops it, then close this issue.\n\n## Done when\n- The cause of this reason is fixed, or a check stops it."') || return 1
   # The labels of a flaky issue (flakylabels(), lib/flaky.sh): the pack's type and last priority, then <areaPrefix>engine.
   labels=()
   [ -z "${TYPE:-}" ] || labels+=(--label "$TYPE")

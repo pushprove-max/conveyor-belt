@@ -162,7 +162,7 @@ def note_issue(line):
     ver = version if isinstance(version, str) and version else 'not known'
     body = (f'{text}\n\n{noted}Plugin version: {ver}\nEngine commit: {commit or "not known"}\n'
             f'System: {platform.system()} {platform.release()} {platform.machine()}\n')
-    return title, body + '\n## Done when\n- The problem this note names does not occur, and a test shows it.\n'
+    return title, body + '\n## Done when\n- The problem this note names does not occur.\n'
 
 
 def plugin_repo():

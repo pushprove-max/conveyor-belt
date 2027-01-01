@@ -2,7 +2,7 @@
 - Only packages new to the project need owner approval, even over SSH or with `pip` outside a venv. Manifest packages, global tools and their updates, checkout paths and `pip` updates need none.
 - Before writing, find and use the project's existing helper, parser, formatter, style, or fact; read each fact from its one source.
 - No fallback that hides a failure: when a source or call fails, show what failed and why. Add a substitute only when the issue asks for it, and show that it is one.
-- Each changed behavior needs a test that fails without the fix.
+- <testneed>
 - Run the brief's `# Lint` if given. Fix findings on changed lines.
 - For unclear or conflicting requests, follow Done-when and explain on one line `Assumed: <the reading>: <why>`.
 - If main meets all requirements, change nothing. End with `ALREADY-DONE: <where fixed: file, what>`.
@@ -12,4 +12,4 @@
 - With `## Done when` section or `Done when:` line, end build/fix/rebase replies with `## Done when`, one line per item in order: `D<n> met: <evidence>` or `D<n> not met: <why>`, any [likely]/[uncertain] tag after the colon; put `ALREADY-DONE`, `DONE-OUTSIDE` or `NEEDS-OWNER` just before it. Evidence: test file and case, file:line, or command and result. Name each TODO/[VERIFY] marker added, with its file.
 
 Your own test runs, in a build or fix session:
-- Run only the test your change adds or changes, one time.
+- Run only the test your change adds or changes, or the one run that shows it works, one time.

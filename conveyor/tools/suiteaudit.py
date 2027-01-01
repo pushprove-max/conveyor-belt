@@ -100,7 +100,7 @@ POOLCARDS = {
                 'worker for test.poolCommand (docs/configuration.md) that starts Vitest one time (createVitest of '
                 'vitest/node) and runs each path that it reads on its stdin, with the `== <file>`, `TESTRUN sec` and '
                 '`-- ok <file>` or `-- FAIL <file>` lines for each file.\n\n## Done when\n'
-                '- A test runs 3 Vitest files through the worker on its stdin, and the worker starts Vitest one time.\n'
+                '- The worker runs each of 3 Vitest files that it reads on its stdin, and starts Vitest one time.\n'
                 '- The worker writes the `== <file>`, `TESTRUN sec` and `-- ok <file>` or `-- FAIL <file>` lines of '
                 'each file, and a failing file does not stop the next one.')),
     'jest': ('Run the Jest files on test.poolCommand workers',
@@ -108,7 +108,7 @@ POOLCARDS = {
               'node:test files only. Write a worker for test.poolCommand (docs/configuration.md) that loads Jest one '
               'time and runs each path that it reads on its stdin with runCLI and the transform cache on, with the '
               '`== <file>`, `TESTRUN sec` and `-- ok <file>` or `-- FAIL <file>` lines for each file.\n\n## Done when\n'
-              '- A test runs 3 Jest files through the worker on its stdin, and the worker loads Jest one time.\n'
+              '- The worker runs each of 3 Jest files that it reads on its stdin, and loads Jest one time.\n'
               '- The worker writes the `== <file>`, `TESTRUN sec` and `-- ok <file>` or `-- FAIL <file>` lines of '
               'each file, and a failing file does not stop the next one.')),
     'go': ('Build each Go test package one time',

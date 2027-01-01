@@ -898,8 +898,9 @@ message names the body as `part <k>:` or `issue <k>:`. The line and
 the `## Done when` section must be in the body file: text in the title does not count. A `--body-file` word that is
 the value of the option before it (`--title --body-file`) is the title, not a body file option.
 
-Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`
-for each item. A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
+Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <the behavior a user or caller
+sees>` for each item. An item asks for a test only in core and risk ([Which tests a change
+needs](cards.md#which-tests-a-change-needs)). A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
 section with no bullet does not count. A body with two unfenced Done-when headings is refused. A fenced `# Done when`
 or `## Done when` heading at the start of a line is also refused as a second heading when it changes the items read
 from the section, for example before the section or before one of its bullets. One after the section's last bullet
@@ -971,10 +972,11 @@ again.
 
 When a `## Data` bullet of any part says `- <data name>: written by part <k>`, the last part of the command needs one
 `## Chain` section. It has one bullet for each such data name, in this form:
-`- <data name>: <the engine command or the server route the test calls> -> <what the reader then holds or shows>`.
-Each bullet is a test in the last part that joins the part that writes the data to the part that reads it. If a data
+`- <data name>: <the engine command or the server route to call> -> <what the reader then holds or shows>`.
+Each bullet names a behavior of the last part that joins the part that writes the data to the part that reads it. The
+card shows it with one run, or with a test where [the rule on tests](cards.md#which-tests-a-change-needs) asks for one. If a data
 name has no Chain bullet, `parts <parent> --new` and `planissues` file nothing (`conveyor.sh plan preflight` and
-`conveyor.sh plan file` too). The reason is "no test joins <data name> from part <k> to part <j>". Add the bullet to the
+`conveyor.sh plan file` too). The reason is "no Chain bullet joins <data name> from part <k> to part <j>". Add the bullet to the
 last part and run the command again. This check comes after the Data check of each body, so a filing that passes the
 Data check can still be refused here. When `plan file` goes on after a stop with at least one issue already filed, it
 does not make this check again. When no issue is filed yet, it runs this check again, and a refusal removes the filing

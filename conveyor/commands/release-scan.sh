@@ -66,10 +66,10 @@ rsfile() { # <pattern id>:<file>:<line>...
     done < <(jq -r '.[].file' <<<"$es")
     n=$(jq length <<<"$es")
     title="Diff scan: $n warning$([ "$n" = 1 ] || echo s) of ${base:-no tag}..${sha:0:12}"
-    body="Release-prep's diff scan of ${base:-no tag}..${sha:0:12} gave the warnings below, and the owner filed them for a fix. A warning stops no release. Check each one against main first: fix one that still holds, with a test that fails without the fix; name in the reply one that is a false hit or already fixed, and why."
+    body="Release-prep's diff scan of ${base:-no tag}..${sha:0:12} gave the warnings below, and the owner filed them for a fix. A warning stops no release. Check each one against main first: fix one that still holds; name in the reply one that is a false hit or already fixed, and why."
     body+=$'\n\n## Warnings\n'$(jq -r 'map("- \(.id) at \(.file):\(.line) (\(.kind)): \(.summary)") | join("\n")' <<<"$es")
     [ -z "$held" ] || body+=$'\nCost to every card: not assessed'
-    body+=$'\n\n## Done when\n- Each warning above that still holds is fixed, with a test that fails without the fix, and the diff scan no longer gives it.'
+    body+=$'\n\n## Done when\n- Each warning above that still holds is fixed, and the diff scan no longer gives it.'
     f=$(jq -r '[.[].file] as $fs | $fs | unique | map(. as $x | {f: $x, n: ($fs | map(select(. == $x)) | length), at: ($fs | index($x))}) | sort_by(-.n, .at) | .[0].f' <<<"$es")
     la=$(filearea "" "$f") || la=''
     prio=$(jq -r '.[-1] // empty' <<<"$PRIOS")
