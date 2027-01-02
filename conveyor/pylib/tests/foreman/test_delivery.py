@@ -19,6 +19,7 @@ from pylib.foreman import (
     common,
     common_claim,
     common_wake,
+    context,
     delivery,
     history,
     native,
@@ -117,6 +118,7 @@ class Delivery(Interactive):
         self.interactive_engine()
         self.assertTrue(common.pending_put("wake up\n"))
         Path(common.MARK).write_text("ses_one\n")
+        self.assertTrue(context.record_owner_rules("ses_one", context.owner_rules_text()))
         bridge = Path(common.FHERE).parents[1] / "hooks/opencode-hook.sh"
 
         # The bridge must preserve the waiter's exit status and stderr across exec.
