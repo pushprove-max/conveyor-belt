@@ -15,6 +15,9 @@ from leakaudit_scan import _scope_for_line
 DEV_NON_FILES = frozenset({'/dev/null', '/dev/stdout', '/dev/stderr', '/dev/stdin', '/dev/tty'})
 SH_KEYWORDS = jqargs.KEYWORDS | {'for'}
 BRANCH_CLOSE_KEYWORDS = frozenset({'fi', 'else', 'elif', 'esac', 'done'})
+SHIFT_OPEN_KEYWORDS = frozenset({'if', 'while', 'until', 'for'})
+SHIFT_CLOSE_KEYWORDS = frozenset({'fi', 'done'})
+SOURCE_CMDS = frozenset({'.', 'source'})
 PRIVATE_TEMP = object()
 AMBIGUOUS = object()
 MAX_ALIAS_DEPTH = 8
@@ -42,12 +45,40 @@ class _ShellReader(jqargs.Reader):
         super().__init__(text)
         self.line_offset = line_offset
         self.events = []  # list of (words, redirs)
+        self.event_cond = []  # True when preceded by &&, ||, or |
+        self._next_cond = False
 
     def line(self, i=None):
         return super().line(i) + self.line_offset
 
     def on_command(self, words, redirs):
         self.events.append((words, redirs))
+        self.event_cond.append(self._next_cond)
+        self._next_cond = False
+
+    def operator(self, c, cmd, close):
+        if c in '&|' and self.ch(1) != '>':
+            ret = super().operator(c, cmd, close)
+            self._next_cond = True
+            return ret
+        return super().operator(c, cmd, close)
+
+    def plain(self, n):
+        seg = super().plain(n)
+        if seg == ('arr', '') and n == '*':
+            return ('arr', '*')
+        if seg == ('var', '') and n == '#':
+            return ('var', '#')
+        return seg
+
+    def brace(self):
+        at = self.i
+        seg = super().brace()
+        if seg == ('arr', ''):
+            inner = self.t[at + 2:self.i - 1]
+            if inner != '@':
+                return ('arr', inner)
+        return seg
 
     def backtick(self, w):
         start_line = self.line(self.i)
@@ -57,6 +88,7 @@ class _ShellReader(jqargs.Reader):
         sub = _ShellReader(inner, line_offset=start_line - 1)
         sub.commands()
         self.events.extend(sub.events)
+        self.event_cond.extend(sub.event_cond)
         w.segs[-1] = ('sub', inner)
 
 
@@ -71,7 +103,12 @@ def _segs_text(segs):
                 return None
             out.append(f'${val}')
         elif kind == 'arr':
-            out.append(f'${{{val}[@]}}' if val else '$@')
+            if not val:
+                out.append('$@')
+            elif val.startswith(('@', '*')):
+                out.append(f'${{{val}}}')
+            else:
+                out.append(f'${{{val}[@]}}')
         elif kind == 'sub':
             out.append(f'$({val})')
         elif kind == 'any':
@@ -163,11 +200,39 @@ def _is_empty_segs(segs):
     return all(kind == 'lit' and val == '' for kind, val in segs)
 
 
-def _collect_bindings(events, scopes):
-    """Collect (local_names_by_owner, bindings_by_scope_name, close_indices) from parsed shell events."""
-    local_names = defaultdict(set)
-    bindings = defaultdict(list)  # (owner, name) -> list of (event_idx, rhs_segs, is_append)
+class _ShellEnv:
+    """Cross-file bindings, shift offsets, early-return arity guards, FD variables, and sourced call sites."""
+
+    def __init__(self):
+        self.local_names = defaultdict(set)  # (path, owner) -> set(name)
+        self.bindings = defaultdict(list)  # ((path, owner), name) -> [(ev_idx, rhs_segs, is_app)]
+        self.close_indices = {}  # path -> list(ev_idx)
+        self.shift_at = {}  # (path, ev_idx) -> int shift offset or None (uncertain)
+        self.min_argc_at = {}  # (path, ev_idx) -> int minimum original caller argc after early-return guards
+        self.fd_vars = {}  # path -> set(name)
+        self.call_sites = defaultdict(list)  # (callee_path, callee_owner) -> [(caller_key, ev_idx, args)]
+
+
+def _is_zero_argc_guard(words):
+    """Return True if words are `if [ $# = 0 ]` / `if [[ $# == 0 ]]` / `if [ $# -eq 0 ]`."""
+    lits = [w.lit() for w in words]
+    if lits and lits[0] == 'if':
+        words = words[1:]
+        lits = lits[1:]
+    if len(words) != 5:
+        return False
+    if (lits[0], lits[4]) not in (('[', ']'), ('[[', ']]')):
+        return False
+    return words[1].segs == [('var', '#')] and lits[2] in ('=', '==', '-eq') and lits[3] == '0'
+
+
+def _collect_bindings(events, event_cond, scopes, path, env):
+    """Populate env's local_names, bindings, close_indices, shift_at, and min_argc_at for one shell file."""
     close_indices = []
+    shift_state = defaultdict(lambda: [0, 0, False])  # scope_key -> [branch_depth, shift_count, uncertain]
+    brace_depth = defaultdict(int)
+    min_argc = defaultdict(int)
+    pending_guard = {}  # scope_key -> [branch_depth, brace_depth, base_shift, returned]
     for ev_idx, (words, _) in enumerate(events):
         if not words:
             continue
@@ -176,10 +241,60 @@ def _collect_bindings(events, scopes):
         k = 0
         while k < len(words) and words[k].lit() in SH_KEYWORDS:
             k += 1
+        owner = _scope_for_line(scopes, words[0].line)[0]
+        scope_key = (path, owner)
+        st = shift_state[scope_key]
+        lead_lits = [words[j].lit() for j in range(k)]
+        first_word_lit = words[0].lit()
+        is_cond = event_cond[ev_idx] if ev_idx < len(event_cond) else False
+        # Update branch depth before recording shift_at/min_argc_at for closers; record before openers.
+        if first_word_lit in SHIFT_CLOSE_KEYWORDS:
+            st[0] = max(0, st[0] - 1)
+            pg = pending_guard.get(scope_key)
+            if first_word_lit == 'fi' and pg is not None and st[0] == pg[0] - 1:
+                if pg[3]:
+                    min_argc[scope_key] = max(min_argc[scope_key], pg[2] + 1)
+                pending_guard.pop(scope_key, None)
+        env.shift_at[(path, ev_idx)] = None if st[2] else st[1]
+        env.min_argc_at[(path, ev_idx)] = min_argc[scope_key]
+        cur_brace = brace_depth[scope_key]
+        pg = pending_guard.get(scope_key)
+        if pg is not None and first_word_lit in ('else', 'elif') and st[0] == pg[0] and cur_brace == pg[1]:
+            pending_guard.pop(scope_key, None)
+            pg = None
+        if st[0] == 0 and not st[2] and not is_cond and _is_zero_argc_guard(words):
+            pending_guard[scope_key] = [1, cur_brace, st[1], False]
+        for lit in lead_lits:
+            if lit in SHIFT_OPEN_KEYWORDS:
+                st[0] += 1
+            elif lit == '{':
+                brace_depth[scope_key] += 1
+        if any(w.lit() == '}' for w in words):
+            brace_depth[scope_key] = max(0, brace_depth[scope_key] - 1)
         if k >= len(words):
             continue
         first_lit = words[k].lit()
         owner = _scope_for_line(scopes, words[k].line)[0]
+        scope_key = (path, owner)
+        pg = pending_guard.get(scope_key)
+        if pg is not None and first_lit == 'return' and st[0] == pg[0] and cur_brace == pg[1] and not is_cond:
+            pg[3] = True
+        if first_lit == 'shift':
+            st = shift_state[scope_key]
+            args = words[k + 1:]
+            if st[0] > 0 or st[2]:
+                st[2] = True
+            elif not args:
+                st[1] += 1
+            elif len(args) == 1 and (args[0].lit() or '').isdigit():
+                n = int(args[0].lit())
+                if n >= 0:
+                    st[1] += n
+                else:
+                    st[2] = True
+            else:
+                st[2] = True
+            continue
         if first_lit in jqargs.DECLARERS:
             j = k + 1
             flags = set()
@@ -200,12 +315,12 @@ def _collect_bindings(events, scopes):
                 if a is not None:
                     name, is_app, rhs_segs = a
                     if is_local:
-                        local_names[owner].add(name)
-                    bindings[(owner, name)].append((ev_idx, rhs_segs, is_app))
+                        env.local_names[scope_key].add(name)
+                    env.bindings[(scope_key, name)].append((ev_idx, rhs_segs, is_app))
                 else:
                     lit = w.lit()
                     if is_local and lit and jqargs.NAME.fullmatch(lit):
-                        local_names[owner].add(lit)
+                        env.local_names[scope_key].add(lit)
             continue
         # Only pure assignment commands (no command word following) persist variable bindings.
         pending = []
@@ -218,32 +333,110 @@ def _collect_bindings(events, scopes):
             pending.append(a)
             j += 1
         for name, is_app, rhs_segs in pending:
-            bindings[(owner, name)].append((ev_idx, rhs_segs, is_app))
-    return local_names, bindings, close_indices
+            env.bindings[(scope_key, name)].append((ev_idx, rhs_segs, is_app))
+    env.close_indices[path] = close_indices
 
 
-def _lookup_bindings(owner, name, local_names, bindings):
-    if (owner, name) in bindings:
-        return owner, bindings[(owner, name)]
-    if name in local_names.get(owner, ()):
-        return owner, []
-    if owner != '<module>' and ('<module>', name) in bindings:
-        return '<module>', bindings[('<module>', name)]
-    return owner, []
+def _lookup_bindings(env, scope_key, name):
+    if (scope_key, name) in env.bindings:
+        return scope_key, env.bindings[(scope_key, name)]
+    if name in env.local_names.get(scope_key, ()):
+        return scope_key, []
+    path, owner = scope_key
+    mod_key = (path, '<module>')
+    if owner != '<module>' and (mod_key, name) in env.bindings:
+        return mod_key, env.bindings[(mod_key, name)]
+    return scope_key, []
 
 
-def _collect_call_sites(events, scopes, func_names):
-    """Map callee function name -> list of (caller_owner, ev_idx, arg_words) for in-file calls."""
-    calls = defaultdict(list)
-    for ev_idx, (words, _) in enumerate(events):
+def _resolve_sourced_path(target_word, src_path, all_shell_paths):
+    """Resolve a static `.` / `source` operand to a known shell file path, or None."""
+    raw = _word_text(target_word)
+    if not raw:
+        return None
+    norm = os.path.normpath(raw)
+    if norm in all_shell_paths and norm != src_path:
+        return norm
+    src_dir = os.path.dirname(src_path)
+    rel = os.path.normpath(os.path.join(src_dir, raw)) if src_dir else norm
+    if rel in all_shell_paths and rel != src_path:
+        return rel
+    # Variable-prefixed path such as "$HERE/lib/reltests.sh": match trailing literal suffix up ancestor dirs.
+    tail = []
+    for kind, val in reversed(target_word.segs):
+        if kind != 'lit':
+            break
+        tail.append(val)
+    suffix = ''.join(reversed(tail))
+    if not suffix.startswith('/'):
+        return None
+    rel_suffix = suffix.lstrip('/')
+    if not rel_suffix:
+        return None
+    cur = src_dir
+    while True:
+        cand = os.path.normpath(os.path.join(cur, rel_suffix)) if cur else os.path.normpath(rel_suffix)
+        if cand in all_shell_paths and cand != src_path:
+            return cand
+        if not cur:
+            break
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return None
+
+
+def _collect_sourced_files(events, src_path, all_shell_paths):
+    out = set()
+    for words, _ in events:
         idx = _command_start(words)
-        if idx is None:
+        if idx is None or idx + 1 >= len(words):
             continue
-        name = _word_text(words[idx])
-        if name in func_names:
-            caller = _scope_for_line(scopes, words[idx].line)[0]
-            calls[name].append((caller, ev_idx, words[idx + 1:]))
-    return calls
+        if _word_text(words[idx]) in SOURCE_CMDS:
+            resolved = _resolve_sourced_path(words[idx + 1], src_path, all_shell_paths)
+            if resolved:
+                out.add(resolved)
+    return out
+
+
+def _build_call_sites(parsed, env):
+    """Populate env.call_sites across each file, its sourced files, and its sourcers."""
+    all_paths = set(parsed)
+    direct = {p: _collect_sourced_files(item[1], p, all_paths) for p, item in parsed.items()}
+    trans_sources = {}
+    for p in parsed:
+        seen = set()
+        stack = list(direct[p])
+        while stack:
+            cur = stack.pop()
+            if cur in seen or cur == p:
+                continue
+            seen.add(cur)
+            stack.extend(direct.get(cur, ()))
+        trans_sources[p] = seen
+    trans_sourcers = defaultdict(set)
+    for src, deps in trans_sources.items():
+        for dep in deps:
+            trans_sourcers[dep].add(src)
+    for p, (sf, events, eff_scopes, lock_by_scope, func_names) in parsed.items():
+        for ev_idx, (words, _) in enumerate(events):
+            idx = _command_start(words)
+            if idx is None:
+                continue
+            name = _word_text(words[idx])
+            if not name:
+                continue
+            caller_key = (p, _scope_for_line(eff_scopes, words[idx].line)[0])
+            args = words[idx + 1:]
+            if name in func_names:
+                env.call_sites[(p, name)].append((caller_key, ev_idx, args))
+                continue
+            targets = [(sp, name) for sp in trans_sources[p] if name in parsed[sp][4]]
+            if not targets:
+                targets = [(pp, name) for pp in trans_sourcers[p] if name in parsed[pp][4]]
+            for tgt in targets:
+                env.call_sites[tgt].append((caller_key, ev_idx, args))
 
 
 def _collect_fd_vars(events):
@@ -270,8 +463,9 @@ def _collect_fd_vars(events):
     return fd_vars
 
 
-def _segs_ref_fd_var(segs, fd_vars, owner, local_names, bindings, visiting=frozenset(), depth=0):
+def _segs_ref_fd_var(env, scope_key, segs, visiting=frozenset(), depth=0):
     """Return True if segs reference a known FD variable or a direct alias of one."""
+    fd_vars = env.fd_vars.get(scope_key[0])
     if not fd_vars or depth >= MAX_ALIAS_DEPTH:
         return False
     for kind, val in segs:
@@ -279,45 +473,87 @@ def _segs_ref_fd_var(segs, fd_vars, owner, local_names, bindings, visiting=froze
             if val in fd_vars:
                 return True
             if val and val not in SPECIAL_VARS and not val.isdigit():
-                b_owner, vals = _lookup_bindings(owner, val, local_names, bindings)
+                b_owner, vals = _lookup_bindings(env, scope_key, val)
                 key = (b_owner, val)
                 if vals and key not in visiting:
                     for _, rhs_segs, _ in vals:
-                        if _segs_ref_fd_var(rhs_segs, fd_vars, b_owner, local_names, bindings,
-                                            visiting | {key}, depth + 1):
+                        if _segs_ref_fd_var(env, b_owner, rhs_segs, visiting | {key}, depth + 1):
                             return True
         elif kind == 'any' and val:
             for sub_w in val:
-                if _segs_ref_fd_var(sub_w.segs, fd_vars, owner, local_names, bindings, visiting, depth + 1):
+                if _segs_ref_fd_var(env, scope_key, sub_w.segs, visiting, depth + 1):
                     return True
     return False
 
 
-def _has_branch_close_between(close_indices, start_idx, end_idx):
-    return any(start_idx < ci < end_idx for ci in close_indices)
+def _has_branch_close_between(env, path, start_idx, end_idx):
+    return any(start_idx < ci < end_idx for ci in env.close_indices.get(path, ()))
 
 
-def _resolve_positional(owner, pos_str, local_names, bindings, close_indices, call_sites, visiting, depth):
-    """Resolve a function's positional parameter ($1, $2, ...) when all in-file call sites agree."""
-    if depth >= MAX_ALIAS_DEPTH or not call_sites or not pos_str.isdigit():
+def _call_arg_segs(args, idx, caller_shift):
+    """Return (segs, pos_shift) for the callee's 0-based arg `idx` at a call site, or None."""
+    for j, w in enumerate(args):
+        if w.segs == [('arr', '')]:
+            if caller_shift is None:
+                return None
+            # "$@" expands to $(1+caller_shift), $(2+caller_shift), ...
+            return [('var', str((idx - j) + 1 + caller_shift))], 0
+        if any(kind == 'arr' for kind, _ in w.segs):
+            return None
+        if j == idx:
+            return w.segs, caller_shift
+    return None
+
+
+def _call_min_caller_argc(args, min_argc, caller_shift):
+    """Return minimum caller argc needed for args to reach min_argc, or None if unreachable."""
+    if min_argc <= 0:
+        return 0
+    for j, w in enumerate(args):
+        if w.segs == [('arr', '')]:
+            if caller_shift is None:
+                return 0
+            rest = args[j + 1:]
+            if any(any(k == 'arr' for k, _ in rw.segs) for rw in rest):
+                return 0
+            need = min_argc - j - len(rest)
+            return need + caller_shift if need > 0 else 0
+        if any(kind == 'arr' for kind, _ in w.segs):
+            return 0
+    return 0 if len(args) >= min_argc else None
+
+
+def _resolve_positional(env, scope_key, pos_str, visiting, depth, pos_shift=0, min_argc=0):
+    """Resolve a function's positional parameter ($1, $2, ...) when all reachable call sites agree."""
+    if depth >= MAX_ALIAS_DEPTH or pos_shift is None or not pos_str.isdigit():
         return AMBIGUOUS
-    idx = int(pos_str) - 1
+    idx = int(pos_str) + pos_shift - 1
     if idx < 0:
         return AMBIGUOUS
-    calls = call_sites.get(owner)
+    calls = env.call_sites.get(scope_key)
     if not calls:
         return AMBIGUOUS
-    key = (owner, pos_str)
+    key = (scope_key, idx)
     if key in visiting:
         return AMBIGUOUS
     next_visiting = visiting | {key}
     resolved = []
-    for caller, call_ev_idx, args in calls:
-        if idx >= len(args):
+    for caller_key, call_ev_idx, args in calls:
+        caller_shift = env.shift_at.get((caller_key[0], call_ev_idx), 0)
+        call_min = 0
+        if min_argc > 0 and caller_shift is not None:
+            call_min = _call_min_caller_argc(args, min_argc, caller_shift)
+            if call_min is None:
+                continue
+        arg_spec = _call_arg_segs(args, idx, caller_shift)
+        if arg_spec is None:
             return AMBIGUOUS
+        arg_segs, arg_shift = arg_spec
+        caller_pos_min = max(call_min, env.min_argc_at.get((caller_key[0], call_ev_idx), 0))
         val = _resolve_segs(
-            caller, args[idx].segs, local_names, bindings, close_indices,
-            call_ev_idx, next_visiting, depth + 1, call_sites=call_sites, allow_fallback=True,
+            env, caller_key, arg_segs, ev_idx=call_ev_idx,
+            visiting=next_visiting, depth=depth, allow_fallback=True,
+            pos_shift=arg_shift, pos_min_argc=caller_pos_min,
         )
         # Never propagate PRIVATE_TEMP across a call site in case another file calls the same function.
         if val is PRIVATE_TEMP or val is AMBIGUOUS or not val:
@@ -327,12 +563,11 @@ def _resolve_positional(owner, pos_str, local_names, bindings, close_indices, ca
     return next(iter(unique)) if len(unique) == 1 else AMBIGUOUS
 
 
-def _resolve_var(owner, name, local_names, bindings, close_indices=(), ev_idx=None,
-                 visiting=frozenset(), depth=0, call_sites=None):
+def _resolve_var(env, scope_key, name, ev_idx=None, visiting=frozenset(), depth=0):
     """Resolve a variable in scope to PRIVATE_TEMP, a concrete/aliased string, or AMBIGUOUS."""
     if depth >= MAX_ALIAS_DEPTH or name in SPECIAL_VARS or name.isdigit():
         return AMBIGUOUS
-    b_owner, vals = _lookup_bindings(owner, name, local_names, bindings)
+    b_owner, vals = _lookup_bindings(env, scope_key, name)
     if not vals:
         return AMBIGUOUS
     key = (b_owner, name)
@@ -345,9 +580,10 @@ def _resolve_var(owner, name, local_names, bindings, close_indices=(), ev_idx=No
         prior = [entry for entry in vals if entry[0] < ev_idx]
         if prior:
             last_idx, last_segs, last_app = prior[-1]
-            if not last_app and not _has_branch_close_between(close_indices, last_idx, ev_idx):
-                last_val = _resolve_segs(b_owner, last_segs, local_names, bindings, close_indices,
-                                         last_idx, next_visiting, depth + 1, call_sites=call_sites)
+            if not last_app and not _has_branch_close_between(env, b_owner[0], last_idx, ev_idx):
+                last_shift = env.shift_at.get((b_owner[0], last_idx), 0)
+                last_val = _resolve_segs(env, b_owner, last_segs, ev_idx=last_idx,
+                                         visiting=next_visiting, depth=depth, pos_shift=last_shift)
                 if last_val is PRIVATE_TEMP:
                     return PRIVATE_TEMP
     non_empty = [entry for entry in vals if entry[2] or not _is_empty_segs(entry[1])]
@@ -357,8 +593,9 @@ def _resolve_var(owner, name, local_names, bindings, close_indices=(), ev_idx=No
     for a_idx, rhs_segs, is_app in non_empty:
         if is_app:
             return AMBIGUOUS
-        val = _resolve_segs(b_owner, rhs_segs, local_names, bindings, close_indices,
-                            a_idx, next_visiting, depth + 1, call_sites=call_sites)
+        a_shift = env.shift_at.get((b_owner[0], a_idx), 0)
+        val = _resolve_segs(env, b_owner, rhs_segs, ev_idx=a_idx,
+                            visiting=next_visiting, depth=depth, pos_shift=a_shift)
         resolved.append(val)
     if all(v is PRIVATE_TEMP for v in resolved):
         return PRIVATE_TEMP
@@ -371,8 +608,8 @@ def _resolve_var(owner, name, local_names, bindings, close_indices=(), ev_idx=No
     return AMBIGUOUS
 
 
-def _resolve_segs(owner, segs, local_names, bindings, close_indices=(), ev_idx=None,
-                  visiting=frozenset(), depth=0, call_sites=None, allow_fallback=False):
+def _resolve_segs(env, scope_key, segs, ev_idx=None, visiting=frozenset(), depth=0,
+                  allow_fallback=False, pos_shift=0, pos_min_argc=0):
     """Resolve Word segments to PRIVATE_TEMP, a concrete/aliased string, or AMBIGUOUS."""
     if not segs or depth >= MAX_ALIAS_DEPTH:
         return AMBIGUOUS
@@ -384,11 +621,10 @@ def _resolve_segs(owner, segs, local_names, bindings, close_indices=(), ev_idx=N
     if first_k == 'sub' and _is_mktemp_sub(first_v):
         return PRIVATE_TEMP
     if first_k == 'var' and first_v not in SPECIAL_VARS and not first_v.isdigit():
-        fv = _resolve_var(owner, first_v, local_names, bindings, close_indices, ev_idx,
-                          visiting, depth + 1, call_sites=call_sites)
+        fv = _resolve_var(env, scope_key, first_v, ev_idx=ev_idx, visiting=visiting, depth=depth + 1)
         if fv is PRIVATE_TEMP:
             return PRIVATE_TEMP
-    if not _is_concrete_segs(segs, allow_pos=bool(call_sites) or allow_fallback):
+    if not _is_concrete_segs(segs, allow_pos=bool(env.call_sites) or allow_fallback):
         return AMBIGUOUS
     out = []
     for kind, val in segs:
@@ -396,18 +632,17 @@ def _resolve_segs(owner, segs, local_names, bindings, close_indices=(), ev_idx=N
             out.append(val)
         elif kind == 'var':
             if val.isdigit():
-                rv = _resolve_positional(owner, val, local_names, bindings, close_indices,
-                                         call_sites, visiting, depth + 1)
+                rv = _resolve_positional(env, scope_key, val, visiting, depth + 1,
+                                         pos_shift=pos_shift, min_argc=pos_min_argc)
                 if rv is AMBIGUOUS:
-                    if allow_fallback:
-                        out.append(f'${val}')
+                    if allow_fallback and pos_shift is not None:
+                        out.append(f'${int(val) + pos_shift}')
                     else:
                         return AMBIGUOUS
                 else:
                     out.append(rv)
             else:
-                rv = _resolve_var(owner, val, local_names, bindings, close_indices, ev_idx,
-                                  visiting, depth + 1, call_sites=call_sites)
+                rv = _resolve_var(env, scope_key, val, ev_idx=ev_idx, visiting=visiting, depth=depth + 1)
                 if rv is PRIVATE_TEMP or rv is AMBIGUOUS:
                     out.append(f'${val}')
                 else:
@@ -415,10 +650,10 @@ def _resolve_segs(owner, segs, local_names, bindings, close_indices=(), ev_idx=N
     return ''.join(out)
 
 
-def _resolve_target(word, owner, local_names, bindings, close_indices, ev_idx, call_sites=None):
+def _resolve_target(env, scope_key, word, ev_idx):
     """Return resolved target string, PRIVATE_TEMP (skip), or None (skip empty/non-file)."""
-    resolved = _resolve_segs(owner, word.segs, local_names, bindings, close_indices, ev_idx,
-                             call_sites=call_sites)
+    ev_shift = env.shift_at.get((scope_key[0], ev_idx), 0)
+    resolved = _resolve_segs(env, scope_key, word.segs, ev_idx=ev_idx, pos_shift=ev_shift)
     if resolved is PRIVATE_TEMP:
         return PRIVATE_TEMP
     if resolved is AMBIGUOUS:
@@ -614,7 +849,7 @@ def _extract_prog_cmd_reads(cmd_name, args):
     return reads
 
 
-def _collect_created_dirs(events, scopes, local_names, bindings, close_indices, call_sites):
+def _collect_created_dirs(events, scopes, path, env):
     """Collect (owner, target) pairs created by `mkdir` in this file."""
     dirs = set()
     for ev_idx, (words, _) in enumerate(events):
@@ -622,6 +857,7 @@ def _collect_created_dirs(events, scopes, local_names, bindings, close_indices, 
         if idx is None or _word_text(words[idx]) != 'mkdir':
             continue
         owner = _scope_for_line(scopes, words[idx].line)[0]
+        scope_key = (path, owner)
         opts_done = False
         i = idx + 1
         while i < len(words):
@@ -633,30 +869,15 @@ def _collect_created_dirs(events, scopes, local_names, bindings, close_indices, 
             if not opts_done and lit is not None and lit.startswith('-') and lit != '-':
                 i += 2 if lit in ('-m', '--mode') else 1
                 continue
-            tgt = _resolve_target(words[i], owner, local_names, bindings, close_indices, ev_idx, call_sites)
+            tgt = _resolve_target(env, scope_key, words[i], ev_idx)
             if tgt and tgt is not PRIVATE_TEMP:
                 dirs.add((owner, tgt.rstrip('/')))
             i += 1
     return dirs
 
 
-def collect_shell_rw(sf, scopes, lock_by_scope, rw_events, record_rw):
-    """Parse a shell file with jqargs.Reader and record reads, writes, and atomic renames.
-
-    Returns True when parsed cleanly, False when the shell syntax could not be parsed.
-    """
-    reader = _ShellReader(sf.text)
-    try:
-        reader.commands()
-    except jqargs.Unread:
-        return False
-
-    eff_scopes = list(scopes) if scopes else [('<module>', 1, max(1, len(sf.lines)), False)]
-    func_names = {owner for owner, *_ in eff_scopes if owner != '<module>'}
-    local_names, bindings, close_indices = _collect_bindings(reader.events, eff_scopes)
-    call_sites = _collect_call_sites(reader.events, eff_scopes, func_names)
-    fd_vars = _collect_fd_vars(reader.events)
-    created_dirs = _collect_created_dirs(reader.events, eff_scopes, local_names, bindings, close_indices, call_sites)
+def _emit_shell_file_rw(sf, events, eff_scopes, lock_by_scope, env, record_rw, rw_events):
+    created_dirs = _collect_created_dirs(events, eff_scopes, sf.path, env)
 
     def emit_resolved(target, op, owner, line, atomic=False):
         if target is None or target is PRIVATE_TEMP or _is_dev_non_file(target):
@@ -668,7 +889,7 @@ def collect_shell_rw(sf, scopes, lock_by_scope, rw_events, record_rw):
 
     def emit_target(word, op, line, ev_idx, atomic=False):
         owner = _scope_for_line(eff_scopes, line)[0]
-        target = _resolve_target(word, owner, local_names, bindings, close_indices, ev_idx, call_sites)
+        target = _resolve_target(env, (sf.path, owner), word, ev_idx)
         emit_resolved(target, op, owner, line, atomic=atomic)
 
     def is_file_dup_write(target_word, owner, ev_idx):
@@ -676,10 +897,11 @@ def collect_shell_rw(sf, scopes, lock_by_scope, rw_events, record_rw):
         lit = target_word.lit()
         if lit is not None:
             return bool(lit and lit != '-' and not lit.isdigit())
-        if _segs_ref_fd_var(target_word.segs, fd_vars, owner, local_names, bindings):
+        scope_key = (sf.path, owner)
+        if _segs_ref_fd_var(env, scope_key, target_word.segs):
             return False
-        resolved = _resolve_segs(owner, target_word.segs, local_names, bindings, close_indices, ev_idx,
-                                 call_sites=call_sites)
+        ev_shift = env.shift_at.get((sf.path, ev_idx), 0)
+        resolved = _resolve_segs(env, scope_key, target_word.segs, ev_idx=ev_idx, pos_shift=ev_shift)
         if resolved is PRIVATE_TEMP:
             return False
         if resolved is not AMBIGUOUS and '$' not in resolved:
@@ -687,7 +909,7 @@ def collect_shell_rw(sf, scopes, lock_by_scope, rw_events, record_rw):
         raw = resolved if isinstance(resolved, str) else (_word_text(target_word) or '')
         return '/' in raw
 
-    for ev_idx, (words, redirs) in enumerate(reader.events):
+    for ev_idx, (words, redirs) in enumerate(events):
         # 1. Real shell redirections (outside quotes, arithmetic, [[ ]], comments, heredocs).
         for op, fd, target_word, rline in redirs:
             if op in ('<<', '<<-', '<<<', '>>', '&>>'):
@@ -722,14 +944,15 @@ def collect_shell_rw(sf, scopes, lock_by_scope, rw_events, record_rw):
                 continue
             dst_word, src_words, explicit_dir = spec
             owner = _scope_for_line(eff_scopes, dst_word.line)[0]
-            dst_target = _resolve_target(dst_word, owner, local_names, bindings, close_indices, ev_idx, call_sites)
+            scope_key = (sf.path, owner)
+            dst_target = _resolve_target(env, scope_key, dst_word, ev_idx)
             if dst_target is None or dst_target is PRIVATE_TEMP:
                 continue
             into_dir = explicit_dir or dst_target.endswith('/') or (owner, dst_target.rstrip('/')) in created_dirs
             if into_dir and src_words:
                 base_dir = dst_target.rstrip('/')
                 for src in src_words:
-                    src_target = _resolve_target(src, owner, local_names, bindings, close_indices, ev_idx, call_sites)
+                    src_target = _resolve_target(env, scope_key, src, ev_idx)
                     if src_target is PRIVATE_TEMP:
                         emit_resolved(dst_target, 'write', owner, dst_word.line, atomic=True)
                         continue
@@ -747,4 +970,29 @@ def collect_shell_rw(sf, scopes, lock_by_scope, rw_events, record_rw):
         elif cmd_name in ('grep', 'egrep', 'fgrep', 'awk', 'gawk', 'mawk', 'nawk', 'sed'):
             for src in _extract_prog_cmd_reads(cmd_name, args):
                 emit_target(src, 'read', cmd_line, ev_idx)
-    return True
+
+
+def collect_shells_rw(shell_items, rw_events, record_rw):
+    """Parse shell files together, resolve sourced call sites, and record reads, writes, and renames.
+
+    Each item in shell_items is (sf, scopes, lock_by_scope). Returns the number of unparseable files.
+    """
+    env = _ShellEnv()
+    parsed = {}
+    parse_errors = 0
+    for sf, scopes, lock_by_scope in shell_items:
+        reader = _ShellReader(sf.text)
+        try:
+            reader.commands()
+        except jqargs.Unread:
+            parse_errors += 1
+            continue
+        eff_scopes = list(scopes) if scopes else [('<module>', 1, max(1, len(sf.lines)), False)]
+        func_names = {owner for owner, *_ in eff_scopes if owner != '<module>'}
+        _collect_bindings(reader.events, reader.event_cond, eff_scopes, sf.path, env)
+        env.fd_vars[sf.path] = _collect_fd_vars(reader.events)
+        parsed[sf.path] = (sf, reader.events, eff_scopes, lock_by_scope, func_names)
+    _build_call_sites(parsed, env)
+    for sf, events, eff_scopes, lock_by_scope, _ in parsed.values():
+        _emit_shell_file_rw(sf, events, eff_scopes, lock_by_scope, env, record_rw, rw_events)
+    return parse_errors

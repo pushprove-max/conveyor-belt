@@ -29,7 +29,8 @@ if ENGINE not in sys.path:
     sys.path.insert(0, ENGINE)
 import auditcommon
 from concurrencyaudit_corpus import STALE_ASYNC_CORPUS
-from concurrencyaudit_shell import collect_shell_rw
+from concurrencyaudit_rw import resolve_rw_candidates
+from concurrencyaudit_shell import collect_shells_rw
 from deadcodeaudit_scan import _is_in_area
 from leakaudit_graph import (
     CLI_MARKER_RE,
@@ -167,7 +168,7 @@ __all__ = [
 
 
 def _make_candidate(project, det, kind, condition, priority, score, path, owner, target, n,
-                    site, contender, evidence, subkind, callers=()):
+                    site, contender, evidence, subkind, callers=(), extra_locations=()):
     pid = target_pair_id(project, det, path, owner, target, n)
     witness = {
         'detector': det, 'path': path, 'owner': owner, 'target': target, 'n': n,
@@ -177,7 +178,7 @@ def _make_candidate(project, det, kind, condition, priority, score, path, owner,
         'callers': list(callers),
     }
     fp = evidence_digest([det, path, owner, target, n, site, contender, evidence, witness])
-    locs = [site] + ([contender] if contender else [])
+    locs = [site] + ([contender] if contender else []) + list(extra_locations)
     return {
         'id': pid, 'pairIds': [pid], 'detector': det, 'kind': kind, 'condition': condition,
         'priority': priority, 'score': score, 'key': f'{owner}:{target}',
@@ -616,7 +617,7 @@ def _collect_js(sf, lines, scopes, rw_events, lock_events, raw_hits):
                                          [f'{sf.path}:{cname}']))
 
 
-def _collect_shell(sf, scopes, rw_events, lock_events, raw_hits):
+def _collect_shell(sf, scopes, lock_events, raw_hits):
     lines = [re.sub(r'^\s*#.*', '', ln) for ln in sf.lines]
     eff_scopes = list(scopes) if scopes else [('<module>', 1, max(1, len(lines)), False)]
     sh_helpers = {}
@@ -656,7 +657,7 @@ def _collect_shell(sf, scopes, rw_events, lock_events, raw_hits):
                         raw_hits.append(('blocking-lock', sf.path, owner, f'{cname}->remote', li, s,
                                          'Lock scope', 'Hangs forever', 1, ln.strip(),
                                          'held-lock-helper-blocking', False, lock_name, [f'{sf.path}:{cname}']))
-    return collect_shell_rw(sf, eff_scopes, lock_by_scope, rw_events, _record_rw)
+    return (sf, eff_scopes, lock_by_scope)
 
 
 def _collect_go(sf, lines, scopes, rw_events, lock_events, raw_hits):
@@ -773,46 +774,13 @@ def _collect_rust(sf, lines, scopes, rw_events, lock_events, raw_hits):
                 _record_rw(rw_events, m.group(1), 'read', sf.path, owner, li, is_locked=has_lock)
 
 
-def _resolve_rw_candidates(rw_events, scope_meta, long_lived, lines_by_path, emit):
-    by_key = defaultdict(list)
-    for ev in rw_events:
-        by_key[ev['key']].append(ev)
-    for key, events in sorted(by_key.items()):
-        writers = [ev for ev in events if ev['op'] == 'write']
-        for w in writers:
-            others = [ev for ev in events if (ev['path'], ev['owner']) != (w['path'], w['owner'])]
-            same_reads = [ev for ev in events if ev['op'] == 'read'
-                          and (ev['path'], ev['owner']) == (w['path'], w['owner'])
-                          and ev['line'] != w['line']]
-            if not w['atomic'] and others:
-                other = others[0]
-                emit('unsafe-write', 'File state', 'Corrupts state', 1,
-                     w['path'], w['owner'], key,
-                     _site(w['path'], w['owner'], w['line'], w['line']),
-                     _site(other['path'], other['owner'], other['line'], other['line']),
-                     _line_of(lines_by_path[w['path']], w['line']), 'torn-write',
-                     [f'{other["path"]}:{other["owner"]}:{other["line"]}'])
-            # Unlocked same-function RMW is a lost-update bug even when write uses atomic replace.
-            if not w['locked'] and same_reads:
-                has_ctx = bool(others or w['path'] in long_lived
-                               or scope_meta.get((w['path'], w['owner']), (0, 0, False, False, False))[3])
-                if has_ctx:
-                    cont = others[0] if others else same_reads[0]
-                    emit('unsafe-write', 'File state', 'Corrupts state', 1,
-                         w['path'], w['owner'], f'{key}:rmw',
-                         _site(w['path'], w['owner'], w['line'], w['line']),
-                         _site(cont['path'], cont['owner'], cont['line'], cont['line']),
-                         _line_of(lines_by_path[w['path']], w['line']), 'lost-update',
-                         [f'{cont["path"]}:{cont["owner"]}:{cont["line"]}'])
-
-
 def _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, scope_text, callers,
                  use_stale_async, emit):
     lines_by_path = {sf.path: sf.lines for sf in valid}
     rw_events = []
     lock_events = []
     raw_hits = []
-    sh_parse_errors = 0
+    shell_items = []
     cli_files = {sf.path for sf in valid if CLI_MARKER_RE.search(cleaned[sf.path])
                  and not SERVER_ROOT_RE.search(cleaned[sf.path])}
 
@@ -824,12 +792,12 @@ def _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, 
         elif sf.lang in ('javascript', 'typescript'):
             _collect_js(sf, clines, scopes, rw_events, lock_events, raw_hits)
         elif sf.lang == 'shell':
-            if not _collect_shell(sf, scopes, rw_events, lock_events, raw_hits):
-                sh_parse_errors += 1
+            shell_items.append(_collect_shell(sf, scopes, lock_events, raw_hits))
         elif sf.lang == 'go':
             _collect_go(sf, clines, scopes, rw_events, lock_events, raw_hits)
         elif sf.lang == 'rust':
             _collect_rust(sf, clines, scopes, rw_events, lock_events, raw_hits)
+    sh_parse_errors = collect_shells_rw(shell_items, rw_events, _record_rw) if shell_items else 0
 
     # Map lock_name -> list of acquisition events for positive contention check.
     locks_by_name = defaultdict(list)
@@ -873,7 +841,7 @@ def _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, 
                      _site(other['path'], other['owner'], other['line'], other['line']),
                      ev, subkind, extra + [f'{other["path"]}:{other["owner"]}:{other["line"]}'])
 
-    _resolve_rw_candidates(rw_events, scope_meta, long_lived, lines_by_path, emit)
+    resolve_rw_candidates(rw_events, scope_meta, long_lived, lines_by_path, emit)
     return sh_parse_errors
 
 
@@ -901,14 +869,15 @@ def _scan_core(files, project, area=None, exclude_ids=None, fingerprints=None,
     raw_items = []
     ordinals = Counter()
 
-    def emit(det, kind, condition, priority, path, owner, target, site, contender, evidence, subkind, caller_refs):
+    def emit(det, kind, condition, priority, path, owner, target, site, contender, evidence, subkind, caller_refs,
+             extra_locations=()):
         key = (det, path, owner, target)
         n = ordinals[key]
         ordinals[key] += 1
         score = (4 - priority) * 10 + (3 - DET_PRIORITY[det])
         raw_items.append(_make_candidate(
             project, det, kind, condition, priority, score, path, owner, target, n,
-            site, contender, evidence, subkind, callers=caller_refs,
+            site, contender, evidence, subkind, callers=caller_refs, extra_locations=extra_locations,
         ))
 
     sh_parse_errors = _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, scope_text,
