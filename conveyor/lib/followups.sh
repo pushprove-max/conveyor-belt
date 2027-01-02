@@ -515,7 +515,7 @@ healsadd() {
   entry=$(healsentry "$@") || return $?
   healswrite "$(healsfile "${7:-self-heals}")" "$1" "$2" "$entry"
 }
-. "$HERE/lib/healslist.sh" || exit 1 # how a sighting finds its entry (HEALSSAME, healsagain(), healsseen()); after HEALSONE, which it reads as it is sourced
+. "$HERE/lib/healslist.sh" || exit 1 # how a sighting finds its entry (HEALSSAME, healsmany(), healsseen()); after HEALSONE, which it reads as it is sourced
 # The ids the batch card <card> of <issue> may be known by on the self-heals list (batched: its issue number, or for a
 # card with no GitHub issue its Tests page id, healsbatch(), lib/heals.sh), as a JSON list. <card> may be empty. It reads TACARDS' file (lib/testaction.sh) by STATE: not every caller loads that.
 healsids() { # <card> <issue>

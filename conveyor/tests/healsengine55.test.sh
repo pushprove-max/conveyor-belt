@@ -69,9 +69,10 @@ t_h55pshealsproof() {
       r="{\"since\": \"all\", \"area\": null, \"diffSpec\": null, \"diffs\": \"none\", \"commit\": \"'"$head"'\", \"source\": \"$s\"}"
       p=""; psfacts 0000000000e5 && printf "%s" "$p" > "$T/$CASE/p.$s" || exit 4
     done
-    echo "{\"id\":\"0000000000e5\",\"action\":\"pattern-scan\",\"state\":\"done\",\"end\":\"2026-01-01T00:00:00Z\"}" > "$TESTACTS/0000000000e5.json"
-    pssnap | jq -e ".latest.selfHeals.dropStale | length == 1001"'
+    echo "{\"id\":\"0000000000e5\",\"action\":\"pattern-scan\",\"state\":\"done\",\"end\":\"2026-01-01T00:00:00Z\"}" > "$TESTACTS/0000000000e5.json" || exit 5'
   [ "$RC" = 0 ] || fail "psfacts failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  loop snapshot --fresh | jq -e '.tests.patternScan.latest.selfHeals.dropStale | length == 1001' >/dev/null \
+    || fail "the snapshot did not keep all 1001 stale entries"
   # The scan used to send the radar twice, once in the instructions and once in the dossier.
   jq -Rse 'split("The dossier:\n") | (.[0] | contains("selfHeals.escalationRadar") and (contains("\"families\"") | not))
     and (.[1] | fromjson | .selfHeals.escalationRadar.families | type == "array")' "$T/$CASE/p.selfheals" >/dev/null ||

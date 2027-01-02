@@ -81,11 +81,11 @@ t_ssotfilebatch() {
     || fail "ssot/findings.json missing shared Filed refs: $(cat "$ta/ssot/findings.json")"
   # Landing batch 1 issue (#100101) transitions BOTH bundled findings (p1 & p3) to Landed while batch 3 findings stay Filed.
   jq -cn --arg s "$sha" '{card: "c-batch-1", issue: 100101, step: "landed", time: "2026-12-18T12:00:00Z", result: "ok", sha: $s, reason: "", repo: "r"}' >> "$ST/cards.jsonl"
-  fx_in '. "'"$SRC"'/lib/ssotaudit.sh" || exit 1; ssotland'
+  ssot_fx 'ca_land'
   [ "$RC" = 0 ] && jq -e --arg s "$sha" 'any(.findings[]; .pairId == "duplicate-helper:1111111111111111" and .status == "Landed" and .landedSha == $s)
     and any(.findings[]; .pairId == "wrapper-bypass:3333333333333333" and .status == "Landed" and .landedSha == $s)
     and any(.findings[]; .pairId == "wrapper-bypass:4444444444444444" and .status == "Filed")' "$ta/ssot/findings.json" > /dev/null \
-    || fail "ssotland did not transition all batch 1 findings together: $(cat "$ta/ssot/findings.json")"
+    || fail "ca_land did not transition all batch 1 findings together: $(cat "$ta/ssot/findings.json")"
 }
 
 # Bug it catches (#3694): under no-issue mode (rules.testissues=off, no areaPaths), --batch failing to keep a 1-card
@@ -111,7 +111,7 @@ t_ssotfilebatchnoissue() {
   jq -e --arg c "$c1" '.filed["4"] == $c and .filed["5"] == $c' "$ta/$id.json" > /dev/null \
     || fail "no-issue .filed missing shared card id: $(jq -c .filed "$ta/$id.json")"
   jq -cn --arg c "$c1" --arg s "$sha" '{card: $c, issue: 0, step: "landed", time: "2026-12-18T12:05:00Z", result: "ok", sha: $s, reason: "", repo: "r"}' >> "$ST/cards.jsonl"
-  fx_in '. "'"$SRC"'/lib/ssotaudit.sh" || exit 1; ssotland'
+  ssot_fx 'ca_land'
   c2=$(jq -r '[.findings[] | select((.pairId == "wrapper-bypass:4444444444444444" or .pairId == "duplicate-helper:5555555555555555") and .status == "Landed")] | length' "$ta/ssot/findings.json")
-  [ "$RC" = 0 ] && [ "$c2" = 2 ] || fail "ssotland did not land both no-issue batch findings (got $c2): $(cat "$ta/ssot/findings.json")"
+  [ "$RC" = 0 ] && [ "$c2" = 2 ] || fail "ca_land did not land both no-issue batch findings (got $c2): $(cat "$ta/ssot/findings.json")"
 }

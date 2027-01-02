@@ -249,7 +249,7 @@ DECLINED=${STATE%/*}/declined.jsonl
 # or null), finding, why (the judge's reason, or FUCAP or FULOW), effect (its kind: self-heals, cleanup, already
 # guarded or harm), from: review or sort}, and batched (the issue number or card id of
 # the batch card filed for it: healsbatch(), lib/heals.sh), and seen (when the finding was last seen again, healsadd())
-# and sightings (how many times it was seen again, healsagain(), lib/healslist.sh).
+# and sightings (how many times it was seen again, healsmany(), lib/healslist.sh).
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/heals.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 SELFHEALS=${STATE%/*}/selfheals.jsonl
 # Its mark, a file holding the line HEALSPARKEDAS: the first fix that marks the list's parked findings as harm ran

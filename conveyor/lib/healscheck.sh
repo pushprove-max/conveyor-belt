@@ -14,7 +14,7 @@
 # {run, time, why, models}; each other entry still open gets check {run, time, sha, verdict: open | unsure | fixed-unchanged,
 # why, by: first | second, models, and file for fixed-unchanged}; models: {first: {model}, second: {model}}, the record's
 # (the Board names the readers by them once a later check has written over the record). An entry that left the list, or that a batch card took, during
-# the check is skipped; so is one a review listed again during it (healsagain(), lib/healslist.sh: its sightings grew
+# the check is skipped; so is one a review listed again during it (healsmany(), lib/healslist.sh: its sightings grew
 # after the check read it; bug: the check marked it on the code before that sighting, and `heals fixed` dropped it on
 # that mark). A stopped or failed check drops nothing and marks nothing, on either list; but one that fails as it writes
 # the docs list keeps what it wrote to the self-heals list just before, and its counts say so.

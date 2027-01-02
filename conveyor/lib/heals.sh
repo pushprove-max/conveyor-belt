@@ -410,7 +410,7 @@ healsred() { # <card>
 # files one, with its "Cost to every card:" line: a card with no GitHub issue held as it is made; an issue made with the
 # built label, which the pick skips, then held in the control record and the label taken off (healsholdnow()).
 # With harmcap set to the finding (healscap(): a P0 or P1 at the follow-up depth cap, one id), the card files that text,
-# not the entry's (a sort's entry keeps the text the sort stored, healsagain()), its body says that the cap filed it, not
+# not the entry's (a sort's entry keeps the text the sort stored, healsmany()), its body says that the cap filed it, not
 # the owner, and the entry leaves the list with no new dropped record: it was never a list entry the Board shows. One
 # that came back from the dropped record goes back there as it was, so the dropped record keeps the rows it had.
 healsharm() { # <id>...
@@ -425,7 +425,7 @@ healsharm() { # <id>...
       e=$(jq -cn --arg id "$id" 'first(inputs | select(type == "object" and .id == $id))' "$SELFHEALS") || { echo "conveyor: entry $id could not be read; it is not filed" >&2; exit 1; }
       healsharmone "$pipe" # files it (lib/healsharmagain.sh): num
       if [ -n "${harmcap:-}" ]; then # no new dropped record: the Board would count it under Moved up to harm and list it in Dropped entries
-        # One that healsagain() took back from the dropped record (expired) goes back there with its mark as it was, so an
+        # One that healsmany() took back from the dropped record (expired) goes back there with its mark as it was, so an
         # earlier move up to harm stays counted. The dropped line is written first, as healsgone() writes it.
         jq -c --arg id "$id" "$HEALSBACK"'select(type == "object" and .id == $id and .batched == null and .expired != null) | healsback | del(.freed)' "$SELFHEALS" >> "$HEALSDROPPED" \
           && jq -c --arg id "$id" 'select(type != "object" or .id != $id or .batched != null)' "$SELFHEALS" > "$SELFHEALS.new" && mv -f "$SELFHEALS.new" "$SELFHEALS" \
@@ -753,7 +753,7 @@ healssame() { # <folder> <issue>
 healsdrop() { # <entry id>
   local f=$SELFHEALS; [[ $1 != d* ]] || f=$DOCSDRIFT
   ( flock 9 || exit 1
-    # An entry that came back from the dropped record (healsagain(), lib/followups.sh) goes back to it as it expired, written
+    # An entry that came back from the dropped record (healsmany(), lib/healslist.sh) goes back to it as it expired, written
     # before the list is, so a failure between the two leaves it in both, never in neither.
     [ "$f" != "$SELFHEALS" ] || jq -c --arg id "$1" "$HEALSBACK"'select(type == "object" and .id == $id and .from == "sort" and .batched == null and .expired != null) | healsback' "$f" >> "$HEALSDROPPED" || exit 1
     jq -c --arg id "$1" 'select(type != "object" or .id != $id or .from != "sort" or .batched != null)' "$f" > "$f.new" \

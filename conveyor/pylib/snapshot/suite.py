@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's tests.settings.survey and tests.suiteNow are described in surveystate() and spnow() below.
-For tests.suitePlan see spsnap() and spafter() in lib/suiteplan.sh. For tests.patternScan see pssnap() in
-lib/patternscan.sh."""
+"""The Tests snapshot's survey settings, suite plan, suite speed and pattern scan."""
 import calendar
 import math
 import os
@@ -162,7 +160,7 @@ def planlines(f, k, filed):
 
 
 def landedof(p, ls):
-    """Each filed card's landed lines ($by of spsnap())."""
+    """Each filed card's landed lines, including retries of cards filed without an issue."""
     ld = [x for x in ls if x["step"] == "landed"]
     by = []
     for v in p["filed"].values():
@@ -174,7 +172,7 @@ def landedof(p, ls):
 
 
 def after(f, shas, runs):
-    """spafter(): the first (oldest) run whose commit holds each of the shas, None with none."""
+    """The first (oldest) run whose commit holds each of the shas, None with none."""
     for r in runs:
         if all(git(f, "-C", f.main, "merge-base", "--is-ancestor", s, r["sha"]) is not None for s in shas):
             return r["run"]
@@ -182,7 +180,11 @@ def after(f, shas, runs):
 
 
 def spsnap(f, k, c):
-    """tests.suitePlan: the newest suite plan that ended done, with before, landed and after; None with none."""
+    """tests.suitePlan: the newest completed plan, or None. It includes the target, toggles, accelerator
+    settings, cards, skipped items and filed issue or card references. Before is the newest whole-suite run
+    at or before the start. Landed is the last landing time once all filed cards have landed. After is the
+    first later whole-suite run whose commit contains all those landings. Both runs give time, wall and cpu.
+    Only runs since the start of test history count. Missing runs or landing times are None."""
     p = newestplan(k.actions.plans)
     if p is None:
         return None
@@ -420,7 +422,7 @@ def psrecords(records):
 
 
 def psheals(acts, i):
-    """latest's selfHeals (pssnap()): {promoteHarm, dropStale, escalationRadar, clusters} of the selfHeals of the scan
+    """latest's selfHeals (psnap()): {promoteHarm, dropStale, escalationRadar, clusters} of the selfHeals of the scan
     i's dossier (<acts>/<i>.facts), None when the dossier has none or does not read as one object."""
     if not isinstance(i, str) or not re.fullmatch(r"[0-9a-f]{12}", i):
         return None
@@ -448,9 +450,9 @@ def checkpoint_revision_reason(run, head):
 
 
 def psnap(f, records):
-    """tests.patternScan (pssnap(), lib/patternscan.sh): {running: of all the pattern scans' records, the one running
+    """tests.patternScan: {running: of all the pattern scans' records, the one running
     now (not one whose runner is gone), else the queued one asked first, else None; latest: the one that ended done
-    last (the greatest end), with its selfHeals (psheals()) and filed, each card filed ({"<n>": its issue or card}, the text
+    last (by end or start, then asked and id), with its selfHeals (psheals()) and filed, each card filed ({"<n>": its issue or card}, the text
     values alone; {} with none), else None}, then from the patterns store: watermarkSha, commitsSinceWatermark (the
     commits on main after it, None with no watermark or one main does not hold), lastScanId, lastScanAt and patterns,
     and tracked (the count of each landed pattern, pstracked()). With no store, those of the empty store; with a store that does not read (PSSTOREOK: one object whose
@@ -513,7 +515,7 @@ def psnap(f, records):
 
 
 def pstracked(q):
-    """The tracked entry of the stored pattern q (pssnap()), or None: a landed one a scan counted (it has before, and an
+    """The tracked entry of the stored pattern q (psnap()), or None: a landed one a scan counted (it has before, and an
     outcome that is a string) with estimate None; one with only the old rates a week (both numbers, no before) with
     before, after and outcome None and estimate {baselinePerWeek, afterPerWeek}."""
     if q.get("status") != "landed":

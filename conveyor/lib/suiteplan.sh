@@ -9,7 +9,7 @@
 # "suite-plan", file null, target (the minutes: --target, else the facts' default, target.minutes), accelerators (the
 # facts' {<name>: {on, value}} at its start) and poolAdvice (the facts'); at its end, the plan of its text (spparse(),
 # from tarun()): toggles (with poolAdvice's toggle when the text gives none of its setting), cards and skipped. The snapshot's
-# tests.suitePlan is the newest plan that ended done (spsnap()). `conveyor.sh suite-plan file <id>` files its cards
+# tests.suitePlan is the newest plan that ended done (pylib/snapshot/suite.py). `conveyor.sh suite-plan file <id>` files its cards
 # in wave order (spfile()); `conveyor.sh suite-plan apply <id> <setting>...` sets its TOGGLE values (spapply()).
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # issueform(), which a card's text passes to be kept (spparse()) and filed (spfile())
 
@@ -658,58 +658,8 @@ sphost() { # <value, JSON>
   t=$(mktemp "$HOST.XXXXXX") && jq --argjson v "$1" 'if type == "object" then .testTmpfs = $v else error("not an object") end' "$HOST" > "$t" && mv "$t" "$HOST" || { rm -f "$t"; return 1; }
 }
 
-# The snapshot's tests.suitePlan (lib/snapshot.sh): the newest suite plan that ended done, {id, start, end, commit,
-# target, toggles, cards, skipped, accelerators: the accelerators' status at its start, filed: the cards filed of it
-# ({"<n>": "#<issue>" or "<card id>"}, spfile()), before: the newest full-suite run timed whole at or before its start
-# ($SUITERUNS, SPTIMED: {time, wall, cpu}; null with none), landed: the time the last of its
-# filed cards landed, once each has a landed line in the card records (recs()), the ended list (endedrecs()) or the
-# landed list (landedall()), else null (also with none filed); a card filed with no GitHub issue counts as landed by
-# its own landed line or by that of a card that picked its entry again after a retry (the entry on the new card's
-# picked line, testpick()), after: the first full-suite run timed whole whose commit holds each filed card's landed
-# commit (spafter()), {time, wall, cpu}, else null}; null with none, or when the records do not read (as testacts()
-# lists none then). Only the runs on or after the test history's start count (histstart(), lib/testfiles.sh).
 # SPTIMED, a jq def on the lines of $SUITERUNS (testlist.sh suiterec()), set in lib/testfiles.sh, where the Tests part's
 # suite (testspart()) reads it too: suitetimed, the newest that ran every file and so has a wall (start to end, not its
 # files' seconds summed: files run at once overlap; a run of chosen files or a stopped run has none), {time, wall, cpu:
 # its files' CPU seconds summed (null with none), files: how many it timed, yieldSec: the seconds it waited for the
 # cards' test runs (a Board full run's line; null in any other, or when not a whole number)}, else null.
-spsnap() {
-  local fs=() p l=''
-  [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)
-  [ -e "${fs[0]:-}" ] || { echo null; return; }
-  p=$(jq -cs 'map(objects | select(.action == "suite-plan" and .state == "done")) | sort_by(.start, .asked) | last | if . == null then null
-    else {id, start, end, commit, target, toggles: (.toggles // []), cards: (.cards // []), skipped: (.skipped // []), accelerators: (.accelerators // {}),
-      filed: ((.filed | objects | with_entries(select(.value | strings))) // {})} end' "${fs[@]}" 2>/dev/null) && [ -n "$p" ] && [ "$p" != null ] || { echo null; return; }
-  # The landed and picked lines are read only for a plan with cards filed: each {step, card, entry, issue, time, sha}.
-  # The ended list too: once the archive moves a retried card's lines, its picked line (the only one that names the
-  # entry it picked again) is there alone. They reach jq as a file (--slurpfile), not one argument: the ended list
-  # alone outgrows the size of one argument (Linux: 128 KiB), and jq would then not start.
-  jq -e '.filed != {}' <<<"$p" > /dev/null || l=n
-  p=$(jq -c --slurpfile l <([ "$l" = n ] || {
-      { recs 2>/dev/null || :; endedrecs 2>/dev/null || :; } | grep -F -e '"landed"' -e '"picked"' | jq -cR 'fromjson? | objects | select(.step == "landed" or .step == "picked") | {step, card, entry, issue, time, sha}'
-      { landedall 2>/dev/null || :; } | jq -cR 'split("\t") | select(length >= 4) | {step: "landed", card: .[0], entry: null, issue: (.[1] | tonumber? // null), time: .[3], sha: .[2]}'
-    }) --arg hs "$(histstart)" --slurpfile su <(jq -cR 'fromjson? | objects' "${SUITERUNS:-/nonexistent}" 2>/dev/null) "$HISTFROM$SPTIMED"'
-    ($su | map(fromstart($hs))) as $su | (.start // "") as $s | .before = ($su | map(select((.time | strings) <= $s)) | suitetimed | if . == null then null else {time, wall, cpu} end)
-    | ($l | map(select(.step == "landed"))) as $ld
-    | [.filed[] | . as $v | ($v | ltrimstr("#") | tonumber? // null) as $n
-        | ([$v] + [$l[] | select(.step == "picked" and .entry == $v) | .card]) as $cs
-        | [$ld[] | select(if ($v | startswith("#")) then $n != null and .issue == $n else (.card | IN($cs[])) or .entry == $v end)]] as $by
-    | .landed = ($by | map([.[].time | strings] | max) | if length > 0 and all(. != null) then max else null end)
-    | .after = null
-    | .afterOf = (if .landed == null then null else .landed as $t | {shas: ([$by[][].sha] | unique), runs: ($su | map(objects | select((.wall | numbers) and (.sha | strings | test("^[0-9a-f]{7,64}$")) and (.time | strings) > $t))
-        | sort_by(.time) | map({sha, run: ([.] | suitetimed | {time, wall, cpu})}))}
-        | if all(.shas[]; type == "string" and test("^[0-9a-f]{7,64}$")) then . else null end end)' <<<"$p" 2>/dev/null) && [ -n "$p" ] || { echo null; return; }
-  spafter "$p"
-}
-# The plan's after (spsnap()): the first of afterOf.runs whose commit holds each commit of afterOf.shas, the filed
-# cards' landed commits, so a full-suite run that ended after the cards landed but tested an earlier commit (a release
-# run started before them) is not taken for one after them. A landed line with no commit gives none (afterOf null).
-spafter() { # <plan, with afterOf>
-  local h r s ok
-  while IFS=$'\t' read -r h r; do
-    ok=1
-    while IFS= read -r s; do git -C "$MAIN" merge-base --is-ancestor "$s" "$h" 2>/dev/null || { ok=0; break; }; done < <(jq -r '.afterOf.shas[]' <<<"$1")
-    [ $ok = 0 ] || { jq -c --argjson r "$r" '.after = $r | del(.afterOf)' <<<"$1"; return; }
-  done < <(jq -r '.afterOf.runs[]? | "\(.sha)\t\(.run | tojson)"' <<<"$1")
-  jq -c 'del(.afterOf)' <<<"$1"
-}

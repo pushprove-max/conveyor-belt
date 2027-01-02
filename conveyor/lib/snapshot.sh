@@ -340,7 +340,7 @@
 #   reads again a closing older than an entry: a case kept off again after Put back).
 # testActions: the test actions (lib/testaction.sh): seat (the Tests seat, {cli, model, effort}, else null), limit
 #   (the seconds an action may run) and actions (the newest records, running and kept, and each file's newest older
-#   judge with a verdict, newest first, each with text and textCut, the end of its text: testacts()), and models (the
+#   judge with a verdict, newest first, each with hasText (pylib/snapshot/testmap.py)), and models (the
 #   model catalogue by CLI, as modelSettings gives it, empty for a CLI that has never answered;
 #   null when it cannot be read), and debug (the limits of a debug run, lib/testdebug.sh: max, the debuggers of
 #   one ask, TADEBUGMAX; limit, the seconds each may run, TADEBUGLIMIT; places, the test actions that run at once,
@@ -349,10 +349,10 @@
 #   (lib/testfiles.sh testspart() says what it holds), settings.survey, the test-speed survey's setting, last
 #   filing and next date (pylib/snapshot/suite.py surveystate()), and suitePlan, the newest suite plan that ended done, its
 #   toggles, cards, the accelerators' status, its filed cards, the newest timed full-suite run at its start, when its
-#   filed cards landed (lib/suiteplan.sh spsnap()), and suiteNow, the newest timed full-suite run, this machine's cores and accelerators now
+#   filed cards landed (pylib/snapshot/suite.py), and suiteNow, the newest timed full-suite run, this machine's cores and accelerators now
 #   (pylib/snapshot/suite.py spnow()), and patternScan, the pattern scan running now (else the first queued one), the
 #   newest that ended done, the patterns store and its watermark, the commits since it and the counts of the landed
-#   patterns (lib/patternscan.sh pssnap()), and nightlyOff, NIGHTLYOFF (lib/control.sh) while the pack names test.main
+#   patterns (pylib/snapshot/suite.py psnap()), and nightlyOff, NIGHTLYOFF (lib/control.sh) while the pack names test.main
 #   and the rule nightly is off, else left out, and releaseTier, with test.cardSpine set, {files, lastWhole, staleDays}
 #   (releasetier(), pylib/snapshot/tests.py), else left out; null when the pack cannot be read.
 # testMap: the Tests page's Test map part: the map's state, its coverage tool, the last whole-suite run's seconds and

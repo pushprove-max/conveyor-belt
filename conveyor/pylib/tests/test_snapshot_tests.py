@@ -343,6 +343,22 @@ class LiveActs(unittest.TestCase):
             self.assertEqual([(x["action"], x["verdict"]) for x in testmap.testacts(st, records.actions)],
                              [("run", None), ("optimize", "OPTIMIZE"), ("optimize", "KEEP")])
 
+    def test_debug_round_whole_across_cut_and_older_rounds_limited_per_file(self):
+        """Bug caught: testacts() cut a debug round across SHOWN when another round of the same file sat newer in old,
+        dropped another file's newest older round, or kept older rounds past DEBUGKEPT per file."""
+        testmap = importlib.import_module("pylib.snapshot.testmap")
+        with tempfile.TemporaryDirectory() as st, mock.patch.object(testmap, "SHOWN", 1), mock.patch.object(testmap, "DEBUGKEPT", 1):
+            actions = [("aa0000000001", "aa0000000001", "x", "06"), ("cc0000000001", "cc0000000001", "y", "05"),
+                       ("dd0000000001", "dd0000000001", "x", "04"), ("aa0000000002", "aa0000000001", "x", "03"),
+                       ("bb0000000001", "bb0000000001", "x", "02")]
+            for ident, group, file, minute in actions:
+                write(os.path.join(st, "testactions", ident + ".json"), json.dumps(
+                    {"id": ident, "action": "debug", "round": group, "file": f"tests/{file}.test.sh",
+                     "start": f"2026-11-01T10:{minute}:00Z", "state": "done"}))
+            records = assemble.acts.actrecords(os.path.join(st, "testactions"))
+            self.assertEqual([x["id"] for x in testmap.testacts(st, records.actions)],
+                             ["aa0000000001", "cc0000000001", "dd0000000001", "aa0000000002"])
+
     def test_queued_past_the_cut_listed_once(self):
         """Bug caught: testacts() listed only the newest SHOWN records, so a queued action past the cut was left out and
         the Board's "Queued, N ahead" counted one too few; or a queued debug round past the cut was listed twice."""

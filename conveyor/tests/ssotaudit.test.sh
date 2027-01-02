@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: `testaction ssot-audit` runner, off-lock pre-scanner, zero-candidate skip, pinned-SHA proof gates,
 # truncated coverage watermark hold, dismissal persistence across line shifts, restore, card filing, landing
-# verification (`Verified`, `Still present`, `Could not verify`), and stop semantics (lib/ssotaudit.sh).
+# verification (`Verified`, `Still present`, `Could not verify`), and stop semantics (lib/codeaudit.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -64,7 +64,7 @@ EOF
 
 # Bug it catches: persisting unverified findings (mismatched quote or working-tree edit, overlapping spans, non-prod
 # files, invalid orthogonal classification, unknown pairId, missing Done-when, or private email), colliding with
-# testacts(), or leaking unreviewed SSOT findings into card build prompts via willcheck().
+# the snapshot's action list, or leaking unreviewed SSOT findings into card build prompts via willcheck().
 t_ssotproofgates() {
   tasetup; : > "$STUB/ta-go"
   local pid id ta=$ST/testactions pid_const needle badtxt=$T/$CASE/bad.txt
@@ -100,10 +100,10 @@ t_ssotproofgates() {
   [ "$RC" = 0 ] && jq -e '(.findings | length) == 0 and (.cards | length) == 0
     and any(.skipped[]; .why | contains("Done when")) and any(.skipped[]; .why | contains("email"))' "$T/$CASE/run.out" > /dev/null \
     || fail "issueform() or psprivate() did not reject bad cards (exit $RC): $(cat "$T/$CASE/run.out")"
-  # Unreviewed SSOT findings must never enter card build prompts via willcheck(), and testacts() sees only $id.json.
-  fx_in 'testacts | jq -c "map(.id)"; willcheck c1 "{\"title\": \"Edit src/a.py\", \"body\": \"Change src/a.py\\n\\n## Done when\\n- Works\"}"'
-  [ "$RC" = 0 ] && grep -qxF "[\"$id\"]" "$T/$CASE/run.out" && ! grep -q "$pid" "$T/$CASE/run.out" \
-    || fail "testacts collided or willcheck injected SSOT finding: $(cat "$T/$CASE/run.out")"
+  # Unreviewed findings stay out of willcheck(), and only the audit itself appears in the snapshot.
+  fx_in 'willcheck c1 "{\"title\": \"Edit src/a.py\", \"body\": \"Change src/a.py\\n\\n## Done when\\n- Works\"}"'
+  [ "$RC" = 0 ] && ! grep -q "$pid" "$T/$CASE/run.out" && loop snapshot --fresh | jq -e --arg id "$id" '(.testActions.actions | map(.id)) == [$id]' >/dev/null \
+    || fail "the action list included the findings store or willcheck injected a finding: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: advancing watermarkSha or closing an Open finding when evidence cannot fit.
@@ -271,13 +271,13 @@ t_ssotfiledheld() {
   [ "$rc" = 2 ] && [[ $out == *"already Filed"* ]] || fail "file id2 did not refuse Filed finding (exit $rc): $out"
   jq -e --arg p "$pid" 'first(.findings[] | select(.pairId == $p) | .filedIssues | length) == 1' "$ta/ssot/findings.json" > /dev/null \
     || fail "refused file modified filedIssues: $(cat "$ta/ssot/findings.json")"
-  # Land a clean fix and advance to Landed via ssotland() (shared psland()): file id2 must still refuse.
+  # Land a clean fix and advance to Landed via ca_land() (shared psland()): file id2 must still refuse.
   ssot_consolidate_helper
   sha=$(git -C "$R" rev-parse HEAD)
   jq -cn --arg c "$card" --arg s "$sha" '{card: $c, issue: 0, step: "landed", time: "2026-12-17T12:00:00Z", result: "ok", sha: $s, reason: "", repo: "r"}' >> "$ST/cards.jsonl"
-  fx_in '. "'"$SRC"'/lib/ssotaudit.sh" || exit 1; ssotland'
+  ssot_fx 'ca_land'
   [ "$RC" = 0 ] && jq -e --arg p "$pid" 'any(.findings[]; .pairId == $p and .status == "Landed")' "$ta/ssot/findings.json" > /dev/null \
-    || fail "ssotland did not advance Filed to Landed: $(cat "$ta/ssot/findings.json")"
+    || fail "ca_land did not advance Filed to Landed: $(cat "$ta/ssot/findings.json")"
   out=$(loop ssot-audit file "$id2" 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"already Landed"* ]] || fail "file id2 did not refuse Landed finding (exit $rc): $out"
   out=$(loop ssot-audit verify "$pid" 2>&1) || fail "verify failed: $out"
@@ -285,9 +285,9 @@ t_ssotfiledheld() {
   [ "$rc" = 2 ] && [[ $out == *"already Verified"* ]] || fail "file id2 did not refuse Verified finding (exit $rc): $out"
 }
 
-# Bug it catches: ssotprompt() dumping every historical Verified/Filed/Landed/Dismissed finding from the store into
+# Bug it catches: ca_prompt() dumping every historical Verified/Filed/Landed/Dismissed finding from the store into
 # the judge prompt instead of listing only held pairIds that still appear in the filtered dossier.
-t_ssotpromptbounded() {
+t_ssotboundedprompt() {
   tasetup; : > "$STUB/ta-go"
   local ta=$ST/testactions p1 pid_const id prompt old_v=duplicate-helper:1111111111111111 old_f=duplicate-helper:2222222222222222 old_l=duplicate-helper:3333333333333333
   ssot_seed_dup > /dev/null || fail "seed a and b"
@@ -327,9 +327,9 @@ EOF
     ! grep -Fq "$omitted" <<<"$prompt" || fail "prompt included held pairId not in filtered dossier ($omitted)"
   done
   # When no held pairId appears in the filtered dossier, omit the "Already handled pairIds" line completely.
-  fx_in '. "'"$SRC"'/lib/ssotaudit.sh" || exit 1; ssotprompt "$(git -C "$MAIN" rev-parse HEAD)" null "{\"'"$old_v"'\": \"Verified\"}" "{\"candidates\": [{\"pairIds\": [\"duplicate-helper:aaaaaaaaaaaaaaaa\"]}]}"'
+  ssot_fx 'ca_prompt "$(git -C "$MAIN" rev-parse HEAD)" null "{\"'"$old_v"'\": \"Verified\"}" "{\"candidates\": [{\"pairIds\": [\"duplicate-helper:aaaaaaaaaaaaaaaa\"]}]}"'
   [ "$RC" = 0 ] && ! grep -Fq 'Already handled pairIds' "$T/$CASE/run.out" \
-    || fail "ssotprompt printed Already handled line with no matching held pairId (exit $RC): $(cat "$T/$CASE/run.out")"
+    || fail "ca_prompt printed Already handled line with no matching held pairId (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches (#3671): `ssot-audit file` rejecting --prio/--held/--queue or ignoring priority/hold state on cards

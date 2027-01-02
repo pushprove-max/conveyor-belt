@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Tests page's Test map part (mapboard(), the snapshot's testMap) and the test actions' records
-it lists (testacts(), lib/testaction.sh: testActions.actions). The comments of mapboard() and testacts() say what each
+it lists (testacts(): testActions.actions). The comments of mapboard() and testacts() say what each
 field holds."""
 import fcntl
 import os
@@ -15,8 +15,7 @@ from .procs import kill0
 from .testhist import suitewhole
 
 STOPPED = "its run stopped before it ended"
-# testacts(): the newest records listed whole (TATEXT_SHOWN, with each older one queued or running), the end of each
-# text (TATEXT_MAX) and the debug rounds of a file kept listed (TADEBUGKEPT), lib/testaction.sh.
+# Action window, log tail in characters, and older debug rounds per file.
 SHOWN, TEXTMAX, DEBUGKEPT = 20, 16000, 5
 
 
@@ -198,8 +197,11 @@ def mapboard(f, tool=None):
 
 
 def testacts(st, records):
-    """Test actions, newest first. Read the log only on a detail or full export request. An ended trim is left out: a
-    scan of many files would take the places of the others, and tests.trim (teststrim.py) has its result."""
+    """List the newest SHOWN actions first, marking running actions with dead runners as failed.
+    Keep older queued and running actions, each file's last completed judge with a verdict, and the latest
+    cached KEEP or unbuilt OPTIMIZE plan. Include whole debug rounds across the cut and the newest DEBUGKEPT
+    rounds per file among older records. Each action has hasText. Only detail and export read the log.
+    Omit ended trims because tests.trim has their results."""
     d = os.path.join(st, "testactions")
     a = [x for x in markdead(sort_by(records, lambda x: x.get("start"))[::-1])
          if x.get("action") != "trim" or x.get("state") in ("queued", "running")]

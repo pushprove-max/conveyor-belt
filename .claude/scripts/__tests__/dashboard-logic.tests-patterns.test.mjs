@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Commit patterns box's rules that use no page (parts/tests-patterns.js landedRow(), effLine() and patternRow()):
-// the Recurrence text and the Outcome chip of a landed pattern from its tracked entry (pssnap(), lib/patternscan.sh),
+// the Recurrence text and the Outcome chip of a landed pattern from its tracked entry (psnap(), pylib/snapshot/suite.py),
 // the box's line of how many counted landed patterns are Lower after, the drawer's Matches chip of a matched
 // pattern, a card's similar-rule note under its title, the pattern's Also fits line with the sample commits, and the
 // patterns of the tiers and of the Closed and Earlier patterns folds (openOf(), closedOf(), earlierOf()). The part is run in a bare context that gives it only DASH_APP.part, so no page is built.

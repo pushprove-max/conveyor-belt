@@ -2,6 +2,10 @@
 # Shared fixture builders for conveyor/tests/ssotaudit.test.sh: seed duplicate helpers/contracts and build valid or
 # intentionally malformed FINDING + CARD judge blocks.
 
+ssot_fx() {
+  fx_in '. "$HERE/lib/codeaudit.sh" && ca_spec ssot-audit && '"$1"
+}
+
 # Stop after parsing the first wave, before the runner can start the second.
 ssot_stop_after_parse() {
   local ta=$ST/testactions py

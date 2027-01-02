@@ -11,7 +11,6 @@ import importlib
 import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import time
@@ -112,7 +111,7 @@ def state(d, st, s1, s2, s3):
         "escalationRadar": {"count": 1, "areas": [{"area": "engine", "count": 1}], "files": [], "families": []}}}))
     write(os.path.join(ta, "0000000000a2.json"), json.dumps({**scan, "id": "0000000000a2", "start": "2026-11-06T00:00:00Z", "end": "2026-11-06T01:00:00Z"}))
     write(os.path.join(ta, "0000000000a3.json"), json.dumps({**scan, "id": "0000000000a3", "start": "2026-11-09T00:00:00Z", "state": "failed"}))
-    # Not yet ended: a4 says running but its runner is gone (testacts() sets it failed); a5 and a6 queued, a6 asked
+    # Not yet ended: a4 says running but its runner is gone (markdead() sets it failed); a5 and a6 queued, a6 asked
     # first, a5 with the later start, so a5 is first in the records' newest-first list and a6 is the one to take.
     write(os.path.join(ta, "0000000000a4.json"), json.dumps({**scan, "id": "0000000000a4", "start": "2026-11-10T03:00:00Z", "state": "running", "pid": DEAD}))
     write(os.path.join(ta, "0000000000a5.json"), json.dumps({**scan, "id": "0000000000a5", "start": "2026-11-10T02:00:00Z", "state": "queued", "asked": 2}))
@@ -343,12 +342,9 @@ class Same(unittest.TestCase):
                          (None, None, None, {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None,
                                              "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []}))
 
-    def test_tracked_is_the_same_as_the_shell(self):
-        """Bugs caught (issue 3094): psnap() gives another tracked than pssnap() (lib/patternscan.sh) on one store: a
-        counted pattern's before, after and outcome (c1), one whose count the time limit ended (c2: no numbers), one
-        with only the old rates a week (o1: an estimate); or gives one a scan found no signature of (n1: its old rates
-        are no estimate once a scan counted it), one not landed (f1) or an old rate that is no number (o2). The shell
-        runs here as the one source of what the Board reads: the comparison is the behaviour under test."""
+    def test_tracked_counts_timeouts_and_old_rate_estimates(self):
+        """Keep counts (c1), timeouts (c2) and old rates as estimates (o1). Exclude a counted pattern with
+        no signature (n1), an unlanded pattern (f1) and a nonnumeric rate (o2)."""
         store = {"watermarkSha": None, "lastScanId": None, "lastScanAt": None, "patterns": [
             {"id": "c1", "status": "landed", "landedSha": "a" * 40, "before": {"hits": 2, "exposed": 50}, "after": {"hits": 0, "exposed": 120},
              "outcome": "Lower after", "baselinePerWeek": 17, "afterPerWeek": 0},
@@ -360,10 +356,7 @@ class Same(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             ta = os.path.join(d, "testactions")
             write(os.path.join(ta, "patterns.json"), json.dumps(store))
-            sh = subprocess.run(["bash", "-c", '. "$1" && pssnap', "_", os.path.join(CONVEYOR, "lib", "patternscan.sh")], check=True,
-                                env={"PATH": os.environ.get("PATH", ""), "TESTACTS": ta, "MAIN": d, "BRANCH": "main"}, capture_output=True, text=True)
             py = suite.psnap(types.SimpleNamespace(st=d), assemble.acts.actrecords(ta))
-        self.assertEqual(enc(py["tracked"]), enc(jqv.loads(sh.stdout)["tracked"]), "the Python tracked is the first, the shell's the second")
         self.assertEqual(py["tracked"], [
             {"id": "c1", "landedSha": "a" * 40, "before": {"hits": 2, "exposed": 50}, "after": {"hits": 0, "exposed": 120}, "outcome": "Lower after", "estimate": None},
             {"id": "c2", "landedSha": "b" * 40, "before": None, "after": None, "outcome": "Rate not available: time limit", "estimate": None},
