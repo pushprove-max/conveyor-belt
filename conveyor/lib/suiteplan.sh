@@ -217,6 +217,7 @@ spfileargs() { # <act> <file args...>
   id=${2:-} sel='' ed='{}' held='' queued='' lvl='' batch='' auto=''
   [ -z "$priority" ] || [ "${CA_PROFILE:-false}" != true ] || ranks=' [--auto <n>[,<n>...]]'
   [ -z "$priority" ] || extra=" [--batch] [--prio P0|P1|P2|P3$ranks] [--held | --queue]"
+  [ "$act" != pattern-scan ] || extra=" [--queue]"
   [ "${1:-}" = file ] && [[ $id =~ ^[0-9a-f]{12}$ ]] && shift 2 || set -- bad
   # --cards once; --edit once a card, with a title of one line and a text, each with a character that is not a space.
   while [ $# -gt 0 ]; do
@@ -225,7 +226,7 @@ spfileargs() { # <act> <file args...>
       && ! jq -e --arg n "$2" 'has($n)' <<<"$ed" > /dev/null; then ed=$(jq -c --arg n "$2" --arg t "$3" --arg b "$4" '.[$n] = {title: $t, body: $b}' <<<"$ed"); shift 4
     elif [ -n "$priority" ] && [ "$1" = --batch ] && [ -z "$batch" ]; then batch=1; shift
     elif [ -n "$priority" ] && [ "$1" = --held ] && [ -z "$held$queued" ]; then held=held; shift
-    elif [ -n "$priority" ] && [ "$1" = --queue ] && [ -z "$held$queued" ]; then queued=1; shift
+    elif [[ -n $priority || $act == pattern-scan ]] && [ "$1" = --queue ] && [ -z "$held$queued" ]; then queued=1; shift
     elif [ -n "$priority" ] && [ "$1" = --prio ] && [ -z "$lvl" ] && [[ ${2:-} =~ ^P[0-3]$ ]]; then lvl=${2#P}; shift 2
     elif [ -n "$ranks" ] && [ "$1" = --auto ] && [ -z "$auto" ] && [[ ${2:-} =~ ^[1-9][0-9]{0,2}(,[1-9][0-9]{0,2})*$ ]]; then auto=$2; shift 2
     else set -- bad; break; fi

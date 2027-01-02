@@ -141,6 +141,144 @@ test('Late audit pages cannot replace a filter, carry a hidden selection or lose
   assert.equal(pane('[data-act="ssot-check"]'), null);
 });
 
+test('Select all matching freezes 66 findings across pages and queues each once after confirmation', async () => {
+  const open = Array.from({ length: 66 }, (_, i) => ({
+    ...ssotFinding(i + 1), pairId: 'diverged-contract:' + String(i).padStart(16, '0'),
+    scanId: i === 65 ? 'abcdef012345' : RUN,
+  }));
+  const w = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, makeSnap({ ssot: { open } }));
+  const pane = sel => $(w, '.sh-pane-ssot ' + sel);
+  const act = name => pane(`[data-act="ssot-${name}"]`);
+  const count = n => assert.equal(pane('.sh-bar-n').textContent, `${n} selected`);
+  act('pick-all').click();
+  count(50);
+  for (const width of [1280, 660, 390]) {
+    resizeTo(w, width, 900);
+    assert.equal(act('pick-matching').textContent, 'Select all matching (66)');
+  }
+  act('pick-matching').click();
+  count(66);
+  act('check').click();
+  pane('.sh-audit-pages button:last-child').click();
+  act('check').click();
+  count(64);
+  pane('.sh-audit-pages button:first-child').click();
+  assert.equal(act('check').checked, false);
+  act('pick-matching').click();
+  act('file-batch').click();
+  assert.match(act('file-batch').textContent, /File and queue 66/);
+  assert.equal(w.posts.length, 0);
+  let ref = 0;
+  w.reply = { ok: true, status: 200, text: async () => {
+    const nums = w.posts.at(-1).body.args[2];
+    return `Batch 1 (cards ${nums}): #${++ref}`;
+  } };
+  act('file-batch').click();
+  await settle();
+  const sent = w.posts.flatMap(({ body }) => {
+    assert.equal(body.action, 'ssot-file');
+    assert.ok(body.args.includes('--queue'));
+    const ids = body.args[2].split(',');
+    assert.ok(ids.length <= 40);
+    return ids.map(n => body.args[0] + ':' + n);
+  });
+  assert.deepEqual(sent.sort(), open.map(f => f.scanId + ':' + f.cardN).sort());
+  assert.match($(w, '#toast-stack').textContent, /66 findings filed in 3 cards · 3 issues/);
+});
+
+test('Every source audit queues only visible checks, including the first 50 of 66 Dead Code findings', async () => {
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=deadcode&project=sample', feed: true });
+  const audits = w.CT_SHELL.auditRegistry().filter(a => a.key !== 'patterns');
+  const scans = {};
+  for (const { key } of audits) {
+    scans[key] = { open: Array.from({ length: key === 'deadcode' ? 66 : 1 }, (_, i) => ({
+      ...ssotFinding(i + 1), pairId: 'unreferenced:' + String(i).padStart(16, '0'),
+    })) };
+  }
+  snap(w, makeSnap(scans));
+  w.reply = { ok: true, status: 200, text: async () => `Batch 1 (cards ${w.posts.at(-1).body.args[2]}): #31` };
+  for (const { key } of audits) {
+    $(w, `.sh-audits-hub [data-audit="${key}"]`).click();
+    const pane = $(w, '.sh-pane-' + key);
+    pane.querySelector('[data-act$="-pick-all"]').click();
+    const file = pane.querySelector('[data-act$="-file-batch"]');
+    file.click();
+    assert.equal(w.posts.length, 0, key);
+    file.click();
+    await settle();
+    const sent = w.posts.splice(0).flatMap(({ body }) => {
+      assert.equal(body.action, file.dataset.act.replace('-batch', ''));
+      assert.ok(body.args.includes('--queue'), key);
+      return body.args[2].split(',').map(Number);
+    });
+    assert.deepEqual(sent, scans[key].open.slice(0, 50).map(f => f.cardN), key);
+  }
+});
+
+test('Matching reads beyond 200, skips changed records and never adds arrivals on refresh', async () => {
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample', feed: true });
+  let rows = Array.from({ length: 205 }, (_, i) => ({
+    ...ssotFinding(i + 1), version: 'one', pairId: 'diverged-contract:' + String(i).padStart(16, '0'),
+  }));
+  let revision = 'one';
+  const fetch = w.fetch;
+  w.fetch = async (url, opts) => {
+    if (!url.startsWith('api/audit-findings?')) return fetch(url, opts);
+    const q = new URL(url, w.location.href).searchParams;
+    assert.equal(q.get('disputed'), 'hide');
+    const page = Number(q.get('page'));
+    return { ok: true, json: async () => ({ page, revision, total: rows.length, totals: { open: rows.length },
+      rows: rows.slice((page - 1) * 50, page * 50), conditions: {}, signalCounts: {} }) };
+  };
+  const refresh = async () => {
+    snap(w, makeSnap({ ssot: { findingsRev: revision, open: rows.slice(0, 200) } }));
+    await settle();
+  };
+  await refresh();
+  $(w, '[data-act="ssot-pick-matching"]').click();
+  await settle();
+  assert.equal($(w, '.sh-pane-ssot .sh-bar-n').textContent, '205 selected');
+  revision = 'two';
+  rows = [ssotFinding(206), ...rows].map((f, i) => i === 0 || i === 205 ? { ...f, version: revision } : f);
+  await refresh();
+  assert.equal($(w, '.sh-pane-ssot .sh-bar-n').textContent, '204 selected');
+  assert.equal($(w, '[data-act="ssot-check"]').checked, false);
+  assert.match($(w, '.sh-pane-ssot').textContent, /1 skipped/);
+  const file = $(w, '[data-act="ssot-file-batch"]');
+  file.click();
+  assert.match(file.textContent, /File and queue 204/);
+  w.reply = { ok: true, status: 200, text: async () => {
+    const nums = w.posts.at(-1).body.args[2];
+    const filed = new Set(nums.split(',').map(Number));
+    rows = rows.filter(f => !filed.has(f.cardN));
+    return `Batch 1 (cards ${nums}): c${w.posts.length}`;
+  } };
+  file.click();
+  await settle();
+  assert.deepEqual(rows.map(f => f.cardN), [206, 205]);
+  assert.equal($(w, '[data-act="ssot-file-batch"]'), null);
+  assert.equal(w.document.querySelectorAll('.sh-pane-ssot .sh-ssot-row').length, 2);
+});
+
+test('Mandatory holds stay separate and a filed issue with a queue error is never refiled', async () => {
+  const open = [guardFinding(1), { ...guardFinding(2), forceHeld: true }];
+  const w = live({ query: '?tab=selfheals&view=audits&audit=guards&project=sample' }, makeSnap({ guards: { open } }));
+  const act = name => $(w, `[data-act="guard-${name}"]`);
+  act('pick-matching').click();
+  const file = act('file-batch');
+  assert.match(file.textContent, /File and queue 1.*1 held/);
+  file.click();
+  w.reply = { ok: false, status: 409, text: async () => 'Card 1, wave 1: #81\nconveyor: #81 is filed, but could not be queued: release it' };
+  file.click();
+  await settle();
+  assert.match($(w, '#toast-stack').textContent, /#81.*release it/);
+  assert.equal(w.posts.length, 1);
+  w.reply = { ok: true, status: 200, text: async () => 'Card 2, wave 1: card c123 queued with no GitHub issue' };
+  act('file-batch').click();
+  await settle();
+  assert.deepEqual(w.posts.map(p => p.body.args.slice(2).join(' ')).sort(), ['1 --prio P1 --queue', '2 --prio P1 --held']);
+});
+
 function makeSnap(overrides = {}) {
   const d = full();
   d.panels.declined.data.heals = [{

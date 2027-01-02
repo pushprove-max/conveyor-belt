@@ -873,7 +873,8 @@ def auditpart(acts, recs, subdir, now=None):
     for key, items, cap in (("open", opened, AUDIT_OPEN_CAP), ("dismissed", dismissed, 100), ("filed", filed, 100)):
         if len(items) > cap:
             out[key + "Total"] = len(items)
-            items.reverse()
+            # Keep the store order for the revision shared with auditpage.
+            items = items[::-1]
             items.sort(key=_audit_recent, reverse=True)
         previews = [_audit_preview(x) for x in items[:cap]]
         out[key] = previews

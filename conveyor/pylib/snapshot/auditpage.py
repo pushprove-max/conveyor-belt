@@ -88,7 +88,7 @@ def read(main, query):
     opened = groups["open"]
     counts = (heals._audit_perf_counts(opened) if folder == "perf" else
               {"signalCounts": {"disputed": sum(x.get("corroboration", {}).get("verdict") == "disputed" for x in opened)}})
-    return {"rows": previews, "total": len(rows), "page": page,
+    return {"rows": previews, "total": len(rows), "page": page, "revision": digest(groups),
             "totals": {k: len(v) for k, v in groups.items()},
             "conditions": Counter(x["condition"] for x in opened if isinstance(x.get("condition"), str)),
             **counts}

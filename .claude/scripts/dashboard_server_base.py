@@ -852,7 +852,7 @@ def suite_plan_ok(a, v):
     return a == 'suite-plan-file' and len(v) >= 1 and RUN_ID.fullmatch(v[0]) is not None and suite_file_rest_ok(v, start=1)
 
 
-def suite_file_rest_ok(args, ssot=False, start=0, profile=False):
+def suite_file_rest_ok(args, ssot=False, start=0, profile=False, pattern=False):
     """Check args[start:] and normalize each edited title in args as it is checked.
     Allow --cards <n>,... at most once and --edit <n> <title> <body> at most once a card: a title of one line
     as a test-issue's, a text of printable lines (tabs allowed) with a character that is not a space. With ssot, also
@@ -875,7 +875,7 @@ def suite_file_rest_ok(args, ssot=False, start=0, profile=False):
         elif ssot and v[0] == '--batch' and not batch:
             batch = True
             start += 1
-        elif ssot and v[0] in ('--held', '--queue') and not held:
+        elif not held and ((ssot and v[0] in ('--held', '--queue')) or (pattern and v[0] == '--queue')):
             held = True
             start += 1
         elif ssot and v[0] == '--prio' and not prio and len(v) >= 2 and v[1] in ('P0', 'P1', 'P2', 'P3'):

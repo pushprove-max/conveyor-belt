@@ -171,11 +171,11 @@ test('a batch is one request for one shown priority, and names the cards whose p
   const { w, act, row, post } = board({ ...counted(hots), run: done() });
   const check = (f) => row(f).querySelector('[data-act="perf-check"]').click();
   for (const f of hots.slice(0, 2)) check(f);
-  await post(act('file-batch'), 'perf-file', [id, '--cards', '1,6', '--batch', '--held'], 'Batch 1 (cards 1,6): #63');
+  await post(act('file-batch'), 'perf-file', [id, '--cards', '1,6', '--batch', '--queue'], 'Batch 1 (cards 1,6): #63');
   for (const f of hots.slice(2)) check(f);
   row(hots[3]).querySelector('[data-act="perf-open"]').click();
   choose(w, `[data-pair="${hots[3].pairId}"] [data-act="perf-edit-prio"]`, 'P1');
-  await post(act('file-batch'), 'perf-file', [id, '--cards', '7,8', '--batch', '--prio', 'P1', '--auto', '7', '--held'], 'Batch 1 (cards 7,8): #64');
+  await post(act('file-batch'), 'perf-file', [id, '--cards', '7,8', '--batch', '--prio', 'P1', '--auto', '7', '--queue'], 'Batch 1 (cards 7,8): #64');
 });
 
 // Bug it catches: the picker starts on the P1 it would keep, so to choose P1 changes nothing and an expired profile drops it.
@@ -210,7 +210,7 @@ test('run, stop, file, batch, dismiss and restore post the perf actions', async 
   assert.equal(row(hot).querySelector('[data-act="perf-open"]').textContent, 'Edit proposed card');
   await post(row(hot).querySelector('[data-act="perf-file-queue"]'), 'perf-file', [id, '--cards', '1', '--queue'], 'Card 1, wave 1: #61');
   for (const f of [plain, slow]) row(f).querySelector('[data-act="perf-check"]').click();
-  await post(act('file-batch'), 'perf-file', [id, '--cards', '3,4', '--batch', '--prio', 'P2', '--held'], 'Batch 1 (cards 3,4): #63');
+  await post(act('file-batch'), 'perf-file', [id, '--cards', '3,4', '--batch', '--prio', 'P2', '--queue'], 'Batch 1 (cards 3,4): #63');
   const why = row(old).querySelector('[data-act="perf-dismiss-why"]');
   why.value = 'The rows are needed';
   why.dispatchEvent(new w.Event('input'));

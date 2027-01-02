@@ -270,8 +270,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   function markFiled(repo, pairId, ref) {
     const { S } = inst.deps;
     localFor(inst, repo).filed.set(pairId, { ref: parseRef(ref), at: new Date(S.ctx.now()).toISOString() });
-    inst.ui.checked.delete(pairId);
-    inst.nav.refresh(repo);
+    if (inst.ui.repo === repo) inst.ui.checked.delete(pairId);
     inst.ui.drafts.delete(draftKey(repo, pairId));
   }
 
@@ -447,8 +446,11 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     postControl(`${pfx()}-file`, built.args, repo).then((res) => {
       inst.ui.busy = false;
       const parsed = parseFileResult(res.text, res.ok, [info.cardN]);
-      const filed = parsed.filedNs.includes(info.cardN);
-      if (filed) markFiled(repo, item.pairId, parsed.refs.get(info.cardN));
+      const filed = res.ok || parsed.filedNs.includes(info.cardN);
+      if (filed) {
+        markFiled(repo, item.pairId, parsed.refs.get(info.cardN));
+        inst.nav.refresh(repo);
+      }
       if (res.ok) {
         ctrl?.ok({ count: 1, note: parsed.filedSummary || parsed.summary || res.text });
       } else if (parsed.queueWarn) {
@@ -487,10 +489,10 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
         });
         if (parsed.filedSummary) saidAll.push(parsed.filedSummary);
         else if (res.ok && parsed.summary) saidAll.push(parsed.summary);
-        if (!res.ok) {
+        if (!res.ok || parsed.remainingNs.length) {
           localError = res.localError || null;
-          firstErr = res.localError || parsed.errorText;
-          const errShown = res.localError || inst.deps.S.ctx.refusal(firstErr);
+          firstErr = res.ok ? 'Missing filing references. Check the audit before retrying.' : res.localError || parsed.errorText;
+          const errShown = parsed.queueWarn ? parsed.errorText : res.localError || inst.deps.S.ctx.refusal(firstErr);
           parsed.remainingNs.forEach((n) => {
             const e = byN.get(n);
             if (!e) return;
@@ -503,7 +505,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
               outcomes.set(e.item.pairId, { state: 'not-sent' });
             });
           });
-          return { ok: false, err: firstErr, localError, errShown };
+          return { ok: false, err: firstErr, localError, errShown, queueWarn: parsed.queueWarn };
         }
         return step(idx + 1);
       });
@@ -514,19 +516,25 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   function fileBatch(repo, btn, retryIds = null) {
     const { S, plural } = inst.deps;
     const cur = inst.ui.cur && inst.ui.cur.repo === repo ? inst.ui.cur : null;
-    if (!cur) return;
+    if (!cur || inst.ui.busy || cur.pending) return;
     const retrySet = Array.isArray(retryIds) && retryIds.length ? new Set(retryIds.map(String)) : null;
-    const chosen = cur.data.open.filter(x => inst.ui.checked.has(x.pairId) && (!retrySet || retrySet.has(x.pairId)));
+    const chosen = Array.from(inst.ui.checked).filter(id => !retrySet || retrySet.has(id)).map(id => cur.identities.get(id));
+    const refMap = {};
+    const totals = n => {
+      const refs = new Set(Object.values(refMap).map(x => x.ref));
+      const issues = [...refs].filter(ref => ref.startsWith('#')).length;
+      return `${plural(n, 'finding', 'findings')} filed in ${plural(refs.size, 'card', 'cards')} · ${plural(issues, 'issue', 'issues')}`;
+    };
     const fbKey = batchFbKey(repo), focus = batchFocus(repo);
     const baseOpts = {
       key: fbKey, focus, btn, repo,
       retry: Boolean(retrySet),
       running: 'Filing',
-      done: (n) => `${plural(n, 'card', 'cards')} filed`,
-      itemNoun: ['card', 'cards'],
+      done: totals,
+      itemNoun: ['finding', 'findings'],
       onRetry: (keys) => fileBatch(repo, null, keys),
     };
-    const remainingSel = () => selSig(cur.data.open.filter((x) => inst.ui.checked.has(x.pairId)).map((x) => x.pairId));
+    const remainingSel = () => selSig(Array.from(inst.ui.checked));
     const currentSel = remainingSel();
     const { groups, unfileable } = groupBatchByScan(inst, chosen, cur.data.run, (item, info) => draftOf(inst, repo, item, info));
     if (!groups.length) {
@@ -536,9 +544,12 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     }
     const prepared = [];
     for (const g of groups) {
-      const built = buildFileArgs(inst, g.scanId, g.entries, { prio: g.prio, mode: 'held', batch: g.entries.length >= 2 });
-      if (!built.ok) { inst.ui.batchTarget = currentSel; failLocal(baseOpts, `Not filed: ${built.error}`); return; }
-      prepared.push({ ...g, args: built.args });
+      // AUDIT_FILE_BODY allows 40 edited cards at three bytes per character.
+      for (const entries of inst.deps.cards.wavesOf(g.entries, 40)) {
+        const built = buildFileArgs(inst, g.scanId, entries, { prio: g.prio, mode: g.mode, batch: true });
+        if (!built.ok) { inst.ui.batchTarget = currentSel; failLocal(baseOpts, `Not filed: ${built.error}`); return; }
+        prepared.push({ entries, args: built.args });
+      }
     }
     const allEntries = prepared.flatMap((g) => g.entries);
     const allIds = allEntries.map((e) => e.item.pairId);
@@ -546,7 +557,6 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const multi = prepared.length > 1;
     const skip = unfileable.length ? ` (${plural(unfileable.length, 'finding', 'findings')} skipped: no card number)` : '';
     const outcomes = new Map();
-    const refMap = {};
     if (multi) {
       prepared.forEach((g, idx) => {
         g.entries.forEach((e) => { outcomes.set(e.item.pairId, { state: idx === 0 ? 'filing' : 'waiting' }); });
@@ -567,6 +577,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     inst.ui.busy = true;
     redrawNow(inst);
     runBatchGroups(repo, prepared, ctrl, outcomes, refMap).then((out) => {
+      if (out.filedAll.length) inst.nav.refresh(repo);
       inst.ui.busy = false;
       if (out.ok) {
         if (inst.ui.repo === repo) inst.ui.batchTarget = remainingSel() || null;
@@ -575,9 +586,12 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
         const retryKeys = [...out.failedIds, ...out.unsentIds];
         if (inst.ui.repo === repo) inst.ui.batchTarget = remainingSel();
         const sum = window.ACT_FEEDBACK?.rules?.summaryText(out.filedAll.length, out.failedIds.length, out.unsentIds.length) || '';
-        const reason = `${out.saidAll.length ? `${out.saidAll.join('; ')}. ` : ''}${out.errShown}${skip}`;
+        const reason = `${out.filedAll.length ? totals(out.filedAll.length) + '. ' : ''}${out.saidAll.length ? `${out.saidAll.join('; ')}. ` : ''}${out.errShown}${skip}`;
         ctrl?.fail({
           reason,
+          taken: !retryKeys.length,
+          takenTitle: out.queueWarn ? 'Filed, not queued' : 'Filed',
+          forceToast: out.queueWarn || !retryKeys.length,
           refs: refMap,
           outcomes,
           retryKeys,

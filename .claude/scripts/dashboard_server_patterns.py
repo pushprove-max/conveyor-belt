@@ -325,7 +325,8 @@ def pattern_scan_ok(a, v):
     if a == 'pattern-scan-file' or is_audit_file_action(a):
         # profile: perf-audit alone takes one (CA_PROFILE, conveyor/lib/codeaudit.sh).
         return (len(v) >= 1 and _base.RUN_ID.fullmatch(v[0]) is not None
-                and _base.suite_file_rest_ok(v, start=1, ssot=is_audit_file_action(a), profile=a == 'perf-file'))
+                and _base.suite_file_rest_ok(v, start=1, ssot=is_audit_file_action(a), profile=a == 'perf-file',
+                                             pattern=a == 'pattern-scan-file'))
     if is_audit_stop_action(a):
         return len(v) == 1 and _base.RUN_ID.fullmatch(v[0]) is not None
     if is_audit_action(a) and a.endswith('-restore'):

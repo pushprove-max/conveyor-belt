@@ -63,6 +63,7 @@ class PatternScan(unittest.TestCase):
         # effort minimal (claude's list has none: the refused cases).
         cases = (
             (act('pattern-scan', '--continue', ID), ['testaction', 'pattern-scan', '--continue', ID]),
+            (act('pattern-scan-file', ID, '--cards', '1,2', '--queue'), ['pattern-scan', 'file', ID, '--cards', '1,2', '--queue']),
             (act('ssot-audit', '--continue', ID), ['testaction', 'ssot-audit', '--continue', ID]),
             (act('deadcode-audit', '--retry', ID, '--model', 'antigravity:gemini-helium-medium:medium',
                  'orphan-module:0123456789abcdef', 'test-only-symbol:0123456789abcdef'),

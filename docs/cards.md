@@ -1765,19 +1765,29 @@ and how many there are in all. Search and filters apply to all open findings in 
 that the skeptic disputed, choose **Show Disputed**. In **Performance**, **Disputed** shows only those findings.
 The ribbon counts all open findings. If a page fails to load, choose **Retry**.
 
-**Select all visible** checks only the findings on this page. Changing the page or filters clears those checks.
-Review the selection before you confirm filing. **Short preview** marks a cut quote or card body. Choose
+**Select all visible** checks only this page. Those checks clear when you leave the page.
+**Select all matching** checks the open findings on every page for this project, audit and set of filters.
+Uncheck exceptions on any page. New arrivals stay unchecked. Changing filters clears the selection.
+
+Check the counts and confirm **File and queue**. This approves the batch for the normal queue. You do not
+need to start each card in **Needs You**. Conveyor groups findings by scan, priority and area. Several
+findings can share one card. The Board shows how many findings must stay held for review and files them
+separately. If a request fails, retry only the findings still selected. If a card was filed but could not
+be queued, use the release instruction beside its reference.
+
+**Short preview** marks a cut quote or card body. Choose
 **Full evidence and card** to read the stored text, including the skeptic's quote. If the preview cuts the
 body, the title and body stay read-only. Filing uses the full original card.
 
 For **Commit Patterns**, choose one project. Read the latest results in **Proposals**, older proposals and
 closed patterns in **History**, and landed patterns in **Landed Impact**. Open **Stored evidence** for the
-pattern's target and signature when available. Only selected cards on the current page can be filed.
+pattern's target and signature when available. **Select all matching** includes proposals beyond **Show more**.
+Confirming a selection, prevention cards or a cluster batch approves queueing.
 
 Open SSOT findings filter by condition (**All**, **Diverged**, **Bypass**, **Exact copy**) and open in a master-detail
 split showing side-by-side **Canonical** and **Copy** code quotes with differing lines highlighted. In the **Review &
 edit card** panel, edit **Title**, **Priority**, and **Body** and file a card with two-click **File held** or **File &
-queue**, or check rows and run two-click **File N selected cards**. On a partial failure, already filed cards leave the
+queue**, or check rows and confirm **File and queue**. On a partial failure, already filed cards leave the
 selection and the note names both what filed and what failed. **Dismiss as intentional** saves a one-line reason and
 moves the finding into the collapsible **Dismissed** fold, where **Restore** returns it to open. The collapsible
 **Filed and landed** fold lists filed and landed findings with their post-landing verification status (`Verified`,

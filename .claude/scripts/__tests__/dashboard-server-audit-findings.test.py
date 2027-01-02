@@ -62,6 +62,7 @@ class Findings(unittest.TestCase):
                     response = get(page=n, status=status.lower())
                     self.assertEqual(response.status, 200, response.body[:300])
                     part = response.json()
+                    self.assertEqual(part['revision'], snapshot['findingsRev'])
                     self.assertEqual(part['total'], count)
                     self.assertLessEqual(len(part['rows']), 50)
                     seen.extend(x['pairId'] for x in part['rows'])

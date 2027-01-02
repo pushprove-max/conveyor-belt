@@ -50,7 +50,9 @@ t_patternfilewaves() {
   jq '.cards += [.cards[0] + {n: 16, tier: "AREA-RULE", depends: [1]}]' "$f" > "$f.next" && mv "$f.next" "$f" || fail "seed dependent card"
   fx_in '. "'"$SRC"'/lib/suiteplan.sh" || exit 1
     gh_write() { printf "%s\n" "${!#}" > "$T/$CASE/body"; echo "https://github.com/o/r/issues/$issue"; }
-    issue=77 psfile file 0000000000c5 --cards 1 && issue=78 psfile file 0000000000c5 --cards 16'
+    issue=77 psfile file 0000000000c5 --cards 1 --queue && issue=78 psfile file 0000000000c5 --cards 16 --queue'
+  jq -e '([77,78] - .startSeen == []) and (.held | index(77) == null and index(78) == null)' "$ST/control.json" >/dev/null \
+    || fail "confirmed prevention cards did not reach the queue: $(cat "$T/$CASE/run.out")"
   [ "$RC" = 0 ] && grep -qF "Card 16, wave 2" "$T/$CASE/run.out" && grep -qxF "Depends on: #77" "$T/$CASE/body" \
     || fail "second request lost the wave or dependency: $(cat "$T/$CASE/run.out")"
 }

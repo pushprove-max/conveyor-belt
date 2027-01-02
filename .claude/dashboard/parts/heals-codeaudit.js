@@ -136,16 +136,16 @@
   function cardFileInfo(item, run) {
     const f = isObj(item) ? item : {};
     const cards = isObj(run) ? arr(run.cards) : [];
-    const hit = cards.find((c) => isObj(c) && c.pairId === f.pairId);
+    const hit = (!f.scanId || f.scanId === run?.id) && cards.find((c) => isObj(c) && c.pairId === f.pairId);
     const runId = hit && RUN_ID.test(str(run.id)) ? run.id : null;
     const scanId = RUN_ID.test(str(f.scanId)) ? f.scanId : runId;
-    const cardN = posInt(f.cardN) ?? posInt(hit && hit.n);
+    const cardN = posInt(f.cardN ?? hit?.n);
     const fCard = isObj(f.card) ? f.card : null;
     const origTitle = str(fCard && fCard.title) || str(hit && hit.title) || str(f.summary).slice(0, titleMax());
     const bodyCard = str(fCard?.body) ? fCard : hit;
     const origBody = str(bodyCard?.body);
     const bodyCut = bodyCard?.bodyCut === true;
-    return { scanId, cardN, origTitle, origBody, bodyCut, canFile: Boolean(scanId && cardN !== null) };
+    return { scanId, cardN, origTitle, origBody, bodyCut, canFile: Boolean(scanId && cardN !== null && cardN <= 999) };
   }
 
   function buildFileArgs(inst, scanId, entries, opts = {}) {
@@ -186,12 +186,15 @@
       const d = typeof getDraft === 'function' ? getDraft(item, info) : null;
       const { prio, auto } = filePrio(inst, item, d);
       const entry = { item, ...info, title: d ? d.title : info.origTitle, body: d ? d.body : info.origBody, prio, auto };
-      const gk = `${info.scanId}|${prio}`;
+      const mode = inst.cfg.forceHeld || item.forceHeld ? 'held' : 'queue';
+      const gk = `${info.scanId}|${prio}|${mode}`;
       let g = by.get(gk);
-      if (!g) { g = { scanId: info.scanId, prio, entries: [] }; by.set(gk, g); }
+      if (!g) { g = { scanId: info.scanId, prio, mode, entries: [] }; by.set(gk, g); }
       g.entries.push(entry);
     }
-    return { groups: Array.from(by.values()), unfileable };
+    // A refusal on a mandatory hold must not block approved cards.
+    const groups = Array.from(by.values()).sort((a, b) => Number(a.mode === 'held') - Number(b.mode === 'held'));
+    return { groups, unfileable };
   }
 
   function parseFileResult(text, ok, cardNs) {
@@ -212,7 +215,6 @@
       else errLines.push(ln);
     }
     const queueWarn = /is filed, but could not be queued/.test(raw);
-    if ((ok || queueWarn) && filedSet.size === 0) arr(cardNs).forEach((n) => filedSet.add(n));
     const want = arr(cardNs);
     const filedNs = want.filter((n) => filedSet.has(n));
     const remainingNs = want.filter((n) => !filedSet.has(n));
@@ -511,29 +513,36 @@
   }
 
 
-  function batchBarEl(inst, repo, open) {
+  function batchBarEl(inst, repo) {
     const { S, h } = inst.deps;
-    const sel = open.filter((f) => inst.ui.checked.has(f.pairId));
+    const { identities, data } = inst.ui.cur;
+    const sel = Array.from(inst.ui.checked, id => identities.get(id));
     if (!sel.length) return null;
     const bar = h('div', 'sh-bar sh-ssot-bar vfy-dock');
     bar.dataset.key = 'batch-bar';
     bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', `Selected ${inst.cfg.name} findings`);
-    const multi = sel.length >= 2;
-    const label = multi ? `File ${sel.length} selected as batch` : 'File 1 selected card';
-    const ask = multi ? `Click again to file ${sel.length} selected findings as batch card(s) held` : 'Click again to file 1 selected card held';
+    const { groups, unfileable } = groupBatchByScan(inst, sel, data.run);
+    const held = groups.reduce((n, g) => n + (g.mode === 'held' ? g.entries.length : 0), 0);
+    const count = sel.length - unfileable.length;
+    const label = count > held ? `File and queue ${count - held}` : count ? 'File held' : 'Nothing to file';
+    const action = label + (held ? ` · ${held} held for review` : '');
+    const ask = `Click again to confirm · ${action}`;
     const acts = actionsOf(inst);
-    const btn = h('button', 'btn btn-primary', label);
-    btn.type = 'button'; btn.dataset.act = `${inst.cfg.prefix}-file-batch`; btn.dataset.key = `batch:${sel.map((f) => f.pairId).join(',')}`;
-    btn.dataset.focus = acts.batchFocus(repo); btn.disabled = inst.ui.busy;
+    const btn = h('button', 'btn btn-primary', action);
+    btn.type = 'button'; btn.dataset.act = `${inst.cfg.prefix}-file-batch`;
+    btn.dataset.key = JSON.stringify([repo, action, sel.map(f => [f.pairId, f.scanId, f.version, f.cardN, f.forceHeld])]);
+    btn.dataset.focus = acts.batchFocus(repo); btn.disabled = inst.ui.busy || !count;
     S.ctx.twice(btn, 'spend', ask, () => acts.fileBatch(repo, btn));
     const clear = h('button', 'btn btn-quiet', 'Clear');
     clear.type = 'button'; clear.dataset.act = `${inst.cfg.prefix}-clear`; clear.disabled = inst.ui.busy;
     clear.addEventListener('click', () => { acts.clearIdleBatch(repo); inst.ui.checked.clear(); redrawNow(inst); });
-    bar.append(h('strong', 'sh-bar-n', `${sel.length} selected`), btn, clear);
+    bar.append(h('strong', 'sh-bar-n', `${sel.length} selected`));
+    if (unfileable.length) bar.append(h('span', 'sh-hint', `${unfileable.length} skipped: no audit run or card number`));
+    bar.append(btn, clear);
     return bar;
   }
 
-  function pickBarEl(inst, shown) {
+  function pickBarEl(inst, shown, total) {
     const { h, cards } = inst.deps;
     if (!shown.length) return null;
     const ids = shown.map((f) => f.pairId), st = cards.visiblePageState(inst.ui.checked, ids);
@@ -562,6 +571,12 @@
     bar.classList.add('sh-ssot-pick-bar');
     bar.dataset.key = JSON.stringify(ids);
     const [, invert, clear] = bar.children;
+    const matching = h('button', 'btn btn-quiet', `Select all matching (${total})`);
+    matching.type = 'button';
+    matching.dataset.act = `${inst.cfg.prefix}-pick-matching`;
+    matching.disabled = inst.ui.busy;
+    matching.addEventListener('click', () => inst.nav.selectMatching(inst.ui.repo));
+    clear.after(matching);
     clear.dataset.act = `${inst.cfg.prefix}-pick-clear`;
     clear.dataset.focus = clear.dataset.act;
     if (inst.ui.busy) invert.disabled = clear.disabled = true;
@@ -733,18 +748,18 @@
     return box;
   }
 
-  function workEl(inst, x, data, { shown, more, pending }) {
+  function workEl(inst, x, data, { shown, more, pending, total }) {
     const { h } = inst.deps;
     const work = h('div', 'sh-ssot-work'), ul = h('ul', 'sh-rows sh-ssot-rows');
     work.dataset.key = 'work';
     work.append(inst.nav.filters(data), ...more);
     if (pending) return work;
-    const pick = pickBarEl(inst, shown);
+    const pick = pickBarEl(inst, shown, total);
     if (pick) work.append(pick);
     if (shown.length) shown.forEach((f) => ul.append(cardEl(inst, x, f, data.run)));
     else ul.append(h('li', 'sh-none', 'No open findings match these filters.'));
     work.append(ul);
-    const bar = batchBarEl(inst, x.repo, shown);
+    const bar = batchBarEl(inst, x.repo);
     if (bar) {
       work.classList.add('tests-has-selbar');
       work.append(bar);
@@ -841,15 +856,24 @@
     inst.nav.begin(m.lists);
     const view = inst.nav.results(x, data);
     const open = inst.ui.tab === 'open' ? view.shown : [];
-    // A refresh has no actionable rows until it confirms which checks still belong on this page.
+    // Keep off-page identities only for a deliberate cross-page selection.
     const previous = inst.ui.cur?.identities;
-    const identities = view.pending ? previous : new Map(open.map(f => [f.pairId, f]));
-    inst.ui.cur = { repo: x.repo, data: { ...data, open }, identities };
+    const candidates = inst.ui.across && inst.ui.checked.size && inst.ui.tab === 'open' ? view.matches : open;
+    const identities = view.pending ? previous : new Map(candidates.map(f => [f.pairId, f]));
+    inst.ui.cur = { repo: x.repo, data: { ...data, open }, identities, pending: view.pending };
     if (!view.pending) {
+      let skipped = 0;
       for (const id of inst.ui.checked) {
         const before = previous?.get(id), now = identities.get(id);
-        if (!before || !now || before.scanId !== now.scanId || before.version !== now.version) inst.ui.checked.delete(id);
+        if (!before || !now || before.scanId !== now.scanId || before.version !== now.version ||
+            (!now.version && JSON.stringify(before) !== JSON.stringify(now))) {
+          inst.ui.checked.delete(id);
+          inst.ui.drafts.delete(draftKey(x.repo, id));
+          skipped++;
+        }
       }
+      if (skipped) inst.ui.selectionNote = `${skipped} skipped. The findings changed or left this list.`;
+      if (!inst.ui.checked.size) inst.ui.across = false;
       acts.clearIdleBatchIfChanged(x.repo, Array.from(inst.ui.checked));
     }
     const { tiles, tabs } = inst.nav.controls([data]);
@@ -884,6 +908,7 @@
       out.push(tabs);
     }
     const key = inst.ui.tab;
+    if (inst.ui.selectionNote) out.push(inst.deps.said(h('p', 'sh-hint'), inst.ui.selectionNote, x));
     const { shown, more } = view;
     if (view.pending && key !== 'open') {
       out.push(...more);
