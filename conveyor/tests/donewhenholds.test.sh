@@ -160,3 +160,93 @@ BAD
     grep -qF "wrote \"- DONE-WHEN: D5 holds except on Linux\"" "$wt.ins.prom" && grep -qF "write exactly \`DONE-WHEN: D5 holds\`" "$wt.ins.prom" || { echo "promoted ins: $(cat "$wt.ins.prom")"; exit 19; }'
   [ "$RC" = 0 ] || fail "t_dwholdrefuse failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug caught: NOTFINDING and answers() rejected `EARLIER: E<n> holds` lines with trailing colon or evidence after `.` or `:`,
+# so confirming an earlier fix counted as a new finding and dropped its `holds` answer from reviewbook().
+t_earlierholdevidence() {
+  setup '[]'
+  fx_wt 'echo new > a.txt' a.txt old
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'wt=$FXWT
+    mkdir -p "$wt.rounds"
+    printf "%s\n" \
+      "{\"id\":\"E1\",\"round\":1,\"at\":\"a.txt:1\",\"line\":\"first\"}" \
+      "{\"id\":\"E2\",\"round\":1,\"at\":\"a.txt:1\",\"line\":\"second\"}" \
+      "{\"id\":\"E3\",\"round\":1,\"at\":\"a.txt:1\",\"line\":\"third\"}" \
+      "{\"id\":\"E4\",\"round\":1,\"at\":\"a.txt:1\",\"line\":\"fourth\"}" \
+      "{\"id\":\"E5\",\"round\":1,\"at\":\"a.txt:1\",\"line\":\"fifth\"}" > "$wt.rounds/findings.jsonl"
+    : > "$wt.rounds/1.diff"
+    cat <<'\''REV'\'' > "$wt.review"
+EARLIER: E1 holds
+EARLIER: E2 holds. Checked at src/foo.rs:10 (replaces E1 note).
+EARLIER: E3 holds: verified with [P4] and [P10]
+EARLIER: E4 holds. Trailing [P1
+EARLIER: E5 holds:
+USER-VISIBLE: no
+VERDICT: GO
+REV
+    reviewnotes "$wt.review" || exit 1
+    [ -z "$(grep -Ev "$NOTFINDING" "$wt.review")" ] || { echo "NOTFINDING leaked: $(grep -Ev "$NOTFINDING" "$wt.review")"; exit 2; }
+    [ -z "$(grep -Ev "$UNRECORDED" "$wt.review")" ] || { echo "UNRECORDED leaked: $(grep -Ev "$UNRECORDED" "$wt.review")"; exit 3; }
+    [ "$(verdict "$wt.review")" = GO ] || { echo "verdict: $(verdict "$wt.review")"; exit 4; }
+    [ "$(counts "$wt.review")" = "{\"P0\":0,\"P1\":0,\"P2\":0,\"P3\":0}" ] || { echo "counts: $(counts "$wt.review")"; exit 5; }
+    [ -z "$(findings "$wt.review")" ] || { echo "findings: $(findings "$wt.review")"; exit 6; }
+    ans=$(answers "$wt") || exit 7
+    jq -e "map([.id, .answer]) == [[\"E1\",\"holds\"],[\"E2\",\"holds\"],[\"E3\",\"holds\"],[\"E4\",\"holds\"],[\"E5\",\"holds\"]]" <<<"$ans" >/dev/null || { echo "answers: $ans"; exit 8; }
+    rec=$(reviewbook "$wt" "" GO whole "" --argjson t "{}" --arg v no --arg p p1 --arg ct t1 --arg m m1 --arg s s1 --argjson sv "[]" --argjson sc false --argjson tr false) || exit 9
+    jq -e "(.answers | map([.id, .answer]) == [[\"E1\",\"holds\"],[\"E2\",\"holds\"],[\"E3\",\"holds\"],[\"E4\",\"holds\"],[\"E5\",\"holds\"]]) and .counts == {P0:0,P1:0,P2:0,P3:0} and .reason == \"\"" <<<"$rec" >/dev/null || { echo "reviewbook: $rec"; exit 10; }
+    rr=$(rereview c1 "$wt" 1) || exit 11
+    grep -qF "with any evidence after \`.\` or \`:\` (no \`[P0]\`-\`[P3]\`), not on a \`NOTE:\` line." <<<"$rr" || { echo "rereview missing evidence guidance: $rr"; exit 12; }
+    ! grep -qF "put evidence on a \`NOTE:\` line" <<<"$rr" || { echo "rereview still tells reviewer to use NOTE:: $rr"; exit 13; }'
+  [ "$RC" = 0 ] || fail "t_earlierholdevidence failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: EARLIERHOLD must keep rejecting negations, prose without punctuation, double punctuation,
+# colon without non-whitespace evidence, and any `[P0]`-`[P3]` mark as findings without recording `holds`.
+t_earlierholdrefuse() {
+  setup '[]'
+  fx_wt 'echo new > a.txt' a.txt old
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'wt=$FXWT
+    mkdir -p "$wt.rounds"
+    printf "%s\n" "{\"id\":\"E1\",\"round\":1,\"at\":\"a.txt:1\",\"line\":\"first\"}" > "$wt.rounds/findings.jsonl"
+    while IFS= read -r line; do
+      printf "USER-VISIBLE: no\n%s\nVERDICT: GO\n" "$line" > "$wt.review"
+      reviewnotes "$wt.review" || exit 1
+      [ -n "$(grep -Ev "$NOTFINDING" "$wt.review")" ] || { echo "bad grep NOTFINDING (<$line>)"; exit 1; }
+      [ "$(answers "$wt")" = "[]" ] || { echo "bad answers (<$line>): $(answers "$wt")"; exit 2; }
+      # Rejected EARLIER: lines placed above a marked finding in a NO-GO re-review must not be wrapped as NOTE:.
+      printf "%s\n[P1] a.txt:1 real finding\nUSER-VISIBLE: no\nVERDICT: NO-GO\n" "$line" > "$wt.review"
+      reviewnotes "$wt.review" || exit 3
+      ! grep -q "^NOTE:" "$wt.review" || { echo "reviewnotes swallowed (<$line>): $(cat "$wt.review")"; exit 4; }
+      findings "$wt.review" | jq -se "any(.[]; .line | contains(\"EARLIER:\"))" >/dev/null || { echo "findings dropped (<$line>): $(findings "$wt.review")"; exit 5; }
+      [ "$(answers "$wt")" = "[]" ] || { echo "nogo answers (<$line>): $(answers "$wt")"; exit 6; }
+    done < <(printf "%s\n" \
+      "EARLIER: E1 does not hold" \
+      "EARLIER: E1 holds no longer" \
+      "EARLIER: E1 holds except on Linux" \
+      "EARLIER: E1 and E2 do not fully hold" \
+      "EARLIER: E1 holds (maybe)" \
+      "EARLIER: E1 holds. [P1] src/foo.rs:10 text" \
+      "EARLIER: E1 holds: note [P2] bug" \
+      "EARLIER: E1 holds. [P0]x" \
+      "EARLIER: E1 holds. [P3] minor" \
+      "EARLIER: E1 holds. [[P1]] nested" \
+      "EARLIER: E1 holds. [P[P1] nested" \
+      "EARLIER: E1 holds. [P1[P1] nested" \
+      "EARLIER: E1 holds.Evidence" \
+      "EARLIER: E1 holds:Evidence" \
+      "EARLIER: E1 holds.. Evidence" \
+      "EARLIER: E1 holds.: Evidence" \
+      "EARLIER: E1 holds:. Evidence" \
+      "EARLIER: E1 holds:: Evidence" \
+      "  EARLIER: E1 does not hold" \
+      "EARLIER: E1 holds: " \
+      "EARLIER: E1 holds:  " \
+      "EARLIER: E1 holds:"$'\''\t'\'' \
+      "EARLIER: E1 holds:   [P1]")
+    printf "EARLIER: E1 holds. [P1] src/foo.rs:10 text\nUSER-VISIBLE: no\nVERDICT: GO\n" > "$wt.review"
+    reviewnotes "$wt.review" || exit 7
+    [ "$(verdict "$wt.review")" = NO-GO ] && [ "$(counts "$wt.review")" = "{\"P0\":0,\"P1\":1,\"P2\":0,\"P3\":0}" ] || { echo "P1 line not a finding"; exit 8; }'
+  [ "$RC" = 0 ] || fail "t_earlierholdrefuse failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}

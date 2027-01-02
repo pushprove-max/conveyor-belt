@@ -31,7 +31,7 @@ t_reviewinline() {
 }
 
 inlineexcerpts() {
-  eval "$(grep -E '^(ROLLOUT|DWHOLD|NOTFINDING)=' "$SRC/lib/prompts.sh")"
+  eval "$(grep -E '^(ROLLOUT|HOLDTAIL|DWHOLD|EARLIERHOLD|NOTFINDING)=' "$SRC/lib/prompts.sh")"
   . "$SRC/lib/review.sh"
 }
 
