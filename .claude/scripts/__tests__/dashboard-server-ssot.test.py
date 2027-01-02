@@ -43,7 +43,8 @@ class SsotAuditControls(unittest.TestCase):
         with tempfile.TemporaryDirectory() as st, mock.patch.object(heals, 'areamap', lambda _f: None), mock.patch.object(heals, 'healsmap', lambda _f: None):
             self.assertEqual(heals.healssnap(fake_f(st))['ssot'],
                          {'run': None, 'coverage': None, 'open': [], 'dismissed': [], 'filed': [],
-                          'unjudged': [], 'watermarkHeld': False, 'expectedPairs': None, 'decidedPairs': None})
+                          'unjudged': [], 'watermarkHeld': False, 'expectedPairs': None, 'decidedPairs': None,
+                          'filedCounts': {'Filed': 0, 'Landed': 0, 'Verified': 0, 'Still present': 0, 'Could not verify': 0}})
             cov = {'scannedFiles': 12, 'skipped': {'vendored': 3}, 'candidateGroupsTotal': 4, 'includedGroups': 2, 'truncated': True, 'truncationReason': 'max_groups'}
             store = {'version': 1, 'lastCoverage': cov, 'findings': [
                 {'pairId': self.PID, 'status': 'Open', 'scanId': self.RUN, 'summary': 'dup'},
