@@ -133,3 +133,56 @@ t_diagargs() {
   [ "$rc" = 1 ] && [ "$out" = 'conveyor: diag: issue #77 has no card in the records' ] \
     || fail "diag of an issue with no card exited $rc, not 1 with its message: $out"
 }
+
+# Bug it catches: diaglive() collapsed jq failures and empty output on an existing .live file into "no live record (no
+# step runs now)", misleading a person diagnosing a card with a malformed, empty or unreadable live record.
+t_diaglivebad() {
+  setup '[]'
+  local c=c20261201T120000-demo-10 w f out kind
+  w=$T/$CASE/cards/$c
+  git -C "$R" worktree add -q --detach "$w" || fail "the card's worktree could not be made"
+  f=$(git -C "$w" ls-files | sed -n 1p); echo 'a change' >> "$w/$f"
+  echo '{"id":"s1","ctx":4321,"step":"build"}' > "$w.claudelast"
+  { diagrec "$c" 2026-12-01T12:00:00Z picked ok
+    diagrec "$c" 2026-12-01T12:00:01Z worktree ok '{"pid":4242}'
+  } >> "$ST/cards.jsonl"
+  out=$(loop diag "$c" 2>&1) || fail "diag $c (no live file) failed: $out"
+  grep -qxF 'live: no live record (no step runs now)' <<<"$out" \
+    && grep -qxF '  pid 4242 ended' <<<"$out" \
+    && grep -qxF '  context 4321 tokens (its last session)' <<<"$out" \
+    && grep -qF " $f " <<<"$out" \
+    || fail "diag $c with no live file did not print the missing-live line and other parts: $out"
+  for kind in malformed empty dir symlink; do
+    rm -rf "$w.live"
+    case $kind in
+      malformed) printf '{bad' > "$w.live" ;;
+      empty) : > "$w.live" ;;
+      dir) mkdir "$w.live" ;;
+      symlink) ln -s "$T/$CASE/missing-live" "$w.live" ;;
+    esac
+    out=$(loop diag "$c" 2>&1) || fail "diag $c ($kind live file) failed: $out"
+    grep -qxF 'live: live record could not be read (running step unknown)' <<<"$out" \
+      && ! grep -qF 'no step runs' <<<"$out" \
+      && grep -qxF '  pid 4242 ended' <<<"$out" \
+      && grep -qxF '  context 4321 tokens (its last session)' <<<"$out" \
+      && grep -qF " $f " <<<"$out" \
+      || fail "diag $c ($kind live file) did not report unreadable live record and keep other lines: $out"
+  done
+  # Simulate cc_over unlinking .live after jq opens it and before jq finishes reading through the open descriptor.
+  # Use type -P: the test shell loads jq as a builtin, so command -v jq prints "jq" and would re-exec this wrapper.
+  local real_jq
+  real_jq=$(type -P jq) || fail "jq binary not found"
+  rm -rf "$w.live" && mkdir -p "$T/$CASE/bin" \
+    && echo '{"step":"build","action":"Bash: make test","at":"2026-12-01T12:05:00Z"}' > "$w.live" \
+    && printf '%s\n' '#!/usr/bin/env bash' \
+      'if [ "$#" -gt 0 ] && [ "${!#}" = "$RACE_LIVE" ]; then' \
+      '  exec 3< "$RACE_LIVE" && rm -f "$RACE_LIVE" && exec "$REAL_JQ" "${@:1:$#-1}" <&3' \
+      'fi' \
+      'exec "$REAL_JQ" "$@"' > "$T/$CASE/bin/jq" \
+    && chmod +x "$T/$CASE/bin/jq" || fail "the jq race wrapper could not be made"
+  out=$(REAL_JQ=$real_jq RACE_LIVE=$w.live PATH="$T/$CASE/bin:$PATH" loop diag "$c" 2>&1) || fail "diag $c (removed during read) failed: $out"
+  [ ! -e "$w.live" ] || fail "the jq race wrapper did not remove $w.live during the read"
+  grep -qxF 'live: no live record (no step runs now)' <<<"$out" \
+    && ! grep -qF 'live: step build' <<<"$out" \
+    || fail "diag $c reported a step after .live was removed during the read: $out"
+}

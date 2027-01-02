@@ -51,8 +51,17 @@ diaghead() { # <card> <records>
 diaglive() { # <card> <records>
   local w=$CARDS/$1 l pid='' st='' d=()
   [ -d "$w" ] || return 0
-  l=$(jq -r '"live: step \(.step // "-") at \(.at // "-") action \(.action // "-" | tostring | gsub("\\s+"; " ") | .[0:160])"' "$w.live" 2>/dev/null) || l=''
-  DIAG_MID+=("${l:-live: no live record (no step runs now)}")
+  if [ -e "$w.live" ] || [ -L "$w.live" ]; then
+    l=$(jq -r '"live: step \(.step // "-") at \(.at // "-") action \(.action // "-" | tostring | gsub("\\s+"; " ") | .[0:160])"' "$w.live" 2>/dev/null) || l=''
+    if [ ! -e "$w.live" ] && [ ! -L "$w.live" ]; then
+      l='live: no live record (no step runs now)'
+    elif [ -z "$l" ]; then
+      l='live: live record could not be read (running step unknown)'
+    fi
+  else
+    l='live: no live record (no step runs now)'
+  fi
+  DIAG_MID+=("$l")
   IFS=$'\t' read -r pid st < <(jq -r '[.[] | select(.step == "worktree" and (.pid | type) == "number")] | last | select(.) | "\(.pid)\t\(.started // "")"' <<<"$2") || :
   if [ -n "$pid" ]; then if p_alive "$pid" "$st"; then DIAG_MID+=("  pid $pid runs"); else DIAG_MID+=("  pid $pid ended"); fi; fi
   l=$(jq -r '.ctx | numbers | "  context \(.) tokens"' "$w.claudelast" 2>/dev/null) || l=''

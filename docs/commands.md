@@ -2106,8 +2106,10 @@ Reading the belt:
     commit, the seconds of all its steps and its cost in dollars when its steps have a price.
   - `steps:`: one line for each record line of the card, but the start lines. A line has the time, the step, the
     model, the seconds, the result and the start of the reason.
-  - `live:`, only while the card's worktree is there: the step, time and action of its live record, its process and
-    whether it runs, the context of its last session, and its change as `git diff --stat` shows it, 10 lines at most.
+  - `live:`, only while the card's worktree is there: the step, time and action of its live record (or a line saying
+    the record could not be read and the running step is unknown when the live file cannot be read or parsed), its
+    process and whether it runs, the context of its last session, and its change as `git diff --stat` shows it, 10
+    lines at most.
   - `review:`, when the card has a review: the verdict and the P0 to P3 counts of the last review. Then how many
     Done-when items the builder says are met, how many the review holds, and the items it does not hold.
   - `failure:`, when the card blocked or its last step failed: the reason, the kept folder (`kept/<card>`) and its

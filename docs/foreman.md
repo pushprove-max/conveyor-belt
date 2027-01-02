@@ -1537,10 +1537,11 @@ asks the host about the record over ssh. Open decisions for that record come fro
   picker answers from the ruling log on your machine to the host, with the items of `owner-way.md` on your machine,
   and each `auto decide` of the Foreman sends them again. Typed messages, standing approvals, lane decisions and
   dashboard answers stay on your machine; their IDs, sources and text are not sent to the host.
-  When the items of `owner-way.md` change, the end of the
-  Foreman's next turn sends them to the host. This also occurs while auto is off, because the watcher on the host
-  holds a card for `review-retry` by the items it got last ([Standing yes](#standing-yes)). If the host does not get
-  them, the Foreman tells you, because the engine and the watcher there decide by the items they got last.
+  When the items of `owner-way.md` change, or when the record of the items last sent to a host cannot be read, the
+  end of the Foreman's next turn sends the current items to the host (even when the list is empty). This also occurs
+  while auto is off, because the watcher on the host holds a card for `review-retry` by the items it got last
+  ([Standing yes](#standing-yes)). If the host does not get them, the Foreman tells you, because the engine and the
+  watcher there decide by the items they got last.
   The Foreman tries again at each stop. If the host stays offline, you can still get the corrected reply.
   When the Foreman session starts again, it reads that log and
   tells you what the engine decided. What `auto.reserved` and `owner-way.md` hold, any `ONE-WAY: ` question, and anything

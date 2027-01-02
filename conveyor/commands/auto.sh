@@ -284,10 +284,19 @@ EOF
     h=$(profileheld) || die "the owner's profile could not be read, so it was not sent to the hosts"
     # A host not reached keeps deciding by the items it last got, so the caller (the Stop hook) is told: it fails.
     # A host never sent any (no sent file) holds no item, as a send of the empty list leaves it: nothing to send there.
+    # A sent file that cannot be read (including under an unsearchable sent directory) is reported and resent, even
+    # when the current list is empty.
     rc=0
     while IFS= read -r rep; do
-      s=$(cat "$AD/sent/${rep//\//_}.json" 2>/dev/null) || s='[]'
-      [ "$s" = "$h" ] || hostrulings "$rep" || rc=1
+      sf=$AD/sent/${rep//\//_}.json
+      if s=$(cat "$sf" 2>&1); then
+        [ "$s" = "$h" ] || hostrulings "$rep" || rc=1
+      elif p_absent "$sf"; then
+        [ '[]' = "$h" ] || hostrulings "$rep" || rc=1
+      else
+        echo "conveyor: auto: $rep: the sent record $sf could not be read: ${s//$'\n'/ }" >&2
+        hostrulings "$rep" || rc=1
+      fi
     done < <(remote)
     exit "$rc" ;;
   decide)

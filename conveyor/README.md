@@ -4470,8 +4470,9 @@ under one second.
 `conveyor.sh diag <card id | issue> [--full]` prints the state of one card in one call, and changes no file. With an
 issue number, its first line `cards:` lists the cards of that issue, oldest first, and the rest is about the newest
 card. The parts are `card:` (id, issue, state, base commit, seconds and cost), `steps:` (one line for each record
-line but the start lines), `live:` (while the worktree is there: the live record, the process, the context of the
-last session and the change, 10 lines at most), `review:` (the last review's verdict and counts, and the Done-when
+line but the start lines), `live:` (while the worktree is there: the live record, or a warning that it could not be read and the running step is
+unknown when it cannot be read or parsed; then the process, the context of the last session and the change, 10 lines
+at most), `review:` (the last review's verdict and counts, and the Done-when
 items that the builder says are met and that the review holds) and `failure:` (when the card blocked or its last step
 failed: the reason, the kept folder and its files, and the last 15 lines of the newest error or test log). The output
 is 2,500 characters at most: the log lines go first, then the older steps, and a last line says how many lines were
