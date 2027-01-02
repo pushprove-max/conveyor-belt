@@ -40,8 +40,12 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   to the retried file before waking the loop so the loop picks a new card. Open, blocked, landed and already-fixed cards
   stay as they are.
   When a Foreman or a lane releases issues, Conveyor checks the paths in each title and body against files on
-  main. It skips `.md` pages. It compares those paths with the files that running cards name or change, the files
-  in open issues that are neither held nor landed, and those in the same release command. It lists each overlap
+  main. It skips `.md` pages. If an issue has a `## Files` section with one `- path` on each line (ending at the
+  next `## ` heading and ignoring code blocks), Conveyor uses only that list for the issue. A path not on main
+  is a new file and causes no overlap or error. With no `## Files` section or an empty one, Conveyor reads the
+  whole title and body. It compares those paths with the files that running cards name or change, the files
+  in open issues that are neither held nor landed, and those in the same release command. A running card's changed
+  files still count in addition to its list. It lists each overlap
   and refuses the release until you explain it. If the cards change different parts of a file, write
   `Beside: #N <what each card changes>` on its own line in the issue you release and start both.
   Write `Depends on: #N` on its own line only if the card needs the result of #N or both cards rewrite

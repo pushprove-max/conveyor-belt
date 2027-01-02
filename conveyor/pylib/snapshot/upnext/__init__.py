@@ -143,14 +143,21 @@ def level(ls, prio):
     return "P3" if r == len(prio) else f"P{min(r, 3)}"
 
 
-def ownbody(body):
+def ownbody(body, html=True):
     """ownbody (ownbodied(), lib/splithelpers.sh) of a body: its text without its fenced code blocks and indented code, as the
-    one fence reader (pylib/fences.py) keeps it, by its loose read when it refuses the body."""
+    one fence reader (pylib/fences.py) keeps it, by its loose read when it refuses the body. With html False, HTML blocks are
+    left out too, as GitHub shows no Markdown heading in them."""
     t = body.replace("\r\n", "\n").removesuffix("\r")
     try:
-        return unfenced(t + "\n", code=True)
+        return unfenced(t + "\n", code=True, html=html)
     except Unparsed:
-        return unfenced(t + "\n", code=True, loose=True)
+        return unfenced(t + "\n", code=True, loose=True, html=html)
+
+
+def ownbody_lines(body, html=True):
+    """Lines of ownbody(body, html=html), split on LF with trailing whitespace trimmed."""
+    t = ownbody(body, html=html).rstrip("\n")
+    return [re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")] if t else []
 
 
 def ownlines(body):
@@ -162,9 +169,7 @@ def ownlines(body):
     item and kept one pasted as code right after a heading."""
     if not isinstance(body, str) or "Follow-up of #" not in body:
         return []
-    t = ownbody(body).rstrip("\n")
-    ys = (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t else ()
-    return [y for y in ys if not re.match(r"^\s*>", y)]
+    return [y for y in ownbody_lines(body) if not re.match(r"^\s*>", y)]
 
 
 def resumedsplits(rows):

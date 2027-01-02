@@ -215,3 +215,65 @@ t_controlunpinwas() {
   [ "$(cat "$calls" 2>/dev/null)" = "$want" ] \
     || fail "control() did not forward --was to ctlpy; got: $(cat "$calls" 2>/dev/null)"
 }
+
+# Bug it catches (#4997): named_files() scanned all of an issue's title and body and ignored its ## Files section,
+# refusing releases over prose mentions like "Do not add output to src/main.rs".
+t_releasefilessection() {
+  local out issues
+  issues=$(jq -cs '
+    .[0].body = "## Files\n- a.txt\n- b.txt\n\nDo not add output to `src/main.rs`." |
+    .[1].body = "Change `src/main.rs`." |
+    .[2].body = "Edit b.txt." |
+    .[3].body = "## Files\n- src/new.rs\n\nDo not touch `src/main.rs`." |
+    .[4].body = "Mention `src/main.rs` with no section." |
+    .[5].body = "## Files\n- \n\n## Done when\n- Do not break `src/main.rs`." |
+    .[6].body = "```markdown\n## Files\n- a.txt\n```\nChange `src/main.rs`." |
+    .[7].body = "## Files\n- a.txt\n\nDo not touch `src/main.rs`." |
+    .[8].body = "## Files\n- c.txt" |
+    .[9].body = "## Files\n- a.txt" |
+    .[10].body = "## Files\n- src/main.rs" |
+    .[11].body = "<pre>\n## Files\n- a.txt\n</pre>\nChange `src/main.rs`." |
+    .[12].body = "## Files\n- a.txt."' \
+    <(issue 5 2026-01-01) <(issue 6 2026-01-02) <(issue 7 2026-01-03) \
+    <(issue 8 2026-01-04) <(issue 9 2026-01-05) <(issue 10 2026-01-06) \
+    <(issue 11 2026-01-07) <(issue 12 2026-01-08) <(issue 13 2026-01-09) \
+    <(issue 14 2026-01-10) <(issue 15 2026-01-11) <(issue 16 2026-01-12) \
+    <(issue 17 2026-01-13))
+  setup "$issues"
+  mkdir -p "$R/src"
+  fx_wt 'echo changed > c.txt' a.txt base b.txt base c.txt base src/main.rs base
+  loop control hold 5 7 8 9 10 11 12 13 14 15 16 17 || fail "hold issues"
+  local -x CONVEYOR_FOREMAN=1
+
+  # D1: ## Files excludes prose mention of src/main.rs (no conflict with open #6).
+  out=$(loop control release 5 2>&1) || fail "D1 refused despite ## Files excluding src/main.rs: $out"
+  loop control hold 5 || fail "hold 5 again"
+
+  # D2: conflict on a listed file (b.txt) still refuses and states the ## Files rule.
+  loop control release 7 || fail "release 7"
+  out=$(loop control release 5 2>&1) && fail "D2 released over open #7 on listed file b.txt"
+  [[ $out == *'#5 and #7 (open) both change b.txt'* && $out == *'## Files'*'limits the check to the files it lists'* ]] \
+    || fail "D2 missing conflict or ## Files sentence: $out"
+  loop control hold 7 || fail "hold 7 again"
+
+  # Untracked (new) file in ## Files causes no overlap on prose src/main.rs and no error.
+  out=$(loop control release 8 2>&1) || fail "untracked ## Files entry conflicted on prose src/main.rs: $out"
+  loop control hold 8 || fail "hold 8 again"
+
+  # D3: no section, empty/blank section, fenced section, and HTML <pre> section all fall back to title+body.
+  for n in 9 10 11 16; do
+    out=$(loop control release "$n" 2>&1) && fail "D3 released #$n despite src/main.rs conflict with #6"
+    [[ $out == *"#$n and #6 (open) both change src/main.rs"* ]] || fail "D3 wrong conflict for #$n: $out"
+  done
+
+  # D4: running card c7 for #12 (## Files lists a.txt, prose mentions src/main.rs) changed c.txt.
+  landed 12 | jq -c '.card = "c7" | .step = "worktree"' > "$ST/cards.jsonl"
+  loop control hold 6 || fail "hold 6"
+  out=$(loop control release 13 2>&1) && fail "D4 ignored running card change outside its ## Files list"
+  [[ $out == *'#13 and #12 (c7) (running) both change c.txt'* ]] || fail "D4 wrong conflict: $out"
+  out=$(loop control release 14 2>&1) && fail "D2 ignored running card listed file a.txt"
+  [[ $out == *'#14 and #12 (c7) (running) both change a.txt'* ]] || fail "D2 running card conflict: $out"
+  out=$(loop control release 15 2>&1) || fail "running card prose mention of src/main.rs blocked #15: $out"
+  # A listed new path ending in a dot stays untracked and does not conflict with a.txt.
+  out=$(loop control release 17 2>&1) || fail "listed trailing-dot path conflicted with a.txt: $out"
+}
