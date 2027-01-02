@@ -1061,10 +1061,25 @@ cb-browser status
 cb-browser cdp-url
 ```
 
-To see a local HTML mockup in the Browser dock, run `cb-browser watch <file>` once the file exists.
-In a remote session, use a file on the build host. Each save reloads the mockup in its own tab.
-The page keeps its scroll position unless you add `--no-preserve-scroll`.
-Use `--interval-ms <n>` to set how often Conveyor checks the file in milliseconds.
+In a Foreman, Research lane or Fast lane session with a Virtual Browser, a local HTML mockup opens in the Browser dock
+by itself at its first save. This works for file tools, shell commands and subagents across Claude Code, Codex,
+Antigravity and OpenCode. A file counts as a mockup when it ends in `.html`, holds `<html`, and is either in the
+project's or lane's reports folder or is untracked and not ignored by Git. Tracked pages, ignored build outputs and
+test reports outside those folders do not open.
+
+Each mockup opens by itself at most once per session. If you close the tab or run `cb-browser unwatch`, the next save
+does not open it again in that session. It never replaces an open page, and on a narrow screen the Board shows the
+browser chip only. Card sessions and sessions with no browser installed run no check and show no error. A mockup of the
+Plan page keeps its own live preview. After updating Conveyor, run `foreman.sh setup` and restart any already-open
+OpenCode session once so it loads the new plugin.
+
+Agents save a complete page with its frame first, then save again after each section by moving a temporary file from
+the same folder over the mockup. Each save reloads the mockup in its own tab and keeps the scroll position and which
+`<details>` parts are open (unless you pass `--no-preserve-scroll` to `cb-browser watch`).
+
+You can still run `cb-browser watch <file>` by hand once the file exists, for example to watch a mockup again after
+closing its tab. In a remote session, use a file on the build host. Use `--interval-ms <n>` to set how often Conveyor
+checks the file in milliseconds.
 
 Run `cb-browser watches` to list the files, tab IDs and reload counts. Add `--json` for JSON.
 Run `cb-browser unwatch` to stop updates in the active tab. Give a tab ID to stop another tab

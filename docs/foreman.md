@@ -377,6 +377,9 @@ The same second output starts with the rules on working with the owner. Every pr
    ids. "Recommended" marks the Foreman's own choice. What it did not check is tagged [likely]. When the owner is silent
    for 30 minutes or more, the questions wait and go together later.
 5. An approved mockup is the spec. Before done, the Foreman puts the live output beside it and lists every difference.
+   Build a mockup in steps so you can watch it: save a complete page with the frame first, then save again after each
+   section by moving a temporary file in the same folder over the mockup. The Browser dock opens it by itself in a
+   session with a Virtual Browser. If a subagent builds it, the Foreman gives it this rule and the file path.
    The Foreman and the Research lane save each mockup as one HTML file in the project's reports folder.
    They give you a link to the full path. The Board opens the file and uses only the styles, scripts and pictures
    in it. You get a claude.ai page only if you ask for one by name.

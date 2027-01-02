@@ -34,7 +34,7 @@ Open Claude Code, Codex, OpenCode or Antigravity sessions on the Board, and swit
 
 - Watch and use a live browser beside a session, also on a remote build machine, with phone layout, downloads and uploads.
 - **Snap & Annotate** marks up a screenshot.
-- `cb-browser watch` reloads a local HTML mockup each time you save it. `cb-browser unwatch` stops it.
+- Local HTML mockups open in the Browser dock by itself at first save and reload as you save them. `cb-browser watch` starts one by hand and `cb-browser unwatch` stops it.
 
 [Docs](board.md#virtual-browser-snapshot-and-annotate)
 

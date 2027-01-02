@@ -245,6 +245,8 @@ class BrowserDaemon:
         port = int(data.get('port') or 0)
         if port <= 0 or not _slots.port_bindable(port):
             port = self._alloc_port()
+        auto_watched_raw = data.get('autoWatched')
+        auto_watched = {p for p in auto_watched_raw if isinstance(p, str) and p} if isinstance(auto_watched_raw, list) else set()
         rec = TerminalRecord(
             session_id=sid,
             repo=str(data.get('repo') or 'default'),
@@ -258,6 +260,7 @@ class BrowserDaemon:
             browser_pid=data.get('browserPid'),
             browser_port=int(data.get('browserPort') or 0),
             browser_ws_url=str(data.get('browserWsUrl') or ''),
+            auto_watched=auto_watched,
             browser_uuid=str(data.get('browserUuid') or ''),
             uuid_history=list(data.get('uuidHistory') or []),
             download_dir=str(data.get('downloadDir') or ''),
@@ -662,6 +665,14 @@ class BrowserDaemon:
             self._writers.discard(writer)
             writer.close()
 
+    def _has_browser(self, rec: TerminalRecord) -> bool:
+        if rec.cdp is not None or self._launcher is not _launch.launch_browser:
+            return True
+        try:
+            return _launch.discover_browser() is not None
+        except _launch.BrowserNotFoundError:
+            return False
+
     async def _handle_cb_api(
         self,
         rec: TerminalRecord,
@@ -685,11 +696,13 @@ class BrowserDaemon:
 
         # Non-driving routes never launch a browser lazily.
         if path in ('/cb/v1/watch', '/cb/v1/unwatch'):
+            if path == '/cb/v1/watch' and payload.get('auto') is True and not self._has_browser(rec):
+                return await self._send_json(writer, 200, {'skipped': True, 'reason': 'no-browser', 'watching': False})
             status, result = watch.prepare(rec, method, path, payload)
             if status:
                 return await self._send_json(writer, status, result, HTTPStatus(status).phrase)
         if path == '/cb/v1/status':
-            return await self._send_json(writer, 200, rec.status_dict())
+            return await self._send_json(writer, 200, {**rec.status_dict(), 'hasBrowser': self._has_browser(rec)})
         if path == '/cb/v1/cdp-url':
             ws = q.get('ws', ['0'])[0] == '1'
             return await self._send_json(writer, 200, {'url': rec.public_ws_url() if ws else rec.cdp_url()})
@@ -742,7 +755,10 @@ class BrowserDaemon:
         ctrl = rec.ctrl
         try:
             if path == '/cb/v1/watch':
-                return await self._send_json(writer, 200, await watch.start(rec, result))
+                wres = await watch.start(rec, result)
+                if not wres.get('skipped'):
+                    self._save_state()
+                return await self._send_json(writer, 200, wres)
             if path == '/cb/v1/open':
                 url = str(payload.get('url') or 'about:blank')
                 res = await ctrl.open_url(url)

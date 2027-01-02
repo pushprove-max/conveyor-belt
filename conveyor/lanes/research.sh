@@ -495,7 +495,8 @@ claudesettings() {
      env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "1h", CLAUDE_CODE_SHELL: $jail, CONVEYOR_RESEARCH_REPORTS: $r, CONVEYOR_RESEARCH_DIR: $ld},
      hooks: {SessionStart: [{hooks: [hook(["conveyor/lanes/research.sh", "start"])]}],
        PreToolUse: research_pretooluse,
-       PostToolUse: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}],
+       PostToolUse: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]},
+         {hooks: [hook(["conveyor/browser/auto-watch.sh"])]}],
        PostToolUseFailure: [{matcher: "Bash", hooks: [hook(["conveyor/foreman/foreman.sh", "filed"])]}]}})' > "$w/.claude/settings.local.json.new" \
     && mv "$w/.claude/settings.local.json.new" "$w/.claude/settings.local.json" || rc=1
   [ -z "$restore" ] || chmod u-w "$w/.claude" || return 1
@@ -659,7 +660,21 @@ start() {
     printf -v cb %q "${HERE%/lanes}/../bin/cb-browser"
   fi
   echo "# To open, read or test a web page, including when the owner asks to open a site, use this session's Virtual Browser by default: $cb open <url>, then $cb snapshot. The owner sees it live in the Browser dock. When set, \$CB_BROWSER_URL and \$PLAYWRIGHT_MCP_CDP_ENDPOINT point to this browser. Use another browser only if the owner names it. If $cb fails, tell the owner its error before switching."
-  echo "# When you create or edit a local HTML mockup, run $cb watch <file.html> once the file exists so the owner sees each edit live in the Browser dock."
+  # Read the rule in bash: saved panes can run start with a minimal PATH that omits sed.
+  local steps="" line
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line#"${line%%[![:space:]]*}"}
+    if [[ $line == "Build a mockup where the owner can watch it."* ]]; then
+      steps=$line
+      break
+    fi
+  done < "${HERE%/lanes}/foreman/owner-rules.md"
+  if [ -n "$steps" ]; then
+    if [ -n "${CONVEYOR_CARD:-}" ] || { [ -z "${CB_BROWSER_URL:-}" ] && [ -z "${TMUX_PANE:-}" ]; }; then
+      steps=${steps// The Browser dock opens it by itself./}
+    fi
+    printf '# %s\n' "$steps"
+  fi
   [ -z "$at" ] || printf '%s\n' "$at"
 }
 

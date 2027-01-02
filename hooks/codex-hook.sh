@@ -240,6 +240,7 @@ case $event in
       fi
     fi
     check
+    bash "${here:?}/../browser/auto-watch.sh" <<<"$hook" >/dev/null 2>&1 || true
     jq -cs 'first(.[] | objects) // {}' <<<"$reply" || pass
     ;;
   Stop)

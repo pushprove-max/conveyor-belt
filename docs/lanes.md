@@ -127,6 +127,12 @@ Run `research-file --mockup-update <issue> <file>` for each open issue after the
 The issue keeps its list of views.
 The lane tells you once when a changed mockup belongs to an issue already built or closed.
 
+In Fast and Research sessions with a Virtual Browser, saving a local HTML mockup in the reports folder opens it in the
+Browser dock by itself, including when a shell command or subagent writes it. Agents save a complete page with the frame
+first, then replace it from a temporary file in the same folder after each section, and pass that rule to any subagent
+that builds the mockup. If you close the tab or run `cb-browser unwatch`, later saves do not open it again in that
+session.
+
 To send a Markdown spec to Plan, run `research-file --plan <spec.md>`. You can add `--title <title>`,
 `--mockup <file.html>` and up to eight `--shot <file>`. The plan is made on the Conveyor host of this project, on this
 machine or over SSH. No model runs, so it costs $0.00. The command prints the plan's id, the project and an

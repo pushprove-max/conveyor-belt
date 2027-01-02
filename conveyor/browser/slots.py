@@ -289,6 +289,8 @@ class TerminalRecord:
     cdp: _cdp.CDPClient | None = field(default=None, repr=False, compare=False)
     ctrl: _actions.BrowserController | None = field(default=None, repr=False, compare=False)
     watch_tasks: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    auto_watched: set[str] = field(default_factory=set, repr=False, compare=False)
+    watch_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     server: asyncio.AbstractServer | None = field(default=None, repr=False, compare=False)
     launch_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     fresh_tmpdir: str | None = field(default=None, repr=False, compare=False)
@@ -327,6 +329,7 @@ class TerminalRecord:
             'browserUuid': self.browser_uuid,
             'uuidHistory': list(self.uuid_history),
             'downloadDir': self.download_dir,
+            'autoWatched': sorted(self.auto_watched),
             'createdAt': self.created_at,
         }
 

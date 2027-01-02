@@ -527,6 +527,8 @@ class ActionsCLIScreencastTest(unittest.TestCase):
                 command(action)
             self.assertFalse(rec.watch_tasks, action)
             check_cancelled(task)
+        from term_browser_autowatch_helpers import assert_auto_watch_and_details
+        assert_auto_watch_and_details(self, browserd, cli, _DaemonHarness)
 
     # Bug it catches: API header check missing, CLI TMUX_PANE lookup broken, tabs/popups/refs/native inputs/
     # downloads/console/network buffers regress, or stale @eN refs are silently accepted.
