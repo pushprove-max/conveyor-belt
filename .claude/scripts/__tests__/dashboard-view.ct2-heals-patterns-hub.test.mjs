@@ -772,3 +772,39 @@ test('Commit Patterns hub: clicks keeping focus elsewhere bind ACT_FEEDBACK to b
   resolvePost?.({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'abcdef012345' });
   await settle();
 });
+
+// Bug it catches (#4963): Commit Patterns must render live cost beside the active model during a scan,
+// update on cost-only progress reads without resetting focus, and keep final cost in the summary after ending.
+test('Commit Patterns hub: shows live cost beside active model and terminal cost after completion', async () => {
+  const id = 'eeeeeeeeeeee';
+  const start = new Date(Date.parse('2027-01-01T12:00:00Z') - 10000).toISOString();
+  const baseScan = makePatternScan();
+  const running = {
+    id, state: 'running', action: 'pattern-scan', start, model: 'claude-sonnet-4-6', total: 3, reviewed: 1, remaining: 2, activeWindow: 2,
+    cost: { usd: 0.0042, state: 'estimated', freshness: 'live', complete: false, estimated: true, pendingCall: false, unpriced: 0, model: 'claude-sonnet-4-6' },
+  };
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap({ patternScan: { ...baseScan, running } }));
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const pane = $(w, '.sh-pane-patterns');
+  assert.match(pane.querySelector('.tests-box-head .audit-model-cost .audit-cost').textContent, /~<\$0\.01 est\./);
+  assert.match(pane.querySelector('.tests-box-head .audit-model-cost .audit-model').textContent, /sonnet/i);
+
+  const origFetch = w.fetch;
+  let nextRun = { ...running, cost: { ...running.cost, usd: 0.19, model: 'claude-opus-4-6' } };
+  w.fetch = (url, opts) => {
+    if (!String(url).includes('status=progress')) return origFetch.call(w, url, opts);
+    return Promise.resolve({ ok: true, json: async () => ({ run: nextRun }) });
+  };
+  tick(w, 1000);
+  await settle();
+  assert.match(pane.querySelector('.tests-box-head .audit-model-cost .audit-cost').textContent, /~\$0\.19 est\./);
+  assert.match(pane.querySelector('.tests-box-head .audit-model-cost .audit-model').textContent, /opus/i);
+
+  const doneStatus = {
+    ...running, state: 'done', end: new Date(Date.parse(start) + 40000).toISOString(), reviewed: 3, remaining: 0, activeWindow: null,
+    cost: { usd: 0.31, state: 'exact', freshness: 'final', complete: true, estimated: false, pendingCall: false, unpriced: 0, model: 'claude-opus-4-6' },
+  };
+  snap(w, makeSnap({ patternScan: { ...baseScan, running: null, status: doneStatus } }));
+  await settle();
+  assert.match(pane.querySelector('.audit-coverage-meta .audit-cost').textContent, /^\$0\.31$/);
+});

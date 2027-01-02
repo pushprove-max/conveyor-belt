@@ -32,6 +32,96 @@ window.DASH_APP.part('heals-coverage', () => {
     if (ns < ps) return false;
     return cmpAsked(next.asked, prev.asked) === 1;
   }
+  const FRESH_RANK = { waiting: 0, pending: 1, unavailable: 1, error: 1, stale: 2, live: 3, final: 4 };
+  function costKey(r) {
+    const c = r?.cost;
+    if (!c || typeof c !== 'object') return '';
+    return JSON.stringify([c.usd, c.state, c.freshness, c.complete, c.estimated, c.pendingCall, c.unpriced,
+      c.error, c.model, c.cli, c.effort]);
+  }
+  function costStale(prev, next) {
+    if (!prev || !next || prev.id !== next.id) return false;
+    const pc = prev.cost, nc = next.cost;
+    if (!isObj(pc)) return false;
+    if (!isObj(nc)) return true;
+    if (pc.state === 'error' || nc.state === 'error') return false;
+    const ps = typeof pc.seq === 'number' && Number.isFinite(pc.seq) ? pc.seq : null;
+    const ns = typeof nc.seq === 'number' && Number.isFinite(nc.seq) ? nc.seq : null;
+    if (ps !== null && ns !== null && ps !== ns) return ns < ps;
+    const plb = typeof pc.liveBytes === 'number' && Number.isFinite(pc.liveBytes) ? pc.liveBytes : null;
+    const nlb = typeof nc.liveBytes === 'number' && Number.isFinite(nc.liveBytes) ? nc.liveBytes : null;
+    if (ps !== null && ns !== null && ps === ns && plb !== null && nlb !== null && plb !== nlb) return nlb < plb;
+    const pt = Date.parse(pc.updatedAt || ''), nt = Date.parse(nc.updatedAt || '');
+    if (Number.isFinite(pt) && Number.isFinite(nt) && pt !== nt) return nt < pt;
+    const pcDone = typeof pc.completed === 'number' && Number.isFinite(pc.completed) ? pc.completed : null;
+    const ncDone = typeof nc.completed === 'number' && Number.isFinite(nc.completed) ? nc.completed : null;
+    if (pcDone !== null && ncDone !== null && pcDone !== ncDone) return ncDone < pcDone;
+    const pcAtt = typeof pc.attempts === 'number' && Number.isFinite(pc.attempts) ? pc.attempts : null;
+    const ncAtt = typeof nc.attempts === 'number' && Number.isFinite(nc.attempts) ? nc.attempts : null;
+    if (pcAtt !== null && ncAtt !== null && pcAtt !== ncAtt) return ncAtt < pcAtt;
+    const pr = FRESH_RANK[pc.freshness] ?? -1, nr = FRESH_RANK[nc.freshness] ?? -1;
+    if (pr !== nr) return nr < pr;
+    const pu = typeof pc.usd === 'number' && Number.isFinite(pc.usd) ? pc.usd : null;
+    const nu = typeof nc.usd === 'number' && Number.isFinite(nc.usd) ? nc.usd : null;
+    if (pu !== null && nu !== null && pu !== nu) return nu < pu;
+    return false;
+  }
+  function costDisplay(cost, isActive, money) {
+    if (!isObj(cost)) return null;
+    const fmt = typeof money === 'function' ? money : (v, est) => `${est ? '~' : ''}$${v.toFixed(2)}`;
+    if (cost.state === 'unavailable') {
+      return { label: 'Pricing unavailable', tone: 'warn', title: 'No price is available for this call.' };
+    }
+    if (cost.state === 'error') {
+      const why = typeof cost.error === 'string' && cost.error ? cost.error : 'Cannot read usage snapshot.';
+      return { label: 'Usage unavailable', tone: 'warn', title: why };
+    }
+    const usd = typeof cost.usd === 'number' && Number.isFinite(cost.usd) ? cost.usd : null;
+    if (usd === null) {
+      if (cost.pendingCall || cost.state === 'pending') {
+        return { label: 'Active call pending', tone: 'quiet', title: 'Waiting for the provider to report usage for the active call.' };
+      }
+      return { label: 'Waiting for usage', tone: 'quiet', title: 'No usage reported yet for this run.' };
+    }
+    const est = Boolean(cost.estimated);
+    const subCent = usd > 0 && usd < 0.01;
+    const amt = usd === 0 ? '$0.00' : subCent ? '<$0.01' : fmt(usd, false);
+    const exact = usd === 0 ? '$0.00' : `$${usd < 0.000001 ? usd.toExponential(2) : usd.toFixed(6).replace(/0+$/, '').replace(/\.$/, '.00')}`;
+    let label = `${est ? '~' : ''}${amt}${est ? ' est.' : ''}`;
+    const notes = [`${exact}${est ? ' estimated' : ''}`];
+    if (cost.pendingCall && isActive) {
+      label += ' · active call pending';
+      notes.push('active call pending');
+    } else if (cost.state === 'partial') {
+      label += ' · partial';
+      if (cost.unpriced > 0) notes.push(`${cost.unpriced} unpriced ${cost.unpriced === 1 ? 'call' : 'calls'}`);
+      else notes.push('some usage unavailable');
+    } else if (est) {
+      notes.push('from live or partial usage');
+    }
+    const tone = cost.state === 'partial' && !cost.pendingCall ? 'warn' : 'quiet';
+    return { label, tone, title: notes.join(' · ') };
+  }
+  function modelCostEls(ctx, run, repo) {
+    if (!run) return [];
+    const model = (isObj(run.cost) && run.cost.model) || run.model;
+    const info = costDisplay(run.cost, active(run), ctx.money);
+    if (!model && !info) return [];
+    const wrap = ctx.h('span', 'audit-model-cost');
+    if (model) {
+      const m = ctx.chip(ctx.modelName(model, repo), 'quiet');
+      m.classList.add('audit-model');
+      wrap.append(m);
+    }
+    if (info) {
+      const c = ctx.chip(info.label, info.tone);
+      c.classList.add('audit-cost');
+      if (run.cost?.state) c.dataset.costState = run.cost.state;
+      if (info.title) c.title = info.title;
+      wrap.append(c);
+    }
+    return [wrap];
+  }
   function stale(prev, next) {
     if (!prev || !next) return false;
     if (prev.id !== next.id) return isNewer(next, prev) && Number.isFinite(Date.parse(next.start));
@@ -338,12 +428,16 @@ window.DASH_APP.part('heals-coverage', () => {
     box.append(head);
 
     if (model.line) box.append(text.fill(h('p', 'audit-coverage-line'), model.line, repo, new Set(), 'notes'));
-    if (model.meta.length || active(r)) {
+    if (model.meta.length || active(r) || (!active(r) && isObj(r?.cost))) {
       const meta = h('div', 'audit-coverage-meta');
       model.meta.forEach((m, i) => {
         if (i) meta.append(h('span', 'audit-coverage-sep', '·'));
         meta.append(text.fill(h('span'), m, repo, new Set(), 'notes'));
       });
+      if (!active(r) && isObj(r?.cost)) {
+        if (model.meta.length) meta.append(h('span', 'audit-coverage-sep', '·'));
+        meta.append(...modelCostEls(S.ctx, r, repo));
+      }
       if (active(r)) meta.append(h('span', 'audit-age'));
       box.append(meta);
     }
@@ -390,7 +484,7 @@ window.DASH_APP.part('heals-coverage', () => {
     }
     const badge = shaBadge(inst, run.commit, x.repoUrl);
     if (badge) head.append(badge);
-    if (run.model) head.append(S.ctx.chip(S.ctx.modelName(run.model, x.repo), 'quiet'));
+    head.append(...modelCostEls(S.ctx, run, x.repo));
     const { pct, steps } = runningSteps(inst, run);
     const bar = h('span', 'meter sh-ssot-meter'), fill = h('span', 'meter-fill');
     bar.setAttribute('role', 'progressbar');
@@ -411,5 +505,5 @@ window.DASH_APP.part('heals-coverage', () => {
     return box;
   }
 
-  return { active, knownState, progressKey, outstanding, isNewer, runTime, sentence, stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable, waveProgress, showsPairs };
+  return { active, knownState, progressKey, costKey, costStale, costDisplay, modelCostEls, outstanding, isNewer, runTime, sentence, stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable, waveProgress, showsPairs };
 });

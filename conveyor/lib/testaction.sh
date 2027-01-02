@@ -795,6 +795,8 @@ tarun() { # <the record> <worktree> <prompt>
   elif [ "$how" = optimize ]; then
     oprun || rc=$?
     if (( EPOCHSECONDS - t0 >= lim )); then rc=124; fi
+  elif [ "$how" = pattern-scan ]; then
+    TARUN_ID="$id" TAATTEMPT="${how}.1" TAACTION="$how" tasess "$cli" "$model" "$effort" "$acct" "$wt" "$3" "$f.txt" "$f.events" "$f.err" "$lim"
   else
     tasess "$cli" "$model" "$effort" "$acct" "$wt" "$3" "$f.txt" "$f.events" "$f.err" "$lim"
   fi

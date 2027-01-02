@@ -91,18 +91,19 @@
 
     function actNow(a) {
       const elH = localS.ctx.h, name = ACTS[a.action] || String(a.action);
-      if (a.state === 'queued') return [progress(`Waiting: ${name}`)];
+      const modelCost = window.DASH_APP.use('heals-coverage').modelCostEls(localS.ctx, a, localS.d?.repo);
+      if (a.state === 'queued') return [...modelCost, progress(`Waiting: ${name}`)];
       if (a.state === 'running') {
         const t0 = Date.parse(a.start || ''), u = Number.isNaN(t0) ? 0 : Math.max(0, (localS.ctx.now() - t0) / 1000);
         const lim = num(a.limit) || 0;
         const bar = a.total && num(a.reviewed) !== null && a.reviewed < a.total
           ? progress('Evidence windows reviewed', a.reviewed, a.total) : progress(name);
-        if (!Number.isFinite(t0)) return [bar];
+        if (!Number.isFinite(t0)) return [...modelCost, bar];
         const duration = elH('span', 'audit-duration', localS.ctx.text.clockTook(u));
         duration.dataset.start = t0;
         const used = elH('span', 'board-from');
         used.append(duration, lim ? ` of the ${mmss(lim)} time limit` : ' used');
-        return [bar, used];
+        return [...modelCost, bar, used];
       }
       const t0 = Date.parse(a.start || ''), t1 = Date.parse(a.end || '');
       const took = Number.isNaN(t0) || Number.isNaN(t1) ? '' : mmss((t1 - t0) / 1000);

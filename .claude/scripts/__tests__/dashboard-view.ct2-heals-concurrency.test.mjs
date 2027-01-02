@@ -870,3 +870,87 @@ test('Concurrency reconciles 502/504 Stop, submittedPairs, All projects, older a
     w.CT_OVERLAYS.refreshHeals = origRefresh;
   }
 });
+
+// Bug it catches (#4963): cost-only progress updates must update the cost next to the active model
+// without resetting review progress age (.audit-age) or Stop focus, and terminal cost stays visible after refresh.
+test('Concurrency audit: cost-only updates keep progress age and focus, and terminal cost stays visible', async () => {
+  const start = new Date(Date.parse('2027-01-01T00:00:00Z') - 60000).toISOString();
+  const id = 'dddddddddddd';
+  const cov = (extra = {}) => ({ scannedFiles: 12, candidateGroupsTotal: 10, handledGroups: 0, includedGroups: 10,
+    reviewedGroups: 0, remainingGroups: 10, reviewedPairs: 0, remainingPairs: 10, skipped: {}, truncated: false, ...extra });
+  const baseRun = {
+    id, state: 'running', start, model: 'claude-sonnet-4-6', batch: 1, batches: 3,
+    coverage: cov({ submittedPairs: 10 }),
+    cost: { usd: 0.12, state: 'estimated', freshness: 'live', complete: false, estimated: true, pendingCall: false, unpriced: 0, model: 'claude-sonnet-4-6', seq: 2, liveBytes: 100 },
+  };
+  const w = live({ query: '?tab=selfheals&view=audits&audit=concurrency&project=sample' }, twoProjectSnap({ run: baseRun, open: [] }, { open: [] }));
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const get = (sel) => w.document.querySelector(sel);
+  const src = w.sources.at(-1);
+  src.readyState = 1;
+  src.emit('open');
+  const origFetch = w.fetch;
+  let nextRun = baseRun;
+  let polls = 0;
+  w.fetch = (url, opts) => {
+    if (!String(url).includes('status=progress')) return origFetch.call(w, url, opts);
+    polls += 1;
+    return Promise.resolve({ ok: true, json: async () => ({ run: nextRun }) });
+  };
+  // Model and live cost sit side by side inside .audit-model-cost.
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.12 est\./);
+  const stopBtn = get('[data-act="concurrency-stop"]');
+  stopBtn.focus();
+  assert.equal(w.document.activeElement, stopBtn);
+
+  // Advance clock by 30 s with NO review progress change, only higher cost and fallback model change.
+  tick(w, 1000);
+  await settle();
+  tick(w, 30000);
+  nextRun = {
+    ...baseRun,
+    cost: { ...baseRun.cost, seq: 3, liveBytes: 400, usd: 0.45, model: 'claude-opus-4-6' },
+  };
+  tick(w, 1000);
+  await settle();
+  assert.equal(polls, 2, 'only normal watcher polls ran');
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.45 est\./);
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-model').textContent, /opus/i);
+  assert.equal(w.document.activeElement, get('[data-act="concurrency-stop"]'), 'focus stays on Stop');
+  assert.match(get('.audit-age').textContent, /No new progress reported for 3[12] s/, 'cost-only update did not reset progress age');
+
+  // Bug it catches (#4963 E6): a delayed Board snapshot with an older cost/model must not roll back the live progress reply.
+  const staleSnap = {
+    ...baseRun,
+    cost: { ...baseRun.cost, seq: 1, liveBytes: 100, usd: 0.12, model: 'claude-sonnet-4-6' },
+  };
+  src.emit('snapshot', twoProjectSnap({ run: staleSnap, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.45 est\./);
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-model').textContent, /opus/i);
+
+  // Even when a delayed snapshot carries newer review progress, it keeps the newer cost and model.
+  const mixedSnap = {
+    ...staleSnap,
+    batch: 2,
+  };
+  src.emit('snapshot', twoProjectSnap({ run: mixedSnap, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.45 est\./);
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-model').textContent, /opus/i);
+
+  // Terminal run retains final cost across subsequent snapshots.
+  const end = new Date(Date.parse(start) + 95000).toISOString();
+  const doneRun = {
+    ...baseRun, state: 'done', end,
+    coverage: cov({ submittedPairs: 10, reviewedPairs: 10, reviewedGroups: 10, remainingPairs: 0, remainingGroups: 0 }),
+    cost: { usd: 0.68, state: 'exact', freshness: 'final', complete: true, estimated: false, pendingCall: false, unpriced: 0, model: 'claude-opus-4-6', seq: 5 },
+  };
+  src.emit('snapshot', twoProjectSnap({ run: doneRun, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^\$0\.68$/);
+  // Refreshing with the same terminal snapshot keeps the final cost visible.
+  src.emit('snapshot', twoProjectSnap({ run: doneRun, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^\$0\.68$/);
+});

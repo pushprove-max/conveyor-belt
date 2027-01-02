@@ -30,6 +30,7 @@ callspend() { # <ledger> <step JSON> [<of>]
     mkdir -p "$ST" &&
     jq -c --argjson usd "$usd" '{time, step: ., usd: $usd}' <<<"$step" >> "$ST/$1-spend.jsonl" ||
     { echo "conveyor: cannot record $1 usage in $ST/$1-spend.jsonl" >&2; return 1; }
+  CALLSPEND_STEP=$step CALLSPEND_USD=$usd
 }
 
 askspend() { # <ledger> <cli> <folder> <model> <effort> <seconds>

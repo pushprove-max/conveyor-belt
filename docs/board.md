@@ -7047,7 +7047,13 @@ ended or reports a failure. Elapsed time stops at the recorded end, and the Boar
 while the audit tab is visible (including **Commit Patterns**). It pauses checks while the tab is hidden,
 backs off on read errors, refreshes when you return, and refreshes results once when the run ends. When a status
 read fails, the coverage heading says **Status unavailable**. A pending Stop toast shows **Status unavailable** and
-the error reason. Conveyor
+the error reason. **Audit progress** shows the run's cost in USD next to the active model (including fallback and
+Skeptic calls), updated on the normal progress read without resetting review progress age or focus. It shows `est.`
+for live or partial estimates, `<$0.01` for positive amounts below one cent, `$0.00` only for a verified zero,
+**Waiting for usage** before usage arrives, **Active call pending** while an active call has no live usage yet
+(keeping any confirmed subtotal), `partial` when some calls lack usage or prices, **Pricing unavailable** when
+no price is available, and **Usage unavailable** when a usage snapshot cannot be read (hover for the reason). The final cost stays visible in the run summary when an audit completes, fails, times out or
+stops. Conveyor
 saves findings, draft cards and skips after each wave.
 Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
 with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a

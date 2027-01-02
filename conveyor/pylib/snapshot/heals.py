@@ -427,12 +427,13 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
             action = record.get("action")
             if isinstance(action, str) and action in records:
                 records[action].append(record)
-        from . import suite, testmap
-        ps = suite.psnap(f, actions)
+        from . import healthin, suite, testmap
+        prices = healthin.prices(f) if hasattr(f, "host") and hasattr(f, "pack") else None
+        ps = suite.psnap(f, actions, prices=prices)
         if isinstance(ps.get("running"), dict):
             run = ps["running"]
             ps = {**ps, "running": {**run, "hasText": testmap.hastext(acts, run.get("id"))}}
-        parts = {subdir: auditpart(acts, records[action], subdir, f.clock()) for action, subdir in audits.items()}
+        parts = {subdir: auditpart(acts, records[action], subdir, f.clock(), prices=prices) for action, subdir in audits.items()}
         candidates = [p["run"] for p in parts.values() if p["run"] and p["run"].get("canContinue")]
         if candidates:
             head = suite.audit_head(f)
@@ -726,8 +727,9 @@ def _audit_recent(item):
     return max((v for k, v in item.items() if k.endswith("At") and isinstance(v, str)), default="")
 
 
-def _audit_run(r, folder, now, filed_cap=AUDIT_OPEN_CAP):
+def _audit_run(r, folder, now, filed_cap=AUDIT_OPEN_CAP, prices=None):
     """Use the run's own coverage or its pre-scanner facts while it runs. Only a run with a profile needs now."""
+    from . import auditcost
     out = {k: r.get(k) for k in AUDIT_RUN_KEYS}
     # The live judge can differ from the original chain shown for Continue.
     if r.get("state") in ("queued", "running") and isinstance(r.get("retry"), dict):
@@ -765,6 +767,9 @@ def _audit_run(r, folder, now, filed_cap=AUDIT_OPEN_CAP):
         out["filed"] = dict(pairs[:filed_cap])
         if len(pairs) > filed_cap:
             out["filedTotal"] = len(pairs)
+    cost = auditcost.read_cost(os.path.dirname(folder), rid, out, prices=prices)
+    if cost is not None:
+        out["cost"] = cost
     return out
 
 
@@ -841,7 +846,7 @@ def _audit_checkpoint(run, store):
     return False
 
 
-def auditpart(acts, recs, subdir, now=None):
+def auditpart(acts, recs, subdir, now=None, prices=None):
     """Project one audit's findings and action records into the live snapshot. Only perf needs now, in epoch seconds."""
     folder = os.path.join(acts, subdir)
     recs = markdead(recs)
@@ -851,7 +856,7 @@ def auditpart(acts, recs, subdir, now=None):
     raw_run = running[-1] if running else queued[0] if queued else ended[-1] if ended else None
     store = readjson(os.path.join(folder, "findings.json"))
     store = store if isinstance(store, dict) else {}
-    run = None if raw_run is None else _audit_run(raw_run, folder, now)
+    run = None if raw_run is None else _audit_run(raw_run, folder, now, prices=prices)
     same = run is None or store.get("lastScanId") == run["id"]
     cov = run and run["coverage"]
     if run and _audit_checkpoint(raw_run, store):

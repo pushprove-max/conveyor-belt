@@ -9,7 +9,7 @@ from collections import Counter
 
 from .. import local_checkout, nofollow
 from ..tracker.local import _read_host_config
-from . import heals, suite, testmap
+from . import auditcost, heals, suite, testmap
 from .tabs import digest
 
 SIZE = 50
@@ -32,7 +32,7 @@ def matches(item, query):
                for value in obj.values())
 
 
-def progress(state, acts, query):
+def progress(state, acts, query, prices=None):
     ident = query["id"]
     action = "pattern-scan" if query["audit"] == "patterns" else query["audit"] + "-audit"
     with nofollow.directory(state, "testactions") as directory, \
@@ -44,16 +44,22 @@ def progress(state, acts, query):
     if action == "pattern-scan":
         keys = (*suite.PSKEYS, "action", "state", "asked", "reason", "partialReason", "scannedCommits",
                 "reviewed", "remaining", "total", "activeWindow", "continueId")
-        return {"run": {**{k: run[k] for k in keys if k in run}, "hasText": testmap.hastext(acts, ident)}}
-    folder = os.path.join(acts, heals.AUDITS[action])
-    return {"run": heals._audit_run(run, folder, time.time(), filed_cap=None)}
+        out = {**{k: run[k] for k in keys if k in run}, "hasText": testmap.hastext(acts, ident)}
+    else:
+        folder = os.path.join(acts, heals.AUDITS[action])
+        out = heals._audit_run(run, folder, time.time(), filed_cap=None, prices=prices)
+    cost = auditcost.read_cost(acts, ident, out, prices=prices, live=True)
+    if cost is not None:
+        out["cost"] = cost
+    return {"run": out}
 
 
 def read(main, query):
     state = local_checkout.state_dir_for_main(main, _read_host_config(os.environ))
     acts = os.path.join(state, "testactions")
     if query["status"] == "progress":
-        return progress(state, acts, query)
+        prices = auditcost.prices_for_main(main, os.environ)
+        return progress(state, acts, query, prices=prices)
     action = query["audit"] + "-audit"
     folder = heals.AUDITS[action]
     if "resource" in query and query["resource"] not in heals.AUDIT_RESOURCES:

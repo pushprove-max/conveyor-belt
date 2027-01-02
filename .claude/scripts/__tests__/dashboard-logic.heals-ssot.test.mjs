@@ -553,3 +553,62 @@ test('auditBatch keeps confirmed refs monotonic, deduplicates cards, omits 0 iss
   assert.deepEqual(plain(ab.queueErrors(b2Retry)), ['release #502', 'release #503']);
   assert.deepEqual(plain(ab.filingErrors(b2Retry)), []);
 });
+
+// Bug it catches (#4963): costDisplay must distinguish zero, sub-cent, estimated, waiting, pending, partial and unavailable pricing,
+// and costKey must track cost updates without changing progressKey (which drives review progress age).
+test('costDisplay and costKey distinguish all cost states without altering progressKey', () => {
+  const cov = parts['heals-coverage']();
+  const baseRun = { id: RUN, state: 'running', start: '2027-01-02T05:00:00Z', batch: 1, batches: 3 };
+  const money = (v, est) => `${est ? '~' : ''}$${v.toFixed(2)}`;
+
+  // progressKey stays invariant on cost-only changes while costKey changes.
+  const pk0 = cov.progressKey(baseRun);
+  const pk1 = cov.progressKey({ ...baseRun, cost: { usd: 0.12, state: 'estimated', freshness: 'live', estimated: true, model: 'm1' } });
+  assert.equal(pk0, pk1);
+  assert.notEqual(
+    cov.costKey({ ...baseRun, cost: { usd: 0.12, state: 'estimated', model: 'm1' } }),
+    cov.costKey({ ...baseRun, cost: { usd: 0.25, state: 'estimated', model: 'm1' } }),
+  );
+  assert.notEqual(
+    cov.costKey({ ...baseRun, cost: { usd: 0.12, state: 'estimated', model: 'm1' } }),
+    cov.costKey({ ...baseRun, cost: { usd: 0.12, state: 'estimated', model: 'm2' } }),
+  );
+
+  assert.equal(cov.costDisplay(null, true, money), null);
+  assert.equal(cov.costDisplay({ usd: 0, state: 'exact', estimated: false, pendingCall: false }, false, money).label, '$0.00');
+  assert.equal(cov.costDisplay({ usd: 0.0023, state: 'exact', estimated: false, pendingCall: false }, false, money).label, '<$0.01');
+  assert.equal(cov.costDisplay({ usd: 0.0004, state: 'estimated', estimated: true, pendingCall: false }, true, money).label, '~<$0.01 est.');
+  assert.equal(cov.costDisplay({ usd: 0.42, state: 'estimated', estimated: true, pendingCall: false }, true, money).label, '~$0.42 est.');
+  assert.equal(cov.costDisplay({ usd: null, state: 'waiting', pendingCall: false }, true, money).label, 'Waiting for usage');
+  assert.equal(cov.costDisplay({ usd: null, state: 'pending', pendingCall: true }, true, money).label, 'Active call pending');
+  assert.equal(cov.costDisplay({ usd: 0.15, state: 'partial', pendingCall: true }, true, money).label, '$0.15 · active call pending');
+  assert.equal(cov.costDisplay({ usd: 0.15, state: 'partial', pendingCall: false, unpriced: 1 }, false, money).label, '$0.15 · partial');
+  assert.equal(cov.costDisplay({ usd: null, state: 'unavailable', unpriced: 1 }, false, money).label, 'Pricing unavailable');
+  // Bug it catches (#4963 E17): unreadable usage snapshot must show Usage unavailable with its reason, not Waiting for usage.
+  const errDisp = cov.costDisplay({ usd: null, state: 'error', error: 'Cannot read usage snapshot' }, true, money);
+  assert.equal(errDisp.label, 'Usage unavailable');
+  assert.equal(errDisp.tone, 'warn');
+  assert.equal(errDisp.title, 'Cannot read usage snapshot');
+  assert.notEqual(
+    cov.costKey({ ...baseRun, cost: { usd: null, state: 'error', error: 'a' } }),
+    cov.costKey({ ...baseRun, cost: { usd: null, state: 'error', error: 'b' } }),
+  );
+
+  // Bug it catches (#4963 E6, E17): delayed snapshots must not roll back a newer cost/model, while read errors stay visible.
+  const newer = { id: RUN, cost: { seq: 3, liveBytes: 400, usd: 0.45, state: 'estimated', freshness: 'live', model: 'm2', updatedAt: '2027-01-02T05:00:10Z' } };
+  assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 0, state: 'error', freshness: 'error', error: 'unreadable' } }), false);
+  assert.equal(cov.costStale({ id: RUN, cost: { seq: 0, state: 'error', freshness: 'error', error: 'unreadable' } }, newer), false);
+  assert.equal(cov.costStale(newer, { id: RUN, cost: null }), true);
+  assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 2, liveBytes: 500, usd: 0.12, freshness: 'live', model: 'm1' } }), true);
+  assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 3, liveBytes: 200, usd: 0.12, freshness: 'live', model: 'm1' } }), true);
+  assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 4, liveBytes: 100, usd: 0.50, freshness: 'final', model: 'm2' } }), false);
+  assert.equal(cov.costStale(
+    { id: RUN, cost: { usd: 0.45, freshness: 'live', model: 'm2', updatedAt: '2027-01-02T05:00:10Z' } },
+    { id: RUN, cost: { usd: 0.12, freshness: 'live', model: 'm1', updatedAt: '2027-01-02T05:00:05Z' } },
+  ), true);
+  assert.equal(cov.costStale(
+    { id: RUN, cost: { usd: 0.45, freshness: 'live', model: 'm2' } },
+    { id: RUN, cost: { usd: 0.12, freshness: 'live', model: 'm1' } },
+  ), true);
+  assert.equal(cov.costStale(newer, { id: 'eeeeeeeeeeee', cost: { seq: 1, usd: 0.01 } }), false);
+});

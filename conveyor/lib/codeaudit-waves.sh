@@ -89,10 +89,11 @@ ca_decisions_count() { # <parsed json>
 
 # Run one model attempt for one dossier file. Sets caller locals:
 # try_rc, try_cause, try_wres, try_err, try_dec, try_unjudged.
-ca_wave_try() { # <record> <wt> <dossier> <atxt> <aev> <cli> <model> <effort> <rem> <header> <f> <sha> <area> <how>
-  local r=$1 wt=$2 dpath=$3 atxt=$4 aev=$5 mcli=$6 mmodel=$7 meffort=$8 rem=$9 hdr=${10} f=${11} sha=${12} area=${13} how=${14}
+ca_wave_try() { # <record> <wt> <dossier> <atxt> <aev> <cli> <model> <effort> <rem> <header> <f> <sha> <area> <how> [<attempt id>]
+  local r=$1 wt=$2 dpath=$3 atxt=$4 aev=$5 mcli=$6 mmodel=$7 meffort=$8 rem=$9 hdr=${10} f=${11} sha=${12} area=${13} how=${14} ta_aid=${15:-wave}
   local ca_submitting=1
-  local mspec="$mcli:$mmodel:$meffort" pids gone p ctl_json acct rc=0 tout=0 aerr=${atxt%.txt}.err
+  local mspec="$mcli:$mmodel:$meffort" pids gone p ctl_json acct rc=0 tout=0 aerr=${atxt%.txt}.err rid=${id:-}
+  [ -n "$rid" ] || rid=$(jq -r '.id | strings' <<<"$r" 2>/dev/null) || rid=''
   [ "$aerr" != "$atxt" ] || aerr="$atxt.err"
   try_rc=0 try_cause='' try_wres='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}' try_err='' try_dec=0 try_unjudged='[]'
   if ! pids=$(jq -ce "$CA_DOSSIERPIDS" "$dpath") || ! gone=$(ca_gone "$pids"); then
@@ -107,7 +108,7 @@ ca_wave_try() { # <record> <wt> <dossier> <atxt> <aev> <cli> <model> <effort> <r
   ctl_json=$(ctl 2>/dev/null) || ctl_json=null
   acct=$(ca_acct_for "$mcli" "$ctl_json")
   [ "$mcli" != claude ] || claudedyn
-  CXACCT=$acct TAOF="$how" tasess "$mcli" "$mmodel" "$meffort" "$acct" "$wt" "$p" "$f.txt" "$aev" "$aerr" "$rem" "$atxt"
+  CXACCT=$acct TAOF="$how" TARUN_ID="$rid" TAATTEMPT="$ta_aid" TAACTION="$how" tasess "$mcli" "$mmodel" "$meffort" "$acct" "$wt" "$p" "$f.txt" "$aev" "$aerr" "$rem" "$atxt"
   [ "$state" = done ] || return 1
   [ ! -s "$aev" ] || cat "$aev" >> "$f.events"
   [ ! -s "$aerr" ] || cat "$aerr" >> "$f.err"
@@ -204,7 +205,7 @@ ca_split_rescue() { # <record> <wt> <cov> <bdir> <bpath> <wave i> <bcount> <pend
       continue
     fi
     hdr=$(printf -- '\n--- %s audit wave %d/%d (split %d/%d on %s) ---' "$CA_LABEL" "$i" "$bcount" "$sc" "$max_calls" "$mspec")
-    ca_wave_try "$r" "$wt" "$sd" "$stxt" "$sev" "$mcli" "$mmodel" "$meffort" "$rem" "$hdr" "$f" "$sha" "$area" "$how" || break
+    ca_wave_try "$r" "$wt" "$sd" "$stxt" "$sev" "$mcli" "$mmodel" "$meffort" "$rem" "$hdr" "$f" "$sha" "$area" "$how" "w${i}.split${sc}" || break
     if [ -n "$stopped" ]; then
       kept_u+=("$(ca_make_unjudged "$bpath" "$cur" "stopped" "$mspec")")
       for q in "${queue[@]}"; do kept_u+=("$(ca_make_unjudged "$bpath" "$q" "stopped" "$mspec")"); done
@@ -327,7 +328,7 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
         ca_subset_dossier "$bpath" "$pend_pids" "$dpath" || { state=failed; why="the fallback dossier for wave $i/$bcount could not be written"; break 2; }
         hdr=$'\n'"--- $CA_LABEL audit wave $i/$bcount (fallback $mspec) ---"
       fi
-      ca_wave_try "$r" "$wt" "$dpath" "$wtxt" "$wev" "$mcli" "$mmodel" "$meffort" "$rem" "$hdr" "$f" "$sha" "$area" "$how" || break 2
+      ca_wave_try "$r" "$wt" "$dpath" "$wtxt" "$wev" "$mcli" "$mmodel" "$meffort" "$rem" "$hdr" "$f" "$sha" "$area" "$how" "w${i}.$([ "$mi" -eq "$wave_start" ] && echo "m${mi}" || echo "fb${mi}")" || break 2
       if [ -n "$stopped" ]; then state=stopped; break 2; fi
       if [ "$try_cause" = timed_out ]; then state="timed out"; break 2; fi
       next_merged=$(ca_merge "$merged" "$try_wres" "$i") \

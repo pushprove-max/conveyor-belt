@@ -1,20 +1,74 @@
 # SPDX-License-Identifier: Apache-2.0
 # Per-invocation spend metering and bounded CLI runner for test actions (sourced by lib/testaction.sh).
 
-# Parse one tasess() invocation's event file with the CLI's own reader and record a line in testactions-spend.jsonl.
-taspend() { # <cli> <ev file> <model> <effort> <sec> <of>
-  local cli=$1 ev=$2 model=$3 effort=$4 sec=$5 of=$6 roll run='' u=''
+# Read one event file into compact step usage JSON using the CLI's own reader.
+# In live mode, OpenCode passes liveCost=true to opencoderead.jq so finished step costs stay visible while a step is open.
+tausage_read() { # <cli> <ev file> <model> <effort> <sec> [roll file] [mode: live|final]
+  local cli=$1 ev=$2 model=$3 effort=$4 sec=$5 roll=${6:-} mode=${7:-final} run='' u='' oc_live=false
   case $cli in
     claude) u=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$SESSIONREAD" "$ev" 2>/dev/null | tail -n 1) ;;
-    codex) roll=$(rollout "$ev"); [ -z "$roll" ] || run=$(cxtotal "$roll")
+    codex) [ -n "$roll" ] || roll=$(rollout "$ev"); [ -z "$roll" ] || run=$(cxtotal "$roll")
       u=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" --argjson approvals "$(cxchecks "$roll")" "$CODEXREAD" "$ev" 2>/dev/null | tail -n 1) ;;
-    opencode) u=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$OPENCODEREAD" "$ev" 2>/dev/null | tail -n 1) ;;
+    opencode) [ "$mode" != live ] || oc_live=true
+      u=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" --argjson liveCost "$oc_live" "$OPENCODEREAD" "$ev" 2>/dev/null | tail -n 1) ;;
     antigravity) u=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$AGYREAD" "$ev" 2>/dev/null | tail -n 1) ;;
     *) return 0 ;;
   esac
   [ -n "$u" ] || u=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s "$sec" '{model: $m, effort: $e, sec: $s, unread: "the session output holds no token usage"}')
-  u=$(jq -c --arg cli "$cli" '.cli = $cli' <<<"$u") || return 1
-  callspend testactions "$u" "$of"
+  jq -c --arg cli "$cli" '.cli = $cli' <<<"$u"
+}
+
+# Persist one compact attempt update (inflight or final) to $TESTACTS/<run_id>.usage.
+tausage_put() { # <run_id> <attempt_id> <state: inflight|final> <cli> <model> <effort> <sec> <of> <step json> [action] [project] [ev path] [ev size] [roll path] [roll size]
+  local rid=$1 aid=$2 st=$3 cli=$4 model=$5 effort=$6 sec=$7 of=$8 u=${9:-'{}'} act=${10:-} proj=${11:-${REPO:-}} evp=${12:-} evsz=${13:-} rollp=${14:-} rollsz=${15:-} cxacct=${CXACCT:-} body
+  [[ $rid =~ ^[0-9a-f]{12}$ ]] && [ -n "${TESTACTS:-}" ] && [ -n "$aid" ] || return 0
+  [ -n "$u" ] || u='{}'
+  evsz=${evsz%% *}; rollsz=${rollsz%% *}
+  [[ $evsz =~ ^[0-9]+$ ]] || evsz=null
+  [[ $rollsz =~ ^[0-9]+$ ]] || rollsz=null
+  body=$(jq -cn --arg aid "$aid" --arg st "$st" --arg cli "$cli" --arg m "$model" --arg e "$effort" \
+    --argjson s "$sec" --arg of "$of" --arg act "$act" --arg proj "$proj" \
+    --arg evp "$evp" --argjson evsz "$evsz" --arg rollp "$rollp" --argjson rollsz "$rollsz" --arg cxacct "$cxacct" --argjson u "$u" \
+    '{attemptId: $aid, state: $st,
+      cli: ($u.cli // $cli), model: (($u.model | strings | select(. != "")) // $m),
+      effort: ($u.effort // $e), of: ($u.of // $of),
+      sec: ($u.sec // $s), time: $u.time, usage: $u.usage, tokens: $u.tokens,
+      stats: $u.stats, unread: $u.unread, alsoUsed: $u.alsoUsed,
+      liveCostPartial: ($u.liveCostPartial == true),
+      ok: (if ($u.ok | type) == "boolean" then $u.ok else null end),
+      action: (if $act != "" then $act else null end),
+      project: (if $proj != "" then $proj else null end),
+      liveSource: (if $st == "inflight" and $evp != "" then
+        ({evPath: $evp, evSize: $evsz}
+          + (if $rollp != "" then {rollPath: $rollp, rollSize: $rollsz} else {} end)
+          + (if $cli == "codex" and $cxacct != "" then {cxAcct: $cxacct} else {} end))
+        else null end)} | del(.[] | nulls)') || return 1
+  PYTHONPATH="$CODE" python3 -S -m pylib.snapshot.auditcost update "$TESTACTS" "$rid" <<<"$body" \
+    || { echo "conveyor: cannot update audit usage snapshot $TESTACTS/$rid.usage" >&2; return 1; }
+}
+
+# Parse one tasess() invocation's event file with the CLI's own reader and record a line in testactions-spend.jsonl.
+taspend() { # <cli> <ev file> <model> <effort> <sec> <of> [<run id> <attempt id> <action>]
+  local cli=$1 ev=$2 model=$3 effort=$4 sec=$5 of=$6 rid=${7:-${TARUN_ID:-}} aid=${8:-${TAATTEMPT:-}} act=${9:-${TAACTION:-}} roll u='' snap_u='' lcost='' cs_rc=0 CALLSPEND_STEP='' CALLSPEND_USD=''
+  case $cli in
+    claude|codex|opencode|antigravity) ;;
+    *) return 0 ;;
+  esac
+  [ "$cli" != codex ] || roll=$(rollout "$ev")
+  u=$(tausage_read "$cli" "$ev" "$model" "$effort" "$sec" "${roll:-}" final) || return 1
+  callspend testactions "$u" "$of" || cs_rc=$?
+  if [[ $rid =~ ^[0-9a-f]{12}$ ]] && [ -n "${TESTACTS:-}" ] && [ -n "$aid" ]; then
+    snap_u=${CALLSPEND_STEP:-$u}
+    if [ -n "$snap_u" ]; then
+      snap_u=$(jq -c --argjson raw "$u" 'if ($raw.ok | type) == "boolean" then .ok = $raw.ok else . end' <<<"$snap_u" 2>/dev/null) || :
+    fi
+    if [ "$cli" = opencode ] && [ -n "$snap_u" ] && jq -e '(.usage | type) == "object" and (.usage.cost == null)' <<<"$snap_u" >/dev/null 2>&1; then
+      lcost=$(tausage_read opencode "$ev" "$model" "$effort" "$sec" "" live | jq -ce 'select(.liveCostPartial == true and (.usage.cost | type) == "number") | .usage.cost' 2>/dev/null) || lcost=''
+      [ -z "$lcost" ] || snap_u=$(jq -c --argjson c "$lcost" '.usage.cost = $c | .liveCostPartial = true' <<<"$snap_u" 2>/dev/null) || :
+    fi
+    tausage_put "$rid" "$aid" final "$cli" "$model" "$effort" "$sec" "$of" "$snap_u" "$act" "${REPO:-}" || :
+  fi
+  return "$cs_rc"
 }
 
 # Copy the self-heals list and declined findings into a read-only folder beside <worktree> (<worktree>.rv).
@@ -218,6 +272,9 @@ tashellsay() { # <cli> <records dir> [review bin]
 tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> [<also>]
   local cli=$1 model=$2 effort=$3 acct=$4 wt=$5 prompt=$6 txt=$7 ev=$8 err=$9 lim=${10} also=${11:-}
   local _how=${how:-} _of=${TAOF:-${how:-testaction}} _tools=${tools:-Read,Grep,Glob,Bash} _pm=${pm:-default} _sb=${sb:-read-only} _box=() _restrict=() _allow=() _adddir=() _rv=$wt.rv _prompt=$prompt _rbin='' REVIEW_BIN='' txq=() tp='' tx txp k px='' tryev t0 cx=${CXACCT:-}
+  local _rid=${TARUN_ID:-} _base_aid=${TAATTEMPT:-} _act=${TAACTION:-${how:-}} _try_n=0 _aid='' _track=0 _ramp=(0.2 0.5 1.0 2.0) _look=0 _timer='' _who='' _evsz='' _roll='' _rsz='' _cur_evsz='' _cur_rsz='' _live_u=''
+  [[ $_rid =~ ^[0-9a-f]{12}$ ]] && [ -n "${TESTACTS:-}" ] && _track=1
+  [ -n "$_base_aid" ] || _base_aid="${_of:-call}"
   [ "$cli" != codex ] || [ -z "$acct" ] || cx=$acct
   if [ "$_how" = debug ]; then
     _box=("${box[@]}")
@@ -255,7 +312,13 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
       fi
     fi
     tryev=$(mktemp "${ev}.try.XXXXXX") || { echo "conveyor: cannot create temp event file for $ev" >&2; rc=1; break; }
+    _try_n=$((_try_n + 1))
+    _aid="${_base_aid}.t${_try_n}"
+    _look=0 _evsz='' _roll='' _rsz=''
     t0=$SECONDS
+    if [ "$_track" = 1 ]; then
+      CXACCT=$cx tausage_put "$_rid" "$_aid" inflight "$cli" "$model" "$effort" 0 "$_of" '{}' "$_act" "${REPO:-}" "$tryev" 0 "" "" || :
+    fi
     if [ -n "$also" ]; then
       exec {tx}> >(tee -a "$tryev" | "${txq[@]}" | tee -a "$also" >> "$txt"); txp=$!
     else
@@ -285,7 +348,36 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
         antigravity) REVIEW_TIMEOUT=$lim agyro "$wt" "$model" "$effort" "${_adddir[@]}" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
         *) echo "unsupported CLI ${cli:-none} for test action" >&2; exit 1 ;;
       esac ) <<<"$_prompt" 1>&"$tx" 2>> "$err" & tp=$!
-    [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
+    if [ -n "$stopped" ]; then
+      :
+    elif [ "$_track" = 1 ]; then
+      while :; do
+        sleep "${_ramp[_look]:-2.0}" > /dev/null 8>&- & _timer=$!
+        _look=$((_look + 1))
+        _who=''
+        kill -0 "$tp" 2>/dev/null && wait -n -p _who "$tp" "$_timer" 2>/dev/null; rc=$?
+        kill "$_timer" 2>/dev/null; wait "$_timer" 2>/dev/null
+        if [ -n "$stopped" ] || [ "${_who:-}" = "$tp" ]; then
+          [ "${_who:-}" = "$tp" ] || { kill -0 "$tp" 2>/dev/null || { wait "$tp" 2>/dev/null; rc=$?; }; }
+          break
+        fi
+        kill -0 "$tp" 2>/dev/null || { wait "$tp" 2>/dev/null; rc=$?; break; }
+        [ -n "${_who:-}" ] || break
+        _cur_evsz=$(p_stat "$tryev" 2>/dev/null) || _cur_evsz=''
+        _cur_rsz=''
+        if [ "$cli" = codex ]; then
+          [ -n "$_roll" ] || _roll=$(CXACCT=$cx rollout "$tryev")
+          [ -z "$_roll" ] || _cur_rsz=$(p_stat "$_roll" 2>/dev/null) || _cur_rsz=''
+        fi
+        if [ "$_cur_evsz" != "$_evsz" ] || [ "$_cur_rsz" != "$_rsz" ]; then
+          _evsz=$_cur_evsz _rsz=$_cur_rsz
+          _live_u=$(CXACCT=$cx tausage_read "$cli" "$tryev" "$model" "$effort" "$((SECONDS - t0))" "$_roll" live) || _live_u=''
+          [ -z "$_live_u" ] || CXACCT=$cx tausage_put "$_rid" "$_aid" inflight "$cli" "$model" "$effort" "$((SECONDS - t0))" "$_of" "$_live_u" "$_act" "${REPO:-}" "$tryev" "$_cur_evsz" "$_roll" "$_cur_rsz" || :
+        fi
+      done
+    else
+      wait "$tp"; rc=$?
+    fi
     if [ -n "$stopped" ]; then
       # timeout runs in a process group of its own, with its CLI and all the CLI started. A TERM sent again (tastop())
       # no longer cuts the wait short: the record says stopped only once the session has ended.
@@ -299,7 +391,7 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
       echo "conveyor: cannot append events to $ev" >&2
     fi
     if [[ $cli == @(claude|codex|opencode|antigravity) ]]; then
-      CXACCT=$cx taspend "$cli" "$tryev" "$model" "$effort" "$((SECONDS - t0))" "$_of" || :
+      CXACCT=$cx taspend "$cli" "$tryev" "$model" "$effort" "$((SECONDS - t0))" "$_of" "$_rid" "$_aid" "$_act" || :
     fi
     if [ "$_how" != optimize ] && [ -z "$stopped" ] && [ -z "$px" ] && loginfallback "$rc" "$cli" "$tryev" "$err"; then
       rm -f "$tryev"

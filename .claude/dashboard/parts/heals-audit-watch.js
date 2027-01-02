@@ -172,6 +172,8 @@ window.DASH_APP.auditStart = (() => {
       if (holdsRun) {
         w.run = awaiting ? { ...run, awaitingResults: true } : null;
         w.lastSnapKey = '';
+        w.lastCostKey = '';
+        w.costKey = awaiting ? coverage.costKey(run) : '';
       }
       finishStop(w, run.id, run);
       if (redrawOnMatch && holdsRun) {
@@ -203,7 +205,7 @@ window.DASH_APP.auditStart = (() => {
     function ensureProject(repo) {
       let w = projects.get(repo);
       if (!w) {
-        w = { repo, id: undefined, run: null, lastSnapKey: '', changed: 0, signature: '',
+        w = { repo, id: undefined, run: null, lastSnapKey: '', lastCostKey: '', costKey: '', changed: 0, signature: '',
           error: '', reads: new Map(), stops: new Map(), refreshed: new Set(), wasHidden: false };
         projects.set(repo, w);
       }
@@ -235,9 +237,11 @@ window.DASH_APP.auditStart = (() => {
           w.changed = Date.now();
           w.error = '';
         }
+        w.costKey = coverage.costKey(held);
         return held;
       }
       const snapKey = snapshot ? coverage.progressKey(snapshot) : '';
+      const snapCostKey = snapshot ? coverage.costKey(snapshot) : '';
       const snapActive = Boolean(snapshot && coverage.active(snapshot) && validRunId(snapshot.id));
       const snapNotStale = !w.run || !coverage.active(w.run) ||
         (snapshot && (snapshot.id === w.run.id || isStrictlyNewer(w.run, snapshot)));
@@ -253,9 +257,11 @@ window.DASH_APP.auditStart = (() => {
         if (!keepTerminal) {
           w.run = snapActive && snapshot.id === id ? snapshot : null;
           w.lastSnapKey = w.run ? snapKey : '';
+          w.lastCostKey = w.run ? snapCostKey : '';
         }
         w.changed = pending?.accepted || 0;
         w.signature = '';
+        w.costKey = '';
         releasePrev(w, prevId);
       }
       const matching = w.id && snapshot?.id === w.id;
@@ -264,20 +270,28 @@ window.DASH_APP.auditStart = (() => {
       const newer = !pending && w.run && snapshot && snapshot.id !== w.run.id &&
         !(snapEnded && coverage.active(snapshot)) &&
         coverage.isNewer(w.run, snapshot);
+      const keepPrevCost = (next) => (w.run?.id === next.id && coverage.costStale(w.run, next)
+        ? { ...next, cost: w.run.cost } : next);
       if (terminalMatch && (!w.run || w.run.id !== snapshot.id || !coverage.stale(w.run, snapshot))) {
-        confirmEnded(w, snapshot, { refresh: false });
+        confirmEnded(w, keepPrevCost(snapshot), { refresh: false });
       } else if (newer) {
         const replacedId = w.id;
         w.id = snapActive ? snapshot.id : undefined;
         w.run = snapActive ? snapshot : null;
         w.lastSnapKey = snapActive ? snapKey : '';
+        w.lastCostKey = snapActive ? snapCostKey : '';
         w.error = '';
         if (replacedId !== w.id) releasePrev(w, replacedId);
-      } else if (matching && (!w.run || snapKey !== w.lastSnapKey) && !coverage.stale(w.run, snapshot)) {
-        w.run = snapshot;
-        w.lastSnapKey = snapKey;
+      } else if (matching && !coverage.stale(w.run, snapshot)) {
+        const nextSnap = keepPrevCost(snapshot);
+        const nextSnapCostKey = coverage.costKey(nextSnap);
+        if (!w.run || snapKey !== w.lastSnapKey || nextSnapCostKey !== w.lastCostKey) {
+          w.run = nextSnap;
+          w.lastSnapKey = snapKey;
+          w.lastCostKey = nextSnapCostKey;
+        }
       } else if (snapshot?.id && !coverage.active(snapshot) && w.stops.has(snapshot.id)) {
-        confirmEnded(w, snapshot, { refresh: false });
+        confirmEnded(w, keepPrevCost(snapshot), { refresh: false });
       }
       const run = w.run || (snapEnded && snapshot && coverage.active(snapshot) ? snapEnded : snapshot);
       if (run && (!pending || run.id === w.id)) {
@@ -287,6 +301,7 @@ window.DASH_APP.auditStart = (() => {
           w.changed = Date.now();
           w.error = '';
         }
+        w.costKey = coverage.costKey(run);
       }
       return run;
     }
@@ -321,21 +336,28 @@ window.DASH_APP.auditStart = (() => {
           const hadError = Boolean(w.error);
           w.error = '';
           if (!coverage.active(run)) {
-            confirmEnded(w, run, { awaiting: true, redrawOnMatch: true });
+            const finalRun = w.run?.id === run.id && coverage.costStale(w.run, run)
+              ? { ...run, cost: w.run.cost } : run;
+            confirmEnded(w, finalRun, { awaiting: true, redrawOnMatch: true });
             return;
           }
           const staleRun = coverage.stale(w.run, run);
           const stop = w.stops.get(runId);
           setStopNote(w, runId, '');
           const livePane = paneOf();
-          if (staleRun || coverage.progressKey(run) === w.signature) {
+          const nextRun = coverage.costStale(w.run, run) ? { ...run, cost: w.run.cost } : run;
+          const nextCostKey = coverage.costKey(nextRun);
+          const sameProgress = coverage.progressKey(nextRun) === w.signature;
+          const sameCost = nextCostKey === w.costKey;
+          if (staleRun || (sameProgress && sameCost)) {
             if (hadError) redraw();
             if (lastCtx && livePane && (hadError || stop?.lost)) paintAge(lastCtx, livePane, w, now);
             return;
           }
-          w.run = run;
+          w.run = nextRun;
+          w.costKey = nextCostKey;
           redraw();
-          if (lastCtx && livePane && stop?.lost) paintAge(lastCtx, paneOf(), w, now);
+          if (lastCtx && paneOf()) paintAge(lastCtx, paneOf(), w, now);
           return;
         }
         if (!coverage.active(run)) confirmEnded(w, run);
