@@ -690,9 +690,16 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         }
         old_cwd = os.getcwd()
         with tempfile.TemporaryDirectory() as rel_td:
-            (Path(rel_td) / '.browser-state').mkdir(mode=0o700)
+            rel_base = Path(os.path.realpath(rel_td))
+            (rel_base / '.browser-state').mkdir(mode=0o700)
             rel_env = {**tmux_env, 'CB_BROWSER_STATE_DIR': '.browser-state'}
-            os.chdir(rel_td)
+            shared_child = rel_base / 'shared' / 'child'
+            shared_rt = rel_base / 'shared' / 'browser-state'
+            shared_child.mkdir(parents=True, mode=0o700)
+            shared_rt.mkdir(parents=True, mode=0o700)
+            (rel_base / 'link').symlink_to(shared_child)
+            link_env = {**tmux_env, 'CB_BROWSER_STATE_DIR': 'link/../browser-state'}
+            os.chdir(rel_base)
             try:
                 rel_pf = auto_watch_mod._save_pending_snapshot(rel_snap, f1_payload, rel_env)
                 tc.assertIsNotNone(rel_pf)
@@ -701,6 +708,19 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
                 auto_watch_mod._update_pending_file(str(rel_pf), [first_key], rel_env)
                 tc.assertEqual(set(json.loads(rel_pf.read_text(encoding='utf-8'))['paths']), {other_key})
                 tc.assertEqual(stat.S_IMODE(rel_pf.stat().st_mode), 0o600)
+                # E1: symlink/.. in CB_BROWSER_STATE_DIR must write and update under shared/browser-state,
+                # not the lexically collapsed cwd/browser-state path.
+                link_pf = auto_watch_mod._save_pending_snapshot(rel_snap, f1_payload, link_env)
+                tc.assertIsNotNone(link_pf)
+                tc.assertEqual(list(shared_rt.rglob('*.json')), [link_pf.resolve()])
+                tc.assertFalse((rel_base / 'browser-state').exists())
+                tc.assertEqual(stat.S_IMODE(link_pf.stat().st_mode), 0o600)
+                auto_watch_mod._update_pending_file(str(link_pf), [first_key], link_env)
+                shared_files = list(shared_rt.rglob('*.json'))
+                tc.assertEqual(shared_files, [link_pf.resolve()])
+                tc.assertEqual(set(json.loads(shared_files[0].read_text(encoding='utf-8'))['paths']), {other_key})
+                tc.assertFalse((rel_base / 'browser-state').exists())
+                tc.assertEqual(stat.S_IMODE(shared_files[0].stat().st_mode), 0o600)
             finally:
                 os.chdir(old_cwd)
 

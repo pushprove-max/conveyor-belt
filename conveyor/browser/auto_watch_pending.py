@@ -87,6 +87,11 @@ def snapshot_fields(snapshot: dict[str, Any]) -> tuple[str, list[Path], dict[str
     return base_url, reports_dirs, pending
 
 
+def _writer_path(aw_dir: Path, target: Path) -> str:
+    """Resolve aw_dir's ancestors so symlink/.. matches the OS path while preserving leaf symlink checks."""
+    return str(Path(os.path.realpath(aw_dir)) / target.relative_to(aw_dir))
+
+
 def save_pending_snapshot(
     info: tuple[Path, Path] | None,
     snapshot: dict[str, Any],
@@ -110,7 +115,7 @@ def save_pending_snapshot(
             os.chmod(aw_dir / 'pending', 0o700)
             os.chmod(pending_dir, 0o700)
             dest = pending_dir / f'{time.time_ns()}-{os.getpid()}-{os.urandom(4).hex()}.json'
-            _login_common.write_private_json(os.path.abspath(dest), record, prefix='.cb-pend-', label='pending snapshot')
+            _login_common.write_private_json(_writer_path(aw_dir, dest), record, prefix='.cb-pend-', label='pending snapshot')
             return dest
     except (OSError, _login_common.LoginError) as exc:
         log_error(f'could not save pending snapshot: {exc}', env)
@@ -148,6 +153,6 @@ def update_pending_file(
                 p.unlink(missing_ok=True)
                 cleanup_pending_dirs(aw_dir, pending_dir)
             else:
-                _login_common.write_private_json(os.path.abspath(p), data, prefix='.cb-pend-', label='pending snapshot')
+                _login_common.write_private_json(_writer_path(aw_dir, p), data, prefix='.cb-pend-', label='pending snapshot')
     except (OSError, _login_common.LoginError) as exc:
         log_error(f'could not update pending snapshot: {exc}', env)
