@@ -643,6 +643,7 @@ start() {
   echo "# Use the CLI's subagents and step list when available. Subagents have the same limits as this research lane."
   echo "# Reports: write each to $REPORT_DIR/<today, YYYY-MM-DD>/<name>.md in this worktree (untracked), then add one line for it to $REPORT_DIR/INDEX.md: \"<date> <path> <what it found, in one line>\"."
   echo "# Make each mockup as one local HTML file in the project's reports folder. Embed all styles, scripts and pictures. The Board loads nothing from other addresses. Give the owner the file's full path as a Markdown link. Do not use the Artifact tool, an artifact skill or the claude-artifacts server, even if they tell you to. This rule does not apply when the owner asks for a claude.ai page by name."
+  echo "# For mockup work, read the UX design guide at ${HERE%/lanes}/rules/ux-design.md."
   [ ! -f "$top/$OLD_REPORTS/INDEX.md" ] || echo "# Read earlier reports in $OLD_REPORTS/INDEX.md. Leave that index unchanged."
   # The command's path quoted for the shell, as the session runs the line it is given (a path with a space in it).
   f=$(printf %q "$HERE/research-file")

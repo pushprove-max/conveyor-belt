@@ -545,3 +545,30 @@ ext=3:has_place
 retry=has_reason' ] \
     || fail "plandraftsave quote repair / retry did not match expected output (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Issue 4953. Bug it catches: planprompt() dropped the mockup handoff sentence on draft turns with a saved mockup,
+# or printed it when no mockup was included (absent or over PLANMOCKUPBYTES), or leaked ux-design.md into drafts.
+t_plandrafthandoff() {
+  local line='Carry the approved layout, responsive behavior, interaction states and recovery paths into the relevant issues without redesigning the mockup.'
+  pd_setup
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && . "$HERE/commands/plan-file.sh" || exit 1
+    planrun() { :; }; planseat() { :; }
+    kd=$T/$CASE p=0000000000b2
+    mkdir -p "$PLANS/$p/artifacts/decision" "$PLANS/$p/artifacts/mockup" && : > "$PLANS/$p/messages.jsonl" && : > "$PLANS/$p/events.jsonl" || exit 1
+    jq -cn "{id: \"D-01\", title: \"Store\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"A\"}" > "$PLANS/$p/artifacts/decision/d1" || exit 1
+    jq -cn --arg p "$p" "{id: \$p, planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 0, created: \"2026-01-01T00:00:00Z\"}" > "$PLANS/$p/plan.json" || exit 1
+    printf "<html><body>small</body></html>\n" > "$PLANS/$p/artifacts/mockup/v1" || exit 1
+    plancmd draft "$p" > /dev/null || exit 2
+    pfile="$PLANS/$p/runs/1.$(jq -r .runId "$PLANS/$p/plan.json").prompt"
+    grep . "$HERE/rules/ux-design.md" > "$T/$CASE/ux-lines" || exit 1
+    grep -qF "'"$line"'" "$pfile" && ! grep -qFf "$T/$CASE/ux-lines" "$pfile" && echo "with=ok" || echo "with=bad"
+    rm -f "$PLANS/$p/artifacts/mockup/v1"
+    none=$(planprompt "$p" draft "" "$kd/wt") || exit 1
+    ! grep -qF "'"$line"'" <<<"$none" && echo "none=ok" || echo "none=bad"
+    printf "%300001s\n" x > "$PLANS/$p/artifacts/mockup/v1" || exit 1
+    big=$(planprompt "$p" draft "" "$kd/wt") || exit 1
+    grep -qF "too large to give." <<<"$big" && ! grep -qF "'"$line"'" <<<"$big" && echo "big=ok" || echo "big=bad"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'with=ok\nnone=ok\nbig=ok' ] \
+    || fail "draft mockup handoff mismatch (exit $RC): $(cat "$T/$CASE/run.out")"
+}

@@ -42,19 +42,25 @@ pl_delta() {
 
 # A saved page alone cannot show a torn snapshot or partial text counted a second time.
 pl_preview() {
-  local id d base fd seq doc first=$'<html><style>\n  :root { --bg: #000; }\n  p{color:red}\n</style><body><p>'
+  local id d base fd seq guide ptext doc first=$'<html><style>\n  :root { --bg: #000; }\n  p{color:red}\n</style><body><p>'
   doc="${first}one</p><p>two</p></body></html>"
+  guide=$(<"$SRC/rules/ux-design.md")
   pl_setup
+  grep . "$SRC/rules/ux-design.md" > "$T/$CASE/ux-lines" || fail "ux-lines"
   id=$(loop plan start --cli "$1" --model "$2" --effort high "$STUB/pl-msg") || fail "start $1"
   pl_wait "$id" 'done'
   d=$ST/plans/$id
   base=$d/runs/3.preview
   ! grep -q -- --include-partial-messages "$STUB/pl-args" || fail "partials on a plain turn"
+  if [ "$1" = antigravity ]; then ptext=$(jq -er '.message.content' "$STUB/pl-prompt") || fail "bad agy chat prompt"; else ptext=$(<"$STUB/pl-prompt"); fi
+  ! grep -qFf "$T/$CASE/ux-lines" <<<"$ptext" && [[ $ptext != *'without redesigning the mockup.'* ]] || fail "plain chat leaked UX guide"
   touch "$STUB/pl-read"
   printf '<!-- From: a.txt -->\n%s' "$doc" > "$STUB/pl-answer"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "baseline"
   pl_wait "$id" 'done'
   grep -qF 'one <style> block first' "$STUB/pl-prompt" || fail "missing page order"
+  if [ "$1" = antigravity ]; then ptext=$(jq -er '.message.content' "$STUB/pl-prompt") || fail "bad agy mockup prompt"; else ptext=$(<"$STUB/pl-prompt"); fi
+  [[ $ptext == *"$guide"* ]] && [[ $ptext != *'without redesigning the mockup.'* ]] || fail "mockup prompt UX guide mismatch"
   if [ "$1" = claude ]; then grep -q -- --include-partial-messages "$STUB/pl-args" || fail "no partials"; fi
   mkfifo "$STUB/pl-stream"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "stream"
@@ -569,4 +575,14 @@ t_planliveactivity() {
   rm -f "$d/2.out"
   exec {fd}>&-
   pl_wait "$id" 'done'
+}
+# Issue 4953. Bug it catches: planprompt() dropped ux-design.md or failed silently when missing on mockup turns.
+t_planmockupmissing() {
+  pl_bare
+  pl_stubs
+  : > "$STUB/pl-args"
+  : > "$ST/plans/$PFID/messages.jsonl"
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && mkdir -p "$T/$CASE/nocode" && CODE=$T/$CASE/nocode plancmd mockup "'"$PFID"'" "$STUB/pl-msg"'
+  [ "$RC" = 1 ] && grep -qF 'ux-design.md' "$T/$CASE/run.out" && [ ! -s "$STUB/pl-args" ] \
+    || fail "missing UX design guide did not fail loudly before launch (exit $RC): $(cat "$T/$CASE/run.out")"
 }

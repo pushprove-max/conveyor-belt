@@ -1505,7 +1505,8 @@ Plans:
   newest mockup of the plan". When your last message starts with `Update mockup <name> ` and the plan has that
   mockup, the turn gets that one in its place, under "The
   mockup of the plan that the owner's last message names". Each is the whole page when it is 300,000 bytes or less,
-  else a line that says it is too large to give.
+  else a line that says it is too large to give. Each mockup turn also includes the UX design guide
+  (`conveyor/rules/ux-design.md`); plain chat turns leave it out.
 - `plan read-draft <id>` reads the saved revision, plan Markdown, issues and mockup name. In **Issues**, open
   **Issue body (as filed)** to read each issue. When the saved draft source differs from the filed body beyond
   whitespace and the `Plan:` footer, **Draft source Markdown (differs from filed body)** shows the source. The filing
@@ -1533,7 +1534,9 @@ Plans:
   If the plan has a spec and no saved decision, you can draft from the spec alone.
   If you reopen a finding and accept it again, the next draft gets it again.
   If the plan and its batch are both saved, the planner gets both. To revise them, put your changes in a
-  message file or use `-` to read them from standard input. To change seats, give all three seat options.
+  message file or use `-` to read them from standard input. When a draft turn includes a saved mockup, it adds a
+  handoff instruction to carry the approved layout, responsive behavior, interaction states and recovery paths into
+  the relevant issues without redesigning the mockup. To change seats, give all three seat options.
   For `POST /api/plans/<id>/draft`, send `repo` and `rev`. You can include a `message` with your changes
   and a `seat` with `cli`, `model` and `effort`. Either field can be left out.
   The planner returns one fenced block for `plan` and one for `issues` (three or more backticks or tildes,
