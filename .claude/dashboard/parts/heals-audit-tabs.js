@@ -306,6 +306,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     } else {
       let localChanged = false;
       const revChanged = state.revKey !== revKey;
+      const swapped = new Map();
       for (const st of state.streams) {
         const p = byRepo.get(st.repo);
         if (!p) continue;
@@ -318,6 +319,10 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
               break;
             }
             st.rows = next; st.total = next.length; localChanged = true;
+          } else {
+            // Order matched, but finding fields (such as an expired profile measurement) can still change.
+            st.rows.forEach((row, i) => swapped.set(row, next[i]));
+            st.rows = next;
           }
         }
       }
@@ -344,6 +349,8 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
             state.loading = false;
           } else state.loading = true;
         } else state.loading = true;
+      } else if (!state.error && swapped.size && state.merged.length) {
+        state.merged = state.merged.map(row => swapped.get(row) || row);
       }
     }
     for (const st of state.streams) {

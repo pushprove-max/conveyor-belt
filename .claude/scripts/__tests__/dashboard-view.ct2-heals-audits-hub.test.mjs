@@ -994,19 +994,21 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
     pairId: `quadratic-lookup:${String(i + 1).padStart(16, '0')}`, condition: 'Repeated work', writtenAt: newAt,
     version: 'v1', profileState: 'none', summary: `RW ${i + 1}`,
   }));
-  const wAllExp = live({ query: '?tab=selfheals&view=audits&audit=perf' }, {
-    ...makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [hot], priorities: perfPrios, dismissed: [], filed: [] } }),
-  });
-  const origExpFetch = wAllExp.fetch;
-  wAllExp.fetch = async (url, opts) => {
-    if (!url.startsWith('api/audit-findings?')) return origExpFetch(url, opts);
-    const q = new URL(url, wAllExp.location.href).searchParams;
-    const page = Number(q.get('page'));
-    return { ok: true, json: async () => ({ page, revision: 'beta-perf-rev', total: 51,
-      totals: { open: 51, filed: 0, dismissed: 0 },
-      rows: repeated51.slice((page - 1) * 50, page * 50),
-      resourceCounts: {}, signalCounts: { hot: 0, disputed: 0 } }) };
+  const makeBetaPaged = (alphaFinding) => {
+    const w = live({ query: '?tab=selfheals&view=audits&audit=perf' },
+      makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [alphaFinding], priorities: perfPrios, dismissed: [], filed: [] } }));
+    const orig = w.fetch;
+    w.fetch = async (url, opts) => {
+      if (!url.startsWith('api/audit-findings?')) return orig(url, opts);
+      const page = Number(new URL(url, w.location.href).searchParams.get('page'));
+      return { ok: true, json: async () => ({ page, revision: 'beta-perf-rev', total: 51,
+        totals: { open: 51, filed: 0, dismissed: 0 },
+        rows: repeated51.slice((page - 1) * 50, page * 50),
+        resourceCounts: {}, signalCounts: { hot: 0, disputed: 0 } }) };
+    };
+    return w;
   };
+  const wAllExp = makeBetaPaged(hot);
   const makeAllExp = (alphaFinding) => {
     const s = makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [], dismissed: [], filed: [] } });
     s.panels.declined.data.heals = [
@@ -1030,19 +1032,7 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
   await settle();
   assert.deepEqual(expIds(), [repeated51[50].pairId, staleHot.pairId]);
   // Reverse: while viewing page 2 with hot fresh, expiring alpha's single finding must ask to reload page 1.
-  const wAllExpP2 = live({ query: '?tab=selfheals&view=audits&audit=perf' }, {
-    ...makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [hot], priorities: perfPrios, dismissed: [], filed: [] } }),
-  });
-  const origExpP2Fetch = wAllExpP2.fetch;
-  wAllExpP2.fetch = async (url, opts) => {
-    if (!url.startsWith('api/audit-findings?')) return origExpP2Fetch(url, opts);
-    const q = new URL(url, wAllExpP2.location.href).searchParams;
-    const page = Number(q.get('page'));
-    return { ok: true, json: async () => ({ page, revision: 'beta-perf-rev', total: 51,
-      totals: { open: 51, filed: 0, dismissed: 0 },
-      rows: repeated51.slice((page - 1) * 50, page * 50),
-      resourceCounts: {}, signalCounts: { hot: 0, disputed: 0 } }) };
-  };
+  const wAllExpP2 = makeBetaPaged(hot);
   snap(wAllExpP2, makeAllExp(hot));
   await settle();
   $(wAllExpP2, '.sh-pane-perf .sh-audit-pages button:last-child').click();
@@ -1053,6 +1043,24 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
   await settle();
   assert.match($(wAllExpP2, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
   assert.equal($(wAllExpP2, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+
+  // Follow-up: when a local project's non-hot Performance finding expires alongside a server-paged project, its ID,
+  // rank, and recency stay the same. All Projects must refresh the row instead of keeping the expired measurement.
+  const ctxFresh = { ...hot, condition: 'Repeated work', summary: 'Context',
+    measured: { state: 'context', text: '12 ms CPU', freshUntil: '2099-01-01T00:00:00Z' } };
+  const ctxStale = { ...ctxFresh, profileState: 'stale', measured: { state: 'stale' } };
+  const wAllCtxP2 = makeBetaPaged(ctxFresh);
+  snap(wAllCtxP2, makeAllExp(ctxFresh));
+  await settle();
+  $(wAllCtxP2, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  const ctxCard = () => $(wAllCtxP2, `.sh-pane-perf [data-pair="${ctxFresh.pairId}"]`);
+  assert.match(ctxCard().textContent, /12 ms CPU/);
+  snap(wAllCtxP2, makeAllExp(ctxStale));
+  await settle();
+  assert.doesNotMatch(ctxCard().textContent, /12 ms CPU/);
+  assert.match(ctxCard().textContent, /Profile is out of date/);
+  assert.doesNotMatch($(wAllCtxP2, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
 
   // E11: in All Projects, when the last server-paged project falls below the snapshot cap while advancing to page 2
   // (or grows back over the cap while on page 2), the Board must ask to reload page 1 instead of skipping rows.
