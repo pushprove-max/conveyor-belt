@@ -850,7 +850,8 @@ test('Concurrency reconciles 502/504 Stop, submittedPairs, All projects, older a
       w.sources.at(-1).emit('snapshot', lateSnap201);
       await settle();
       assert.ok(pageCalls.some((c) => c.repo === 'sample' && c.page === 1), 'All projects fetches page 1 from saved findingsRev');
-      assert.match(get('[data-repo="sample"]').textContent, /1–50 of 201/);
+      assert.match(get('[data-repo="sample"]').textContent, /201 open/);
+      assert.match(get('.sh-pane-concurrency .sh-audit-pages').textContent, /1–50 of 201/);
       pageCalls.length = 0;
       w.CT_OVERLAYS.setProject('sample');
       await settle();

@@ -38,6 +38,7 @@ test('Contract Drift loads from shared registry, shows Producer/Consumer quotes,
     if (reply) {
       w.reply = { ok: true, status: 200, text: async () => reply };
       button.click();
+      await settle();
       assert.equal(w.posts.length, 0, name + ' must arm before posting');
     }
     button.click();
