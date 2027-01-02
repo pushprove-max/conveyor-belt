@@ -256,7 +256,7 @@ def procedures(args):
         return 2, str(exc)
 
 
-def _ask(repo, proposal, argv, body, card=""):
+def _ask(repo, proposal, argv, body, card="", *, on_plan=None, plan_body=None, plan_sha=""):
     if argv[0] in ("release-run", "land-branch"):
         return common.ask(repo, proposal["main"], *argv, limit=None, merge=True, host=proposal["host"])
     env = {"ASK_IN": "", "CONVEYOR_REVIEWRETRY": card}
@@ -271,7 +271,9 @@ def _ask(repo, proposal, argv, body, card=""):
             f.flush()
             env["ASK_IN"] = f.name
         rc, output = common_filing.ask(repo, proposal["main"], *argv, limit=45, capture=True, merge=True,
-                                       envs=env, host=proposal["host"])
+                                       envs=env, host=proposal["host"],
+                                       copy_plan=argv[0] == "planissues", on_plan=on_plan,
+                                       plan_bytes=plan_body, plan_sha=plan_sha)
         return rc, out.getvalue() + output
 
 
@@ -366,7 +368,7 @@ def dispatch(history, act):
         raise step.Pause("Choose one project in this Foreman group.")
     proposal: dict = {"act": dict(act, rulingId=None), "main": main, "host": common.host_ssh(strict=True)}
     proc.check_push(history, act)
-    argv, body = _prepare(history, proposal, verb, args, rid)
+    argv, body, plan_body = _prepare(history, proposal, verb, args, rid)
 
     def check(command):
         guard(main, proposal["host"], command)
@@ -386,7 +388,7 @@ def dispatch(history, act):
     check([launcher, *argv] if verb in ("procedures", "plan-drop") else [launcher, "ask", repo, *argv])
     if verb == "pack-commit":
         _recheck_pack(proposal, check)
-    return _execute(history, act, proposal, argv, body, key, history._put("request", data))
+    return _execute(history, act, proposal, argv, body, key, history._put("request", data), plan_body=plan_body)
 
 
 def _recheck_pack(proposal, check):
@@ -397,23 +399,27 @@ def _recheck_pack(proposal, check):
 
 def _prepare(history, proposal, verb, args, rid):
     if verb == "file":
-        return terminal_filing.prepare(proposal, args[0]), None
+        return terminal_filing.prepare(proposal, args[0]), None, None
     argv = arguments(verb, args)
-    body = filing_plan.terminal(history, proposal, argv, rid) if verb in (*FILINGS, "plan-drop") else None
-    return argv, body
+    plan_out = []
+    body = filing_plan.terminal(history, proposal, argv, rid, plan_out=plan_out) if verb in (*FILINGS, "plan-drop") else None
+    return argv, body, (plan_out[0] if plan_out else None)
 
 
-def _execute(history, act, proposal, argv, body, key, call):
+def _execute(history, act, proposal, argv, body, key, call, *, plan_body=None):
     repo, verb, args, rid = (act[k] for k in ("project", "verb", "args", "rulingId"))
+    filed = []
+    plan_sha = proposal.get("files", "")[:12] if verb == "planissues" and isinstance(proposal.get("files"), str) else ""
     if verb == "procedures":
         rc, output = procedures(args)
     elif verb == "plan-drop":
         rc, output = 0, f"Dropped {args[0]}"
     else:
-        rc, output = _ask(repo, proposal, argv, body)
+        rc, output = _ask(repo, proposal, argv, body, on_plan=filed.append,
+                          plan_body=plan_body, plan_sha=plan_sha)
     if verb == "planissues":
         refs = [line for line in output.splitlines() if REF.fullmatch(line) and common_filing.LINK.fullmatch(line)]
-        if not rc and rid and not filing_plan.filed(argv[1], proposal["files"], output):
+        if not rc and rid and not filing_plan.filed(filed[-1] if filed else argv[1], proposal["files"], output):
             rc, output = 1, output + "\nCheck the filed plan path and checksum on the host."
         return _result(history, call, key, rc, output, refs)
     return _result(history, call, key, rc, output)

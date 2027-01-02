@@ -548,7 +548,9 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
                      list_fmt=None, panes_fmt=None,
                      marker=None, apply_dead_fn=None, previous_fn=None, read_lists_fn=None,
                      reuse_panes_fn=None, state_fn=None, stamp_fn=None,
-                     kill_pg_fn=None, on_cleanup=None, on_clock=None, time_fn=None, monotonic_fn=None):
+                     kill_pg_fn=None, on_cleanup=None, on_clock=None, on_trailer=None,
+                     on_bg=None, on_bg_error=None, bg_timeout=2.0, reuse_previous=False,
+                     time_fn=None, monotonic_fn=None):
     """Run a batched list-sessions/list-panes query and optional quiet-pane capture via source-file -.
 
     Returns (sessions, observations). Calls on_error(CompletedProcess) when output ends before the end marker.
@@ -579,6 +581,11 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
         try:
             data, complete = read_lists(proc, (marker + 'end\n').encode(), deadline)
             if not complete:
+                try:
+                    if proc.stdin is not None:
+                        proc.stdin.close()
+                except OSError:
+                    pass
                 proc.wait(timeout=max(0, deadline - mono()))
                 err.seek(0)
                 run = subprocess.CompletedProcess(args, proc.returncode, data, err.read().decode(errors='replace'))
@@ -589,8 +596,12 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
             dead = dead[:dead.rstrip('\n').rfind('\n') + 1]  # Drop the clock's line.
             panes = {}
             sessions = parse(rows, panes)
-            apply_dead(sessions, dead, prefix)
             previous = previous_fn(panes) if previous_fn is not None else {}
+            if reuse_previous and not capture:
+                reuse_panes(panes, previous)
+                apply_dead(sessions, dead, prefix, active_overrides={key[0]: obs for key, obs in previous.items()})
+            else:
+                apply_dead(sessions, dead, prefix)
             now = now_fn()
             targets = _term_capture_targets(panes, now) if capture else []
             commands = ''.join(f'capture-pane -p -J -t ={key[0]}:\ndisplay-message -p {marker}\n' for key in targets)
@@ -598,28 +609,86 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
                 # One slow trip does not show which way was slow. A second one, on the open connection, does.
                 commands = f"display-message -p '%s'\ndisplay-message -p {marker}\n{commands}"
             # One batch deadline bounds every capture, even if the first pane stalls.
+            tmux_in = commands.encode()
+            bg_step = on_bg(sessions) if on_bg is not None else None
+            expect_bg = False
+            active_deadline = max(deadline, mono() + bg_timeout) if bg_step is not None else deadline
             try:
-                remaining = max(0.0, deadline - mono())
+                remaining = max(0.0, active_deadline - mono())
                 sent = now_fn()
-                out, _ = proc.communicate(commands.encode(), timeout=remaining if prefix else min(1.0, remaining))
-                if on_clock is not None:
-                    clock, _, out = out.partition(separator.encode())
-                    ahead = _term_clock_closer(
-                        ahead, _term_clock_ahead(clock.decode(errors='replace').strip(), sent, now_fn()))
+                if on_bg is None:
+                    out, _ = proc.communicate(tmux_in, timeout=remaining if prefix else min(1.0, remaining))
+                    if on_clock is not None:
+                        clock, _, out = out.partition(separator.encode())
+                        ahead = _term_clock_closer(
+                            ahead, _term_clock_ahead(clock.decode(errors='replace').strip(), sent, now_fn()))
+                else:
+                    frame1 = f'{len(tmux_in)}\n'.encode('ascii') + tmux_in
+                    if bg_step is None or bg_step[0] == 'run':
+                        if bg_step is None:
+                            send = frame1 + b'end 0\n'
+                        else:
+                            payload = bg_step[1]
+                            expect_bg = True
+                            send = frame1 + f'run {len(payload)}\n'.encode('ascii') + payload
+                        out, _ = proc.communicate(send, timeout=remaining if prefix else min(1.0, remaining))
+                        if on_clock is not None:
+                            clock, _, out = out.partition(separator.encode())
+                            ahead = _term_clock_closer(
+                                ahead, _term_clock_ahead(clock.decode(errors='replace').strip(), sent, now_fn()))
+                    else:
+                        chk_bytes, on_chk = bg_step[1], bg_step[2]
+                        proc.stdin.write(frame1 + f'chk {len(chk_bytes)}\n'.encode('ascii') + chk_bytes)
+                        proc.stdin.flush()
+                        chk_out, chk_ok = read_lists(proc, (marker + 'chkend\n').encode(), active_deadline)
+                        if not chk_ok:
+                            if on_bg_error is not None:
+                                on_bg_error('remote background check exited early')
+                            return sessions, previous
+                        screens_raw, sep, chk_json = chk_out.partition(marker + 'chk\n')
+                        if not sep:
+                            if on_bg_error is not None:
+                                on_bg_error('invalid remote background check output')
+                            return sessions, previous
+                        if on_clock is not None:
+                            clock, _, screens_raw = screens_raw.partition(separator)
+                            ahead = _term_clock_closer(
+                                ahead, _term_clock_ahead(clock.strip(), sent, now_fn()))
+                        next_payload = on_chk(chk_json)
+                        if next_payload is None:
+                            proc.communicate(b'end 0\n', timeout=max(0.0, active_deadline - mono()))
+                            out = screens_raw.encode()
+                        else:
+                            expect_bg = True
+                            run_out, _ = proc.communicate(
+                                f'run {len(next_payload)}\n'.encode('ascii') + next_payload,
+                                timeout=max(0.0, active_deadline - mono()))
+                            out = screens_raw.encode() + run_out
             except subprocess.TimeoutExpired:
                 timed_out = True
+                if on_bg_error is not None:
+                    on_bg_error('remote background tasks timed out')
                 return sessions, previous
-            except OSError:
+            except OSError as exc:
+                if on_bg_error is not None:
+                    on_bg_error(f'could not read remote background tasks: {exc}')
                 return sessions, previous
             finally:
                 if on_clock is not None:
                     on_clock(ahead)
-            if proc.returncode or mono() >= deadline:
+            if proc.returncode or mono() >= active_deadline:
+                if expect_bg and on_bg_error is not None:
+                    on_bg_error('remote background tasks did not finish')
                 return sessions, previous
         except subprocess.TimeoutExpired:
             timed_out = True
             raise
         finally:
+            if proc.stdin is not None:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
             if proc.poll() is None:
                 kill_pg(proc, signal.SIGKILL)
                 try:
@@ -629,8 +698,14 @@ def term_batch_state(deadline, argv, parse, on_error, *, prefix='', capture=True
             if on_cleanup is not None:
                 on_cleanup(args, timed_out, proc.returncode)
 
-    screens = out.decode(errors='replace').split(separator)
+    raw_out = out.decode(errors='replace')
+    if on_trailer is not None and (on_bg is None or expect_bg):
+        raw_out, sep, trailer = raw_out.partition(marker + 'bg\n')
+        on_trailer(trailer if sep else None)
+    screens = raw_out.split(separator)
     if len(screens) != len(targets) + 1 or screens[-1]:
+        return sessions, previous
+    if reuse_previous and not capture:
         return sessions, previous
     observations = {}
     captured = dict(zip(targets, screens))

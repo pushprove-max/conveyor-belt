@@ -201,6 +201,38 @@ test('pinsBack: the Undo of a move that pinned 51 issues unpins all 51, 50 a req
   assert.deepEqual(sent, [['unpin', ['--was', JSON.stringify(moved), ...moved.slice(0, 50)]], ['unpin', ['--was', '["51"]', '51']]]);
 });
 
+// Bug it catches: when a dragged or moved pin was already pinned, pinsBack used a newer ctl().order as --was (either
+// ignoring expected or when expected was omitted), letting the host overwrite another tab's save.
+test('pinsBack: order Undo sends expected as --was and refuses when expected is missing', async () => {
+  const ctx = { window: { DASH_APP: { part: (name, fn) => { ctx[name] = fn; }, control: { answered: () => {} } }, DASH_FOLLOWUPS: { place: () => 0 } } };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-pins.js', import.meta.url), 'utf8'), ctx);
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/board-rows.js', import.meta.url), 'utf8'), ctx);
+  const sent = [], said = [];
+  const { pinsBack } = ctx['board-rows']({ S: { d: { repo: 'r' } }, issues, ctl: () => ({ order: [4879, 19] }), say: (m) => said.push(m),
+    send: (action, ns) => { sent.push([action, [...ns]]); return Promise.resolve(true); } });
+  await pinsBack(['4879'], ['19', '4879'], 'r', ['19', '4879']);
+  assert.deepEqual(sent, [['order', ['--was', '["19","4879"]', '4879']]]);
+  sent.length = 0;
+  const ok = await pinsBack(['4879'], ['19', '4879'], 'r');
+  assert.equal(ok, false);
+  assert.deepEqual(sent, []);
+  assert.match(said[0], /no expected pin order/);
+});
+
+// Bug it catches: releaseLineAt picked the last non-JSON line, so `Waits for the release tests of <version>` printed
+// after `control now` hid the saved line's --at timestamp and broke Start now Undo while release tests ran.
+test('releaseLineAt: reads --at from the action saved line past trailing notices and leading warnings', () => {
+  const ctx = { window: { DASH_APP: { control: { answered: () => {} } }, DASH_FOLLOWUPS: { place: () => 0 } } };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-pins.js', import.meta.url), 'utf8'), ctx);
+  const { releaseLineAt } = ctx.window.DASH_APP.control;
+  const at = '2027-01-02T10:00:00Z';
+  assert.equal(releaseLineAt('now', `conveyor: control now --at ${at} 4879: saved\nWaits for the release tests of 1.2.3\n{"mode":"run"}`, '4879'), at);
+  assert.equal(releaseLineAt('now', `conveyor: #4879: warning\nconveyor: control now --at ${at} 4879: saved\nWaits for the release tests of 1.2.3`, '4879'), at);
+  assert.equal(releaseLineAt('now', 'conveyor: control now 4879: saved\nWaits for the release tests of 1.2.3\n{"mode":"run","released":{"4879":"2027-01-02T10:00:00Z"}}', '4879'), null);
+  assert.equal(releaseLineAt('now', `conveyor: control now --at ${at} 4879: saved\nconveyor: control now 4879: saved`, '4879'), null);
+  assert.equal(releaseLineAt('release', `conveyor: control release --at ${at} 4879: saved\n{"mode":"run"}`, '4880'), null);
+});
+
 // Bug it catches: pickState took the guard and the daily limit from a control answer (a Rules save of the guard, or a
 // Hold after `control rules dayusd=20`) while the state, today's spend and the guard's reading were still the older
 // snapshot's, so the bar said "$9.20 reached 90% of $20.00", or "paused at 90%" at a reading of 62%. The state the

@@ -342,7 +342,10 @@ def filter_handled(candidates, exclude_ids, fingerprints=None):
         if pids and all(pid in exclude_ids for pid in remaining):
             handled += 1
         else:
-            actionable.append(dict(cand, pairIds=remaining))
+            out = dict(cand, pairIds=remaining)
+            if isinstance(cand.get('pairs'), dict):
+                out['pairs'] = {pid: cand['pairs'][pid] for pid in remaining if pid in cand['pairs']}
+            actionable.append(out)
     return actionable, handled
 
 
@@ -451,6 +454,8 @@ def _next_mask_state(state, raw, s, quote_tags):
             return ('finding' if s.startswith('FINDING:') else 'card'), raw
         return 'finding', raw
     if state == 'card':
+        if raw.lstrip().startswith('>'):
+            return 'card', raw
         return (None if s.upper() == 'END CARD' else 'card'), raw
     if s.startswith('FINDING:'):
         return 'finding', raw
@@ -465,15 +470,21 @@ def _fence_map(lines, spec):
     for raw in lines:
         state, out = _next_mask_state(state, raw, _tag(raw), quote_tags)
         masked.append(out)
+    text = '\n'.join(masked)
+    if '\r' in text:
+        return None, str(fences.Unparsed(text[:text.index('\r')].count('\n') + 1, fences.CR))
+    reader = fences.Reader(False, '', mark=True, code=False, loose=False, html=True, own=False)
+    flags = []
     try:
-        marked = fences.unfenced('\n'.join(masked), mark=True)
+        for no, raw in enumerate(masked, 1):
+            reader.icode = False
+            out = []
+            reader.record(no, raw, out)
+            is_fenced = any(x.startswith(('\x01', '\x02')) for x in out)
+            flags.append(is_fenced or (not reader.open and reader.icode))
     except fences.Unparsed as e:
-        return [False] * len(lines), str(e)
-    mlines = marked.split('\n')
-    if mlines and mlines[-1] == '' and len(mlines) == len(lines) + 1:
-        mlines.pop()
-    pad = [False] * max(0, len(lines) - len(mlines))
-    return [ln.startswith(('\x01', '\x02')) for ln in mlines] + pad, None
+        return None, str(e)
+    return flags, None
 
 
 def _trim_body(body_lines):
@@ -516,12 +527,9 @@ def _finalize_finding(cur, findings, skipped, spec):
     })
 
 
-def _finalize_card(cur, cards, skipped, fence_err):
+def _finalize_card(cur, cards, skipped):
     ln, n = cur['line'], cur['n']
     about = {'about': cur['for']} if cur['for'] else {}
-    if fence_err:
-        skipped.append({'line': ln, **about, 'why': f'CARD {n}: the fence reader cannot read the text of the scan ({fence_err})'})
-        return
     if cur['bad'] is not None:
         skipped.append({'line': cur['bad'][0], **about, 'why': f'CARD {n}: {cur["bad"][1]}'})
         return
@@ -631,13 +639,22 @@ def _handle_card_line(cur, ln, raw, s, spec):
         cur['body'].append(raw)
 
 
+def _open_about(cur):
+    pid = cur.get('pairId') or cur.get('for')
+    return {'about': pid} if pid else {}
+
+
+def _block_starters(spec):
+    return ('FINDING:', 'CARD:', 'DECLINED:', 'SKIP:') if spec.parse_skip is not None else ('FINDING:', 'CARD:', 'DECLINED:')
+
+
 def _step_finding(ctx, ln, raw, s):
     if s == 'END FINDING':
         _finalize_finding(ctx['cur'], ctx['findings'], ctx['skipped'], ctx['spec'])
         ctx['state'], ctx['cur'] = None, None
         return True
-    if s.startswith(('FINDING:', 'CARD:')):
-        ctx['skipped'].append({'line': ctx['cur']['line'], 'why': 'FINDING has no END FINDING line'})
+    if s.startswith(_block_starters(ctx['spec'])):
+        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': 'FINDING has no END FINDING line'})
         ctx['state'], ctx['cur'] = None, None
         return False
     qt = _handle_finding_line(ctx['cur'], ln, raw, s, ctx['spec'])
@@ -647,15 +664,15 @@ def _step_finding(ctx, ln, raw, s):
 
 
 def _step_card(ctx, ln, raw, s, fenced):
-    if fenced:
+    if fenced or raw.lstrip().startswith('>'):
         ctx['cur']['body'].append(raw)
         return True
     if s.upper() == 'END CARD':
-        _finalize_card(ctx['cur'], ctx['cards'], ctx['skipped'], ctx['fence_err'])
+        _finalize_card(ctx['cur'], ctx['cards'], ctx['skipped'])
         ctx['state'], ctx['cur'] = None, None
         return True
-    if s.startswith(('FINDING:', 'CARD:')):
-        ctx['skipped'].append({'line': ctx['cur']['line'], 'why': f'CARD {ctx["cur"]["n"]} has no END CARD line'})
+    if s.startswith(_block_starters(ctx['spec'])):
+        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': f'CARD {ctx["cur"]["n"]} has no END CARD line'})
         ctx['state'], ctx['cur'] = None, None
         return False
     _handle_card_line(ctx['cur'], ln, raw, s, ctx['spec'])
@@ -699,10 +716,13 @@ def _start_block(ctx, ln, s, stray_tag_re):
             about = {'about': pid} if pid else {}
             ctx['skipped'].append({'line': ln, **about, 'why': f'DECLINED: invalid {spec.name} pairId "{pid}"'})
     elif spec.parse_skip is not None and s.startswith('SKIP:'):
+        raw_skip = s[5:].strip()
         try:
-            item = spec.parse_skip(s[5:].strip())
+            item = spec.parse_skip(raw_skip)
         except ValueError as exc:
-            item = {'why': f'SKIP: {exc}'}
+            pid = _unquote_val(raw_skip.partition('|')[0])
+            about = {'about': pid} if spec.pair_id_re.fullmatch(pid) else {}
+            item = {**about, 'why': f'SKIP: {exc}'}
         ctx['skipped'].append({'line': ln, **item})
     elif stray_tag_re.match(s):
         ctx['skipped'].append({'line': ln, 'why': f'{s.split(":", 1)[0]} is outside a FINDING or CARD block'})
@@ -710,9 +730,11 @@ def _start_block(ctx, ln, s, stray_tag_re):
 
 def _parse_blocks(lines, spec, declined=None):
     in_fence, fence_err = _fence_map(lines, spec)
+    if fence_err:
+        return [], [], [{'line': 1, 'why': f'the fence reader cannot read the text of the scan ({fence_err})'}]
     stray_tag_re = spec.stray_tag_re
     ctx = {'spec': spec, 'state': None, 'cur': None, 'qtarget': None, 'card_n': 0,
-           'findings': [], 'cards': [], 'skipped': [], 'declined': declined, 'fence_err': fence_err}
+           'findings': [], 'cards': [], 'skipped': [], 'declined': declined}
     for idx, raw in enumerate(lines):
         ln, fenced, s = idx + 1, in_fence[idx], _tag(raw)
         if ctx['state'] and _step_open_block(ctx, ln, raw, s, fenced):
@@ -721,11 +743,11 @@ def _parse_blocks(lines, spec, declined=None):
             continue
         _start_block(ctx, ln, s, stray_tag_re)
     if ctx['state'] == 'quote':
-        ctx['skipped'].append({'line': ctx['cur']['line'], 'why': 'FINDING has an unclosed QUOTE block'})
+        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': 'FINDING has an unclosed QUOTE block', 'eofOpen': True})
     elif ctx['state'] == 'finding':
-        ctx['skipped'].append({'line': ctx['cur']['line'], 'why': 'FINDING has no END FINDING line'})
+        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': 'FINDING has no END FINDING line', 'eofOpen': True})
     elif ctx['state'] == 'card':
-        ctx['skipped'].append({'line': ctx['cur']['line'], 'why': f'CARD {ctx["cur"]["n"]} has no END CARD line'})
+        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': f'CARD {ctx["cur"]["n"]} has no END CARD line', 'eofOpen': True})
     return ctx['findings'], ctx['cards'], ctx['skipped']
 
 
@@ -784,7 +806,7 @@ def _parse_skeptic_loc(val):
     return {'path': path, 'startLine': start, 'endLine': end}
 
 
-def _skeptic_fence_map(lines):
+def _skeptic_mask(lines):
     masked, state, pending = [], None, False
     for raw in lines:
         s = _tag(raw)
@@ -803,14 +825,25 @@ def _skeptic_fence_map(lines):
             elif raw.strip():
                 pending = False
             masked.append(raw)
+    return masked
+
+
+def _skeptic_fence_map(masked):
     try:
         marked = fences.unfenced('\n'.join(masked), mark=True)
-    except fences.Unparsed:
-        return [False] * len(lines)
+    except fences.Unparsed as e:
+        return None, str(e)
     mlines = marked.split('\n')
-    if mlines and mlines[-1] == '' and len(mlines) == len(lines) + 1:
+    if mlines and mlines[-1] == '' and len(mlines) == len(masked) + 1:
         mlines.pop()
-    return [ln.startswith(('\x01', '\x02')) for ln in mlines] + [False] * max(0, len(lines) - len(mlines))
+    return [ln.startswith(('\x01', '\x02')) for ln in mlines] + [False] * max(0, len(masked) - len(mlines)), None
+
+
+def _skeptic_refusal_prose(masked):
+    # Reuse fences.py loose+code mode without HTML blocks and drop blockquotes so quoted text never counts as refusal.
+    prose = fences.unfenced('\n'.join(masked), code=True, loose=True, html=False)
+    plain = '\n'.join(ln for ln in prose.splitlines() if not ln.lstrip().startswith('>'))
+    return is_refusal_prose(plain)
 
 
 def _skeptic_note_ok(note):
@@ -821,7 +854,14 @@ def parse_skeptic_output(text, repo, sha, valid_pair_ids, by=''):
     """Parse Skeptic CONFIRM/DISPROVE output and gate every DISPROVE against pinned-SHA blobs."""
     valid = {p for p in (valid_pair_ids or ()) if isinstance(p, str) and p}
     lines = (text or '').splitlines()
-    in_fence = _skeptic_fence_map(lines)
+    masked = _skeptic_mask(lines)
+    in_fence, fence_err = _skeptic_fence_map(masked)
+    if fence_err:
+        return {
+            'verdicts': {},
+            'ignored': [{'line': 1, 'why': f'the fence reader cannot read the text ({fence_err})'}],
+            'refusalProse': _skeptic_refusal_prose(masked),
+        }
     verdicts, events, ignored, seen = {}, [], [], set()
     pending, in_quote, q_lines = None, False, []
     for idx, raw in enumerate(lines):
@@ -891,7 +931,7 @@ def parse_skeptic_output(text, repo, sha, valid_pair_ids, by=''):
             'mode': 'skeptic', 'verdict': 'disputed', 'by': by, 'note': ev['note'],
             'counterLoc': cloc, 'counterQuote': loc['quote'],
         }
-    return {'verdicts': verdicts, 'ignored': ignored, 'refusalProse': not verdicts and is_refusal_prose(text)}
+    return {'verdicts': verdicts, 'ignored': ignored, 'refusalProse': not verdicts and _skeptic_refusal_prose(masked)}
 
 
 def _main(argv):

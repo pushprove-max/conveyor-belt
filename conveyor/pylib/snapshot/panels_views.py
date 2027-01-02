@@ -233,6 +233,11 @@ def _remote_ci_of(rec):
     return healthin.normalize_remote_ci(raw)
 
 
+def _github_jobs_of(s):
+    gj = g(s, "health", "githubJobs")
+    return gj if isinstance(gj, dict) and any(gj.get(k) for k in ("jobs", "probe", "cardChecks")) else None
+
+
 def _opt_field(obj, key, default=None):
     v = g(obj, key)
     return default if v is None else v
@@ -352,6 +357,7 @@ def _board_of(rec, host_name):
         "pushing": g(s, "health", "pushing"),
         "pushLast": g(s, "health", "pushLast"),
         "pushError": g(s, "health", "pushError"),
+        "githubJobs": g(s, "health", "githubJobs"),
         "open": _open_of(rec),
         "readAt": g(rec, "readAt"),
         "streamLive": g(rec, "live") is True,

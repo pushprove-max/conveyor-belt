@@ -438,7 +438,7 @@ t_ghwrite() {
   local us='api[[:space:]]+user[[:space:]]+--hostname[[:space:]]+"\$1"[[:space:]]+--jq[[:space:]]+\.login[[:space:]]*(\)|$)'
   local cl='^[^:]*:[0-9]+:[[:space:]]*#' # a comment line, as grep -nH prints it: <file>:<line>: then #
   flagged() {
-    grep -nHE "$w" "$1"
+    grep -nHE "$w" "$1" | grep -vE "$cl" || :
     if grep -qE "${g}api" "$1"; then
       grep -nHE "${g}api" "$1" | grep -vE "$cl|${g}api[[:space:]]+(-i[[:space:]]+)?graphql|$g$rest|$g$rl|$g$us" || :
       grep -nHE "${g}api.*(-X|--method)|mutation|${g}api.*${g}api" "$1" | grep -vE "$cl" || :
@@ -476,7 +476,7 @@ t_ghwrite() {
     'login=$(gh_run --timeout 60 api user --hostname "$1" --jq .login) || login=' \
     'out=$(gh api "repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&state=open" 2>&1) \' \
     'out=$(gh_run --timeout 10 api "repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&state=open" 2>&1) \' \
-    '# the headers of one `gh api -i` call' '  # gh api reads the mutation check'"'"'s copy'; do
+    '# the headers of one `gh api -i` call' '  # gh api reads the mutation check'"'"'s copy' '# True when gh issue edit failed'; do
     printf '%s\n' "$x" > "$f"; [ -z "$(flagged "$f")" ] || fail "the guard flags a read: $x"
   done
 }

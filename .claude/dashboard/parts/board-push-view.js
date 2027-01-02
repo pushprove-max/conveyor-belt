@@ -127,7 +127,7 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary, pushResu
     });
     return a;
   }
-  const { httpsUrl, sha7, ciNames, redNames, repairRows, runButton, commitChecksUrl: sharedCommitChecksUrl } = window.DASH_REMOTE_CI;
+  const { httpsUrl, sha7, ciNames, redNames, runButton, commitChecksUrl: sharedCommitChecksUrl } = window.DASH_REMOTE_CI;
   const appendCodes = (el, list) => list.forEach((n, i) => { if (i) el.append(', '); el.append(h('code', null, n)); });
   function unpushedCount(d, ci) {
     const n = num(ci.unpushed);
@@ -169,11 +169,12 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary, pushResu
   function remoteCiStrip(d, opts = {}) {
     const ci = d && d.remoteCi && typeof d.remoteCi === 'object' ? d.remoteCi : null;
     if (!ci || ci.mode === 'unconfigured') return null;
+    const inline = globalThis.DASH_GITHUB_RUNS.pushInline(ci, undefined, d.repoUrl || d.url);
     const context = opts && typeof opts.context === 'string' ? opts.context : '';
     const isRelease = context === 'release' || context === 'release-prep';
     const strip = h('div', 'ci-strip'), detail = h('span', 'ci-detail');
     const title = h('span', 'ci-title', 'Remote checks');
-    const s = sha7(ci.sha), names = ciNames(ci), waiting = isRelease ? 0 : unpushedCount(d, ci), fill = window.DASH_APP.text.fill;
+    const s = inline ? inline.sha : sha7(ci.sha), names = inline ? inline.names : ciNames(ci), waiting = isRelease ? 0 : unpushedCount(d, ci), fill = window.DASH_APP.text.fill;
     const lp = context === 'release' ? validLandingParent(ci) : null;
     let label = 'Unknown', tone = 'warn', key = 'unknown', link = null;
     if (lp) {
@@ -285,7 +286,9 @@ window.DASH_APP.part('board-push-view', ({ S, num, short, suiteSummary, pushResu
       if (c) return { title: c.title || '', chip: [].concat(app.beltCard.doing(c, S.ctx))[0], tone: c.githubFix ? 'warn' : 'info' };
       return q ? { title: q.title || '', chip: q.held ? 'Held' : 'Queued', tone: q.held ? 'warn' : 'info', unlisted: !q.held && !window.DASH_FOLLOWUPS.ready(q) } : null;
     };
-    return repairRows(d.remoteCi, cardOf).map((x) => {
+    const inline = globalThis.DASH_GITHUB_RUNS.pushInline(d.remoteCi, cardOf, d.repoUrl || d.url);
+    const rows = inline ? inline.repair : [];
+    return rows.map((x) => {
       const strip = h('div', 'ci-strip ci-repair');
       strip.dataset.check = x.name;
       strip.append(h('span', 'ci-title', 'Repair'), app.text.fill(h('span', 'ci-detail'), x.text, null, new Set(), 'title'), chip(x.chip, x.tone));

@@ -7,24 +7,31 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, chip, codeEl, fill, h, labelledPart, money, num, tip, took;
-  const bindNames = () => ({ chip, codeEl, fill, h, labelledPart, money, num, tip, took } = app);
-  // The pills of step s (track.py records: model, effort, usd, cli; none on a step with no model or from an older
-  // snapshot), as data, in order: [{ cls, said, code }] for the model (its id without a leading claude-, coloured by
-  // its CLI), [{ cls, said, text }] for the effort (coloured by its level), [{ cls, said, usd, soFar }] for the cost.
-  // [] for a step with no model. A finished step's cost is its own usd. The running step's is the card's dollars less
-  // the finished dollars that total counts, both the snapshot's (card: { usd, done }, the belt card's usd and done.usd,
-  // snapbelt.py: one sum less the other, so no attempt is subtracted that the total does not count), never below 0;
-  // none when either is no number.
+  let app, chip, codeEl, fill, h, labelledPart, money, num, tip, tokCount, tokenSum, took;
+  const bindNames = () => ({ chip, codeEl, fill, h, labelledPart, money, num, tip, tokCount, tokenSum, took } = app);
+  // The pills of step s (track.py records: model, effort, usd, tokens, cli; none on a step with no model or from an
+  // older snapshot), as data, in order: [{ cls, said, code }] for the model (its id without a leading claude-, coloured
+  // by its CLI), [{ cls, said, text }] for the effort (coloured by its level), [{ cls, said, usd, soFar }] for the cost,
+  // [{ cls, said, tokens, soFar }] for the tokens (omitted when card.noTokens is true). [] for a step with no model. A
+  // finished step's cost and tokens are its own. The running step's are the card's less the finished ones that total
+  // counts, both the snapshot's (card: { usd, done, tokens, doneTokens, reading }, the belt card's usd, done.usd,
+  // tokens, done.tokens and reading, snapbelt.py), never below 0; none when either is not a number, and no token pill
+  // when reading is false or the card's tokens do not exceed the finished ones (no usage read for the step yet).
   const CLI_SAID = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', opencode: 'OpenCode', antigravity: 'Antigravity' };
   const EFF = { low: 'low', medium: 'medium', high: 'high', xhigh: 'max', max: 'max' };
   function stepPills(s, card) {
     if (!s || typeof s.model !== 'string' || !s.model) return [];
-    const cli = Object.hasOwn(CLI_SAID, s.cli) ? s.cli : null, { usd, done } = card || {};
+    const cli = Object.hasOwn(CLI_SAID, s.cli) ? s.cli : null, { usd, done, tokens, doneTokens, noTokens, reading } = card || {};
     const out = [{ cls: `tl-model ${cli ? `cli-${cli}` : 'chip-quiet'}`, said: `Model: ${s.model}${cli ? ` (${CLI_SAID[cli]})` : ''}`, code: s.model.replace(/^claude-/, '') }];
     if (typeof s.effort === 'string' && s.effort) out.push({ cls: `tl-effort ${Object.hasOwn(EFF, s.effort) ? `eff-${EFF[s.effort]}` : 'chip-quiet'}`, said: `Effort: ${s.effort}`, text: s.effort });
     const cost = s.state !== 'now' ? (num(s.usd) ? { usd: s.usd, soFar: false } : null) : num(usd) && num(done) ? { usd: Math.max(0, usd - done), soFar: true } : null;
     if (cost) out.push({ cls: 'tl-cost', said: 'Cost of this step', ...cost });
+    if (!noTokens) {
+      const tok = reading !== false ? tokenSum(tokens) : null, doneTok = tokenSum(doneTokens);
+      const toks = s.state !== 'now' ? (num(s.tokens) ? { tokens: s.tokens, soFar: false } : null)
+        : tok !== null && doneTok !== null && tok > doneTok ? { tokens: tok - doneTok, soFar: true } : null;
+      if (toks) out.push({ cls: 'tl-tokens', said: 'Tokens of this step', ...toks });
+    }
     const rv = window.RULES_ACCOUNTS_RULES?.rolloverView?.(s, money);
     if (rv && rv.single) {
       out.push({ cls: `tl-acct ${rv.chipCls}`, said: `Account: ${rv.text}`, text: rv.text });
@@ -57,7 +64,8 @@
     const meta = h('span', 'tl-meta'), hp = hiddenPill(b.parts, all);
     for (const p of [...stepPills(b.parts.find((x) => typeof x.model === 'string' && x.model), card), ...(hp ? [hp] : [])]) {
       const el = h('span', `chip ${p.cls}`);
-      el.append(p.code !== undefined ? h('code', null, p.code) : p.text !== undefined ? p.text : `${money(p.usd)}${p.soFar ? ' so far' : ''}`);
+      el.append(p.code !== undefined ? h('code', null, p.code) : p.text !== undefined ? p.text
+        : p.tokens !== undefined ? `${tokCount(p.tokens)} tokens${p.soFar ? ' so far' : ''}` : `${money(p.usd)}${p.soFar ? ' so far' : ''}`);
       meta.append(tip(el, p.said));
     }
     return meta;

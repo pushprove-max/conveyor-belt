@@ -646,15 +646,13 @@ class RequestCacheAndRows(unittest.TestCase):
             self.assertEqual(out["requests"], 1)  # only req-now1 in the 12 h subscription window
             self.assertEqual(out["api"]["requests"], 3)  # req-mon + req-now1 + cx-1 after coverage extended to monday
             saved = json.loads(claude_cache.read_text())
-            self.assertEqual(saved["version"], 9)
+            self.assertEqual(saved["version"], 10)
             self.assertNotIn("side", saved)
             self.assertEqual(saved["covered"][0], min(monday, limit.week_start(now)))
             self.assertEqual(saved["offsets"][str(cur_log)], len(line1))
-            self.assertEqual(json.loads(codex_cache.read_text())["version"], 6)
+            self.assertEqual(json.loads(codex_cache.read_text())["version"], 7)
 
-            # Dropping the v8 side map must not replay the transcripts.
-            saved.update(version=8, side={key: False for key in saved["requests"]})
-            claude_cache.write_text(json.dumps(saved))
+            # A v10 cache with no new transcript bytes skips replaying request_row.
             with mock.patch.object(limit._usage, "request_row", wraps=limit.request_row) as parse:
                 _, upgraded = _run_build("fresh", usage, now + 60, cache, projects, sessions, None, env)
             parse.assert_not_called()
@@ -743,7 +741,7 @@ class RequestCacheAndRows(unittest.TestCase):
             os.utime(ephemeral, (now - 60, now - 60))
             claude_cache = cache / "limit-requests.json"
             claude_cache.write_text(json.dumps({
-                "version": 8, "offsets": {}, "requests": {}, "cwd": {}, "session": {}, "side": {},
+                "version": 10, "offsets": {}, "requests": {}, "cwd": {}, "session": {}, "sessions": {}, "sessionFiles": {},
                 "unread": [str(ghost)], "complete": False, "covered": [now - limit.DAY, now - 120], "cycle": now - 120,
             }))
             with _count_cache_parses(claude_cache) as parses:

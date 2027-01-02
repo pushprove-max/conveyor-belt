@@ -711,19 +711,15 @@ sys.exit(subprocess.call(['sh', '-c', cmd], env=env))
         self.assertEqual(ctx.exception.code, 503)
         self.assertEqual(ctx.exception.reason, 'service-unavailable')
 
-        with mock.patch.object(ds, 'term_tmux_host_run', return_value=missing):
-            self.assertEqual(
-                ds.term_host_list_sessions('ops@buildbox.example.com', 'buildbox',
-                                           remote_sock='/run/user/1000/conveyor-term/tmux.sock',
-                                           require_service=False),
-                [],
-            )
-            with self.assertRaises(ds.Refused) as ctx2:
-                ds.term_host_list_sessions('ops@buildbox.example.com', 'buildbox',
-                                           remote_sock='/run/user/1000/conveyor-term/tmux.sock',
-                                           require_service=True)
-            self.assertEqual(ctx2.exception.code, 503)
-            self.assertEqual(ctx2.exception.reason, 'service-unavailable')
+        dh.write(os.path.join(dh.BIN, 'ssh'),
+                 f'#!/bin/sh\nprintf "%s\\n" {shlex.quote(missing.stderr.rstrip())} >&2\nexit 127\n', mode=0o755)
+        sock = '/run/user/1000/conveyor-term/tmux.sock'
+        self.assertEqual(ds.term_host_list_sessions('ops@buildbox.example.com', 'buildbox',
+                                                    remote_sock=sock, require_service=False), [])
+        with self.assertRaises(ds.Refused) as ctx2:
+            ds.term_host_list_sessions('ops@buildbox.example.com', 'buildbox',
+                                       remote_sock=sock, require_service=True)
+        self.assertEqual((ctx2.exception.code, ctx2.exception.reason), (503, 'service-unavailable'))
 
     def test_remote_history_single_ssh_call_caches_socket_and_joins_wraps(self):
         # Bug (#3760): term_host_capture_history made 3 separate SSH handshakes (socket probe, display-message,

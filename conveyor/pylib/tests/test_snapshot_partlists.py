@@ -107,6 +107,32 @@ class WholeRuns(unittest.TestCase):
             self.assertLess(full["since"] or full["ended"], rel["since"])
             self.assertGreater(full["ended"], rel["since"])
 
+    def test_suites_exposes_full_test_id_while_running_ended_and_dead(self):
+        """Bug caught: release.suites() dropped id from running, completed, and dead full test entries, so Board
+        notification readers could not match a saved same-second result to its running marker."""
+        import fcntl
+        release = importlib.import_module("pylib.snapshot.release")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "fulltest.jsonl")
+            f = mock.Mock(cards=d, path=lambda k: path)
+            with open(path + ".running", "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"id": "run123", "how": "run", "sha": "abc", "since": "2026-12-20T02:00:00Z"}))
+            with mock.patch.object(release, "release", return_value=None):
+                with open(path + ".lock", "a", encoding="utf-8") as lk:
+                    fcntl.flock(lk, fcntl.LOCK_EX)
+                    try:
+                        (running_entry,) = release.suites(f)
+                    finally:
+                        fcntl.flock(lk, fcntl.LOCK_UN)
+                (dead_entry,) = release.suites(f)
+                os.unlink(path + ".running")
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps({"kind": "run", "id": "run123", "sha": "abc", "started": "2026-12-20T02:00:00Z", "time": "2026-12-20T02:00:00Z", "state": "passed"}) + "\n")
+                (ended_entry,) = release.suites(f)
+        self.assertEqual((running_entry["state"], running_entry["id"]), ("running", "run123"))
+        self.assertEqual((dead_entry["state"], dead_entry["id"]), ("error", "run123"))
+        self.assertEqual((ended_entry["state"], ended_entry["id"]), ("passed", "run123"))
+
     def test_runs_are_the_last_ten_newest_first(self):
         """Bugs: (#3062) the snapshot gave no list of whole-suite runs, so the Board could show only one starter's last
         run; and (#3062 follow-up review E1) a release killed in its suite, recorded when release-prep ran again after a

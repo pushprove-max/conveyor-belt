@@ -466,12 +466,15 @@ t_snapftclosed() {
   s=$(CONVEYOR_SNAPWHY=kept loop snapshot --live) || fail "kept read with archived closed card failed"
   jq -e '[.fullTest.last.cases[] | {case, closed: (.closed // false)}] == [{case:"a",closed:true}]' <<<"$s" >/dev/null \
     || fail "kept snapshot missed archived closed fix card in archive/ended.jsonl: $(jq -c '.fullTest.last.cases' <<<"$s")"
-  # Bug it catches (self-heals hca5feb1b9de6): snapshot.sh must not apply ftCases from run A onto run B after a
-  # concurrent refresh replaces snapshot.live.json between acts.py reading run A and snapshot.sh opening $KEPT.
+  # Bug it catches (self-heals hca5feb1b9de6, #4984): after a concurrent refresh replaces snapshot.live.json between
+  # acts.py reading run A and snapshot.sh opening $KEPT, snapshot.sh must not apply ftCases from run A onto run B, and
+  # must not append a started card already on run B's belt beside its full row (while keeping one run B lacks).
   # Force the race by replacing snapshot.live.json with run B as soon as the real pylib.snapshot.acts call finishes.
-  local runB pybin
+  local runB pybin s1=c20261229T000020-belt-1 s2=c20261229T000021-belt-2
   pybin=$(type -P python3) || fail "python3 not found"
-  runB=$(jq -cn '{fullTest:{command:true,last:{kind:"run",state:"failed",time:"2026-12-29T01:00:00Z",started:"2026-12-29T01:00:00Z",sha:"bbb2",cases:[{case:"fromB",verdict:"fix"}]}},needsYou:{blocked:[],waiting:[],heldCards:[],covered:[]},belt:[],health:{}}')
+  keptline "$s1" 1 picked "$now" '{"title":"one"}'
+  keptline "$s2" 2 picked "$now" '{"title":"two"}'
+  runB=$(jq -cn --arg c "$s1" '{fullTest:{command:true,last:{kind:"run",state:"failed",time:"2026-12-29T01:00:00Z",started:"2026-12-29T01:00:00Z",sha:"bbb2",cases:[{case:"fromB",verdict:"fix"}]}},needsYou:{blocked:[],waiting:[],heldCards:[],covered:[]},belt:[{card:$c,issue:1,title:"one",step:"build",landed:false}],health:{}}')
   mkdir -p "$T/$CASE/racebin"
   cat > "$T/$CASE/racebin/python3" <<EOF
 #!/usr/bin/env bash
@@ -489,6 +492,12 @@ EOF
     || fail "kept read across concurrent refresh failed"
   jq -e '.fullTest.last.cases == [{case:"fromB",verdict:"fix"}]' <<<"$s" >/dev/null \
     || fail "ftCases from run A overwrote run B: $(jq -c '.fullTest.last' <<<"$s")"
+  jq -e --arg c1 "$s1" --arg c2 "$s2" '
+    (.belt | map(select(.card == $c1) | del(.acts))) == [{card:$c1,issue:1,title:"one",step:"build",landed:false}]
+    and (.belt | map(select(.card == $c2)) | length == 1 and .[0].fromRecords == true)
+    and (.belt | length == 2)
+  ' <<<"$s" >/dev/null \
+    || fail "belt duplicated $s1, lost its full row, or dropped $s2: $(jq -c '.belt' <<<"$s")"
 }
 
 # Bug it catches (review F2 / E2 / E7 / E8): with no Git remote, pushes() and views.sh walked all of main (or

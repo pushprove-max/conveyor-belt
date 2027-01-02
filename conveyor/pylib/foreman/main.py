@@ -150,7 +150,7 @@ from . import (
 )
 
 USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--model <name>] [--effort <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> "
-         "[<argument>...] | note <card> [--ask | --answer] <text> [--options <file>] | off [session id] | start | rules | state | words | live | "
+         "[<argument>...] | note <card> [--ask | --answer] <text> [--options <file>] | off [session id] | start | rules | rules-update <session id> [--defer <name>] [--stop <key>] [--rules-file <path>] [--if-tracked] [--wait] | --commit <name> [--wait] | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
 
@@ -787,12 +787,20 @@ def ask_cmd(args):
             _err(f"foreman: ask: mockup: {rest[2]} is not a file that can be read: nothing stored")
             return 1
         return common_filing.ask(repo, main, "mockup", rest[1], "-", envs={"ASK_IN": rest[2]})[0]
-    # `planissues <plan file> --mockup <file> ...`: the mockup is on this machine too, so it goes the same way.
-    if rest[0] == "planissues" and len(rest) >= 4 and rest[2] == "--mockup" and rest[3] != "-":
-        if not (os.path.isfile(rest[3]) and os.access(rest[3], os.R_OK)):
-            _err(f"foreman: ask: planissues: the mockup {rest[3]} is not a file that can be read: nothing filed")
+    # `planissues <plan file> [--mockup <file>] ...`: the mockup goes on stdin (ASK_IN) and the command reads `-`;
+    # over ssh, common_filing.ask copies the plan to a temp folder on the host after local checks pass.
+    if rest[0] == "planissues" and len(rest) >= 2:
+        host = "" if os.environ.get("CONVEYOR_FOREMAN_ASK") else common.host_ssh()
+        if host and not (os.path.isfile(rest[1]) and os.access(rest[1], os.R_OK)):
+            _err(f"foreman: ask: planissues: the plan {rest[1]} is not a file that can be read: nothing filed")
             return 1
-        return common_filing.ask(repo, main, *rest[:3], "-", *rest[4:], envs={"ASK_IN": rest[3]})[0]
+        kw = {}
+        if len(rest) >= 4 and rest[2] == "--mockup" and rest[3] != "-":
+            if not (os.path.isfile(rest[3]) and os.access(rest[3], os.R_OK)):
+                _err(f"foreman: ask: planissues: the mockup {rest[3]} is not a file that can be read: nothing filed")
+                return 1
+            rest, kw["envs"] = [*rest[:3], "-", *rest[4:]], {"ASK_IN": rest[3]}
+        return common_filing.ask(repo, main, *rest, **kw, **({"copy_plan": True} if host else {}))[0]
     # `release-run skip` and `land-branch` wait for the host command to finish, so run them with no ask time limit
     # (matching actions.py) instead of stopping at the 45-second default ASK_LIMIT.
     if rest[:2] == ["release-run", "skip"] or rest[:1] == ["land-branch"]:
@@ -905,8 +913,11 @@ def _usage(argv):
     if cmd == "plan-drop" and len(argv) != 2:
         _err("usage: foreman.sh plan-drop <plan file>")
         return 2
-    if cmd not in ("claim", "ask", "setup", "launch", "start", "rules", "state", "words", "live", "filing", "filed", "off",
-                   "procedures", "plan-drop"):
+    if cmd == "rules-update" and context.rules_update_args(argv[1:]) is None:
+        _err("usage: foreman.sh rules-update <session id> [--defer <name>] [--stop <key>] [--rules-file <path>] [--if-tracked] [--wait] | --commit <name> [--wait]")
+        return 2
+    if cmd not in ("claim", "ask", "setup", "launch", "start", "rules", "rules-update", "state", "words", "live",
+                   "filing", "filed", "off", "procedures", "plan-drop"):
         _err(USAGE)
         return 2
     return None
@@ -956,6 +967,7 @@ def main(argv):
         run.STATE_APART = "--state-apart" in argv[1:]
     with_args = {"claim": lambda a: start.claim_cmd(a[0], observed=a[1] if len(a) > 1 else None),
                  "wait": _native, "native": _native,
+                 "rules-update": context.rules_update_main,
                  "off": lambda a: start.off(*a), "ask": ask_cmd, "live": _live, "setup": setup,
                  "launch": launch, "login": login_cmd, "procedures": procedures, "plan-drop": filing_plan.drop}
     if cmd in with_args:

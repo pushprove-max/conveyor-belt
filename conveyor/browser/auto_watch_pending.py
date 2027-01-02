@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -14,6 +13,8 @@ from typing import Any
 
 if __package__:
     from ..pylib import locks as _locks
+    from ..pylib import login_common as _login_common
+    from ..pylib.snapshot import procs
     from . import slots as _slots
 else:
     import slots as _slots
@@ -22,6 +23,8 @@ else:
     if _conveyor_dir not in sys.path:
         sys.path.insert(0, _conveyor_dir)
     from pylib import locks as _locks
+    from pylib import login_common as _login_common
+    from pylib.snapshot import procs
 
 LogFn = Callable[[str, Mapping[str, str]], None]
 
@@ -42,25 +45,30 @@ def cleanup_pending_dirs(aw_dir: Path, pending_dir: Path) -> None:
             pass
 
 
-def write_json_private(path: Path, data: dict[str, Any]) -> None:
-    fd, tmp_name = tempfile.mkstemp(prefix='.cb-pend-', dir=str(path.parent))
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            os.fchmod(f.fileno(), 0o600)
-            json.dump(data, f)
-        os.replace(tmp_name, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
-
-
 def valid_pid(value: Any) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
     return None
+
+
+def owner_fields(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Return {'session_pid', 'session_started'} when payload names a PID; None if that PID is not running."""
+    pid = valid_pid(payload.get('session_pid'))
+    if pid is None:
+        return {}
+    started = procs.started(pid)
+    if started is None:
+        return None
+    return {'session_pid': pid, 'session_started': started}
+
+
+def owner_alive(record: Mapping[str, Any]) -> bool:
+    """Return True when record has no owner PID, or its owner (PID and start time) is still alive."""
+    pid = valid_pid(record.get('session_pid'))
+    if pid is None:
+        return True
+    started = record.get('session_started')
+    return isinstance(started, str) and procs.alive(pid, started)
 
 
 def snapshot_fields(snapshot: dict[str, Any]) -> tuple[str, list[Path], dict[str, dict[str, Any]]] | None:
@@ -77,6 +85,11 @@ def snapshot_fields(snapshot: dict[str, Any]) -> tuple[str, list[Path], dict[str
         and spec['sha256s'] and all(isinstance(s, str) and s for s in spec['sha256s'])
     }
     return base_url, reports_dirs, pending
+
+
+def _writer_path(aw_dir: Path, target: Path) -> str:
+    """Resolve aw_dir's ancestors so symlink/.. matches the OS path while preserving leaf symlink checks."""
+    return str(Path(os.path.realpath(aw_dir)) / target.relative_to(aw_dir))
 
 
 def save_pending_snapshot(
@@ -96,18 +109,15 @@ def save_pending_snapshot(
     call_id = call_id if isinstance(call_id, str) else ''
     aw_dir, pending_dir = info
     record = {**snapshot, 'session_id': sid, 'tool_use_id': call_id}
-    pid = valid_pid(payload.get('session_pid'))
-    if pid is not None:
-        record['session_pid'] = pid
     try:
         with pending_lock(aw_dir):
             pending_dir.mkdir(parents=True, exist_ok=True)
             os.chmod(aw_dir / 'pending', 0o700)
             os.chmod(pending_dir, 0o700)
             dest = pending_dir / f'{time.time_ns()}-{os.getpid()}-{os.urandom(4).hex()}.json'
-            write_json_private(dest, record)
+            _login_common.write_private_json(_writer_path(aw_dir, dest), record, prefix='.cb-pend-', label='pending snapshot')
             return dest
-    except OSError as exc:
+    except (OSError, _login_common.LoginError) as exc:
         log_error(f'could not save pending snapshot: {exc}', env)
         return None
 
@@ -143,6 +153,6 @@ def update_pending_file(
                 p.unlink(missing_ok=True)
                 cleanup_pending_dirs(aw_dir, pending_dir)
             else:
-                write_json_private(p, data)
-    except OSError as exc:
+                _login_common.write_private_json(_writer_path(aw_dir, p), data, prefix='.cb-pend-', label='pending snapshot')
+    except (OSError, _login_common.LoginError) as exc:
         log_error(f'could not update pending snapshot: {exc}', env)

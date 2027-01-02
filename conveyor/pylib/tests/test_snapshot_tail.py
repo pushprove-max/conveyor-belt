@@ -322,16 +322,19 @@ class Heals(unittest.TestCase):
                             "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []},
             **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
                      "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None,
-                     "filedCounts": {"Filed": 0, "Landed": 0, "Verified": 0, "Still present": 0, "Could not verify": 0}}
+                     "filedCounts": {"Filed": 0, "Landed": 0, "Verified": 0, "Still present": 0, "Could not verify": 0},
+                     "priorities": heals.auditprio.load_priorities(required=heals.AUDITS.values())[key]}
                for key in ("ssot", "fallbacks", "guards", "deadcode", "contracts", "leaks", "concurrency")},
             "perf": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
                      "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None,
                      "filedCounts": {"Filed": 0, "Landed": 0, "Verified": 0, "Still present": 0, "Could not verify": 0},
+                     "priorities": heals.auditprio.load_priorities(required=heals.AUDITS.values())["perf"],
                      "resourceCounts": {"CPU": 0, "RAM": 0, "Disk I/O": 0, "Responsiveness": 0},
                      "signalCounts": {"hot": 0, "stale": 0, "disputed": 0}},
             "security": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
                          "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None,
                          "filedCounts": {"Filed": 0, "Landed": 0, "Verified": 0, "Still present": 0, "Could not verify": 0},
+                         "priorities": heals.auditprio.load_priorities(required=heals.AUDITS.values())["security"],
                          "repoVisibility": "public"}})
 
     def test_dropped_bound(self):

@@ -1,19 +1,20 @@
 Always:
-- Only packages new to the project need the owner's approval, even with `pip` outside a virtual environment. Packages in the manifest, global tools and their updates, paths in the checkout and updates to `pip` itself need no approval. The same rule applies over SSH.
+- Owner approval: only new project packages (even SSH, `pip` outside venv); manifest, global tools/updates, checkout paths, `pip` updates need none.
 - If a soft style or hygiene rule conflicts with solving the issue, solve the issue and note the tradeoff.
-- Make the smallest complete fix. Include necessary checks and error handling. Omit unrequested features, abstractions and options.
+- Smallest complete fix, needed checks/error handling. Omit unrequested features/abstractions/options; no entry-point demo/example output unless requested (show new modules by test).
 - Simplify a guard before adding defenses around it. Avoid layers of recovery state machines, quarantines or tests of the tests.
-- Validate untrusted input at entry. Check each invariant once, then trust it in private helpers where the caller enforces it. Keep worktree and sandbox path guards and authentication and authorization checks.
+- Validate untrusted input at entry; check invariants once, trusting them in caller-enforced private helpers. Parsers/sibling readers refuse empty required values, and unknown fields unless a format must allow them (e.g. newer version; note in code, keep to it). Keep worktree/sandbox path, auth/authorization guards.
 - Never hide a defect. Do not swallow errors, default invalid or missing required values, silently strip or repair fields, or roll back effects already dispatched. Report the error or retry only with an idempotency key.
 - No fallback that hides a failure. When a source, call or setting fails or is missing, say so where its result is used: name what failed and why. Do not put a typed list, a default, an old copy, another source or another model in its place in silence. A substitute is allowed only when the issue asks for it, and then the user sees that it is one.
 - Change unreleased internal formats directly. Omit compatibility shims unless the issue names a live consumer or stored data you must still support.
-- Before finishing, review `git diff HEAD` and new files (`git status -suall`). Fix any gaps.
-  1. Check reads, cuts and conversions with empty, missing, stale and multi-item inputs. In core and risk, test one such case only where it can give a wrong result in use.
-  2. Add the check `Tests a change needs` below asks for, no other. It fails without the change and names the bug it catches. Search source alone only when no behavior can run and say why in a one-line comment. Repeating a constant or default tests nothing.
-  3. Check correctness and coverage of all callers and siblings of changed shared functions.
-  4. Check related docs, comments and rules for accuracy.
-  5. Changed gate readers accept only shapes they fully understand. Reject all others with an error that names the line.
-  6. Reuse existing helpers, formats, styles and facts.
+- Before finishing, review `git diff HEAD`, `git status -suall`; fix gaps.
+  1. Check reads, cuts, conversions on empty, missing, stale, multi-item inputs; in core/risk, test one such case only where it risks a wrong result in use.
+  2. Add only `Tests a change needs` check (fails without change, names bug). Search source alone only if no behavior can run (1-line comment why). Constant/default repeats test nothing.
+  3. Check all callers/siblings of changed shared functions (correctness, coverage).
+  4. Check related docs/comments/rules for accuracy.
+  5. Changed gate readers accept only fully understood shapes; reject others, error naming line.
+  6. Reuse existing helpers/formats/styles/facts.
+  7. Each helper/field/record kind the issue adds/keeps/connects is used in product code, not only tests.
 - Tests a change needs: Core is a path of the pack's `pipelineFiles`, or one whose area rule file has the line `Core: yes`. A core change needs a check that runs it through its real caller. Risk is a secret or sign-in, lost or wrongly changed user data or files, money, or a command that runs without approval. It needs one check, in any path. Else a feature adds no test, and a bug fix adds one check, in a present case when one covers it. Show by one run that it works, and say which. Add a test the owner's own words ask for. A `## Done when` item names behavior a user or caller sees, and asks for a test only in core and risk. In review outside core and risk, a missing or weak test or case is no finding; one added without need is P3: "remove it". A bug in the change, or a test deleted, skipped or weakened so a bug passes, is a finding. The project's own card and area rules win over this, for builder and reviewer.
 - A test the card adds or changes checks the behavior it protects directly. A test that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds says why in a comment beside it: what a direct check cannot show. A reviewer flags one with no such comment as P3, or as P2 when it breaks a Keep tests fast rule below. The test lint fails a full-loop run the change adds or changes with no `# loop: <why>` comment, and a hand-written `claude`, `codex`, `opencode` or `gh` stub the change writes (with `>`, `>>`, `tee`, `cp`, `mv` or `install`) with no `# stub: <why>` comment, each on its line or the line above.
 - Never delete, skip or weaken a test so that a bug passes. When the change removes or redesigns a behavior, delete or update the tests of the old behavior in the same diff. Change an existing test for no other cause, unless the issue asks.

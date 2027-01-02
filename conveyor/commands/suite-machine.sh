@@ -24,8 +24,8 @@ case ${1:-} in
     hostcheck "$j" "$nc" "$fa" ;;
   workflow)
     case ${2:-} in
-      show) [ $# = 2 ] && sa_workflow_show || { echo "usage: conveyor.sh suite-machine check [--json] [--no-create] [--actions] | workflow show | workflow add" >&2; exit 2; } ;;
-      add) [ $# = 2 ] && sa_workflow_add || { echo "usage: conveyor.sh suite-machine check [--json] [--no-create] [--actions] | workflow show | workflow add" >&2; exit 2; } ;;
+      show) [ $# = 2 ] || { echo "usage: conveyor.sh suite-machine check [--json] [--no-create] [--actions] | workflow show | workflow add" >&2; exit 2; }; sa_workflow_show ;;
+      add) [ $# = 2 ] || { echo "usage: conveyor.sh suite-machine check [--json] [--no-create] [--actions] | workflow show | workflow add" >&2; exit 2; }; sa_workflow_add ;;
       *) echo "usage: conveyor.sh suite-machine check [--json] [--no-create] [--actions] | workflow show | workflow add" >&2; exit 2 ;;
     esac ;;
   *) echo "usage: conveyor.sh suite-machine check [--json] [--no-create] [--actions] | workflow show | workflow add" >&2; exit 2 ;;

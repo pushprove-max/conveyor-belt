@@ -149,7 +149,8 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   that is not one card id and not a list of issues in the form #N (`Depends on: repo #12oops`) holds the card until you
   correct it. The card is not shown as ready, and its rule names the line.
 - **Never build**: a card with a label that the Rules tab sets to Never build (an area) is not started, as an issue with that
-  label is not.
+  label is not. When `labels.areaPaths` is set, an open issue with no area label is also skipped when its mapped area is
+  set to Never build, before GitHub gets the label.
 - **On a block**: Conveyor tries the card again one time, with its work kept. It does not retry automatically when the
   card stopped for your yes (a visible change or lint policy), waits for your decision or asks you a question, waits
   on a shut sibling, or stopped at a dollar limit, or when it is a `land-branch` card with no kept patch whose branch
@@ -1618,7 +1619,10 @@ can take time without reporting more reviewed pairs. Commit Patterns counts evid
 asks for fresh data without starting another audit. After you confirm **Stop**, the button stays
 **Stopping…** until the build machine confirms the run ended or reports a failure. When a run ends, the
 elapsed time stops at the recorded end, the **LIVE** badge clears, stale active updates are ignored, and
-the Board refreshes the results once. Earlier findings stay below the progress report.
+the Board refreshes the results once. If the summary lags behind the finished run (including after a reload),
+the Board reads the matching scoped results and keeps the pill and counts in step without showing old rows as
+current (**…** appears on the pill while matching counts load). A new start resets elapsed time and progress age.
+Earlier findings stay below the progress report.
 
 **Coverage incomplete** shows how much work remains and why the review ended. Verified findings from
 this run count separately from all stored open findings. If **Continue** appears, confirm it to review
@@ -1732,12 +1736,15 @@ If all models refuse a multi-candidate batch, Conveyor splits the batch into sma
 If no candidates remain, Conveyor makes no model call. A non-empty run with zero valid decisions ends `failed`.
 A verified pair can reopen if the problem returns.
 
-**Review incomplete** lists the cause for each candidate, such as invalid output or a refusal.
-Select one or more candidates, or choose **Select all visible**. **Clear** removes the selection.
-Choose a CLI, model and effort for this retry. Select **Retry selected**, check the count, model and revision,
+**Review incomplete** sits below the tabs and lists the cause for each candidate, such as invalid output or a refusal.
+When verified results exist, it starts collapsed with counts and **Show N outstanding** so findings stay reachable.
+Expand it to see each endpoint, select one or more candidates, or choose **Select all visible**. **Clear** removes the selection.
+Choose a CLI, model and effort for this retry. The banner states that **Retry selected** uses the displayed alternate
+(or your chosen model) for selected IDs and leaves saved defaults unchanged. Select **Retry selected**, check the count, model and revision,
 then select it again to confirm the cost. Conveyor sends only those candidates and keeps the earlier decisions.
-The retry keeps the fallback settings and leaves your defaults unchanged. **Continue** uses the original model
-for all remaining pairs. Both actions need a current checkpoint at the same revision.
+The retry keeps the fallback settings. **Continue** uses the saved model
+for all remaining pairs (Security supports retrying selected IDs only). Both actions need a current checkpoint at the same revision.
+When no open findings remain after filing, the empty state points to **Filed & Landed** and reports any unjudged count without implying nothing was found.
 After a card lands, run the audit's [`verify` command](commands.md). It checks the original symbols or
 replays the inputs that exposed a guard conflict. If it cannot check the evidence, it reports `Could not verify`.
 
@@ -1767,7 +1774,8 @@ or narrow the area first.
 Use **Previous** and **Next** to read long lists of findings. The range shows which matches are on the page
 and how many there are in all. Search and filters apply to all open findings in the project. To include findings
 that the skeptic disputed, choose **Show Disputed**. In **Performance**, **Disputed** shows only those findings.
-The ribbon counts all open findings. If a page fails to load, choose **Retry**.
+The ribbon counts all open findings. If results change before the next page loads, including during
+**Previous**, choose **Reload page 1**. If a page fails to load for another reason, choose **Retry**.
 
 **Select all visible** checks only this page. Those checks clear when you leave the page.
 **Select all matching** checks the open findings on every page for this project, audit and set of filters.

@@ -7,11 +7,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const app = { bind: (f) => f(), num: (v) => typeof v === 'number' && Number.isFinite(v) };
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-steps.js', import.meta.url), 'utf8'),
-  { window: { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) } } });
+const app = { bind: (f) => f(), num: (v) => typeof v === 'number' && Number.isFinite(v), findingText: {} };
+const win = { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) }, sessionStorage: { getItem: () => null, setItem() {} } };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-text.js', import.meta.url), 'utf8'), { window: win });
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/app-steps.js', import.meta.url), 'utf8'), { window: win });
 const plain = (x) => JSON.parse(JSON.stringify(x));
-const card = { usd: 3.1, done: 2.6 };
+const card = { usd: 3.1, done: 2.6, tokens: { claude: 412000, codex: 10000 }, doneTokens: { claude: 400000, codex: 10000 } };
 
 test('lint rows lost the correction count on pass and the fix failure beside remaining findings', () => {
   assert.deepEqual(plain(app.lintChips({ result: 'pass', corrected: 1 })), [['Pass', 'ok'], ['Corrected 1', 'quiet']]);
@@ -64,6 +65,34 @@ test('stepPills: the running step\'s cost is the card\'s dollars less its finish
   assert.equal(run({ usd: null, done: 2.6 }), undefined);
   assert.equal(run({ usd: 3.1 }), undefined);
   assert.equal(run(undefined), undefined);
+});
+
+// Bug it catches (#4985): finished/running step token pills used the wrong sum, showed 0 for missing/unread tokens,
+// hid 0 when read as 0, dropped tokens when unpriced, went negative while running, or showed on belt stepBadges.
+test('stepPills: token pills use claude+codex, keep 0, hide missing, show unpriced, clamp running, and honor noTokens', () => {
+  assert.equal(app.tokCount(0), '0');
+  assert.equal(app.tokCount(950), '950');
+  assert.equal(app.tokCount(412000), '412k');
+  assert.equal(app.tokCount(1200000), '1.2M');
+  assert.equal(app.tokenSum({ claude: 100, codex: 25 }), 125);
+  assert.equal(app.tokenSum({ claude: 0, codex: 0 }), 0);
+  assert.equal(app.tokenSum({ claude: 100, codex: null }), null);
+  assert.equal(app.tokenSum(null), null);
+  const tokOf = (s, c) => app.stepPills(s, c).find((p) => p.cls === 'tl-tokens');
+  assert.deepEqual(plain(tokOf({ state: 'done', model: 'm', usd: 1, tokens: 412000 }, card)),
+    { cls: 'tl-tokens', said: 'Tokens of this step', tokens: 412000, soFar: false });
+  assert.deepEqual(plain(tokOf({ state: 'done', model: 'm', usd: null, tokens: 0 }, card)),
+    { cls: 'tl-tokens', said: 'Tokens of this step', tokens: 0, soFar: false });
+  assert.equal(tokOf({ state: 'done', model: 'm', usd: 1, tokens: null }, card), undefined);
+  assert.equal(tokOf({ state: 'done', model: 'm', usd: 1, tokens: 412000 }, { ...card, noTokens: true }), undefined);
+  assert.deepEqual(plain(tokOf({ state: 'now', model: 'm' }, card)),
+    { cls: 'tl-tokens', said: 'Tokens of this step', tokens: 12000, soFar: true });
+  assert.equal(tokOf({ state: 'now', model: 'm' }, { tokens: { claude: 100, codex: 0 }, doneTokens: { claude: 200, codex: 0 } }), undefined);
+  assert.equal(tokOf({ state: 'now', model: 'm' }, { tokens: { claude: 0, codex: 0 }, doneTokens: { claude: 0, codex: 0 }, reading: false }), undefined);
+  assert.equal(tokOf({ state: 'now', model: 'm' }, { tokens: { claude: 100, codex: 50 }, doneTokens: { claude: 100, codex: 50 }, reading: true }), undefined);
+  assert.equal(tokOf({ state: 'now', model: 'm' }, { tokens: { claude: 100, codex: 0 } }), undefined);
+  assert.equal(tokOf({ state: 'now', model: 'm' }, { doneTokens: { claude: 100, codex: 0 } }), undefined);
+  assert.equal(tokOf({ state: 'now', model: 'm' }, { ...card, noTokens: true }), undefined);
 });
 
 // The Test step's hidden run (lib/hidden.sh hiddentest(), as track.py lmore gives it): 2 files, 1 passed.

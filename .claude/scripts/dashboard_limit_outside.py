@@ -8,13 +8,19 @@ import sqlite3
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
-from urllib.parse import unquote
 
 # Only dashboard_limit*.py siblings: a card's copy of the engine holds no other Board script (codecache(),
 # conveyor/lib/install.sh).
-import dashboard_limit_pricing as _pricing
 import dashboard_limit_requests as _requests
+import dashboard_limit_starters as _starters
 import dashboard_limit_usage as _usage
+from dashboard_limit_rollups import (  # noqa: F401
+    _call_cost,
+    _models_run,
+    _resolve_model,
+    ledger_cost,
+    summarize_items,
+)
 
 AGY_TOKEN_KEYS = ("input_tokens", "cache_read_tokens", "output_tokens", "cache_write_tokens")
 AGY_TOKEN_BYTES = tuple(f'"{k}"'.encode() for k in AGY_TOKEN_KEYS)
@@ -62,14 +68,14 @@ def _match_lane(folder, lane_map):
 
 
 def _valid_agy_cache(cache):
-    return (isinstance(cache, dict) and cache.get("version") == 1
-            and all(isinstance(cache.get(k), dict) for k in ("files", "requests", "cwd", "session", "repo"))
+    return (isinstance(cache, dict) and cache.get("version") == 2
+            and all(isinstance(cache.get(k), dict) for k in ("files", "requests", "cwd", "session", "repo", "starts"))
             and isinstance(cache.get("unread", []), list))
 
 
 def _valid_oc_cache(cache):
-    return (isinstance(cache, dict) and cache.get("version") == 3
-            and all(isinstance(cache.get(k), dict) for k in ("requests", "costs", "cwd", "session", "repo", "cursors"))
+    return (isinstance(cache, dict) and cache.get("version") == 4
+            and all(isinstance(cache.get(k), dict) for k in ("requests", "costs", "cwd", "session", "repo", "cursors", "starts", "roots"))
             and isinstance(cache.get("unread", []), list))
 
 
@@ -95,53 +101,51 @@ def antigravity_folders(home, now):
             print(f"{folder}: {error}", file=sys.stderr)
 
 
-def _agy_session_workspaces(folder, lane_map, missed):
-    """{conversation_id: (workspace_path, repo)} for Antigravity conversations in configured lane worktrees."""
-    db_path = Path(folder) / "conversation_summaries.db"
-    if not db_path.exists():
-        return {}
-    rows = {}
-    try:
-        with contextlib.closing(sqlite3.connect(db_path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
-            cols = {r[1] for r in db.execute("PRAGMA table_info(conversation_summaries)")}
-            if "conversation_id" not in cols or "workspace_uris" not in cols:
-                return {}
-            parent_col = "parent_conversation_id" if "parent_conversation_id" in cols else "''"
-            spawner_col = "spawner_conversation_id" if "spawner_conversation_id" in cols else "''"
-            for cid, uris_raw, parent_id, spawner_id in db.execute(
-                f"SELECT conversation_id, workspace_uris, {parent_col}, {spawner_col} FROM conversation_summaries"
-            ):
-                if isinstance(cid, str) and cid:
-                    rows[cid] = (uris_raw, parent_id or spawner_id or "")
-    except (sqlite3.Error, OSError) as exc:
-        missed.append((str(db_path), None, str(exc)))
-        return {}
-
-    def _uris_of(cid):
-        seen = set()
-        cur = cid
-        while cur and cur not in seen and cur in rows:
-            seen.add(cur)
-            raw, parent = rows[cur]
-            try:
-                parsed = json.loads(raw) if isinstance(raw, str) and raw else []
-            except ValueError:
-                parsed = []
-            if isinstance(parsed, list):
-                paths = [unquote(u[7:]) for u in parsed if isinstance(u, str) and u.startswith("file://")]
-                if paths:
-                    return paths
-            cur = parent if isinstance(parent, str) else ""
-        return []
-
-    matched = {}
-    for cid in rows:
-        for ws in _uris_of(cid):
-            ok, repo = _match_lane(ws, lane_map)
-            if ok:
-                matched[cid] = (ws, repo)
+def _agy_first_ts(folder, cid, allowed_roots):
+    """Read the earliest parseable created_at/timestamp from an Antigravity transcript."""
+    path = _starters.agy_transcript_path(folder, cid, full_only=False)
+    if path is None:
+        return None
+    fd, _ = _starters.open_validated_file(path, allowed_roots)
+    with os.fdopen(fd, "rb") as f:
+        for line in f:
+            if not line.endswith(b"\n"):
                 break
-    return matched
+            if b'"created_at"' not in line and b'"timestamp"' not in line:
+                continue
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(r, dict):
+                continue
+            at = _usage.epoch(r.get("created_at") or r.get("timestamp"))
+            if at is not None:
+                return at
+    return None
+
+
+def _classify_agy_conv(cid, root_cid, ws_paths, lane_map, fm_repos, excluded, starters, root_start, now):
+    """Classify an Antigravity conversation -> (kind, repo, ws) or (None, None, None)."""
+    if cid in excluded or root_cid in excluded:
+        return None, None, None
+    ws = ws_paths[0] if ws_paths else ""
+    for candidate in ws_paths:
+        ok, repo = _match_lane(candidate, lane_map)
+        if ok:
+            return "Lanes", repo, candidate
+    is_fm, repo = _fm_match(root_cid, fm_repos)
+    if not is_fm:
+        is_fm, repo = _fm_match(cid, fm_repos)
+    if is_fm:
+        return "Foreman", repo, ws
+    if ws and _starters.excluded_worktree(ws):
+        return None, None, None
+    if starters and root_start is not None:
+        kind, s_repo = _starters.match_starter("agy", root_start, ws, True, starters, now)
+        if kind:
+            return kind, s_repo, ws
+    return None, None, None
 
 
 def _agy_row(r, conv_id, path, line_off, last_model, st_mtime, now):
@@ -180,14 +184,23 @@ def _agy_row(r, conv_id, path, line_off, last_model, st_mtime, now):
     return key, [at, model_key, inp, write, 0, read, out], last_model
 
 
-def antigravity_lane_requests(home, cache_dir, since, now, lane_map, *, missed=None):
-    """Incremental Antigravity lane calls from `transcript_full.jsonl` in `[since, now]`.
+def antigravity_lane_requests(home, cache_dir, since, now, lane_map, *,
+                              missed=None, starters=None, fm_repos=None, excluded_sids=None,
+                              fm_out=None, fm_missed=None):
+    """Incremental Antigravity calls from `transcript_full.jsonl` in `[since, now]`.
 
-    Returns [(row, None, cwd, session_id, repo), ...]. Only conversations whose workspace matches
-    a configured non-card lane worktree are read. Unreadable sessions are appended to `missed`.
+    Returns [(row, None, cwd, session_id, repo), ...] for lane-attributed calls.
+    When `fm_out` is provided, Foreman-attributed calls (Foreman's own session or Foreman-started
+    `agy` runs) are appended to `fm_out`. Unreadable sessions are appended to `missed` (lanes)
+    or `fm_missed` (Foremen).
     """
     missed = [] if missed is None else missed
-    if not lane_map:
+    fm_missed = [] if fm_missed is None else fm_missed
+    fm_map = fm_repos or {}
+    excluded = excluded_sids or set()
+    agy_starts = [w[3] for w in (starters or ()) if w[3] is not None and _starters.command_names_cli(w[5], "agy")]
+    min_agy_start = min(agy_starts) if agy_starts else None
+    if not lane_map and not fm_map and min_agy_start is None:
         return []
     cache_path = os.path.join(cache_dir, "antigravity-lane-requests.json")
     _usage.private_mode(cache_path)
@@ -197,29 +210,79 @@ def antigravity_lane_requests(home, cache_dir, since, now, lane_map, *, missed=N
     where = dict(cache.get("cwd", {}))
     sess = dict(cache.get("session", {}))
     repos = dict(cache.get("repo", {}))
+    starts = dict(cache.get("starts", {}))
     missing = set(cache.get("unread", []))
     live_files = {}
+    live_kinds = {}
     changed = False
+
+    def _record_miss(kind, path, repo, err):
+        if kind == "Foreman":
+            fm_missed.append((path, repo, err))
+        else:
+            missed.append((path, repo, err))
 
     folders = list(antigravity_folders(Path(home), now))
     for folder in folders:
-        matched = _agy_session_workspaces(folder, lane_map, missed)
-        for conv_id, (ws, repo) in matched.items():
-            path = str(Path(folder) / "brain" / conv_id / ".system_generated" / "logs" / "transcript_full.jsonl")
+        allowed_roots = [str(folder)]
+        rows = _starters.agy_all_conversations(
+            folder, missed, fm_missed=fm_missed,
+            record_lane_err=bool(lane_map), record_fm_err=bool(fm_map or min_agy_start is not None),
+        )
+        resolved = {cid: _starters.agy_resolve_conv(cid, rows) for cid in rows}
+        for conv_id, (root_cid, ws_paths, db_ts) in resolved.items():
+            root_start = db_ts if db_ts is not None else starts.get(root_cid)
+            kind, repo, ws = _classify_agy_conv(
+                conv_id, root_cid, ws_paths, lane_map, fm_map, excluded, None, root_start, now,
+            )
+            if kind is None and min_agy_start is not None and conv_id not in excluded and root_cid not in excluded:
+                ws0 = ws_paths[0] if ws_paths else ""
+                if not (ws0 and _starters.excluded_worktree(ws0)):
+                    if root_start is None:
+                        try:
+                            root_path = _starters.agy_transcript_path(folder, root_cid, full_only=False)
+                            if root_path is not None:
+                                rfd, rst = _starters.open_validated_file(root_path, allowed_roots)
+                                os.close(rfd)
+                                if rst.st_mtime >= min_agy_start and rst.st_mtime >= since:
+                                    root_start = _agy_first_ts(folder, root_cid, allowed_roots)
+                                    if root_start is not None:
+                                        starts[root_cid] = root_start
+                                        changed = True
+                        except FileNotFoundError:
+                            pass
+                        except (OSError, ValueError) as exc:
+                            missed.append((f"{folder}:{root_cid}", None, str(exc)))
+                            fm_missed.append((f"{folder}:{root_cid}", None, str(exc)))
+                    kind, repo, ws = _classify_agy_conv(
+                        conv_id, root_cid, ws_paths, lane_map, fm_map, excluded, starters, root_start, now,
+                    )
+            if kind is None:
+                continue
+            live_kinds[conv_id] = (kind, repo, ws)
             try:
-                st = os.stat(path)
+                path = _starters.agy_transcript_path(folder, conv_id, full_only=True)
+            except ValueError as exc:
+                _record_miss(kind, f"{folder}:{conv_id}", repo, str(exc))
+                continue
+            if path is None:
+                continue
+            try:
+                fd, st = _starters.open_validated_file(path, allowed_roots)
             except FileNotFoundError:
                 missing.discard(path)
                 continue
-            except OSError as exc:
-                missed.append((path, repo, str(exc)))
+            except (OSError, ValueError) as exc:
+                _record_miss(kind, path, repo, str(exc))
                 missing.add(path)
                 continue
             old = files.get(path)
             if old and len(old) == 4 and old[0] == st.st_mtime_ns and old[1] == st.st_size and path not in missing:
+                os.close(fd)
                 live_files[path] = old
                 continue
             if st.st_mtime < since and path not in missing:
+                os.close(fd)
                 if old and len(old) == 4:
                     live_files[path] = old
                 continue
@@ -228,7 +291,7 @@ def antigravity_lane_requests(home, cache_dir, since, now, lane_map, *, missed=N
             if st.st_size < off:
                 off, last_model = 0, None
             try:
-                with open(path, "rb") as f:
+                with os.fdopen(fd, "rb") as f:
                     f.seek(off)
                     for line in f:
                         if not line.endswith(b"\n"):
@@ -236,11 +299,23 @@ def antigravity_lane_requests(home, cache_dir, since, now, lane_map, *, missed=N
                         line_off = off
                         off += len(line)
                         if not any(tok in line for tok in AGY_TOKEN_BYTES):
+                            if conv_id not in starts and (b'"created_at"' in line or b'"timestamp"' in line):
+                                try:
+                                    p0 = json.loads(line)
+                                    t0 = _usage.epoch(p0.get("created_at") or p0.get("timestamp")) if isinstance(p0, dict) else None
+                                    if t0 is not None:
+                                        starts[conv_id] = t0
+                                except ValueError:
+                                    pass
                             continue
                         try:
                             parsed = json.loads(line)
                         except ValueError:
                             continue
+                        if conv_id not in starts and isinstance(parsed, dict):
+                            t0 = _usage.epoch(parsed.get("created_at") or parsed.get("timestamp"))
+                            if t0 is not None:
+                                starts[conv_id] = t0
                         res = _agy_row(parsed, conv_id, path, line_off, last_model, st.st_mtime, now)
                         if res is None:
                             continue
@@ -252,8 +327,8 @@ def antigravity_lane_requests(home, cache_dir, since, now, lane_map, *, missed=N
             except FileNotFoundError:
                 missing.discard(path)
                 continue
-            except OSError as exc:
-                missed.append((path, repo, str(exc)))
+            except (OSError, ValueError) as exc:
+                _record_miss(kind, path, repo, str(exc))
                 missing.add(path)
             live_files[path] = [st.st_mtime_ns, st.st_size, off, last_model]
 
@@ -262,22 +337,34 @@ def antigravity_lane_requests(home, cache_dir, since, now, lane_map, *, missed=N
     where = {k: where.get(k) for k in seen}
     sess = {k: sess.get(k) for k in seen}
     repos = {k: repos.get(k) for k in seen}
+    starts = {cid: t for cid, t in starts.items() if isinstance(t, (int, float)) and t >= cutoff}
     missing = {p for p in missing if not _requests.gone(p)}
     data = {
-        "version": 1, "files": live_files, "requests": seen,
-        "cwd": where, "session": sess, "repo": repos,
+        "version": 2, "files": live_files, "requests": seen,
+        "cwd": where, "session": sess, "repo": repos, "starts": starts,
         "unread": sorted(missing), "complete": not missing,
         "covered": _requests.covered(cache.get("covered"), since, now), "cycle": now,
     }
-    if changed or any(cache.get(k) != data.get(k) for k in ("files", "unread", "covered")):
+    if changed or any(cache.get(k) != data.get(k) for k in ("files", "unread", "covered", "starts")):
         os.makedirs(cache_dir, exist_ok=True)
         _requests._save_cache(cache_path, data)
     out = []
     for k, row in seen.items():
-        if since <= row[0] <= now:
+        if not (since <= row[0] <= now):
+            continue
+        cid = sess.get(k)
+        if cid in live_kinds:
+            kind, repo, ws = live_kinds[cid]
+            item = (row, None, ws or where.get(k), cid, repo)
+            if kind == "Foreman":
+                if fm_out is not None:
+                    fm_out.append(item)
+            else:
+                out.append(item)
+        else:
             ok, repo = _match_lane(where.get(k), lane_map)
             if ok:
-                out.append((row, None, where.get(k), sess.get(k), repo))
+                out.append((row, None, where.get(k), cid, repo))
     return out
 
 
@@ -341,15 +428,22 @@ def _db_sig(db_path):
     return [st.st_ino, st.st_size, st.st_mtime_ns, wal_size, wal_mtime]
 
 
-def opencode_lane_requests(home, cache_dir, since, now, lane_map, *, missed=None):
-    """Incremental OpenCode lane calls from `opencode.db` `session_message` in `[since, now]`.
+def opencode_lane_requests(home, cache_dir, since, now, lane_map, *,
+                           missed=None, starters=None, fm_repos=None, excluded_sids=None,
+                           fm_out=None, fm_missed=None):
+    """Incremental OpenCode calls from `opencode.db` `session_message` in `[since, now]`.
 
     Uses `cost` when positive; falls back to the price table when `cost` is 0 or absent.
     Checks file inode/size/mtime plus `-wal` size/mtime to skip opening SQLite when unchanged.
-    Returns [(row, direct_cost, cwd, session_id, repo), ...].
+    Returns [(row, direct_cost, cwd, session_id, repo), ...] for lane-attributed calls; when
+    `fm_out` is provided, Foreman-attributed calls are appended to `fm_out`.
     """
     missed = [] if missed is None else missed
-    if not lane_map:
+    fm_missed = [] if fm_missed is None else fm_missed
+    fm_map = fm_repos or {}
+    excluded = excluded_sids or set()
+    s_sig = _starters.starter_sig(starters, "opencode")
+    if not lane_map and not fm_map and not s_sig:
         return []
     data_home = Path(os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share"))
     db_path = data_home / "opencode" / "opencode.db"
@@ -364,52 +458,93 @@ def opencode_lane_requests(home, cache_dir, since, now, lane_map, *, missed=None
     where = dict(cache.get("cwd", {}))
     sess = dict(cache.get("session", {}))
     repos = dict(cache.get("repo", {}))
+    starts = dict(cache.get("starts", {}))
+    roots = dict(cache.get("roots", {}))
     prev_sig = cache.get("dbSig")
     cursors = dict(cache.get("cursors", {})) if isinstance(prev_sig, list) and prev_sig and prev_sig[0] == sig[0] else {}
     missing = set(cache.get("unread", []))
     held = cache.get("covered")
     covers_since = isinstance(held, list) and len(held) == 2 and isinstance(held[0], (int, float)) and held[0] <= since
+    t_sig = json.dumps([sorted(lane_map or ()), sorted(fm_map.items()), sorted(excluded)], separators=(",", ":"))
 
-    def _collect():
+    def _classify_oc(sid, root_sid, directory, root_start):
+        if sid in excluded or root_sid in excluded:
+            return None, None
+        ok, repo = _match_lane(directory, lane_map)
+        if ok:
+            return "Lanes", repo
+        is_fm, repo = _fm_match(root_sid, fm_map)
+        if not is_fm:
+            is_fm, repo = _fm_match(sid, fm_map)
+        if is_fm:
+            return "Foreman", repo
+        if directory and _starters.excluded_worktree(directory):
+            return None, None
+        if s_sig and root_start is not None:
+            kind, s_repo = _starters.match_starter("opencode", root_start, directory, True, starters, now)
+            if kind:
+                return kind, s_repo
+        return None, None
+
+    def _collect(kinds_map=None):
         out = []
         for k, row in seen.items():
-            if since <= row[0] <= now:
-                ok, repo = _match_lane(where.get(k), lane_map)
-                if ok:
-                    out.append((row, costs.get(k), where.get(k), sess.get(k), repo))
+            if not (since <= row[0] <= now):
+                continue
+            sid = sess.get(k)
+            if kinds_map is not None and sid in kinds_map:
+                kind, repo = kinds_map[sid]
+            else:
+                root_sid = roots.get(sid, sid)
+                kind, repo = _classify_oc(sid, root_sid, where.get(k), starts.get(root_sid, starts.get(sid)))
+            if kind is None:
+                continue
+            item = (row, costs.get(k), where.get(k), sid, repo)
+            if kind == "Foreman":
+                if fm_out is not None:
+                    fm_out.append(item)
+            else:
+                out.append(item)
         return out
 
-    if cache.get("dbSig") == sig and covers_since and not missing:
+    if (
+        cache.get("dbSig") == sig
+        and cache.get("starterSig", "") == s_sig
+        and cache.get("targetSig", "") == t_sig
+        and covers_since
+        and not missing
+    ):
         return _collect()
 
+    live_kinds = {}
     try:
         with contextlib.closing(sqlite3.connect(db_path.absolute().as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if "session_v2" not in tables or "session_message" not in tables:
                 return _collect()
-            all_sess = {}
-            for sid, parent_id, directory in db.execute("SELECT id, parent_id, directory FROM session_v2"):
-                if isinstance(sid, str) and sid:
-                    all_sess[sid] = (parent_id or "", directory if isinstance(directory, str) else "")
-
-            def _dir_of(sid):
-                visited = set()
-                cur = sid
-                while cur and cur not in visited and cur in all_sess:
-                    visited.add(cur)
-                    parent, d = all_sess[cur]
-                    if d:
-                        return d
-                    cur = parent if isinstance(parent, str) else ""
-                return ""
+            all_sess = _starters.oc_all_sessions(db)
 
             since_ms = int(since * 1000)
             live_sids = set()
             for sid in all_sess:
-                directory = _dir_of(sid)
-                ok, repo = _match_lane(directory, lane_map)
-                if not ok:
+                root_sid, directory, root_tc = _starters.oc_resolve_session(sid, all_sess)
+                if root_tc is None and s_sig and sid not in excluded and root_sid not in excluded:
+                    if root_sid in starts:
+                        root_tc = starts[root_sid]
+                    else:
+                        row_tc = db.execute(
+                            "SELECT MIN(time_created) FROM session_message WHERE session_id = ?", (root_sid,)
+                        ).fetchone()
+                        if row_tc and row_tc[0] is not None:
+                            root_tc = _starters._ts_sec(row_tc[0])
+                if root_tc is not None:
+                    starts[root_sid] = root_tc
+                    starts[sid] = root_tc
+                roots[sid] = root_sid
+                kind, repo = _classify_oc(sid, root_sid, directory, root_tc)
+                if kind is None:
                     continue
+                live_kinds[sid] = (kind, repo)
                 live_sids.add(sid)
                 cur = cursors.get(sid)
                 valid_cur = isinstance(cur, (int, float)) and not isinstance(cur, bool)
@@ -448,7 +583,10 @@ def opencode_lane_requests(home, cache_dir, since, now, lane_map, *, missed=None
             cursors = {sid: c for sid, c in cursors.items() if sid in live_sids}
         missing.discard(str(db_path))
     except (sqlite3.Error, OSError) as exc:
-        missed.append((str(db_path), None, str(exc)))
+        if lane_map:
+            missed.append((str(db_path), None, str(exc)))
+        if fm_map or s_sig:
+            fm_missed.append((str(db_path), None, str(exc)))
         missing.add(str(db_path))
 
     cutoff = now - 2 * _usage.WEEK
@@ -457,188 +595,28 @@ def opencode_lane_requests(home, cache_dir, since, now, lane_map, *, missed=None
     where = {k: where.get(k) for k in seen}
     sess = {k: sess.get(k) for k in seen}
     repos = {k: repos.get(k) for k in seen}
+    starts = {sid: t for sid, t in starts.items() if isinstance(t, (int, float)) and t >= cutoff}
+    live_sids_kept = set(sess.values()) | set(starts)
+    roots = {sid: r for sid, r in roots.items() if sid in live_sids_kept}
     data = {
-        "version": 3, "dbSig": sig, "requests": seen, "costs": costs,
-        "cwd": where, "session": sess, "repo": repos, "cursors": cursors,
+        "version": 4, "dbSig": sig, "starterSig": s_sig, "targetSig": t_sig,
+        "requests": seen, "costs": costs, "cwd": where, "session": sess, "repo": repos,
+        "starts": starts, "roots": roots, "cursors": cursors,
         "unread": sorted(missing), "complete": not missing,
         "covered": _requests.covered(held, since, now), "cycle": now,
     }
     os.makedirs(cache_dir, exist_ok=True)
     _requests._save_cache(cache_path, data)
-    return _collect()
+    return _collect(live_kinds if live_kinds else None)
 
 
-def _resolve_model(m):
-    if not isinstance(m, str) or not m:
-        return m
-    found = _pricing.known(m)
-    if found:
-        return found
-    if m.startswith("opencode:"):
-        bare = m.removeprefix("opencode:").rsplit("/", 1)[-1]
-        if bare:
-            found = _pricing.known(bare)
-            if found:
-                return found
-    return m
-
-
-def _call_cost(row, reported):
-    """(dollars, whether an estimate) of a call: as `_pricing.priced()` gives it when OpenCode reported no cost (None).
-    Else, as a card's step (model_usd()), at the owner's price of its model, or of the model it is an alias of, in force
-    when it ran; with none, the cost reported."""
-    if reported is None:
-        return _pricing.priced(row, _resolve_model)
-
-    def now():
-        m, k = row[1], _pricing.known(row[1])
-        # The built-in table has no opencode: ID, so a row for one is the owner's.
-        if k and (m.startswith("opencode:") or k in _pricing.OVERRIDDEN):
-            return _pricing.priced(row, _pricing.known)
-        return reported, False
-
-    return _pricing.then(row[0], now, lambda got: got[0] is not None)
-
-
-def summarize_items(items, *, partial=False):
-    """Sum priced calls, tokens, estimates, and unpriced call count without dropping known spend.
-
-    Each item is `(row, reported)` where `reported` is None or OpenCode's reported cost, a positive float
-    (`_call_cost()`); a third part is the tables of its project's own prices (`_pricing.tables_of()`), None for the
-    machine's.
-    """
-    tokens, has_tokens, tok_unknown = 0, False, False
-    usd, priced_n, left_out = 0.0, 0, 0
-    estimate = False
-    for row, reported, *tables in items:
-        for x in _requests.model_calls([row]):
-            for i in (2, 3, 4, 6):
-                v = x[i]
-                if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    tokens += v
-                    has_tokens = True
-                else:
-                    tok_unknown = True
-        with _pricing.using(tables[0] if tables else None):
-            c, guessed = _call_cost(row, reported)
-        if c is None:
-            left_out += 1
-        else:
-            usd += c
-            priced_n += 1
-        estimate |= guessed
-    return {
-        "tokens": tokens if has_tokens or not tok_unknown else None,
-        "usd": usd if priced_n or not left_out else None,
-        "estimate": estimate,
-        "leftOut": left_out,
-        "partial": bool(partial),
-    }
-
-
-def ledger_cost(states, path, since, now, previous=None, tables=None):
-    """Sum entries in `[since, now]` from `<state>/<path>`, keeping known totals if an entry is unpriced. tables:
-    {state: the tables of its project's own prices (`_pricing.tables_of()`)}, the machine's for a state not in it."""
-    tokens, costs = [], []
-    estimate = False
-    partial = False
-    left_out = 0
-    if previous:
-        prev_tok = previous.get("tokens")
-        prev_usd = previous.get("usd")
-        prev_lo = int(previous.get("leftOut") or 0)
-        # Skip zero-item placeholders from summarize_items([]) or empty ledgers so unpriced/unread entries stay None.
-        if prev_tok is None or prev_tok != 0 or (prev_usd is not None and prev_usd != 0) or prev_lo > 0:
-            tokens.append(prev_tok)
-            if prev_usd is not None:
-                costs.append(prev_usd)
-        estimate = bool(previous.get("estimate"))
-        left_out = prev_lo
-        partial = bool(previous.get("partial"))
-    for state in states:
-        file = os.path.join(state, path)
-        try:
-            with open(file) as stream:
-                for line, raw in enumerate(stream, 1):
-                    entry = json.loads(raw)
-                    at = _usage.epoch(entry["time"])
-                    if at is None:
-                        raise ValueError(f"{file}:{line}: invalid spend time")
-                    if not since <= at <= now:
-                        continue
-                    step = entry["step"]
-                    if step is None and entry["usd"] == 0:  # No event reached a model.
-                        continue
-                    usage = step.get("usage")
-                    if step.get("unread"):
-                        tokens.append(None)
-                    elif step.get("tokens"):
-                        tokens.extend(step["tokens"].values())
-                        for part in (step.get("stats") or {}).get("approvals", {}).get("parts", []):
-                            tokens.extend(part["usage"][key] for key in ("input", "write", "output"))
-                    elif usage:  # Claude plan and check records keep the usage split alone.
-                        tokens.extend(usage[key] for key in ("input", "write", "write1h", "output"))
-                    else:
-                        tokens.append(None)
-                    if path == "foreman/antigravity-spend.jsonl" and usage:
-                        row = [at, step["model"], *(usage[k] for k in ("input", "write", "write1h", "read", "output"))]
-                        with _pricing.using((tables or {}).get(state)):
-                            c, guessed = _pricing.priced(row, lambda m: _pricing.known(m) or m)
-                        if c is None:
-                            left_out += 1
-                        else:
-                            costs.append(c)
-                        estimate |= guessed
-                    else:
-                        c = entry["usd"]
-                        if c is None:
-                            left_out += 1
-                        else:
-                            costs.append(c)
-        except FileNotFoundError:
-            continue
-        except OSError:
-            partial = True
-    known_tok = [t for t in tokens if t is not None]
-    out = {
-        "tokens": sum(known_tok) if known_tok or not tokens else None,
-        "usd": sum(costs) if costs or not left_out else None,
-        "estimate": estimate,
-    }
-    if left_out or (previous and "leftOut" in previous):
-        out["leftOut"] = left_out
-    if partial or (previous and "partial" in previous):
-        out["partial"] = partial
-    return out
-
-
-def _fm_match(sid, fm_repos):
-    if not isinstance(sid, str):
-        return False, None
-    if sid in fm_repos:
-        return True, fm_repos[sid]
-    if sid.startswith("rollout-") and sid[-36:] in fm_repos:
-        return True, fm_repos[sid[-36:]]
-    return False, None
-
-
-def _models_run(items):
-    """The model IDs the items' calls ran, sorted: for the alert of a model with no price (noprice(), lib/control.sh). A
-    call of no model, or one whose record names none, has none; a speed's ID is its model's when that has no price."""
-    out = set()
-    for x in _requests.model_calls([row for row, *_ in items]):
-        m = x[1]
-        if not isinstance(m, str) or m in ("", "<synthetic>") or m.startswith("unknown "):
-            continue
-        m = m.removesuffix(_pricing.UNKNOWN_TIER)
-        base = m.removesuffix(":fast")
-        out.add(m if _pricing.known(base) else base)
-    return sorted(out)
+_fm_match = _starters.fm_match
 
 
 def outside_totals(sources, host, checkout, midnight, week_since, now, holder_map, fm_by_state=None, *,
-                   extra_lanes=(), lane_missed=(), fm_lost_states=(), main_lost=False,
-                   limit_out=None, include_fm_ledgers=False, models_out=None, project_prices=None):
+                   extra_lanes=(), extra_fm=(), lane_missed=(), fm_lost_states=(), fm_missed=(), main_lost=False,
+                   limit_out=None, include_fm_ledgers=False, models_out=None, project_prices=None,
+                   session_meta=None, starter_windows=None, excluded_sids=None):
     """Compute today, 7-day, and per-project Foreman and Lanes spend across all CLIs.
 
     Returns (today, week, by_repo) where each window is `{"Foreman": summary, "Lanes": summary}`.
@@ -651,6 +629,11 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
     holders_dict = holder_map if isinstance(holder_map, dict) else {st: None for st in holder_map}
     fm_repos = _usage.foreman_session_repos(host, checkout, history=True)
     lmap = _lane_map(host)
+    excluded = excluded_sids or set()
+    smeta = session_meta or {}
+    cl_meta = smeta.get("claude") or {}
+    cx_meta = smeta.get("codex") or {}
+    cx_by_thread = _starters.codex_thread_map(cx_meta)
 
     fm_today, fm_week = [], []
     ln_today, ln_week = [], []
@@ -673,28 +656,69 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
         for row in rows or []:
             _add(fm_today, fm_week, by_repo_fm_t, by_repo_fm_w, (row, None), repo)
 
-    for rows, places in sources:
+    for src in sources:
+        if len(src) == 3:
+            rows, places, cli = src
+        else:
+            rows, places = src
+            cli = None
         for row, (folder, sid) in zip(rows or [], places):
-            if _requests.card_of(folder):
+            if _starters.excluded_worktree(folder):
+                continue
+            root_sid = sid
+            root_start = root_source = root_cwd = tid = None
+            if cli == "codex" and isinstance(sid, str):
+                root_sid, root_start, root_source, root_cwd = _starters.resolve_codex_root(sid, cx_meta, cx_by_thread)
+                entry = cx_meta.get(sid)
+                tid = entry[5] if isinstance(entry, (list, tuple)) and len(entry) >= 6 else None
+                if root_cwd and _starters.excluded_worktree(root_cwd):
+                    continue
+            if sid in excluded or root_sid in excluded or (tid and tid in excluded):
                 continue
             is_fm, repo = _fm_match(sid, fm_repos)
+            if not is_fm and root_sid != sid:
+                is_fm, repo = _fm_match(root_sid, fm_repos)
+            if not is_fm and tid:
+                is_fm, repo = _fm_match(tid, fm_repos)
             if is_fm:
                 _add(fm_today, fm_week, by_repo_fm_t, by_repo_fm_w, (row, None), repo)
-            else:
-                ok, repo = _match_lane(folder, lmap)
-                if ok:
-                    _add(ln_today, ln_week, by_repo_ln_t, by_repo_ln_w, (row, None), repo)
+                continue
+            match_folder = (root_cwd or folder) if cli == "codex" else folder
+            ok, repo = _match_lane(match_folder, lmap)
+            if ok:
+                _add(ln_today, ln_week, by_repo_ln_t, by_repo_ln_w, (row, None), repo)
+                continue
+            if starter_windows and cli in ("claude", "codex"):
+                if cli == "claude":
+                    cm = cl_meta.get(sid)
+                    run_start = cm[0] if isinstance(cm, (list, tuple)) and len(cm) >= 2 else None
+                    is_ni = isinstance(cm, (list, tuple)) and len(cm) >= 2 and cm[1] == "sdk-cli"
+                else:
+                    run_start = root_start
+                    is_ni = root_source == "exec"
+                kind, s_repo = _starters.match_starter(cli, run_start, match_folder, is_ni, starter_windows, now)
+                if kind == "Foreman":
+                    _add(fm_today, fm_week, by_repo_fm_t, by_repo_fm_w, (row, None), s_repo)
+                elif kind == "Lanes":
+                    _add(ln_today, ln_week, by_repo_ln_t, by_repo_ln_w, (row, None), s_repo)
 
     for row, direct_cost, folder, sid, repo in extra_lanes:
-        if _requests.card_of(folder):
+        if _starters.excluded_worktree(folder) or sid in excluded:
             continue
         _add(ln_today, ln_week, by_repo_ln_t, by_repo_ln_w, (row, direct_cost), repo)
 
-    fm_partial = bool(main_lost) or bool(fm_lost_states)
+    for row, direct_cost, folder, sid, repo in extra_fm:
+        if _starters.excluded_worktree(folder) or sid in excluded:
+            continue
+        _add(fm_today, fm_week, by_repo_fm_t, by_repo_fm_w, (row, direct_cost), repo)
+
+    fm_partial = bool(main_lost) or bool(fm_lost_states) or bool(fm_missed)
     ln_partial = bool(main_lost) or bool(lane_missed)
     lane_bad_repos = {r for _, r, *_ in lane_missed if r}
     lane_bad_all = any(not r for _, r, *_ in lane_missed)
     fm_bad_repos = {holders_dict.get(st) for st in fm_lost_states if holders_dict.get(st)}
+    fm_bad_repos.update(r for _, r, *_ in fm_missed if r)
+    fm_bad_all = any(not r for _, r, *_ in fm_missed)
 
     def _finish_fm_ledgers(s, states, since):
         for cli in ("opencode", "antigravity"):
@@ -752,7 +776,7 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
         if models_out is not None and (ran := _models_run(by_repo_fm_w.get(repo, []) + by_repo_ln_w.get(repo, []))):
             models_out[repo] = ran
         r_states = [st for st, r in holders_dict.items() if r == repo]
-        r_fm_part = bool(main_lost) or repo in fm_bad_repos
+        r_fm_part = bool(main_lost) or fm_bad_all or repo in fm_bad_repos
         r_ln_part = bool(main_lost) or lane_bad_all or repo in lane_bad_repos
         r_fm_base = summarize_items(by_repo_fm_t.get(repo, ()), partial=r_fm_part)
         r_fm_base.setdefault("leftOut", 0)

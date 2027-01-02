@@ -26,18 +26,20 @@
 # old map until the kept snapshot was SNAPOLD old.
 # snapwanted runs before install.sh loads the update cache reader.
 . "$HERE/lib/selfupdate.sh" || exit 1
-KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs KEPTREAD=$KEPT.records
+. "$HERE/lib/ghclist.sh" || exit 1
+KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs KEPTREAD=$KEPT.records KEPTGHC=$KEPT.githubjobs
 # The roots and match patterns snapinputs() passes to find. Keep both in one place so the watch test checks every
 # input snapinputs() reads.
 snapinputlist() {
-  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe
+  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe ghc=$ST/github-checks
   SNAP_INPUTS=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/declined.jsonl" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUESREAD" "$CARDS" "$M"
     "$(_su_cache_path)" "$DEFAULT_VERSION"
-    "$ST/record.error" "$ST/outside-cost.json" "$DISPATCHLOG" "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
-  SNAP_MATCHES=("$CARDS/*.answered" "$sw/runs.jsonl" "$sw/board.json" "$M/test-map.json" "$M/test-map.run.json" "$M/test-map.build.json" "$M/project.json" "$CARDS/release/run.json")
+    "$ST/record.error" "$ST/outside-cost.json" "$DISPATCHLOG" "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ST/suite-actions-probe.json" "$ta" "$ghc" "$M/project.json" "$CARDS/release/run.json" "$CARDS/release/prep.json" "$GHLIMIT" "$sw")
+  SNAP_MATCHES=("$CARDS/*.answered" "$sw/runs.jsonl" "$sw/board.json" "$M/test-map.json" "$M/test-map.run.json" "$M/test-map.build.json" "$M/project.json" "$CARDS/release/run.json" "$CARDS/release/prep.json" "$ghc/*-job.json" "$ghc/*-setup.json")
 }
+# snapghclist() is loaded from lib/ghclist.sh above so snapshot-inputs.sh and hooks/units-fetch.sh share one list.
 snapinputs() {
-  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' me='' own=() rw='' fault='' swd=() p match=()
+  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe ghc=$ST/github-checks mp='' me='' own=() rw='' fault='' swd=() p match=() gh_cur='' gh_was=''
   local SNAP_INPUTS=() SNAP_MATCHES=()
   snapinputlist
   local f=("${SNAP_INPUTS[@]}")
@@ -49,6 +51,11 @@ snapinputs() {
     esac
     f+=("$mp"); own=(-o -path "$mp")
   fi
+  if [ -e "$KEPTGHC" ]; then
+    gh_cur=$(snapghclist)
+    { IFS= read -r -d '' gh_was || :; } < "$KEPTGHC" 2>/dev/null
+    [ "$gh_cur" = "${gh_was%$'\n'}" ] || return 0
+  fi
   { { read -r rw && read -r fault; } < "$KEPTRUNS"; } 2>/dev/null
   if [ "$fault" = 1 ] && [ ! -e "$ST/record.error" ]; then return 0; fi
   case $rw in
@@ -56,7 +63,7 @@ snapinputs() {
     0) [ ! -e "$sw/runs.jsonl" ] || return 0; swd=(! -path "$sw") ;;
   esac
   for p in "${SNAP_MATCHES[@]}"; do match+=(-o -path "$p"); done
-  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS" ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$sw/*" "${swd[@]}" "${match[@]}" "${own[@]}" \) \
+  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS" ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$ghc" ! -path "$ghc/*" ! -path "$sw/*" "${swd[@]}" "${match[@]}" "${own[@]}" \) \
     -newer "$KEPT" -print -quit 2>/dev/null)" ]
 }
 snapresting() {

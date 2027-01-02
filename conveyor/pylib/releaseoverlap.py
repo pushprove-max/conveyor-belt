@@ -17,7 +17,7 @@ from .snapshot.growwaits import slicefiles
 from .snapshot.jqv import capture
 from .snapshot.records import adopted, landedissues
 from .snapshot.timesplan import globsrx
-from .snapshot.upnext import END, ownbody, ownlines, repair_title
+from .snapshot.upnext import END, ownbody_lines, ownlines, repair_title
 
 SLICE_IDX = re.compile(r": slice ([1-9][0-9]*) of [0-9]+")
 FILES_HEAD = "## Files"
@@ -64,6 +64,9 @@ def head_and_tracked(main):
 
 
 def named_files(item, tracked):
+    listed = _listed_files(item.get("body") or "")
+    if listed:
+        return tracked.intersection(p.removeprefix("./") for p in listed)
     text = (item.get("title") or "") + "\n" + (item.get("body") or "")
     named = PATH.findall(text) + re.findall(r"`([^`\n]+)`", text)
     return tracked.intersection(p.removeprefix("./").rstrip(".") for p in named)
@@ -166,7 +169,8 @@ def check(main, state, cards, issues, held, batch, compare):
 
         raise ValueError("\n" + "\n".join(conflicts) +
                          "\n" + WAIT_RULE +
-                         "\nFor a card without an issue, use Depends on: <card id> or Beside: <card id> <reason>.")
+                         "\nFor a card without an issue, use Depends on: <card id> or Beside: <card id> <reason>." +
+                         "\nA `## Files` section with one `- path` on each line limits the check to the files it lists.")
     return files
 
 
@@ -196,13 +200,19 @@ def _section_files(lines, heading):
         return []
     rest = [y for y in lines[lines.index(heading) + 1:] if y != ""]
     end = next((j for j, y in enumerate(rest) if not y.startswith("- ")), len(rest))
-    return [re.sub(r"^\s+", "", y[2:]).removeprefix("`").removesuffix("`") for y in rest[:end]]
+    items = (re.sub(r"^\s+", "", y[2:]).removeprefix("`").removesuffix("`").strip() for y in rest[:end])
+    return [p for p in items if p]
+
+
+def _listed_files(body):
+    """Paths listed under ## Files outside code blocks, or [] when missing or empty."""
+    if not isinstance(body, str) or FILES_HEAD not in body:
+        return []
+    return _section_files(ownbody_lines(body, html=False), FILES_HEAD)
 
 
 def _body_files(body):
-    lines = ownlines(body)
-    found = _section_files(lines, FILES_HEAD)
-    return found if found else (slicefiles(lines) or [])
+    return _listed_files(body) or slicefiles(ownlines(body)) or []
 
 
 def _keep_code(paths, test_rx):
@@ -335,9 +345,7 @@ def now_waits(answer, issues, entries, lines, active):
 
     def files(key):
         item = items.get(key, {})
-        # ownlines reads only split notes. Ordinary issues can have a Files section too.
-        listed = _section_files(ownbody(item.get("body") or "").splitlines(), FILES_HEAD)
-        return _part_files(item, listed, set(), set(), None)
+        return _part_files(item, [], set(), set(), None)
 
     taken = [(r["card"], files(r.get("issue") or r.get("entry"))) for r in lines
              if r.get("step") == "picked" and r.get("now") and r["card"] in active]

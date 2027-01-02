@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Multi-pane tmux session liveness and dead-pane exit status tests (local and remote helpers)."""
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -94,6 +95,13 @@ class TerminalPaneLiveness(unittest.TestCase):
 
         return fake_host_tmux, polls
 
+    def _install_ssh_stub(self, log_path):
+        # Local ssh stub runs remote commands against the fixture's real tmux socket and counts calls.
+        dh.write(os.path.join(dh.BIN, 'ssh'),
+                 f'#!/bin/sh\nprintf "call\\n" >> {shlex.quote(log_path)}\n'
+                 'for cmd; do :; done\nexec env -u TMUX sh -c "$cmd"\n',
+                 mode=0o755)
+
     def test_multipane_session_with_dead_active_pane_stays_alive(self):
         # Bug (#3755 D4): session liveness read #{pane_dead} from the active pane only, falsely marking a
         # multi-pane session dead when a dead pane had focus in list-sessions or pane_dead probes.
@@ -117,14 +125,16 @@ class TerminalPaneLiveness(unittest.TestCase):
 
         # Remote sibling helpers (term_host_list_sessions / term_host_pane_dead_status) must report alive too.
         target = 'ops@buildbox.example.com'
-        self._with_temp_probe_cache(target, '/tmp/tmux.sock')
+        sock = os.path.join(os.environ['CONVEYOR_TERM_SOCKET_DIR'], 'tmux.sock')
+        ssh_log = os.path.join(dh.M, 'ssh.log')
+        self._with_temp_probe_cache(target, sock)
+        self._install_ssh_stub(ssh_log)
 
         fake_host_tmux, polls = self._make_host_tmux_stub(tmux_ok)
 
-        with mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux) as host_run:
-            host_rows = ds.term_host_list_sessions(target, 'buildbox', '/tmp/tmux.sock')
+        host_rows = ds.term_host_list_sessions(target, 'buildbox', sock)
         self.assertEqual([(s['id'], s['dead'], s['exitStatus']) for s in host_rows], [('host-mixed', False, None)])
-        host_run.assert_called_once()  # A second SSH call only for the panes made each full list slower (#4762).
+        self.assertEqual(len(dh.lines(ssh_log)), 1)  # A second SSH call only for the panes made each full list slower (#4762).
         with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', target, '', {})), \
                 mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
             probe_start = len(polls)
@@ -183,12 +193,13 @@ class TerminalPaneLiveness(unittest.TestCase):
         self.assertEqual(ds.term_pane_dead_status('dead-active'), (True, 7))
 
         target = 'ops@buildbox.example.com'
-        self._with_temp_probe_cache(target, '/tmp/tmux.sock')
+        sock = os.path.join(os.environ['CONVEYOR_TERM_SOCKET_DIR'], 'tmux.sock')
+        self._with_temp_probe_cache(target, sock)
+        self._install_ssh_stub(os.path.join(dh.M, 'ssh.log'))
 
         fake_host_tmux, polls = self._make_host_tmux_stub(tmux_ok)
 
-        with mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):
-            host_rows = ds.term_host_list_sessions(target, 'buildbox', '/tmp/tmux.sock')
+        host_rows = ds.term_host_list_sessions(target, 'buildbox', sock)
         self.assertEqual([(s['id'], s['dead'], s['exitStatus']) for s in host_rows], [('host-dead-active', True, 7)])
         with mock.patch.object(ds, '_term_require_remote_host', return_value=('buildbox', target, '', {})), \
                 mock.patch.object(ds, 'term_tmux_host_run', side_effect=fake_host_tmux):

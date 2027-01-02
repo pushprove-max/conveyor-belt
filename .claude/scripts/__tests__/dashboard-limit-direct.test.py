@@ -82,7 +82,7 @@ class Python39Compat(unittest.TestCase):
         with mock.patch.object(limit, "datetime", sentinel):
             self.assertIs(limit._usage.datetime, sentinel)
             self.assertIs(limit._pricing.datetime, sentinel)
-            self.assertIs(limit._requests.datetime, sentinel)
+            self.assertIs(limit._rollups.datetime, sentinel)
 
 
 class DirectCliLimits(unittest.TestCase):

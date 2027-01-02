@@ -69,7 +69,7 @@ ca_skeptic_unavail() { # <merged json> <by spec> <note>
     $m[0] | .findings |= map(. + {corroboration: {mode: "skeptic", verdict: "unavailable", by: $by, note: $note}})'
 }
 
-# Check verified findings in order, retaining whole quotes and the original action deadline.
+# Check verified findings in order, retaining whole quotes and bounding each active session with $lim.
 ca_skeptic_waves() {
   local start=0 size bytes part result full=$merged sw=0
   size=$(jq -er '.limits.maxGroups' "$facts") && bytes=$(jq -er '.limits.maxBytes' "$facts") || {
@@ -89,7 +89,7 @@ ca_skeptic_waves() {
     fi
     sw=$((sw + 1))
     merged=$part
-    ca_skeptic "$r" "$wt" "$part" "$bdir" "$sha" "$area" "$how" "$f" "$((ca_deadline - EPOCHSECONDS))" "skeptic.${sw}"
+    ca_skeptic "$r" "$wt" "$part" "$bdir" "$sha" "$area" "$how" "$f" "${lim:-$TESTACTION_TIMEOUT}" "skeptic.${sw}"
     [ -z "$stopped" ] && [ "$state" = done ] || break
     result=$merged
     full=$(jq -ce --slurpfile part <(printf '%s' "$result") --argjson start "$start" --argjson n "$size" '
@@ -105,7 +105,7 @@ ca_skeptic_waves() {
 # Updates caller variable `merged` in place with corroboration tags. Never fails the audit or deletes findings.
 ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix> <rem secs> [<attempt id>]
   local r=$1 wt=$2 cur=$3 bdir=$4 sha=$5 area=$6 how=$7 f=$8 rem=$9 ta_aid=${10:-skeptic.1}
-  local scli smodel seffort sspec pids count sprompt stxt sev serr ctl_json acct rc=0 tout=0 scause parsed errtxt ign_n sid
+  local scli smodel seffort sspec pids count sprompt stxt sev serr ctl_json acct rc=0 tout=0 scause parsed errtxt ign_n sid ca_guard=1 attempt_t0=0
   scli=$(jq -r '.skeptic.cli | strings' <<<"$r" 2>/dev/null) || return 0
   smodel=$(jq -r '.skeptic.model | strings' <<<"$r" 2>/dev/null) || return 0
   seffort=$(jq -r '.skeptic.effort | strings // ""' <<<"$r" 2>/dev/null) || seffort=''
@@ -129,6 +129,7 @@ ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix
   acct=$(ca_acct_for "$scli" "$ctl_json")
   [ "$scli" != claude ] || claudedyn
   sid=$(jq -r '.id | strings' <<<"$r" 2>/dev/null) || sid=''
+  attempt_t0=$EPOCHSECONDS
   CXACCT=$acct TAOF="$how" TARUN_ID="$sid" TAATTEMPT="$ta_aid" TAACTION="$how" tasess "$scli" "$smodel" "$seffort" "$acct" "$wt" "$sprompt" "$f.txt" "$sev" "$serr" "$rem" "$stxt"
   [ "$state" = done ] || return 1
   [ ! -s "$sev" ] || cat "$sev" >> "$f.events"
@@ -136,7 +137,7 @@ ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix
   if [ -n "$stopped" ]; then
     return 0
   fi
-  if [ "$rc" = 124 ] || { [ "$rc" = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then
+  if [ "$rc" = 124 ] || { [ "$rc" = 137 ] && [ $((EPOCHSECONDS - attempt_t0)) -ge "$rem" ]; }; then
     tout=1
   fi
   scause=$(ta_classify_events "$scli" "$sev" "$serr" "$rc" "$tout")
@@ -151,15 +152,16 @@ ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix
     merged=$(ca_skeptic_unavail "$cur" "$sspec" "Skeptic output could not be checked")
     return 0
   fi
+  ign_n=$(jq -r '.ignored | length' <<<"$parsed")
+  if [ "$ign_n" -gt 0 ]; then
+    jq -r '.ignored[] | "Skeptic ignored: \(.why)"' <<<"$parsed" >> "$f.txt"
+  fi
   if [ "$(jq -r '.refusalProse == true' <<<"$parsed")" = true ]; then
     printf 'Skeptic unavailable (refused).\n' >> "$f.txt"
     merged=$(ca_skeptic_unavail "$cur" "$sspec" "Skeptic refused cross-check")
     return 0
   fi
-  ign_n=$(jq -r '.ignored | length' <<<"$parsed")
-  if [ "$ign_n" -gt 0 ]; then
-    jq -r '.ignored[] | "Skeptic ignored: \(.why)"' <<<"$parsed" >> "$f.txt"
-  elif [ "$(jq -r '.verdicts | length' <<<"$parsed")" -eq 0 ]; then
+  if [ "$ign_n" -eq 0 ] && [ "$(jq -r '.verdicts | length' <<<"$parsed")" -eq 0 ]; then
     printf 'Skeptic unavailable (no structured verdicts).\n' >> "$f.txt"
     merged=$(ca_skeptic_unavail "$cur" "$sspec" "Skeptic returned no structured verdicts")
     return 0

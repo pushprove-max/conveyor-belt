@@ -416,3 +416,26 @@ t_doctorboardprobe() {
   grep -qxF 'warning: the Board is not running (nothing serves https://localhost:8791/); fix: run /conveyor-belt:setup and answer yes to "Start the Board now?", or conveyor.sh board in the project'\''s checkout' "$T/$CASE/doc.stderr" \
     || fail "doctor mixed board_page stderr with verdict: $(grep -i board "$T/$CASE/doc.stderr" 2>/dev/null)"
 }
+
+# Bug caught: board_open left old conveyor-board-start.* logs in TMPDIR forever when starting the Board on down.
+t_boardopenstartlog() {
+  local b=$T/$CASE/bin clog=$T/$CASE/curl.log olog=$T/$CASE/open.log cc=$T/$CASE/cc tmp=$T/$CASE/tmp auth old today out rc
+  doctor_sample
+  auth=$CONVEYOR_DASHBOARD_AUTH
+  bo_bin "$b" "$clog" "$olog" 0
+  bo_cert "$auth"
+  mkdir -p "$cc/sessions" "$tmp"
+  old=$tmp/conveyor-board-start.old001
+  today=$tmp/conveyor-board-start.new001
+  printf 'old\n' > "$old"
+  printf 'today\n' > "$today"
+  touch -t 200001010000 "$old" || fail "could not set old mtime"
+  out=$(cd "$S" && env PATH="$b:$PATH" TMPDIR="$tmp" CONVEYOR_DASHBOARD_PORT=8791 CONVEYOR_DASHBOARD_AUTH="$auth" \
+    CLAUDE_CONFIG_DIR="$cc" CLAUDE_PLUGIN_OPTION_boardAutoOpen=true BO_CURL_MODE=down \
+    CONVEYOR_BOARD_START_CMD="exit 1" \
+    bash -euo pipefail -c '. "$1" && board_open "$2"' _ "$BO_LIB" "$S" 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *"the start's output: $tmp/conveyor-board-start."* ]] \
+    || fail "board_open down path did not start with a temp log: rc=$rc out=$out"
+  [ ! -e "$old" ] || fail "board_open kept an old conveyor-board-start log: $old"
+  [ -f "$today" ] || fail "board_open removed today's conveyor-board-start log: $today"
+}

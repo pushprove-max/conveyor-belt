@@ -323,3 +323,37 @@ t_deploynone() {
   out=$(loop release 1.2.0 2>&1) && tagged v1.2.0 || fail "release with no workflow chosen: $out"
   [ ! -e "$STUB/dt.calls" ] || fail "a release with no deployment test asked GitHub's Actions: $(cat "$STUB/dt.calls")"
 }
+
+# Bugs: release-prep omitted suiteEnded, snapshot dropped concurrent release/prep.json, or omitted githubJobs
+# (setup jobs, unknown future *-job.json files, suite probe asOf, and card github check outcomes).
+t_deploysnapjobs() {
+  local out snap st rel=$T/$CASE/cards/release ghc
+  dtsetup
+  fx_in 'printf "%s\n" "${STATE%/*}"'
+  st=$(cat "$T/$CASE/run.out")
+  ghc=$st/github-checks
+  mkdir -p "$ghc"
+  jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{purpose:"card",kind:"setup",state:"running",step:"test",startedAt:$t,endedAt:null}' > "$ghc/card-job.json"
+  jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{kind:"canary-job",state:"awaiting-quorum",startedAt:$t}' > "$ghc/canary-job.json"
+  jq -cn '{blob:"abc123",runId:"probe-1",state:"passed",at:"2027-01-01T11:00:00Z",checkedAt:"2027-01-01T11:05:00Z",url:"https://github.com/o/r/actions/runs/77"}' \
+    > "$st/suite-actions-probe.json"
+  jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{card:"c-gh1",issue:7,step:"github",result:"skipped",time:$t,tokens:{claude:0,codex:0},sha:"",repo:"main",title:"gh test",runId:"88",url:"https://github.com/o/r/actions/runs/88",commit:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",reason:"skipped by owner",skippedBy:"owner"}' \
+    >> "$st/cards.jsonl"
+  out=$(loop release 1.1.0 2>&1) && tagged v1.1.0 || fail "release did not finish: $out"
+  jq -e '.suiteEnded | type == "string" and length > 0' "$RUN" >/dev/null || fail "release record lacks suiteEnded: $(cat "$RUN")"
+  jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{kind:"release",step:"release-prep",version:"1.2.0",state:"running",since:$t,ended:null,sha:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",pid:999999}' \
+    > "$rel/prep.json"
+  snap=$(loop snapshot --fresh) || fail "snapshot failed"
+  jq -e '(.suites[] | select(.kind == "release" and .step == "release") | (.suiteEnded | type == "string") and (.prep.version == "1.2.0"))
+    and (.suites | any(.kind == "release" and .step == "release-prep" and .version == "1.2.0"))' <<<"$snap" >/dev/null \
+    || fail "snapshot lacks suiteEnded or prep.json: $(jq -c '.suites' <<<"$snap")"
+  jq -e '(.health.githubJobs.jobs | any(.id == "card" and .kind == "setup" and .state == "running"))
+    and (.health.githubJobs.jobs | any(.kind == "canary-job" and .state == "awaiting-quorum"))
+    and (.health.githubJobs.probe | .state == "passed" and .checkedAt == "2027-01-01T11:05:00Z")
+    and (.health.githubJobs.cardChecks | any(.card == "c-gh1" and .result == "skipped" and .runId == "88"))' <<<"$snap" >/dev/null \
+    || fail "snapshot health.githubJobs missing expected records: $(jq -c '.health.githubJobs' <<<"$snap")"
+}

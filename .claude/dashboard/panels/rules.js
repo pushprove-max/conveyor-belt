@@ -803,7 +803,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared), seatMenus);
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));
   const suite = window.DASH_APP.use('rules-suite', shared);
-  Object.assign(shared, suite, window.DASH_APP.use('rules-spine', shared));
+  Object.assign(shared, suite, window.DASH_APP.use('rules-reviews', shared), window.DASH_APP.use('rules-spine', shared));
   Object.assign(shared, window.DASH_APP.use('rules-lanes', shared), window.DASH_APP.use('rules-modelfind', shared));
   Object.assign(shared, window.DASH_APP.use('rules-presets', shared));
   Object.assign(shared, window.DASH_APP.use('rules-tracker', shared));

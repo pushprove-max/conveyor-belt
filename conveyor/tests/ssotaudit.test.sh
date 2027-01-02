@@ -321,8 +321,8 @@ EOF
   # wait_until: background judge session completion is reported via action record state.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "scan not done"
   prompt=$(cat "$STUB"/ta-prompt.*)
-  grep -Fq "Already handled pairIds (do not propose): $p1 (Dismissed)" <<<"$prompt" \
-    || fail "mixed-group held pairId missing from prompt: $prompt"
+  grep -Fq "Already handled pairIds (do not propose): $p1 (Dismissed)" <<<"$prompt" && grep -Fq 'every unhandled pairId' <<<"$prompt" \
+    || fail "mixed-group held pairId missing from prompt or prompt contradicts it: $prompt"
   for omitted in "$pid_const" "$old_v" "$old_f" "$old_l"; do
     ! grep -Fq "$omitted" <<<"$prompt" || fail "prompt included held pairId not in filtered dossier ($omitted)"
   done
@@ -494,4 +494,40 @@ t_ssotbadstore() {
   wait_until "[ \"\$(tarec $id2 .state)\" = done ]" "cat '$ta/$id2.json' '$ta/$id2.err'" || fail "recovery scan did not end done"
   jq -e '.modelSkipped == true and .watermarkHeld == false' "$ta/$id2.json" > /dev/null \
     || fail "recovery scan record unexpected: $(cat "$ta/$id2.json")"
+}
+
+# Bug it catches (#4973, E7/E11/E12): ca_parse() and ca_make_unjudged() fell back to locations[0] on a 3-file SSOT
+# candidate instead of reporting exact pair endpoints (when pairs exists) or null (when a legacy candidate lacks pairs).
+t_ssotskiploc() {
+  tasetup
+  local sha bc fp dos="$T/$CASE/dos.json" legacy="$T/$CASE/legacy.json" txt="$T/$CASE/reply.txt"
+  sha=$(git -C "$R" rev-parse HEAD)
+  fp=$(printf 'a%.0s' $(seq 1 64))
+  bc=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import ssotaudit_scan as s; print(s.pair_id("tri", "duplicate-helper", "fn_b", ("src/b.py", "fn_b"), ("src/c.py", "fn_c")))' "$SRC/tools")
+  jq -cn --arg s "$sha" --arg p "$bc" --arg fp "$fp" '{
+    version: 1, project: "tri", sha: $s,
+    candidates: [{
+      id: "duplicate-helper:1111111111111111", kind: "duplicate-helper", key: "fn",
+      pairIds: [$p], evidenceFingerprint: $fp,
+      pairs: {($p): [
+        {path: "src/b.py", symbol: "fn_b", line: 2, endLine: 2},
+        {path: "src/c.py", symbol: "fn_c", line: 3, endLine: 3}
+      ]},
+      locations: [
+        {path: "src/a.py", symbol: "fn_a", line: 1, endLine: 1},
+        {path: "src/b.py", symbol: "fn_b", line: 2, endLine: 2},
+        {path: "src/c.py", symbol: "fn_c", line: 3, endLine: 3}
+      ]
+    }]
+  }' > "$dos"
+  jq -c '.candidates[0] |= del(.pairs, .key)' "$dos" > "$legacy"
+  printf 'SKIP: %s | Unrelated helpers\n' "$bc" > "$txt"
+  fx_in '. "'"$SRC"'/lib/codeaudit.sh" && ca_spec ssot-audit || exit 1; ca_parse "'"$txt"'" "$(jq -cn --arg s "'"$sha"'" "{id:\"0123456789ab\",commit:\$s}")" "'"$dos"'"'
+  [ "$RC" = 0 ] && jq -e --arg p "$bc" '.skipped[0] | .pairId == $p and .location == "src/b.py:2 | fn_b ↔ src/c.py:3 | fn_c"' "$T/$CASE/run.out" >/dev/null \
+    || fail "ca_parse lost exact SSOT pair location ($RC): $(cat "$T/$CASE/run.out")"
+  fx_in '. "'"$SRC"'/lib/codeaudit.sh" && ca_spec ssot-audit || exit 1; ca_parse "'"$txt"'" "$(jq -cn --arg s "'"$sha"'" "{id:\"0123456789ab\",commit:\$s}")" "'"$legacy"'"'
+  [ "$RC" != 0 ] || fail "ca_parse accepted legacy SSOT candidate without pairs: $(cat "$T/$CASE/run.out")"
+  fx_in '. "'"$SRC"'/lib/codeaudit.sh" && ca_make_unjudged "'"$legacy"'" "$(jq -cn --arg p "'"$bc"'" "[\$p]")" no_answer claude:m:low'
+  [ "$RC" = 0 ] && jq -e --arg p "$bc" '.[0] | .pairId == $p and .detector == "duplicate-helper" and .location == null' "$T/$CASE/run.out" >/dev/null \
+    || fail "ca_make_unjudged fell back to locations[0] on legacy 3-file SSOT candidate ($RC): $(cat "$T/$CASE/run.out")"
 }

@@ -588,6 +588,9 @@ PRIVVIS=${STATE%/*}/privacy-visibility.json # {"repo", "visibility", "at"}: the 
 GITHUB=${CONVEYOR_GITHUB:-}
 # Picks use the saved queue at any age. Samples use it while younger than SAMPLE.
 ISSUES=${STATE%/*}/issues.json
+# Failed area-label attempts by the loop (labelissues(), lib/areas.sh): {"<issue number>": <epoch seconds>}.
+# shellcheck disable=SC2034 # read by lib/areas.sh, which lib/prompts.sh sources beside this file
+ISSUESAREA=${STATE%/*}/issues-area-retry.json
 # When a full read of the open issues that found none began, {"readAt": "<UTC ISO 8601>"} (openissues(),
 # lib/issues.sh): the last such read, or an older one that was after the second of the card records' last
 # write when newer empty reads were skipped (issuesreadput(), lib/issues.sh: a newer time frees no more; a later write

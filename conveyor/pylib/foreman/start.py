@@ -19,7 +19,7 @@ from ..snapshot.jqv import opt, timegm, tostring
 from ..snapshot.timesplan import bashq
 from . import common, common_claim, common_wake, lane_files, run, step
 from .common_claim import claim, claim_, claude_rec, told
-from .context import browser_line, context, mockup_steps_line
+from .context import browser_line, context, mockup_steps_line, owner_rules_update
 
 GONE = 86400
 
@@ -574,7 +574,7 @@ def claim_cmd(sid, claim_add=0, observed=None):
     run.out(pre + "\n\n")
     if claim_add:
         run.CTX_LIMIT -= claim_add + run.nb(pre + "\n\n")
-    run.out(context())
+    run.out(context(record_sid=sid))
     return 0
 
 
@@ -600,16 +600,22 @@ def off(sid=None):
 def words():
     """In a project's main checkout, the owner's words for the role claim it: its reply the claim's first line and its
     cache-time line if any (a prompt hook's additionalContext), and the session's name with it; any other prompt names,
-    once, a Foreman session that start did not name (title), or warns a former Foreman or reclaims from an ended one."""
+    once, a Foreman session that start did not name (title), sends owner rules again once when they changed, or warns a
+    former Foreman or reclaims from an ended one."""
     if not inmain():
         return 0
     if run.WORDS or (os.environ.get("CONVEYOR_INTERACTIVE_CLI") == "agy" and common.marked() == run.SID):
         if not common.foreman(run.SID):
             return common.locked(_notice, run.SID, True) if _pending_notice(run.SID, True) else 0
-        if common._read(common.FD + "/titled") == run.SID:
-            return 0
-        titled(run.SID)
-        run.say({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": title()}})
+        hook_out = {"hookEventName": "UserPromptSubmit"}
+        if common._read(common.FD + "/titled") != run.SID:
+            titled(run.SID)
+            hook_out["sessionTitle"] = title()
+        updated = owner_rules_update(run.SID)
+        if updated:
+            hook_out["additionalContext"] = updated
+        if len(hook_out) > 1:
+            run.say({"hookSpecificOutput": hook_out})
         return 0
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):

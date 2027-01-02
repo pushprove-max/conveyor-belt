@@ -850,7 +850,8 @@ test('Concurrency reconciles 502/504 Stop, submittedPairs, All projects, older a
       w.sources.at(-1).emit('snapshot', lateSnap201);
       await settle();
       assert.ok(pageCalls.some((c) => c.repo === 'sample' && c.page === 1), 'All projects fetches page 1 from saved findingsRev');
-      assert.match(get('[data-repo="sample"]').textContent, /1–50 of 201/);
+      assert.match(get('[data-repo="sample"]').textContent, /201 open/);
+      assert.match(get('.sh-pane-concurrency .sh-audit-pages').textContent, /1–50 of 201/);
       pageCalls.length = 0;
       w.CT_OVERLAYS.setProject('sample');
       await settle();
@@ -1155,4 +1156,670 @@ test('Concurrency preview: 1885 candidates/48 waves, slow scan, cancel, error, z
   await settle();
   await settle();
   assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'concurrency-audit', args: ['--preview-id', 'fedcba987654'], repo: 'sample' }]);
+});
+
+// Bug it catches (#4975): new start inherited prior run's progress age (0 s beside 5 min 15 s),
+// hub pill showed 0 while running, lagging summary (>2 min, including after reload) kept Stop,
+// running timer, and 6 old findings instead of reconciling via progress + scoped results (lastScanId),
+// or delayed older reads / project switches bled state across runs or projects.
+test('Code Audits reconcile live badge, timer, age and lagging summary counts across reload, newer run and project switch', async () => {
+  const covOf = (rev, rem, count, over = {}) => ({
+    scannedFiles: 90, candidateGroupsTotal: rev + rem, handledGroups: 0, includedGroups: rev + rem,
+    submittedPairs: rev + rem, reviewedGroups: rev, remainingGroups: rem, reviewedPairs: rev, remainingPairs: rem,
+    findingCount: count, skipped: {}, truncated: false, truncationReason: null, ...over,
+  });
+  const makeLeak = (n, condition = 'Never released') => ({
+    pairId: `unbounded-growth:${String(n).padStart(16, '0')}`, condition, cardN: n, scanId: 'e41533bb0fe9',
+    summary: `Leak ${n}`, card: { title: `Fix leak ${n}`, body: `## Cause\nLeak ${n}.\n\n## Design\nFree.\n\n## Done when\n- Freed.` },
+  });
+  const tStart = Date.UTC(2027, 0, 2, 2, 26, 40);
+  const tEnd = tStart + (10 * 60 + 44) * 1000; // 02:37:24Z (10m44s)
+  const tLag = Date.UTC(2027, 0, 2, 2, 39, 30); // >2 min after completion
+  const oldRunId = 'c48ff5106106';
+  const leakRunId = 'e41533bb0fe9';
+  const newerRunId = 'f0f0f0f0f0f0';
+  const sixFindings = Array.from({ length: 6 }, (_, i) => makeLeak(i + 1));
+  const eightFindings = Array.from({ length: 8 }, (_, i) => makeLeak(i + 1, i < 5 ? 'Never released' : 'Grows forever'));
+  const makeHubSnap = (sample = {}, other = {}) => {
+    const data = full();
+    data.panels.machine.data.repos = ['sample', 'other'];
+    data.panels.declined.data.heals = [
+      { repo: 'sample', entries: [], dropped: [], areas: [], ...sample },
+      { repo: 'other', entries: [], dropped: [], areas: [], ...other },
+    ];
+    return data;
+  };
+
+  // D1: Prior active run accumulates 5 min 15 s age; a new start immediately resets age and shows LIVE pill before snapshot flips.
+  const w1 = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' },
+    makeHubSnap({ ssot: { run: { id: '111111111111', state: 'running', start: new Date(tStart).toISOString(), coverage: covOf(1, 9, 0) }, open: [] } }));
+  w1.clock = tStart;
+  const get1 = (sel) => w1.document.querySelector(sel);
+  const pill1 = () => get1('.sh-audits-hub [data-audit="ssot"] .chip').textContent;
+  const origFetch1 = w1.fetch;
+  let prog1 = { id: '111111111111', state: 'running', start: new Date(tStart).toISOString(), coverage: covOf(1, 9, 0) };
+  w1.fetch = (url, opts) => {
+    if (!String(url).includes('status=progress')) return origFetch1.call(w1, url, opts);
+    return Promise.resolve({ ok: true, json: async () => ({ run: prog1 }) });
+  };
+  tick(w1, 5 * 60 * 1000 + 15 * 1000);
+  await settle();
+  assert.match(get1('.audit-age').textContent, /5 min 15 s/);
+  // Stop previous run and flip snapshot to done with 0 open.
+  prog1 = { id: '111111111111', state: 'done', start: new Date(tStart).toISOString(), end: new Date(w1.clock).toISOString(), coverage: covOf(10, 0, 0) };
+  snap(w1, makeHubSnap({ ssot: { run: prog1, open: [] } }));
+  assert.equal(pill1(), '0');
+  // Start new run c48ff5106106; snapshot still shows previous done run (0 open).
+  const newStartIso = new Date(w1.clock).toISOString();
+  w1.clock += 82;
+  prog1 = { id: oldRunId, state: 'running', start: newStartIso, coverage: covOf(0, 5, 0) };
+  w1.reply = { ok: true, status: 200, text: async () => oldRunId };
+  w1.previewReply = { ok: true, status: 200, json: async () => ({
+    previewId: 'abcdef012345', commit: '1'.repeat(40), scope: 'All areas',
+    coverage: { scannedFiles: 10, handledGroups: 0, remainingCandidates: 5, remainingGroups: 5, batchCount: 1 },
+    cost: { state: 'unknown', uncertainty: 'No history yet.' },
+  }) };
+  const runBtn1 = get1('[data-act="ssot-run"]');
+  runBtn1.click();
+  await settle();
+  await settle();
+  runBtn1.click();
+  await settle();
+  await settle();
+  assert.equal(pill1(), 'LIVE', 'pill reads LIVE immediately on new run even while snapshot shows 0');
+  assert.equal(get1('#subribbon [data-sub="audits"] .sub-count').textContent, 'LIVE');
+  assert.doesNotMatch(get1('.audit-age')?.textContent || '', /5 min 15 s/, 'new start never shows prior run age');
+  // Snapshot for c48ff5106106 arrives at 82 ms.
+  snap(w1, makeHubSnap({ ssot: { run: prog1, open: [] } }));
+  tick(w1, 0);
+  await settle();
+  assert.equal(get1('.audit-duration').textContent, '0 s');
+  assert.doesNotMatch(get1('.audit-age')?.textContent || '', /5 min 15 s/);
+  assert.equal(pill1(), 'LIVE');
+  // Complete run and confirm pill clears with clock frozen at server end.
+  const endNew = new Date(Date.parse(newStartIso) + 95000).toISOString();
+  prog1 = { id: oldRunId, state: 'done', start: newStartIso, end: endNew, coverage: covOf(5, 0, 0) };
+  snap(w1, makeHubSnap({ ssot: { run: prog1, open: [] } }));
+  assert.equal(pill1(), '0');
+  assert.match(get1('.audit-coverage-meta').textContent, /(?:^|·)1 min$/);
+  w1.clock += 60000;
+  tick(w1, 0);
+  assert.match(get1('.audit-coverage-meta').textContent, /(?:^|·)1 min$/, 'elapsed stays frozen at server end');
+
+  // D2 & D3: Reopen/reload with stale heals summary (02:39:30, running, 160/175, 6 findings) while server finished at 02:37:24 (10m44s, 175/175, 8 findings).
+  const staleSnap = makeHubSnap(
+    { leaks: { run: { id: leakRunId, state: 'running', start: new Date(tStart).toISOString(), coverage: covOf(160, 15, 6) }, open: sixFindings, dismissed: [], filed: [] } },
+    { leaks: { run: { id: '222222222222', state: 'done', start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), coverage: covOf(1, 0, 1) }, open: [makeLeak(99)], dismissed: [], filed: [] } },
+  );
+  const w2 = live({ query: '?tab=selfheals&view=audits&audit=leaks&project=sample' }, staleSnap);
+  w2.clock = tLag;
+  const get2 = (sel) => w2.document.querySelector(sel);
+  const all2 = (sel) => Array.from(w2.document.querySelectorAll(sel));
+  const pill2 = () => get2('.sh-audits-hub [data-audit="leaks"] .chip').textContent;
+  const badge2 = () => get2('#subribbon [data-sub="audits"] .sub-count').textContent;
+  const origFetch2 = w2.fetch;
+  let openLastScanId = 'old000000000';
+  let holdOldOpen = null;
+  let openCalls = 0;
+  const doneRun = { id: leakRunId, state: 'done', start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), coverage: covOf(175, 0, 8) };
+  w2.fetch = async (url, opts) => {
+    const u = String(url);
+    if (!u.startsWith('api/audit-findings?')) return origFetch2.call(w2, url, opts);
+    const q = new URL(u, w2.location.href).searchParams;
+    if (q.get('status') === 'progress' && q.get('id') === leakRunId) {
+      return { ok: true, json: async () => ({ run: doneRun }) };
+    }
+    if (q.get('status') === 'progress' && q.get('id') === newerRunId) {
+      return { ok: true, json: async () => ({ run: { id: newerRunId, state: 'running', start: new Date(tLag).toISOString(), coverage: covOf(0, 4, 0) } }) };
+    }
+    if (q.get('status') === 'open') {
+      openCalls += 1;
+      if (holdOldOpen) {
+        const gate = holdOldOpen;
+        holdOldOpen = null;
+        return gate;
+      }
+      const cond = q.get('condition');
+      const filtered = cond ? eightFindings.filter((f) => f.condition === cond) : eightFindings;
+      const condCounts = Object.fromEntries(['Never released', 'Grows forever'].map((c) => [c, eightFindings.filter((f) => f.condition === c).length]));
+      return {
+        ok: true,
+        json: async () => ({
+          rows: filtered, total: filtered.length, page: 1, revision: 'a'.repeat(64),
+          lastScanId: openLastScanId,
+          totals: { open: 8, filed: 0, dismissed: 0 },
+          filedCounts: { Filed: 0, Landed: 0, Verified: 0, 'Still present': 0, 'Could not verify': 0 },
+          conditions: condCounts,
+          signalCounts: { disputed: 0 },
+        }),
+      };
+    }
+    return origFetch2.call(w2, url, opts);
+  };
+
+  // First progress read discovers done; mismatched lastScanId keeps explicit updating state without relabeling 6 old rows.
+  tick(w2, 1000);
+  await settle();
+  await settle();
+  assert.equal(get2('[data-act="leak-stop"]'), null, 'Stop removed once progress confirms Done');
+  assert.equal(pill2(), '…', 'pill shows updating while matching counts are unavailable');
+  assert.match(get2('.sh-ssot-meta').textContent, /Done/);
+  assert.match(get2('.sh-audit-pages').textContent, /Results for this run are not saved yet/);
+  assert.equal(all2('.sh-pane-leaks [data-pair]').length, 0, 'old 6 rows are not relabeled as current');
+
+  // Retry once findings.json matches leakRunId: Done, 175/175, 8 findings, frozen 10 min 44 s, pill 8, filters & selection work.
+  openLastScanId = leakRunId;
+  get2('.sh-audit-pages button').click();
+  await settle();
+  await settle();
+  assert.equal(get2('[data-act="leak-stop"]'), null);
+  assert.match(get2('.sh-ssot-meta').textContent, /Done/);
+  assert.match(get2('.audit-coverage-title').textContent, /8 findings in this run/);
+  assert.match(get2('.audit-coverage-line').textContent, /Reviewed 175 groups\./);
+  assert.match(get2('.audit-coverage-details').textContent, /Reviewed175Remaining0/);
+  assert.match(get2('.audit-coverage-meta').textContent, /(?:^|·)10 min$/);
+  assert.equal(pill2(), '8');
+  assert.equal(badge2(), '8');
+  assert.doesNotMatch(get2('.sh-pane-leaks').textContent, /Previous audit results/, 'matching lastScanId is not labeled as previous results');
+  assert.match(get2('.sh-pane-leaks .vfy-kpis').textContent, /Open Verified.*8/);
+  assert.equal(all2('.sh-pane-leaks [data-pair]').length, 8);
+  assert.match(get2('.sh-pane-leaks .sh-audit-pages').textContent, /1–8 of 8/);
+
+  // Filter click works even while the lagging running snapshot is still in memory.
+  get2('.sh-pane-leaks [data-cond="Grows forever"]').click();
+  await settle();
+  await settle();
+  assert.equal(all2('.sh-pane-leaks [data-pair]').length, 3);
+  assert.match(get2('.sh-pane-leaks .sh-audit-pages').textContent, /1–3 of 3/);
+  // Selection works on reconciled rows.
+  const firstCheck = get2('.sh-pane-leaks [data-pair] input[type="checkbox"]');
+  firstCheck.click();
+  await settle();
+  assert.match(get2('.sh-ssot-bar').textContent, /1 selected/);
+
+  // Delayed stale response from an earlier filter must not overwrite current selection/results.
+  let resolveDelayed;
+  holdOldOpen = new Promise((resolve) => { resolveDelayed = resolve; });
+  get2('.sh-pane-leaks [data-cond="Never released"]').click();
+  await settle();
+  get2('.sh-pane-leaks [data-cond="all"]').click();
+  await settle();
+  await settle();
+  const callsBeforeDelayed = openCalls;
+  resolveDelayed({ ok: true, json: async () => ({ rows: [makeLeak(1)], total: 1, page: 1, revision: 'b'.repeat(64), lastScanId: leakRunId, totals: { open: 1, filed: 0, dismissed: 0 }, conditions: {}, signalCounts: { disputed: 0 } }) });
+  await settle();
+  assert.equal(openCalls, callsBeforeDelayed);
+  assert.equal(all2('.sh-pane-leaks [data-pair]').length, 8);
+  assert.equal(pill2(), '8');
+
+  // Late stale running snapshot (freshly parsed object, not same reference) does not regress Done, timer, or 8 findings,
+  // and does not block filters or page controls (E1).
+  snap(w2, JSON.parse(JSON.stringify(staleSnap)));
+  assert.equal(get2('[data-act="leak-stop"]'), null);
+  assert.equal(pill2(), '8');
+  assert.match(get2('.audit-coverage-meta').textContent, /(?:^|·)10 min$/);
+  get2('.sh-pane-leaks [data-cond="Grows forever"]').click();
+  await settle();
+  await settle();
+  assert.equal(all2('.sh-pane-leaks [data-pair]').length, 3, 'filter still works with fresh stale running snapshot');
+  assert.match(get2('.sh-pane-leaks .sh-audit-pages').textContent, /1–3 of 3/);
+  get2('.sh-pane-leaks [data-cond="all"]').click();
+  await settle();
+  await settle();
+  assert.equal(all2('.sh-pane-leaks [data-pair]').length, 8);
+
+  // Fresh terminal snapshot for the same run with one finding dismissed (8 -> 7) updates both pill and pane (E2),
+  // and a subsequent stale running snapshot stays at 7 instead of reverting to 8 or 6.
+  const doneSevenSnap = makeHubSnap(
+    { leaks: { run: doneRun, open: eightFindings.slice(0, 7), dismissed: [eightFindings[7]], filed: [] } },
+    { leaks: { run: { id: '222222222222', state: 'done', start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), coverage: covOf(1, 0, 1) }, open: [makeLeak(99)], dismissed: [], filed: [] } },
+  );
+  snap(w2, doneSevenSnap);
+  assert.equal(pill2(), '7', 'fresh terminal snapshot updates pill to 7');
+  assert.equal(all2('.sh-pane-leaks [data-pair]').length, 7, 'cached terminal snapshot must not hide dismissed finding');
+  snap(w2, JSON.parse(JSON.stringify(staleSnap)));
+  assert.equal(pill2(), '7', 'late stale snapshot keeps updated cached count 7');
+  assert.equal(all2('.sh-pane-leaks [data-pair]').length, 7);
+
+  // Project switch isolates state cleanly: other project shows its own 1 open finding (not sample's 7).
+  w2.CT_OVERLAYS.setProject('other');
+  await settle();
+  assert.equal(pill2(), '1');
+  assert.equal(all2('.sh-pane-leaks [data-pair]').length, 1);
+
+  // Switch back to sample; a newer run flips pill to LIVE without keeping old run's 7 as current.
+  w2.CT_OVERLAYS.setProject('sample');
+  await settle();
+  assert.equal(pill2(), '7');
+  w2.sources.at(-1).readyState = 1;
+  w2.sources.at(-1).emit('open');
+  w2.sources.at(-1).emit('snapshot', makeHubSnap(
+    { leaks: { run: { id: newerRunId, state: 'running', start: new Date(tLag).toISOString(), coverage: covOf(0, 4, 0) }, open: eightFindings.slice(0, 7), dismissed: [], filed: [] } },
+    { leaks: { run: { id: '222222222222', state: 'done', start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), coverage: covOf(1, 0, 1) }, open: [makeLeak(99)], dismissed: [], filed: [] } },
+  ));
+  assert.equal(pill2(), 'LIVE');
+  assert.ok(get2('[data-act="leak-stop"]'));
+  assert.match(get2('.sh-pane-leaks').textContent, /Previous audit results/);
+
+  // Stopping a new run before its first wave saves (0 reviewed, 0 findings) accepts the previous store
+  // while the summary lags instead of locking on Loading results (E3).
+  const stoppedEarlyId = '555555555555';
+  const stoppedEarlyStart = new Date(tLag + 5000).toISOString();
+  const stoppedEarlyEnd = new Date(tLag + 10000).toISOString();
+  const w3 = live({ query: '?tab=selfheals&view=audits&audit=leaks&project=sample' }, makeHubSnap(
+    { leaks: { run: { id: stoppedEarlyId, state: 'running', start: stoppedEarlyStart, coverage: covOf(0, 5, 0) }, open: sixFindings, dismissed: [], filed: [] } },
+  ));
+  w3.clock = tLag + 10000;
+  const get3 = (sel) => w3.document.querySelector(sel);
+  const all3 = (sel) => Array.from(w3.document.querySelectorAll(sel));
+  const origFetch3 = w3.fetch;
+  w3.fetch = async (url, opts) => {
+    const u = String(url);
+    if (!u.startsWith('api/audit-findings?')) return origFetch3.call(w3, url, opts);
+    const q = new URL(u, w3.location.href).searchParams;
+    if (q.get('status') === 'progress' && q.get('id') === stoppedEarlyId) {
+      return { ok: true, json: async () => ({ run: { id: stoppedEarlyId, state: 'stopped', storeWritten: false, previousScanToken: 'tok-old-1', start: stoppedEarlyStart, end: stoppedEarlyEnd, coverage: covOf(0, 5, 0) } }) };
+    }
+    if (q.get('status') === 'open') {
+      return {
+        ok: true,
+        json: async () => ({
+          rows: sixFindings, total: 6, page: 1, revision: 'c'.repeat(64),
+          lastScanId: 'old000000000',
+          lastScanToken: 'tok-old-1',
+          totals: { open: 6, filed: 0, dismissed: 0 },
+          conditions: { 'Never released': 6 },
+          signalCounts: { disputed: 0 },
+        }),
+      };
+    }
+    return origFetch3.call(w3, url, opts);
+  };
+  tick(w3, 1000);
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(get3('.sh-ssot-run-btn').disabled, false, 'run button is enabled after stopping before first wave save');
+  assert.doesNotMatch(get3('.sh-ssot-run-btn').textContent, /Loading results/);
+  assert.match(get3('.sh-ssot-meta').textContent, /Stopped/);
+  assert.equal(all3('.sh-pane-leaks [data-pair]').length, 6, 'previous findings stay visible');
+  assert.equal(get3('.sh-audits-hub [data-audit="leaks"] .chip').textContent, '6');
+  assert.match(get3('.sh-pane-leaks').textContent, /Previous audit results/, 'earlier findings stay labeled as previous results under the stopped run');
+  // E1: once the stopped snapshot arrives (and on repeated freshly parsed snapshots), keep Previous audit results.
+  const stoppedEarlySnap = makeHubSnap(
+    { leaks: { run: { id: stoppedEarlyId, state: 'stopped', start: stoppedEarlyStart, end: stoppedEarlyEnd, coverage: covOf(0, 5, 0) }, open: sixFindings, dismissed: [], filed: [] } },
+  );
+  snap(w3, stoppedEarlySnap);
+  assert.equal(all3('.sh-pane-leaks [data-pair]').length, 6, 'previous findings stay visible after stopped snapshot');
+  assert.match(get3('.sh-pane-leaks').textContent, /Previous audit results/, 'stopped snapshot keeps Previous audit results label');
+  snap(w3, JSON.parse(JSON.stringify(stoppedEarlySnap)));
+  assert.equal(all3('.sh-pane-leaks [data-pair]').length, 6);
+  assert.match(get3('.sh-pane-leaks').textContent, /Previous audit results/, 'repeated stopped snapshot keeps Previous audit results label');
+  // Non-lagging snapshot confirming store matches this run clears Previous audit results.
+  snap(w3, makeHubSnap(
+    { leaks: { run: { id: stoppedEarlyId, state: 'stopped', storeWritten: true, previousResults: false, start: stoppedEarlyStart, end: stoppedEarlyEnd, coverage: covOf(0, 5, 0) }, open: sixFindings, dismissed: [], filed: [] } },
+  ));
+  assert.doesNotMatch(get3('.sh-pane-leaks').textContent, /Previous audit results/, 'matching snapshot previousResults=false clears stale label');
+
+  // F3: reloading in a new tab after the stopped snapshot is available keeps Previous audit results
+  // even with no remembered scoped result in memory.
+  const w3Reload = live({ query: '?tab=selfheals&view=audits&audit=leaks&project=sample' }, makeHubSnap(
+    { leaks: { run: { id: stoppedEarlyId, state: 'stopped', storeWritten: false, previousResults: true, start: stoppedEarlyStart, end: stoppedEarlyEnd, coverage: covOf(0, 5, 0) }, open: sixFindings, dismissed: [], filed: [] } },
+  ));
+  assert.equal(w3Reload.document.querySelectorAll('.sh-pane-leaks [data-pair]').length, 6);
+  assert.match(w3Reload.document.querySelector('.sh-pane-leaks').textContent, /Previous audit results/, 'reloaded stopped snapshot shows Previous audit results');
+
+  // F3: stopped snapshot with previousResults=true arriving before the scoped read resolves keeps the label.
+  let resolveSlowOpen;
+  const w3Race = live({ query: '?tab=selfheals&view=audits&audit=leaks&project=sample' }, makeHubSnap(
+    { leaks: { run: { id: stoppedEarlyId, state: 'running', start: stoppedEarlyStart, coverage: covOf(0, 5, 0) }, open: sixFindings, dismissed: [], filed: [] } },
+  ));
+  w3Race.clock = tLag + 10000;
+  const origFetch3Race = w3Race.fetch;
+  w3Race.fetch = async (url, opts) => {
+    const u = String(url);
+    if (!u.startsWith('api/audit-findings?')) return origFetch3Race.call(w3Race, url, opts);
+    const q = new URL(u, w3Race.location.href).searchParams;
+    if (q.get('status') === 'progress' && q.get('id') === stoppedEarlyId) {
+      return { ok: true, json: async () => ({ run: { id: stoppedEarlyId, state: 'stopped', storeWritten: false, previousScanToken: 'tok-old-1', start: stoppedEarlyStart, end: stoppedEarlyEnd, coverage: covOf(0, 5, 0) } }) };
+    }
+    if (q.get('status') === 'open') {
+      return new Promise((resolve) => { resolveSlowOpen = resolve; });
+    }
+    return origFetch3Race.call(w3Race, url, opts);
+  };
+  tick(w3Race, 1000);
+  await settle();
+  await settle();
+  snap(w3Race, makeHubSnap(
+    { leaks: { run: { id: stoppedEarlyId, state: 'stopped', storeWritten: false, previousResults: true, start: stoppedEarlyStart, end: stoppedEarlyEnd, coverage: covOf(0, 5, 0) }, open: sixFindings, dismissed: [], filed: [] } },
+  ));
+  assert.equal(w3Race.document.querySelectorAll('.sh-pane-leaks [data-pair]').length, 6);
+  assert.match(w3Race.document.querySelector('.sh-pane-leaks').textContent, /Previous audit results/, 'stopped snapshot before scoped read keeps Previous audit results');
+  resolveSlowOpen({ ok: true, json: async () => ({ rows: sixFindings, total: 6, page: 1, revision: 'c'.repeat(64), lastScanId: 'old000000000', lastScanToken: 'tok-old-1', totals: { open: 6, filed: 0, dismissed: 0 }, conditions: { 'Never released': 6 }, signalCounts: { disputed: 0 } }) });
+  await settle();
+
+  // F1: stopping a continued SSOT Drift audit before its first save (resumedFrom set, restored reviewedPairs: 1,
+  // storeWritten: false) after disjoint area B saved to the shared store (lastScanId = areaBId) accepts area B's
+  // store while the summary lags and labels its findings as previous results.
+  const resumedStopId = 'aaaaaaaaaaaa';
+  const areaBId = '11111111111b';
+  const resumedStart = new Date(tLag + 15000).toISOString();
+  const resumedEnd = new Date(tLag + 20000).toISOString();
+  const ssotFinding = {
+    pairId: `diverged-contract:${'1'.padStart(16, '0')}`, condition: 'Diverged contract', cardN: 1, scanId: oldRunId,
+    summary: 'Drifted constant', card: { title: 'Unify constant', body: '## Cause\nDrift.\n\n## Design\nShare.\n\n## Done when\n- Shared.' },
+  };
+  const w6 = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, makeHubSnap(
+    { ssot: { run: { id: resumedStopId, state: 'running', resumedFrom: oldRunId, start: resumedStart, coverage: covOf(1, 4, 1) }, open: [ssotFinding], dismissed: [], filed: [] } },
+  ));
+  w6.clock = tLag + 20000;
+  const get6 = (sel) => w6.document.querySelector(sel);
+  const all6 = (sel) => Array.from(w6.document.querySelectorAll(sel));
+  const origFetch6 = w6.fetch;
+  w6.fetch = async (url, opts) => {
+    const u = String(url);
+    if (!u.startsWith('api/audit-findings?')) return origFetch6.call(w6, url, opts);
+    const q = new URL(u, w6.location.href).searchParams;
+    if (q.get('status') === 'progress' && q.get('id') === resumedStopId) {
+      return { ok: true, json: async () => ({ run: { id: resumedStopId, state: 'stopped', resumedFrom: oldRunId, storeWritten: false, previousScanToken: 'tok-areaB-w1', start: resumedStart, end: resumedEnd, coverage: covOf(1, 4, 1) } }) };
+    }
+    if (q.get('status') === 'open') {
+      return {
+        ok: true,
+        json: async () => ({
+          rows: [ssotFinding], total: 1, page: 1, revision: 'd'.repeat(64),
+          lastScanId: areaBId,
+          lastScanToken: 'tok-areaB-w1',
+          totals: { open: 1, filed: 0, dismissed: 0 },
+          conditions: { 'Diverged contract': 1 },
+          signalCounts: { disputed: 0 },
+        }),
+      };
+    }
+    return origFetch6.call(w6, url, opts);
+  };
+  tick(w6, 1000);
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(get6('.sh-ssot-run-btn').disabled, false, 'run button is enabled after stopping a continued audit before first save');
+  assert.doesNotMatch(get6('.sh-ssot-run-btn').textContent, /Loading results/);
+  assert.match(get6('.sh-ssot-meta').textContent, /Coverage incomplete/);
+  assert.match(get6('.audit-coverage-title').textContent, /Stopped with work remaining/);
+  assert.equal(all6('.sh-pane-ssot [data-pair]').length, 1, 'previous SSOT finding stays visible');
+  assert.equal(get6('.sh-audits-hub [data-audit="ssot"] .chip').textContent, '1');
+  assert.match(get6('.sh-pane-ssot').textContent, /Previous audit results/, 'preceding SSOT finding stays labeled as previous results');
+
+  // F2: a continued SSOT Drift audit with zero accepted decisions (0 reviewed, 0 findings, 0 skips) stopped after
+  // saving a wave of only unjudged pairs (storeWritten: true) must reject a newer audit's lastScanId while the
+  // first tab's summary still lags, in both single-project and All projects views.
+  const resumedSavedId = 'bbbbbbbbbbbb';
+  const newerOtherTabId = 'cccccccccccc';
+  const resumedSavedStart = new Date(tLag + 25000).toISOString();
+  const resumedSavedEnd = new Date(tLag + 30000).toISOString();
+  const newerFinding = {
+    pairId: `diverged-contract:${'2'.padStart(16, '0')}`, condition: 'Diverged contract', cardN: 2, scanId: newerOtherTabId,
+    summary: 'Newer tab finding', card: { title: 'Unify newer', body: '## Cause\nNew drift.\n\n## Design\nShare.\n\n## Done when\n- Shared.' },
+  };
+  const w7LagSnap = makeHubSnap(
+    { ssot: { run: { id: resumedSavedId, state: 'running', resumedFrom: oldRunId, start: resumedSavedStart, coverage: covOf(0, 3, 0) }, open: [ssotFinding], dismissed: [], filed: [] } },
+    { ssot: { run: { id: 'dddddddddddd', state: 'done', start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), coverage: covOf(1, 0, 0) }, open: [], dismissed: [], filed: [] } },
+  );
+  const w7 = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, w7LagSnap);
+  w7.clock = tLag + 30000;
+  const get7 = (sel) => w7.document.querySelector(sel);
+  const all7 = (sel) => Array.from(w7.document.querySelectorAll(sel));
+  const origFetch7 = w7.fetch;
+  w7.fetch = async (url, opts) => {
+    const u = String(url);
+    if (!u.startsWith('api/audit-findings?')) return origFetch7.call(w7, url, opts);
+    const q = new URL(u, w7.location.href).searchParams;
+    if (q.get('status') === 'progress' && q.get('id') === resumedSavedId) {
+      return { ok: true, json: async () => ({ run: { id: resumedSavedId, state: 'stopped', resumedFrom: oldRunId, storeWritten: true, findingCount: 0, skipped: [], start: resumedSavedStart, end: resumedSavedEnd, coverage: covOf(0, 3, 0) } }) };
+    }
+    if (q.get('status') === 'open') {
+      return {
+        ok: true,
+        json: async () => ({
+          rows: [newerFinding], total: 1, page: 1, revision: 'e'.repeat(64),
+          lastScanId: newerOtherTabId,
+          totals: { open: 1, filed: 0, dismissed: 0 },
+          conditions: { 'Diverged contract': 1 },
+          signalCounts: { disputed: 0 },
+        }),
+      };
+    }
+    return origFetch7.call(w7, url, opts);
+  };
+  tick(w7, 1000);
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(all7('.sh-pane-ssot [data-pair]').length, 0, 'single-project rejects newer scanId on stopped continued run');
+  assert.doesNotMatch(get7('.sh-pane-ssot').textContent, /Newer tab finding/);
+  assert.match(get7('.sh-audit-pages').textContent, /Results for this run are not saved yet/);
+  w7.CT_OVERLAYS.setProject('');
+  await settle();
+  w7.sources.at(-1).readyState = 1;
+  w7.sources.at(-1).emit('open');
+  w7.sources.at(-1).emit('snapshot', w7LagSnap);
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(all7('.sh-pane-ssot [data-pair]').length, 0, 'All projects rejects newer scanId on stopped continued run');
+  assert.doesNotMatch(get7('.sh-pane-ssot').textContent, /Newer tab finding/);
+  assert.match(get7('.sh-audit-pages').textContent, /Results for this run are not saved yet/);
+
+  // E2/E4: when the stopped mismatched snapshot arrives (storeWritten: true, storeMismatch: true, no awaitingResults),
+  // the Board does not show the newer audit's rows or label them as Previous audit results, keeps the pill on updating,
+  // and leaves the Run button enabled (not stuck on Loading results).
+  const e2Snap = makeHubSnap(
+    { ssot: { run: { id: resumedSavedId, state: 'stopped', resumedFrom: oldRunId, storeWritten: true, storeMismatch: true, findingCount: 0, start: resumedSavedStart, end: resumedSavedEnd, coverage: covOf(0, 3, 0) }, open: [], dismissed: [], filed: [] } },
+    { ssot: { run: { id: 'dddddddddddd', state: 'done', start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), coverage: covOf(1, 0, 0) }, open: [], dismissed: [], filed: [] } },
+  );
+  w7.sources.at(-1).emit('snapshot', e2Snap);
+  await settle();
+  await settle();
+  assert.equal(all7('.sh-pane-ssot [data-pair]').length, 0, 'mismatched stopped snapshot hides newer audit rows in All projects');
+  assert.doesNotMatch(get7('.sh-pane-ssot').textContent, /Newer tab finding/);
+  assert.doesNotMatch(get7('.sh-pane-ssot').textContent, /Previous audit results/);
+  assert.equal(get7('.sh-audits-hub [data-audit="ssot"] .chip').textContent, '…');
+  w7.CT_OVERLAYS.setProject('sample');
+  await settle();
+  await settle();
+  assert.equal(all7('.sh-pane-ssot [data-pair]').length, 0, 'mismatched stopped snapshot hides newer audit rows in single-project');
+  assert.doesNotMatch(get7('.sh-pane-ssot').textContent, /Newer tab finding/);
+  assert.doesNotMatch(get7('.sh-pane-ssot').textContent, /Previous audit results/);
+  assert.match(get7('.sh-pane-ssot').textContent, /Another audit wrote the findings store/);
+  assert.equal(get7('.sh-ssot-run-btn').disabled, false, 'E4: confirmed stopped storeMismatch snapshot leaves Run button enabled');
+  assert.doesNotMatch(get7('.sh-ssot-run-btn').textContent, /Loading results/);
+  assert.equal(get7('.sh-audits-hub [data-audit="ssot"] .chip').textContent, '…');
+
+  // E4: reloading in a new tab after a confirmed stopped run's store was overwritten keeps Run enabled.
+  const w7Reload = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, e2Snap);
+  assert.equal(w7Reload.document.querySelector('.sh-ssot-run-btn').disabled, false, 'reloaded storeMismatch leaves Run button enabled');
+  assert.doesNotMatch(w7Reload.document.querySelector('.sh-ssot-run-btn').textContent, /Loading results/);
+  assert.equal(w7Reload.document.querySelectorAll('.sh-pane-ssot [data-pair]').length, 0);
+  assert.doesNotMatch(w7Reload.document.querySelector('.sh-pane-ssot').textContent, /Previous audit results/);
+  assert.match(w7Reload.document.querySelector('.sh-pane-ssot').textContent, /Another audit wrote the findings store/);
+  assert.equal(w7Reload.document.querySelector('.sh-audits-hub [data-audit="ssot"] .chip').textContent, '…');
+
+  // E1: a continuation stopped before its first save (storeWritten: false, no previousScanToken because a disjoint
+  // audit saved while it ran) rejects that newer audit's store token in both single-project and All projects views.
+  const e1Id = 'eeeeeeeeeeee';
+  const e1NewerBId = 'ffffffffffff';
+  const e1Start = new Date(tLag + 35000).toISOString();
+  const e1End = new Date(tLag + 40000).toISOString();
+  const w8LagSnap = makeHubSnap(
+    { ssot: { run: { id: e1Id, state: 'running', resumedFrom: oldRunId, start: e1Start, coverage: covOf(1, 3, 0) }, open: [ssotFinding], dismissed: [], filed: [] } },
+    { ssot: { run: { id: 'dddddddddddd', state: 'done', start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), coverage: covOf(1, 0, 0) }, open: [], dismissed: [], filed: [] } },
+  );
+  const w8 = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, w8LagSnap);
+  w8.clock = tLag + 40000;
+  const get8 = (sel) => w8.document.querySelector(sel);
+  const all8 = (sel) => Array.from(w8.document.querySelectorAll(sel));
+  const origFetch8 = w8.fetch;
+  w8.fetch = async (url, opts) => {
+    const u = String(url);
+    if (!u.startsWith('api/audit-findings?')) return origFetch8.call(w8, url, opts);
+    const q = new URL(u, w8.location.href).searchParams;
+    if (q.get('status') === 'progress' && q.get('id') === e1Id) {
+      return { ok: true, json: async () => ({ run: { id: e1Id, state: 'stopped', resumedFrom: oldRunId, storeWritten: false, start: e1Start, end: e1End, coverage: covOf(1, 3, 0) } }) };
+    }
+    if (q.get('status') === 'open') {
+      return {
+        ok: true,
+        json: async () => ({
+          rows: [newerFinding], total: 1, page: 1, revision: 'f'.repeat(64),
+          lastScanId: e1NewerBId,
+          lastScanToken: 'tok-e1-newer',
+          totals: { open: 1, filed: 0, dismissed: 0 },
+          conditions: { 'Diverged contract': 1 },
+          signalCounts: { disputed: 0 },
+        }),
+      };
+    }
+    return origFetch8.call(w8, url, opts);
+  };
+  tick(w8, 1000);
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(all8('.sh-pane-ssot [data-pair]').length, 0, 'single-project rejects concurrent/newer scanId on unsaved continuation');
+  assert.doesNotMatch(get8('.sh-pane-ssot').textContent, /Newer tab finding/);
+  assert.match(get8('.sh-audit-pages').textContent, /Results for this run are not saved yet/);
+  w8.CT_OVERLAYS.setProject('');
+  await settle();
+  w8.sources.at(-1).readyState = 1;
+  w8.sources.at(-1).emit('open');
+  w8.sources.at(-1).emit('snapshot', w8LagSnap);
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(all8('.sh-pane-ssot [data-pair]').length, 0, 'All projects rejects concurrent/newer scanId on unsaved continuation');
+  assert.doesNotMatch(get8('.sh-pane-ssot').textContent, /Newer tab finding/);
+  assert.match(get8('.sh-audit-pages').textContent, /Results for this run are not saved yet/);
+
+  // E6: area B saved wave 1 before area A continued; A stopped before saving and progress approved B's wave 1 token.
+  // When B saves wave 2 (same lastScanId, different lastScanToken) before the scoped read, both single-project
+  // and All projects views reject B's wave 2 rows instead of displaying them as Previous audit results.
+  const e6Id = '121212121212';
+  const e6BId = '343434343434';
+  const e6Start = new Date(tLag + 45000).toISOString();
+  const e6End = new Date(tLag + 50000).toISOString();
+  const w9LagSnap = makeHubSnap(
+    { ssot: { run: { id: e6Id, state: 'running', resumedFrom: oldRunId, start: e6Start, coverage: covOf(1, 3, 0) }, open: [ssotFinding], dismissed: [], filed: [] } },
+    { ssot: { run: { id: 'dddddddddddd', state: 'done', start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), coverage: covOf(1, 0, 0) }, open: [], dismissed: [], filed: [] } },
+  );
+  const w9 = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, w9LagSnap);
+  w9.clock = tLag + 50000;
+  const get9 = (sel) => w9.document.querySelector(sel);
+  const all9 = (sel) => Array.from(w9.document.querySelectorAll(sel));
+  const origFetch9 = w9.fetch;
+  w9.fetch = async (url, opts) => {
+    const u = String(url);
+    if (!u.startsWith('api/audit-findings?')) return origFetch9.call(w9, url, opts);
+    const q = new URL(u, w9.location.href).searchParams;
+    if (q.get('status') === 'progress' && q.get('id') === e6Id) {
+      return { ok: true, json: async () => ({ run: { id: e6Id, state: 'stopped', resumedFrom: oldRunId, storeWritten: false, previousScanToken: 'tok-b-wave1', start: e6Start, end: e6End, coverage: covOf(1, 3, 0) } }) };
+    }
+    if (q.get('status') === 'open') {
+      return {
+        ok: true,
+        json: async () => ({
+          rows: [newerFinding], total: 1, page: 1, revision: '9'.repeat(64),
+          lastScanId: e6BId,
+          lastScanToken: 'tok-b-wave2',
+          totals: { open: 1, filed: 0, dismissed: 0 },
+          conditions: { 'Diverged contract': 1 },
+          signalCounts: { disputed: 0 },
+        }),
+      };
+    }
+    return origFetch9.call(w9, url, opts);
+  };
+  tick(w9, 1000);
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(all9('.sh-pane-ssot [data-pair]').length, 0, 'E6: single-project rejects later wave from same lastScanId');
+  assert.doesNotMatch(get9('.sh-pane-ssot').textContent, /Newer tab finding/);
+  assert.doesNotMatch(get9('.sh-pane-ssot').textContent, /Previous audit results/);
+  assert.match(get9('.sh-audit-pages').textContent, /Results for this run are not saved yet/);
+  w9.CT_OVERLAYS.setProject('');
+  await settle();
+  w9.sources.at(-1).readyState = 1;
+  w9.sources.at(-1).emit('open');
+  w9.sources.at(-1).emit('snapshot', w9LagSnap);
+  await settle();
+  await settle();
+  await settle();
+  assert.equal(all9('.sh-pane-ssot [data-pair]').length, 0, 'E6: All projects rejects later wave from same lastScanId');
+  assert.doesNotMatch(get9('.sh-pane-ssot').textContent, /Newer tab finding/);
+  assert.doesNotMatch(get9('.sh-pane-ssot').textContent, /Previous audit results/);
+  assert.match(get9('.sh-audit-pages').textContent, /Results for this run are not saved yet/);
+
+  // Switching to All projects while scoped progress confirmed a newer run active (and summary still holds
+  // the preceding Done run) shows the project row as Running matching its LIVE pill (E4).
+  const activeAllId = '666666666666';
+  const prevDoneSnap = makeHubSnap(
+    { ssot: { run: { id: '444444444444', state: 'done', start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), coverage: covOf(5, 0, 0) }, open: [] } },
+    { ssot: { run: { id: '777777777777', state: 'done', start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), coverage: covOf(1, 0, 0) }, open: [] } },
+  );
+  const w4 = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, prevDoneSnap);
+  w4.clock = tLag;
+  const get4 = (sel) => w4.document.querySelector(sel);
+  w4.reply = { ok: true, status: 200, text: async () => activeAllId };
+  w4.previewReply = { ok: true, status: 200, json: async () => ({
+    previewId: 'fedcba012345', commit: '1'.repeat(40), scope: 'All areas',
+    coverage: { scannedFiles: 10, handledGroups: 0, remainingCandidates: 5, remainingGroups: 5, batchCount: 1 },
+    cost: { state: 'unknown', uncertainty: 'No history yet.' },
+  }) };
+  get4('[data-act="ssot-run"]').click();
+  await settle();
+  await settle();
+  get4('[data-act="ssot-run"]').click();
+  await settle();
+  await settle();
+  assert.equal(get4('.sh-audits-hub [data-audit="ssot"] .chip').textContent, 'LIVE');
+  w4.CT_OVERLAYS.setProject('');
+  await settle();
+  w4.sources.at(-1).readyState = 1;
+  w4.sources.at(-1).emit('open');
+  w4.sources.at(-1).emit('snapshot', prevDoneSnap);
+  await settle();
+  assert.equal(get4('.sh-audits-hub [data-audit="ssot"] .chip').textContent, 'LIVE');
+  assert.doesNotMatch(get4('[data-repo="sample"] .sh-section-head').textContent, /Done/, 'All projects row must not say Done while pill says LIVE');
+  assert.match(get4('[data-repo="sample"] .sh-section-head').textContent, /Queued|Running/);
+
+  // Commit Patterns: finishing a scan while summary still holds previous latest.patterns shows updating ellipsis (E5).
+  const patPrevId = '888888888888';
+  const patNewId = '999999999999';
+  const patPrev = { id: patPrevId, start: new Date(tStart).toISOString(), end: new Date(tEnd).toISOString(), patterns: [{ id: 'p1' }, { id: 'p2' }] };
+  const patRunning = { id: patNewId, state: 'running', start: new Date(tLag).toISOString(), reviewed: 1, total: 2 };
+  const patLagSnap = makeHubSnap({
+    patternScan: { running: patRunning, latest: patPrev, patterns: [], tracked: [] },
+  });
+  const w5 = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, patLagSnap);
+  w5.clock = tLag + 5000;
+  const get5 = (sel) => w5.document.querySelector(sel);
+  const patPill = () => get5('.sh-audits-hub [data-audit="patterns"] .chip').textContent;
+  const origFetch5 = w5.fetch;
+  w5.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.startsWith('api/audit-findings?') && u.includes('status=progress') && u.includes(`id=${patNewId}`)) {
+      return { ok: true, json: async () => ({ run: { id: patNewId, state: 'done', start: new Date(tLag).toISOString(), end: new Date(tLag + 5000).toISOString(), reviewed: 2, total: 2 } }) };
+    }
+    return origFetch5.call(w5, url, opts);
+  };
+  assert.equal(patPill(), 'LIVE');
+  tick(w5, 1000);
+  await settle();
+  await settle();
+  assert.equal(patPill(), '…', 'Commit Patterns pill shows updating instead of previous latest.patterns count');
+  snap(w5, makeHubSnap({
+    patternScan: { running: null, latest: { id: patNewId, start: new Date(tLag).toISOString(), end: new Date(tLag + 5000).toISOString(), patterns: [{ id: 'p3' }] }, patterns: [], tracked: [] },
+  }));
+  assert.equal(patPill(), '1', 'Commit Patterns pill updates once fresh summary arrives');
 });

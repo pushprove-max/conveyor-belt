@@ -827,11 +827,12 @@ class TerminalChatBgTests(unittest.TestCase):
         self.assertEqual([t['id'] for t in mid_page['background']], ['tool:c-sub'])
         self.assertEqual(mid_page['backgroundEnds'], {})
         self.assertEqual(next(e for e in mid_page['events'] if e['id'] == 'tool:c-sub')['status'], 'running')
+        import dashboard_server_term_chat_tasks as chat_tasks
         with mock.patch.object(
             ds._term_chat_norm, '_resolve_transcript_target', return_value=(str(log_path), [str(ag_root)], 's-4954'),
         ):
             self.assertEqual(
-                ds._term_chat_norm.background_counts(ds._term_chat_norm, {'ct-ag-4954': meta}, []),
+                chat_tasks.background_counts(ds._term_chat_norm, {'ct-ag-4954': meta}, []),
                 {'ct-ag-4954': 1},
             )
         # Bug (#4954 E3): a child transcript ending in ask_question must also keep the agent running.
@@ -849,8 +850,6 @@ class TerminalChatBgTests(unittest.TestCase):
         self.assertEqual(page['backgroundEnds'], {'tool:c-sub': 'ok'})
         self.assertEqual(next(e for e in page['events'] if e['id'] == 'tool:c-sub')['status'], 'ok')
         # Bug (#4954 E2): later refreshes must not reopen a completed child transcript.
-        import dashboard_server_term_chat_tasks as chat_tasks
-
         opened = []
         real_open = chat_tasks.open_validated_regular
 
@@ -865,7 +864,7 @@ class TerminalChatBgTests(unittest.TestCase):
                 ds._term_chat_norm, '_resolve_transcript_target', return_value=(str(log_path), [str(ag_root)], 's-4954'),
             ):
                 self.assertEqual(
-                    ds._term_chat_norm.background_counts(ds._term_chat_norm, {'ct-ag-4954': meta}, []),
+                    chat_tasks.background_counts(ds._term_chat_norm, {'ct-ag-4954': meta}, []),
                     {'ct-ag-4954': 0},
                 )
         self.assertNotIn(str(child_path), opened)
@@ -917,30 +916,17 @@ class TerminalChatBgTests(unittest.TestCase):
         import dashboard_server_term_host as term_host
 
         many_ids = [f'host-ct-s{i:03d}' for i in range(129)]
-        tmux_lines = ''.join(
-            f'{sid[5:]}\t0\t1000\t1\tlane-fast\trepo\tantigravity\tag-{i}\t\t\t\t\t/tmp\t\t0\t0\t0\n'
-            for i, sid in enumerate(many_ids)
-        )
-        ok_list = mock.Mock(returncode=0, stdout=tmux_lines, stderr='')
         with_dead = [{'id': many_ids[0], 'dead': True}, *({'id': sid, 'dead': False} for sid in many_ids[1:])]
         with mock.patch.dict(chat_tasks._remote_child_done, clear=True), \
-                mock.patch.object(term_host, '_term_host_list_run', return_value=ok_list), \
-                mock.patch.object(term_host, '_term_host_rows', return_value=(with_dead, '/tmp/ct.sock')), \
-                mock.patch.object(ds._term, '_term_reconcile_sessions', side_effect=lambda s, *a, **k: s), \
-                mock.patch.object(ds._term_state, '_term_batch_state', return_value=(with_dead, {})), \
-                mock.patch.object(ds._term_state, 'term_reuse_panes'), \
-                mock.patch.object(ds._term_state, 'update_background'):
+                mock.patch.object(ds._term_state, '_term_batch_state', return_value=(with_dead, {})):
             for sid in many_ids:
                 chat_tasks.remember_child_done(sid, [f'{int(sid[-3:]):016x}'])
-            # Bug (#4954 E6): retained exited sessions (dead=True) stay readable in Chat across both list paths.
+            # Bug (#4954 E6): retained exited sessions (dead=True) stay readable in Chat.
             term_host.term_host_list_sessions('ops@box.example.com', 'box', '/tmp/ct.sock')
             self.assertEqual(len(chat_tasks._remote_child_done), 129)
             self.assertEqual(chat_tasks.child_done_entry(many_ids[0]), [f'{0:016x}'])
-            term_host.term_host_list_sessions('ops@box.example.com', 'box', '/tmp/ct.sock', deadline=1.0, observations={})
-            self.assertEqual(len(chat_tasks._remote_child_done), 129)
-            self.assertEqual(chat_tasks.child_done_entry(many_ids[0]), [f'{0:016x}'])
             # Dropping the closed session from tmux prunes only that entry and keeps all 128 remaining entries.
-            with mock.patch.object(term_host, '_term_host_rows', return_value=(with_dead[1:], '/tmp/ct.sock')):
+            with mock.patch.object(ds._term_state, '_term_batch_state', return_value=(with_dead[1:], {})):
                 term_host.term_host_list_sessions('ops@box.example.com', 'box', '/tmp/ct.sock')
             self.assertIsNone(chat_tasks.child_done_entry(many_ids[0]))
             self.assertEqual(len(chat_tasks._remote_child_done), 128)

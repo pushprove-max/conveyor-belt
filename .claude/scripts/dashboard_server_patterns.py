@@ -239,12 +239,19 @@ def findings_query(q):
     if q['status'] == 'progress':
         return (len(q) == 4 and (audit in CODE_AUDITS or audit == 'patterns')
                 and _base.REPO.fullmatch(q['repo']) and _base.RUN_ID.fullmatch(q.get('id', '')))
+    if q['status'] == 'skips':
+        return (len(q) == 6 and audit in CODE_AUDITS
+                and _base.REPO.fullmatch(q['repo']) and _base.RUN_ID.fullmatch(q.get('id', ''))
+                and RS_SHA.fullmatch(q.get('sha', '')) is not None
+                and re.fullmatch('[1-9][0-9]{0,8}', q.get('page', '')) is not None)
     if audit not in CODE_AUDITS or not _base.REPO.fullmatch(q['repo']) or q['status'] not in ('open', 'filed', 'dismissed'):
         return False
     if 'id' in q or 'version' in q:
         return (len(q) == 5 and CODE_AUDITS[audit][1].fullmatch(q.get('id', '')) is not None
                 and re.fullmatch('[a-f0-9]{64}', q.get('version', '')) is not None)
     if not re.fullmatch('[1-9][0-9]{0,8}', q.get('page', '')):
+        return False
+    if 'revision' in q and not re.fullmatch('[a-f0-9]{64}', q['revision']):
         return False
     if 'q' in q and (len(q['q']) > 500 or _base.CONTROL_CHAR.search(q['q'])):
         return False
@@ -403,7 +410,7 @@ def pattern_scan_ok(a, v):
         return len(v) == 1 and _base.RUN_ID.fullmatch(v[0]) is not None
     if is_audit_action(a) and a.endswith('-restore'):
         _, pair_id = CODE_AUDITS[a.partition('-')[0]]
-        return len(v) == 1 and pair_id.fullmatch(v[0]) is not None
+        return (len(v) == 1 or (a == 'ssot-restore' and len(v) == 2 and v[1] == '--legacy')) and pair_id.fullmatch(v[0]) is not None
     return (a == 'pattern-scan-dismiss' or is_audit_action(a)) and ps_fault(a, v) is None
 
 

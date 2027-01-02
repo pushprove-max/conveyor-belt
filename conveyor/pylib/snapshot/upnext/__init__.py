@@ -8,6 +8,7 @@ import time
 from ... import progress
 from ...fences import Unparsed, unfenced
 from .. import cards as queue
+from ..areas import filingareas
 from ..benefitwait import benefitwait
 from ..cards import (
     SLICE,
@@ -142,14 +143,21 @@ def level(ls, prio):
     return "P3" if r == len(prio) else f"P{min(r, 3)}"
 
 
-def ownbody(body):
+def ownbody(body, html=True):
     """ownbody (ownbodied(), lib/splithelpers.sh) of a body: its text without its fenced code blocks and indented code, as the
-    one fence reader (pylib/fences.py) keeps it, by its loose read when it refuses the body."""
+    one fence reader (pylib/fences.py) keeps it, by its loose read when it refuses the body. With html False, HTML blocks are
+    left out too, as GitHub shows no Markdown heading in them."""
     t = body.replace("\r\n", "\n").removesuffix("\r")
     try:
-        return unfenced(t + "\n", code=True)
+        return unfenced(t + "\n", code=True, html=html)
     except Unparsed:
-        return unfenced(t + "\n", code=True, loose=True)
+        return unfenced(t + "\n", code=True, loose=True, html=html)
+
+
+def ownbody_lines(body, html=True):
+    """Lines of ownbody(body, html=html), split on LF with trailing whitespace trimmed."""
+    t = ownbody(body, html=html).rstrip("\n")
+    return [re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")] if t else []
 
 
 def ownlines(body):
@@ -161,9 +169,7 @@ def ownlines(body):
     item and kept one pasted as code right after a heading."""
     if not isinstance(body, str) or "Follow-up of #" not in body:
         return []
-    t = ownbody(body).rstrip("\n")
-    ys = (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t else ()
-    return [y for y in ys if not re.match(r"^\s*>", y)]
+    return [y for y in ownbody_lines(body) if not re.match(r"^\s*>", y)]
 
 
 def resumedsplits(rows):
@@ -293,12 +299,34 @@ def entry(x, k, o):
             "stuck": o["all"] != "" and any(y in o["cyc"] for y in reach(k.g, x.get("number")))}
 
 
-def rule(x, k, o):
+def _never_areas(out, o, binpath=None):
     ctl = o["ctl"]
     rules = ctl.get("rules") if isinstance(ctl.get("rules"), dict) else {}
-    nv = sorted(n for n in (y.get("name") for y in x.get("labels") or []) if n in (rules.get("never") or []))
+    never = rules.get("never") or []
+    area_prefix = o.get("area") or ""
+    area_paths = o.get("areaPaths")
+    if not (never and area_prefix and isinstance(area_paths, dict)
+            and any(isinstance(n, str) and n.startswith(area_prefix) for n in never)):
+        return {}
+    bodies = {}
+    for i, x in enumerate(out):
+        ls = [y.get("name") for y in x.get("labels") or []]
+        if any(n in never for n in ls) or any(isinstance(n, str) and n.startswith(area_prefix) for n in ls):
+            continue
+        bodies[str(i)] = x.get("body") or ""
+    return filingareas(bodies, area_paths, o.get("cards") or "", binpath=binpath)
+
+
+def rule(x, k, o, mapped=None):
+    ctl = o["ctl"]
+    rules = ctl.get("rules") if isinstance(ctl.get("rules"), dict) else {}
+    never = rules.get("never") or []
+    ls = [y.get("name") for y in x.get("labels") or []]
+    nv = sorted(n for n in ls if n in never)
     if nv:
         return nv[0]
+    if isinstance(mapped, str) and mapped in never:
+        return mapped
     v = (None if rules.get("followups") else "follow-ups") if not x["later"] else x["p"] if rules.get(x["p"]) is False else None
     if v:
         return v
@@ -310,7 +338,7 @@ def rule(x, k, o):
     return k.splitwait(x) or badrule(x.get("body")) or (o["nobenefit"] if not rel.get(str(x.get("number"))) and benefitwait(x) else None)
 
 
-def upnext(issues, cards, retried, o):
+def upnext(issues, cards, retried, o, binpath=None):
     """The pick list of the open issues. cards: the landed list, ended list and full records,
     retried the retried ones; o: {mode, all, ctl, sh, ow, fu, prio, area, np, guarded, nobenefit, built, now,
     shuts, off (optional: the landed commits main does not hold)}."""
@@ -329,10 +357,11 @@ def upnext(issues, cards, retried, o):
         if o["fu"] in ls and x.get("number") not in k.ready and re.search(r"^Follow-up to #[0-9]+ \(Conveyor card ", x.get("body") or ""):
             continue
         out.append(entry(x, k, o))
-    for x in out:
+    never_areas = _never_areas(out, o, binpath=binpath)
+    for i, x in enumerate(out):
         x["forced"] = x["waits"] != [] and ctl.get("depGuard") is False and x.get("number") in (ctl.get("forced") or [])
         x["hold"] = x.get("number") in (ctl.get("held") or []) or ((heldnew(x, o["ow"], ctl) or filedheld(x, o["fu"])) and x.get("number") not in (ctl.get("startSeen") or []))
-        x["rule"] = rule(x, k, o)
+        x["rule"] = rule(x, k, o, mapped=never_areas.get(str(i)))
         progress()
     only = o.get("only")
     if only is not None:

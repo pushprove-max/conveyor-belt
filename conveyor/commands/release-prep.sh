@@ -411,9 +411,9 @@ relstart() { # <command name> <version>. A record it replaces with no end is a d
   # release keeps the suite's commit, mode and cases from release-prep's pass of its version, or from a release of it
   # refused since (a retry takes the pass from the status and runs no suite). From release-prep's failed suite of its
   # version: that suite, and red, the failed run `release --anyway` may go over, kept through a refused release.
-  [ "$1" != release ] || was=$(jq -ce --arg v "$2" 'select(.version == $v and .sha != null) | (.endState // .state) as $st | if .step == "release-prep" and $st == "passed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, suiteStarted, cases, moved, reused, alone: (.alone // [])}
-    elif .step == "release-prep" and $st == "failed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, suiteStarted, cases, moved, reused, files, timedout, alone: (.alone // []), red: {sha, files: (.files.failed // []), cases}}
-    elif .step == "release" and $st == "refused" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, suiteStarted, cases, reused, red, alone: (.alone // [])} else empty end' "$RELRUN" 2>/dev/null) || was=null
+  [ "$1" != release ] || was=$(jq -ce --arg v "$2" 'select(.version == $v and .sha != null) | (.endState // .state) as $st | if .step == "release-prep" and $st == "passed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, suiteStarted, suiteEnded, cases, moved, reused, alone: (.alone // [])}
+    elif .step == "release-prep" and $st == "failed" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, suiteStarted, suiteEnded, cases, moved, reused, files, timedout, alone: (.alone // []), red: {sha, files: (.files.failed // []), cases}}
+    elif .step == "release" and $st == "refused" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, suiteStarted, suiteEnded, cases, reused, red, alone: (.alone // [])} else empty end' "$RELRUN" 2>/dev/null) || was=null
   # by: what started the run when it was not the owner (CONVEYOR_RELEASE_BY: "fixes landed", relfixes(), lib/fulltest.sh).
   # full: true when a full `release-run <version>` started it (CONVEYOR_RELEASE_FULL=1, releasego()), else no key: the
   # restart after its fix cards land is then a full run too (relfixgo(), lib/fulltest.sh).
@@ -661,8 +661,8 @@ relsuite() { # <command name> <commit>
       else .cases[] | "conveyor: \($n): failed: \($p)\(.line)" end' <<<"$f" >&2
   [ $rc = 0 ] || [ "$n" != release-prep ] || [ -n "${SH_MISSING:-}" ] || reljudge
   m1=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null); sp=$rc # sp: the suite's result after the cases judged flaky; the coverage map goes by it, not by the status post (rc = 1 when that fails) or the raw result (sr); the record's suiteResult, as the run's end after the map (relrun()) makes the state refused when that fails
-  relrec --slurpfile p <(printf '%s' "$p") --argjson mv "$([ "$m0" = "$m1" ] && echo false || echo true)" --arg st "$([ $rc = 0 ] && echo passed || echo failed)" --slurpfile al <(printf '%s' "$al") \
-    '. + $p[0] | .moved = $mv | .state = $st | .suiteResult = $st | .alone = $al[0] | .rerun = null | del(.counts)'; [ -z "$st0" ] || wholerun release "$(jq -r '.version // ""' "$RELRUN" 2>/dev/null)" "$sha" "$(if [ $sp = 0 ]; then echo passed; elif [ $sr = 124 ]; then echo stopped; else echo failed; fi)" "$st0" "$p" "$al" "$RELMODE" "$at" || echo "conveyor: $n: its line of $WHOLERUNS could not be written" >&2 # its line of the whole-suite runs (lib/fulltest.sh), when its tests ran: a pass reused whole ran none
+  relrec --slurpfile p <(printf '%s' "$p") --argjson mv "$([ "$m0" = "$m1" ] && echo false || echo true)" --arg st "$([ $rc = 0 ] && echo passed || echo failed)" --arg se "$(clock)" --slurpfile al <(printf '%s' "$al") \
+    '. + $p[0] | .moved = $mv | .state = $st | .suiteResult = $st | .suiteEnded = $se | .alone = $al[0] | .rerun = null | del(.counts)'; [ -z "$st0" ] || wholerun release "$(jq -r '.version // ""' "$RELRUN" 2>/dev/null)" "$sha" "$(if [ $sp = 0 ]; then echo passed; elif [ $sr = 124 ]; then echo stopped; else echo failed; fi)" "$st0" "$p" "$al" "$RELMODE" "$at" || echo "conveyor: $n: its line of $WHOLERUNS could not be written" >&2 # its line of the whole-suite runs (lib/fulltest.sh), when its tests ran: a pass reused whole ran none
   [ "$m0" = "$m1" ] || echo "conveyor: $n: $BRANCH moved while the suite ran, from ${m0:0:12} to ${m1:0:12}: a card landed; the suite tested ${sha:0:12}"
   # The test map is of the suite run alone here: a red one, though its failed cases then passed alone, refreshes none.
   if [ "$SH_KIND" != local ]; then :; elif [ $sr = 0 ]; then maprefresh "$wt" || :; else mapstop "$wt" "the release's whole run failed"; fi
@@ -848,7 +848,7 @@ release() { # <version>
     if [ "$state" = success ]; then
       # The record names the commit the pass is of; its cases, suite result, mode, files at once, machine and flaky verdicts are known
       # only from a run of that commit kept above.
-      relrec --arg s "$sha" 'if .sha == $s then . else .sha = $s | .done = 0 | .failed = 0 | .cases = [] | .reused = null | .mode = null | .atOnce = null | .machine = null | .alone = [] | del(.suiteResult, .suiteStarted) end'
+      relrec --arg s "$sha" 'if .sha == $s then . else .sha = $s | .done = 0 | .failed = 0 | .cases = [] | .reused = null | .mode = null | .atOnce = null | .machine = null | .alone = [] | del(.suiteResult, .suiteStarted, .suiteEnded) end'
       echo "conveyor: release: the whole suite passed on ${sha:0:12} (release-prep's status); it is not run again"
     else cireleasepresuite "$sha" || return 1; relsuite release "$sha" || { echo "conveyor: release: refused, nothing tagged or released: the whole suite did not pass on ${sha:0:12}" >&2; return 1; }; fi
   fi
@@ -894,7 +894,7 @@ release() { # <version>
   # Its GitHub release's body is the notes, then with --anyway the Known test failures section (known), in a scratch file outside the cards folder (gh_write writes that folder's path as <cards>).
   [ -z "$red" ] || relrec --arg by "$RELBY" '.anyway = (.red + {by: $by})'
   # No suite ran: the record drops an earlier suite relstart() kept, which the Foreman would show against this commit.
-  [ -z "$RELSKIP" ] || relrec --arg by "$RELBY" --arg at "$skipat" --arg s "${ran:-$sha}" '. + {skipped: {by: $by, at: $at, ci: true}, sha: $s, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, red: null} | del(.suiteResult, .suiteStarted, .files, .timedout, .counts)'
+  [ -z "$RELSKIP" ] || relrec --arg by "$RELBY" --arg at "$skipat" --arg s "${ran:-$sha}" '. + {skipped: {by: $by, at: $at, ci: true}, sha: $s, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, red: null} | del(.suiteResult, .suiteStarted, .suiteEnded, .files, .timedout, .counts)'
   [ -z "$known" ] || { body=$(mktemp) && { cat "$notes" && printf '%s\n' "$known"; } > "$body"; } \
     || { rm -f "$body"; echo "conveyor: release: v$v is pushed, but its GitHub release's body could not be written: make it from the tag with $notes and a $(sed -n '2s/^## //p' <<<"$known") section as its body" >&2; return 1; }
   gh_write release create "v$v" --verify-tag --title "$v" --notes-file "${body:-$notes}" < /dev/null; rc=$?

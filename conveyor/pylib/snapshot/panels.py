@@ -59,6 +59,7 @@ from .panels_views import (
     _dayusd,
     _few,
     _getpath,
+    _github_jobs_of,
     _given,
     _idle,
     _inforce,
@@ -312,6 +313,7 @@ def _panel_belt(records, cerr, belt, landed, behind):
             "fullTest": g(s, "fullTest"),
             "control": {key: g(s, "control", key) for key in ("rules", "landAs", "prMerge", "pushCi")},
             "packLandAs": g(s, "packLandAs"), "packPrMerge": g(s, "packPrMerge"), "remoteCi": _remote_ci_of(r),
+            **({"githubJobs": gj} if (gj := _github_jobs_of(s)) else {}),
             "landingMerged": g(s, "health", "landingMerged"),
             "repo": p, "lastPushAt": g(r, "lastPushAt"),
             "unpushed": None if unp is None else _few(
@@ -682,6 +684,7 @@ def _build_full_panels(conv, lim, dec, lanes, fm, kinds, sd0, upd, conv_upd, cli
                 {"repo": g(r, "repo"), "url": g(r, "repoUrl"), "release": g(r, "snap", "release"),
                  "suites": g(r, "snap", "suites"), "suiteMachine": g(r, "snap", "control", "suiteMachine"),
                  "suiteMode": g(r, "snap", "control", "suiteMode"), "remoteCi": _remote_ci_of(r),
+                 **({"githubJobs": gj} if (gj := _github_jobs_of(g(r, "snap"))) else {}),
                  "deployWorkflow": g(r, "snap", "control", "deployChecksWorkflow")}
                 for r in records
             ]},

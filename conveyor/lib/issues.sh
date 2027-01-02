@@ -856,7 +856,7 @@ issuesreadput() {
   { printf '{"readAt":"%s"}\n' "$1" > "$ISSUESREAD.new" && mv -f "$ISSUESREAD.new" "$ISSUESREAD"; } 2>/dev/null
 }
 openissues() { # <json fields> [gh issue list arguments]
-  local out f=$1 a t h tt=github; shift
+  local out f=$1 a t h vp='' tt=github; shift
   [ -z "$GITHUB" ] || { [ -s "$GITHUB/issues" ] && cat "$GITHUB/issues"; return; }  # the snapshot's fields, as `github` kept them
   if declare -F _tracker_type >/dev/null 2>&1; then tt=$(_tracker_type); fi
   if [ "$tt" != github ]; then
@@ -875,9 +875,10 @@ openissues() { # <json fields> [gh issue list arguments]
     [ -n "${CONVEYOR_NOW:-}" ] || [ "$(head -c 64 "$CONTROL.heldat" 2>/dev/null)" = "$h" ] && break; done # a stamp new since the read began: read again
   if [ -n "${a:-}" ]; then
     a=$(gh_run api graphql --paginate -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!, $endCursor: String) {
-      viewer { login } repository(owner: $owner, name: $repo) { owner { login } nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number body authorAssociation author { login } editor { login }
+      viewer { login } repository(owner: $owner, name: $repo) { owner { login } nameWithOwner viewerPermission issues(states: OPEN, first: 100, after: $endCursor) { nodes { number body authorAssociation author { login } editor { login }
         parent { number repository { nameWithOwner } } subIssues(first: 100) { nodes { number state repository { nameWithOwner } } } }
         pageInfo { hasNextPage endCursor } } } }') \
+      && vp=$(jq -rs '.[0].data.repository.viewerPermission // ""' <<<"$a" 2>/dev/null || :) \
       && a=$(jq -cse --argjson ow "${PACKOWNERS:-[]}" "$OWNCOMMENTS"'
         if (.[-1].data.repository.issues.pageInfo.hasNextPage == false
             and all(.[:-1][]; .data.repository.issues.pageInfo.hasNextPage == true)
@@ -890,6 +891,12 @@ openissues() { # <json fields> [gh issue list arguments]
           parts: [(.subIssues.nodes // [])[] | (.repository.nameWithOwner == $me) as $here
             | {ref: (if $here then "#\(.number)" else "\(.repository.nameWithOwner)#\(.number)" end), number: (if $here then .number else null end), open: (.state == "OPEN")}]}}]
         | from_entries' <<<"$a") || { echo "conveyor: who opened the open issues could not be read (gh api graphql)" >&2; return 1; }
+    if [ -n "${ISSUESAREA:-}" ]; then
+      case $vp in
+        ADMIN|MAINTAIN|WRITE|TRIAGE|'') rm -f "$ISSUESAREA.perm" ;;
+        *) { printf '%s\n' "$vp" > "$ISSUESAREA.perm.new" && mv -f "$ISSUESAREA.perm.new" "$ISSUESAREA.perm"; } 2>/dev/null || : ;;
+      esac
+    fi
     # Never credit an earlier body to the editor of a later version.
     out=$(printf '%s\n' "$a" "$out" | jq -cs '.[0] as $a | .[1] | map($a[.number | tostring] as $x | if (.comments | length) > 0 then .commentOwners = $x.who else . end | .authorAssociation = $x.authorAssociation | .author = $x.author
       | if $x.editor != null and .body == $x.body then .editor = $x.editor | .repoOwner = $x.repoOwner else del(.editor) end
@@ -927,7 +934,7 @@ farstates() { # <open issues json>
 # Publish the control values last. The loop reads them first, so it never treats a request
 # made during or after the GitHub read as one the saved list could have answered.
 asked() {
-  local i seen closedparents='' mode=${now:-running} began=${EPOCHREALTIME//[!0-9]/}
+  local i seen closedparents='' mode=${now:-running} began=${EPOCHREALTIME//[!0-9]/} saved
   seen=$(ctl | jq -ce --argjson began "$began" '{held,startSeen,released,order,nowAsked,forced,$began}') && i=$(queueissues "$seen") || return 1
   if [ -n "${ONLYNAMED:-}" ]; then
     local parts
@@ -951,6 +958,8 @@ asked() {
     fi
     [ -z "$closedparents" ] || i=$(issueswithout "[${closedparents#,}]" <<<"$i") || return 1
   fi
-  issuesave "$began"
+  saved=$(issuesave "$began") || return 1
+  labelissuesbg "$saved" || :
+  printf '%s\n' "$saved"
 }
 . "${BASH_SOURCE[0]%/*}/issuesave.sh" && . "${BASH_SOURCE[0]%/*}/retrynotes.sh" && . "${BASH_SOURCE[0]%/*}/foremanfirst.sh" || return 1

@@ -539,3 +539,91 @@ test('the count band omits TO MERGE when no landing PR is open or its count is 0
     assert.deepEqual(bandLines(s, 31).map(plain), ['0 ON BELT · 0 READY', '0 WAITING · 0 NEEDS YOU'])
   }
 })
+
+test('the 1s tick expires a finished GitHub Actions run when reading directly from the host (no feedDir)', async () => {
+  // Bug caught (E23): feedTick returned early on !feedDir (no local Board service / units-feed-dir.sh exits 4),
+  // leaving an expired GitHub Actions suite visible on an empty belt until another redraw.
+  const { read } = await import('claude-code')
+  const sha = 'a3f9c21000000000000000000000000000000001'
+  const snap = {
+    ...SNAP,
+    belt: [],
+    suites: [{
+      kind: 'release', step: 'release-prep', version: '2.2.0', sha,
+      since: new Date(T - 700_000).toISOString(), ended: new Date(T - 599_000).toISOString(),
+      suiteResult: 'passed', state: 'passed',
+      machine: { kind: 'actions', run: 5554, url: 'https://github.com/example/app/actions/runs/5554', machines: 2, done: 2, running: 0, failed: 0 },
+    }],
+  }
+  const { $, fire } = await load({ files: {}, fetch: () => fetchedOf(snap) })
+  let clock = T
+  $.clock.now = async () => clock
+  const nowAtom = { key: 'now', init: 0 }
+  clock = T + 999
+  await fire(1000)
+  assert.equal(await read($, nowAtom), 0, 'clockNow must stay quiet at 599.999s')
+  clock = T + 1000
+  await fire(1000)
+  assert.equal(await read($, nowAtom), T + 1000, 'clockNow must advance at 600s without feedDir')
+  clock = T + 2000
+  await fire(1000)
+  assert.equal(await read($, nowAtom), T + 1000, 'clockNow must stay quiet after expiry')
+})
+
+test('the 1s tick advances clockNow for an active GitHub Actions run on an empty belt with no feedDir', async () => {
+  // Bug caught: advanceClock only ticked for belt cards with live.lastOutputAt or expired runs, so an active
+  // GitHub Actions suite/deploy/job clock froze when the belt was empty or when reading directly from the host.
+  const { read } = await import('claude-code')
+  const sha = 'a3f9c21000000000000000000000000000000001'
+  const snap = {
+    ...SNAP,
+    belt: [],
+    suites: [{
+      kind: 'release', version: '2.3.0', sha,
+      since: new Date(T - 60_000).toISOString(), ended: null, state: 'running',
+      machine: { kind: 'actions', run: 5555, url: 'https://github.com/example/app/actions/runs/5555', machines: 4, done: 1, running: 3, failed: 0 },
+    }],
+  }
+  const { $, fire } = await load({ files: {}, fetch: () => fetchedOf(snap) })
+  let clock = T
+  $.clock.now = async () => clock
+  const nowAtom = { key: 'now', init: 0 }
+  clock = T + 1000
+  await fire(1000)
+  assert.equal(await read($, nowAtom), T + 1000, 'clockNow must advance for an active suite on an empty belt')
+  clock = T + 2000
+  await fire(1000)
+  assert.equal(await read($, nowAtom), T + 2000, 'clockNow must continue ticking while the run stays active')
+})
+
+test('the 1s tick advances clockNow for a recently completed card check ago clock on an empty belt until 600s expiry', async () => {
+  // Bug caught (E6): a completed card-check from githubjobs.py has endedAt and no startedAt, so its `ago` clock
+  // froze between refreshes on an empty belt when hasActiveGithubRun only checked active runs with startedAt.
+  const { read } = await import('claude-code')
+  const sha = 'a3f9c21000000000000000000000000000000001'
+  const snap = {
+    ...SNAP,
+    belt: [],
+    health: {
+      ...SNAP.health,
+      githubJobs: {
+        jobs: [],
+        probe: null,
+        cardChecks: [{ card: 'c-done', issue: 99, result: 'pass', time: new Date(T - 598_000).toISOString(), unresolved: false, workflow: 'ci.yml', sha }],
+      },
+    },
+  }
+  const { $, fire } = await load({ files: {}, fetch: () => fetchedOf(snap) })
+  let clock = T
+  $.clock.now = async () => clock
+  const nowAtom = { key: 'now', init: 0 }
+  clock = T + 1000
+  await fire(1000)
+  assert.equal(await read($, nowAtom), T + 1000, 'clockNow must tick at 599s for completed card check ago clock')
+  clock = T + 2000
+  await fire(1000)
+  assert.equal(await read($, nowAtom), T + 2000, 'clockNow must advance at 600s expiry')
+  clock = T + 3000
+  await fire(1000)
+  assert.equal(await read($, nowAtom), T + 2000, 'clockNow must stay quiet after card check expires')
+})

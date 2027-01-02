@@ -5,7 +5,7 @@ window.DASH_APP.part('heals-audit-editor', ({
   inst, cardFileInfo, draftOf, titleMax, bodyMax, whyMax, filePrio,
   defaultPrio, rankOf, PRIOS, draftKey, actionsOf,
 }) => {
-  const noCardHint = () => `Run a new ${inst.cfg.name} audit to attach a card number before filing.`;
+  const noCardHint = (info) => info?.needsRereview ? 'Re-review required before filing this finding.' : `Run a new ${inst.cfg.name} audit to attach a card number before filing.`;
 
   // In the card's editor, or in the card's own row of buttons (cfg.cardActions).
   function fileActsEl(x, f, info) {
@@ -16,7 +16,7 @@ window.DASH_APP.part('heals-audit-editor', ({
       acts.append(b);
       b.type = 'button'; b.dataset.act = `${inst.cfg.prefix}-file-${mode}`; b.dataset.key = `file:${mode}:${f.pairId}`;
       b.dataset.focus = actionsOf(inst).fileFocus(x.repo, f.pairId, mode); b.disabled = inst.ui.busy || !info.canFile;
-      if (!info.canFile) b.title = noCardHint();
+      if (!info.canFile) b.title = noCardHint(info);
       S.ctx.twice(b, 'spend', ask, () => actionsOf(inst).fileOne(x.repo, f.pairId, mode, b));
     });
     if (f.forceHeld) queue.disabled = true;
@@ -50,7 +50,7 @@ window.DASH_APP.part('heals-audit-editor', ({
     sec.append(lt, lp, lb);
     if (!inst.cfg.cardActions) sec.append(fileActsEl(x, f, info));
     if (f.forceHeld) sec.append(h('p', 'sh-hint', 'This change relaxes a guard. File it held for owner approval.'));
-    if (!info.canFile) sec.append(h('p', 'sh-hint', noCardHint()));
+    if (!info.canFile) sec.append(h('p', 'sh-hint', noCardHint(info)));
     return sec;
   }
 

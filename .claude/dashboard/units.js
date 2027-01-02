@@ -32,8 +32,14 @@
 
   const tabs = [...document.querySelectorAll('.tab')];
   const body = $('main'), scroll = {};
-  let tab = 'board', view;
+  let tab = 'board', view, renderedGhKey = '';
+  function ghBandKey(v) {
+    return Array.isArray(v?.githubActions)
+      ? v.githubActions.map(item => item.dedupKey).join('\n')
+      : '';
+  }
   function drawBody() {
+    renderedGhKey = ghBandKey(view);
     if (!view) {
       machine.textContent = 'No machine data';
       machine.title = '';
@@ -42,10 +48,11 @@
   }
   function select(next, section) {
     const flushed = dirty !== NONE;
+    const flushNow = flushed ? Date.now() : undefined;
     if (flushed) {
       cancelFrame();
       dirty = NONE;
-      view = panels ? window.UNITS.read(panels, project, partFailed) : null;
+      view = panels ? window.UNITS.read(panels, project, partFailed, flushNow) : null;
       controls.update(view);
       header();
     }
@@ -62,7 +69,7 @@
     if (focused) window.DASH_FOCUS.focusQuiet([...body.querySelectorAll('[data-need-card]')].find(el => el.dataset.needCard === focused));
     body.scrollTop = scroll[tab] || 0;
     if (section) $('#' + section)?.scrollIntoView?.({ block: 'start' });
-    if (flushed) age();
+    if (flushed) age(true, flushNow);
   }
   for (const button of tabs) button.onclick = () => select(button.dataset.tab);
   const kpis = [...document.querySelectorAll('.kpi')];
@@ -99,9 +106,25 @@
   let panels, updated, live = false, revsRun = null, panelRevs = new Map(), scopeRevs = new Map();
   const partOut = new Map(), partStale = new Set(), partFailed = new Map();
 
-  function age() {
+  function hasExpiredGithubRun(nowMs = Date.now()) {
+    const expFn = globalThis.DASH_GITHUB_RUNS?.expiresAtMs;
+    if (typeof expFn !== 'function' || !Array.isArray(view?.githubActions)) return false;
+    return view.githubActions.some(item => {
+      const exp = expFn(item);
+      return Number.isFinite(exp) && nowMs >= exp;
+    });
+  }
+  function hasExpiredSuite(nowMs = Date.now()) {
+    if (!Array.isArray(view?.suites)) return false;
+    return view.suites.some(item => Number.isFinite(item?.expiresAtMs) && nowMs >= item.expiresAtMs);
+  }
+  function age(skipExpiry = false, nowMs = Date.now()) {
     if (document.hidden) return;
-    const seconds = Math.max(0, Math.floor((Date.now() - updated) / 1000));
+    if (!skipExpiry && (hasExpiredGithubRun(nowMs) || hasExpiredSuite(nowMs))) {
+      redraw(nowMs);
+      return;
+    }
+    const seconds = Math.max(0, Math.floor((nowMs - updated) / 1000));
     const ageText = Number.isFinite(seconds) ? seconds + 's' : '—';
     const ageEl = $('#sse-age');
     if (ageEl.textContent !== ageText) ageEl.textContent = ageText;
@@ -113,13 +136,15 @@
     if (src.textContent !== srcText) src.textContent = srcText;
     window.UNITS.tickTimes?.(body);
     window.UNITS.tickPush(body, unreachable);
+    window.UNITS.tickGithubRuns?.(body, nowMs);
+    window.UNITS.tickSuites?.(body, nowMs);
   }
-  function redraw() {
-    view = panels ? window.UNITS.read(panels, project, partFailed) : null;
+  function redraw(nowMs = Date.now()) {
+    view = panels ? window.UNITS.read(panels, project, partFailed, nowMs) : null;
     controls.update(view);
     header();
     select(tab);
-    age();
+    age(true, nowMs);
   }
   function cancelFrame() {
     if (frameId === null) return;
@@ -132,24 +157,25 @@
     const mode = dirty;
     dirty = NONE;
     if (mode === NONE) return;
+    const nowMs = Date.now();
     if (mode === BODY) {
-      redraw();
+      redraw(nowMs);
       return;
     }
     const hadView = Boolean(view);
-    view = panels ? window.UNITS.read(panels, project, partFailed) : null;
-    if (!view || !hadView) {
+    view = panels ? window.UNITS.read(panels, project, partFailed, nowMs) : null;
+    if (!view || !hadView || ghBandKey(view) !== renderedGhKey) {
       controls.update(view);
       header();
       select(tab);
-      age();
+      age(true, nowMs);
       return;
     }
     controls.update(view);
     controls.drawn();
     header();
     window.UNITS.machine(machine, view);
-    age();
+    age(true, nowMs);
   }
   function schedule(level) {
     if (level > dirty) dirty = level;
@@ -467,6 +493,7 @@
       return;
     }
     if (dirty !== NONE) flush();
+    else if (hasExpiredGithubRun(Date.now()) || hasExpiredSuite(Date.now())) redraw();
     else age();
     if (missedPoll) {
       missedPoll = false;

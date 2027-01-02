@@ -20,6 +20,7 @@ from ..tracker import get_tracker
 from ..tracker.base import TrackerError
 from . import issues, procs, records
 from .facts import Facts, PackError, readjson, readtext, writeatomic
+from .githubjobs import githubjobs  # noqa: F401
 from .issues import _gh_auth, trackertype
 from .jqv import floor, fromdate_or, isnum, loads, tostring
 from .remoteci import (  # noqa: F401

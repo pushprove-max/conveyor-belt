@@ -8,7 +8,11 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const win = {};
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/belt-rules.js', import.meta.url), 'utf8'), { window: win });
+const ctx = { window: win };
+vm.createContext(ctx);
+for (const f of ['remote-ci.js', 'github-runs.js', 'belt-rules.js']) {
+  vm.runInContext(readFileSync(new URL(`../../dashboard/parts/${f}`, import.meta.url), 'utf8'), ctx);
+}
 const R = win.BELT_RULES;
 test('A wait on GitHub showed a run, a commit or a job count that was not read, and a fix a job GitHub did not name', () => {
   const run = { workflow: 'build.yml', commit: 'a'.repeat(40), url: 'https://github.com/o/r/actions/runs/1', startedAt: 'then', jobs: { done: 0, of: 1 } };

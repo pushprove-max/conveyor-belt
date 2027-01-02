@@ -35,6 +35,7 @@
     + (if $k != null then {tokens: {claude: ($k.input + $k.output)}, usage: $k}
        elif $r != null then {unread: "the agy result holds no whole token usage"}
        else {unread: (if ($all | length) == 0 then "the agy output holds no event" else "the agy output holds no result" end)} end)
+    + (if $cid != null then {agyId: $cid} else {} end)
     + {stats: {turns: ($r.num_turns? | n),
         tools: ([$all[] | select(.event == "step_update") | .step_update | objects | select(.step_type == "tool" and .state == "DONE") | .tool_name | strings]
           | group_by(.) | map({key: .[0], value: length}) | from_entries),

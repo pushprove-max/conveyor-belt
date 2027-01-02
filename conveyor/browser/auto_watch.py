@@ -554,6 +554,19 @@ def _read_text_exact(path: str) -> tuple[bool, str | None]:
         return False, None
 
 
+def _next_patch_add_nl(cur: bool, prev: str | None, old_s: str, new_s: str, delete_lines: bool) -> bool:
+    if not old_s and new_s:
+        return False
+    if prev is not None and not prev.endswith('\n') and old_s and old_s != new_s:
+        if delete_lines:
+            return True
+        if not new_s or new_s.endswith('\n'):
+            idx = prev.find(old_s)
+            at_line = idx == 0 or prev[idx - 1] == '\n' or (idx == 1 and prev[0] == '\ufeff')
+            return cur or (idx >= 0 and idx + len(old_s) == len(prev) and at_line)
+    return cur
+
+
 def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[str, str]) -> dict[str, list[str]]:
     """Compute expected post-edit SHA-256 digests so a failed edit cannot match another writer's save."""
     is_patch = tool in _PATCH_TOOLS
@@ -601,19 +614,24 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
                     invalid.add(fp)
                     continue
                 virtual_text[fp] = cur
-                if is_patch and cur is not None and not cur.endswith('\n'):
-                    patch_add_nl.add(fp)
+            prev = virtual_text[fp]
+            del_lines = call_ti.get('delete_lines') is True
             nxt = _apply_text_edit(
-                virtual_text[fp],
+                prev,
                 old_s,
                 new_s,
                 call_ti.get('replace_all') is True,
                 allow_patch_hunk=is_patch,
-                delete_lines=call_ti.get('delete_lines') is True,
+                delete_lines=del_lines,
             )
             if nxt is None:
                 invalid.add(fp)
                 continue
+            if is_patch:
+                if _next_patch_add_nl(fp in patch_add_nl, prev, old_s, new_s, del_lines):
+                    patch_add_nl.add(fp)
+                else:
+                    patch_add_nl.discard(fp)
             virtual_text[fp] = nxt
         elif call_tool == 'MultiEdit':
             edits = call_ti.get('edits')
@@ -626,9 +644,8 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
                     invalid.add(fp)
                     continue
                 virtual_text[fp] = cur
-                if is_patch and cur is not None and not cur.endswith('\n'):
-                    patch_add_nl.add(fp)
             cur_text = virtual_text[fp]
+            eof_nl = fp in patch_add_nl
             for item in edits:
                 if not isinstance(item, dict):
                     cur_text = None
@@ -638,19 +655,28 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
                 if not isinstance(old_s, str) or not isinstance(new_s, str):
                     cur_text = None
                     break
+                prev = cur_text
+                del_lines = item.get('delete_lines') is True
                 cur_text = _apply_text_edit(
-                    cur_text,
+                    prev,
                     old_s,
                     new_s,
                     item.get('replace_all') is True,
                     allow_patch_hunk=is_patch,
-                    delete_lines=item.get('delete_lines') is True,
+                    delete_lines=del_lines,
                 )
                 if cur_text is None:
                     break
+                if is_patch:
+                    eof_nl = _next_patch_add_nl(eof_nl, prev, old_s, new_s, del_lines)
             if cur_text is None:
                 invalid.add(fp)
                 continue
+            if is_patch:
+                if eof_nl:
+                    patch_add_nl.add(fp)
+                else:
+                    patch_add_nl.discard(fp)
             virtual_text[fp] = cur_text
 
     hashes: dict[str, list[str]] = {}
@@ -658,7 +684,7 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
         if fp not in invalid and isinstance(text, str) and text:
             digests = [hashlib.sha256(text.encode('utf-8')).hexdigest()]
             # screen.mjs joins patch lines with '\n', omitting OpenCode's final newline on Add File
-            # and Update File when the original file lacked a trailing newline.
+            # and on Update File deletes or EOF replacements ending in a blank line when the file lacked a trailing newline.
             if is_patch and (fp in patch_add_nl or not text.endswith('\n')):
                 digests.append(hashlib.sha256((text + '\n').encode('utf-8')).hexdigest())
             hashes[fp] = digests
@@ -690,7 +716,11 @@ def pretool_snapshot(payload: dict[str, Any], *, env: Mapping[str, str] | None =
         if not base_url:
             return None
     reports_dirs = [str(d) for d in _reports_dirs(cwd, e)]
+    owner = _pending.owner_fields(payload)
+    if owner is None:
+        return None
     return {
+        **owner,
         'base_url': base_url,
         'reports_dirs': reports_dirs,
         'paths': {c: {'before': _file_stat_sig(c), 'sha256s': shas} for c, shas in expected.items()},
@@ -718,6 +748,37 @@ _cleanup_pending_dirs = _pending.cleanup_pending_dirs
 _snapshot_fields = _pending.snapshot_fields
 
 
+def _match_pending(
+    record: Mapping[str, Any],
+    base_url: str,
+    reports_dirs: list[Path],
+    pending: dict[str, dict[str, Any]],
+    env: Mapping[str, str],
+    *,
+    pending_file: str | None = None,
+) -> list[str]:
+    """Match pending HTML paths and watch them only while the snapshot owner is still alive."""
+    if not _pending.owner_alive(record):
+        return []
+    if pending_file is not None and not os.path.exists(pending_file):
+        return []
+    matched: list[str] = []
+    for cand, spec in list(pending.items()):
+        after = _file_stat_sig(cand)
+        if after is None or after == spec.get('before') or after[2] <= 0:
+            continue
+        if _file_sha256(cand) in spec['sha256s']:
+            matched.append(cand)
+    if not matched:
+        return []
+    if not _pending.owner_alive(record):
+        return []
+    if pending_file is not None and not os.path.exists(pending_file):
+        return []
+    _watch_candidates(base_url, matched, reports_dirs, env)
+    return matched
+
+
 def wait_snapshot(snapshot: dict[str, Any], *, env: Mapping[str, str] | None = None,
                   timeout: float = _PRETOOL_WAIT_SEC, poll_sec: float = _PRETOOL_POLL_SEC) -> int:
     """Wait briefly for snapshotted HTML paths to match the expected content, then auto-watch them."""
@@ -734,18 +795,16 @@ def wait_snapshot(snapshot: dict[str, Any], *, env: Mapping[str, str] | None = N
             pending_file = raw_pf
     deadline = time.monotonic() + timeout
     while pending and time.monotonic() < deadline:
+        if not _pending.owner_alive(snapshot):
+            if pending_file is not None:
+                _update_pending_file(pending_file, list(pending), e)
+            break
         if pending_file is not None and not os.path.exists(pending_file):
             break
-        changed: list[str] = []
-        for cand, spec in list(pending.items()):
-            after = _file_stat_sig(cand)
-            if after is None or after == spec.get('before') or after[2] <= 0:
-                continue
-            if _file_sha256(cand) in spec['sha256s']:
-                changed.append(cand)
-                del pending[cand]
+        changed = _match_pending(snapshot, base_url, reports_dirs, pending, e, pending_file=pending_file)
         if changed:
-            _watch_candidates(base_url, changed, reports_dirs, e)
+            for cand in changed:
+                del pending[cand]
             if pending_file is not None:
                 _update_pending_file(pending_file, changed, e)
         if pending:
@@ -787,16 +846,18 @@ def check_pending_snapshots(payload: dict[str, Any], *, env: Mapping[str, str] |
                     p.unlink(missing_ok=True)
                     continue
                 # Legacy OpenCode emits state only for top-level sessions, so check every snapshot in this pane.
-                # Keep unmatched snapshots from other session IDs while their process may still finish.
-                snap_pid = _pending.valid_pid(data.get('session_pid'))
-                dead_pid = snap_pid is not None and not _browserd._default_pid_alive(snap_pid)
+                # Drop snapshots whose owner process exited or was replaced (PID reuse), and keep unmatched
+                # snapshots from other session IDs while their process may still finish.
+                if not _pending.owner_alive(data):
+                    p.unlink(missing_ok=True)
+                    continue
                 same_sid = data.get('session_id') == sid
                 call_id = data.get('tool_use_id') if isinstance(data.get('tool_use_id'), str) else ''
-                done = dead_pid or (same_sid and (
+                done = same_sid and (
                     (state == 'idle' and stop) or state == 'clear' or bool(
                         call_id and clear_prompt == f'opencode:{call_id}'
                     )
-                ))
+                )
                 to_check.append((p, data, done))
                 if done:
                     p.unlink(missing_ok=True)
@@ -810,17 +871,12 @@ def check_pending_snapshots(payload: dict[str, Any], *, env: Mapping[str, str] |
         if fields is None:
             continue
         base_url, reports_dirs, pending = fields
-        matched: list[str] = []
-        for cand, spec in pending.items():
-            after = _file_stat_sig(cand)
-            if after is None or after == spec.get('before') or after[2] <= 0:
-                continue
-            if _file_sha256(cand) in spec['sha256s']:
-                matched.append(cand)
-        if matched:
-            _watch_candidates(base_url, matched, reports_dirs, e)
-            if not done:
-                _update_pending_file(str(p), matched, e)
+        matched = _match_pending(
+            data, base_url, reports_dirs, pending, e,
+            pending_file=None if done else str(p),
+        )
+        if matched and not done:
+            _update_pending_file(str(p), matched, e)
     return 0
 
 

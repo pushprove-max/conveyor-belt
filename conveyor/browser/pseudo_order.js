@@ -103,15 +103,20 @@ function pseudoAbove(pseudo, target, pseudoStyle) {
     if (st.display && st.display.startsWith('inline')) return [3, 0];
     return [1, 0];
   };
+  const layoutParent = (el, p) => {
+    let up = (p && !isSiblingPseudo(p)) ? el : parentOf(el);
+    // display: contents generates no box, so its children attach to the nearest ancestor box.
+    while (up && styleOf(up, null).display === 'contents') up = parentOf(up);
+    return up;
+  };
   const buildChain = (el, p) => {
     const chain = [];
     let cur = el;
     let curPseudo = p;
     let needZOnly = false;
     while (cur) {
-      const siblingPseudo = isSiblingPseudo(curPseudo);
       const st = styleOf(cur, curPseudo);
-      const parent = (curPseudo && !siblingPseudo) ? cur : parentOf(cur);
+      const parent = layoutParent(cur, curPseudo);
       const parentSt = parent ? styleOf(parent, null) : null;
       const pz = participatesZ(st, parentSt);
       const sc = curPseudo
@@ -125,11 +130,40 @@ function pseudoAbove(pseudo, target, pseudoStyle) {
         chain.push({ el: cur, pseudo: null, tier });
         if (pz || (sc && cur !== doc.documentElement)) needZOnly = pz;
       }
-      cur = (curPseudo && !siblingPseudo) ? cur : parent;
+      cur = parent;
       curPseudo = null;
     }
     chain.reverse();
     return chain;
+  };
+  const layoutPath = (el, p) => {
+    const path = [];
+    let cur = el;
+    let curPseudo = p;
+    while (cur) {
+      path.push({ el: cur, pseudo: curPseudo });
+      cur = layoutParent(cur, curPseudo);
+      curPseudo = null;
+    }
+    path.reverse();
+    return path;
+  };
+  const orderOf = (node) => {
+    const st = styleOf(node.el, node.pseudo);
+    // Out-of-flow children ignore CSS order and paint at ordinal 0.
+    if (st.position === 'absolute' || st.position === 'fixed') return 0;
+    const n = Number(st.getPropertyValue('order'));
+    return Number.isFinite(n) ? n : 0;
+  };
+  const compareOrder = (elA, pA, elB, pB) => {
+    const pathA = layoutPath(elA, pA);
+    const pathB = layoutPath(elB, pB);
+    const limit = Math.min(pathA.length, pathB.length);
+    let i = 0;
+    while (i < limit && pathA[i].el === pathB[i].el && pathA[i].pseudo === pathB[i].pseudo) i++;
+    if (i === 0 || i >= limit) return 0;
+    if (!isFlexOrGrid(styleOf(pathA[i - 1].el, pathA[i - 1].pseudo))) return 0;
+    return orderOf(pathA[i]) - orderOf(pathB[i]);
   };
   const pseudoRank = (p) => {
     if (isScrollButton(p)) return 0;
@@ -140,6 +174,8 @@ function pseudoAbove(pseudo, target, pseudoStyle) {
     return 4;
   };
   const compareTree = (elA, pA, elB, pB) => {
+    const ord = compareOrder(elA, pA, elB, pB);
+    if (ord !== 0) return ord;
     if (elA === elB) return pseudoRank(pA) - pseudoRank(pB);
     const pos = elA.compareDocumentPosition(elB);
     if (pos & Node.DOCUMENT_POSITION_CONTAINED_BY) return (pA && !isBeforeOwner(pA)) ? 1 : -1;

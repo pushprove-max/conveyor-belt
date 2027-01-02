@@ -820,12 +820,12 @@ answers() { # <worktree> [<filter> <jq arguments...>]
   local file=$1.review history=$1.rounds/findings.jsonl filter=${2-'$an'}
   [ -e "$history" ] || history=/dev/null
   if [ "$#" -gt 1 ]; then shift 2; else shift; fi
-  jq -Rnec --slurpfile history "$history" --arg nf "$NOTFINDING" "$@" \
+  jq -Rnec --slurpfile history "$history" --arg nf "$NOTFINDING" --arg eh "$EARLIERHOLD" "$@" \
     "$LIMITCUT$IDMARK$TRIMJQ$FINDINGJQ$NUMBEREDJQ"'
   def answers($h):
   . as $lines | ([map(select(test($nf) | not)) | trimmed | map(finding) | numbered($h)
     | select(.seen) | {id, answer: .line}] +
-    [$lines[] | select(test("^EARLIER: E[0-9]+ holds[[:space:]]*$")) | {id: capture("(?<e>E[0-9]+)").e, answer: "holds"}])
+    [$lines[] | select(test($eh)) | {id: capture("(?<e>E[0-9]+)").e, answer: "holds"}])
   | map(. as $a | ([$h[] | select(.id == $a.id and (.tracked | not))] | first) as $o
         | select($o != null) | {id, answer: .answer[:500], first: ($o | {round, at, line: .line[:500]})});
   [inputs] | (if $history == [] then [] else answers($history) end) as $an | '"$filter" "$file"

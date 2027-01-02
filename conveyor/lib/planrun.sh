@@ -237,7 +237,7 @@ planuse() {
     opencode) jq -Rcn --arg m "$2" --argjson s 0 --arg now "$(clock)" "$OPENCODEREAD"' | {step: "plan", model, time: $now, cli: "opencode"}
         + (if .tokens != null then {usage, tokens} else {} end) + (if (.unread | type) == "string" then {unread} else {} end)' "$4" ;;
     antigravity) jq -cRn --arg m "$2" --arg e "$3" --argjson s 0 "$AGYREAD" "$4" | tail -n 1 \
-      | jq -c --arg t "$(clock)" '{step: "plan", model, usage, tokens, stats, time: $t, cli: "antigravity", unread} | del(.[] | nulls)' ;;
+      | jq -c --arg t "$(clock)" '{step: "plan", model, usage, tokens, stats, time: $t, cli: "antigravity", agyId, unread} | del(.[] | nulls)' ;;
   esac
 }
 # <ledger line json> <cli> <model> <effort> <output>: the line, with the usd and step of the run's output, added to

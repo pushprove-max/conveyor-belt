@@ -63,12 +63,14 @@ t_fullpush() {
   ev_wait at || fail "the full test suite did not start"
   out=$(loopstdb full-test push 2>&1); [ $? = 2 ] && grep -q 'already running' <<<"$out" || fail "a second press during a run was not refused: $out"
   s=$(loop snapshot --fresh)
+  local rid
+  rid=$(jq -er '.fullTest.running.id | strings | select(length > 0)' <<<"$s") || fail "the running snapshot has no fullTest.running.id: $(jq -c .fullTest <<<"$s")"
   [ "$(jq -c '.fullTest.running | [.how, .sha]' <<<"$s")" = "[\"run\",\"$A\"]" ] || fail "the snapshot does not show the run: $(jq -c .fullTest <<<"$s")"
   # Bug: the run is not shown as a release's suite is (Pulse, the Release panel), so the two kinds look different.
-  [ "$(jq -c '[.suites[] | select(.kind == "full test") | [.state, .sha, .ended]]' <<<"$s")" = "[[\"running\",\"$A\",null]]" ] || fail "the snapshot's suites do not show the run: $(jq -c .suites <<<"$s")"
+  [ "$(jq -c '[.suites[] | select(.kind == "full test") | [.state, .sha, .ended, .id]]' <<<"$s")" = "[[\"running\",\"$A\",null,\"$rid\"]]" ] || fail "the snapshot's suites do not show the run: $(jq -c .suites <<<"$s")"
   ftgo; ftended 1
-  [ "$(ftl '[.kind, .push, .state, .sha, .pushed]')" = "[\"run\",false,\"passed\",\"$A\",null]" ] && [ "$(ftorigin)" != "$A" ] && [ "$(wc -l < "$STUB/full-at")" = 1 ] \
-    || fail "Run full test suite did not pass on main alone, or pushed: $(cat "$ST/fulltest.jsonl")"
+  [ "$(ftl '[.kind, .push, .state, .sha, .pushed, .id]')" = "[\"run\",false,\"passed\",\"$A\",null,\"$rid\"]" ] && [ "$(ftorigin)" != "$A" ] && [ "$(wc -l < "$STUB/full-at")" = 1 ] \
+    || fail "Run full test suite did not pass on main alone with its running id, or pushed: $(cat "$ST/fulltest.jsonl")"
   # Push landed: main moves on during the run; green, the push sends exactly the commit the run tested.
   loopstdb full-test push > /dev/null || fail "push landed did not start"
   ev_wait at || fail "the push's full test did not start"

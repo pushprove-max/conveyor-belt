@@ -551,6 +551,7 @@ def body(f, k, c, r, old, v):
                 "landingMerged": None if v["lm"] is None else health.landingmerged(
                     r + (healthlines(k.oldpushed) if k.oldpushed else []), v["lm"]),
                 "remoteCi": remoteci.withcards(healthin.remoteci(f, c), r),
+                "githubJobs": healthin.githubjobs(f, r + old, now),
                 "trackerType": m.tracker_type, "trackerHealth": m.tracker_health})
     if waits := dispatch.latest(os.path.join(f.st, "dispatch.jsonl")):
         out["dispatch"] = waits

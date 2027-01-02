@@ -7,7 +7,7 @@
 // impactLabel plus checked/mismatch/effect callouts (tests-mutation.js *-audit stop routing is in
 // dashboard-logic.tests-mutation.test.mjs).
 import assert from 'node:assert/strict';
-import { cases, cssAt, full, settle, tick } from './dashboard-view.helpers.mjs';
+import { advance, cases, cssAt, full, settle, tick, STUB_RO } from './dashboard-view.helpers.mjs';
 import { $, live, key, snap, v2, resizeTo, stubAuditProgress } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -686,4 +686,829 @@ test('Filed & Landed distinguishes 66 Landed across two pages from Verified, upd
   await settle();
   assert.equal($(w, '.sh-pane-ssot .vfy-kpis .vfy-kpi:nth-child(2) .vfy-kpi-sub code').textContent,
     'conveyor.sh ssot-audit verify');
+});
+
+// Bug it catches (#4971): four newer P3 Exact copy findings showed before an older P1 Diverged finding, and a
+// >50-row paged store buried an older urgent row off page 1 or lost/duplicated IDs during Select all matching.
+test('SSOT Drift shows older P1 first across initial, refreshed, filtered and >50-row paged results', async () => {
+  const oldAt = '2026-12-01T00:00:00Z';
+  const newAt = '2026-12-09T00:00:00Z';
+  const ssotPrios = { Diverged: 1, Bypass: 2, 'Exact copy': 3 };
+  const make = (n, condition, writtenAt, prefix = condition === 'Diverged' ? 'diverged-contract' : 'duplicate-helper') => ({
+    ...ssotFinding(n),
+    pairId: `${prefix}:${String(n).padStart(16, '0')}`,
+    condition,
+    writtenAt,
+    version: 'v1',
+  });
+  const p3s = [1, 2, 3, 4].map(n => make(n, 'Exact copy', newAt));
+  const p1 = make(99, 'Diverged', oldAt);
+  const w = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' },
+    makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: [...p3s, p1], priorities: ssotPrios, dismissed: [], filed: [] } }));
+  const pane = sel => $(w, '.sh-pane-ssot ' + sel);
+  const ids = () => Array.from(w.document.querySelectorAll('.sh-pane-ssot [data-pair]'), el => el.dataset.pair);
+
+  // Initial unpaged result puts the older P1 first.
+  assert.deepEqual(ids(), [p1.pairId, ...p3s.map(r => r.pairId)]);
+
+  // Keep an explicit card edit intact across refresh, and preserve priority order after refresh.
+  pane('[data-act="ssot-open"]').click();
+  const titleIn = pane('[data-act="ssot-edit-title"]');
+  titleIn.value = 'Urgent edited title';
+  titleIn.dispatchEvent(new w.Event('input'));
+  const refreshedP3 = make(5, 'Exact copy', '2026-12-10T00:00:00Z');
+  snap(w, makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: [refreshedP3, ...p3s, p1], priorities: ssotPrios, dismissed: [], filed: [] } }));
+  assert.deepEqual(ids(), [p1.pairId, refreshedP3.pairId, ...p3s.map(r => r.pairId)]);
+  assert.equal(pane('[data-act="ssot-edit-title"]').value, 'Urgent edited title');
+
+  // Filtering keeps the matching items in priority/recency order.
+  pane('[data-cond="Exact copy"]').click();
+  assert.deepEqual(ids(), [refreshedP3.pairId, ...p3s.map(r => r.pairId)]);
+  pane('[data-cond="Diverged"]').click();
+  assert.deepEqual(ids(), [p1.pairId]);
+  pane('[data-cond="all"]').click();
+
+  // >50 rows paged via api/audit-findings: older P1 stays on page 1; paging and Select all matching yield every ID once.
+  const many = Array.from({ length: 54 }, (_, i) => make(i + 1, 'Exact copy', newAt));
+  const urgent = make(55, 'Diverged', oldAt);
+  const ordered = [urgent, ...many];
+  const fetch = w.fetch;
+  w.fetch = async (url, opts) => {
+    if (!url.startsWith('api/audit-findings?')) return fetch(url, opts);
+    const q = new URL(url, w.location.href).searchParams;
+    const status = q.get('status');
+    if (status === 'filed' || status === 'dismissed') {
+      const list = status === 'filed' ? [make(200, 'Exact copy', newAt), make(201, 'Diverged', oldAt)]
+        : [make(300, 'Exact copy', newAt), make(301, 'Diverged', oldAt)];
+      return { ok: true, json: async () => ({ page: 1, revision: 'rev55', total: 2, totals: { open: 55, filed: 2, dismissed: 2 },
+        rows: list, conditions: { Diverged: 1, 'Exact copy': 54 }, signalCounts: { disputed: 0 } }) };
+    }
+    const cond = q.get('condition');
+    const matched = ordered.filter(r => !cond || r.condition === cond);
+    const page = Number(q.get('page'));
+    return { ok: true, json: async () => ({ page, revision: 'rev55', total: matched.length,
+      totals: { open: ordered.length, filed: 2, dismissed: 2 },
+      rows: matched.slice((page - 1) * 50, page * 50),
+      conditions: { Diverged: 1, 'Exact copy': 54 }, signalCounts: { disputed: 0 } }) };
+  };
+  snap(w, makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: ordered.slice(0, 50), openTotal: 55,
+    priorities: ssotPrios, findingsRev: 'rev55', dismissed: [], filed: [] } }));
+  await settle();
+  const p1Ids = ids();
+  assert.equal(p1Ids.length, 50);
+  assert.equal(p1Ids[0], urgent.pairId);
+
+  pane('.sh-audit-pages button:last-child').click();
+  await settle();
+  const p2Ids = ids();
+  assert.equal(p2Ids.length, 5);
+  assert.equal(new Set([...p1Ids, ...p2Ids]).size, 55);
+
+  pane('[data-act="ssot-pick-matching"]').click();
+  await settle();
+  assert.equal(pane('.sh-bar-n').textContent, '55 selected');
+  assert.deepEqual(new Set([...p1Ids, ...p2Ids]), new Set(ordered.map(r => r.pairId)));
+
+  // Historical tabs keep chronological order returned by the server.
+  pane('.vfy-tabs button:nth-child(2)').click();
+  await settle();
+  assert.deepEqual(ids(), ['duplicate-helper:0000000000000200', 'diverged-contract:0000000000000201']);
+  pane('.vfy-tabs button:nth-child(3)').click();
+  await settle();
+  assert.deepEqual(ids(), ['duplicate-helper:0000000000000300', 'diverged-contract:0000000000000301']);
+});
+
+// Bug it catches (#4971 E1, E2, E3): Show all projects left another project's older P1 off page 1; paging did not
+// reject a changed revision after profile expiry; missing snapshot priorities silently used cfg.conditions[].priority.
+test('all-projects paging ranks P1 on page 1, expired page transition asks to reload, missing priorities warns', async () => {
+  const oldAt = '2026-12-01T00:00:00Z';
+  const newAt = '2026-12-09T00:00:00Z';
+  const ssotPrios = { Diverged: 1, Bypass: 2, 'Exact copy': 3 };
+  const make = (n, condition, writtenAt, prefix = condition === 'Diverged' ? 'diverged-contract' : 'duplicate-helper') => ({
+    ...ssotFinding(n),
+    pairId: `${prefix}:${String(n).padStart(16, '0')}`,
+    condition,
+    writtenAt,
+    version: 'v1',
+  });
+  // E1: project alpha has 50 unpaged P3s; project beta has 1 older P1 -> beta's P1 appears on page 1.
+  const alphaOpen = Array.from({ length: 50 }, (_, i) => make(i + 1, 'Exact copy', newAt));
+  const betaP1 = make(99, 'Diverged', oldAt);
+  const wAll = live({ query: '?tab=selfheals&view=audits&audit=ssot' }, {
+    ...makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: alphaOpen, priorities: ssotPrios, dismissed: [], filed: [] } }),
+  });
+  const both = makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: alphaOpen, priorities: ssotPrios, dismissed: [], filed: [] } });
+  both.panels.declined.data.heals = [
+    { repo: 'alpha', entries: [], dropped: [], areas: [],
+      ssot: { run: { id: RUN, state: 'done' }, open: alphaOpen, priorities: ssotPrios, dismissed: [], filed: [] } },
+    { repo: 'beta', entries: [], dropped: [], areas: [],
+      ssot: { run: { id: RUN, state: 'done' }, open: [betaP1], priorities: ssotPrios, dismissed: [], filed: [] } },
+  ];
+  snap(wAll, both);
+  const allIds = () => Array.from(wAll.document.querySelectorAll('.sh-pane-ssot [data-pair]'), el => el.dataset.pair);
+  assert.equal(allIds().length, 50);
+  assert.equal(allIds()[0], betaP1.pairId, 'older P1 from second project must render first on page 1');
+  assert.ok(!allIds().includes(alphaOpen[49].pairId), '50th P3 from first project shifts to page 2');
+
+  // E6: when a project is paged (separate mode), beta's older P1 still renders above alpha's four newer P3s.
+  const fourP3 = alphaOpen.slice(0, 4);
+  const wAllPaged = live({ query: '?tab=selfheals&view=audits&audit=ssot' }, {
+    ...makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: fourP3, openTotal: 4, priorities: ssotPrios, findingsRev: 'alpha-rev', dismissed: [], filed: [] } }),
+  });
+  const origAllFetch = wAllPaged.fetch;
+  wAllPaged.fetch = async (url, opts) => {
+    if (!url.startsWith('api/audit-findings?')) return origAllFetch(url, opts);
+    return { ok: true, json: async () => ({ page: 1, revision: 'alpha-rev', total: 4, totals: { open: 4, filed: 0, dismissed: 0 },
+      rows: fourP3, conditions: { 'Exact copy': 4 }, signalCounts: { disputed: 0 } }) };
+  };
+  const bothPaged = makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: fourP3, priorities: ssotPrios, dismissed: [], filed: [] } });
+  bothPaged.panels.declined.data.heals = [
+    { repo: 'alpha', entries: [], dropped: [], areas: [],
+      ssot: { run: { id: RUN, state: 'done' }, open: fourP3, openTotal: 4, priorities: ssotPrios, findingsRev: 'alpha-rev', dismissed: [], filed: [] } },
+    { repo: 'beta', entries: [], dropped: [], areas: [],
+      ssot: { run: { id: RUN, state: 'done' }, open: [betaP1], priorities: ssotPrios, dismissed: [], filed: [] } },
+  ];
+  snap(wAllPaged, bothPaged);
+  await settle();
+  assert.deepEqual(Array.from(wAllPaged.document.querySelectorAll('.sh-pane-ssot [data-pair]'), el => el.dataset.pair),
+    [betaP1.pairId, ...fourP3.map(r => r.pairId)]);
+
+  // E6 (cross-page) + P2 focus: alpha has 4 newer P3s; beta has 51 P1s (server-paged).
+  // Page 1 must show only beta's 50 newest P1s (no P3s). Page 2 must show beta's oldest P1 before alpha's 4 P3s,
+  // and focus after Next must land on that first finding, not on Previous.
+  const betaP1s = Array.from({ length: 50 }, (_, i) => make(100 + i, 'Diverged', newAt));
+  const betaOldP1 = make(199, 'Diverged', oldAt);
+  const betaOrdered = [...betaP1s, betaOldP1];
+  let betaRev = 'beta-rev-1';
+  let betaOffline = false;
+  const betaSeen = [];
+  const wAllMerge = live({ query: '?tab=selfheals&view=audits&audit=ssot' }, {
+    ...makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: fourP3, priorities: ssotPrios, dismissed: [], filed: [] } }),
+  });
+  const origMergeFetch = wAllMerge.fetch;
+  wAllMerge.fetch = async (url, opts) => {
+    if (!url.startsWith('api/audit-findings?')) return origMergeFetch(url, opts);
+    const q = new URL(url, wAllMerge.location.href).searchParams;
+    betaSeen.push([q.get('repo'), q.get('page'), q.get('revision')]);
+    if (betaOffline) return { ok: false, status: 503, text: async () => 'unavailable' };
+    if (q.get('revision') && q.get('revision') !== betaRev) {
+      return { ok: false, status: 409, text: async () => 'Audit results changed. Reload the findings and try again.' };
+    }
+    const page = Number(q.get('page'));
+    return { ok: true, json: async () => ({ page, revision: betaRev, total: 51, totals: { open: 51, filed: 0, dismissed: 0 },
+      rows: betaOrdered.slice((page - 1) * 50, page * 50), conditions: { Diverged: 51 }, signalCounts: { disputed: 0 } }) };
+  };
+  const bothMerge = makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: fourP3, priorities: ssotPrios, dismissed: [], filed: [] } });
+  bothMerge.panels.declined.data.heals = [
+    { repo: 'alpha', entries: [], dropped: [], areas: [],
+      ssot: { run: { id: RUN, state: 'done' }, open: fourP3, priorities: ssotPrios, dismissed: [], filed: [] } },
+    { repo: 'beta', entries: [], dropped: [], areas: [],
+      ssot: { run: { id: RUN, state: 'done' }, open: betaOrdered.slice(0, 50), openTotal: 51, priorities: ssotPrios,
+        findingsRev: 'beta-rev-1', dismissed: [], filed: [] } },
+  ];
+  snap(wAllMerge, bothMerge);
+  await settle();
+  const mergeIds = () => Array.from(wAllMerge.document.querySelectorAll('.sh-pane-ssot [data-pair]'), el => el.dataset.pair);
+  assert.deepEqual(mergeIds(), betaP1s.map(r => r.pairId), 'page 1 must contain only beta 50 newest P1s');
+  assert.match($(wAllMerge, '.sh-pane-ssot .sh-audit-pages').textContent, /1–50 of 55/);
+  assert.deepEqual(betaSeen, [['beta', '1', null]]);
+  // Temporary error loading page 2 keeps Retry and pins the same beta revision.
+  betaOffline = true;
+  $(wAllMerge, '.sh-pane-ssot .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.match($(wAllMerge, '.sh-pane-ssot .sh-audit-pages').textContent, /unavailable/);
+  assert.equal($(wAllMerge, '.sh-pane-ssot .sh-audit-pages button').textContent, 'Retry');
+  betaOffline = false;
+  $(wAllMerge, '.sh-pane-ssot .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(betaSeen.at(-1), ['beta', '2', 'beta-rev-1']);
+  assert.deepEqual(mergeIds(), [betaOldP1.pairId, ...fourP3.map(r => r.pairId)]);
+  assert.equal(wAllMerge.document.activeElement?.dataset?.pair, betaOldP1.pairId,
+    'focus after Next in All Projects must land on the first finding on page 2, not Previous');
+  // Changing beta revision while on page 2 asks to reload page 1.
+  betaRev = 'beta-rev-2';
+  const bothMergeChanged = structuredClone(bothMerge);
+  bothMergeChanged.panels.declined.data.heals[1].ssot.findingsRev = 'beta-rev-2';
+  snap(wAllMerge, bothMergeChanged);
+  await settle();
+  assert.match($(wAllMerge, '.sh-pane-ssot .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wAllMerge, '.sh-pane-ssot .sh-audit-pages button').textContent, 'Reload page 1');
+  $(wAllMerge, '.sh-pane-ssot .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(mergeIds(), betaP1s.map(r => r.pairId));
+
+  // Unpaged All Projects Next also focuses the first finding on page 2, not Previous.
+  $(wAll, '.sh-pane-ssot .sh-audit-pages button:last-child').click();
+  assert.equal(wAll.document.activeElement?.dataset?.pair, alphaOpen[49].pairId);
+
+  // E2: paging across a changed revision stops and offers Reload page 1 instead of repeating/skipping rows.
+  const hot = { pairId: 'late-limit:0000000000000001', condition: 'Large input', writtenAt: oldAt, version: 'v1',
+    measured: { state: 'hot', text: '500 ms CPU', freshUntil: '2099-01-01T00:00:00Z' }, profileState: 'fresh', summary: 'Hot' };
+  const repeated = Array.from({ length: 50 }, (_, i) => ({
+    pairId: `quadratic-lookup:${String(i + 1).padStart(16, '0')}`, condition: 'Repeated work', writtenAt: newAt,
+    version: 'v1', profileState: 'none', summary: `RW ${i + 1}`,
+  }));
+  let rev = 'rev-fresh';
+  let perfOffline = false;
+  const wPerf = live({ query: '?tab=selfheals&view=audits&audit=perf&project=sample' },
+    makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [], dismissed: [], filed: [] } }));
+  const origFetch = wPerf.fetch;
+  const seenRevs = [];
+  wPerf.fetch = async (url, opts) => {
+    if (!url.startsWith('api/audit-findings?')) return origFetch(url, opts);
+    const q = new URL(url, wPerf.location.href).searchParams;
+    seenRevs.push([q.get('page'), q.get('revision')]);
+    if (perfOffline) throw new TypeError('offline');
+    if (q.get('revision') && q.get('revision') !== rev) {
+      return { ok: false, status: 409, text: async () => 'Audit results changed. Reload the findings and try again.' };
+    }
+    const list = rev === 'rev-fresh' ? [hot, ...repeated] : [...repeated, { ...hot, profileState: 'stale', measured: { state: 'stale' } }];
+    const page = Number(q.get('page'));
+    return { ok: true, json: async () => ({ page, revision: rev, total: 51, totals: { open: 51, filed: 0, dismissed: 0 },
+      rows: list.slice((page - 1) * 50, page * 50), resourceCounts: {}, signalCounts: { hot: rev === 'rev-fresh' ? 1 : 0, stale: rev === 'rev-fresh' ? 0 : 1, disputed: 0 } }) };
+  };
+  snap(wPerf, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [hot, ...repeated.slice(0, 49)], openTotal: 51,
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    findingsRev: 'rev-snap', dismissed: [], filed: [] } }));
+  await settle();
+  const perfIds = () => Array.from(wPerf.document.querySelectorAll('.sh-pane-perf [data-pair]'), el => el.dataset.pair);
+  assert.equal(perfIds()[0], hot.pairId);
+  // Temporary error loading page 2 keeps Retry and preserves expectedRevision.
+  perfOffline = true;
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.match($(wPerf, '.sh-pane-perf .sh-audit-pages').textContent, /offline/);
+  assert.equal($(wPerf, '.sh-pane-perf .sh-audit-pages button').textContent, 'Retry');
+  perfOffline = false;
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(seenRevs.at(-1), ['2', 'rev-fresh']);
+  assert.deepEqual(perfIds(), [repeated[49].pairId]);
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  rev = 'rev-expired';
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.deepEqual(seenRevs.at(-1), ['2', 'rev-fresh']);
+  assert.match($(wPerf, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerf, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(seenRevs.at(-1), ['1', null]);
+  assert.deepEqual(perfIds(), repeated.map(r => r.pairId));
+  // Previous from page 2 still checks the displayed revision before returning to page 1.
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  rev = 'rev-expired-2';
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(seenRevs.at(-1), ['1', 'rev-expired']);
+  assert.match($(wPerf, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerf, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+
+  // E7: while viewing page 2, a live snapshot with a new revision must NOT silently reload page 2 against the shifted order.
+  rev = 'rev-fresh';
+  const wPerfLive = live({ query: '?tab=selfheals&view=audits&audit=perf&project=sample' },
+    makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [], dismissed: [], filed: [] } }));
+  const origLiveFetch = wPerfLive.fetch;
+  const liveRevs = [];
+  let holdPrev = null;
+  let releasePrev = null;
+  wPerfLive.fetch = async (url, opts) => {
+    if (!url.startsWith('api/audit-findings?')) return origLiveFetch(url, opts);
+    const q = new URL(url, wPerfLive.location.href).searchParams;
+    liveRevs.push([q.get('page'), q.get('revision')]);
+    if (holdPrev && q.get('page') === '1' && q.get('revision')) {
+      const gate = holdPrev;
+      holdPrev = null;
+      await gate;
+    }
+    if (q.get('revision') && q.get('revision') !== rev) {
+      return { ok: false, status: 409, text: async () => 'Audit results changed. Reload the findings and try again.' };
+    }
+    const list = rev === 'rev-fresh' ? [hot, ...repeated] : [...repeated, { ...hot, profileState: 'stale', measured: { state: 'stale' } }];
+    const page = Number(q.get('page'));
+    return { ok: true, json: async () => ({ page, revision: rev, total: 51, totals: { open: 51, filed: 0, dismissed: 0 },
+      rows: list.slice((page - 1) * 50, page * 50), resourceCounts: {}, signalCounts: { hot: rev === 'rev-fresh' ? 1 : 0, stale: rev === 'rev-fresh' ? 0 : 1, disputed: 0 } }) };
+  };
+  snap(wPerfLive, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [hot, ...repeated.slice(0, 49)], openTotal: 51,
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    findingsRev: 'rev-snap-1', dismissed: [], filed: [] } }));
+  await settle();
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.deepEqual(Array.from(wPerfLive.document.querySelectorAll('.sh-pane-perf [data-pair]'), el => el.dataset.pair),
+    [repeated[49].pairId]);
+  rev = 'rev-expired';
+  snap(wPerfLive, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: repeated.slice(0, 50), openTotal: 51,
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    findingsRev: 'rev-snap-2', dismissed: [], filed: [] } }));
+  await settle();
+  assert.deepEqual(liveRevs.at(-1), ['2', 'rev-fresh']);
+  assert.match($(wPerfLive, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerfLive, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(liveRevs.at(-1), ['1', null]);
+  assert.deepEqual(Array.from(wPerfLive.document.querySelectorAll('.sh-pane-perf [data-pair]'), el => el.dataset.pair),
+    repeated.map(r => r.pairId));
+  // Live update arriving while Previous from page 2 is in flight must keep expectedRevision instead of loading the changed page 1.
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  rev = 'rev-dismissed';
+  holdPrev = new Promise(resolve => { releasePrev = resolve; });
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button').click();
+  snap(wPerfLive, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: repeated.slice(0, 50), openTotal: 51,
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    findingsRev: 'rev-snap-3', dismissed: [], filed: [] } }));
+  releasePrev();
+  await settle();
+  assert.deepEqual(liveRevs.at(-1), ['1', 'rev-expired']);
+  assert.match($(wPerfLive, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerfLive, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(liveRevs.at(-1), ['1', null]);
+  // After Previous completes successfully onto page 1, a later live update refreshes page 1 normally without carrying revision.
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(liveRevs.at(-1), ['1', 'rev-dismissed']);
+  rev = 'rev-dismissed-2';
+  snap(wPerfLive, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: repeated.slice(0, 50), openTotal: 51,
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    findingsRev: 'rev-snap-4', dismissed: [], filed: [] } }));
+  await settle();
+  assert.deepEqual(liveRevs.at(-1), ['1', null]);
+  assert.doesNotMatch($(wPerfLive, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  // Dropping from server-paged to unpaged during an in-flight Previous from page 2 must also require Reload page 1.
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  holdPrev = new Promise(resolve => { releasePrev = resolve; });
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button').click();
+  snap(wPerfLive, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: repeated.slice(0, 50),
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    dismissed: [], filed: [] } }));
+  releasePrev();
+  await settle();
+  assert.match($(wPerfLive, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerfLive, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+  // Returning to server-paged before clicking Reload page 1 must not clear the prompt or fetch page 1 unchecked.
+  const revsBeforeReturn = liveRevs.length;
+  rev = 'rev-restored';
+  snap(wPerfLive, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: repeated.slice(0, 50), openTotal: 51,
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    findingsRev: 'rev-snap-5', dismissed: [], filed: [] } }));
+  await settle();
+  assert.equal(liveRevs.length, revsBeforeReturn);
+  assert.match($(wPerfLive, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerfLive, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+
+  // E7 (local/unpaged): when all 51 rows fit in the snapshot (no findingsRev) and the profile expires while
+  // viewing page 2, the Board must stop and ask to reload page 1 instead of repeating the former hot finding.
+  const perfPrios = { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 };
+  const wPerfLocal = live({ query: '?tab=selfheals&view=audits&audit=perf&project=sample' },
+    makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [hot, ...repeated], priorities: perfPrios, dismissed: [], filed: [] } }));
+  const localIds = () => Array.from(wPerfLocal.document.querySelectorAll('.sh-pane-perf [data-pair]'), el => el.dataset.pair);
+  assert.equal(localIds()[0], hot.pairId);
+  $(wPerfLocal, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  assert.deepEqual(localIds(), [repeated[49].pairId]);
+  const staleHot = { ...hot, profileState: 'stale', measured: { state: 'stale' } };
+  snap(wPerfLocal, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [...repeated, staleHot], priorities: perfPrios, dismissed: [], filed: [] } }));
+  assert.match($(wPerfLocal, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerfLocal, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+  $(wPerfLocal, '.sh-pane-perf .sh-audit-pages button').click();
+  assert.deepEqual(localIds(), repeated.map(r => r.pairId));
+  $(wPerfLocal, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  assert.deepEqual(localIds(), [staleHot.pairId]);
+
+  // E10: in All Projects, expiring a local project's single Measured hot finding while another project is
+  // server-paged (unchanged findingsRev) must demote it off page 1 on refresh, and ask to reload page 1 when on page 2.
+  const repeated51 = Array.from({ length: 51 }, (_, i) => ({
+    pairId: `quadratic-lookup:${String(i + 1).padStart(16, '0')}`, condition: 'Repeated work', writtenAt: newAt,
+    version: 'v1', profileState: 'none', summary: `RW ${i + 1}`,
+  }));
+  const makeBetaPaged = (alphaFinding) => {
+    const w = live({ query: '?tab=selfheals&view=audits&audit=perf' },
+      makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [alphaFinding], priorities: perfPrios, dismissed: [], filed: [] } }));
+    const orig = w.fetch;
+    w.fetch = async (url, opts) => {
+      if (!url.startsWith('api/audit-findings?')) return orig(url, opts);
+      const page = Number(new URL(url, w.location.href).searchParams.get('page'));
+      return { ok: true, json: async () => ({ page, revision: 'beta-perf-rev', total: 51,
+        totals: { open: 51, filed: 0, dismissed: 0 },
+        rows: repeated51.slice((page - 1) * 50, page * 50),
+        resourceCounts: {}, signalCounts: { hot: 0, disputed: 0 } }) };
+    };
+    return w;
+  };
+  const wAllExp = makeBetaPaged(hot);
+  const makeAllExp = (alphaFinding) => {
+    const s = makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [], dismissed: [], filed: [] } });
+    s.panels.declined.data.heals = [
+      { repo: 'alpha', entries: [], dropped: [], areas: [],
+        perf: { run: { id: RUN, state: 'done' }, open: [alphaFinding], priorities: perfPrios, dismissed: [], filed: [] } },
+      { repo: 'beta', entries: [], dropped: [], areas: [],
+        perf: { run: { id: RUN, state: 'done' }, open: repeated51.slice(0, 50), openTotal: 51,
+          priorities: perfPrios, findingsRev: 'beta-perf-rev', dismissed: [], filed: [] } },
+    ];
+    return s;
+  };
+  snap(wAllExp, makeAllExp(hot));
+  await settle();
+  const expIds = () => Array.from(wAllExp.document.querySelectorAll('.sh-pane-perf [data-pair]'), el => el.dataset.pair);
+  assert.equal(expIds()[0], hot.pairId, 'fresh local Measured hot renders above server-paged P2s on page 1');
+  snap(wAllExp, makeAllExp(staleHot));
+  await settle();
+  assert.deepEqual(expIds(), repeated51.slice(0, 50).map(r => r.pairId),
+    'expired local finding must drop off page 1 even when its ID and beta findingsRev are unchanged');
+  $(wAllExp, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.deepEqual(expIds(), [repeated51[50].pairId, staleHot.pairId]);
+  // Reverse: while viewing page 2 with hot fresh, expiring alpha's single finding must ask to reload page 1.
+  const wAllExpP2 = makeBetaPaged(hot);
+  snap(wAllExpP2, makeAllExp(hot));
+  await settle();
+  $(wAllExpP2, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.deepEqual(Array.from(wAllExpP2.document.querySelectorAll('.sh-pane-perf [data-pair]'), el => el.dataset.pair),
+    repeated51.slice(49, 51).map(r => r.pairId));
+  snap(wAllExpP2, makeAllExp(staleHot));
+  await settle();
+  assert.match($(wAllExpP2, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wAllExpP2, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+
+  // Follow-up: when a local project's non-hot Performance finding expires alongside a server-paged project, its ID,
+  // rank, and recency stay the same. All Projects must refresh the row instead of keeping the expired measurement.
+  const ctxFresh = { ...hot, condition: 'Repeated work', summary: 'Context',
+    measured: { state: 'context', text: '12 ms CPU', freshUntil: '2099-01-01T00:00:00Z' } };
+  const ctxStale = { ...ctxFresh, profileState: 'stale', measured: { state: 'stale' } };
+  const wAllCtxP2 = makeBetaPaged(ctxFresh);
+  snap(wAllCtxP2, makeAllExp(ctxFresh));
+  await settle();
+  $(wAllCtxP2, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  const ctxCard = () => $(wAllCtxP2, `.sh-pane-perf [data-pair="${ctxFresh.pairId}"]`);
+  assert.match(ctxCard().textContent, /12 ms CPU/);
+  snap(wAllCtxP2, makeAllExp(ctxStale));
+  await settle();
+  assert.doesNotMatch(ctxCard().textContent, /12 ms CPU/);
+  assert.match(ctxCard().textContent, /Profile is out of date/);
+  assert.doesNotMatch($(wAllCtxP2, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+
+  // E11: in All Projects, when the last server-paged project falls below the snapshot cap while advancing to page 2
+  // (or grows back over the cap while on page 2), the Board must ask to reload page 1 instead of skipping rows.
+  const alpha201 = Array.from({ length: 201 }, (_, i) => make(i + 1, 'Diverged', newAt));
+  const betaLow = make(999, 'Exact copy', oldAt);
+  const wCapFlip = live({ query: '?tab=selfheals&view=audits&audit=ssot' }, {
+    ...makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: [betaLow], priorities: ssotPrios, dismissed: [], filed: [] } }),
+  });
+  const origCapFetch = wCapFlip.fetch;
+  wCapFlip.fetch = async (url, opts) => {
+    if (!url.startsWith('api/audit-findings?')) return origCapFetch(url, opts);
+    const q = new URL(url, wCapFlip.location.href).searchParams;
+    const page = Number(q.get('page'));
+    return { ok: true, json: async () => ({ page, revision: 'cap-rev-1', total: alpha201.length,
+      totals: { open: alpha201.length, filed: 0, dismissed: 0 },
+      rows: alpha201.slice((page - 1) * 50, page * 50),
+      conditions: { Diverged: alpha201.length }, signalCounts: { disputed: 0 } }) };
+  };
+  const makeCapSnap = (alphaRows, rev) => {
+    const s = makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: [], dismissed: [], filed: [] } });
+    const ssotA = { run: { id: RUN, state: 'done' }, open: alphaRows.slice(0, 200),
+      openTotal: alphaRows.length, priorities: ssotPrios, dismissed: [], filed: [] };
+    if (rev) ssotA.findingsRev = rev;
+    s.panels.declined.data.heals = [
+      { repo: 'alpha', entries: [], dropped: [], areas: [], ssot: ssotA },
+      { repo: 'beta', entries: [], dropped: [], areas: [],
+        ssot: { run: { id: RUN, state: 'done' }, open: [betaLow], priorities: ssotPrios, dismissed: [], filed: [] } },
+    ];
+    return s;
+  };
+  snap(wCapFlip, makeCapSnap(alpha201, 'cap-rev-1'));
+  await settle();
+  const capIds = () => Array.from(wCapFlip.document.querySelectorAll('.sh-pane-ssot [data-pair]'), el => el.dataset.pair);
+  assert.deepEqual(capIds(), alpha201.slice(0, 50).map(r => r.pairId));
+  // Click Next to advance to page 2 while dismissing item 0 in another session so alpha fits locally (200 rows).
+  const alpha200 = alpha201.slice(1);
+  $(wCapFlip, '.sh-pane-ssot .sh-audit-pages button:last-child').click();
+  snap(wCapFlip, makeCapSnap(alpha200, ''));
+  await settle();
+  assert.match($(wCapFlip, '.sh-pane-ssot .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wCapFlip, '.sh-pane-ssot .sh-audit-pages button').textContent, 'Reload page 1');
+  $(wCapFlip, '.sh-pane-ssot .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(capIds(), alpha200.slice(0, 50).map(r => r.pairId),
+    'Reload page 1 must include the former 51st finding that moved onto page 1');
+  // Reverse flip: while on page 2 locally (200 rows), growing back to 201 (server-paged) asks to reload page 1.
+  $(wCapFlip, '.sh-pane-ssot .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.deepEqual(capIds(), alpha200.slice(50, 100).map(r => r.pairId));
+  snap(wCapFlip, makeCapSnap(alpha201, 'cap-rev-2'));
+  await settle();
+  assert.match($(wCapFlip, '.sh-pane-ssot .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wCapFlip, '.sh-pane-ssot .sh-audit-pages button').textContent, 'Reload page 1');
+
+  // E13: in local/unpaged Open paging, shrinking from 51 to 50 (either removing the sole page-2 finding while the first
+  // 50 IDs stay unchanged, or removing the first finding) must ask to reload page 1 before clamping back to page 1.
+  const ssot51 = Array.from({ length: 51 }, (_, i) => make(i + 1, 'Exact copy', newAt));
+  const wShrink = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' },
+    makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: ssot51, priorities: ssotPrios, dismissed: [], filed: [] } }));
+  const shrinkIds = () => Array.from(wShrink.document.querySelectorAll('.sh-pane-ssot [data-pair]'), el => el.dataset.pair);
+  $(wShrink, '.sh-pane-ssot .sh-audit-pages button:last-child').click();
+  assert.deepEqual(shrinkIds(), [ssot51[50].pairId]);
+  snap(wShrink, makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: ssot51.slice(0, 50), priorities: ssotPrios, dismissed: [], filed: [] } }));
+  assert.match($(wShrink, '.sh-pane-ssot .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wShrink, '.sh-pane-ssot .sh-audit-pages button').textContent, 'Reload page 1');
+  $(wShrink, '.sh-pane-ssot .sh-audit-pages button').click();
+  assert.deepEqual(shrinkIds(), ssot51.slice(0, 50).map(r => r.pairId));
+  snap(wShrink, makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: ssot51, priorities: ssotPrios, dismissed: [], filed: [] } }));
+  $(wShrink, '.sh-pane-ssot .sh-audit-pages button:last-child').click();
+  assert.deepEqual(shrinkIds(), [ssot51[50].pairId]);
+  snap(wShrink, makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: ssot51.slice(1), priorities: ssotPrios, dismissed: [], filed: [] } }));
+  assert.match($(wShrink, '.sh-pane-ssot .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wShrink, '.sh-pane-ssot .sh-audit-pages button').textContent, 'Reload page 1');
+  $(wShrink, '.sh-pane-ssot .sh-audit-pages button').click();
+  assert.deepEqual(shrinkIds(), ssot51.slice(1).map(r => r.pairId));
+
+  // E14: on Filed & Landed and Dismissed tabs, an Open revision change before clicking Next must not send revision
+  // or trigger HTTP 409 / Reload page 1 on unchanged historical pages.
+  const histFiled = Array.from({ length: 51 }, (_, i) => ({
+    pairId: `quadratic-lookup:${String(i + 201).padStart(16, '0')}`, condition: 'Repeated work',
+    status: 'Filed', filedIssue: i + 1, writtenAt: newAt, version: 'v1', summary: `F ${i + 1}`,
+  }));
+  const histDismissed = Array.from({ length: 51 }, (_, i) => ({
+    pairId: `quadratic-lookup:${String(i + 301).padStart(16, '0')}`, condition: 'Repeated work',
+    writtenAt: newAt, version: 'v1', summary: `D ${i + 1}`, reason: 'intentional',
+  }));
+  let histRev = 'hist-rev-1';
+  const histSeen = [];
+  const wHist = live({ query: '?tab=selfheals&view=audits&audit=perf&project=sample' },
+    makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [], dismissed: [], filed: [] } }));
+  const origHistFetch = wHist.fetch;
+  wHist.fetch = async (url, opts) => {
+    if (!url.startsWith('api/audit-findings?')) return origHistFetch(url, opts);
+    const q = new URL(url, wHist.location.href).searchParams;
+    histSeen.push([q.get('status'), q.get('page'), q.get('revision')]);
+    if (q.get('revision') && q.get('revision') !== histRev) {
+      return { ok: false, status: 409, text: async () => 'Audit results changed. Reload the findings and try again.' };
+    }
+    const list = q.get('status') === 'filed' ? histFiled : histDismissed;
+    const page = Number(q.get('page'));
+    return { ok: true, json: async () => ({ page, revision: histRev, total: 51,
+      totals: { open: 51, filed: 51, dismissed: 51 },
+      rows: list.slice((page - 1) * 50, page * 50),
+      resourceCounts: {}, signalCounts: { hot: 0, disputed: 0 } }) };
+  };
+  snap(wHist, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [hot], openTotal: 51,
+    priorities: perfPrios, findingsRev: 'hist-snap-1', dismissed: [], filed: [], filedTotal: 51, dismissedTotal: 51 } }));
+  // Check Filed & Landed Next across an Open revision bump.
+  $(wHist, '.sh-pane-perf .vfy-tabs button:nth-child(2)').click();
+  await settle();
+  assert.equal(wHist.document.querySelectorAll('.sh-pane-perf tbody tr[data-pair]').length, 50);
+  histRev = 'hist-rev-2';
+  $(wHist, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.deepEqual(histSeen.at(-1), ['filed', '2', null]);
+  assert.deepEqual(Array.from(wHist.document.querySelectorAll('.sh-pane-perf tbody tr[data-pair]'), el => el.dataset.pair),
+    [histFiled[50].pairId]);
+  // Check Dismissed Next across another Open revision bump.
+  $(wHist, '.sh-pane-perf .vfy-tabs button:nth-child(3)').click();
+  await settle();
+  assert.equal(wHist.document.querySelectorAll('.sh-pane-perf [data-pair]').length, 50);
+  histRev = 'hist-rev-3';
+  $(wHist, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.deepEqual(histSeen.at(-1), ['dismissed', '2', null]);
+  assert.deepEqual(Array.from(wHist.document.querySelectorAll('.sh-pane-perf [data-pair]'), el => el.dataset.pair),
+    [histDismissed[50].pairId]);
+
+  // E3: missing priorities in an unpaged snapshot shows a notice and orders by recency instead of cfg.conditions[].priority.
+  const gBreak = { pairId: 'guard-blocks-feature:0000000000000001', condition: 'Breaks feature', writtenAt: oldAt,
+    summary: 'Blocks', guard: { path: 'a.js', startLine: 1, endLine: 1, quote: 'q' }, conflict: { path: 'b.js', startLine: 1, endLine: 1, quote: 'c' } };
+  const gContra = { pairId: 'guard-contradiction:0000000000000002', condition: 'Contradicts guard', writtenAt: newAt,
+    summary: 'Contra', guard: { path: 'a.js', startLine: 2, endLine: 2, quote: 'q' }, conflict: { path: 'b.js', startLine: 2, endLine: 2, quote: 'c' } };
+  const wGuard = live({ query: '?tab=selfheals&view=audits&audit=guards&project=sample' },
+    makeSnap({ guards: { run: { id: RUN, state: 'done' }, open: [gBreak, gContra], dismissed: [], filed: [] } }));
+  assert.match($(wGuard, '.sh-pane-guards [data-key="prio-missing"]').textContent, /Priority rules are missing/);
+  assert.deepEqual(Array.from(wGuard.document.querySelectorAll('.sh-pane-guards [data-pair]'), el => el.dataset.pair),
+    [gContra.pairId, gBreak.pairId]);
+});
+
+// Bug it catches (#4974): on narrow screens .sh-audits-hub wrapped all 10 audit pills into a tall vertical column
+// with "left to right" guidance, no overflow fade cue, no active-pill centering on deep links/keyboard/resize, and
+// no guard against long labels or multi-digit counts pushing past the viewport.
+test('Code Audits hub stays a compact scrollable row at 390 and 660 px with fade cues, centering, and intact desktop wrap', () => {
+  const expectedOrder = ['security', 'deadcode', 'ssot', 'contracts', 'concurrency', 'fallbacks', 'leaks', 'guards', 'perf', 'patterns'];
+  const longLabel = 'Very Long Custom Audit Scanner Label For Overflow Verification';
+  const extra = `
+    ${STUB_RO}
+    window.DASH_APP.codeAudits[3] = { ...window.DASH_APP.codeAudits[3], label: ${JSON.stringify(longLabel)} };
+  `;
+  const data = makeSnap({
+    security: { run: { id: RUN, state: 'done' }, open: [], openTotal: 1234, dismissed: [], filed: [] },
+    contracts: { run: { id: RUN, state: 'done' }, open: [], openTotal: 5678, dismissed: [], filed: [] },
+    patternScan: { running: null, latest: { patterns: [] }, patterns: [] },
+  });
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample', width: 390, extra }, data);
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  const setWidth = (width) => {
+    resizeTo(w, width, 844);
+    style.textContent = cssAt(width);
+  };
+  const pane = $(w, '.sh-pane-audits');
+  const bar = $(w, '.sh-audits-hub');
+  const pills = () => Array.from(bar.querySelectorAll('[data-audit]'));
+
+  // Orientation-independent guidance, recommended order preserved, no native dropdown.
+  assert.match($(w, '.sh-pane-audits > .sh-hint').textContent, /Recommended order, first to last\./);
+  assert.doesNotMatch($(w, '.sh-pane-audits > .sh-hint').textContent, /left to right/i);
+  assert.deepEqual(pills().map((b) => b.dataset.audit), expectedOrder);
+  assert.equal(bar.querySelector('select'), null);
+  assert.equal($(w, '.sh-audits-hub [data-audit="security"] .chip').textContent, '1234');
+  assert.equal($(w, '.sh-audits-hub [data-audit="contracts"] .chip').textContent, '5678');
+
+  // Verify responsive CSS at 390, 660, and 1280 px.
+  for (const width of [390, 660]) {
+    setWidth(width);
+    const barStyle = w.getComputedStyle(bar);
+    const paneStyle = w.getComputedStyle(pane);
+    const pillStyle = w.getComputedStyle(pills()[3]);
+    const chipStyle = w.getComputedStyle(pills()[3].querySelector('.chip'));
+    assert.equal(paneStyle.minWidth, '0px', `${width}px pane allows shrink`);
+    assert.equal(barStyle.flexWrap, 'nowrap', `${width}px bar stays on one row`);
+    assert.equal(barStyle.overflowX, 'auto', `${width}px bar scrolls horizontally`);
+    assert.equal(barStyle.minWidth, '0px', `${width}px bar allows shrink`);
+    assert.equal(barStyle.maxWidth, '100%', `${width}px bar prevents document overflow`);
+    assert.equal(barStyle.scrollPaddingInline, '24px', `${width}px bar clears fade mask on focus`);
+    assert.equal(barStyle.overscrollBehaviorX, 'contain', `${width}px bar contains horizontal overscroll`);
+    assert.equal(pillStyle.whiteSpace, 'nowrap', `${width}px pills stay single-line`);
+    assert.equal(pillStyle.flexGrow, '0', `${width}px pills do not grow`);
+    assert.equal(pillStyle.flexShrink, '0', `${width}px pills do not shrink`);
+    assert.equal(chipStyle.flexShrink, '0', `${width}px chips do not shrink`);
+    assert.equal(chipStyle.whiteSpace, 'nowrap', `${width}px chips stay intact`);
+  }
+  setWidth(1280);
+  const deskBar = w.getComputedStyle(bar);
+  const deskPill = w.getComputedStyle(pills()[3]);
+  assert.equal(deskBar.flexWrap, 'wrap', '1280px desktop keeps wrapped layout');
+  assert.equal(deskBar.maxWidth, '100%', '1280px bar prevents document overflow');
+  assert.equal(deskPill.maxWidth, '100%', '1280px long pill label stays within container');
+
+  // Wire layout geometry for direct-link centering, fade cues, live badge ticks, keyboard selection, and resize.
+  setWidth(390);
+  let clientWidth = 374;
+  const pillW = 128, gap = 6;
+  let patternsExtra = 40;
+  const pillWidthOf = (el) => pillW + (el?.querySelector?.('.sh-audit-dot-live') ? (el.dataset.audit === 'patterns' ? patternsExtra : 40) : 0);
+  const pillWidths = () => expectedOrder.map((k) => pillWidthOf(bar.querySelector(`[data-audit="${k}"]`)));
+  const scrollWidthOf = () => {
+    const ws = pillWidths();
+    return 16 + ws.reduce((sum, n) => sum + n, 0) + (ws.length - 1) * gap;
+  };
+  let scrollLeft = 0;
+  Object.defineProperty(bar, 'scrollLeft', {
+    configurable: true,
+    get: () => scrollLeft,
+    set: (v) => { scrollLeft = Math.max(0, Math.min(Math.max(0, scrollWidthOf() - clientWidth), Number(v) || 0)); },
+  });
+  Object.defineProperty(bar, 'clientWidth', { configurable: true, get: () => clientWidth });
+  Object.defineProperty(bar, 'scrollWidth', { configurable: true, get: () => scrollWidthOf() });
+  const origRect = w.Element.prototype.getBoundingClientRect;
+  w.Element.prototype.getBoundingClientRect = function () {
+    if (this === bar) return { left: 8, top: 0, right: 8 + clientWidth, bottom: 48, width: clientWidth, height: 48 };
+    const idx = expectedOrder.indexOf(this?.dataset?.audit);
+    if (idx >= 0) {
+      const ws = pillWidths();
+      const left = 8 + 8 + ws.slice(0, idx).reduce((sum, n) => sum + n + gap, 0) - scrollLeft;
+      return { left, top: 8, right: left + ws[idx], bottom: 40, width: ws[idx], height: 32 };
+    }
+    return origRect.call(this);
+  };
+  const barObs = w.observers.find((o) => o.on.includes(bar));
+  assert.ok(barObs, '.sh-audits-hub is observed by ResizeObserver');
+
+  // Direct link to the last audit (?audit=patterns) centers it into view and fades left edge only.
+  barObs.fn([]);
+  const maxScroll = scrollWidthOf() - clientWidth;
+  assert.equal(scrollLeft, maxScroll, 'direct link to last audit scrolls strip to show it');
+  assert.equal(bar.getAttribute('data-fade'), 'left', 'scrolled end fades left edge only');
+  assert.equal(w.getComputedStyle(bar).getPropertyValue('--nav-fade').trim(), '22px', 'bar defines shared --nav-fade mask width');
+  assert.match(w.getComputedStyle(bar).getPropertyValue('mask-image'), /linear-gradient\(.*\b22px\b/, 'data-fade mask resolves --nav-fade');
+  assert.equal(pills()[9].getAttribute('aria-selected'), 'true');
+  assert.ok(pills()[9].classList.contains('active'));
+
+  // User manual scroll updates fade to both; LIVE badge + tick update preserves manual scroll and focus.
+  // Because guards (before patterns) widens by liveExtra, compute the new maxScroll only after updating.
+  scrollLeft = 220;
+  bar.dispatchEvent(new w.Event('scroll'));
+  assert.equal(bar.getAttribute('data-fade'), 'both', 'middle scroll fades both edges');
+  advance(w, 400);  // let the capture-phase scroll hold expire before emitting the snapshot update
+  const activeBeforeTick = pills()[9];
+  activeBeforeTick.focus();
+  assert.equal(w.document.activeElement, activeBeforeTick);
+  snap(w, makeSnap({
+    security: { run: { id: RUN, state: 'done' }, open: [], openTotal: 1234, dismissed: [], filed: [] },
+    contracts: { run: { id: RUN, state: 'done' }, open: [], openTotal: 5678, dismissed: [], filed: [] },
+    guards: { run: { id: 'abcdef012345', state: 'running' }, open: [guardFinding(1)], dismissed: [], filed: [] },
+    patternScan: { running: null, latest: { patterns: [] }, patterns: [] },
+  }));
+  w.DASH_APP.redrawAuditPills();
+  assert.equal(scrollLeft, 220, 'live badge update preserves manual scroll position');
+  assert.equal(w.document.activeElement, activeBeforeTick, 'progress tick never steals focus');
+  assert.equal($(w, '.sh-audits-hub [data-audit="guards"] .chip').textContent, 'LIVE');
+  assert.ok($(w, '.sh-audits-hub [data-audit="guards"] .sh-audit-dot-live'));
+  assert.equal(bar.getAttribute('data-fade'), 'both');
+
+  // Keyboard navigation (Home, ArrowRight, End, ArrowLeft) centers newly active pill and keeps quiet focus on it.
+  const dispatchTabKey = (target, name) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  dispatchTabKey(pills()[9], 'Home');
+  assert.equal(w.document.activeElement, pills()[0]);
+  assert.equal(scrollLeft, 0, 'Home scrolls strip back to first audit');
+  assert.equal(bar.getAttribute('data-fade'), 'right', 'start position fades right edge only');
+
+  // Home on already-selected first audit after manual swipe right brings focus back into view (E2).
+  scrollLeft = 400;
+  bar.dispatchEvent(new w.Event('scroll'));
+  dispatchTabKey(pills()[0], 'Home');
+  assert.equal(w.document.activeElement, pills()[0]);
+  assert.equal(scrollLeft, 0, 'Home re-centers already-selected first audit after manual swipe');
+  assert.equal(bar.getAttribute('data-fade'), 'right');
+
+  dispatchTabKey(pills()[0], 'ArrowRight');
+  assert.equal(w.document.activeElement, pills()[1]);
+  assert.equal(pills()[1].getAttribute('aria-selected'), 'true');
+
+  dispatchTabKey(pills()[1], 'End');
+  assert.equal(w.document.activeElement, pills()[9]);
+  assert.equal(scrollLeft, scrollWidthOf() - clientWidth, 'End scrolls strip to last audit');
+  assert.equal(bar.getAttribute('data-fade'), 'left');
+
+  // End on already-selected last audit after manual swipe left brings focus back into view (E2).
+  scrollLeft = 0;
+  bar.dispatchEvent(new w.Event('scroll'));
+  dispatchTabKey(pills()[9], 'End');
+  assert.equal(w.document.activeElement, pills()[9]);
+  assert.equal(scrollLeft, scrollWidthOf() - clientWidth, 'End re-centers already-selected last audit after manual swipe');
+  assert.equal(bar.getAttribute('data-fade'), 'left');
+
+  // Live scan widening the active last audit keeps its LIVE badge unclipped (E3), including shrink-then-grow and small growth.
+  const emitPatterns = (running) => {
+    advance(w, 400);
+    snap(w, makeSnap({
+      security: { run: { id: RUN, state: 'done' }, open: [], openTotal: 1234, dismissed: [], filed: [] },
+      contracts: { run: { id: RUN, state: 'done' }, open: [], openTotal: 5678, dismissed: [], filed: [] },
+      guards: { run: { id: 'abcdef012345', state: 'running' }, open: [guardFinding(1)], dismissed: [], filed: [] },
+      patternScan: { running, latest: { patterns: [] }, patterns: [] },
+    }));
+    w.DASH_APP.redrawAuditPills();
+  };
+  emitPatterns({ id: 'pat001234567', state: 'running' });
+  assert.equal($(w, '.sh-audits-hub [data-audit="patterns"] .chip').textContent, 'LIVE');
+  assert.ok($(w, '.sh-audits-hub [data-audit="patterns"] .sh-audit-dot-live'));
+  assert.equal(scrollLeft, scrollWidthOf() - clientWidth, 'LIVE badge on last audit scrolls to keep badge unclipped');
+  assert.ok(pills()[9].getBoundingClientRect().right <= bar.getBoundingClientRect().right);
+  assert.equal(bar.getAttribute('data-fade'), 'left');
+  // Stop scan (shrinks and clamps scrollLeft), then restart with small 8px growth that would sit under the --nav-fade mask.
+  emitPatterns(null);
+  scrollLeft = Math.min(scrollLeft, scrollWidthOf() - clientWidth);
+  const clampedScroll = scrollLeft;
+  patternsExtra = 8;
+  bar.style.setProperty('--nav-fade', '0px');
+  emitPatterns({ id: 'pat002234567', state: 'running' });
+  assert.equal(scrollLeft, clampedScroll, 'activeInView reads --nav-fade from CSS rather than a hardcoded width');
+  emitPatterns(null);
+  scrollLeft = Math.min(scrollLeft, scrollWidthOf() - clientWidth);
+  bar.style.removeProperty('--nav-fade');
+  emitPatterns({ id: 'pat003234567', state: 'running' });
+  assert.equal(scrollLeft, scrollWidthOf() - clientWidth, 'small LIVE growth clears right fade mask on last audit');
+  assert.equal(bar.getAttribute('data-fade'), 'left');
+  patternsExtra = 40;
+  emitPatterns(null);
+  scrollLeft = Math.min(scrollLeft, scrollWidthOf() - clientWidth);
+
+  dispatchTabKey(pills()[9], 'ArrowLeft');
+  assert.equal(w.document.activeElement, pills()[8]);
+  assert.equal(pills()[8].getAttribute('aria-selected'), 'true');
+  const scrollAtPerf = scrollLeft;
+
+  // ResizeObserver re-centers active pill on width change, even after a manual scroll (E1), and clears fade at 1280 px.
+  clientWidth = 644;
+  barObs.fn([]);
+  assert.notEqual(scrollLeft, scrollAtPerf, 'ResizeObserver re-centers active pill when width changes at barSet');
+  assert.equal(scrollLeft, scrollWidthOf() - clientWidth, '660px resize keeps near-end active pill visible');
+  scrollLeft = 0;
+  bar.dispatchEvent(new w.Event('scroll'));
+  clientWidth = 374;
+  barObs.fn([]);
+  const barBox390 = bar.getBoundingClientRect();
+  const perfBox390 = pills()[8].getBoundingClientRect();
+  assert.ok(perfBox390.left >= barBox390.left && perfBox390.right <= barBox390.right, 'resizing from 660px to 390px after manual scroll brings active audit back into view');
+  setWidth(1280);
+  clientWidth = scrollWidthOf();
+  barObs.fn([]);
+  assert.equal(scrollLeft, 0, 'fitting desktop layout resets scrollLeft');
+  assert.equal(bar.getAttribute('data-fade'), null, 'fitting desktop layout clears data-fade');
 });

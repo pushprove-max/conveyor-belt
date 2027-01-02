@@ -1,27 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 """Contract tests for pylib.snapshot.panels."""
-import contextlib
-import io
 import json
 import os
-import shutil
-import socket
 import sys
 import tempfile
 import time
 import unittest
-import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONVEYOR = os.path.dirname(os.path.dirname(HERE))
-ROOT = os.path.dirname(CONVEYOR)
-SCRIPTS = os.path.join(ROOT, ".claude", "scripts")
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 
 from pylib.snapshot import heals as snapshot_heals
 from pylib.snapshot import panels as snapshot_panels
-from pylib.tests.snap_panels_fix import AT, LOCAL_DAY, NOW, _snap
+from pylib.tests.snap_panels_fix import AT, NOW, PanelsHarnessTestCase, _snap
 from pylib.tests.snap_panels_fix import _rich_fixture as _base_rich_fixture
 
 
@@ -37,107 +30,7 @@ def _rich_fixture():
     return fixture
 
 
-class SnapshotPanelsTest(unittest.TestCase):
-    def setUp(self):
-        hostname = unittest.mock.patch.object(socket, "gethostname", return_value="board-01")
-        hostname.start()
-        self.addCleanup(hostname.stop)
-        self.tmp = tempfile.mkdtemp(prefix="snap-panels-test.")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.run_dir = os.path.join(self.tmp, "run")
-        os.makedirs(self.run_dir)
-
-    def _write_json_or_rm(self, path, obj):
-        if os.path.islink(path) or os.path.exists(path):
-            os.unlink(path)
-        if obj is not None:
-            with open(path, "w", encoding="utf-8") as f:
-                json.dump(obj, f)
-
-    def _write_inputs(self, conv, lim, dec=None, lanes=None, fm=None, upd=None, cupd=None, dism=None, cli_versions=None, plugin_ver=None):
-        def dump(name, obj):
-            p = os.path.join(self.run_dir, name)
-            with open(p, "w", encoding="utf-8") as f:
-                json.dump(obj, f)
-            return p
-
-        paths = {
-            "conv": dump("conveyor.json", conv),
-            "lim": dump("limit.json", lim),
-        }
-        if dec is not None:
-            paths["dec"] = dump("decisions.json", dec)
-        if lanes is not None:
-            paths["lanes"] = dump("lanes.json", lanes)
-        if fm is not None:
-            paths["fm"] = dump("foremen.json", fm)
-        upd_path = os.path.join(self.tmp, "update.json")
-        cupd_path = os.path.join(self.tmp, "conveyor-update.json")
-        dism_path = os.path.join(self.tmp, "update-dismissed.json")
-        cv_path = os.path.join(self.tmp, "cli-versions.json")
-        self._write_json_or_rm(upd_path, upd)
-        self._write_json_or_rm(cupd_path, cupd)
-        self._write_json_or_rm(dism_path, dism)
-        if os.path.isdir(cv_path) and not os.path.islink(cv_path):
-            shutil.rmtree(cv_path)
-        self._write_json_or_rm(cv_path, cli_versions)
-        pdir = os.path.join(self.tmp, ".claude-plugin")
-        pfile = os.path.join(pdir, "plugin.json")
-        if plugin_ver is not None:
-            os.makedirs(pdir, exist_ok=True)
-            self._write_json_or_rm(pfile, {"version": plugin_ver})
-        elif os.path.exists(pfile) or os.path.islink(pfile):
-            os.unlink(pfile)
-        paths["upd"] = upd_path
-        paths["cupd"] = cupd_path
-        paths["dism"] = dism_path
-        paths["cli_versions"] = cv_path
-        paths["board_root"] = self.tmp
-        return paths
-
-    def _call_py_panels(self, argv):
-        old_tz = os.environ.get("TZ")
-        out = io.StringIO()
-        err = io.StringIO()
-        try:
-            os.environ["TZ"] = "UTC"
-            if hasattr(time, "tzset"):
-                time.tzset()
-            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                rc = snapshot_panels.main(argv)
-        finally:
-            if old_tz is None:
-                os.environ.pop("TZ", None)
-            else:
-                os.environ["TZ"] = old_tz
-            if hasattr(time, "tzset"):
-                time.tzset()
-        return rc, out.getvalue(), err.getvalue()
-
-    def _run_py_panels(self, mode, paths, fnt="{}", inst="", idle="null"):
-        if mode == "history":
-            argv = ["--mode", "history", "--conv", paths["conv"], "--lim", paths["lim"], "--at", AT]
-        else:
-            argv = [
-                "--mode", "full",
-                "--conv", paths["conv"], "--lim", paths["lim"],
-                "--dec", paths["dec"], "--lanes", paths["lanes"], "--fm", paths["fm"],
-                "--kinds", os.path.join(SCRIPTS, "dashboard_needs.json"),
-                "--ctl0", os.path.join(CONVEYOR, "lib", "control-defaults.json"),
-                "--upd-file", paths["upd"],
-                "--conveyor-upd-file", paths["cupd"],
-                "--dismissed-file", paths["dism"],
-                "--cli-versions-file", paths["cli_versions"],
-                "--board-root", paths["board_root"],
-                "--fnt", fnt, "--inst", inst,
-                "--at", AT, "--idle", str(idle), "--local-day", LOCAL_DAY,
-            ]
-            if mode == "limit":
-                argv.append("--limit")
-        rc, stdout, stderr = self._call_py_panels(argv)
-        self.assertEqual(rc, 0, f"py panels {mode} failed: {stderr}")
-        return stdout
-
+class SnapshotPanelsTest(PanelsHarnessTestCase):
     def test_old_cost_notices_do_not_reappear_in_needs_or_cost(self):
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
         conv["records"][0]["snap"]["cost"]["alerts"] = [
@@ -813,26 +706,6 @@ class SnapshotPanelsTest(unittest.TestCase):
         for k in ("clis", "models", "testsSeat", "audits", "ssot", "patternScan"):
             self.assertEqual(split_heals[k], full_heals[k], f"split snapshot mismatch on {k}")
 
-    def test_audit_partial_pair_does_not_finish_group_or_resume_stale_checkpoint(self):
-        acts = os.path.join(self.tmp, "testactions")
-        os.makedirs(os.path.join(acts, "ssot"), exist_ok=True)
-        cov = {"scannedFiles": 8, "candidateGroupsTotal": 2, "handledGroups": 1, "includedGroups": 1, "reviewedGroups": 0,
-               "remainingGroups": 1, "reviewedPairs": 1, "remainingPairs": 2, "submittedPairs": 3, "resumable": True}
-        run = {"id": "abcdef012345", "state": "running", "start": AT, "coverage": cov, "model": "m",
-               "cli": "claude", "effort": "low", "fallbacks": [], "commit": "a" * 40}
-        run["retry"] = {"cli": "antigravity", "model": "gemini-helium-medium", "effort": "medium", "pairIds": ["b"]}
-        part = snapshot_heals.auditpart(acts, [run], "ssot")
-        self.assertEqual(part["run"]["model"], "gemini-helium-medium", "live retry showed the original judge")
-        self.assertEqual((part["expectedPairs"], part["decidedPairs"], part["run"]["coverage"]["reviewedGroups"]), (3, 1, 0))
-        run.update(state="timed out", end=AT)
-        checkpoint = {"scanId": run["id"], "digest": json.dumps(["evidence", ["claude", "m", "low", [], None]]),
-                      "result": {"cards": [], "findings": [], "skipped": [{"pairId": "a", "fingerprint": "b" * 64}]}}
-        with open(os.path.join(acts, "ssot", "findings.json"), "w") as f:
-            json.dump({"continuations": {"scope": checkpoint}}, f)
-        self.assertTrue(snapshot_heals.auditpart(acts, [run], "ssot")["run"]["canContinue"])
-        run["model"] = "other"
-        self.assertFalse(snapshot_heals.auditpart(acts, [run], "ssot")["run"].get("canContinue"))
-
     def test_perf_audit_fields_states_and_full_counts(self):
         """Catch a raw profile field in the snapshot, a hot cost kept after its profile expired (the store still says
         hot), a broken cost shown as none, and filter counts made after the 200 cut."""
@@ -948,52 +821,20 @@ class SnapshotPanelsTest(unittest.TestCase):
         self.assertEqual(split_ssot["run"]["skeptic"], skeptic)
         self.assertEqual(split_ssot["open"], ssot_part["open"])
 
-    def test_heals_pattern_scan_falls_back_to_tests_when_absent_from_selfheals(self):
-        """Bug caught (#4683): older full snapshots holding patternScan only under tests dropped it from Self-heals."""
+    def test_board_forwards_github_jobs(self):
+        """Bug caught (#4893): _board_of() dropped health.githubJobs, hiding setup, probe, card check, and drop-in jobs from Web Pulse."""
         conv, lim, dec, lanes, fm, upd, fnt = _rich_fixture()
-        pat_scan = {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None,
-                    "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []}
-        s0 = conv["records"][0]["snap"]
-        s0["selfheals"].pop("patternScan", None)
-        s0["tests"]["patternScan"] = pat_scan
+        gh_jobs = {
+            "jobs": [{"id": "setup", "kind": "setup", "state": "running", "url": "https://github.com/o/r/actions/runs/77"}],
+            "probe": {"blob": "b" * 40, "runId": "88", "state": "pass"},
+            "cardChecks": [{"card": "c1", "issue": 1, "result": "fail", "time": AT, "unresolved": True}],
+        }
+        conv["records"][0]["snap"]["health"]["githubJobs"] = gh_jobs
+        conv["records"][1]["snap"]["health"].pop("githubJobs", None)
         paths = self._write_inputs(conv, lim, dec, lanes, fm, upd)
-        full_doc = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))
-        self.assertEqual(full_doc["panels"]["declined"]["data"]["heals"][0]["patternScan"], pat_scan)
-
-    def test_running_pattern_scan_sets_has_text_and_tracks_log_in_heals_rev(self):
-        """Bug caught (#4683 E1): selfheals.patternScan.running omitted hasText and tabs.revisions() ignored <id>.txt,
-        so running Commit Patterns scans never showed Show output or Copy log in Code Audits."""
-        from pylib.snapshot import acts as snap_acts
-        from pylib.snapshot import tabs as snap_tabs
-        from pylib.tests.test_snapshot_tail import F as TailF
-
-        rid = "abcdef012345"
-        with tempfile.TemporaryDirectory() as st:
-            ta = os.path.join(st, "testactions")
-            os.makedirs(ta, exist_ok=True)
-            rec = {"id": rid, "action": "pattern-scan", "state": "running", "pid": os.getpid(), "start": AT}
-            with open(os.path.join(ta, f"{rid}.json"), "w", encoding="utf-8") as fh:
-                json.dump(rec, fh)
-            f = TailF(st, pack={})
-            k = type("K", (), {"revs": {"selfheals": "r1"}, "cards": [], "retried": [], "ended": [],
-                               "actions": snap_acts.actrecords(ta)})()
-
-            snap_no_log = snapshot_heals.healssnap(f)
-            self.assertIs(snap_no_log["patternScan"]["running"]["hasText"], False)
-            _, hs_no_log, _ = snap_tabs.revisions(f, k, {}, "c0")
-
-            log_path = os.path.join(ta, f"{rid}.txt")
-            with open(log_path, "w", encoding="utf-8") as fh:
-                fh.write("scan line 1\n")
-            snap_with_log = snapshot_heals.healssnap(f)
-            self.assertIs(snap_with_log["patternScan"]["running"]["hasText"], True)
-            _, hs_with_log, _ = snap_tabs.revisions(f, k, {}, "c0")
-            self.assertNotEqual(hs_no_log, hs_with_log)
-
-            with open(log_path, "a", encoding="utf-8") as fh:
-                fh.write("scan line 2\n")
-            _, hs_grown, _ = snap_tabs.revisions(f, k, {}, "c0")
-            self.assertNotEqual(hs_with_log, hs_grown)
+        board = json.loads(self._run_py_panels("full", paths, fnt=json.dumps(fnt)))["panels"]["board"]["data"]
+        self.assertEqual(board["githubJobs"], gh_jobs)
+        self.assertIsNone(board["others"]["p1"]["githubJobs"])
 
 
 if __name__ == "__main__":

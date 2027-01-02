@@ -79,7 +79,7 @@ EOF
 # fields, wrong batch priority order, or broken dismiss/restore/rescan/verify lifecycle.
 t_contractlifecycle() {
   contract_seed
-  local ta=$ST/testactions store=$ST/testactions/contracts/findings.json facts flag_id flag_psym flag_csym env_id skip_id id out card sha prompt
+  local ta=$ST/testactions store=$ST/testactions/contracts/findings.json facts flag_id flag_psym flag_csym env_id skip_id id out card sha prompt bad_id=cli-flag-drift:0000000000000000
   facts=$(python3 "$SRC/tools/contractaudit.py" --repo "$R" --project "$(basename "$R")") || fail "contract pre-scan"
   flag_id=$(jq -er '.candidates[] | select(.detector=="cli-flag-drift").id' <<<"$facts") || fail "no cli-flag-drift: $facts"
   flag_psym=$(jq -er '.candidates[] | select(.detector=="cli-flag-drift").producer.symbol' <<<"$facts") || fail "no cli-flag-drift producer.symbol"
@@ -89,7 +89,8 @@ t_contractlifecycle() {
   : > "$STUB/ta-go"
   {
     # A contract finding without CONSUMER must be rejected by the parser gate.
-    contract_block "$flag_id" "CLI flag" "Breaks call" ALIGN-CONSUMER \
+    # Use an unused valid-format pairId so it does not collide with $flag_id as conflicting decisions.
+    contract_block "$bad_id" "CLI flag" "Breaks call" ALIGN-CONSUMER \
       "Fix unknown --verboz flag" "Consumer passes --verboz but producer expects --verbose" "CLI call exits with error" \
       tools/worker.py 4-4 "$flag_psym" 'p.add_argument("--verbose", action="store_true")' \
       tools/run_worker.py 4-4 "$flag_csym" '    subprocess.run([sys.executable, "tools/worker.py", "--verboz"])' \
@@ -112,7 +113,7 @@ t_contractlifecycle() {
   prompt=$(cat "$STUB"/ta-prompt.*)
   [[ $prompt == *PRODUCER:* && $prompt == *CONSUMER:* && $prompt == *"say what both sides of the contract do after the fix"* ]] \
     || fail "judge prompt missing span or the Done when guidance on both sides: $prompt"
-  jq -e 'any(.skipped[]; .line > 0 and (.why | contains("consumer, consumerQuote"))) and (.cards | length == 2)' "$ta/$id.json" >/dev/null \
+  jq -e --arg b "$bad_id" 'any(.skipped[]; .line > 0 and .about == $b and (.why | contains("consumer, consumerQuote"))) and (.cards | length == 2)' "$ta/$id.json" >/dev/null \
     || fail "missing CONSUMER gate did not reject finding: $(cat "$ta/$id.json")"
   jq -e --arg p "$skip_id" '.skippedLedger[$p].reason == "Legacy alias kept intentionally" and
     (.findings | length == 2) and
@@ -177,4 +178,82 @@ t_contractstop() {
   wait_until "[ -s '$STUB/ta-args' ]" "cat '$ST/testactions/$id.json'" || fail "judge did not start"
   loop testaction contract-audit stop "$id" || fail "stop audit"
   [ "$(tarec "$id" .state)" = stopped ] && [ ! -e "$ST/testactions/contracts/findings.json" ] || fail "stop published findings"
+}
+
+# Bug it catches (#4973): accepted review skips were only written to pairId-keyed skippedLedger, losing per-run reasons
+# when a later run skipped the same pair and dropping source references from structured skip records.
+t_contractskipreasons() {
+  contract_seed
+  local ta=$ST/testactions store=$ST/testactions/contracts/findings.json facts flag_id env_id skip_id id1 id2 id3 sha1 sha2
+  facts=$(python3 "$SRC/tools/contractaudit.py" --repo "$R" --project "$(basename "$R")") || fail "contract pre-scan"
+  flag_id=$(jq -er '.candidates[] | select(.detector=="cli-flag-drift").id' <<<"$facts") || fail "no cli-flag-drift"
+  env_id=$(jq -er '.candidates[] | select(.detector=="env-name-drift" and .witness.writtenName=="MYAPP_API_TOKEN").id' <<<"$facts") || fail "no env-name-drift token"
+  skip_id=$(jq -er '.candidates[] | select(.detector=="env-name-drift" and .witness.writtenName=="SKIP_APP_MODE").id' <<<"$facts") || fail "no env-name-drift skip"
+  sha1=$(git -C "$R" rev-parse HEAD)
+  : > "$STUB/ta-go"
+
+  # Run 1: two accepted skips and zero findings.
+  printf 'SKIP: %s | Separate CLI option names\nSKIP: %s | Different config scopes\n' "$flag_id" "$env_id" > "$STUB/ta-last"
+  id1=$(loop testaction contract-audit --model claude:m:low) || fail "start run 1"
+  # wait_until: background judge writes accepted skips into findings.json before finishing.
+  wait_until "[ \"\$(tarec $id1 .state)\" = failed ]" "cat '$ta/$id1.json' '$ta/$id1.err'" || fail "partial run 1 did not finish"
+  jq -e --arg id "$id1" --arg sha "$sha1" --arg p1 "$flag_id" --arg p2 "$env_id" --arg p3 "$skip_id" '
+    (.findings | length) == 0
+    and .skippedByRun[$id].sha == $sha
+    and (.skippedByRun[$id].items | keys | sort) == ([$p1, $p2] | sort)
+    and .skippedByRun[$id].items[$p1].reason == "Separate CLI option names"
+    and (.skippedByRun[$id].items[$p1].location | type == "string" and length > 0)
+    and (.skippedByRun[$id].items[$p1].fingerprint | test("^[0-9a-f]{64}$"))
+    and .skippedByRun[$id].items[$p2].reason == "Different config scopes"
+    and (.skippedByRun[$id].items | has($p3) | not)
+    and any(.unjudged[]; .pairId == $p3)' "$store" >/dev/null \
+    || fail "run 1 skippedByRun wrong or counted missing reply as skipped: $(cat "$store")"
+
+  # Retry of an unanswered pair stopped before the judge answers must not copy run 1's skips under the retry ID.
+  rm -f "$STUB/ta-go"
+  : > "$STUB/ta-args"
+  local rid
+  rid=$(loop testaction contract-audit --retry "$id1" --model claude:m:low "$skip_id") || fail "start retry"
+  # wait_until: hold the retry judge before answering so only checkpoint persistence runs.
+  wait_until "[ -s '$STUB/ta-args' ]" "cat '$ta/$rid.json' '$ta/$rid.err'" || fail "retry judge did not start"
+  loop testaction contract-audit stop "$rid" || fail "stop retry"
+  jq -e --arg id1 "$id1" --arg rid "$rid" --arg p1 "$flag_id" --arg p2 "$env_id" '
+    (.skippedByRun[$id1].items | keys | sort) == ([$p1, $p2] | sort)
+    and (.skippedByRun[$rid].items | length) == 0' "$store" >/dev/null \
+    || fail "stopped retry counted earlier run skips under its own ID: $(cat "$store")"
+  : > "$STUB/ta-go"
+
+  # Run 2 (new commit, shifted producer line -> new fingerprint on same pairId):
+  # invalid SKIP line and missing reply must not be recorded as accepted skips.
+  printf 'SKIP: %s | Updated reason after refactor\nSKIP: not-a-pair | Invalid line\n' "$flag_id" > "$STUB/ta-last"
+  { printf '# shift worker line for new fingerprint\n'; cat "$R/tools/worker.py"; } > "$R/tools/worker.py.new" && mv "$R/tools/worker.py.new" "$R/tools/worker.py"
+  git -C "$R" commit -qam 'shift worker line' || fail "commit worker"
+  sha2=$(git -C "$R" rev-parse HEAD)
+  id2=$(loop testaction contract-audit --model claude:m:low) || fail "start run 2"
+  # wait_until: background judge finishes run 2 and updates skippedLedger without altering run 1.
+  wait_until "[ \"\$(tarec $id2 .state)\" = failed ]" "cat '$ta/$id2.json' '$ta/$id2.err'" || fail "run 2 did not finish"
+  jq -e --arg id1 "$id1" --arg id2 "$id2" --arg sha1 "$sha1" --arg sha2 "$sha2" --arg p1 "$flag_id" --arg p2 "$env_id" '
+    .skippedLedger[$p1].reason == "Updated reason after refactor"
+    and .skippedLedger[$p1].scanSha == $sha2
+    and .skippedByRun[$id1].sha == $sha1
+    and .skippedByRun[$id1].items[$p1].reason == "Separate CLI option names"
+    and .skippedByRun[$id1].items[$p2].reason == "Different config scopes"
+    and .skippedByRun[$id2].sha == $sha2
+    and (.skippedByRun[$id2].items | keys) == [$p1]
+    and .skippedByRun[$id2].items[$p1].reason == "Updated reason after refactor"' "$store" >/dev/null \
+    || fail "run 2 overwrote or leaked run 1 skip reasons: $(cat "$store")"
+
+  # Run 3: exact two-candidate completed run (shift .env.example line so env_id is re-judged alongside skip_id, zero findings).
+  printf 'SKIP: %s | Env var kept for legacy\nSKIP: %s | Mode flag ignored intentionally\n' "$env_id" "$skip_id" > "$STUB/ta-last"
+  { printf '# shift env line for new fingerprint\n'; cat "$R/.env.example"; } > "$R/.env.example.new" && mv "$R/.env.example.new" "$R/.env.example"
+  git -C "$R" commit -qam 'shift env line' || fail "commit env"
+  sha3=$(git -C "$R" rev-parse HEAD)
+  id3=$(loop testaction contract-audit --model claude:m:low) || fail "start run 3"
+  # wait_until: run 3 completes with zero findings and records both accepted skips.
+  wait_until "[ \"\$(tarec $id3 .state)\" = done ]" "cat '$ta/$id3.json' '$ta/$id3.err'" || fail "run 3 did not finish: $(cat "$ta/$id3.json")"
+  jq -e --arg id3 "$id3" --arg sha3 "$sha3" --arg p2 "$env_id" --arg p3 "$skip_id" '
+    (.findings | length) == 0
+    and .skippedByRun[$id3].sha == $sha3
+    and (.skippedByRun[$id3].items | keys | sort) == ([$p2, $p3] | sort)' "$store" >/dev/null \
+    || fail "run 3 did not record two accepted skips with zero findings: $(cat "$store")"
 }

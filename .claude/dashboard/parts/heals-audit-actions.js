@@ -18,8 +18,8 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   const fileFocus = (repo, pairId, mode) => `${pfx()}-file-${mode}:${repo}:${pairId}`;
   const dismissFbKey = (repo, pairId) => `${pfx()}-dismiss:${repo}:${pairId}`;
   const dismissFocus = (repo, pairId) => `${pfx()}-dismiss:${repo}:${pairId}`;
-  const restoreFbKey = (repo, pairId) => `${pfx()}-restore:${repo}:${pairId}`;
-  const restoreFocus = (repo, pairId) => `${pfx()}-restore:${repo}:${pairId}`;
+  const restoreFbKey = (repo, pairId, legacy = false) => `${pfx()}-restore:${repo}:${legacy ? 'legacy:' : ''}${pairId}`;
+  const restoreFocus = (repo, pairId, legacy = false) => `${pfx()}-restore:${repo}:${legacy ? 'legacy:' : ''}${pairId}`;
 
   const selSig = (ids) => ids.slice().sort().join(',');
 
@@ -179,14 +179,14 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const ctrl = startFb(fbOpts);
     if (window.ACT_FEEDBACK && !ctrl) return;
     const start = window.DASH_APP.auditStart;
-    const pending = stop ? null : start.begin(inst.ui.started, repo, prevId);
+    const pending = stop ? null : start.begin(inst.ui.started, repo, prevId, S.ctx.now());
     inst.ui.busy = stop;
     redrawNow(inst);
     postControl(stop ? `${pfx()}-audit-stop` : `${pfx()}-audit`, args, repo).then((res) => {
       if (stop) inst.ui.busy = false;
       if (res.ok) {
         const msg = formatRunNote(inst, res.raw, stop);
-        if (pending) start.answer(pending, res.raw, false);
+        if (pending) start.answer(pending, res.raw, false, S.ctx.now());
         if (stop) {
           inst.progress?.stopRequested?.(repo, runId, ctrl, msg);
           redrawNow(inst);
@@ -196,7 +196,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       } else if (start.isLostReply(res) && (pending || stop)) {
         if (pending) {
           const reason = res.localError || (res.status ? res.text : 'The Board received no reply. Check status before starting again.');
-          start.answer(pending, reason, true);
+          start.answer(pending, reason, true, S.ctx.now());
           ctrl?.lost({ msg: reason });
         } else {
           const detail = (res.localError || (res.status ? res.text : 'No answer came back')).replace(/[.!?]+$/, '');
@@ -790,27 +790,30 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     });
   }
 
-  function restoreFinding(repo, pairId, btn) {
+  function restoreFinding(repo, pairId, btn, legacy = false) {
     const { S } = inst.deps;
     const fbOpts = {
-      key: restoreFbKey(repo, pairId),
-      focus: restoreFocus(repo, pairId),
+      key: restoreFbKey(repo, pairId, legacy),
+      focus: restoreFocus(repo, pairId, legacy),
       btn, repo,
       running: 'Restoring',
       done: 'Restored',
-      onRetry: () => restoreFinding(repo, pairId, null),
+      onRetry: () => restoreFinding(repo, pairId, null, legacy),
     };
     if (!inst.cfg.pairId.test(pairId)) { failLocal(fbOpts, 'Not restored: invalid finding ID.'); return; }
     const ctrl = startFb(fbOpts);
     if (window.ACT_FEEDBACK && !ctrl) return;
     inst.ui.busy = true;
     redrawNow(inst);
-    postControl(`${pfx()}-restore`, [pairId], repo).then((res) => {
+    const args = legacy ? [pairId, '--legacy'] : [pairId];
+    postControl(`${pfx()}-restore`, args, repo).then((res) => {
       inst.ui.busy = false;
       if (res.ok) {
-        localFor(inst, repo).dismissed.delete(pairId);
+        if (!legacy) {
+          localFor(inst, repo).dismissed.delete(pairId);
+          localFor(inst, repo).restored.add(pairId);
+        }
         inst.nav.refresh(repo);
-        localFor(inst, repo).restored.add(pairId);
         ctrl?.ok({ note: res.text });
       } else {
         ctrl?.fail({ reason: res.localError || `Not restored: ${S.ctx.refusal(res.text)}` });
@@ -900,6 +903,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   }
 
   return {
+    MODEL_RX,
     runFbKey, runFocus, batchFbKey, batchFocus, fileFbKey, fileFocus, dismissFbKey, dismissFocus, restoreFbKey, restoreFocus,
     clearFinishedStart, clearIdleBatchIfChanged, clearIdleBatch, rowFbState, reconcileBatch, suspendBatch, batchReceiptEl,
     prepareRun, runOrStop, fileOne, fileBatch, dismissFinding, restoreFinding,

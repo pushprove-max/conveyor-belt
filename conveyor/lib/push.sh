@@ -510,17 +510,29 @@ pushenv() {
 # Each is fetched as a remote of its own that has that one URL and every other setting of the remote (its
 # uploadpack, its proxy: a URL fetched bare would lose them, and git fetches a named remote from its first URL only).
 # Prints why when a fetch or a merge fails, or no URL holds a commit main lacks.
+# Read remote.$REMOTE.* settings (excluding url and pushurl) from <worktree> under <env array name> into
+# <out array name> as "key\nvalue" (or "key" when valueless), and advance <name var> until no config key uses it.
+remotecfg() { # <worktree> <env array name> <name var> <out array name>
+  local -n _rc_e=$2 _rc_n=$3 _rc_out=$4
+  local _rc_cfg=() _rc_kv _rc_k
+  # git config -z: a key, a newline and its value; a key alone is a setting with no value (true).
+  mapfile -d '' -t _rc_cfg < <(cd "$1" && { [ "${#_rc_e[@]}" = 0 ] || export "${_rc_e[@]}"; } && git config -z --get-regexp '^remote\.' 2>/dev/null)
+  # A name no remote has: one that is set already would keep its own URLs, first, and its other settings.
+  while [[ $'\n'$(printf '%s\n' "${_rc_cfg[@]%%$'\n'*}") == *$'\n'"remote.${_rc_n}."* ]]; do _rc_n+=-1; done
+  _rc_out=()
+  for _rc_kv in "${_rc_cfg[@]}"; do
+    _rc_k=${_rc_kv%%$'\n'*}; _rc_k=${_rc_k#"remote.$REMOTE."}
+    [[ $_rc_k != *.* && $_rc_k != url && $_rc_k != pushurl ]] || continue
+    [[ $_rc_kv == *$'\n'* ]] && _rc_out+=("${_rc_k}"$'\n'"${_rc_kv#*$'\n'}") || _rc_out+=("$_rc_k")
+  done
+}
 theirs() { # <the commit that was pushed> <the push worktree>
-  local e u us m x kv k n=conveyor-pushed cfg c=() at=$1
+  local e u us m x kv k n=conveyor-pushed rcfg=() c=() at=$1
   pushenv e || return 1
   us=$(cd "$2" && env "${e[@]}" git remote get-url --push --all "$REMOTE" 2>&1) || { echo "$us"; return 1; }
-  # git config -z: a key, a newline and its value; a key alone is a setting with no value (true).
-  mapfile -d '' -t cfg < <(cd "$2" && env "${e[@]}" git config -z --get-regexp '^remote\.' 2>/dev/null)
-  # A name no remote has: one that is set already would keep its own URLs, first, and its other settings.
-  while [[ $'\n'$(printf '%s\n' "${cfg[@]%%$'\n'*}") == *$'\n'"remote.$n."* ]]; do n+=-1; done
-  for kv in "${cfg[@]}"; do
-    k=${kv%%$'\n'*}; k=${k#"remote.$REMOTE."}
-    [[ $k != *.* && $k != url && $k != pushurl ]] || continue
+  remotecfg "$2" e n rcfg
+  for kv in "${rcfg[@]}"; do
+    k=${kv%%$'\n'*}
     [[ $kv == *$'\n'* ]] && c+=(-c "remote.$n.$k=${kv#*$'\n'}") || c+=(-c "remote.$n.$k")
   done
   while IFS= read -r u; do
@@ -1194,9 +1206,9 @@ idleone() {
 # stage in which push-stop ends the push.
 pushing() { # <commit> <stage>
   local t=$PUSHING.$BASHPID
-  jq -cn --argjson p "${pproc:-$BASHPID}" --arg s "$1" --arg g "$2" --arg l "${plog:-}" --arg st "${pstart:-}" --argjson job "${pushjob:-null}" '
+  rm -f "$t" && (umask 077 && jq -cn --argjson p "${pproc:-$BASHPID}" --arg s "$1" --arg g "$2" --arg l "${plog:-}" --arg st "${pstart:-}" --argjson job "${pushjob:-null}" '
     (now | todate) as $t | {pid:$p,since:$t,started:(if $st == "" then $t else $st end),sha:$s,stage:$g,base:$ARGS.positional}
-    + (if $l == "" then {} else {log:$l} end) + $job' --args "${before[@]+"${before[@]}"}" > "$t" &&
+    + (if $l == "" then {} else {log:$l} end) + $job' --args "${before[@]+"${before[@]}"}" > "$t") &&
     mv -f "$t" "$PUSHING" || { echo "conveyor: could not write $PUSHING for the stage $2" >&2; rm -f "$t" "$PUSHING"; }
 }
 # Did the push's pre-push hook exit non-zero? Read from git's trace2 events of the push (the file given): the first

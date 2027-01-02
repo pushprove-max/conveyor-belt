@@ -485,7 +485,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   and **Sign in**. Click a drop-down field once to see its choices, before or after you scroll down or across the
   page. The menu opens at the clicked spot and updates that field. Disabled fields do not open a menu. Scroll the
   list and click a choice, or use the arrow keys and press Enter. Press Escape or click outside the list to cancel.
-  Date, time and color fields open a picker at the field.
+  Date, time and color fields open a picker at the field. When a page control such as a scroll button paints over a
+  field, including by flex or grid `order`, the click goes to that control instead of opening the picker or menu.
 - **Browser menu** (⋯) shows **Profile**, **Picture format**, **Open automatically**, the viewport switch, **Clear browsing data**,
   **Close browser** (frees browser memory while keeping the profile), and **Install browser** when Chromium is absent.
 - On a desktop, **Snapshot**, **Annotate** and **Downloads** sit beside the address. **Downloads** shows the
@@ -552,6 +553,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   If work continues after the turn, a dim ring and a count such as **3 in background** appear in the session list, on the project tab and on the status line.
   You still get the alert and the unread mark when the turn ends. You can send a message or use **Clear context**.
   The dialog tells you how many tasks still run.
+  Work started before `/clear` belongs to the earlier conversation and is not counted in the new one.
   When an agent finishes a turn after working, a small lavender unread dot appears on its tab and rail row.
   The dot stays when the session becomes **Idle** or starts a new turn, and when another pane of a split session works or waits. It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.
   In a split session, a report of a finished turn with OSC 7501 does not name its pane, so Conveyor shows each such report as a new finished turn. If a report comes late or comes again, a turn that you already read can show **Finished turn** and the dot again.
@@ -1627,13 +1629,16 @@ controls to read about the steps, the count and the pause buttons.
   its card name, or its card id when it has no name. On Live Floor, Queue and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
   on that line and in **Last change here** when the pins change after it, in the other panel or in another tab of the
-  Board, in the same browser or another. It uses the pins as they are when you click it. An Undo that must pin an
-  issue again sends the whole order, with the pins it started from. The build machine refuses an Undo that puts back
-  pins if its pins are not the pins that the Undo was made from, for example after a change in another browser that
-  the Board does not show yet, or from a tab open at another address of the Board, such as `127.0.0.1` in place of
-  `localhost`. The line then says "Not done" and why, and no pin changes; the line keeps the Undo: click it again when
-  the Board shows the new pins. If the change only pinned issues, its Undo only unpins them, so a pin set after it
-  stays, even one from another browser that the Board does not show yet. If you click such an Undo while another
+  Board, in the same browser or another. On Queue, an Undo of a drag or pinned-card action checks the pins that the
+  action left (`--was`). If another save changed the pins after it, the build machine refuses the Undo and keeps the
+  newer save; clicking Undo again sends that same check and is refused again while the newer save stands. On Rules,
+  an Undo that must pin an issue again works out its order from the pins as they are when you click it, with those
+  pins as `--was`. The build machine refuses it if its pins changed since the Board read them, for example after a
+  change in another browser that the Board does not show yet, or from a tab open at another address of the Board, such
+  as `127.0.0.1` in place of `localhost`. The line then says "Not done" and why, and no pin changes; for a Rules
+  Undo, click it again when the Board shows the new pins. If the change only pinned issues without a saved order to
+  check, its Undo only unpins them, so a pin set after it stays, even one from another browser that the Board does
+  not show yet. If you click such an Undo while another
   project is on screen, it sends nothing and stays on the line: pick its project, then click it.
 - **Tests**: the project's test files.
 - **Self-heals**: the Self-heals list of each project on a page of its own ([Self-heals tab](#self-heals-tab)). The
@@ -2823,7 +2828,8 @@ and cost of each recorded step. **Stages** shows these chips on each card.
   for live activity. In windows 700 pixels wide or narrower, the buttons sit below the step chips.
   In wider windows, they sit on the right. **Inspect** opens the Card Inspector. **Stop & keep** stops the card
   on the second press and keeps its work. To discard that work, open **Inspect**, select the last tab and press
-  **Start over** twice under the seats. With no card, the list says "The belt is empty".
+  **Start over** twice under the seats. Each running card appears once in the list, and extra rows for the same
+  card clear on the next refresh. With no card, the list says "The belt is empty".
 - A card's steps in **List** end at **Land**. One push takes all the landings that wait for that project.
   The push has its own row and does not add to the count of cards building. Open **In this push** or
   **Waiting for the next push** to see each landing's time, name, title and cost. Both lists start open.
@@ -4455,7 +4461,12 @@ The Board reads Foreman and lane sessions on this machine. It gets the other ses
 project's snapshot on the build machine. If a snapshot lacks these costs, the Board shows a warning.
 The token counts include cache writes and exclude cache reads. The Board reads Claude, Codex, Antigravity and OpenCode logs for
 current and former Foreman sessions and lane work folders, including the Foreman's own Codex folder.
-A Foreman of a group counts once for the first project of its group. Card worktrees stay out of outside rows, and CLI runs outside Conveyor stay out.
+It also counts non-interactive Codex, Claude, Antigravity and OpenCode runs that a Foreman or a lane starts from a shell command, in any folder, including child sessions of those runs.
+A run matches when it starts during the command or within 60 seconds after the command ends. A background command ends when its task ends, and a command with no end yet stays open while its session lives.
+The command must name the CLI, or for Codex and Claude the run can work inside the Foreman's checkout or the lane's worktree.
+When two starters match, the one whose checkout or worktree holds the run's folder wins; else the one whose command started last wins.
+Each run counts once. Calls recorded in Conveyor's own spend files stay out here.
+A Foreman of a group counts once for the first project of its group. Card worktrees stay out of outside rows, and CLI runs started by hand outside those commands stay out.
 An Antigravity call with no model takes the model of the call before it in that session.
 If you set a price for the model of an OpenCode call, or mark the model as another one, the call uses that price from then on. Other OpenCode calls use their reported cost when it is positive. They use the price table when the cost is 0 or missing.
 If one call has no price, the row still shows the sum of the priced calls beside a chip counting the calls with no price.
@@ -5373,13 +5384,18 @@ issue number, as a link, and the issue title.
 - Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its pills, its
   bar and its time at the right. A step with no time shows no time and no bar. The time of a running step counts on.
   On a phone, the name, chip and time are on one line, the pills are on the next line, and the bar is under them.
-- A step that ran a model (Build, Judge, Review, Fix) has up to three pills, in this order:
+- A step that ran a model (Build, Judge, Review, Fix) has up to four pills, in this order:
   - The model, without a leading `claude-` (for example `opus-5-6`). Its color is the color of the CLI that ran it:
     orange for Claude Code, magenta for Codex, blue for Gemini, and gray for another CLI or a step recorded before the
     CLI was recorded.
   - The effort: gray for low, light blue for medium, amber for high, and red for xhigh and max.
   - The cost of the step, for example `$1.92`. The running step shows the card's cost less the cost of the finished
     steps that cost counts, for example `$0.94 so far`, and shows no cost when the card has no cost yet. A step with no known cost has no cost pill.
+  - The token count of the step in the same short form as the belt row (`claude` plus `codex`, which leaves out cached
+    reads), for example `412k tokens`. The running step shows the card's tokens less the finished steps' tokens, for
+    example `12k tokens so far`, once it has read usage. A step with no token record shows no token pill, a finished
+    step whose count was read as 0 shows `0 tokens`, and a step with tokens but no known cost still shows its tokens.
+    Step pills on the belt do not include the token pill because the belt row already shows the card's count.
   Hover over a pill, or tap it on a phone, to see what it is. A model name too long for its pill is cut. Hover over
   it or tap it to see it whole. Tap the pill again, tap elsewhere or press Escape to close the tip. A step that ran
   no model (Setup, Lint, Tests, Land, Push) has none of these pills. The rows of an earlier attempt have the same
@@ -5393,9 +5409,12 @@ issue number, as a link, and the issue title.
   pilot does not block a read of the hidden files: it only marks it. It is not a security boundary
   ([How a card goes](cards.md#tests)).
 - In the Card Inspector, the line above the steps (the card's time on the axis and its wait in the queue) ends with the
-  card's total cost: `· $3.63 so far` while the card is in flight, and `· $3.63` once it has ended (each of its steps
-  is done, skipped or failed). A card with no step running can still be in flight: a landed card that waits for Push
-  shows `so far`. A card with no cost yet shows no cost on the line. The line is one line high and may be cut; hover over it to see it whole.
+  card's total cost and token count: `· $0.10 · 38k tokens so far` while the card is in flight, and `· $3.63 · 1.2M tokens`
+  once it has ended (each of its steps is done, skipped or failed). The token count matches the card's belt row
+  (`claude` plus `codex`, which leaves out cached reads). A card with no step running can still be in flight: a landed
+  card that waits for Push shows `so far`. When the card has no reading yet, no tokens show. When only the cost or only
+  the tokens are known, only that part shows; when neither is known, nothing is added. The line is one line high and may
+  be cut; hover over it to see it whole.
 - After a review passes, more rows come before the Test or Land step. **Fits main** shows if the change still
   fits `main` ("fits" or "conflict") and its time. **Lint** shows the result of the lint commands ("pass", "findings"
   or "error") and its time. **Between steps** shows how long the card waited for its next step, and each thing it
@@ -6917,12 +6936,20 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
 - **Code Audits** (`view=audits`) opens **Security** unless the link names an audit.
-  Above the buttons, the Board says “Recommended order, left to right. Land the fixes from one audit before you start the next.”
+  Above the buttons, the Board says “Recommended order, first to last. Land the fixes from one audit before you start the next.”
+  On narrow screens, the audit buttons stay in one horizontally scrollable row with faded edges where more choices sit off screen, and the active audit scrolls into view when you open it or resize the window.
   The ribbon badge shows **LIVE** while any scanner runs or waits in
   the queue, or the sum of open findings and open Commit Patterns proposals across all scanners. Switch scanners with the pills (`audit=<key>`).
   Each scanner keeps its own unsaved form choices, card edits, filters, expanded cards and selections when you switch pills.
   Each scanner keeps the scan bar, count tiles and tabs even with no findings. Use the tiles or tabs to see open,
-  filed or dismissed findings. Filter open findings by condition or search their text. **Show 50 more** adds 50 rows.
+  filed or dismissed findings. **Open** lists findings by highest priority first across all pages using each audit's
+  priority rules, including **Measured hot** while a performance profile is current. Newer findings and then pair IDs
+  break ties. If a saved snapshot lacks priority rules, the Board notes it and orders open findings by recency.
+  **Filed & Landed** and **Dismissed** keep their existing order: store order when unpaged within the snapshot limit,
+  or newest first when paged or over that limit. If results change between pages (for example, a performance profile
+  expires), reload page 1 before moving further. Filter open findings by condition or search their text.
+  Each page shows up to 50 findings. **Previous** and **Next** replace the visible page (the bar also shows the range, such as `1–50 of 51`).
+  If a page fails to load because of a temporary error, select **Retry** to load that same page again without returning to page 1.
   With all projects in **Show**, you can read findings across projects. Pick one project to run an audit or change a finding.
 - **Security** (`audit=security`, or legacy `view=security`) checks a pinned commit for injection, access-control, path, URL, decoding, verification, CI privilege and exposed-secret issues.
   Choose one project and enter an optional area path. Select **Run Security audit** twice to start a scan.
@@ -7039,13 +7066,26 @@ Cards show **2/2 Confirmed** (green), **Disputed by Skeptic** (amber, with the v
 **Not cross-checked** (when the Skeptic refuses, times out or fails). When disputed findings exist, use
 **Show Disputed (N)** (**Disputed** in **Performance**) in the filter bar to show or hide them. Disputed findings stay in **Open** so you can dismiss,
 **File held** or **File & queue** them.
-**Review incomplete** shows each candidate’s `path:line`, detector, cause and model. The watermark stays on hold.
-Select one or more candidates, choose a model and confirm **Retry selected** for the revision shown.
-**Continue** uses the original model for all remaining pairs. **Dismiss** hides a candidate locally.
+**Review incomplete** sits below the tabs and shows the unjudged count, cause, and watermark hold.
+When verified results exist, it starts collapsed with **Show N outstanding** so results stay reachable without scrolling past every item.
+Expand it to inspect each candidate’s endpoints, `path:line`, detector, cause and model.
+**Retry selected** uses the displayed alternate (or your chosen model) for selected IDs without changing saved defaults.
+**Continue** uses the saved model for remaining work (Security supports retrying selected IDs only).
+Your toggle, focus, selection, and chosen model persist across refreshes for the same run and clear when the run changes.
+When no open findings remain but filed findings exist, the empty state links to **Filed & Landed** and reports any incomplete coverage.
+**View findings** jumps to the results clear of the sticky header.
+**Dismiss** hides a candidate locally.
 Click **Stop audit** twice to stop. The button stays **Stopping…** until the build machine confirms the run
 ended or reports a failure. Elapsed time stops at the recorded end, and the Board keeps checking active runs
 while the audit tab is visible (including **Commit Patterns**). It pauses checks while the tab is hidden,
-backs off on read errors, refreshes when you return, and refreshes results once when the run ends. When a status
+backs off on read errors, refreshes when you return, and refreshes results once when the run ends. The hub pill,
+subribbon badge, timer, and counts follow the same run: a new start resets elapsed time and progress age, and
+when the summary lags behind a finished run, the Board reads the matching scoped results instead of showing old
+rows (showing **…** on the pill until those counts arrive, or **Loading findings…** until the saved results match).
+When an audit stops before saving new results (including a continued audit stopped before its first new save), the
+Board keeps showing the earlier run's findings and labels them **Previous audit results**. If another audit wrote the
+findings store after this run started, the Board hides those rows, keeps **…** on the pill, and leaves the run button
+ready. When a status
 read fails, the coverage heading says **Status unavailable**. A pending Stop toast shows **Status unavailable** and
 the error reason. **Audit progress** shows the run's cost in USD next to the active model (including fallback and
 Skeptic calls), updated on the normal progress read without resetting review progress age or focus. It shows `est.`
@@ -7070,9 +7110,11 @@ check, the Board clears any late read error and keeps the completed receipt visi
 The result summary starts with a short outcome heading, one line for what the run reviewed, and compact metadata
 for files scanned and run time (commits scanned and revision for **Commit Patterns**). In **Commit Patterns**, the
 outcome heading counts the patterns the scan found, before closed or landed entries are filtered out. A continued
-audit labels its findings and reviewed counts as including saved results. Open **Review details** to read
-aligned counts for groups, pairs and skipped files (or evidence windows in **Commit Patterns**). Unknown counts say
-**Unknown** instead of `0`. Stored open findings stay in the **Open Verified** tile and **Open** tab rather than
+audit labels its findings and reviewed counts as including saved results. Open **Review details** to read aligned counts for groups, pairs and skipped files (or evidence windows in **Commit Patterns**).
+In the Code Audits that review candidate pairs, **Accepted review skips** inside **Review details** shows the count, source reference and reason for each candidate the reviewer accepted as skipped in that run, with **Previous** and **Next** paging for large lists.
+It loads when you open **Review details** and stays separate from skipped files, already handled work, invalid or missing replies, and dismissals.
+If an earlier run did not record skip reasons, or the findings store cannot be read, the section says **Unavailable** instead of `0`.
+Unknown counts say **Unknown** instead of `0`. Stored open findings stay in the **Open Verified** tile and **Open** tab rather than
 inside the run summary. An incomplete run keeps remaining work, the cause and the next action visible without opening
 **Review details**. An active run keeps the wave or window and reviewed progress visible without repeating the wave
 or file count already shown in **Audit progress**.
@@ -7080,7 +7122,7 @@ The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerpri
 If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
 
 After a fix lands, run the audit's [`verify` command](commands.md). Read the **Verification** column in **Filed & Landed**.
-**Show 50 more** moves the focus to the first new row, even when **Show** lists all projects.
+**Previous** and **Next** move focus to the first finding on the new page, or to the first enabled pager button when no finding row is shown, even when **Show** lists all projects.
 **Verified** means the check found no match in the original symbols or the guard accepted both saved and
 current inputs. **Still present** means the problem remains. **Could not verify** means the check lacked
 evidence or could not finish. A finding stays open if a later scan leaves it out.

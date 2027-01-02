@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 (() => {
   'use strict';
-  let h, clock, money, ago, STEP_NAMES;
+  let h, clock, money, ago, took, STEP_NAMES;
   window.DASH_APP.core(app => {
-    ({ h, clock, money, ago, STEP_NAMES } = app);
+    ({ h, clock, money, ago, took, STEP_NAMES } = app);
     return {};
   });
   const { text } = window.DASH_APP;
   const { id, join, formatAge, stepWarn } = window.UNITS;
+  const ghRuns = () => globalThis.DASH_GITHUB_RUNS;
   const open = new Set();
   let selected, bugs = false;
   const EMPTY_PATHS = new Set();
@@ -48,6 +49,48 @@
     const age = window.DASH_WORKER.clock(Date.parse(el.dataset.actionAt), Date.parse(el.dataset.outputAt), Date.now());
     if (el.textContent !== age.text) el.textContent = age.text;
     el.className = age.warn ? 'warn' : 'muted';
+  }
+  function tickSuites(root, nowMs = Date.now()) {
+    const api = globalThis.DASH_PULSE_SUITES;
+    if (!api || !root || typeof root.querySelectorAll !== 'function') return;
+    let removed = false;
+    for (const rowEl of root.querySelectorAll('[data-suite-row][data-suite-expires-at]')) {
+      const exp = Number(rowEl.dataset.suiteExpiresAt);
+      if (Number.isFinite(exp) && nowMs >= exp) {
+        rowEl.remove();
+        removed = true;
+      }
+    }
+    if (removed) {
+      const bandEl = root.querySelector('[data-suite-band]');
+      const leftRows = [...root.querySelectorAll('[data-suite-row]')];
+      if (bandEl) {
+        if (!leftRows.length) bandEl.remove();
+        else {
+          const meta = bandEl.querySelector('.muted');
+          if (meta) meta.textContent = api.bandSummary(leftRows.map(el => ({ phase: el.dataset.suitePhase || 'running' })));
+        }
+      }
+    }
+    for (const el of root.querySelectorAll('[data-suite-since]')) {
+      const next = api.elapsedText(Number(el.dataset.suiteSince), nowMs, el.dataset.suiteBox === '1');
+      if (el.textContent !== next) el.textContent = next;
+    }
+    for (const el of root.querySelectorAll('[data-suite-ended]')) {
+      const ago = api.agoText(Number(el.dataset.suiteEnded), nowMs, el.dataset.suiteBox === '1');
+      const next = [el.dataset.suiteTook || '', ago ? `${ago} ago` : '', el.dataset.suiteGiven === '1' ? 'box given back' : '']
+        .filter(Boolean).join(' · ');
+      if (el.textContent !== next) el.textContent = next;
+    }
+    for (const el of root.querySelectorAll('[data-suite-rerun-at]')) {
+      const next = `moved ${api.fmtSec((nowMs - Number(el.dataset.suiteRerunAt)) / 1000)} ago`;
+      if (el.textContent !== next) el.textContent = next;
+    }
+    for (const el of root.querySelectorAll('[data-deploy-since]')) {
+      const age = api.deployAge(Number(el.dataset.deploySince), nowMs);
+      const next = age ? `waiting ${age}` : '';
+      if (el.textContent !== next) el.textContent = next;
+    }
   }
   function tickTimes(root) {
     for (const el of root.querySelectorAll('[data-action-at]')) tickAction(el);
@@ -174,7 +217,7 @@
     out.append(drawer);
   }
 
-  Object.assign(window.UNITS, { h, part, line, band, label, title, dim, ageSpan, machine: machineDetails, tickTimes });
+  Object.assign(window.UNITS, { h, part, line, band, label, title, dim, ageSpan, machine: machineDetails, tickTimes, tickSuites });
   const collapsed = new Set();
   function needs(out, v, select, summary) {
     out.append(summary ? band('Needs you', v.needs.length + ' open') :
@@ -247,17 +290,206 @@
     }
     return part('grow muted', c.command);
   }
+  function httpsLink(url, labelText = 'GitHub ↗', cls = 'gha-link') {
+    const safe = window.DASH_REMOTE_CI.httpsUrl(url);
+    return safe ? text.linkTo(labelText, safe, cls) : null;
+  }
+  function ghaProgEl(done, of, countText, grow = false) {
+    const el = meter(Math.min(Math.max(0, done), of), of, null, countText);
+    return line(grow ? 'gha-prog grow' : 'gha-prog', el, part('mono muted', countText));
+  }
+  function ghaProgressNodes(item) {
+    const prog = ghRuns().progressOf(item);
+    if (!prog) return [];
+    const out = [];
+    if (prog.bar) out.push(ghaProgEl(prog.bar.done, prog.bar.of, prog.bar.label));
+    if (prog.chips.length) out.push(line('inline', ...prog.chips.map(ch => part(`tag ${ch.tone}`, ch.label))));
+    return out;
+  }
+  function countListEl(cls, items) {
+    const el = h('div', cls);
+    items.forEach((c, i) => {
+      if (i > 0) el.append(' · ');
+      const span = h('span', c.tone === 'bad' ? 'bad' : null, c.text);
+      if (Number.isFinite(c.atMs)) span.dataset.suiteRerunAt = String(c.atMs);
+      el.append(span);
+    });
+    return el;
+  }
+  function suitesBand(out, v) {
+    const items = Array.isArray(v.suites) ? v.suites : [];
+    const api = globalThis.DASH_PULSE_SUITES;
+    if (!items.length || !api) return;
+    const sBand = band('Whole suite', api.bandSummary(items));
+    sBand.dataset.suiteBand = '1';
+    out.append(sBand);
+    for (const s of items) {
+      const box = line(`stack ${s.accent}`);
+      box.dataset.suiteRow = '1';
+      box.dataset.suitePhase = s.phase;
+      if (Number.isFinite(s.expiresAtMs)) box.dataset.suiteExpiresAt = String(s.expiresAtMs);
+      const head = line('gha-head', part(`tag ${s.statusTone}`, s.statusTag), part('gha-title', s.what));
+      const meta = h('span', 'gha-meta');
+      if (s.phase === 'running') {
+        if (s.stepLabel !== 'running') meta.append(part('', s.stepLabel));
+        if (s.elapsed) {
+          const elSpan = h('span', null, s.elapsed);
+          if (Number.isFinite(s.startedAtMs)) {
+            elSpan.dataset.suiteSince = String(s.startedAtMs);
+            if (s.isBox) elSpan.dataset.suiteBox = '1';
+          }
+          meta.append(elSpan);
+        }
+      } else if (s.phase === 'rerun' && s.elapsed) {
+        const elSpan = h('span', null, s.elapsed);
+        if (Number.isFinite(s.startedAtMs)) {
+          elSpan.dataset.suiteSince = String(s.startedAtMs);
+          if (s.isBox) elSpan.dataset.suiteBox = '1';
+        }
+        meta.append(elSpan);
+      } else if (s.phase === 'ended') {
+        const text = [s.took, s.ago ? `${s.ago} ago` : '', s.givenBack ? 'box given back' : ''].filter(Boolean).join(' · ');
+        if (text) {
+          const endSpan = h('span', null, text);
+          if (Number.isFinite(s.endedAtMs)) {
+            endSpan.dataset.suiteEnded = String(s.endedAtMs);
+            if (s.isBox) endSpan.dataset.suiteBox = '1';
+            if (s.took) endSpan.dataset.suiteTook = s.took;
+            if (s.givenBack) endSpan.dataset.suiteGiven = '1';
+          }
+          meta.append(endSpan);
+        }
+      }
+      if (meta.childElementCount) head.append(meta);
+      box.append(head);
+      if (s.phase === 'mapping') {
+        box.append(h('div', 'gha-detail', `${s.mapping} · ${s.stepLabel}`));
+        if (s.counts.length) box.append(countListEl('gha-detail mono', s.counts));
+      } else if (s.phase === 'rerun' && s.rerun) {
+        box.append(h('div', 'gha-detail', s.rerun.label));
+        if (s.rerun.progress.length) box.append(countListEl('gha-detail mono', s.rerun.progress));
+      } else if (s.phase === 'running' && s.bar) {
+        box.append(ghaProgEl(s.bar.done, s.bar.of, s.bar.label));
+      } else if (s.counts.length) {
+        box.append(countListEl('gha-detail mono', s.counts));
+      }
+      out.append(box);
+    }
+  }
+  function awaitingDeployBand(out, v) {
+    const items = Array.isArray(v.awaitingDeploy) ? v.awaitingDeploy : [];
+    const errors = Array.isArray(v.awaitingDeployErrors) ? v.awaitingDeployErrors : [];
+    if (!items.length && !errors.length) return;
+    const summary = errors.length
+      ? (items.length ? `${items.length} · not read` : 'not read')
+      : String(items.length);
+    const dBand = band('Awaiting PROD deploy', summary);
+    dBand.dataset.deployBand = '1';
+    out.append(dBand);
+    for (const err of errors) {
+      const label = v.multi && err.repo ? `${err.repo}: ` : '';
+      const r = row(part('tag warn', 'Not read'), part('grow bad', `${label}${err.why}`));
+      r.dataset.deployError = '1';
+      out.append(r);
+    }
+    for (const d of items) {
+      const issueText = v.multi && d.repo ? `${d.repo}#${d.issue}` : `#${d.issue}`;
+      const ageEl = dim(d.ageText);
+      if (Number.isFinite(d.sinceMs)) ageEl.dataset.deploySince = String(d.sinceMs);
+      const r = row(part('mono ident', issueText), part('grow', d.title || 'untitled'), ageEl);
+      r.dataset.deployRow = '1';
+      out.append(r);
+    }
+  }
+  function githubActionsBand(out, v) {
+    const items = Array.isArray(v.githubActions) ? v.githubActions : [];
+    if (!items.length) return;
+    const api = ghRuns();
+    const ghBand = band('GitHub Actions', api.bandSummary(items));
+    ghBand.dataset.ghBand = '1';
+    out.append(ghBand);
+    const expFn = api.expiresAtMs;
+    for (const item of items) {
+      const { label: tagText, tone, accent } = api.tagOf(item);
+      const box = line(`stack ${accent}`);
+      box.dataset.ghRow = '1';
+      const exp = typeof expFn === 'function' ? expFn(item) : null;
+      if (Number.isFinite(exp)) box.dataset.ghExpiresAt = String(exp);
+      const meta = h('span', 'gha-meta');
+      if (item.sha) meta.append(h('code', null, item.sha));
+      if (item.startedAt && !item.endedAt && Number.isFinite(Date.parse(item.startedAt))) {
+        meta.append(ageSpan('', item.startedAt));
+      } else if (item.startedAt && item.endedAt && Number.isFinite(Date.parse(item.startedAt)) && Number.isFinite(Date.parse(item.endedAt))) {
+        meta.append(h('span', null, took(Math.max(0, Math.round((Date.parse(item.endedAt) - Date.parse(item.startedAt)) / 1000)))));
+      } else if (item.endedAt && Number.isFinite(Date.parse(item.endedAt))) {
+        meta.append(ageSpan('', item.endedAt, { suffix: ' ago' }));
+      }
+      const link = httpsLink(item.url);
+      if (link) meta.append(link);
+      const head = line('gha-head', part(`tag ${tone}`, tagText));
+      if (v.multi && item.repo) head.append(part('tag subdued', item.repo));
+      head.append(part('gha-title', api.titleOf(item)));
+      if (meta.childElementCount) head.append(meta);
+      box.append(head, ...ghaProgressNodes(item));
+      const detailStr = api.detailOf(item, { markdown: true });
+      if (detailStr) {
+        const dEl = h('div', 'gha-detail');
+        text.fill(dEl, detailStr, null, EMPTY_PATHS, 'title');
+        box.append(dEl);
+      }
+      out.append(box);
+    }
+  }
+  function cardGithubProg(c) {
+    return ghRuns().cardProgressOf(c, c.live);
+  }
+  function appendCardGithub(box, c) {
+    const inline = c.githubInline;
+    if (!inline && !c.githubLive && !c.githubFix) return;
+    const prog = cardGithubProg(c);
+    if (prog) box.append(ghaProgEl(prog.done, prog.of, prog.longCount));
+    const detailRow = h('div', 'inline gha-detail');
+    const summary = h('span', 'grow');
+    const said = inline?.before || '';
+    if (said) text.fill(summary, said, null, EMPTY_PATHS, 'title');
+    if (inline?.after) summary.append(said ? ` · ${inline.after}` : inline.after);
+    if (summary.childNodes.length) detailRow.append(summary);
+    const link = httpsLink(inline?.url || c.githubLive?.url || c.githubFix?.url);
+    if (link) detailRow.append(link);
+    if (detailRow.childNodes.length) box.append(detailRow);
+  }
   function workerRow(c, expanded) {
     const age = h('time');
-    age.dataset.actionAt = c.live?.actionAt || '';
-    age.dataset.outputAt = c.live?.lastOutputAt || '';
-    tickAction(age);
+    const ghStart = c.step === 'github' && c.githubLive?.startedAt;
+    const hasGhStart = ghStart && Number.isFinite(Date.parse(ghStart));
+    if (hasGhStart) {
+      age.dataset.ageIso = ghStart;
+      age.className = 'muted';
+      age.textContent = formatAge(ghStart);
+    } else {
+      age.dataset.actionAt = c.live?.actionAt || '';
+      age.dataset.outputAt = c.live?.lastOutputAt || '';
+      tickAction(age);
+    }
     const step = c.activityStep;
     const raw = c.live?.action;
-    const content = h(raw ? 'summary' : 'div', 'row');
+    const prog = cardGithubProg(c);
+    const fixText = c.githubFix ? ghRuns().fixSummary(c.githubFix) : '';
+    const link = (c.step === 'github' || c.githubFix) ? httpsLink(c.githubInline?.url || c.githubLive?.url || c.githubFix?.url) : null;
+    const content = h(raw ? 'summary' : 'div', (c.step === 'github' || c.githubFix) ? 'row gha-worker' : 'row');
     content.append(label(c));
-    if (step && !c.command.startsWith(step) && !c.command.startsWith('Waiting for its turn')) content.append(part('', step + ' · '));
-    content.append(activity(c), age);
+    if (step && (c.step === 'github' || (!c.command.startsWith(step) && !c.command.startsWith('Waiting for its turn')))) {
+      content.append(part('', step + ' · '));
+    }
+    if (prog) {
+      if (c.githubLive?.workflow) content.append(part('muted', c.githubLive.workflow));
+      content.append(ghaProgEl(prog.done, prog.of, prog.count, true));
+    } else if (fixText) {
+      const cmd = c.command && c.command !== 'Starting' ? `${fixText} · ${c.command}` : fixText;
+      content.append(part('grow muted', cmd));
+    } else content.append(activity(c));
+    if (link) content.append(link);
+    content.append(age);
     if (!raw) return content;
     content.title = raw;
     const details = h('details');
@@ -288,7 +520,13 @@
       stepEl.append(ageSpan('', c.since));
     } else stepEl = part(warn ? 'warn grow' : 'grow', c.stepText);
     box.append(line('inline', stepEl, belt ? bars(c) : start));
-    box.append(belt ? line('inline', activity(c), start) : activity(c));
+    if (c.step === 'github' || c.githubFix) {
+      appendCardGithub(box, c);
+      if (c.githubFix) box.append(belt ? line('inline', activity(c), start) : activity(c));
+      else if (belt && start.textContent) box.append(line('inline', start));
+    } else {
+      box.append(belt ? line('inline', activity(c), start) : activity(c));
+    }
     if (c.live?.action) box.append(h('code', 'mono', c.live.action));
     return box;
   }
@@ -339,9 +577,32 @@
     for (const c of v.belt) out.append(workerRow(c, expanded));
   }
 
+  function appendRemoteCi(out, ci, repoUrl) {
+    const view = window.DASH_GITHUB_RUNS?.pushDisplay?.(ci, { markdown: true });
+    if (!view) return;
+    const isBad = ci.state === 'red';
+    const box = line(isBad ? 'ci-inline is-bad' : 'ci-inline');
+    const detailEl = h('span', 'grow muted');
+    if (view.useWarningDetail && ci.warning) {
+      window.DASH_REMOTE_CI.fillCiWarningDetail(detailEl, h, ci.warning, (el, s) => text.fill(el, s, repoUrl || null, EMPTY_PATHS, 'title'));
+    } else {
+      text.fill(detailEl, view.summary, (ci.state === 'red' || ci.state === 'green') ? null : (repoUrl || null), EMPTY_PATHS, 'title');
+    }
+    box.append(part('muted ci-inline-title', 'Remote checks'), part(`tag ${view.chipTone}`, view.chipLabel), detailEl);
+    const link = httpsLink(view.linkUrl, view.linkLabel);
+    if (link) box.append(link);
+    out.append(box);
+    for (const r of ci.repair || []) {
+      const rTone = r.tone === 'quiet' ? 'subdued' : (r.tone || 'warn');
+      const rText = r.card && r.text.includes(r.card) ? r.text.replace(r.card, `\`${r.card}\``) : r.text;
+      const rDetail = h('span', 'grow muted');
+      text.fill(rDetail, rText, null, EMPTY_PATHS, 'title');
+      out.append(line('ci-inline', part('muted ci-inline-title', 'Repair'), part(`tag ${rTone}`, r.chip), rDetail));
+    }
+  }
   function pushes(out, v, body) {
     const previous = new Map(Array.from(body.querySelectorAll('[data-push-key]'), el => [el.dataset.pushKey, el]));
-    for (const { repo, push: p, dock } of v.groups) {
+    for (const { repo, push: p, dock, remoteCi, repoUrl } of v.groups) {
       const head = band('Push', join(repo, p.head));
       if (p === v.groups[0].push) head.id = 'push';
       const status = previous.get(repo) || line('row pb-head', part(''), part(''));
@@ -357,6 +618,7 @@
       else if (!p.pr && p.tag !== 'Waiting' && p.tag !== 'not known') status.append(dim('not known'));
       status.append(...window.UNITS.pushWarning(h, p));
       out.append(head, status);
+      appendRemoteCi(out, remoteCi, repoUrl);
       if (p.file) out.append(window.UNITS.pushFile(h, p));
       if (p.bar) {
         const bar = meter(p.bar.done, p.bar.chosen, null, p.bar.progress, previous.get(repo + '/bar'));
@@ -425,9 +687,14 @@
     partFaults(out, v);
     out.append(machine);
     if (tab === 'needs' || tab === 'board') needs(out, v, select, tab === 'board');
+    if (tab === 'board') {
+      suitesBand(out, v);
+      githubActionsBand(out, v);
+    }
     if (tab === 'belt' || tab === 'board') builds(out, v, tab === 'belt', body);
     if (tab === 'board') {
       pushes(out, v, body);
+      awaitingDeployBand(out, v);
       picks(out, v);
     }
     if (tab === 'landed' || tab === 'board') landings(out, v, tab === 'landed');

@@ -15,6 +15,32 @@ When one Foreman handles more than one project, the tag names the project (`<pro
 A paused project with no Foreman line gets its own line with the project name and **Paused**.
 On a narrow pane the line wraps, and no tag is cut.
 
+On **Board**, a **Whole suite** band appears below **Needs you** and above **GitHub Actions** when a local, SSH, or
+Devbox whole-suite run is active, making its coverage map, or ended in the last 10 minutes. Suites running on GitHub
+Actions appear in the **GitHub Actions** band instead, never twice. When none apply, **Whole suite** hides. Each row
+shows the status tag, the project name when more than one project is shown, the suite kind and commit (with the machine
+name for SSH or Devbox), elapsed time or step label (`starting the box`, `setting up`, `checking out`,
+`bringing back results`), cases done and failures (with a progress bar when the total case count is known), coverage
+map progress (`making the coverage map`), failed-case rerun progress (`failed cases again: pass N of M`, files done,
+failed count, and last moved time), and `box given back` once a Devbox lease ends. Finished runs leave the band
+10 minutes after they end unless the coverage map is still running.
+
+On **Board**, a **GitHub Actions** band appears below **Needs you** and above **Build matrix** when any project has
+an active run, a failed run, a run finished in the last 10 minutes, or a drop-in job file (`*-job.json`). When none
+apply, the band hides. Each row shows the state tag, the project tag when more than one project is shown, the run
+title, the short SHA, a live elapsed clock, a `https://` GitHub link when available, a progress bar with job or
+machine counts (plus done, running, and queued chips for suites), and the active job/step or failure detail.
+**Belt** and **Board** **Worker activity** show inline GitHub progress, workflow name, link, and fix details while a
+card waits on GitHub or fixes a failed run (the card's stepper keeps the GitHub step at the **Test** slot).
+**Push** shows inline **Remote checks** and **Repair** rows when remote checks are on and have reported beyond
+`none`. Live `release` updates redraw **Board**, and finished runs leave the band automatically 10 minutes after
+they end (on the clock tick or when you return to the tab).
+
+On **Board**, an **Awaiting PROD deploy** band appears below **Push** when open issues carry the `awaiting-deploy`
+label. It lists each issue number (with the project name when more than one project is shown), its title, and how long
+it has waited (`waiting 2d` once it has waited a day or more, or minutes and hours before that). When no issue waits,
+the band hides. When the open issues could not be read, the band stays visible and reports the read failure.
+
 When you change the light or dark theme in another Board or Pulse tab or frame, `/pulse` updates its theme at once.
 When a page on the same origin embeds `/pulse`, **Open full Board** and **Edit on Board** open in a new tab.
 When you open `/pulse` on its own, those links open in the same tab.
@@ -364,7 +390,7 @@ A word wider than the pane breaks between whole characters.
   `+4 more` button. When those two do not fit side by side, `+4 more` goes on the line under the tab. Press `+4 more`
   to see the other four tabs, one a line, under it. Press it again, or pick a tab, to hide them. In the terminal, the keys `1` to `5` work when those tabs are hidden too. When a tab's key does not fit next to it, the key goes
   on the line under it.
-  Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. Needs you shows each card of the
+  Board shows the parts below, except ON THE BELT. On the belt shows GITHUB ACTIONS (when active) and ON THE BELT. Needs you shows each card of the
   `NEEDS YOU` lines of Board as a card you press ([The Needs you tab](#the-needs-you-tab)). Landed shows `LANDED TODAY` with each landed card that the snapshot holds, not only the five most
   recent. The snapshot holds only the most recent cards: when more landed today, a `+<n> more` line under the cards
   counts them. The actions tab shows the parts in [The actions tab](#the-actions-tab).
@@ -386,11 +412,11 @@ A word wider than the pane breaks between whole characters.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
   the test map line and the weekly limit. When the link is wider than the pane, the pane shows `its file: see /pulse`
   in its place. `/pulse` and the pane in Claude Desktop show the whole link.
-- The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
-- **ON THE BELT**, in the On the belt tab: the same heading for each project as in `/pulse`, own project first and a
+- The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards. Then `GITHUB ACTIONS`, hidden when idle, with each open, failed, recently finished, or drop-in `*-job.json` run across your projects (its tag, project name when there is more than one, title, short commit, live clock, 10-cell bar, detail, and wrapped `https://` link).
+- **ON THE BELT**, in the On the belt tab (under `GITHUB ACTIONS` when active): the same heading for each project as in `/pulse`, own project first and a
   blank line between two projects, with the dim line of each other project after the last heading. Under each
-  heading, two lines for each card of that project: its title line, as in `/pulse`, and under it the step line on one
-  line: a spinner, the name of the step that runs and where the card is in its steps
+  heading, each card of that project shows its title line, as in `/pulse`, and under it the step line on one
+  line (plus GitHub progress, failure detail, and link lines when the card waits on or fixes a GitHub check): a spinner, the name of the step that runs and where the card is in its steps
   (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done (`▰▰▱▱▱▱▱▱▱▱`). A project with the
   rule "Skip the Test step" on counts 5 steps. The steps done are the steps the track marks done or skipped. A card
   that waits for your decision or for another card, or whose Push failed, shows the same text with no spinner.
@@ -586,6 +612,9 @@ NEEDS YOU
   When remote checks are not green (or when an older remote engine omits the remote check status), the row adds the
   check status, the note "GitHub blocks this only if the check is required there.", and a run or commit checks link
   when available. `[ Merge the pull request ]` stays available.
+  With no open pull request, a remote checks row shows when checks after a push are pending, failed, missing, or
+  unavailable, with a link when available. For a GitHub Enterprise repository without `tracker.host` in its pack,
+  direct SSH fetch reads `GH_HOST` from the build host to build that commit link.
   Then `release <version>` with `[ Release without tests ]`, while the project's last release run is not released,
   its version is higher than the newest tag and its release step does not run. It does not show while the ended run
   still holds the release lock as it cleans up.
@@ -595,6 +624,16 @@ NEEDS YOU
   `https://localhost:<port>/?notesOf=<project>&notes=<version>#release-notes`, which this machine's browser opens.
   Open it to read and edit the notes on the Board's Release panel ([The Board](board.md#release)): the page goes
   to the notes under step 1. After the release, the line is gone.
+- **GITHUB ACTIONS**: shows active GitHub Actions runs across your projects below **NEEDS YOU** (and above
+  **ON THE BELT** in `/pulse` and **BUILD MATRIX** on the side pane Board tab) when any project has an open run, a
+  failed run, a run finished in the last 10 minutes, or a drop-in job file (`*-job.json`). When none apply, the band
+  hides. Idle green remote checks stay off this band. Each row uses native styled runs, a 10-cell bar for job,
+  machine, or check counts, and wrapped `https://` links so narrow panes and the Claude Desktop Code tab stay readable.
+  Clocks and the 10-minute expiry update on the 1-second tick even when the belt is empty.
+  In `/pulse`, the side pane (**Board** and **On the belt** tabs), and **Worker activity**, a card that waits on
+  GitHub or fixes a failed check shows inline job progress, workflow name, fix details, and a wrapped link.
+  **Push** lines show inline **Remote checks** and **Repair** rows whenever remote checks are on beyond `none`, also
+  when no push ran within the last hour.
 - **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when the card has a GitHub
   issue and Conveyor has a fix for its reason), `[ Hold ]` (when the card has a GitHub issue) and `[ Close ]`.
@@ -834,9 +873,10 @@ nothing until then); a `/pulse` typed while a fetch is still waiting to start st
 
 How fast the views follow the belt: with the live feed (below) running, a change is in the views within about
 2 seconds. With no live feed, the mod makes a short check every 5 seconds: for each record, one checksum of its
-`cards.jsonl`, `control.json` and queue, and of the step that each of its live cards (and each bug card's proof run)
-is on now, all in one command (over `ssh` when the records are on a build machine, through a connection that stays
-open between checks).
+`cards.jsonl`, `control.json` and queue, of the step that each of its live cards (and each bug card's proof run)
+is on now, and of file size and change time for `suite-actions-probe.json`, `github-checks/*-job.json`,
+`github-checks/*-setup.json` and `release/{run,prep}.json`, all in one command (over `ssh` when the records are on
+a build machine, through a connection that stays open between checks).
 When a record's checksum changes, a fetch starts at once, and that record's snapshot is built new for it
 (`conveyor.sh snapshot --fresh`), so a card started, a step, a landing or a block shows within about 5 seconds, plus
 the time that build takes. If that fetch fails or brings no snapshot for the record, the mod tries again when

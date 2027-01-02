@@ -16,8 +16,10 @@ import time
 
 from ..views import enc
 from . import procs
+from .areas import areajq
 from .facts import PackError, readjson, readtext, writeatomic
-from .jqv import fromdate_or, isnum, jmin, jround, loads, sort_by, todate
+from .githubjobs import RECENT_WINDOW_SEC
+from .jqv import JqError, fromdate_or, isnum, jmin, jround, loads, sort_by, todate
 from .linesum import sha
 from .livefiles import redtitle
 from .metrics import tok
@@ -41,25 +43,66 @@ def branch(f):
         return f.o.get("branch") or ""
 
 
-def freelock(path, shared=False):
-    """Whether the lock at path is free (flock -n)."""
+def _open_lock(path, create):
+    if create:
+        return open(path, "a")
+    return os.fdopen(os.open(path, os.O_RDONLY | os.O_CLOEXEC), "rb")
+
+
+def freelock(path, shared=False, create=True):
+    """Whether the lock at path is free (flock -n). With create=False, a missing lock file is free without creating it."""
     try:
-        with open(path, "a") as lk:
+        with _open_lock(path, create) as lk:
             fcntl.flock(lk, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
             return True
+    except FileNotFoundError:
+        return not create
     except BlockingIOError:
         return False
     except OSError:
         return False
 
 
-def heldlock(path):
-    """Whether another process holds the lock at path; False when it is free or cannot be opened (freelock() reads
-    that as held)."""
+def _lock_free_reread(lock_path, rec_path, create=True):
+    """If lock_path is free (flock -n), reread rec_path and its mtime while holding the lock.
+    Returns (True, rec_dict_or_none, mtime_or_none) when free, or (False, None, None) when held."""
+    def _read():
+        fresh = readjson(rec_path)
+        if not isinstance(fresh, dict) or fresh.get("kind") != "release":
+            return None, None
+        try:
+            t = int(os.stat(rec_path).st_mtime)
+        except OSError:
+            t = None
+        return fresh, t
+
     try:
-        with open(path, "a") as lk:
+        with _open_lock(lock_path, create) as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fresh, t = _read()
+            return True, fresh, t
+    except FileNotFoundError:
+        if create:
+            return False, None, None
+        fresh, t = _read()
+        return True, fresh, t
+    except (BlockingIOError, OSError):
+        return False, None, None
+
+
+def _finalize_coverage(r):
+    return {**{k: v for k, v in r.items() if k not in ("coverage", "endState")}, "state": r.get("endState") or r.get("state")}
+
+
+def heldlock(path, create=True):
+    """Whether another process holds the lock at path; False when it is free, missing (create=False), or cannot be
+    opened (freelock() reads that as held)."""
+    try:
+        with _open_lock(path, create) as lk:
             fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return False
+    except FileNotFoundError:
+        return False
     except BlockingIOError:
         return True
     except OSError:
@@ -131,31 +174,48 @@ def fulldead(f):
         m = {}
     pid = f" ({enc(m['pid'])})" if m.get("pid") else ""
     since = f"its running marker of {m['since']}" if m.get("since") else "an empty running marker"
-    return {"time": todate(t), "kind": "run", "push": m.get("how") == "push", "sha": m.get("sha"), "state": "error",
+    return {"time": todate(t), "id": m.get("id"), "kind": "run", "push": m.get("how") == "push", "sha": m.get("sha"), "state": "error",
             "reason": f"the run ended without a result: its process{pid} is gone, and it left {since}", "exit": None, "cases": [],
             "pushed": None}
 
 
-def release(f):
-    """The release's run (CARDS/release/run.json) as the panel shows it; None with none."""
+def _release(f, rec_name="run.json", lock_name="lock", create_lock=True):
+    """A release run record (CARDS/release/<rec_name>) and its lock (<lock_name>) as the panel shows it; None with none."""
     rd = os.path.join(f.cards, "release")
-    r = readjson(os.path.join(rd, "run.json"))
+    rec_path = os.path.join(rd, rec_name)
+    lock_path = os.path.join(rd, lock_name)
+    r = readjson(rec_path)
     if not isinstance(r, dict) or r.get("kind") != "release":
         return None
     pid, start = r.get("pid"), r.get("started")
     r = {k: v for k, v in r.items() if k not in ("pid", "started")}
     if r.get("ended") is None:
-        if freelock(os.path.join(rd, "lock")):
-            try:
-                t = int(os.stat(os.path.join(rd, "run.json")).st_mtime)
-            except OSError:
-                return r
-            r = {**{k: v for k, v in {**r, **(r.get("counts") or {})}.items() if k not in ("counts", "coverage")}, "state": "stopped",
-                 "ended": todate(t)}
+        free, fresh, t = _lock_free_reread(lock_path, rec_path, create=create_lock)
+        if free:
+            if fresh is None:
+                return None
+            pid, start = fresh.get("pid"), fresh.get("started")
+            r = {k: v for k, v in fresh.items() if k not in ("pid", "started")}
+            if r.get("ended") is None:
+                if t is None:
+                    return r
+                r = {**{k: v for k, v in {**r, **(r.get("counts") or {})}.items() if k not in ("counts", "coverage")}, "state": "stopped",
+                     "ended": todate(t)}
+            elif (r.get("coverage") is None and r.get("endState") is not None) or r.get("coverage") == "running":
+                r = _finalize_coverage(r)
         elif r.get("state") == "running" and r.get("sha") is not None:
-            r = running(f, r, rd)
-    elif (r.get("coverage") is None and r.get("endState") is not None) or (r.get("coverage") == "running" and freelock(os.path.join(rd, "lock"))):
-        r = {**{k: v for k, v in r.items() if k not in ("coverage", "endState")}, "state": r.get("endState") or r.get("state")}
+            r = running(f, r, rd, rec_name=rec_name)
+    elif r.get("coverage") is None and r.get("endState") is not None:
+        r = _finalize_coverage(r)
+    elif r.get("coverage") == "running":
+        free, fresh, _t = _lock_free_reread(lock_path, rec_path, create=create_lock)
+        if free:
+            if fresh is None:
+                return None
+            pid, start = fresh.get("pid"), fresh.get("started")
+            r = {k: v for k, v in fresh.items() if k not in ("pid", "started")}
+            if (r.get("coverage") is None and r.get("endState") is not None) or r.get("coverage") == "running":
+                r = _finalize_coverage(r)
     # closing: the end is written and no map is under way, but the run's process (its pid and started, relstart(): the
     # process that took the release lock and holds it until it ends, releasego() or rellock() in
     # commands/release-prep.sh) still runs: it gives back its box and removes its worktree (hostfinish(), relsuite()),
@@ -167,39 +227,48 @@ def release(f):
     # record with no pid at all probes unconditionally.
     if r.get("ended") is not None and r.get("coverage") is None and (
             runs(pid, start) if pid is not None and start is not None
-            else (runs(pid) and heldlock(os.path.join(rd, "lock"))) if pid is not None
-            else heldlock(os.path.join(rd, "lock"))):
+            else (runs(pid) and heldlock(lock_path, create=create_lock)) if pid is not None
+            else heldlock(lock_path, create=create_lock)):
         r = {**r, "closing": True}
     return _with_areas(f, r)
 
 
-AREASSH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "lib", "areas.sh")
+def _read_active_prep(f, r, now=None):
+    if not os.path.isfile(os.path.join(f.cards, "release", "prep.json")):
+        return None
+    prep = _release(f, "prep.json", "prep.lock", create_lock=False)
+    if not isinstance(prep, dict):
+        return None
+    if _prep_active_beside(r, prep):
+        return prep
+    if _fresh_actions_prep_pass(prep, time.time() if now is None else now):
+        # Retained only to keep the recent Actions pass visible; its old scan belongs to no active run and
+        # release-scan (commands/release-scan.sh) reads only run.json.
+        return {k: v for k, v in prep.items() if k != "patternWarnings"}
+    return None
+
+
+def release(f, now=None):
+    """The release's run (CARDS/release/run.json) as the panel shows it; None with none.
+    Attaches concurrent release-prep (CARDS/release/prep.json, relbesiderec() in lib/reldeploy.sh) under prep
+    when active beside it."""
+    r = _release(f)
+    if r is None:
+        return None
+    prep = _read_active_prep(f, r, now=now)
+    if prep is not None:
+        r = {**r, "prep": {k: v for k, v in prep.items() if k != "main"}}
+    return r
 
 
 def _areas_for(f, paths, m):
     """Resolve path -> area label using the canonical areaof($m) in conveyor/lib/areas.sh."""
     if not paths or not isinstance(m, dict):
         return {}
-    env = {**os.environ, "PATH": f.binpath} if getattr(f, "binpath", None) else None
-    script = (
-        'gh_run() { :; }; . "$1" && jq -cn --argjson m "$2" --argjson ps "$3" '
-        '"$AREAJQ"\'reduce $ps[] as $p ({}; .[$p] = ($p | areaof($m)))\''
-    )
     try:
-        r = subprocess.run(
-            ["bash", "-c", script, "_", AREASSH, enc(m), enc(paths)],
-            capture_output=True, stdin=subprocess.DEVNULL, timeout=10, env=env, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        print(f"release areas not resolved: {e}", file=sys.stderr)
-        return {}
-    if r.returncode != 0:
-        err = r.stderr.decode("utf-8", "replace").strip().split("\n", 1)[0]
-        print(f"release areas not resolved: {err or f'exit {r.returncode}'}", file=sys.stderr)
-        return {}
-    try:
-        got = loads(r.stdout.decode("utf-8", "replace"))
-    except ValueError as e:
+        got = areajq(".m as $m | reduce .paths[] as $p ({}; .[$p] = ($p | areaof($m)))",
+                     {"m": m, "paths": paths}, binpath=getattr(f, "binpath", None))
+    except JqError as e:
         print(f"release areas not resolved: {e}", file=sys.stderr)
         return {}
     return got if isinstance(got, dict) else {}
@@ -270,16 +339,28 @@ def _with_areas(f, r):
     return res
 
 
-def running(f, r, rd):
-    p = suiteprog(os.path.join(rd, "wt"))
-    lv = readjson(os.path.join(rd, "wt.live"))
+def running(f, r, rd, rec_name="run.json"):
+    wt = os.path.join(rd, "wt")
+    lg = logmoved(wt)
+    # Concurrent prep shares release/wt with the primary release: do not read logs that predate prep's own suite start.
+    stale_wt = False
+    if rec_name == "prep.json":
+        suite_started = fromdate_or(r.get("suiteStarted")) if isinstance(r.get("suiteStarted"), str) else None
+        stale_wt = suite_started is None or lg is None or lg < suite_started
+    if stale_wt:
+        p_files = {"done": 0, "of": None, "failed": []}
+        p = {"done": 0, "of": None, "failed": 0, "cases": [], "timedout": [], "files": p_files}
+        lv = None
+    else:
+        p = suiteprog(wt)
+        p_files = p["files"]
+        lv = readjson(os.path.join(rd, "wt.live"))
     at = lv.get("progress") if isinstance(lv, dict) and lv.get("progress") else ""
-    lg = logmoved(os.path.join(rd, "wt"))
-    again = readjson(os.path.join(rd, "run.json"))
+    again = readjson(os.path.join(rd, rec_name))
     h = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
     if r.get("counts") is not None and isinstance(r.get("rerun"), dict) and isinstance(again, dict) and again.get("rerun") == r["rerun"]:
         ts = [x for x in (r["rerun"].get("since"), at, todate(lg) if lg is not None else None) if isinstance(x, str) and x]
-        r = {**r, "rerun": {**r["rerun"], "done": p["done"], "failed": p["failed"], "files": p["files"], "at": max(ts) if ts else None}}
+        r = {**r, "rerun": {**r["rerun"], "done": p["done"], "failed": p["failed"], "files": p_files, "at": max(ts) if ts else None}}
     cn = r.get("counts")
     # A suite result release kept from the run it took over (suiteResult, relstart() in commands/release-prep.sh) keeps
     # that run's counts, the cases judged flaky left out: the worktree's logs still count those as failed. The totals and
@@ -290,23 +371,65 @@ def running(f, r, rd):
     if r.get("suiteResult") in ("passed", "failed"):
         rf, red = r.get("files"), r.get("red")
         failed = rf.get("failed") if isinstance(rf, dict) else red.get("files") if isinstance(red, dict) else None
-        kept = {"of": p["of"], "files": {**p["files"], "failed": failed if isinstance(failed, list) else []}}
+        kept = {"of": p["of"], "files": {**p_files, "failed": failed if isinstance(failed, list) else []}}
     r = {k: v for k, v in {**r, **(cn if isinstance(cn, dict) else kept)}.items() if k != "counts"}
     if r.get("main") is not None and h and r["main"] != h:
         r["moved"] = True
     return r
 
 
-def suites(f):
-    """suites(): the release's run and the full test's, each in the panel's shape."""
-    r = release(f)
+def _fresh_actions_prep_pass(prep, now):
+    """Whether a completed concurrent Actions prep passed within RECENT_WINDOW_SEC of now."""
+    machine = prep.get("machine")
+    if not isinstance(machine, dict) or machine.get("kind") != "actions":
+        return False
+    passed = prep.get("suiteResult") == "passed" or (
+        prep.get("suiteResult") is None and prep.get("state") == "passed"
+    )
+    if not passed:
+        return False
+    suite_ended = prep.get("suiteEnded")
+    if isinstance(suite_ended, str) and suite_ended:
+        end_s = suite_ended
+    elif not isinstance(prep.get("deploy"), dict) and prep.get("step") in (None, "release-prep"):
+        ended = prep.get("ended")
+        end_s = ended if isinstance(ended, str) and ended else None
+    else:
+        return False
+    end_ts = fromdate_or(end_s) if end_s else None
+    return end_ts is not None and now - end_ts < RECENT_WINDOW_SEC
+
+
+def _prep_active_beside(r, prep):
+    """Keep a concurrent prep entry while it runs, or while it ran beside the current release's deployment test."""
+    if not isinstance(prep, dict):
+        return False
+    if prep.get("ended") is None or prep.get("state") == "running" or prep.get("closing") is True or prep.get("coverage") == "running":
+        return True
+    if not isinstance(r, dict) or not isinstance(r.get("deploy"), dict):
+        return False
+    r_since = fromdate_or(r.get("since")) if isinstance(r.get("since"), str) else None
+    if r_since is not None:
+        p_since = fromdate_or(prep.get("since")) if isinstance(prep.get("since"), str) else None
+        if p_since is not None and p_since < r_since:
+            return False
+        p_ended = fromdate_or(prep.get("ended")) if isinstance(prep.get("ended"), str) else None
+        if p_ended is not None and p_ended < r_since:
+            return False
+    return True
+
+
+def suites(f, now=None):
+    """suites(): the release's run, any concurrent release-prep run beside it, and the full test's, each in the panel's shape."""
+    r = release(f, now=now)
+    prep = r.get("prep") if isinstance(r, dict) else _read_active_prep(f, None, now=now)
     p = f.path("FULLTEST")
     m = readtext(p + ".running")
     free = freelock(p + ".lock", shared=True)
     fr = readjson(p + ".running") if not free else None
     if not free and isinstance(fr, dict):
         pr = suiteprog(os.path.join(f.cards, "fulltest", "wt"))
-        fr = {"kind": "full test", "version": None, "step": fr.get("how"), "sha": fr.get("sha"), "since": fr.get("since"), "ended": None,
+        fr = {"kind": "full test", "version": None, "step": fr.get("how"), "id": fr.get("id"), "sha": fr.get("sha"), "since": fr.get("since"), "ended": None,
               "state": "running", "moved": False, "reasons": [], **(fr.get("counts") if fr.get("counts") is not None else pr)}
     else:
         dead = fulldead(f) if free and m and readtext(p + ".running") == m else None
@@ -316,10 +439,10 @@ def suites(f):
                 dead = loads(t) if t else None
             dead = dead if isinstance(dead, dict) and dead.get("kind") == "run" else None
         fr = None if dead is None else {
-            "kind": "full test", "version": None, "step": "push" if dead.get("push") else "run", "sha": dead.get("sha"), "since": dead.get("started"),
+            "kind": "full test", "version": None, "step": "push" if dead.get("push") else "run", "id": dead.get("id"), "sha": dead.get("sha"), "since": dead.get("started"),
             "ended": dead.get("time"), "state": dead.get("state"), "done": None, "failed": len(dead.get("cases") or []),
             "cases": [c.get("case") for c in dead.get("cases") or []], "moved": False, "reasons": [dead["reason"]] if dead.get("reason") else []}
-    return [{k: v for k, v in x.items() if k != "main"} for x in (r, fr) if isinstance(x, dict)]
+    return [{k: v for k, v in x.items() if k != "main"} for x in (r, prep, fr) if isinstance(x, dict)]
 
 
 def vkey(v):

@@ -13,7 +13,7 @@
   const PART_LABELS = { board: 'Board', tests: 'Tests' };
   const PULSE_PANELS = new Set(['board', 'machine', 'metrics', 'health', 'release', 'belt', 'tests', 'lanes', 'needs', 'landed']);
   const TAB_PANELS = {
-    board: new Set(['board', 'machine', 'belt', 'lanes', 'needs', 'landed']),
+    board: new Set(['board', 'machine', 'release', 'belt', 'lanes', 'needs', 'landed']),
     actions: new Set(['board', 'machine', 'release', 'belt', 'needs']),
     belt: new Set(['board', 'machine', 'belt']),
     needs: new Set(['board', 'machine', 'needs']),
@@ -51,17 +51,54 @@
   function forRepo(primary, repo) {
     return primary?.repo === repo ? primary : primary?.others?.[repo];
   }
-  function read(panels, project, failed) {
+  function hasJobs(gj) {
+    if (Array.isArray(gj)) return gj.length > 0;
+    if (!gj || typeof gj !== 'object') return false;
+    return Boolean(gj.jobs?.length || gj.probe || gj.cardChecks?.length
+      || Object.keys(gj).some(k => k !== 'draft' && k !== 'jobs' && k !== 'probe' && k !== 'cardChecks'));
+  }
+  function makeCardOf(primary, data) {
+    const beltAll = rows(data('belt')?.cards);
+    const machine = data('machine');
+    return (cardId, repo) => {
+      if (!cardId) return null;
+      const b = forRepo(primary, repo);
+      const p = rows(machine?.projects).find(x => x.repo === repo);
+      const beltCards = beltAll.filter(c => c.repo === repo && !c.landed);
+      const fallback = [...rows(b?.building), ...rows(b?.review).map(c => ({ ...c, step: 'review' })), ...rows(p?.belt)];
+      const c = beltCards.find(x => x.card === cardId || x.entry === cardId)
+        || fallback.find(x => x && (x.card === cardId || x.entry === cardId));
+      if (c) {
+        const at = c.step === 'github' ? 3 : window.DASH_APP.stepAt(c.step);
+        const chip = c.githubFix ? 'Fixing'
+          : c.step === 'github' ? 'Waiting on GitHub'
+            : window.DASH_WORKER?.step?.(c, names[at]) || c.step || 'Building';
+        return { title: c.title || '', chip, tone: c.githubFix ? 'warn' : 'info' };
+      }
+      const held = rows(b?.held).find(x => x && x.card === cardId);
+      if (held) return { title: held.title || '', chip: 'Held', tone: 'warn', unlisted: false };
+      const q = rows(b?.cards).find(x => x && x.card === cardId);
+      if (q) {
+        const unlisted = !q.held && !(window.DASH_FOLLOWUPS?.ready?.(q) ?? true);
+        return { title: q.title || '', chip: q.held ? 'Held' : 'Queued', tone: q.held ? 'warn' : 'info', unlisted };
+      }
+      const w = rows(b?.queue).find(x => x && x.card === cardId) || rows(b?.waits).find(x => x && x.card === cardId);
+      if (w) return { title: w.title || '', chip: 'Queued', tone: 'info', unlisted: false };
+      return null;
+    };
+  }
+  function read(panels, project, failed, nowMs = Date.now()) {
     const primary = panels.board?.data;
     const board = project ? forRepo(primary, project) : primary;
     if (!board || (project && board.repo !== project)) return null;
     const data = (name) => panels[name]?.data;
     const machine = data('machine');
     const faults = readFaults(failed, project);
+    const cardOf = makeCardOf(primary, data);
     const projects = rows(machine?.projects).filter(p => !project || p.repo === project);
     const boards = [primary, ...Object.values(primary?.others || {})].filter(b => b?.repo && (!project || b.repo === project));
-    const groups = boards.map(b => group(b, projects.find(p => p.repo === b.repo), data, faults));
-    for (const p of projects) if (!groups.some(g => g.repo === p.repo)) groups.push(group(p, p, data, faults));
+    const groups = boards.map(b => group(b, projects.find(p => p.repo === b.repo), data, faults, cardOf));
+    for (const p of projects) if (!groups.some(g => g.repo === p.repo)) groups.push(group(p, p, data, faults, cardOf));
     if (!groups.length) return null;
     const belt = groups.flatMap(g => g.belt);
     const needs = groups.flatMap(g => g.needs);
@@ -70,6 +107,48 @@
     const foremen = rows(machine?.foremen).filter(f => !project || rows(f.projects).includes(project))
       .map(f => ({ ...f, why: offline(f) }));
     const count = key => groups.every(g => Array.isArray(g[key])) ? groups.reduce((n, g) => n + g[key].length, 0) : undefined;
+    const releaseRec = rows(data('release')?.records).find(r => r.repo === board.repo);
+    const allReleases = rows(data('release')?.records);
+    const githubRuns = groups.map(g => {
+      const rel = allReleases.find(r => r.repo === g.repo);
+      const b = forRepo(primary, g.repo);
+      const githubJobs = hasJobs(b?.githubJobs) ? b.githubJobs
+        : hasJobs(rel?.githubJobs) ? rel.githubJobs
+          : (b?.githubJobs || rel?.githubJobs || []);
+      return {
+        repo: g.repo,
+        repoUrl: b?.repoUrl || g.dock?.repoUrl || '',
+        cards: g.belt.length ? g.belt : rows(data('belt')?.cards).filter(c => c.repo === g.repo),
+        suites: rows(rel?.suites),
+        fullTestRuns: rows(b?.fullTest?.runs),
+        remoteCi: g.dock?.remoteCi,
+        githubJobs,
+      };
+    });
+    const runsApi = globalThis.DASH_GITHUB_RUNS;
+    const githubActions = runsApi
+      ? runsApi.bandItems(runsApi.collect({ projects: githubRuns, cardOf }, nowMs), nowMs)
+      : [];
+    const suitesApi = globalThis.DASH_PULSE_SUITES;
+    const suites = suitesApi
+      ? suitesApi.collect(
+        groups.map(g => ({
+          repo: groups.length > 1 ? g.repo : '',
+          suites: rows(allReleases.find(r => r.repo === g.repo)?.suites),
+        })),
+        nowMs,
+        { excludeActions: true },
+      )
+      : [];
+    const awaitingDeploy = suitesApi
+      ? suitesApi.awaitingDeploy(
+        groups.map(g => ({ repo: g.repo, awaitingDeploy: g.awaitingDeploy })),
+        nowMs,
+      )
+      : [];
+    const awaitingDeployErrors = groups
+      .filter(g => g.awaitingDeploy === null)
+      .map(g => ({ repo: g.repo, why: g.awaitingDeployError || 'Open issues not read.' }));
     return {
       repo: board.repo, ...header(panels, board, groups),
       ...groups.find(g => g.repo === board.repo)?.dock, groups, belt, needs, landed, total, foremen, faults, limit: data('health')?.limit,
@@ -77,7 +156,7 @@
       weeklyMeters: window.BELT_RULES?.weeklyMeters?.(machine, primary, data('health'), data('belt')?.cards, project, window.DASH_APP?.use?.('seat-menus', {}) || {}) || null,
       counts: [belt.length, count('queue'), count('waits'), needs.length, total],
       pushCount: count('unpushed') ?? unknown,
-      machineState: machine?.state, board, release: rows(data('release')?.records).find(r => r.repo === board.repo)?.release,
+      machineState: machine?.state, board, release: releaseRec?.release, githubRuns, githubActions, suites, awaitingDeploy, awaitingDeployErrors,
     };
   }
 
@@ -157,18 +236,21 @@
   }
   function live(c, at, name) {
     if (c.waitsOn) return { live: window.DASH_WORKER.current(c), command: id(c.waitsOn) + ' lands first (same files)' };
-    const progress = at === 3 && !c.track?.steps?.[at]?.ready && testCounts(c);
     const live = window.DASH_WORKER.current(c);
-    const command = !live?.action && c.track?.steps?.[at]?.ready ? name : window.DASH_WORKER.description(c, live);
+    const progress = c.step !== 'github' && at === 3 && !c.track?.steps?.[at]?.ready && testCounts(c);
+    const command = c.step === 'github'
+      ? (globalThis.DASH_GITHUB_RUNS?.cardInline?.(c, live)?.before || 'Waiting on GitHub')
+      : !live?.action && c.track?.steps?.[at]?.ready ? name : window.DASH_WORKER.description(c, live);
     return { live, progress, command };
   }
   const lastSteps = new Map();
   const fullTrack = t => Array.isArray(t?.steps) && t.steps.length === 6 && t.steps.every(s => s?.state);
   function worker(c, repo, key) {
     const track = c.track;
+    const isGithub = c.step === 'github';
     const prev = key ? lastSteps.get(key) : null;
     if (key && fullTrack(track)) lastSteps.set(key, track.steps.map(s => ({ state: s.state })));
-    const at = track?.at ?? window.DASH_APP.stepAt(c.step);
+    const at = track?.at ?? (isGithub ? 3 : window.DASH_APP.stepAt(c.step));
     const bars = names.map((name, i) => {
       let state = track?.steps?.[i]?.state || window.DASH_APP.stepState(i, at, c, 'now', prev);
       if (state === 'now' && c.waitsOn) state = 'wait';
@@ -176,15 +258,18 @@
       return { name, state };
     });
     const step = track?.steps?.[at];
-    const activityStep = window.DASH_WORKER.step(c, names[at]);
-    const name = c.step === 'lint' || c.step === 'fit' ? activityStep : step?.ready ? `${names[at]}: getting ready` : names[at];
-    const preparingTest = at === 3 && step?.ready;
-    const since = preparingTest ? null : track?.since || c.stepAt;
+    const activityStep = isGithub ? 'GitHub' : window.DASH_WORKER.step(c, names[at]);
+    const name = isGithub ? 'GitHub' : (c.step === 'lint' || c.step === 'fit' ? activityStep : step?.ready ? `${names[at]}: getting ready` : names[at]);
+    const preparingTest = !isGithub && at === 3 && step?.ready;
+    const liveState = live(c, at, name);
+    const githubInline = globalThis.DASH_GITHUB_RUNS?.cardInline?.(c, liveState.live) || null;
+    const githubLive = isGithub && liveState.live?.github && typeof liveState.live.github === 'object' ? liveState.live.github : null;
+    const since = preparingTest ? null : (githubLive?.startedAt || track?.since || c.stepAt);
     const elapsed = seconds(since);
     const start = c.start || c.pickedAt;
     const stepPrefix = join(name || c.step, name && 'step ' + (at + 1) + ' of 6', c.review && 'r' + c.review);
     return { ...c, repo, bars, since, start, elapsed, activityStep, age: formatAge(c.pickedAt || start, { offset: c.priorSec || 0 }),
-      key: repo + '/' + keyOf(c), warning: elapsed >= STEP_WARN_SEC, ...live(c, at, name), stepPrefix,
+      key: repo + '/' + keyOf(c), warning: elapsed >= STEP_WARN_SEC, ...liveState, githubInline, githubLive, stepPrefix,
       stepText: preparingTest ? stepPrefix : join(stepPrefix, duration(elapsed)) };
   }
 
@@ -470,7 +555,7 @@
     for (const key of lastSteps.keys()) if (key.startsWith(repo + ':') && !liveKeys.has(key)) lastSteps.delete(key);
     return out;
   }
-  function group(b, p, data, faults = []) {
+  function group(b, p, data, faults = [], cardOf = () => null) {
     const repo = b.repo, here = c => c.repo === repo;
     const belt = workers(b, p, data);
     const projectTests = forRepo(data('tests'), repo);
@@ -480,14 +565,26 @@
     const paused = p?.mode === 'pause' || b.control?.mode === 'pause' || p?.state === 'paused';
     const mode = b.control?.mode ?? p?.mode;
     const day = today(b, p, data('landed'));
+    const rel = rows(data('release')?.records).find(here);
     const health = rows(data('health')?.records).find(here);
     const unpushed = b.unpushed ?? health?.unpushed;
     const push = pushInfo(b, health?.pushError, day.landed, unpushed, time => time + ' UTC');
-    return { repo, belt, paused, mode, dock: dock(b), requeue: belt.filter(c => !c.stays).length,
+    const rawCi = Object.hasOwn(b, 'remoteCi') && b.remoteCi !== undefined ? b.remoteCi
+      : (rel && Object.hasOwn(rel, 'remoteCi') && rel.remoteCi !== undefined ? rel.remoteCi : health?.remoteCi);
+    const repoUrl = b.repoUrl || rel?.url || '';
+    const remoteCi = globalThis.DASH_GITHUB_RUNS?.pushInline?.(rawCi, (cardId) => cardOf(cardId, repo), repoUrl) || null;
+    return { repo, belt, paused, mode, dock: dock({ ...b, remoteCi: rawCi, repoUrl }), requeue: belt.filter(c => !c.stays).length,
       debug: projectTests?.testSummary?.debug ?? rows(projectTests?.testActions?.actions).filter(a => a.action === 'debug' && a.round),
       ...stoppedCards(b, p, data('needs')), ...day,
       slots: (p?.used ?? belt.length) + '/' + (p?.cap ?? b.cap ?? '—'),
-      ...pick(b, p, belt), unpushed, push, map: mapText(map), testsFault, lanes: laneRows(lanes) };
+      ...pick(b, p, belt),
+      awaitingDeploy: b.awaitingDeploy === null ? null : rows(b.awaitingDeploy),
+      awaitingDeployError: b.awaitingDeploy === null
+        ? (typeof b.issuesError === 'string' && b.issuesError
+          ? window.DASH_TRACKER.engineSaid(b.issuesError, repo, b.issuesError, rows(data('health')?.records))
+          : 'Open issues not read.')
+        : '',
+      unpushed, push, remoteCi, repoUrl, map: mapText(map), testsFault, lanes: laneRows(lanes) };
   }
   function header(panels, board, groups) {
     const machine = panels.machine?.data;

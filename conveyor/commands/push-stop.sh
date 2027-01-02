@@ -106,11 +106,11 @@ stopjob() { # <pid> <its start> CONVEYOR_PUSH_JOB=<its job> [<trace2 event file>
 }
 
 pushstop() { # <why, or ""> <the job of the one push to stop, or ""> <1 with --in-hook, or "">
-  local late=2 trace='' gate pack='' r pid start job sha card issue by stage closing since plog=null arun='' arun_id='' aslug='' abran='' rc=0 left wt who why='' fm='' act id=''
+  local late=2 trace='' gate pack='' r pid start job sha card issue by stage closing since plog=null arun='' arun_id='' aslug='' abran='' aremote='' rc=0 left wt who why='' fm='' act id=''
   { exec {gate}>>"$PUSHED.gate"; } 2>/dev/null && flock "$gate" || { echo "conveyor: push-stop: the lock $PUSHED.gate could not be taken; nothing stopped" >&2; return 1; }
   [ -e "$PUSHING" ] || { echo "conveyor: push-stop: no push runs; nothing stopped" >&2; return 2; }
-  r=$(jq -ce 'select(.pid | type == "number") | .log //= "" | .closing //= false | .actionsRun //= "" | .actionsRunId //= "" | .actionsSlug //= "" | .actionsBranch //= ""' "$PUSHING" 2>/dev/null) \
-    && jqget "$r" pid pid procStarted start job job sha sha card card issue issue by by stage stage closing closing started since log plog actionsRun arun actionsRunId arun_id actionsSlug aslug actionsBranch abran \
+  r=$(jq -ce 'select(.pid | type == "number") | .log //= "" | .closing //= false | .actionsRun //= "" | .actionsRunId //= "" | .actionsSlug //= "" | .actionsBranch //= "" | .actionsRemote //= ""' "$PUSHING" 2>/dev/null) \
+    && jqget "$r" pid pid procStarted start job job sha sha card card issue issue by by stage stage closing closing started since log plog actionsRun arun actionsRunId arun_id actionsSlug aslug actionsBranch abran actionsRemote aremote \
     || { echo "conveyor: push-stop: the push record $PUSHING could not be read; nothing stopped" >&2; return 1; }
   [ "$start" != null ] && [ -n "$start" ] && [ "$job" != null ] \
     || { echo "conveyor: push-stop: the push record does not say when process $pid started, so it cannot be checked; nothing stopped" >&2; return 2; }
@@ -152,7 +152,12 @@ pushstop() { # <why, or ""> <the job of the one push to stop, or ""> <1 with --i
     fi
   fi
   if [ -n "$abran" ]; then
-    pushactions_delete_branch "$MAIN" || rc=1
+    if [ -n "$aremote" ]; then
+      pushactions_delete_branch "$MAIN" "$aremote" || rc=1
+    else
+      echo "conveyor: push-stop: the push record $PUSHING does not name the repository that holds $abran, so it was not deleted" >&2
+      rc=1
+    fi
   fi
   for wt in "$CARDS/push" "$CARDS/pushtest" "$CARDS/pushtest.at" "$CARDS/pushhook" "$CARDS/pushquick"; do
     git worktree remove --force --force "$wt" 2>/dev/null # twice: git keeps a worktree locked while it makes it

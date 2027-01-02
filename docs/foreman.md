@@ -349,6 +349,23 @@ Conveyor commit are of different versions still gets its rules: when the plugin 
 output holds `rules.md` after the rest, cut the same way. When the Conveyor commit is older than the second hook, its
 start holds `rules.md` before the rest when the whole fits, and otherwise has one line in its place that tells the
 Foreman to read that file now.
+When a running Foreman's session already holds the mark, a resume gives the rules without waiting for the rest of
+`start` to finish; if the session takes the mark during a slow `start`, the rules hook stops waiting as soon as the
+mark is written (and waits long enough to cover `start`'s `claim.lock` wait). When the project moves to a Conveyor
+commit whose `owner-rules.md` text differs from the text the session last got, the new owner rules are sent once at
+the next prompt (`foreman.sh words`) or automatic wake (`waiter.sh` for Claude, Codex and OpenCode, and reactive
+`PreInvocation` for Antigravity), with a first line saying they replace the earlier ones. The check and write run under
+`claim.lock` and store the digest in `owner-rules-digest` beside the session mark, so concurrent prompts or wakes send
+the change once. With no change, nothing extra is printed. A session with no digest entry for its ID (for example,
+started before digest tracking) receives the current rules once and saves the digest; an embedded start that could not
+fit `owner-rules.md` keeps a matching digest for the same session and otherwise writes `pending` so the next prompt or
+wake delivers it. A Claude wake saves the new digest once the next Stop or prompt confirms the wake was not refused; a failed commit
+keeps its pending record for retry. The wake check waits on `claim.lock` in a stoppable child so stopping the Foreman
+is not delayed, and a lock or read failure prints a warning instead of dropping the update. A running waiter reloads
+to the new commit before sending a wake; an older waiter started before that reload check can still send one wake
+without the new rules until the next prompt or the next Stop starts the new waiter. If `owner-rules.md` is missing,
+unreadable, or empty, Conveyor prints a warning and logs the error without saving a digest. A terminal Foreman reads
+the current rules on every turn.
 
 The third output, also a SessionStart hook of its own (`foreman.sh state`), holds `state.md`, and only in the
 Foreman's session: any other session gets no saved state. It comes after the start has moved the `- DONE` items out,
@@ -1094,8 +1111,8 @@ A card that moves from one step to the next, as from build to review, gives no w
 
 When you approve a plan, the Foreman files all of its issues with one command:
 `foreman.sh ask <project> planissues <plan-file> <title 1> <body 1> <title 2> <body 2>...` (`conveyor.sh
-planissues`). It files at most 40 issues, held, in the order given. The plan file is read on the machine of the
-project's record, and it can be at most 1 MiB.
+planissues`). It files at most 40 issues, held, in the order given. The plan file is on the Foreman's machine, and
+the command sends it to the project's machine. It can be at most 1 MiB.
 
 Before it files an issue, the command finds each item of the plan in the bodies. An item is a line outside a fenced
 code block that starts with `- `, `* ` or `<n>. `, after any indent. A table row and a heading are not items. The
@@ -1146,8 +1163,9 @@ the command before it files an issue. Each body gets the checks of `foreman.sh a
 ends with the line `Plan: <plan file name> <first 12 hex of the plan's sha256>`. When the command fails after it filed
 some issues, it names them. The filing hook refuses a `gh issue create` of a body with a `Plan:` line, and the
 refusal names `ask <project> planissues`. Once all the issues are filed, the command also shows the line
-`Plan filed: <the plan's full path> <the same 12 hex>`. The path is where the command read the plan: a relative plan
-path is read in the project's main checkout. A plan whose full path holds a control character, such as a line break,
+`Plan filed: <the plan's full path> <the same 12 hex>`. The path is where the command read the plan: with no ssh
+target, a relative plan path is read in the project's main checkout; over ssh, `foreman.sh ask` reads it in the
+Foreman's current directory and copies it to a temporary folder on the project's machine. A plan whose full path holds a control character, such as a line break,
 stops the command before it files an issue.
 
 Conveyor saves a copy of the plan when it files the issues. When a card starts, Conveyor checks the copy against

@@ -40,8 +40,12 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   to the retried file before waking the loop so the loop picks a new card. Open, blocked, landed and already-fixed cards
   stay as they are.
   When a Foreman or a lane releases issues, Conveyor checks the paths in each title and body against files on
-  main. It skips `.md` pages. It compares those paths with the files that running cards name or change, the files
-  in open issues that are neither held nor landed, and those in the same release command. It lists each overlap
+  main. It skips `.md` pages. If an issue has a `## Files` section with one `- path` on each line (ending at the
+  next `## ` heading and ignoring code blocks), Conveyor uses only that list for the issue. A path not on main
+  is a new file and causes no overlap or error. With no `## Files` section or an empty one, Conveyor reads the
+  whole title and body. It compares those paths with the files that running cards name or change, the files
+  in open issues that are neither held nor landed, and those in the same release command. A running card's changed
+  files still count in addition to its list. It lists each overlap
   and refuses the release until you explain it. If the cards change different parts of a file, write
   `Beside: #N <what each card changes>` on its own line in the issue you release and start both.
   Write `Depends on: #N` on its own line only if the card needs the result of #N or both cards rewrite
@@ -891,6 +895,16 @@ Tests:
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
 - `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **SSOT Drift** outside the queue lock.
+  Code audits run one judge session at a time. Each active judge session (wave, fallback, split rescue or Skeptic wave)
+  uses the pack's `tunables.testActionTimeout` limit, so completed waves and queue time do not count against later waves.
+  Windowed **Commit Patterns** scans do the same per review window. A timeout ends that active session and keeps
+  completed work in the checkpoint without an automatic retry; code audits record incomplete pairs in `unjudged`
+  (complete invalid replies as `invalid_output`, and unanswered or cut-off pairs as `timed_out`),
+  while a **Commit Patterns** scan keeps no `unjudged` list and returns no patterns until all windows finish.
+  On the Board, review details separate reviewed, invalid, interrupted and never submitted pairs; coverage stays
+  incomplete until every pair has a decision. Continue reuses only compatible checkpoints on the same commit and
+  inputs. When the commit changes, the Board hides incompatible retry controls and explains why a new audit is needed
+  while existing Dismissed, Filed and Landed findings stay excluded.
   The scanner excludes dismissed, filed and landed pairs. Set `SSOT_MAX_BATCHES` to change the number of waves
   the scanner writes at a time. Start the same audit again to continue unfinished work.
   Pass `--fallback` up to two times to retry unjudged candidates or switch waves after a rate, quota, login or CLI error.
@@ -902,9 +916,17 @@ Tests:
   For local OpenCode models with no reasoning variants, pass `default` as the effort; Conveyor omits `#default`.
   A `Verified` pair returns to `Open` if an audit finds it again on a descendant
   of the commit that passed verification.
+  Each candidate carries a `pairs` map with both exact endpoints (path, symbol and line range) for every `pairId`.
+  The judge returns one verdict (`FINDING` and `CARD`, or `SKIP`) per requested `pairId`, and `CANONICAL` and `COPY`
+  must match that pair's two mapped endpoints in either order.
   Accepted findings pass pinned-commit quote, non-overlap, production-file, `## Done
   when` and privacy checks, merge with sequential card numbers across waves, and stay under
   `testactions/ssot/findings.json`. Token literals in verified quotes are stored masked.
+  Missing, conflicting or mismatched decisions stay in `unjudged` with the reason, list both endpoints for retry, and
+  hold the watermark. Stored findings whose cited pair does not match their `pairId` (or repeats a held cited pair)
+  keep their history, show `Needs re-review`, and cannot be filed. Displaced legacy findings still advance when their
+  card lands, verify with `ssot-audit verify`, and restore with `ssot-audit restore <pairId> --legacy` or the Board's
+  Restore button. Checkpoints from before pair binding cannot be resumed; start a new audit.
   Truncated, stopped, failed, partial or refused runs hold the watermark and record `unjudged` candidates.
   A run with missing decisions ends `failed`. Unreviewed findings never go into card build prompts.
   `testaction ssot-audit stop <id>` stops an SSOT audit, and no other action. `testaction stop <id>` does not stop one.
@@ -1073,7 +1095,9 @@ Tests:
   filed, landed or verified finding (`conveyor/README.md`, Test actions).
 - `ssot-audit dismiss <pair id> --why <reason>` sets an SSOT finding to `Dismissed` by its stable pair id with a
   one-line reason. Dismissals survive line shifts.
-- `ssot-audit restore <pair id>` returns a `Dismissed` SSOT finding to `Open`.
+- `ssot-audit restore <pair id> [--legacy]` returns a `Dismissed` SSOT finding to `Open`. Without `--legacy`, it
+  targets active findings only and refuses when only a displaced legacy finding is `Dismissed`. Pass `--legacy` to
+  restore a displaced finding in `legacyFindings`.
 - `ssot-audit verify [<pair id>]` checks landed SSOT findings on the default branch and marks each one `Verified`,
   `Still present` or `Could not verify`. For `Verified`, the detector must check both original symbols in their files
   and find no match. If a symbol moves, the area disappears or a scan limit prevents the check, the finding shows
@@ -1311,7 +1335,9 @@ identify a batch or let a card take its findings back on a retry.
   area of the file that its finding names. An entry that names no file keeps no area. An entry with an area keeps it.
   Then it makes each label of the map that GitHub does not have. When it cannot make one, it stops and gives no issue
   a label. Each open issue with no area label gets the area of the file that its body names, else the map's area for
-  all other files. With no map in the pack, it changes nothing and exits 2.
+  all other files. Because the loop already gives each open issue with no area its area when it reads the open issues
+  (at most 20 on each read), you need `heals areas` only for the entries of the two lists, or to make all labels of
+  the map and label all open issues in one pass. With no map in the pack, it changes nothing and exits 2.
 - `heals check` checks each open entry of the self-heals list and of the docs list against main as it is now, and
   drops the entries that main fixed. One run reads the two lists, and writes each verdict to the entry's own list. It runs in the background and returns at once. The first reader reads the entries in a read-only copy
   of main, 10 entries to a call and 4 calls at once. It calls each entry open, fixed or unsure. The second reader then
@@ -2092,6 +2118,13 @@ Reading the belt:
   If Conveyor cannot read `host.json`, the status report says so. If an update setting is invalid, `status` and
   `snapshot` write the reason to standard error.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
+  The snapshot's `health.githubJobs` field reads local GitHub Actions state with zero GitHub API calls:
+  `*-job.json` records under `github-checks` in the state folder with matching `*-setup.json` data (local agent
+  drafting is left out, and unreadable files show `state: "unreadable"` without hiding healthy entries),
+  `suite-actions-probe.json` when present, and recent or unresolved `github` card check outcomes from card records.
+  When a `release-prep` run runs beside an active release deployment test, `suites` includes it after the primary
+  release entry. `watch` refreshes on changes to `*-job.json`, `*-setup.json`, `suite-actions-probe.json`, and
+  `release/prep.json`, ignoring logs and lock files.
   When a card lands a commit, Conveyor asks the model to compare it with the issue and write release notes.
   It skips review follow-ups. Each part of a split issue gets its own notes. Use `conveyor.sh control rules relnotes=off` to stop these calls.
   If the notes fail the style check, Conveyor asks for one rewrite. The commit stays on main if the notes fail.

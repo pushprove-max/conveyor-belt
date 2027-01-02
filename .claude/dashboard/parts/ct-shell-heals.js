@@ -31,28 +31,40 @@ window.CT_SHELL_HEALS = (obj) => {
     return l.patterns.filter((p) => obj(p) && typeof p.id === 'string' && !shut.has(p.id)).length;
   };
   const auditSummary = (x, key) => {
-    if (key === 'patterns') {
-      const rows = healsLists(x)?.filter((r) => obj(r.patternScan));
-      if (!rows?.length) return null;
-      return { live: rows.some((r) => liveOf(r.repo, key, r.patternScan.running)), open: rows.reduce((n, r) => n + patternOpen(r.patternScan), 0) };
-    }
-    const rows = healsLists(x)?.filter((r) => obj(r[key]));
+    const isPattern = key === 'patterns';
+    const rows = healsLists(x)?.filter((r) => obj(isPattern ? r.patternScan : r[key]));
     if (!rows?.length) return null;
-    return { live: rows.some((r) => liveOf(r.repo, key, r[key].run)), open: rows.reduce((n, r) => n + auditOpen(r[key]), 0) };
+    const sumApi = window.DASH_APP?.auditStart?.summaryOf;
+    let live = false, open = 0, updating = false;
+    for (const r of rows) {
+      const raw = isPattern ? r.patternScan : r[key];
+      const over = typeof sumApi === 'function' ? sumApi(r.repo, key, raw) : null;
+      const rowLive = over ? over.live : liveOf(r.repo, key, isPattern ? raw.running : raw.run);
+      if (rowLive) live = true;
+      if (over && over.open !== undefined) {
+        if (over.open === null) updating = true;
+        else open += over.open;
+      } else {
+        const src = over?.source || raw;
+        open += isPattern ? patternOpen(src) : auditOpen(src);
+      }
+    }
+    return { live, open: updating ? null : open };
   };
   const auditsTotal = (x) => {
     const ls = healsLists(x);
     if (!ls?.length) return null;
-    let seen = false, live = false, open = 0;
+    let seen = false, live = false, open = 0, updating = false;
     for (const key of auditKeys()) {
       const sum = auditSummary(x, key);
       if (!sum) continue;
       seen = true;
       if (sum.live) live = true;
-      open += sum.open;
+      else if (sum.open === null) updating = true;
+      else open += sum.open;
     }
     if (!seen) return null;
-    return live ? 'LIVE' : open;
+    return live ? 'LIVE' : (updating ? '…' : open);
   };
   const figures = {
     areas: (x) => {

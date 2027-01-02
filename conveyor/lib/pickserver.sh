@@ -8,10 +8,11 @@ pickcards() {
 }
 # Send large lists on stdin, never in argv.
 pickrequest() { # <open issues> <mode> <control> [issue view]
-  local c=$3 sh gd n lv='{}' reds='[]' pushed='' sha run=null saved=/dev/null defblk=0
+  local c=$3 sh gd n lv='{}' reds='[]' pushed='' sha run=null saved=/dev/null defblk=0 ap=null
   local cover='{}' redheld
   if [ -e "$OVLWAITS" ]; then cover=$(<"$OVLWAITS") || return 1; fi
   packget test.surveyHour sh || return 1
+  if declare -F areamap >/dev/null 2>&1; then ap=$(areamap) || return 1; fi
   local candidates=$1 entries=${pickentries:-[]}
   if [ -n "${issuesfirst:-}" ]; then
     # Running entries still reserve their files, even when only issues can start.
@@ -47,7 +48,7 @@ pickrequest() { # <open issues> <mode> <control> [issue view]
   fi
   jq -c --arg mode "$2" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
     --argjson cover "$cover" --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg fu "$FOLLOWUP" \
-    --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --argjson defblk "$defblk" --arg nobenefit "$NOBENEFIT" \
+    --argjson prio "$PRIOS" --arg area "$AREA" --argjson areaPaths "$ap" --arg cards "${CARDS:-}" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --argjson defblk "$defblk" --arg nobenefit "$NOBENEFIT" \
     --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson release "${RELONLY:-null}" \
     --arg main "$MAIN" --arg branch "$BRANCH" --argjson now "${CONVEYOR_NOW:-$EPOCHSECONDS}" --arg readAt "$(issuesreadat)" \
     --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" --argjson nowMax "$NOWMAX" --argjson limit "${lim:-null}" \

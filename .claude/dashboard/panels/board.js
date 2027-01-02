@@ -174,12 +174,13 @@
     const end = xs.findIndex((x) => !order.includes(x.issue) || waiting(x)), top = sorted('queue') ? 0 : end < 0 ? xs.length : end;
     const drawn = pinDrawn = new Map(xs.slice(0, top).map((x, i) => [x.issue, rows[i]]));
     const shown = (o, d = drawn) => o.filter((n, i) => (typeof n === 'string' ? pinLive(n) : d.has(n)) && o.indexOf(n) === i);
-    const now = () => issues((ctl() || {}).order), back = (was, moved) => (r) => pinsBack(was.map(String), moved, r);
+    const now = () => issues((ctl() || {}).order), back = (was, moved, left) => (r) => pinsBack(was.map(String), moved, r, left);
     const move = (id, by) => {
       const o = now().slice(), was = o.slice(), at = shown(o, pinDrawn), k = at.indexOf(id), i = o.indexOf(id), j = o.indexOf(at[k + by]);
       if (k < 0 || j < 0) return;
       [o[i], o[j]] = [o[j], o[i]];
-      send('order', ['--was', JSON.stringify(was.map(String))].concat(o.map(String)), null, null, back(was, [id, String(at[k + by])]));
+      const left = o.map(String);
+      send('order', ['--was', JSON.stringify(was.map(String))].concat(left), null, null, back(was, [id, String(at[k + by])], left));
     };
     const seq = shown(order), pins = new Map(ids.map((id) => {
       // board-acts, not board-moves: ct-board.css hides board-moves above phone width, and a pin has no drag in its place.
@@ -188,7 +189,10 @@
       const pmk = (text, act, label, fn) => { const b = button(text, 'btn-quiet', act, label, fn); b.dataset.focus = `pin:${S.d.repo}:${id}:${act}`; return b; };
       acts.append(...[k > 0 ? pmk('Move up', 'pin-up', `Move ${id} up in the pinned order`, () => move(id, -1)) : null,
         k < seq.length - 1 ? pmk('Move down', 'pin-down', `Move ${id} down in the pinned order`, () => move(id, 1)) : null,
-        pmk('Unpin', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => send('unpin', [id], null, null, back(now(), [id])))].filter(Boolean));
+        pmk('Unpin', 'unpin', `Unpin ${id}: pick takes it in its own order`, () => {
+          const was = now().map(String), left = was.filter((n) => n !== id);
+          send('unpin', ['--was', JSON.stringify(was), id], null, null, back(was, [id], left));
+        })].filter(Boolean));
       const head = h('div', 'row-main bcard-top bcard-top-wrap');
       head.append(...selBox(li, sel, id), h('code', null, id), h('p', 'board-title', `Pinned card with no ${window.DASH_TRACKER.issuePhrase(S.d?.repo)}`));
       li.append(head, acts);
@@ -260,7 +264,8 @@
   // A whole order is built from the pins shown and names them (--was): the host refuses it when it holds others, such
   // as a pin set elsewhere that this page has not shown yet. While a change from Rules to the same project is out, it waits, as that answer can move a pin (DASH_APP.control). An unpin waits too: an order out from the pins before it would pin again
   // what it unpins, if the host saved the unpin first. again: the Undo the line keeps when the host refuses this one
-  // (an Undo refused as the pins changed since, which can be clicked again once the newest pins are shown). from: the
+  // (an Undo refused as the pins changed since; a Queue Undo resends its expected --was and is refused again while the
+  // newer save stands). from: the
   // panel whose line says the answer, for a send that follows another one (sendAll); by default the panel acted in last.
   function send(action, args, done, repo, undo, again, from, opts) {
     // Every action names the project it is for: the one on screen when it was asked for, or the card's own (Needs
@@ -345,7 +350,7 @@
       out.splice(wasAt >= 0 && wasAt < k && i >= lo && i < hi ? i + 1 : lo, 0, n);
     }
     // Undo puts back the issue moved and each pin this dropped (a held issue is in no queue), and unpins those this
-    // pinned, in the newest pins (pinsBack).
+    // pinned, guarded by the pins this save left (out) as --was (pinsBack).
     const changed = out.filter((n) => n === moved || !was.includes(n)).concat(was.filter((n) => !out.includes(n)));
     const back = (r) => pinsBack(was, changed, r, out);
     if (onUndo) onUndo(back);

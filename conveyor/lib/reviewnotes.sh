@@ -21,7 +21,7 @@ reviewnotes() { # <review file>
           or ((($isgo and $nofind and (.t | emptygo)) or ($first != null and $i < $first))
               and (.t | test($nf) | not)
               and (.t | test("\\[P[0-3]\\]|\\[E[0-9]+\\]|[A-Za-z0-9_./-]+:[0-9]+|Proof:") | not)
-              and (.t | test("^[[:space:]]*LIMIT CONFLICT:") | not)))
+              and (.t | test("^[[:space:]]*(LIMIT CONFLICT|EARLIER):") | not)))
       then "NOTE: " + (.t | sub("^[[:space:]]+"; ""))
       else .t end' "$1" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }
 }

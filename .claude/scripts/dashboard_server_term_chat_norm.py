@@ -79,10 +79,10 @@ from dashboard_server_term_chat_step import _iso_sec, _iso_ts, step_kind_and_lab
 from dashboard_server_term_chat_tasks import (
     CHILD_DONE_SEP,
     _jsonl_chat_page,
-    background_counts,
     chat_envelope,
     read_jobs,
     read_tasks,
+    remote_background_reply,
 )
 from pylib.agymodel import EFFORT_SUFFIX
 
@@ -940,10 +940,7 @@ def _remote_main():
     if '_REMOTE_CHILD_DONE' in globals():
         opts['childDone'] = json.loads(globals()['_REMOTE_CHILD_DONE'])
     if opts.get('action') == 'background':
-        done_out = {}
-        counts = background_counts(sys.modules[__name__], opts['sessions'], opts['foremanRoots'],
-                                   child_done_in=opts.get('childDone'), done_out=done_out)
-        print(json.dumps({'counts': counts, 'childDone': done_out}))
+        print(json.dumps(remote_background_reply(sys.modules[__name__], opts)))
         return 0
     if meta is None:
         if opts.get('action') == 'media':

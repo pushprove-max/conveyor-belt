@@ -186,6 +186,13 @@ def pair_id(project, kind, key, loc_a, loc_b):
     return f'{kind}:{stable_digest([project, kind, key, members])}'
 
 
+def _pair_ep(path, symbol, line, end_line=None, role=None):
+    ep = {'path': path, 'symbol': symbol, 'line': line, 'endLine': line if end_line is None else end_line}
+    if role is not None:
+        ep['role'] = role
+    return ep
+
+
 def group_id(project, kind, key, members):
     ordered = sorted({tuple(m) for m in members})
     return f'{kind}:{stable_digest([project, kind, key, [list(m) for m in ordered]])}'
@@ -495,12 +502,18 @@ def _build_dup_candidates(funcs, groups, sims, project):
         ordered = _dedupe_func_members(members)
         key = _pick_group_key([norm_key(m.name) for m in ordered])
         ident_members = [(m.path, norm_key(m.name)) for m in ordered]
-        pids = sorted({
-            pair_id(project, 'duplicate-helper', min(norm_key(a.name), norm_key(b.name)),
-                    (a.path, norm_key(a.name)), (b.path, norm_key(b.name)))
-            for i, a in enumerate(ordered[:MAX_LOCS]) for b in ordered[i + 1:MAX_LOCS]
-            if a.path != b.path
-        })
+        top = ordered[:MAX_LOCS]
+        locs = [{'path': m.path, 'symbol': m.name, 'line': m.line, 'endLine': m.end_line,
+                 'production': m.production} for m in top]
+        pair_map = {}
+        for i, a in enumerate(top):
+            for b in top[i + 1:]:
+                if a.path != b.path:
+                    pid = pair_id(project, 'duplicate-helper', min(norm_key(a.name), norm_key(b.name)),
+                                  (a.path, norm_key(a.name)), (b.path, norm_key(b.name)))
+                    pair_map.setdefault(pid, [_pair_ep(a.path, a.name, a.line, a.end_line),
+                                              _pair_ep(b.path, b.name, b.line, b.end_line)])
+        pids = sorted(pair_map)
         all_prod = len(prod_paths) == len(paths)
         max_lines = max(m.code_lines for m in ordered)
         score = (40 if diverged else 0) + (30 if all_prod else 15) + 15
@@ -509,6 +522,7 @@ def _build_dup_candidates(funcs, groups, sims, project):
         candidates.append({
             'id': group_id(project, 'duplicate-helper', key, ident_members),
             'pairIds': pids,
+            'pairs': {pid: pair_map[pid] for pid in pids},
             'kind': 'duplicate-helper',
             'key': key,
             'diverged': diverged,
@@ -516,11 +530,7 @@ def _build_dup_candidates(funcs, groups, sims, project):
             'score': score,
             'similarity': round(avg_sim, 3),
             'summary': f'{len(paths)} files define structurally similar helper functions ({state})',
-            'locations': [
-                {'path': m.path, 'symbol': m.name, 'line': m.line, 'endLine': m.end_line,
-                 'production': m.production}
-                for m in ordered[:MAX_LOCS]
-            ],
+            'locations': locs,
         })
     return candidates
 
@@ -715,10 +725,15 @@ def _build_fact_candidates(grouped, project):
         if not diverged and ordered[0].trivial:
             continue
         ident_members = [(it.path, it.key) for it in ordered]
-        pids = sorted({
-            pair_id(project, 'diverged-contract', key, (a.path, a.key), (b.path, b.key))
-            for i, a in enumerate(ordered[:MAX_LOCS]) for b in ordered[i + 1:MAX_LOCS]
-        })
+        top = ordered[:MAX_LOCS]
+        locs = [{'path': it.path, 'symbol': it.raw_name, 'line': it.line, 'value': it.preview,
+                 'production': True} for it in top]
+        pair_map = {}
+        for i, a in enumerate(top):
+            for b in top[i + 1:]:
+                pid = pair_id(project, 'diverged-contract', key, (a.path, a.key), (b.path, b.key))
+                pair_map.setdefault(pid, [_pair_ep(a.path, a.raw_name, a.line), _pair_ep(b.path, b.raw_name, b.line)])
+        pids = sorted(pair_map)
         score = (40 if diverged else 0) + 30 + (20 if diverged else 10)
         score += (10 if subtype == 'enum' else 0) + min(10, 3 * (len(ordered) - 2))
         state = 'diverged' if diverged else 'duplicated'
@@ -727,6 +742,7 @@ def _build_fact_candidates(grouped, project):
             # An enum's declaration line and abbreviated preview can both hide a changed member.
             'evidenceFingerprint': evidence_digest([(it.path, it.raw_name, it.value_json) for it in ordered]),
             'pairIds': pids,
+            'pairs': {pid: pair_map[pid] for pid in pids},
             'kind': 'diverged-contract',
             'key': key,
             'subtype': subtype,
@@ -735,11 +751,7 @@ def _build_fact_candidates(grouped, project):
             'score': score,
             'values': list(dict.fromkeys(it.preview for it in ordered))[:4],
             'summary': f'{len(ordered)} files define {subtype} `{key}` ({state})',
-            'locations': [
-                {'path': it.path, 'symbol': it.raw_name, 'line': it.line, 'value': it.preview,
-                 'production': True}
-                for it in ordered[:MAX_LOCS]
-            ],
+            'locations': locs,
         })
     return candidates
 
@@ -950,15 +962,19 @@ def _build_wrapper_candidates(by_prim, call_idx, shell_idx, pf_by_path, ag_bin, 
                   for b in bypasses[:MAX_LOCS - len(w_locs)]]
         locs = w_locs + b_locs
         ident_members = [(loc['path'], norm_key(loc['symbol'])) for loc in locs]
-        pids = sorted({
-            pair_id(project, 'wrapper-bypass', prim,
-                    (w['path'], norm_key(w['symbol'])), (b['path'], norm_key(b['symbol'])))
-            for w in w_locs for b in b_locs
-        })
+        pair_map = {}
+        for w in w_locs:
+            for b in b_locs:
+                pid = pair_id(project, 'wrapper-bypass', prim,
+                              (w['path'], norm_key(w['symbol'])), (b['path'], norm_key(b['symbol'])))
+                pair_map.setdefault(pid, [_pair_ep(w['path'], w['symbol'], w['line'], role='wrapper'),
+                                          _pair_ep(b['path'], b['symbol'], b['line'], role='bypass')])
+        pids = sorted(pair_map)
         score = 40 + 30 + 25 + min(15, 3 * total_callers) + min(10, 2 * len(bypasses))
         candidates.append({
             'id': group_id(project, 'wrapper-bypass', prim, ident_members),
             'pairIds': pids,
+            'pairs': {pid: pair_map[pid] for pid in pids},
             'kind': 'wrapper-bypass',
             'key': prim,
             'diverged': True,

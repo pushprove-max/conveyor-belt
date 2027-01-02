@@ -883,14 +883,18 @@ fitcases() { # <worktree> <commit> <tree> <file> <diff> <scratch>
 # A file whose run ran none of them (nocases(), lib/testrun.sh, given the card's files as its own: each was skipped
 # or not found) is no proof (issue 3239: a regression in a Python class the host skips, beside cases that pass).
 mainholds() { # <card> <issue> <worktree> <issue json> <commit>
-  local c=$1 n=$2 wt=$3 d='' fs=() rs=() f k r why='' sha t p='' err a miss tr z cs
+  local c=$1 n=$2 wt=$3 d='' fs=() rs=() f k r why='' sha t p='' err a miss tr z cs own_out
   sha=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || sha=''
   # The patch put on <commit> in an index of its own, so a test file the card deletes is not one to run. Its test files
   # are its own ones, as cardlist.sh owntests() picks them (testonly(), nothelpers()): a shared helper or stub runs no
   # case. Main's copy of each must hold every line the patch adds to it, so a case of the card that main's copy lacks
   # is not taken as run.
   if d=$(mktemp -d) && { GIT_INDEX_FILE=$d/index git -C "$wt" read-tree "$5" && GIT_INDEX_FILE=$d/index git -C "$wt" apply --cached "$wt.patch"; } 2>/dev/null; then
-    mapfile -t fs < <(owntests "$wt" "$5" "$d/index")
+    if ! own_out=$(owntests "$wt" "$5" "$d/index" 2>"$d/own.err"); then
+      why+=" the card's test files could not be read: $(<"$d/own.err");"
+    else
+      [ -z "$own_out" ] || mapfile -t fs <<<"$own_out"
+    fi
     tr=$(GIT_INDEX_FILE=$d/index git -C "$wt" write-tree 2>/dev/null) || tr=''
     for f in "${fs[@]}"; do
       if [ ! -f "$wt/$f" ]; then why+=" its test file $f is not on main;"

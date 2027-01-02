@@ -95,7 +95,7 @@ same '--from with no action is refused, and nothing is asked' \
 # reads, were kept too; the card the open one carried from a closed one (old1, pr 9) stays.
 printf '%s\n' '#!/usr/bin/env bash' \
   '[ "$1 $2" = "snapshot --live" ] || exit 1' \
-  "jq -cn '{metrics: {steps: [{issue: 7}], cards: [1]}, health: {landingPr: {number: 12, merged: null, carried: [\"old1\"]}}, fullTest: {command: true, running: null, runs: [{failed: [1]}], other: 1}, pushedCards: ([range(130) | {card: \"c\(.)\", issue: ., pr: 12, landed: {line: (\"x\" * 35000)}}] + [range(99) | {card: \"u\(.)\", pr: 11}] + [{card: \"old1\", pr: 9}])}'" \
+  "jq -cn '{metrics: {steps: [{issue: 7}], cards: [1]}, health: {landingPr: {number: 12, merged: null, carried: [\"old1\"]}}, fullTest: {command: true, running: null, runs: [{failed: [1]}, {kind: \"full\", started: \"2026-01-01T00:00:00Z\", sha: \"bbb\", time: \"2026-01-01T00:05:00Z\", red: [\"x\"]}, {kind: \"release\", started: \"2026-01-01T00:00:00Z\", sha: \"\", time: \"2026-01-01T00:05:00Z\"}, {kind: \"release\", started: \"2026-01-01T00:00:00Z\", sha: \"aaa\", time: \"2026-01-01T00:05:00Z\", state: \"passed\", failed: 1, red: [\"y\"]}], other: 1}, pushedCards: ([range(130) | {card: \"c\(.)\", issue: ., pr: 12, landed: {line: (\"x\" * 35000)}}] + [range(99) | {card: \"u\(.)\", pr: 11}] + [{card: \"old1\", pr: 9}])}'" \
   > "$M/clone/conveyor/conveyor.sh"
 fetched() { # <checkout>: the whole fetch there, with no live feed
   (cd "$1" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH bash "$FETCH" 2>/dev/null)
@@ -119,8 +119,9 @@ same 'a fetch with no live feed: pushedCards keeps the open pull request rows, c
   "$(jq -r '[(.pushedCards | length), .pushedCards[0].card, .pushedCards[0].pr, .pushedCards[0].landed, .pushedCards[0].issue, .pushedCards[-1].card] | map(tostring) | join(" ")' <<<"$snap" 2>&1) $([ "${#snap}" -lt 65536 ] && echo small || echo "big: ${#snap} bytes")" pushed-cards-cut
 # Bug it catches: fullTest was cut to command and running, so Pulse took every engine for one that writes no
 # suiteStarted (hooks/sources.ts suiteStarts), and Actions showed a release stopped before its tests started in place
-# of the older full test result.
-same 'a fetch with no live feed keeps the runs marker without the failed files' '{"command":true,"running":null,"runs":[]}' "$(jq -c '.fullTest' <<<"$snap" 2>&1)" full-test-runs-cut
+# of the older full test result. Bug it also catches (E22): emptying fullTest.runs dropped release suite end times, so
+# an older SSH host's passing suite stayed visible past 600s during release.after and restarted its 10m window on end.
+same 'a fetch with no live feed keeps release run end times without failed files' '{"command":true,"running":null,"runs":[{"kind":"release","started":"2026-01-01T00:00:00Z","sha":"aaa","time":"2026-01-01T00:05:00Z"}]}' "$(jq -c '.fullTest' <<<"$snap" 2>&1)" full-test-runs-cut
 # Map mode (hooks/units.tsx mapOfOwn) in a checkout named as the record bakery, served over ssh by lab, with lab's feed
 # down. Bug it catches: the maprec and maphost lines came before the map read over ssh, so a read that gave no map
 # printed them alone, and Pulse dropped the older fetch's map. A read that gives the map still prints all three.
@@ -181,6 +182,63 @@ ostamp() { (cd "$T/far2" && HOME=$OH XDG_CONFIG_HOME=$OH/.config XDG_CACHE_HOME=
 ostamp; ostamp
 same 'with an engine that has no p_absent, the second stamp asks the engine for no state folder' \
   'state-dir' "$(cat "$O/log" 2>&1)" stamp-cache-old-engine
+# Bug it catches (#4893): stamp only checked cards.jsonl, control.json, snapgh/issues and *.live, so changes in
+# github-checks/*-job.json (including future drop-ins), *-setup.json, suite-actions-probe.json, or release/{run,prep}.json
+# went unseen until the 1-minute poll. It must also ignore *-job.log and invoke state-dir zero extra times.
+G=$T/ghjobs GH=$T/ghhome GC=$T/conveyor-cards-gh
+mkdir -p "$G/conveyor/state/github-checks" "$GC/release" "$GH"
+printf '%s\n' 'conveyor-cards-gh' > "$G/conveyor/state/cards-folder"
+jq -n --arg g "$G" '{records: [{repo: "ghjobs", main: $g}]}' > "$G/conveyor/host.json"
+gstamp() { (cd "$G" && HOME=$GH XDG_CONFIG_HOME=$GH/.config XDG_CACHE_HOME=$GH/.cache bash "$FETCH" stamp 2>&1); }
+st_base=$(gstamp)
+echo '{"state":"running"}' > "$G/conveyor/state/github-checks/setup-job.json"
+st_job=$(gstamp)
+same 'stamp changes when a *-job.json file appears' 'differs' "$([ "$st_job" != "$st_base" ] && echo differs || echo "same: $st_job")" stamp-gh-job-create
+echo '{"state":"pending"}' > "$G/conveyor/state/github-checks/setup-job.json"
+st_job2=$(gstamp)
+same 'stamp changes on same-size rewrite of *-job.json' 'differs' "$([ "$st_job2" != "$st_job" ] && echo differs || echo "same: $st_job2")" stamp-gh-job-rewrite
+echo 'noisy log line' > "$G/conveyor/state/github-checks/setup-job.log"
+same 'stamp ignores *-job.log writes' "$st_job2" "$(gstamp)" stamp-gh-job-log-ignored
+echo '{"id":"future"}' > "$G/conveyor/state/github-checks/future-job.json"
+st_future=$(gstamp)
+same 'stamp changes for a future drop-in *-job.json' 'differs' "$([ "$st_future" != "$st_job2" ] && echo differs || echo "same: $st_future")" stamp-gh-future-job
+echo '{"runId":"99"}' > "$G/conveyor/state/github-checks/setup-setup.json"
+st_setup=$(gstamp)
+same 'stamp changes when a *-setup.json file appears' 'differs' "$([ "$st_setup" != "$st_future" ] && echo differs || echo "same: $st_setup")" stamp-gh-setup
+echo '{"state":"pass"}' > "$G/conveyor/state/suite-actions-probe.json"
+st_probe=$(gstamp)
+same 'stamp changes when suite-actions-probe.json updates' 'differs' "$([ "$st_probe" != "$st_setup" ] && echo differs || echo "same: $st_probe")" stamp-gh-probe
+echo '{"version":"1.2.3"}' > "$GC/release/prep.json"
+st_prep=$(gstamp)
+same 'stamp changes when release/prep.json updates' 'differs' "$([ "$st_prep" != "$st_probe" ] && echo differs || echo "same: $st_prep")" stamp-gh-prep
+echo '{"version":"1.2.2"}' > "$GC/release/run.json"
+st_run=$(gstamp)
+same 'stamp changes when release/run.json updates' 'differs' "$([ "$st_run" != "$st_prep" ] && echo differs || echo "same: $st_run")" stamp-gh-run
+rm -f "$GC/release/prep.json"
+same 'stamp changes when release/prep.json is removed' 'differs' "$([ "$(gstamp)" != "$st_run" ] && echo differs || echo "same")" stamp-gh-prep-removed
+# Verify warm cache invokes state-dir zero times and still detects state-dir probe updates when cards folder is absent.
+O3=$T/eng3 OH3=$T/home3 R3=$T/rec3
+mkdir -p "$O3/conveyor/lib" "$OH3" "$T/far3/conveyor" "$R3/conveyor/state/github-checks"
+cp "$DIR/../conveyor/lib/portable.sh" "$O3/conveyor/lib/portable.sh"
+printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$O3/log'" '[ "$1" != state-dir ] || echo "$CONVEYOR_MAIN/conveyor/state"' > "$O3/conveyor/conveyor.sh"
+jq -n --arg o "$O3" --arg r "$R3" '{host: "lab", ssh: "lab", main: $o, records: [{repo: "rec3", main: $r}]}' > "$T/far3/conveyor/host.json"
+o3stamp() { (cd "$T/far3" && HOME=$OH3 XDG_CONFIG_HOME=$OH3/.config XDG_CACHE_HOME=$OH3/.cache PATH=$M/bin:$PATH bash "$FETCH" stamp 2>&1); }
+s3a=$(o3stamp)
+echo '{"state":"pass"}' > "$R3/conveyor/state/suite-actions-probe.json"
+s3b=$(o3stamp)
+same 'stamp with missing cards folder still detects probe change with zero extra state-dir calls' \
+  "$(printf 'differs\nstate-dir')" "$([ "$s3b" != "$s3a" ] && echo differs || echo same; cat "$O3/log" 2>&1)" stamp-gh-no-cards-no-extra-engine
+# Bug it catches (#4893 E1): rssh ran stamp directly in the remote login shell; on macOS zsh (default NOMATCH),
+# an unmatched *-setup.json glob aborted stf before reading suite-actions-probe.json or release/{run,prep}.json.
+mkdir -p "$T/zbin"
+printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" = -o ]; do shift 2; done' '[ "$1" != -O ] || exit 255' \
+  'bash -O failglob -c "$2"' > "$T/zbin/ssh" && chmod +x "$T/zbin/ssh"
+zstamp() { (cd "$T/far3" && HOME=$OH3 XDG_CONFIG_HOME=$OH3/.config XDG_CACHE_HOME=$OH3/.cache PATH=$T/zbin:$PATH bash "$FETCH" stamp 2>&1); }
+zs1=$(zstamp)
+echo '{"state":"fail"}' > "$R3/conveyor/state/suite-actions-probe.json"
+zs2=$(zstamp)
+same 'stamp over a NOMATCH remote shell still detects probe updates without *-setup.json' \
+  'differs' "$([ "$zs2" != "$zs1" ] && echo differs || echo "same: $zs2")" stamp-gh-ssh-nomatch
 # capabilities: read-only declaration of supported modes. Bug it catches: capabilities missing a token, needing a host
 # file, or accepting unexpected arguments instead of exiting 2.
 cap_out=$(cd / && HOME=/dev/null XDG_CONFIG_HOME=/dev/null CONVEYOR_FOREMAN_DIR=/dev/null bash "$FETCH" capabilities 2>&1); cap_rc=$?
@@ -189,4 +247,51 @@ same 'capabilities reports act, --from, file, and stamp with no host file' \
 cap_err=$(cd "$T" && bash "$FETCH" capabilities extra 2>&1); cap_rc=$?
 same 'capabilities refuses extra arguments' \
   "$(printf 'usage: units-fetch.sh capabilities\n2')" "$(printf '%s\n%s' "$cap_err" "$cap_rc")" capabilities-usage
+# Bug it catches (E4): direct SSH snapshot fetch omitted repoUrl, so remote CI records with sha and empty url
+# (and no landingPr) lost their commit checks link in Terminal Pulse.
+R4=$T/rec4 R4H=$T/home4 R4E=$T/eng4 R4W=$T/ws4
+mkdir -p "$R4/conveyor" "$R4H/.config/conveyor" "$R4E/conveyor" "$R4W"
+ln -s "$DIR/../conveyor/lib" "$R4E/conveyor/lib"
+ln -s "$DIR/../conveyor/schema" "$R4E/conveyor/schema"
+ln -s "$DIR/../conveyor/jq" "$R4E/conveyor/jq"
+ln -s "$DIR/../conveyor/pylib" "$R4E/conveyor/pylib"
+git -C "$R4" init -q && git -C "$R4" remote add origin git@github.com:example/remote-app.git
+cat > "$R4E/conveyor/conveyor.sh" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = snapshot ] || exit 0
+echo '{"health":{"remoteCi":{"mode":"on","state":"unavailable","sha":"a3f9c21000000000000000000000000000000001","names":["ci"],"reason":"gh timeout","url":"","checks":[],"unpushed":0}},"needsYou":{"waiting":[],"blocked":[]},"belt":[],"landed":[],"queue":{"next":[]},"cost":{"today":0}}'
+EOF
+chmod +x "$R4E/conveyor/conveyor.sh"
+R4G=$T/rec4g
+mkdir -p "$R4G/.conveyor"
+jq '.tracker = {type: "github", host: "git.corp.example"}' "$DIR/../.conveyor/project.json" > "$R4G/.conveyor/project.json"
+git -C "$R4G" init -q && git -C "$R4G" remote add origin git@git.corp.example:team/ghes-app.git
+jq -n --arg e "$R4E" --arg r "$R4" --arg g "$R4G" '{host: "lab", ssh: "lab", main: $e, records: [{repo: "r4", main: $r}, {repo: "r4g", main: $g}]}' > "$R4H/.config/conveyor/host.json"
+r4_out=$(cd "$R4W" && env -u GH_HOST HOME=$R4H XDG_CONFIG_HOME=$R4H/.config XDG_CACHE_HOME=$R4H/.cache PATH=$M/bin:$PATH bash "$FETCH" 2>&1)
+r4_url=$(awk -F'\t' '$1 == "r4" { print $2 }' <<<"$r4_out" | jq -r '.repoUrl // ""')
+r4g_url=$(awk -F'\t' '$1 == "r4g" { print $2 }' <<<"$r4_out" | jq -r '.repoUrl // ""')
+same 'direct SSH fetch sets repoUrl from origin for github.com and custom tracker.host' \
+  "$(printf 'https://github.com/example/remote-app\nhttps://git.corp.example/team/ghes-app')" \
+  "$(printf '%s\n%s' "$r4_url" "$r4g_url")" fetch-ssh-repourl
+# Bug it catches (#4895 F1): direct SSH fetch gated ghparse on ghpackhost (which ignores GH_HOST) and sourced
+# packread.sh unconditionally (blocking GH_HOST when no pack exists), losing commit links when only the build host
+# sets GH_HOST; non-GitHub tracker.type packs must still not leak GH_HOST.
+R4E_NOPACK=$T/rec4e R4E_PACK=$T/rec4ep R4E_GL=$T/rec4gl
+mkdir -p "$R4E_NOPACK" "$R4E_PACK/.conveyor" "$R4E_GL/.conveyor" "$T/ghbin"
+git -C "$R4E_NOPACK" init -q && git -C "$R4E_NOPACK" remote add origin git@git.corp.example:team/ghes-env.git
+jq 'del(.tracker)' "$DIR/../.conveyor/project.json" > "$R4E_PACK/.conveyor/project.json"
+git -C "$R4E_PACK" init -q && git -C "$R4E_PACK" remote add origin git@git.corp.example:team/ghes-pack.git
+jq '.tracker = {type: "gitlab", host: "gitlab.example.com", repo: "team/gitlab-app"}' "$DIR/../.conveyor/project.json" > "$R4E_GL/.conveyor/project.json"
+git -C "$R4E_GL" init -q && git -C "$R4E_GL" remote add origin git@git.corp.example:team/gitlab-app.git
+printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" = -o ]; do shift 2; done' '[ "$1" != -O ] || exit 255' \
+  'GH_HOST=git.corp.example sh -c "$2"' > "$T/ghbin/ssh" && chmod +x "$T/ghbin/ssh"
+jq -n --arg e "$R4E" --arg n "$R4E_NOPACK" --arg p "$R4E_PACK" --arg l "$R4E_GL" \
+  '{host: "lab", ssh: "lab", main: $e, records: [{repo: "r4e", main: $n}, {repo: "r4ep", main: $p}, {repo: "r4gl", main: $l}]}' > "$R4H/.config/conveyor/host.json"
+r4e_out=$(cd "$R4W" && env -u GH_HOST HOME=$R4H XDG_CONFIG_HOME=$R4H/.config XDG_CACHE_HOME=$R4H/.cache PATH=$T/ghbin:$M/bin:$PATH bash "$FETCH" 2>&1)
+r4e_url=$(awk -F'\t' '$1 == "r4e" { print $2 }' <<<"$r4e_out" | jq -r '.repoUrl // ""')
+r4ep_url=$(awk -F'\t' '$1 == "r4ep" { print $2 }' <<<"$r4e_out" | jq -r '.repoUrl // ""')
+r4gl_url=$(awk -F'\t' '$1 == "r4gl" { print $2 }' <<<"$r4e_out" | jq -r '.repoUrl // ""')
+same 'direct SSH fetch uses build host GH_HOST when tracker.host is unset and ignores it for non-GitHub packs' \
+  "$(printf 'https://git.corp.example/team/ghes-env\nhttps://git.corp.example/team/ghes-pack\n')" \
+  "$(printf '%s\n%s\n%s' "$r4e_url" "$r4ep_url" "$r4gl_url")" fetch-ssh-repourl-gh-host
 [ "$fails" = 0 ]

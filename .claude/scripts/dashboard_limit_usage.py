@@ -397,8 +397,8 @@ def usage(folder):
     return body, None
 
 
-def foreman_holder_map(host, checkout, *, grouped=True):
-    """Map each project/group Foreman state dir on this machine to its owning (first-named) repo."""
+def foreman_holders_and_roots(host, checkout, *, grouped=True):
+    """Return ({state: repo}, {state: local_main}) for each Foreman state dir on this machine."""
     engine = os.path.join(os.path.dirname(os.path.dirname(_HERE)), "conveyor")
     if engine not in sys.path:
         sys.path.insert(0, engine)
@@ -419,6 +419,7 @@ def foreman_holder_map(host, checkout, *, grouped=True):
     # A name in two groups, or twice in one, is not understood: no claim is made then, and each project's own folder is read.
     groups = groups if len({n for g in groups for n in g}) == sum(len(g) for g in groups) else []
     holders = {}
+    roots = {}
     remote = lc.is_remote_host(host)
     for m in [checkout, hmain] + [r["main"] for r in recs]:
         if not isinstance(m, str) or not m:
@@ -436,7 +437,14 @@ def foreman_holder_map(host, checkout, *, grouped=True):
             state = lc.state_dir_for_main(m, host)
             if state not in holders or (holders[state] is None and repo is not None):
                 holders[state] = repo
-    return holders
+            if state not in roots:
+                roots[state] = m
+    return holders, roots
+
+
+def foreman_holder_map(host, checkout, *, grouped=True):
+    """Map each project/group Foreman state dir on this machine to its owning (first-named) repo."""
+    return foreman_holders_and_roots(host, checkout, grouped=grouped)[0]
 
 
 def foreman_session_repos(host, checkout, *, history=False):
@@ -450,7 +458,7 @@ def foreman_session_repos(host, checkout, *, history=False):
                 with open(os.path.join(folder, name)) as f:
                     for line in f:
                         sid = (line.split() or [""])[0]
-                        if re.fullmatch(r"[A-Za-z0-9-]+", sid):
+                        if re.fullmatch(r"[A-Za-z0-9_-]+", sid):
                             marks.add(sid)
             except FileNotFoundError:
                 continue

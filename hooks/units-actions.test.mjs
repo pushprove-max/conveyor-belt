@@ -379,6 +379,12 @@ test('Terminal Pulse validates remoteCi strictly, shows failed run warning besid
   const greenRow = actionsOf(green, NOW).find(s => s.title.startsWith('PUSH AND TESTS')).rows.find(r => r.addr === 'merge')
   assert.equal(greenRow.tail, '')
 
+  // Bug it catches: direct pushes with no landing PR hid remote check warnings in Terminal Pulse.
+  const direct = snapOf({ health: { remoteCi: { mode: 'on', sha, names: ['ci-gate'], state: 'red', reason: 'failed', url: runUrl, unpushed: 0 } } })
+  const directRow = actionsOf(direct, NOW).find(s => s.title.startsWith('PUSH AND TESTS')).rows.find(r => r.addr === 'remote-ci')
+  assert.ok(directRow, 'direct push without landing PR must still surface remote-ci warning')
+  assert.match(directRow.tail, /ci-gate failed on a3f9c21\./)
+
   // Bug it catches: Terminal Pulse dropped omitted remoteCi instead of showing unknown for older remote SSH engines.
   const omitted = snapOf({ health: { ...base } })
   const omittedRow = actionsOf(omitted, NOW).find(s => s.title.startsWith('PUSH AND TESTS')).rows.find(r => r.addr === 'merge')
@@ -647,4 +653,81 @@ test('Pulse confirmation uses DASH_SHARED.ARM_MS for countdown text, expiry time
   const within = await pressNamed($, { id: 'push-now', label: 'Push now' }, b, { at: armed3.at + ARM_MS, armed: armed3 })
   assert.equal(within, 'Push now started.')
   assert.equal(acts.length, 1, 'second press at ARM_MS boundary sends once')
+}))
+
+// Bugs it catches:
+// - E8: sources.ts dropped live.github and githubFix on belt rows.
+// - E12: actions.ts filtered remote-ci warnings out of the GITHUB ACTIONS section.
+// - E13: remoteCiOf discarded checks, repair, cards, and landingParent.
+test('Terminal Pulse preserves live.github, githubFix, remoteCi details, and surfaces remote-ci in GITHUB ACTIONS', () => keep(async () => {
+  const { actionsOf, hasExpiredGithubRun } = await import('./actions.ts')
+  const sha = 'a3f9c21000000000000000000000000000000001'
+  const parentSha = 'b4e8d12000000000000000000000000000000002'
+  const runUrl = 'https://github.com/example/app/actions/runs/5551'
+  const fixUrl = 'https://github.com/example/app/actions/runs/5552'
+  const repair = { enabled: true, maxFixes: 2, checks: { 'ci-gate': { status: 'open', card: 'c-fix', landedInRow: 0, needsYou: false, url: runUrl, reason: '' } } }
+  const lp = { sha: parentSha, state: 'green', url: runUrl, identicalTree: true }
+  const snap = snapOf({
+    belt: [
+      {
+        card: 'c-gh', issue: 11, title: 'check card', step: 'github',
+        live: { step: 'github', action: 'waiting', github: { workflow: 'card-ci.yml', commit: sha, runId: '5551', url: runUrl, jobs: { done: 1, of: 2 } } },
+      },
+      {
+        card: 'c-fix', issue: 12, title: 'fix card', step: 'fix',
+        githubFix: { workflow: 'card-ci.yml', job: 'test', jobStep: 'run', fixRound: 1, fixRounds: 3, url: fixUrl },
+      },
+    ],
+    suites: [{
+      kind: 'release', version: '2.1.0', sha, since: new Date(NOW - 300000).toISOString(), ended: null, state: 'running',
+      files: { done: 3, of: 5, failed: [] }, rerun: { round: 2, done: 1, total: 2 }, coverage: 'running', prep: { active: true },
+      machine: { kind: 'actions', run: 5553, url: runUrl, machines: 4, done: 2, running: 2, failed: 0 },
+    }],
+    health: {
+      githubJobs: {
+        jobs: [],
+        probe: { kind: 'probe', state: 'failed', checkedAt: '2027-01-01T11:55:00Z', url: runUrl },
+        cardChecks: [],
+      },
+      remoteCi: {
+        mode: 'on', state: 'red', sha, names: ['ci-gate'], reason: 'failed', url: runUrl, unpushed: 0,
+        checks: [{ name: 'ci-gate', state: 'red' }], repair, cards: 2, landingParent: lp,
+      },
+    },
+  })
+  assert.equal(snap.belt[0].live?.github?.workflow, 'card-ci.yml')
+  assert.equal(snap.belt[1].githubFix?.workflow, 'card-ci.yml')
+  assert.deepEqual(snap.loops[0].remoteCi?.checks, [{ name: 'ci-gate', state: 'red' }])
+  assert.deepEqual(snap.loops[0].remoteCi?.repair, repair)
+  assert.equal(snap.loops[0].remoteCi?.cards, 2)
+  assert.deepEqual(snap.loops[0].remoteCi?.landingParent, lp)
+
+  const ghSection = actionsOf(snap, NOW).find(s => s.title === 'GITHUB ACTIONS')
+  assert.ok(ghSection, 'GITHUB ACTIONS section must appear')
+  const checkRow = ghSection.rows.find(r => r.addr === 'gh:bookstore:5551')
+  assert.ok(checkRow, 'active live.github card check must appear')
+  assert.match(checkRow.lead, /1 of 2 jobs done/, 'active card check row must show job counts')
+  assert.ok(ghSection.rows.some(r => r.addr === 'gh:bookstore:5552'), 'live githubFix card check must appear')
+  const suiteRow = ghSection.rows.find(r => r.addr === 'gh:bookstore:5553')
+  assert.ok(suiteRow, 'active GHA suite must appear')
+  assert.match(suiteRow.lead, /3 of 5 files.*rerun 2: 1 of 2.*coverage running.*prep concurrent/, 'suite row must include progress, rerun, coverage, and prep marker (E24)')
+  const probeRow = ghSection.rows.find(r => r.addr === 'gh:bookstore:job:probe:5551')
+  assert.ok(probeRow, 'probe row must appear')
+  assert.match(probeRow.lead, /Suite probe · failed \(as of 2027-01-01T11:55:00Z\)/, 'probe row must show its state (E26)')
+  assert.ok(ghSection.rows.some(r => r.addr.startsWith('gh:bookstore:remote-ci:')), 'remote-ci warning must appear in GITHUB ACTIONS')
+
+  // E23: empty belt with a passed suite triggers a clock advance at 600s and stays quiet before/after.
+  const emptyBeltPass = snapOf({
+    belt: [],
+    suites: [{
+      kind: 'release', step: 'release-prep', version: '2.2.0', sha,
+      since: new Date(NOW - 700000).toISOString(), ended: new Date(NOW - 599000).toISOString(),
+      suiteResult: 'passed', state: 'passed',
+      machine: { kind: 'actions', run: 5554, url: runUrl, machines: 2, done: 2, running: 0, failed: 0 },
+    }],
+  })
+  assert.equal(hasExpiredGithubRun(emptyBeltPass, NOW, NOW), false)
+  assert.equal(hasExpiredGithubRun(emptyBeltPass, NOW, NOW + 999), false)
+  assert.equal(hasExpiredGithubRun(emptyBeltPass, NOW, NOW + 1000), true)
+  assert.equal(hasExpiredGithubRun(emptyBeltPass, NOW + 1000, NOW + 2000), false)
 }))

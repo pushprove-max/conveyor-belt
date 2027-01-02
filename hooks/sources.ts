@@ -2,7 +2,7 @@
 // What /pulse shows, read from one fetch: the Conveyor snapshot (`conveyor.sh snapshot`) of every record the
 // host file (~/.config/conveyor/host.json) names, the Fast lane's worktree, the Research lane's last session activity and
 // the Board's usage limit. This module parses those texts and turns them into the lines each view draws; it reads nothing itself.
-import { C, clockOf, cols, fitWidth, fmtSec, fmtStep, gauge, modelName, plain, resetIn, since, spread, tokens, usd, workMark } from './elements'
+import { C, clockOf, cols, count, fitWidth, fmtSec, fmtStep, gauge, modelName, plain, resetIn, since, spread, tokens, usd, workMark } from './elements'
 import type { Line, Seg } from './elements'
 // The Board's one source of a card's pick place and of the open follow-ups (followups()): it sets DASH_FOLLOWUPS.
 import '../.claude/dashboard/parts/app-followups.js'
@@ -14,6 +14,128 @@ import '../.claude/dashboard/parts/push-anyway.js'
 // The Board's one read of a window's Cost by step, Time in each step and By model, which /pulse shares with the Board
 // and the Desktop view (rateWinOf): it sets DASH_METRICS_READ.
 import '../.claude/dashboard/parts/metrics-read.js'
+// The shared remote check warning and link rules (httpsUrl(), ciWarningText(), redNames(), repairRows()): sets DASH_REMOTE_CI.
+import '../.claude/dashboard/parts/remote-ci.js'
+// The shared GitHub Actions view model and formatting helpers: sets DASH_GITHUB_RUNS.
+import '../.claude/dashboard/parts/github-runs.js'
+// The shared whole-suite and awaiting-deploy formatting helpers: sets DASH_PULSE_SUITES.
+import '../.claude/dashboard/parts/pulse-suites.js'
+
+const pulseSuites = (globalThis as unknown as { DASH_PULSE_SUITES: {
+  SUITE_SHOWN_MS: number
+  one: (v: unknown) => string
+  num: (v: unknown) => number | null
+  time: (v: unknown) => number | null
+  list: (v: unknown) => unknown[]
+  normalize: (raw: unknown, repoOverride?: string) => {
+    repo: string; kind: string; version: string; step: string; sha: string
+    since: number | null; ended: number | null; state: string
+    done: number | null; of: number | null; failed: number | null
+    coverage: string; suiteResult: string; machineKind: string
+    machine: { kind: string; name: string; step: string; given: boolean } | null
+    rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null
+  }
+  isVisible: (x: unknown, nowMs: number) => boolean
+  describe: (x: unknown, nowMs: number) => {
+    what: string; phase: 'mapping' | 'rerun' | 'running' | 'ended'; good: boolean; mapping: string
+    stepLabel: string; elapsed: string; took: string; ago: string; keptCounts: boolean; givenBack: boolean
+    failedInline: boolean; counts: { text: string; tone: string }[]
+    rerun: { passText: string; label: string; progress: { text: string; tone: string }[] } | null
+  } | null
+  deployAge: (sinceMs: number | null, nowMs: number) => string
+} }).DASH_PULSE_SUITES
+
+const remoteCiApi = (globalThis as unknown as { DASH_REMOTE_CI: {
+  httpsUrl: (u: unknown) => string
+} }).DASH_REMOTE_CI
+
+export type GithubRunItem = {
+  kind: string; rawKind?: string; unknownKind?: boolean; state: string; label?: string; dedupKey?: string
+  repo: string; runId: string; card?: string | null; issue?: number | null; purpose?: string | null
+  version?: string | null; workflow?: string | null; sha?: string; url?: string
+  job?: string | null; step?: string | null; jobStep?: string | null; reason?: string; asOf?: string | null
+  startedAt?: string | null; endedAt?: string | null; unresolved?: boolean; prep?: unknown
+  machines?: { done: number | null; failed: number | null; running: number | null; configured: number | null } | null
+  files?: { done: number | null; of: number | null; failed: unknown } | null
+  rerun?: Record<string, unknown> | null; coverage?: string | null
+  jobs?: { done: number; of: number } | null; done?: number | null; of?: number | null; unit?: string | null
+  checks?: unknown[]; repair?: { name: string; card: string | null; title: string; chip: string; tone: string; text: string }[]
+  cards?: number | null; inBand?: boolean
+  inline?: { mode: string; state: string; sha: string; names: string[]; redNames: string[]; cards: number | null
+    repair: { name: string; card: string | null; title: string; chip: string; tone: string; text: string }[]
+    warning: { text: string; url: string; linkLabel: string; chip: string; tone: string } | null
+    warningText: string; url: string; inBand: boolean; before?: string } | null
+}
+type GhProgress = { bar: { done: number; of: number; label: string } | null; chips: { tone: string; label: string }[] }
+const ghRuns = (globalThis as unknown as { DASH_GITHUB_RUNS: {
+  ACTIVE_STATES: Set<string>
+  collect: (input: unknown, nowMs?: number) => GithubRunItem[]
+  bandItems: (items: GithubRunItem[], nowMs?: number) => GithubRunItem[]
+  expiresAtMs: (item: GithubRunItem) => number | null
+  cardInline: (card: unknown, live: unknown) => { before: string; since: string | null; after: string; url: string } | null
+  cardProgressOf: (card: unknown, live: unknown) => { done: number; of: number; count: string; longCount: string } | null
+  pushInline: (ci: Loop['remoteCi'], cardOf?: (id: string) => unknown, repoUrl?: string) => NonNullable<GithubRunItem['inline']> | null
+  pushDisplay: (ci: GithubRunItem['inline'], opts?: { markdown?: boolean }) => { chipTone: string; chipLabel: string; summary: string; useWarningDetail: boolean; linkUrl: string; linkLabel: string } | null
+  bandSummary: (items: GithubRunItem[]) => string
+  fixSummary: (f: unknown) => string
+  tagOf: (item: GithubRunItem) => { label: string; tone: string; accent: string }
+  titleOf: (item: GithubRunItem) => string
+  progressOf: (item: GithubRunItem) => GhProgress | null
+  detailOf: (item: GithubRunItem, opts?: { markdown?: boolean }) => string
+} }).DASH_GITHUB_RUNS
+
+export const pushInline = ghRuns.pushInline
+
+// Look up a belt card's status summary for DASH_REMOTE_CI.repairRows(), matching units-data.js makeCardOf().
+export const githubCardOf = (snap: Snap) => (cardId: string, repo = '') => {
+  if (!cardId) return null
+  const own = snap.own ?? ''
+  const c = (snap.belt ?? []).find(x => (!repo || (x.repo || own) === repo) && (x.card === cardId || x.entry === cardId))
+  if (!c) return null
+  const at = c.step === 'github' ? 3 : (STEP_AT[c.step] ?? -1)
+  const chip = c.githubFix ? 'Fixing'
+    : c.step === 'github' ? 'Waiting on GitHub'
+      : worker.step(c, STEP_NAMES[at]) || c.step || 'Building'
+  return { title: c.title || '', chip, tone: c.githubFix ? 'warn' : 'info' }
+}
+
+// Normalized GitHub Actions items currently visible in Terminal Pulse for snap at now.
+// Keeps real repo identity separate from boardFrom()'s empty-string own-project display convention.
+export const githubRunsOf = (snap: Snap, now: number): GithubRunItem[] => {
+  const own = snap.own ?? ''
+  const recOf = (repo: string) => repo || own
+  const cardOf = githubCardOf(snap)
+  const ghProjects = snap.loops.map(l => {
+    const repo = recOf(l.repo)
+    const raw = (snap.githubRuns ?? []).find(r => recOf(r.repo) === repo)
+    return {
+      repo,
+      repoUrl: l.repoUrl,
+      cards: (snap.belt ?? []).filter(c => recOf(c.repo) === repo),
+      suites: raw ? raw.suites : (snap.suites ?? []).filter(s => recOf(s.repo) === repo),
+      fullTestRuns: raw?.fullTestRuns ?? [],
+      githubJobs: raw ? raw.githubJobs : [],
+      remoteCi: l.remoteCi,
+    }
+  })
+  return ghRuns.bandItems(ghRuns.collect({ projects: ghProjects, cardOf }, now), now)
+}
+
+// Whether any visible GitHub Actions item draws a clock that advances with now (elapsed or `ago`), even on an empty belt.
+export const hasActiveGithubRun = (snap: Snap, now: number): boolean =>
+  githubRunsOf(snap, now).some(item => {
+    const startMs = item.startedAt ? Date.parse(item.startedAt) : NaN
+    const endMs = item.endedAt ? Date.parse(item.endedAt) : NaN
+    return (ghRuns.ACTIVE_STATES.has(item.state) && Number.isFinite(startMs) && !Number.isFinite(endMs))
+      || (!Number.isFinite(startMs) && Number.isFinite(endMs))
+  })
+
+// Whether any GitHub Actions item shown at shownAt crosses its expiry window by nowMs.
+export const hasExpiredGithubRun = (snap: Snap, shownAt: number, nowMs: number): boolean =>
+  nowMs > shownAt && githubRunsOf(snap, shownAt).some(item => {
+    const exp = ghRuns.expiresAtMs(item)
+    return typeof exp === 'number' && Number.isFinite(exp) && exp > shownAt && nowMs >= exp
+  })
 
 // Where the session sits, from `git rev-parse --git-dir --git-common-dir --show-toplevel`: the views are on by default
 // in main, where the Foreman runs, off in every other worktree (a card's, a lane's).
@@ -117,7 +239,7 @@ export type Track = { steps: Step[]; at: number | null; label: string; since: nu
 // that time the running session's route reports no usage until its step ends: "cost shown when the step ends".
 // tokens: the card's fresh tokens so far, both seats together (null when the snapshot does not give them).
 // live: the running step as it streams: what it is doing now, its turns so far and when it last printed.
-export type Live = { step: string; action: string; actionAt: number | null; turns: number | null; lastOutputAt: number | null }
+export type Live = { step: string; action: string; actionAt: number | null; turns: number | null; lastOutputAt: number | null; github?: Record<string, unknown> }
 const worker = (globalThis as unknown as { DASH_WORKER: {
   words(action: string): string
   description(card: Belt, live: Live | null): string
@@ -129,7 +251,7 @@ const worker = (globalThis as unknown as { DASH_WORKER: {
 // notPriced, how many are not (null and 0 from a snapshot that does not give them); estimate, true when a step is
 // priced as an estimate (its usage was read only in part, or not at all).
 export type Priced = { usd: number | null; usdKnown: number | null; notPriced: number; estimate: boolean }
-export type Belt = Card & Times & Priced & { step: string; review: number | null; of: number | null; stepAt: number | null; model: string | null; tokens: number | null; reading: boolean; atEnd: boolean; parent: number | null; umbrella: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; live: Live | null; waitsOn: Card | null }
+export type Belt = Card & Times & Priced & { entry?: string; step: string; review: number | null; of: number | null; stepAt: number | null; model: string | null; tokens: number | null; reading: boolean; atEnd: boolean; parent: number | null; umbrella: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; live: Live | null; waitsOn: Card | null; githubFix?: Record<string, unknown> }
 // room: why the machine holds it back ("waiting for a machine slot: ..."), "" when it does not. release: the version
 // of the release it waits for while the release limit keeps it off the belt, "" when it does not.
 export type Queued = Ref & { priority: string; followup: boolean; retried: boolean; parent: number | null; umbrella: number | null; room: string; release: string }
@@ -174,7 +296,7 @@ export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; 
 // landing pull request of Land as pr (landingPrOf()), absent with none; prWait: how many cards wait in it (its card
 // count, never fewer than the cards prCardsOf() finds). Those cards are off the belt: the BUILD MATRIX has no row for them.
 // followups: the follow-up cards among its cards on the belt (followupsOf()), for its ON THE BELT head (projectHead()).
-export type RemoteCi = { mode: 'on' | 'off' | 'unconfigured' | 'unknown'; sha?: string; names?: string[]; state?: string; reason?: string; url?: string; unpushed?: number | null }
+export type RemoteCi = { mode: 'on' | 'off' | 'unconfigured' | 'unknown'; sha?: string; names?: string[]; state?: string; reason?: string; url?: string; unpushed?: number | null; checks?: unknown[]; repair?: Record<string, unknown>; cards?: number | null; landingParent?: Record<string, unknown> | null }
 export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; parked?: number; followups?: number; testSkip?: boolean | null; landingPr?: number; prWait?: number; machinePaused?: boolean | null
   mode?: 'run' | 'pause' | 'stop' | null; stays?: number
   full?: { command: boolean; running: boolean; suiteStarts?: boolean } | null
@@ -193,8 +315,8 @@ export type Loop = { repo: string; state: string; reason: string; loop: boolean 
 // suiteStarted: when a release's tests started (null before, and from an older engine); reusedWhole: a release that
 // reused a pass of every file (its reused.ran is empty), so no test ran. waited: a release-prep of an older engine
 // that waited on its notes card (its record's notes.card, relnoteswait(), kept when it is stopped): that run ran no test.
-export type Suite = { repo: string; kind: string; version: string; step: string; tag: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; failed: number | null
-  coverage: string; suiteResult: string; closing: boolean; suiteStarted: number | null; reusedWhole: boolean; waited: boolean; ownPass: boolean
+export type Suite = { repo: string; kind: string; version: string; step: string; tag: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; of: number | null; failed: number | null
+  coverage: string; suiteResult: string; machineKind: string; closing: boolean; suiteStarted: number | null; reusedWhole: boolean; waited: boolean; ownPass: boolean
   machine: { kind: string; name: string; step: string; given: boolean } | null
   rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null }
 // A project's release notes drafts in the state folder (the snapshot's release.drafts: each version with a draft, kept
@@ -217,7 +339,8 @@ export type Push = {
 // this checkout is no record of the host file). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
 // the host file in its order, its snapshot read or not (the METRICS lines' by project; absent: those of loops).
-export type Snap = { projects?: string[]; own?: string; session?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; readyMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number; why: string; every: number | null }[]; rates?: Rates[]; pipeline?: Pipeline[] }
+export type GithubRunInput = { repo: string; suites: unknown[]; githubJobs: unknown; fullTestRuns?: unknown[] }
+export type Snap = { projects?: string[]; own?: string; session?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; readyMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; githubRuns?: GithubRunInput[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number; why: string; every: number | null }[]; rates?: Rates[]; pipeline?: Pipeline[] }
 // A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline). from: as a Need's.
 export type Pipeline = { repo: string; issue: number; title: string; from?: Need['from'] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' | 'config' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
@@ -261,10 +384,8 @@ export type TestMap = { state: 'running'; done: number; of: number; started: num
 // session: the session's own project as the last fetch that answered named it, known also with no snap ('' or absent: not named).
 export type State = { now: number; snap: Snap | null; session?: string; note: string; notes: string[]; host: string; limit: Limit | null; fast: Fast; research: Research; foreman?: Foreman | null; pluginBugs?: PluginBugs | null; testMap?: TestMap | null; engine?: string | null; boardUrl?: string }
 
-const time = (v: unknown) => { const t = typeof v === 'string' ? Date.parse(v) : NaN; return Number.isFinite(t) ? t : null }
-const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const { time, num, one, list } = pulseSuites
 const filedIds = (v: unknown): (number | string)[] => Array.isArray(v) ? v.filter(n => num(n) !== null || (typeof n === 'string' && n !== '')) : []
-const one = (v: unknown) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
 
 // The fetch's answer (hooks/units-fetch.sh), one tab-separated line each: `paths <Research lane worktree> <home>
 // <own>`, `fast <state> [<branch> <commits ahead of main> <tracked files changed> <first subject>]`, `host <name> <how>
@@ -392,6 +513,7 @@ const partOf = (x: any) => {
 const pricedOf = (x: any): Priced => ({ usd: num(x.usd), usdKnown: num(x.usdKnown), notPriced: num(x.notPriced) ?? 0, estimate: x.estimate === true })
 const liveOf = (v: any): Live | null => (v && typeof v === 'object' ? {
   step: one(v.step), action: v.action ?? '', actionAt: time(v.actionAt), turns: num(v.turns), lastOutputAt: time(v.lastOutputAt),
+  ...(v.github && typeof v.github === 'object' && !Array.isArray(v.github) ? { github: v.github } : {}),
 } : null)
 
 // The records' queues as one list. Each queue is already in the engine's pick order (a pinned issue can stand ahead of a
@@ -447,14 +569,13 @@ export type Followups = { belt: number; next: FollowCard[]; held: number; issues
 type FollowLists = { belt: unknown; cards: unknown; order: unknown; queue: unknown[] }
 const boardFollowups = (globalThis as unknown as { DASH_FOLLOWUPS: { followups: (l: FollowLists) => Record<'belt' | 'next' | 'held' | 'issues', any[]> } }).DASH_FOLLOWUPS.followups
 const followupsOf = (j: any, repo: string): Followups => {
-  const list = (l: unknown): unknown[] => (Array.isArray(l) ? l : [])
   const f = boardFollowups({ belt: j.belt, cards: j.queue?.cards, order: j.control?.order, queue: [...list(j.queue?.next), ...list(j.queue?.order)] })
   return {
     belt: f.belt.length, issues: f.issues.length, held: f.held.length,
     next: f.next.map(x => ({ repo, card: one(x.card), title: one(x.title), priority: one(x.priority) })),
   }
 }
-type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; readyMore: boolean; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
+type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; readyMore: boolean; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; githubRuns: GithubRunInput; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
 // One window of metrics.rates, or null when it is not an object with its hours, running hours and buckets. A bucket that
 // is not an object, or that has no running hour, is idle: its figures are null.
 const isObj = (v: any) => Boolean(v && typeof v === 'object' && !Array.isArray(v))
@@ -533,7 +654,11 @@ const remoteCiOf = (j: any): RemoteCi => {
     && (raw.state !== 'green' || raw.sha !== '')
   if (!ok) return { mode: 'on', state: 'unavailable', sha: one(raw.sha), names: [], reason: 'cached CI feed is malformed', url: '' }
   return { mode: 'on', state: raw.state, sha: raw.sha, names: [...raw.names], reason: raw.reason, url: raw.url,
-    unpushed: typeof raw.unpushed === 'number' && Number.isInteger(raw.unpushed) && raw.unpushed >= 0 ? raw.unpushed : null }
+    unpushed: typeof raw.unpushed === 'number' && Number.isInteger(raw.unpushed) && raw.unpushed >= 0 ? raw.unpushed : null,
+    ...(Array.isArray(raw.checks) ? { checks: raw.checks } : {}),
+    ...(raw.repair && typeof raw.repair === 'object' && !Array.isArray(raw.repair) ? { repair: raw.repair } : {}),
+    ...(typeof raw.cards === 'number' && Number.isInteger(raw.cards) && raw.cards >= 0 ? { cards: raw.cards } : {}),
+    ...(raw.landingParent && typeof raw.landingParent === 'object' && !Array.isArray(raw.landingParent) ? { landingParent: raw.landingParent } : {}) }
 }
 const landingPrOf = (h: any): { number: number; cards: number; carried: string[] } | null => {
   const p = h?.landingPr
@@ -630,7 +755,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [],
       ...blocked.filter((n: Need) => !n.foreman || n.foreman.ask),
     ],
     foremanHas: blocked.filter((n: Need) => n.foreman && !n.foreman.ask),
-    belt: j.belt.map((x: any): Belt => ({ ...card(x), ...timesOf(x), step: one(x.step), review: num(x.review), of: num(x.of), stepAt: time(x.stepAt), model: one(x.model) || null, tokens: num(x.tokens?.claude) === null || num(x.tokens?.codex) === null ? null : x.tokens.claude + x.tokens.codex, ...pricedOf(x), reading: x.reading === true, atEnd: x.atEnd === true, parent: parentOf(x), umbrella: umbrellaOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), live: liveOf(x.live), waitsOn: x.waitsOn && typeof x.waitsOn === 'object' && one(x.waitsOn.card) ? card(x.waitsOn) : null })),
+    belt: j.belt.map((x: any): Belt => ({ ...card(x), ...timesOf(x), ...(one(x.entry) ? { entry: one(x.entry) } : {}), step: one(x.step), review: num(x.review), of: num(x.of), stepAt: time(x.stepAt), model: one(x.model) || null, tokens: num(x.tokens?.claude) === null || num(x.tokens?.codex) === null ? null : x.tokens.claude + x.tokens.codex, ...pricedOf(x), reading: x.reading === true, atEnd: x.atEnd === true, parent: parentOf(x), umbrella: umbrellaOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), live: liveOf(x.live), waitsOn: x.waitsOn && typeof x.waitsOn === 'object' && one(x.waitsOn.card) ? card(x.waitsOn) : null,
+      ...(x.githubFix && typeof x.githubFix === 'object' && !Array.isArray(x.githubFix) ? { githubFix: x.githubFix } : {}) })),
     queue: next && next.map((x: any): Queued => ({ repo, issue: num(x.issue) ?? 0, title: one(x.title), priority: one(x.priority), followup: x.followup === true, retried: x.retried === true, parent: parentOf(x), umbrella: umbrellaOf(x), room: one(x.room), release: one(x.release) })),
     readyMore, order,
     // A record whose loop does not give the list (from an older engine, or GitHub did not list the issues) has none.
@@ -674,16 +800,20 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [],
     drafts: { repo, tag: one(j.release?.tag), versions: (Array.isArray(j.release?.drafts) ? j.release.drafts : []).filter((v: unknown): v is string => typeof v === 'string') },
     // A snapshot from an older engine has no suites.
     suites: (Array.isArray(j.suites) ? j.suites : []).filter((x: unknown) => x && typeof x === 'object')
-      .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), step: one(x.step), tag: x.kind === 'release' ? one(j.release?.tag) : '', sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
-        coverage: one(x.coverage), suiteResult: one(x.suiteResult), closing: x.closing === true, suiteStarted: time(x.suiteStarted),
-        reusedWhole: !!x.reused && typeof x.reused === 'object' && Array.isArray(x.reused.ran) && x.reused.ran.length === 0,
-        // relsuite writes the timeout list even when empty. relstart keeps no such list from a passed prep.
-        ownPass: x.suiteResult === 'passed' && Array.isArray(x.timedout),
-        waited: !!x.notes && typeof x.notes === 'object' && typeof x.notes.card === 'string' && x.notes.card !== '',
-        machine: x.machine && typeof x.machine === 'object' && (x.machine.kind === 'ssh' || x.machine.kind === 'devbox') && one(x.machine.name)
-          ? { kind: x.machine.kind, name: one(x.machine.name), step: one(x.machine.step), given: x.machine.kind === 'devbox' && one(x.machine.step) === 'done' && one(x.machine.lease) !== '' } : null,
-        rerun: x.rerun && typeof x.rerun === 'object' && num(x.rerun.round) !== null ? { pass: x.rerun.round, of: num(x.rerun.of), done: num(x.rerun.files?.done),
-          failed: Array.isArray(x.rerun.files?.failed) ? x.rerun.files.failed.length : 0, at: time(x.rerun.at) } : null })),
+      .map((x: any): Suite => {
+        const norm = pulseSuites.normalize(x, repo)
+        return { ...norm, tag: norm.kind === 'release' ? one(j.release?.tag) : '', closing: x.closing === true, suiteStarted: time(x.suiteStarted),
+          reusedWhole: !!x.reused && typeof x.reused === 'object' && Array.isArray(x.reused.ran) && x.reused.ran.length === 0,
+          // relsuite writes the timeout list even when empty. relstart keeps no such list from a passed prep.
+          ownPass: norm.suiteResult === 'passed' && Array.isArray(x.timedout),
+          waited: !!x.notes && typeof x.notes === 'object' && typeof x.notes.card === 'string' && x.notes.card !== '' }
+      }),
+    githubRuns: {
+      repo,
+      suites: (Array.isArray(j.suites) ? j.suites : []).filter((x: unknown) => x && typeof x === 'object'),
+      githubJobs: j.health?.githubJobs && typeof j.health.githubJobs === 'object' ? j.health.githubJobs : null,
+      fullTestRuns: Array.isArray(j.fullTest?.runs) ? j.fullTest.runs : [],
+    },
     // Each open parent issue (open.umbrellas); none when GitHub did not list the issues, or from an older engine.
     umbrellas: (Array.isArray(j.open?.umbrellas) ? j.open.umbrellas : []).filter((x: any) => x && typeof x === 'object' && num(x.issue) !== null)
       .map((x: any): Umbrella => ({ repo, issue: x.issue, title: one(x.title), done: num(x.done) ?? 0, all: num(x.all) ?? 0, notClosed: num(x.notClosed) ?? 0,
@@ -908,6 +1038,7 @@ const boardFrom = (name: string, records: ProjectRead[], own: string, kept: Feed
       // Records that keep their state under one folder share a declined list, so a line is counted once by its id.
       judgeDeclined: [...new Map(recs.flatMap(r => r.judgeDeclined).map((d, i) => [d.id || `#${i}`, d.at])).values()],
       suites: recs.flatMap(r => r.suites),
+      githubRuns: read.flatMap(r => (r.rec ? [{ ...r.rec.githubRuns, repo: r.repo }] : [])),
       drafts: recs.map(r => r.drafts),
       umbrellas: recs.flatMap(r => r.umbrellas),
       pipeline: recs.flatMap(r => r.pipeline),
@@ -1071,7 +1202,6 @@ export const stepOf = (b: Belt) => b.track?.label || (b.step === 'review' && b.r
 // .claude/dashboard/parts/needs-actions.js).
 const NO_FOREMAN: Record<string, string> = { 'no Foreman runs': 'Foreman not running', 'the Foreman did not respond': 'no response from the Foreman' }
 const whatOf = (n: Need) => (n.yes ? `your yes: ${n.text || 'a visible change'}` : n.foreman?.ask ? `waits for your answer: ${n.foreman.note}` : `${n.noForeman || 'blocked'}: ${n.text || 'no reason recorded'}`)
-const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 // Dollars priced, `~` before them when a step is priced as an estimate, and the steps left out for having no price
 // after them: `$4.12`, `~$4.12`, `$4.10 + 1 step not priced`. The priced part is never shown as the whole. short, for
 // a narrow column, gives the gap as `+` alone (`$4.10+`); the caller shows the whole text where there is room for it.
@@ -1725,7 +1855,7 @@ const stepBars = (b: Belt, snap: Snap, now: number, w: number): Line[] => {
   const valueText = `step ${Math.min(done + 1, max)} of ${max}${b.review ? ` · round ${b.review}` : ''}`
   const c = b.stepAt !== null && now - b.stepAt >= SLOW_STEP_MS ? C.you : undefined
   const step = b.track?.steps[at]
-  const label = b.step === 'lint' || b.step === 'fit' ? worker.step(b, STEP_NAMES[at]) : STEP_NAMES[at] + (step?.ready && b.track ? stepNote(step, b.track) : '')
+  const label = b.step === 'github' ? 'GitHub' : b.step === 'lint' || b.step === 'fit' ? worker.step(b, STEP_NAMES[at]) : STEP_NAMES[at] + (step?.ready && b.track ? stepNote(step, b.track) : '')
   const runs = states[at] === 'now' && !(at === 3 && step?.ready) && !b.waitsOn
   const text = ` ${label} · ${valueText}`, room = w - (runs ? SPIN_COLS : 0)
   const bar: Seg[] = [{ t: '  ' }, ...gauge(max ? (100 * done) / max : 0)].map(x => ({ ...x, ...(c ? { c } : {}), desk: null }))
@@ -1780,11 +1910,16 @@ const beltSections = (snap: Snap, w: number, cards: (list: Belt[]) => Line[]): L
     ...(full.length ? idle : idle.slice(1)).map(g => idleLine(g.l, w)),
   ]
 }
-// The pane's On the belt tab (paneParts belt): ON THE BELT, two lines a card: its title line and its step line, which
-// the pane draws as a spinner and a bar (stepBars). The track, rounds and live fields are BUILD MATRIX's and WORKER
-// ACTIVITY's, in the Board tab.
-const paneBelt = (s: State, snap: Snap, w: number): Line[] =>
-  beltSections(snap, w, list => list.flatMap(b => [...beltTitle(s, b, w), ...stepBars(b, snap, s.now, w)]))
+// The pane's On the belt tab (paneParts belt): GITHUB ACTIONS when active, then ON THE BELT with each card's title line,
+// step line (spinner and bar in stepBars), and inline GitHub progress/failure/URL lines when present. The track, rounds
+// and live fields are BUILD MATRIX's and WORKER ACTIVITY's, in the Board tab.
+const paneBelt = (s: State, snap: Snap, w: number): Line[] => {
+  const gh = githubActionsModel(s, snap, w)
+  return [
+    ...(gh.length ? [...gh, []] : []),
+    ...beltSections(snap, w, list => list.flatMap(b => [...beltTitle(s, b, w), ...stepBars(b, snap, s.now, w), ...cardGithubLines(b, w, ' ')])),
+  ]
+}
 export const beltModel = (s: State, snap: Snap, w: number, short: boolean, frame: number): Line[] =>
   beltSections(snap, w, list => list.flatMap((b, i): Line[] => {
     const t = b.track
@@ -1804,6 +1939,7 @@ export const beltModel = (s: State, snap: Snap, w: number, short: boolean, frame
       ...(i ? [[] as Line] : []),
       ...beltTitle(s, b, w),
       ...stepBars(b, snap, s.now, w),
+      ...cardGithubLines(b, w, ' '),
       ...(t ? trackLines(t, w) :[[{ t: ` ${workMark(frame)} ${stepOf(b)}`, c: C.work }] as Line]),
       ...(t || b.reviews.length ? [third] : []),
       ...(short ? [] : judgeLine(b.reviews, w, '   ')),
@@ -1897,37 +2033,165 @@ const PUSH_STAGE: Record<string, string> = { worktree: 'Getting the worktree rea
   retry: 'Checking failures', search: 'Finding the cause',
   tests: 'tests before the push running', ready: 'getting the push ready (worktree, dependencies, test slot)',
   hook: 'pre-push hook running', push: 'push running with no pre-push hook', ended: 'git push ended, finishing the push', pushed: 'pushed, waiting for GitHub' }
-const pushLines =(s: State, snap: Snap, w: number, lead: string): Line[] => (snap.pushes ?? []).filter(p => p.unknown || p.running || p.last).flatMap((p): Line[] => {
-  const name = p.repo || snap.own || '', of = snap.loops.length > 1 && name ? `${name}: ` : '', r = p.running, l = p.last
-  const room = w - cols(lead) - 2
-  const wrap = (parts: string[], c: string) => wrapParts(parts.flatMap(t => pieces(t, room)), w, lead, ' · ', { c })
-  const log = (f: string) => (f ? [`Log: ${f}`] : [])
-  if (p.unknown) return wrap([of + p.unknown], C.bad)
-  if (r) {
-    const on = r.sha ? ` on ${r.sha.slice(0, 12)}` : '', pid = r.pid === null ? '' : `pid ${r.pid}`
-    if (r.stale) return wrap([`✗ ${of}push${on} is stale: its process${pid ? ` (${pid})` : ''} is gone and the push did not end`, ...log(r.log)], C.bad)
-    const sec = r.since !== null ? (s.now - r.since) / 1000 : r.sec, q = r.search
-    return [
-      ...wrap([`${of}push${on}: ${(Object.prototype.hasOwnProperty.call(PUSH_STAGE, r.stage) ? PUSH_STAGE[r.stage] : '') || PUSH_STAGE.hook}${r.since !== null ? ` since ${clockOf(r.since)}` : ''}`,
-        ...(pid ? [pid] : []), ...(sec !== null ? [fmtStep(sec)] : [])], C.work),
-      // The search's run, as the Board shows it (pushProgress, .claude/dashboard/parts/units-data.js): the time above is the whole search's.
-      ...(q ? [
-        ...wrapParts(`Looking for the landing that broke ${q.files} ${q.files === 1 ? 'file' : 'files'}: run ${q.run} of at most ${q.of}, at ${q.commit.slice(0, 9)}`.split(' '), w, `${lead}  `, ' '),
-        [{ t: `${lead}  ` }, ...gauge((100 * (q.run - 1)) / q.of)],
-        ...wrapParts(['Now:', ...pieces(q.file, room - 2), ...(q.at !== null ? [`· ${fmtStep((s.now - q.at) / 1000)}`] : [])], w, `${lead}  `, ' '),
-      ] : []),
-      ...(r.line ? [fitWidth([{ t: `${lead}  ${r.line}`, d: true }], w)] : []),
+const ghToneColor = (tone: string): string | undefined =>
+  tone === 'bad' ? C.bad : tone === 'warn' ? C.you : tone === 'ok' ? C.ok : tone === 'info' ? C.work : undefined
+
+const githubUrlLines = (rawUrl: unknown, w: number, lead: string): Line[] => {
+  const url = remoteCiApi.httpsUrl(rawUrl)
+  if (!url) return []
+  const room = Math.max(1, w - cols(lead))
+  if (cols(url) <= room) return [[{ t: lead, d: true }, { t: url, u: url, d: true }]]
+  return pieces(url, room).map(p => fitWidth([{ t: `${lead}${p}`, d: true }], w))
+}
+
+const gaugeLines = (done: number, of: number, label: string, w: number, lead: string): Line[] => {
+  const bar = gauge(of > 0 ? (100 * done) / of : 0)
+  if (cols(lead) + 10 + 1 + cols(label) <= w) return [[{ t: lead }, ...bar, { t: ` ${label}`, d: true }]]
+  const room = Math.max(1, w - cols(lead))
+  return [[{ t: lead }, ...bar], ...pieces(label, room).map(p => fitWidth([{ t: `${lead}${p}`, d: true }], w))]
+}
+
+const cardGithubLines = (b: Belt, w: number, lead: string): Line[] => {
+  if (b.step !== 'github' && !b.githubFix) return []
+  const indent = `${lead} `
+  const room = Math.max(1, w - cols(indent))
+  const inline = ghRuns.cardInline(b, b.live)
+  const prog = ghRuns.cardProgressOf(b, b.live)
+  const said = inline ? [inline.before, inline.after].filter(Boolean).join(' · ') : ''
+  const style = b.githubFix ? { c: C.you } : { d: true }
+  const url = inline?.url || (b.live?.github as { url?: unknown } | undefined)?.url || (b.githubFix as { url?: unknown } | undefined)?.url
+  return [
+    ...(prog ? gaugeLines(prog.done, prog.of, prog.longCount, w, indent) : []),
+    ...(said ? pieces(said, room).map(p => fitWidth([{ ...style, t: `${indent}${p}` }], w)) : []),
+    ...githubUrlLines(url, w, indent),
+  ]
+}
+
+// GITHUB ACTIONS band below NEEDS YOU (auto-hidden when idle), using native Seg, 10-cell gauge(), and pieces() wrapping.
+export const githubActionsModel = (s: State, snap: Snap, w: number): Line[] => {
+  const items = githubRunsOf(snap, s.now)
+  if (!items.length) return []
+  const summary = ghRuns.bandSummary(items)
+  const headLines = summary && cols('GITHUB ACTIONS') + 2 + cols(summary) <= w
+    ? [section('GITHUB ACTIONS', summary, w)]
+    : [section('GITHUB ACTIONS', '', w), ...(summary ? wrapParts(summary.split(' · '), w, '  ', ' · ') : [])]
+  const multi = snap.loops.length > 1
+  const rows = items.flatMap((item): Line[] => {
+    const tag = ghRuns.tagOf(item)
+    const title = ghRuns.titleOf(item)
+    const startMs = item.startedAt ? Date.parse(item.startedAt) : NaN
+    const endMs = item.endedAt ? Date.parse(item.endedAt) : NaN
+    const clock = Number.isFinite(startMs) && !Number.isFinite(endMs)
+      ? fmtStep((s.now - startMs) / 1000)
+      : Number.isFinite(startMs) && Number.isFinite(endMs)
+        ? fmtStep(Math.max(0, (endMs - startMs) / 1000))
+        : Number.isFinite(endMs) ? `${fmtStep((s.now - endMs) / 1000)} ago` : ''
+    const leadSegs: Seg[] = [
+      { t: `[${tag.label}]`, c: ghToneColor(tag.tone), b: true },
+      ...(multi && item.repo ? [{ t: ` ${item.repo}`, d: true }] : []),
     ]
+    const metaParts = [title, item.sha || '', clock].filter(Boolean)
+    const metaText = metaParts.join(' · ')
+    const tagText = `[${tag.label}]`
+    const leadLines: Line[] = cols(plain(leadSegs)) <= w
+      ? [fitWidth(leadSegs, w)]
+      : [
+          ...noteLines(tagText, w, { c: ghToneColor(tag.tone), b: true }),
+          ...(multi && item.repo ? noteLines(item.repo, Math.max(1, w - 2), { d: true }).map(l => [{ t: '  ', d: true }, ...l]) : []),
+        ]
+    const headRow: Line[] = metaText && cols(plain(leadSegs)) + 1 + cols(metaText) <= w
+      ? [fitWidth([...leadSegs, { t: ` ${title}` }, ...(item.sha ? [{ t: ` · ${item.sha}`, d: true }] : []), ...(clock ? [{ t: ` · ${clock}`, d: true }] : [])], w)]
+      : [...leadLines, ...(metaParts.length ? wrapParts(metaParts.flatMap(p => pieces(p, Math.max(1, w - 2))), w, '  ') : [])]
+    const prog = ghRuns.progressOf(item)
+    const detail = ghRuns.detailOf(item, { markdown: false })
+    return [
+      ...headRow,
+      ...(prog?.bar ? gaugeLines(prog.bar.done, prog.bar.of, prog.bar.label, w, '  ') : []),
+      ...(prog?.chips.length ? flowSegs([{ t: '  ', d: true }], prog.chips.map(ch => ({ t: ch.label, c: ghToneColor(ch.tone) })), w) : []),
+      ...(detail ? pieces(detail, Math.max(1, w - 2)).map(p => fitWidth([{ t: `  ${p}`, d: true }], w)) : []),
+      ...(item.url ? githubUrlLines(item.url, w, '  ') : []),
+    ]
+  })
+  return [...headLines, ...rows]
+}
+
+const remoteCiLines = (snap: Snap, loop: Loop | undefined, repo: string, w: number, lead: string): Line[] => {
+  if (!loop?.remoteCi) return []
+  const ci = ghRuns.pushInline(loop.remoteCi, id => githubCardOf(snap)(id, repo), loop.repoUrl)
+  const view = ghRuns.pushDisplay(ci, { markdown: false })
+  if (!ci || !view) return []
+  const of = snap.loops.length > 1 && repo ? `${repo}: ` : ''
+  const room = Math.max(1, w - cols(lead) - 2)
+  const wrap = (parts: string[], c?: string, d = false) => wrapParts(parts.flatMap(t => pieces(t, room)), w, lead, ' · ', { ...(c ? { c } : {}), ...(d ? { d } : {}) })
+  const head = `${ci.state === 'red' ? '✗ ' : ci.state === 'green' ? '✓ ' : ''}${of}Remote checks · ${view.chipLabel}`
+  const repairs = ci.repair.flatMap(r => {
+    const rColor = ghToneColor(r.tone)
+    return wrap([`${of}Repair · ${r.chip} · ${r.text}`], rColor, r.tone === 'quiet')
+  })
+  return [
+    ...wrap([head, view.summary], ghToneColor(view.chipTone)),
+    ...githubUrlLines(view.linkUrl, w, `${lead}  `),
+    ...repairs,
+  ]
+}
+
+const pushLines = (s: State, snap: Snap, w: number, lead: string): Line[] => {
+  const own = snap.own ?? ''
+  const recOf = (repo: string) => repo || own
+  const pushByRepo = new Map((snap.pushes ?? []).map(p => [recOf(p.repo), p]))
+  const repos: string[] = []
+  for (const p of snap.pushes ?? []) {
+    const r = recOf(p.repo)
+    if (!repos.includes(r)) repos.push(r)
   }
-  if (!l || l.at === null || (s.now - l.at >= LAST_PUSH_MS && (l.ok || !p.unpushed))) return []
-  const who = l.by === 'now' ? 'Push now' : l.by === 'anyway' ? 'Push anyway' : l.by === 'full' ? 'Push landed' : 'Push'
-  const ahead = l.ahead ? [`main is still ${l.ahead} ${l.ahead === 1 ? 'commit' : 'commits'} ahead of the remote`] : []
-  if (!l.started) return wrap([`✗ ${of}${who} started no push${l.why ? `: ${l.why}` : ''}`, ...ahead], C.bad)
-  const at = l.sha ? ` ${l.sha.slice(0, 12)}` : ''
-  if (l.stopped) return wrap([`${of}${who} of${at} stopped by ${l.stopped.by}: ${l.stopped.why}`, ...log(l.log), ...ahead], C.you)
-  if (!l.ok) return wrap([`✗ ${of}${who} of${at} failed${l.check ? `: ${l.check} failed` : ''}`, ...log(l.log), ...ahead], C.bad)
-  return wrap([`✓ ${of}${who} of${at} passed ${since(l.at, s.now)} ago`, ...ahead], ahead.length && !p.batch ? C.you : C.ok)
-})
+  for (const l of snap.loops) {
+    const r = recOf(l.repo)
+    if (!repos.includes(r)) repos.push(r)
+  }
+  return repos.flatMap((repo): Line[] => {
+    const p = pushByRepo.get(repo)
+    const loop = snap.loops.find(l => recOf(l.repo) === repo)
+    const of = snap.loops.length > 1 && repo ? `${repo}: ` : ''
+    const room = w - cols(lead) - 2
+    const wrap = (parts: string[], c: string) => wrapParts(parts.flatMap(t => pieces(t, room)), w, lead, ' · ', { c })
+    const log = (f: string) => (f ? [`Log: ${f}`] : [])
+    const lines: Line[] = []
+    if (p?.unknown) {
+      lines.push(...wrap([of + p.unknown], C.bad))
+    } else if (p?.running) {
+      const r = p.running
+      const on = r.sha ? ` on ${r.sha.slice(0, 12)}` : '', pid = r.pid === null ? '' : `pid ${r.pid}`
+      if (r.stale) lines.push(...wrap([`✗ ${of}push${on} is stale: its process${pid ? ` (${pid})` : ''} is gone and the push did not end`, ...log(r.log)], C.bad))
+      else {
+        const sec = r.since !== null ? (s.now - r.since) / 1000 : r.sec, q = r.search
+        lines.push(
+          ...wrap([`${of}push${on}: ${(Object.prototype.hasOwnProperty.call(PUSH_STAGE, r.stage) ? PUSH_STAGE[r.stage] : '') || PUSH_STAGE.hook}${r.since !== null ? ` since ${clockOf(r.since)}` : ''}`,
+            ...(pid ? [pid] : []), ...(sec !== null ? [fmtStep(sec)] : [])], C.work),
+          // The search's run, as the Board shows it (pushProgress, .claude/dashboard/parts/units-data.js): the time above is the whole search's.
+          ...(q ? [
+            ...wrapParts(`Looking for the landing that broke ${q.files} ${q.files === 1 ? 'file' : 'files'}: run ${q.run} of at most ${q.of}, at ${q.commit.slice(0, 9)}`.split(' '), w, `${lead}  `, ' '),
+            [{ t: `${lead}  ` }, ...gauge((100 * (q.run - 1)) / q.of)],
+            ...wrapParts(['Now:', ...pieces(q.file, room - 2), ...(q.at !== null ? [`· ${fmtStep((s.now - q.at) / 1000)}`] : [])], w, `${lead}  `, ' '),
+          ] : []),
+          ...(r.line ? [fitWidth([{ t: `${lead}  ${r.line}`, d: true }], w)] : []),
+        )
+      }
+    } else if (p?.last && p.last.at !== null && !(s.now - p.last.at >= LAST_PUSH_MS && (p.last.ok || !p.unpushed))) {
+      const l = p.last
+      const who = l.by === 'now' ? 'Push now' : l.by === 'anyway' ? 'Push anyway' : l.by === 'full' ? 'Push landed' : 'Push'
+      const ahead = l.ahead ? [`main is still ${l.ahead} ${l.ahead === 1 ? 'commit' : 'commits'} ahead of the remote`] : []
+      if (!l.started) lines.push(...wrap([`✗ ${of}${who} started no push${l.why ? `: ${l.why}` : ''}`, ...ahead], C.bad))
+      else {
+        const at = l.sha ? ` ${l.sha.slice(0, 12)}` : ''
+        if (l.stopped) lines.push(...wrap([`${of}${who} of${at} stopped by ${l.stopped.by}: ${l.stopped.why}`, ...log(l.log), ...ahead], C.you))
+        else if (!l.ok) lines.push(...wrap([`✗ ${of}${who} of${at} failed${l.check ? `: ${l.check} failed` : ''}`, ...log(l.log), ...ahead], C.bad))
+        else lines.push(...wrap([`✓ ${of}${who} of${at} passed ${since(l.at, s.now)} ago`, ...ahead], ahead.length && !p.batch ? C.you : C.ok))
+      }
+    }
+    lines.push(...remoteCiLines(snap, loop, repo, w, lead))
+    return lines
+  })
+}
 
 // QUEUE: the next five, numbered, the title cut to fit and the priority right-aligned; then the
 // held-back line.
@@ -1995,9 +2259,7 @@ const followRows = (snap: Snap, w: number, lead: string): Line[] => {
 export const deployModel = (s: State, snap: Snap, w: number): Line[] => [
   head('BUILT, WAITING FOR YOUR PROD DEPLOY', snap.deploy.length),
   ...snap.deploy.map((d): Line => {
-    // A deploy can wait for weeks: whole days once it has waited one.
-    const days = d.since ? Math.floor((s.now - d.since) / 86_400_000) : 0
-    const age = days >= 1 ? `${days}d` : since(d.since, s.now)
+    const age = pulseSuites.deployAge(d.since, s.now)
     return item({ t: '·', d: true }, { t: nameOf(d) }, [], age ? [{ t: `waiting ${age}`, d: true }] : [], w)
   }),
 ]
@@ -2090,17 +2352,7 @@ const declinedTodayText =(s: State, snap: Snap): string => {
 
 // A whole-suite run (a release's suite, the full test): while it runs, a line with its kind, short commit and time running, and, when there are counts to show, a second
 // line with the cases done and failures so far (none while a box is before its tests, or after them until the record has the suite's result; the second line holds a rerun's progress while a release reruns failed cases); while a release's coverage map is made after its suite, its result, that step and its counts; once it ended, one line with its result (a box whose suite ran: its counts under it) for SUITE_SHOWN_MS, then nothing.
-export const SUITE_SHOWN_MS = 10 * 60 * 1000
-// A suite on another machine gives minutes and seconds, as the box's steps are short, and names the machine after the commit.
-const BOX_STEP: Record<string, string> = { start: 'starting the box', setup: 'setting up', checkout: 'checking out', results: 'bringing back results' }
-const mSec = (s: number) => { const n = Math.max(0, Math.floor(s)); return `${Math.floor(n / 60)}m ${n % 60}s` }
-// The suite ended (passed or failed) and its run makes the coverage map (coverage: "running", lib/relcov.sh): its
-// result, else '' (the record's suiteResult, as its state is refused once the map ends when its status could not be
-// posted; a record without it, its state), as the Board's Release panel reads it (panels/release.js).
-const mappingOf = (x: Suite): string => {
-  const said = x.suiteResult === 'passed' || x.suiteResult === 'failed' ? x.suiteResult : x.state
-  return x.coverage === 'running' && (said === 'passed' || said === 'failed') ? said : ''
-}
+export const SUITE_SHOWN_MS = pulseSuites.SUITE_SHOWN_MS
 // <first> then each part after " · ", wrapped at the width and never cut, each part in its own style: a wrapped line
 // starts with two spaces, and a part wider than such a line is broken at its spaces. A <first> of two spaces alone is
 // the lead of a line that has no part yet.
@@ -2120,59 +2372,34 @@ const flowSegs = (first: Seg[], parts: Seg[], w: number): Line[] => {
   out.push(cur)
   return out.map(l => fitWidth(l, w))
 }
-// The suite's cases done (when the record has them) and its failures, as one part each.
-const countsOf = (x: Suite): Seg[] => [...(x.done === null ? [] : [{ t: `${count(x.done, 'case')} done`, d: true }]), { t: count(x.failed ?? 0, 'failure'), c: C.bad }]
+const suiteSegs = (items: { text: string; tone: string }[]): Seg[] =>
+  items.map(c => (c.tone === 'bad' ? { t: c.text, c: C.bad } : { t: c.text, d: true }))
 export const suitesModel = (s: State, snap: Snap, w: number): Line[] => (snap.suites ?? [])
-  .filter(x => x.ended === null || mappingOf(x) || s.now - x.ended < SUITE_SHOWN_MS)
+  .filter(x => pulseSuites.isVisible(x, s.now))
   .flatMap((x): Line[] => {
-    const m = x.machine
-    const what = `${x.repo ? `${x.repo} ` : ''}${x.kind === 'release' ? `release ${x.version}` : x.kind}${x.sha ? ` · ${x.sha.slice(0, 7)}` : ''}${m ? ` · on ${m.name}` : ''}`
-    // While the coverage map is made, the suite's result and the step under way, not "running" or an end; its counts
-    // and failures under it, whatever step a box is at (map, results or done: the record keeps the suite's counts).
-    // Both wrap at the pane's width: a long machine name leaves no room for them on one line.
-    const mapping = mappingOf(x)
-    if (mapping) {
-      return [...flowSegs([{ t: what, c: C.work, b: true }], [{ t: mapping, d: true }, { t: 'making the coverage map', d: true }], w),
-        ...flowSegs([{ t: '  ', d: true }], countsOf(x), w)]
+    const d = pulseSuites.describe(x, s.now)
+    if (!d) return []
+    if (d.phase === 'mapping') {
+      return [...flowSegs([{ t: d.what, c: C.work, b: true }], [{ t: d.mapping, d: true }, { t: d.stepLabel, d: true }], w),
+        ...flowSegs([{ t: '  ', d: true }], suiteSegs(d.counts), w)]
     }
-    // A box's steps before and after its tests have no counts to show: the record holds 0 until the tests run. Once the
-    // record has the suite's result (suiteResult, set with its counts, or kept by release from the run it took over), the
-    // counts are the suite's, whatever step the box is at: hostfinish() writes step done before the run's end.
-    const ran = x.suiteResult === 'passed' || x.suiteResult === 'failed'
-    const counting = !m || x.ended !== null || m.step === 'run' || ran
-    const failed = counting && (x.failed || (m && x.ended === null && x.done !== null)) ? [{ t: ` · ${count(x.failed ?? 0, 'failure')}`, c: C.bad }] : []
-    const run = x.since === null ? '' : ` ${(m ? mSec : fmtSec)((s.now - x.since) / 1000)}`
-    // While a release's failed cases run again, the pass under way and its own progress, not the first pass's counts.
-    // The progress goes on a second line: one line is over 80 columns and the pane would cut off its failures and time.
-    const r = x.rerun
-    if (x.ended === null && r) {
-      const progress = [...(r.done === null ? [] : [{ t: `${count(r.done, 'file')} done`, d: true }]), ...(r.failed ? [{ t: `${r.failed} failed`, c: C.bad }] : []),
-        ...(r.at === null ? [] : [{ t: `moved ${fmtSec((s.now - r.at) / 1000)} ago`, d: true }])]
-      // The pass is the line's end: when the line is wider than the pane it goes on a line of its own, and on a pane too
-      // narrow even for that, split before the pass, never cut. The progress wraps at the width between its parts.
-      const pass = `pass ${r.pass}${r.of === null ? '' : ` of ${r.of}`}`
-      const again = `failed cases again: ${pass}`
-      return [...(cols(`${what} · ${again}`) <= w ? [[{ t: what, c: C.work, b: true }, { t: ` · ${again}`, d: true }] as Line]
-        : [[{ t: what, c: C.work, b: true }] as Line, ...(cols(`  ${again}`) <= w ? [again] : ['failed cases again:', pass]).map((p): Line => [{ t: `  ${p}`, d: true }])]),
-        ...(progress.length ? flowSegs([{ t: '  ', d: true }], progress, w) : [])]
+    if (d.phase === 'rerun' && d.rerun) {
+      const { label: again, passText: pass, progress } = d.rerun
+      const progSegs = suiteSegs(progress)
+      return [...(cols(`${d.what} · ${again}`) <= w ? [[{ t: d.what, c: C.work, b: true }, { t: ` · ${again}`, d: true }] as Line]
+        : [[{ t: d.what, c: C.work, b: true }] as Line, ...(cols(`  ${again}`) <= w ? [again] : ['failed cases again:', pass]).map((p): Line => [{ t: `  ${p}`, d: true }])]),
+        ...(progSegs.length ? flowSegs([{ t: '  ', d: true }], progSegs, w) : [])]
     }
-    if (x.ended === null) {
-      // A box that is not yet running the tests says its step, not "running".
-      const step = m && BOX_STEP[m.step] ? `${BOX_STEP[m.step]}${run}` : `running${run}`
-      // The counts go on a second line, as for the rerun: with a machine's name the one line is over 80 columns and the pane would cut them off.
-      // Like the rerun's progress, they wrap at the pane's width between whole counts (flowSegs), never cut.
-      const counts: Seg[] = [...(x.done === null || !counting ? [] : [{ t: `${count(x.done, 'case')} done`, d: true }]), ...failed.map(f => ({ ...f, t: f.t.slice(3) }))]
-      return [[{ t: what, c: C.work, b: true }, { t: ` · ${step}`, d: true }],
+    if (d.phase === 'running') {
+      const step = `${d.stepLabel}${d.elapsed ? ` ${d.elapsed}` : ''}`
+      const counts = suiteSegs(d.counts)
+      return [[{ t: d.what, c: C.work, b: true }, { t: ` · ${step}`, d: true }],
         ...(counts.length ? flowSegs([{ t: '  ', d: true }], counts, w) : [])]
     }
-    const good = x.state === 'passed' || x.state === 'released'
-    const took = m && x.since !== null ? ` ${mSec((x.ended - x.since) / 1000)}` : ''
-    const ago = m ? `${Math.max(1, Math.floor((s.now - x.ended) / 60000))} min` : fmtSec((s.now - x.ended) / 1000)
-    // A box whose suite ran (the record has its suiteResult and counts) keeps its cases done and failures after the
-    // coverage map, at the steps that follow (results, done), on a line under the end, wrapped at the pane's width.
-    const kept = !!m && ran && x.done !== null
-    return [[{ t: what, c: good ? C.ok : C.bad, b: true }, { t: ` · ${x.state || 'ended'}${took}${m ? ' · ' : ' '}${ago} ago`, d: true }, ...(kept ? [] : failed),
-      ...(m?.given ? [{ t: ' · box given back', d: true }] : [])], ...(kept ? flowSegs([{ t: '  ', d: true }], countsOf(x), w) : [])]
+    const first = d.counts[0]
+    const failSeg = d.failedInline && first ? [{ t: ` · ${first.text}`, c: C.bad }] : []
+    return [[{ t: d.what, c: d.good ? C.ok : C.bad, b: true }, { t: ` · ${d.stepLabel}${d.took ? ` ${d.took}` : ''}${x.machine ? ' · ' : ' '}${d.ago} ago`, d: true }, ...failSeg,
+      ...(d.givenBack ? [{ t: ' · box given back', d: true }] : [])], ...(d.keptCounts ? flowSegs([{ t: '  ', d: true }], suiteSegs(d.counts), w) : [])]
   })
 
 // The METRICS lines: two blocks a project with the snapshot's rates, the 24 hours then the 7 days, in the host file's
@@ -2269,23 +2496,27 @@ export const metricsModel = (s: State, snap: Snap, w: number): Line[] => {
 }
 
 const noteLine = (s: State): Line => [{ t: s.note, c: C.you }]
-const board = (s: State, snap: Snap, w: number, short: boolean, frame: number): Line[] => [
-  ...headerModel(s, snap, w),
-  ...(short ? [] : [[{ t: declinedTodayText(s, snap), d: true }] as Line]),
-  ...metricsModel(s, snap, w),
-  ...foremanModel(s, w),
-  ...engineModel(s, w),
-  ...testMapModel(s, w),
-  ...suitesModel(s, snap, w).map(l => (short ? fitWidth(l, w) : l)), [],
-  ...needsModel(s, snap, w, short), [],
-  ...(snap.foremanHas?.length ? [...foremanHasModel(s, snap, w, short), []] : []),
-  ...beltModel(s, snap, w, short, frame), ...pushLines(s, snap, w, ' '), [],
-  ...queueModel(snap, w), [],
-  ...(snap.deploy.length ? [...deployModel(s, snap, w), []] : []),
-  ...landedModel(s, snap, w, short),
-  ...(lanesModel(s).length ? [[], ...lanesModel(s).map(l => (short ? fitWidth(l, w) : l))] : []),
-  ...(notesOf(s).length ? [[], ...notesOf(s).map((n): Line => [{ t: n, c: C.you }])] : []),
-]
+const board = (s: State, snap: Snap, w: number, short: boolean, frame: number): Line[] => {
+  const gh = githubActionsModel(s, snap, w)
+  return [
+    ...headerModel(s, snap, w),
+    ...(short ? [] : [[{ t: declinedTodayText(s, snap), d: true }] as Line]),
+    ...metricsModel(s, snap, w),
+    ...foremanModel(s, w),
+    ...engineModel(s, w),
+    ...testMapModel(s, w),
+    ...suitesModel(s, snap, w).map(l => (short ? fitWidth(l, w) : l)), [],
+    ...needsModel(s, snap, w, short), [],
+    ...(snap.foremanHas?.length ? [...foremanHasModel(s, snap, w, short), []] : []),
+    ...(gh.length ? [...gh, []] : []),
+    ...beltModel(s, snap, w, short, frame), ...pushLines(s, snap, w, ' '), [],
+    ...queueModel(snap, w), [],
+    ...(snap.deploy.length ? [...deployModel(s, snap, w), []] : []),
+    ...landedModel(s, snap, w, short),
+    ...(lanesModel(s).length ? [[], ...lanesModel(s).map(l => (short ? fitWidth(l, w) : l))] : []),
+    ...(notesOf(s).length ? [[], ...notesOf(s).map((n): Line => [{ t: n, c: C.you }])] : []),
+  ]
+}
 
 // `/pulse`: every section in full. A snapshot that cannot be read is one plain line, and the Foreman indicator: the
 // Foreman's state is read from its folder, not from the snapshot.
@@ -2336,7 +2567,7 @@ const pickCounts = (snap: Snap): { ready: number; waiting: number } => {
 const WAIT_MARK: Seg = { t: '‖', c: C.work }
 const MARK: Record<Exclude<Step['state'], 'now'>, Seg> = { done: { t: '✓', c: C.ok }, failed: { t: '✗', c: C.you, b: true }, skipped: { t: '·', d: true }, todo: { t: '·', d: true } }
 // A card with no track marks Build done once past it, Review done only when reviewed, Fix to come, and later steps not reached.
-const STEP_AT: Record<string, number> = { build: 0, lint: 0, review: 1, fix: 2, fit: 3, tests: 3, landing: 4, push: 5, issue: 5 }
+const STEP_AT: Record<string, number> = { build: 0, lint: 0, review: 1, fix: 2, fit: 3, tests: 3, github: 3, landing: 4, push: 5, issue: 5 }
 const markOf = (b: Belt, frame: number) => (st: Step['state']): Seg => (st !== 'now' ? MARK[st] : b.waitsOn ? WAIT_MARK : { t: `${workMark(frame)}`, c: C.work, b: true })
 const reviewed = (b: Belt) => (b.review !== null && b.review >= 1) || b.reviews.length >= 1
 const statesOf = (b: Belt): Step['state'][] => {
@@ -2438,8 +2669,36 @@ const idleLine = (l: Loop, w: number): Line => fitWidth([{ t: withWait(w, wait =
 export const activityModel = (s: State, snap: Snap, w: number, frame: number): Line[] => [
   section('WORKER ACTIVITY', '', w),
   ...(snap.belt.length ? [] : [empty('nothing on the belt')]),
-  ...snap.belt.map((b): Line => {
+  ...snap.belt.flatMap((b): Line[] => {
     const live = worker.current(b)
+    if (b.step === 'github' || b.githubFix) {
+      const own = beltId(b)
+      const prog = ghRuns.cardProgressOf(b, live)
+      const inline = ghRuns.cardInline(b, live)
+      const ghStart = b.step === 'github' && typeof live?.github?.startedAt === 'string' ? Date.parse(live.github.startedAt) : NaN
+      const age = worker.clock(live?.actionAt ?? null, live?.lastOutputAt ?? null, s.now)
+      const right = Number.isFinite(ghStart) ? fmtStep((s.now - ghStart) / 1000) : age.text
+      const rightSeg: Seg | null = right ? { t: right, c: !Number.isFinite(ghStart) && age.warn ? C.you : undefined, d: Number.isFinite(ghStart) || !age.warn } : null
+      const head: Line = [{ t: `${workMark(frame)} `, c: C.work }, { t: `${own}  `, c: C.name, b: true }, { t: b.step === 'github' ? 'GitHub' : worker.step(b, STEP_NAMES[b.track?.at ?? STEP_AT[b.step] ?? 0]) }]
+      const wf = b.step === 'github' && typeof live?.github?.workflow === 'string' ? live.github.workflow : ''
+      const fixText = b.githubFix ? ghRuns.fixSummary(b.githubFix) : ''
+      const cmd = b.githubFix ? worker.description(b, live) : ''
+      const extraText = b.step === 'github'
+        ? (prog ? [wf, prog.count].filter(Boolean).join(' · ') : (inline?.before || 'Waiting on GitHub'))
+        : [fixText, cmd && cmd !== 'Starting' ? cmd : ''].filter(Boolean).join(' · ')
+      const url = inline?.url || (live?.github as { url?: unknown } | undefined)?.url || (b.githubFix as { url?: unknown } | undefined)?.url
+      const singleSegs: Line = prog
+        ? [...head, ...(wf ? [{ t: ` · ${wf}`, d: true }] : []), { t: ' ' }, ...gauge((100 * prog.done) / prog.of), { t: ` ${prog.count}` }]
+        : [...head, ...(extraText ? [{ t: ` · ${extraText}`, ...(b.githubFix ? { c: C.you } : { d: true }) }] : [])]
+      const fitsOne = cols(plain(singleSegs)) + (right ? cols(right) + 2 : 0) <= w
+      if (fitsOne) return [spread(singleSegs, rightSeg, w), ...githubUrlLines(url, w, '  ')]
+      return [
+        spread(head, rightSeg, w),
+        ...(prog ? gaugeLines(prog.done, prog.of, [wf, prog.count].filter(Boolean).join(' · '), w, '  ')
+          : extraText ? pieces(extraText, Math.max(1, w - 2)).map(p => fitWidth([{ t: `  ${p}`, ...(b.githubFix ? { c: C.you } : { d: true }) }], w)) : []),
+        ...githubUrlLines(url, w, '  '),
+      ]
+    }
     const wait = live && turnWait(b, snap.belt)
     const at = b.track?.at ?? STEP_AT[b.step]
     const step = worker.step(b, at === undefined ? b.step : STEP_NAMES[at])
@@ -2464,7 +2723,7 @@ export const activityModel = (s: State, snap: Snap, w: number, frame: number): L
       : files ? [...gauge((100 * ran) / files.of!), { t: ` ${ran}/${files.of} files` }] : [{ t: what }]
     if (tests || files) shown.unshift({ t: 'Test · ' })
     const left: Line = [{ t: `${workMark(frame)} `, c: C.work }, { t: `${own}  `, c: C.name, b: true }, ...shown]
-    return spread(left, right ? { t: right, c: age.warn ? C.you : undefined, d: !age.warn } : null, w)
+    return [spread(left, right ? { t: right, c: age.warn ? C.you : undefined, d: !age.warn } : null, w)]
   }),
 ]
 
@@ -2647,6 +2906,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...wrapParts(followParts(snap), w, ''),
     rule(w),
   ]
+  const gh = githubActionsModel(s, snap, w)
   return { top, belt: paneBelt(s, snap, w), rest: [
     ...(status.length || bugs ? [spread(status, bugs, w)] : []),
     // Machine details: the waiter, the watchers, the plugin problems' file, the test map and the weekly meters.
@@ -2659,7 +2919,8 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...engineModel(s, w),
     ...suitesModel(s, snap, w).map(l => fitWidth(l, w)),
     ...(snap.needs.length ? [[], ...needsModel(s, snap, w, true)] : []),
-    ...(snap.foremanHas?.length ? [[], ...foremanHasModel(s, snap, w, true)] : []), [],
+    ...(snap.foremanHas?.length ? [[], ...foremanHasModel(s, snap, w, true)] : []),
+    ...(gh.length ? [[], ...gh] : []), [],
     // A rebuilding note sits right above BUILD MATRIX (the live belt mockup), where its spinner is read with the
     // matrix it is about; every other note stays at the end.
     ...notes.filter(n => REBUILDING.test(n)).flatMap(n => paneNote(snap, n, w)),

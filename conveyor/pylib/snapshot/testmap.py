@@ -7,8 +7,9 @@ import os
 import subprocess
 
 from .acts import Bad, markdead, values
+from .auditskips import non_accepted_skips
 from .facts import PackError, readtext
-from .heals import mapsources
+from .heals import AUDITS, mapsources
 from .jqv import JqError, each, g, group_by, isnum, jlen, jround, sort_by, unique
 from .parts import git
 from .procs import kill0
@@ -225,6 +226,8 @@ def testacts(st, records):
     out = sort_by(top + judged + debug + live + kept, lambda x: x.get("start"))[::-1]
     out = [x.copy() for x in out]
     for x in out:
+        if x.get("action") in AUDITS and isinstance(x.get("skipped"), list):
+            x["skipped"] = non_accepted_skips(x["skipped"])
         x["hasText"] = hastext(d, x.get("id"))
     return out
 

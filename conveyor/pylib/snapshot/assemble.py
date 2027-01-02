@@ -355,8 +355,9 @@ def keptpicks(f, c, iss, k, cs, old, landed, area, fu, builtl, only):
     if not isinstance(c, dict):
         return unread
     try:
+        from . import heals
         o = {"mode": "", "all": "all", "ctl": c, "only": only, "sh": f.get("test.surveyHour"), "ow": f.get("owners") or [],
-             "fu": fu, "prio": f.get("labels.priorities"), "area": area,
+             "fu": fu, "prio": f.get("labels.priorities"), "area": area, "areaPaths": heals.areamap(f), "cards": f.cards,
              "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": builtl,
              "now": f.clock(), "guarded": guarded(f, c, iss, k.daily), "shuts": [f.shut, f.ownshut, f.engshut]}
         path = os.path.join(f.st, "overlap-waits.json")
@@ -385,7 +386,7 @@ def keptpicks(f, c, iss, k, cs, old, landed, area, fu, builtl, only):
 
     def make():
         try:
-            ua = upnext(iss, cs, old, o)
+            ua = upnext(iss, cs, old, o, binpath=getattr(f, "binpath", None))
         except (PackError, JqError, TypeError, AttributeError, OSError):
             return None
         return picklists(ua, rw, area, fu, iss, builtl, labelled)
@@ -812,7 +813,7 @@ def inputs(f, err, *, live=False):
             "rb": release.relbodies(f, c),
             "mt": parts.maintest(f, iss),
             "ft": parts.fulltest(f, iss, read_at=issues_read_at, card_lines=ended + healthrun.recs(f, k)[0], cards=ft_cards),
-            "su": alt(release.suites(f), []), "rl": release.releasemain(f),
+            "su": alt(release.suites(f, f.clock()), []), "rl": release.releasemain(f),
             "dr": release.driftof(f, *(k.drift or (k.cards, k.retried))),
             "fl": parts.flaky(f, ht, iss, defs, refs, c, rem), "eng": parts.engrefused(f), "wh": parts.wholefailed(f), "hd": parts.dropped(f),
             "tr": parts.testrulesburst(f), "np": np_, "smp": k.samples, "pu": k.pushes + apushes, "every": every,

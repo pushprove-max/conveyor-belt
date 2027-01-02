@@ -597,7 +597,7 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         if not self.authed():
             return self.reply(401, 'Log in to see audit findings.')
         required = ('repo', 'audit', 'status')
-        keys = (*required, 'page', 'q', 'condition', 'resource', 'hot', 'disputed', 'id', 'version')
+        keys = (*required, 'page', 'revision', 'q', 'condition', 'resource', 'hot', 'disputed', 'id', 'version', 'sha')
         qs, why = _tracker._parse_query(self.path, keys, required)
         if why or not _patterns.findings_query(qs):
             return self.reply(400, why or 'Invalid audit, finding or page filters.')

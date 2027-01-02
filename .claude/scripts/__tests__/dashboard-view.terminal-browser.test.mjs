@@ -788,7 +788,23 @@ test('pseudoAbove compares CSS painting order for pseudo-elements against a sele
       <select id="sel-in-static" style="position: static"></select>
     </div>
     <div id="owner-frame" style="position: relative"></div>
-    <select id="sel-outside" style="position: relative; z-index: 99"></select>`, { runScripts: 'outside-only' });
+    <select id="sel-outside" style="position: relative; z-index: 99"></select>
+    <div id="flex-row" style="display: flex">
+      <div id="flex-carousel" style="order: 0; z-index: 0">
+        <select id="flex-sel-in" style="position: relative; z-index: 0"></select>
+      </div>
+      <select id="flex-sel" style="order: 0; z-index: 0"></select>
+    </div>
+    <div id="flex-rev" style="display: flex">
+      <select id="flex-rev-sel" style="order: 2; z-index: 0"></select>
+      <div id="flex-rev-carousel"></div>
+    </div>
+    <div id="flex-contents" style="display: flex">
+      <div style="display: contents; order: 3">
+        <select id="flex-contents-sel" style="position: relative; order: 0; z-index: 0"></select>
+      </div>
+      <div id="flex-contents-carousel"></div>
+    </div>`, { runScripts: 'outside-only' });
   const { document: d } = w;
   const above = loadBrowserFn(w, 'pseudo_order.js');
   const orig = w.getComputedStyle.bind(w);
@@ -893,6 +909,59 @@ test('pseudoAbove compares CSS painting order for pseudo-elements against a sele
     above.call(ownerNegSc, '::scroll-marker-group', selAfterNeg),
     true,
     'z-index:2 ::scroll-marker-group escapes z-index:-1 carousel and paints above sibling select',
+  );
+  // Flex/grid order modifies same-tier painting order before DOM order.
+  const flexCarousel = d.getElementById('flex-carousel');
+  const flexSel = d.getElementById('flex-sel');
+  const flexSelIn = d.getElementById('flex-sel-in');
+  pseudoStyles.set('flex-carousel|::scroll-button(inline-end)', { position: 'static', zIndex: '0', order: '2' });
+  assert.equal(
+    above.call(flexCarousel, '::scroll-button(inline-end)', flexSel),
+    true,
+    'order:2 ::scroll-button(inline-end) paints above later order:0 select in a flex row',
+  );
+  assert.equal(
+    above.call(flexCarousel, '::scroll-button', flexSel, { position: 'static', 'z-index': '0', order: '2' }),
+    true,
+    'CDP-styled order:2 ::scroll-button paints above later order:0 select in a flex row',
+  );
+  assert.equal(
+    above.call(flexCarousel, '::scroll-button(inline-end)', flexSelIn),
+    true,
+    'order:2 ::scroll-button(inline-end) paints above select inside its order:0 carousel in a flex row',
+  );
+  // Out-of-flow children ignore order (treated as 0) and fall back to DOM order.
+  pseudoStyles.set('flex-carousel|::scroll-button(inline-end)', { position: 'absolute', zIndex: '0', order: '2' });
+  assert.equal(
+    above.call(flexCarousel, '::scroll-button(inline-end)', flexSel),
+    false,
+    'position:absolute ::scroll-button ignores order:2 and falls back to DOM order',
+  );
+  // Equal order falls back to DOM order.
+  flexSel.style.order = '2';
+  pseudoStyles.set('flex-carousel|::scroll-button(inline-end)', { position: 'static', zIndex: '0', order: '2' });
+  assert.equal(
+    above.call(flexCarousel, '::scroll-button(inline-end)', flexSel),
+    false,
+    'equal order:2 tie falls back to DOM order',
+  );
+  // Reverse order: later DOM scroll button with lower order paints behind earlier higher-order select.
+  const flexRevCarousel = d.getElementById('flex-rev-carousel');
+  const flexRevSel = d.getElementById('flex-rev-sel');
+  pseudoStyles.set('flex-rev-carousel|::scroll-button(inline-end)', { position: 'static', zIndex: '0', order: '0' });
+  assert.equal(
+    above.call(flexRevCarousel, '::scroll-button(inline-end)', flexRevSel),
+    false,
+    'order:0 ::scroll-button(inline-end) paints behind earlier order:2 select in a flex row',
+  );
+  // E1: display:contents wrapper generates no box, so its order:3 is ignored in favor of the select's order:0.
+  const flexContentsCarousel = d.getElementById('flex-contents-carousel');
+  const flexContentsSel = d.getElementById('flex-contents-sel');
+  pseudoStyles.set('flex-contents-carousel|::scroll-button(inline-end)', { position: 'static', zIndex: '0', order: '2' });
+  assert.equal(
+    above.call(flexContentsCarousel, '::scroll-button(inline-end)', flexContentsSel),
+    true,
+    'order:2 ::scroll-button(inline-end) ignores display:contents wrapper order:3 and paints above order:0 select',
   );
 });
 

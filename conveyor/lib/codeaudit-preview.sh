@@ -48,7 +48,7 @@ ca_preview_key() { # <meta json>
     since: (.since // null), sinceDigest: (.sinceDigest // null),
     diffSpec: (.diffSpec // null), diffs: (.diffs // null), source: (.source // null),
     healsDigest: (.healsDigest // null)
-  }' <<<"$1" | p_sha256
+  } + (if .action == "ssot-audit" then {pairBinding: (.pairBinding // null)} else {} end)' <<<"$1" | p_sha256
 }
 
 ca_preview_prune() { # <preview dir>
@@ -114,6 +114,7 @@ ca_preview_mismatch_why() { # <stored json> <expected json>
     elif .cli != $e.cli or .model != $e.model or .effort != $e.effort
       or (.fallbacks // []) != ($e.fallbacks // []) or (.skeptic // null) != ($e.skeptic // null) then "model or effort changed"
     elif (.profile // null) != ($e.profile // null) then "profile changed"
+    elif .action == "ssot-audit" and (.pairBinding // null) != ($e.pairBinding // null) then "pair-endpoint binding format changed"
     elif .storeDigest != $e.storeDigest then "findings store changed"
     elif (.healsDigest // null) != ($e.healsDigest // null) then "self-heals list changed"
     elif (.limits // null) != ($e.limits // null) then "batch limits changed"
@@ -137,7 +138,8 @@ ca_preview_meta() { # <sha> <area> <cli> <model> <effort> <fb_json> <sk_json> <p
       profile:(if $prof==null then null else $prof end), storeDigest:$sd,
       limits:{maxGroups:(if $mg=="" then null else ($mg|tonumber) end),
               maxBytes:(if $mb=="" then null else ($mb|tonumber) end),
-              maxBatches:(if $mx=="" then null else ($mx|tonumber) end)}}'
+              maxBatches:(if $mx=="" then null else ($mx|tonumber) end)}}
+      + (if $action == "ssot-audit" then {pairBinding: 1} else {} end)'
 }
 
 ca_preview_emit() { # <stored json> <reused bool>
@@ -232,7 +234,8 @@ ca_preview_prepare() { # <sha> <area> <cli> <model> <effort> <fb_json> <sk_json>
   if [ "$prior_result" != null ]; then
     local opts digest prog done_ids bf pending
     opts=$(jq -ce '[.cli,.model,.effort,.fallbacks,.profile]' <<<"$meta") || opts='[]'
-    if digest=$(jq -cer --argjson opt "$opts" 'select((.requiredGroups | type) == "array" and (.evidenceDigest | type) == "string") | [.evidenceDigest, $opt] | tojson' "$base.facts" 2>/dev/null) \
+    if { [ "$CA_SUB" != ssot ] || jq -e '.pairBinding == 1' <<<"$prior_result" >/dev/null 2>&1; } \
+       && digest=$(jq -cer --argjson opt "$opts" 'select((.requiredGroups | type) == "array" and (.evidenceDigest | type) == "string") | [.evidenceDigest, $opt] | tojson' "$base.facts" 2>/dev/null) \
        && jq -e --arg d "$digest" '(.digest == $d) and (.scanId | test("^[0-9a-f]{12}$"))
          and (.result | [.findings,.cards,.skipped] | all(type == "array"))
          and (.result | ([.findings[].pairId] | sort) == ([.cards[].pairId] | sort)
@@ -315,11 +318,13 @@ ca_preview_claim() { # <pid> <sha> <area> <cli> <model> <effort> <fb_json> <sk_j
 }
 
 # Validate and copy a prepared Code Audit preview under $CA_LOCK after ca_land() has run (ca_scope set by ca_begin()).
-# Sets caller's prior_result from the same locked snapshot. Returns 1 if stale/missing, 2 on lock error, 3 if store unreadable.
+# Sets caller's prior_result from the same locked snapshot and ca_preview_why when returning 1.
+# Returns 1 if stale/missing, 2 on lock error, 3 if store unreadable.
 ca_preview_use() { # <pid> <record json> <facts out> <exfile out> <bdir out>
   local pid=$1 r=$2 facts_out=$3 ex_out=$4 bdir_out=$5
   local pdir=$TESTACTS/$CA_SUB/previews base=$TESTACTS/$CA_SUB/previews/$1
   local sha area pcli pmodel peffort fb_json sk_json prof_json ex sd meta key stored prior lock rc=0
+  ca_preview_why=''
   [[ $pid =~ ^[0-9a-f]{12}$ ]] && [ -f "$base.json" ] || return 1
   jqget "$r" commit sha area area cli pcli model pmodel effort peffort || return 1
   [ "$area" = null ] && area=''
@@ -339,9 +344,14 @@ ca_preview_use() { # <pid> <record json> <facts out> <exfile out> <bdir out>
   elif ! sd=$(ca_preview_exclusions_digest "$ex") \
     || ! meta=$(ca_preview_meta "$sha" "$area" "$pcli" "$pmodel" "$peffort" "$fb_json" "$sk_json" "$prof_json" "$sd") \
     || ! key=$(ca_preview_key "$meta") \
-    || ! stored=$(cat "$base.json") \
-    || [ "$(jq -r '.key // empty' <<<"$stored")" != "$key" ] \
-    || ! ca_preview_files_ok codeaudit "$pdir" "$pid"; then
+    || ! stored=$(cat "$base.json"); then
+    ca_preview_why='preview could not be read'
+    rc=1
+  elif [ "$(jq -r '.key // empty' <<<"$stored")" != "$key" ]; then
+    ca_preview_why=$(ca_preview_mismatch_why "$stored" "$meta")
+    rc=1
+  elif ! ca_preview_files_ok codeaudit "$pdir" "$pid"; then
+    ca_preview_why='preview files missing'
     rc=1
   elif ! prior=$(jq -c '.prior // null' <<<"$ex"); then
     rc=3
@@ -352,6 +362,7 @@ ca_preview_use() { # <pid> <record json> <facts out> <exfile out> <bdir out>
       prior_result=$prior
       ca_preview_rm "$pdir" "$pid"
     else
+      ca_preview_why='preview files could not be copied'
       rc=1
     fi
   fi

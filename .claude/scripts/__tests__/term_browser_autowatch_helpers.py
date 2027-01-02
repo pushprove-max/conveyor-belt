@@ -3,125 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib
 import json
 import os
+import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-AUTO_WATCH_SH = ROOT / 'conveyor' / 'browser' / 'auto-watch.sh'
-HOOKS_JSON = ROOT / 'hooks' / 'hooks.json'
-TEST_PIN = 'a' * 40
-
-
-def _git(cwd: Path, *args: str) -> None:
-    subprocess.run(
-        ['git', '-C', str(cwd), '-c', 'user.email=test@example.com', '-c', 'user.name=Test', *args],
-        check=True,
-        capture_output=True,
-    )
-
-
-def _run_hook(payload: dict, env: dict[str, str], *, script: Path = AUTO_WATCH_SH,
-              args: tuple[str, ...] = (), command: str | None = None) -> subprocess.CompletedProcess:
-    cmd = ['bash', '-c', command] if command is not None else ['bash', str(script), *args]
-    return subprocess.run(
-        cmd,
-        input=json.dumps(payload),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-
-
-def _install_launchers(fake_home: Path, repo: Path) -> dict[str, object]:
-    """Install pinned engine symlink and real Codex/OpenCode/Antigravity launchers into fake_home."""
-    data_home = fake_home / 'data'
-    versions = data_home / 'conveyor' / 'versions'
-    versions.mkdir(parents=True, exist_ok=True)
-    pin_link = versions / TEST_PIN
-    if not pin_link.exists():
-        pin_link.symlink_to(ROOT)
-    (repo / '.conveyor' / 'project.json').write_text(
-        json.dumps({'plugin': {'commit': TEST_PIN}}) + '\n', encoding='utf-8',
-    )
-    codex_home = fake_home / 'codex'
-    codex_home.mkdir(exist_ok=True)
-    codex_hooks = codex_home / 'hooks.json'
-    agy_hooks = fake_home / 'agy' / 'hooks.json'
-    oc_plugins = fake_home / 'opencode' / 'plugins'
-    conveyor_dir = str(ROOT / 'conveyor')
-    added_path = False
-    if conveyor_dir not in sys.path:
-        sys.path.insert(0, conveyor_dir)
-        added_path = True
-    try:
-        from pylib.foreman import common as foreman_common
-        from pylib.foreman import main as foreman_main
-        install_env = {
-            'HOME': str(fake_home),
-            'XDG_DATA_HOME': str(data_home),
-            'CODEX_HOME': str(codex_home),
-            'CONVEYOR_CODEX_HOOKS': str(codex_hooks),
-            'CONVEYOR_AGY_HOOKS': str(agy_hooks),
-        }
-        with mock.patch.dict(os.environ, install_env, clear=False), \
-                mock.patch.object(foreman_common, 'CODE', str(ROOT / 'conveyor')):
-            if not foreman_main._codex_hooks():
-                raise AssertionError('_codex_hooks failed')
-            if not foreman_main._agy_hooks(str(fake_home)):
-                raise AssertionError('_agy_hooks failed')
-            if not foreman_main.install_opencode_plugin(str(oc_plugins)):
-                raise AssertionError('install_opencode_plugin failed')
-    finally:
-        if added_path:
-            sys.path.remove(conveyor_dir)
-    codex_cfg = json.loads(codex_hooks.read_text(encoding='utf-8'))
-    codex_cmd = codex_cfg['hooks']['PostToolUse'][0]['hooks'][0]['command']
-    agy_cfg = json.loads(agy_hooks.read_text(encoding='utf-8'))
-    agy_cmd = agy_cfg['conveyor']['PostToolUse'][0]['hooks'][0]['command']
-    return {
-        'codex_cmd': codex_cmd,
-        'agy_cmd': agy_cmd,
-        'oc_plugin': oc_plugins / 'conveyor-foreman.js',
-        'oc_launcher': data_home / 'conveyor' / 'opencode-hook.sh',
-    }
-
-
-def _run_opencode_plugin_after(plugin_path: Path, cwd: Path, tool: str, call_input: dict,
-                               env: dict[str, str]) -> subprocess.CompletedProcess:
-    script = (
-        'import { pathToFileURL } from "node:url";'
-        'const mod = await import(pathToFileURL(process.argv[1]).href);'
-        'const hooks = {};'
-        'const ac = new AbortController();'
-        'await mod.default.setup({'
-        '  location: { directory: process.argv[2] },'
-        '  signal: ac.signal,'
-        '  session: { hook() {} },'
-        '  tool: { hook(n, fn) { hooks[n] = fn } },'
-        '  event: { async *subscribe() {} },'
-        '});'
-        'await hooks["execute.after"]({ sessionID: "s-oc", callID: "c1", tool: process.argv[3],'
-        '  input: JSON.parse(process.argv[4]), output: "ok" });'
-        'ac.abort();'
-    )
-    return subprocess.run(
-        ['node', '--input-type=module', '-e', script, str(plugin_path), str(cwd), tool, json.dumps(call_input)],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
+from term_browser_autowatch_launchers import (
+    AUTO_WATCH_SH,
+    HOOKS_JSON,
+    ROOT,
+    _git,
+    _install_launchers,
+    _run_hook,
+    _run_opencode_plugin_after,
+)
+from term_browser_nobrowser_helpers import assert_no_browser_probe
 
 
 def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
@@ -452,6 +355,132 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         # E10: Blank replacement at EOF on a file without a trailing newline must match OpenCode 2.x's extra newline.
         oc_blank_eof_html = reports / 'oc-blank-eof.html'
         oc_blank_eof_html.write_bytes(b'<html></html>\n<!-- remove -->')
+        # Insert-only hunks (Edit or MultiEdit) on a file without a trailing newline must not accept an extra '\n'.
+        oc_insert_no_nl = reports / 'oc-insert-no-nl.html'
+        oc_insert_no_nl.write_bytes(b'<html></html>')
+        ins_expected = hashlib.sha256(b'<html></html>\n<!-- added -->\n').hexdigest()
+        ins_extra_nl = hashlib.sha256(b'<html></html>\n<!-- added -->\n\n').hexdigest()
+        for patch_body in (
+            '*** Begin Patch\n*** Update File: reports/oc-insert-no-nl.html\n@@\n+<!-- added -->\n+\n*** End Patch\n',
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-insert-no-nl.html\n'
+                '@@\n <html></html>\n@@\n+<!-- added -->\n+\n*** End Patch\n'
+            ),
+        ):
+            digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_insert_no_nl.resolve()), [])
+            tc.assertIn(ins_expected, digests)
+            tc.assertNotIn(ins_extra_nl, digests)
+        eof_then_ins_digests = auto_watch_mod._expected_html_hashes(
+            'patch',
+            {'patchText': (
+                '*** Begin Patch\n*** Update File: reports/oc-blank-eof.html\n'
+                '@@\n-<!-- remove -->\n+\n@@\n+<!-- added -->\n+\n*** End Patch\n'
+            )},
+            str(repo),
+            hook_env,
+        ).get(str(oc_blank_eof_html.resolve()), [])
+        tc.assertIn(ins_expected, eof_then_ins_digests)
+        tc.assertNotIn(ins_extra_nl, eof_then_ins_digests)
+        # E1: Replacing the last line without a trailing newline with nonblank + blank line must match '\n\n'.
+        eof_repl_expected = hashlib.sha256(b'<html></html>\n<!-- new -->\n\n').hexdigest()
+        for patch_body in (
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-blank-eof.html\n'
+                '@@\n-<!-- remove -->\n+<!-- new -->\n+\n*** End Patch\n'
+            ),
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-blank-eof.html\n'
+                '@@\n <html></html>\n@@\n-<!-- remove -->\n+<!-- new -->\n+\n*** End Patch\n'
+            ),
+        ):
+            eof_repl_digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_blank_eof_html.resolve()), [])
+            tc.assertIn(eof_repl_expected, eof_repl_digests)
+        # E2: Partial-line replacement at EOF without a trailing newline must not add an extra '\n'.
+        oc_partial_eof = reports / 'oc-partial-eof.html'
+        oc_partial_eof.write_bytes(b'<html></html>\ntext<!-- old -->')
+        partial_eof_extra = hashlib.sha256(b'<html></html>\ntext<!-- new -->\n\n').hexdigest()
+        for patch_body in (
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-partial-eof.html\n'
+                '@@\n-<!-- old -->\n+<!-- new -->\n+\n*** End Patch\n'
+            ),
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-partial-eof.html\n'
+                '@@\n <html></html>\n@@\n-<!-- old -->\n+<!-- new -->\n+\n*** End Patch\n'
+            ),
+        ):
+            partial_digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_partial_eof.resolve()), [])
+            tc.assertNotIn(partial_eof_extra, partial_digests)
+        # E3: A leading UTF-8 BOM is preserved outside line matching for Update File EOF replacements (Edit and MultiEdit).
+        oc_bom_eof = reports / 'oc-bom-eof.html'
+        oc_bom_eof.write_bytes(b'\xef\xbb\xbf<html></html>')
+        bom_eof_expected = hashlib.sha256(b'\xef\xbb\xbf<html><body>new</body></html>\n\n').hexdigest()
+        for patch_body in (
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-bom-eof.html\n'
+                '@@\n-<html></html>\n+<html><body>new</body></html>\n+\n*** End Patch\n'
+            ),
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-bom-eof.html\n'
+                '@@\n <html></html>\n@@\n-<html></html>\n+<html><body>new</body></html>\n+\n*** End Patch\n'
+            ),
+        ):
+            bom_digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_bom_eof.resolve()), [])
+            tc.assertIn(bom_eof_expected, bom_digests)
+        # E4: Deleting the last line of a file without a trailing newline must still match OpenCode's saved newline (Edit and MultiEdit).
+        oc_del_blank_eof = reports / 'oc-del-blank-eof.html'
+        oc_del_blank_eof.write_bytes(b'<html></html>\n\n<!-- remove -->')
+        del_blank_eof_expected = hashlib.sha256(b'<html></html>\n\n').hexdigest()
+        for patch_body in (
+            '*** Begin Patch\n*** Update File: reports/oc-del-blank-eof.html\n@@\n-<!-- remove -->\n*** End Patch\n',
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-del-blank-eof.html\n'
+                '@@\n <html></html>\n@@\n-<!-- remove -->\n*** End Patch\n'
+            ),
+        ):
+            del_digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_del_blank_eof.resolve()), [])
+            tc.assertIn(del_blank_eof_expected, del_digests)
+        # E5: Replacing two of three consecutive identical lines must accept the unique nonoverlapping match (Edit and MultiEdit).
+        oc_overlap = reports / 'oc-overlap.html'
+        oc_overlap.write_bytes(b'<html></html>\n<!-- row -->\n<!-- row -->\n<!-- row -->\n')
+        overlap_expected = hashlib.sha256(b'<html></html>\n<!-- a -->\n<!-- b -->\n<!-- row -->\n').hexdigest()
+        for patch_body in (
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-overlap.html\n'
+                '@@\n-<!-- row -->\n-<!-- row -->\n+<!-- a -->\n+<!-- b -->\n*** End Patch\n'
+            ),
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-overlap.html\n'
+                '@@\n <html></html>\n@@\n-<!-- row -->\n-<!-- row -->\n+<!-- a -->\n+<!-- b -->\n*** End Patch\n'
+            ),
+        ):
+            overlap_digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_overlap.resolve()), [])
+            tc.assertIn(overlap_expected, overlap_digests)
+        # E6: Replacing the first line after a leading UTF-8 BOM with a bare '+' stays rejected (Edit and MultiEdit).
+        oc_bom_blank = reports / 'oc-bom-blank.html'
+        oc_bom_blank.write_bytes(b'\xef\xbb\xbf<!-- old -->\n<html></html>\n')
+        for patch_body in (
+            '*** Begin Patch\n*** Update File: reports/oc-bom-blank.html\n@@\n-<!-- old -->\n+\n*** End Patch\n',
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-bom-blank.html\n'
+                '@@\n <html></html>\n@@\n-<!-- old -->\n+\n*** End Patch\n'
+            ),
+        ):
+            tc.assertEqual(auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_bom_blank.resolve()), []), [])
         # E9/E10: Patch delete and blank-line replacement hunks match whole lines only, not a substring inside another line.
         oc_del_sub_html = reports / 'oc-del-sub.html'
         oc_del_sub_html.write_text('<html>\n<div><!-- remove --></div>\n</html>\n', encoding='utf-8')
@@ -640,17 +669,88 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         tc.assertFalse(pending_root.exists())
         tc.assertFalse(any(e.path == str(oc_deny_html.resolve()) for e in rec.watch_tasks.values()))
 
-        # E11: Pending snapshot lock shares the engine's conveyor.pylib.locks.held() flock on pending.lock.
+        # E11: Pending snapshot lock delegates to the engine's conveyor.pylib.locks.held() flock on pending.lock.
         from conveyor.pylib import locks as engine_locks
         aw_dir = h.runtime_dir / 'autowatch'
+        lock_path = aw_dir / 'pending.lock'
         with (
+            mock.patch.object(engine_locks, 'held', wraps=engine_locks.held) as spy_held,
             auto_watch_mod._pending_lock(aw_dir),
-            tc.assertRaises(BlockingIOError),
-            engine_locks.held(aw_dir / 'pending.lock', wait=False),
         ):
+            tc.assertEqual(spy_held.call_args_list, [mock.call(lock_path)])
+            with (
+                tc.assertRaises(BlockingIOError),
+                engine_locks.held(lock_path, wait=False),
+            ):
+                pass
+        with engine_locks.held(lock_path, wait=False):
             pass
-        with engine_locks.held(aw_dir / 'pending.lock', wait=False):
-            pass
+
+        # F1: Pending snapshot writes delegate to login_common.write_private_json (mode 0600),
+        # including when CB_BROWSER_STATE_DIR is relative.
+        from conveyor.pylib import login_common as engine_login_common
+        tc.assertFalse(hasattr(auto_watch_mod._pending, 'write_json_private'))
+        f1_html = reports / 'f1-private.html'
+        f1_payload = {
+            'cwd': str(repo), 'session_id': 's-oc-f1', 'tool_use_id': 'call-f1-1', 'tool_name': 'Write',
+            'tool_input': {'file_path': str(f1_html), 'content': '<html><body>f1</body></html>'},
+        }
+        f1_snap = auto_watch_mod.pretool_snapshot(f1_payload, env=tmux_env)
+        tc.assertIsNotNone(f1_snap)
+        with mock.patch.object(
+            engine_login_common, 'write_private_json', wraps=engine_login_common.write_private_json
+        ) as spy_write:
+            f1_pf = auto_watch_mod._save_pending_snapshot(f1_snap, f1_payload, tmux_env)
+        tc.assertIsNotNone(f1_pf)
+        tc.assertEqual(spy_write.call_count, 1)
+        tc.assertEqual(stat.S_IMODE(f1_pf.stat().st_mode), 0o600)
+        f1_pf.unlink(missing_ok=True)
+        auto_watch_mod._cleanup_pending_dirs(aw_dir, f1_pf.parent)
+
+        first_key = next(iter(f1_snap['paths']))
+        other_key = str(reports / 'f1-other.html')
+        rel_snap = {
+            **f1_snap,
+            'paths': {
+                first_key: f1_snap['paths'][first_key],
+                other_key: {'before': None, 'sha256s': ['0' * 64]},
+            },
+        }
+        old_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as rel_td:
+            rel_base = Path(os.path.realpath(rel_td))
+            (rel_base / '.browser-state').mkdir(mode=0o700)
+            rel_env = {**tmux_env, 'CB_BROWSER_STATE_DIR': '.browser-state'}
+            shared_child = rel_base / 'shared' / 'child'
+            shared_rt = rel_base / 'shared' / 'browser-state'
+            shared_child.mkdir(parents=True, mode=0o700)
+            shared_rt.mkdir(parents=True, mode=0o700)
+            (rel_base / 'link').symlink_to(shared_child)
+            link_env = {**tmux_env, 'CB_BROWSER_STATE_DIR': 'link/../browser-state'}
+            os.chdir(rel_base)
+            try:
+                rel_pf = auto_watch_mod._save_pending_snapshot(rel_snap, f1_payload, rel_env)
+                tc.assertIsNotNone(rel_pf)
+                tc.assertFalse(rel_pf.is_absolute())
+                tc.assertEqual(stat.S_IMODE(rel_pf.stat().st_mode), 0o600)
+                auto_watch_mod._update_pending_file(str(rel_pf), [first_key], rel_env)
+                tc.assertEqual(set(json.loads(rel_pf.read_text(encoding='utf-8'))['paths']), {other_key})
+                tc.assertEqual(stat.S_IMODE(rel_pf.stat().st_mode), 0o600)
+                # E1: symlink/.. in CB_BROWSER_STATE_DIR must write and update under shared/browser-state,
+                # not the lexically collapsed cwd/browser-state path.
+                link_pf = auto_watch_mod._save_pending_snapshot(rel_snap, f1_payload, link_env)
+                tc.assertIsNotNone(link_pf)
+                tc.assertEqual(list(shared_rt.rglob('*.json')), [link_pf.resolve()])
+                tc.assertFalse((rel_base / 'browser-state').exists())
+                tc.assertEqual(stat.S_IMODE(link_pf.stat().st_mode), 0o600)
+                auto_watch_mod._update_pending_file(str(link_pf), [first_key], link_env)
+                shared_files = list(shared_rt.rglob('*.json'))
+                tc.assertEqual(shared_files, [link_pf.resolve()])
+                tc.assertEqual(set(json.loads(shared_files[0].read_text(encoding='utf-8'))['paths']), {other_key})
+                tc.assertFalse((rel_base / 'browser-state').exists())
+                tc.assertEqual(stat.S_IMODE(shared_files[0].stat().st_mode), 0o600)
+            finally:
+                os.chdir(old_cwd)
 
         # E8 (subagent): Legacy OpenCode emits state only for top-level sessions. A subagent snapshot stays
         # pending across parent working/clearPrompt and idle/stop events while its process is alive, opens once
@@ -685,18 +785,30 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         oc_dead_html = reports / 'oc-dead.html'
         dead_payload = {
             'cwd': str(repo), 'session_id': 's-oc-dead', 'tool_use_id': 'call-dead-1',
-            'session_pid': 424242, 'tool_name': 'Write',
+            'session_pid': os.getpid(), 'tool_name': 'Write',
             'tool_input': {'file_path': str(oc_dead_html), 'content': '<html><body>dead</body></html>'},
         }
-        dead_snap = auto_watch_mod.pretool_snapshot(dead_payload, env=tmux_env)
+        # Simulate PID reuse: capture a past start time, write matching HTML, then check against live os.getpid().
+        with mock.patch.object(auto_watch_mod._pending.procs, 'started', return_value='Mon Jan  1 00:00:00 1999'):
+            dead_snap = auto_watch_mod.pretool_snapshot(dead_payload, env=tmux_env)
         tc.assertIsNotNone(dead_snap)
         dead_pf = auto_watch_mod._save_pending_snapshot(dead_snap, dead_payload, tmux_env)
         tc.assertIsNotNone(dead_pf)
-        with mock.patch.object(auto_watch_mod._browserd, '_default_pid_alive', return_value=False):
-            tc.assertEqual(auto_watch_mod.check_pending_snapshots(
-                {'cwd': str(repo), 'state': 'working', 'session_id': 's-oc-parent'},
-                env=tmux_env,
-            ), 0)
+        oc_dead_html.write_text('<html><body>dead</body></html>', encoding='utf-8')
+        # E2: detached wait_snapshot must drop the snapshot without opening a tab while it is still polling.
+        tc.assertEqual(auto_watch_mod.wait_snapshot(
+            {**dead_snap, 'pending_file': str(dead_pf)}, env=tmux_env, timeout=0.5, poll_sec=0.01,
+        ), 0)
+        tc.assertFalse(dead_pf.exists())
+        tc.assertFalse(pending_root.exists())
+        tc.assertFalse(any(e.path == str(oc_dead_html.resolve()) for e in rec.watch_tasks.values()))
+        # E1: startup check_pending_snapshots must also drop a snapshot whose owner PID was reused.
+        dead_pf = auto_watch_mod._save_pending_snapshot(dead_snap, dead_payload, tmux_env)
+        tc.assertIsNotNone(dead_pf)
+        tc.assertEqual(auto_watch_mod.check_pending_snapshots(
+            {'cwd': str(repo), 'state': 'working', 'session_id': 's-oc-parent', 'start': True},
+            env=tmux_env,
+        ), 0)
         tc.assertFalse(dead_pf.exists())
         tc.assertFalse(pending_root.exists())
         tc.assertFalse(any(e.path == str(oc_dead_html.resolve()) for e in rec.watch_tasks.values()))
@@ -763,73 +875,9 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         tc.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
         tc.assertFalse(py_log.exists(), 'Python ran with no browser env')
 
-        # F3/E1/E7: Real daemon with no browser binary returns hasBrowser=False; Bash hook exits before find/Python
-        # even with no stamp, and file is never marked seen.
-        nobin_h = harness_cls(tc)
-        orig_launcher = nobin_h.daemon._launcher
-        nobin_h.daemon._launcher = daemon_mod._launch.launch_browser
-        nobin_res = nobin_h.call_async(nobin_h.daemon.reserve('ct-nobin', 'app-repo'))
-        nobin_rec = nobin_h.daemon.terminals['ct-nobin']
-        find_log = base / 'find.log'
-        real_find = subprocess.check_output(['which', 'find'], text=True).strip()
-        spy_find = spy_bin / 'find'
-        spy_find.write_text(f'#!/usr/bin/env bash\necho "$@" >> "{find_log}"\nexec "{real_find}" "$@"\n', encoding='utf-8')
-        spy_find.chmod(0o755)
-        nobin_env = {**hook_env, 'CB_BROWSER_URL': nobin_res['cdpUrl'], 'CB_BROWSER_STATE_DIR': str(nobin_h.runtime_dir)}
-        with mock.patch.object(daemon_mod._launch, 'discover_browser', return_value=None):
-            st_code, st_info = cli_mod._http_call(nobin_res['cdpUrl'], 'GET', '/cb/v1/status')
-            tc.assertEqual(st_code, 200)
-            tc.assertFalse(st_info['hasBrowser'])
-            tc.assertNotIn('browserError', st_info)
-            py_log.unlink(missing_ok=True)
-            find_log.unlink(missing_ok=True)
-            r = _run_hook({'cwd': str(repo), 'session_id': 's1', 'tool_name': 'Bash',
-                           'tool_input': {'command': 'echo hi > reports/card.html'}}, nobin_env)
-            tc.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
-            tc.assertFalse(find_log.exists(), 'find ran on a host without a browser')
-            tc.assertFalse(py_log.exists(), 'Python ran on a host without a browser')
-            tc.assertFalse((nobin_h.runtime_dir / 'autowatch').exists())
-            # E1: Same check with CB_BROWSER_URL unset (Board reserves by sessionId with no tmux_pane).
-            spy_tmux = spy_bin / 'tmux'
-            spy_tmux.write_text('#!/usr/bin/env bash\necho ct-nobin\n', encoding='utf-8')
-            spy_tmux.chmod(0o755)
-            nobin_tmux_env = {k: v for k, v in nobin_env.items() if k != 'CB_BROWSER_URL'}
-            nobin_tmux_env.update({'TMUX_PANE': '%12', 'CONVEYOR_TERM_SOCKET': '/tmp/ct-nobin.sock'})
-            r = _run_hook({'cwd': str(repo), 'session_id': 's1', 'tool_name': 'Bash',
-                           'tool_input': {'command': 'echo hi > reports/card.html'}}, nobin_tmux_env)
-            tc.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
-            tc.assertFalse(find_log.exists(), 'find ran on a browserless tmux terminal without CB_BROWSER_URL')
-            tc.assertFalse(py_log.exists(), 'Python ran on a browserless tmux terminal without CB_BROWSER_URL')
-            tc.assertFalse((nobin_h.runtime_dir / 'autowatch').exists())
-            st, data = cli_mod._http_call(nobin_res['cdpUrl'], 'POST', '/cb/v1/watch',
-                                          {'path': str(card_html), 'auto': True})
-            tc.assertEqual((st, data), (200, {'skipped': True, 'reason': 'no-browser', 'watching': False}))
-            tc.assertFalse(nobin_rec.auto_watched)
-            tc.assertEqual(nobin_rec.last_error, '')
-
-        # F7: Invalid explicit CB_BROWSER_BIN is surfaced on status, watch (503), and the daemon log instead of hidden.
-        bad_bin_msg = "CB_BROWSER_BIN is set to '/missing/browser', which does not exist or is not executable."
-        with mock.patch.object(daemon_mod._launch, 'discover_browser',
-                               side_effect=daemon_mod._launch.BrowserNotFoundError(bad_bin_msg)):
-            st_code, st_info = cli_mod._http_call(nobin_res['cdpUrl'], 'GET', '/cb/v1/status')
-            tc.assertEqual(st_code, 200)
-            tc.assertFalse(st_info['hasBrowser'])
-            tc.assertIn('CB_BROWSER_BIN', st_info.get('browserError', ''))
-            st, err_data = cli_mod._http_call(nobin_res['cdpUrl'], 'POST', '/cb/v1/watch',
-                                              {'path': str(card_html), 'auto': True})
-            tc.assertEqual(st, 503)
-            tc.assertIn('CB_BROWSER_BIN', err_data.get('error', ''))
-            tc.assertFalse(nobin_rec.auto_watched)
-            r = _run_hook({'cwd': str(repo), 'session_id': 's1', 'tool_name': 'Bash',
-                           'tool_input': {'command': 'echo hi > reports/card.html'}}, nobin_env)
-            tc.assertEqual((r.returncode, r.stdout, r.stderr), (0, '', ''))
-            logs = list(nobin_h.runtime_dir.glob('*.log'))
-            tc.assertEqual(len(logs), 1)
-            tc.assertIn('CB_BROWSER_BIN', logs[0].read_text(encoding='utf-8'))
-
-        # Once a browser becomes available later, auto-watch can open that same file.
-        nobin_h.daemon._launcher = orig_launcher
-        st, opened = cli_mod._http_call(nobin_res['cdpUrl'], 'POST', '/cb/v1/watch',
-                                        {'path': str(card_html), 'auto': True})
-        tc.assertEqual(st, 200)
-        tc.assertTrue(opened['watching'])
+        assert_no_browser_probe(
+            tc, daemon_mod, cli_mod, harness_cls,
+            base=base, repo=repo, reports=reports, card_html=card_html,
+            hook_env=hook_env, spy_bin=spy_bin, py_log=py_log,
+            run_hook=_run_hook, auto_watch_sh=AUTO_WATCH_SH,
+        )

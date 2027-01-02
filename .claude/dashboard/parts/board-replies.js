@@ -19,8 +19,8 @@
       if (changed) onMoved();
     }
     // One the Rules panel was answered with is drawn as the Board's own for the project shown; one for another project is
-    // kept for it (S.kept) until it is picked again (render). The line's Undo stays: an Undo of a change to the pins
-    // works out what it sends from the newest pins when it is clicked (pinsBack).
+    // kept for it (S.kept) until it is picked again (render). The line's Undo stays: a Queue Undo checks the pins the
+    // original action left (pinsBack); a Rules Undo works out its order from the newest pins when clicked (orderBack).
     const keepFor = (repo, rec, ms, holds) => {
       const k = S.kept.get(repo);
       if (k && k.d) heard(rec, ms, holds, k);

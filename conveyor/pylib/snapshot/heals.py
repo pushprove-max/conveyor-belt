@@ -19,8 +19,9 @@ import subprocess
 import sys
 
 from ..rowsview import issuepick, wholeend
-from . import procs
+from . import auditprio, auditskips, procs
 from .acts import Bad, actrecords, markdead, values
+from .areas import LINE, areamap, fileof, repopath
 from .declined import one as _one
 from .facts import PackError, lastline, readjson, readtext
 from .jqv import (
@@ -44,52 +45,10 @@ from .records import loads
 from .release import branch, freelock, git
 from .testfiles import runnerfiles, testpaths, tracked
 
-LINE = re.compile(r"([A-Za-z0-9_./-]+):([0-9]{1,9})")
-TICK = re.compile(r"`([A-Za-z0-9_./-]+)(?=`)")
-PLAIN = re.compile(r"(?<![A-Za-z0-9_./:-])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]*)?\.[A-Za-z][A-Za-z0-9]*)(?![A-Za-z0-9_/-])")
-
 
 def stream(path):
     """jq -c 'objects' <file>: each object of the file's values, up to the first that does not read."""
     return [v for v in values(readtext(path) or "", whole=False) if isinstance(v, dict)]
-
-
-def repopath(p, c):
-    """AREAJQ's repopath($c): p as a path from the repository's root (one under the cards folder c read in its card's
-    worktree); None when it is no path of a file."""
-    p = p.removeprefix("./")
-    if p.startswith("/"):
-        if c == "" or not p.startswith(c + "/"):
-            return None
-        p = re.sub("^[^/]+/", "", p[len(c) + 1:], count=1)
-    if p == "" or re.search(r"/\.\.?/", "/" + p + "/") or not re.search(r"/|\.[A-Za-z][A-Za-z0-9]*$", p):
-        return None
-    return p
-
-
-def fileof(t, m, c):
-    """AREAJQ's fileof($m; $c): the first file the text t names, None for none."""
-    def known(f):
-        return "/" in f or (isinstance(m, dict) and isinstance(m.get("paths"), dict) and f in m["paths"])
-    cands = [x[1] for x in LINE.finditer(t)]
-    cands += [x[1] for x in TICK.finditer(t) if known(x[1])]
-    cands += [x[1] for x in PLAIN.finditer(t) if known(x[1])]
-    if re.search(r"^[A-Za-z0-9_./-]+$", t):
-        cands.append(t)
-    for x in cands:
-        p = repopath(x, c)
-        if p is not None:
-            return p
-    return None
-
-
-def areamap(f):
-    """areamap(): the pack's labels.areaPaths, None when it has none or the pack does not read."""
-    try:
-        v = f.get("labels.areaPaths")
-    except PackError:
-        return None
-    return None if v == "" else v
 
 
 def mapsources(f, vals, name=""):
@@ -433,7 +392,7 @@ def healssnap(f, cards=(), ended=None, snap=None, actions=None):
         if isinstance(ps.get("running"), dict):
             run = ps["running"]
             ps = {**ps, "running": {**run, "hasText": testmap.hastext(acts, run.get("id"))}}
-        parts = {subdir: auditpart(acts, records[action], subdir, f.clock(), prices=prices) for action, subdir in audits.items()}
+        parts = {subdir: auditpart(acts, records[action], subdir, f.clock(), prices=prices, project=getattr(f, "repo", None)) for action, subdir in audits.items()}
         candidates = [p["run"] for p in parts.values() if p["run"] and p["run"].get("canContinue")]
         if candidates:
             head = suite.audit_head(f)
@@ -620,6 +579,7 @@ def fixpart(f):
 
 AUDIT_RUN_KEYS = ("id", "state", "start", "asked", "end", "commit", "area", "cli", "model", "effort", "fallbacks", "skeptic", "modelSkipped", "watermarkHeld", "reason")
 AUDIT_FILED_STATES = ("Filed", "Landed", "Verified", "Still present", "Could not verify")
+AUDIT_HELD_STATES = ("Dismissed",) + AUDIT_FILED_STATES
 AUDITS = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security", "leak-audit": "leaks", "concurrency-audit": "concurrency", "perf-audit": "perf"}
 AUDIT_OPEN_CAP = 200
 AUDIT_CORR_VERDICTS = ("confirmed", "disputed", "unavailable")
@@ -723,10 +683,6 @@ def _audit_preview(item):
     return item
 
 
-def _audit_recent(item):
-    return max((v for k, v in item.items() if k.endswith("At") and isinstance(v, str)), default="")
-
-
 def _audit_run(r, folder, now, filed_cap=AUDIT_OPEN_CAP, prices=None):
     """Use the run's own coverage or its pre-scanner facts while it runs. Only a run with a profile needs now."""
     from . import auditcost
@@ -756,6 +712,8 @@ def _audit_run(r, folder, now, filed_cap=AUDIT_OPEN_CAP, prices=None):
         out["findingCount"] = len(r["findings"])
     for key in ("cards", "skipped"):
         items = [c for c in r[key] if isinstance(c, dict)] if isinstance(r.get(key), list) else []
+        if key == "skipped":
+            items = auditskips.non_accepted_skips(items)
         out[key] = [_audit_preview(c) for c in items[:AUDIT_OPEN_CAP]]
         if len(items) > AUDIT_OPEN_CAP:
             out[key + "Total"] = len(items)
@@ -795,16 +753,61 @@ def _repo_visibility(st):
     return "public"
 
 
-def audit_groups(store, recs, subdir, now):
+def _ssot_held_map_fn():
+    import importlib
+    tools = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tools")
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    return importlib.import_module("ssotaudit_gate").ssot_held_map
+
+
+def _ssot_rereview(item, expected, held_by_pair):
+    if expected is None:
+        return None
+    pid = item["pairId"]
+    cn, cp = item["canonical"].get("path", ""), item["copy"].get("path", "")
+    held = held_by_pair.get(expected)
+    if expected != pid:
+        note = ""
+        if held is not None and held[1] != pid:
+            st, owner = held
+            note = f" (already {st})" if owner == expected else f" (already {st} under `{owner}`)"
+        return {"needsRereview": True,
+                "rereviewReason": f"Cited pair ({cn} and {cp}) matches `{expected}`{note}, not `{pid}`; re-review required."}
+    if item.get("status") == "Open" and held is not None and held[1] != pid:
+        st, owner = held
+        return {"needsRereview": True,
+                "rereviewReason": f"Cited pair ({cn} and {cp}) is already {st} under `{owner}`; re-review required."}
+    return None
+
+
+def audit_groups(store, recs, subdir, now, project=None):
     card_ns = _audit_card_numbers(recs)
+    proj_by_scan = {r["id"]: r["project"] for r in recs
+                    if isinstance(r.get("id"), str) and isinstance(r.get("project"), str) and r["project"]}
     opened, dismissed, filed = [], [], []
     raw_fs = store.get("findings")
-    for x in raw_fs if isinstance(raw_fs, list) else ():
-        if not (isinstance(x, dict) and isinstance(x.get("pairId"), str)):
-            continue
+    raw_leg = store.get("legacyFindings") if subdir == "ssot" else None
+    raw_list = [(False, x) for x in (raw_fs if isinstance(raw_fs, list) else ())
+                if isinstance(x, dict) and isinstance(x.get("pairId"), str)]
+    raw_list += [(True, x) for x in (raw_leg if isinstance(raw_leg, list) else ())
+                 if isinstance(x, dict) and isinstance(x.get("pairId"), str)]
+    ssot_exp, held_by_pair = {}, {}
+    if subdir == "ssot":
+        ssot_exp, held_by_pair = _ssot_held_map_fn()(
+            [x for _, x in raw_list],
+            lambda x: (proj_by_scan.get(x.get("scanId")) if isinstance(x.get("scanId"), str) else None) or project,
+        )
+    for idx, (is_legacy, x) in enumerate(raw_list):
         sid = x.get("scanId")
-        cn = card_ns.get((sid, x["pairId"])) if isinstance(sid, str) else None
+        cn = card_ns.get((sid, x["pairId"])) if isinstance(sid, str) and not is_legacy else None
         item = {**x, "cardN": cn} if cn is not None else dict(x)
+        if is_legacy:
+            item["legacy"] = True
+        if subdir == "ssot":
+            flag = _ssot_rereview(item, ssot_exp.get(idx), held_by_pair)
+            if flag:
+                item.update(flag)
         if "corroboration" in x:
             corr = _audit_corroboration(x.get("corroboration"))
             if corr is None:
@@ -814,16 +817,16 @@ def audit_groups(store, recs, subdir, now):
         if subdir == "perf":
             item = {**{k: v for k, v in item.items() if k not in AUDIT_PERF_KEYS}, **_audit_perf(x, now)}
         st = x.get("status")
-        if st == "Open":
+        if st == "Open" and not is_legacy:
             opened.append(item)
         elif st == "Dismissed":
             dismissed.append(item)
-        elif st in AUDIT_FILED_STATES:
+        elif st in AUDIT_FILED_STATES or (is_legacy and (x.get("filedIssue") is not None or x.get("filedIssues"))):
             filed.append(item)
     return {"open": opened, "dismissed": dismissed, "filed": filed}
 
 
-def _audit_checkpoint(run, store):
+def _audit_checkpoint(run, store, subdir=None):
     cov = run.get("coverage")
     if not isinstance(cov, dict) or cov.get("resumable") is not True or run.get("profile") is not None \
             or not run.get("end") or run.get("state") == "done" or cov.get("truncated") \
@@ -832,21 +835,28 @@ def _audit_checkpoint(run, store):
     saved = store.get("continuations")
     if not isinstance(saved, dict) or not re.fullmatch("[0-9a-f]{12}", str(run.get("id"))):
         return False
-    for item in saved.values():
-        if not isinstance(item, dict) or item.get("scanId") != run["id"]:
-            continue
-        result = item.get("result")
-        try:
-            digest = json.loads(item.get("digest"))
-        except (TypeError, ValueError):
-            return False
-        return (isinstance(digest, list) and len(digest) == 2 and isinstance(digest[0], str)
-                and digest[1] == [run.get(k) for k in ("cli", "model", "effort", "fallbacks", "profile")]
-                and isinstance(result, dict) and all(isinstance(result.get(k), list) for k in ("cards", "findings", "skipped")))
+    targets = [run["id"]]
+    resumed = run.get("resumedFrom")
+    if isinstance(resumed, str) and resumed != run["id"] and re.fullmatch("[0-9a-f]{12}", resumed):
+        targets.append(resumed)
+    for target in targets:
+        for item in saved.values():
+            if not isinstance(item, dict) or item.get("scanId") != target:
+                continue
+            if subdir == "ssot" and item.get("pairBinding") != 1:
+                return False
+            result = item.get("result")
+            try:
+                digest = json.loads(item.get("digest"))
+            except (TypeError, ValueError):
+                return False
+            return (isinstance(digest, list) and len(digest) == 2 and isinstance(digest[0], str)
+                    and digest[1] == [run.get(k) for k in ("cli", "model", "effort", "fallbacks", "profile")]
+                    and isinstance(result, dict) and all(isinstance(result.get(k), list) for k in ("cards", "findings", "skipped")))
     return False
 
 
-def auditpart(acts, recs, subdir, now=None, prices=None):
+def auditpart(acts, recs, subdir, now=None, prices=None, project=None):
     """Project one audit's findings and action records into the live snapshot. Only perf needs now, in epoch seconds."""
     folder = os.path.join(acts, subdir)
     recs = markdead(recs)
@@ -854,18 +864,22 @@ def auditpart(acts, recs, subdir, now=None, prices=None):
     queued = sort_by([r for r in recs if r.get("state") == "queued"], lambda r: [r.get("asked"), r.get("start")])
     ended = sort_by([r for r in recs if r.get("state") not in ("running", "queued")], lambda r: [r.get("end") or r.get("start"), r.get("start"), r.get("asked")])
     raw_run = running[-1] if running else queued[0] if queued else ended[-1] if ended else None
-    store = readjson(os.path.join(folder, "findings.json"))
-    store = store if isinstance(store, dict) else {}
+    store, store_err = auditskips.read_findings_store(os.path.join(folder, "findings.json"))
     run = None if raw_run is None else _audit_run(raw_run, folder, now, prices=prices)
     same = run is None or store.get("lastScanId") == run["id"]
     cov = run and run["coverage"]
-    if run and _audit_checkpoint(raw_run, store):
+    if run and _audit_checkpoint(raw_run, store, subdir):
         run["canContinue"] = True
     if cov is None and not (running or queued) and (same or not store.get("lastScanId")):
         cov = _audit_cov(store.get("lastCoverage"))
-    groups = audit_groups(store, recs, subdir, now)
+    groups = audit_groups(store, recs, subdir, now, project=project)
     opened, dismissed, filed = groups["open"], groups["dismissed"], groups["filed"]
     store_u = store.get("unjudged")
+    last_id = store.get("lastScanId")
+    store_mismatch = run is not None and auditskips.attach_run_meta(
+        run, store, raw_run=raw_run, error=store_err, active=bool(running or queued),
+        has_store=bool(any(groups.values()) or (isinstance(store_u, list) and store_u)),
+        last_rec=next((r for r in recs if isinstance(last_id, str) and r.get("id") == last_id), None))
     run_u = raw_run.get("unjudged") if raw_run is not None else None
     raw_u = run_u if isinstance(run_u, list) else (
         store_u if isinstance(store_u, list) and (same or not (running or queued or store.get("lastScanId"))) else [])
@@ -878,18 +892,26 @@ def auditpart(acts, recs, subdir, now=None, prices=None):
         ep = dp + cov["remainingPairs"]
     out = {"run": run, "coverage": cov,
            "unjudged": unjudged, "watermarkHeld": wh, "expectedPairs": ep, "decidedPairs": dp,
-           "filedCounts": _audit_filed_counts(filed)}
+           "filedCounts": _audit_filed_counts(filed),
+           "priorities": dict(auditprio.load_priorities(required=AUDITS.values())[subdir])}
     if subdir == "security":
         out["repoVisibility"] = _repo_visibility(os.path.dirname(acts))
+    if store_mismatch:
+        return {**{k: v for k, v in out.items() if k != "filedCounts"}, "open": [], "dismissed": [], "filed": []}
     if subdir == "perf":
         out.update(_audit_perf_counts(opened))
     needs_page = False
     for key, items, cap in (("open", opened, AUDIT_OPEN_CAP), ("dismissed", dismissed, 100), ("filed", filed, 100)):
-        if len(items) > cap:
+        if key == "open":
+            # Sort a copy so groups["open"] stays in store order for the revision shared with auditpage.
+            if len(items) > cap:
+                out[key + "Total"] = len(items)
+            items = auditprio.sort_open(list(items), subdir, required=AUDITS.values())
+        elif len(items) > cap:
             out[key + "Total"] = len(items)
             # Keep the store order for the revision shared with auditpage.
             items = items[::-1]
-            items.sort(key=_audit_recent, reverse=True)
+            items.sort(key=auditprio.recent, reverse=True)
         previews = [_audit_preview(x) for x in items[:cap]]
         out[key] = previews
         if len(items) > cap or any(x.get("previewCut") for x in previews):

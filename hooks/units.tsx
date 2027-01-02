@@ -2,6 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
+import { hasActiveGithubRun, hasExpiredGithubRun } from './sources'
 import { UNREAD_TABS, actionsEl, fetchCaps, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Load, Tab } from './units-actions'
 import { boardOf, boardOfFeed, confirmedAt, foremanOf, noteLines, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts, undatedMap } from './sources'
@@ -435,13 +436,26 @@ let feedBoard: { board: Board; at: number } | null = null
 // A board with no testMap stays without one: laid over the state, it keeps the map the fetch gave.
 const boardPart = (b: Board): Board => ({ snap: b.snap, note: b.note, notes: b.notes, host: b.host, ...('testMap' in b ? { testMap: b.testMap } : {}) })
 const feedTick = ($: EngineInterface) => {
-  if (feedBusy || !feedDir || !main || !anyWanted()) return
+  if (feedBusy || !main || !anyWanted()) return
   feedBusy = true
   void (async () => {
-    const st = await $.fs.stat(`${feedDir}/units-feed.json`).catch(() => undefined)
-    // feedAt is the feed last published: one a poll read and has not drawn yet (its fetch still out) is drawn now.
     const drawn = (await read($, state)) as State | null
     const now0 = await $.clock.now()
+    const advanceClock = async (onlyExpiry: boolean) => {
+      if (!drawn?.snap) return
+      const shownAt = Math.max(drawn.now, await read($, clockNow))
+      if ((!onlyExpiry && drawn.snap.belt.some(b => b.live?.lastOutputAt != null))
+        || hasActiveGithubRun(drawn.snap, now0)
+        || hasExpiredGithubRun(drawn.snap, shownAt, now0)) {
+        await update($, clockNow, () => now0)
+      }
+    }
+    if (!feedDir) {
+      await advanceClock(true)
+      return
+    }
+    const st = await $.fs.stat(`${feedDir}/units-feed.json`).catch(() => undefined)
+    // feedAt is the feed last published: one a poll read and has not drawn yet (its fetch still out) is drawn now.
     if (!st || now0 - st.mtimeMs > STREAM_FRESH) {
       // The feed has stopped (the collector ended, or lost its stream and its file went stale). A board the feed gave
       // is said to be old at once, and a poll reads the host itself, not waiting out the minute (an
@@ -455,7 +469,9 @@ const feedTick = ($: EngineInterface) => {
           return { ...c, notes: [`units: the live feed has stopped (its file is ${age}); the board is as it last gave it, reading the host`, ...c.notes], now: now0 }
         })
         void tick($).catch(() => undefined)
+        return
       }
+      await advanceClock(true)
       return
     }
     const kept = readingHost && lastFeed?.at === st.mtimeMs && !lastFeed.live
@@ -480,8 +496,8 @@ const feedTick = ($: EngineInterface) => {
         feedAt = got.at
       }
     }
-    // Nothing new in the feed, but a running step's "last output N s ago" counts on: the clock moves each second.
-    if (drawn?.snap?.belt.some(b => b.live?.lastOutputAt != null)) await update($, clockNow, () => now0)
+    // Nothing new in the feed, but a running step's "last output N s ago" counts on and finished GitHub runs expire.
+    await advanceClock(false)
   })().catch(() => undefined).finally(() => { feedBusy = false })
 }
 

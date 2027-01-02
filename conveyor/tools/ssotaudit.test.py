@@ -4,56 +4,18 @@ import contextlib
 import io
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-if HERE not in sys.path:
-    sys.path.insert(0, HERE)
+HELPERS = os.path.join(os.path.dirname(HERE), 'tests', 'helpers')
+for p in (HERE, HELPERS):
+    if p not in sys.path:
+        sys.path.insert(0, p)
 import ssotaudit as sa
 import ssotaudit_gate as gate
-
-GIT_ENV = {
-    **os.environ,
-    'GIT_AUTHOR_NAME': 'Test',
-    'GIT_AUTHOR_EMAIL': 'test@example.com',
-    'GIT_COMMITTER_NAME': 'Test',
-    'GIT_COMMITTER_EMAIL': 'test@example.com',
-    'GIT_OPTIONAL_LOCKS': '0',
-    'LC_ALL': 'C',
-}
-
-
-def git(repo, *args):
-    r = subprocess.run(['git', '-C', repo, *args], capture_output=True, env=GIT_ENV, check=False)
-    if r.returncode != 0:
-        raise AssertionError(f'git {" ".join(args)} failed: {r.stderr.decode("utf-8", "replace")}')
-    return r.stdout.decode('utf-8', 'replace').strip()
-
-
-def init_repo(root):
-    os.makedirs(root, exist_ok=True)
-    git(root, 'init', '-q')
-    git(root, 'config', 'core.autocrlf', 'false')
-
-
-def write_files(root, mapping):
-    for rel, content in mapping.items():
-        full = os.path.join(root, rel)
-        os.makedirs(os.path.dirname(full), exist_ok=True)
-        mode = 'wb' if isinstance(content, bytes) else 'w'
-        kw = {} if isinstance(content, bytes) else {'encoding': 'utf-8'}
-        with open(full, mode, **kw) as fh:
-            fh.write(content)
-
-
-def commit_all(root, msg='commit'):
-    git(root, 'add', '-A')
-    git(root, 'commit', '-q', '--allow-empty', '-m', msg)
-    return git(root, 'rev-parse', 'HEAD')
-
+from ssotaudit_repo import commit_all, git, init_repo, write_files
 
 HELPER_A = '''\
 import re
@@ -136,16 +98,19 @@ class SsotAuditTests(unittest.TestCase):
             text = sa.scan_repo(repo, sha)
             candidate, = json.loads(text)['candidates']
             pid, = candidate['pairIds']
-            write_files(repo, {'facts.json': text, 'judge.txt': (
-                f'SKIP: {pid} |\nSKIP: duplicate-helper:1111111111111111 | unknown\n'
-                f'SKIP: `{pid}` | Independent limits\n')})
-            result = json.loads(gate.check_judge_output(
-                repo, sha, os.path.join(repo, 'facts.json'), os.path.join(repo, 'judge.txt')))
-            bad, unknown, good = result['skipped']
+            write_files(repo, {'facts.json': text, 'bad_judge.txt': (
+                f'SKIP: {pid} |\nSKIP: duplicate-helper:1111111111111111 | unknown\n'),
+                'judge.txt': f'SKIP: `{pid}` | Independent limits\n'})
+            bad_res = json.loads(gate.check_judge_output(
+                repo, sha, os.path.join(repo, 'facts.json'), os.path.join(repo, 'bad_judge.txt')))
+            bad, unknown = bad_res['skipped']
             self.assertEqual([bad['line'], unknown['line']], [1, 2])
             self.assertNotIn('pairId', bad)
             self.assertNotIn('pairId', unknown)
-            self.assertEqual(good, {'pairId': pid, 'why': 'Independent limits', 'line': 3,
+            result = json.loads(gate.check_judge_output(
+                repo, sha, os.path.join(repo, 'facts.json'), os.path.join(repo, 'judge.txt')))
+            good, = result['skipped']
+            self.assertEqual(good, {'pairId': pid, 'why': 'Independent limits', 'line': 1,
                                     'fingerprint': candidate['evidenceFingerprint']})
             saved = {pid: good['fingerprint']}
             self.assertEqual(json.loads(sa.scan_repo(repo, sha, fingerprints=saved))['includedGroups'], 0)
@@ -168,23 +133,168 @@ class SsotAuditTests(unittest.TestCase):
             pid = next(p for p in pairs if p.startswith('duplicate-helper:'))
             entries, blobs = gate._load_pinned_blobs(repo, sha, files)
 
-            def quote(path, start, end):
-                # Even a correct judge-supplied symbol label cannot vouch for unrelated text.
-                return {'path': path, 'startLine': start, 'endLine': end, 'symbol': 'normalize_slug',
+            def quote(path, start, end, symbol):
+                return {'path': path, 'startLine': start, 'endLine': end, 'symbol': symbol,
                         'quote': '\n'.join(files[path].splitlines()[start - 1:end])}
 
             def check(primary, secondary):
                 finding = {'pairId': pid, 'canonical': primary, 'copy': secondary}
                 return gate._gate_finding(finding, pairs, set(), {}, entries, blobs)
 
-            canonical = quote('src/a.py', 1, 4)
-            copy = quote('src/b.py', 10, 10)
-            caller = quote('src/use.py', 1, 1)
+            canonical = quote('src/a.py', 1, 4, 'normalize_slug')
+            copy = quote('src/b.py', 1, 4, 'make_slug')
+            caller = quote('src/use.py', 1, 1, 'normalize_slug')
             self.assertIsNone(check(canonical, copy))
-            self.assertIsNone(check(canonical, caller))
-            self.assertIn('canonical quote', check(caller, copy))
-            self.assertIn('canonical quote', check(quote('src/a.py', 1, 1), copy))
-            self.assertIn('copy quote', check(canonical, quote('src/use.py', 2, 2)))
+            self.assertIsNone(check(copy, canonical))
+            self.assertIn('mapped endpoints', check(canonical, caller))
+            self.assertIn('mapped endpoints', check(caller, copy))
+            self.assertIn('mapped endpoints', check(canonical, quote('src/b.py', 1, 4, 'normalize_slug')))
+            self.assertIn('mapped endpoints', check(quote('src/a.py', 1, 1, 'normalize_slug'), quote('src/b.py', 10, 10, 'make_slug')))
+
+    # Bug it catches (#4959): multi-location SSOT groups accepting quotes from a different pair, keeping first wins
+    # on conflicting decisions, leaking stale pairs after filter/split, or hiding miscredited stored findings.
+    def test_pairs_bind_exact_endpoints_reversal_and_conflicts(self):
+        from pylib.snapshot import heals as snapshot_heals
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = os.path.join(tmp, 'pairs-app')
+            init_repo(repo)
+            files = {
+                'src/a.py': HELPER_A + '\nRETRY_WINDOW = 10\n',
+                'src/b.py': HELPER_B_DIVERGED + '\nRETRY_WINDOW = 20\n',
+                'src/c.py': HELPER_C_IDENTICAL + '\nRETRY_WINDOW = 30\n',
+                'src/storage.py': 'import os\ndef flush_durable(fd):\n    os.fsync(fd)\n',
+                'src/writer.py': 'from storage import flush_durable\nflush_durable(1)\n',
+                'src/raw1.py': 'import os\ndef dump_one(fd):\n    os.fsync(fd)\n',
+                'src/raw2.py': 'import os\ndef dump_two(fd):\n    os.fsync(fd)\n',
+            }
+            write_files(repo, files)
+            sha = commit_all(repo)
+            raw = sa.scan_repo(repo, sha, project='pairs-app')
+            doc = json.loads(raw)
+            dossier = os.path.join(tmp, 'dossier.json')
+            with open(dossier, 'w', encoding='utf-8') as fh:
+                fh.write(raw)
+            by_kind = {c['kind']: c for c in doc['candidates']}
+            self.assertEqual(set(by_kind), {'duplicate-helper', 'diverged-contract', 'wrapper-bypass'})
+            for kind, cand in by_kind.items():
+                self.assertEqual(set(cand['pairs']), set(cand['pairIds']), kind)
+                for pid, eps in cand['pairs'].items():
+                    self.assertEqual(len(eps), 2, (kind, pid))
+                    for ep in eps:
+                        self.assertEqual({'path', 'symbol', 'line', 'endLine'} <= set(ep), True)
+
+            contract = by_kind['diverged-contract']
+            pid_by_paths = {tuple(ep['path'] for ep in eps): pid for pid, eps in contract['pairs'].items()}
+            p_ab = pid_by_paths[('src/a.py', 'src/b.py')]
+            p_bc = pid_by_paths[('src/b.py', 'src/c.py')]
+            line_for = {ep['path']: ep['line'] for eps in contract['pairs'].values() for ep in eps}
+
+            # filter_handled and partition_batches keep pairs aligned with pairIds.
+            kept, _ = sa.filter_handled([contract], {p_bc}, {p_bc: contract['evidenceFingerprint']})
+            self.assertNotIn(p_bc, kept[0]['pairs'])
+            self.assertIn(p_ab, kept[0]['pairs'])
+            self.assertEqual(set(kept[0]['pairs']), set(kept[0]['pairIds']))
+            bdir = os.path.join(tmp, 'b')
+            sa.partition_batches({'sha': sha}, [contract], 1, 0, 1, 900, 5, bdir)
+            for name in sorted(os.listdir(bdir)):
+                with open(os.path.join(bdir, name), encoding='utf-8') as fh:
+                    for c in json.load(fh)['candidates']:
+                        self.assertEqual(set(c['pairs']), set(c['pairIds']))
+
+            def block(pid, left, right):
+                ql = files[left].splitlines()[line_for[left] - 1]
+                qr = files[right].splitlines()[line_for[right] - 1]
+                return (
+                    f'FINDING: {pid}\nKIND: Fact\nCONDITION: Diverged\nFIX: CONSOLIDATE\nSUMMARY: Sync RETRY_WINDOW\n'
+                    f'CANONICAL: {left}:{line_for[left]} | RETRY_WINDOW\nCANONICAL QUOTE:\n{ql}\nEND QUOTE\n'
+                    f'COPY: {right}:{line_for[right]} | RETRY_WINDOW\nCOPY QUOTE:\n{qr}\nEND QUOTE\nEND FINDING\n'
+                    f'CARD: Sync RETRY_WINDOW\nFOR: {pid}\n## Cause\nDrift.\n## Done when\n- Share one value.\nEND CARD\n'
+                )
+
+            def run_gate(text):
+                tp = os.path.join(tmp, 'judge.txt')
+                with open(tp, 'w', encoding='utf-8') as fh:
+                    fh.write(text)
+                return json.loads(gate.check_judge_output(repo, sha, dossier, tp))
+
+            # Quotes from (b, c) must fail for p_ab and name both mapped endpoints.
+            wrong = run_gate(block(p_ab, 'src/b.py', 'src/c.py'))
+            self.assertEqual(wrong['findings'], [])
+            self.assertTrue(any('src/a.py' in s['why'] and 'src/b.py' in s['why'] for s in wrong['skipped']), wrong)
+
+            # Reversed quotes (b, a) must pass for p_ab.
+            rev = run_gate(block(p_ab, 'src/b.py', 'src/a.py'))
+            self.assertEqual([f['pairId'] for f in rev['findings']], [p_ab])
+
+            # Conflicting decisions leave the pairId unresolved with a conflict reason.
+            for txt in (
+                block(p_ab, 'src/a.py', 'src/b.py') + f'\nSKIP: {p_ab} | Intentional\n',
+                block(p_ab, 'src/a.py', 'src/b.py') + '\n' + block(p_ab, 'src/b.py', 'src/a.py'),
+                f'SKIP: {p_ab} | First\nSKIP: {p_ab} | Second\n',
+                block(p_ab, 'src/a.py', 'src/b.py') + f'\nDECLINED: {p_ab} | Refused\n',
+                f'FINDING: {p_ab}\nKIND: BadKind\nEND FINDING\nSKIP: {p_ab} | Intentional\n',
+                f'SKIP: {p_ab} | Intentional\nFINDING: {p_ab}\nKIND: Fact\n',
+                f'SKIP: {p_ab} | Intentional\nFINDING: {p_ab}\nCANONICAL QUOTE:\nRETRY_WINDOW = 10\n',
+                f'SKIP: {p_ab} | Intentional\nFINDING: {p_ab}\nKIND: Fact\nFINDING: {p_bc}\nEND FINDING\n',
+                f'SKIP: {p_ab} | Intentional\nSKIP: {p_ab} |\n',
+            ):
+                rep = run_gate(txt)
+                self.assertEqual((rep['findings'], [s for s in rep['skipped'] if s.get('fingerprint')]), ([], []), txt)
+                self.assertTrue(any(s.get('about') == p_ab and 'conflicting decisions' in s['why'] for s in rep['skipped']), rep)
+
+            # Unfinished FINDING must not consume a following SKIP for a different pair (E10).
+            sep = run_gate(f'FINDING: {p_bc}\nKIND: Fact\nSKIP: {p_ab} | Intentional\n')
+            self.assertTrue(any(s.get('pairId') == p_ab and s.get('fingerprint') for s in sep['skipped']), sep)
+            self.assertTrue(any(s.get('about') == p_bc and 'no END FINDING' in s['why'] for s in sep['skipped']), sep)
+
+            # Stored finding mismatch detection, duplicate filing block, and snapshot flagging without deleting history.
+            self.assertEqual(gate.pair_id_for_finding('pairs-app', rev['findings'][0]), p_ab)
+            bad_stored = {**rev['findings'][0], 'copy': {'path': 'src/c.py', 'symbol': 'RETRY_WINDOW', 'startLine': 1, 'endLine': 1},
+                          'status': 'Filed', 'filedIssue': 42, 'scanId': 'abcdef012345'}
+            self.assertEqual(gate.pair_id_for_finding('pairs-app', bad_stored), p_bc)
+            self.assertEqual(gate.held_pair_map({'findings': [bad_stored]}, 'pairs-app', ('Dismissed', 'Filed', 'Landed')), {})
+            open_bc = {**bad_stored, 'pairId': p_bc, 'status': 'Open', 'filedIssue': None}
+            bad_open_2 = {**bad_stored, 'pairId': p_ab, 'status': 'Open', 'filedIssue': None}
+            p_ac = pid_by_paths[('src/a.py', 'src/c.py')]
+            bad_open_1 = {**bad_stored, 'pairId': p_ac, 'status': 'Open', 'filedIssue': None}
+            acts = os.path.join(tmp, 'acts')
+            os.makedirs(os.path.join(acts, 'ssot'), exist_ok=True)
+            store_path = os.path.join(acts, 'ssot', 'findings.json')
+            with open(store_path, 'w', encoding='utf-8') as fh:
+                json.dump({'findings': [bad_stored, open_bc]}, fh)
+            part = snapshot_heals.auditpart(acts, [{'id': 'abcdef012345', 'action': 'ssot-audit', 'project': 'pairs-app',
+                                                    'state': 'done', 'start': '2027-01-01T00:00:00Z', 'end': '2027-01-01T00:01:00Z'}], 'ssot')
+            self.assertEqual(len(part['filed']), 1)
+            self.assertEqual((part['filed'][0]['status'], part['filed'][0]['filedIssue']), ('Filed', 42))
+            self.assertTrue(part['filed'][0]['needsRereview'])
+            self.assertIn(p_bc, part['filed'][0]['rereviewReason'])
+            self.assertTrue(part['open'][0]['needsRereview'])
+            self.assertIn(p_ab, part['open'][0]['rereviewReason'])
+            why = gate.check_card_holds(store_path, 'pairs-app', [{'n': 1, 'pairId': p_bc}], {})
+            self.assertIn(f'already Filed under {p_ab}', why)
+            # Still present and Could not verify also block duplicate filing (E8).
+            for st in ('Still present', 'Could not verify'):
+                with open(store_path, 'w', encoding='utf-8') as fh:
+                    json.dump({'findings': [{**bad_stored, 'status': st}, open_bc]}, fh)
+                why_st = gate.check_card_holds(store_path, 'pairs-app', [{'n': 1, 'pairId': p_bc}], {})
+                self.assertIn(f'already {st} under {p_ab}', why_st)
+            # Old miscredited scan record is rejected even after the store holds the corrected finding (E7).
+            old_scan = os.path.join(acts, 'old-scan.json')
+            with open(old_scan, 'w', encoding='utf-8') as fh:
+                json.dump({'findings': [bad_stored]}, fh)
+            with open(store_path, 'w', encoding='utf-8') as fh:
+                json.dump({'findings': [{**rev['findings'][0], 'status': 'Open'}]}, fh)
+            why_old = gate.check_card_holds(store_path, 'pairs-app', [{'n': 1, 'pairId': p_ab}], {}, old_scan)
+            self.assertIn(p_bc, why_old)
+            self.assertIn('re-review required', why_old)
+            with open(store_path, 'w', encoding='utf-8') as fh:
+                json.dump({'findings': [bad_open_1, bad_open_2, {**open_bc, 'status': 'Filed', 'filedIssue': 43}]}, fh)
+            part2 = snapshot_heals.auditpart(acts, [{'id': 'abcdef012345', 'action': 'ssot-audit', 'project': 'pairs-app',
+                                                     'state': 'done', 'start': '2027-01-01T00:00:00Z', 'end': '2027-01-01T00:01:00Z'}], 'ssot')
+            self.assertTrue(all(row['needsRereview'] and 'already Filed' in row['rereviewReason'] for row in part2['open']))
+            why2 = gate.check_card_holds(store_path, 'pairs-app', [{'n': 1, 'pairId': p_ac}, {'n': 2, 'pairId': p_ab}], {})
+            self.assertIn(p_ac, why2)
+            self.assertIn(p_ab, why2)
 
     # Bug it catches: nondeterministic JSON output across runs, or reading dirty working-tree/untracked files
     # instead of strictly reading tracked Git blobs at the pinned --sha.

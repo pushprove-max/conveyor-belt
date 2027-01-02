@@ -2,7 +2,6 @@
 # Part of dashboard_server.py: isolated build-host SSH launcher (POST /api/terms {kind:
 # 'shell-host', repo}) and remote conveyor-term tmux session discovery, history, kill, and attach argv.
 # Only terminal polls share a master. Neither they nor the collector can disconnect an active attach.
-import json
 import re
 import secrets
 import shlex
@@ -18,13 +17,22 @@ import dashboard_server_ssh as _ssh
 import dashboard_server_term as _term
 import dashboard_server_term_create as _term_create
 import dashboard_server_term_grants as _term_grants
+import dashboard_server_term_host_history as _host_history
 import dashboard_server_term_state as _state
+from dashboard_server_term_host_history import (
+    _term_history_tmux_args,
+    _term_parse_history_output,
+)
+
+TERM_HISTORY_MAX_BYTES = _host_history.TERM_HISTORY_MAX_BYTES
+_term_capture_history_with = _host_history._term_capture_history_with
+_term_cap_history_lines = _host_history._term_cap_history_lines
+_term_json_str_tail = _host_history._term_json_str_tail
 
 TERM_HOST_SESSION_PREFIX = 'host-'
 TERM_SSH_TARGET_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._@-]*$')
 TERM_REMOTE_SOCK_RE = re.compile(r'^/[A-Za-z0-9/._-]+$')
 TERM_SSH_TIMEOUT = 10
-TERM_HISTORY_MAX_BYTES = 4 * 1024 * 1024
 TERM_HOST_PROBE_BACKOFF_BASE = 5.0
 TERM_HOST_PROBE_BACKOFF_MAX = 60.0
 # Subset of _TERM_TMUX_ABSENT that specifically indicates the remote socket itself is gone/unreachable.
@@ -165,12 +173,13 @@ def term_ssh_argv(target, remote_cmd, *, tty=False, poll=False):
     return _term_ssh_build_argv(target, remote_cmd, tty=tty, opts=opts)
 
 
-def term_ssh_tmux_argv(target, remote_sock, tmux_args, *, tty=False, poll=False):
+def term_ssh_tmux_argv(target, remote_sock, tmux_args, *, tty=False, poll=False, use_exec=True):
     """Build an ssh argv invoking tmux (`-N -S <remote_sock> <tmux_args...>`) on target."""
     if not _term_valid_remote_sock(remote_sock):
         raise ValueError(f'invalid remote conveyor-term socket path: {remote_sock!r}')
+    prefix = 'exec ' if use_exec else ''
     cmd = ['-N', '-S', remote_sock, *tmux_args]
-    return term_ssh_argv(target, f'{_TERM_REMOTE_TMUX_RESOLVE} && exec "$t" {shlex.join(cmd)}', tty=tty, poll=poll)
+    return term_ssh_argv(target, f'{_TERM_REMOTE_TMUX_RESOLVE} && {prefix}"$t" {shlex.join(cmd)}', tty=tty, poll=poll)
 
 
 def _term_new_session_args(sid, cwd, kind, repo, owner, label, command=None, extra_options=(), browser_url=None):
@@ -196,105 +205,6 @@ def _term_new_session_args(sid, cwd, kind, repo, owner, label, command=None, ext
     for opt_name, opt_val in extra_options:
         args.extend([';', 'set-option', '-t', f'={sid}:', opt_name, opt_val])
     return args
-
-
-def _term_history_tmux_args(tmux_sid, line_count):
-    """Build one tmux command sequence checking session existence, printing metadata, and capturing with -J."""
-    target = f'={tmux_sid}:'
-    dead_cap = shlex.join(['capture-pane', '-p', '-J', '-S', f'-{line_count}', '-t', target])
-    live_cap = shlex.join(['capture-pane', '-p', '-J', '-S', f'-{line_count}', '-E', '-1', '-t', target])
-    live_if = shlex.join(['if-shell', '-F', '-t', target, '#{!=:#{history_size},0}', live_cap])
-    return [
-        'has-session', '-t', f'={tmux_sid}', ';',
-        'display-message', '-p', '-t', target, '#{history_size}\t#{alternate_on}\t#{pane_dead}', ';',
-        'if-shell', '-F', '-t', target, '#{pane_dead}', dead_cap, live_if,
-    ]
-
-
-def _term_json_str_tail(text, max_json_bytes, dumps):
-    """Return the longest suffix of text whose JSON-encoded representation (including quotes) fits max_json_bytes."""
-    if max_json_bytes < 2:
-        return ''
-    if len(dumps(text)) <= max_json_bytes:
-        return text
-    lo, hi = 0, len(text)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if len(dumps(text[mid:])) <= max_json_bytes:
-            hi = mid
-        else:
-            lo = mid + 1
-    return text[lo:]
-
-
-def _term_cap_history_lines(lines, history_size, alternate_on, max_bytes=TERM_HISTORY_MAX_BYTES):
-    """Drop oldest history lines so the serialized JSON response fits within max_bytes.
-    Returns (kept_lines, truncated)."""
-    if not lines:
-        return lines, False
-    dumps = json.dumps
-    overhead = len(dumps(
-        {'lines': [], 'historySize': history_size, 'alternateOn': alternate_on, 'truncated': True},
-        separators=(',', ':'),
-    ))
-    budget = max(0, max_bytes - overhead)
-    total = 0
-    kept_rev = []
-    truncated = False
-    for idx in range(len(lines) - 1, -1, -1):
-        line = lines[idx]
-        cost = len(dumps(line)) + (1 if kept_rev else 0)
-        if total + cost > budget:
-            truncated = True
-            if not kept_rev:
-                kept_rev.append(_term_json_str_tail(line, budget, dumps))
-            break
-        kept_rev.append(line)
-        total += cost
-    if not truncated:
-        return lines, False
-    kept_rev.reverse()
-    return kept_rev, True
-
-
-def _term_parse_history_output(stdout, max_bytes=TERM_HISTORY_MAX_BYTES):
-    """Strictly parse combined metadata + capture-pane stdout and enforce the bounded JSON byte cap."""
-    refuse = _term_grants._term_refuse
-    if '\n' not in stdout:
-        raise refuse('unexpected terminal history metadata', 502, 'tmux-failed')
-    meta_line, cap_out = stdout.split('\n', 1)
-    meta_line = meta_line.removesuffix('\r')
-    parts = meta_line.split('\t')
-    if (len(parts) != 3 or not (parts[0].isascii() and parts[0].isdigit())
-            or parts[1] not in ('0', '1') or parts[2] not in ('0', '1')):
-        raise refuse('unexpected terminal history metadata', 502, 'tmux-failed')
-    history_size, alternate_on, pane_dead = int(parts[0]), parts[1] == '1', parts[2] == '1'
-    if not pane_dead and history_size == 0:
-        if cap_out:
-            raise refuse('unexpected terminal history metadata', 502, 'tmux-failed')
-        return {'lines': [], 'historySize': 0, 'alternateOn': alternate_on}
-    lines = cap_out.removesuffix('\n').split('\n') if cap_out else []
-    if pane_dead:
-        if lines and lines[-1].startswith('Pane is dead ('):
-            status_line = lines.pop()
-            while lines and lines[-1] == '':
-                lines.pop()
-            lines.append(status_line)
-        else:
-            while lines and lines[-1] == '':
-                lines.pop()
-    lines, truncated = _term_cap_history_lines(lines, history_size, alternate_on, max_bytes=max_bytes)
-    res = {'lines': lines, 'historySize': history_size, 'alternateOn': alternate_on}
-    if truncated:
-        res['truncated'] = True
-    return res
-
-
-def _term_capture_history_with(run_fn, tmux_sid, line_count, check_rc_fn):
-    """Single-call #{history_size}/#{alternate_on}/#{pane_dead} metadata check and plain-text capture-pane -J."""
-    run = run_fn(*_term_history_tmux_args(tmux_sid, line_count))
-    check_rc_fn(run, 'could not read terminal history')
-    return _term_parse_history_output(run.stdout)
 
 
 def _term_require_remote_host():
@@ -529,23 +439,27 @@ def _term_host_stamp_waits(target, sessions):
     return sessions
 
 
-def _term_host_state(target, host, active_sock, deadline, observations):
+def _term_host_state(target, host, active_sock, deadline, observations, *,
+                     capture=True, with_clock=True, record_backoff=False, reuse_previous=False):
     cold = active_sock is None
     with _TERM_HOST_PROBE_LOCK:
         backoff = _TERM_HOST_PROBE_BACKOFF.get(target)
     probing = not backoff or time.monotonic() >= backoff[1]
+    import dashboard_server_term_chat_tasks as _term_chat_tasks
+    bg_marker, background = secrets.token_hex(16), {}
+    on_bg, on_trailer, on_bg_error, apply_bg = _state.make_remote_bg_handler(background, target)
 
     def argv(args):
         if cold:
-            return term_ssh_argv(target, _term_host_sock_tmux_script(args), poll=True)
+            return term_ssh_argv(
+                target, _state.remote_bg_command(_term_host_sock_tmux_script(args, use_exec=False), bg_marker), poll=True)
         # A non-interactive SSH login may lack a UTF-8 locale. Keep the menu's selection mark.
-        return term_ssh_tmux_argv(target, active_sock, ['-u', *args], poll=True)
-
-    background = {}
+        base = term_ssh_tmux_argv(target, active_sock, ['-u', *args], poll=True, use_exec=False)
+        return [*base[:-1], _state.remote_bg_command(base[-1], bg_marker)]
 
     def parse(rows, panes):
         sessions, _ = _term_host_rows(rows, target, host, active_sock, panes, background)
-        if backoff and probing:
+        if backoff and (probing or record_backoff):
             with _TERM_HOST_PROBE_LOCK:
                 if _TERM_HOST_PROBE_BACKOFF.get(target) is backoff:
                     _TERM_HOST_PROBE_BACKOFF.pop(target)
@@ -565,17 +479,23 @@ def _term_host_state(target, host, active_sock, deadline, observations):
         sessions, seen = _state._term_batch_state(
             deadline, argv, parse,
             lambda run: _term_host_list_error(run, target, active_sock, require_service=False, from_cold=cold),
-            prefix=TERM_HOST_SESSION_PREFIX, capture=not cold and probing, on_clock=on_clock)
+            prefix=TERM_HOST_SESSION_PREFIX, capture=capture and not cold and probing,
+            on_clock=on_clock if with_clock else None,
+            marker=bg_marker, on_bg=on_bg, on_trailer=on_trailer, on_bg_error=on_bg_error,
+            reuse_previous=reuse_previous)
     except subprocess.TimeoutExpired:
-        raise _term_grants._term_refuse(
-            f'Terminal activity on {host} timed out.', 504, 'service-unavailable') from None
+        err = _term_grants._term_refuse(f'Terminal activity on {host} timed out.', 504, 'service-unavailable')
+        if record_backoff:
+            _term_host_probe_fail(target, error=err)
+        raise err from None
     except OSError as exc:
-        raise _term_grants._term_refuse(
-            f'Could not read terminal activity on {host}: {exc}', 503, 'service-unavailable') from exc
+        err = _term_grants._term_refuse(f'Could not read terminal activity on {host}: {exc}', 503, 'service-unavailable')
+        if record_backoff:
+            _term_host_probe_fail(target, error=err)
+        raise err from exc
     observations.update(seen)
-    import dashboard_server_term_chat_tasks as _term_chat_tasks
     _term_chat_tasks.prune_child_done(row['id'] for row in sessions)
-    _state.update_background(sessions, background, target)
+    apply_bg(sessions)
     return _term_host_stamp_waits(target, sessions)
 
 
@@ -587,19 +507,20 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     if skip:
         return []
     cold = active_sock is None
-    if deadline is not None:
-        return _term_host_state(target, host, active_sock, deadline, observations)
+    if deadline is not None or not require_service:
+        return _term_host_state(
+            target, host, active_sock,
+            time.monotonic() + TERM_SSH_TIMEOUT if deadline is None else deadline,
+            {} if observations is None else observations,
+            capture=deadline is not None, with_clock=deadline is not None,
+            record_backoff=deadline is None, reuse_previous=deadline is None)
     run = _term_host_list_run(target, active_sock, list(_term.TERM_TMUX_LIST_ARGS))
     if run.returncode != 0:
-        return _term_host_list_error(run, target, active_sock, require_service=require_service, from_cold=cold)
+        return _term_host_list_error(run, target, active_sock, require_service=True, from_cold=cold)
     panes = {}
-    background = {}
-    sessions, _ = _term_host_rows(run.stdout, target, host, active_sock, panes, background)
+    sessions, _ = _term_host_rows(run.stdout, target, host, active_sock, panes, None)
     _state.term_reuse_panes(panes)
     result = _term._term_reconcile_sessions(sessions, run.stdout, id_prefix=TERM_HOST_SESSION_PREFIX)
-    import dashboard_server_term_chat_tasks as _term_chat_tasks
-    _term_chat_tasks.prune_child_done(row['id'] for row in result)
-    _state.update_background(result, background, target)
     with _TERM_HOST_PROBE_LOCK:
         _TERM_HOST_PROBE_BACKOFF.pop(target, None)
     return _term_host_stamp_waits(target, result)
@@ -842,11 +763,12 @@ def term_host_check_passive_session(session_id):
     return attach_argv, size, None
 
 
-def _term_host_sock_tmux_script(tmux_args):
+def _term_host_sock_tmux_script(tmux_args, *, use_exec=True):
     """Single POSIX script verifying the remote socket and running `tmux -N -S "$s" <tmux_args...>`."""
+    prefix = 'exec ' if use_exec else ''
     return (
         f'{_TERM_REMOTE_SOCK_PROBE_SCRIPT} && {_TERM_REMOTE_TMUX_RESOLVE} '
-        f'&& exec "$t" -N -S "$s" {shlex.join(tmux_args)}'
+        f'&& {prefix}"$t" -N -S "$s" {shlex.join(tmux_args)}'
     )
 
 

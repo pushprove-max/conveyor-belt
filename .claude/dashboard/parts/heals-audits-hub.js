@@ -7,6 +7,7 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
   const { S, h, patch } = deps;
   const instances = new Map();
   let lastKey = null, pillBar = null, bodyEl = null, scannerPanes = {};
+  let barAt = null, barSet = null, barWidth = 0, barScrollW = 0, barObs = null, barResizeWired = false;
   document.addEventListener('visibilitychange', () => {
     const inst = instances.get(lastKey);
     if (!inst) return;
@@ -81,23 +82,92 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     ev.preventDefault();
     const targetKey = list[next];
     selectKey(targetKey);
+    syncBar(targetKey, true);
     const btn = pillBar?.querySelector(`[data-audit="${targetKey}"]`);
     if (btn) S.ctx.focusQuiet(btn);
+  }
+
+  function fadeBar() {
+    if (!pillBar || !window.CT_SHELL?.navOverflow || !S.ctx?.setAttr) return;
+    const { left, right } = window.CT_SHELL.navOverflow(pillBar.scrollLeft, pillBar.clientWidth, pillBar.scrollWidth);
+    S.ctx.setAttr(pillBar, 'data-fade', left && right ? 'both' : left ? 'left' : right ? 'right' : null);
+  }
+
+  function activeInView(key) {
+    const active = key && pillBar ? pillBar.querySelector(`[data-audit="${key}"]`) : null;
+    if (!active || pillBar.clientWidth <= 0) return false;
+    const bar = pillBar.getBoundingClientRect();
+    const btn = active.getBoundingClientRect();
+    if (bar.width <= 0 || btn.width <= 0) return false;
+    const { left, right } = window.CT_SHELL?.navOverflow
+      ? window.CT_SHELL.navOverflow(pillBar.scrollLeft, pillBar.clientWidth, pillBar.scrollWidth)
+      : { left: false, right: false };
+    const fade = (left || right)
+      ? (parseFloat(window.getComputedStyle(pillBar).getPropertyValue('--nav-fade')) || 0)
+      : 0;
+    const leftEdge = bar.left + (left ? fade : 0);
+    const rightEdge = bar.right - (right ? fade : 0);
+    if (btn.width > rightEdge - leftEdge) return false;
+    return btn.left >= leftEdge - 1 && btn.right <= rightEdge + 1;
+  }
+
+  function syncBar(key, forceCenter, wasInView = false) {
+    if (!pillBar || pillBar.clientWidth <= 0) return;
+    const widthChanged = pillBar.clientWidth !== barWidth;
+    const overflow = pillBar.scrollWidth > pillBar.clientWidth + 1;
+    const active = key ? pillBar.querySelector(`[data-audit="${key}"]`) : null;
+    const clipped = wasInView && !activeInView(key);
+    const liveGrow = barSet !== null && pillBar.scrollLeft === barSet && pillBar.scrollWidth > barScrollW;
+    const shouldCenter = active && (forceCenter || barAt !== key || widthChanged || clipped || (liveGrow && !activeInView(key)));
+    if (!overflow) {
+      if (pillBar.scrollLeft !== 0) pillBar.scrollLeft = 0;
+      barSet = 0;
+    } else if (shouldCenter && window.CT_SHELL?.navLeft) {
+      const next = window.CT_SHELL.navLeft(pillBar.getBoundingClientRect(), active.getBoundingClientRect(), pillBar.scrollLeft);
+      if (pillBar.scrollLeft !== next) pillBar.scrollLeft = next;
+      barSet = pillBar.scrollLeft;
+    }
+    if (key) barAt = key;
+    barWidth = pillBar.clientWidth;
+    barScrollW = pillBar.scrollWidth;
+    fadeBar();
+  }
+
+  function watchBar(el) {
+    if (barObs) { barObs.disconnect(); barObs = null; }
+    if (typeof window.ResizeObserver === 'function') {
+      barObs = new window.ResizeObserver(() => {
+        if (el !== pillBar || S.drawnView !== 'audits') return;
+        syncBar(lastKey || resolveKey(S.ctx), false);
+      });
+      barObs.observe(el);
+    }
+    if (!barResizeWired) {
+      barResizeWired = true;
+      const heightOnly = window.DASH_APP.heightOnlyWatch?.() || (() => false);
+      window.addEventListener('resize', () => {
+        if (heightOnly() || S.drawnView !== 'audits') return;
+        syncBar(lastKey || resolveKey(S.ctx), false);
+      });
+    }
   }
 
   function build() {
     // A rebuilt panel needs new DOM panes, but keeps in-flight scanner requests.
     scannerPanes = {};
+    barAt = null; barSet = null; barWidth = 0; barScrollW = 0;
     const pane = h('div', 'sh-pane sh-pane-audits');
     pane.dataset.view = 'audits';
     pillBar = h('div', 'sh-audits-hub');
     pillBar.setAttribute('role', 'tablist');
     pillBar.setAttribute('aria-label', 'Code audit scanners');
     pillBar.addEventListener('keydown', onTabKey);
+    pillBar.addEventListener('scroll', fadeBar, { passive: true });
+    watchBar(pillBar);
     bodyEl = h('div', 'sh-audits-body');
     for (const entry of registry()) ensurePane(entry);
     const hint = S.ctx.text.fill(h('p', 'sh-hint'),
-      'Recommended order, left to right. Land the fixes from one audit before you start the next.', null, new Set(), 'notes');
+      'Recommended order, first to last. Land the fixes from one audit before you start the next.', null, new Set(), 'notes');
     pane.append(hint, pillBar, bodyEl);
     return { pane, scannerPanes };
   }
@@ -121,8 +191,8 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     }
     b.append(entry.label || entry.key);
     if (sum) {
-      const badge = sum.live ? 'LIVE' : String(sum.open);
-      const tone = sum.live ? 'info' : (sum.open > 0 ? (entry.openTone || 'info') : 'quiet');
+      const badge = sum.live ? 'LIVE' : sum.open === null ? '…' : String(sum.open);
+      const tone = sum.live ? 'info' : (sum.open === null ? 'quiet' : (sum.open > 0 ? (entry.openTone || 'info') : 'quiet'));
       b.append(' ', S.ctx.chip(badge, tone));
     }
     return b;
@@ -132,7 +202,9 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     if (!pillBar || !S.m || S.drawnView !== 'audits') return;
     const entries = registry();
     const chosen = lastKey || resolveKey(S.ctx);
+    const wasInView = activeInView(chosen);
     patch(pillBar, entries.map((entry) => pillEl(entry, entry.key === chosen, summaryFor(S.m, entry.key))));
+    syncBar(chosen, false, wasInView);
   }
   window.DASH_APP.redrawAuditPills = redrawPills;
 
@@ -145,8 +217,10 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     const chosen = resolveKey(S.ctx);
     if (prevKey !== chosen) instances.get(prevKey)?.suspend?.();
     lastKey = chosen;
+    const wasInView = prevKey === chosen && activeInView(chosen);
     const pills = entries.map((entry) => pillEl(entry, entry.key === chosen, summaryFor(m, entry.key)));
     patch(pillBar, pills);
+    syncBar(chosen, prevKey !== chosen, wasInView);
     for (const entry of entries) {
       const p = scannerPanes[entry.key];
       const on = entry.key === chosen;

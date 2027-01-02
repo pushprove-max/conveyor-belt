@@ -85,6 +85,10 @@ class InputAsks(Base):
         root_samples = {
             self.cards: [],
             os.path.join(self.state, 'testactions'): [os.path.join(self.state, 'testactions', 'plan.json')],
+            os.path.join(self.state, 'github-checks'): [
+                os.path.join(self.state, 'github-checks', 'card-job.json'),
+                os.path.join(self.state, 'github-checks', 'card-setup.json'),
+            ],
         }
 
         inputs = []

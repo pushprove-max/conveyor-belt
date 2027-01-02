@@ -4,10 +4,9 @@ import hashlib
 import io
 import json
 import os
-import signal
+import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -27,48 +26,17 @@ from pylib.foreman import (
     step,
     terminal_filing,
 )
+from pylib.tests.foreman.step_fixture import TurnCase, event
 
 EDIT = '{"edit":{"path":"state.md","old":"","new":"started"}}'
 
 
-def event(text='{"reply":"done"}', **changes):
-    return {"id": "a-1", "text": text, "finished": True, "error": False, **changes}
-
-
-class Turn(unittest.TestCase):
+class Turn(TurnCase):
     def setUp(self):
-        self.driver = mock.Mock(model=None)
-        self.driver.cli = "codex"
-        self.policy = {"authenticated": True, "deny_all": True, "tools": []}
-        self.driver.inspect.side_effect = lambda argv, cwd, env: {"cwd": cwd, "env": env, **self.policy}
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        roots = mock.patch.multiple(common, FD=tmp.name, MARK=tmp.name + "/session", HOSTF=tmp.name + "/host.json",
-                                    CONVEYOR_MAIN=tmp.name + "/project")
-        roots.start()
-        self.addCleanup(roots.stop)
-        env = mock.patch.dict(os.environ, XDG_STATE_HOME=tmp.name, CODEX_HOME=tmp.name, XDG_DATA_HOME=tmp.name)
-        env.start()
-        self.addCleanup(env.stop)
-        holder = common_claim.terminal_claim("codex", "")
-        holder.__enter__()
-        self.addCleanup(holder.__exit__, None, None, None)
-        self.driver.events = json.loads
-        self.reader = mock.Mock(return_value=None)
+        super().setUp()
         send = mock.patch.object(history.stop, "_run", return_value=(0, ""))
         self.send = send.start()
         self.addCleanup(send.stop)
-        self.err = io.StringIO()
-        patch = mock.patch("sys.stderr", self.err)
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def refused(self, reason):
-        self.assertIsNone(step.turn(self.driver, "prompt", self.reader, "a-1"))
-        self.reader.assert_not_called()
-        self.driver.argv.assert_called_once_with("a-1")
-        self.assertIn(reason, self.err.getvalue())
-        self.assertIn("pending", self.err.getvalue())
 
     def test_uncertain_answer_never_acts_or_retries(self):
         """A plausible action in progress, a second answer or a changed ID could pass a first-match reader."""
@@ -418,14 +386,29 @@ class Turn(unittest.TestCase):
         filing = {"project": "project", "verb": "planissues", "args": base + pairs, "rulingId": None}
         link = "https://github.com/example/project/issues/"
         digest = hashlib.sha256(plan.read_bytes()).hexdigest()[:12]
-        results = iter([(0, "checked"), (1, link + "7\n"), (0, f"{link}8\nPlan filed: {plan} {digest}\n")])
+        cmds = []
 
         def host(cmd, limit, **kwargs):
-            self.assertEqual(Path(kwargs["infile"]).read_bytes(), html.read_bytes())
-            self.assertIn("--mockup -", cmd)
-            return next(results)
+            m = re.search(r'd="\$td/(conveyor-plan\.[0-9a-f]{32})" && ', cmd)
+            assert m is not None, cmd
+            self.assertIn('PATH=/opt/homebrew/bin:/usr/local/bin:"$PATH" python3 -S -c ', cmd)
+            dname = m.group(1)
+            size_m = re.search(r" (\d+) \"\$rp/\"", cmd)
+            assert size_m is not None, cmd
+            n = int(size_m.group(1))
+            raw = Path(kwargs["infile"]).read_bytes()
+            self.assertEqual(raw[:n], plan.read_bytes())
+            self.assertEqual(raw[n:], html.read_bytes())
+            self.assertIn(f'planissues "$rp/"{plan.name} --mockup -', cmd)
+            cmds.append(cmd)
+            remote = f"/tmp/{dname}/{plan.name}"
+            if len(cmds) == 1:
+                return 0, "checked"
+            if len(cmds) == 2:
+                return 1, link + "7\n"
+            return 0, f"{link}8\nPlan filed: {remote} {digest}\n"
 
-        with mock.patch.object(actions, "guard"), mock.patch.object(common, "askrun", side_effect=host) as ask, \
+        with mock.patch.object(actions, "guard"), mock.patch.object(common, "askrun", side_effect=host), \
                 mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \
                 mock.patch.object(run, "MAIN", str(plan.parent)), mock.patch.object(picker, "_input", return_value=(["Approve"], "")), \
                 mock.patch.dict(os.environ, CONVEYOR_LEDGER=common.FD + "/decisions.jsonl", XDG_CONFIG_HOME=common.FD,
@@ -444,7 +427,7 @@ class Turn(unittest.TestCase):
             with self.assertRaises(step.Pause):
                 turn.dispatch(self.reader, {"act": dict(resume, args=rest[:-1] + ["changed"])})
             self.assertIn("Exit 0", turn.dispatch(self.reader, {"act": resume}))
-            self.assertIn("--umbrella --filed 7 One", ask.call_args.args[0])
+            self.assertIn("--umbrella --filed 7 One", cmds[-1])
 
     def test_filing_guard_timeout(self):
         """A guard timeout must leave no request for recovery to mistake for a launched issue."""
@@ -969,31 +952,6 @@ assert sys.stdin.read().endswith("prompt")
                 if cli == "opencode":
                     for key in ("CONFIG", "DATA", "CACHE", "STATE"):
                         self.assertTrue(env[f"XDG_{key}_HOME"].startswith(env["HOME"] + "/"))
-
-    def test_failed_exit_discards_valid_answer(self):
-        """A real pipe and exit prove the prompt goes to stdin and EOF alone cannot authorize an action."""
-        code = f"import sys; assert sys.stdin.read().endswith('prompt'); print({json.dumps([event()])!r}); sys.exit(7)"
-        self.driver.argv.return_value = [sys.executable, "-c", code]
-        self.refused("status 7")
-
-    def test_timeout_rechecks_identity(self):
-        """A different leader at the end of the grace period must not receive KILL."""
-        self.driver.argv.return_value = [sys.executable, "-c", "import signal; signal.pause()"]
-        with mock.patch.object(step, "SECONDS", 0), mock.patch.object(step, "started", side_effect=["a", "a", "b"]), \
-                mock.patch.object(step.time, "sleep") as grace, mock.patch.object(step.os, "killpg", wraps=step.os.killpg) as send:
-            self.refused("timed out")
-            grace.assert_called_once_with(5)
-            send.assert_called_once_with(mock.ANY, signal.SIGTERM)
-
-    def test_overflow_discards_complete_prefix(self):
-        """A valid answer padded past the byte limit must be discarded even when the child ignores TERM."""
-        code = (f"import signal, sys; signal.signal(signal.SIGTERM, signal.SIG_IGN); sys.stdin.read(); "
-                f"print({json.dumps([event()])!r} + ' ' * 4096, flush=True); signal.pause()")
-        self.driver.argv.return_value = [sys.executable, "-c", code]
-        with mock.patch.object(step, "MAX_BYTES", 4096), mock.patch.object(step.time, "sleep"), \
-                mock.patch.object(step.os, "killpg", wraps=step.os.killpg) as send:
-            self.refused("output limit")
-            self.assertEqual([call.args[1] for call in send.call_args_list], [signal.SIGTERM, signal.SIGKILL])
 
 
 if __name__ == "__main__":

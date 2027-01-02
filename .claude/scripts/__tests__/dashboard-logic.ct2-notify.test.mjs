@@ -203,6 +203,50 @@ test('suite transitions emit once for passed, failed, and flaky and avoid releas
   // Re-checking the same ended run with seen populated emits zero duplicates.
   for (const e of rerunEvents) seen.add(e.key);
   assert.deepEqual(plain(R.diff(rerunStart, rerunEnd, ON, seen)), []);
+
+  // Bug caught (E14): a terminal concurrent release-prep for the same version must not match a running release.
+  const prepPrev = emptySnap({
+    release: {
+      data: {
+        records: [{
+          repo: 'alpha',
+          suites: [
+            { kind: 'release', step: 'release', version: '1.3.0', state: 'running', since: '2026-12-20T00:50:00Z', ended: null },
+            { kind: 'release', step: 'release-prep', version: '1.3.0', state: 'passed', since: '2026-12-20T00:55:00Z', ended: '2026-12-20T01:00:00Z' },
+          ],
+        }],
+      },
+    },
+  });
+  const prepNext = emptySnap({
+    release: {
+      data: {
+        records: [{
+          repo: 'alpha',
+          suites: [
+            { kind: 'release', step: 'release', version: '1.3.0', state: 'running', since: '2026-12-20T00:50:00Z', ended: null },
+            { kind: 'release', step: 'release-prep', version: '1.3.0', state: 'passed', since: '2026-12-20T00:55:00Z', ended: '2026-12-20T01:00:00Z' },
+          ],
+        }],
+      },
+    },
+  });
+  assert.deepEqual(plain(R.diff(prepPrev, prepNext, ON, new Set())), []);
+  // A release-prep with the same version and timestamp as a running release still stays distinct by step.
+  const prepSameSince = emptySnap({
+    release: {
+      data: {
+        records: [{
+          repo: 'alpha',
+          suites: [
+            { kind: 'release', step: 'release', version: '1.3.0', state: 'running', since: '2026-12-20T00:50:00Z', ended: null },
+            { kind: 'release', step: 'release-prep', version: '1.3.0', state: 'passed', since: '2026-12-20T00:50:00Z', ended: '2026-12-20T01:00:00Z' },
+          ],
+        }],
+      },
+    },
+  });
+  assert.deepEqual(plain(R.diff(prepPrev, prepSameSince, ON, new Set())), []);
 });
 
 // Bug it catches: belt-idle firing while work remains queued, when queue state is unknown, or on steady idle polls.
@@ -305,6 +349,7 @@ test('shared notify-rules-cases.json matches CT_NOTIFY_RULES outputs', () => {
     const got = plain(R.diff(c.prev, c.next, c.prefs, new Set(c.seen)));
     assert.deepEqual(got.map((e) => e.key), c.expectedKeys, c.name);
     assert.deepEqual(got.map((e) => e.target), c.expectedTargets, c.name);
+    if (c.expectedBodies) assert.deepEqual(got.map((e) => e.body), c.expectedBodies, c.name);
     if (c.expectedLastBodySuffix) assert.ok(got.at(-1).body.endsWith(c.expectedLastBodySuffix), c.name);
   }
   for (const c of cases.terminalDiff) {

@@ -268,7 +268,7 @@
     if (S.tab === 'seats') return JSON.stringify([S.tab, S.gone, Boolean(S.acts), actsKeyOf(c), c.issue, c.landed, c.stalls, c.split, c.seats, c.gaveWay, c.gaveWayFixing, c.beyond]);
     if (S.tab === 'reviews') return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.landed, c.reviews, c.track, c.earlier]);
     if (S.tab === 'diff') return JSON.stringify([S.tab, S.gone, c.repo, c.card, c.step, c.stepAt, c.landed]);
-    return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.track, c.reviews, c.landed, c.earlier, c.testSkip, c.usd, c.done && c.done.usd]);
+    return JSON.stringify([S.tab, c.repo, c.card, c.url, c.repoUrl, c.track, c.reviews, c.landed, c.earlier, c.testSkip, c.usd, c.done && c.done.usd, c.tokens, c.done && c.done.tokens, c.reading]);
   }
   function drawSummary(ctx, c, el, card) {
     const head = el.querySelector('#card-inspect-title'), headText = `Card Inspector: ${refOf(c)} (${c.repo})`;
@@ -382,7 +382,7 @@
     const live = S.el.querySelector('.insp-body > details.track-detail');
     const was = patching && live && live.dataset.card === c.card ? null : live;
     const shownTrack = ctx.track(ol, t, c.testSkip, false, c.repo);
-    const det = ctx.trackDetail(t, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip, { usd: c.usd, done: c.done && c.done.usd });
+    const det = ctx.trackDetail(t, c.card, was, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip, { usd: c.usd, done: c.done && c.done.usd, tokens: c.tokens, doneTokens: c.done && c.done.tokens, reading: c.reading });
     det.open = true;
     const out = shownTrack ? [ol, det] : [det];
     if (!t) out.unshift(h('p', 'board-from', 'No step of this card is on record yet.'));

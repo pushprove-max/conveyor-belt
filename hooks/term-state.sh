@@ -562,9 +562,6 @@ write_state() {
     set-option -p -t "$TMUX_PANE" @conveyor_agent_detail "$detail" \;
     set-option -p -t "$TMUX_PANE" @conveyor_agent_at "$now" \;
   )
-  if [ "$is_start" = 1 ] || [ "$from_stop" = 1 ]; then
-    cmd+=(set-option -p -t "$TMUX_PANE" @conveyor_background "${10:-$now:0}" \;)
-  fi
   # done_at is the end of the turn just finished: idle keeps it, and a new turn or session empties it. last_done_at stays
   # then too: the Board's unread mark needs it until the session is opened. A pane from before last_done_at has its end in
   # done_at alone, so tmux copies it (-F) in the same call that empties it.
@@ -653,7 +650,6 @@ write_clear() {
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_detail \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_at \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_session \; \
-    set-option -p -u -t "$TMUX_PANE" @conveyor_background \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_done_at \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_last_done_at \; \
     set-option -p -u -t "$TMUX_PANE" @conveyor_agent_note \; \
@@ -663,9 +659,8 @@ write_clear() {
 }
 
 claude_mode() {
-  local snapshot=$EPOCHREALTIME
   local event=$1 input parsed state='' detail='' sid='' transcript='' note=''
-  local p_json='' p_clear='' p_tool='' p_cmd='' p_if_empty=0 is_start=0 from_stop=0 background=0
+  local p_json='' p_clear='' p_tool='' p_cmd='' p_if_empty=0 is_start=0 from_stop=0
   input=$(cat 2>/dev/null) || return 0
   [ -n "$input" ] || return 0
   cli_interactive_session || return 0
@@ -795,13 +790,7 @@ claude_mode() {
        else "" end | clean_note) as $n |
       (claude_prompt($tuid)) as $pj |
       (if $event == "Notification" and ((.notification_type // "") | IN("permission_prompt", "elicitation_dialog")) then "1" else "0" end) as $ife |
-      (if $event != "Stop" or (has("background_tasks") | not) then 0
-       else .background_tasks |
-         if type == "array" then length
-         elif type == "number" and . >= 0 and . == floor and . < 1000000000 then .
-         else "invalid" end
-       end) as $bg |
-      "\($s)\n\($d)\n\(.session_id | valid_sid)\n\(.transcript_path | valid_transcript)\n\($n)\n\($pj)\n\($clr)\n\($ctool)\n\($ccmd)\n\($ife)\n\($bg)"
+      "\($s)\n\($d)\n\(.session_id | valid_sid)\n\(.transcript_path | valid_transcript)\n\($n)\n\($pj)\n\($clr)\n\($ctool)\n\($ccmd)\n\($ife)"
     end
   ' <<<"$input" 2>/dev/null) || return 0
   [ -n "$parsed" ] || return 0
@@ -816,7 +805,6 @@ claude_mode() {
     IFS= read -r p_tool
     IFS= read -r p_cmd
     IFS= read -r p_if_empty || true
-    IFS= read -r background || true
   } <<<"$parsed"
   [ -n "$state" ] || return 0
   [ "$event" != SessionStart ] || is_start=1
@@ -828,7 +816,7 @@ claude_mode() {
   prompt_if_empty=${p_if_empty:-0}
   tmux_bin=$(resolve_tmux) || return 0
   pane_owner_ok "$tmux_bin" claude "$sid" "${CLI_PID:-}" "$is_start" || return 0
-  write_state "$state" "${detail:-}" "$sid" "$is_start" 1 "$note" "$from_stop" "$transcript" "$tmux_bin" "${snapshot/,/.}:$background"
+  write_state "$state" "${detail:-}" "$sid" "$is_start" 1 "$note" "$from_stop" "$transcript" "$tmux_bin"
 }
 
 sock=''

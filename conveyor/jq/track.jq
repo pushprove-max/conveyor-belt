@@ -32,7 +32,8 @@
           | (if $bl then ($cs | length) - ($same | length) + $n else $n end) as $x
           | (if $x >= 0 and $x < ($cs | length) then $cs[$x] else null end) as $s
           | ($s | if . == null then null else .pricedAs // .model end) as $m
-          | if ($m | type) == "string" and $m != "" then {model: $m, effort: $s.effort, usd: $s.usd} else {model: $ln.model, effort: null, usd: null} end
+          | (if $s != null and ($s.tokens | type) == "object" and ($s.tokens.claude | type) == "number" and ($s.tokens.codex | type) == "number" and (($s.tokens.claude + $s.tokens.codex) > 0 or $s.unread == null) then $s.tokens.claude + $s.tokens.codex else null end) as $tk
+          | if ($m | type) == "string" and $m != "" then {model: $m, effort: $s.effort, usd: $s.usd, tokens: $tk} else {model: $ln.model, effort: null, usd: null, tokens: null} end
           | if (.model | type) == "string" and .model != "" then . + {cli: ($ln.cli | if type == "string" and . != "" then . else null end)}
             + (if $s != null and ($s.account | type) == "string" and $s.account != "" then {account: $s.account} else {} end)
             + (if $s != null and ($s.attemptAccounts | type) == "array" and ($s.attemptAccounts | length) > 1 then {attemptAccounts: $s.attemptAccounts}

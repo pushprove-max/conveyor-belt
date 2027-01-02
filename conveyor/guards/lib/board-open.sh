@@ -257,6 +257,7 @@ board_open() {
     none) echo "conveyor: the Board is not running (nothing serves $url), so it was not opened" ;;
     cert\ *) board_cert_msg "$url" "${verdict#cert }" ;;
     down)
+      find -H "${TMPDIR:-/tmp}" -maxdepth 1 -type f -name 'conveyor-board-start.*' -user "$(id -u)" -mtime +0 -delete 2>/dev/null || :
       log=$(mktemp "${TMPDIR:-/tmp}/conveyor-board-start.XXXXXX") || log=/dev/null
       if board_has_opener_; then
         echo "conveyor: the Board is not running (nothing serves $url), so conveyor.sh board starts it; it opens when it answers (the start's output: $log)"

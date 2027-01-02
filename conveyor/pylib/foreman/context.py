@@ -16,21 +16,28 @@ when the fixed text and the rest alone leave no room for the owner rules, a line
 owner-rules.md stands for them, and names rules.md in the same line when the project has one. That line comes first:
 the fixed text has no cap, and an output over the limit is shown as a short preview of its start, which keeps it."""
 import datetime
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 import zoneinfo
 
+from ..snapshot.facts import writeatomic
 from ..snapshot.timesplan import bashq
-from . import common, run
+from . import common, common_claim, run, step
 from .common_claim import await_start, fq, launcher
 from .common_filing import ask
 from .live import live
 
 FIT = "did not fit in this start (Claude Code cuts a start over 10,000 characters)"
+OWNER_RULES_REPLACED = "# Owner rules updated (these rules replace the earlier owner rules):"
+OWNER_RULES_PENDING = "pending"
+OWNER_RULES_PENDING_RE = re.compile(r"owner-rules\.pending\.[A-Za-z0-9_-]+")
+OWNER_RULES_SENT_RE = re.compile(r"owner-rules\.(?:sent|confirmed)-[A-Za-z0-9_-]{1,128}\.[0-9]+")
 BROWSER_LINE = ("# To open, read or test a web page, including when the owner asks to open a site, use this session's "
                 "Virtual Browser by default: cb-browser open <url>, then cb-browser snapshot. The owner sees it live "
                 "in the Browser dock. Use another browser only if the owner names it. If cb-browser fails, tell the "
@@ -193,28 +200,478 @@ def state_text(s, terminal=False):
 
 # --- the rules ----------------------------------------------------------------------------------------------------
 
-def rules():
-    """The rules hook (SessionStart, beside start): the Foreman session's rules.md, as an output of its own, so it
-    never shares the start's limit. It waits until start has ended, as the waiter does (await_start), so a session
-    that start made the Foreman is seen as one. A session that is not the Foreman gets nothing."""
-    if run.SID:
-        await_start(run.SID)
-    if common.foreman(run.SID):
-        run.out(rules_text(run.RULES_LIMIT))
+def owner_rules_digest_path():
+    return os.path.join(common.FD, "owner-rules-digest")
+
+
+def owner_rules_read(terminal=False, path=None):
+    """Read and adapt owner-rules.md beside foreman.sh (or at path); returns (text, error)."""
+    o = path or common.FHERE + "/owner-rules.md"
+    try:
+        with open(o, "rb") as f:
+            raw = f.read()
+    except OSError as exc:
+        return "", f"could not read owner rules ({o}): {exc.strerror or exc}"
+    if not raw:
+        return "", f"owner rules file is empty ({o})"
+    out = "\n" + raw.decode("utf-8", "surrogateescape")
+    if terminal:
+        out = out.replace("with Edit", "with edit")
+    if terminal or not browser_line():
+        out = out.replace(MOCKUP_DOCK_SENTENCE, "")
+    return out, ""
+
+
+def owner_rules_text(terminal=False):
+    """The plugin's own rules on working with the owner (owner-rules.md, beside foreman.sh), adapted for the CLI."""
+    out, err = owner_rules_read(terminal)
+    if err:
+        print(f"foreman: {err}", file=sys.stderr)
+    return out
+
+
+def owner_rules_digest(text):
+    """SHA-256 hex digest of the rendered owner rules text."""
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def _write_owner_rules_digest(sid, value):
+    path = owner_rules_digest_path()
+    try:
+        os.makedirs(common.FD, exist_ok=True)
+    except OSError as exc:
+        print(f"foreman: could not save owner rules digest ({path}): {exc}", file=sys.stderr)
+        return False
+    ok = writeatomic(path, f"{sid} {value}\n")
+    if not ok:
+        print(f"foreman: could not save owner rules digest ({path})", file=sys.stderr)
+    return ok
+
+
+def _read_owner_rules_digest():
+    path = owner_rules_digest_path()
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            return f.read().strip(), ""
+    except FileNotFoundError:
+        return "", ""
+    except OSError as exc:
+        return "", f"could not read owner rules digest ({path}): {exc.strerror or exc}"
+
+
+def _try_locked(fn, *args):
+    # A caller holding waiter.lock (waiter.sh) must never block on claim.lock (foreman off/claim holds claim.lock
+    # while signaling the waiter and waiting for waiter.lock), matching native.py's tick path.
+    fd = common_claim._lockfile(os.path.join(common.FD, "claim.lock"), 0)
+    if fd is None:
+        return None
+    try:
+        return fn(*args)
+    finally:
+        os.close(fd)
+
+
+def _record_owner_rules_locked(sid, value, keep_digest=None, keep_any=False):
+    if not common.foreman(sid):
+        return False
+    if keep_digest is not None or keep_any:
+        saved, err = _read_owner_rules_digest()
+        if not err and ((keep_digest is not None and saved == f"{sid} {keep_digest}")
+                        or (keep_any and saved.startswith(sid + " "))):
+            return True
+    return _write_owner_rules_digest(sid, value)
+
+
+def record_owner_rules(sid, text, *, locked=False):
+    """Record the digest of the owner rules last given to sid beside the Foreman's mark."""
+    if not sid or not text:
+        return False
+    value = owner_rules_digest(text)
+    if locked:
+        return _record_owner_rules_locked(sid, value)
+    res = common.locked(_record_owner_rules_locked, sid, value)
+    if res == 1 and not isinstance(res, bool):
+        print(f"foreman: could not lock claim.lock to save owner rules digest ({common.FD}/claim.lock)", file=sys.stderr)
+        return False
+    return res
+
+
+def record_owner_rules_pending(sid, *, locked=False, keep_digest=None, keep_any=False):
+    """Mark sid as needing owner rules at the next prompt/wake (used when an embedded start overflows)."""
+    if not sid:
+        return False
+    if locked:
+        return _record_owner_rules_locked(sid, OWNER_RULES_PENDING, keep_digest, keep_any)
+    res = common.locked(_record_owner_rules_locked, sid, OWNER_RULES_PENDING, keep_digest, keep_any)
+    if res == 1 and not isinstance(res, bool):
+        print(f"foreman: could not lock claim.lock to save owner rules digest ({common.FD}/claim.lock)", file=sys.stderr)
+        return False
+    return res
+
+
+def _owner_rules_meta_path(name, pattern, label):
+    """Resolve an owner-rules metadata basename strictly inside common.FD, rejecting paths and symlinks."""
+    if not isinstance(name, str) or not name or "/" in name or "\\" in name or "\0" in name:
+        return "", f"invalid {label} ({name!r}): expected a basename inside {common.FD}"
+    if not pattern.fullmatch(name):
+        return "", f"invalid {label} ({name!r}): unexpected filename"
+    fd_real = os.path.realpath(common.FD)
+    path = os.path.join(fd_real, name)
+    if os.path.dirname(path) != fd_real or os.path.islink(path):
+        return "", f"invalid {label} ({name!r}): path escapes {common.FD}"
+    return path, ""
+
+
+def _read_json_nofollow(path):
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(fd, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _read_refused_stops():
+    path = os.path.join(common.FD, "refused-stops")
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            return {line for line in f.read().split("\n") if line}, ""
+    except FileNotFoundError:
+        return set(), ""
+    except OSError as exc:
+        return set(), f"could not read refused stops ({path}): {exc.strerror or exc}"
+
+
+def _valid_rules_meta(data, sid=None):
+    if not (isinstance(data, dict)
+            and all(isinstance(data.get(k), str) for k in ("sid", "want", "base"))
+            and bool(data["sid"]) and bool(data["want"])
+            and isinstance(data.get("stop", ""), str)
+            and (sid is None or data["sid"] == sid)):
+        return False
+    if "legacy" in data:
+        if not isinstance(data["legacy"], bool):
+            return False
+        if data["legacy"]:
+            wakes = data.get("wakes")
+            if not (isinstance(wakes, list)
+                    and all(isinstance(w, str) and "/" not in w and "\\" not in w and "\0" not in w
+                            and w.endswith(".wake") for w in wakes)):
+                return False
+    return True
+
+
+def _unlink_quiet(path, label):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        print(f"foreman: could not remove {label} ({path}): {exc}", file=sys.stderr)
+
+
+def _legacy_session_pid(sid):
+    env_pid = os.environ.get("CONVEYOR_FOREMAN_SESSION_PID", "")
+    if re.fullmatch(r"[1-9][0-9]*", env_pid):
+        return env_pid
+    fields = common._read(os.path.join(common.FD, "waiter.pid")).partition("\n")[0].split()
+    if len(fields) >= 4 and fields[3] == sid and re.fullmatch(r"[1-9][0-9]*", fields[2]):
+        return fields[2]
+    return "0"
+
+
+def _pending_wakes():
+    try:
+        return sorted(n for n in os.listdir(os.path.join(common.FD, "pending")) if n.endswith(".wake"))
+    except OSError:
+        return []
+
+
+def _resolve_owner_rules_sent(sid, saved, *, include_sent=True):
+    """Apply accepted owner-rules delivery records (confirmed, and outside deferred Stop delivery, sent) onto
+    owner-rules-digest so reverts and interrupted wakes reflect the rules the session actually received."""
+    try:
+        names = os.listdir(common.FD)
+    except FileNotFoundError:
+        return saved, ""
+    except OSError as exc:
+        return saved, f"could not list owner rules state ({common.FD}): {exc.strerror or exc}"
+    prefixes = (f"owner-rules.confirmed-{sid}.", f"owner-rules.sent-{sid}.") if include_sent else (f"owner-rules.confirmed-{sid}.",)
+    entries = sorted(n for n in names if n.startswith(prefixes) and OWNER_RULES_SENT_RE.fullmatch(n))
+    if not entries:
+        return saved, ""
+    refused = set()
+    if any(n.startswith("owner-rules.sent-") for n in entries):
+        refused, err = _read_refused_stops()
+        if err:
+            return saved, err
+    fd_real = os.path.realpath(common.FD)
+    pdir = os.path.join(fd_real, "pending")
+    sent_stop = None
+    for name in entries:
+        path = os.path.join(fd_real, name)
+        if os.path.dirname(path) != fd_real or os.path.islink(path):
+            continue
+        try:
+            data = _read_json_nofollow(path)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError) as exc:
+            print(f"foreman: could not read pending owner rules digest ({path}): {exc}", file=sys.stderr)
+            continue
+        if not _valid_rules_meta(data, sid=sid) or data["base"] != saved:
+            continue
+        if name.startswith("owner-rules.sent-"):
+            if data.get("legacy") is True:
+                suffix = name.split(".sent-", 1)[1]
+                if not any(os.path.exists(os.path.join(pdir, f"{w}.sent-{suffix}")) for w in data["wakes"]):
+                    _unlink_quiet(path, "undelivered legacy owner rules digest")
+                    continue
+                if sent_stop is None:
+                    sent_stop = common._read(os.path.join(common.FD, "sent-stop")).strip()
+                stop = sent_stop
+            else:
+                stop = data.get("stop", "")
+            if stop and stop in refused:
+                _unlink_quiet(path, "refused owner rules digest")
+                continue
+        if not _write_owner_rules_digest(sid, data["want"]):
+            return saved, f"could not save owner rules digest ({owner_rules_digest_path()})"
+        _unlink_quiet(path, "committed owner rules digest")
+        saved = f"{sid} {data['want']}"
+    return saved, ""
+
+
+def _owner_rules_update_locked(sid, defer_path=None, stop_key="", write_digest=True,
+                               rules_path=None, only_if_tracked=False):
+    if not common.foreman(sid):
+        return ""
+    if not only_if_tracked:
+        text, err = owner_rules_read(path=rules_path)
+        if err:
+            print(f"foreman: {err}", file=sys.stderr)
+            return f"# WARNING: {err}"
+        want_digest = owner_rules_digest(text)
+        want = f"{sid} {want_digest}"
+    saved, err = _read_owner_rules_digest()
+    if err:
+        print(f"foreman: {err}", file=sys.stderr)
+        return f"# WARNING: {err}"
+    # Resolve confirmed records (and unrefused sent records outside deferred Stop delivery) before comparing to
+    # want, so reverting to an earlier pin after an interrupted wake still delivers the reverted rules.
+    saved, err = _resolve_owner_rules_sent(sid, saved, include_sent=defer_path is None)
+    if err:
+        print(f"foreman: {err}", file=sys.stderr)
+        return f"# WARNING: {err}"
+    if only_if_tracked:
+        if not saved.startswith(sid + " "):
+            return ""
+        text, err = owner_rules_read(path=rules_path)
+        if err:
+            print(f"foreman: {err}", file=sys.stderr)
+            return f"# WARNING: {err}"
+        want_digest = owner_rules_digest(text)
+        want = f"{sid} {want_digest}"
+    if saved == want:
+        return ""
+    # Unknown prior digest (absent, another sid, or pending) cannot prove the session holds the current rules, so
+    # deliver them once instead of silently seeding and keeping outdated rules after an upgrade.
+    if defer_path:
+        meta = json.dumps({"sid": sid, "want": want_digest, "base": saved, "stop": stop_key}) + "\n"
+        if not writeatomic(defer_path, meta, mode=0o600):
+            err = f"could not save pending owner rules digest ({defer_path})"
+            print(f"foreman: {err}", file=sys.stderr)
+            return f"# WARNING: {err}"
+    elif write_digest:
+        _write_owner_rules_digest(sid, want_digest)
+    else:
+        sent_path = os.path.join(common.FD, f"owner-rules.sent-{sid}.{_legacy_session_pid(sid)}")
+        meta = json.dumps({"sid": sid, "want": want_digest, "base": saved, "stop": "",
+                           "legacy": True, "wakes": _pending_wakes()}) + "\n"
+        if not writeatomic(sent_path, meta, mode=0o600):
+            err = f"could not save pending owner rules digest ({sent_path})"
+            print(f"foreman: {err}", file=sys.stderr)
+            return f"# WARNING: {err}"
+    return OWNER_RULES_REPLACED + text
+
+
+def _commit_owner_rules_locked(sid, want, base):
+    if not common.foreman(sid):
+        return "drop"
+    saved, err = _read_owner_rules_digest()
+    if err:
+        print(f"foreman: {err}", file=sys.stderr)
+        return "retry"
+    if saved != base:
+        return "drop"
+    return "drop" if _write_owner_rules_digest(sid, want) else "retry"
+
+
+def owner_rules_update(sid, *, locked=False):
+    """The replacement owner rules text when it differs from the digest last given to sid, else ""."""
+    if not sid:
+        return ""
+    if locked:
+        return _owner_rules_update_locked(sid)
+    res = common.locked(_owner_rules_update_locked, sid)
+    if res == 1:
+        err = f"could not lock claim.lock to check owner rules ({common.FD}/claim.lock)"
+        print(f"foreman: {err}", file=sys.stderr)
+        return f"# WARNING: {err}"
+    return res
+
+
+def _lock_owner_rules(wait, fn, *args):
+    if wait:
+        res = common.locked(fn, *args)
+        if res == 1 and not isinstance(res, bool):
+            return None
+        return res
+    return _try_locked(fn, *args)
+
+
+def _rules_file_path(rules_file):
+    if not rules_file or not os.path.isabs(rules_file) or os.path.basename(rules_file) != "owner-rules.md":
+        return None, f"invalid owner rules file path ({rules_file})"
+    if os.path.islink(rules_file):
+        return None, f"owner rules file path cannot be a symlink ({rules_file})"
+    return rules_file, ""
+
+
+def rules_update_cmd(sid, defer_name=None, stop_key="", wait=False, rules_file=None, if_tracked=False):
+    """foreman.sh rules-update <sid> [--defer <name>] [--stop <key>] [--rules-file <path>] [--if-tracked] [--wait]:
+    emit updated owner rules once for waiter.sh wakes or shim.sh fallback on older pinned engines. Without --defer or
+    --if-tracked (older #4979 waiters), leave owner-rules-digest unchanged so a Stop refusal cannot lose the update,
+    and save owner-rules.sent-<sid>.<spid> with the pending wakes so an accepted wake interrupted before the next
+    Stop does not repeat them. Without --wait, acquire claim.lock non-blockingly; return non-zero with a warning if
+    the lock is busy."""
+    if not sid:
+        return 0
+    defer_path = None
+    if defer_name is not None:
+        defer_path, err = _owner_rules_meta_path(defer_name, OWNER_RULES_PENDING_RE, "pending owner rules digest")
+        if err:
+            print(f"foreman: {err}", file=sys.stderr)
+            return 2
+    rules_path = None
+    if rules_file is not None:
+        rules_path, err = _rules_file_path(rules_file)
+        if err:
+            print(f"foreman: {err}", file=sys.stderr)
+            return 2
+    write_digest = defer_path is not None or if_tracked
+    out = _lock_owner_rules(wait, _owner_rules_update_locked, sid, defer_path, stop_key, write_digest,
+                            rules_path, if_tracked)
+    if out is None:
+        err = f"could not lock claim.lock to check owner rules ({common.FD}/claim.lock)"
+        print(f"foreman: {err}", file=sys.stderr)
+        run.out(f"# WARNING: {err}\n")
+        return 1
+    if out:
+        run.out(out if out.endswith("\n") else out + "\n")
     return 0
 
 
-def rules_text(limit, terminal=False):
+def rules_commit_cmd(meta_name, wait=False):
+    """foreman.sh rules-update --commit <name> [--wait]: CAS-commit a delivered owner rules digest inside common.FD."""
+    meta_path, err = _owner_rules_meta_path(meta_name, OWNER_RULES_SENT_RE, "pending owner rules digest")
+    if err:
+        print(f"foreman: {err}", file=sys.stderr)
+        return 2
+    try:
+        data = _read_json_nofollow(meta_path)
+    except (OSError, ValueError) as exc:
+        print(f"foreman: could not read pending owner rules digest ({meta_path}): {exc}", file=sys.stderr)
+        return 1
+    if not _valid_rules_meta(data):
+        print(f"foreman: invalid pending owner rules digest ({meta_path})", file=sys.stderr)
+        return 1
+    res = _lock_owner_rules(wait, _commit_owner_rules_locked, data["sid"], data["want"], data["base"])
+    if res is None:
+        print(f"foreman: could not lock claim.lock to commit owner rules digest ({common.FD}/claim.lock)", file=sys.stderr)
+        return 1
+    return 0 if res == "drop" else 1
+
+
+def rules_update_args(args):
+    """Parse rules-update flags strictly; returns (mode, spec) or None."""
+    if not args:
+        return None
+    if args[0] == "--commit":
+        if len(args) == 2 and args[1]:
+            return ("commit", (args[1], False))
+        if len(args) == 3 and args[1] and args[2] == "--wait":
+            return ("commit", (args[1], True))
+        return None
+    sid = args[0]
+    if not step.valid_id(sid):
+        return None
+    defer_name, stop_key, wait, rules_file, if_tracked, i = None, None, False, None, False, 1
+    while i < len(args):
+        flag = args[i]
+        if flag == "--wait" and not wait:
+            wait = True
+            i += 1
+        elif flag == "--defer" and defer_name is None and i + 1 < len(args) and args[i + 1]:
+            defer_name = args[i + 1]
+            i += 2
+        elif flag == "--stop" and stop_key is None and i + 1 < len(args):
+            stop_key = args[i + 1]
+            i += 2
+        elif flag == "--rules-file" and rules_file is None and i + 1 < len(args) and args[i + 1]:
+            rules_file = args[i + 1]
+            i += 2
+        elif flag == "--if-tracked" and not if_tracked:
+            if_tracked = True
+            i += 1
+        else:
+            return None
+    if stop_key is not None and defer_name is None:
+        return None
+    if (rules_file is not None or if_tracked) and defer_name is not None:
+        return None
+    return ("update", (sid, defer_name, stop_key or "", wait, rules_file, if_tracked))
+
+
+def rules_update_main(args):
+    mode, spec = rules_update_args(args)
+    if mode == "commit":
+        return rules_commit_cmd(*spec)
+    return rules_update_cmd(*spec)
+
+
+def _rules_wait_timeout():
+    try:
+        lock_wait = float(common._env("CONVEYOR_FOREMAN_LOCK_WAIT", "30"))
+    except ValueError:
+        lock_wait = 30.0
+    return max(10.0, lock_wait + 15.0)
+
+
+def rules():
+    """The rules hook (SessionStart, beside start): the Foreman session's rules.md, as an output of its own, so it
+    never shares the start's limit. A marked Foreman gets its rules at once without waiting for start; otherwise it
+    waits until the session is marked or start has ended (await_start, covering start's claim.lock wait). A session
+    that is not the Foreman gets nothing."""
+    if run.SID and not common.foreman(run.SID):
+        await_start(run.SID, stop_if=lambda: common.foreman(run.SID), timeout=_rules_wait_timeout())
+    if common.foreman(run.SID):
+        owner, err = owner_rules_read()
+        if err:
+            print(f"foreman: {err}", file=sys.stderr)
+            run.out(f"# WARNING: {err}\n" + rules_text(run.RULES_LIMIT, _owner=""))
+            record_owner_rules_pending(run.SID)
+        else:
+            run.out(rules_text(run.RULES_LIMIT, _owner=owner))
+            record_owner_rules(run.SID, owner)
+    return 0
+
+
+def rules_text(limit, terminal=False, _owner=None):
     """rules.md in at most limit bytes: whole, or cut at a whole line with a line that names the file and says to Read
     the rest. Nothing for a missing or empty file. The plugin's own rules on working with the owner (owner-rules.md,
     beside foreman.sh) come first, whole, and the limit left for rules.md is what they leave."""
-    r, o, out = common.FD + "/rules.md", common.FHERE + "/owner-rules.md", ""
-    if run.size(o):
-        out = "\n" + run.cat(o)
-        if terminal:
-            out = out.replace("with Edit", "with edit")
-        if terminal or not browser_line():
-            out = out.replace(MOCKUP_DOCK_SENTENCE, "")
+    r, out = common.FD + "/rules.md", ""
+    owner = owner_rules_text(terminal) if _owner is None else _owner
+    if owner:
+        out = owner
         limit -= run.nb(out)
     if not run.size(r):
         return out
@@ -449,7 +906,7 @@ def _start_parts(checks):
     return head, mid
 
 
-def context(checks=None):
+def context(checks=None, record_sid=None):
     """The start's text, as foreman.sh start gives it (the module's text says how its parts share CTX_LIMIT)."""
     terminal = checks is not None
     rules_apart = terminal or run.RULES_APART
@@ -512,6 +969,21 @@ def context(checks=None):
         rd = rdl
         out += rd + "\n\n"
     out += f"{head}\n{mid}\n" + (st + "\n" if st else "")
+    target = run.SID if record_sid is None else record_sid
     if rules_apart or rd:
+        if not rules_apart and rd and own > 0:
+            owner, err = owner_rules_read()
+            if err:
+                record_owner_rules_pending(target, keep_any=True)
+            else:
+                record_owner_rules_pending(target, keep_digest=owner_rules_digest(owner))
         return out
-    return out + rules_text(left)
+    owner, err = owner_rules_read()
+    if err:
+        print(f"foreman: {err}", file=sys.stderr)
+        out += f"# WARNING: {err}\n" + rules_text(left, _owner="")
+        record_owner_rules_pending(target, keep_any=True)
+        return out
+    out += rules_text(left, _owner=owner)
+    record_owner_rules(target, owner)
+    return out

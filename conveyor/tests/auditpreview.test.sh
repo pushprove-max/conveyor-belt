@@ -315,7 +315,7 @@ EOF
   rid=$(cat "$e1d/rid")
   [ "$(jq -r --arg p "$p_dis" 'first(.findings[] | select(.pairId == $p) | .status)' "$ST/testactions/concurrency/findings.json")" = Open ] \
     || fail "ca_restore did not reopen $p_dis"
-  jq -e --arg pid "$pid" '.previewId == $pid and .state == "failed" and (.reason | contains("is stale or missing"))' "$ST/testactions/$rid.json" >/dev/null \
+  jq -e --arg pid "$pid" '.previewId == $pid and .state == "failed" and (.reason | contains("is stale (findings store changed)"))' "$ST/testactions/$rid.json" >/dev/null \
     || fail "e1 audit launched with stale exclusions instead of waiting for ca_restore: $(cat "$ST/testactions/$rid.json")"
   [ "$(wc -l < "$STUB/judge.log")" -eq "$jbefore" ] || fail "judge ran with stale exclusions omitting restored $p_dis"
   [ -f "$ST/testactions/concurrency/previews/$pid.json" ] || fail "refused stale preview should not be consumed"

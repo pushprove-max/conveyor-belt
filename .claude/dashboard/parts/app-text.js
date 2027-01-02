@@ -12,6 +12,10 @@
   const dur = (sec) => (typeof sec === 'number' && sec >= 0 ? ago(sec * 1000) : null), cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);  // cap: first letter in capitals
   // A step's time as measured: a step is often under a minute, so its seconds are given then.
   const took = (sec) => (sec < 60 ? `${Math.max(0, Math.round(sec))} s` : sec < 3600 ? `${Math.floor(sec / 60)} min` : `${Math.floor(sec / 3600)} h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')} min`);
+  // A count of tokens in short form: 950, 412k, 1.3M.
+  const tokCount = (n) => (n < 1000 ? `${n}` : n < 999500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1)}M`);
+  // The sum of a card's claude and codex token counts, or null when either is not a number.
+  const tokenSum = (t) => (t && num(t.claude) && num(t.codex) ? t.claude + t.codex : null);
   const clock = (iso) => { const t = parse(iso); return t === null ? 'not read' : stamp(t); };
   // A time of day, with the date when it is not today (when a card was picked up).
   function when(iso, { showZone = false } = {}) {
@@ -853,21 +857,24 @@
   // The rows that left go first, and the row that holds the focus never moves (a node moved is blurred): the others
   // are placed before and after it. A help line among the rows stays (helpLine).
   function list(parent, items, keyOf, make, update) {
-    const old = new Map(Array.from(parent.children).filter((n) => !helpLine(n)).map((n) => [n.dataset.key, n]));
-    const added = [];
-    const nodes = items.map((item) => {
+    const kids = Array.from(parent.children).filter((n) => !helpLine(n));
+    const a = document.activeElement;
+    const old = new Map(); for (const n of kids) if (!old.has(n.dataset.key) || (a && n.contains(a))) old.set(n.dataset.key, n);
+    const added = [], seen = new Set(), nodes = [];
+    for (const item of items) {
       const key = String(keyOf(item));
+      if (seen.has(key)) continue;
+      seen.add(key);
       let node = old.get(key);
-      if (node) old.delete(key);
-      else {
+      if (!node) {
         node = make(item); node.dataset.key = key; added.push(node);
         if (parent.dataset.filled) node.classList.add('enter');
       }
       if (update) update(node, item);
-      return node;
-    });
-    old.forEach((n) => n.remove());
-    const a = document.activeElement, f = a ? nodes.findIndex((n) => n.parentNode === parent && n.contains(a)) : -1;
+      nodes.push(node);
+    }
+    const used = new Set(nodes); kids.forEach((n) => { if (!used.has(n)) n.remove(); });
+    const f = a ? nodes.findIndex((n) => n.parentNode === parent && n.contains(a)) : -1;
     let at = parent.firstChild; const next = (n) => { let x = n; while (x && helpLine(x)) x = x.nextSibling; return x; };  // own node from n
     if (f < 0) nodes.forEach((node) => { at = next(at); if (at === node) at = node.nextSibling; else parent.insertBefore(node, at); });
     else {
@@ -982,7 +989,7 @@
     app = given;
     app.bind(bindNames);
     // toggle is given as toggleClass: app.toggle is the layout's (parts/app-layout.js).
-    return { keep, PAGE, pageOf, rowsAbove, took, cap, since, sinceMs, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy, rawButton, foldLines, shownLine, FAILLINE,
+    return { keep, PAGE, pageOf, rowsAbove, took, tokCount, tokenSum, cap, since, sinceMs, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy, rawButton, foldLines, shownLine, FAILLINE,
       codeEl, fill, labelledPart, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
       issueLabel, issueHref, issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });

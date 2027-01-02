@@ -264,14 +264,14 @@ psheld() { # <cards>
 # and marking it filed, and the mark helper takes the lock no second time. Fails, with why on stderr, when a card may
 # not be filed or the store's lock cannot be taken or its store does not read. Not run in a subshell: the lock is held
 # on the caller's descriptor.
-pscardok() { # <card or cards json> <what> [<store> <lock> <held fn> <label> <plural>]
-  local out='' cards=$1 store=${3:-$PSSTORE} lock=${4:-$PSLOCK} held=${5:-psheld} label=${6:-} plural=${7:-cards}
+pscardok() { # <card or cards json> <what> [<store> <lock> <held fn> <label> <plural> <scan record>]
+  local out='' cards=$1 store=${3:-$PSSTORE} lock=${4:-$PSLOCK} held=${5:-psheld} label=${6:-} plural=${7:-cards} rec_path=${8:-}
   [[ $cards == \[* ]] || cards="[$cards]"
   [ -z "${pslockfd:-}" ] || exec {pslockfd}>&-
   pslockfd=''
   [[ $lock != */* ]] || mkdir -p "$TESTACTS/${lock%/*}" 2>/dev/null
   { exec {pslockfd}>>"$TESTACTS/$lock"; } 2>/dev/null && flock "$pslockfd" || out="the lock of $TESTACTS/$store could not be taken"
-  [ -n "$out" ] || out=$("$held" "$cards") || out="$TESTACTS/$store does not read, so ${label:-card $(jq -r '.[0].n' <<<"$cards")} cannot be checked"
+  [ -n "$out" ] || out=$("$held" "$cards" "$rec_path") || out="$TESTACTS/$store does not read, so ${label:-card $(jq -r '.[0].n' <<<"$cards")} cannot be checked"
   [ -n "$out" ] || return 0
   echo "conveyor: the $2: $out: it and the $plural after it were not filed" >&2
   return 1
@@ -601,10 +601,10 @@ psprivate() { # <title> <text>
   elif [ -n "$why" ]; then echo "holds a ${why%%$'\t'*}, which the privacy check refuses"; fi
 }
 
-# tarun owns the deadline, the stop trap and the running record. Serialize matching
-# requests separately so the store remains available during a review.
+# Each review window gets its own $lim timeout; tarun owns the stop trap and the running record.
+# Serialize matching requests separately so the store remains available during a review.
 psreview() {
-  local key page p total n=0 done=0 left plan lock cause
+  local key page p total n=0 done=0 att_t0=0 plan lock cause
   jqget "$r" checkpoint key total total || return 1
   [[ $key =~ ^[0-9a-f]{64}$ && $total =~ ^[1-9][0-9]*$ ]] || return 1
   psdir=$TESTACTS/pattern-$key
@@ -634,13 +634,13 @@ psreview() {
       continue
     fi
     psprogress "$done" "$n" && pswindow "$page" "$n" || return 1
-    left=$((lim - (EPOCHSECONDS - t0)))
-    (( left > 0 )) || return 124
     [ -z "$stopped" ] || return 1
     : > "$f.window" || return 1
     : > "$f.window-events" || return 1
-    TARUN_ID="${id:-}" TAATTEMPT="window.${n}" TAACTION=pattern-scan tasess "$cli" "$model" "$effort" "$acct" "$wt" "$p" "$f.window" "$f.window-events" "$f.err" "$left" "$f.txt"
+    att_t0=$EPOCHSECONDS
+    TARUN_ID="${id:-}" TAATTEMPT="window.${n}" TAACTION=pattern-scan tasess "$cli" "$model" "$effort" "$acct" "$wt" "$p" "$f.window" "$f.window-events" "$f.err" "$lim" "$f.txt"
     cat "$f.window-events" >> "$f.events" || return 1
+    if [ -z "$stopped" ] && [ "$rc" = 137 ] && [ $((EPOCHSECONDS - att_t0)) -ge "$lim" ]; then rc=124; fi
     [ -z "$stopped" ] && [ "$rc" = 0 ] || return "$rc"
     cause=$(ta_classify_events "$cli" "$f.window-events" "$f.err" "$rc") || return 1
     [ -z "$cause" ] || { echo "review window $n: $cause" >&2; return 1; }
@@ -654,7 +654,6 @@ psreview() {
   done < "$f.pages"
   (( done == total )) || { echo "expected $total review windows, read $done" >&2; return 1; }
   psprogress "$done" null || return 1
-  (( EPOCHSECONDS - t0 < lim )) || return 124
 }
 
 psprogress() { # <reviewed> <active window or null>

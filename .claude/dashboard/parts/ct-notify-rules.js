@@ -293,29 +293,105 @@
   const isSuiteKind = (s) => isObj(s) && (s.kind === 'release' || s.kind === 'full test');
   const suiteTone = (state) => (state === 'passed' ? 'ok' : state === 'flaky' ? 'warn' : 'bad');
 
+  const parseTs = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    if (typeof value !== 'string') return NaN;
+    const ms = Date.parse(value.trim());
+    return Number.isFinite(ms) ? ms : NaN;
+  };
+
+  // Key each suite by its immutable identity: release and concurrent release-prep share a version and keep step,
+  // version, and since fixed, while full tests rewrite since from command start to test start (or null) and are
+  // bounded below by the running entry's since timestamp so an earlier pass cannot match a rerun.
+  const suiteRunKey = (repo, s) => (s.kind === 'release'
+    ? `${repo}\0release\0${s.step || ''}\0${s.version || shortSha(s.sha) || ''}\0${s.since || ''}`
+    : `${repo}\0${s.kind}\0${s.step || ''}\0${shortSha(s.sha) || ''}`);
+
+  const isRunningSuite = (s) => isSuiteKind(s) && s.state === 'running' && (s.ended === null || s.ended === undefined);
+  const isNonEmptyStr = (v) => typeof v === 'string' && v.length > 0;
+
   function runningSuites(relData) {
-    const out = new Set();
+    const out = new Map();
     for (const rec of listOf(relData?.records)) {
       if (!isObj(rec)) continue;
       const repo = safeRepo(rec);
       for (const s of listOf(rec.suites)) {
-        if (isSuiteKind(s) && s.state === 'running' && (s.ended === null || s.ended === undefined)) {
-          out.add(`${repo}\0${s.kind}`);
+        if (isRunningSuite(s)) {
+          const key = suiteRunKey(repo, s);
+          if (!out.has(key)) out.set(key, []);
+          out.get(key).push({ id: isNonEmptyStr(s.id) ? s.id : null, since: s.since });
         }
       }
     }
     return out;
   }
 
-  function releaseSuiteEvent(repo, s) {
-    const isRel = s.kind === 'release';
+  const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+  const sameField = (a, b) => (a ?? null) === (b ?? null);
+
+  function sameSavedFullTest(a, b) {
+    if (!isObj(a) || !isObj(b)) return false;
+    if (isNonEmptyStr(a.id) && isNonEmptyStr(b.id)) return a.id === b.id;
+    return sameField(a.time, b.time) && sameField(a.started, b.started)
+      && sameField(a.sha, b.sha) && sameField(a.state, b.state);
+  }
+
+  function hasNewFullTestLast(prevFt, nextLast) {
+    if (!isObj(prevFt) || !hasOwn(prevFt, 'last')) return false;
+    if (prevFt.last === null) return isObj(nextLast);
+    return isObj(nextLast) && isObj(prevFt.last) && !sameSavedFullTest(prevFt.last, nextLast);
+  }
+
+  const releaseMatchesLast = (s, last) => isObj(last)
+    && (!isNonEmptyStr(s.id) || !isNonEmptyStr(last.id) || s.id === last.id)
+    && sameField(s.ended, last.time) && sameField(s.since, last.started)
+    && sameField(s.sha, last.sha) && sameField(s.state, last.state);
+
+  function fullTestMatchesSince(prevSince, s, allowTie = false) {
+    const pMs = parseTs(prevSince);
+    if (pMs === null) return true;
+    if (Number.isNaN(pMs)) return s.since === prevSince;
+    const endMs = parseTs(s.ended);
+    if (endMs === null || Number.isNaN(endMs) || endMs < pMs) return false;
+    const sMs = parseTs(s.since);
+    if (sMs !== null && (Number.isNaN(sMs) || sMs < pMs)) return false;
+    return allowTie || endMs > pMs;
+  }
+
+  function fullTestMatchesRun(prevRun, s, allowTie = false) {
+    if (isNonEmptyStr(prevRun.id)) return isNonEmptyStr(s.id) && s.id === prevRun.id;
+    return fullTestMatchesSince(prevRun.since, s, allowTie);
+  }
+
+  function strictlyAfterSince(prevSince, s) {
+    const pMs = parseTs(prevSince);
+    return pMs !== null && !Number.isNaN(pMs) && fullTestMatchesSince(prevSince, s, false);
+  }
+
+  function strictlyAfterRun(prevRun, s) {
+    if (isNonEmptyStr(prevRun.id)) return isNonEmptyStr(s.id) && s.id === prevRun.id;
+    return strictlyAfterSince(prevRun.since, s);
+  }
+
+  function matchesRunningSuite(running, repo, s, allowTie = false) {
+    const runs = running.get(suiteRunKey(repo, s));
+    if (!runs) return false;
+    if (s.kind === 'release') return true;
+    return runs.some((prevRun) => fullTestMatchesRun(prevRun, s, allowTie));
+  }
+
+  function suiteRunId(s) {
     const base = s.version || shortSha(s.sha);
     const stamp = s.ended || s.since;
-    const detail = s.version ? `v${cleanText(String(s.version), 24)}` : shortSha(s.sha);
     // Include the run timestamp so a re-run on the same version or SHA emits a new alert key.
-    const runId = keyPart(stamp ? (base ? `${base}-${stamp}` : stamp) : (base || 'run'), 'run');
+    return keyPart(stamp ? (base ? `${base}-${stamp}` : stamp) : (base || 'run'), 'run');
+  }
+
+  function releaseSuiteEvent(repo, s) {
+    const isRel = s.kind === 'release';
+    const detail = s.version ? `v${cleanText(String(s.version), 24)}` : shortSha(s.sha);
     return makeEvent({
-      category: 'suite', repo, kind: isRel ? 'release' : 'fulltest', id: runId, state: s.state,
+      category: 'suite', repo, kind: isRel ? 'release' : 'fulltest', id: suiteRunId(s), state: s.state,
       title: `${isRel ? 'Release' : 'Full test'} suite ${s.state}`,
       body: detail ? `${repo} · ${detail} · ${s.state}` : `${repo} · ${s.state}`,
       tone: suiteTone(s.state),
@@ -324,33 +400,76 @@
     });
   }
 
-  function releaseSuiteEvents(prevRelease, nextRelease, fulltestRepos) {
+  function beltPushMap(belt) {
+    const out = new Map();
+    for (const p of listOf(belt?.pushes)) if (isObj(p) && typeof p.repo === 'string') out.set(safeRepo(p), p);
+    return out;
+  }
+
+  function runningFullTestRuns(running, repo) {
+    const prefix = `${repo}\0full test\0`;
+    const out = [];
+    for (const [key, runs] of running) if (key.startsWith(prefix)) out.push(...runs);
+    return out;
+  }
+
+  function releaseSuiteEvents(prevRelease, nextRelease, running, prevPush, nextPush) {
     if (!prevRelease || !nextRelease) return [];
-    const running = runningSuites(prevRelease);
     const out = [];
     for (const rec of listOf(nextRelease.records)) {
       if (!isObj(rec)) continue;
       const repo = safeRepo(rec);
+      const prevFt = prevPush.get(repo)?.fullTest;
+      const prevLast = isObj(prevFt?.last) ? prevFt.last : null;
+      const nextLast = isObj(nextPush.get(repo)?.fullTest?.last) ? nextPush.get(repo).fullTest.last : null;
+      const hasNew = hasNewFullTestLast(prevFt, nextLast);
       for (const s of listOf(rec.suites)) {
-        if (!isSuiteKind(s) || !TERMINAL_SUITES.has(s.state) || !running.has(`${repo}\0${s.kind}`)) continue;
-        if (s.kind === 'full test') fulltestRepos.add(repo);
+        if (!isSuiteKind(s) || !TERMINAL_SUITES.has(s.state)) continue;
+        const allowTie = s.kind === 'full test' && hasNew && releaseMatchesLast(s, nextLast);
+        if (!matchesRunningSuite(running, repo, s, allowTie)) continue;
+        // Matching running.id proves this saved result belongs to prev's run even if prev read it before marker removal.
+        // Without a running id, accept an unchanged prevBelt.fullTest.last only when ended is strictly after prevSince.
+        if (s.kind === 'full test' && !allowTie && prevLast && releaseMatchesLast(s, prevLast)) {
+          const runs = running.get(suiteRunKey(repo, s)) || [];
+          if (!runs.some((pr) => strictlyAfterRun(pr, s))) continue;
+        }
         out.push(releaseSuiteEvent(repo, s));
       }
     }
     return out;
   }
 
-  function beltSuiteEvents(prevBelt, nextBelt, fulltestRepos) {
+  function beltSuiteEvents(prevBelt, nextBelt, running, prevPush) {
     if (!Array.isArray(prevBelt?.pushes) || !Array.isArray(nextBelt?.pushes)) return [];
-    const prevPush = new Map();
-    for (const p of prevBelt.pushes) if (isObj(p) && typeof p.repo === 'string') prevPush.set(p.repo, p);
     const out = [];
     for (const p of nextBelt.pushes) {
-      if (!isObj(p) || typeof p.repo !== 'string' || fulltestRepos.has(p.repo)) continue;
-      const was = prevPush.get(p.repo);
+      if (!isObj(p) || typeof p.repo !== 'string') continue;
+      const repo = safeRepo(p);
+      const was = prevPush.get(repo);
       if (!was || was.suite !== 'running' || !TERMINAL_SUITES.has(p.suite)) continue;
+      const prevFt = isObj(was.fullTest) ? was.fullTest : null;
+      const prevLast = isObj(prevFt?.last) ? prevFt.last : null;
+      const last = isObj(p.fullTest?.last) ? p.fullTest.last : null;
+      const prevRunning = isObj(prevFt?.running) ? prevFt.running : null;
+      const prevRuns = prevRunning && (isNonEmptyStr(prevRunning.id) || prevRunning.since != null)
+        ? [{ id: isNonEmptyStr(prevRunning.id) ? prevRunning.id : null, since: prevRunning.since }]
+        : runningFullTestRuns(running, repo);
+      let runId = keyPart(p.lastPushAt || 'latest', 'latest');
+      if (last) {
+        const allowTie = hasNewFullTestLast(prevFt, last);
+        const entry = { id: last.id, since: last.started, ended: last.time };
+        if (prevRuns.length && !prevRuns.some((pr) => fullTestMatchesRun(pr, entry, allowTie))) continue;
+        if (!allowTie && sameSavedFullTest(prevLast, last)
+          && !prevRuns.some((pr) => strictlyAfterRun(pr, entry))) continue;
+        if (last.time || last.started || last.sha) {
+          runId = suiteRunId({ sha: last.sha, since: last.started, ended: last.time });
+        }
+      } else if (prevRuns.length) {
+        // Without fullTest.last, Belt cannot verify the result belongs to the running run; defer to Release.
+        continue;
+      }
       out.push(makeEvent({
-        category: 'suite', repo: p.repo, kind: 'fulltest', id: keyPart(p.lastPushAt || 'latest', 'latest'),
+        category: 'suite', repo: p.repo, kind: 'fulltest', id: runId,
         state: p.suite, title: `Full test suite ${p.suite}`, body: `${p.repo} · ${p.suite}`,
         tone: suiteTone(p.suite), target: { kind: 'view', dest: 'live', sub: 'push' }, ref: p.repo,
       }));
@@ -359,9 +478,11 @@
   }
 
   function suiteEvents(prevRelease, nextRelease, prevBelt, nextBelt) {
-    const fulltestRepos = new Set();
-    return releaseSuiteEvents(prevRelease, nextRelease, fulltestRepos)
-      .concat(beltSuiteEvents(prevBelt, nextBelt, fulltestRepos));
+    const running = runningSuites(prevRelease);
+    const prevPush = beltPushMap(prevBelt);
+    const nextPush = beltPushMap(nextBelt);
+    return releaseSuiteEvents(prevRelease, nextRelease, running, prevPush, nextPush)
+      .concat(beltSuiteEvents(prevBelt, nextBelt, running, prevPush));
   }
 
   function activeCount(beltData) {

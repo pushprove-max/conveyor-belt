@@ -19,6 +19,7 @@ vm.runInContext(load('heals-audit-batch.js'), cx);
 vm.runInContext(load('heals-codeaudit.js'), cx);
 vm.runInContext(load('heals-ssot.js'), cx);
 vm.runInContext(load('heals-fallbacks.js'), cx);
+vm.runInContext(load('heals-guards.js'), cx);
 const ssot = parts['heals-ssot']();
 const tabs = parts['heals-audit-tabs']({ inst: { deps: {}, ui: {}, cfg: {} }, filedStates: ssot.filedStates });
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -28,7 +29,8 @@ const RUN = '0123456789ab';
 test('fallback filters use their own severity order, tones and filing priorities', () => {
   const audit = parts['heals-fallbacks']();
   const rows = ['Silent degrade', 'Masks missing', 'Hides failure'].map((condition, i) => ({ condition, pairId: String(i) }));
-  assert.deepEqual(plain(audit.sortOpen(rows).map(({ condition }) =>
+  const prios = { 'Hides failure': 1, 'Masks missing': 2, 'Silent degrade': 3 };
+  assert.deepEqual(plain(audit.sortOpen(rows, prios).map(({ condition }) =>
     [condition, audit.condTone(condition), audit.defaultPrio(condition)])), [
     ['Hides failure', 'bad', 'P1'],
     ['Masks missing', 'warn', 'P2'],
@@ -84,9 +86,10 @@ test('normalizeSsot, sortOpen, and filterOpen handle malformed payloads and orde
     filed: [{ pairId: P2, status: 'Verified' }],
   });
   assert.equal(norm.present, true);
-  assert.deepEqual(plain(ssot.sortOpen(norm.open).map((x) => x.pairId)), [P1, P2, P3]);
-  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'Bypass').map((x) => x.pairId)), [P2]);
-  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'P1')), [], 'priority must not match a condition');
+  const ssotPrios = { Diverged: 1, Bypass: 2, 'Exact copy': 3 };
+  assert.deepEqual(plain(ssot.sortOpen(norm.open, ssotPrios).map((x) => x.pairId)), [P1, P2, P3]);
+  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'Bypass', '', false, ssotPrios).map((x) => x.pairId)), [P2]);
+  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'P1', '', false, ssotPrios)), [], 'priority must not match a condition');
   assert.equal(norm.dismissed.length, 0);
   assert.equal(norm.filed.length, 1);
 });
@@ -670,4 +673,171 @@ test('costDisplay and costKey distinguish all cost states without altering progr
     { id: RUN, cost: { usd: 0.12, freshness: 'live', model: 'm1' } },
   ), true);
   assert.equal(cov.costStale(newer, { id: 'eeeeeeeeeeee', cost: { seq: 1, usd: 0.01 } }), false);
+});
+
+// Bug it catches (#4971): sortOpen ignored priority ties/recency, used localeCompare instead of code-unit order, or
+// disagreed with CA_PRIORITY (e.g. guards Contradicts guard vs Breaks feature) while defaultPrio stayed unchanged.
+test('sortOpen and filterOpen align on priorities, recency ties, unknown fallback and preserve defaultPrio', () => {
+  const oldAt = '2026-12-01T00:00:00Z';
+  const midAt = '2026-12-05T00:00:00Z';
+  const newAt = '2026-12-09T00:00:00Z';
+  const ssotPrios = { Diverged: 1, Bypass: 2, 'Exact copy': 3 };
+  const norm = ssot.normalizeSsot({
+    priorities: ssotPrios,
+    open: [
+      { pairId: 'duplicate-helper:0000000000000002', condition: 'Exact copy', writtenAt: newAt },
+      { pairId: 'duplicate-helper:0000000000000001', condition: 'Exact copy', writtenAt: newAt },
+      { pairId: 'duplicate-helper:0000000000000003', condition: 'Exact copy', writtenAt: midAt },
+      { pairId: 'duplicate-helper:0000000000000004', condition: 'Exact copy', writtenAt: oldAt },
+      { pairId: 'diverged-contract:0000000000000001', condition: 'Diverged', writtenAt: oldAt },
+      { pairId: 'duplicate-helper:0000000000000009', condition: 'Unknown', writtenAt: newAt },
+    ],
+  });
+  assert.deepEqual(plain(norm.priorities), ssotPrios);
+  assert.deepEqual(plain(ssot.sortOpen(norm.open, norm.priorities).map(x => x.pairId)), [
+    'diverged-contract:0000000000000001',
+    'duplicate-helper:0000000000000001',
+    'duplicate-helper:0000000000000002',
+    'duplicate-helper:0000000000000003',
+    'duplicate-helper:0000000000000004',
+    'duplicate-helper:0000000000000009',
+  ]);
+  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'Exact copy', '', false, norm.priorities).map(x => x.pairId)), [
+    'duplicate-helper:0000000000000001',
+    'duplicate-helper:0000000000000002',
+    'duplicate-helper:0000000000000003',
+    'duplicate-helper:0000000000000004',
+  ]);
+  // Code-unit tie-break matches Python ('_' < 'a' in ASCII, unlike localeCompare).
+  assert.deepEqual(plain(ssot.sortOpen([
+    { pairId: 'a', condition: 'Exact copy', writtenAt: newAt },
+    { pairId: '_', condition: 'Exact copy', writtenAt: newAt },
+  ], ssotPrios).map(x => x.pairId)), ['_', 'a']);
+
+  // Guards uses CA_PRIORITY for ordering without changing its filing defaultPrio.
+  const guards = parts['heals-guards']();
+  const guardPrios = { 'Breaks feature': 1, 'Contradicts guard': 2, 'False positive': 3 };
+  const guardRows = [
+    { pairId: 'guard-contradiction:0000000000000001', condition: 'Contradicts guard', writtenAt: newAt },
+    { pairId: 'guard-blocks-feature:0000000000000002', condition: 'Breaks feature', writtenAt: oldAt },
+    { pairId: 'guard-false-positive:0000000000000003', condition: 'False positive', writtenAt: newAt },
+  ];
+  assert.deepEqual(plain(guards.sortOpen(guardRows, guardPrios).map(x => x.pairId)), [
+    'guard-blocks-feature:0000000000000002',
+    'guard-contradiction:0000000000000001',
+    'guard-false-positive:0000000000000003',
+  ]);
+  // Without priorities, sortOpen does not silently fall back to cfg.conditions[].priority.
+  assert.deepEqual(plain(guards.sortOpen(guardRows).map(x => x.pairId)), [
+    'guard-contradiction:0000000000000001',
+    'guard-false-positive:0000000000000003',
+    'guard-blocks-feature:0000000000000002',
+  ]);
+  assert.equal(guards.defaultPrio('Contradicts guard'), 'P1');
+  assert.equal(guards.defaultPrio('False positive'), 'P2');
+
+  // Batch filing order stays on condition order rather than display recency tie-breaks.
+  const otherRun = 'abcdef012345';
+  const perf = parts['heals-codeaudit']({
+    cfg: {
+      name: 'Performance', prefix: 'perf',
+      conditions: [
+        { label: 'Measured hot', priority: 'P1' },
+        { label: 'Repeated work', priority: 'P2' },
+        { label: 'Startup work', priority: 'P2' },
+        { label: 'Large input', priority: 'P3' },
+      ],
+    },
+  });
+  const perfBatch = perf.groupBatchByScan([
+    { pairId: 'eager-startup:0000000000000001', condition: 'Startup work', writtenAt: newAt, scanId: otherRun, cardN: 1, card: { title: 'S', body: 'B' } },
+    { pairId: 'quadratic-lookup:0000000000000002', condition: 'Repeated work', writtenAt: oldAt, scanId: RUN, cardN: 2, card: { title: 'R', body: 'B' } },
+  ], null, null);
+  assert.deepEqual(plain(perfBatch.groups.map(g => g.scanId)), [RUN, otherRun]);
+});
+
+// Bug it catches (#4966): coverage accounting ignored interrupted and never-submitted pairs, double-counted
+// explicit timed_out entries, or inferred bogus counts on resumed runs where submittedPairs < reviewedPairs.
+test('heals-coverage accounting separates reviewed, invalid, interrupted and never submitted out of 415', () => {
+  const cov = parts['heals-coverage']();
+  const baseRun = {
+    id: '19bf9ffee313', state: 'timed out', commit: '1'.repeat(40),
+    canContinue: false, checkpointReason: 'The current revision differs from the saved revision.',
+  };
+  const baseCov = {
+    scannedFiles: 120, candidateGroupsTotal: 415, handledGroups: 0, includedGroups: 415,
+    reviewedGroups: 199, remainingGroups: 216, submittedPairs: 240, reviewedPairs: 199, remainingPairs: 216,
+    truncated: false, truncationReason: null,
+  };
+  // Historical record shape: only 1 invalid_output recorded in unjudged; 40 submitted-unreviewed inferred interrupted.
+  const onlyInvalid = [{ pairId: 'swallowed-error:0000000000000001', cause: 'invalid_output' }];
+  const a1 = cov.accounting(baseRun, baseCov, onlyInvalid);
+  assert.deepEqual(plain(a1), {
+    expected: 415, reviewed: 199, remaining: 216, submitted: 240,
+    invalid: 1, interrupted: 40, neverSubmitted: 175, otherUnjudged: 0,
+  });
+  assert.equal(a1.reviewed + a1.invalid + a1.interrupted + a1.neverSubmitted, 415);
+
+  // New record shape: 1 invalid_output + 40 explicit timed_out entries must never double-count interrupted.
+  const withExplicit = [
+    ...onlyInvalid,
+    ...Array.from({ length: 40 }, (_, i) => ({ pairId: `swallowed-error:${String(i + 2).padStart(16, '0')}`, cause: 'timed_out' })),
+  ];
+  const a2 = cov.accounting(baseRun, baseCov, withExplicit);
+  assert.deepEqual(plain(a2), plain(a1));
+
+  // Incomplete coverage summary includes all counts and actionable revision-changed reason.
+  const desc = cov.describe(baseRun, baseCov, null, { unjudged: onlyInvalid });
+  assert.match(desc, /Reviewed 199 of 415 pairs\. 216 remaining/);
+  assert.match(desc, /1 invalid output\./);
+  assert.match(desc, /40 interrupted\./);
+  assert.match(desc, /175 never submitted\./);
+  assert.match(desc, /revision differs/i);
+  assert.match(desc, /cannot be credited to the new revision/i);
+
+  // Resumed run where submittedPairs < reviewedPairs must not infer bogus interrupted/neverSubmitted counts.
+  const resumed = cov.accounting(
+    { ...baseRun, state: 'stopped', resumedFrom: 'aaaaaaaaaaaa' },
+    { ...baseCov, submittedPairs: 40, reviewedPairs: 199, remainingPairs: 216 },
+    onlyInvalid,
+  );
+  assert.equal(resumed.invalid, 1);
+  assert.equal(resumed.interrupted, 0);
+  assert.equal(resumed.neverSubmitted, null);
+
+  // Non-timeout refused items are classified as otherUnjudged, not interrupted.
+  const refused = cov.accounting(
+    { ...baseRun, state: 'failed' },
+    baseCov,
+    [...onlyInvalid, ...Array.from({ length: 40 }, (_, i) => ({ pairId: `r:${i}`, cause: 'refused' }))],
+  );
+  assert.equal(refused.interrupted, 0);
+  assert.equal(refused.otherUnjudged, 40);
+  assert.equal(refused.neverSubmitted, 175);
+});
+
+test('emptyNotice distinguishes filed results from no findings yet (#4970)', () => {
+  const fallbacks = parts['heals-fallbacks']();
+  const inv = [{ pairId: 'swallowed-error:0000000000000001', cause: 'invalid_output' }];
+  const filed18 = Array.from({ length: 18 }, (_, i) => ({ pairId: `p:${i}`, status: 'Filed' }));
+  const afterFile = fallbacks.emptyNotice({ run: { id: RUN, state: 'failed' }, open: [], filed: filed18, dismissed: [], unjudged: inv });
+  assert.equal(afterFile.filedN, 18);
+  assert.match(afterFile.text, /No open .* remain\./);
+  assert.match(afterFile.text, /18 findings are in Filed & Landed\./);
+  assert.match(afterFile.text, /Review incomplete: 1 unjudged\./);
+  assert.match(afterFile.text, /1 invalid output\./);
+  assert.doesNotMatch(afterFile.text, /confirmed yet/i);
+
+  const pagedAfterFile = fallbacks.emptyNotice({ run: { id: RUN, state: 'done' }, open: [], filed: [], hidden: { filed: 18 }, dismissed: [], unjudged: [] });
+  assert.equal(pagedAfterFile.filedN, 18);
+  assert.match(pagedAfterFile.text, /18 findings are in Filed & Landed\./);
+  assert.doesNotMatch(pagedAfterFile.text, /Review incomplete/);
+
+  const noFindings = fallbacks.emptyNotice({ run: { id: RUN, state: 'failed' }, open: [], filed: [], dismissed: [], unjudged: inv });
+  assert.equal(noFindings.filedN, 0);
+  assert.match(noFindings.text, /Review incomplete: 1 unjudged\. No open .* confirmed yet\./);
+
+  const clean = fallbacks.emptyNotice({ run: { id: RUN, state: 'done' }, open: [], filed: [], dismissed: [], unjudged: [] });
+  assert.equal(clean.filedN, 0);
+  assert.match(clean.text, /^No open .* findings\.$/);
 });

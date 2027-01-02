@@ -608,9 +608,16 @@ class BrowserDaemon:
             await hub.unsubscribe(viewer.viewer_id)
             await client_ws.close()
 
-    async def _send_json(self, writer: asyncio.StreamWriter, status: int, data: Any, reason: str = 'OK') -> None:
+    async def _send_json(
+        self,
+        writer: asyncio.StreamWriter,
+        status: int,
+        data: Any,
+        reason: str = 'OK',
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
         body = json.dumps(data).encode('utf-8')
-        writer.write(build_http_response(status, reason, body))
+        writer.write(build_http_response(status, reason, body, extra_headers=extra_headers))
         await writer.drain()
 
     async def _handle_term_conn(
@@ -692,7 +699,8 @@ class BrowserDaemon:
             if status:
                 return await self._send_json(writer, status, result, HTTPStatus(status).phrase)
         if path == '/cb/v1/status':
-            return await self._send_json(writer, 200, watch.status_payload(rec, self._launcher))
+            data, hdrs = watch.status_response(rec, self._launcher)
+            return await self._send_json(writer, 200, data, extra_headers=hdrs)
         if path == '/cb/v1/cdp-url':
             ws = q.get('ws', ['0'])[0] == '1'
             return await self._send_json(writer, 200, {'url': rec.public_ws_url() if ws else rec.cdp_url()})
@@ -895,7 +903,8 @@ class BrowserDaemon:
                     rec = next((r for r in self.terminals.values() if r.tmux_pane == pane), None)
                 if rec is None:
                     return await self._send_json(writer, 404, {'error': 'terminal browser reservation not found'}, 'Not Found')
-                return await self._send_json(writer, 200, watch.status_payload(rec, self._launcher))
+                data, hdrs = watch.status_response(rec, self._launcher)
+                return await self._send_json(writer, 200, data, extra_headers=hdrs)
             if path == '/reap' and method == 'POST':
                 reaped = await self.reap_once()
                 return await self._send_json(writer, 200, {'reaped': reaped})

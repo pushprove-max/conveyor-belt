@@ -728,12 +728,13 @@ button.insp-judge-chip[aria-expanded="true"]::before { transform: rotate(90deg);
   .inst-pill, .needs-pill, #btn-mobile-menu { height: 36px; min-height: 36px; padding-top: 0; padding-bottom: 0; }
   #btn-mobile-menu .ico { width: 18px; height: 18px; }
 }
-:is(.top-nav, .sub-tabs)[data-fade="right"] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent);
-  mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent); }
-:is(.top-nav, .sub-tabs)[data-fade="left"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 22px);
-  mask-image: linear-gradient(90deg, transparent, #000 22px); }
-:is(.top-nav, .sub-tabs)[data-fade="both"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 22px, #000 calc(100% - 22px), transparent);
-  mask-image: linear-gradient(90deg, transparent, #000 22px, #000 calc(100% - 22px), transparent); }
+:is(.top-nav, .sub-tabs, .sh-audits-hub) { --nav-fade: 22px; }
+:is(.top-nav, .sub-tabs, .sh-audits-hub)[data-fade="right"] { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--nav-fade)), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - var(--nav-fade)), transparent); }
+:is(.top-nav, .sub-tabs, .sh-audits-hub)[data-fade="left"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--nav-fade));
+  mask-image: linear-gradient(90deg, transparent, #000 var(--nav-fade)); }
+:is(.top-nav, .sub-tabs, .sh-audits-hub)[data-fade="both"] { -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--nav-fade), #000 calc(100% - var(--nav-fade)), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 var(--nav-fade), #000 calc(100% - var(--nav-fade)), transparent); }
 /* ---- a phone: two rows, the name and the pills, then the destinations; Needs you stays at 0 ---- */
 @media (max-width: 700px) {
   /* Initial height before the first measurement. */

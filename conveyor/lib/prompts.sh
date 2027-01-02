@@ -553,11 +553,18 @@ heldbrief() { # <issue json> <section> <approval count>
 # verdict, causes no fix round, is never filed or counted, and goes to the judge as no finding. It is kept on its own
 # (rollouts()). Only a line of exactly that shape is one (ROLLOUT, after the prefix): any other line that starts so is a finding.
 ROLLOUT='[^|]*[^|[:space:]][^|]* \| [^|]*[^|[:space:]][^|]* \| [^|[:space:]]+:[0-9]+[[:space:]]*$'
+# Evidence tail shared by DWHOLD and EARLIERHOLD: non-whitespace text containing no `[P0]`-`[P3]` mark.
+HOLDTAIL='(([^[:space:][]|\[+(P[0-3]?\[+)*([^P[]|P([^0-3[]|[0-3][^][])))([^[]|\[+(P[0-3]?\[+)*([^P[]|P([^0-3[]|[0-3][^][])))*(\[+(P[0-3]?\[+)*(P[0-3]?)?)?|\[+(P[0-3]?\[+)*(P[0-3]?)?)$'
 # A `DONE-WHEN: D<n> holds` line, allowing harmless Markdown wrapping (leading list bullet `- ` or `* `, balanced
-# backticks or `**`, and an optional trailing period) while rejecting prose, negations or mismatched markers.
+# backticks or `**`, and an optional trailing period) or a period/colon followed by whitespace and HOLDTAIL
+# evidence, while rejecting prose without punctuation, negations, double punctuation or mismatched markers.
 # Shared by NOTFINDING below and reviewholds() (lib/review.sh).
-DWHOLD='^[[:space:]]*([*-][[:space:]]+)?(\*\*`DONE-WHEN: D[1-9][0-9]* holds(\.`\*\*|`\*\*\.?)|\*\*DONE-WHEN: D[1-9][0-9]* holds(\.\*\*|\*\*\.?)|`DONE-WHEN: D[1-9][0-9]* holds(\.`|`\.?)|DONE-WHEN: D[1-9][0-9]* holds\.?)[[:space:]]*$'
-NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|NOTE|VERDICT|USER-VISIBLE|INHERITED):|^(Status|STATUS):[^[]*$|'"$DWHOLD"'|^EARLIER: E[0-9]+ holds[[:space:]]*$|^ROLLOUT: '"$ROLLOUT"'|^[[:space:]]*$'
+DWHOLD='^[[:space:]]*([*-][[:space:]]+)?((\*\*`DONE-WHEN: D[1-9][0-9]* holds(\.`\*\*|`\*\*\.?)|\*\*DONE-WHEN: D[1-9][0-9]* holds(\.\*\*|\*\*\.?)|`DONE-WHEN: D[1-9][0-9]* holds(\.`|`\.?)|DONE-WHEN: D[1-9][0-9]* holds\.?)[[:space:]]*$|(\*\*`DONE-WHEN: D[1-9][0-9]* holds([.:]`\*\*|`\*\*[.:])|\*\*DONE-WHEN: D[1-9][0-9]* holds([.:]\*\*|\*\*[.:])|`DONE-WHEN: D[1-9][0-9]* holds([.:]`|`[.:])|DONE-WHEN: D[1-9][0-9]* holds[.:])[[:space:]]+'"$HOLDTAIL"')'
+# An `EARLIER: E<n> holds` line, with optional trailing period (and whitespace), a trailing colon at end of line,
+# or a period/colon followed by whitespace and HOLDTAIL evidence (rejecting a colon followed only by whitespace).
+# Shared by NOTFINDING below and answers() (lib/donewhen.sh).
+EARLIERHOLD='^EARLIER: E[0-9]+ holds(\.?[[:space:]]*$|:$|[.:][[:space:]]+'"$HOLDTAIL"')'
+NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|NOTE|VERDICT|USER-VISIBLE|INHERITED):|^(Status|STATUS):[^[]*$|'"$DWHOLD"'|'"$EARLIERHOLD"'|^ROLLOUT: '"$ROLLOUT"'|^[[:space:]]*$'
 # The rollout actions a file names, as a JSON array of {action, fails, place} ([] when none): a review's ROLLOUT lines
 # (prefix ROLLOUT) or a card's `Rollout:` commit trailers (prefix Rollout, donewhen.sh trailerbrief()), each of the shape above.
 # They are steps in order: each is kept once, where it is first named, and never sorted (ROLLOUTONCE).
@@ -798,7 +805,7 @@ file ran: a check dropped so that the file can run alone is a finding. Its resul
 REREVIEW='# This review follows a fix of the last review'"'"'s findings
 A fix session was told to fix the findings of the last review of this change, given below, each after its id (E1,
 E2 and so on). Read what that fix changed first: its diff is the file named below. Then say for each of those
-findings whether the fix holds: write `EARLIER: E<n> holds` when it does; one whose fix does not hold is a finding
+findings whether the fix holds: write `EARLIER: E<n> holds` when it does, with any evidence after `.` or `:` (no `[P0]`-`[P3]`), not on a `NOTE:` line. One whose fix does not hold is a finding
 again, written as any finding is with its id in brackets after its level mark and any kind mark (`[P1] [E2]
 <file:line> ...`), at its
 location now, its proof saying why the fix does not hold. A finding declined on this card (listed below, each with its

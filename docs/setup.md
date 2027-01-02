@@ -503,8 +503,8 @@ pathspec, or `--lint no` for no lint. Setup tries the command once, as `conveyor
 - `ok` or `findings: <n>`: setup writes the command in the pack's `lint.commands`.
 - `missing: <tool>`: the tool is not installed. Setup writes nothing. Install the tool, then run setup again.
 - `error: <first line>`: the command ends in a way that Conveyor cannot read. Setup writes nothing. Write a wrapper
-  script for it. The script ends 0 with no finding, 1 with finding lines (`<path>:<line>: <text>`), or 127 with the
-  first line `lint: missing <tool>`. Then give the script to setup as `--lint`.
+  script for it. The script ends 0 with no finding, 1 to 125 with finding lines (`<path>:<line>: <text>`), or 127 with
+  the first line `lint: missing <tool>`. Then give the script to setup as `--lint`.
 - `empty`: no tracked file matches `--lint-files`. Setup writes nothing.
 
 When the pack already has the command, setup does not try it again or write it again.

@@ -37,8 +37,6 @@
     lc.classList.add('lane-chip', `lk-${k}`); lc.title = label; lc.setAttribute('aria-label', `Card ${c.lane}: ${label}`);
     return lc;
   }
-  // A count of tokens: 950, 412k, 1.3M.
-  const count = (n) => (n < 1000 ? `${n}` : n < 999500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1)}M`);
   function doing(c, ctx) {
     // A card waiting runs no step: what it waits for (BELT_RULES.waitWords), though its track names the landing it waits to begin.
     if (c.step === 'waiting') return ctx.cap(window.BELT_RULES.waitWords(c));
@@ -268,15 +266,15 @@
     live: (c, from) => openActivity(ctx, c, from),
     facts: (c) => {
       const t = c.track && typeof c.track === 'object' ? c.track : null, since = (t && t.since) || c.stepAt;
-      const tok = c.tokens && num(c.tokens.claude) && num(c.tokens.codex) ? c.tokens.claude + c.tokens.codex : null;
-      const cost = c.reading && num(c.usd) ? `${ctx.money(c.usd, c.estimate === true)}${tok !== null ? ` · ${count(tok)} tokens` : ''}` : 'no reading yet';
+      const tok = ctx.tokenSum(c.tokens);
+      const cost = c.reading && num(c.usd) ? `${ctx.money(c.usd, c.estimate === true)}${tok !== null ? ` · ${ctx.tokCount(tok)} tokens` : ''}` : 'no reading yet';
       return [since ? ctx.since(since, ' in this step') : ctx.h('span', null, 'time not read'), ctx.h('span', 'live-cost', cost)];
     },
   });
   function stepBadges(ctx, c) {
     const box = ctx.h('span', 'belt-models');
     for (const b of window.DASH_TRACK_RULES.modelSteps(c.track)) {
-      const badges = ctx.metaPills(b, { usd: c.usd, done: c.done?.usd }, c.track.records || []);
+      const badges = ctx.metaPills(b, { usd: c.usd, done: c.done?.usd, noTokens: true }, c.track.records || []);
       badges.prepend(ctx.h('span', 'ct-muted', b.name));
       box.append(badges);
     }
@@ -754,7 +752,7 @@
         }
         // The dollars and the tokens (the builder's and the reviewer's together) are the finished steps and the running one so far; before
         // any token is read there is no figure, and when the running session's route reports no usage until it ends (atEnd), it says so.
-        const tok = c.tokens && num(c.tokens.claude) && num(c.tokens.codex) ? c.tokens.claude + c.tokens.codex : null;
+        const tok = ctx.tokenSum(c.tokens);
         // Keep dollars and tokens together as the cost changes.
         // The effort the step runs at beside its model, as the seat lines name it (board.js seatText()); none known, the model alone.
         // A card the snapshot reader added from the card records (fromRecords: in no full build yet) has no model or
@@ -793,7 +791,7 @@
             cost.usdKey = usdKey;
             ctx.number(`usd:${c.card}`, c.usd, (v) => ctx.money(v, c.estimate === true), cost.querySelector('.num'));
           }
-          const tile = cost.lastChild, n = tok !== null ? count(tok) : '';
+          const tile = cost.lastChild, n = tok !== null ? ctx.tokCount(tok) : '';
           tile.hidden = tok === null;
           if (tile.firstChild.textContent !== n) { tile.firstChild.textContent = n; tile.classList.toggle('fact-zero', tok === 0); }
         }

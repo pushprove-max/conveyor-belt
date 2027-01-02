@@ -899,9 +899,10 @@ async def verify_viewer_click_in_scroll(
         # Bug (E1/E2): integer lookup hit the wrong element at doc y=596.5 (scrollY=491, viewport y=105.5).
         handles_before = list(handles)
         fake.page_offset = (120, 491)
-        # E1: select ending at doc y=596.25 misses press at doc y=596.5.
-        layers['DOC'] = [(108, 0, 576.25, 1000, 596.25)]
-        e1_start = len(inputs)
+        # E1: select ending at doc y=596.25 misses press at doc y=596.5; HTML fills the viewport.
+        fake.node_tags[110] = ('HTML', [])
+        layers['DOC'] = [(108, 0, 576.25, 1000, 596.25), (110, 0, 0, 2000, 2000)]
+        e1_start, e1_efp = len(inputs), len(efp_calls)
         await ws.send_text(json.dumps({'type': 'mouse', 'event': 'down', 'x': 700, 'y': 105.5, 'button': 'left'}))
         await ws.send_text(json.dumps({'type': 'mouse', 'event': 'up', 'x': 700, 'y': 105.5, 'button': 'left'}))
         e1_msgs: list[dict] = []
@@ -910,10 +911,8 @@ async def verify_viewer_click_in_scroll(
             e1_msgs.append(msg)
         test.assertFalse(any(m.get('type') == 'nativeInput' for m in e1_msgs))
         test.assertEqual([(p['type'], p['y']) for p in inputs[e1_start:]], [('mousePressed', 105.5), ('mouseReleased', 105.5)])
-        # Empty DOC hit list triggers the half-pixel edge retry after trying the exact coordinate first.
-        test.assertEqual(efp_calls[-2], ('DOC', 700, 105.5))
-        test.assertEqual(efp_calls[-1][:2], ('DOC', 700))
-        test.assertLess(efp_calls[-1][2], 105.5)
+        # In-viewport DOC hit returns the document element, so _elements_at_point does not retry.
+        test.assertEqual(efp_calls[e1_efp:], [('DOC', 700, 105.5)])
         # Exclusive bottom edge misses; inclusive fractional top edge hits.
         layers['DOC'] = [(108, 0, 576.5, 1000, 596.5)]
         test.assertFalse((await rec.ctrl.click({'x': 700, 'y': 105.5}))['nativeInput'])

@@ -228,9 +228,19 @@ Some pack settings that this site names:
   split part gets the area label of its parent. When the parent of an entry that you move up to harm has none, it gets
   the area of the entry. **File on GitHub** keeps the area of its card, a flaky-test issue gets `<areaPrefix>engine`
   when `nonProductAreas` names it, and the other filings get no area label.
-  `conveyor.sh doctor` says when the map is not set. After you add the map, run `conveyor.sh heals areas` one time
-  ([Commands](commands.md)): it makes the map's labels on GitHub and gives an area to the entries and open issues
-  that have none. An area label that `nonProductAreas` does not name makes an issue product work.
+  `conveyor.sh doctor` says when the map is not set. When the loop reads the open issues, it gives each open issue with
+  no area label (held issues too) the area of the first file that its body names, else `other`, in the background after
+  it saves the list so no pick waits for it. The picker also uses that map to skip an unlabeled issue whose mapped area
+  is set to Never build before GitHub gets the label. When GitHub says a label of the map is missing, it makes that label and
+  tries again. It keeps each other label, hold and order, and leaves any issue that already has an area label as it is.
+  It labels at most 20 issues on each read. With a read-only repository role it skips writes. GitHub gives no
+  read-only check for a fine-grained token's Issues write permission, so with a write role and a read-only fine-grained
+  token the loop tries one write before GitHub refuses it. When GitHub refuses a write for lack of permission, it logs
+  one line with the issue and pauses area labeling for an hour; when GitHub refuses one issue, it logs one line with the
+  issue and waits an hour from that failure before it tries that issue again. After you add the map, run `conveyor.sh heals areas` ([Commands](commands.md))
+  for the entries of the self-heals list and the docs list that have no area; it also makes each label of the map on
+  GitHub and labels every open issue with no area in one pass. An area label that `nonProductAreas` does not name makes
+  an issue product work.
 - `plugin`: the engine the project runs. When the project follows the plugin's releases or `main` and takes a new
   commit, the loop restarts on that commit unless it can read which files the commit changes and none of them is
   engine code. Engine code is each file that the loop or its cards run or read from the engine: the files under
@@ -491,13 +501,13 @@ each such product file alone on main's code, with these tests and without the re
 test file: with `test.fileCommand`, else with the runner of its language, else the check stops with exit 2 and names
 `test.fileCommand`. At least one test must fail there.
 
-The first card with code in a project also runs the tests inside the product files that it changes, when Conveyor has a
-runner for them. It has one for Rust files under `src/` that contain a test case. A file with only helpers under
-`#[cfg(test)]` does not count. It runs Python doctests when the project's pytest settings contain `--doctest-modules`.
-It does not run tests of the `elixir` kind. If you set `test.fileCommand`, that command runs the Rust and Python files
-and the kinds that you add. When it uses pytest, doctests also need `--doctest-modules` in the command or in the pytest
-settings. Later cards do not look for tests inside product files. [Which tests a card runs](#which-tests-a-card-runs)
-says how they get their test files.
+A card also runs the tests inside the product files that it changes, when Conveyor has a runner for them. This applies
+to the first card with code and to later cards. It has a runner for Rust files under `src/` that contain a test case. A
+file with only helpers under `#[cfg(test)]` does not count. It runs Python doctests when the project's pytest settings
+contain `--doctest-modules`. It does not run tests of the `elixir` kind. If you set `test.fileCommand`, that command
+runs the Rust and Python files and the kinds that you add. When it uses pytest, doctests also need `--doctest-modules`
+in the command or in the pytest settings. [Which tests a card runs](#which-tests-a-card-runs) says how they get their
+test files.
 
 Conveyor knows these kinds of test:
 
@@ -1444,7 +1454,7 @@ The rule `dayusd` sets a daily limit: near it, Conveyor starts no new card until
 flight go on, so the day's spend can pass the limit. It is a whole number of dollars from 1 to 100000, or
 `off`. At first it is `off`. `conveyor.sh control rules dayusd=<dollars|off>` sets it. The day is the local day of the
 machine that runs Conveyor, from midnight. Today's spend counts all of Conveyor's costs for the project: card steps that ended today (including cards that `conveyor.sh retry` took out of the records), Foreman, lanes, plans, self-heals, research reviews, compare readings and test actions. It also includes model calls to check issues before filing, prepare release notes and suggest rules for repeated findings. In a host project, `planissues --check` checks paths. The judge runs when you file the plan.
-The Board writes today's Foreman and lane totals to `outside-cost.json` in each project's state folder whenever those figures change. It writes the IDs of the models that they ran to `outside-models.json` there. `outside-cost.json` holds only the day, the reading time, the dollar totals and the counts with no price (no session text, name or path). A file from another day counts as 0. When the Board is off, the last reading of today still counts, and the pause reason gives its reading time once it is more than 15 minutes old. If the file is missing or unreadable, Conveyor keeps picking on card steps and the local spend records, and Health reports that the outside cost was not read.
+The Board writes today's Foreman and lane totals to `outside-cost.json` in each project's state folder whenever those figures change. These totals include non-interactive Codex, Claude, Antigravity and OpenCode runs that a Foreman or a lane starts from a shell command, in any folder, and their child sessions. Calls recorded in Conveyor's own spend files stay out of `outside-cost.json`. It writes the IDs of the models that they ran to `outside-models.json` there. `outside-cost.json` holds only the day, the reading time, the dollar totals and the counts with no price (no session text, name or path). A file from another day counts as 0. When the Board is off, the last reading of today still counts, and the pause reason gives its reading time once it is more than 15 minutes old. If the file is missing or unreadable, Conveyor keeps picking on card steps and the local spend records, and Health reports that the outside cost was not read.
 On one machine, OpenCode and Antigravity Foreman calls and all plan, self-heal, research review, compare reading and test action calls count once from the build machine's own spend files, never from `outside-cost.json` too.
 A step or call with no price is not counted, and the log of the loop says so.
 
@@ -1869,13 +1879,14 @@ Conveyor does not read other lines as findings.
 The four results:
 
 - Pass: the command exits 0 and prints no finding.
-- Findings: the command exits 1 and prints one finding or more.
+- Findings: the command exits 1 to 125 and prints one finding or more.
 - Skipped: the first line is `lint: missing <tool>` and the command exits 127. Use this when the tool is not
   installed. Conveyor also skips a command that has files to check, but that it does not run because the tree does
   not have a trigger file that main added (above). Its result is `skipped: missing <file>, which main added after the commit of this tree: it runs
   on the change on main as it is now`.
-- Execution error: any other result. For example, another exit code, an exit 127 without that first line, an exit 1
-  with no finding, an exit 0 with findings, or a command that runs for longer than 5 minutes.
+- Execution error: any other result. For example, exit 126, exit 128 or more (also with findings), an exit 127
+  without that first line, an exit 1 to 125 with no finding, an exit 0 with findings, or a command that runs for
+  longer than 5 minutes.
 
 ### The size entry
 

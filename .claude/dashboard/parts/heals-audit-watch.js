@@ -23,22 +23,24 @@ window.DASH_APP.openAuditPane = function openAuditPane(key, repo, S) {
 // A start belongs to one scanner and project. Feedback toasts may expire before
 // the snapshot arrives. Only a changed action needs a redraw between snapshots.
 window.DASH_APP.auditStart = (() => {
-  function begin(map, repo, prevId) {
-    const s = { prevId, at: Date.now(), state: 'sending' };
+  function begin(map, repo, prevId, now = Date.now()) {
+    const s = { prevId, at: now, state: 'sending' };
     map.set(repo, s);
     return s;
   }
 
-  function answer(s, text, lost) {
+  function answer(s, text, lost, now = Date.now()) {
     s.state = lost ? 'unknown' : 'started';
     const id = text.split('\n').pop().trim();
     s.runId = window.DASH_APP.auditRun.id.test(id) ? id : null;
     s.text = s.runId ? text.slice(0, text.lastIndexOf(id)).trim() : text;
-    s.accepted = Date.now();
+    s.accepted = now;
   }
 
   // Bridge the panel cache only for a confirmed action or displayed live run. The visible hub supplies the clock.
   const endedRuns = new Map();
+  const activeRuns = new Map();
+  const latestEndedMap = new Map();
   const endedKey = (repo, key) => `${repo}\0${key}`;
   function endedRun(repo, key, id) {
     return (id && endedRuns.get(endedKey(repo, key))?.get(id)?.run) || null;
@@ -46,9 +48,72 @@ window.DASH_APP.auditStart = (() => {
   function endedSnapshot(repo, key, id) {
     return (id && endedRuns.get(endedKey(repo, key))?.get(id)?.raw) || null;
   }
-  function recordEnded(repo, key, run, raw = undefined) {
+  function scopedOf(repo, key, id) {
+    return (id && endedRuns.get(endedKey(repo, key))?.get(id)?.scoped) || null;
+  }
+  function latestEndedOf(repo, key) {
+    return latestEndedMap.get(endedKey(repo, key)) || null;
+  }
+  function isSnapshotLagging(run, raw) {
+    const cov = window.DASH_APP.use('heals-coverage');
+    if (!run?.id || cov.active(run)) return false;
+    const rr = raw?.run;
+    if (!rr || !rr.id) return true;
+    if (rr.id !== run.id) return !cov.isNewer(run, rr);
+    if (cov.active(rr) || cov.stale(run, rr) || rr.awaitingResults) return true;
+    const rRev = rr.coverage?.reviewedPairs ?? rr.reviewed;
+    const tRev = run.coverage?.reviewedPairs ?? run.reviewed;
+    if (typeof tRev === 'number' && Number.isFinite(tRev) && (typeof rRev !== 'number' || rRev < tRev)) return true;
+    if (typeof run.findingCount === 'number' && Number.isFinite(run.findingCount)
+      && (typeof rr.findingCount !== 'number' || rr.findingCount < run.findingCount)) return true;
+    return false;
+  }
+  function isPatternLagging(run, raw) {
+    const cov = window.DASH_APP.use('heals-coverage');
+    if (!run?.id || cov.active(run)) return false;
+    if (raw?.running?.id === run.id && cov.active(raw.running)) return true;
+    const latest = raw?.latest;
+    if (latest?.id && cov.isNewer(run, latest)) return false;
+    if (run.state === 'done') return latest?.id !== run.id;
+    return !(raw?.status?.id === run.id && !cov.active(raw.status));
+  }
+  function acceptsStore(run, store) {
+    if (!run?.id || !store || typeof store.lastScanId !== 'string') return false;
+    if (store.lastScanId === run.id) return true;
+    if (run.state === 'done') return false;
+    return Boolean(run.storeWritten === false
+      && typeof run.previousScanToken === 'string' && run.previousScanToken
+      && typeof store.lastScanToken === 'string' && store.lastScanToken
+      && store.lastScanToken === run.previousScanToken);
+  }
+  function previousResultsOf(repo, key, run, rawRun = null) {
+    if (!run?.id) return null;
+    if (rawRun?.id === run.id && typeof rawRun.previousResults === 'boolean') return rawRun.previousResults;
+    if (typeof run.previousResults === 'boolean') return run.previousResults;
+    const entry = endedRuns.get(endedKey(repo, key))?.get(run.id);
+    if (entry?.scoped && entry.scoped.forRunId === run.id) return entry.scoped.lastScanId !== run.id;
+    if (typeof entry?.previousResults === 'boolean') return entry.previousResults;
+    return null;
+  }
+  function activeOf(repo, key, snapRun = null) {
+    const active = activeRuns.get(endedKey(repo, key));
+    if (!active) return null;
+    const cov = window.DASH_APP.use('heals-coverage');
+    if (active.id && endedRun(repo, key, active.id)) return null;
+    if (!active.pending && !cov.active(active)) return null;
+    if (snapRun?.id && active.id === snapRun.id && !cov.active(snapRun)) return null;
+    if (snapRun?.id && !active.pending && cov.isNewer(active, snapRun)) return null;
+    return active;
+  }
+  function setActiveRun(repo, key, run) {
+    const k = endedKey(repo, key);
+    if (run) activeRuns.set(k, run);
+    else activeRuns.delete(k);
+  }
+  function recordEnded(repo, key, run, raw = undefined, { mismatch = false } = {}) {
     if (!repo || !key || !run?.id) return null;
-    if (window.DASH_APP.use('heals-coverage').active(run)) return null;
+    const cov = window.DASH_APP.use('heals-coverage');
+    if (cov.active(run)) return null;
     const k = endedKey(repo, key);
     let byId = endedRuns.get(k);
     if (!byId) {
@@ -56,28 +121,151 @@ window.DASH_APP.auditStart = (() => {
       endedRuns.set(k, byId);
     }
     const prev = byId.get(run.id);
-    const keepRaw = raw !== undefined ? raw : prev?.raw || null;
+    const isMismatch = mismatch || run.storeMismatch === true;
+    const keepRaw = raw !== undefined ? raw : (isMismatch ? null : prev?.raw || null);
+    // A fresh non-lagging snapshot or a server mismatch snapshot supersedes any earlier scoped lag counts for this run.
+    const keepScoped = (raw !== undefined || isMismatch) ? null : prev?.scoped || null;
+    const prevResults = typeof run.previousResults === 'boolean'
+      ? run.previousResults
+      : (isMismatch
+          ? null
+          : (prev?.scoped && prev.scoped.forRunId === run.id
+              ? prev.scoped.lastScanId !== run.id
+              : (typeof prev?.previousResults === 'boolean' ? prev.previousResults : null)));
+    const storedRun = prevResults !== null && run.previousResults !== prevResults
+      ? { ...run, previousResults: prevResults }
+      : run;
     byId.delete(run.id);
-    byId.set(run.id, { run, raw: keepRaw });
+    byId.set(run.id, { run: storedRun, raw: keepRaw, scoped: keepScoped, previousResults: prevResults });
     if (byId.size > 20) byId.delete(byId.keys().next().value);
-    return run;
+    const curActive = activeRuns.get(k);
+    if (curActive && (!curActive.id || curActive.id === storedRun.id)) activeRuns.delete(k);
+    const prevLatest = latestEndedMap.get(k);
+    if (!prevLatest || prevLatest.id === storedRun.id || cov.isNewer(prevLatest, storedRun)) {
+      latestEndedMap.set(k, storedRun);
+    }
+    return storedRun;
+  }
+  function recordScopedResult(repo, key, runId, result) {
+    if (!repo || !key || !runId || !result || !result.totals) return false;
+    const k = endedKey(repo, key);
+    const entry = endedRuns.get(k)?.get(runId);
+    if (!entry) return false;
+    if (!acceptsStore(entry.run, result)) return false;
+    entry.scoped = {
+      forRunId: runId,
+      lastScanId: result.lastScanId,
+      lastScanToken: typeof result.lastScanToken === 'string' && result.lastScanToken ? result.lastScanToken : null,
+      revision: result.revision,
+      totals: result.totals,
+      filedCounts: result.filedCounts || null,
+    };
+    window.DASH_APP.redrawAuditPills?.();
+    window.DASH_APP.redrawSub?.();
+    return true;
+  }
+  function summaryOf(repo, key, raw) {
+    if (!repo || !key) return null;
+    const k = endedKey(repo, key);
+    const cov = window.DASH_APP.use('heals-coverage');
+    const snapRun = key === 'patterns' ? (raw?.running || raw?.status || raw?.latest) : raw?.run;
+    const active = activeOf(repo, key, snapRun);
+    const ended = latestEndedMap.get(k);
+    const snapEnded = snapRun?.id ? endedRun(repo, key, snapRun.id) : null;
+    const activeLive = Boolean(active);
+    const snapLive = Boolean(snapRun && cov.active(snapRun) && !snapEnded
+      && (!ended || (snapRun.id !== ended.id && cov.isNewer(ended, snapRun))));
+    const live = activeLive || snapLive;
+    const authEnded = ended && (!snapRun || snapRun.id === ended.id || !cov.isNewer(ended, snapRun)) ? ended : null;
+    if (key === 'patterns') {
+      if (!live && authEnded && isPatternLagging(authEnded, raw)) {
+        return { live: false, open: null, updating: true };
+      }
+      return { live };
+    }
+    if (!live && authEnded && isSnapshotLagging(authEnded, raw)) {
+      const entry = endedRuns.get(k)?.get(authEnded.id);
+      if (entry?.scoped && entry.scoped.forRunId === authEnded.id
+        && acceptsStore(authEnded, entry.scoped)
+        && typeof entry.scoped.totals?.open === 'number') {
+        return { live: false, open: entry.scoped.totals.open };
+      }
+      const saved = entry?.raw;
+      if (saved && !isSnapshotLagging(authEnded, saved)) {
+        return { live: false, source: saved };
+      }
+      return { live: false, open: null, updating: true };
+    }
+    if (!live && (raw?.run?.awaitingResults || raw?.run?.storeMismatch) && !cov.active(raw.run)) {
+      return { live: false, open: null, updating: true };
+    }
+    return { live };
   }
   function resolveSource(repo, key, raw, run = undefined) {
     const cov = window.DASH_APP.use('heals-coverage');
-    if (run && raw?.run?.id === run.id && !cov.active(raw.run) && !run.awaitingResults) {
-      const merged = run === raw.run ? raw : { ...raw, run, coverage: run.coverage ?? raw.coverage };
-      recordEnded(repo, key, run, merged);
+    const snapRun = key === 'patterns' ? (raw?.running || raw?.status || raw?.latest) : raw?.run;
+    const effectiveRun = run || activeOf(repo, key, snapRun);
+    if (effectiveRun && cov.active(effectiveRun)) {
+      return effectiveRun === raw?.run ? raw
+        : {
+          ...raw,
+          run: effectiveRun,
+          coverage: effectiveRun.coverage !== undefined ? effectiveRun.coverage : (effectiveRun.pending ? null : raw?.coverage),
+        };
+    }
+    const latest = latestEndedOf(repo, key);
+    const target = run
+      || (raw?.run && cov.active(raw.run) ? endedRun(repo, key, raw.run.id) : null)
+      || (latest && (!raw?.run || latest.id === raw.run.id || cov.isNewer(raw.run, latest)) ? latest : null);
+    if (!target) return raw;
+    const mergeTerminal = (t, r, prevRes) => {
+      const mismatch = r?.id === t.id && r.storeMismatch === true;
+      const curMismatch = t.storeMismatch === true;
+      if (!t.awaitingResults && mismatch === curMismatch && (prevRes === null || t.previousResults === prevRes)) {
+        return t;
+      }
+      const next = { ...t, awaitingResults: false, ...(prevRes !== null ? { previousResults: prevRes } : {}) };
+      if (mismatch) next.storeMismatch = true;
+      else delete next.storeMismatch;
+      return next;
+    };
+    if (!isSnapshotLagging(target, raw)) {
+      const prevRes = previousResultsOf(repo, key, target, raw?.run);
+      const doneRun = mergeTerminal(target, raw?.run, prevRes);
+      const merged = doneRun === raw?.run ? raw : { ...raw, run: doneRun, coverage: doneRun.coverage ?? raw?.coverage };
+      recordEnded(repo, key, doneRun, merged);
       return merged;
     }
-    if (!run && raw?.run && !cov.active(raw.run)) {
-      recordEnded(repo, key, raw.run, raw);
-      return raw;
-    }
-    const target = run || (raw?.run && cov.active(raw.run) ? endedRun(repo, key, raw.run.id) : null);
-    if (!target || target === raw?.run) return raw;
     const saved = endedSnapshot(repo, key, target.id);
-    return saved ? { ...saved, run: target, coverage: target.coverage }
-      : { ...raw, run: target, coverage: target.coverage, unjudged: [] };
+    if (saved && !isSnapshotLagging(target, saved)) {
+      const prevRes = previousResultsOf(repo, key, target, saved.run);
+      const doneRun = mergeTerminal(target, saved.run, prevRes);
+      return { ...saved, run: doneRun, coverage: doneRun.coverage };
+    }
+    const scoped = scopedOf(repo, key, target.id);
+    if (scoped && scoped.forRunId === target.id && acceptsStore(target, scoped)) {
+      return {
+        ...raw,
+        run: { ...target, awaitingResults: false, previousResults: scoped.lastScanId !== target.id },
+        coverage: target.coverage,
+        open: [], dismissed: [], filed: [], unjudged: [],
+        openTotal: scoped.totals.open,
+        dismissedTotal: scoped.totals.dismissed,
+        filedTotal: scoped.totals.filed,
+        ...(scoped.filedCounts ? { filedCounts: scoped.filedCounts } : {}),
+        findingsRev: 'lag:' + target.id,
+        laggingRunId: target.id,
+      };
+    }
+    return {
+      ...raw,
+      run: { ...target, awaitingResults: true },
+      coverage: target.coverage,
+      open: [], dismissed: [], filed: [], unjudged: [],
+      openTotal: undefined, dismissedTotal: undefined, filedTotal: undefined,
+      findingsRev: 'lag:' + target.id,
+      laggingRunId: target.id,
+    };
   }
   const validRunId = id => typeof id === 'string' && window.DASH_APP.auditRun.id.test(id);
   const isWaiting = s => Boolean(s && s.state !== 'refused' && s.state !== 'ended');
@@ -104,14 +292,27 @@ window.DASH_APP.auditStart = (() => {
       const paneEl = paneOf();
       return Boolean(document.hidden || !paneEl || paneEl.closest('[hidden], [data-ct-off]'));
     }
+    function nowOf(ctx = lastCtx) {
+      return typeof ctx?.now === 'function' ? ctx.now() : Date.now();
+    }
     function paintAge(ctx, pane, w, now) {
       const age = pane?.querySelector('.audit-age');
+      if (!age) return;
+      if (age.dataset.runId && w.id && age.dataset.runId !== w.id) {
+        age.replaceChildren();
+        return;
+      }
       const stop = w.id ? w.stops.get(w.id) : null;
       const lostNote = stop?.lost && stop.lostMsg ? stop.lostMsg : '';
-      if (!age || (!w.changed && !w.error && !lostNote)) return;
+      if (!w.changed && !w.error && !lostNote) {
+        if (age.childNodes.length || age.textContent) age.replaceChildren();
+        return;
+      }
       const error = w.error ? `Status unavailable. ${coverage.sentence(w.error)} ` : '';
       const stopPart = lostNote ? `${coverage.sentence(lostNote)} ` : '';
-      const tail = w.changed ? `No new progress reported for ${ctx.text.clockTook(Math.max(0, now - w.changed) / 1000)}.` : '';
+      const startMs = w.run && w.run.id === w.id ? coverage.runTime(w.run.start || w.run.asked) : null;
+      const since = w.changed && startMs !== null && startMs <= now ? Math.max(w.changed, startMs) : w.changed;
+      const tail = since ? `No new progress reported for ${ctx.text.clockTook(Math.max(0, now - since) / 1000)}.` : '';
       age.replaceChildren();
       ctx.text.fill(age, `${error}${stopPart}${tail}`.trim(), null, new Set(), 'notes');
     }
@@ -160,15 +361,17 @@ window.DASH_APP.auditStart = (() => {
       w.stops.delete(runId);
       s.ctrl?.ok(stopResult(run, s.note));
     }
-    function confirmEnded(w, run, { awaiting = false, redrawOnMatch = false, refresh = true } = {}) {
+    function confirmEnded(w, run, { awaiting = false, mismatch = false, redrawOnMatch = false, refresh = true } = {}) {
       if (!w || !run?.id || coverage.active(run)) return false;
       const isShown = w.id === run.id;
       const holdsRun = isShown || w.run?.id === run.id;
-      recordEnded(w.repo, key, run);
+      recordEnded(w.repo, key, run, undefined, { mismatch });
       dropReader(w, run.id);
       if (isShown) {
         w.id = undefined;
         w.error = '';
+        w.changed = 0;
+        w.signature = '';
       }
       if (holdsRun) {
         w.run = awaiting ? { ...run, awaitingResults: true } : null;
@@ -206,19 +409,30 @@ window.DASH_APP.auditStart = (() => {
     function ensureProject(repo) {
       let w = projects.get(repo);
       if (!w) {
-        w = { repo, id: undefined, run: null, lastSnapKey: '', lastCostKey: '', costKey: '', changed: 0, signature: '',
+        w = { repo, id: undefined, run: null, pending: null, lastSnapKey: '', lastCostKey: '', costKey: '', changed: 0, signature: '',
           error: '', reads: new Map(), stops: new Map(), refreshed: new Set(), wasHidden: false };
         projects.set(repo, w);
       }
       return w;
     }
-    function observe(repo, rawPending, snapshot) {
+    function syncBadge(repo, prevLive) {
+      const nowLive = Boolean(activeRuns.has(endedKey(repo, key)));
+      if (prevLive !== nowLive) {
+        window.DASH_APP.redrawAuditPills?.();
+        window.DASH_APP.redrawSub?.();
+      }
+    }
+    function observe(repo, rawPending, snapshot, clockNow) {
       if (current?.repo !== repo) {
         suspend();
         current = ensureProject(repo);
       }
       const w = current;
+      const now = typeof clockNow === 'number' && Number.isFinite(clockNow) ? clockNow : nowOf();
+      const prevLive = activeRuns.has(endedKey(repo, key));
       const pending = isWaiting(rawPending) ? rawPending : null;
+      const newPending = Boolean(pending && w.pending !== pending);
+      w.pending = pending;
       const pendingEnded = pending && validRunId(pending.runId) ? endedRun(repo, key, pending.runId) : null;
       const snapEnded = snapshot?.id ? endedRun(repo, key, snapshot.id) : null;
       const otherRun = Boolean((w.id && w.id !== snapshot?.id) || (w.run?.id && w.run.id !== snapshot?.id));
@@ -235,10 +449,11 @@ window.DASH_APP.auditStart = (() => {
         const signature = coverage.progressKey(held);
         if (signature !== w.signature) {
           w.signature = signature;
-          w.changed = Date.now();
+          w.changed = now;
           w.error = '';
         }
         w.costKey = coverage.costKey(held);
+        syncBadge(repo, prevLive);
         return held;
       }
       const snapKey = snapshot ? coverage.progressKey(snapshot) : '';
@@ -250,9 +465,9 @@ window.DASH_APP.auditStart = (() => {
       if (pending) id = validRunId(pending.runId) && !pendingEnded ? pending.runId : undefined;
       else if (snapActive && !snapEnded && (w.id === snapshot.id || snapNotStale)) id = snapshot.id;
       else id = w.id;
-      if (w.id !== id) {
+      if (w.id !== id || newPending) {
         const prevId = w.id;
-        const keepTerminal = !id && w.run && !coverage.active(w.run);
+        const keepTerminal = !newPending && !id && w.run && !coverage.active(w.run);
         w.id = id;
         w.error = '';
         if (!keepTerminal) {
@@ -263,7 +478,7 @@ window.DASH_APP.auditStart = (() => {
         w.changed = pending?.accepted || 0;
         w.signature = '';
         w.costKey = '';
-        releasePrev(w, prevId);
+        if (prevId !== id) releasePrev(w, prevId);
       }
       const matching = w.id && snapshot?.id === w.id;
       const terminalMatch = snapshot?.id && !coverage.active(snapshot) &&
@@ -279,7 +494,7 @@ window.DASH_APP.auditStart = (() => {
       let terminalSnap = null;
       if (terminalMatch && (!w.run || w.run.id !== snapshot.id || !coverage.stale(w.run, snapshot))) {
         terminalSnap = keepPrevCost(snapshot);
-        confirmEnded(w, terminalSnap, { refresh: false });
+        confirmEnded(w, terminalSnap, { mismatch: terminalSnap.awaitingResults === true || terminalSnap.storeMismatch === true, refresh: false });
       } else if (newer) {
         const replacedId = w.id;
         w.id = snapActive ? snapshot.id : undefined;
@@ -298,19 +513,28 @@ window.DASH_APP.auditStart = (() => {
         }
       } else if (snapshot?.id && !coverage.active(snapshot) && w.stops.has(snapshot.id)) {
         terminalSnap = keepPrevCost(snapshot);
-        confirmEnded(w, terminalSnap, { refresh: false });
+        confirmEnded(w, terminalSnap, { mismatch: terminalSnap.awaitingResults === true || terminalSnap.storeMismatch === true, refresh: false });
       }
       const run = w.run || terminalSnap || (snapEnded && snapshot && coverage.active(snapshot) ? snapEnded
         : (snapshot?.id && !coverage.active(snapshot) && snapEnded ? keepPrevCost(snapshot) : snapshot));
+      if (pending && (!pending.runId || !endedRun(repo, key, pending.runId))) {
+        setActiveRun(repo, key, w.run && coverage.active(w.run) && w.run.id === w.id
+          ? w.run : { id: validRunId(pending.runId) ? pending.runId : null, state: 'queued', pending: true });
+      } else if (w.run && coverage.active(w.run) && w.id === w.run.id) {
+        setActiveRun(repo, key, w.run);
+      } else if (!w.id) {
+        setActiveRun(repo, key, null);
+      }
       if (run && (!pending || run.id === w.id)) {
         const signature = coverage.progressKey(run);
         if (signature !== w.signature) {
           w.signature = signature;
-          w.changed = Date.now();
+          w.changed = now;
           w.error = '';
         }
         w.costKey = coverage.costKey(run);
       }
+      syncBadge(repo, prevLive);
       return run;
     }
     async function readRun(w, runId, clockNow, force = false) {
@@ -414,7 +638,7 @@ window.DASH_APP.auditStart = (() => {
       r.failures = 0;
       r.next = 0;
       if (w.id === runId) w.error = '';
-      if (current === w && !isPaneHidden()) readRun(w, runId, Date.now(), true);
+      if (current === w && !isPaneHidden()) readRun(w, runId, nowOf(), true);
       else w.wasHidden = true;
     }
     function stopFailed(repo, runId) {
@@ -461,7 +685,7 @@ window.DASH_APP.auditStart = (() => {
       }
       const now = ctx.now();
       const elapsed = pane.querySelector('.audit-duration');
-      if (elapsed) {
+      if (elapsed && (!elapsed.dataset.runId || !w.id || elapsed.dataset.runId === w.id)) {
         const start = Number(elapsed.dataset.start);
         const end = elapsed.dataset.end ? Number(elapsed.dataset.end) : NaN;
         if (Number.isFinite(end)) elapsed.textContent = ctx.text.clockTook(Math.max(0, end - start) / 1000);
@@ -478,9 +702,13 @@ window.DASH_APP.auditStart = (() => {
     }
     return {
       observe, update, suspend, detach, resume,
-      check: () => current?.id && readRun(current, current.id, Date.now(), false),
+      check: () => current?.id && readRun(current, current.id, nowOf(), false),
       stopRequested, stopFailed, isStopping,
       error: () => current?.error || '',
+      paint: (ctx, pane) => {
+        if (!current || !pane || !current.id || (current.run && !coverage.active(current.run))) return;
+        paintAge(ctx, pane, current, nowOf(ctx));
+      },
     };
   }
 
@@ -723,5 +951,5 @@ window.DASH_APP.auditStart = (() => {
     b.onclick = (e) => e.currentTarget.closest('.sh-pane').querySelector(selector)?.scrollIntoView?.({ block: 'start' });
     return b;
   }
-  return { begin, answer, waiting, tick, confirm, jump, watch, endedRun, resolveSource, isLostReply, isWaiting };
+  return { begin, answer, waiting, tick, confirm, jump, watch, endedRun, resolveSource, recordScopedResult, acceptsStore, summaryOf, isLostReply, isWaiting };
 })();

@@ -99,8 +99,11 @@
     }
     af?.sync(document);
   }
+  function ciInfoOf(v) {
+    return globalThis.DASH_GITHUB_RUNS?.pushInline?.(v?.remoteCi, undefined, v?.repoUrl) || null;
+  }
   function ciWarnOf(v) {
-    return window.DASH_REMOTE_CI?.ciWarning?.(v?.remoteCi, v?.repoUrl) || null;
+    return ciInfoOf(v)?.warning || null;
   }
   function refreshMerge() {
     const af = window.ACT_FEEDBACK;
@@ -360,6 +363,32 @@
       pushTests(out, { repo: g.repo, ...g.dock }, (id, name, args, context) =>
         button(g.repo, id, name, args, null, context));
     }
+    const runsApi = globalThis.DASH_GITHUB_RUNS;
+    if (runsApi && Array.isArray(v.githubRuns)) {
+      const nowMs = Date.now();
+      const activeRuns = runsApi.bandItems(runsApi.collect({ projects: v.githubRuns }, nowMs), nowMs);
+      if (activeRuns.length) {
+        const ghBand = band('GitHub Actions', activeRuns.length + ' active');
+        ghBand.dataset.ghBand = '1';
+        out.append(ghBand);
+        for (const x of activeRuns) {
+          const textLine = x.label || x.inline?.warningText || [x.workflow || x.kind, x.state, x.sha].filter(Boolean).join(' · ');
+          const rowEl = line('inline compact', dim(v.groups.length > 1 ? x.repo : ''), part('grow', textLine));
+          if (x.url) {
+            const link = h('a', 'ci-link', 'Open on GitHub');
+            link.href = x.url;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            rowEl.append(link);
+          }
+          const stack = line('stack', rowEl);
+          stack.dataset.ghRow = '1';
+          const exp = runsApi.expiresAtMs?.(x);
+          if (Number.isFinite(exp)) stack.dataset.ghExpiresAt = String(exp);
+          out.append(stack);
+        }
+      }
+    }
     out.append(band('Needs you', v.needs.length + ' open'));
     for (const c of v.needs) out.append(line('stack accent-' + c.tone,
       line('inline compact', dim(v.groups.length > 1 ? c.repo : ''), label(c), title(c)), cardButtons(c, false)));
@@ -377,13 +406,17 @@
     const canPush = v.canPush && defs.has('push-now');
     const canMerge = v.mergePr && defs.has('merge-pr');
     const anyway = v.anyway && defs.has('push-anyway');
-    if (canPush || canMerge || anyway) {
+    const ci = ciInfoOf(v);
+    const directWarn = !canMerge && ci?.inBand ? ci.warning : null;
+    if (canPush || canMerge || anyway || directWarn) {
       out.append(band((board ? 'Push & tests · ' : 'Push · ') + repo));
-      const pushes = buttons(part('muted grow', (v.pending ?? '—') + ' landed, not pushed'));
-      if (canPush && suite) pushes.append(act('full-test-push', 'Push landed', [], v.pending));
-      if (canPush) pushes.append(act('push-now', 'Push now', [], v.pending));
-      if (anyway) pushes.append(act('push-anyway', 'Push anyway', [v.anyway.at], v.anyway.ask));
-      out.append(line('stack', pushes));
+      if (canPush || canMerge || anyway || v.pending > 0) {
+        const pushes = buttons(part('muted grow', (v.pending ?? '—') + ' landed, not pushed'));
+        if (canPush && suite) pushes.append(act('full-test-push', 'Push landed', [], v.pending));
+        if (canPush) pushes.append(act('push-now', 'Push now', [], v.pending));
+        if (anyway) pushes.append(act('push-anyway', 'Push anyway', [v.anyway.at], v.anyway.ask));
+        out.append(line('stack', pushes));
+      }
     } else if (suite) out.append(band('Tests · ' + repo));
     if (suite) {
       let result;
@@ -395,7 +428,7 @@
     }
     if (canMerge) {
       const mergeBtn = act('merge-pr', 'Merge the pull request', [String(v.mergePr)]);
-      const w = ciWarnOf(v);
+      const w = ci?.warning || null;
       if (w) {
         const box = line('ci-merge-warn');
         box.dataset.ci = w.state;
@@ -413,6 +446,21 @@
         box.append(h('span', 'chip chip-' + w.tone, w.chip), detail, actions);
         out.append(line('stack', box));
       } else out.append(line('stack', mergeBtn));
+    } else if (directWarn) {
+      const box = line('ci-merge-warn');
+      box.dataset.ci = directWarn.state;
+      const detail = h('span', 'ci-merge-detail');
+      window.DASH_REMOTE_CI.fillCiWarningDetail(detail, h, directWarn, (el, s) => text.fill(el, s, v.repoUrl || null));
+      const actions = line('ci-merge-actions');
+      if (directWarn.url && directWarn.linkLabel) {
+        const link = h('a', 'ci-link', directWarn.linkLabel);
+        link.href = directWarn.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        actions.append(link);
+      }
+      box.append(h('span', 'chip chip-' + directWarn.tone, directWarn.chip), detail, ...(actions.childElementCount ? [actions] : []));
+      out.append(line('stack', box));
     }
     if (!board) return;
     const { VERSION, notAbove, skipOf } = window.DASH_RELEASE_SKIP;
@@ -578,5 +626,25 @@
     }
     box.append(cardButtons(c, true));
   }
-  Object.assign(window.UNITS, { actions, boardLink, controls, cardBody, cardButtons, pushButtons });
+  function tickGithubRuns(root, nowMs = Date.now()) {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    let removed = false;
+    for (const row of root.querySelectorAll('[data-gh-row][data-gh-expires-at]')) {
+      const exp = Number(row.dataset.ghExpiresAt);
+      if (Number.isFinite(exp) && nowMs >= exp) {
+        row.remove();
+        removed = true;
+      }
+    }
+    if (!removed) return;
+    const bandEl = root.querySelector('[data-gh-band]');
+    const left = root.querySelectorAll('[data-gh-row]').length;
+    if (!bandEl) return;
+    if (left === 0) bandEl.remove();
+    else {
+      const meta = bandEl.querySelector('.muted');
+      if (meta) meta.textContent = left + ' active';
+    }
+  }
+  Object.assign(window.UNITS, { actions, boardLink, controls, cardBody, cardButtons, pushButtons, tickGithubRuns });
 })();

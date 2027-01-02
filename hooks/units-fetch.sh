@@ -60,6 +60,8 @@ if [ "$mode" = capabilities ]; then
   exit 0
 fi
 . "${BASH_SOURCE[0]%/*}/../conveyor/lib/portable.sh" && p_tools
+. "${BASH_SOURCE[0]%/*}/../conveyor/lib/ghclist.sh"
+. "${BASH_SOURCE[0]%/*}/../conveyor/lib/ghremote.sh"
 here=$PWD
 feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/null}
 # The Foreman (conveyor/foreman/lib.sh FD, the folder its own hooks name): printed only where one is expected, its
@@ -299,6 +301,8 @@ fi
 # there are (each card's <card>.live and each bug card's proof run, mainrun/<card>.unfixed.live, views.sh proofs()),
 # and the step and the card waited on that each card's names, as a step that only a live record writes shows (a fix
 # after a GO, a wait, a proof run). A live record's other fields, rewritten as the step runs, are not read.
+# Also file keys (p_filekey, lib/portable.sh) for release/run.json and snapghclist() (lib/ghclist.sh: probe,
+# release/prep.json, github-checks/*-job.json including future drop-ins, and *-setup.json; never reading logs).
 # hooks/units.tsx checks `capabilities` for stamp; older plugins read the next line's text.
 if [ "$mode" = stamp ]; then
   [ -e "$cfg" ] && [ "$ok" = 0 ] || { printf 'stamps\tnone\n'; exit 0; }
@@ -320,12 +324,15 @@ if [ "$mode" = stamp ]; then
   uk=$(cksum <<<"$got") uk=${uk%% *}
   kc='set -o pipefail; '"$(declare -f p_absent)"'; . "$1" && p_path || exit 1; h=$2; shift 2; { if [ -f "$h" ]; then jq -r "(.main, .stateDir, (.records | arrays | .[] | objects | .main)) | strings" "$h" || exit 1; elif ! p_absent "$h"; then exit 1; fi; printf "%s\n" "$@"; } | while IFS= read -r p; do p_realpath "$p" && p_realpath "$p/conveyor/state" || exit 1; printf "%s\n" "$(cd "$p" 2>/dev/null && pwd -P)"; done | tr "\n" "\t"'
   kc=$(jq -r --arg s "$kc" --arg l "$engine/conveyor/lib/portable.sh" '"bash -c \($s | @sh) _ \($l | @sh) \"$h\" \([.records[].main | @sh] | join(" "))"' <<<"$got")
-  sp='nl=$(printf "\n_"); nl=${nl%_}; h=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json; sf=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/units-dirs-'"$uk"'; hi=$(stat -L -c "%Y %d:%i" "$h" 2>/dev/null || stat -L -f "%m %d:%i" "$h" 2>/dev/null); sk=${hi%% *} sw=1 sn=; ks=$hi/$('"$kc"' 2>/dev/null) || sw=0; sc=$(cat "$sf" 2>/dev/null)$nl; kk=${sc%%"$nl"*} sc=${sc#*"$nl"} su=0; [ "$sw" = 0 ] || [ "$kk" != "$ks" ] || su=1; '
+  pl=$(jq -r --arg l "$engine/conveyor/lib/portable.sh" '". \($l | @sh) && p_path || exit 1; "' <<<"$got")
+  sp=$pl$(declare -f p_filekey snapghclist)$'\n''stf() { _d=$1 _c=$2; { [ ! -e "$_c/release/run.json" ] || printf "%s\n" "$_c/release/run.json"; snapghclist "$_d" "$_c"; } | while IFS= read -r _f; do LC_ALL=C p_filekey "$_f"; done; }; nl=$(printf "\n_"); nl=${nl%_}; h=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json; sf=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/units-dirs-'"$uk"'; hi=$(stat -L -c "%Y %d:%i" "$h" 2>/dev/null || stat -L -f "%m %d:%i" "$h" 2>/dev/null); sk=${hi%% *} sw=1 sn=; ks=$hi/$('"$kc"' 2>/dev/null) || sw=0; sc=$(cat "$sf" 2>/dev/null)$nl; kk=${sc%%"$nl"*} sc=${sc#*"$nl"} su=0; [ "$sw" = 0 ] || [ "$kk" != "$ks" ] || su=1; '
   ss='[ "$su" = 1 ] || [ "$sw" = 0 ] || [ "${sk:-0}" -ge "$(date +%s)" ] || { mkdir -p "${sf%/*}" && printf "%s\n%s" "$ks" "$sn" > "$sf.$$" && mv -f "$sf.$$" "$sf"; } 2>/dev/null; :'
   scmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg sp "$sp" --arg ss "$ss" '$sp, (.records[]
-    | "d=; [ \"$su\" = 0 ] || { d=${sc%%\"$nl\"*}; sc=${sc#*\"$nl\"}; }; [ -n \"$d\" ] || d=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) state-dir 2>/dev/null); case $d in \"\"|*\"$nl\"*) sw=0 ;; esac; sn=$sn$d$nl; k=$(head -n 1 \"$d/cards-folder\" 2>/dev/null); case $k in conveyor-cards|conveyor-cards-*) ;; *) k=conveyor-cards ;; esac; c=\(.main | sub("/+$"; "") | sub("/[^/]*$"; "") | @sh)/$k; printf \"%s\\t%s\\n\" \(.repo | @sh) \"$({ wc -c < \"$d/cards.jsonl\"; tail -c 4096 \"$d/cards.jsonl\"; cat \"$d/control.json\" \"$d/snapgh/issues\"; cd \"$c\" && { ls -1 -- *.live mainrun/*.unfixed.live; grep -o -H -E \"[{,].(step|on).:.[^,}]*\" -- *.live; }; } 2>/dev/null | cksum)\"; "), $ss' <<<"$got")
+    | "d=; [ \"$su\" = 0 ] || { d=${sc%%\"$nl\"*}; sc=${sc#*\"$nl\"}; }; [ -n \"$d\" ] || d=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) state-dir 2>/dev/null); case $d in \"\"|*\"$nl\"*) sw=0 ;; esac; sn=$sn$d$nl; k=$(head -n 1 \"$d/cards-folder\" 2>/dev/null); case $k in conveyor-cards|conveyor-cards-*) ;; *) k=conveyor-cards ;; esac; c=\(.main | sub("/+$"; "") | sub("/[^/]*$"; "") | @sh)/$k; printf \"%s\\t%s\\n\" \(.repo | @sh) \"$({ wc -c < \"$d/cards.jsonl\"; tail -c 4096 \"$d/cards.jsonl\"; cat \"$d/control.json\" \"$d/snapgh/issues\"; stf \"$d\" \"$c\"; cd \"$c\" && { ls -1 -- *.live mainrun/*.unfixed.live; grep -o -H -E \"[{,].(step|on).:.[^,}]*\" -- *.live; }; } 2>/dev/null | cksum)\"; "), $ss' <<<"$got")
   if [ "$remote" = 0 ]; then out=$(timeout -k 2 10 bash -c "$scmd"); rc=$?; how=local
-  else out=$(rssh 10 "$scmd"); rc=$?; how=ssh; fi
+  # The host's shell can be zsh (macOS default, where NOMATCH aborts on unmatched globs) or sh:
+  # run scmd under bash quoted for any shell, as file mode does above.
+  else out=$(rssh 10 "bash -c '${scmd//\'/\'\\\'\'}'"); rc=$?; how=ssh; fi
   [ "$rc" = 0 ] || exit 1
   printf 'stamps\t%s\n%s\n' "$how" "$out"; exit 0
 fi
@@ -436,17 +443,18 @@ fi
 # control it keeps order, the pins that put the follow-up cards to build next in pick order, and mode, which gives the
 # Actions tab Pause, Resume and Stop now.
 # Of fullTest it keeps command and running for Push landed and Run full test suite. Only when runs is an array does it
-# send runs as [] to signal that the engine writes suiteStarted (hooks/sources.ts suiteStarts). Of release it keeps tag,
+# send runs to signal that the engine writes suiteStarted (hooks/sources.ts suiteStarts), keeping only {kind, started,
+# sha, time} for release entries (for fullTestSuiteEnd on older SSH hosts without suiteEnded) and [] otherwise. Of release it keeps tag,
 # for Release without tests, and drafts, the release notes drafts in the state folder, which give it Release notes <version>.
 # Of pushedCards it keeps the rows the pane counts (hooks/sources.ts prCardsOf): those of the open landing pull request
 # (health.landingPr with no merged time: its number, or a card it carried), each cut to card and pr. Every row whole,
 # its landed line about 35 KB, went past Pulse's size cap, and the pushes of other pull requests are never drawn.
 view='def win: if type == "object" then del(.costly) | if (.prev | type) == "object" then .prev |= win else . end else . end;
-  with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "snapshotEvery", "summaryBuilding", "snapshotFailed", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest", "release")))
+  with_entries(select(.key | IN("repoUrl", "health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "snapshotEvery", "summaryBuilding", "snapshotFailed", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest", "release")))
   | if (.control | type) == "object" then .control |= with_entries(select(.key | IN("order", "mode"))) else . end
   | if (.release | type) == "object" then .release |= with_entries(select(.key | IN("tag", "drafts"))) else . end
   | if (.fullTest | type) == "object" then .fullTest |=
-      (with_entries(select(.key | IN("command", "running"))) + if (.runs | type) == "array" then {runs: []} else {} end) else . end
+      (with_entries(select(.key | IN("command", "running"))) + if (.runs | type) == "array" then {runs: (.runs | map(select(type == "object" and .kind == "release" and all(.started, .sha, .time; type == "string" and length > 0)) | {kind, started, sha, time}))} else {} end) else . end
   | if (.metrics | type) == "object" then .metrics |= (with_entries(select(.key | IN("rates", "projection", "steps")))
       | if (.rates | type) == "object" then .rates |= (with_entries(select(.key | IN("h24", "d7"))) | map_values(win)) else del(.rates) end) else del(.metrics) end
   | if (.open | type) == "object" then .open |= with_entries(select(.key | IN("umbrellas", "held"))) else . end
@@ -455,15 +463,18 @@ view='def win: if type == "object" then del(.costly) | if (.prev | type) == "obj
   | if (.pushedCards | type) == "array" then .pushedCards |= map(select(type == "object" and $lp != null
       and ((($lp.number | type) == "number" and .pr == $lp.number) or (.card as $c | any($lp.carried | arrays | .[]; . == $c)))) | {card, pr}) else . end
   | reduce ("declined", "declinedRest") as $k (.; if (.[$k] | type) == "array" then .[$k] |= map(select(type == "object" and .by == "judge") | {id, by, time}) else . end)'
-# Every record's snapshot is cut in one jq run: the records go to it as <repo> US <snapshot, empty when it failed> RS
-# (control characters that JSON text never holds), and it prints <repo> <its cut snapshot> a line. The cut runs in a
+# Every record's snapshot is cut in one jq run: the records go to it as <repo> US <snapshot, empty when it failed> US <origin URL> US <optional resolved repoUrl> RS
+# (control characters that JSON text never holds), and it prints <repo> <its cut snapshot> a line, with repoUrl set from origin
+# when the snapshot omits it (for remote CI commit links without a run URL or landing PR). The cut runs in a
 # bash that has taken the engine's PATH (p_path in conveyor/lib/portable.sh): on macOS the jq the engine needs is
 # Homebrew's, and an ssh command's PATH has no Homebrew folder.
-pass='split("\u001e")[:-1][] | split("\u001f") | "\(.[0])\t\(.[1] // "" | try (fromjson | '"$view"' | tojson) catch "null")"'
-cutc='. "$1" && p_path && jq -R -r -s "$2"'
-cmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg l "$engine/conveyor/lib/portable.sh" --arg v "$pass" --arg c "$cutc" '$ARGS.positional as $f
-  | "{ :; ", (.records[] | "printf \"%s\\037\" \(.repo | @sh); s=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) snapshot --live\(.repo as $r | if any($f[]; . == $r) then " --fresh" else "" end) 2>/dev/null) && printf \"%s\" \"$s\"; printf \"\\036\"; "),
-    "} | bash -c \($c | @sh) _ \($l | @sh) \($v | @sh); "' --args "$@" <<<"$got")
+# shellcheck disable=SC2016 # $1/$2 expand on the target host inside bash -c (remote over rssh, or local when remote=0)
+rurl_snip='HERE=$1 MAIN=$2; u=$(git -C "$MAIN" remote get-url origin 2>/dev/null | tr -d "\000-\037") || u=""; printf "%s\037" "$u"; ( . "$HERE/lib/portable.sh" >/dev/null 2>&1 && p_path; { [ ! -f "$MAIN/.conveyor/project.json" ] || . "$HERE/lib/packread.sh" >/dev/null 2>&1; } && . "$HERE/lib/ghremote.sh" >/dev/null 2>&1 && p=$(ghparse "$u") && [ -n "$p" ] && printf "https://%s" "$(printf "%s" "$p" | tr "\t" "/")" ); :'
+pass="$GHSLUGJQ"'split("\u001e")[:-1][] | split("\u001f") | (((.[3] // "") | if test("^https://") then . else null end) // ((.[2] // "") | ghurl)) as $ru | "\(.[0])\t\(.[1] // "" | try (fromjson | '"$view"' | if (.repoUrl // "") == "" and $ru != null then .repoUrl = $ru else . end | tojson) catch "null")"'
+cutc='. "$1" && p_path && jq -R -r -s --arg ghre "$3" "$2"'
+cmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg ed "$engine/conveyor" --arg l "$engine/conveyor/lib/portable.sh" --arg rs "$rurl_snip" --arg v "$pass" --arg g "$GHURLRE" --arg c "$cutc" '$ARGS.positional as $f
+  | "{ :; ", (.records[] | "printf \"%s\\037\" \(.repo | @sh); s=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) snapshot --live\(.repo as $r | if any($f[]; . == $r) then " --fresh" else "" end) 2>/dev/null) && printf \"%s\" \"$s\"; printf \"\\037\"; bash -c \($rs | @sh) _ \($ed | @sh) \(.main | @sh) 2>/dev/null || printf \"\\037\"; printf \"\\036\"; "),
+    "} | bash -c \($c | @sh) _ \($l | @sh) \($v | @sh) \($g | @sh); "' --args "$@" <<<"$got")
 if [ "$remote" = 0 ]; then out=$(timeout -k 2 50 bash -c "$cmd"); rc=$?; how=local
 else out=$(rssh 50 "$tmcmd$cmd" -o ServerAliveInterval=15 -o ServerAliveCountMax=4); rc=$?; how=ssh
   # The build machine's testmap line comes first, and goes before the host line, as parseFetch reads it.

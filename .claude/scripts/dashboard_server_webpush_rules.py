@@ -3,6 +3,8 @@
 import math
 import re
 
+from dashboard_term_state import term_stamp_time as _term_stamp_time
+
 PARTS = ('needs', 'belt', 'release', 'landed', 'board', 'belt3d')
 MAX_BATCH = 5
 TERMINAL_SUITES = frozenset({'passed', 'failed', 'flaky'})
@@ -263,26 +265,125 @@ def _suite_tone(state):
     return 'ok' if state == 'passed' else ('warn' if state == 'flaky' else 'bad')
 
 
+def _parse_ts(value):
+    if value is None or value == '':
+        return None
+    if not isinstance(value, str):
+        return math.nan
+    raw = value.strip()
+    if not raw:
+        return None
+    ts = _term_stamp_time(raw)
+    return math.nan if ts is None else ts
+
+
+def _suite_run_key(repo, s):
+    # Key each suite by its immutable identity: release and concurrent release-prep share a version and keep step,
+    # version, and since fixed, while full tests rewrite since from command start to test start (or None) and are
+    # bounded below by the running entry's since timestamp so an earlier pass cannot match a rerun.
+    if s['kind'] == 'release':
+        return (repo, 'release', s.get('step') or '', s.get('version') or _short_sha(s.get('sha')) or '', s.get('since') or '')
+    return (repo, s['kind'], s.get('step') or '', _short_sha(s.get('sha')) or '')
+
+
+def _is_running_suite(s):
+    return _is_suite_kind(s) and s.get('state') == 'running' and s.get('ended') is None
+
+
+def _is_nonempty_str(v):
+    return isinstance(v, str) and len(v) > 0
+
+
 def _running_suites(rel_data):
-    out = set()
+    out = {}
     for rec in _list_of(rel_data.get('records') if _is_obj(rel_data) else None):
         if not _is_obj(rec):
             continue
         repo = _safe_repo(rec)
         for s in _list_of(rec.get('suites')):
-            if _is_suite_kind(s) and s.get('state') == 'running' and s.get('ended') is None:
-                out.add((repo, s['kind']))
+            if _is_running_suite(s):
+                run_id = s.get('id') if _is_nonempty_str(s.get('id')) else None
+                out.setdefault(_suite_run_key(repo, s), []).append({'id': run_id, 'since': s.get('since')})
     return out
+
+
+def _same_saved_full_test(a, b):
+    if not _is_obj(a) or not _is_obj(b):
+        return False
+    a_id, b_id = a.get('id'), b.get('id')
+    if _is_nonempty_str(a_id) and _is_nonempty_str(b_id):
+        return a_id == b_id
+    return (a.get('time') == b.get('time') and a.get('started') == b.get('started')
+            and a.get('sha') == b.get('sha') and a.get('state') == b.get('state'))
+
+
+def _has_new_full_test_last(prev_ft, next_last):
+    if not _is_obj(prev_ft) or 'last' not in prev_ft:
+        return False
+    if prev_ft['last'] is None:
+        return _is_obj(next_last)
+    return _is_obj(next_last) and _is_obj(prev_ft['last']) and not _same_saved_full_test(prev_ft['last'], next_last)
+
+
+def _release_matches_last(s, last):
+    return (_is_obj(last)
+            and (not _is_nonempty_str(s.get('id')) or not _is_nonempty_str(last.get('id')) or s.get('id') == last.get('id'))
+            and s.get('ended') == last.get('time') and s.get('since') == last.get('started')
+            and s.get('sha') == last.get('sha') and s.get('state') == last.get('state'))
+
+
+def _full_test_matches_since(prev_since, s, allow_tie=False):
+    p_ts = _parse_ts(prev_since)
+    if p_ts is None:
+        return True
+    if math.isnan(p_ts):
+        return s.get('since') == prev_since
+    end_ts = _parse_ts(s.get('ended'))
+    if end_ts is None or math.isnan(end_ts) or end_ts < p_ts:
+        return False
+    s_ts = _parse_ts(s.get('since'))
+    if s_ts is not None and (math.isnan(s_ts) or s_ts < p_ts):
+        return False
+    return allow_tie or end_ts > p_ts
+
+
+def _full_test_matches_run(prev_run, s, allow_tie=False):
+    if _is_nonempty_str(prev_run.get('id')):
+        return _is_nonempty_str(s.get('id')) and s.get('id') == prev_run['id']
+    return _full_test_matches_since(prev_run.get('since'), s, allow_tie)
+
+
+def _strictly_after_since(prev_since, s):
+    p_ts = _parse_ts(prev_since)
+    return p_ts is not None and not math.isnan(p_ts) and _full_test_matches_since(prev_since, s, False)
+
+
+def _strictly_after_run(prev_run, s):
+    if _is_nonempty_str(prev_run.get('id')):
+        return _is_nonempty_str(s.get('id')) and s.get('id') == prev_run['id']
+    return _strictly_after_since(prev_run.get('since'), s)
+
+
+def _matches_running_suite(running, repo, s, allow_tie=False):
+    runs = running.get(_suite_run_key(repo, s))
+    if runs is None:
+        return False
+    if s['kind'] == 'release':
+        return True
+    return any(_full_test_matches_run(prev_run, s, allow_tie) for prev_run in runs)
+
+
+def _suite_run_id(s):
+    base = s.get('version') or _short_sha(s.get('sha'))
+    stamp = s.get('ended') or s.get('since')
+    return _key_part(f'{base}-{stamp}' if (stamp and base) else (stamp or base or 'run'), 'run')
 
 
 def _release_suite_event(repo, s):
     is_rel = s['kind'] == 'release'
-    base = s.get('version') or _short_sha(s.get('sha'))
-    stamp = s.get('ended') or s.get('since')
     detail = f'v{clean_text(str(s["version"]), 24)}' if s.get('version') else _short_sha(s.get('sha'))
-    run_id = _key_part(f'{base}-{stamp}' if (stamp and base) else (stamp or base or 'run'), 'run')
     return _make_event(
-        'suite', repo, 'release' if is_rel else 'fulltest', run_id, s['state'],
+        'suite', repo, 'release' if is_rel else 'fulltest', _suite_run_id(s), s['state'],
         f'{"Release" if is_rel else "Full test"} suite {s["state"]}',
         f'{repo} · {detail} · {s["state"]}' if detail else f'{repo} · {s["state"]}',
         _suite_tone(s['state']),
@@ -290,39 +391,89 @@ def _release_suite_event(repo, s):
     )
 
 
-def _release_suite_events(prev_release, next_release, fulltest_repos):
+def _belt_push_map(belt):
+    pushes = belt.get('pushes') if _is_obj(belt) else None
+    return {_safe_repo(p): p for p in _list_of(pushes) if _is_obj(p) and isinstance(p.get('repo'), str)}
+
+
+def _running_full_test_runs(running, repo):
+    out = []
+    for key, runs in running.items():
+        if key[0] == repo and key[1] == 'full test':
+            out.extend(runs)
+    return out
+
+
+def _release_suite_events(prev_release, next_release, running, prev_map, next_map):
     if not prev_release or not next_release:
         return []
-    running = _running_suites(prev_release)
     out = []
     for rec in _list_of(next_release.get('records')):
         if not _is_obj(rec):
             continue
         repo = _safe_repo(rec)
+        prev_entry = prev_map.get(repo)
+        next_entry = next_map.get(repo)
+        prev_ft = prev_entry.get('fullTest') if prev_entry and _is_obj(prev_entry.get('fullTest')) else None
+        prev_last = prev_ft.get('last') if prev_ft and _is_obj(prev_ft.get('last')) else None
+        next_ft = next_entry.get('fullTest') if next_entry and _is_obj(next_entry.get('fullTest')) else None
+        next_last = next_ft.get('last') if next_ft and _is_obj(next_ft.get('last')) else None
+        has_new = _has_new_full_test_last(prev_ft, next_last)
         for s in _list_of(rec.get('suites')):
-            if not _is_suite_kind(s) or s.get('state') not in TERMINAL_SUITES or (repo, s['kind']) not in running:
+            if not _is_suite_kind(s) or s.get('state') not in TERMINAL_SUITES:
                 continue
-            if s['kind'] == 'full test':
-                fulltest_repos.add(repo)
+            allow_tie = s['kind'] == 'full test' and has_new and _release_matches_last(s, next_last)
+            if not _matches_running_suite(running, repo, s, allow_tie):
+                continue
+            # Matching running id proves this saved result belongs to prev's run even if prev read it before marker removal.
+            # Without a running id, accept an unchanged prev_belt.fullTest.last only when ended is strictly after prev_since.
+            if s['kind'] == 'full test' and not allow_tie and prev_last is not None and _release_matches_last(s, prev_last):
+                runs = running.get(_suite_run_key(repo, s)) or []
+                if not any(_strictly_after_run(pr, s) for pr in runs):
+                    continue
             out.append(_release_suite_event(repo, s))
     return out
 
 
-def _belt_suite_events(prev_belt, next_belt, fulltest_repos):
+def _belt_suite_events(prev_belt, next_belt, running, prev_map):
     prev_pushes = prev_belt.get('pushes') if _is_obj(prev_belt) else None
     next_pushes = next_belt.get('pushes') if _is_obj(next_belt) else None
     if not isinstance(prev_pushes, list) or not isinstance(next_pushes, list):
         return []
-    prev_map = {p['repo']: p for p in prev_pushes if _is_obj(p) and isinstance(p.get('repo'), str)}
     out = []
     for p in next_pushes:
-        if not _is_obj(p) or not isinstance(p.get('repo'), str) or p['repo'] in fulltest_repos:
+        if not _is_obj(p) or not isinstance(p.get('repo'), str):
             continue
-        was = prev_map.get(p['repo'])
+        repo = _safe_repo(p)
+        was = prev_map.get(repo)
         if not was or was.get('suite') != 'running' or p.get('suite') not in TERMINAL_SUITES:
             continue
+        prev_ft = was.get('fullTest') if _is_obj(was.get('fullTest')) else None
+        prev_last = prev_ft.get('last') if prev_ft and _is_obj(prev_ft.get('last')) else None
+        cur_ft = p.get('fullTest') if _is_obj(p.get('fullTest')) else None
+        last = cur_ft.get('last') if cur_ft and _is_obj(cur_ft.get('last')) else None
+        prev_running = prev_ft.get('running') if prev_ft and _is_obj(prev_ft.get('running')) else None
+        if prev_running and (_is_nonempty_str(prev_running.get('id')) or prev_running.get('since') is not None):
+            prev_run_id = prev_running.get('id') if _is_nonempty_str(prev_running.get('id')) else None
+            prev_runs = [{'id': prev_run_id, 'since': prev_running.get('since')}]
+        else:
+            prev_runs = _running_full_test_runs(running, repo)
+        run_id = _key_part(p.get('lastPushAt') or 'latest', 'latest')
+        if last is not None:
+            allow_tie = _has_new_full_test_last(prev_ft, last)
+            entry = {'id': last.get('id'), 'since': last.get('started'), 'ended': last.get('time')}
+            if prev_runs and not any(_full_test_matches_run(pr, entry, allow_tie) for pr in prev_runs):
+                continue
+            if (not allow_tie and _same_saved_full_test(prev_last, last)
+                    and not any(_strictly_after_run(pr, entry) for pr in prev_runs)):
+                continue
+            if last.get('time') or last.get('started') or last.get('sha'):
+                run_id = _suite_run_id({'sha': last.get('sha'), 'since': last.get('started'), 'ended': last.get('time')})
+        elif prev_runs:
+            # Without fullTest.last, Belt cannot verify the result belongs to the running run; defer to Release.
+            continue
         out.append(_make_event(
-            'suite', p['repo'], 'fulltest', _key_part(p.get('lastPushAt') or 'latest', 'latest'),
+            'suite', p['repo'], 'fulltest', run_id,
             p['suite'], f'Full test suite {p["suite"]}', f'{p["repo"]} · {p["suite"]}',
             _suite_tone(p['suite']), {'kind': 'view', 'dest': 'live', 'sub': 'push'},
         ))
@@ -330,9 +481,11 @@ def _belt_suite_events(prev_belt, next_belt, fulltest_repos):
 
 
 def _suite_events(prev_release, next_release, prev_belt, next_belt):
-    fulltest_repos = set()
-    return _release_suite_events(prev_release, next_release, fulltest_repos) + \
-        _belt_suite_events(prev_belt, next_belt, fulltest_repos)
+    running = _running_suites(prev_release)
+    prev_map = _belt_push_map(prev_belt)
+    next_map = _belt_push_map(next_belt)
+    return _release_suite_events(prev_release, next_release, running, prev_map, next_map) + \
+        _belt_suite_events(prev_belt, next_belt, running, prev_map)
 
 
 def active_count(belt_data):

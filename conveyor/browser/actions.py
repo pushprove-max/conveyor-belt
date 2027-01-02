@@ -519,8 +519,11 @@ class BrowserController:
         items = await _query(x, y)
         if items:
             return items
-        retry = _hit_geom.edge_lookup_point(x, y)
-        return await _query(*retry) if retry is not None else items
+        for rx, ry in _hit_geom.edge_lookup_points(x, y):
+            items = await _query(rx, ry)
+            if items:
+                return items
+        return items
 
     async def _pseudo_hits_point(
         self,
