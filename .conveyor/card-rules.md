@@ -77,6 +77,8 @@
 
 - Before editing dashboard scripts, check for and reuse existing shared helpers and patterns instead of reimplementing them, and make any facade forward patches to every split module that holds the name rather than stopping at the first match.
 
+- New Conveyor GitHub Actions publish `*-job.json` (or existing snapshot records) so Web Pulse and Terminal Pulse render them automatically. Pulse changes put shared view logic in `.claude/dashboard/parts/` and update `.claude/scripts/__tests__/dashboard-logic.pulse-parity.test.mjs`.
+
 - In tests, pull repeated stub and fixture setup into shared file-level helpers instead of copying it, prove each assertion fails when the bug it targets is present, and run the affected test files to verify every case passes.
 
 Your own test runs, in a build or fix session:

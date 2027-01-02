@@ -87,31 +87,6 @@
       return null;
     };
   }
-  function isGithubFixing(item) {
-    return item?.kind === 'card-check' && item.fixRound !== null && item.fixRound !== undefined;
-  }
-  function githubBandSummary(items) {
-    let active = 0, failed = 0, recent = 0, other = 0;
-    for (const item of rows(items)) {
-      if (isGithubFixing(item) || item.state === 'running' || item.state === 'pending' || item.state === 'waiting') active += 1;
-      else if (['failed', 'red', 'cancelled', 'timed out', 'unverified', 'unreadable'].includes(item.state)) failed += 1;
-      else if (['passed', 'done', 'skipped', 'green'].includes(item.state) || (item.kind === 'card-check' && item.unresolved === false)) recent += 1;
-      else other += 1;
-    }
-    return [
-      active && `${active} active`,
-      failed && `${failed} failed`,
-      recent && `${recent} recent`,
-      other && `${other} open`,
-    ].filter(Boolean).join(' · ');
-  }
-  function githubFixSummary(f) {
-    if (!f || typeof f !== 'object') return '';
-    const round = Number.isFinite(f.fixRound) && Number.isFinite(f.fixRounds) ? ` ${f.fixRound}/${f.fixRounds}`
-      : Number.isFinite(f.fixRound) ? ` ${f.fixRound}` : '';
-    const loc = f.job ? ` (${f.job}${f.jobStep ? ': ' + f.jobStep : ''})` : '';
-    return `GitHub fix${round}${loc}`;
-  }
   function read(panels, project, failed, nowMs = Date.now()) {
     const primary = panels.board?.data;
     const board = project ? forRepo(primary, project) : primary;
@@ -644,6 +619,5 @@
       c.track?.reason?.startsWith('GitHub did not close the issue')).concat(pushes);
   }
   window.UNITS = { read, id, join, partReply, panelImpact, formatAge, stepWarn, pushAge, pushProgress,
-    pushWarning, pushFile, pushMerge, pushFileLabel, tickPush, beltRows, fixedName, pushState,
-    githubBandSummary, githubFixSummary, isGithubFixing };
+    pushWarning, pushFile, pushMerge, pushFileLabel, tickPush, beltRows, fixedName, pushState };
 })();

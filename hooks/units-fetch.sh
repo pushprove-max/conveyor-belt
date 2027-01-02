@@ -61,6 +61,7 @@ if [ "$mode" = capabilities ]; then
 fi
 . "${BASH_SOURCE[0]%/*}/../conveyor/lib/portable.sh" && p_tools
 . "${BASH_SOURCE[0]%/*}/../conveyor/lib/ghclist.sh"
+. "${BASH_SOURCE[0]%/*}/../conveyor/lib/ghremote.sh"
 here=$PWD
 feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/null}
 # The Foreman (conveyor/foreman/lib.sh FD, the folder its own hooks name): printed only where one is expected, its
@@ -449,7 +450,7 @@ fi
 # (health.landingPr with no merged time: its number, or a card it carried), each cut to card and pr. Every row whole,
 # its landed line about 35 KB, went past Pulse's size cap, and the pushes of other pull requests are never drawn.
 view='def win: if type == "object" then del(.costly) | if (.prev | type) == "object" then .prev |= win else . end else . end;
-  with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "snapshotEvery", "summaryBuilding", "snapshotFailed", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest", "release")))
+  with_entries(select(.key | IN("repoUrl", "health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "snapshotEvery", "summaryBuilding", "snapshotFailed", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest", "release")))
   | if (.control | type) == "object" then .control |= with_entries(select(.key | IN("order", "mode"))) else . end
   | if (.release | type) == "object" then .release |= with_entries(select(.key | IN("tag", "drafts"))) else . end
   | if (.fullTest | type) == "object" then .fullTest |=
@@ -462,15 +463,18 @@ view='def win: if type == "object" then del(.costly) | if (.prev | type) == "obj
   | if (.pushedCards | type) == "array" then .pushedCards |= map(select(type == "object" and $lp != null
       and ((($lp.number | type) == "number" and .pr == $lp.number) or (.card as $c | any($lp.carried | arrays | .[]; . == $c)))) | {card, pr}) else . end
   | reduce ("declined", "declinedRest") as $k (.; if (.[$k] | type) == "array" then .[$k] |= map(select(type == "object" and .by == "judge") | {id, by, time}) else . end)'
-# Every record's snapshot is cut in one jq run: the records go to it as <repo> US <snapshot, empty when it failed> RS
-# (control characters that JSON text never holds), and it prints <repo> <its cut snapshot> a line. The cut runs in a
+# Every record's snapshot is cut in one jq run: the records go to it as <repo> US <snapshot, empty when it failed> US <origin URL> US <optional GHES repoUrl> RS
+# (control characters that JSON text never holds), and it prints <repo> <its cut snapshot> a line, with repoUrl set from origin
+# when the snapshot omits it (for remote CI commit links without a run URL or landing PR). The cut runs in a
 # bash that has taken the engine's PATH (p_path in conveyor/lib/portable.sh): on macOS the jq the engine needs is
 # Homebrew's, and an ssh command's PATH has no Homebrew folder.
-pass='split("\u001e")[:-1][] | split("\u001f") | "\(.[0])\t\(.[1] // "" | try (fromjson | '"$view"' | tojson) catch "null")"'
-cutc='. "$1" && p_path && jq -R -r -s "$2"'
-cmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg l "$engine/conveyor/lib/portable.sh" --arg v "$pass" --arg c "$cutc" '$ARGS.positional as $f
-  | "{ :; ", (.records[] | "printf \"%s\\037\" \(.repo | @sh); s=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) snapshot --live\(.repo as $r | if any($f[]; . == $r) then " --fresh" else "" end) 2>/dev/null) && printf \"%s\" \"$s\"; printf \"\\036\"; "),
-    "} | bash -c \($c | @sh) _ \($l | @sh) \($v | @sh); "' --args "$@" <<<"$got")
+# shellcheck disable=SC2016 # $1/$2 expand on the target host inside bash -c (remote over rssh, or local when remote=0)
+rurl_snip='HERE=$1 MAIN=$2; u=$(git -C "$MAIN" remote get-url origin 2>/dev/null | tr -d "\000-\037") || u=""; printf "%s\037" "$u"; ( . "$HERE/lib/portable.sh" >/dev/null 2>&1 && p_path; . "$HERE/lib/packread.sh" >/dev/null 2>&1 && . "$HERE/lib/ghremote.sh" >/dev/null 2>&1 && h=$(ghpackhost) && [ "$h" != github.com ] && p=$(ghparse "$u" "$h") && [ -n "$p" ] && printf "https://%s" "$(printf "%s" "$p" | tr "\t" "/")" ); :'
+pass="$GHSLUGJQ"'split("\u001e")[:-1][] | split("\u001f") | (((.[3] // "") | if test("^https://") then . else null end) // ((.[2] // "") | ghurl)) as $ru | "\(.[0])\t\(.[1] // "" | try (fromjson | '"$view"' | if (.repoUrl // "") == "" and $ru != null then .repoUrl = $ru else . end | tojson) catch "null")"'
+cutc='. "$1" && p_path && jq -R -r -s --arg ghre "$3" "$2"'
+cmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg ed "$engine/conveyor" --arg l "$engine/conveyor/lib/portable.sh" --arg rs "$rurl_snip" --arg v "$pass" --arg g "$GHURLRE" --arg c "$cutc" '$ARGS.positional as $f
+  | "{ :; ", (.records[] | "printf \"%s\\037\" \(.repo | @sh); s=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) snapshot --live\(.repo as $r | if any($f[]; . == $r) then " --fresh" else "" end) 2>/dev/null) && printf \"%s\" \"$s\"; printf \"\\037\"; bash -c \($rs | @sh) _ \($ed | @sh) \(.main | @sh) 2>/dev/null || printf \"\\037\"; printf \"\\036\"; "),
+    "} | bash -c \($c | @sh) _ \($l | @sh) \($v | @sh) \($g | @sh); "' --args "$@" <<<"$got")
 if [ "$remote" = 0 ]; then out=$(timeout -k 2 50 bash -c "$cmd"); rc=$?; how=local
 else out=$(rssh 50 "$tmcmd$cmd" -o ServerAliveInterval=15 -o ServerAliveCountMax=4); rc=$?; how=ssh
   # The build machine's testmap line comes first, and goes before the host line, as parseFetch reads it.

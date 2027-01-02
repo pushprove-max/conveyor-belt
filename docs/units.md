@@ -375,7 +375,7 @@ A word wider than the pane breaks between whole characters.
   `+4 more` button. When those two do not fit side by side, `+4 more` goes on the line under the tab. Press `+4 more`
   to see the other four tabs, one a line, under it. Press it again, or pick a tab, to hide them. In the terminal, the keys `1` to `5` work when those tabs are hidden too. When a tab's key does not fit next to it, the key goes
   on the line under it.
-  Board shows the parts below, except ON THE BELT. On the belt shows ON THE BELT. Needs you shows each card of the
+  Board shows the parts below, except ON THE BELT. On the belt shows GITHUB ACTIONS (when active) and ON THE BELT. Needs you shows each card of the
   `NEEDS YOU` lines of Board as a card you press ([The Needs you tab](#the-needs-you-tab)). Landed shows `LANDED TODAY` with each landed card that the snapshot holds, not only the five most
   recent. The snapshot holds only the most recent cards: when more landed today, a `+<n> more` line under the cards
   counts them. The actions tab shows the parts in [The actions tab](#the-actions-tab).
@@ -397,11 +397,11 @@ A word wider than the pane breaks between whole characters.
   It shows the session that has the Foreman role, the waiter and the watchers, the link to the plugin problems file,
   the test map line and the weekly limit. When the link is wider than the pane, the pane shows `its file: see /pulse`
   in its place. `/pulse` and the pane in Claude Desktop show the whole link.
-- The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
-- **ON THE BELT**, in the On the belt tab: the same heading for each project as in `/pulse`, own project first and a
+- The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards. Then `GITHUB ACTIONS`, hidden when idle, with each open, failed, recently finished, or drop-in `*-job.json` run across your projects (its tag, project name when there is more than one, title, short commit, live clock, 10-cell bar, detail, and wrapped `https://` link).
+- **ON THE BELT**, in the On the belt tab (under `GITHUB ACTIONS` when active): the same heading for each project as in `/pulse`, own project first and a
   blank line between two projects, with the dim line of each other project after the last heading. Under each
-  heading, two lines for each card of that project: its title line, as in `/pulse`, and under it the step line on one
-  line: a spinner, the name of the step that runs and where the card is in its steps
+  heading, each card of that project shows its title line, as in `/pulse`, and under it the step line on one
+  line (plus GitHub progress, failure detail, and link lines when the card waits on or fixes a GitHub check): a spinner, the name of the step that runs and where the card is in its steps
   (`Review · step 2 of 6 · round 1`), then a bar of 10 cells for the steps done (`▰▰▱▱▱▱▱▱▱▱`). A project with the
   rule "Skip the Test step" on counts 5 steps. The steps done are the steps the track marks done or skipped. A card
   that waits for your decision or for another card, or whose Push failed, shows the same text with no spinner.
@@ -608,10 +608,16 @@ NEEDS YOU
   `https://localhost:<port>/?notesOf=<project>&notes=<version>#release-notes`, which this machine's browser opens.
   Open it to read and edit the notes on the Board's Release panel ([The Board](board.md#release)): the page goes
   to the notes under step 1. After the release, the line is gone.
-- **GITHUB ACTIONS**: shows active GitHub Actions runs across your projects when any are open or recently finished:
-  card checks, Actions suites, deployment tests, setup jobs, suite probes, and remote check warnings while pending,
-  failed, missing, or unavailable. Idle green remote checks stay off this band. Finished runs leave after a short
-  window; Web Pulse clears expired rows on its clock tick.
+- **GITHUB ACTIONS**: shows active GitHub Actions runs across your projects below **NEEDS YOU** (and above
+  **ON THE BELT** in `/pulse` and **BUILD MATRIX** on the side pane Board tab) when any project has an open run, a
+  failed run, a run finished in the last 10 minutes, or a drop-in job file (`*-job.json`). When none apply, the band
+  hides. Idle green remote checks stay off this band. Each row uses native styled runs, a 10-cell bar for job,
+  machine, or check counts, and wrapped `https://` links so narrow panes and the Claude Desktop Code tab stay readable.
+  Clocks and the 10-minute expiry update on the 1-second tick even when the belt is empty.
+  In `/pulse`, the side pane (**Board** and **On the belt** tabs), and **Worker activity**, a card that waits on
+  GitHub or fixes a failed check shows inline job progress, workflow name, fix details, and a wrapped link.
+  **Push** lines show inline **Remote checks** and **Repair** rows whenever remote checks are on beyond `none`, also
+  when no push ran within the last hour.
 - **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when the card has a GitHub
   issue and Conveyor has a fix for its reason), `[ Hold ]` (when the card has a GitHub issue) and `[ Close ]`.

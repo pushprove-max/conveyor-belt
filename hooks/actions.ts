@@ -6,54 +6,18 @@
 // what an action's Undo sends and its key are .claude/dashboard/actions.json's, read by parseActions; the labels are
 // the pane's own, as the Board keeps its own.
 import { fmtSec } from './elements'
-import { stoppedOf } from './sources'
+import { githubRunsOf, hasExpiredGithubRun, pushInline, stoppedOf } from './sources'
 import type { Loop, Need, Pipeline, Snap, Suite } from './sources'
+export { githubRunsOf, hasExpiredGithubRun }
 // The Board's one source of when Release without tests is offered and for which version (skipOf()), and of a version
 // not above a release tag (notAbove()): it sets DASH_RELEASE_SKIP.
 import '../.claude/dashboard/parts/release-skip.js'
 // The shared first-sentence rule used by the Board's parts/app-track.js (firstSentence()): it sets DASH_SENTENCE.
 import '../.claude/dashboard/parts/app-sentence.js'
-// The shared remote check warning and link rules (ciWarning(), ciWarningText()): it sets DASH_REMOTE_CI.
-import '../.claude/dashboard/parts/remote-ci.js'
-// The shared GitHub Actions view model (pushInline(), collect(), bandItems(), expiresAtMs()): it sets DASH_GITHUB_RUNS.
-import '../.claude/dashboard/parts/github-runs.js'
 const { skipOf, notAbove, VERSION } = (globalThis as unknown as { DASH_RELEASE_SKIP: {
   skipOf: (run: Suite | null, typed: string, tag: string) => { version: string; why: string } | null
   notAbove: (version: string, tag: string) => boolean; VERSION: RegExp } }).DASH_RELEASE_SKIP
 const { firstSentence } = (globalThis as unknown as { DASH_SENTENCE: { firstSentence: (s: string) => string } }).DASH_SENTENCE
-type GithubRunItem = { kind: string; repo: string; runId: string; state: string; workflow?: string | null; label?: string; sha?: string; url?: string; inline?: { warningText?: string } }
-const { pushInline, collect: collectGithubRuns, bandItems: githubBandItems, expiresAtMs: githubExpiresAtMs } = (globalThis as unknown as { DASH_GITHUB_RUNS: {
-  pushInline: (ci: Loop['remoteCi'], cardOf?: unknown, repoUrl?: string) => { state: string; inBand: boolean; warningText: string } | null
-  collect: (input: unknown, nowMs?: number) => GithubRunItem[]
-  bandItems: (items: GithubRunItem[], nowMs?: number) => GithubRunItem[]
-  expiresAtMs: (item: GithubRunItem) => number | null } }).DASH_GITHUB_RUNS
-
-// Normalized GitHub Actions items currently visible in Terminal Pulse for snap at now.
-export const githubRunsOf = (snap: Snap, now: number): GithubRunItem[] => {
-  const own = snap.own ?? ''
-  const recOf = (repo: string) => repo || own
-  const ghProjects = snap.loops.map(l => {
-    const repo = recOf(l.repo)
-    const raw = (snap.githubRuns ?? []).find(r => recOf(r.repo) === repo)
-    return {
-      repo,
-      repoUrl: l.repoUrl,
-      cards: (snap.belt ?? []).filter(c => recOf(c.repo) === repo),
-      suites: raw ? raw.suites : (snap.suites ?? []).filter(s => recOf(s.repo) === repo),
-      fullTestRuns: raw?.fullTestRuns ?? [],
-      githubJobs: raw ? raw.githubJobs : [],
-      remoteCi: l.remoteCi,
-    }
-  })
-  return githubBandItems(collectGithubRuns({ projects: ghProjects }, now), now)
-}
-
-// Whether any GitHub Actions item shown at shownAt crosses its expiry window by nowMs.
-export const hasExpiredGithubRun = (snap: Snap, shownAt: number, nowMs: number): boolean =>
-  nowMs > shownAt && githubRunsOf(snap, shownAt).some(item => {
-    const exp = githubExpiresAtMs(item)
-    return typeof exp === 'number' && Number.isFinite(exp) && exp > shownAt && nowMs >= exp
-  })
 
 export type Def = { id: string; presses: 1 | 2; undo: string | null; key: string | null }
 // One button: its address (addr, unique in the tab), the action id and the arguments sent with it, the project it

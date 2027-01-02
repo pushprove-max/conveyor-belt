@@ -247,4 +247,28 @@ same 'capabilities reports act, --from, file, and stamp with no host file' \
 cap_err=$(cd "$T" && bash "$FETCH" capabilities extra 2>&1); cap_rc=$?
 same 'capabilities refuses extra arguments' \
   "$(printf 'usage: units-fetch.sh capabilities\n2')" "$(printf '%s\n%s' "$cap_err" "$cap_rc")" capabilities-usage
+# Bug it catches (E4): direct SSH snapshot fetch omitted repoUrl, so remote CI records with sha and empty url
+# (and no landingPr) lost their commit checks link in Terminal Pulse.
+R4=$T/rec4 R4H=$T/home4 R4E=$T/eng4 R4W=$T/ws4
+mkdir -p "$R4/conveyor" "$R4H/.config/conveyor" "$R4E/conveyor" "$R4W"
+ln -s "$DIR/../conveyor/lib" "$R4E/conveyor/lib"
+ln -s "$DIR/../conveyor/pack.schema.json" "$R4E/conveyor/pack.schema.json"
+git -C "$R4" init -q && git -C "$R4" remote add origin git@github.com:example/remote-app.git
+cat > "$R4E/conveyor/conveyor.sh" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = snapshot ] || exit 0
+echo '{"health":{"remoteCi":{"mode":"on","state":"unavailable","sha":"a3f9c21000000000000000000000000000000001","names":["ci"],"reason":"gh timeout","url":"","checks":[],"unpushed":0}},"needsYou":{"waiting":[],"blocked":[]},"belt":[],"landed":[],"queue":{"next":[]},"cost":{"today":0}}'
+EOF
+chmod +x "$R4E/conveyor/conveyor.sh"
+R4G=$T/rec4g
+mkdir -p "$R4G/.conveyor"
+jq '.tracker = {type: "github", host: "git.corp.example"}' "$DIR/../.conveyor/project.json" > "$R4G/.conveyor/project.json"
+git -C "$R4G" init -q && git -C "$R4G" remote add origin git@git.corp.example:team/ghes-app.git
+jq -n --arg e "$R4E" --arg r "$R4" --arg g "$R4G" '{host: "lab", ssh: "lab", main: $e, records: [{repo: "r4", main: $r}, {repo: "r4g", main: $g}]}' > "$R4H/.config/conveyor/host.json"
+r4_out=$(cd "$R4W" && HOME=$R4H XDG_CONFIG_HOME=$R4H/.config XDG_CACHE_HOME=$R4H/.cache PATH=$M/bin:$PATH bash "$FETCH" 2>&1)
+r4_url=$(awk -F'\t' '$1 == "r4" { print $2 }' <<<"$r4_out" | jq -r '.repoUrl // ""')
+r4g_url=$(awk -F'\t' '$1 == "r4g" { print $2 }' <<<"$r4_out" | jq -r '.repoUrl // ""')
+same 'direct SSH fetch sets repoUrl from origin for github.com and custom tracker.host' \
+  "$(printf 'https://github.com/example/remote-app\nhttps://git.corp.example/team/ghes-app')" \
+  "$(printf '%s\n%s' "$r4_url" "$r4g_url")" fetch-ssh-repourl
 [ "$fails" = 0 ]

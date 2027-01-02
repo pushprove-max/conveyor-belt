@@ -2,7 +2,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { hasExpiredGithubRun } from './actions'
+import { hasActiveGithubRun, hasExpiredGithubRun } from './sources'
 import { UNREAD_TABS, actionsEl, fetchCaps, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Load, Tab } from './units-actions'
 import { boardOf, boardOfFeed, confirmedAt, foremanOf, noteLines, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts, undatedMap } from './sources'
@@ -444,7 +444,9 @@ const feedTick = ($: EngineInterface) => {
     const advanceClock = async (onlyExpiry: boolean) => {
       if (!drawn?.snap) return
       const shownAt = Math.max(drawn.now, await read($, clockNow))
-      if ((!onlyExpiry && drawn.snap.belt.some(b => b.live?.lastOutputAt != null)) || hasExpiredGithubRun(drawn.snap, shownAt, now0)) {
+      if ((!onlyExpiry && drawn.snap.belt.some(b => b.live?.lastOutputAt != null))
+        || hasActiveGithubRun(drawn.snap, now0)
+        || hasExpiredGithubRun(drawn.snap, shownAt, now0)) {
         await update($, clockNow, () => now0)
       }
     }

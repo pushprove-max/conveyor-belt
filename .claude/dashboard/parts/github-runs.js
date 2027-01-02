@@ -198,6 +198,57 @@
     };
   }
 
+  // Shared label, tone, summary, and link rules for inline Remote checks in Web Pulse and Terminal Pulse.
+  // Pending/missing/unavailable/unknown summaries include the required-check note from DASH_REMOTE_CI.
+  function pushDisplay(ci, { markdown = false } = {}) {
+    if (!ci || ci.mode !== 'on' || ci.state === 'none') return null;
+    const code = (s) => (markdown ? `\`${s}\`` : s);
+    let chipTone = 'warn', chipLabel = 'Unknown';
+    if (ci.state === 'red') {
+      const red = ci.redNames || [];
+      chipTone = 'bad';
+      chipLabel = red.length === 1 ? `${red[0]} failed` : red.length > 1 ? `${red.length} checks failed` : 'Failed';
+    } else if (ci.state === 'green') {
+      chipTone = 'ok';
+      chipLabel = 'Passed';
+    } else if (ci.state === 'pending') {
+      chipTone = 'info';
+      chipLabel = 'Running';
+    } else if (ci.state === 'missing') {
+      chipTone = 'warn';
+      chipLabel = 'Missing';
+    } else if (ci.state === 'unavailable') {
+      chipTone = 'warn';
+      chipLabel = 'Unavailable';
+    }
+    let summary;
+    let useWarningDetail = false;
+    if (ci.state === 'red' && ci.sha) {
+      const cardsSaid = num(ci.cards) && ci.cards > 0
+        ? ` (${ci.cards} landed ${ci.cards === 1 ? 'card' : 'cards'})`
+        : '';
+      const red = ci.redNames || [];
+      const extra = red.length > 1 ? ` Failed: ${red.map(code).join(', ')}.` : '';
+      summary = `On last push ${code(ci.sha)}${cardsSaid}.${extra} Idle merge and Release wait for a green commit.`;
+    } else if (ci.state === 'green') {
+      const names = ci.names?.length ? ` (${ci.names.map(code).join(', ')})` : '';
+      summary = `Passed on last push${ci.sha ? ` ${code(ci.sha)}` : ''}${names}.`;
+    } else if (ci.warning) {
+      useWarningDetail = true;
+      summary = [ci.warning.text, ci.warning.note].filter(Boolean).join(' ');
+    } else {
+      summary = ci.warningText || 'Remote check status is unavailable.';
+    }
+    return {
+      chipTone,
+      chipLabel,
+      summary,
+      useWarningDetail,
+      linkUrl: ci.warning?.url || ci.url || '',
+      linkLabel: ci.warning?.linkLabel ? `${ci.warning.linkLabel} ↗` : 'View run ↗',
+    };
+  }
+
   function suiteStateOf(run) {
     if (run.suiteResult === 'passed' || run.suiteResult === 'failed' || run.suiteResult === 'skipped') {
       return run.suiteResult;
@@ -743,16 +794,202 @@
     return out;
   }
 
+  function isFixing(item) {
+    return item?.kind === 'card-check' && item.fixRound !== null && item.fixRound !== undefined;
+  }
+
+  function bandSummary(items) {
+    let active = 0, failed = 0, recent = 0, other = 0;
+    for (const item of list(items)) {
+      if (isFixing(item) || item.state === 'running' || item.state === 'pending' || item.state === 'waiting') active += 1;
+      else if (['failed', 'red', 'cancelled', 'timed out', 'unverified', 'unreadable'].includes(item.state)) failed += 1;
+      else if (TERMINAL_OK_STATES.has(item.state) || (item.kind === 'card-check' && item.unresolved === false)) recent += 1;
+      else other += 1;
+    }
+    return [
+      active && `${active} active`,
+      failed && `${failed} failed`,
+      recent && `${recent} recent`,
+      other && `${other} open`,
+    ].filter(Boolean).join(' · ');
+  }
+
+  function fixSummary(f) {
+    if (!f || typeof f !== 'object') return '';
+    const round = num(f.fixRound) && num(f.fixRounds) ? ` ${f.fixRound}/${f.fixRounds}`
+      : num(f.fixRound) ? ` ${f.fixRound}` : '';
+    const loc = f.job ? ` (${f.job}${f.jobStep ? ': ' + f.jobStep : ''})` : '';
+    return `GitHub fix${round}${loc}`;
+  }
+
+  function cardProgressOf(card, live) {
+    const jobs = card?.step === 'github' && live?.github && typeof live.github === 'object' ? live.github.jobs : null;
+    if (!jobs || !num(jobs.of) || jobs.of <= 0) return null;
+    const done = num(jobs.done) ? jobs.done : 0;
+    const noun = jobs.of === 1 ? 'job' : 'jobs';
+    return { done, of: jobs.of, count: `${done}/${jobs.of} ${noun}`, longCount: `${done} of ${jobs.of} ${noun}` };
+  }
+
+  function tagOf(item) {
+    const st = String(item?.state || 'unknown');
+    if (isFixing(item)) return { label: 'Fixing', tone: 'warn', accent: 'accent-warn' };
+    if (st === 'running') return { label: 'Running', tone: 'info', accent: 'accent-info' };
+    if (st === 'pending') return { label: 'Pending', tone: 'info', accent: 'accent-info' };
+    if (st === 'waiting') return { label: 'Waiting', tone: 'warn', accent: 'accent-warn' };
+    if (st === 'failed' || st === 'red') return { label: 'Failed', tone: 'bad', accent: 'accent-bad' };
+    if (st === 'cancelled') return { label: 'Cancelled', tone: 'bad', accent: 'accent-bad' };
+    if (st === 'timed out') return { label: 'Timed out', tone: 'bad', accent: 'accent-bad' };
+    if (st === 'unverified') return { label: 'Not verified', tone: 'bad', accent: 'accent-bad' };
+    if (st === 'unreadable') return { label: 'Unreadable', tone: 'bad', accent: 'accent-bad' };
+    if (st === 'missing') return { label: 'Missing', tone: 'warn', accent: 'accent-warn' };
+    if (st === 'unavailable') return { label: 'Unavailable', tone: 'warn', accent: 'accent-warn' };
+    if (st === 'unknown') return { label: 'Unknown', tone: 'warn', accent: 'accent-warn' };
+    if (st === 'passed' || st === 'green') return { label: 'Passed', tone: 'ok', accent: 'accent-ok' };
+    if (st === 'done') return { label: 'Done', tone: 'ok', accent: 'accent-ok' };
+    if (st === 'skipped') return { label: 'Skipped', tone: 'ok', accent: 'accent-ok' };
+    return { label: st.charAt(0).toUpperCase() + st.slice(1), tone: 'subdued', accent: 'accent-info' };
+  }
+
+  function titleOf(item) {
+    if (item.kind === 'deploy') {
+      return `Release ${item.version ? item.version + ' ' : ''}deploy${item.workflow ? ' · ' + item.workflow : ''}`;
+    }
+    if (item.kind === 'suite') {
+      return `${item.prep === true ? 'Release-prep' : 'Release suite'}${item.version ? ' ' + item.version : ''}${item.workflow ? ' · ' + item.workflow : ''}`;
+    }
+    if (item.kind === 'card-check') {
+      const head = item.issue ? 'Card #' + item.issue : item.card ? 'Card ' + item.card : 'Card check';
+      return `${head}${item.workflow ? ' · ' + item.workflow : ''}`;
+    }
+    if (item.kind === 'remote-ci') {
+      const names = item.inline?.names?.length ? item.inline.names.join(', ') : '';
+      return `Push checks${names ? ' · ' + names : ''}`;
+    }
+    if (item.kind === 'setup') {
+      return `${item.purpose ? item.purpose + ' setup' : 'Setup'}${item.workflow ? ' · ' + item.workflow : ''}`;
+    }
+    if (item.kind === 'probe') {
+      return `Suite probe${item.workflow ? ' · ' + item.workflow : ''}`;
+    }
+    const base = item.label || [item.rawKind || item.kind, item.purpose].filter(Boolean).join(' · ');
+    return item.workflow && !base.includes(item.workflow) ? `${base} · ${item.workflow}` : base;
+  }
+
+  function progressOf(item) {
+    let bar = null;
+    const chips = [];
+    if (item.kind === 'deploy' && num(item.of) && item.of > 0) {
+      const done = num(item.done) ? item.done : 0;
+      bar = { done, of: item.of, label: `${done} of ${item.of} ${item.of === 1 ? 'job' : 'jobs'}` };
+    } else if (item.kind === 'card-check' && num(item.jobs?.of) && item.jobs.of > 0) {
+      const done = num(item.jobs.done) ? item.jobs.done : 0;
+      bar = { done, of: item.jobs.of, label: `${done} of ${item.jobs.of} ${item.jobs.of === 1 ? 'job' : 'jobs'}` };
+    } else if (item.kind === 'suite' && item.machines) {
+      const m = item.machines;
+      if (num(m.configured) && m.configured > 0) {
+        const done = num(m.done) ? m.done : 0;
+        bar = { done, of: m.configured, label: `${done} of ${m.configured} ${m.configured === 1 ? 'machine' : 'machines'}` };
+      }
+      if (num(m.done) || (num(m.failed) && m.failed > 0)) {
+        const failText = num(m.failed) && m.failed > 0 ? ` (${m.failed} failed)` : '';
+        chips.push({ tone: m.failed > 0 ? 'bad' : 'ok', label: `${m.done ?? 0} done${failText}` });
+      }
+      if (num(m.running) && m.running > 0) chips.push({ tone: 'info', label: `${m.running} running` });
+      if (num(m.configured) && num(m.done) && num(m.running)) {
+        const queued = Math.max(0, m.configured - m.done - m.running);
+        if (queued > 0) chips.push({ tone: 'subdued', label: `${queued} queued` });
+      }
+    } else if (item.kind === 'remote-ci' && Array.isArray(item.checks) && item.checks.length > 0) {
+      const total = item.checks.length;
+      const passed = item.checks.filter((c) => c && c.state === 'green').length;
+      const failed = item.checks.filter((c) => c && c.state === 'red').length;
+      bar = { done: passed + failed, of: total, label: `${passed}/${total} passed${failed ? ` · ${failed} failed` : ''}` };
+    } else if (num(item.of) && item.of > 0) {
+      const done = num(item.done) ? item.done : 0;
+      const unit = item.unit || (item.of === 1 ? 'job' : 'jobs');
+      bar = { done, of: item.of, label: `${done} of ${item.of} ${unit}` };
+    }
+    return bar || chips.length ? { bar, chips } : null;
+  }
+
+  function detailOf(item, { markdown = false } = {}) {
+    const code = (s) => (markdown ? `\`${s}\`` : s);
+    if (item.kind === 'deploy') {
+      if (!item.job && !item.step) return '';
+      const lead = item.job ? `Now: ${code(item.job)}` : 'Now';
+      return `${lead}${item.step ? ` · step ${code(item.step)}` : ''}`;
+    }
+    if (item.kind === 'suite') {
+      const bits = [];
+      const f = item.files;
+      if (f) {
+        const fFail = Array.isArray(f.failed) ? f.failed.length : (num(f.failed) ? f.failed : 0);
+        const failSaid = fFail > 0 ? ` (${fFail} failed)` : '';
+        if (num(f.done) && num(f.of)) bits.push(`${f.done} of ${f.of} files${failSaid}`);
+        else if (num(f.done)) bits.push(`${f.done} ${f.done === 1 ? 'file' : 'files'}${failSaid}`);
+        else if (fFail > 0) bits.push(`${fFail} ${fFail === 1 ? 'file' : 'files'} failed`);
+      }
+      const r = item.rerun;
+      if (r && typeof r === 'object') {
+        const rDone = num(r.judged) ? r.judged : (num(r.done) ? r.done : null);
+        const rOf = num(r.total) ? r.total : (num(r.of) ? r.of : null);
+        const rRound = num(r.round) ? ` ${r.round}` : '';
+        if (rDone !== null && rOf !== null) bits.push(`rerun${rRound}: ${rDone} of ${rOf}`);
+        else if (rRound || r.active === true || Object.keys(r).length > 0) bits.push(`rerun${rRound}`);
+      }
+      if (item.coverage) bits.push(`coverage ${item.coverage}`);
+      if (item.prep && typeof item.prep === 'object' && item.prep.ended == null) bits.push('prep concurrent');
+      return bits.join(' · ');
+    }
+    if (item.kind === 'card-check') {
+      if (isFixing(item) || item.job || item.step) {
+        const who = item.job ? code(item.job) : 'GitHub check';
+        const what = item.step ? `stopped at ${code(`"${item.step}"`)}` : 'failed';
+        const round = num(item.fixRound)
+          ? ` · Fix ${item.fixRound}${num(item.fixRounds) ? ` of ${item.fixRounds}` : ''}`
+          : '';
+        return `${who} ${what}${round}`;
+      }
+      if (item.state === 'running') return 'uses no place on the belt · waiting on GitHub before landing';
+      if (item.state === 'waiting') return `${item.workflow || 'GitHub check'} waits for its turn on GitHub · uses no place on the belt`;
+      return item.inline?.before || item.reason || '';
+    }
+    if (item.kind === 'remote-ci') {
+      const red = item.inline?.redNames || [];
+      const rep = item.inline?.repair || [];
+      if (rep.length) {
+        const prefix = red.length ? red.map((n) => code(n)).join(', ') + ' failed · ' : '';
+        return prefix + rep.map((r) => (r.card && r.text.includes(r.card) ? r.text.replace(r.card, code(r.card)) : r.text)).join(' · ');
+      }
+      return item.inline?.warning?.text || '';
+    }
+    const loc = item.job && item.jobStep ? `Now: ${code(item.job)} · step ${code(item.jobStep)}`
+      : item.job ? `Now: ${code(item.job)}`
+        : item.jobStep ? `step ${code(item.jobStep)}`
+          : (item.step ? `step ${code(item.step)}` : '');
+    return [loc, item.asOf && `as of ${item.asOf}`, item.reason].filter(Boolean).join(' · ');
+  }
+
   globalThis.DASH_GITHUB_RUNS = {
     COMPLETE_WINDOW_MS,
     STALE_SETUP_FAIL_MS,
     DEPLOY_SAID,
+    ACTIVE_STATES,
     collect,
     bandItems,
     expiresAtMs,
     cardInline,
+    cardProgressOf,
     deployOf,
     deployState,
     pushInline,
+    pushDisplay,
+    isFixing,
+    bandSummary,
+    fixSummary,
+    tagOf,
+    titleOf,
+    progressOf,
+    detailOf,
   };
 })();
