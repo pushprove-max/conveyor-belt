@@ -477,7 +477,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   On macOS, `Cmd` maps to `Ctrl` for shortcuts inside the page. `Escape` goes to the page; press `F6` or
   `Ctrl+Shift+Esc` to move focus out of the browser dock. JavaScript `alert`, `confirm`, and `prompt` dialogs show
   an inline bar with **Cancel** and **OK**. Main-frame HTTP 401 sign-in challenges show an inline bar with **Cancel**
-  and **Sign in**. Native `<select>`, date, time, and color inputs open a native picker overlay at the clicked field.
+  and **Sign in**. Click a drop-down field once to see its choices. Scroll the list and click a choice, or use
+  the arrow keys and press Enter. Press Escape or click outside the list to cancel. Date, time and color fields
+  open a picker at the field.
 - **Browser menu** (⋯) shows **Profile**, **Picture format**, **Open automatically**, the viewport switch, **Clear browsing data**,
   **Close browser** (frees browser memory while keeping the profile), and **Install browser** when Chromium is absent.
 - On a desktop, **Snapshot**, **Annotate** and **Downloads** sit beside the address. **Downloads** shows the

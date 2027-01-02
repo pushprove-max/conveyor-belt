@@ -765,7 +765,9 @@ async def verify_viewer_click_in_scroll(
         looked.clear()
         await _scroll()
         # Bug: the pane starts at x=700. The hit test rounds 699.8 to 700, but the check before it did not.
-        await ws.send_text(json.dumps({'type': 'mouse', 'event': 'down', 'x': 699.8, 'y': 5, 'button': 'left'}))
+        press = {'type': 'mouse', 'event': 'down', 'x': 699.8, 'y': 5, 'button': 'left', 'pressId': 7}
+        await ws.send_text(json.dumps(press))
+        await ws.send_text(json.dumps({**press, 'event': 'up'}))
         await asyncio.wait_for(looked.wait(), timeout=5.0)
         for _ in range(2):  # Two round trips: a hit test that does not wait for the scroll is answered by then.
             await rec.cdp.send('Target.getTargets')
@@ -774,6 +776,18 @@ async def verify_viewer_click_in_scroll(
             await answer(*late)
         picker = await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'nativeInput')
         test.assertEqual(picker['backendDOMNodeId'], 108)
+        test.assertEqual(picker['pressId'], 7)
+        # The intercepted press must not leak a release or let an old pick change another tab.
+        pick = {'type': 'nativeSelect', 'backendDOMNodeId': 108, 'targetId': picker['targetId'],
+                'pressId': 7, 'value': 'blue', 'index': 1}
+        for change in [{'targetId': 'another'}, {'backendDOMNodeId': 103}, {'pressId': 6}, {}, {}]:
+            await ws.send_text(json.dumps({**pick, **change}))
+        await ws.send_text(json.dumps({'type': 'copy'}))
+        await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'clipboard')
+        test.assertFalse(any(p['type'] == 'mouseReleased' and p['x'] == 699.8 for p in inputs))
+        picks = [(p['objectId'], [a['value'] for a in p['arguments']]) for method, p, _ in fake.commands
+                 if method == 'Runtime.callFunctionOn' and 'function nativePick' in p['functionDeclaration']]
+        test.assertEqual(picks, [('OBJ-108', ['blue', 1, 'select'])])
     finally:
         await ws.close()
 

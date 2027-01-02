@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 if __package__:
@@ -17,6 +18,7 @@ else:
 
 # A command that fails with one of these is reported to the viewer and its loop goes on.
 _COMMAND_ERRORS = (_cdp.CDPError, ValueError, KeyError, TypeError, OSError, TimeoutError)
+_NATIVE_PICK_JS = (Path(__file__).parent / 'native_pick.js').read_text(encoding='utf-8')
 _MOUSE_EVENTS = {
     'move': 'mouseMoved',
     'down': 'mousePressed',
@@ -375,6 +377,8 @@ def _attach_cdp_hooks(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]) 
             if params.get('url'):
                 target.url = params['url']
         if not frame.get('parentId'):
+            if target_id == state.get('picker_target'):
+                state.pop('picker_target', None)
             viewing = state['viewer'] is not None
             refresh = viewing and target_id == cdp.active_target_id
             await _emit_tabs(ws, rec, history_state=state if refresh else None,
@@ -575,6 +579,8 @@ async def _handle_mouse(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]
         return
     x = float(msg.get('x') or 0)
     y = float(msg.get('y') or 0)
+    if ev == 'mouseReleased' and state.pop('picker_button', None) == msg.get('button', 'left'):
+        return
     if ev in ('mousePressed', 'mouseReleased'):
         moves = _pointer_lane(ws, state, 'mouseMoved')
         if ev == 'mousePressed':
@@ -588,6 +594,13 @@ async def _handle_mouse(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]
         if shown and shown != st.target_id:
             return  # The pointer was over another tab's picture; the active tab's first picture ends this.
     if ev == 'mousePressed':
+        state.pop('picker_button', None)
+        state.pop('picker', None)
+        state.pop('picker_target', None)
+        if msg.get('targetId') and msg['targetId'] != st.target_id:
+            state['picker_button'] = msg.get('button', 'left')
+            return
+        state['picker_target'] = st.target_id
         wheel = _pointer_lane(ws, state, 'mouseWheel')
         # Chromium answers a hit test ahead of queued wheel steps. Where the scroll can bring a native input
         # to this point, the hit test must come after them.
@@ -605,8 +618,14 @@ async def _handle_mouse(ws: _cdp.AsyncWebSocket, rec: Any, state: dict[str, Any]
                 await wheel.finish()
         native = await rec.ctrl.hit_test_native_input(sid, x, y)
         if native is not None:
-            await _safe_send(ws, {'type': 'nativeInput', 'x': x, 'y': y, 'targetId': st.target_id, **native})
+            state['picker_button'] = msg.get('button', 'left')
+            if native.get('disabled') or not state.get('picker_target'):
+                return
+            state['picker'] = (sid, msg.get('pressId'), native['backendDOMNodeId'], native['kind'])
+            await _safe_send(ws, {'type': 'nativeInput', 'x': x, 'y': y, 'targetId': st.target_id,
+                                  'pressId': msg.get('pressId'), **native})
             return
+        state.pop('picker_target', None)
     params: dict[str, Any] = {'type': ev, 'x': x, 'y': y, 'modifiers': int(msg.get('modifiers') or 0)}
     if ev in ('mousePressed', 'mouseReleased'):
         params['button'] = str(msg.get('button') or 'left')
@@ -759,6 +778,7 @@ async def _handle_command(
         await _safe_send(ws, {'type': 'clipboard', 'id': req_id, 'text': text})
         return
     if mtype == 'nav':
+        state.pop('picker_target', None)
         await _handle_nav(ws, rec, state, msg)
         return
     if mtype == 'dialog':
@@ -767,25 +787,30 @@ async def _handle_command(
         return
     if mtype == 'nativeSelect':
         if rec.cdp is not None and rec.cdp.connected:
-            _, sid = await rec.cdp.ensure_session()
+            st, sid = await rec.cdp.ensure_session()
             bid = int(msg.get('backendDOMNodeId') or 0)
+            picker = state.get('picker')
+            if (not picker or picker[:3] != (sid, msg.get('pressId'), bid)
+                    or state.get('picker_target') != st.target_id or msg.get('targetId') != st.target_id):
+                return
             val = str(msg.get('value') or '')
             resolved = await rec.cdp.send('DOM.resolveNode', {'backendNodeId': bid}, session_id=sid)
             oid = resolved.get('object', {}).get('objectId')
-            if oid:
-                await rec.cdp.send(
-                    'Runtime.callFunctionOn',
-                    {
-                        'objectId': oid,
-                        'functionDeclaration': (
-                            'function(v) { this.value = v; '
-                            'this.dispatchEvent(new Event("input", { bubbles: true })); '
-                            'this.dispatchEvent(new Event("change", { bubbles: true })); }'
-                        ),
-                        'arguments': [{'value': val}],
-                    },
-                    session_id=sid,
-                )
+            if state.pop('picker_target', None) != st.target_id or rec.cdp.active_target_id != st.target_id:
+                return
+            if not oid:
+                raise ValueError('Could not find the original page control')
+            result = await rec.cdp.send(
+                'Runtime.callFunctionOn',
+                {
+                    'objectId': oid,
+                    'functionDeclaration': _NATIVE_PICK_JS,
+                    'arguments': [{'value': val}, {'value': msg.get('index')}, {'value': picker[3]}],
+                },
+                session_id=sid,
+            )
+            if 'exceptionDetails' in result:
+                raise ValueError(f'Could not set the page control: {result["exceptionDetails"]}')
         return
     if mtype == 'auth':
         if rec.cdp is None or not rec.cdp.connected:

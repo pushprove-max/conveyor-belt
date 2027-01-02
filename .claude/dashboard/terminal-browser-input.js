@@ -211,10 +211,23 @@
     };
   }
 
+  function cancelSelect(b, ev) {
+    b.pressId = (b.pressId || 0) + 1;
+    if (!b.nativePicker.querySelector('select')) return;
+    if (ev && ev.target === b.canvas && ev.pointerType !== 'touch') {
+      // A click dismissing the menu must not also activate the page underneath.
+      ev.preventDefault();
+      ev.stopPropagation();
+      b.dismissButton = ev.button;
+    }
+    renderNativePicker(b, null);
+  }
+
   function renderNativePicker(b, info, send) {
     const host = b.nativePicker;
     if (!host) return;
     host.textContent = '';
+    host.style.transform = '';
     if (!info || !info.nativeInput) {
       host.hidden = true;
       return;
@@ -234,27 +247,58 @@
     };
 
     if (info.kind === 'select') {
+      if (info.disabled || !info.options.length) {
+        host.hidden = true;
+        return;
+      }
+      // Anchor the same fraction of the menu and stage, even after a dock resize.
+      host.style.transform = `translate(-${leftPct}%, -${topPct}%)`;
       const sel = document.createElement('select');
+      // A list box needs no transient user activation after the viewer round trip.
+      sel.size = Math.max(2, Math.min(10, info.options.length));
       sel.className = 'browser-inline-input';
       sel.setAttribute('aria-label', 'Page select menu');
-      for (const opt of Array.isArray(info.options) ? info.options : []) {
+      for (const opt of info.options) {
         const o = document.createElement('option');
         o.value = String(opt.value ?? '');
         o.textContent = String(opt.label ?? opt.value ?? '');
-        if (opt.selected || o.value === String(info.value ?? '')) o.selected = true;
+        o.selected = opt.selected;
         if (opt.disabled) o.disabled = true;
         sel.append(o);
       }
-      sel.addEventListener('change', () => {
-        send({ type: 'nativeSelect', backendDOMNodeId: bid, value: sel.value });
+      const commit = () => {
+        const index = sel.selectedIndex;
+        const option = info.options[index];
+        if (!host.contains(sel) || !option || option.disabled) return;
+        if (!option.selected) send({
+          type: 'nativeSelect', backendDOMNodeId: bid, value: option.value, index,
+          targetId: info.targetId, pressId: info.pressId,
+        });
         close();
-      });
+      };
+      // Native list boxes fire change during arrow navigation. Wait for confirmation.
+      let navigating = false;
+      sel.addEventListener('pointerdown', () => { navigating = false; });
+      sel.addEventListener('change', () => { if (!navigating) commit(); });
       sel.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(); }
+        ev.stopPropagation();
+        navigating = true;
+        if (ev.key === 'Escape' || ev.key === 'Enter') {
+          ev.preventDefault();
+          if (ev.key === 'Escape') close();
+          else commit();
+        }
+      });
+      sel.addEventListener('blur', () => {
+        if (host.contains(sel)) {
+          host.hidden = true;
+          sel.remove();
+        }
       });
       host.append(sel);
       host.hidden = false;
       if (window.DASH_FOCUS && typeof window.DASH_FOCUS.focusQuiet === 'function') window.DASH_FOCUS.focusQuiet(sel);
+      sel.selectedOptions[0]?.scrollIntoView?.({ block: 'nearest' });
       return;
     }
 
@@ -268,7 +312,8 @@
       apply.className = 'browser-btn browser-btn-p';
       apply.textContent = 'Set';
       const submit = () => {
-        send({ type: 'nativeSelect', backendDOMNodeId: bid, value: inp.value });
+        send({ type: 'nativeSelect', backendDOMNodeId: bid, value: inp.value,
+          targetId: info.targetId, pressId: info.pressId });
         close();
       };
       apply.addEventListener('click', submit);
@@ -336,6 +381,7 @@
 
     b.canvas.addEventListener('pointerdown', (ev) => {
       if (b.annotating || ev.pointerType === 'touch') return;
+      b.dismissButton = null;
       sendWaitingMove();
       markActive();
       if (window.DASH_FOCUS && typeof window.DASH_FOCUS.focusQuiet === 'function') window.DASH_FOCUS.focusQuiet(b.canvas);
@@ -362,6 +408,10 @@
     });
     b.canvas.addEventListener('pointerup', (ev) => {
       if (b.annotating || ev.pointerType === 'touch') return;
+      if (b.dismissButton === ev.button) {
+        b.dismissButton = null;
+        return;
+      }
       sendWaitingMove();
       const pt = coords(ev);
       send({
@@ -426,6 +476,7 @@
     isFocusEscapeKey,
     mapKeyEvent,
     createBrowserRenderer,
+    cancelSelect,
     renderNativePicker,
     renderDialogBar,
     renderAuthBar,
