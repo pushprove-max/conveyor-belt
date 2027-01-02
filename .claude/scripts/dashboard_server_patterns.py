@@ -246,6 +246,8 @@ def findings_query(q):
                 and re.fullmatch('[a-f0-9]{64}', q.get('version', '')) is not None)
     if not re.fullmatch('[1-9][0-9]{0,8}', q.get('page', '')):
         return False
+    if 'revision' in q and not re.fullmatch('[a-f0-9]{64}', q['revision']):
+        return False
     if 'q' in q and (len(q['q']) > 500 or _base.CONTROL_CHAR.search(q['q'])):
         return False
     if q['status'] != 'open':

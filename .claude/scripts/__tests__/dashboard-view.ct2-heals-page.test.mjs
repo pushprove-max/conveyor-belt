@@ -795,6 +795,7 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
       run: { id: SSOT_RUN, state: 'done', start: new Date(T0 - 2 * MIN).toISOString(), end: new Date(T0 - MIN).toISOString(), commit: SSOT_SHA, cards: [], skipped: [], filed: {} },
       coverage: { scannedFiles: 42, skipped: { nonSource: 226, symlinks: 1, fixtures: 7, parseErrors: 2, vendored: 3 }, candidateGroupsTotal: 20, includedGroups: 10, truncated: true, truncationReason: 'max_groups' },
       open: [fEx, fDiv, fByp],
+      priorities: { Diverged: 1, Bypass: 2, 'Exact copy': 3 },
       dismissed: [fDis],
       filed: [fVer, fStill, fUnk],
     },

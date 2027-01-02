@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 from ..rowsview import issuepick, wholeend
-from . import procs
+from . import auditprio, procs
 from .acts import Bad, actrecords, markdead, values
 from .declined import one as _one
 from .facts import PackError, lastline, readjson, readtext
@@ -723,10 +723,6 @@ def _audit_preview(item):
     return item
 
 
-def _audit_recent(item):
-    return max((v for k, v in item.items() if k.endswith("At") and isinstance(v, str)), default="")
-
-
 def _audit_run(r, folder, now, filed_cap=AUDIT_OPEN_CAP, prices=None):
     """Use the run's own coverage or its pre-scanner facts while it runs. Only a run with a profile needs now."""
     from . import auditcost
@@ -933,18 +929,24 @@ def auditpart(acts, recs, subdir, now=None, prices=None, project=None):
         ep = dp + cov["remainingPairs"]
     out = {"run": run, "coverage": cov,
            "unjudged": unjudged, "watermarkHeld": wh, "expectedPairs": ep, "decidedPairs": dp,
-           "filedCounts": _audit_filed_counts(filed)}
+           "filedCounts": _audit_filed_counts(filed),
+           "priorities": dict(auditprio.load_priorities(required=AUDITS.values())[subdir])}
     if subdir == "security":
         out["repoVisibility"] = _repo_visibility(os.path.dirname(acts))
     if subdir == "perf":
         out.update(_audit_perf_counts(opened))
     needs_page = False
     for key, items, cap in (("open", opened, AUDIT_OPEN_CAP), ("dismissed", dismissed, 100), ("filed", filed, 100)):
-        if len(items) > cap:
+        if key == "open":
+            # Sort a copy so groups["open"] stays in store order for the revision shared with auditpage.
+            if len(items) > cap:
+                out[key + "Total"] = len(items)
+            items = auditprio.sort_open(list(items), subdir, required=AUDITS.values())
+        elif len(items) > cap:
             out[key + "Total"] = len(items)
             # Keep the store order for the revision shared with auditpage.
             items = items[::-1]
-            items.sort(key=_audit_recent, reverse=True)
+            items.sort(key=auditprio.recent, reverse=True)
         previews = [_audit_preview(x) for x in items[:cap]]
         out[key] = previews
         if len(items) > cap or any(x.get("previewCut") for x in previews):

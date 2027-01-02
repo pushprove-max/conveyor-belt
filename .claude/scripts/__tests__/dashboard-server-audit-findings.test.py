@@ -173,6 +173,100 @@ class Findings(unittest.TestCase):
             self.assertEqual((detail['status'], detail['verifiedSha'], detail['verifyReason']),
                              ('Verified', verified_sha, 'symbol is no longer detected'))
 
+    def test_open_priority_across_pages_filters_and_historical_order(self):
+        """Bug caught (#4971): auditpage.py sorted open findings by recency before slicing pages, putting four
+        newer P3 Exact copy findings ahead of an older P1 Diverged finding and burying urgent rows past page 1."""
+        dh.fresh()
+        jar = dh.login(trust=True, label='board-test')[1]
+        acts = os.path.join(dh.M, 'conveyor', 'state', 'testactions')
+        ssot_path = os.path.join(acts, 'ssot', 'findings.json')
+        perf_path = os.path.join(acts, 'perf', 'findings.json')
+        old_at = '2026-12-01T00:00:00Z'
+        new_at = '2026-12-09T00:00:00Z'
+        p1_id = 'diverged-contract:0000000000000001'
+        p3_ids = [f'duplicate-helper:{i:016x}' for i in range(1, 5)]
+        small = [
+            {'pairId': pid, 'status': 'Open', 'condition': 'Exact copy', 'writtenAt': new_at,
+             'canonical': {'quote': 'a' * 1300}}
+            for pid in p3_ids
+        ] + [
+            {'pairId': p1_id, 'status': 'Open', 'condition': 'Diverged', 'writtenAt': old_at},
+            # Historical rows keep chronological order: newer P3 stays ahead of older P1.
+            {'pairId': 'duplicate-helper:00000000000000aa', 'status': 'Filed', 'condition': 'Exact copy', 'writtenAt': new_at},
+            {'pairId': 'diverged-contract:00000000000000bb', 'status': 'Filed', 'condition': 'Diverged', 'writtenAt': old_at},
+            {'pairId': 'duplicate-helper:00000000000000cc', 'status': 'Dismissed', 'condition': 'Exact copy', 'writtenAt': new_at},
+            {'pairId': 'diverged-contract:00000000000000dd', 'status': 'Dismissed', 'condition': 'Diverged', 'writtenAt': old_at},
+        ]
+        dh.write(ssot_path, json.dumps({'findings': small}))
+        snap = auditpart(acts, [], 'ssot')
+        self.assertTrue(snap['findingsRev'])
+
+        def get(**params):
+            q = {'repo': 'sample', 'audit': 'ssot', 'status': 'open', 'page': 1}
+            q.update(params)
+            return dh.get('/api/audit-findings?' + urlencode(q), jar)
+
+        route = ('here', None, dh.ROOT, {'sample': dh.M})
+        with mock.patch.object(control, 'conveyor_host', return_value=route):
+            p1 = get().json()
+            self.assertEqual(p1['revision'], snap['findingsRev'])
+            self.assertEqual([r['pairId'] for r in p1['rows']], [p1_id, *p3_ids])
+            self.assertEqual([r['pairId'] for r in snap['open']], [p1_id, *p3_ids])
+            filt = get(condition='Exact copy').json()
+            self.assertEqual([r['pairId'] for r in filt['rows']], p3_ids)
+            self.assertEqual([r['pairId'] for r in get(status='filed').json()['rows']],
+                             ['duplicate-helper:00000000000000aa', 'diverged-contract:00000000000000bb'])
+            self.assertEqual([r['pairId'] for r in get(status='dismissed').json()['rows']],
+                             ['duplicate-helper:00000000000000cc', 'diverged-contract:00000000000000dd'])
+
+            # >50 open rows: oldest P1 appears on page 1, and paging covers every ID once.
+            big = [
+                {'pairId': f'duplicate-helper:{i:016x}', 'status': 'Open', 'condition': 'Exact copy', 'writtenAt': new_at}
+                for i in range(52)
+            ] + [
+                {'pairId': 'wrapper-bypass:0000000000000002', 'status': 'Open', 'condition': 'Bypass', 'writtenAt': old_at},
+                {'pairId': 'wrapper-bypass:0000000000000001', 'status': 'Open', 'condition': 'Bypass', 'writtenAt': new_at},
+                {'pairId': p1_id, 'status': 'Open', 'condition': 'Diverged', 'writtenAt': old_at,
+                 'canonical': {'quote': 'a' * 1300}},
+            ]
+            dh.write(ssot_path, json.dumps({'findings': big}))
+            big_snap = auditpart(acts, [], 'ssot')
+            page1 = get(page=1).json()
+            page2 = get(page=2).json()
+            self.assertEqual(page1['revision'], big_snap['findingsRev'])
+            self.assertEqual(page2['revision'], big_snap['findingsRev'])
+            self.assertEqual([r['pairId'] for r in page1['rows'][:3]],
+                             [p1_id, 'wrapper-bypass:0000000000000001', 'wrapper-bypass:0000000000000002'])
+            seen = [r['pairId'] for r in page1['rows'] + page2['rows']]
+            self.assertEqual(len(seen), 55)
+            self.assertEqual(len(set(seen)), 55)
+            self.assertEqual(set(seen), {r['pairId'] for r in big})
+
+            # Perf: fresh hot promotes older Large input to P1; after expiry, paging rejects stale revision (409).
+            hot_id = 'late-limit:0000000000000002'
+            repeated_ids = [f'quadratic-lookup:{i:016x}' for i in range(1, 51)]
+            perf_base = [
+                {'pairId': pid, 'status': 'Open', 'condition': 'Repeated work', 'writtenAt': new_at}
+                for pid in repeated_ids
+            ]
+            fresh_hot = {'pairId': hot_id, 'status': 'Open', 'condition': 'Large input', 'writtenAt': old_at,
+                         'measured': {'state': 'hot', 'text': '500 ms CPU', 'freshUntil': '2099-01-01T00:00:00Z'}}
+            dh.write(perf_path, json.dumps({'findings': [*perf_base, fresh_hot]}))
+            perf_p1 = get(audit='perf', page=1).json()
+            self.assertEqual(perf_p1['rows'][0]['pairId'], hot_id)
+            self.assertEqual(len(perf_p1['rows']), 50)
+            self.assertEqual(get(audit='perf', page=1, revision='bad').status, 400)
+            # Simulate the profile expiring between page 1 and page 2 without sleeping.
+            expired_hot = {**fresh_hot, 'measured': {**fresh_hot['measured'], 'freshUntil': '2020-01-01T00:00:00Z'}}
+            dh.write(perf_path, json.dumps({'findings': [*perf_base, expired_hot]}))
+            stale = get(audit='perf', page=2, revision=perf_p1['revision'])
+            self.assertEqual(stale.status, 409)
+            self.assertIn('Audit results changed', stale.text)
+            reloaded_p1 = get(audit='perf', page=1).json()
+            reloaded_p2 = get(audit='perf', page=2, revision=reloaded_p1['revision']).json()
+            self.assertEqual([r['pairId'] for r in reloaded_p1['rows']], repeated_ids)
+            self.assertEqual([r['pairId'] for r in reloaded_p2['rows']], [hot_id])
+
 
 if __name__ == '__main__':
     unittest.main()

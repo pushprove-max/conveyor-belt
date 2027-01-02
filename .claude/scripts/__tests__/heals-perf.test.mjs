@@ -28,8 +28,9 @@ const plain = finding(3, 'db-n-plus-one', 'Disk I/O', 'Repeated work');
 const slow = finding(4, 'process-fanout', 'Responsiveness', 'Repeated work', fresh('measured', '9 ms CPU in this function · 1% of profile'));
 const all4 = [hot, old, plain, slow];
 const done = (profile) => ({ id, state: 'done', commit: sha, ...(profile ? { profile } : {}) });
+const PERF_PRIOS = { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 };
 const counted = (open) => ({
-  open, dismissed: [], filed: [],
+  open, dismissed: [], filed: [], priorities: PERF_PRIOS,
   resourceCounts: Object.fromEntries(['CPU', 'RAM', 'Disk I/O', 'Responsiveness'].map((r) => [r, open.filter((f) => f.resource === r).length])),
   signalCounts: { hot: open.filter((f) => f.measured?.state === 'hot').length, stale: open.filter((f) => f.profileState === 'stale').length,
     disputed: open.filter((f) => f.corroboration?.verdict === 'disputed').length },

@@ -19,6 +19,7 @@ vm.runInContext(load('heals-audit-batch.js'), cx);
 vm.runInContext(load('heals-codeaudit.js'), cx);
 vm.runInContext(load('heals-ssot.js'), cx);
 vm.runInContext(load('heals-fallbacks.js'), cx);
+vm.runInContext(load('heals-guards.js'), cx);
 const ssot = parts['heals-ssot']();
 const tabs = parts['heals-audit-tabs']({ inst: { deps: {}, ui: {}, cfg: {} }, filedStates: ssot.filedStates });
 const plain = (v) => JSON.parse(JSON.stringify(v));
@@ -28,7 +29,8 @@ const RUN = '0123456789ab';
 test('fallback filters use their own severity order, tones and filing priorities', () => {
   const audit = parts['heals-fallbacks']();
   const rows = ['Silent degrade', 'Masks missing', 'Hides failure'].map((condition, i) => ({ condition, pairId: String(i) }));
-  assert.deepEqual(plain(audit.sortOpen(rows).map(({ condition }) =>
+  const prios = { 'Hides failure': 1, 'Masks missing': 2, 'Silent degrade': 3 };
+  assert.deepEqual(plain(audit.sortOpen(rows, prios).map(({ condition }) =>
     [condition, audit.condTone(condition), audit.defaultPrio(condition)])), [
     ['Hides failure', 'bad', 'P1'],
     ['Masks missing', 'warn', 'P2'],
@@ -84,9 +86,10 @@ test('normalizeSsot, sortOpen, and filterOpen handle malformed payloads and orde
     filed: [{ pairId: P2, status: 'Verified' }],
   });
   assert.equal(norm.present, true);
-  assert.deepEqual(plain(ssot.sortOpen(norm.open).map((x) => x.pairId)), [P1, P2, P3]);
-  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'Bypass').map((x) => x.pairId)), [P2]);
-  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'P1')), [], 'priority must not match a condition');
+  const ssotPrios = { Diverged: 1, Bypass: 2, 'Exact copy': 3 };
+  assert.deepEqual(plain(ssot.sortOpen(norm.open, ssotPrios).map((x) => x.pairId)), [P1, P2, P3]);
+  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'Bypass', '', false, ssotPrios).map((x) => x.pairId)), [P2]);
+  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'P1', '', false, ssotPrios)), [], 'priority must not match a condition');
   assert.equal(norm.dismissed.length, 0);
   assert.equal(norm.filed.length, 1);
 });
@@ -670,4 +673,85 @@ test('costDisplay and costKey distinguish all cost states without altering progr
     { id: RUN, cost: { usd: 0.12, freshness: 'live', model: 'm1' } },
   ), true);
   assert.equal(cov.costStale(newer, { id: 'eeeeeeeeeeee', cost: { seq: 1, usd: 0.01 } }), false);
+});
+
+// Bug it catches (#4971): sortOpen ignored priority ties/recency, used localeCompare instead of code-unit order, or
+// disagreed with CA_PRIORITY (e.g. guards Contradicts guard vs Breaks feature) while defaultPrio stayed unchanged.
+test('sortOpen and filterOpen align on priorities, recency ties, unknown fallback and preserve defaultPrio', () => {
+  const oldAt = '2026-12-01T00:00:00Z';
+  const midAt = '2026-12-05T00:00:00Z';
+  const newAt = '2026-12-09T00:00:00Z';
+  const ssotPrios = { Diverged: 1, Bypass: 2, 'Exact copy': 3 };
+  const norm = ssot.normalizeSsot({
+    priorities: ssotPrios,
+    open: [
+      { pairId: 'duplicate-helper:0000000000000002', condition: 'Exact copy', writtenAt: newAt },
+      { pairId: 'duplicate-helper:0000000000000001', condition: 'Exact copy', writtenAt: newAt },
+      { pairId: 'duplicate-helper:0000000000000003', condition: 'Exact copy', writtenAt: midAt },
+      { pairId: 'duplicate-helper:0000000000000004', condition: 'Exact copy', writtenAt: oldAt },
+      { pairId: 'diverged-contract:0000000000000001', condition: 'Diverged', writtenAt: oldAt },
+      { pairId: 'duplicate-helper:0000000000000009', condition: 'Unknown', writtenAt: newAt },
+    ],
+  });
+  assert.deepEqual(plain(norm.priorities), ssotPrios);
+  assert.deepEqual(plain(ssot.sortOpen(norm.open, norm.priorities).map(x => x.pairId)), [
+    'diverged-contract:0000000000000001',
+    'duplicate-helper:0000000000000001',
+    'duplicate-helper:0000000000000002',
+    'duplicate-helper:0000000000000003',
+    'duplicate-helper:0000000000000004',
+    'duplicate-helper:0000000000000009',
+  ]);
+  assert.deepEqual(plain(ssot.filterOpen(norm.open, 'Exact copy', '', false, norm.priorities).map(x => x.pairId)), [
+    'duplicate-helper:0000000000000001',
+    'duplicate-helper:0000000000000002',
+    'duplicate-helper:0000000000000003',
+    'duplicate-helper:0000000000000004',
+  ]);
+  // Code-unit tie-break matches Python ('_' < 'a' in ASCII, unlike localeCompare).
+  assert.deepEqual(plain(ssot.sortOpen([
+    { pairId: 'a', condition: 'Exact copy', writtenAt: newAt },
+    { pairId: '_', condition: 'Exact copy', writtenAt: newAt },
+  ], ssotPrios).map(x => x.pairId)), ['_', 'a']);
+
+  // Guards uses CA_PRIORITY for ordering without changing its filing defaultPrio.
+  const guards = parts['heals-guards']();
+  const guardPrios = { 'Breaks feature': 1, 'Contradicts guard': 2, 'False positive': 3 };
+  const guardRows = [
+    { pairId: 'guard-contradiction:0000000000000001', condition: 'Contradicts guard', writtenAt: newAt },
+    { pairId: 'guard-blocks-feature:0000000000000002', condition: 'Breaks feature', writtenAt: oldAt },
+    { pairId: 'guard-false-positive:0000000000000003', condition: 'False positive', writtenAt: newAt },
+  ];
+  assert.deepEqual(plain(guards.sortOpen(guardRows, guardPrios).map(x => x.pairId)), [
+    'guard-blocks-feature:0000000000000002',
+    'guard-contradiction:0000000000000001',
+    'guard-false-positive:0000000000000003',
+  ]);
+  // Without priorities, sortOpen does not silently fall back to cfg.conditions[].priority.
+  assert.deepEqual(plain(guards.sortOpen(guardRows).map(x => x.pairId)), [
+    'guard-contradiction:0000000000000001',
+    'guard-false-positive:0000000000000003',
+    'guard-blocks-feature:0000000000000002',
+  ]);
+  assert.equal(guards.defaultPrio('Contradicts guard'), 'P1');
+  assert.equal(guards.defaultPrio('False positive'), 'P2');
+
+  // Batch filing order stays on condition order rather than display recency tie-breaks.
+  const otherRun = 'abcdef012345';
+  const perf = parts['heals-codeaudit']({
+    cfg: {
+      name: 'Performance', prefix: 'perf',
+      conditions: [
+        { label: 'Measured hot', priority: 'P1' },
+        { label: 'Repeated work', priority: 'P2' },
+        { label: 'Startup work', priority: 'P2' },
+        { label: 'Large input', priority: 'P3' },
+      ],
+    },
+  });
+  const perfBatch = perf.groupBatchByScan([
+    { pairId: 'eager-startup:0000000000000001', condition: 'Startup work', writtenAt: newAt, scanId: otherRun, cardN: 1, card: { title: 'S', body: 'B' } },
+    { pairId: 'quadratic-lookup:0000000000000002', condition: 'Repeated work', writtenAt: oldAt, scanId: RUN, cardN: 2, card: { title: 'R', body: 'B' } },
+  ], null, null);
+  assert.deepEqual(plain(perfBatch.groups.map(g => g.scanId)), [RUN, otherRun]);
 });

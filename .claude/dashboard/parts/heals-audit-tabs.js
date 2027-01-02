@@ -10,11 +10,26 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   const { ui, cfg } = inst;
   const pages = new Map();
   const size = 50;
+  const ALL_KEY = '\0all';
+  const CHANGED_MSG = 'Audit results changed. Reload the findings and try again.';
+  const rowId = r => r?.pairId ?? (r?.x?.repo !== undefined ? r.x.repo + '\0' + r.f?.pairId : undefined);
+  const samePrefix = (prev, next, count, cmp) => {
+    if (!prev || next.length < count) return false;
+    for (let i = 0; i < count; i++) {
+      if (rowId(prev[i]) !== rowId(next[i])) return false;
+      if (cmp && cmp(prev[i], next[i]) !== 0) return false;
+    }
+    return true;
+  };
+  const sameOrder = (prev, next, cmp) => prev && prev.length === next.length && samePrefix(prev, next, prev.length, cmp);
   let scope, detail, focusRepo, serial = 0;
 
   function refresh(repo) {
     const state = pages.get(repo);
-    if (state?.revision) pages.set(repo, { number: state.number });
+    if (state?.revision) {
+      const expectedRevision = ui.tab === 'open' && state.number > 1 ? (state.result?.revision || state.expectedRevision) : undefined;
+      pages.set(repo, { number: state.number, expectedRevision, forRevision: expectedRevision ? state.revision : undefined });
+    }
   }
 
   function suspend() {
@@ -30,8 +45,10 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   function focusPage(sec) {
     if (focusRepo === undefined) return;
     const state = pages.get(focusRepo);
-    if (state?.revision && !state.result && !state.error) return;
-    const root = [...sec.querySelectorAll('.sh-ssot-group')].find(g => g.dataset.repo === focusRepo) || sec;
+    if (state && (state.loading || (state.revision && !state.result && !state.error))) return;
+    const root = focusRepo === ALL_KEY
+      ? sec
+      : [...sec.querySelectorAll('.sh-ssot-group')].find(g => g.dataset.repo === focusRepo) || sec;
     focusRepo = undefined;
     const row = root.querySelector('[data-pair]') || root.querySelector('.sh-audit-pages button:enabled');
     if (!row) return;
@@ -78,16 +95,32 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     return b;
   }
 
-  function move(repo, number) {
+  function move(repo, number, fresh = false) {
     const state = pages.get(repo);
     if (number !== state.number && !ui.across) ui.checked.clear();
     detail = null;
     focusRepo = repo;
-    if (state.matches) {
+    if (state.all) {
+      if (!fresh && state.mergedFor >= number) {
+        state.number = number;
+        state.serial = ++serial;
+      } else if (!fresh && state.streams && number !== state.number) {
+        state.number = number;
+        state.serial = ++serial;
+        state.loading = true;
+        state.error = '';
+      } else {
+        pages.set(repo, { all: true, number, serial: ++serial });
+      }
+      redrawNow(inst);
+      return;
+    }
+    if (!fresh && state.matches) {
       state.number = number;
       state.serial = ++serial;
     } else {
-      pages.set(repo, { number });
+      const expectedRevision = !fresh && ui.tab === 'open' && number !== state.number ? state.result?.revision : undefined;
+      pages.set(repo, { number, expectedRevision, forRevision: expectedRevision ? state.revision : undefined });
       if (ui.cur?.repo === repo) ui.cur.pending = true;
     }
     redrawNow(inst);
@@ -99,7 +132,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     const rows = [];
     for (let n = 1; n <= Math.ceil(first.total / size); n++) {
       if (pages.get(repo) !== state) return;
-      const part = n === first.page ? first : await read({ ...query, page: n });
+      const part = n === first.page ? first : await read({ ...query, page: n, revision: first.revision });
       if (!first.revision || part.revision !== first.revision || part.total !== first.total ||
           part.page !== n || !Array.isArray(part.rows) || part.rows.length !== Math.min(size, first.total - rows.length)) {
         throw new Error('Audit results changed. Reload the findings and try again.');
@@ -138,39 +171,253 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     }
   }
 
-  function page(rows, repo = '', revision = '') {
+  function applyResultMeta(data, r) {
+    data.totals = r.totals;
+    data.conditions = r.conditions;
+    data.counts = { ...r.resourceCounts, ...r.signalCounts };
+    if (r.filedCounts) data.filedCounts = r.filedCounts;
+  }
+
+  function statusBar(repo, state) {
+    const bar = h('div', 'sh-chips sh-audit-pages');
+    bar.setAttribute('role', 'status');
+    bar.dataset.key = 'page:' + state.serial;
+    if (state.error) {
+      const reload = Boolean(state.expectedRevision || state.changed);
+      bar.append(inst.deps.said(h('span', 'sh-hint'), 'Cannot load findings. ' + state.error, { repo }),
+        button(reload ? 'Reload page 1' : 'Retry', () => move(repo, reload ? 1 : state.number, true)));
+    } else bar.append('Loading findings…');
+    return bar;
+  }
+
+  function mergeLoaded(state, compare, need) {
+    const idx = state.streams.map(() => 0);
+    const merged = [];
+    while (merged.length < need) {
+      let missing = null, best = -1;
+      for (let i = 0; i < state.streams.length; i++) {
+        const st = state.streams[i];
+        if (idx[i] >= st.rows.length) {
+          if (st.total === null || st.rows.length < st.total) { missing = st; break; }
+          continue;
+        }
+        if (best < 0 || compare(st.rows[idx[i]], state.streams[best].rows[idx[best]]) < 0) best = i;
+      }
+      if (missing) return { missing };
+      if (best < 0) break;
+      merged.push(state.streams[best].rows[idx[best]++]);
+    }
+    return { merged };
+  }
+
+  function validPage(result, expectedPage, expectedRev, expectedTotal, loadedLen) {
+    if (!result || !Array.isArray(result.rows) || !Number.isInteger(result.total) ||
+        !result.totals || !Number.isInteger(result.page)) return false;
+    if (expectedRev !== null && (!expectedRev || result.revision !== expectedRev ||
+        result.total !== expectedTotal || result.page !== expectedPage ||
+        result.rows.length !== Math.min(size, expectedTotal - loadedLen))) return false;
+    return true;
+  }
+
+  function ensureAllPage(state, compare) {
+    const runSerial = state.serial;
+    state.inFlight = runSerial;
+    const stale = () => pages.get(ALL_KEY) !== state || state.inFlight !== runSerial;
+    (async () => {
+      const firsts = state.streams.filter(st => st.rev && st.pagesLoaded === 0);
+      if (firsts.length) {
+        const settled = await Promise.allSettled(firsts.map(st => read({ ...params(st.repo), page: 1 })));
+        if (stale()) return;
+        let firstErr = null;
+        firsts.forEach((st, i) => {
+          const item = settled[i];
+          if (item.status === 'rejected') { firstErr ||= item.reason; return; }
+          const r = item.value;
+          if (!validPage(r, 1, null, null, 0)) { firstErr ||= new Error('Invalid findings page.'); return; }
+          st.firstResult = r;
+          st.total = r.total;
+          st.serverRev = r.revision;
+          st.pagesLoaded = 1;
+          st.rows = r.rows.map(f => ({ x: st.x, data: st.data, f }));
+        });
+        if (firstErr) throw firstErr;
+      }
+      const need = state.number * size;
+      while (true) {
+        const step = mergeLoaded(state, compare, need);
+        if (!step.missing) {
+          state.merged = step.merged;
+          state.total = state.streams.reduce((sum, st) => sum + st.total, 0);
+          state.number = Math.min(state.number, Math.max(1, Math.ceil(state.total / size)));
+          state.mergedFor = state.number;
+          break;
+        }
+        const st = step.missing;
+        const nextPage = st.pagesLoaded + 1;
+        const part = await read({ ...params(st.repo), page: nextPage, revision: st.serverRev });
+        if (stale()) return;
+        if (!validPage(part, nextPage, st.serverRev, st.total, st.rows.length)) {
+          const err = new Error(CHANGED_MSG);
+          err.changed = true;
+          throw err;
+        }
+        st.rows.push(...part.rows.map(f => ({ x: st.x, data: st.data, f })));
+        st.pagesLoaded = nextPage;
+      }
+    })().catch(err => {
+      if (stale()) return;
+      state.error = err.message;
+      state.changed = Boolean(state.number > 1 || err.changed);
+    }).finally(() => {
+      if (stale()) return;
+      state.inFlight = 0;
+      state.loading = false;
+      redrawNow(inst);
+    });
+  }
+
+  function allOpen(projects, compare) {
+    const revKey = JSON.stringify(projects.map(p => [p.x.repo, p.data.findingsRev || '']));
+    const byRepo = new Map(projects.map(p => [p.x.repo, p]));
+    const localOf = p => inst.filter(p.data.open, ui.cond, ui.query, ui.showDisputed, p.data.priorities)
+      .map(f => ({ x: p.x, data: p.data, f }));
+    let state = pages.get(ALL_KEY);
+    if (!state || !state.all || !state.streams) {
+      if (ui.tab === 'open' && state && !state.all && state.number > 1 && (state.matches || state.changed)) {
+        state = { all: true, number: state.number, serial: ++serial, error: CHANGED_MSG, changed: true, streams: [] };
+        pages.set(ALL_KEY, state);
+        return { shown: [], more: [statusBar(ALL_KEY, state)], pending: true };
+      }
+      const number = state?.all ? state.number || 1 : 1;
+      const streams = projects.map(p => {
+        const rev = p.data.findingsRev || '';
+        const local = rev ? null : localOf(p);
+        return { repo: p.x.repo, x: p.x, data: p.data, rev, rows: local || [],
+          total: local ? local.length : null, pagesLoaded: rev ? 0 : 1, serverRev: null, firstResult: null };
+      });
+      state = { all: true, number, revKey, serial: state?.serial || ++serial, streams, merged: [], mergedFor: 0, total: null, loading: true };
+      pages.set(ALL_KEY, state);
+    } else if (state.error) {
+      for (const st of state.streams) {
+        const p = byRepo.get(st.repo);
+        if (p && st.firstResult) applyResultMeta(p.data, st.firstResult);
+      }
+      return { shown: [], more: [statusBar(ALL_KEY, state)], pending: true };
+    } else {
+      let localChanged = false;
+      const revChanged = state.revKey !== revKey;
+      for (const st of state.streams) {
+        const p = byRepo.get(st.repo);
+        if (!p) continue;
+        st.x = p.x; st.data = p.data;
+        if (!st.rev && !revChanged) {
+          const next = localOf(p);
+          if (!sameOrder(st.rows, next, compare)) {
+            if (state.number > 1) {
+              state.error = CHANGED_MSG; state.changed = true; state.loading = false;
+              break;
+            }
+            st.rows = next; st.total = next.length; localChanged = true;
+          }
+        }
+      }
+      if (!state.error && revChanged) {
+        if (state.number > 1) {
+          state.error = CHANGED_MSG; state.changed = true; state.loading = false;
+        } else {
+          state = { all: true, number: 1, revKey, serial: ++serial, streams: projects.map(p => {
+            const rev = p.data.findingsRev || '';
+            const local = rev ? null : localOf(p);
+            return { repo: p.x.repo, x: p.x, data: p.data, rev, rows: local || [],
+              total: local ? local.length : null, pagesLoaded: rev ? 0 : 1, serverRev: null, firstResult: null };
+          }), merged: [], mergedFor: 0, total: null, loading: true };
+          pages.set(ALL_KEY, state);
+        }
+      } else if (!state.error && localChanged) {
+        state.merged = []; state.mergedFor = 0; state.total = null;
+        if (state.streams.every(st => st.pagesLoaded > 0)) {
+          const step = mergeLoaded(state, compare, state.number * size);
+          if (!step.missing) {
+            state.merged = step.merged;
+            state.total = state.streams.reduce((sum, st) => sum + st.total, 0);
+            state.mergedFor = state.number;
+            state.loading = false;
+          } else state.loading = true;
+        } else state.loading = true;
+      }
+    }
+    for (const st of state.streams) {
+      const p = byRepo.get(st.repo);
+      if (p && st.firstResult) applyResultMeta(p.data, st.firstResult);
+    }
+    if (state.error) return { shown: [], more: [statusBar(ALL_KEY, state)], pending: true };
+    if (state.mergedFor < state.number) {
+      state.loading = true;
+      if (state.inFlight !== state.serial) ensureAllPage(state, compare);
+      return { shown: [], more: [statusBar(ALL_KEY, state)], pending: true };
+    }
+    const start = (state.number - 1) * size;
+    const shown = state.merged.slice(start, start + size).map(r => {
+      const p = byRepo.get(r.x.repo);
+      return p ? { x: p.x, data: p.data, f: r.f } : r;
+    });
+    const more = state.total <= size ? [] : [(() => {
+      const range = inst.verify.resultBar(start, shown.length, state.total, delta => move(ALL_KEY, state.number + delta), ui.busy);
+      range.dataset.key = 'range:' + state.serial;
+      return range;
+    })()];
+    return { shown, more, total: state.total, pending: false };
+  }
+
+  function page(rows, repo = ALL_KEY, revision = '') {
     let state = pages.get(repo);
     if (!state || state.revision !== revision) {
       const number = state?.number || 1;
-      state = { number, revision, serial: ++serial };
-      pages.set(repo, state);
-      if (revision || ui.cur?.data.totals) detail = null;
-      if (revision) {
-        read({ ...params(repo), page: number }).then(async result => {
-          if (!Array.isArray(result.rows) || !Number.isInteger(result.total) || !result.totals ||
-              !Number.isInteger(result.page)) throw new Error('Invalid findings page.');
-          if (ui.across && ui.checked.size) await matching(repo, state, result);
-          state.result = result;
-          state.number = result.page;
-        }).catch(err => { state.error = err.message; }).finally(() => {
-          if (pages.get(repo) === state) redrawNow(inst);
-        });
+      const modeChanged = ui.tab === 'open' && number > 1 && (
+        (!state?.revision && revision && state?.matches) ||
+        (state?.revision && !revision && (state.result || state.expectedRevision || state.changed)) ||
+        (state?.all && (state.mergedFor > 0 || state.streams || state.changed))
+      );
+      if (modeChanged) {
+        state = { number, revision, serial: ++serial, error: CHANGED_MSG, changed: true };
+        pages.set(repo, state);
+      } else {
+        const carriedRevision = ui.tab === 'open' && number > 1 ? (state?.result?.revision || state?.expectedRevision) : undefined;
+        const expectedRevision = state?.forRevision === revision ? state.expectedRevision : carriedRevision;
+        state = { number, revision, expectedRevision, serial: ++serial };
+        pages.set(repo, state);
+        if (revision || ui.cur?.data.totals) detail = null;
+        if (revision) {
+          const q = { ...params(repo), page: number };
+          if (expectedRevision) q.revision = expectedRevision;
+          read(q).then(async result => {
+            if (!validPage(result, number, null, null, 0)) throw new Error('Invalid findings page.');
+            if (expectedRevision && result.revision !== expectedRevision) throw new Error(CHANGED_MSG);
+            if (ui.across && ui.checked.size) await matching(repo, state, result);
+            state.result = result;
+            state.number = result.page;
+          }).catch(err => { state.error = err.message; }).finally(() => {
+            if (pages.get(repo) === state) redrawNow(inst);
+          });
+        }
       }
     }
     const result = state.result;
-    if (state.loading || (revision && !result)) {
-      const bar = h('div', 'sh-chips sh-audit-pages');
-      bar.setAttribute('role', 'status');
-      bar.dataset.key = 'page:' + state.serial;
-      if (state.error) bar.append(inst.deps.said(h('span', 'sh-hint'), 'Cannot load findings. ' + state.error, { repo }));
-      else bar.append('Loading findings…');
-      if (state.error) bar.append(button('Retry', () => move(repo, state.number)));
-      return { shown: [], more: [bar], pending: true };
+    if (state.loading || state.error || (revision && !result)) {
+      return { shown: [], more: [statusBar(repo, state)], pending: true };
     }
     const total = result ? result.total : rows.length;
+    if (!revision) {
+      const prevStart = (state.number - 1) * size;
+      if (ui.tab === 'open' && state.number > 1 && state.matches && !samePrefix(state.matches, rows, prevStart)) {
+        state.error = CHANGED_MSG;
+        state.changed = true;
+        return { shown: [], more: [statusBar(repo, state)], pending: true };
+      }
+      state.matches = rows;
+    }
     state.number = Math.min(state.number, Math.max(1, Math.ceil(total / size)));
     const start = (state.number - 1) * size;
-    if (!revision) state.matches = rows;
     const shown = state.matches ? state.matches.slice(start, start + size) : result.rows;
     const view = { shown, result, total, matches: state.matches };
     if (!revision && total <= size) return { ...view, more: [] };
@@ -182,15 +429,9 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   function results(x, data) {
     const rev = data.findingsRev;
     const rows = rev ? [] : ui.tab === 'open'
-      ? inst.filter(data.open, ui.cond, ui.query, ui.showDisputed) : data[ui.tab];
+      ? inst.filter(data.open, ui.cond, ui.query, ui.showDisputed, data.priorities) : data[ui.tab];
     const view = page(rows, x.repo, rev);
-    if (view.result) {
-      const r = view.result;
-      data.totals = r.totals;
-      data.conditions = r.conditions;
-      data.counts = { ...r.resourceCounts, ...r.signalCounts };
-      if (r.filedCounts) data.filedCounts = r.filedCounts;
-    }
+    if (view.result) applyResultMeta(data, view.result);
     return view;
   }
 
@@ -409,5 +650,11 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     bar.append(search, reset);
     return bar;
   }
-  return { controls, filters, page, results, begin, suspend, evidence, refresh, focusPage, selectMatching, filedCountsOf, filedSummary };
+  function missingPrios(items) {
+    if (!items.some((d) => d.open.length && !d.priorities)) return [];
+    const p = h('p', 'sh-hint', 'Priority rules are missing from this snapshot; open findings are sorted by recency instead.');
+    p.dataset.key = 'prio-missing';
+    return [p];
+  }
+  return { ALL_KEY, controls, filters, page, allOpen, results, begin, suspend, evidence, refresh, focusPage, selectMatching, filedCountsOf, filedSummary, missingPrios };
 });

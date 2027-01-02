@@ -6926,7 +6926,13 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   the queue, or the sum of open findings and open Commit Patterns proposals across all scanners. Switch scanners with the pills (`audit=<key>`).
   Each scanner keeps its own unsaved form choices, card edits, filters, expanded cards and selections when you switch pills.
   Each scanner keeps the scan bar, count tiles and tabs even with no findings. Use the tiles or tabs to see open,
-  filed or dismissed findings. Filter open findings by condition or search their text. **Show 50 more** adds 50 rows.
+  filed or dismissed findings. **Open** lists findings by highest priority first across all pages using each audit's
+  priority rules, including **Measured hot** while a performance profile is current. Newer findings and then pair IDs
+  break ties. If a saved snapshot lacks priority rules, the Board notes it and orders open findings by recency.
+  **Filed & Landed** and **Dismissed** keep their existing order: store order when unpaged within the snapshot limit,
+  or newest first when paged or over that limit. If results change between pages (for example, a performance profile
+  expires), reload page 1 before moving further. Filter open findings by condition or search their text.
+  **Show 50 more** adds 50 rows.
   With all projects in **Show**, you can read findings across projects. Pick one project to run an audit or change a finding.
 - **Security** (`audit=security`, or legacy `view=security`) checks a pinned commit for injection, access-control, path, URL, decoding, verification, CI privilege and exposed-secret issues.
   Choose one project and enter an optional area path. Select **Run Security audit** twice to start a scan.

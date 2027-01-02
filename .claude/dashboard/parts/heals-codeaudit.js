@@ -62,6 +62,7 @@
     data.listed = data.open;
     data.counts = { ...raw.resourceCounts, ...raw.signalCounts };
     if (isObj(raw.filedCounts)) data.filedCounts = raw.filedCounts;
+    if (isObj(raw.priorities)) data.priorities = raw.priorities;
     return data;
   }
 
@@ -88,18 +89,27 @@
   const condTone = (inst, cond) => inst.conditions.get(cond)?.tone || 'quiet';
   const filedTone = (st) => FILED_TONE[st] || 'quiet';
 
-  function sortOpen(inst, items) {
-    return arr(items).filter((x) => isObj(x) && typeof x.pairId === 'string').slice().sort((a, b) => {
-      const ca = inst.conditions.get(rankOf(inst, a))?.order ?? Infinity;
-      const cb = inst.conditions.get(rankOf(inst, b))?.order ?? Infinity;
-      return ca - cb || str(a.pairId).localeCompare(str(b.pairId));
-    });
-  }
+  const recentAt = (f) => Object.entries(f).reduce((m, [k, v]) => (k.endsWith('At') && typeof v === 'string' && v > m ? v : m), '');
+  const cmpStr = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const rankScore = (inst, f, prios) => {
+    const c = rankOf(inst, f);
+    return isObj(prios) && Number.isInteger(prios[c]) && prios[c] >= 0 ? prios[c] : Infinity;
+  };
+  const cmpOpen = (inst, a, pa, b, pb) => {
+    const ka = rankScore(inst, a, pa), kb = rankScore(inst, b, pb);
+    return (ka === kb ? 0 : ka < kb ? -1 : 1) || cmpStr(recentAt(b), recentAt(a)) || cmpStr(str(a.pairId), str(b.pairId));
+  };
+  const sortOpen = (inst, items, prios) =>
+    arr(items).filter((x) => isObj(x) && typeof x.pairId === 'string').slice().sort((a, b) => cmpOpen(inst, a, prios, b, prios));
+  const condOrder = (inst, f) => inst.condOrder.get(rankOf(inst, f)) ?? Infinity;
+  const sortForFiling = (inst, items) =>
+    arr(items).filter((x) => isObj(x) && typeof x.pairId === 'string').slice().sort((a, b) =>
+      condOrder(inst, a) - condOrder(inst, b) || str(a.pairId).localeCompare(str(b.pairId)));
 
-  function filterOpen(inst, items, cond = 'all', query = '', showDisputed = false) {
+  function filterOpen(inst, items, cond = 'all', query = '', showDisputed = false, prios) {
     const q = query.trim().toLowerCase();
     const { signals } = inst.cfg, field = inst.cfg.resources ? 'resource' : 'condition';
-    return sortOpen(inst, items).filter((f) => (signals ? signals.every((s) => !inst.ui.signals.has(s.key) || s.match(f, inst)) : showDisputed || !inst.isDisputed?.(f)) &&
+    return sortOpen(inst, items, prios).filter((f) => (signals ? signals.every((s) => !inst.ui.signals.has(s.key) || s.match(f, inst)) : showDisputed || !inst.isDisputed?.(f)) &&
       (!cond || cond === 'all' || f[field] === cond) &&
       (!q || [f, ...Object.values(f).filter(isObj)].some(obj =>
         Object.values(obj).some(v => str(v).toLowerCase().includes(q)))));
@@ -184,7 +194,7 @@
 
   function groupBatchByScan(inst, items, run, getDraft) {
     const by = new Map(), unfileable = [];
-    for (const item of sortOpen(inst, items)) {
+    for (const item of sortForFiling(inst, items)) {
       const info = cardFileInfo(item, run);
       if (!info.canFile) { unfileable.push(item); continue; }
       const d = typeof getDraft === 'function' ? getDraft(item, info) : null;
@@ -562,7 +572,7 @@
     const bar = h('div', 'sh-bar sh-ssot-bar vfy-dock');
     bar.dataset.key = 'batch-bar';
     bar.setAttribute('role', 'region'); bar.setAttribute('aria-label', `Selected ${inst.cfg.name} findings`);
-    const { groups, unfileable } = groupBatchByScan(inst, sel, data.run);
+    const { groups, unfileable } = groupBatchByScan(inst, sel, data.run, null);
     const held = groups.reduce((n, g) => n + (g.mode === 'held' ? g.entries.length : 0), 0);
     const count = sel.length - unfileable.length;
     const label = count > held ? `File and queue ${count - held}` : count ? 'File held' : 'Nothing to file';
@@ -631,95 +641,6 @@
     return `${loc.path}${span}`;
   }
 
-  function editorOf(inst) {
-    if (!inst.editor) {
-      inst.editor = window.DASH_APP.use('heals-audit-editor', {
-        inst, cardFileInfo, draftOf, titleMax, bodyMax, whyMax, filePrio,
-        defaultPrio, rankOf, PRIOS, draftKey, actionsOf,
-      });
-    }
-    return inst.editor;
-  }
-
-  function cardEl(inst, x, f, run) {
-    const { S, h, said, NOT_READ } = inst.deps;
-    const id = f.pairId, severity = defaultPrio(inst, rankOf(inst, f));
-    const det = h('li', `vfy-card sev-${severity} sh-ssot-row sh-ssot-detail`);
-    det.dataset.key = JSON.stringify([x.repo, id, f.scanId, f.version]);
-    det.dataset.pair = id;
-    const top = h('div', 'sh-detail-top'), sha = f.scanSha || (run && run.commit) || '';
-    if (inst.ui.cur) {
-      const box = h('input', 'sh-check');
-      box.type = 'checkbox'; box.checked = inst.ui.checked.has(f.pairId); box.disabled = inst.ui.busy;
-      box.dataset.act = `${inst.cfg.prefix}-check`; box.dataset.focus = `${inst.cfg.prefix}-check:${f.pairId}`;
-      box.setAttribute('aria-label', `Select: ${findingTitle(f)}`);
-      box.addEventListener('change', () => { if (box.checked) inst.ui.checked.add(f.pairId); else inst.ui.checked.delete(f.pairId); redrawNow(inst); });
-      top.append(box);
-      if (box.checked) det.classList.add('selected');
-    }
-    top.append(S.ctx.chip(severity, severity === 'P1' ? 'bad' : severity === 'P2' ? 'warn' : 'quiet'));
-    if (inst.cfg.topChips) top.append(...inst.cfg.topChips(inst, f));
-    else {
-      top.append(S.ctx.chip(f.condition || NOT_READ, condTone(inst, f.condition)));
-      if (f.cwe) top.append(S.ctx.chip(f.cwe, 'quiet'));
-      if (f.direct) top.append(S.ctx.chip('Direct · 0 LLM', 'info'));
-      top.append(S.ctx.chip(f.kind || NOT_READ, 'quiet'));
-      if (f.fix) top.append(S.ctx.chip(f.lintGuard ? `${f.fix} + LINT-GUARD` : f.fix, 'info'));
-    }
-    if (f.forceHeld) top.append(S.ctx.chip('Files held', 'warn'));
-    if (f.needsRereview) top.append(S.ctx.chip('Needs re-review', 'warn'));
-    const cBadge = inst.corrBadge?.(inst, f), corr = inst.corrOf?.(f);
-    if (cBadge) top.append(cBadge);
-    if (corr?.verdict === 'confirmed' || corr?.verdict === 'disputed') det.classList.add(`sh-corr-${corr.verdict}`);
-    const title = said(h('h4', 'sh-detail-title'), findingTitle(f), x);
-    if (inst.cfg.headEnd) {
-      const lead = h('div', 'sh-detail-top sh-detail-lead');
-      lead.append(...top.childNodes, title);
-      top.append(lead, inst.cfg.headEnd(inst, f, x));
-      det.append(top);
-    } else {
-      top.append(h('code', 'sh-key', f.pairId));
-      det.append(top, title);
-    }
-    const cStrip = inst.corrStrip?.(inst, f, x);
-    if (f.rereviewReason) det.append(said(h('p', 'why-block'), f.rereviewReason, x));
-    if (cStrip && !inst.cfg.stripLast) det.append(cStrip);
-    const customCallouts = inst.cfg.calloutsEl?.(inst, f, x);
-    if (customCallouts) det.append(customCallouts);
-    else if (inst.cfg.callouts) {
-      const impactLabel = inst.cfg.impactLabel || 'Impact:';
-      if (f.trigger) det.append(said(h('p', 'why-block'), `Trigger: ${f.trigger}`, x));
-      if (f.impact) det.append(said(h('p', 'why-block'), `${impactLabel} ${f.impact}`, x));
-      if (f.hiddenEffect) det.append(said(h('p', 'why-block'), `Hidden effect: ${f.hiddenEffect}`, x));
-      if (f.effect) det.append(said(h('p', 'why-block'), `Effect: ${f.effect}`, x));
-      if (f.checked) det.append(said(h('p', 'why-block'), `Checked: ${f.checked}`, x));
-      if (f.mismatch) det.append(said(h('p', 'why-block'), `Mismatch: ${f.mismatch}`, x));
-    }
-    if (cStrip && inst.cfg.stripLast) det.append(cStrip);
-    det.append(inst.quotesEl(inst, f, x, sha), inst.nav.evidence(x, f));
-    const slot = inst.ui.cur ? actionsOf(inst).rowFbState(det, x.repo, id, x.repoUrl) : null;
-    if (slot) det.append(slot);
-    if (!inst.ui.cur) return det;
-    const toggle = h('button', 'btn btn-quiet', inst.cfg.editLabel || 'Preview card spec');
-    toggle.type = 'button';
-    toggle.dataset.act = `${inst.cfg.prefix}-open`;
-    toggle.dataset.focus = `${inst.cfg.prefix}-open:${id}`;
-    toggle.setAttribute('aria-expanded', String(inst.ui.expanded.has(id)));
-    toggle.addEventListener('click', () => {
-      if (!inst.ui.expanded.delete(id)) inst.ui.expanded.add(id);
-      redrawNow(inst);
-    });
-    const ed = editorOf(inst);
-    const editor = inst.ui.expanded.has(id) ? [ed.editorEl(x, f, run)] : [];
-    if (inst.cfg.cardActions) {
-      const row = h('div', 'sh-card-acts');
-      row.dataset.key = 'acts';
-      row.append(toggle, ed.dismissEl(x, f), ed.fileActsEl(x, f, cardFileInfo(f, run)));
-      det.append(...editor, row);
-    } else det.append(toggle, ...editor, ed.dismissEl(x, f));
-    return det;
-  }
-
   function firstAuditEl(inst, data) {
     const { S } = inst.deps, uCount = arr(data.unjudged).length;
     const text = uCount > 0
@@ -741,7 +662,7 @@
     if (pending) return work;
     const pick = pickBarEl(inst, shown, total);
     if (pick) work.append(pick);
-    if (shown.length) shown.forEach((f) => ul.append(cardEl(inst, x, f, data.run)));
+    if (shown.length) shown.forEach((f) => ul.append(inst.card.cardEl(x, f, data.run)));
     else ul.append(h('li', 'sh-none', 'No open findings match these filters.'));
     work.append(ul);
     const bar = batchBarEl(inst, x.repo);
@@ -763,8 +684,11 @@
       return { x, data: normalizeSsot(source) };
     });
     inst.nav.begin(m.lists);
+    const key = inst.ui.tab;
     const separate = projects.some(p => p.data.findingsRev);
-    if (separate) projects.forEach(p => { p.view = inst.nav.results(p.x, p.data); });
+    const cmpAll = (a, b) => cmpOpen(inst, a.f, a.data.priorities, b.f, b.data.priorities) || cmpStr(str(a.x.repo), str(b.x.repo));
+    const allOpenView = key === 'open' && separate ? inst.nav.allOpen(projects, cmpAll) : null;
+    if (separate && key !== 'open') projects.forEach(p => { p.view = inst.nav.results(p.x, p.data); });
     const { tiles, tabs, combined } = inst.nav.controls(projects.map(p => p.data));
     const row = h('div', 'vfy-scan-row');
     row.append(h('span', 'sh-hint', 'Area path (optional)'), makeAreaInput(inst, null, null), makeRunButton(inst, null, null));
@@ -772,12 +696,16 @@
       ? 'Showing all projects (read-only). Pick one project in Show to run an audit, file cards, or dismiss findings.'
       : 'No project loaded. Pick a project in Show.'), '');
     scan.dataset.key = 'top-all';
-    const out = [tiles, scan, tabs], key = inst.ui.tab;
+    const out = [tiles, scan, tabs];
     if (key === 'open') out.push(inst.nav.filters(combined));
-    const rows = separate ? [] : projects.flatMap(({ x, data }) => (key === 'open'
-      ? filterOpen(inst, data.open, inst.ui.cond, inst.ui.query, inst.ui.showDisputed) : data[key]).map(f => ({ x, f })));
-    const { shown, more } = separate ? { more: [] } : inst.nav.page(rows);
-    out.push(...more);
+    const rows = separate ? [] : key === 'open'
+      ? projects.flatMap(({ x, data }) => filterOpen(inst, data.open, inst.ui.cond, inst.ui.query, inst.ui.showDisputed, data.priorities)
+        .map(f => ({ x, data, f })))
+        .sort(cmpAll)
+      : projects.flatMap(({ x, data }) => data[key].map(f => ({ x, f })));
+    const { shown, more, pending } = allOpenView || (separate ? { shown: [], more: [], pending: false } : inst.nav.page(rows, inst.nav.ALL_KEY));
+    const openItems = key === 'open' ? shown : [];
+    if (key !== 'open') out.push(...more);
     const totalUnjudged = projects.reduce((sum, p) => sum + arr(p.data.unjudged).length, 0);
     projects.forEach(({ x, data, view }) => {
       const grp = h('section', 'sh-ssot-group'), head = h('div', 'sh-section-head');
@@ -797,14 +725,15 @@
       }));
       const trunc = truncBannerEl(inst, data.coverage);
       if (trunc) grp.append(trunc);
+      if (key === 'open' && !data.findingsRev) grp.append(...inst.nav.missingPrios([data]));
       if (view) grp.append(...view.more);
-      const items = view ? view.shown.map(f => ({ f })) : shown.filter(item => item.x === x);
-      if (view && !items.length && !view.pending) grp.append(h('p', 'sh-none', 'No matching findings.'));
+      const items = key === 'open' ? [] : view ? view.shown.map(f => ({ f })) : shown.filter(item => item.x === x);
+      if (key !== 'open' && view && !items.length && !view.pending) grp.append(h('p', 'sh-none', 'No matching findings.'));
       if (items.length && key === 'filed') grp.append(inst.rows.filedTable(x, items.map(item => item.f), true));
       else if (items.length) {
         const ul = h('ul', 'sh-rows sh-ssot-rows');
         for (const { f } of items) {
-          const li = key === 'open' ? cardEl(inst, x, f, data.run) : inst.rows.dismissedRowEl(x, f);
+          const li = inst.rows.dismissedRowEl(x, f);
           li.prepend(S.ctx.tag(x.repo));
           ul.append(li);
         }
@@ -813,10 +742,23 @@
       if (data.dismissed.length || data.filed.length) grp.append(h('p', 'sh-hint', `${auditLabel(data, 'dismissed')} dismissed · ${auditLabel(data, 'filed')} in Filed & Landed`));
       out.push(grp);
     });
-    if (!separate && !rows.length) {
-      out.push(h('p', 'sh-none', key === 'open' && totalUnjudged > 0
-        ? `Review incomplete: ${totalUnjudged} unjudged. No open ${inst.cfg.subject} findings confirmed yet.`
-        : `No ${key} findings.`));
+    if (key === 'open') {
+      out.push(...more);
+      if (openItems.length) {
+        const ul = h('ul', 'sh-rows sh-ssot-rows');
+        for (const { x, data, f } of openItems) {
+          const li = inst.card.cardEl(x, f, data.run);
+          li.prepend(S.ctx.tag(x.repo));
+          ul.append(li);
+        }
+        out.push(ul);
+      } else if (!pending) {
+        out.push(h('p', 'sh-none', totalUnjudged > 0
+          ? `Review incomplete: ${totalUnjudged} unjudged. No open ${inst.cfg.subject} findings confirmed yet.`
+          : separate ? 'No matching findings.' : 'No open findings.'));
+      }
+    } else if (!separate && !rows.length) {
+      out.push(h('p', 'sh-none', `No ${key} findings.`));
     }
     patch(sec, out);
   }
@@ -908,6 +850,7 @@
     const key = inst.ui.tab;
     const receipt = acts.batchReceiptEl?.(x);
     if (receipt) out.push(receipt);
+    if (key === 'open' && !view.pending && !x[inst.cfg.key]?.findingsRev) out.push(...inst.nav.missingPrios([data]));
     if (inst.ui.selectionNote) out.push(inst.deps.said(h('p', 'sh-hint'), inst.ui.selectionNote, x));
     const { shown, more } = view;
     if (view.pending && key !== 'open') {
@@ -952,6 +895,12 @@
     inst.verify = window.DASH_APP.use('verify-ui', S.ctx);
     if (!inst.nav) inst.nav = window.DASH_APP.use('heals-audit-tabs', { inst, redrawNow, resetFilters, auditLabel, countLabel, filedStates: FILED_STATES });
     if (!inst.rows) inst.rows = window.DASH_APP.use('heals-audit-rows', { inst, findingTitle, condTone, filedTone, actionsOf });
+    if (!inst.card) {
+      inst.card = window.DASH_APP.use('heals-audit-card', {
+        inst, PRIOS, titleMax, bodyMax, whyMax, findingTitle, defaultPrio, rankOf, condTone,
+        cardFileInfo, filePrio, draftKey, draftOf, redrawNow, actionsOf,
+      });
+    }
     if (m.all || m.lists.length !== 1) {
       inst.progress.detach();
       renderAllProjects(inst, sec, m);
@@ -967,12 +916,13 @@
       areas: new Map(), drafts: new Map(), reasons: new Map(), expanded: new Set(), local: new Map(), cur: null,
       modelsOpen: new Set(), modelDrafts: new Map(), skepticDrafts: new Map(), modelNotes: new Map(), savedOverrides: new Map(), retry: null,
     };
-    const chips = cfg.conditions.map((c, order) => ({ ...c, key: c.label, order }));
+    const chips = cfg.conditions.map((c) => ({ ...c, key: c.label }));
     const inst = {
       cfg, ui, deps, quotesEl, corrOf: corroborationOf, isDisputed, corrBadge: corroborationBadgeEl, corrStrip: corroborationStripEl, locText, countOf,
       filter: (...args) => filterOpen(inst, ...args),
       leftKey: cfg.leftKey || 'canonical', rightKey: cfg.rightKey || 'copy',
       conditions: new Map(chips.map((c) => [c.key, c])),
+      condOrder: new Map(cfg.conditions.map((c, i) => [c.label, i])),
       chips: [{ key: 'all', label: 'All', chip: 'all' }, ...chips],
       START_NOTE: `${cfg.name} audit started.`,
       STOP_NOTE: `${cfg.name} audit stop requested.`,

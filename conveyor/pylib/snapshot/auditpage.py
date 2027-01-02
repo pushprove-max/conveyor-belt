@@ -9,7 +9,7 @@ from collections import Counter
 
 from .. import local_checkout, nofollow
 from ..tracker.local import _read_host_config
-from . import auditcost, heals, suite, testmap
+from . import auditcost, auditprio, heals, suite, testmap
 from .tabs import digest
 
 SIZE = 50
@@ -86,16 +86,22 @@ def read(main, query):
         if len(hits) != 1:
             return {"error": "Finding changed or unavailable. Reload the results."}
         return {"finding": hits[0]}
+    revision = digest(groups)
+    if "revision" in query and revision != query["revision"]:
+        return {"error": "Audit results changed. Reload the findings and try again."}
     rows = [x for x in items if matches(x, query)]
-    rows.sort(key=lambda x: x["pairId"])
-    rows.sort(key=heals._audit_recent, reverse=True)
+    if query["status"] == "open":
+        auditprio.sort_open(rows, folder, required=heals.AUDITS.values())
+    else:
+        rows.sort(key=lambda x: x["pairId"])
+        rows.sort(key=auditprio.recent, reverse=True)
     page = min(int(query["page"]), max(1, (len(rows) + SIZE - 1) // SIZE))
     previews = [{**heals._audit_preview(x), "version": digest(query["repo"], folder, x)}
                 for x in rows[(page - 1) * SIZE:page * SIZE]]
     opened = groups["open"]
     counts = (heals._audit_perf_counts(opened) if folder == "perf" else
               {"signalCounts": {"disputed": sum(x.get("corroboration", {}).get("verdict") == "disputed" for x in opened)}})
-    return {"rows": previews, "total": len(rows), "page": page, "revision": digest(groups),
+    return {"rows": previews, "total": len(rows), "page": page, "revision": revision,
             "totals": {k: len(v) for k, v in groups.items()},
             "filedCounts": heals._audit_filed_counts(groups["filed"]),
             "conditions": Counter(x["condition"] for x in opened if isinstance(x.get("condition"), str)),
