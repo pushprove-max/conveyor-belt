@@ -69,12 +69,6 @@ def _origin_host(origin):
     return host.lower() or None
 
 
-def _read_json_file(path):
-    with open(path, encoding='utf-8') as f:
-        data = json.load(f)
-    return data if isinstance(data, dict) else {}
-
-
 def _validate_remote_record(raw):
     """Validate a stored {'origin', 'port'} dict using stdlib only; return normalized dict or None."""
     if not isinstance(raw, dict):
@@ -803,10 +797,10 @@ def _cli_serve_off(board_port):
     import dashboard_server_base as _base
     auth_path = _base.AUTH
     try:
-        store = _read_json_file(auth_path)
+        store = _base.load_auth_store(auth_path)
     except FileNotFoundError:
         return 0
-    except (OSError, ValueError) as e:
+    except OSError as e:
         print(f'dashboard: could not read {auth_path} for tailscale cleanup: {e}', file=sys.stderr)
         return 1
     saved = _validate_remote_record(store.get('remote'))
@@ -828,14 +822,14 @@ def _cli_serve_off(board_port):
     try:
         with os.fdopen(os.open(auth_path + '.lock', os.O_CREAT | os.O_RDWR, 0o600)) as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            cur = _read_json_file(auth_path)
+            cur = _base.load_auth_store(auth_path)
             if 'remote' in cur:
                 cur.pop('remote', None)
                 tmp = f'{auth_path}.{os.getpid()}.tmp'
                 with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
                     json.dump(cur, f)
                 os.replace(tmp, auth_path)
-    except (OSError, ValueError) as e:
+    except OSError as e:
         print(f'dashboard: could not clear remote config in {auth_path}: {e}', file=sys.stderr)
         return 1
     return 0

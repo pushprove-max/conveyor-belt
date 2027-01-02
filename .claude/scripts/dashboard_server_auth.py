@@ -52,19 +52,15 @@ def sha(token):
 
 
 def load_store():
-    """The store as the file holds it now, a new dict each call ({} for one of another shape); OSError when the file
-    cannot be read."""
-    with open(AUTH) as f:
-        try:
-            store = json.load(f)
-        except ValueError:
-            return {}
-    return store if isinstance(store, dict) else {}
+    """The store as the file holds it now, a new dict each call; OSError when the file cannot be read or is not a
+    JSON object."""
+    return _base.load_auth_store(AUTH)
 
 
 def parse_store():
-    """load_store, with {} for a store with no file yet. A file that is there but cannot be read raises OSError: the
-    caller, change_store, writes what this returns, and an empty store would erase every user and setting."""
+    """load_store, with {} for a store with no file yet. A file that is there but cannot be read or is not a JSON
+    object raises OSError: the caller, change_store, writes what this returns, and an empty store would erase every
+    user and setting."""
     try:
         return load_store()
     except FileNotFoundError:
@@ -80,19 +76,29 @@ STORE_LOCK = threading.Lock()
 
 def read_store():
     """The store, parsed again only when its file changed. The one dict is shared by every request: read it, never
-    change it (change_store parses its own copy)."""
+    change it (change_store parses its own copy). A missing file reads as {}; a file that cannot be read or parsed
+    reads with no users and noLoginHere off."""
     try:
         st = os.stat(AUTH)
         key = (st.st_mtime_ns, st.st_size, st.st_ino)
-    except OSError:
+    except FileNotFoundError:
+        with STORE_LOCK:
+            STORE[:] = [None, None]
         return {}
+    except OSError:
+        with STORE_LOCK:
+            STORE[:] = [None, None]
+        return {NO_LOGIN_HERE: False}
     with STORE_LOCK:
         if STORE[0] != key:
             try:
                 STORE[:] = [key, load_store()]
-            except OSError:
+            except FileNotFoundError:
                 STORE[:] = [None, None]
                 return {}
+            except OSError:
+                STORE[:] = [None, None]
+                return {NO_LOGIN_HERE: False}
         return STORE[1]
 
 
@@ -794,7 +800,7 @@ def cli_action(action, name, role=None, device=None, password=None):
         return users_of(store).get(name, {}).get('role')
     try:
         got = change_store(act)
-    except Refused as e:
+    except (Refused, OSError) as e:
         sys.exit(str(e))
     if action in ('revoke', 'remove'):
         import dashboard_server_webpush as _webpush
@@ -823,6 +829,8 @@ def cli_set_password(name):
         change_store(setpw)
     except Refused as e:
         sys.exit('%s (add-user adds one)' % e)
+    except OSError as e:
+        sys.exit(str(e))
     audit('cli', 'set-password', name)
     print('password set for %s' % name)
 
@@ -831,7 +839,10 @@ def cli_can_open():
     """Exit 0 when the Board the store the login reads serves can be opened: "No login on this device" is on (this
     machine needs no password), or an admin has a password; `dashboard.sh --install` asks before it restarts the
     server."""
-    store = read_store()
+    try:
+        store = parse_store()
+    except OSError as e:
+        sys.exit(str(e))
     ok = no_login_here(store)
     user_re = _base.USER
     for name in admins(store):
@@ -859,7 +870,10 @@ def cli_revoke(which):
                 del u['devices'][which]
                 return n
         return None
-    who = change_store(revoke)
+    try:
+        who = change_store(revoke)
+    except OSError as e:
+        sys.exit(str(e))
     if who is None:
         sys.exit('no such device: %s' % which)
     import dashboard_server_webpush as _webpush

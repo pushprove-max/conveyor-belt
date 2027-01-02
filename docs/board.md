@@ -1178,6 +1178,13 @@ still come from a loopback address.
 An admin sets the switch in **Account &
 Security**, on its **No login on this device** tab.
 
+If the login store (`dashboard-auth.json`) holds invalid JSON or a value that is not a JSON object, the Board logs no
+one in (even with **No login on this device** turned on) and refuses changes, leaving the file unchanged. Account
+requests made after the store is damaged return `401`. Sign-in and changes that hit the damaged store return `503`
+with a message that says the login store cannot be read or written, without the file name. The `add-user`,
+`set-password`, `revoke` and `can-open` commands exit with an error that names the store, and Board uninstall leaves
+the file unchanged and prints that error.
+
 ## Tabs and panels
 
 On a narrow screen, the row of destination tabs in the top strip is wider than the screen and shows no scroll bar:

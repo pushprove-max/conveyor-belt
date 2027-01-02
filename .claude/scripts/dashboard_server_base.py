@@ -57,13 +57,24 @@ _LOG_OVERRIDE = os.environ.get('CONVEYOR_RULING_LOG')
 _BOARD_STORE = os.path.dirname(_LOG_OVERRIDE) if _LOG_OVERRIDE else os.path.expanduser('~/.claude/rulings')
 
 
+def _ensure_conveyor_path():
+    conveyor_dir = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'conveyor')
+    if conveyor_dir not in sys.path:
+        sys.path.insert(0, conveyor_dir)
+
+
+def retrynotes():
+    """Import conveyor/pylib/retrynotes.py directly as the single source of truth for strict JSON and notes validation."""
+    _ensure_conveyor_path()
+    from pylib import retrynotes as rn
+    return rn
+
+
 def rulings_path(board_main):
     """Resolve the picker log only when the Board writes a ruling."""
     if _LOG_OVERRIDE:
         return _LOG_OVERRIDE
-    conveyor_dir = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'conveyor')
-    if conveyor_dir not in sys.path:
-        sys.path.insert(0, conveyor_dir)
+    _ensure_conveyor_path()
     from pylib.control.core import rulings_log
     try:
         path = rulings_log(board_main())
@@ -71,6 +82,19 @@ def rulings_path(board_main):
         raise OSError(f'cannot locate the ruling log: {e}') from e
     os.makedirs(os.path.dirname(path), exist_ok=True)
     return path
+
+
+def load_auth_store(path):
+    """Parse the login store JSON object strictly; raise OSError when unreadable or invalid."""
+    rn = retrynotes()
+    with open(path, encoding='utf-8') as f:
+        try:
+            store = json.load(f, parse_constant=rn._reject_constant)
+        except (ValueError, RecursionError) as e:
+            raise OSError(f'login store {path} is not valid JSON ({e})') from e
+    if not isinstance(store, dict):
+        raise OSError(f'login store {path} is not a JSON object')
+    return store
 
 
 # Records an earlier version kept for an answer it could not pass on to main; none is written now.

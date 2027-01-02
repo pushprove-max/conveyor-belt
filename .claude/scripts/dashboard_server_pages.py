@@ -9,7 +9,6 @@ import json
 import os
 import posixpath
 import re
-import secrets
 import shlex
 import stat
 import subprocess
@@ -542,102 +541,6 @@ class Pages:
             self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body if self.command != 'HEAD' else b'')
-
-    def login(self):
-        """POST /login {user, password, trust, label}, then, for a user with MFA on, POST /login {code} with the
-        pp_mfa cookie the first step set (202). The lockout check, each compare and the failure record happen under
-        one lock; no password, code or token reaches a log or a reply body."""
-        if not self.own_page():
-            return self.send_error(403)
-        length = self.headers.get('Content-Length', '')
-        if not length.isdigit() or int(length) > _base.MAX_LOGIN_BODY:
-            return self.send_error(413)
-        try:
-            body = json.loads(self.rfile.read(int(length)))
-        except ValueError:
-            return self.send_error(400)
-        if isinstance(body, dict) and set(body) == {'code'}:
-            return self.login_code(body['code'])
-        if isinstance(body, dict) and 'pair' in body and set(body) <= {'pair', 'label'}:
-            return _remote_pair.redeem_pair(self, body)
-        if not (isinstance(body, dict) and isinstance(body.get('user'), str) and isinstance(body.get('password'), str)
-                and isinstance(body.get('trust'), bool)):
-            return self.send_error(400)
-        label = body.get('label', '')
-        if not isinstance(label, str) or len(label) > 40 or not label.isprintable():
-            return self.reply(400, 'Use at most 40 printable characters for the device name. Use ordinary spaces.')
-        with _base.LOGIN:
-            now = time.time()
-            store = _auth.read_store()
-            if not any(u.get('hash') for u in _auth.users_of(store).values()):
-                return self.reply(503, _base.NO_PASSWORD)
-            if now < _base.LOCKED[0]:
-                return self.reply(429, 'too many failed logins: try again in 15 minutes')
-            if not _auth.password_ok(store, body['user'], body['password']):
-                return self.failed('wrong user or password', now)
-            name = body['user']
-            epoch = store['users'][name].get('epoch')
-            if store['users'][name].get('mfa'):
-                # The failures are not cleared: a password alone must not reset the count against the code.
-                token = secrets.token_urlsafe(32)
-                for k in [k for k, v in _base.MFA_PENDING.items() if v['exp'] <= now]:
-                    del _base.MFA_PENDING[k]
-                _base.MFA_PENDING[_auth.sha(token)] = {'user': name, 'epoch': epoch, 'trust': body['trust'], 'label': label, 'exp': now + _base.MFA_TTL}
-                return self.reply(202, 'enter the code from your authenticator app', {'Set-Cookie': _auth.cookie('pp_mfa', token, _base.MFA_TTL)})
-            _base.FAILS.clear()
-            cookies = _auth.start_session(name, epoch, body['trust'], label, now, False,
-                                          _auth.own_cookies(self.headers.get('Cookie', '')).get('pp_device'))
-        if cookies is None:
-            return self.reply(401, 'your login changed: log in again')
-        self.logged_in(cookies)
-
-    def failed(self, text, now):
-        """A failed password or code: counted toward the lockout (under LOGIN); the reply is 401 text."""
-        _auth.record_login_failure(now)
-        return self.reply(401, text)
-
-    def login_code(self, code):
-        """The code step: the login the pp_mfa cookie names, if it has not expired, ends in a session when code is the
-        user's TOTP code or one of their recovery codes (mfa_passes)."""
-        if not _auth.mfa_code_ok(code):
-            return self.send_error(400)
-        jar = _auth.own_cookies(self.headers.get('Cookie', ''))
-        key = _auth.sha(jar['pp_mfa']) if 'pp_mfa' in jar else None
-        with _base.LOGIN:
-            now = time.time()
-            if now < _base.LOCKED[0]:
-                return self.reply(429, 'too many failed logins: try again in 15 minutes')
-            p = _base.MFA_PENDING.get(key)
-            if p is None or now >= p['exp']:
-                _base.MFA_PENDING.pop(key, None)
-                return self.reply(401, 'the code step has expired: log in again')
-
-            def check(s):
-                u = _auth.users_of(s).get(p['user'])
-                if u is None or u.get('epoch') != p['epoch']:
-                    return None
-                return _auth.mfa_passes(u, code, now)
-            ok = _auth.change_store(check)
-            if ok is None:
-                del _base.MFA_PENDING[key]
-                return self.reply(401, 'the password changed: log in again')
-            if not ok:
-                return self.failed('wrong code', now)
-            del _base.MFA_PENDING[key]
-            _base.FAILS.clear()
-            cookies = _auth.start_session(p['user'], p['epoch'], p['trust'], p['label'], now, True, jar.get('pp_device'))
-        if cookies is None:
-            return self.reply(401, 'the password changed: log in again')
-        self.logged_in(cookies + [_auth.cookie('pp_mfa', '', 0)])
-
-    def logged_in(self, cookies):
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/plain; charset=utf-8')
-        self.send_header('Content-Length', '2')
-        for c in cookies:
-            self.send_header('Set-Cookie', c)
-        self.end_headers()
-        self.wfile.write(b'ok')
 
     def set_time(self):
         """POST /time {time}: the Board's Time setting (12-hour or 24-hour), as a browser last sent it: on each change, and

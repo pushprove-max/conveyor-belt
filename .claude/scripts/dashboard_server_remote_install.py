@@ -912,9 +912,8 @@ def _clear_remote_record(auth_path):
     try:
         with os.fdopen(os.open(auth_path + '.lock', os.O_CREAT | os.O_RDWR, 0o600)) as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            with open(auth_path, encoding='utf-8') as f:
-                cur = json.load(f)
-            if isinstance(cur, dict) and 'remote' in cur:
+            cur = _base.load_auth_store(auth_path)
+            if 'remote' in cur:
                 cur.pop('remote', None)
                 tmp = f'{auth_path}.{os.getpid()}.tmp'
                 with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
@@ -953,7 +952,7 @@ def remove_managed(board_port, fallback_paths, actor=None):
             saved = None
             if os.path.exists(_base.AUTH):
                 try:
-                    saved = _remote._validate_remote_record(_remote._read_json_file(_base.AUTH).get('remote'))
+                    saved = _remote._validate_remote_record(_base.load_auth_store(_base.AUTH).get('remote'))
                 except (OSError, ValueError) as e:
                     errors.append(f'could not read remote config: {getattr(e, "strerror", None) or _scrub_error_text(str(e))}')
             exp_host = _remote._origin_host(saved['origin']) if saved else None

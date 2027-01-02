@@ -744,6 +744,22 @@ class SignInBackgroundProcess(unittest.TestCase):
                 fake_poller.stop.assert_called_once()
                 stop_proc.assert_called_once()
 
+    def test_validate_auth_url_allowlist(self):
+        # Bug: lookalike or non-HTTPS URLs pass authUrl validation.
+        val = ds._remote_install.validate_auth_url
+        self.assertEqual(val('https://login.tailscale.com/a/12345'), 'https://login.tailscale.com/a/12345')
+        for bad in (
+            'http://login.tailscale.com/a/12345',
+            'https://login.tailscale.com.evil.example/a/12345',
+            'https://evil.example/login.tailscale.com/a/12345',
+            'https://login.tailscale.com@evil.example/a/12345',
+            'https://login.tailscale.com/a/12345\\bad',
+            'https://login.tailscale.com/a/12345\nx',
+            '',
+            None,
+        ):
+            self.assertIsNone(val(bad), f'must reject {bad!r}')
+
 
 if __name__ == '__main__':
     unittest.main()
