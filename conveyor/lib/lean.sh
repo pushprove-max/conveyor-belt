@@ -144,13 +144,6 @@ leanwritef() { # <file> <command> [args]
 claudepresent() { command -v claude >/dev/null 2>&1; }
 # Whether Claude Code settings are relevant on this machine (CLI installed or config folder already present).
 claudecfg() { claudepresent || [ -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" ]; }
-# Whether the Conveyor Claude Code plugin is active in this process or installed in Claude Code's plugin registry.
-conveyorplugin() {
-  [ -n "${CLAUDE_PLUGIN_ROOT:-}" ] && return 0
-  type -P jq >/dev/null || return 1
-  jq -e --arg n "$AUNAME@" '.plugins | objects | to_entries | any((.key | startswith($n)) and (.value | type == "array" and length > 0))' \
-    "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" >/dev/null 2>&1
-}
 # The Claude keys of LEANKEYS that are absent from the settings file (a missing file reads as {}) and not in <added>
 # (the keys the record names as written in that file), written; each one written is added to the caller's array w. A
 # file that is not a JSON object is left as it is. Skipped cleanly when Claude Code and its config folder are absent.

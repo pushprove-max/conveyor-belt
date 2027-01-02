@@ -1536,13 +1536,6 @@ timesplan() {
   jq -cn --arg c "$cmd" '{kind: "any", command: $c, title: "Record test times: change the test command so that it prints test times",
     body: "The test command `\($c)` prints no `TESTRUN sec` lines, and Conveyor reads no report of its runner, so cards record no test times. Change it so that each test file'"'"'s run prints its `TESTRUN sec` line, or its runner writes a report that Conveyor reads: the section \"Test file times\" in conveyor/README.md tells how."}'
 }
-# The health record <json> with the plan of Record test times (timesplan()) as timesPlan while the last card test runs
-# recorded no test times (its untimed is above 0), else null: the snapshot's Health part, for the Tests page's action.
-timesadd() { # <health json>
-  local p=null
-  [ "$(jq -r '.untimed // 0' <<<"$1")" = 0 ] || p=$(timesplan 2>/dev/null) || p=null
-  jq -c --argjson p "$p" '.timesPlan = $p' <<<"$1"
-}
 # conveyor.sh test-settings record-times: the plan of timesplan() run, as an admin's pack change the Board's Tests page
 # makes: a report or a wrapped command saved in the pack (packset()), or the held card of a card or any plan filed
 # (testcard(): no GitHub issue; held until `control release`). With no plan (no test command), or a card of that title

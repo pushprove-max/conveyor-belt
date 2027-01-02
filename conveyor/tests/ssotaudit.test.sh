@@ -46,13 +46,13 @@ exec "$py" "\$@"
 EOF
   chmod +x "$STUB/python3" || fail "python3 wrapper"
   id=$(loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "ssot-audit start: $id"
-  # wait_until: wait for background ssotrun to reach the pre-scanner barrier after tastart() returned.
+  # wait_until: wait for background ca_run to reach the pre-scanner barrier after tastart() returned.
   wait_until "[ -e '$T/$CASE/in-scan' ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "pre-scanner did not run"
   flock -n "$ta/queue.lock" true 2>/dev/null || fail "queue.lock is still held while pre-scanner runs"
   jq -e '.state == "running" and (.pid | type) == "number"' "$ta/$id.json" > /dev/null \
     || fail "PID was not written before pre-scanner ran: $(cat "$ta/$id.json")"
   : > "$T/$CASE/scan-go"
-  # wait_until: ssotrun runs asynchronously in the background; its record state reports completion.
+  # wait_until: ca_run runs asynchronously in the background; its record state reports completion.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "ssot-audit did not end done"
   [ ! -e "$STUB/ta-args" ] || fail "model was invoked despite 0 candidates: $(cat "$STUB/ta-args")"
   jq -e '.modelSkipped == true and .watermarkHeld == false and .findings == [] and .coverage.candidateGroupsTotal == 0' "$ta/$id.json" > /dev/null \
@@ -472,7 +472,7 @@ t_ssotmultiwave() {
   jq -e '.filed["1"] != null' "$ta/$id3.json" >/dev/null || fail "stopped audit lost its filing: $out"
 }
 
-# Bug it catches (#3690, E2): ssotrun() silently ignoring a corrupt findings.json store or failing without naming a
+# Bug it catches (#3690, E2): ca_run() silently ignoring a corrupt findings.json store or failing without naming a
 # recovery step that works on the default host file and pack.
 t_ssotbadstore() {
   tasetup
@@ -480,7 +480,7 @@ t_ssotbadstore() {
   mkdir -p "$ta/ssot"
   printf '{"findings": []}{"findings": []}\n' > "$ta/ssot/findings.json" || fail "write corrupt store"
   id1=$(loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id1 =~ ^[0-9a-f]{12}$ ]] || fail "scan1: $id1"
-  # wait_until: background ssotrun transitions the action record to failed once ssothandled() rejects the store.
+  # wait_until: background ca_run transitions the action record to failed once ca_handled() rejects the store.
   wait_until "[ \"\$(tarec $id1 .state)\" = failed ]" "cat '$ta/$id1.json' '$ta/$id1.err'" || fail "corrupt store did not fail audit"
   reason=$(tarec "$id1" .reason)
   [[ $reason == *"$ta/ssot/findings.json"* && $reason == *"Fix or remove that file, then run conveyor.sh testaction ssot-audit again"* ]] \
@@ -490,7 +490,7 @@ t_ssotbadstore() {
   # Following the named recovery step (removing the corrupt store and rerunning) succeeds on the default setup.
   rm -f "$ta/ssot/findings.json" || fail "remove corrupt store"
   id2=$(loop testaction ssot-audit --model claude:m:low 2>&1) && [[ $id2 =~ ^[0-9a-f]{12}$ ]] || fail "scan2: $id2"
-  # wait_until: background ssotrun completion after recovery is reported via action record state.
+  # wait_until: background ca_run completion after recovery is reported via action record state.
   wait_until "[ \"\$(tarec $id2 .state)\" = done ]" "cat '$ta/$id2.json' '$ta/$id2.err'" || fail "recovery scan did not end done"
   jq -e '.modelSkipped == true and .watermarkHeld == false' "$ta/$id2.json" > /dev/null \
     || fail "recovery scan record unexpected: $(cat "$ta/$id2.json")"

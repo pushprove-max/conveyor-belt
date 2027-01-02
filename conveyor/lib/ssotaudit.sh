@@ -14,11 +14,5 @@ ssotspec() { ca_spec ssot-audit; }
 ssotspec || return 1
 
 ssotaudit() { ssotspec && ca_audit "$@"; }
-ssotcov() { ssotspec && ca_cov "$@"; }
-ssotfinish() { ssotspec && ca_finish "$@"; }
 ssotprompt() { ssotspec && ca_prompt "$@"; }
-ssotmerge() { ssotspec && ca_merge "$@"; }
-ssotwaves() { ssotspec && ca_waves "$@"; }
-ssotrun() { ssotspec && ca_run "$@"; }
-ssothandled() { ssotspec && ca_handled "$@"; }
 ssotland() { ssotspec && ca_land "$@"; }
