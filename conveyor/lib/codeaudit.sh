@@ -922,7 +922,7 @@ ca_file() { local spact=$CA_ACT; spfile "$@"; }
 # Lifecycle helpers (ca_dismiss, ca_restore, ca_land, ca_verify) live in lib/codeaudit-progress.sh.
 # ca_verifyone() stays here beside the CA_TOOL # closure: load declarations above.
 ca_verifyone() { # <finding json> <head sha> [store array: findings|legacyFindings]
-  local f=$TESTACTS/$CA_STORE pid lsha area cpath kpath csym ksym res st why lock cur new args=() sides=${CA_SIDES:-} arr=${3:-findings}
+  local f=$TESTACTS/$CA_STORE pid vpid lsha area cpath kpath csym ksym res st='' why='' lock cur new args=() sides=${CA_SIDES:-} arr=${3:-findings}
   [[ $arr == findings || $arr == legacyFindings ]] || return 1
   jqget "$1" pairId pid landedSha lsha area area || return 1
   [ -n "$sides" ] && jq -e 'type == "array" and length >= 1 and all(.[]; type == "string" and . != "")' <<<"$sides" > /dev/null 2>&1 || return 1
@@ -933,16 +933,27 @@ ca_verifyone() { # <finding json> <head sha> [store array: findings|legacyFindin
   if [ -z "$2" ] || [[ ! $lsha =~ ^[0-9a-f]{40,64}$ ]] || ! git -C "$MAIN" merge-base --is-ancestor "$lsha" "$2" 2>/dev/null; then
     st='Could not verify' why="landed commit is not on $BRANCH"
   else
-    args=(--verify-finding "$pid" --repo "$MAIN" --sha "$2" --project "$REPO" --canonical-path "$cpath" --copy-path "$kpath")
-    args+=("--canonical-symbol=$csym" "--copy-symbol=$ksym")
-    [ "$area" = null ] || args+=(--area "$area")
-    [ -z "${CA_MAX_GROUPS:-}" ] || args+=(--max-groups "$CA_MAX_GROUPS")
-    [ -z "${CA_MAX_BYTES:-}" ] || args+=(--max-bytes "$CA_MAX_BYTES")
-    if res=$(python3 "$CODE/tools/$CA_TOOL" "${args[@]}" <<<"$1" 2>/dev/null) \
-      && st=$(jq -er '.status | select(IN("Verified", "Still present", "Could not verify"))' <<<"$res" 2>/dev/null); then
-      why=$(jq -r '.reason // ""' <<<"$res")
-    else
-      st='Could not verify' why="verification scanner failed"
+    vpid=$pid
+    # Miscredited or displaced SSOT rows carry another pair's stored pairId; verify the finding's own endpoints.
+    if [ "${CA_SUB:-}" = ssot ]; then
+      if ! vpid=$(python3 -c 'import json,sys; sys.path.insert(0,sys.argv[2]); from ssotaudit_gate import pair_id_for_finding; print(pair_id_for_finding(sys.argv[1],json.load(sys.stdin)) or "")' "$REPO" "$CODE/tools" <<<"$1" 2>/dev/null); then
+        st='Could not verify' why="could not derive pair ID from finding endpoints"
+      elif [ -z "$vpid" ]; then
+        st='Could not verify' why="finding endpoints are missing or incomplete for pair ID"
+      fi
+    fi
+    if [ -z "$st" ]; then
+      args=(--verify-finding "$vpid" --repo "$MAIN" --sha "$2" --project "$REPO" --canonical-path "$cpath" --copy-path "$kpath")
+      args+=("--canonical-symbol=$csym" "--copy-symbol=$ksym")
+      [ "$area" = null ] || args+=(--area "$area")
+      [ -z "${CA_MAX_GROUPS:-}" ] || args+=(--max-groups "$CA_MAX_GROUPS")
+      [ -z "${CA_MAX_BYTES:-}" ] || args+=(--max-bytes "$CA_MAX_BYTES")
+      if res=$(python3 "$CODE/tools/$CA_TOOL" "${args[@]}" <<<"$1" 2>/dev/null) \
+        && st=$(jq -er '.status | select(IN("Verified", "Still present", "Could not verify"))' <<<"$res" 2>/dev/null); then
+        why=$(jq -r '.reason // ""' <<<"$res")
+      else
+        st='Could not verify' why="verification scanner failed"
+      fi
     fi
   fi
   { exec {lock}>>"$TESTACTS/$CA_LOCK"; } 2>/dev/null && flock "$lock" || return 1

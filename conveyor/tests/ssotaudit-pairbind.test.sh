@@ -276,19 +276,29 @@ EOF
   out=$(loop ssot-audit file 111111111111 --cards 1 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"$p_bc"* && $out == *"re-review required"* ]] \
     || fail "e7 missing store bypassed scan-record check (rc=$rc): $out"
-  # E18: landing legacy issue #7 updates legacyFindings from Filed to Landed, and `ssot-audit verify` verifies it.
+  # E18: landing legacy issue #7 when RETRY_WINDOW is removed from src/c.py (while src/a.py and src/b.py still differ)
+  # must verify the displaced B/C endpoints, not the stored A/B pair ID.
+  local sha_noc
+  printf 'OTHER_LIMIT = 30\n' > "$R/src/c.py"
+  git -C "$R" add src/c.py && git -C "$R" commit -qm 'remove RETRY_WINDOW from c.py' || fail "remove RETRY_WINDOW from c.py"
+  sha_noc=$(git -C "$R" rev-parse HEAD)
   jq -cn --arg s "$sha" --arg ab "$p_ab" --arg p "$(basename "$R")" '{version:1, watermarkSha:$s, lastScanId:null, lastScanAt:null, lastCoverage:null,
-    findings:[{pairId:$ab, key:"retry_window", status:"Still present", filedIssue:8, filedIssues:[8],
+    findings:[{pairId:$ab, key:"retry_window", status:"Still present", filedIssue:8, filedIssues:[8], landedSha:$s,
       canonical:{path:"src/a.py", symbol:"RETRY_WINDOW", startLine:1, endLine:1},
       copy:{path:"src/b.py", symbol:"RETRY_WINDOW", startLine:1, endLine:1}}],
     legacyFindings:[{pairId:$ab, key:"retry_window", status:"Filed", filedIssue:7, filedIssues:[7],
       canonical:{path:"src/b.py", symbol:"RETRY_WINDOW", startLine:1, endLine:1},
       copy:{path:"src/c.py", symbol:"RETRY_WINDOW", startLine:1, endLine:1}}]}' > "$ta/ssot/findings.json"
-  jq -cn --arg s "$sha" '{card:"c-legacy-7", issue:7, step:"landed", time:"2027-01-01T00:00:00Z", result:"ok", sha:$s, reason:"", repo:"r"}' >> "$ST/cards.jsonl"
+  jq -cn --arg s "$sha_noc" '{card:"c-legacy-7", issue:7, step:"landed", time:"2027-01-01T00:00:00Z", result:"ok", sha:$s, reason:"", repo:"r"}' >> "$ST/cards.jsonl"
   out=$(loop ssot-audit verify 2>&1) || fail "e18 verify failed: $out"
-  jq -e --arg ab "$p_ab" --arg s "$sha" '
-    any(.legacyFindings[]; .pairId == $ab and .filedIssue == 7 and .landedSha == $s and (.status | IN("Still present", "Verified", "Could not verify")))' \
-    "$ta/ssot/findings.json" >/dev/null || fail "e18 legacy #7 stayed Filed or was skipped by verify: $(cat "$ta/ssot/findings.json")"
+  jq -e --arg ab "$p_ab" --arg s "$sha_noc" '
+    any(.legacyFindings[]; .pairId == $ab and .filedIssue == 7 and .landedSha == $s
+      and .status == "Could not verify" and (.verifyReason | contains("contract symbol missing, renamed or moved")))
+    and any(.findings[]; .pairId == $ab and .filedIssue == 8 and .status == "Still present")' \
+    "$ta/ssot/findings.json" >/dev/null || fail "e18 legacy #7 verified wrong pair: $(cat "$ta/ssot/findings.json")"
+  printf 'RETRY_WINDOW = 30\n' > "$R/src/c.py"
+  git -C "$R" add src/c.py && git -C "$R" commit -qm 'restore RETRY_WINDOW in c.py' || fail "restore RETRY_WINDOW in c.py"
+  sha=$(git -C "$R" rev-parse HEAD)
 
   # E17: a restored legacy finding (status Open) that still holds filed/landed/verified history must survive displacement.
   cat > "$STUB/ta-last" <<EOF
