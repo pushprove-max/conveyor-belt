@@ -123,7 +123,7 @@ test('Commit Patterns keeps one paid start through 45 seconds and ignores a diff
   $(w, '.sh-audits-hub [data-audit="patterns"]').click();
   tick(w, 1000);
   await settle();
-  assert.match(pane.textContent, /Reviewed 1 of 3.*Reviewing window 2/);
+  assert.match(pane.textContent, /Reviewing window 2.*Reviewed 1 of 3/);
   assert.equal(pane.querySelector('.audit-duration').textContent, '5 s', 'redraw must use the tick clock format');
   assert.equal(pane.querySelector('.sh-audit-wait'), null);
   const stop = pane.querySelector('[data-act="pattern-stop"]');
@@ -175,9 +175,11 @@ test('Coverage never credits excluded groups or starts an unconfirmed or stale c
   const w = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, audit(run, legacy));
   w.DASH_APP.update.setMe({ role: 'admin' });
   const status = () => $(w, '.audit-coverage').textContent;
+  const visible = () => Array.from($(w, '.audit-coverage').children).filter(el => el.tagName !== 'DETAILS').map(el => el.textContent).join(' ');
   const more = () => $(w, '[data-act="audit-continue"]');
   assert.match($(w, '.sh-ssot-trunc-text').textContent, /scanner selection limit.*88 excluded/);
-  assert.match(status(), /Review count unknown.*30 verified findings/);
+  assert.match(visible(), /Coverage incomplete.*Review count unknown.*30 findings in this run/);
+  assert.doesNotMatch(status(), /100% reviewed/);
   assert.equal(more(), null);
   assert.equal($(w, '.sh-ssot-meta .chip-ok'), null);
   const invalid = { ...run, state: 'failed', findingCount: 59, canContinue: true,
@@ -189,19 +191,23 @@ test('Coverage never credits excluded groups or starts an unconfirmed or stale c
   results.unjudged = Array.from({ length: 5 }, (_, i) => ({ pairId: String(i), cause: 'invalid_output' }));
   snap(w, incomplete);
   assert.match($(w, '.sh-ssot-meta').textContent, /Coverage incomplete/);
-  assert.match(status(), /114 of 119 pairs reviewed.*5 pairs remaining.*59 verified findings.*no valid decision.*Continue.*5 invalid outputs\. 66 stored open/);
-  assert.doesNotMatch(status(), /again|new audit/);
+  assert.match(visible(), /Reviewed 114 of 119 pairs\. 5 remaining across 5 groups\..*59 findings in this run.*no valid decision.*5 invalid outputs\..*Continue/);
+  assert.match($(w, '.sh-pane-ssot .vfy-kpis').textContent, /66/, 'stored open count stays in the Open control');
+  assert.doesNotMatch(status(), /stored open|again|new audit/);
   const editors = $(w, '.sh-unjudged');
   for (const el of [more(), $(w, '.audit-coverage')]) assert.ok(el.compareDocumentPosition(editors) & 4);
   snap(w, audit({ ...run, state: 'failed', reason: 'No valid decisions.', findingCount: 0 }, null));
   assert.match($(w, '.sh-ssot-meta').textContent, /Failed/);
-  assert.match(status(), /No valid decisions/);
+  assert.match(visible(), /Coverage unknown.*No findings in this run.*No valid decisions/);
   const empty = { scannedFiles: 0, candidateGroupsTotal: 0, includedGroups: 0, handledGroups: 0,
     reviewedGroups: 0, remainingGroups: 0, reviewedPairs: 0, remainingPairs: 0 };
   snap(w, audit({ ...run, findingCount: 0 }, empty));
-  assert.match(status(), /100% reviewed.*0 eligible groups/);
+  assert.match(visible(), /No findings in this run.*No eligible groups found.*0 files scanned/);
+  assert.doesNotMatch(status(), /100% reviewed/);
+  assert.match(status(), /Eligible groups0.*Submitted this runUnknown.*Excluded filesUnknown/);
   snap(w, audit({ ...run, state: 'timed out' }, { scannedFiles: 3 }));
-  assert.match(status(), /Eligible group count unknown.*No compatible checkpoint/);
+  assert.match(visible(), /Eligible group count and review count unknown.*No compatible checkpoint/);
+  assert.match(status(), /Unknown/, 'legacy missing counts stay distinct from zero');
   assert.match($(w, '.sh-ssot-meta').textContent, /Timed out/);
   const counts = { scannedFiles: 3, candidateGroupsTotal: 2, includedGroups: 1, handledGroups: 1,
     reviewedGroups: 0, remainingGroups: 1, reviewedPairs: 1, remainingPairs: 2, submittedPairs: 3 };
@@ -211,13 +217,15 @@ test('Coverage never credits excluded groups or starts an unconfirmed or stale c
     resizeTo(w, width, 800);
     current.id = String(width).padStart(12, '0');
     snap(w, audit(current, counts));
-    assert.match(status(), /1 of 3 pairs reviewed/);
+    assert.match(visible(), /Reviewed 1 of 3 pairs/);
     snap(w, audit({ ...partial, id: current.id }, counts));
-    assert.match(status(), /Daily spending limit.*can incur charges/);
+    assert.match(visible(), /Daily spending limit.*can incur charges/);
     more().focus();
     assert.equal(w.document.activeElement, more());
     snap(w, audit({ ...run, id: current.id, resumedFrom: RUN }, { ...counts, reviewedGroups: 1, remainingGroups: 0, reviewedPairs: 3, remainingPairs: 0 }));
     assert.equal($(w, '.sh-ssot-meta .chip-ok').textContent, 'Done');
+    assert.match(visible(), /30 findings in the continued audit.*Reviewed 1 group \(3 pairs\), including saved\. Of 2 eligible groups, 1 was already handled\./);
+    assert.doesNotMatch(visible(), /in this run/);
     assert.equal(more(), null);
   }
   snap(w, audit({ ...partial, canContinue: false }, counts));
@@ -243,7 +251,7 @@ test('Commit Patterns keeps stopped evidence separate from earlier proposals and
   assert.match($(w, '.audit-coverage').textContent, /revision differs.*Run scan/);
   assert.equal($(w, '[data-act="audit-continue"]'), null);
   snap(w, makeSnap({ patternScan: makePatternScan({ status }) }));
-  assert.match($(w, '.audit-coverage').textContent, /Stopped.*20001 commits scanned.*Reviewed 2 of 3 evidence windows/);
+  assert.match($(w, '.audit-coverage').textContent, /Stopped with work remaining.*Reviewed 2 of 3 evidence windows.*20,001 commits scanned/);
   assert.match($(w, '.tests-patterns-mark').textContent, /Last completed scan.*Evidence coverage unknown/);
   const b = $(w, '[data-act="audit-continue"]');
   w.posts.splice(0);
@@ -258,8 +266,34 @@ test('Commit Patterns keeps stopped evidence separate from earlier proposals and
   snap(w, makeSnap({ patternScan: makePatternScan({ running: next }) }));
   assert.match($(w, '.audit-coverage').textContent, /Reviewing window 3/);
   assert.equal($(w, '[data-act="audit-continue"]'), null);
+  // Opening Review details keeps state and focus across live Commit Patterns refresh (rules-place.js).
+  const det = $(w, '.audit-coverage-details');
+  const sum = det.querySelector('summary');
+  sum.focus();
+  det.open = true;
+  assert.equal(w.document.activeElement, sum);
   snap(w, makeSnap({ patternScan: makePatternScan({ status: { ...next, state: 'done', reviewed: 3, remaining: 0, activeWindow: null } }) }));
-  assert.match($(w, '.audit-coverage').textContent, /Done.*100% reviewed.*Reviewed 3 of 3 evidence windows/);
+  assert.equal($(w, '.audit-coverage-details').open, true, 'Review details stays open when Commit Patterns finishes');
+  assert.match($(w, '.audit-coverage').textContent, /Done.*3 patterns in this scan.*Reviewed 3 of 3 evidence windows/);
+  assert.doesNotMatch($(w, '.audit-coverage').textContent, /100% reviewed/);
+  // Focus and open state survive live refresh across desktop, medium, and narrow widths.
+  for (const width of [1280, 660, 390]) {
+    resizeTo(w, width, 800);
+    const doneSum = $(w, '.audit-coverage-details summary');
+    doneSum.focus();
+    $(w, '.audit-coverage-details').open = true;
+    snap(w, makeSnap({ patternScan: makePatternScan({ status: { ...next, state: 'done', reviewed: 3, remaining: 0, scannedCommits: 20002 + width, activeWindow: null } }) }));
+    assert.equal($(w, '.audit-coverage-details').open, true, `Review details stays open at ${width}px`);
+    assert.equal(w.document.activeElement, $(w, '.audit-coverage-details summary'), `summary focus survives live refresh at ${width}px`);
+  }
+  // Zero-pattern scan and unknown-count scan stay distinct; closing all stored entries does not alter the scan outcome.
+  snap(w, makeSnap({ patternScan: makePatternScan({ latest: { ...makePatternScan().latest, id: RUN, patterns: [], cards: [] },
+    status: { ...next, id: RUN, state: 'done', reviewed: 3, remaining: 0, activeWindow: null } }) }));
+  assert.equal($(w, '.audit-coverage-title').textContent, 'No patterns in this scan');
+  snap(w, makeSnap({ patternScan: makePatternScan({ latest: { ...makePatternScan().latest, id: '999999999999' },
+    status: { ...next, id: RUN, state: 'done', reviewed: 3, remaining: 0, activeWindow: null } }) }));
+  assert.equal($(w, '.audit-coverage-title').textContent, 'Scan complete');
+  assert.match($(w, '.audit-coverage-details').textContent, /Patterns in this scanUnknown/);
 });
 
 // Bug it catches (#4683): Commit Patterns stayed on the Tests tab, appeared out of order in Code Audits,

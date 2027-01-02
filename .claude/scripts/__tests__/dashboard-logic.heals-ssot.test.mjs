@@ -13,6 +13,7 @@ const parts = {}, win = { DASH_APP: { part: (name, fn) => { parts[name] = fn; },
 const cx = vm.createContext({ window: win, Uint16Array });
 win.DASH_APP.use = (name, shared) => parts[name](shared);
 vm.runInContext(load('heals-quotes.js'), cx);
+vm.runInContext(load('heals-coverage.js'), cx);
 vm.runInContext(load('heals-codeaudit.js'), cx);
 vm.runInContext(load('heals-ssot.js'), cx);
 vm.runInContext(load('heals-fallbacks.js'), cx);
@@ -264,31 +265,18 @@ test('coverageNote, runningSteps, and applyLocal report plain truncation, wave p
     truncated: true, truncationReason: 'max_groups',
     skipped: { nonSource: 226, symlinks: 1, fixtures: 7, parseErrors: 1, vendored: 4, binary: 2, generated: 3, nonRegular: 1, tooLarge: 2, customKind: 2, ignoredZero: 0 },
   });
-  assert.match(msg, /^Included 10 of 25 candidate groups across 40 scanned files \(candidate group limit reached\)\./);
-  assert.doesNotMatch(msg, /Truncated coverage/i);
+  assert.match(msg, /^Included 10 of 25 candidate groups \(candidate group limit reached\)\./);
+  assert.doesNotMatch(msg, /Truncated coverage|scanned files|Skipped:/i);
   assert.doesNotMatch(msg, /watermark/i);
   assert.match(msg, /Groups beyond the limit were not reviewed yet\./);
-  assert.match(msg, /226 non-source/);
-  assert.match(msg, /1 symlink\b/);
-  assert.match(msg, /7 fixtures/);
-  assert.match(msg, /1 parse error\b/);
-  assert.match(msg, /4 vendored/);
-  assert.match(msg, /2 binary/);
-  assert.match(msg, /3 generated/);
-  assert.match(msg, /1 non-regular/);
-  assert.match(msg, /2 too large/);
-  assert.match(msg, /2 custom kind/);
-  assert.doesNotMatch(msg, /nonSource|parseErrors|1 symlinks|ignoredZero/);
 
   const pluralMsg = ssot.coverageNote({
     scannedFiles: 1, candidateGroupsTotal: 1, includedGroups: 1,
     truncated: true, truncationReason: 'max_bytes',
     skipped: { symlinks: 2, fixtures: 1, parseErrors: 3 },
   });
-  assert.match(pluralMsg, /^Included 1 of 1 candidate group across 1 scanned file \(dossier byte limit reached\)\./);
-  assert.match(pluralMsg, /2 symlinks/);
-  assert.match(pluralMsg, /1 fixture\b/);
-  assert.match(pluralMsg, /3 parse errors/);
+  assert.match(pluralMsg, /^Included 1 of 1 candidate group \(dossier byte limit reached\)\./);
+  assert.doesNotMatch(pluralMsg, /scanned file|Skipped:/i);
   const noSkip = ssot.coverageNote({ scannedFiles: 12, candidateGroupsTotal: 8, includedGroups: 4, truncated: true, truncationReason: 'max_groups', skipped: {} });
   assert.doesNotMatch(noSkip, /Skipped:/);
   const waveMsg = ssot.coverageNote({

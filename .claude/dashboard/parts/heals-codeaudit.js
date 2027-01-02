@@ -262,22 +262,11 @@
     return `${count} ${clean || 'other'}`;
   }
 
-  function waveProgress(run, hasCov) {
-    if (!hasCov) return null;
-    const batch = posInt(run.batch);
-    const batches = posInt(run.batches);
-    if (batch === null || batches === null || batches <= 1) return null;
-    const cur = Math.min(batch, batches);
-    return {
-      desc: `Reviewing wave ${cur} of ${batches}…`,
-    };
-  }
-
   function runningSteps(inst, run) {
     const queued = !run || run.state === 'queued';
     const cov = !queued && isObj(run.coverage) ? run.coverage : null;
     const hasCov = Boolean(cov && fin(cov.scannedFiles) !== null);
-    const wave = waveProgress(run, hasCov);
+    const wave = coverage().waveProgress(run, hasCov);
     const pct = cov && Number.isInteger(cov.reviewedPairs) && Number.isInteger(cov.remainingPairs)
       && cov.reviewedPairs + cov.remainingPairs > 0 ? Math.min(0.99, cov.reviewedPairs / (cov.reviewedPairs + cov.remainingPairs)) : null;
     return {
@@ -285,7 +274,7 @@
       steps: [
         { key: 'scan', title: '1. Pre-scan repository', status: queued ? 'Queued' : hasCov ? 'Scanned' : 'Running',
           tone: queued ? 'quiet' : 'info',
-          desc: hasCov ? `Scanned ${cov.scannedFiles} files.` : 'Deterministically scans tracked source files at the pinned commit.' },
+          desc: hasCov ? `Scanned ${cov.scannedFiles.toLocaleString('en-US')} ${cov.scannedFiles === 1 ? 'file' : 'files'}.` : 'Deterministically scans tracked source files at the pinned commit.' },
         { key: 'judge', title: '2. Judge candidates', status: hasCov ? 'Running' : 'Waiting',
           tone: hasCov ? 'info' : 'quiet',
           desc: wave ? wave.desc : inst.cfg.judge },
@@ -298,13 +287,9 @@
   function coverageNote(cov) {
     if (!isObj(cov) || cov.truncated !== true) return null;
     const inc = fin(cov.includedGroups), tot = fin(cov.candidateGroupsTotal), held = fin(cov.handledGroups);
-    const excluded = [inc, tot, held].includes(null) ? '' : ` ${tot - held - inc} excluded.`;
-    const files = fin(cov.scannedFiles) ?? 0;
+    const excluded = [inc, tot, held].includes(null) ? '' : ` ${(tot - held - inc).toLocaleString('en-US')} excluded.`;
     const why = TRUNC_WHY[cov.truncationReason] || str(cov.truncationReason) || 'limit reached';
-    const sk = isObj(cov.skipped)
-      ? Object.entries(cov.skipped).filter(([, n]) => (fin(n) ?? 0) > 0).map(([k, n]) => skippedLabel(k, n)).join(', ')
-      : '';
-    return `Included ${inc ?? 'unknown'} of ${tot ?? 'unknown'} ${tot === 1 ? 'candidate group' : 'candidate groups'} across ${files} ${files === 1 ? 'scanned file' : 'scanned files'} (${why}).${excluded} Groups beyond the limit were not reviewed yet.${sk ? ` Skipped: ${sk}.` : ''}`;
+    return `Included ${inc === null ? 'unknown' : inc.toLocaleString('en-US')} of ${tot === null ? 'unknown' : tot.toLocaleString('en-US')} ${tot === 1 ? 'candidate group' : 'candidate groups'} (${why}).${excluded} Groups beyond the limit were not reviewed yet.`;
   }
 
   function applyLocal(data, local) {
@@ -880,10 +865,10 @@
     const out = [topBarEl(inst, x, data, m.now)];
     const prior = pending || isRunning(data.run) || data.run?.awaitingResults;
     if (!pending && (data.run || data.coverage)) {
-      const summary = coverage().summary(inst.deps.S, data.run, data.coverage, x, skippedLabel);
-      if (!prior) summary.append(coverage().outstanding(data.unjudged));
-      const stored = data.totals ? data.totals.open : data.open.length + (data.hidden.open || 0);
-      summary.append(` ${stored} stored open findings.`);
+      const summary = coverage().summary(inst.deps.S, data.run, data.coverage, x, skippedLabel, {
+        unjudged: prior ? [] : data.unjudged,
+        hasProgress: isRunning(data.run),
+      });
       out.push(summary);
     }
     if (prior && (data.open.length || data.filed.length || data.dismissed.length || data.unjudged?.length)) {
@@ -893,7 +878,7 @@
     const drawer = modelsOf(inst).modelsDrawerEl(x);
     if (drawer) out.push(drawer);
     const unjudgedBannerEl = window.DASH_APP.use('heals-unjudged', { arr, str, fin, mp, modelsOf, draftKey, redrawNow, coverage, actionsOf });
-    const unjudged = unjudgedBannerEl(inst, x, data);
+    const unjudged = unjudgedBannerEl(inst, x, data, { showProgress: pending || prior || !coverage().showsPairs(data.run, data.coverage) });
     if (unjudged) out.push(unjudged);
     const trunc = !pending && truncBannerEl(inst, data.coverage);
     if (trunc) out.push(trunc);

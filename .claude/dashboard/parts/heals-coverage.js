@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 window.DASH_APP.part('heals-coverage', () => {
   const count = (n) => Number.isSafeInteger(n) && n >= 0;
+  const posInt = (n) => (Number.isSafeInteger(n) && n > 0 ? n : null);
+  const isObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+  const fmt = (n) => n.toLocaleString('en-US');
+  const qty = (n, one, many = `${one}s`) => `${fmt(n)} ${n === 1 ? one : many}`;
+  const countRow = (label, n) => count(n) ? [label, fmt(n), false] : [label, 'Unknown', true];
   const active = (r) => r?.state === 'running' || r?.state === 'queued';
   const knownState = r => active(r) || ['done', 'failed', 'stopped', 'timed out'].includes(r.state);
   function progressKey(r) {
@@ -69,64 +74,276 @@ window.DASH_APP.part('heals-coverage', () => {
     return S.ctx.twice(b, 'spend', `Confirm paid review at ${r.commit.slice(0, 7)}`, () => go(b));
   }
 
-  function describe(r, c, skippedLabel) {
-    const lines = [];
-    if (r?.state === 'stopped' && partial(r, c)) lines.push('Stopped.');
-    if (r?.state === 'timed out' && partial(r, c)) lines.push('Timed out.');
-    if (complete(r, c)) lines.push('100% reviewed.');
-    if (r?.resumedFrom || (r?.continueId && !r.partialReason)) lines.push('Continued review.');
-    if (c === undefined) {
-      if (count(r.scannedCommits)) lines.push(`${r.scannedCommits} commits scanned.`);
-      if (count(r.total) && count(r.reviewed) && count(r.remaining) && r.reviewed + r.remaining === r.total) {
-        lines.push(`Reviewed ${r.reviewed} of ${r.total} evidence windows. ${r.remaining} remaining.`);
-        if (r.activeWindow) lines.push(`Reviewing window ${r.activeWindow}.`);
-      } else lines.push(active(r) ? 'Finding commits and evidence.' : 'Evidence coverage unknown.');
-    } else if (c) {
-      if (!active(r)) lines.push(`Scanned ${c.scannedFiles} files.`);
-      if (count(c.candidateGroupsTotal)) lines.push(`${c.candidateGroupsTotal} eligible groups.`);
-      else lines.push('Eligible group count unknown.');
-      if (count(c.handledGroups)) lines.push(`${c.handledGroups} already handled.`);
-      if (count(c.includedGroups)) lines.push(`${c.includedGroups} groups selected.`);
-      if (count(c.submittedPairs)) lines.push(`${c.submittedPairs} pairs submitted this run.`);
-      if (consistent(c)) {
-        lines.push(`${c.reviewedGroups} groups reviewed. ${c.remainingGroups} groups remaining.`);
-        lines.push(`${c.reviewedPairs} of ${c.reviewedPairs + c.remainingPairs} pairs reviewed. ${c.remainingPairs} pairs remaining.`);
-      } else lines.push('Review count unknown.');
-      const findings = r?.findingCount ?? c.findingCount;
-      if (count(findings)) lines.push(`${findings} verified findings in this run.`);
-      if (!c.truncated) {
-        const skipped = Object.entries(c.skipped || {}).filter(([, n]) => n > 0).map(([k, n]) => skippedLabel(k, n));
-        if (skipped.length) lines.push(`Files skipped: ${skipped.join(', ')}.`);
-      }
-    } else if (active(r)) lines.push('Finding eligible groups.');
-    else lines.push('Coverage unknown.');
-    for (const reason of new Set([r?.partialReason, r?.reason, c?.incompleteReason])) {
-      if (reason) lines.push(reason.replace(/ Start the audit again to review them\.$/, ''));
-    }
-    if (c === undefined && typeof r?.commit === 'string') lines.push(`Revision \`${r.commit.slice(0, 12)}\`.`);
-    if (r?.previous) return lines.join(' ');
-    if (r?.awaitingResults) return [...lines, 'Waiting for saved results and checkpoint status.'].join(' ');
-    if (resumable(r, c)) {
-      const scope = [r.area || 'all areas', r.diffSpec || r.since, r.source].filter(Boolean).join(', ');
-      lines.push(`Continue uses the saved scope (${scope}) and ${r.model}. Remaining work can incur charges.`);
-    } else if (!active(r) && !complete(r, c)) {
-      if (r?.checkpointReason) lines.push(r.checkpointReason);
-      lines.push(c === undefined ? 'No compatible checkpoint. Choose Run scan for a new scan.'
-        : 'No compatible checkpoint. Use the run button for a new audit.');
-    }
-    return lines.join(' ');
+  function waveProgress(run, hasCov = true) {
+    if (!hasCov) return null;
+    const batch = posInt(run?.batch), batches = posInt(run?.batches);
+    if (batch === null || batches === null || batches <= 1) return null;
+    const cur = Math.min(batch, batches);
+    return {
+      cur,
+      batches,
+      label: `Wave ${cur} of ${batches}`,
+      desc: `Reviewing wave ${cur} of ${batches}…`,
+    };
   }
 
-  function summary(S, r, c, x, skippedLabel) {
+  function skipName(skippedLabel, key, n, cap) {
+    const raw = typeof skippedLabel === 'function' ? skippedLabel(key, n) : '';
+    const text = typeof raw === 'string' && raw ? raw.replace(/^\d+\s+/, '') : '';
+    const clean = text || String(key).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase() || 'other';
+    return cap ? cap(clean) : clean;
+  }
+
+  function elapsedText(r, dur, cap) {
+    if (typeof dur !== 'function') return null;
+    const ms = Date.parse(r?.end) - Date.parse(r?.start);
+    if (!Number.isFinite(ms) || ms < 0) return null;
+    const raw = dur(ms / 1000);
+    return raw ? (cap ? cap(raw) : raw) : null;
+  }
+
+  function findingsText(n, resumed) {
+    const scope = resumed ? 'in the continued audit' : 'in this run';
+    return n === 0 ? `No findings ${scope}` : `${qty(n, 'finding')} ${scope}`;
+  }
+
+  function showsPairs(r, c) {
+    return !active(r) && !complete(r, c) && consistent(c) && (c.remainingPairs > 0 || c.remainingGroups > 0);
+  }
+
+  function sentence(s) {
+    return s && !/[.!?]$/.test(s) ? `${s}.` : s;
+  }
+
+  function nextActionText(r, c) {
+    if (r?.previous) return null;
+    if (r?.awaitingResults) return null;
+    if (resumable(r, c)) {
+      const scope = [r.area || 'all areas', r.diffSpec || r.since, r.source].filter(Boolean).join(', ');
+      return `Continue uses the saved scope (${scope}) and ${r.model}. Remaining work can incur charges.`;
+    }
+    if (!active(r) && !complete(r, c)) {
+      const base = c === undefined
+        ? 'No compatible checkpoint. Choose Run scan for a new scan.'
+        : 'No compatible checkpoint. Use the run button for a new audit.';
+      return r?.checkpointReason ? `${sentence(r.checkpointReason)} ${base}` : base;
+    }
+    return null;
+  }
+
+  function groupLine(c, resumed = false) {
+    const { candidateGroupsTotal: total, handledGroups: handled, reviewedGroups: reviewed, reviewedPairs: pairs } = c;
+    if (total === 0) return 'No eligible groups found.';
+    if (reviewed === 0 && handled === total) {
+      return `No groups needed review. All ${qty(total, 'eligible group')} ${total === 1 ? 'was' : 'were'} already handled.`;
+    }
+    const pairNote = count(pairs) && pairs !== reviewed ? ` (${qty(pairs, 'pair')})` : '';
+    const lead = `Reviewed ${qty(reviewed, 'group')}${pairNote}${resumed ? ', including saved' : ''}.`;
+    if (handled > 0) {
+      return `${lead} Of ${qty(total, 'eligible group')}, ${fmt(handled)} ${handled === 1 ? 'was' : 'were'} already handled.`;
+    }
+    return lead;
+  }
+
+  function incompleteHeading(r, c, isPattern) {
+    const noun = isPattern ? 'Scan' : 'Audit';
+    if (r?.awaitingResults) return 'Waiting for saved results';
+    if (partial(r, c)) {
+      if (r?.state === 'stopped') return 'Stopped with work remaining';
+      if (r?.state === 'timed out') return 'Timed out with work remaining';
+      return 'Coverage incomplete';
+    }
+    if (r?.state === 'done') return 'Coverage incomplete';
+    if (/daily spending limit|budget/i.test(r?.reason || r?.partialReason)) return 'Spending limit reached';
+    if (r?.state === 'stopped') return `${noun} stopped`;
+    if (r?.state === 'timed out') return `${noun} timed out`;
+    return `${noun} failed`;
+  }
+
+  function summarize(r, c, skippedLabel, opts = {}) {
+    const isPattern = c === undefined;
+    const isActive = active(r);
+    const isComplete = complete(r, c);
+    const resumed = Boolean(r?.resumedFrom || (r?.continueId && !r?.partialReason));
+    const findings = isPattern ? undefined : (r?.findingCount ?? c?.findingCount);
+    const invalid = (Array.isArray(opts.unjudged) ? opts.unjudged : []).filter((u) => u?.cause === 'invalid_output').length;
+    const meta = [];
+    const causes = [];
+    const groups = [];
+    let heading, line;
+
+    const elapsed = elapsedText(r, opts.dur, opts.cap);
+    if (isPattern) {
+      const hasWindows = count(r?.total) && count(r?.reviewed) && count(r?.remaining) && r.reviewed + r.remaining === r.total;
+      const found = count(opts.patternsFound) ? opts.patternsFound : Array.isArray(r?.patterns) ? r.patterns.length : undefined;
+      if (isActive) {
+        heading = r?.state === 'queued' ? 'Scan queued' : 'Scan running';
+        if (hasWindows) {
+          const win = posInt(r?.activeWindow) ? `Reviewing window ${fmt(r.activeWindow)}. ` : '';
+          line = `${win}Reviewed ${fmt(r.reviewed)} of ${qty(r.total, 'evidence window')}. ${fmt(r.remaining)} remaining.`;
+        } else line = 'Finding commits and evidence.';
+      } else if (isComplete) {
+        if (count(found)) {
+          const scope = resumed ? 'in the continued scan' : 'in this scan';
+          heading = found === 0 ? `No patterns ${scope}` : `${qty(found, 'pattern')} ${scope}`;
+        } else {
+          heading = 'Scan complete';
+        }
+        line = r.total === 0 ? 'No evidence windows to review.' : `Reviewed ${fmt(r.reviewed)} of ${qty(r.total, 'evidence window')}.`;
+      } else {
+        heading = incompleteHeading(r, c, true);
+        if (hasWindows && r.remaining > 0) {
+          line = `Reviewed ${fmt(r.reviewed)} of ${qty(r.total, 'evidence window')}. ${fmt(r.remaining)} remaining.`;
+        } else if (hasWindows) {
+          line = `Reviewed ${fmt(r.reviewed)} of ${qty(r.total, 'evidence window')}.`;
+        } else line = 'Evidence coverage unknown.';
+      }
+      if (count(r?.scannedCommits)) meta.push(`${qty(r.scannedCommits, 'commit')} scanned`);
+      if (elapsed) meta.push(elapsed);
+      if (resumed) meta.push('Continued review');
+      if (typeof r?.commit === 'string' && r.commit) meta.push(`Revision \`${r.commit.slice(0, 12)}\``);
+      const winRows = [
+        countRow('Total windows', r?.total),
+        countRow('Reviewed', r?.reviewed),
+        countRow('Remaining', r?.remaining),
+      ];
+      if (isActive && posInt(r?.activeWindow)) winRows.push(['Active window', fmt(r.activeWindow), false]);
+      if (isComplete && !count(found)) winRows.push(['Patterns in this scan', 'Unknown', true]);
+      groups.push({ title: 'Evidence windows', rows: winRows });
+    } else {
+      const ok = consistent(c);
+      const hasRunningCov = Boolean(opts.hasProgress && r?.state !== 'queued' && count(c?.scannedFiles));
+      const wave = waveProgress(r, !hasRunningCov)?.label || null;
+      if (isActive) {
+        heading = r?.state === 'queued' ? 'Audit queued' : 'Audit running';
+        if (ok) {
+          line = `${wave ? `${wave}. ` : ''}Reviewed ${fmt(c.reviewedPairs)} of ${qty(c.reviewedPairs + c.remainingPairs, 'pair')}. ${fmt(c.remainingPairs)} remaining.`;
+        } else if (c && count(c.submittedPairs)) {
+          line = `${wave ? `${wave}. ` : ''}${qty(c.submittedPairs, 'pair')} submitted this run.`;
+        } else {
+          line = `${wave ? `${wave}. ` : ''}Finding eligible groups.`;
+        }
+      } else if (isComplete) {
+        heading = count(findings) ? findingsText(findings, resumed) : 'Run finished';
+        line = groupLine(c, resumed);
+      } else {
+        heading = incompleteHeading(r, c, false);
+        if (ok && (c.remainingPairs > 0 || c.remainingGroups > 0)) {
+          line = `Reviewed ${fmt(c.reviewedPairs)} of ${qty(c.reviewedPairs + c.remainingPairs, 'pair')}. ${fmt(c.remainingPairs)} remaining across ${qty(c.remainingGroups, 'group')}.`;
+        } else if (ok) {
+          line = groupLine(c, resumed);
+        } else if (c) {
+          line = count(c.candidateGroupsTotal) ? 'Review count unknown.' : 'Eligible group count and review count unknown.';
+        } else {
+          line = 'Coverage unknown.';
+        }
+      }
+      if (count(c?.scannedFiles) && !hasRunningCov) meta.push(`${qty(c.scannedFiles, 'file')} scanned`);
+      if (!isComplete && count(findings)) meta.push(findingsText(findings, resumed));
+      if (elapsed) meta.push(elapsed);
+      if (resumed) meta.push('Continued review');
+
+      groups.push({
+        title: 'Groups',
+        rows: [
+          countRow('Eligible groups', c?.candidateGroupsTotal),
+          countRow('Already handled', c?.handledGroups),
+          countRow(resumed ? 'Selected' : 'Selected this run', c?.includedGroups),
+          countRow(resumed ? 'Reviewed (including saved)' : 'Reviewed this run', c?.reviewedGroups),
+          countRow('Remaining', c?.remainingGroups),
+        ],
+      });
+      const pairRows = [
+        countRow('Submitted this run', c?.submittedPairs),
+        countRow(resumed ? 'Reviewed (including saved)' : 'Reviewed', c?.reviewedPairs),
+        countRow('Remaining', c?.remainingPairs),
+      ];
+      if (invalid > 0) pairRows.push(['Invalid outputs', fmt(invalid), false]);
+      if (!isActive && !count(findings)) {
+        pairRows.push([resumed ? 'Findings in continued audit' : 'Findings in this run', 'Unknown', true]);
+      }
+      groups.push({ title: 'Pairs', rows: pairRows });
+
+      const skippedObj = c && isObj(c.skipped) ? c.skipped : null;
+      const skippedEntries = skippedObj ? Object.entries(skippedObj).filter(([, n]) => count(n) && n > 0) : null;
+      if (!skippedEntries) {
+        groups.push({ title: 'File exclusions', rows: [['Excluded files', 'Unknown', true]] });
+      } else if (!skippedEntries.length) {
+        groups.push({ title: 'File exclusions', rows: [['Excluded files', '0', false]] });
+      } else {
+        groups.push({
+          title: 'File exclusions',
+          rows: skippedEntries.map(([k, n]) => [skipName(skippedLabel, k, n, opts.cap), fmt(n), false]),
+        });
+      }
+    }
+
+    for (const reason of new Set([r?.partialReason, r?.reason, c?.incompleteReason])) {
+      if (reason) causes.push(reason.replace(/ Start the audit again to review them\.$/, ''));
+    }
+    if (invalid > 0) causes.push(`${qty(invalid, 'invalid output')}.`);
+    if (r?.awaitingResults && !r?.previous) causes.push('Waiting for saved results and checkpoint status.');
+    const action = nextActionText(r, c);
+    return { heading, line, meta, causes, action, groups, showChip: isPattern && !isActive };
+  }
+
+  function describe(r, c, skippedLabel, opts = {}) {
+    const model = summarize(r, c, skippedLabel, opts);
+    return [
+      sentence(model.heading),
+      sentence(model.line),
+      ...model.meta.map(sentence),
+      ...model.causes.map(sentence),
+      sentence(model.action),
+    ].filter(Boolean).join(' ');
+  }
+
+  function summary(S, r, c, x, skippedLabel, opts = {}) {
     const { h, chip, text } = S.ctx;
-    const box = h('div', 'audit-coverage sh-hint');
+    const repo = text.repoOf(x);
+    const model = summarize(r, c, skippedLabel, { ...opts, dur: S.ctx.dur, cap: S.ctx.cap });
+    const box = h('div', 'audit-coverage');
     box.setAttribute('role', 'status');
     box.dataset.key = 'coverage';
-    if (c === undefined && !active(r)) box.append(chip(...stateOf(r, c)), ' ');
-    const elapsed = Date.parse(r?.end) - Date.parse(r?.start);
-    if (elapsed >= 0) box.append(h('span', 'board-from', `${S.ctx.dur(elapsed / 1000)} · `));
-    box.append(text.fill(h('span'), describe(r, c, skippedLabel), text.repoOf(x), new Set(), 'notes'));
-    if (active(r)) box.append(' ', h('span', 'audit-age'));
+
+    const head = h('div', 'audit-coverage-head');
+    if (model.showChip) head.append(chip(...stateOf(r, c)));
+    head.append(h('strong', 'audit-coverage-title', model.heading));
+    box.append(head);
+
+    if (model.line) box.append(text.fill(h('p', 'audit-coverage-line'), model.line, repo, new Set(), 'notes'));
+    if (model.meta.length || active(r)) {
+      const meta = h('div', 'audit-coverage-meta');
+      model.meta.forEach((m, i) => {
+        if (i) meta.append(h('span', 'audit-coverage-sep', '·'));
+        meta.append(text.fill(h('span'), m, repo, new Set(), 'notes'));
+      });
+      if (active(r)) meta.append(h('span', 'audit-age'));
+      box.append(meta);
+    }
+    model.causes.forEach((msg) => box.append(text.fill(h('p', 'audit-coverage-cause'), msg, repo, new Set(), 'notes')));
+    if (model.action) box.append(text.fill(h('p', 'audit-coverage-action'), model.action, repo, new Set(), 'notes'));
+
+    if (model.groups.length) {
+      const det = h('details', 'audit-coverage-details');
+      det.dataset.key = 'coverage-details';
+      const sum = h('summary', null, 'Review details');
+      const grid = h('div', 'audit-coverage-groups');
+      model.groups.forEach((g) => {
+        const sec = h('div', 'audit-coverage-group');
+        sec.append(h('h5', 'audit-coverage-group-title', g.title));
+        const dl = h('dl', 'audit-coverage-rows');
+        g.rows.forEach(([label, value, unknown]) => {
+          const row = h('div', 'audit-coverage-row');
+          row.append(h('dt', null, label), h('dd', unknown ? 'is-unknown' : null, value));
+          dl.append(row);
+        });
+        sec.append(dl);
+        grid.append(sec);
+      });
+      det.append(sum, grid);
+      box.append(det);
+    }
     return box;
   }
 
@@ -165,5 +382,5 @@ window.DASH_APP.part('heals-coverage', () => {
     return box;
   }
 
-  return { active, knownState, progressKey, outstanding, stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable };
+  return { active, knownState, progressKey, outstanding, stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable, waveProgress, showsPairs };
 });

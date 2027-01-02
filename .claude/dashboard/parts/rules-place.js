@@ -151,7 +151,7 @@
   // under it, or with only controls the panel keeps, takes the values of the fields under it and the handlers of the
   // controls, node for node.
   function attrs(n, f) {
-    if (n.open && f.matches('details.rule-help')) f.open = true;
+    if (n.open && f.matches('details.rule-help, details.audit-coverage-details')) f.open = true;
     Array.from(n.attributes).forEach(({ name }) => { if (!f.hasAttribute(name)) n.removeAttribute(name); });
     Array.from(f.attributes).forEach(({ name, value }) => ctx.setAttr(n, name, value));
   }

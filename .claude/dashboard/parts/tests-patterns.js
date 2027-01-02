@@ -962,11 +962,13 @@
     const scan = ps(), n = num(scan.commitsSinceWatermark);
     const info = typeof scan.watermarkSha === 'string' ? `${n === null ? 'Unknown commits' : plural(n, 'commit', 'commits')} since last scan · Watermark ${scan.watermarkSha.slice(0, 7)}` : 'Not scanned yet';
     const review = !waiting && (a || scan.status || (l && { ...l, state: 'done' }));
-    if (review) el.append(window.DASH_APP.use('heals-coverage').summary(S, review, undefined, S.d));
+    const patternsFound = l && review && review.id === l.id && Array.isArray(l.patterns) ? patternsOf(l).length : undefined;
+    if (review) el.append(window.DASH_APP.use('heals-coverage').summary(S, review, undefined, S.d, undefined, { patternsFound }));
     const day = l && dayOf(l.start || l.end);
     const mark = h('span', 'tests-patterns-mark', l ? `Last completed scan: ${S.ctx.when(l.end || l.start, { showZone: true })} · ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.` : 'No completed scan yet.');
     if (l && review && review.id !== l.id) {
-      const prior = window.DASH_APP.use('heals-coverage').describe({ ...l, state: 'done', previous: true });
+      const priorFound = Array.isArray(l.patterns) ? patternsOf(l).length : undefined;
+      const prior = window.DASH_APP.use('heals-coverage').describe({ ...l, state: 'done', previous: true }, undefined, undefined, { patternsFound: priorFound });
       mark.append(' ', filled('span', 'audit-coverage', prior, repo));
     }
     if (day) tabs.append(h('span', 'vfy-utility', `Counts as of ${day}`));

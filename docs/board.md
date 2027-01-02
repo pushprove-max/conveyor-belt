@@ -5627,9 +5627,10 @@ the box shows "Started." with its answer, until the scan shows as running. If yo
 back, the box is still there, also when you started a scan in the other project. If the build machine refuses the scan,
 **Run scan** comes back with "Not started:" and the reason under it. If the Board loses the reply to **Run scan**
 or **Continue**, it shows "The audit may have started." Select **Check status** to check the scan.
-While the scan runs, the bar shows how many evidence windows the scan has reviewed. If the count is unknown,
+While the scan runs, the bar shows the current window and how many evidence windows are reviewed. If the count is unknown,
 the bar shows activity only. Select **Show output** to read the scan log. Only an admin can start or stop a
-scan.
+scan. The summary above the scan box uses the same **Review details** disclosure as the other Code Audits, with commit
+and evidence-window counts.
 
 The scan box gives the last scan time and the pattern and card counts. It leaves out closed and landed patterns.
 Each tab shows its count. The line under the active tab marks your place. The date beside the tabs tells you
@@ -7014,6 +7015,15 @@ button shows an unnumbered ring until snapshot marks confirm items, then counts 
 sends multiple requests in sequence, the count advances as each reply arrives. Each row in a batch shows its state
 (**Waiting**, **Filing**, **Filed**, **Not filed** with its reason, or **Not sent**). After a partial failure,
 **Try the N again** sends only the findings that failed or were not sent.
+The result summary starts with a short outcome heading, one line for what the run reviewed, and compact metadata
+for files scanned and run time (commits scanned and revision for **Commit Patterns**). In **Commit Patterns**, the
+outcome heading counts the patterns the scan found, before closed or landed entries are filtered out. A continued
+audit labels its findings and reviewed counts as including saved results. Open **Review details** to read
+aligned counts for groups, pairs and skipped files (or evidence windows in **Commit Patterns**). Unknown counts say
+**Unknown** instead of `0`. Stored open findings stay in the **Open Verified** tile and **Open** tab rather than
+inside the run summary. An incomplete run keeps remaining work, the cause and the next action visible without opening
+**Review details**. An active run keeps the wave or window and reviewed progress visible without repeating the wave
+or file count already shown in **Audit progress**.
 The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerprint changes.
 If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
 

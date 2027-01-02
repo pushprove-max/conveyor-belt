@@ -481,7 +481,8 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
     else next(w2, clone(retryData));
     const box = w2.document.querySelector('.sh-unjudged');
     assert.equal(box.querySelectorAll('.mp-row').length, 1, `one picker at ${width}`);
-    assert.match(box.textContent, /13 of 15 reviewed/);
+    assert.match(w2.document.querySelector('.audit-coverage').textContent, /Reviewed 13 of 15 pairs/);
+    assert.doesNotMatch(box.textContent, /13 of 15 reviewed/, 'retry panel does not repeat summary progress');
     assert.match(box.textContent, /invalid output/);
     assert.match(box.textContent, /refused/);
     assert.doesNotMatch(box.textContent, /model refused/i);
@@ -507,7 +508,8 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
   const banner = w2.document.querySelector('.sh-unjudged');
   assert.ok(banner, 'renders amber Unjudged banner');
   assert.match(banner.textContent, /Review incomplete · 1 unjudged/, 'Dismiss hides the dismissed unjudged item');
-  assert.match(banner.textContent, /13 of 15 reviewed/, 'Dismiss does not count as a decision');
+  assert.match(w2.document.querySelector('.audit-coverage').textContent, /Reviewed 13 of 15 pairs/, 'Dismiss does not count as a decision');
+  assert.doesNotMatch(banner.textContent, /13 of 15 reviewed/);
   assert.match(banner.textContent, /Watermark held/);
   assert.match(banner.textContent, /ops\/remote_exec\.py:74/);
   assert.match(banner.textContent, /duplicate-helper/);

@@ -815,9 +815,11 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   const truncText = doc.querySelector('.sh-ssot-trunc-text').textContent;
   assert.doesNotMatch(truncText, /Truncated coverage/i, 'coverage text does not repeat the warning chip');
   assert.doesNotMatch(truncText, /watermark|nonSource|parseErrors|1 symlinks/i, 'coverage text omits jargon and raw keys');
-  assert.match(truncText, /Included 10 of 20 candidate groups across 42 scanned files/);
+  assert.match(truncText, /Included 10 of 20 candidate groups \(candidate group limit reached\)\./);
   assert.match(truncText, /Groups beyond the limit were not reviewed yet\./);
-  assert.match(truncText, /226 non-source, 1 symlink, 7 fixtures, 2 parse errors, 3 vendored/);
+  assert.doesNotMatch(truncText, /42 scanned files|non-source/i, 'truncation notice does not duplicate summary metadata or file exclusions');
+  assert.match(doc.querySelector('.audit-coverage-meta').textContent, /42 files scanned/);
+  assert.match(doc.querySelector('.audit-coverage-details').textContent, /Non-source226.*Symlink1.*Fixtures7.*Parse errors2.*Vendored3/s);
 
   // Rows order Diverged -> Bypass -> Exact copy; filter pills narrow the list cleanly.
   const rowPairs = () => Array.from(doc.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row'), (li) => li.dataset.pair);
@@ -1093,8 +1095,13 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   snap(wZero, dWave);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"]').textContent, /Reviewing wave 2 of 3…/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '25');
+  assert.equal(wZero.document.querySelector('.audit-coverage-line').textContent, 'Reviewed 3 of 12 pairs. 9 remaining.');
+  assert.doesNotMatch(wZero.document.querySelector('.audit-coverage').textContent, /Wave 2 of 3|18 files scanned/);
   snap(wZero, dPre);
-  assert.match(wZero.document.querySelector('.audit-coverage').textContent, /1 already handled.*6 pairs submitted.*3 of 12 pairs reviewed/);
+  const preCov = wZero.document.querySelector('.audit-coverage');
+  assert.match(preCov.querySelector('.audit-coverage-line').textContent, /Reviewed 3 of 12 pairs\. 9 remaining\./);
+  assert.doesNotMatch(preCov.textContent, /Wave 2 of 3|18 files scanned/);
+  assert.match(preCov.querySelector('.audit-coverage-details').textContent, /Already handled1.*Submitted this run6/s);
 
   const stopBtn = wZero.document.querySelector('[data-act="ssot-stop"]');
   wZero.posts.splice(0);
