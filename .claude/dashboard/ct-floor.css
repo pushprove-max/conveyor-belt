@@ -757,6 +757,34 @@ li.sh-ssot-fold-row { padding: var(--sp-2); border: 1px solid var(--border); bor
   display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: var(--sp-2); align-items: center;
   min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-sm);
 }
+.sh-audit-preview {
+  display: flex; flex-direction: column; gap: var(--sp-2); flex: 1 1 100%; min-width: 0;
+  padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface-2); max-width: 100%; overflow-wrap: anywhere;
+}
+.sh-audit-preview-head, .sh-audit-preview-cost, .sh-audit-preview-actions {
+  display: flex; flex-wrap: wrap; gap: var(--sp-2); align-items: center; min-width: 0;
+}
+.sh-audit-preview-meta, .sh-audit-preview-status, .sh-audit-preview-cost-text, .sh-audit-preview-rates {
+  min-width: 0; overflow-wrap: anywhere;
+}
+.sh-audit-preview-facts {
+  display: flex; flex-wrap: wrap; gap: var(--sp-2); min-width: 0;
+}
+.sh-audit-preview-fact {
+  display: inline-flex; flex-direction: column; gap: 2px; min-width: 96px; max-width: 100%;
+  padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface);
+}
+.sh-audit-preview-fact.is-warn { border-color: var(--warn); background: var(--warn-bg); }
+.sh-audit-preview-label { font-size: var(--fs-xs); color: var(--muted); }
+.sh-audit-preview-val { font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.sh-audit-preview-note { margin: 0; overflow-wrap: anywhere; }
+.sh-audit-preview-err { margin: 0; color: var(--bad, var(--warn)); overflow-wrap: anywhere; }
+.sh-audit-preview-progress { max-width: 240px; }
+.sh-audit-preview-progress > i { width: 40%; }
+@media (max-width: 660px) {
+  .sh-audit-preview-fact { flex: 1 1 calc(50% - var(--sp-2)); min-width: 0; }
+}
 .sh-pane-audits .vfy-scan-row > *, .sh-pane-audits .vfy-scan-note > *,
 .sh-pane-audits .vfy-scanbar .btn, .sh-pane-audits .vfy-scanlive .btn {
   min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;

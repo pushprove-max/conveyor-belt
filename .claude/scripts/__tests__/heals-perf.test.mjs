@@ -51,7 +51,7 @@ function board(...perfs) {
     async post(button, action, args, reply, arm = true) {
       w.reply = { ok: true, status: 200, text: async () => reply };
       button.click();
-      if (arm) { assert.equal(w.posts.length, 0, `${action} must arm before posting`); button.click(); }
+      if (arm) { await settle(); assert.equal(w.posts.length, 0, `${action} must arm before posting`); button.click(); }
       await settle();
       await settle();
       assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action, args, repo: 'sample' }]);

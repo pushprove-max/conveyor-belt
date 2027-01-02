@@ -88,6 +88,7 @@ test('Commit Patterns keeps one paid start through 45 seconds and ignores a diff
   model.value = 'claude-opus-5-6';
   model.dispatchEvent(new w.Event('change', { bubbles: true }));
   run().click();
+  await settle();
   assert.match(pane.querySelector('.sh-audit-confirm').textContent, /Incremental.*claude-opus-5-6/);
   assert.equal(w.posts.length, 0);
   run().click();
@@ -273,6 +274,7 @@ test('Commit Patterns reports a failed action when the last successful result ha
   w.reply = { ok: true, status: 200, text: async () => id };
   const run = () => $(w, '.sh-pane-patterns [data-act="pattern-run"]');
   run().click();
+  await settle();
   run().click();
   await settle();
   await settle();
@@ -301,6 +303,7 @@ test('Commit Patterns reports a failed action when the last successful result ha
   area.dispatchEvent(new w.Event('input', { bubbles: true }));
   w.reply = { ok: false, status: 400, text: async () => 'area does not exist' };
   run().click();
+  await settle();
   run().click();
   await settle();
   await settle();
@@ -760,6 +763,7 @@ test('Commit Patterns hub: clicks keeping focus elsewhere bind ACT_FEEDBACK to b
   searchInput.focus();
   assert.equal(w.document.activeElement, searchInput, 'focus is on pattern-search input');
   $(w, '.sh-pane-patterns [data-act="pattern-run"]').click();
+  await settle();
   $(w, '.sh-pane-patterns [data-act="pattern-run"]').click();
   await settle();
   w.ACT_FEEDBACK.refreshToasts();
@@ -807,4 +811,64 @@ test('Commit Patterns hub: shows live cost beside active model and terminal cost
   snap(w, makeSnap({ patternScan: { ...baseScan, running: null, status: doneStatus } }));
   await settle();
   assert.match(pane.querySelector('.audit-coverage-meta .audit-cost').textContent, /^\$0\.31$/);
+});
+
+// Bug it catches (#4972 Design): Commit Patterns shows range/commits/windows and estimated/unknown cost before launch,
+// cancels without posting, and passes --preview-id on confirm.
+test('Commit Patterns hub: prepares read-only preview with windows and cost before paid launch', async () => {
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample' }, makeSnap());
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const pane = $(w, '.sh-pane-patterns');
+  const run = () => pane.querySelector('[data-act="pattern-run"]');
+  w.previewReply = {
+    ok: true, status: 200,
+    json: async () => ({
+      previewId: '112233445566', action: 'pattern-scan', commit: SHA,
+      source: 'both', cli: 'claude', model: 'claude-sonnet-5-5', effort: 'medium',
+      coverage: { range: `${SHA.slice(0, 7)}..${SHA.slice(0, 7)}`, scannedCommits: 18, bugCommits: 5, selfHealsOpen: 2, batchCount: 3, totalWindows: 3 },
+      cost: { state: 'estimated', basis: 'measured', usd: 0.9, usdLow: 0.6, usdHigh: 1.2, perBatchUsd: 0.3, sampleCalls: 4, uncertainty: 'Window count is fixed before start; reading depth inside each window and retries vary.' },
+      reused: false,
+    }),
+  };
+  run().click();
+  await settle();
+  await settle();
+  const box = pane.querySelector('.sh-audit-confirm');
+  assert.equal(box.hidden, false);
+  assert.match(box.textContent, /18/);
+  assert.match(box.textContent, /3 windows/);
+  assert.match(box.textContent, /~\$0\.60–\$1\.20 est\./);
+  assert.match(box.textContent, /reading depth inside each window/);
+  assert.equal(w.posts.length, 0);
+
+  // Bug it catches (#4972 E6): Area / file preview must keep area even when range is "all",
+  // and a historical Diff preview must display cov.headSha instead of the branch SHA pv.commit.
+  box.querySelector('button').click();
+  await settle();
+  const olderSha = 'deadbeef0123456789abcdef0123456789abcdef';
+  w.previewReply = {
+    ok: true, status: 200,
+    json: async () => ({
+      previewId: '223344556677', action: 'pattern-scan', commit: SHA, area: 'conveyor/lib',
+      source: 'both', cli: 'claude', model: 'claude-sonnet-5-5', effort: 'medium',
+      coverage: { range: 'all', headSha: olderSha, scannedCommits: 5, bugCommits: 1, selfHealsOpen: 0, batchCount: 1, totalWindows: 1 },
+      cost: { state: 'unknown', usd: null, reason: 'Cost is unknown.' },
+      reused: false,
+    }),
+  };
+  run().click();
+  await settle();
+  await settle();
+  const metaText = pane.querySelector('.sh-audit-preview-meta').textContent;
+  assert.match(metaText, /conveyor\/lib/, 'area must stay visible when range is all');
+  assert.match(metaText, /deadbee/, 'historical diff preview must show cov.headSha');
+  assert.doesNotMatch(metaText, new RegExp(SHA.slice(0, 7)), 'must not label historical diff with current branch SHA');
+
+  w.reply = { ok: true, status: 200, text: async () => 'abcdef012345' };
+  run().click();
+  await settle();
+  await settle();
+  assert.equal(w.posts.length, 1);
+  assert.equal(w.posts[0].body.action, 'pattern-scan');
+  assert.deepEqual(w.posts[0].body.args.slice(0, 2), ['--preview-id', '223344556677']);
 });

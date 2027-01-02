@@ -30,6 +30,7 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
     if (reply) {
       w.reply = { ok: true, status: 200, text: async () => reply };
       act(name).click();
+      await settle();
       assert.equal(w.posts.length, 0, name + ' needs confirmation');
     }
     act(name).click();

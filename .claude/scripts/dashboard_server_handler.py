@@ -391,6 +391,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return _automations.handle_get(self, path)
         if path == '/api/audit-findings':
             return self.audit_findings()
+        if path == '/api/audit-preview':
+            return self.audit_preview()
         if path.startswith(_ghchecks.PATH):
             return self.github_checks(path.removeprefix(_ghchecks.PATH))
         if path == '/api/remote' or path.startswith('/api/remote/'):
@@ -618,6 +620,32 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return self.reply(400, result['invalid'])
         if 'error' in result:
             return self.reply(409, result['error'])
+        return Handler.json_reply(self, 200, result, {'Cache-Control': 'no-store'})
+
+    def audit_preview(self):
+        user = self.authed()
+        if not user:
+            return self.reply(401, 'Log in to preview an audit.')
+        if not _auth.is_admin(user):
+            return self.reply(403, 'Only an admin can preview a code audit or commit pattern scan.')
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+        cli_action, args, why = _patterns.preview_args(qs)
+        if why:
+            return self.reply(400, why)
+        route = self._tracker_host(qs['repo'][0])
+        if not route:
+            return
+        host, target, engine, records = route
+        err, run = _tracker.exec_host_script(host, target, _patterns.preview_script(engine, records[qs['repo'][0]], cli_action, args), None, 180)
+        if err:
+            return self.reply(*err)
+        if run.returncode:
+            msg = (run.stderr.strip().splitlines() or ['Cannot prepare audit preview.'])[-1]
+            return self.reply(400 if run.returncode == 2 else 502, msg)
+        try:
+            result = json.loads(run.stdout)
+        except ValueError:
+            return self.reply(502, 'The host returned an invalid audit preview.')
         return Handler.json_reply(self, 200, result, {'Cache-Control': 'no-store'})
 
     def github_checks(self, what):

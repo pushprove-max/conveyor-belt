@@ -3,7 +3,7 @@
 // verifies shared registry loading, condition filter chips, Risky site and Contender quote labels
 // (with Contender omitted when absent), and standard filing/dismiss controls routed to concurrency-* actions.
 import assert from 'node:assert/strict';
-import { cases, full, settle, tick, cssAt } from './dashboard-view.helpers.mjs';
+import { advance, cases, cssAt, full, settle, tick } from './dashboard-view.helpers.mjs';
 import { live, snap, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -40,6 +40,7 @@ test('Concurrency loads from shared registry, shows Risky site/Contender quotes,
     const button = act(name);
     w.reply = { ok: true, status: 200, text: async () => reply };
     button.click();
+    await settle();
     assert.equal(w.posts.length, 0, `${name} must arm before posting`);
     button.click();
     await settle();
@@ -297,6 +298,7 @@ test('Concurrency keeps checking beyond 16 reads, holds Stopping until confirmed
     const runBtn = get('[data-act="concurrency-run"]');
     w.reply = { ok: true, status: 200, text: async () => id3 };
     runBtn.click();
+    await settle();
     runBtn.click();
     await settle();
     await settle();
@@ -1046,4 +1048,111 @@ test('Concurrency audit: cost-only updates keep progress age and focus, and term
   src.emit('snapshot', twoProjectSnap({ run: delayedEnded, open: [] }, { open: [] }));
   await settle();
   assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^Usage unavailable$/);
+});
+
+// Bug it catches (#4972 D1, D2, D3): Run must prepare a read-only preview before any paid dispatch,
+// show 48 planned waves for 1885 candidates, never expire on a slow scan (>6s), abort on cancel/Escape,
+// refuse blind launch on failed preview, keep Cost unknown distinct from $0, launch once with --preview-id,
+// and wrap cleanly at 390, 660 and 1280px.
+test('Concurrency preview: 1885 candidates/48 waves, slow scan, cancel, error, zero cost, keyboard and responsive styles', async () => {
+  const w = live({ query: '?tab=selfheals&view=concurrency&project=sample' }, snapshot({ open: [] }));
+  const get = (sel) => w.document.querySelector(sel);
+  const pane = get('.sh-pane-concurrency');
+  const run = () => get('[data-act="concurrency-run"]');
+  const confirmBox = () => pane.querySelector('.sh-audit-confirm');
+  const preview1885 = {
+    previewId: '0123456789ab', action: 'concurrency-audit', commit: 'ce81341000000000000000000000000000000000',
+    area: null, cli: 'claude', model: 'claude-opus-5-6', effort: 'high', fallbacks: [], skeptic: null,
+    coverage: { scannedFiles: 312, handledGroups: 12, remainingCandidates: 1885, remainingGroups: 1885, batchCount: 48, truncated: false },
+    cost: { state: 'unknown', usd: null, reason: 'No price is configured for claude-opus-5-6. Cost is unknown.', uncertainty: 'Retries and split rescue can add extra calls.' },
+    reused: false,
+  };
+  let resolveSlow, aborted = false;
+  w.previewReply = (_url, signal) => new Promise((resolve) => {
+    signal.addEventListener('abort', () => { aborted = true; });
+    resolveSlow = resolve;
+  });
+  // First Enter starts slow preview; no POST /control sent.
+  run().focus();
+  run().click();
+  assert.equal(w.posts.length, 0);
+  assert.equal(confirmBox().hidden, false);
+  assert.match(confirmBox().textContent, /Preparing preview/);
+  // Clicking Run while still loading does not launch.
+  run().click();
+  assert.equal(w.posts.length, 0);
+  // Cancel aborts fetch and returns focus to Run.
+  confirmBox().querySelector('button').click();
+  assert.equal(aborted, true, 'cancel aborts in-flight preview');
+  assert.equal(confirmBox().hidden, true);
+  assert.equal(w.document.activeElement, run());
+  // Slow preview taking > 6s (ARM_MS) stays open and never expires.
+  aborted = false;
+  w.previewReply = (_url, signal) => new Promise((resolve) => {
+    signal.addEventListener('abort', () => { aborted = true; });
+    resolveSlow = resolve;
+  });
+  run().click();
+  const loadingCancel = confirmBox().querySelector('button');
+  loadingCancel.focus();
+  assert.equal(w.document.activeElement, loadingCancel, 'Cancel receives keyboard focus while loading');
+  advance(w, 8000);
+  await settle();
+  assert.equal(confirmBox().hidden, false, 'slow preview must not expire confirmation');
+  assert.match(confirmBox().textContent, /8 s/);
+  resolveSlow({ ok: true, status: 200, json: async () => preview1885 });
+  await settle();
+  await settle();
+  assert.equal(confirmBox().hidden, false);
+  // Bug it catches (#4972 E7): finishing preview while Cancel has focus must restore focus to the new Cancel button
+  // so Escape still reaches the confirmation key handler.
+  const readyCancel = confirmBox().querySelector('button');
+  assert.equal(w.document.activeElement, readyCancel, 'Cancel retains focus when preview finishes');
+  assert.match(confirmBox().textContent, /ce81341/);
+  assert.match(confirmBox().textContent, /312/);
+  assert.match(confirmBox().textContent, /12 groups/);
+  assert.match(confirmBox().textContent, /1,885/);
+  assert.match(confirmBox().textContent, /48 waves/);
+  assert.match(confirmBox().textContent, /Cost unknown/);
+  assert.doesNotMatch(confirmBox().textContent, /\$0\.00/);
+  assert.match(confirmBox().textContent, /Retries and split rescue/);
+  // Check responsive wrap rules at 390, 660, 1280px.
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  for (const width of [1280, 660, 390]) {
+    style.textContent = cssAt(width);
+    assert.equal(w.getComputedStyle(confirmBox()).flexWrap, 'wrap', `confirm wraps at ${width}px`);
+    assert.equal(w.getComputedStyle(confirmBox().querySelector('.sh-audit-preview-facts')).flexWrap, 'wrap', `facts wrap at ${width}px`);
+  }
+  style.remove();
+  // Escape from focused Cancel closes preview and returns focus to Run with 0 launches.
+  w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(confirmBox().hidden, true);
+  assert.equal(w.posts.length, 0);
+  assert.equal(w.document.activeElement, run());
+  // Failed preparation shows alert and second click retries preview instead of launching blind.
+  w.previewReply = { ok: false, status: 502, text: async () => 'scanner crashed' };
+  run().click();
+  await settle();
+  await settle();
+  assert.match(confirmBox().textContent, /Preview failed: scanner crashed/);
+  assert.equal(w.posts.length, 0);
+  // Zero candidates reports $0.00 explicitly.
+  w.previewReply = { ok: true, status: 200, json: async () => ({
+    ...preview1885, previewId: 'fedcba987654',
+    coverage: { scannedFiles: 10, handledGroups: 10, remainingCandidates: 0, remainingGroups: 0, batchCount: 0 },
+    cost: { state: 'zero', usd: 0, usdLow: 0, usdHigh: 0, uncertainty: 'No model calls are planned for this scope.' },
+  }) };
+  run().click();
+  await settle();
+  await settle();
+  assert.match(confirmBox().textContent, /\$0\.00/);
+  assert.match(confirmBox().textContent, /0 waves/);
+  assert.equal(w.posts.length, 0);
+  // Second click on ready preview launches ONCE with --preview-id.
+  w.reply = { ok: true, status: 200, text: async () => 'aaaaaaaaaaaa' };
+  run().click();
+  await settle();
+  await settle();
+  assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'concurrency-audit', args: ['--preview-id', 'fedcba987654'], repo: 'sample' }]);
 });

@@ -971,15 +971,15 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.equal(areaIn.disabled, false, 'Area input is enabled at 0 self-heals');
   assert.equal(runBtn.disabled, false, 'Run SSOT audit is enabled at 0 self-heals');
 
-  // Invalid area path is rejected client-side without posting.
+  // Invalid area path is rejected client-side during preview without posting.
   areaIn.value = '../etc'; areaIn.dispatchEvent(new wZero.Event('input'));
   wZero.posts.splice(0);
-  runBtn.click(); runBtn.click();
-  await settle();
+  runBtn.click(); await settle(); await settle();
   assert.equal(wZero.posts.length, 0, 'invalid area path does not post ssot-audit');
   assert.equal(wZero.document.querySelector('.sh-ssot-note'), null, 'legacy .sh-ssot-note is removed');
-  assert.equal(wZero.document.querySelector('[data-act="ssot-run"]').textContent, 'Try again');
-  assert.match(wZero.document.querySelector('[data-act="ssot-run"]').nextElementSibling?.textContent || '', /Not started:/);
+  assert.match(wZero.document.querySelector('.sh-audit-confirm').textContent, /Preview failed:.*Area path/);
+  runBtn.click(); await settle();
+  assert.equal(wZero.posts.length, 0, 'retrying invalid preview never posts ssot-audit');
 
   // Blank area path posts backward-compatible args: []; bare 12-hex reply renders human start note.
   const origReplyZero = wZero.reply;
@@ -989,6 +989,7 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   wZero.posts.splice(0);
   // Changing the area requires fresh confirmation, including after validation failed.
   wZero.document.querySelector('[data-act="ssot-run"]').click();
+  await settle();
   assert.equal(wZero.posts.length, 0);
   wZero.document.querySelector('[data-act="ssot-run"]').click();
   await settle(); await settle();
@@ -1013,6 +1014,7 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   nextArea.value = 'src/api'; nextArea.dispatchEvent(new wZero.Event('input'));
   wZero.posts.splice(0);
   wZero.document.querySelector('[data-act="ssot-run"]').click();
+  await settle();
   assert.equal(wZero.posts.length, 0, 'Run SSOT audit requires second click');
   const armed = wZero.document.querySelector('[data-act="ssot-run"]');
   assert.match(armed.closest('.vfy-scanbar').querySelector('.sh-audit-confirm').textContent, /src\/api/);
@@ -1547,7 +1549,7 @@ test('Code audit feedback stays scoped to its project across project switches an
   const doc = w.document;
   const runBtn = () => doc.querySelector('.sh-ssot-run-btn');
   w.replies = { control: Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('sample busy') }) };
-  runBtn().click(); runBtn().click();
+  runBtn().click(); await settle(); runBtn().click();
   await settle(); await settle();
   assert.equal(runBtn().textContent, 'Try again');
 
@@ -1627,7 +1629,7 @@ test('Code audit Stop refusal does not overwrite Run button when the run ends', 
   assert.equal(runBtn().textContent, 'Run SSOT Drift audit');
   w.posts.splice(0);
   w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('ab1234567890') }) };
-  runBtn().click(); runBtn().click();
+  runBtn().click(); await settle(); runBtn().click();
   await settle(); await settle();
   assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'ssot-audit', args: [], repo: 'sample' }]);
 });

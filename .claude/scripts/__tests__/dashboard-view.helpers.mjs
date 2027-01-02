@@ -599,6 +599,34 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
     if (/^api\/plans\/[0-9a-f]{12}\/draft\?/.test(url)) {
       return Promise.resolve({ ok: Boolean(w.draftReply), json: async () => w.draftReply(url) });
     }
+    if (/^api\/audit-preview\?/.test(url)) {
+      assert.ok(opt && opt.cache === 'no-store' && opt.signal instanceof w.AbortSignal, `${url} is read with no-store and its abort signal`);
+      (w.previewAsks = w.previewAsks || []).push(url);
+      if (typeof w.previewReply === 'function') return Promise.resolve(w.previewReply(url, opt.signal));
+      if (w.previewReply) return Promise.resolve(w.previewReply);
+      const q = new URLSearchParams(url.slice(url.indexOf('?') + 1));
+      const isPat = q.get('audit') === 'patterns';
+      const spec = (q.get('model') || 'claude:Tests model:medium').split(':');
+      const effort = spec.length >= 3 ? spec.pop() : 'medium';
+      const cli = spec.length >= 2 ? spec.shift() : 'claude';
+      const model = spec.join(':') || 'Tests model';
+      return Promise.resolve({
+        ok: true, status: 200,
+        json: async () => ({
+          previewId: null,
+          action: isPat ? 'pattern-scan' : `${q.get('audit')}-audit`,
+          commit: 'ce81341000000000000000000000000000000000',
+          area: q.get('area') || null,
+          source: q.get('source') || null,
+          cli, model, effort, fallbacks: [], skeptic: null,
+          coverage: isPat
+            ? { range: q.get('diff') || q.get('since') || 'Incremental', scannedCommits: 4, batchCount: 1, totalWindows: 1 }
+            : { scannedFiles: 12, handledGroups: 0, remainingCandidates: 2, remainingGroups: 2, batchCount: 1 },
+          cost: { state: 'unknown', usd: null, reason: 'No comparable runs yet.', uncertainty: 'Retries and fallbacks can add extra calls.' },
+          reused: false,
+        }),
+      });
+    }
     // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}); with none, the server's
     // default, On, as dashboard_server_pages.py answers before any choice is set.
     if (url === 'open.json') {

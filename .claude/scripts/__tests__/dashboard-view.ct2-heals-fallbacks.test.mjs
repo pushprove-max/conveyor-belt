@@ -34,6 +34,7 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
     if (reply) {
       w.reply = { ok: true, status: 200, text: async () => reply };
       button.click();
+      await settle();
       assert.equal(w.posts.length, 0, name + ' must arm before posting');
     }
     button.click();

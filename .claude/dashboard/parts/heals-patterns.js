@@ -155,6 +155,20 @@
       filedOf: (p, n) => cardFile().filedOf(p, n),
       MODEL, NO_SEAT, BODY_MAX, draw: () => drawNow(), WAIT, CAME: ui.CAME, ACTS,
     };
+    localS.confirmRun = (b, bar, details, scanArgs, launch, refuse) => {
+      const repo = localS.d.repo, api = window.DASH_APP.auditPreview;
+      const runStart = (_btn, pv) => {
+        const args = scanArgs();
+        if (typeof args === 'string' || localS.busy) { refuse(typeof args === 'string' ? args : WAIT); drawNow(); return; }
+        launch(pv?.previewId ? ['--preview-id', pv.previewId, ...args] : args);
+      };
+      const prepare = ({ signal }) => {
+        const args = scanArgs();
+        if (typeof args === 'string') return Promise.reject(new Error(args));
+        return api.fetchPreview(api.paramsFromArgs(repo, 'patterns', args), signal);
+      };
+      window.DASH_APP.auditStart.confirm(localS.ctx, localS, b, bar, details, runStart, false, { label: b.textContent, prepare });
+    };
     const { patternsPart } = window.DASH_APP.use('tests-patterns', shared);
 
     function rootOf(el) {
@@ -248,7 +262,7 @@
       localS.ctxs = { tests: healsS.ctx };
       const rows = list(m?.lists).filter((r) => obj(r) && typeof r.repo === 'string');
       const all = Boolean(m?.all);
-      if (rows.length !== 1 || all) watch.detach();
+      if (rows.length !== 1 || all) { localS.auditConfirm?.reset(); watch.detach(); }
       if (!rows.length) {
         localS.d = null;
         el.replaceChildren(healsS.ctx.state('empty', 'No commit patterns to show', 'Conveyor has not read Self-heals data for a project yet.'));
@@ -266,6 +280,7 @@
         prev.running || prev.status, nextRun || nextD.tests.patternScan.status)) return;
       const nextSnap = nextRun !== localS.lastRun;
       if (localS.d && localS.d.repo !== nextD.repo) {
+        localS.auditConfirm?.reset();
         localS.texts.clear();
         reading.clear();
         following.clear();

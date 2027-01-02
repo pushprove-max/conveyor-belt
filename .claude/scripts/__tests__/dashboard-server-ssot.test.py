@@ -189,6 +189,33 @@ class SsotAuditControls(unittest.TestCase):
         fresh_control()
         self.assertEqual((self.ctl(act('ssot-file', self.RUN, '--cards', '2,3')), self.out.text), (409, 'conveyor: nothing filed'))
 
+    def test_audit_preview_endpoint_and_preview_id_control(self):
+        # GET /api/audit-preview requires admin, validates options, routes to testaction --preview, and logs no ruling.
+        self.assertIsNone(dh.cli_add('alex', PW))
+        member = dh.login(trust=True, label='preview-member', user='alex')[1]
+        self.assertEqual(dh.get('/api/audit-preview?repo=sample&audit=concurrency', None).status, 401)
+        self.assertEqual(dh.get('/api/audit-preview?repo=sample&audit=concurrency', member).status, 403)
+        self.assertEqual(dh.get('/api/audit-preview?repo=sample&audit=unknown', self.ct).status, 400)
+        self.assertEqual(dh.get('/api/audit-preview?repo=sample&audit=concurrency&bogus=1', self.ct).status, 400)
+        self.assertEqual(dh.get('/api/audit-preview?repo=sample&audit=concurrency&area=../etc', self.ct).status, 400)
+        stub = os.path.join(HM, 'conveyor', 'conveyor.sh')
+        self.addCleanup(dh.control_setup)
+        payload = json.dumps({'previewId': self.RUN, 'action': 'concurrency-audit', 'coverage': {'batchCount': 48}})
+        dh.write(stub, f"#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > {os.path.join(HM, 'preview.args')}\nprintf '%s\\n' '{payload}'\n", 0o755)
+        res = dh.get('/api/audit-preview?repo=sample&audit=concurrency&area=src&model=claude:claude-sonnet-4-6:medium', self.ct)
+        self.assertEqual(res.status, 200, res.text)
+        self.assertEqual(json.loads(res.text)['coverage']['batchCount'], 48)
+        with open(os.path.join(HM, 'preview.args'), encoding='utf-8') as fh:
+            self.assertEqual(fh.read().splitlines(), ['testaction', 'concurrency-audit', '--preview', '--area', 'src', '--model', 'claude:claude-sonnet-4-6:medium'])
+        # POST /control accepts --preview-id <12-hex> and rejects invalid/duplicate/--preview flags.
+        dh.control_setup()
+        fresh_control()
+        self.assertEqual(self.ctl(act('concurrency-audit', '--preview-id', self.RUN, '--area', 'src')), 200, self.out)
+        self.assertEqual(self.ran(), ['testaction', 'concurrency-audit', '--preview-id', self.RUN, '--area', 'src'])
+        for bad_args in (['--preview'], ['--preview-id', 'bad'], ['--preview-id', self.RUN, '--preview-id', self.RUN], ['--preview-id', self.RUN, '--continue', self.RUN]):
+            fresh_control()
+            self.assertEqual((self.ctl(act('concurrency-audit', *bad_args)), calls()), (400, ''), str(bad_args))
+
 
 if __name__ == '__main__':
     unittest.main()

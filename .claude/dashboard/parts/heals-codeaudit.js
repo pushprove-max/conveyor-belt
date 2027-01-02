@@ -532,7 +532,8 @@
         const names = models.concat(skeptic?.enabled ? [skeptic] : []).map(r => r?.model ? mp().formatSpec(r) : 'Tests model');
         return `${inst.ui.areas.get(x.repo) || 'All areas'} · ${names.join(', ')}`;
       };
-      start.confirm(S.ctx, inst.ui, b, scan, details, btn => actionsOf(inst).runOrStop(x.repo, isRunning(run) ? run.id : null, btn), isRunning(run));
+      start.confirm(S.ctx, inst.ui, b, scan, details, (btn, pv) => actionsOf(inst).runOrStop(x.repo, isRunning(run) ? run.id : null, btn, null, null, pv?.previewId || null), isRunning(run),
+        isRunning(run) ? {} : { label: b.textContent, prepare: (o) => actionsOf(inst).prepareRun(x.repo, o) });
     }
     if (data.open.length && inst.ui.tab === 'open') left.append(start.jump(S.ctx, '.sh-ssot-work'));
     if (!isRunning(run) && !left.childElementCount) left.parentElement.hidden = true;

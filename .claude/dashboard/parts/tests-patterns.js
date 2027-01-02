@@ -287,11 +287,8 @@
       const source = SOURCES.find(([v]) => v === sourceOf(f))[1];
       return `${mode} ${scope} · ${source} · ${window.DASH_APP.use('model-picker').formatSpec(f.cli ? f : tmodel())}`;
     };
-    start().confirm(S.ctx, S, b, bar, details, () => {
-      const args = scanArgs();
-      if (typeof args === 'string' || S.busy) { refuse(typeof args === 'string' ? args : WAIT); draw(); return; }
-      launch(args);
-    });
+    const go = () => { const a = scanArgs(); if (typeof a === 'string' || S.busy) { refuse(typeof a === 'string' ? a : WAIT); draw(); return; } launch(a); };
+    if (S.confirmRun) S.confirmRun(b, bar, details, scanArgs, launch, refuse); else start().confirm(S.ctx, S, b, bar, details, go);
     if (!s) return [bar];
     const message = s.state === 'ended' ? s.text : `Not started: ${s.text}`;
     return [bar, filled('p', 'tests-fact tests-refused', message, null)];
