@@ -284,6 +284,12 @@ class Delivery(Interactive):
                     reply = hook(event, sid="child", invocationNum=0, lastUserInput="you are the foreman", **signal)
                     self.assertEqual(reply, {})
                     self.assertEqual(Path(common.MARK).read_bytes(), mark)
+        if "did not fit in this start" in start_reply["injectSteps"][0]["systemMessage"]["systemMessage"]:
+            # Overflowed SessionStart marks owner-rules pending; first reactive turn delivers it once without words.
+            first = hook("PreInvocation", invocationNum=1)
+            self.assertTrue(first["injectSteps"][0]["systemMessage"]["systemMessage"].startswith(
+                "# Owner rules updated (these rules replace the earlier owner rules):"
+            ))
         self.assertEqual(hook("PreInvocation", invocationNum=1), {})
         self.assertIn("injectSteps", hook("PreInvocation", invocationNum=0, lastUserInput="Take on the Foreman role!"))
         tool = {"name": "run_command", "id": "one", "args": {"CommandLine": "gh issue create --body text"}}

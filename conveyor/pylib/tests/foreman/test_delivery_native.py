@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from pylib.foreman import common, common_claim, native, run, start
+from pylib.foreman import common, common_claim, context, native, run, start
 from pylib.snapshot import wakes
 from pylib.tests.foreman.interactive_fixture import Interactive, limit
 
@@ -393,6 +393,28 @@ class DeliveryNative(Interactive):
             self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "changed"}), reactive=True), (1, ""))
             self.assertEqual([p.read_text() for p in self.pending.glob("*.wake")], ["expired wake\n"])
 
+    def test_native_reactive_preinvocation_sends_changed_owner_rules_once(self):
+        # Bug caught (#4979 E1): reactive PreInvocation bypassed words, so an ACTIVE Antigravity Foreman missed
+        # updated owner-rules.md until the next user prompt.
+        fhere = self.t + "/engine"
+        os.makedirs(fhere, exist_ok=True)
+        rules_path = Path(fhere, "owner-rules.md")
+        rules_path.write_text("# Owner rules A\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, CONVEYOR_INTERACTIVE_CLI="agy"), \
+                mock.patch.object(common, "FHERE", fhere), \
+                mock.patch.object(native.time, "time") as clock:
+            clock.return_value = 100
+            self.assertEqual(common_claim.claim("s1"), 0)
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "first"}))[0], 0)
+            # Seed the digest on unchanged text, then update owner-rules.md to B.
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "first"}), reactive=True), (0, ""))
+            rules_path.write_text("# Owner rules B\n", encoding="utf-8")
+            rc, out = self._native("PreInvocation", json.dumps({"prompt": "first"}), reactive=True)
+            self.assertEqual(rc, 0)
+            self.assertTrue(out.startswith(context.OWNER_RULES_REPLACED))
+            self.assertIn("# Owner rules B", out)
+            self.assertEqual(self._native("PreInvocation", json.dumps({"prompt": "first"}), reactive=True), (0, ""))
+
     def test_agy_hook_reactive_background_exit(self):
         """Installed agy-hook.sh settles and re-arms on reactive turns without injecting words or touching subagents."""
         # Bug caught (#3726): agy-hook.sh dropped PreInvocation (invocationNum > 0) and Stop (continuationActive=True)
@@ -408,7 +430,14 @@ class DeliveryNative(Interactive):
                                                       env=dict(os.environ, ANTIGRAVITY_ROOT_CONVERSATION_ID=root),
                                                       cwd=self.t, text=True, timeout=limit(30)))
 
-        hook("SessionStart", root="s1", rootConversationId="s1")
+        start_reply = hook("SessionStart", root="s1", rootConversationId="s1")
+        start_msg = start_reply["injectSteps"][0]["systemMessage"]["systemMessage"]
+        if "did not fit in this start" in start_msg:
+            # Overflowed SessionStart marks owner-rules pending; first reactive turn delivers it once without words.
+            first = hook("PreInvocation", invocationNum=1)
+            msg = first["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertTrue(msg.startswith(context.OWNER_RULES_REPLACED))
+            self.assertNotIn("This session is now the Foreman", msg)
         self.assertEqual(hook("PreInvocation", invocationNum=1), {})
         hook("PreInvocation", invocationNum=0, lastUserInput="hello")
         stop = {"continuationActive": False, "terminationReason": "NO_TOOL_CALL"}

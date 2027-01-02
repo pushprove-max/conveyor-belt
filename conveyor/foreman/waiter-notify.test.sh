@@ -168,3 +168,51 @@ wait "$psess" || :
 trap 'rm -rf "$tmp"' EXIT
 [ "$rc" = 2 ] && grep -q '^Pitfalls: ' pitfalls3.err || { echo "missing pitfalls item did not wake after 7 days (rc $rc): $(cat pitfalls3.err)" >&2; exit 1; }
 echo 'ok active Foreman gets weekly pitfalls wake without waiting for Renew'
+
+# Bug caught (#4979 E1): automatic Claude/Codex/OpenCode wakes went through waiter.sh without running words,
+# so a running Foreman missed updated owner-rules.md on a wake turn.
+rm -rf pending && mkdir pending
+rm -f last-wake.txt sent-stop owner-rules-digest
+fake_eng=$tmp/rules-engine
+mkdir -p "$fake_eng/conveyor/foreman"
+cp -a "$here/." "$fake_eng/conveyor/foreman/"
+ln -s "$here/../lib" "$fake_eng/conveyor/lib"
+cp -a "$here/../pylib" "$fake_eng/conveyor/pylib"
+ln -s "$here/../conveyor.sh" "$fake_eng/conveyor/conveyor.sh"
+printf '# Owner rules A\n' > "$fake_eng/conveyor/foreman/owner-rules.md"
+PYTHONPATH="$fake_eng/conveyor" python3 -S -c '
+import sys
+from pylib.foreman import common, context
+common.FHERE, common.FD, common.MARK = sys.argv[1], sys.argv[2], sys.argv[2] + "/session"
+context.record_owner_rules("s1", context.owner_rules_text())
+' "$fake_eng/conveyor/foreman" "$tmp"
+printf '# Owner rules B\n' > "$fake_eng/conveyor/foreman/owner-rules.md"
+printf 'wake line one\n' > pending/1.wake
+export WATCH='sleep 60' # sleep: stand-in quiet watcher while waiter delivers the wake
+sleep 60 & wsess=$! # sleep: stand-in session for wake owner-rules update check
+trap 'kill "$wsess" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$wsess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$fake_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> rules1.err
+rc=$?
+set -e
+[ "$rc" = 2 ] || { echo "wake with changed owner rules did not exit 2 (rc $rc): $(cat rules1.err)" >&2; exit 1; }
+grep -q '^wake line one$' rules1.err && grep -q '^# Owner rules updated' rules1.err && grep -q '^# Owner rules B$' rules1.err \
+  || { echo "wake did not include updated owner rules: $(cat rules1.err)" >&2; exit 1; }
+[ "$(cat last-wake.txt)" = "wake line one" ] || { echo "last-wake.txt included owner rules: $(cat last-wake.txt)" >&2; exit 1; }
+kill "$wsess" 2>/dev/null || :
+wait "$wsess" || :
+printf 'wake line two\n' > pending/2.wake
+sleep 60 & wsess=$! # sleep: stand-in session for second wake owner-rules check
+trap 'kill "$wsess" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$wsess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$fake_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> rules2.err
+rc=$?
+set -e
+kill "$wsess" 2>/dev/null || :
+wait "$wsess" || :
+trap 'rm -rf "$tmp"' EXIT
+[ "$rc" = 2 ] && grep -q '^wake line two$' rules2.err && ! grep -q 'Owner rules' rules2.err \
+  || { echo "second wake repeated owner rules (rc $rc): $(cat rules2.err)" >&2; exit 1; }
+echo 'ok waiter wake delivers changed owner rules once without polluting last-wake.txt'

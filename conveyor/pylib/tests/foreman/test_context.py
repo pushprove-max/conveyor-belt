@@ -5,9 +5,12 @@ case runs in a folder of its own and puts back the module's globals and the envi
 when pylib/foreman/context.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 import contextlib
 import io
+import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -203,6 +206,209 @@ class PluginNotes(unittest.TestCase):
         with mock.patch.object(common, "plugin_home", return_value=True):
             claude_notes = context.context_notes(2000)
         self.assertIn(context.FIT, claude_notes)
+
+
+class OwnerRulesRefresh(unittest.TestCase):
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        saved = {k: getattr(common, k) for k in ("FHERE", "FD", "MARK", "NAME")}
+        self.addCleanup(lambda: [setattr(common, k, v) for k, v in saved.items()])
+        saved_run = {k: getattr(context.run, k) for k in ("SID", "WORDS", "RULES_APART", "STATE_APART", "CTX_LIMIT")}
+        self.addCleanup(lambda: [setattr(context.run, k, v) for k, v in saved_run.items()])
+        common.FHERE = self.t + "/engine"
+        common.FD = self.t + "/fd"
+        common.MARK = common.FD + "/session"
+        common.NAME = "Foreman"
+        os.makedirs(common.FHERE, exist_ok=True)
+        os.makedirs(common.FD, exist_ok=True)
+        self.write_rules("# Owner rules A\nRule one.\n")
+        with open(common.MARK, "w", encoding="utf-8") as f:
+            f.write("s-foreman 2027-01-02T00:00:00Z\n")
+        with open(common.FD + "/titled", "w", encoding="utf-8") as f:
+            f.write("s-foreman\n")
+        context.run.SID = "s-foreman"
+        context.run.WORDS = True
+        context.run.RULES_APART = False
+        context.run.STATE_APART = False
+
+    def write_rules(self, text):
+        with open(common.FHERE + "/owner-rules.md", "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def run_words(self, sid="s-foreman"):
+        context.run.SID = sid
+        buf = io.StringIO()
+        with mock.patch.object(start, "inmain", return_value=True), \
+                mock.patch.object(start, "title", return_value="alpha - foreman"), \
+                contextlib.redirect_stdout(buf):
+            rc = start.words()
+        self.assertEqual(rc, 0)
+        return buf.getvalue()
+
+    def test_owner_rules_sent_once_when_engine_rules_change(self):
+        # Bug caught (#4979): a running Foreman kept old owner rules after the engine updated under it.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(context.rules(), 0)
+        self.assertIn("# Owner rules A", out.getvalue())
+
+        # Unchanged text: next prompt prints nothing.
+        self.assertEqual(self.run_words(), "")
+
+        # Engine changes to rules text B: next prompt sends B once with replacement line.
+        self.write_rules("# Owner rules B\nRule two.\n")
+        first = self.run_words()
+        self.assertTrue(first, "expected updated owner rules on first prompt after change")
+        ctx = json.loads(first)["hookSpecificOutput"]["additionalContext"]
+        self.assertTrue(ctx.startswith(context.OWNER_RULES_REPLACED))
+        self.assertIn("# Owner rules B", ctx)
+
+        # Following prompt with no further change prints nothing.
+        self.assertEqual(self.run_words(), "")
+
+    def test_embedded_start_and_claim_record_owner_rules_digest(self):
+        # Codex/OpenCode/Antigravity starts and claim_cmd embed rules without --rules-apart.
+        with mock.patch.object(context, "names", return_value="alpha"), \
+                mock.patch.object(context, "launcher", return_value=""), \
+                mock.patch.object(context, "_subagent_warning", return_value=""), \
+                mock.patch.object(context, "context_mid", return_value="\n"), \
+                mock.patch.object(context, "live", return_value=[]):
+            text = context.context(record_sid="s-foreman")
+        self.assertIn("# Owner rules A", text)
+        self.assertEqual(self.run_words(), "")
+
+        # When owner-rules.md does not fit (Read line used), a pending marker is saved so the next prompt delivers it.
+        os.unlink(context.owner_rules_digest_path())
+        with mock.patch.object(context.run, "CTX_LIMIT", 100), \
+                mock.patch.object(context, "names", return_value="alpha"), \
+                mock.patch.object(context, "launcher", return_value=""), \
+                mock.patch.object(context, "_subagent_warning", return_value=""), \
+                mock.patch.object(context, "context_mid", return_value="\n"), \
+                mock.patch.object(context, "live", return_value=[]):
+            overflow = context.context(record_sid="s-foreman")
+        self.assertIn("did not fit in this start", overflow)
+        self.assertEqual(common._read(context.owner_rules_digest_path()), f"s-foreman {context.OWNER_RULES_PENDING}")
+        delivered = self.run_words()
+        self.assertIn("# Owner rules A", json.loads(delivered)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.run_words(), "")
+
+    def test_pre_digest_session_seeds_without_replacement(self):
+        # Bug caught (#4979 E3): a Foreman started on HEAD wrote no owner-rules-digest, so an upgrade with identical
+        # owner-rules.md must seed the digest without sending a replacement; a later change sends B once.
+        self.assertFalse(os.path.exists(context.owner_rules_digest_path()))
+        self.assertEqual(self.run_words(), "")
+        self.assertEqual(
+            common._read(context.owner_rules_digest_path()),
+            f"s-foreman {context.owner_rules_digest(context.owner_rules_text())}",
+        )
+        self.write_rules("# Owner rules B\nRule two.\n")
+        first = self.run_words()
+        self.assertIn("# Owner rules B", json.loads(first)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.run_words(), "")
+
+    def test_concurrent_words_send_owner_rules_once(self):
+        # Bug caught (#4979 E2): two concurrent words hooks on the same session must serialize compare-and-write under
+        # claim.lock so only one emits the updated owner rules.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(context.rules(), 0)
+        self.write_rules("# Owner rules B\nRule two.\n")
+        env = dict(os.environ, PYTHONPATH=os.path.join(CHECKOUT, "conveyor"))
+        p1_read = os.path.join(self.t, "p1_read")
+        p2_read = os.path.join(self.t, "p2_read")
+        code = """
+import json, os, sys, time
+from pathlib import Path
+from pylib.foreman import common, context
+common.FHERE, common.FD, common.MARK = sys.argv[1], sys.argv[2], sys.argv[2] + "/session"
+mine, other = Path(sys.argv[3]), Path(sys.argv[4])
+orig_write = context._write_owner_rules_digest
+def paused_write(sid, value):
+    mine.write_text("1", encoding="utf-8")
+    # Event wait with a short cap: without claim.lock both processes reach here and both emit rules B.
+    deadline = time.monotonic() + 0.3
+    while not other.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return orig_write(sid, value)
+context._write_owner_rules_digest = paused_write
+print(json.dumps(context.owner_rules_update("s-foreman")))
+"""
+        p1 = subprocess.Popen([sys.executable, "-S", "-c", code, common.FHERE, common.FD, p1_read, p2_read],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        p2 = subprocess.Popen([sys.executable, "-S", "-c", code, common.FHERE, common.FD, p2_read, p1_read],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        outputs = []
+        for proc in (p1, p2):
+            stdout, stderr = proc.communicate(timeout=10)
+            self.assertEqual(proc.returncode, 0, stderr)
+            outputs.append(json.loads(stdout))
+        emitted = [x for x in outputs if x]
+        self.assertEqual(len(emitted), 1, outputs)
+        self.assertTrue(emitted[0].startswith(context.OWNER_RULES_REPLACED))
+        self.assertIn("# Owner rules B", emitted[0])
+
+    def test_resume_gets_owner_rules_when_start_is_slow(self):
+        # Bug caught (#4979): rules() waited unconditionally for $FD/started even when the session already held the mark
+        # or became marked before a slow start finished.
+        out = io.StringIO()
+        with mock.patch.object(context, "await_start") as wait, contextlib.redirect_stdout(out):
+            self.assertEqual(context.rules(), 0)
+        wait.assert_not_called()
+        self.assertIn("# Owner rules A", out.getvalue())
+
+        # New-ID resume where claim.lock contention delays adoption past 10 s (poll 60 = 12 s): rules() must keep
+        # waiting and deliver the rules as soon as start writes the mark.
+        context.run.SID = "s-resumed"
+        polls = [0]
+
+        def fake_sleep(_):
+            polls[0] += 1
+            if polls[0] == 60:
+                with open(common.MARK, "w", encoding="utf-8") as f:
+                    f.write("s-resumed 2027-01-02T00:00:00Z\n")
+
+        out = io.StringIO()
+        with mock.patch("pylib.foreman.common_claim.time.sleep", side_effect=fake_sleep), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(context.rules(), 0)
+        self.assertEqual(polls[0], 60)
+        self.assertIn("# Owner rules A", out.getvalue())
+
+    def test_non_foreman_gets_nothing_and_leaves_digest(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(context.rules(), 0)
+        digest_before = common._read(context.owner_rules_digest_path())
+        self.write_rules("# Owner rules B\nRule two.\n")
+
+        context.run.SID = "s-other"
+        out = io.StringIO()
+        with mock.patch.object(context, "await_start"), contextlib.redirect_stdout(out):
+            self.assertEqual(context.rules(), 0)
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(self.run_words(sid="s-other"), "")
+        self.assertEqual(common._read(context.owner_rules_digest_path()), digest_before)
+
+    def test_missing_and_empty_owner_rules_warn_without_saving_digest(self):
+        # Bug caught (#4979 E5): missing or empty owner-rules.md looked like an unchanged file with no warning.
+        os.unlink(common.FHERE + "/owner-rules.md")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            reply = self.run_words()
+        ctx = json.loads(reply)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("# WARNING: could not read owner rules", ctx)
+        self.assertIn("could not read owner rules", err.getvalue())
+        self.assertFalse(os.path.exists(context.owner_rules_digest_path()))
+
+        self.write_rules("")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            reply = self.run_words()
+        ctx = json.loads(reply)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("# WARNING: owner rules file is empty", ctx)
+        self.assertIn("owner rules file is empty", err.getvalue())
+        self.assertFalse(os.path.exists(context.owner_rules_digest_path()))
 
 
 if __name__ == "__main__":

@@ -134,11 +134,15 @@ def _install(path, text, bad):
     return ""
 
 
-def await_start(sid):
-    """Waits, at most 10 s, until the session's start hook (foreman.sh start), which runs beside the caller, has
-    written the session to $FD/started, read only when written in the 5 s before this run began or since."""
+def await_start(sid, stop_if=None, timeout=10.0):
+    """Waits, at most timeout s (default 10 s), until the session's start hook (foreman.sh start), which runs beside
+    the caller, has written the session to $FD/started, read only when written in the 5 s before this run began or
+    since, or until stop_if() returns True."""
     f = common.FD + "/started"
-    for _ in range(50):
+    steps = max(1, round(timeout / 0.2))
+    for _ in range(steps):
+        if stop_if and stop_if():
+            return
         try:
             fresh = os.stat(f).st_mtime > int(time.time()) - (int(time.time() - T0) + 5)
         except OSError:

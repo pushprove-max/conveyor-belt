@@ -349,6 +349,18 @@ Conveyor commit are of different versions still gets its rules: when the plugin 
 output holds `rules.md` after the rest, cut the same way. When the Conveyor commit is older than the second hook, its
 start holds `rules.md` before the rest when the whole fits, and otherwise has one line in its place that tells the
 Foreman to read that file now.
+When a running Foreman's session already holds the mark, a resume gives the rules without waiting for the rest of
+`start` to finish; if the session takes the mark during a slow `start`, the rules hook stops waiting as soon as the
+mark is written (and waits long enough to cover `start`'s `claim.lock` wait). When the project moves to a Conveyor
+commit whose `owner-rules.md` text differs from the text the session last got, the new owner rules are sent once at
+the next prompt (`foreman.sh words`) or automatic wake (`waiter.sh` for Claude, Codex and OpenCode, and reactive
+`PreInvocation` for Antigravity), with a first line saying they replace the earlier ones. The check and write run under
+`claim.lock` and store the digest in `owner-rules-digest` beside the session mark, so concurrent prompts or wakes send
+the change once. With no change, nothing extra is printed. A session started before digest tracking wrote no entry
+for its ID, so the first check records the current digest without sending a replacement; an embedded start that could
+not fit `owner-rules.md` writes `pending` so the next prompt or wake delivers it. If `owner-rules.md` is missing,
+unreadable, or empty, Conveyor prints a warning and logs the error without saving a digest. A terminal Foreman reads
+the current rules on every turn.
 
 The third output, also a SessionStart hook of its own (`foreman.sh state`), holds `state.md`, and only in the
 Foreman's session: any other session gets no saved state. It comes after the start has moved the `- DONE` items out,

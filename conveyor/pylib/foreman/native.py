@@ -12,6 +12,7 @@ from ..snapshot.facts import writeatomic
 from ..snapshot.procs import started
 from ..snapshot.timesplan import bashq
 from . import common, common_claim, delivery, step
+from .context import owner_rules_update
 
 
 def _save(name, data):
@@ -161,8 +162,11 @@ def _hook(event, sid, prompt, tool=None, reactive=False):
     if not reactive:
         lease = _activity(lease, prompt, now)
     state = lease["state"]
+    updated = owner_rules_update(sid, locked=True) if event == "PreInvocation" and reactive and state != "EXPIRED" else ""
     cid = _consumer_id(consumer)
     if reactive and _skip_reactive(event, lease, consumer, cid):
+        if updated:
+            print(updated, flush=True)
         return int(state == "EXPIRED")
     settled = state == "DEGRADED" and event in ("PreInvocation", "Stop") and _settle_delivered(lease, consumer)
     if settled or (event == "PostToolUse" and state != "EXPIRED"):
@@ -170,6 +174,8 @@ def _hook(event, sid, prompt, tool=None, reactive=False):
     arm = _update_repair(event, lease, state, settled, cid)
     if before != lease:
         _save("delivery.json", lease)
+    if updated:
+        print(updated, flush=True)
     _dispatch(event, lease, consumer, arm)
     return int(state == "EXPIRED")
 

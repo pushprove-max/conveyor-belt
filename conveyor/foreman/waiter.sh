@@ -376,11 +376,29 @@ deliver() {
   live
   pending_check
   local text; text=$(exec 7>&-; pending_run "$ACK" "$CHECKED") || return 1
+  local fhere=$FHERE new_c rules_upd='' rules_rc=0 rerr='' out=$text
+  if [ -z "$terminal" ] && [ -n "$SID" ]; then
+    if new_c=$(exec 7>&-; moved); then fhere=$VERSIONS/$new_c/conveyor/foreman; fi
+    if [ -f "$fhere/foreman.sh" ]; then
+      rerr=$(mktemp "$FD/rules.err.XXXXXX") || rerr=''
+      if [ -n "$rerr" ]; then
+        rules_upd=$(exec 7>&-; CONVEYOR_FOREMAN_DIR="$FD" bash "$fhere/foreman.sh" rules-update "$SID" 2>"$rerr") || rules_rc=$?
+        if [ "$rules_rc" -ne 0 ]; then
+          log "could not check owner rules update (exit $rules_rc): $(tr '\n' ' ' < "$rerr")"
+          rules_upd=''
+        fi
+        rm -f "$rerr"
+      else
+        log "could not check owner rules update: no temporary file could be made"
+      fi
+    fi
+  fi
+  [ -z "$rules_upd" ] || out+=$'\n\n'"$rules_upd"
   # k: the stop sent-stop names, the turn the wake opens follows it: this stop's KEY, or for another hook (the
   # session's start) the transcript's last reply now, empty before the session's first one.
   local k=$KEY; [ -n "$k" ] || k=$(exec 7>&-; stop_key "$TPATH")
   trap '' TERM HUP INT PIPE
-  printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending, and the waiter its restarter starts relays it at the next stop"; stop_all; reviver; exit 0; }
+  printf '%s\n' "$out" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending, and the waiter its restarter starts relays it at the next stop"; stop_all; reviver; exit 0; }
   trap - PIPE
   live
   printf '%s\n' "$text" > "$FD/last-wake.txt"
