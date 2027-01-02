@@ -378,49 +378,92 @@ class GithubJobsSnapshotTest(unittest.TestCase):
             open(os.path.join(ghc, "dead-job.lock"), "w").close()
             write_job("live", "running")
             live_lock_path = os.path.join(ghc, "live-job.lock")
-            race_path = write_job("race", "running")
-            race_lock_path = os.path.join(ghc, "race-job.lock")
-            open(race_lock_path, "w").close()
+            card_lock_path = os.path.join(ghc, "card-job.lock")
+            stub_here = os.path.join(d, "here")
+            os.makedirs(stub_here)
+            with open(os.path.join(stub_here, "conveyor.sh"), "w", encoding="utf-8") as fh:
+                fh.write(
+                    'test "$1" = control && test "$2" = card-checks '
+                    '&& test "$3" = workflow && test "$4" = .github/workflows/conveyor-card-checks.yml\n'
+                )
+            writer_err = os.path.join(d, "writer.err")
+            ready_r, ready_w = os.pipe()
+            go_r, go_w = os.pipe()
+            # Stub only external I/O (ghc_setup, ghc_job_test, HERE/conveyor.sh) so the real
+            # ghc_job_start -> ghc_job_run -> ghc_job_set path holds the lock and records done.
+            writer_script = (
+                'set -euo pipefail; '
+                f'exec {{READY_FD}}>&{ready_w} {{GO_FD}}<&{go_r}; '
+                f'STATE={os.path.join(d, "cards.jsonl")!r}; '
+                f'CODE={CONVEYOR!r}; HERE={stub_here!r}; '
+                'clock() { echo "2027-01-02T11:55:00Z"; }; '
+                'cc_gh() { "$@"; }; '
+                '. "$CODE/lib/githubchecks.sh"; '
+                '. "$CODE/lib/ghcjobs.sh"; '
+                'ghc_setup() { '
+                'ghc_save_state "$(ghc_setup_file "$1")" \'{"wfPath":".github/workflows/conveyor-card-checks.yml"}\'; '
+                'printf "locked\\n" >&"$READY_FD"; '
+                'IFS= read -r _ <&"$GO_FD" || true; '
+                '}; '
+                'ghc_job_test() { :; }; '
+                'ghc_job_start card setup new linux >/dev/null; '
+                'wait "$!"'
+            )
+            released = False
+            writer_proc = None
+            with open(writer_err, "w", encoding="utf-8") as err_fh:
+                try:
+                    writer_proc = subprocess.Popen(
+                        ["bash", "-c", writer_script],
+                        pass_fds=(ready_w, go_r),
+                        stderr=err_fh,
+                    )
+                    os.close(ready_w)
+                    ready_w = -1
+                    os.close(go_r)
+                    go_r = -1
+                    ready = os.read(ready_r, 64)
+                    if ready != b"locked\n":
+                        err_fh.flush()
+                        with open(writer_err, "r", encoding="utf-8", errors="replace") as rf:
+                            self.fail(f"ghc_job_run did not reach barrier: got {ready!r}; stderr={rf.read()}")
 
-            writer_locked = threading.Event()
-            reader_saw_running = threading.Event()
+                    reader_tid = threading.get_ident()
+                    real_open = os.open
 
-            def real_writer():
-                with open(race_lock_path, "a") as wlk:
-                    fcntl.flock(wlk, fcntl.LOCK_EX)
-                    writer_locked.set()
-                    reader_saw_running.wait(timeout=5)
-                    tmp = race_path + ".tmp"
-                    with open(tmp, "w", encoding="utf-8") as fh:
-                        json.dump({"purpose": "race", "kind": "setup", "state": "done", "reason": ""}, fh)
-                    os.replace(tmp, race_path)
+                    def open_after_writer(path, flags, *args, **kwargs):
+                        nonlocal released, go_w
+                        if path == card_lock_path and threading.get_ident() == reader_tid and not released:
+                            # Pause at the OS open boundary after the real caller read running and before it probes the lock.
+                            released = True
+                            os.write(go_w, b"go\n")
+                            os.close(go_w)
+                            go_w = -1
+                            writer_proc.wait(timeout=5)
+                            self.assertEqual(writer_proc.returncode, 0)
+                        return real_open(path, flags, *args, **kwargs)
 
-            writer = threading.Thread(target=real_writer, daemon=True)
-            writer.start()
-            self.assertTrue(writer_locked.wait(timeout=5))
-
-            reader_tid = threading.get_ident()
-            real_open = os.open
-
-            def open_after_writer(path, flags, *args, **kwargs):
-                if path == race_lock_path and threading.get_ident() == reader_tid and not reader_saw_running.is_set():
-                    # Pause at the OS open boundary after the real caller read running and before it probes the lock.
-                    reader_saw_running.set()
-                    writer.join(timeout=5)
-                    self.assertFalse(writer.is_alive())
-                return real_open(path, flags, *args, **kwargs)
-
-            with open(live_lock_path, "w") as live_lk:
-                fcntl.flock(live_lk, fcntl.LOCK_EX)
-                with mock.patch("os.open", side_effect=open_after_writer):
-                    got = healthin.githubjobs(mock.Mock(st=d), [], NOW)
+                    with open(live_lock_path, "w") as live_lk:
+                        fcntl.flock(live_lk, fcntl.LOCK_EX)
+                        with mock.patch("os.open", side_effect=open_after_writer):
+                            got = healthin.githubjobs(mock.Mock(st=d), [], NOW)
+                finally:
+                    for fd in (ready_r, ready_w, go_r, go_w):
+                        if fd >= 0:
+                            os.close(fd)
+                    if writer_proc is not None and writer_proc.poll() is None:
+                        writer_proc.terminate()
+                        writer_proc.wait(timeout=5)
+            self.assertTrue(released)
             by_id = {j["id"]: j for j in got["jobs"]}
             self.assertFalse(os.path.exists(os.path.join(ghc, "nolock-job.lock")), "reading a running job created a lock file")
             self.assertEqual(by_id["nolock"]["state"], "running")
             self.assertEqual(by_id["dead"]["state"], "failed")
             self.assertEqual(by_id["dead"]["reason"], "it stopped before it ended")
             self.assertEqual(by_id["live"]["state"], "running")
-            self.assertEqual(by_id["race"]["state"], "done")
+            self.assertEqual(by_id["card"]["state"], "done")
+            self.assertEqual(by_id["card"]["workflow"], ".github/workflows/conveyor-card-checks.yml")
+            self.assertEqual(by_id["card"]["endedAt"], "2027-01-02T11:55:00Z")
 
     def test_corrupt_job_and_probe_are_isolated(self):
         """Bug caught (E1, E2, E5): corrupt JSON, invalid UTF-8, NaN constants, or nested objects inside allowed fields
