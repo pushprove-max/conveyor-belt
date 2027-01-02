@@ -2092,6 +2092,13 @@ Reading the belt:
   If Conveyor cannot read `host.json`, the status report says so. If an update setting is invalid, `status` and
   `snapshot` write the reason to standard error.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
+  The snapshot's `health.githubJobs` field reads local GitHub Actions state with zero GitHub API calls:
+  `*-job.json` records under `github-checks` in the state folder with matching `*-setup.json` data (local agent
+  drafting is left out, and unreadable files show `state: "unreadable"` without hiding healthy entries),
+  `suite-actions-probe.json` when present, and recent or unresolved `github` card check outcomes from card records.
+  When a `release-prep` run runs beside an active release deployment test, `suites` includes it after the primary
+  release entry. `watch` refreshes on changes to `*-job.json`, `*-setup.json`, `suite-actions-probe.json`, and
+  `release/prep.json`, ignoring logs and lock files.
   When a card lands a commit, Conveyor asks the model to compare it with the issue and write release notes.
   It skips review follow-ups. Each part of a split issue gets its own notes. Use `conveyor.sh control rules relnotes=off` to stop these calls.
   If the notes fail the style check, Conveyor asks for one rewrite. The commit stays on main if the notes fail.

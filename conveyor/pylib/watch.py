@@ -145,8 +145,8 @@ STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 're
                'issues.json': 'record', 'loop.json': 'record', 'declined.jsonl': 'record', 'snapshot.live.json': 'kept',
                # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.
                'foreman-notes': 'record', 'foreman-done.jsonl': 'record',
-               # Suite timings (SUITERUNS, lib/testlist.sh) feed snapinputs() in commands/snapshot-inputs.sh.
-               'suiteruns.jsonl': 'record',
+               # Suite timings (SUITERUNS, lib/testlist.sh) and suite probe (sa_probe_file(), lib/suiteactions.sh).
+               'suiteruns.jsonl': 'record', 'suite-actions-probe.json': 'record',
                # The loop's wake file (waketouch(), wakeloop(), lib/control.sh): wakes githubs() without asking for a snapshot.
                'loop.wake': 'wake'}
 # In the main checkout's .conveyor folder (lib/testmap.sh mappath(), mapprogpath(), mapbuildpath()): a run's progress,
@@ -736,6 +736,7 @@ class Stream:
         # by github_files() in read_github()), the .conveyor folder mtime (Poll detects file removals directly), and
         # the bench/swe folder mtime (putversions() writes versions.json there during builds).
         files.add(os.path.join(self.state, 'testactions'), 'tests', lambda n: not n.startswith('neverloads'))
+        files.add(os.path.join(self.state, 'github-checks'), 'githubjobs', lambda n: n.endswith(('-job.json', '-setup.json')))
         cache = os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache')
         files.add(os.path.join(cache, 'conveyor'), 'update', ('update-check.json',))
         data = os.environ.get('XDG_DATA_HOME') or os.path.expanduser('~/.local/share')
@@ -746,7 +747,7 @@ class Stream:
             files.add(hostdir, 'host', (hostname,))
         files.add(self.cards, 'answered', lambda n: n.endswith('.answered'))
         files.add(os.path.join(self.main, '.conveyor'), 'pack', ('project.json',))
-        files.add(os.path.join(self.cards, 'release'), 'release', ('run.json',))
+        files.add(os.path.join(self.cards, 'release'), 'release', ('run.json', 'prep.json'))
         files.add(self.own_map_path, 'ownmap', None)
         files.read()  # what is there now is no change
         self.running.baseline(files.seen.get(('state', 'cards.jsonl')))

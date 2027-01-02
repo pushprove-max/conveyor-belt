@@ -145,6 +145,7 @@ snapsame() {
     && read -r k _ < <(p_mtimes "$KEPT") \
     && { [ "$(printf '%(%Y%m%d%H)T' "$k")" = "$(printf '%(%Y%m%d%H)T' -1)" ] || { packget test.survey on && [ "$(surveyon "$on" 2>/dev/null)" = off ]; }; } \
     && { [ ! -e "$GHLIMIT" ] || [ "$(jq -r --argjson k "${k%%[.,]*}" '(.until | fromdateiso8601) as $u | $u > $k and $u <= now' "$GHLIMIT" 2>/dev/null)" != true ]; } \
+    && { [ ! -e "$KEPT" ] || [ "$(jq -r --argjson win 600 'any(.health.githubJobs.cardChecks[]?; .unresolved != true and (.time | type == "string") and ((try (.time | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) catch null) as $t | $t != null and ($t + $win) < now))' "$KEPT" 2>/dev/null)" != true ]; } \
     && p_newer "$KEPT.gh" "$SNAPIDLE" && snapghsame && ! compgen -G "$KEPT.*.asked" > /dev/null \
     && { ! { read -r pf < "$KEPT.notes"; } 2>/dev/null || [ -z "$pf" ] || [ ! "$pf" -nt "$KEPT" ]; } \
     && { [ ! -e "$ST/loop.json" ] || [ "$(jq -r '(.cards // []) | length' "$ST/loop.json" 2>/dev/null)" = 0 ]; }
@@ -263,10 +264,11 @@ snapmake() {
   # SNAPLOCK serializes builds. Discard any unfinished publication before starting another.
   rm -f -- "$c" "$w" || return 1
   [ -z "$feed" ] || for a in "$feed"/*; do [[ $a = *.new ]] || [ "$a" = "$feed/issues" ] || [ ! -e "$a" ] || had+=("$a"); done
-  for a in "$KEPT".*.asked "$KEPTREAD".* "$KEPTRUNS".*; do
+  for a in "$KEPT".*.asked "$KEPTREAD".* "$KEPTRUNS".* "$KEPTGHC".*; do
     case $a in
       "$KEPTREAD".*) p=${a#"$KEPTREAD".} ;;
       "$KEPTRUNS".*) p=${a#"$KEPTRUNS".} ;;
+      "$KEPTGHC".*) p=${a#"$KEPTGHC".} ;;
       *) p=${a#"$KEPT".}; p=${p%.asked} ;;
     esac
     [[ $p =~ ^[0-9]+$ ]] && ! kill -0 "$p" 2>/dev/null && rm -f -- "$a"
@@ -276,9 +278,10 @@ snapmake() {
   # pylib/snapshot/testmap.py), and whether it is there (1 or 0), for snapinputs; none for no such map (off, or the
   # map Conveyor makes, in M already). Kept (KEPTMAP) only with the snapshot this build keeps, as KEPTRUNS is. Bug: a
   # failed build wrote it, so a map removed before that build counted as unchanged against the older kept snapshot.
-  local tm='' m=$KEPTMAP.$BASHPID; packget test.map tm 2>/dev/null || tm=''
+  local tm='' m=$KEPTMAP.$BASHPID gl=$KEPTGHC.$BASHPID; packget test.map tm 2>/dev/null || tm=''
   case $tm in '' | off) tm='' ;; /*) ;; *) tm=$MAIN/$tm ;; esac
   { printf '%s\n' "$tm"; [ -z "$tm" ] || { [ -e "$tm" ] && echo 1 || echo 0; }; } > "$m" 2>/dev/null || rm -f "$m"
+  snapghclist > "$gl" 2>/dev/null || rm -f "$gl"
   # Keep both presence flags with the snapshot so snapinputs sees removals too.
   {
     [ -e "$ST/bench/swe/runs.jsonl" ] && echo 1 || echo 0
@@ -304,7 +307,8 @@ snapmake() {
   if [ "$rc" = 0 ]; then [ ! -e "$c" ] || { mv -f "$c" "$KEPTREAD" && touch "$KEPTREAD"; } 2>/dev/null || :; [ ! -e "$SNAPFAIL" ] || rm -f "$SNAPFAIL"
     mv -f "$w" "$KEPTRUNS" 2>/dev/null || rm -f "$w" "$KEPTRUNS"
     mv -f "$m" "$KEPTMAP" 2>/dev/null || rm -f "$m" "$KEPTMAP"
-  else rm -f "$n" "$c" "$w" "$m"; snapfailed "$rc"; fi
+    mv -f "$gl" "$KEPTGHC" 2>/dev/null || rm -f "$gl" "$KEPTGHC"
+  else rm -f "$n" "$c" "$w" "$m" "$gl"; snapfailed "$rc"; fi
   snaptimesadd "$rc" "${SNAPWHY:-}"
   return "$rc"
 }

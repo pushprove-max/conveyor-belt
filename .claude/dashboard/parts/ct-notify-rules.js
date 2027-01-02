@@ -293,18 +293,52 @@
   const isSuiteKind = (s) => isObj(s) && (s.kind === 'release' || s.kind === 'full test');
   const suiteTone = (state) => (state === 'passed' ? 'ok' : state === 'flaky' ? 'warn' : 'bad');
 
+  const parseTs = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    if (typeof value !== 'string') return NaN;
+    const ms = Date.parse(value.trim());
+    return Number.isFinite(ms) ? ms : NaN;
+  };
+
+  // Key each suite by its immutable identity: release and concurrent release-prep share a version and keep step,
+  // version, and since fixed, while full tests rewrite since from command start to test start (or null) and are
+  // bounded below by the running entry's since timestamp so an earlier pass cannot match a rerun.
+  const suiteRunKey = (repo, s) => (s.kind === 'release'
+    ? `${repo}\0release\0${s.step || ''}\0${s.version || shortSha(s.sha) || ''}\0${s.since || ''}`
+    : `${repo}\0${s.kind}\0${s.step || ''}\0${shortSha(s.sha) || ''}`);
+
   function runningSuites(relData) {
-    const out = new Set();
+    const out = new Map();
     for (const rec of listOf(relData?.records)) {
       if (!isObj(rec)) continue;
       const repo = safeRepo(rec);
       for (const s of listOf(rec.suites)) {
         if (isSuiteKind(s) && s.state === 'running' && (s.ended === null || s.ended === undefined)) {
-          out.add(`${repo}\0${s.kind}`);
+          const key = suiteRunKey(repo, s);
+          if (!out.has(key)) out.set(key, []);
+          out.get(key).push(s.since);
         }
       }
     }
     return out;
+  }
+
+  function fullTestMatchesSince(prevSince, s) {
+    const pMs = parseTs(prevSince);
+    if (pMs === null) return true;
+    if (Number.isNaN(pMs)) return s.since === prevSince;
+    const endMs = parseTs(s.ended);
+    if (endMs === null || Number.isNaN(endMs) || endMs < pMs) return false;
+    const sMs = parseTs(s.since);
+    if (sMs !== null && (Number.isNaN(sMs) || sMs < pMs)) return false;
+    return true;
+  }
+
+  function matchesRunningSuite(running, repo, s) {
+    const sinces = running.get(suiteRunKey(repo, s));
+    if (!sinces) return false;
+    if (s.kind === 'release') return true;
+    return sinces.some((prevSince) => fullTestMatchesSince(prevSince, s));
   }
 
   function releaseSuiteEvent(repo, s) {
@@ -332,7 +366,7 @@
       if (!isObj(rec)) continue;
       const repo = safeRepo(rec);
       for (const s of listOf(rec.suites)) {
-        if (!isSuiteKind(s) || !TERMINAL_SUITES.has(s.state) || !running.has(`${repo}\0${s.kind}`)) continue;
+        if (!isSuiteKind(s) || !TERMINAL_SUITES.has(s.state) || !matchesRunningSuite(running, repo, s)) continue;
         if (s.kind === 'full test') fulltestRepos.add(repo);
         out.push(releaseSuiteEvent(repo, s));
       }

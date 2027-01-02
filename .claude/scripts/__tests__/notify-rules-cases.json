@@ -130,6 +130,118 @@
       ]
     },
     {
+      "name": "standalone full test emits when since changes from command start to test start and concurrent prep stays distinct",
+      "prev": {
+        "needs": { "data": { "cards": { "blocked": [], "asks": [], "waiting": [], "before": [], "pipeline": [] }, "tests": [] } },
+        "release": {
+          "data": {
+            "records": [
+              {
+                "repo": "alpha",
+                "suites": [
+                  { "kind": "release", "step": "release", "version": "1.3.0", "state": "running", "since": "2026-12-20T00:50:00Z", "ended": null },
+                  { "kind": "release", "step": "release-prep", "version": "1.3.0", "state": "passed", "since": "2026-12-20T00:55:00Z", "ended": "2026-12-20T01:00:00Z" },
+                  { "kind": "full test", "step": "run", "sha": "abcdef123456", "state": "running", "since": "2026-12-20T01:00:00Z", "ended": null }
+                ]
+              },
+              {
+                "repo": "beta",
+                "suites": [
+                  { "kind": "full test", "step": "push", "sha": "123456abcdef", "state": "running", "since": "2026-12-20T01:00:00Z", "ended": null }
+                ]
+              }
+            ]
+          }
+        },
+        "belt": { "data": { "cards": [], "pushes": [] } }
+      },
+      "next": {
+        "needs": { "data": { "cards": { "blocked": [], "asks": [], "waiting": [], "before": [], "pipeline": [] }, "tests": [] } },
+        "release": {
+          "data": {
+            "records": [
+              {
+                "repo": "alpha",
+                "suites": [
+                  { "kind": "release", "step": "release", "version": "1.3.0", "state": "running", "since": "2026-12-20T00:50:00Z", "ended": null },
+                  { "kind": "release", "step": "release-prep", "version": "1.3.0", "state": "passed", "since": "2026-12-20T00:55:00Z", "ended": "2026-12-20T01:00:00Z" },
+                  { "kind": "full test", "step": "run", "sha": "abcdef123456", "state": "passed", "since": "2026-12-20T01:00:05Z", "ended": "2026-12-20T01:05:00Z" }
+                ]
+              },
+              {
+                "repo": "beta",
+                "suites": [
+                  { "kind": "full test", "step": "push", "sha": "123456abcdef", "state": "passed", "since": null, "ended": "2026-12-20T01:00:03Z" }
+                ]
+              }
+            ]
+          }
+        },
+        "belt": { "data": { "cards": [], "pushes": [] } }
+      },
+      "prefs": { "enabled": true, "events": { "needs": true, "suite": true, "idle": true, "terminal": false }, "sound": false },
+      "seen": [],
+      "expectedKeys": [
+        "alpha:fulltest:abcdef1-2026-12-20T01-05-00Z:passed",
+        "beta:fulltest:123456a-2026-12-20T01-00-03Z:passed"
+      ],
+      "expectedTargets": [
+        { "kind": "view", "dest": "live", "sub": "push" },
+        { "kind": "view", "dest": "live", "sub": "push" }
+      ]
+    },
+    {
+      "name": "earlier full test pass does not match a rerun started after it",
+      "prev": {
+        "needs": { "data": { "cards": { "blocked": [], "asks": [], "waiting": [], "before": [], "pipeline": [] }, "tests": [] } },
+        "release": {
+          "data": {
+            "records": [
+              {
+                "repo": "alpha",
+                "suites": [
+                  { "kind": "full test", "step": "run", "sha": "abcdef123456", "state": "running", "since": "2026-12-20T02:00:00Z", "ended": null }
+                ]
+              },
+              {
+                "repo": "beta",
+                "suites": [
+                  { "kind": "full test", "step": "run", "sha": "123456abcdef", "state": "running", "since": "2026-12-20T02:00:00Z", "ended": null }
+                ]
+              }
+            ]
+          }
+        },
+        "belt": { "data": { "cards": [], "pushes": [] } }
+      },
+      "next": {
+        "needs": { "data": { "cards": { "blocked": [], "asks": [], "waiting": [], "before": [], "pipeline": [] }, "tests": [] } },
+        "release": {
+          "data": {
+            "records": [
+              {
+                "repo": "alpha",
+                "suites": [
+                  { "kind": "full test", "step": "run", "sha": "abcdef123456", "state": "passed", "since": "2026-12-20T01:00:00Z", "ended": "2026-12-20T01:05:00Z" }
+                ]
+              },
+              {
+                "repo": "beta",
+                "suites": [
+                  { "kind": "full test", "step": "run", "sha": "123456abcdef", "state": "passed", "since": "2026-12-20T01:55:00Z", "ended": "2026-12-20T02:00:00Z" }
+                ]
+              }
+            ]
+          }
+        },
+        "belt": { "data": { "cards": [], "pushes": [] } }
+      },
+      "prefs": { "enabled": true, "events": { "needs": true, "suite": true, "idle": true, "terminal": false }, "sound": false },
+      "seen": [],
+      "expectedKeys": [],
+      "expectedTargets": []
+    },
+    {
       "name": "belt idle fires on active >= 1 to 0 with confirmed empty queue",
       "prev": {
         "belt": { "data": { "cards": [{ "repo": "alpha", "card": "c1", "landed": false }], "pushes": [] } },

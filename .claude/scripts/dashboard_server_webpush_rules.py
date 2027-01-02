@@ -2,6 +2,7 @@
 # Part of dashboard_server_webpush.py: pure notification rules with parity to .claude/dashboard/parts/ct-notify-rules.js.
 import math
 import re
+from datetime import UTC, datetime
 
 PARTS = ('needs', 'belt', 'release', 'landed', 'board', 'belt3d')
 MAX_BATCH = 5
@@ -263,16 +264,64 @@ def _suite_tone(state):
     return 'ok' if state == 'passed' else ('warn' if state == 'flaky' else 'bad')
 
 
+def _parse_ts(value):
+    if value is None or value == '':
+        return None
+    if not isinstance(value, str):
+        return math.nan
+    raw = value.strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw[:-1] + '+00:00' if raw.endswith(('Z', 'z')) else raw)
+    except ValueError:
+        return math.nan
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.timestamp()
+
+
+def _suite_run_key(repo, s):
+    # Key each suite by its immutable identity: release and concurrent release-prep share a version and keep step,
+    # version, and since fixed, while full tests rewrite since from command start to test start (or None) and are
+    # bounded below by the running entry's since timestamp so an earlier pass cannot match a rerun.
+    if s['kind'] == 'release':
+        return (repo, 'release', s.get('step') or '', s.get('version') or _short_sha(s.get('sha')) or '', s.get('since') or '')
+    return (repo, s['kind'], s.get('step') or '', _short_sha(s.get('sha')) or '')
+
+
 def _running_suites(rel_data):
-    out = set()
+    out = {}
     for rec in _list_of(rel_data.get('records') if _is_obj(rel_data) else None):
         if not _is_obj(rec):
             continue
         repo = _safe_repo(rec)
         for s in _list_of(rec.get('suites')):
             if _is_suite_kind(s) and s.get('state') == 'running' and s.get('ended') is None:
-                out.add((repo, s['kind']))
+                out.setdefault(_suite_run_key(repo, s), []).append(s.get('since'))
     return out
+
+
+def _full_test_matches_since(prev_since, s):
+    p_ts = _parse_ts(prev_since)
+    if p_ts is None:
+        return True
+    if math.isnan(p_ts):
+        return s.get('since') == prev_since
+    end_ts = _parse_ts(s.get('ended'))
+    if end_ts is None or math.isnan(end_ts) or end_ts < p_ts:
+        return False
+    s_ts = _parse_ts(s.get('since'))
+    return s_ts is None or (not math.isnan(s_ts) and s_ts >= p_ts)
+
+
+def _matches_running_suite(running, repo, s):
+    sinces = running.get(_suite_run_key(repo, s))
+    if sinces is None:
+        return False
+    if s['kind'] == 'release':
+        return True
+    return any(_full_test_matches_since(prev_since, s) for prev_since in sinces)
 
 
 def _release_suite_event(repo, s):
@@ -300,7 +349,7 @@ def _release_suite_events(prev_release, next_release, fulltest_repos):
             continue
         repo = _safe_repo(rec)
         for s in _list_of(rec.get('suites')):
-            if not _is_suite_kind(s) or s.get('state') not in TERMINAL_SUITES or (repo, s['kind']) not in running:
+            if not _is_suite_kind(s) or s.get('state') not in TERMINAL_SUITES or not _matches_running_suite(running, repo, s):
                 continue
             if s['kind'] == 'full test':
                 fulltest_repos.add(repo)

@@ -321,7 +321,8 @@ def rows(lines, maxr, nodeps, yes, lintyes, shut, ownshut, engshut, kept=None):
 
 HEALTHBY = {"worktree": ("pid", "started"), "blocked": ("reason", "retriedAt", "retriedBy", "filing"), "landed": ("sha", "filing"),
             "push": ("sha", "reason", "kind", "timedOut", "check", "failedChecks", "log", "excerpt", "started"), "pushed": ("pr", "flaky", "head", "testsSkipped"), "picked": ("mainRed", "testFile", "noIssue", "entry", "branch", "title"),
-            "test": ("refused", "reused", "ended", "selected")}
+            "test": ("refused", "reused", "ended", "selected"),
+            "github": ("runId", "url", "commit", "branch", "reason", "skippedBy", "workflow", "job", "jobStep", "fixRound", "fixRounds")}
 
 
 def healthmore(rec):
