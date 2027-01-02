@@ -522,6 +522,13 @@ fields or steps this engine does not know (newest <time>): a newer engine wrote 
 you update this engine to one that knows the field or step, it reads the line again. A line with a step it does not
 know and a known field of the wrong type, such as `"sec": "9"`, is broken, so it goes to `quarantined.jsonl`.
 
+When a set-aside record passes the check again, Conveyor puts it back into `cards.jsonl`, `retried.jsonl` or the
+archive. If rewriting `cards.jsonl` or `retried.jsonl` fails, Conveyor keeps the copy taken before the rewrite in a
+`cards.jsonl.qput.*` folder in the state folder (`all` for the card records, `rall` for the retried file) and prints
+its path. Later failed rewrites of the same file keep only the oldest folder and name that same copy. Remove that
+folder after you restore or verify the records. If putting a record back fails before a rewrite starts, Conveyor
+deletes the temporary folder and prints no recovery path.
+
 The engine also checks each card line before it writes it (`state.py append cards`). A line that has a field the
 check does not know, such as a misspelled name, or a field with a value of the wrong type, is not written. The log
 names the line and the field, and the card is blocked with `the engine could not write the <step> line of this card

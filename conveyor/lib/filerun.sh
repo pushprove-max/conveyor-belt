@@ -285,9 +285,13 @@ if [ -n "$which" ]; then printf '%s' "$d"; printf '\t%s' "${a[@]}"; printf '\n';
 # nocases()), not as a pass.
 if [ "${b[0]}" = node ] && [ ${#cs[@]} != 0 ] && [ -d "${CONVEYOR_TEST_LOG:-}" ]; then
   o=$(mktemp) || exit 2
+  trap 'rm -f -- "$o"' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
   (cd "$d" && exec "${a[@]}") 2>&1 | tee "$o"; x=${PIPESTATUS[0]}
   [ "$x" != 0 ] || ! awk -v r="$r" '$0 == "# tests 0" || $0 == "ℹ tests 0" || $0 == "ok 1 - " r || index($0, "✔ " r " (") == 1 { z = 1 } END { exit !z }' "$o" \
     || { mkdir -p "$CONVEYOR_TEST_LOG/results" && jq -cn --arg f "${CONVEYOR_TEST_FILE:-$f}" '{file: $f}' > "$CONVEYOR_TEST_LOG/results/filerun.$$"; }
-  rm -f "$o"; exit "$x"
+  exit "$x"
 fi
 cd "$d" && exec "${a[@]}"

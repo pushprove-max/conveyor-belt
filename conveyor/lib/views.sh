@@ -118,23 +118,51 @@ qsay() { # <split>
 # beside the records ($STATE.qput.<random>), so no other check can change or remove them. With $QUARANTINE gone (a
 # check that took the lock first put every record back), nothing is set aside: nothing to do.
 qputback() {
-  local s t f
+  local s t f rc=1 rf='' label='' old='' oldt='' d dt
   [ -e "$QUARANTINE" ] || return 0
   s=$(qsplit) || { echo "conveyor: cannot read $QUARANTINE, the retried file or the ended list to test the set-aside records again; nothing put back" >&2; return 1; }
   [[ $'\n'$s =~ $'\n'(back|retried|cards-) ]] || { qsay "$s"; return 0; }
   t=$(mktemp -d "$STATE.qput.XXXXXX") || { echo "conveyor: cannot make a folder beside $STATE to put the set-aside records back; nothing put back" >&2; return 1; }
-  awk -F'\t' -v t="$t" '$1 ~ /^(back|retried|cards-[0-9]+-[0-9]+)$/ { print $2 > (t "/" $1); next } { print $2 > (t "/keep") }' <<<"$s" \
-    && ( flock 5 || exit 1
-      [ ! -e "$t/back" ] || { stdb ask -o "$t/all" lines cards && timeplace "$t/back" < "$t/all" > "$t/rest" && stdb rewrite cards < "$t/rest"; } || exit 1
-      [ ! -e "$t/retried" ] || { stdb ask -o "$t/rall" lines retried && timeplace "$t/retried" card < "$t/rall" > "$t/rrest" && stdb rewrite retried < "$t/rrest"; } || exit 1
+  if awk -F'\t' -v t="$t" '$1 ~ /^(back|retried|cards-[0-9]+-[0-9]+)$/ { print $2 > (t "/" $1); next } { print $2 > (t "/keep") }' <<<"$s"; then
+    ( flock 5 || exit 1
+      [ ! -e "$t/back" ] || { stdb ask -o "$t/all" lines cards && timeplace "$t/back" < "$t/all" > "$t/rest" || exit 1; stdb rewrite cards < "$t/rest" || { rm -f -- "$t/rest"; : > "$t/rewrite-failed-all" || echo "conveyor: cannot mark $t as a failed rewrite" >&2; exit 2; }; }
+      [ ! -e "$t/retried" ] || { stdb ask -o "$t/rall" lines retried && timeplace "$t/retried" card < "$t/rall" > "$t/rrest" || exit 1; stdb rewrite retried < "$t/rrest" || { rm -f -- "$t/rrest"; : > "$t/rewrite-failed-rall" || echo "conveyor: cannot mark $t as a failed rewrite" >&2; exit 3; }; }
       for f in "$t"/cards-*; do [ ! -e "$f" ] || qarchput "$f" || exit 1; done
       if [ ! -s "$t/keep" ]; then rm -f "$QUARANTINE" "$QUARANTINE.said"
       elif [ -s "$QUARANTINE.said" ]; then
         { flock 7 && while IFS= read -r e; do printf '%s\n' "$e" | cksum; done < "$t/keep" | { grep -xFf - "$QUARANTINE.said" || [ $? = 1 ]; } > "$t/said" \
           && cat -- "$t/said" > "$QUARANTINE.said"; } 7>> "$QUARANTINE.said" && mv -f "$t/keep" "$QUARANTINE" || exit 1
       else mv -f "$t/keep" "$QUARANTINE"; fi
-    ) 5>>"$STATE.checked.lock" \
-    || { echo "conveyor: the set-aside records could not be put back; what the card records held is in $t/all" >&2; return 1; }
+    ) 5>>"$STATE.checked.lock"
+    rc=$?
+  fi
+  if [ "$rc" != 0 ]; then
+    case $rc in
+      2) rf=all; label='the card records' ;;
+      3) rf=rall; label='the retried file' ;;
+    esac
+    if [ -n "$rf" ] && [ -f "$t/$rf" ]; then
+      # Keep the oldest recovery folder for this file: a later copy may come from a partly written file.
+      # Zero-byte per-target markers avoid content writes that a full disk can truncate.
+      for d in "$STATE".qput.*; do
+        [ "$d" != "$t" ] && [ -d "$d" ] && [ -f "$d/$rf" ] && [ -f "$d/rewrite-failed-$rf" ] || continue
+        dt=$(p_mtimens "$d/rewrite-failed-$rf")
+        [ -n "$dt" ] || continue
+        if [ -z "$old" ] || [ "$dt" -lt "$oldt" ] || { [ "$dt" -eq "$oldt" ] && [[ $d < $old ]]; }; then
+          old=$d; oldt=$dt
+        fi
+      done
+      if [ -n "$old" ]; then
+        rm -rf -- "$t"
+        t=$old
+      fi
+      echo "conveyor: the set-aside records could not be put back; what $label held is in $t/$rf" >&2
+    else
+      rm -rf -- "$t"
+      echo "conveyor: the set-aside records could not be put back" >&2
+    fi
+    return 1
+  fi
   qsay "$s"; rm -rf -- "$t"
 }
 # 3: a whole line the check refuses as bad; 4: none, but what it passed holds lines refused only for a name the check
