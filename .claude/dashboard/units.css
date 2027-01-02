@@ -320,8 +320,10 @@ a:hover { text-decoration: underline; }
 .gha-prog { display: flex; align-items: center; gap: 7px; }
 .gha-prog progress { flex: 1; min-width: 48px; height: 5px; accent-color: var(--accent); }
 .gha-prog > .mono { white-space: nowrap; flex: none; }
-.gha-worker { flex-wrap: wrap; row-gap: 3px; }
-.gha-worker .gha-link { padding: 0 5px; line-height: 1.2; }
+.gha-worker { flex-wrap: wrap; row-gap: 3px; justify-content: flex-start; }
+.gha-worker > .gha-prog { flex: 1 1 160px; min-width: min-content; }
+.gha-worker > .gha-link { padding: 0 5px; line-height: 1.2; margin-left: auto; }
+.gha-worker > time { flex: none; white-space: nowrap; }
 .gha-detail { font-size: 10.5px; color: var(--muted); }
 .gha-detail code, .ci-inline code, .gha-meta code { font-family: var(--mono); font-size: 10.5px; font-style: normal; color: var(--text); background: var(--surface-2); padding: 0 3px; border-radius: 3px; }
 .ci-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 7px; padding: 5px 10px; border-bottom: 1px solid var(--hair); background: var(--surface); font-size: 11px; }

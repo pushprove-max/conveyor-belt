@@ -2640,6 +2640,21 @@ test('/pulse Board renders GitHub Actions details, Worker workflow, Push Remote 
     assert.match(mainText, /linux stopped at "Run tests"/);
     assert.doesNotMatch(mainText, /A fix session has the log/);
     assert.match(mainText, /#412GitHub · build\.yml2\/4 jobs/);
+    // F2: Worker Activity progress must not shrink below min-content (0px basis let .gha-link cover the job count at 390px).
+    const style = w.document.createElement('style');
+    style.textContent = read('units.css');
+    w.document.head.append(style);
+    const workerProg = w.document.querySelector('.row.gha-worker > .gha-prog');
+    const workerLink = w.document.querySelector('.row.gha-worker > .gha-link');
+    const workerAge = w.document.querySelector('.row.gha-worker > time');
+    assert.ok(workerProg && workerLink && workerAge);
+    const progCs = w.getComputedStyle(workerProg);
+    assert.equal(progCs.flexGrow, '1');
+    assert.equal(progCs.flexBasis, '160px');
+    assert.equal(progCs.minWidth, 'min-content');
+    assert.equal(w.getComputedStyle(workerLink).marginLeft, 'auto');
+    assert.equal(w.getComputedStyle(workerAge).flexShrink, '0');
+    assert.equal(w.getComputedStyle(workerAge).whiteSpace, 'nowrap');
     // Remote checks row must appear immediately after Push status row, before Push facts.
     const pushHead = w.document.querySelector('#push');
     const pushStatus = pushHead.nextElementSibling;
