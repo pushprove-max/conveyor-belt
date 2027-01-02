@@ -269,8 +269,8 @@ sa_probe_lookup() {
   fi
   probe_run_id=$(jq -c '.runId' <<<"$saved")
   if jq -e '.state == "passed"' <<<"$saved" >/dev/null; then
-    probe_url=$(jq -c '.url' <<<"$saved")
     url=$(jq -r '.url // ""' <<<"$saved")
+    [ -z "$url" ] || probe_url=$(jq -cn --arg u "$url" '$u')
     probe_state=passed probe_ok=true probe_detail="passed${url:+ ($url)}"
     return 0
   fi
@@ -292,9 +292,10 @@ sa_probe_lookup() {
   if [ "$run" = missing ]; then
     if ! jq -en --arg at "$at" 'now >= ($at | fromdateiso8601) + 600' >/dev/null; then
       probe_state=running probe_detail="running (started $id, waiting for GitHub to list it)"
+      update=complete
     elif [ "$no_create" = no-create ]; then
-      probe_detail="GitHub does not list the probe started at $at"
-      return 1
+      probe_state=failed probe_detail="GitHub does not list the probe started at $at"
+      update=complete
     else
       update=start
     fi
@@ -305,6 +306,7 @@ sa_probe_lookup() {
   [ -z "$url" ] || probe_url=$(jq -cn --arg u "$url" '$u')
   if [ "$status" != completed ]; then
     probe_state=running probe_detail="running${url:+ ($url)}"
+    update=complete
     return 0
   fi
   conclusion=$(jq -r '.conclusion // ""' <<<"$run")
@@ -316,18 +318,43 @@ sa_probe_lookup() {
   update=complete
 }
 
-# Serialize dispatch and completion together. Another check may have replaced the probe during the API read.
+# Serialize dispatch and status writes. Write or dispatch only for the same probe when not newer than read_us.
 sa_probe_update() {
-  local current='' record base_ref base_sha probe_id payload out at
+  local current='' verdict cur_state cur_url record base_ref base_sha probe_id payload out now_us at
   flock 9 || { probe_detail="could not lock $pf"; return 1; }
   if [ -e "$pf" ]; then
     current=$(cat "$pf") || { probe_detail="could not read $pf"; return 1; }
   fi
-  [ "$current" = "$saved" ] || { probe_detail="probe record changed during the check, check again"; return 1; }
   probe_detail="could not prepare probe record for $pf"
+  verdict=$(jq -rn --arg s "$saved" --arg c "$current" --argjson r "$read_us" '
+    def pid: if . == "" then null else (fromjson | select(objects and (.blob | strings | length > 0) and (.runId | strings | length > 0)) | {blob, runId, at: (.at // "")}) end;
+    def cmp($o):
+      ($r / 1000000 | floor) as $rs | ($o.checkedAt // null) as $ca | ($o.checkedAtUs // null) as $cu
+      | if $ca == null then (if $cu == null then "write" elif ($cu | type) == "number" then (if $cu > $r then "newer" else "write" end) else "changed" end)
+        elif ($ca | type) == "string" then
+          ($ca | try fromdateiso8601 catch null) as $cs
+          | if $cs == null then "changed" elif $cs > $rs then "newer" elif $cs < $rs then "write"
+            elif ($cu | type) == "number" and (($cu / 1000000 | floor) == $cs) then (if $cu > $r then "newer" else "write" end)
+            else "write" end
+        else "changed" end;
+    if ($s | pid) != ($c | pid) then "changed" elif $c == "" then "write" else cmp($c | fromjson) end' 2>/dev/null) || verdict=changed
+  if [ "$verdict" = changed ]; then
+    probe_detail="probe record changed during the check, check again"
+    return 1
+  fi
+  if [ "$verdict" = newer ]; then
+    [ "$probe_run_id" != null ] || { probe_detail="probe record changed during the check, check again"; return 1; }
+    cur_state=$(jq -r '(.state | strings) // ""' <<<"$current") || return 1
+    case $cur_state in passed) probe_ok=true ;; failed|running) probe_ok=false ;; *) probe_detail="probe record changed during the check, check again"; return 1 ;; esac
+    cur_url=$(jq -r '(.url | strings) // ""' <<<"$current") || return 1
+    probe_url=null; [ -z "$cur_url" ] || probe_url=$(jq -cn --arg u "$cur_url" '$u')
+    probe_state=$cur_state probe_detail="${cur_state}${cur_url:+ ($cur_url)}"
+    return 0
+  fi
   if [ "$update" = complete ]; then
-    record=$(jq -c --arg state "$probe_state" --argjson url "$probe_url" \
-      '. + {$state, $url, checkedAt: (now | todateiso8601)}' <<<"$saved") || return 1
+    at=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${read_us:0:${#read_us}-6}") || return 1
+    record=$(jq -c --arg state "$probe_state" --argjson url "$probe_url" --arg checkedAt "$at" --argjson checkedAtUs "$read_us" \
+      '. + {$state, url: ($url // ""), $checkedAt, $checkedAtUs}' <<<"$current") || return 1
     probe_detail=$1
   else
     if ! base_ref=$(</dev/null gh_run --timeout 20 api "repos/$slug/git/ref/heads/${base_enc}" 2>&1) ||
@@ -338,8 +365,10 @@ sa_probe_update() {
     probe_id="probe-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
     payload=$(jq -cn --arg ref "$base" --arg id "$probe_id" --arg sha "$base_sha" \
       '{ref: $ref, inputs: {run_id: $id, commit: $sha, mode: "serial", at_once: "1", lists: "[]", probe: true}}') || return 1
-    at=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 1
-    record=$(jq -cn --arg blob "$wf_blob" --arg runId "$probe_id" --arg at "$at" '{$blob, $runId, $at}') || return 1
+    now_us=${EPOCHREALTIME//[!0-9]/}
+    at=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${now_us:0:${#now_us}-6}") || return 1
+    record=$(jq -cn --arg blob "$wf_blob" --arg runId "$probe_id" --arg at "$at" --argjson checkedAtUs "$now_us" \
+      '{$blob, $runId, $at, state: "running", url: "", checkedAt: $at, $checkedAtUs}') || return 1
     if ! out=$(printf '%s' "$payload" | gh_write api "repos/$slug/actions/workflows/$SA_WF_FILE/dispatches" -X POST --input - 2>&1); then
       probe_detail="could not start probe job: $(sa_err_line "$out")"
       return 1
@@ -432,8 +461,9 @@ sa_check() { # [json [no-create]]
   # 4. Probe the current workflow version again only if GitHub lost the run.
   [ "$act_ok" = true ] && [ "$login_ok" = true ] && [ "$wf_state" = on_default ] && [ -n "$wf_blob" ] && can_probe=1
   if [ "$can_probe" = 1 ]; then
-    local pf saved='' update=''
+    local pf saved='' update='' read_us=''
     pf=$(sa_probe_file)
+    read_us=${EPOCHREALTIME//[!0-9]/}
     if [ -e "$pf" ] && { ! saved=$(cat "$pf") || [ -z "$saved" ]; }; then
       probe_state=failed probe_detail="could not read $pf or the record is empty"
     elif ! sa_probe_lookup; then
