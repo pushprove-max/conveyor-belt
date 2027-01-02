@@ -119,6 +119,7 @@ test('Contract Drift Review details lazily loads paged accepted review skips wit
     coverage: cov(2), open: [], filed: [], dismissed: [],
     unjudged: [{ pairId: 'route-drift:9999999999999999', cause: 'no_answer' }],
   }));
+  let releaseBigPage3 = null;
   const origFetch = w.fetch;
   w.fetch = async (url, opts) => {
     if (!String(url).includes('api/audit-findings?') || !String(url).includes('status=skips')) return origFetch(url, opts);
@@ -127,6 +128,9 @@ test('Contract Drift Review details lazily loads paged accepted review skips wit
     const rid = p.get('id'), sha = p.get('sha'), page = Number(p.get('page'));
     const all = rid === rBig ? bigRows : rid === r1 ? twoRows : makeRows(1, 'Run2', sha2);
     const rows = all.slice((page - 1) * 50, page * 50);
+    if (rid === rBig && page === 3) {
+      await new Promise((resolve) => { releaseBigPage3 = resolve; });
+    }
     return {
       ok: true, status: 200,
       text: async () => '',
@@ -188,6 +192,12 @@ test('Contract Drift Review details lazily loads paged accepted review skips wit
   assert.match(skipsEl().textContent, /51–100 of 120/);
   assert.ok(skipsEl().querySelector('.sh-audit-pages').contains(w.document.activeElement), 'focus stays in paging bar');
   nextBtn().click();
+  await settle();
+  // Bug it catches: while page 3 is in flight, paging must not label page 2 rows as 101–150 of 120.
+  assert.match(skipsEl().textContent, /51–100 of 120/, 'in-flight paging must keep the displayed page range');
+  assert.match(skipsEl().textContent, /Big reason 050/);
+  assert.ok(Array.from(skipsEl().querySelectorAll('.sh-audit-pages button')).every((b) => b.disabled));
+  releaseBigPage3();
   await settle();
   await settle();
   assert.match(skipsEl().textContent, /101–120 of 120/);

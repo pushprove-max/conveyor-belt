@@ -573,7 +573,9 @@ window.DASH_APP.part('heals-coverage', () => {
     if (!meta.available || meta.count === 0 || !repo) return;
     const key = `${repo}\0${audit}\0${meta.runId}\0${meta.sha}`;
     const prev = skipCache.get(key);
-    if (!force && prev && prev.revision === meta.revision && prev.page === page && (prev.phase === 'ready' || prev.phase === 'loading')) {
+    const sameRev = Boolean(prev && prev.revision === meta.revision);
+    const prevReqPage = prev?.phase === 'loading' ? prev.reqPage : prev?.page;
+    if (!force && sameRev && prevReqPage === page && (prev.phase === 'ready' || prev.phase === 'loading')) {
       return;
     }
     if (typeof window.DASH_APP.readAudit !== 'function') {
@@ -583,8 +585,10 @@ window.DASH_APP.part('heals-coverage', () => {
     }
     const reqId = ++skipReqSeq;
     const hostDet = sec.closest('details');
-    const loading = { phase: 'loading', page, revision: meta.revision, reqId, rows: prev?.revision === meta.revision ? prev.rows : null,
-      total: prev?.revision === meta.revision ? prev.total : meta.count, pageSize: prev?.pageSize || 50 };
+    const keepRows = sameRev && Array.isArray(prev.rows);
+    const loading = { phase: 'loading', page: keepRows ? (posInt(prev.page) || 1) : page, reqPage: page,
+      revision: meta.revision, reqId, rows: keepRows ? prev.rows : null,
+      total: sameRev ? prev.total : meta.count, pageSize: prev?.pageSize || 50 };
     skipCache.set(key, loading);
     if (sec.isConnected && sec.dataset.skipKey === key) fillSkipsEl(sec, S, repo, repoUrl, audit, meta, x);
     let settled = false;
