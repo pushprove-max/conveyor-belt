@@ -321,14 +321,17 @@ class Heals(unittest.TestCase):
             "patternScan": {"running": None, "latest": None, "watermarkSha": None, "commitsSinceWatermark": None,
                             "lastScanId": None, "lastScanAt": None, "patterns": [], "tracked": []},
             **{key: {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
-                     "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None}
+                     "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None,
+                     "filedCounts": {"Filed": 0, "Landed": 0, "Verified": 0, "Still present": 0, "Could not verify": 0}}
                for key in ("ssot", "fallbacks", "guards", "deadcode", "contracts", "leaks", "concurrency")},
             "perf": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
                      "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None,
+                     "filedCounts": {"Filed": 0, "Landed": 0, "Verified": 0, "Still present": 0, "Could not verify": 0},
                      "resourceCounts": {"CPU": 0, "RAM": 0, "Disk I/O": 0, "Responsiveness": 0},
                      "signalCounts": {"hot": 0, "stale": 0, "disputed": 0}},
             "security": {"run": None, "coverage": None, "open": [], "dismissed": [], "filed": [],
                          "unjudged": [], "watermarkHeld": False, "expectedPairs": None, "decidedPairs": None,
+                         "filedCounts": {"Filed": 0, "Landed": 0, "Verified": 0, "Still present": 0, "Could not verify": 0},
                          "repoVisibility": "public"}})
 
     def test_dropped_bound(self):

@@ -7006,9 +7006,12 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Check **Filed & Landed** for verification results.
 - **Commit Patterns** (`audit=patterns`, or the older `?tab=tests&view=patterns`) looks for recurring bugs in commit history and self-heals.
 
-For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
-The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
-as you type. **Reset** clears the search and the other filters.
+For one project, select **Open Verified**, **Filed & Landed** or **Dismissed** to see the findings in that group.
+The **Filed & Landed** tile counts all tracked findings across every result page as filed, landed awaiting verification,
+verified, still present and could not verify. Recording a landing or finishing an audit with no open findings does not
+verify a fix. Run the audit's [`verify` command](commands.md) (for example `conveyor.sh deadcode-audit verify`) to check
+landed fixes. Under **Open**, search the findings, paths and code as you type. **Reset** clears the search and the other
+filters.
 
 Compare the verified quotes side by side. **Copy** copies the code without the line numbers.
 If an audit view warns that a quote may be cut, open the source file to copy the full code.

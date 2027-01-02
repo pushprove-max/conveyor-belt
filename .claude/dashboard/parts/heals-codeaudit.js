@@ -23,6 +23,7 @@
   const CTRL_LINE = /[\x00-\x1f\x7f]/; // eslint-disable-line no-control-regex
   const CTRL_BODY = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/; // eslint-disable-line no-control-regex
   const FILED_TONE = { Verified: 'ok', 'Still present': 'bad', 'Could not verify': 'warn', Landed: 'info', Filed: 'quiet' };
+  const FILED_STATES = Object.keys(FILED_TONE);
   const PRIOS = ['P0', 'P1', 'P2', 'P3'];
   const TRUNC_WHY = {
     max_groups: 'candidate group limit reached',
@@ -59,6 +60,7 @@
     if (typeof raw.repoVisibility === 'string') data.repoVisibility = raw.repoVisibility;
     data.listed = data.open;
     data.counts = { ...raw.resourceCounts, ...raw.signalCounts };
+    if (isObj(raw.filedCounts)) data.filedCounts = raw.filedCounts;
     return data;
   }
 
@@ -300,12 +302,14 @@
     local.restored.forEach((id) => { if (openIds.has(id)) local.restored.delete(id); });
     local.filed.forEach((_, id) => { if (filedIds.has(id)) local.filed.delete(id); });
     const open = [], dismissed = [], filed = data.filed.slice();
+    let localFiled = 0;
     for (const f of data.open) {
       if (local.dismissed.has(f.pairId)) {
         const d = local.dismissed.get(f.pairId);
         dismissed.push({ ...f, status: 'Dismissed', dismissReason: d.why, dismissedAt: d.at });
       } else if (local.filed.has(f.pairId)) {
         filed.unshift({ ...f, status: 'Filed', filedIssue: local.filed.get(f.pairId).ref });
+        localFiled++;
       } else open.push(f);
     }
     for (const f of data.dismissed) {
@@ -319,7 +323,11 @@
     }
     const disU = local.unjudgedDismissed || new Set();
     const unjudged = arr(data.unjudged).filter((u) => !disU.has(u.pairId));
-    return { ...data, open, dismissed, filed, unjudged };
+    const next = { ...data, open, dismissed, filed, unjudged };
+    if (localFiled && isObj(data.filedCounts) && Number.isInteger(data.filedCounts.Filed)) {
+      next.filedCounts = { ...data.filedCounts, Filed: data.filedCounts.Filed + localFiled };
+    }
+    return next;
   }
 
   function localFor(inst, repo) {
@@ -804,7 +812,7 @@
         }
         grp.append(ul);
       }
-      if (data.dismissed.length || data.filed.length) grp.append(h('p', 'sh-hint', `${auditLabel(data, 'dismissed')} dismissed · ${auditLabel(data, 'filed')} filed or landed`));
+      if (data.dismissed.length || data.filed.length) grp.append(h('p', 'sh-hint', `${auditLabel(data, 'dismissed')} dismissed · ${auditLabel(data, 'filed')} in Filed & Landed`));
       out.push(grp);
     });
     if (!separate && !rows.length) {
@@ -935,7 +943,7 @@
       pane.replaceChildren(sec);
     }
     inst.verify = window.DASH_APP.use('verify-ui', S.ctx);
-    if (!inst.nav) inst.nav = window.DASH_APP.use('heals-audit-tabs', { inst, redrawNow, resetFilters, auditLabel, countLabel });
+    if (!inst.nav) inst.nav = window.DASH_APP.use('heals-audit-tabs', { inst, redrawNow, resetFilters, auditLabel, countLabel, filedStates: FILED_STATES });
     if (!inst.rows) inst.rows = window.DASH_APP.use('heals-audit-rows', { inst, findingTitle, condTone, filedTone, actionsOf });
     if (m.lists.length !== 1) {
       inst.progress.suspend();
@@ -970,7 +978,7 @@
         inst.nav?.suspend();
       },
       START_NOTE: inst.START_NOTE, STOP_NOTE: inst.STOP_NOTE,
-      normalizeSsot, isRunning, defaultPrio: defaultPrio.bind(null, inst), condTone: condTone.bind(null, inst), filedTone,
+      normalizeSsot, isRunning, defaultPrio: defaultPrio.bind(null, inst), condTone: condTone.bind(null, inst), filedTone, filedStates: FILED_STATES,
       sortOpen: sortOpen.bind(null, inst), filterOpen: filterOpen.bind(null, inst), diffQuotes, validateCardEdit, validateDismissReason: validateDismissReason.bind(null, inst), validateArea: validateArea.bind(null, inst), cardFileInfo,
       buildFileArgs: buildFileArgs.bind(null, inst), groupBatchByScan: groupBatchByScan.bind(null, inst), parseFileResult, formatRunNote: formatRunNote.bind(null, inst), shouldClearStartNote, skippedLabel,
       runningSteps: runningSteps.bind(null, inst), coverageNote, applyLocal, auditLabel,

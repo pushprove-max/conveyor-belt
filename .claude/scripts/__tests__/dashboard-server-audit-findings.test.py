@@ -97,6 +97,67 @@ class Findings(unittest.TestCase):
                 mock.patch.object(control, 'run_script', remote), mock.patch.dict(os.environ, PATH='/usr/bin:/bin'):
             self.assertEqual(get(page=1).json()['rows'][0]['pairId'], rows[0]['pairId'])
 
+    def test_filed_counts_across_pages_cap_and_verification_update(self):
+        """Bug caught (#4957): snapshot and paginated API omitted full per-status counts in Filed & Landed,
+        letting landed fixes look verified or letting counts drift across pages or empty rescans."""
+        dh.fresh()
+        jar = dh.login(trust=True, label='board-test')[1]
+        acts = os.path.join(dh.M, 'conveyor', 'state', 'testactions')
+        path = os.path.join(acts, 'deadcode', 'findings.json')
+        landed_sha = '1' * 40
+        verified_sha = '2' * 40
+        rows = [
+            {'pairId': f'unreferenced-symbol:{i:016x}', 'status': 'Landed', 'condition': 'Unreferenced',
+             'landedSha': landed_sha, 'landedAt': dh.ASKED, 'site': {'quote': 'q' * 1200}}
+            for i in range(66)
+        ]
+        dh.write(path, json.dumps({'findings': rows}))
+        snap1 = auditpart(acts, [], 'deadcode')
+        expected66 = {'Filed': 0, 'Landed': 66, 'Verified': 0, 'Still present': 0, 'Could not verify': 0}
+        self.assertEqual(snap1['filedCounts'], expected66)
+        self.assertTrue(snap1['findingsRev'])
+
+        def get(**params):
+            q = {'repo': 'sample', 'audit': 'deadcode', 'status': 'filed'}
+            q.update(params)
+            return dh.get('/api/audit-findings?' + urlencode(q), jar)
+
+        route = ('here', None, dh.ROOT, {'sample': dh.M})
+        with mock.patch.object(control, 'conveyor_host', return_value=route):
+            p1 = get(page=1).json()
+            p2 = get(page=2).json()
+            self.assertEqual((len(p1['rows']), len(p2['rows'])), (50, 16))
+            self.assertEqual(p1['filedCounts'], expected66)
+            self.assertEqual(p2['filedCounts'], expected66)
+            self.assertEqual(p1['revision'], snap1['findingsRev'])
+            self.assertEqual(p2['revision'], snap1['findingsRev'])
+            # An empty new scan record with no findings does not change verification counts.
+            dh.write(os.path.join(acts, 'abcdef012345.json'), json.dumps({
+                'id': 'abcdef012345', 'action': 'deadcode-audit', 'state': 'done', 'findings': []}))
+            self.assertEqual(auditpart(acts, [{'id': 'abcdef012345', 'action': 'deadcode-audit', 'state': 'done'}],
+                                       'deadcode')['filedCounts'], expected66)
+            # Mixed statuses beyond the 100-row cap keep exact full counts, and a later verification update shows its revision/reason.
+            extra_statuses = ['Filed'] * 10 + ['Landed'] * 10 + ['Verified'] * 10 + ['Still present'] * 5 + ['Could not verify'] * 4
+            for idx, st in enumerate(extra_statuses):
+                rows.append({'pairId': f'orphan-module:{idx:016x}', 'status': st, 'condition': 'Unreferenced',
+                             'landedSha': landed_sha, 'landedAt': dh.ASKED})
+            rows[0].update({'status': 'Verified', 'verifiedSha': verified_sha, 'verifiedAt': dh.ASKED,
+                            'verifyReason': 'symbol is no longer detected'})
+            dh.write(path, json.dumps({'findings': rows}))
+            expected_mixed = {'Filed': 10, 'Landed': 75, 'Verified': 11, 'Still present': 5, 'Could not verify': 4}
+            snap_mixed = auditpart(acts, [], 'deadcode')
+            self.assertEqual((len(snap_mixed['filed']), snap_mixed['filedTotal']), (100, 105))
+            self.assertEqual(snap_mixed['filedCounts'], expected_mixed)
+            mp1 = get(page=1).json()
+            mp3 = get(page=3).json()
+            self.assertEqual(mp1['filedCounts'], expected_mixed)
+            self.assertEqual(mp3['filedCounts'], expected_mixed)
+            self.assertNotEqual(mp1['revision'], snap1['findingsRev'])
+            detail = get(id=rows[0]['pairId'], version=next(r['version'] for r in mp1['rows'] + get(page=2).json()['rows'] + mp3['rows']
+                                                            if r['pairId'] == rows[0]['pairId'])).json()['finding']
+            self.assertEqual((detail['status'], detail['verifiedSha'], detail['verifyReason']),
+                             ('Verified', verified_sha, 'symbol is no longer detected'))
+
 
 if __name__ == '__main__':
     unittest.main()

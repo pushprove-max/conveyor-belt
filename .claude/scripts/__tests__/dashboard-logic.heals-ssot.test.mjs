@@ -14,10 +14,12 @@ const cx = vm.createContext({ window: win, Uint16Array });
 win.DASH_APP.use = (name, shared) => parts[name](shared);
 vm.runInContext(load('heals-quotes.js'), cx);
 vm.runInContext(load('heals-coverage.js'), cx);
+vm.runInContext(load('heals-audit-tabs.js'), cx);
 vm.runInContext(load('heals-codeaudit.js'), cx);
 vm.runInContext(load('heals-ssot.js'), cx);
 vm.runInContext(load('heals-fallbacks.js'), cx);
 const ssot = parts['heals-ssot']();
+const tabs = parts['heals-audit-tabs']({ inst: { deps: {}, ui: {}, cfg: {} }, filedStates: ssot.filedStates });
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const RUN = '0123456789ab';
@@ -358,4 +360,66 @@ test('formatRunNote, shouldClearStartNote, and validateArea format status notes,
   for (const bad of ['/etc/passwd', '-flag', 'src/../etc', 'src//api', 'src/./api', '.', 'src/has space', 'a'.repeat(201)]) {
     assert.equal(ssot.validateArea(bad).ok, false, `must reject invalid area ${bad}`);
   }
+});
+
+// Bug it catches (#4957): Filed & Landed conflated Landed entries with Verified fixes, hid partial counts behind a cap,
+// or dropped optimistic local filings from filedCounts.
+test('filedCountsOf and filedSummary distinguish landed awaiting verification from verified fixes', () => {
+  const cmd = 'conveyor.sh deadcode-audit verify';
+  const landed66 = Array.from({ length: 66 }, (_, i) => ({ pairId: `unreferenced-symbol:${i}`, status: 'Landed' }));
+  const s66 = tabs.filedSummary({ open: [], filed: landed66 }, cmd);
+  assert.deepEqual(plain(s66.counts), { Filed: 0, Landed: 66, Verified: 0, 'Still present': 0, 'Could not verify': 0 });
+  assert.equal(s66.status, '66 awaiting verify');
+  assert.equal(s66.tone, 'warn');
+  assert.match(s66.sub, /0 filed · 66 landed awaiting verification · 0 verified · 0 still present · 0 could not verify/);
+  assert.match(s66.sub, /`conveyor\.sh deadcode-audit verify`/);
+  assert.doesNotMatch(s66.sub, /automatically/i);
+
+  const mixed = tabs.filedSummary({
+    filedCounts: { Filed: 2, Landed: 3, Verified: 1, 'Still present': 1, 'Could not verify': 1 },
+  }, cmd);
+  assert.equal(mixed.status, '1 still present');
+  assert.equal(mixed.tone, 'bad');
+  assert.match(mixed.sub, /2 filed · 3 landed awaiting verification · 1 verified · 1 still present · 1 could not verify/);
+
+  const allVer = tabs.filedSummary({
+    filedCounts: { Filed: 0, Landed: 0, Verified: 4, 'Still present': 0, 'Could not verify': 0 },
+  }, cmd);
+  assert.equal(allVer.status, 'All verified');
+  assert.equal(allVer.tone, 'ok');
+  assert.doesNotMatch(allVer.sub, /automatically/i);
+  assert.match(allVer.sub, /Run `conveyor\.sh deadcode-audit verify <pair id>` to recheck a verified fix\./);
+
+  // Unknown statuses never count as Verified, and missing status matches row display ("Filed").
+  assert.deepEqual(plain(tabs.filedCountsOf({ filed: [{ pairId: 'a' }, { pairId: 'b', status: 'Pending' }] })),
+    { Filed: 1, Landed: 0, Verified: 0, 'Still present': 0, 'Could not verify': 0 });
+
+  // Capped snapshot without filedCounts refuses to report misleading partial counts.
+  const capped = tabs.filedSummary({ filed: landed66.slice(0, 50), hidden: { filed: 16 } }, cmd);
+  assert.equal(capped.counts, null);
+  assert.equal(capped.tone, 'quiet');
+  assert.doesNotMatch(capped.sub, /0 verified/);
+
+  // Invalid filedCounts is rejected rather than defaulting.
+  assert.equal(tabs.filedCountsOf({ filedCounts: { Filed: 0, Landed: -1, Verified: 0, 'Still present': 0, 'Could not verify': 0 } }), null);
+
+  // Empty store shows None and explains explicit verification.
+  const empty = tabs.filedSummary({ filed: [] }, cmd);
+  assert.equal(empty.status, 'None');
+  assert.equal(empty.tone, 'quiet');
+
+  // Multi-project summing combines all projects' counts accurately.
+  const multi = tabs.filedCountsOf({ projects: [
+    { filedCounts: { Filed: 1, Landed: 2, Verified: 0, 'Still present': 0, 'Could not verify': 0 } },
+    { filedCounts: { Filed: 0, Landed: 4, Verified: 3, 'Still present': 1, 'Could not verify': 0 } },
+  ] });
+  assert.deepEqual(plain(multi), { Filed: 1, Landed: 6, Verified: 3, 'Still present': 1, 'Could not verify': 0 });
+
+  // Optimistic local filing increments a shallow copy of filedCounts.Filed without mutating the snapshot object.
+  const rawCounts = { Filed: 1, Landed: 2, Verified: 0, 'Still present': 0, 'Could not verify': 0 };
+  const norm = ssot.normalizeSsot({ open: [{ pairId: P1 }], filed: [], filedCounts: rawCounts });
+  const local = { dismissed: new Map(), restored: new Set(), filed: new Map([[P1, { ref: '#10' }]]) };
+  const applied = ssot.applyLocal(norm, local);
+  assert.equal(rawCounts.Filed, 1);
+  assert.equal(applied.filedCounts.Filed, 2);
 });

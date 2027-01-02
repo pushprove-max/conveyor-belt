@@ -90,6 +90,7 @@ def read(main, query):
               {"signalCounts": {"disputed": sum(x.get("corroboration", {}).get("verdict") == "disputed" for x in opened)}})
     return {"rows": previews, "total": len(rows), "page": page, "revision": digest(groups),
             "totals": {k: len(v) for k, v in groups.items()},
+            "filedCounts": heals._audit_filed_counts(groups["filed"]),
             "conditions": Counter(x["condition"] for x in opened if isinstance(x.get("condition"), str)),
             **counts}
 

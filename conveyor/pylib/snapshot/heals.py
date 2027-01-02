@@ -696,6 +696,11 @@ def _audit_perf_counts(items):
                              "disputed": sum(x.get("corroboration", {}).get("verdict") == "disputed" for x in items)}}
 
 
+def _audit_filed_counts(items):
+    """Counts of every tracked status in Filed & Landed, taken before any cap or page cut."""
+    return {status: sum(x.get("status") == status for x in items) for status in AUDIT_FILED_STATES}
+
+
 def _audit_preview(item):
     """Limit the snapshot copy of each location and card, including standalone run cards."""
     item = {k: dict(v) if isinstance(v, dict) else v for k, v in item.items()}
@@ -864,7 +869,8 @@ def auditpart(acts, recs, subdir, now=None):
     if cov and dp is not None and "remainingPairs" in cov:
         ep = dp + cov["remainingPairs"]
     out = {"run": run, "coverage": cov,
-           "unjudged": unjudged, "watermarkHeld": wh, "expectedPairs": ep, "decidedPairs": dp}
+           "unjudged": unjudged, "watermarkHeld": wh, "expectedPairs": ep, "decidedPairs": dp,
+           "filedCounts": _audit_filed_counts(filed)}
     if subdir == "security":
         out["repoVisibility"] = _repo_visibility(os.path.dirname(acts))
     if subdir == "perf":
