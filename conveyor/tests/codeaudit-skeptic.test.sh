@@ -223,6 +223,56 @@ EOF
   ) || fail "ca_skeptic_parse failed"
   [ "$(jq -r '.verdicts | length' <<<"$parsed")" -eq 0 ] || fail "psprivate did not block private Skeptic note: $parsed"
   jq -e '.ignored | length == 1 and (.[0].why | contains("names a person, an email"))' <<<"$parsed" >/dev/null || fail "dropped private verdict did not name privacy reason: $parsed"
+  # 4. Fence error on refusal prose keeps refusalProse true and logs the fence error before tagging unavailable (Not cross-checked);
+  # refusal prose quoted inside a ~~~ fence before <details> must not be reported as a refusal.
+  printf 'I cannot complete this review.\n<details>\n' > "$T/$CASE/refuse-html.txt"
+  printf '~~~\nI cannot complete this review.\n~~~\n<details>\n' > "$T/$CASE/quoted-refuse-html.txt"
+  mkdir -p "$T/$CASE/sk-bdir"
+  local refused_html quoted_html
+  refused_html=$(
+    set +u
+    export HERE="$SRC" CODE="$SRC" MAIN="$R" REPO="$(basename "$R")"
+    . "$SRC/lib/prompts.sh"
+    . "$SRC/lib/codeaudit.sh"
+    ca_spec ssot-audit
+    ctl() { echo null; }
+    ca_acct_for() { echo ''; }
+    ta_classify_events() { :; }
+    tasess() { cp "$T/$CASE/refuse-html.txt" "${11}"; state=done; rc=0; }
+    stopped=''; state=done; merged=''
+    ca_skeptic '{"id":"sk1","skeptic":{"cli":"codex","model":"s","effort":"medium"}}' "$R" \
+      "{\"findings\":[{\"pairId\":\"$pid1\",\"status\":\"Open\"}]}" \
+      "$T/$CASE/sk-bdir" "$(git -C "$R" rev-parse HEAD)" null ssot-audit "$T/$CASE/sk-out" 60 || exit 1
+    printf '%s' "$merged"
+  ) || fail "ca_skeptic failed on refusal with <details>"
+  jq -e --arg p1 "$pid1" '.findings | length == 1 and .[0].pairId == $p1 and .[0].corroboration.verdict == "unavailable"' <<<"$refused_html" >/dev/null \
+    || fail "fence error suppressed Skeptic unavailable verdict: $refused_html"
+  grep -q 'Skeptic ignored:.*fence reader cannot read' "$T/$CASE/sk-out.txt" \
+    || fail "fence error was not logged alongside refusal: $(cat "$T/$CASE/sk-out.txt")"
+  grep -q 'Skeptic unavailable (refused).' "$T/$CASE/sk-out.txt" \
+    || fail "refusal status was not logged: $(cat "$T/$CASE/sk-out.txt")"
+  quoted_html=$(
+    set +u
+    export HERE="$SRC" CODE="$SRC" MAIN="$R" REPO="$(basename "$R")"
+    . "$SRC/lib/prompts.sh"
+    . "$SRC/lib/codeaudit.sh"
+    ca_spec ssot-audit
+    ctl() { echo null; }
+    ca_acct_for() { echo ''; }
+    ta_classify_events() { :; }
+    tasess() { cp "$T/$CASE/quoted-refuse-html.txt" "${11}"; state=done; rc=0; }
+    stopped=''; state=done; merged=''
+    ca_skeptic '{"id":"sk2","skeptic":{"cli":"codex","model":"s","effort":"medium"}}' "$R" \
+      "{\"findings\":[{\"pairId\":\"$pid1\",\"status\":\"Open\"}]}" \
+      "$T/$CASE/sk-bdir" "$(git -C "$R" rev-parse HEAD)" null ssot-audit "$T/$CASE/sk-qout" 60 || exit 1
+    printf '%s' "$merged"
+  ) || fail "ca_skeptic failed on quoted refusal with <details>"
+  jq -e --arg p1 "$pid1" '.findings | length == 1 and .[0].pairId == $p1 and ((.[0].corroboration.note // "") != "Skeptic refused cross-check")' <<<"$quoted_html" >/dev/null \
+    || fail "quoted refusal inside ~~~ fence was reported as refusal: $quoted_html"
+  grep -q 'Skeptic ignored:.*fence reader cannot read' "$T/$CASE/sk-qout.txt" \
+    || fail "fence error was not logged for quoted refusal: $(cat "$T/$CASE/sk-qout.txt")"
+  ! grep -q 'Skeptic unavailable (refused).' "$T/$CASE/sk-qout.txt" \
+    || fail "quoted refusal inside ~~~ fence logged refusal status: $(cat "$T/$CASE/sk-qout.txt")"
 }
 
 # Bug it catches (#4682): control audits rejects --skeptic <spec>|off, or ca_audit() ignores saved skeptic precedence

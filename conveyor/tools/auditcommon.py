@@ -806,7 +806,7 @@ def _parse_skeptic_loc(val):
     return {'path': path, 'startLine': start, 'endLine': end}
 
 
-def _skeptic_fence_map(lines):
+def _skeptic_mask(lines):
     masked, state, pending = [], None, False
     for raw in lines:
         s = _tag(raw)
@@ -825,14 +825,25 @@ def _skeptic_fence_map(lines):
             elif raw.strip():
                 pending = False
             masked.append(raw)
+    return masked
+
+
+def _skeptic_fence_map(masked):
     try:
         marked = fences.unfenced('\n'.join(masked), mark=True)
     except fences.Unparsed as e:
         return None, str(e)
     mlines = marked.split('\n')
-    if mlines and mlines[-1] == '' and len(mlines) == len(lines) + 1:
+    if mlines and mlines[-1] == '' and len(mlines) == len(masked) + 1:
         mlines.pop()
-    return [ln.startswith(('\x01', '\x02')) for ln in mlines] + [False] * max(0, len(lines) - len(mlines)), None
+    return [ln.startswith(('\x01', '\x02')) for ln in mlines] + [False] * max(0, len(masked) - len(mlines)), None
+
+
+def _skeptic_refusal_prose(masked):
+    # Reuse fences.py loose+code mode without HTML blocks and drop blockquotes so quoted text never counts as refusal.
+    prose = fences.unfenced('\n'.join(masked), code=True, loose=True, html=False)
+    plain = '\n'.join(ln for ln in prose.splitlines() if not ln.lstrip().startswith('>'))
+    return is_refusal_prose(plain)
 
 
 def _skeptic_note_ok(note):
@@ -843,9 +854,14 @@ def parse_skeptic_output(text, repo, sha, valid_pair_ids, by=''):
     """Parse Skeptic CONFIRM/DISPROVE output and gate every DISPROVE against pinned-SHA blobs."""
     valid = {p for p in (valid_pair_ids or ()) if isinstance(p, str) and p}
     lines = (text or '').splitlines()
-    in_fence, fence_err = _skeptic_fence_map(lines)
+    masked = _skeptic_mask(lines)
+    in_fence, fence_err = _skeptic_fence_map(masked)
     if fence_err:
-        return {'verdicts': {}, 'ignored': [{'line': 1, 'why': f'the fence reader cannot read the text ({fence_err})'}], 'refusalProse': False}
+        return {
+            'verdicts': {},
+            'ignored': [{'line': 1, 'why': f'the fence reader cannot read the text ({fence_err})'}],
+            'refusalProse': _skeptic_refusal_prose(masked),
+        }
     verdicts, events, ignored, seen = {}, [], [], set()
     pending, in_quote, q_lines = None, False, []
     for idx, raw in enumerate(lines):
@@ -915,7 +931,7 @@ def parse_skeptic_output(text, repo, sha, valid_pair_ids, by=''):
             'mode': 'skeptic', 'verdict': 'disputed', 'by': by, 'note': ev['note'],
             'counterLoc': cloc, 'counterQuote': loc['quote'],
         }
-    return {'verdicts': verdicts, 'ignored': ignored, 'refusalProse': not verdicts and is_refusal_prose(text)}
+    return {'verdicts': verdicts, 'ignored': ignored, 'refusalProse': not verdicts and _skeptic_refusal_prose(masked)}
 
 
 def _main(argv):

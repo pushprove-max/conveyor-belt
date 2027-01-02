@@ -151,15 +151,16 @@ ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix
     merged=$(ca_skeptic_unavail "$cur" "$sspec" "Skeptic output could not be checked")
     return 0
   fi
+  ign_n=$(jq -r '.ignored | length' <<<"$parsed")
+  if [ "$ign_n" -gt 0 ]; then
+    jq -r '.ignored[] | "Skeptic ignored: \(.why)"' <<<"$parsed" >> "$f.txt"
+  fi
   if [ "$(jq -r '.refusalProse == true' <<<"$parsed")" = true ]; then
     printf 'Skeptic unavailable (refused).\n' >> "$f.txt"
     merged=$(ca_skeptic_unavail "$cur" "$sspec" "Skeptic refused cross-check")
     return 0
   fi
-  ign_n=$(jq -r '.ignored | length' <<<"$parsed")
-  if [ "$ign_n" -gt 0 ]; then
-    jq -r '.ignored[] | "Skeptic ignored: \(.why)"' <<<"$parsed" >> "$f.txt"
-  elif [ "$(jq -r '.verdicts | length' <<<"$parsed")" -eq 0 ]; then
+  if [ "$ign_n" -eq 0 ] && [ "$(jq -r '.verdicts | length' <<<"$parsed")" -eq 0 ]; then
     printf 'Skeptic unavailable (no structured verdicts).\n' >> "$f.txt"
     merged=$(ca_skeptic_unavail "$cur" "$sspec" "Skeptic returned no structured verdicts")
     return 0
