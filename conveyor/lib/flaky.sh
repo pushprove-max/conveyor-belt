@@ -43,7 +43,8 @@ flaky() { # <source> <entries, a JSON array of {case} and any of {card, issue, n
   { exec {lock}>>"$FLAKY.lock"; } 2>/dev/null || { echo "conveyor: the flaky-test record could not be locked; nothing added" >&2; return 1; }
   flock "$lock" || { exec {lock}>&-; echo "conveyor: the flaky-test record could not be locked; nothing added" >&2; return 1; }
   FLAKYGH=(); now=$(clock)
-  rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) || rec='{}'
+  rec=$(p_read_state "$FLAKY" 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' '{}') \
+    || { exec {lock}>&-; echo "conveyor: the flaky-test record could not be read; nothing added" >&2; return 1; }
   rec=$(jq -c --arg s "$1" --arg now "$now" --slurpfile add <(printf '%s' "$2") --argjson keep "$FLAKY_KEEP" '$add[0] as $add | ($now | fromdate) as $t
     | .entries = [(.entries | arrays | .[] | objects | select(((.time | fromdate?) // 0) > $t - $keep * 86400)),
         ($add[] | . + {source: $s, time: $now})]

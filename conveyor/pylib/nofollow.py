@@ -4,6 +4,8 @@ cardstatic(), lib/prompts.sh).
 
   nofollow.py <checkout> <folder>
   nofollow.py --rules <checkout> <max_bytes>
+  nofollow.py --read-file <path>
+  nofollow.py --read-worktree <worktree> <rel>
 
 Copy mode: stdin holds NUL-separated paths relative to the checkout; each path part is opened from the folder
 above it with O_NOFOLLOW and O_NONBLOCK, skipping links, missing files, non-regular files and paths with an
@@ -274,7 +276,263 @@ def read_rules(checkout, raw_json, max_bytes):
         os.close(top)
 
 
+def _is_symlink_err(err, parent_fd, name):
+    if err.errno == errno.ELOOP:
+        return True
+    if err.errno == errno.ENOTDIR:
+        try:
+            return stat.S_ISLNK(os.lstat(name, dir_fd=parent_fd).st_mode)
+        except OSError:
+            return False
+    return False
+
+
+def _read_stream_checked(fd, label):
+    """Read fd as non-NUL UTF-8 bytes; caller checks S_ISREG and transfers fd ownership."""
+    with os.fdopen(fd, "rb") as f:
+        data = f.read()
+    if b"\x00" in data:
+        raise ValueError(f"{label}: contains NUL byte")
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{label}: not valid UTF-8") from None
+    return data
+
+
+def read_state_file(path):
+    """Open path without following a leaf symlink or blocking; return (status, data).
+
+    status is 0 (regular non-empty UTF-8 file), 3 (missing), or 4 (regular 0-byte file).
+    Raises OSError or ValueError for unreadable, symlink, FIFO, directory, non-regular, NUL, or invalid UTF-8.
+    """
+    if not path:
+        raise ValueError("empty path")
+    abs_path = os.path.abspath(path)
+    parent, name = os.path.split(abs_path)
+    if not name or name in (".", ".."):
+        raise ValueError(f"{path}: not a regular file")
+    try:
+        with directory(parent) as dir_fd:
+            fd = open_regular(dir_fd, name, single_link=False, label=path)
+    except FileNotFoundError:
+        return 3, b""
+    data = _read_stream_checked(fd, path)
+    return (0, data) if data else (4, b"")
+
+
+def _split_symlink_target(wt_real, target):
+    """Return (reset_to_top, segments) or None if an absolute target lies outside wt_real.
+
+    Preserves '..' so every component is opened on disk before stepping up, and preserves a
+    trailing '/' or '.' as '' so the preceding component must open as a directory.
+    """
+    if target.startswith("/"):
+        wt_base = wt_real.rstrip("/")
+        prefix = wt_base + "/"
+        if target == wt_real or target == wt_base:
+            return True, []
+        if not target.startswith(prefix):
+            return None
+        raw = target[len(prefix):].split("/")
+        reset = True
+    else:
+        raw = target.split("/")
+        reset = False
+    segs = [s for s in raw[:-1] if s not in ("", ".")]
+    if raw:
+        segs.append("" if raw[-1] in ("", ".") else raw[-1])
+    return reset, segs
+
+
+def _is_searchable_dir_link(parent_fd, name):
+    try:
+        dfd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK, dir_fd=parent_fd)
+    except OSError:
+        return False
+    try:
+        os.stat(".", dir_fd=dfd)
+    except OSError:
+        return False
+    finally:
+        os.close(dfd)
+    return True
+
+
+def _close_owned_to(stack, keep):
+    while len(stack) > keep:
+        old_fd, owned = stack.pop()
+        if owned:
+            os.close(old_fd)
+
+
+def _read_worktree_symlink(wt_real, initial_stack, conv_fd, leaf_name, target, label, max_hops=40):
+    """Follow symlinks component-by-component inside wt_real without collapsing 'seg/..'."""
+    stack = [(fd, False) for fd in initial_stack]
+
+    def resolve_link(link_target):
+        parsed = _split_symlink_target(wt_real, link_target)
+        if parsed is None:
+            if _is_searchable_dir_link(conv_fd, leaf_name):
+                return None
+            raise ValueError(f"{label}: symlink target leaves the worktree") from None
+        reset, segs = parsed
+        if reset:
+            _close_owned_to(stack, 1)
+        return segs
+
+    try:
+        pending = resolve_link(target)
+        if pending is None:
+            return 3, b""
+        hops = 1
+        while pending:
+            seg = pending.pop(0)
+            is_last = not pending
+            if seg == "":
+                if is_last:
+                    try:
+                        os.stat(".", dir_fd=stack[-1][0])
+                    except OSError as err:
+                        raise ValueError(f"{label}: {err.strerror or err}") from None
+                    return 3, b""
+                continue
+            if seg == "..":
+                if len(stack) <= 1:
+                    if _is_searchable_dir_link(conv_fd, leaf_name):
+                        return 3, b""
+                    raise ValueError(f"{label}: symlink target leaves the worktree")
+                cur_fd = stack[-1][0]
+                try:
+                    up = os.stat("..", dir_fd=cur_fd)
+                except OSError as err:
+                    raise ValueError(f"{label}: {err.strerror or err}") from None
+                expected = os.fstat(stack[-2][0])
+                if (up.st_dev, up.st_ino) != (expected.st_dev, expected.st_ino):
+                    raise ValueError(f"{label}: symlink directory moved during read")
+                _close_owned_to(stack, len(stack) - 1)
+                if is_last:
+                    return 3, b""
+                continue
+            cur_fd = stack[-1][0]
+            if not is_last:
+                try:
+                    nxt = os.open(seg, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+                except OSError as err:
+                    if not _is_symlink_err(err, cur_fd, seg):
+                        raise ValueError(f"{label}: {err.strerror or err}") from None
+                    hops += 1
+                    if hops > max_hops:
+                        raise ValueError(f"{label}: too many symlinks") from None
+                    segs = resolve_link(os.readlink(seg, dir_fd=cur_fd))
+                    if segs is None:
+                        return 3, b""
+                    pending = segs + pending
+                    continue
+                stack.append((nxt, True))
+            else:
+                try:
+                    fd = os.open(seg, NO, dir_fd=cur_fd)
+                except OSError as err:
+                    if _is_symlink_err(err, cur_fd, seg):
+                        hops += 1
+                        if hops > max_hops:
+                            raise ValueError(f"{label}: too many symlinks") from None
+                        segs = resolve_link(os.readlink(seg, dir_fd=cur_fd))
+                        if segs is None:
+                            return 3, b""
+                        pending = segs
+                        continue
+                    if err.errno == errno.EISDIR:
+                        return 3, b""
+                    raise ValueError(f"{label}: {err.strerror or err}") from None
+                try:
+                    st = os.fstat(fd)
+                    if stat.S_ISDIR(st.st_mode):
+                        return 3, b""
+                    if not stat.S_ISREG(st.st_mode):
+                        raise ValueError(f"{label}: not a regular file")
+                    fd_to_read, fd = fd, -1
+                    data = _read_stream_checked(fd_to_read, label)
+                    return (0, data) if data else (4, b"")
+                finally:
+                    if fd >= 0:
+                        os.close(fd)
+        return 3, b""
+    finally:
+        _close_owned_to(stack, 0)
+
+
+def read_worktree_file(worktree, rel_path):
+    """Read rel_path under worktree without blocking or reading outside the worktree.
+
+    Follows symlinks only inside worktree; a symlink to a searchable directory returns (3, b"")
+    so the caller may replace the symlink without reading that directory.
+    Returns (0, data), (3, b"") when missing or dir-symlink, or (4, b"") for a 0-byte regular file.
+    """
+    if not rel_path or rel_path.startswith("/") or any(p in ("", ".", "..") for p in rel_path.split("/")):
+        raise ValueError(f"{rel_path!r}: unsafe relative path")
+    parts = rel_path.split("/")
+    wt_real = os.path.realpath(worktree)
+    top = os.open(wt_real, os.O_RDONLY | os.O_DIRECTORY)
+    fds = []
+    try:
+        cur_fd = top
+        for part in parts[:-1]:
+            try:
+                nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur_fd)
+            except FileNotFoundError:
+                return 3, b""
+            except OSError as err:
+                if _is_symlink_err(err, cur_fd, part):
+                    raise ValueError(f"{rel_path}: parent {part!r} is a symlink") from None
+                raise ValueError(f"{rel_path}: {err.strerror or err}") from None
+            fds.append(nxt)
+            cur_fd = nxt
+        leaf = parts[-1]
+        try:
+            fd = os.open(leaf, NO, dir_fd=cur_fd)
+        except FileNotFoundError:
+            return 3, b""
+        except OSError as err:
+            if _is_symlink_err(err, cur_fd, leaf):
+                return _read_worktree_symlink(
+                    wt_real, [top, *fds], cur_fd, leaf, os.readlink(leaf, dir_fd=cur_fd), rel_path
+                )
+            raise ValueError(f"{rel_path}: {err.strerror or err}") from None
+        try:
+            _check_regular(fd, rel_path, None, None, label=rel_path)
+            fd_to_read, fd = fd, -1
+            data = _read_stream_checked(fd_to_read, rel_path)
+        finally:
+            if fd >= 0:
+                os.close(fd)
+        return (0, data) if data else (4, b"")
+    finally:
+        for old_fd in fds:
+            os.close(old_fd)
+        os.close(top)
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--read-file":
+        try:
+            rc, data = read_state_file(sys.argv[2])
+        except (OSError, ValueError) as err:
+            sys.stderr.write(f"{err}\n")
+            sys.exit(1)
+        if rc == 0:
+            sys.stdout.buffer.write(data)
+        sys.exit(rc)
+    if len(sys.argv) == 4 and sys.argv[1] == "--read-worktree":
+        try:
+            rc, data = read_worktree_file(sys.argv[2], sys.argv[3])
+        except (OSError, ValueError) as err:
+            sys.stderr.write(f"{err}\n")
+            sys.exit(1)
+        if rc == 0:
+            sys.stdout.buffer.write(data)
+        sys.exit(rc)
     if len(sys.argv) == 4 and sys.argv[1] == "--rules":
         try:
             max_bytes = int(sys.argv[3])
@@ -286,7 +544,10 @@ def main():
             sys.exit(1)
         return
     if len(sys.argv) != 3:
-        sys.stderr.write("usage: nofollow.py <checkout> <folder> | --rules <checkout> <max_bytes>\n")
+        sys.stderr.write(
+            "usage: nofollow.py <checkout> <folder> | --rules <checkout> <max_bytes>"
+            " | --read-file <path> | --read-worktree <worktree> <rel>\n"
+        )
         sys.exit(2)
     top, out = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY), os.fsencode(sys.argv[2])
     try:

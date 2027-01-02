@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -308,3 +309,105 @@ def assert_shadowed_python39_discovery(tc, tb, *, sock_name: str) -> None:
             with mock.patch.object(tb.sys, 'executable', sys_exe), \
                     mock.patch.object(tb.shutil, 'which', side_effect=lambda n, m=which_map: m.get(n)):
                 tc.assertEqual(tb._find_python39(), want)
+
+
+def assert_load_state_errors_and_preserve(tc, daemon_mod, fixture_dir) -> None:
+    """Verify missing, invalid JSON, read/move errors, and non-object shapes in daemon state loading (F7)."""
+    import asyncio
+    import contextlib
+    import io
+
+    def _run(coro):
+        return asyncio.run(coro)
+
+    def _new_daemon(label: str):
+        base = Path(fixture_dir(tc.addCleanup, f'cbst-{label}.', 48))
+        return daemon_mod.BrowserDaemon(runtime_dir=base / 'rt', profiles_dir=base / 'pf', reap_interval=0)
+
+    # 1. Missing state.json starts cleanly with no terminals and no stderr line.
+    d_miss = _new_daemon('miss')
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):
+        _run(d_miss.start())
+    try:
+        tc.assertEqual(d_miss.terminals, {})
+        tc.assertEqual(buf.getvalue(), '')
+    finally:
+        _run(d_miss.stop(close_browsers=True))
+
+    # 2. Invalid JSON prints path + error, preserves original bytes after a later reserve() saves new state.
+    d_bad = _new_daemon('bad')
+    d_bad.state_path.write_text('{broken', encoding='utf-8')
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):
+        _run(d_bad.start())
+    try:
+        err = buf.getvalue()
+        tc.assertIn('browser' + 'd:', err)
+        tc.assertIn(str(d_bad.state_path), err)
+        backups = list(d_bad.runtime_dir.glob('state.json.bad-*'))
+        tc.assertEqual(len(backups), 1)
+        tc.assertEqual(backups[0].read_text(encoding='utf-8'), '{broken')
+        with mock.patch.object(d_bad, '_ensure_browser', new=mock.AsyncMock()):
+            _run(d_bad.reserve('ct-new', 'demo'))
+        tc.assertEqual(backups[0].read_text(encoding='utf-8'), '{broken')
+        saved = json.loads(d_bad.state_path.read_text(encoding='utf-8'))
+        tc.assertIn('ct-new', saved['terminals'])
+    finally:
+        _run(d_bad.stop(close_browsers=True))
+
+    # 3. Read error prints path + cause and preserves file; failed backup move stops start().
+    d_read = _new_daemon('read')
+    d_read.state_path.write_text('{"terminals": {}}', encoding='utf-8')
+    buf = io.StringIO()
+    with (
+        mock.patch('os.open', side_effect=PermissionError('denied')),
+        contextlib.redirect_stderr(buf),
+    ):
+        loaded = d_read._load_state()
+    tc.assertEqual(loaded, {})
+    tc.assertIn(str(d_read.state_path), buf.getvalue())
+    tc.assertIn('denied', buf.getvalue())
+    tc.assertEqual(len(list(d_read.runtime_dir.glob('state.json.bad-*'))), 1)
+
+    d_mv = _new_daemon('mv')
+    d_mv.state_path.write_text('{bad', encoding='utf-8')
+    with (
+        mock.patch('os.replace', side_effect=OSError('disk full')),
+        contextlib.redirect_stderr(io.StringIO()),
+        tc.assertRaisesRegex(OSError, 'disk full'),
+    ):
+        _run(d_mv.start())
+    tc.assertEqual(d_mv.state_path.read_text(encoding='utf-8'), '{bad')
+
+    # 4. Non-object top-level JSON and non-object terminals value fail loudly and move file aside.
+    for tag, content in (('list', '[]'), ('badterms', '{"version": 1, "terminals": []}')):
+        d_shape = _new_daemon(tag)
+        d_shape.state_path.write_text(content, encoding='utf-8')
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            loaded = d_shape._load_state()
+        tc.assertEqual(loaded, {})
+        tc.assertIn(str(d_shape.state_path), buf.getvalue())
+        tc.assertIn('object', buf.getvalue())
+        backups = list(d_shape.runtime_dir.glob('state.json.bad-*'))
+        tc.assertEqual(len(backups), 1)
+        tc.assertEqual(backups[0].read_text(encoding='utf-8'), content)
+
+    # 5. FIFO at state.json must not hang start(); report error, move FIFO aside, and open control socket.
+    d_fifo = _new_daemon('fifo')
+    os.mkfifo(d_fifo.state_path)
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):
+        _run(d_fifo.start())
+    try:
+        err = buf.getvalue()
+        tc.assertIn('browser' + 'd:', err)
+        tc.assertIn(str(d_fifo.state_path), err)
+        tc.assertIn('not a regular file', err)
+        tc.assertTrue(d_fifo.sock_path.exists())
+        backups = list(d_fifo.runtime_dir.glob('state.json.bad-*'))
+        tc.assertEqual(len(backups), 1)
+        tc.assertTrue(stat.S_ISFIFO(os.lstat(backups[0]).st_mode))
+    finally:
+        _run(d_fifo.stop(close_browsers=True))

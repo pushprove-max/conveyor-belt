@@ -236,3 +236,38 @@ write_latin1(sys.argv[2], 1800)  # ~130 KiB raw -> <=256 KiB raw but ~380 KiB UT
     ' <<<"$out" >/dev/null || fail "non-UTF-8 truncation JSON wrong ($mode): $(jq -c '{card, source, truncated, totalBytes, diffBytes: (.diff | utf8bytelength), tail: (.diff[-40:])}' <<<"$out")"
   done
 }
+
+# Bug it catches (F9): carddiff() discarded cardlines() errors and returned source "none" with exit 0 when the live
+# record read or a needed archive file failed. Both must exit nonzero and name the unreadable card records.
+t_carddiffreadfail() {
+  setup '[]'
+  local c=c20261201T100000-demo-15 out rc
+  # 1. Corrupt needed archive file through real `history diff`.
+  mkdir -p "$ST/archive" && printf 'not gzip data\n' > "$ST/archive/cards-2026-12.jsonl.gz" || fail "could not write corrupt archive"
+  out=$(loop history diff "$c" 2>&1); rc=$?
+  [ "$rc" != 0 ] && grep -qxF "conveyor: history diff: could not read the card records for $c" <<<"$out" \
+    || fail "corrupt archive did not fail history diff (rc=$rc): $out"
+  rm -f "$ST/archive/cards-2026-12.jsonl.gz"
+  # 2. Real failed live record read through `history diff`: unreadable cards.jsonl with no state.db cache.
+  if [ "$(id -u)" != 0 ]; then
+    cdiffrec "$c" picked >> "$ST/cards.jsonl" || fail "could not write live record"
+    rm -f "$ST/state.db"
+    chmod 0200 "$ST/cards.jsonl" || fail "could not make cards.jsonl write-only"
+    out=$(loop history diff "$c" 2>&1); rc=$?
+    chmod 0644 "$ST/cards.jsonl" || fail "could not restore cards.jsonl permissions"
+    [ "$rc" != 0 ] && grep -qxF "conveyor: history diff: could not read the card records for $c" <<<"$out" \
+      || fail "failed live record read did not fail history diff (rc=$rc): $out"
+    # 3. Bug it catches (E13): an unsearchable or unlistable archive directory (mode 0111) made the glob find no files
+    # so archsince() returned 0 and history diff returned source "none".
+    local sha
+    sha=$(git -C "$R" rev-parse HEAD)
+    mkdir -p "$ST/archive" && cdiffrec "$c" landed "{\"sha\":\"$sha\"}" | gzip -c > "$ST/archive/cards-2026-12.jsonl.gz" \
+      || fail "could not write landed archive"
+    chmod 0111 "$ST/archive" || fail "could not make archive unlistable"
+    out=$(loop history diff "$c" 2>&1); rc=$?
+    chmod 0700 "$ST/archive" || fail "could not restore archive permissions"
+    [ "$rc" != 0 ] && grep -qxF "conveyor: history diff: could not read the card records for $c" <<<"$out" \
+      || fail "unlistable archive dir (0111) did not fail history diff (rc=$rc): $out"
+    rm -f "$ST/archive/cards-2026-12.jsonl.gz"
+  fi
+}

@@ -4433,7 +4433,7 @@ page at `GET /reviews`.
 runs read-only. It resolves the patch in this order: the live worktree under `$CARDS/<card>` (`git diff HEAD` plus
 an untracked file summary when dirty, else `git diff <base>..HEAD` when ahead of its base), a regular non-symlink
 kept patch at `$ST/kept/<card>/<card>.patch`, then the card's last `landed` commit `.sha` in `$MAIN` with
-`git show --format= --patch <sha>`. It refuses a symlink kept patch. When no source exists, `source` is `none`.
+`git show --format= --patch <sha>`. It refuses a symlink kept patch. When the card has no worktree diff or kept patch and its card records cannot be read, it fails with an error on stderr instead of printing `source` `none`. When the records read cleanly and no source exists (or the landed commit is missing from `$MAIN`), `source` is `none`.
 It cuts a diff over 256 KiB (UTF-8) at a line boundary, sets `truncated` to `true`, and keeps the full raw byte size in `totalBytes`.
 `patchSha` is the Git blob digest of the complete patch before truncation, or an empty string when `source` is `none`.
 `conveyor.sh history excerpts <card>` prints the lines that the findings of the card's reviews cite (`excerpts`), and

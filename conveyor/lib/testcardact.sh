@@ -131,7 +131,8 @@ testcardact() { # <hold | filedhold | release | shut> <card id>...
 # loop went idle.
 umbrellaparts() { # <issue>...
   local rec ls off x t id n w ids=() out=()
-  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'
+  rec=$(p_read_tacards "$TACARDS") \
+    || { echo "conveyor: the record of the Tests page's cards could not be read, so the held parts of #$* were not released; run the release again" >&2; return 1; }
   # names: the owner's yes stop (YES, yesforms(), lib/records.sh), which a `control release` from the shell has not read yet.
   names && [ -n "${YES:-}" ] && ls=$(stdb ask issue cards 0 && echo && endedrecs) \
     || { echo "conveyor: the pack or the card records could not be read, so the held parts of #$* were not released; run the release again" >&2; return 1; }

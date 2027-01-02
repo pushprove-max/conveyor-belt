@@ -291,7 +291,7 @@ rellimit() { # <the open issues json, as the pick was given them>
     if [ "$k" = red ] || [ "$k" = refused ]; then
       while :; do
       # Read first (a read that fails stops the pick), and given to jq as files: a long history is over the argument limit.
-      fc=$(pickended) && fc=$fc$'\n'$(recs) && ta=$(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null || echo '[]') \
+      fc=$(pickended) && fc=$fc$'\n'$(recs) && ta=$(reltacards) \
         && hd=$(ctl) && hd=$(adopted "$hd" "${1:-[]}") && hd=$(jq -c '.held' <<<"$hd") && ys=$(relfixtexts "${1:-[]}") \
         && { [ "$k" = refused ] || set=$(relfixset "$f" "${1:-[]}" "$ys" "${ta:-[]}" "$hd" "$fc"); } \
         || { echo "conveyor: the release limit: the fix cards of $v, the card records or the control record could not be read; nothing was picked" >&2; return 1; }

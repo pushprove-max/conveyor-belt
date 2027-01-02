@@ -61,3 +61,36 @@ t_h31archclosed() {
   [ "$(jq -sr 'map(select(.card == "c7-7")) | length' "$ST/cards.jsonl")" = 5 ] && grep -qw 70 "$STUB/closed-batch" \
     || fail "the archive run moved c7-7, whose follow-up #70 is open, or did not ask GitHub about #70: $(cat "$ST/cards.jsonl" "$STUB/closed-batch" 2>&1)"
 }
+
+# Bug it catches (F2): mainrun() treated an unreadable/damaged maintest.json as {}, skipping the 90% short-run check and
+# overwriting .full, .pass and .filed. Damaged file must fail before any test runs or write; missing file still runs.
+t_h31mainrunbadrecord() {
+  setup '[]'
+  printf '{broken\n' > "$ST/maintest.json" || fail "could not write damaged maintest.json"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$CONVEYOR_MAIN" || exit 9
+    tests() { touch "$STUB/ran-main"; printf "ok 1\nok 2\n" > "$1.test"; return 0; }
+    mainrun "true" ""'
+  [ "$RC" != 0 ] && grep -q 'whole test on main did not run: its record could not be read' "$T/$CASE/run.out" \
+    && [ ! -e "$STUB/ran-main" ] && [ "$(cat "$ST/maintest.json")" = '{broken' ] \
+    || fail "mainrun() did not refuse damaged maintest.json before running (rc $RC): $(cat "$ST/maintest.json"; cat "$T/$CASE/run.out")"
+  rm -f "$ST/maintest.json"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$CONVEYOR_MAIN" || exit 9
+    deps() { :; }
+    slot_pool() { :; }
+    tests() { touch "$STUB/ran-main"; printf "ok 1\nok 2\n" > "$1.test"; return 0; }
+    mainrun "true" ""'
+  [ "$RC" = 0 ] && [ -e "$STUB/ran-main" ] && [ "$(jq -r '.full' "$ST/maintest.json")" = 2 ] \
+    || fail "mainrun() did not run and save .full with no maintest.json (rc $RC): $(cat "$ST/maintest.json" 2>&1; cat "$T/$CASE/run.out")"
+  # Bug it catches (E10): a FIFO at maintest.json must fail immediately instead of blocking in jq under lock.
+  rm -f "$ST/maintest.json" "$STUB/ran-main" && mkfifo "$ST/maintest.json" || fail "could not create FIFO maintest.json"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$CONVEYOR_MAIN" || exit 9
+    tests() { touch "$STUB/ran-main"; printf "ok 1\nok 2\n" > "$1.test"; return 0; }
+    mainrun "true" ""'
+  rm -f "$ST/maintest.json"
+  [ "$RC" != 0 ] && [ ! -e "$STUB/ran-main" ] \
+    && grep -q 'whole test on main did not run: its record could not be read' "$T/$CASE/run.out" \
+    || fail "mainrun() did not fail fast on FIFO maintest.json (rc $RC): $(cat "$T/$CASE/run.out")"
+}

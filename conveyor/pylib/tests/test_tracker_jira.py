@@ -22,6 +22,7 @@ import threading
 import unittest
 import urllib.parse
 from typing import Any
+from unittest import mock
 
 from pylib.tracker import auth as tracker_auth
 from pylib.tracker import get_tracker, resolve_tracker_config
@@ -440,6 +441,98 @@ class JiraServerContractTests(unittest.TestCase):
                 bad_auth = {c["name"]: c for c in bad_checks}["auth"]
                 self.assertFalse(bad_auth["ok"], bad_checks)
                 self.assertEqual(bad_auth["authRef"], "jira-cli")
+
+    def test_reach_check_pack_label_states(self):
+        # Bug caught (F8): _check_pack_label_spaces() swallowed read/parse/refusal errors as [], so reach_check()
+        # reported pack labels valid even when .conveyor/project.json was invalid, refused or missing.
+        pat = "lbl-jira-pat-1234"
+
+        def handler(method, path, headers, body):
+            parsed = urllib.parse.urlsplit(path)
+            if parsed.path == "/rest/api/2/project/OPS" and "authorization" not in headers:
+                return 403, {"errorMessages": ["denied"]}, {}
+            if parsed.path == "/rest/api/2/myself":
+                return 200, {"name": "svc", "displayName": "Service"}, {}
+            if parsed.path == "/rest/api/2/project/OPS":
+                return 200, {"key": "OPS"}, {}
+            if parsed.path == "/rest/api/2/search" and method == "POST":
+                return 200, {"startAt": 0, "maxResults": 50, "total": 0, "issues": []}, {}
+            return 404, {"errorMessages": [path]}, {}
+
+        srv, thr, base_url = _start_stub(handler)
+        self.addCleanup(srv.server_close)
+        self.addCleanup(thr.join, 5)
+        self.addCleanup(srv.shutdown)
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = os.path.join(td, "repo")
+            cfg_dir = os.path.join(repo, ".conveyor")
+            os.makedirs(cfg_dir)
+            pack_path = os.path.join(cfg_dir, "project.json")
+            tr = JiraTracker(
+                host=base_url, project="OPS", forge_mode="none", repo_root=repo,
+                env={"JIRA_PAT": pat, tracker_auth.TOKEN_HOST_ENV: base_url},
+            )
+
+            # Missing project.json must not claim labels are valid.
+            res_miss = tr.reach_check()
+            lbl_miss = {c["name"]: c for c in res_miss["checks"]}["labels"]
+            self.assertTrue(lbl_miss["ok"])
+            self.assertNotIn("labels are valid", lbl_miss["detail"])
+            self.assertIn("no pack labels checked", lbl_miss["detail"])
+
+            # Invalid JSON project.json fails the labels check.
+            with open(pack_path, "w", encoding="utf-8") as f:
+                f.write("{broken")
+            res_bad = tr.reach_check()
+            lbl_bad = {c["name"]: c for c in res_bad["checks"]}["labels"]
+            self.assertFalse(res_bad["ok"])
+            self.assertFalse(lbl_bad["ok"])
+            self.assertIn("could not read .conveyor/project.json", lbl_bad["detail"])
+
+            # Symlinked project.json is refused and fails the labels check.
+            os.unlink(pack_path)
+            outside = os.path.join(td, "outside.json")
+            with open(outside, "w", encoding="utf-8") as f:
+                json.dump({"labels": {"type": "bug"}}, f)
+            os.symlink(outside, pack_path)
+            res_sym = tr.reach_check()
+            lbl_sym = {c["name"]: c for c in res_sym["checks"]}["labels"]
+            self.assertFalse(res_sym["ok"])
+            self.assertFalse(lbl_sym["ok"])
+            self.assertIn("symlink", lbl_sym["detail"])
+            os.unlink(pack_path)
+
+            # Present empty object reports valid labels (distinct from missing pack above).
+            with open(pack_path, "w", encoding="utf-8") as f:
+                f.write("{}")
+            res_empty = tr.reach_check()
+            lbl_empty = {c["name"]: c for c in res_empty["checks"]}["labels"]
+            self.assertTrue(res_empty["ok"])
+            self.assertEqual(lbl_empty["detail"], "pack labels are valid for Jira (no spaces)")
+
+            # Clean pack reports valid labels via the shared tracker cli pack reader.
+            from ..tracker import cli as tracker_cli
+            with open(pack_path, "w", encoding="utf-8") as f:
+                json.dump({"labels": {"type": "bug", "priorities": ["p1"]}}, f)
+            with mock.patch.object(tracker_cli, "_read_pack_opt", wraps=tracker_cli._read_pack_opt) as read_opt:
+                res_ok = tr.reach_check()
+            read_opt.assert_called_once_with(repo)
+            lbl_ok = {c["name"]: c for c in res_ok["checks"]}["labels"]
+            self.assertTrue(res_ok["ok"])
+            self.assertTrue(lbl_ok["ok"])
+            self.assertNotIn("warning", lbl_ok)
+            self.assertEqual(lbl_ok["detail"], "pack labels are valid for Jira (no spaces)")
+
+            # Spaced label keeps warning result.
+            with open(pack_path, "w", encoding="utf-8") as f:
+                json.dump({"labels": {"type": "needs triage"}}, f)
+            res_warn = tr.reach_check()
+            lbl_warn = {c["name"]: c for c in res_warn["checks"]}["labels"]
+            self.assertTrue(res_warn["ok"])
+            self.assertTrue(lbl_warn["ok"])
+            self.assertTrue(lbl_warn.get("warning"))
+            self.assertIn("needs triage", lbl_warn["detail"])
 
 
 if __name__ == "__main__":

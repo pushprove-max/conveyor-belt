@@ -94,7 +94,8 @@ mainrun() { # <test.main> <test.mainAt>
       || { echo "conveyor: the whole test on main did not run: the pack's test.mainAt, \"$daily\", is not a time of day as HH:MM" >&2; return 1; }
     x=$(jq -rn --arg at "$at" '$at | fromdate') && due=$(p_date "$(p_date "@$x" +%F) $daily" +%s) || return 1
   fi
-  was=$(jq -ce 'objects' "$MAINTEST" 2>/dev/null) || was='{}'
+  was=$(p_read_state "$MAINTEST" 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' '{}') \
+    || { exec {lock}>&-; echo "conveyor: the whole test on main did not run: its record could not be read" >&2; return 1; }
   jq -e --arg s "$sha" --arg at "$at" --argjson e "$MAIN_TEST_EVERY" --argjson due "$due" \
     '.sha != $s and if $due == null then (.at | type) != "string" or ($at | fromdate) - (.at | fromdate) >= $e
       else ($at | fromdate) >= $due and ((.at | type) != "string" or (.at | fromdate) < $due) end' <<<"$was" >/dev/null || return 0

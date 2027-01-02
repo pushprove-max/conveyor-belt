@@ -150,33 +150,10 @@ class BrowserDaemon:
         return subprocess.run([tmux, *args], capture_output=True, text=True, timeout=5, check=False)
 
     def _save_state(self) -> None:
-        payload = {
-            'version': 1,
-            'terminals': {sid: rec.to_state_dict() for sid, rec in self.terminals.items()},
-        }
-        data = json.dumps(payload, indent=2, sort_keys=True)
-        fd, tmp_path = tempfile.mkstemp(prefix='.state.', dir=str(self.runtime_dir))
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as fh:
-                fh.write(data)
-            os.chmod(tmp_path, 0o600)
-            os.replace(tmp_path, self.state_path)
-        finally:
-            if os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+        _slots.save_state(self.runtime_dir, self.state_path, self.terminals)
 
     def _load_state(self) -> dict[str, dict[str, Any]]:
-        if not self.state_path.is_file():
-            return {}
-        try:
-            raw = json.loads(self.state_path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            return {}
-        terms = raw.get('terminals')
-        return terms if isinstance(terms, dict) else {}
+        return _slots.load_state(self.runtime_dir, self.state_path)
 
     def _alloc_port(self, preferred: int | None = None) -> int:
         used = {r.port for r in self.terminals.values()}

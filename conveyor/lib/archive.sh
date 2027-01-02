@@ -244,3 +244,38 @@ archwrite() { # <scratch folder> <inode read> <bytes read> <cksum of the last 4 
   stdb vacuum || echo "conveyor: the archive run could not vacuum state.db" >&2
   echo "conveyor: the archive run moved $(jq '.cards | length' "$d/pick") finished cards' lines to $ARCHIVE"
 }
+
+# The lines of finished cards moved out of the live records: one gzip file a month, cards-YYYY-MM.jsonl.gz, each run
+# a gzip member appended to it. archrecs prints them, oldest month first and each file's members in order; allrecs
+# prints them and then the live records (recs). Only the all-time totals (the snapshot's cost, tokens, metrics and
+# history: archrows(), lib/snapshot.sh) and the review lines of `conveyor.sh pitfalls` (pitfallgroups(),
+# lib/pitfalls.sh) read allrecs, never a step under the card records' lock. cardarch() in lib/dwopen.sh reads the
+# months a card needs with archsince(). willcheck() reads past findings with stdb findings, which indexes new
+# archive members in state.db. Given a file of the archive files' keys
+# (p_filekey) as the snapshot's copy took them, under the lock an archive run writes them under (snapcopy(),
+# lib/snapshot.sh), it prints those files to those sizes only (a member appended since holds lines the copy holds),
+# or whole one of another inode than its key's (written whole since, a set-aside record put back in it: qarchput()).
+# shellcheck disable=SC2120 # archrows() in lib/snapshot.sh passes the keys
+archrecs() { # [<the archive files' keys>]
+  local f s i j
+  if [ -n "${1:-}" ]; then
+    while read -r s _ _ i f; do read -r _ _ _ j _ < <(p_filekey "$f") || j=''; if [ "$j" = "$i" ]; then head -c "$s" -- "$f" | gzip -dc; else gzip -dc -- "$f"; fi || return 1; done < "$1"; return
+  fi
+  for f in "$ARCHIVE"/cards-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do [ ! -e "$f" ] || gzip -dc -- "$f" || return 1; done
+}
+allrecs() { archrecs && recs; }
+# The archive's lines of <kind> (cards: the card records', or retried) in its files of month <YYYY-MM> and later,
+# oldest month first. A card's lines go to the month of its last line, so a line of that month or later is in one of
+# them. The review index (pylib/reviewindex.py) uses the same month boundary.
+archsince() { # <cards|retried> <YYYY-MM>
+  local f m
+  if [ ! -e "$ARCHIVE" ] && [ ! -L "$ARCHIVE" ]; then
+    p_absent "$ARCHIVE" && return 0
+    return 1
+  fi
+  [ -d "$ARCHIVE" ] && [ -r "$ARCHIVE" ] && [ -x "$ARCHIVE" ] || return 1
+  for f in "$ARCHIVE/$1"-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do
+    m=${f##*/"$1"-}; m=${m%.jsonl.gz}
+    { [ ! -e "$f" ] && [ ! -L "$f" ]; } || [[ $m < $2 ]] || gzip -dc -- "$f" || return 1
+  done
+}

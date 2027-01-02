@@ -48,15 +48,15 @@ def _git_toplevel() -> str | None:
     return local_checkout._run(["git", "rev-parse", "--show-toplevel"])
 
 
-def _read_pack(root: str | None) -> dict[str, Any]:
-    """Read .conveyor/project.json under root, or {} when absent; raise TrackerError if invalid or unsafe."""
+def _read_pack_opt(root: str | None) -> dict[str, Any] | None:
+    """Read .conveyor/project.json under root, or None when absent; raise TrackerError if invalid or unsafe."""
     if not root:
-        return {}
+        return None
     try:
         with nofollow.directory(root, ".conveyor") as dir_fd:
             raw = nofollow.read_regular_file(dir_fd, "project.json", local_checkout.PACK_MAX, label="project.json")
     except FileNotFoundError:
-        return {}
+        return None
     except (OSError, ValueError) as err:
         raise TrackerError(f"cannot read .conveyor/project.json: {err}") from None
     try:
@@ -66,6 +66,12 @@ def _read_pack(root: str | None) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise TrackerError(".conveyor/project.json must be a JSON object")
     return data
+
+
+def _read_pack(root: str | None) -> dict[str, Any]:
+    """Read .conveyor/project.json under root, or {} when absent; raise TrackerError if invalid or unsafe."""
+    pack = _read_pack_opt(root)
+    return {} if pack is None else pack
 
 
 def _validate_tracker_block(raw: Any, label: str) -> dict[str, Any]:

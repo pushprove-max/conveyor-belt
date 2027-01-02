@@ -6,11 +6,14 @@ import asyncio
 import fcntl
 import functools
 import hashlib
+import json
 import os
 import re
 import shutil
 import socket
 import stat
+import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -437,3 +440,63 @@ async def read_http_response(
     if 'transfer-encoding' in headers:
         return None
     return status_code, reason, headers, await reader.read()
+
+
+def save_state(runtime_dir: Path, state_path: Path, terminals: dict[str, TerminalRecord]) -> None:
+    payload = {
+        'version': 1,
+        'terminals': {sid: rec.to_state_dict() for sid, rec in terminals.items()},
+    }
+    data = json.dumps(payload, indent=2, sort_keys=True)
+    fd, tmp_path = tempfile.mkstemp(prefix='.state.', dir=str(runtime_dir))
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+            fh.write(data)
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, state_path)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def load_state(runtime_dir: Path, state_path: Path) -> dict[str, dict[str, Any]]:
+    try:
+        lst = os.lstat(state_path)
+    except FileNotFoundError:
+        return {}
+    except OSError as exc:
+        print(f'browserd: could not read state file {state_path}: {exc}', file=sys.stderr, flush=True)
+        raise
+    try:
+        if not stat.S_ISREG(lst.st_mode):
+            raise OSError('not a regular file')
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+        fd = os.open(state_path, flags)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError('not a regular file')
+            with os.fdopen(fd, 'r', encoding='utf-8') as fh:
+                fd = -1
+                raw = json.loads(fh.read())
+        finally:
+            if fd >= 0:
+                os.close(fd)
+        if not isinstance(raw, dict):
+            raise TypeError('top-level JSON value must be an object')
+        terms = raw.get('terminals')
+        if not isinstance(terms, dict):
+            raise TypeError('terminals value must be an object')
+        return terms
+    except (OSError, ValueError, TypeError) as exc:
+        print(f'browserd: could not read state file {state_path}: {exc}', file=sys.stderr, flush=True)
+        stamp = time.time_ns()
+        keep = runtime_dir / f'{state_path.name}.bad-{stamp}'
+        idx = 1
+        while os.path.lexists(keep):
+            keep = runtime_dir / f'{state_path.name}.bad-{stamp}-{idx}'
+            idx += 1
+        os.replace(state_path, keep)
+        return {}

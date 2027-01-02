@@ -988,6 +988,11 @@ class ActionsCLIScreencastTest(unittest.TestCase):
 
         verify_viewer_cdp_hooks(self, cb_cdp, cb_slots, cb_viewer)
 
+    def test_load_state_errors_and_preserve(self):
+        # Bug caught (F7): _load_state() silently dropped unreadable/invalid state.json and _save_state() overwrote it.
+        from term_browser_lifecycle_helpers import assert_load_state_errors_and_preserve
+        assert_load_state_errors_and_preserve(self, browserd, fixture_dir)
+
 
 if __name__ == '__main__':
     unittest.main()

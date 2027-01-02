@@ -178,3 +178,29 @@ t_umbrellashutdone() {
   grep -qxF "conveyor: card $b, a part of #7, stays held: it waits on card $c, which has not landed; it is picked in its turn once that card lands" <<<"$err" \
     || fail "control release 7 did not report that part $b now waits on $c: $err"
 }
+
+# Bug it catches (F6): umbrellaparts() treated a damaged cards.json as [], reporting that no part is held and returning 0
+# when the owner released an umbrella issue. Damaged file must fail and say parts were not released; missing file keeps
+# the present message and exit 0.
+t_umbrellabadcards() {
+  setup "$(jq -cs . <(issue 7 2026-01-01))"
+  local a=c20261201T000001-x-0 rc=0 err
+  recln c1-7 7 split | jq -c --arg a "$a" '.split = {verdict: "split", filed: [], cards: [$a]}' > "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && printf '{broken\n' > "$ST/testactions/cards.json" || fail "could not write damaged cards.json"
+  loop control hold 7 >/dev/null 2>&1 || fail "hold 7 was refused"
+  err=$(loop control release 7 2>&1 >/dev/null) || rc=$?
+  [ "$rc" != 0 ] && grep -q 'were not released; run the release again' <<<"$err" \
+    && ! grep -q 'none of its parts is held' <<<"$err" \
+    && [ "$(cat "$ST/testactions/cards.json")" = '{broken' ] \
+    || fail "control release 7 did not fail closed on damaged cards.json (rc=$rc): $err"
+  rm -f "$ST/testactions/cards.json"
+  rc=0; err=$(loop control release 7 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 0 ] && grep -qxF "conveyor: #7 is the umbrella of a split: none of its parts is held by its hold, so no part was released" <<<"$err" \
+    || fail "control release 7 with no cards.json did not keep present message (rc=$rc): $err"
+  # Bug it catches (E10): a FIFO at cards.json must fail immediately instead of blocking in jq.
+  mkfifo "$ST/testactions/cards.json" || fail "could not create FIFO cards.json"
+  rc=0; err=$(timeout "$(loadlimit 10)" env CONVEYOR_MAIN="$R" CONVEYOR_CARDS="$T/$CASE/cards" bash "$SRC/conveyor.sh" control release 7 2>&1 >/dev/null) || rc=$?
+  rm -f "$ST/testactions/cards.json"
+  [ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q 'were not released; run the release again' <<<"$err" \
+    || fail "control release 7 did not fail fast on FIFO cards.json (rc=$rc): $err"
+}

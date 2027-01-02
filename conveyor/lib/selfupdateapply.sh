@@ -182,7 +182,11 @@ selfupdate_project_ready() {
   ready_iss=$(drypick "$tmp_iss" "$ST" 2>/dev/null) || drc=$?
   if [ "$drc" != 0 ]; then
     rm -f "$tmp_iss" "$tmp_pp"
-    printf 'could not check ready issues\n'
+    if p_hasdata "$TACARDS" && ! p_read_tacards "$TACARDS" >/dev/null 2>&1; then
+      printf 'could not check queued cards\n'
+    else
+      printf 'could not check ready issues\n'
+    fi
     return 2
   fi
   if [ -n "$ready_iss" ]; then
@@ -190,8 +194,16 @@ selfupdate_project_ready() {
     printf 'issue #%s is ready\n' "$ready_iss"
     return 1
   fi
-  if [ -s "$TACARDS" ]; then
-    relonly=$(DRYPICK=1 rellimit "$issues" 2>/dev/null) || { rm -f "$tmp_iss" "$tmp_pp"; printf 'could not read release limit\n'; return 2; }
+  if p_hasdata "$TACARDS"; then
+    relonly=$(DRYPICK=1 rellimit "$issues" 2>/dev/null) || {
+      rm -f "$tmp_iss" "$tmp_pp"
+      if ! p_read_tacards "$TACARDS" >/dev/null 2>&1; then
+        printf 'could not check queued cards\n'
+      else
+        printf 'could not read release limit\n'
+      fi
+      return 2
+    }
     tcards=$(DRYPICK=1 TCPROBE=id PICKPARENTS="$tmp_pp" RELONLY="$relonly" testpick "$issues" 2>/dev/null) || {
       rm -f "$tmp_iss" "$tmp_pp"
       printf 'could not check queued cards\n'
