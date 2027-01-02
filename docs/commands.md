@@ -1331,7 +1331,9 @@ identify a batch or let a card take its findings back on a retry.
   area of the file that its finding names. An entry that names no file keeps no area. An entry with an area keeps it.
   Then it makes each label of the map that GitHub does not have. When it cannot make one, it stops and gives no issue
   a label. Each open issue with no area label gets the area of the file that its body names, else the map's area for
-  all other files. With no map in the pack, it changes nothing and exits 2.
+  all other files. Because the loop already gives each open issue with no area its area when it reads the open issues
+  (at most 20 on each read), you need `heals areas` only for the entries of the two lists, or to make all labels of
+  the map and label all open issues in one pass. With no map in the pack, it changes nothing and exits 2.
 - `heals check` checks each open entry of the self-heals list and of the docs list against main as it is now, and
   drops the entries that main fixed. One run reads the two lists, and writes each verdict to the entry's own list. It runs in the background and returns at once. The first reader reads the entries in a read-only copy
   of main, 10 entries to a call and 4 calls at once. It calls each entry open, fixed or unsure. The second reader then

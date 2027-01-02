@@ -228,9 +228,17 @@ Some pack settings that this site names:
   split part gets the area label of its parent. When the parent of an entry that you move up to harm has none, it gets
   the area of the entry. **File on GitHub** keeps the area of its card, a flaky-test issue gets `<areaPrefix>engine`
   when `nonProductAreas` names it, and the other filings get no area label.
-  `conveyor.sh doctor` says when the map is not set. After you add the map, run `conveyor.sh heals areas` one time
-  ([Commands](commands.md)): it makes the map's labels on GitHub and gives an area to the entries and open issues
-  that have none. An area label that `nonProductAreas` does not name makes an issue product work.
+  `conveyor.sh doctor` says when the map is not set. When the loop reads the open issues, it gives each open issue with
+  no area label (held issues too) the area of the first file that its body names, else `other`, in the background after
+  it saves the list so no pick waits for it. When GitHub says a label of the map is missing, it makes that label and
+  tries again. It keeps each other label, hold and order, and leaves any issue that already has an area label as it is.
+  It labels at most 20 issues on each read. With a read-only repository role it skips writes. When GitHub refuses a
+  write for lack of permission, it logs one line with the issue and pauses area labeling for an hour; when GitHub
+  refuses one issue, it logs one line with the issue and waits an hour from that failure before it tries that issue
+  again. After you add the map, run `conveyor.sh heals areas` ([Commands](commands.md))
+  for the entries of the self-heals list and the docs list that have no area; it also makes each label of the map on
+  GitHub and labels every open issue with no area in one pass. An area label that `nonProductAreas` does not name makes
+  an issue product work.
 - `plugin`: the engine the project runs. When the project follows the plugin's releases or `main` and takes a new
   commit, the loop restarts on that commit unless it can read which files the commit changes and none of them is
   engine code. Engine code is each file that the loop or its cards run or read from the engine: the files under
