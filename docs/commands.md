@@ -332,7 +332,9 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   slice is in the queue or on the belt, including a slice with its own GitHub issue. If none is blocked,
   the command saves the limit and says that it gave no card back. After an issue or its split slices land, raising
   the root issue's limit also keeps the raise and gives back any local review follow-up stopped at the dollar limit
-  (or leaves queued, running or otherwise blocked follow-ups in place). The value is a whole number of dollars
+  (or leaves queued, running or otherwise blocked follow-ups in place). If it cannot read the issue's card records
+  while checking whether the issue landed, it prints that the card records of `#<issue>` could not be read, gives back
+  no card, restores the previous limit, reopens any closed decision, and exits with an error. The value is a whole number of dollars
   from 1 to 100000. It replaces `cardusd` and
   `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. When you retry
   a split part by its issue number, it checks and raises the shared limit of its parent issue. The raise stays

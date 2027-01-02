@@ -606,9 +606,11 @@ retryagain() { # <issue | card id> [fresh]
   u=1; [ -n "$OWNERLAND$NOTESFILE" ] || [[ ! $1 =~ ^[0-9]+$ ]] || { umbrellaback "$@"; u=$?; }
   if [ "$u" = 1 ] && [ -n "$USDRAISE" ] && [[ $1 =~ ^[0-9]+$ ]] && [ "$aw" != back ]; then
     local _el _ee
-    _el=$(stdb ask issue cards "$1" && endedrecs | jq -c --argjson n "$1" 'select(.issue == $n)') || _el=''
-    _ee=$(retryends '.issue == $n' --argjson n "$1" <<<"$_el" 2>/dev/null) || _ee=''
-    if [ "$_ee" = landed ]; then
+    if ! _el=$(stdb ask issue cards "$1" && endedrecs | jq -c --argjson n "$1" 'select(.issue == $n)'); then
+      echo "conveyor: the card records of #$1 could not be read; nothing changed" >&2; u=2
+    elif ! _ee=$(retryends '.issue == $n' --argjson n "$1" <<<"$_el"); then
+      echo "conveyor: the card records of #$1 could not be read; nothing changed" >&2; u=2
+    elif [ "$_ee" = landed ]; then
       usdfulocal "$USDISSUE"; _ee=$?
       if [ "$_ee" != 1 ]; then u=$_ee; fuback=1; fi
     fi

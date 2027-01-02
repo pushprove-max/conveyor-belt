@@ -45,6 +45,73 @@ t_retryusdrestore() {
     fail "failed give-back did not restore the old limit (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Landed issue 7 with a local review follow-up blocked at the dollar limit and a prior raise override.
+retryusdfusetup() {
+  local f=c20261101T000001-main-0
+  setup "[$(issue 7 2026-01-01)]"
+  { jq -cn '{card: "c1-7", issue: 7, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"}'
+    jq -cn '{card: "c1-7", issue: 7, step: "landed", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc1234", reason: "", repo: "main", product: false}'
+    jq -cn --arg f "$f" '{card: $f, issue: 0, step: "picked", time: "2026-11-01T00:02:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main", noIssue: "Review follow-up of #7", entry: $f, parent: 7, rootIssue: 7}'
+    rhblocked "$f" 2026-11-01T00:03:00Z 'build: stopped at the dollar limit' '{issue: 0}'; } >> "$ST/cards.jsonl"
+  jq '.usdraise = {"7":64,"8":20}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+}
+
+# Bug it catches: retryagain() swallowed a failed record read during `retry <issue> --usd`, skipped usdfulocal(), and
+# fell through to retry() with no message that the card records could not be read.
+t_retryusdfureadfail() {
+  retryusdfusetup
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'eval "real_$(declare -f stdb)"
+    stdb() {
+      if [ ! -e "$T/$CASE/readfailed" ] && [ "$1 ${2:-} ${3:-} ${4:-}" = "ask issue cards 7" ] &&
+         jq -e ".usdraise[\"7\"] == 88" "$ST/control.json" >/dev/null 2>&1; then
+        : > "$T/$CASE/readfailed"
+        return 1
+      fi
+      real_stdb "$@"
+    }
+    . "$HERE/commands/retry.sh" retry 7 --usd 88'
+  [ -e "$T/$CASE/readfailed" ] && [ "$RC" = 1 ] &&
+    grep -q 'the card records of #7 could not be read' "$T/$CASE/run.out" &&
+    grep -q 'Restored the previous dollar limit' "$T/$CASE/run.out" &&
+    [ ! -s "$ST/retried.jsonl" ] &&
+    jq -e '.usdraise == {"7":64,"8":20}' "$ST/control.json" >/dev/null ||
+    fail "failed record read on retry 7 --usd 88 did not report the unread records and restore the limit (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: retryagain() swallowed a failed retryends call during `retry <issue> --usd`, skipped usdfulocal(),
+# and fell through to retry() with no message that the card records could not be read.
+t_retryusdfuretryendsfail() {
+  retryusdfusetup
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'jq() {
+      if [ ! -e "$T/$CASE/endsfailed" ] && [ "${1:-}" = -rs ] && [[ "$*" == *"\"swapped\""*"\"moved\""* ]] &&
+         command jq -e ".usdraise[\"7\"] == 88" "$ST/control.json" >/dev/null 2>&1; then
+        : > "$T/$CASE/endsfailed"
+        return 1
+      fi
+      command jq "$@"
+    }
+    . "$HERE/commands/retry.sh" retry 7 --usd 88'
+  [ -e "$T/$CASE/endsfailed" ] && [ "$RC" = 1 ] &&
+    grep -q 'the card records of #7 could not be read' "$T/$CASE/run.out" &&
+    grep -q 'Restored the previous dollar limit' "$T/$CASE/run.out" &&
+    [ ! -s "$ST/retried.jsonl" ] &&
+    jq -e '.usdraise == {"7":64,"8":20}' "$ST/control.json" >/dev/null ||
+    fail "failed retryends on retry 7 --usd 88 did not report the unread records and restore the limit (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Verifies that readable landed records still send `retry <issue> --usd` through usdfulocal() to give back a follow-up.
+t_retryusdfulanded() {
+  local out f=c20261101T000001-main-0
+  retryusdfusetup
+  out=$(loop retry 7 --usd 88 2>&1) || fail "retry 7 --usd 88 of landed issue with blocked follow-up failed: $out"
+  [[ $out == *"review follow-up card $f of issue #7 is given back"* ]] &&
+    jq -e --arg f "$f" 'select(.card == $f and .step == "blocked")' "$ST/retried.jsonl" >/dev/null &&
+    jq -e '.usdraise["7"] == 88' "$ST/control.json" >/dev/null ||
+    fail "retry 7 --usd 88 did not give back follow-up $f: $out $(cat "$ST/retried.jsonl")"
+}
+
 # An ordinary queued issue with no blocked line also lost the raise.
 t_retryusdqueued() {
   local out
