@@ -21,11 +21,6 @@ function nativeReach(x, y, ...inputs) {
     const box = el.getBoundingClientRect();
     return box.left < x + 1 && box.right > x && box.top < y + 1 && box.bottom > y;
   };
-  const parentOf = (el) => {
-    const up = el.assignedSlot || el.parentNode;
-    if (!up || up.nodeType === Node.DOCUMENT_NODE) return null;
-    return up.nodeType === Node.DOCUMENT_FRAGMENT_NODE ? up.host : up;
-  };
   const canReach = (input) => {
     if (holdsPoint(input)) return true;
     let fixed = getComputedStyle(input).position === 'fixed';

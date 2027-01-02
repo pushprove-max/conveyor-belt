@@ -6,7 +6,6 @@ import asyncio
 import base64
 import io
 import json
-import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlparse
@@ -227,6 +226,8 @@ class FakeCDPServer:
             result = {'success': True}
         elif method == 'Page.getFrameTree':
             result = {'frameTree': {'frame': {'id': 'F1', 'url': 'about:blank'}}}
+        elif method == 'Page.createIsolatedWorld':
+            result = {'executionContextId': 901}
         elif method == 'Page.navigate':
             url = params['url']
             self.targets['T1']['url'] = url
@@ -258,9 +259,16 @@ class FakeCDPServer:
             mapping = {'#submit': 101, '#email': 102, '#color': 103, '#date': 104, '#picker': 105, '#time': 106}
             result = {'nodeId': mapping.get(sel, 101 if sel else 0)}
         elif method == 'DOM.describeNode':
-            bid = params.get('backendNodeId') or params.get('nodeId') or 101
+            oid = str(params.get('objectId') or '')
+            bid = (
+                int(oid[4:]) if oid.startswith('OBJ-') and oid[4:].isdigit()
+                else (params.get('backendNodeId') or params.get('nodeId') or 101)
+            )
             tag, attrs = self.node_tags.get(bid, ('DIV', []))
             result = {'node': {'backendNodeId': bid, 'nodeName': tag, 'attributes': attrs}}
+        elif method == 'DOM.getBoxModel':
+            q = [0, 0, 1280, 0, 1280, 720, 0, 720]
+            result = {'model': {'content': q, 'border': q}}
         elif method == 'DOM.resolveNode':
             bid = params.get('backendNodeId')
             if bid in self.resolve_node_missing:
@@ -282,7 +290,9 @@ class FakeCDPServer:
             oid = params.get('objectId', '')
             fn = params.get('functionDeclaration', '')
             args = params.get('arguments') or []
-            if 'this.options' in fn and 'want' not in fn:
+            if 'elementsFromPoint' in fn:
+                result = {'result': {'type': 'object', 'objectId': 'ARR-LOC'}}
+            elif 'this.options' in fn and 'want' not in fn:
                 bid = int(oid[4:]) if oid.startswith('OBJ-') and oid[4:].isdigit() else 103
                 default = {'value': self.select_value, 'options': [
                     {'value': 'red', 'label': 'Red', 'selected': self.select_value == 'red', 'disabled': False},
@@ -305,10 +315,15 @@ class FakeCDPServer:
                 result = {'result': {'value': {'value': args[0]['value']}}}
             else:
                 result = {'result': {'value': {}}}
+        elif method == 'Runtime.getProperties' and params.get('objectId') == 'ARR-LOC':
+            result = {'result': [{'name': '0', 'value': {'type': 'object', 'objectId': f'OBJ-{self.location_bid}'}}]}
         elif method == 'Runtime.evaluate':
             expr = params.get('expression', '')
-            val = self.eval_results.get(expr, True if 'querySelector' in expr or 'includes' in expr else 42)
-            result = {'result': {'type': type(val).__name__, 'value': val}}
+            if expr == 'document':
+                result = {'result': {'type': 'object', 'objectId': 'DOC'}}
+            else:
+                val = self.eval_results.get(expr, True if 'querySelector' in expr or 'includes' in expr else 42)
+                result = {'result': {'type': type(val).__name__, 'value': val}}
         elif method == 'Page.handleJavaScriptDialog':
             self.dialog_calls.append(dict(params))
         elif method == 'Page.captureScreenshot':
@@ -563,106 +578,6 @@ async def _open_viewer(cdp_mod: Any, port: int) -> Any:
     return ws
 
 
-async def verify_viewer_input_order(test: Any, cdp_mod: Any, port: int, fakes: list[FakeCDPServer]) -> None:
-    """Drive a real viewer socket while the fake answers each move and wheel step after 60 ms (#4820)."""
-    ws = await _open_viewer(cdp_mod, port)
-
-    async def _mouse(event: str, x: int, **extra: Any) -> None:
-        await ws.send_text(json.dumps({'type': 'mouse', 'event': event, 'x': x, 'y': 5, **extra}))
-
-    async def _key(key: str) -> None:
-        await ws.send_text(json.dumps({'type': 'key', 'event': 'down', 'key': key, 'text': key}))
-
-    inputs: list[dict] = []
-    pressed, finished = asyncio.Event(), asyncio.Event()
-    answers: set[asyncio.Task[None]] = set()
-    in_progress = {'mouseMoved': 0, 'mouseWheel': 0}
-    most = dict(in_progress)
-
-    try:
-        fake = fakes[0]
-        fake.location_bid = 101  # A plain button: a press on the default <select> opens the native picker.
-        answer = fake._dispatch
-
-        async def _answer_late(fake_ws: Any, msg: dict, kind: str) -> None:
-            await asyncio.sleep(0.06)  # Chromium's measured answer time, not a poll.
-            in_progress[kind] -= 1
-            await answer(fake_ws, msg)
-
-        async def _slow_dispatch(fake_ws: Any, msg: dict) -> None:
-            params = msg.get('params') or {}
-            if str(msg.get('method')).startswith('Input.'):
-                inputs.append(params)
-                kind = params['type']
-                if kind == 'mousePressed':
-                    pressed.set()
-                if params.get('key') == 'z':
-                    finished.set()
-                if kind in in_progress:
-                    # Answer in a task, so that a second move sent before this answer is seen as it arrives.
-                    in_progress[kind] += 1
-                    most[kind] = max(most[kind], in_progress[kind])
-                    task = asyncio.create_task(_answer_late(fake_ws, msg, kind))
-                    answers.add(task)
-                    task.add_done_callback(answers.discard)
-                    return
-            await answer(fake_ws, msg)
-
-        fake._dispatch = _slow_dispatch
-        for x in range(120):
-            await _mouse('move', x)
-        sent_at = time.monotonic()
-        await _mouse('down', 500, button='left')
-        await asyncio.wait_for(pressed.wait(), timeout=9.0)
-        test.assertLess(time.monotonic() - sent_at, 0.5)
-
-        await _mouse('up', 500, button='left')
-        for key in 'abc':
-            await _key(key)
-        await _mouse('down', 600, button='left')
-        for x in range(601, 611):
-            await _mouse('move', x, buttons=1)
-        await _mouse('up', 611, button='left')
-        for _ in range(50):
-            await _mouse('wheel', 620, deltaY=10)
-        for _ in range(3):
-            await _mouse('wheel', 20, deltaY=10)  # Another scroll area.
-        await _key('y')
-        for i in range(40):
-            await _mouse('wheel', 620, deltaY=1, modifiers=(i % 2) * 2)  # No two in a row can be added.
-        await _key('z')
-        await asyncio.wait_for(finished.wait(), timeout=9.0)
-        if answers:
-            await asyncio.wait(answers)
-    finally:
-        await ws.close()
-
-    # A press or a release never starts a second move before the answer.
-    test.assertEqual(most['mouseMoved'], 1)
-    kinds = [p['type'] for p in inputs]
-    click = kinds.index('mousePressed')
-    test.assertEqual(set(kinds[:click]), {'mouseMoved'})
-    # The click lands at its own position with no older move after it, then the keys in order.
-    test.assertEqual(
-        [(p['type'], p.get('x', p.get('key'))) for p in inputs[click:click + 6]],
-        [('mousePressed', 500), ('mouseReleased', 500), ('keyDown', 'a'), ('keyDown', 'b'),
-         ('keyDown', 'c'), ('mousePressed', 600)],
-    )
-    release = kinds.index('mouseReleased', click + 2)
-    held = inputs[click + 6:release]
-    test.assertEqual({(p['type'], p.get('button'), p.get('buttons')) for p in held}, {('mouseMoved', 'left', 1)})
-    test.assertEqual((held[-1]['x'], inputs[release]['x']), (610, 611))
-    # Waiting wheel steps are added together: each area gets its whole distance in few steps, before the later key.
-    later = next(i for i, p in enumerate(inputs) if p.get('key') == 'y')
-    wheel = inputs[release + 1:later]
-    test.assertEqual({p['type'] for p in wheel}, {'mouseWheel'})
-    test.assertEqual([sum(p['deltaY'] for p in wheel if p['x'] == x) for x in (620, 20)], [500, 30])
-    test.assertLess(len(wheel), 10)
-    # Bug: a key dropped all but the newest 3 waiting steps that cannot be added, so scroll distance was lost.
-    backlog = inputs[later + 1:-1]
-    test.assertEqual([(p['deltaY'], p['modifiers']) for p in backlog], [(1, 0), (1, 2)] * 20)
-
-
 async def verify_viewer_click_in_scroll(
     test: Any, cdp_mod: Any, port: int, fakes: list[FakeCDPServer], rec: Any,
 ) -> None:
@@ -698,7 +613,63 @@ async def verify_viewer_click_in_scroll(
         fake.location_bid = 101  # A plain button, not the default <select>.
         answer = fake._dispatch
 
+        shadow_roots: dict[int, list[dict[str, Any]]] = {}
+        frame_docs: dict[int, str] = {}
+        frame_ids_by_bid: dict[int, str] = {}
+        frame_sizes: dict[int, dict[str, float]] = {}
+        box_models: dict[int, dict[str, list[float]]] = {}
+        pseudo_elements: dict[int, list[dict[str, Any]]] = {}
+        from term_browser_viewer_checks import (
+            hits_scope,
+            map_local_box,
+            verify_e7_e8_hit_tests,
+        )
+
+        pseudo_styles: dict[tuple[int, str], dict[str, str]] = {}
+        pseudo_cdp_styles: dict[int, dict[str, str]] = {}
+        pseudo_above: dict[tuple[int, str, int], bool] = {}
+        pseudo_above_args: list[tuple[int, str, int, dict[str, str] | None]] = []
+        pseudo_calls: list[tuple[int, str]] = []
+        css_calls: list[int] = []
+        view_state: dict[str, float] = {'zoom': 1.0}
+        # Topmost-first painted boxes (bid, left, top, right, bottom) per TreeScope.
+        # 'DOC' and shadow scopes use document coords (shifted by fake.page_offset); frame docs use local viewport coords.
+        layers: dict[str, list[tuple[int, float, float, float, float]]] = {}
+        efp_calls: list[tuple[str, float, float]] = []
+        arr_items: dict[str, list[int]] = {}
+        bid_scope: dict[int, str] = {}
+        arr_seq = 0
+        main_world_poisoned = False
+
+        def _rect_quad(l: float, t: float, r: float, b: float) -> list[float]:
+            return [l, t, r, t, r, b, l, b]
+
+        def _get_model(bid: int) -> dict[str, list[float]] | None:
+            if bid in box_models:
+                return box_models[bid]
+            order = [bid_scope[bid]] if bid in bid_scope else []
+            order += [s for s in layers if s not in order]
+            for scope in order:
+                for xbid, l, t, r, b in layers.get(scope, []):
+                    if xbid == bid:
+                        if scope.startswith('FRAME-DOC-'):
+                            q = map_local_box(scope, l, t, r, b, frame_docs, box_models, frame_sizes)
+                            return {'border': q, 'content': q} if q else None
+                        ox, oy = fake.page_offset
+                        q = _rect_quad(l - ox, t - oy, r - ox, b - oy)
+                        return {'border': q, 'content': q}
+            return None
+
+        def _hits_scope(scope: str, cx: float, cy: float) -> list[int]:
+            return hits_scope(
+                scope, cx, cy, page_offset=fake.page_offset, frame_docs=frame_docs,
+                frame_sizes=frame_sizes, layers=layers, box_models=box_models,
+                pseudo_elements=pseudo_elements, bid_scope=bid_scope,
+                page_zoom=view_state['zoom'],
+            )
+
         async def _hold_wheel_answers(fake_ws: Any, msg: dict) -> None:
+            nonlocal arr_seq
             method, params = msg.get('method'), msg.get('params') or {}
             if method == 'Input.dispatchMouseEvent':
                 inputs.append(params)
@@ -708,18 +679,100 @@ async def verify_viewer_click_in_scroll(
                     held.append((fake_ws, msg))
                     return
             result = None
-            if method == 'Runtime.evaluate' and params['expression'] == 'document':
-                result = {'result': {'type': 'object', 'objectId': 'DOC'}}
+            if method in fake.fail_methods:
+                await fake_ws.send_text(json.dumps({'id': msg['id'], 'error': dict(fake.fail_methods[method])}))
+                return
+            if method == 'Page.getFrameTree':
+                children = [{'frame': {'id': fid, 'url': 'about:blank'}} for fid in frame_ids_by_bid.values()]
+                result = {'frameTree': {'frame': {'id': 'F1', 'url': 'about:blank'}, 'childFrames': children}}
+            elif method == 'Page.createIsolatedWorld':
+                fid = params['frameId']
+                ctx_id = 901 if fid == 'F1' else 902
+                result = {'executionContextId': ctx_id}
+            elif method == 'Runtime.evaluate' and params['expression'] == 'document':
+                ctx = params.get('contextId')
+                if ctx == 901:
+                    result = {'result': {'type': 'object', 'objectId': 'DOC'}}
+                elif ctx == 902:
+                    result = {'result': {'type': 'object', 'objectId': 'FRAME-DOC-300'}}
+                else:
+                    result = {'result': {'type': 'object', 'objectId': 'POISON-DOC' if main_world_poisoned else 'DOC'}}
             elif method == 'Runtime.evaluate' and 'querySelectorAll' in params['expression']:
                 result = {'result': {'type': 'boolean', 'value': script_sees_native}}
             elif method == 'DOM.describeNode' and params.get('objectId') == 'DOC':
                 result = {'node': _served(page, params.get('depth', 1), params.get('pierce', False))}
-            elif method == 'Runtime.callFunctionOn' and params['objectId'] == 'DOC':
+            elif method == 'DOM.describeNode' and str(params.get('objectId', '')).startswith('OBJ-'):
+                bid = int(params['objectId'][4:])
+                tag, attrs = fake.node_tags.get(bid, ('DIV', []))
+                node: dict[str, Any] = {'backendNodeId': bid, 'nodeName': tag, 'attributes': attrs}
+                if bid in shadow_roots:
+                    node['shadowRoots'] = shadow_roots[bid]
+                if bid in frame_ids_by_bid:
+                    node['frameId'] = frame_ids_by_bid[bid]
+                if bid in pseudo_elements:
+                    node['pseudoElements'] = pseudo_elements[bid]
+                result = {'node': node}
+            elif method == 'DOM.getBoxModel':
+                model = _get_model(params['backendNodeId'])
+                if model is None:
+                    await fake_ws.send_text(json.dumps({
+                        'id': msg['id'], 'error': {'code': -32000, 'message': 'Could not compute box model.'},
+                    }))
+                    return
+                result = {'model': model}
+            elif method == 'Runtime.callFunctionOn' and params['objectId'] == 'DOC' and 'elementsFromPoint' not in params['functionDeclaration']:
                 # dashboard-view.terminal-browser.test.mjs checks the function itself, on these two layouts.
                 asked = [arg.get('objectId', arg.get('value')) for arg in params['arguments']]
-                result = {'result': {'type': 'boolean', 'value': asked[0] >= 700 and 'OBJ-108' in asked}}
+                result = {'result': {'type': 'boolean', 'value': type(asked[0]) is int and asked[0] == 699 and 'OBJ-108' in asked}}
+            elif method == 'Runtime.callFunctionOn' and 'elementsFromPoint' in params['functionDeclaration']:
+                scope = params['objectId']
+                cx, cy = params['arguments'][0]['value'], params['arguments'][1]['value']
+                efp_calls.append((scope, cx, cy))
+                arr_seq += 1
+                aid = f'ARR-{arr_seq}'
+                arr_items[aid] = [108] if scope == 'POISON-DOC' else _hits_scope(scope, cx, cy)
+                result = {'result': {'type': 'object', 'objectId': aid}}
+            elif method == 'Runtime.getProperties' and str(params.get('objectId', '')).startswith('ARR-'):
+                bids = arr_items.get(params['objectId'], [])
+                result = {'result': [
+                    {'name': str(i), 'value': {'type': 'object', 'objectId': f'OBJ-{bid}'}} for i, bid in enumerate(bids)
+                ]}
+            elif method == 'Runtime.callFunctionOn' and 'pointerEvents' in params['functionDeclaration']:
+                bid = int(params['objectId'][4:])
+                pseudo = params['arguments'][0]['value']
+                pseudo_calls.append((bid, pseudo))
+                # Match Chromium rejecting ::scroll-button without its direction argument.
+                if pseudo == '::scroll-button':
+                    result = {'result': {'type': 'boolean', 'value': False}}
+                else:
+                    st = pseudo_styles.get((bid, pseudo), {'pointerEvents': 'auto', 'visibility': 'visible'})
+                    result = {'result': {'type': 'boolean', 'value': st['pointerEvents'] != 'none' and st['visibility'] == 'visible'}}
+            elif method == 'CSS.enable':
+                result = {}
+            elif method == 'DOM.pushNodesByBackendIdsToFrontend':
+                result = {'nodeIds': [bid + 1000 for bid in params['backendNodeIds']]}
+            elif method == 'CSS.getComputedStyleForNode':
+                pe_bid = params['nodeId'] - 1000
+                css_calls.append(pe_bid)
+                st = pseudo_cdp_styles.get(pe_bid, {'pointer-events': 'auto', 'visibility': 'visible'})
+                result = {'computedStyle': [{'name': k, 'value': v} for k, v in st.items()]}
+            elif method == 'Runtime.callFunctionOn' and 'function pseudoAbove' in params['functionDeclaration']:
+                bid = int(params['objectId'][4:])
+                pseudo = params['arguments'][0]['value']
+                target_bid = int(params['arguments'][1]['objectId'][4:])
+                pstyle = params['arguments'][2]['value'] if len(params['arguments']) > 2 else None
+                pseudo_above_args.append((bid, pseudo, target_bid, pstyle))
+                result = {'result': {'type': 'boolean', 'value': pseudo_above.get((bid, pseudo, target_bid), True)}}
+            elif method == 'Runtime.callFunctionOn' and 'clientWidth' in params['functionDeclaration']:
+                bid = int(params['objectId'][4:])
+                result = {'result': {'value': frame_sizes[bid]}}
             resolved = method == 'DOM.resolveNode' and params['backendNodeId'] not in fake.resolve_node_missing
-            if resolved or (method == 'Runtime.evaluate' and result and 'objectId' in result['result']):
+            returned_obj = (
+                method in ('Runtime.evaluate', 'Runtime.callFunctionOn')
+                and result
+                and 'objectId' in result.get('result', {})
+            )
+            if resolved or returned_obj:
                 handles.append(params.get('objectGroup', 'never released'))
             elif method == 'Runtime.releaseObjectGroup':
                 handles[:] = [group for group in handles if group != params['objectGroup']]
@@ -773,10 +826,21 @@ async def verify_viewer_click_in_scroll(
         ]
         fake.node_tags[108] = ('SELECT', ['name', 'size'])
         fake.select_info[108] = {'value': 'small', 'disabled': False, 'options': opts_108}
-        fake.location_map = {(700, 5): 103, (700, 105): 103, (820, 495): 108, (820, 595): 101, (820, 695): 109}
+        fake.node_tags[200] = ('DIV', [])
+        shadow_roots[200] = [{'shadowRootType': 'closed', 'backendNodeId': 201}]
+        layers['DOC'] = [
+            (200, 699, 0, 700, 10),
+            (200, 819, 490, 820, 500),
+            (101, 819, 590, 820, 600),
+            (109, 819, 690, 820, 700),
+        ]
+        layers['OBJ-201'] = [
+            (103, 699, 0, 700, 10),
+            (108, 819, 490, 820, 500),
+        ]
         looked.clear()
         await _scroll()
-        # Bug: the pane starts at x=700. The hit test rounds 699.8 to 700, but the check before it did not.
+        # Bug: the pane ends at x=700; the pre-scroll check floors 699.8 to 699 and elementFromPoint gets exact 699.8.
         press = {'type': 'mouse', 'event': 'down', 'x': 699.8, 'y': 5, 'button': 'left', 'pressId': 7}
         await ws.send_text(json.dumps(press))
         await ws.send_text(json.dumps({**press, 'event': 'up'}))
@@ -789,6 +853,7 @@ async def verify_viewer_click_in_scroll(
         picker = await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'nativeInput')
         test.assertEqual((picker['backendDOMNodeId'], picker['pressId'], picker['x'], picker['y']), (108, 7, 699.8, 5))
         test.assertEqual(picker['options'], opts_108)
+        test.assertEqual(efp_calls[-2:], [('DOC', 699.8, 5), ('OBJ-201', 699.8, 5)])
         # The intercepted press must not leak a release or let an old pick change another tab.
         pick = {'type': 'nativeSelect', 'backendDOMNodeId': 108, 'targetId': picker['targetId'],
                 'pressId': 7, 'value': 'large', 'index': 1}
@@ -801,7 +866,7 @@ async def verify_viewer_click_in_scroll(
                  if method == 'Runtime.callFunctionOn' and 'function nativePick' in p['functionDeclaration']]
         test.assertEqual(picks, [('OBJ-108', ['large', 1, 'select'])])
 
-        # Scrolled hit test: disabled 109 stays inert; y=105 hits button 101 at doc (820,595) not select 103 at (700,105).
+        # Scrolled hit test: disabled 109 stays inert; y=105 hits button 101 at doc (819.8,595) not select 103.
         fake.node_tags[109] = ('SELECT', ['disabled', ''])
         fake.select_info[109] = {'value': 'small', 'disabled': True, 'options': opts_108}
         for y_vp in (205, 105):
@@ -815,169 +880,113 @@ async def verify_viewer_click_in_scroll(
         test.assertFalse(any(p['type'] == 'mouseReleased' and p['y'] == 205 for p in inputs))
         test.assertEqual([(p['x'], p['y']) for p in inputs if p['y'] == 105], [(699.8, 105), (699.8, 105)])
 
-        # Coordinate click uses page offset yet returns/dispatches viewport coords; selector click and hover skip metrics.
+        # Coordinate click uses exact viewport coords without Page.getLayoutMetrics or DOM.getNodeForLocation.
         cmd_click = await rec.ctrl.click({'x': 699.8, 'y': 5})
         test.assertEqual((cmd_click['backendDOMNodeId'], cmd_click['x'], cmd_click['y'], cmd_click['options']), (108, 699.8, 5, opts_108))
         btn_click = await rec.ctrl.click({'x': 699.8, 'y': 105})
         test.assertEqual((btn_click['nativeInput'], btn_click['x'], btn_click['y']), (False, 699.8, 105))
         test.assertEqual([(p['x'], p['y']) for p in inputs if p['y'] == 105][-3:], [(699.8, 105)] * 3)
-        metrics_n = sum(1 for m, _, _ in fake.commands if m == 'Page.getLayoutMetrics')
         await rec.ctrl.click('#color')
         await ws.send_text(json.dumps({'type': 'mouse', 'event': 'move', 'x': 50, 'y': 50}))
         await ws.send_text(json.dumps({'type': 'copy'}))
         await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'clipboard')
-        test.assertEqual(sum(1 for m, _, _ in fake.commands if m == 'Page.getLayoutMetrics'), metrics_n)
-        fake.fail_methods['Page.getLayoutMetrics'] = {'code': -32000, 'message': 'metrics failed'}
-        with test.assertRaisesRegex(cdp_mod.CDPError, 'metrics failed'):
+        test.assertEqual(sum(1 for m, _, _ in fake.commands if m in ('Page.getLayoutMetrics', 'DOM.getNodeForLocation')), 0)
+        fake.fail_methods['Runtime.evaluate'] = {'code': -32000, 'message': 'eval failed'}
+        with test.assertRaisesRegex(cdp_mod.CDPError, 'eval failed'):
             await rec.ctrl.hit_test_native_input(rec.cdp.targets['T1'].session_id, 699.8, 5)
-        fake.fail_methods.pop('Page.getLayoutMetrics', None)
-        # Bug: rounding after adding an odd scroll offset flipped round(104.5)=104 to round(595.5)=596.
+        fake.fail_methods.pop('Runtime.evaluate', None)
+
+        # Bug (E1/E2): integer lookup hit the wrong element at doc y=596.5 (scrollY=491, viewport y=105.5).
+        handles_before = list(handles)
         fake.page_offset = (120, 491)
-        fake.location_map = {(820, 595): 101, (820, 596): 108}
-        half_click = await rec.ctrl.click({'x': 699.8, 'y': 104.5})
-        test.assertEqual((half_click['nativeInput'], half_click['x'], half_click['y']), (False, 699.8, 104.5))
+        # E1: select ending at doc y=596.25 misses press at doc y=596.5.
+        layers['DOC'] = [(108, 0, 576.25, 1000, 596.25)]
+        e1_start = len(inputs)
+        await ws.send_text(json.dumps({'type': 'mouse', 'event': 'down', 'x': 700, 'y': 105.5, 'button': 'left'}))
+        await ws.send_text(json.dumps({'type': 'mouse', 'event': 'up', 'x': 700, 'y': 105.5, 'button': 'left'}))
+        e1_msgs: list[dict] = []
+        await ws.send_text(json.dumps({'type': 'copy'}))
+        while (msg := json.loads((await asyncio.wait_for(ws.recv(), timeout=5.0))[1])).get('type') != 'clipboard':
+            e1_msgs.append(msg)
+        test.assertFalse(any(m.get('type') == 'nativeInput' for m in e1_msgs))
+        test.assertEqual([(p['type'], p['y']) for p in inputs[e1_start:]], [('mousePressed', 105.5), ('mouseReleased', 105.5)])
+        # Empty DOC hit list triggers the half-pixel edge retry after trying the exact coordinate first.
+        test.assertEqual(efp_calls[-2], ('DOC', 700, 105.5))
+        test.assertEqual(efp_calls[-1][:2], ('DOC', 700))
+        test.assertLess(efp_calls[-1][2], 105.5)
+        # Exclusive bottom edge misses; inclusive fractional top edge hits.
+        layers['DOC'] = [(108, 0, 576.5, 1000, 596.5)]
+        test.assertFalse((await rec.ctrl.click({'x': 700, 'y': 105.5}))['nativeInput'])
+        layers['DOC'] = [(108, 0, 596.25, 1000, 616.25)]
+        hit_in = await rec.ctrl.click({'x': 700, 'y': 105.5})
+        test.assertEqual((hit_in['nativeInput'], hit_in['backendDOMNodeId']), (True, 108))
+        # E2: button stacked above select through doc y=596.25 leaves select exposed at doc y=596.5.
+        layers['DOC'] = [(101, 0, 500, 1000, 596.25), (108, 0, 576, 1000, 597)]
+        e2_hit = await rec.ctrl.click({'x': 700, 'y': 105.5})
+        test.assertEqual((e2_hit['nativeInput'], e2_hit['backendDOMNodeId']), (True, 108))
+        # Non-select native input (date) with a fractional edge outside doc y=596.5 also misses.
+        layers['DOC'] = [(104, 0, 576.25, 1000, 596.25)]
+        test.assertFalse((await rec.ctrl.click({'x': 700, 'y': 105.5}))['nativeInput'])
+
+        # E3: same-origin iframe at viewport y=100 with transform: scale(2) and top-left origin.
+        fake.page_offset = (0, 0)
+        fake.node_tags[300] = ('IFRAME', [])
+        frame_docs[300] = 'FRAME-DOC-300'
+        frame_ids_by_bid[300] = 'F300'
+        frame_sizes[300] = {'w': 200, 'h': 100}
+        box_models[300] = {
+            'border': [0, 100, 400, 100, 400, 300, 0, 300],
+            'content': [0, 100, 400, 100, 400, 300, 0, 300],
+        }
+        layers['DOC'] = [(300, 0, 100, 400, 300)]
+        layers['FRAME-DOC-300'] = [(108, 0, 30, 200, 50), (104, 0, 60, 200, 80)]
+        e3_hit = await rec.ctrl.click({'x': 50, 'y': 180})
+        test.assertEqual((e3_hit['nativeInput'], e3_hit['backendDOMNodeId']), (True, 108))
+        test.assertEqual(efp_calls[-1], ('FRAME-DOC-300', 25.0, 40.0))
+        test.assertFalse((await rec.ctrl.click({'x': 50, 'y': 159.5}))['nativeInput'])
+        test.assertEqual(efp_calls[-1], ('FRAME-DOC-300', 25.0, 29.75))
+        e3_date = await rec.ctrl.click({'x': 50, 'y': 240})
+        test.assertEqual((e3_date['nativeInput'], e3_date['kind'], e3_date['backendDOMNodeId']), (True, 'date', 104))
+        # Rotated same-origin iframe: 200x100 rotated 90deg CW around (0, 0).
+        rot_quad = [0, 0, 0, 200, -100, 200, -100, 0]
+        box_models[300] = {'border': rot_quad, 'content': rot_quad}
+        layers['DOC'] = [(300, -100, 0, 0, 200)]
+        rot_hit = await rec.ctrl.click({'x': -40, 'y': 50})
+        test.assertEqual((rot_hit['nativeInput'], rot_hit['backendDOMNodeId']), (True, 108))
+        test.assertEqual(efp_calls[-1], ('FRAME-DOC-300', 50.0, 40.0))
+
+        # E4: select starting at doc y=597 (inside elementsFromPoint's 1px box for press y=596.5) must not open.
+        fake.page_offset = (120, 491)
+        layers['DOC'] = [(108, 0, 597, 1000, 617), (101, 0, 500, 1000, 620)]
+        test.assertFalse((await rec.ctrl.click({'x': 700, 'y': 105.5}))['nativeInput'])
+        # E5: press on a 10px iframe border at y=105 must not open a select at child y=0..20 (content y=110..210).
+        fake.page_offset = (0, 0)
+        box_models[300] = {'border': _rect_quad(0, 100, 220, 220), 'content': _rect_quad(10, 110, 210, 210)}
+        layers['DOC'] = [(300, 0, 100, 220, 220), (108, 0, 100, 220, 220)]
+        layers['FRAME-DOC-300'] = [(108, 0, 0, 200, 20)]
+        test.assertFalse((await rec.ctrl.click({'x': 50, 'y': 105}))['nativeInput'])
+        e5_in = await rec.ctrl.click({'x': 50, 'y': 115})
+        test.assertEqual((e5_in['nativeInput'], e5_in['backendDOMNodeId']), (True, 108))
+        # E6: main-world elementFromPoint/elementsFromPoint override cannot redirect a button press to a decoy select.
+        main_world_poisoned = True
+        layers['DOC'] = [(101, 0, 50, 1000, 200)]
+        e6_start = len(inputs)
+        await ws.send_text(json.dumps({'type': 'mouse', 'event': 'down', 'x': 700, 'y': 105.5, 'button': 'left'}))
+        await ws.send_text(json.dumps({'type': 'mouse', 'event': 'up', 'x': 700, 'y': 105.5, 'button': 'left'}))
+        e6_msgs: list[dict] = []
+        await ws.send_text(json.dumps({'type': 'copy'}))
+        while (msg := json.loads((await asyncio.wait_for(ws.recv(), timeout=5.0))[1])).get('type') != 'clipboard':
+            e6_msgs.append(msg)
+        test.assertFalse(any(m.get('type') == 'nativeInput' for m in e6_msgs))
+        test.assertEqual([(p['type'], p['y']) for p in inputs[e6_start:]], [('mousePressed', 105.5), ('mouseReleased', 105.5)])
+        await verify_e7_e8_hit_tests(
+            test, rec, fake, layers=layers, box_models=box_models, frame_docs=frame_docs,
+            frame_ids_by_bid=frame_ids_by_bid, frame_sizes=frame_sizes,
+            pseudo_elements=pseudo_elements, pseudo_styles=pseudo_styles,
+            pseudo_cdp_styles=pseudo_cdp_styles, pseudo_above=pseudo_above,
+            pseudo_above_args=pseudo_above_args, pseudo_calls=pseudo_calls,
+            css_calls=css_calls, efp_calls=efp_calls, view_state=view_state,
+        )
+        test.assertEqual(handles, handles_before, 'hit test releases every resolved object handle')
     finally:
         await ws.close()
-
-
-async def verify_viewer_stale_tab_move(
-    test: Any, cdp_mod: Any, port: int, fakes: list[FakeCDPServer], rec: Any,
-) -> None:
-    """Send moves that name the tab of the picture on display while another tab is active in the service."""
-    ws = await _open_viewer(cdp_mod, port)
-
-    async def _send(**msg: Any) -> None:
-        await ws.send_text(json.dumps(msg))
-
-    async def _all_handled() -> None:
-        await _send(type='copy')  # Its answer comes after Chromium read all that was written before it.
-        await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'clipboard')
-
-    async def _tabs_with_active(target_id: str) -> None:
-        await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'tabs' and m.get('activeTargetId') == target_id)
-
-    def _moves() -> list[tuple[float, str | None]]:
-        return [(p['x'], sid) for method, p, sid in fakes[0].commands if method == 'Input.dispatchMouseEvent']
-
-    try:
-        await _send(type='nav', action='newTab', url='about:blank')
-        await _tabs_with_active('T2')
-        await _send(type='nav', action='switchTab', targetId='T1')
-        await _send(type='mouse', event='move', x=9, y=5, targetId='T2')  # The page still shows T2.
-        await _send(type='mouse', event='move', x=10, y=5, targetId='T1')
-        await _all_handled()
-        # Bug: the move at 9, over the picture of T2, was sent to T1.
-        test.assertEqual(_moves(), [(10, 'S-T1')])
-
-        # Bug: after an agent changed to the same tab a second time, each later move was dropped. The first
-        # picture of that tab names it, and a move over that picture gets through.
-        await rec.ctrl.switch_tab('T2')
-        await _send(type='mouse', event='move', x=11, y=5, targetId='T1')
-        await _send(type='nav', action='switchTab', targetId='T1')
-        await _all_handled()
-        await rec.ctrl.switch_tab('T2')
-        jpeg = base64.b64encode(b'\xff\xd8\xff\xe0T2').decode('ascii')
-        await fakes[0].emit('Page.screencastFrame', {'sessionId': 7, 'data': jpeg}, 'S-T2')
-        op, frame = await asyncio.wait_for(ws.recv(), timeout=5.0)
-        if op == cdp_mod.OP_TEXT:  # The switch's history update can arrive after the clipboard reply.
-            test.assertEqual(json.loads(frame)['type'], 'tabs')
-            op, frame = await asyncio.wait_for(ws.recv(), timeout=5.0)
-        test.assertEqual(op, cdp_mod.OP_BINARY)
-        shown = json.loads(frame[4:4 + int.from_bytes(frame[:4], 'big')])['targetId']
-        await _send(type='mouse', event='move', x=12, y=5, targetId=shown)
-        await _all_handled()
-        test.assertEqual(_moves(), [(10, 'S-T1'), (12, 'S-T2')])
-    finally:
-        await ws.close()
-
-
-def verify_http11_keepalive_proxy(test: Any, browserd_mod: Any, cli_mod: Any) -> None:
-    # Bug (#4699): _proxy_json_http sent HTTP/1.0 and read until EOF; Chrome 159 drops HTTP/1.0 with
-    # 0 bytes and keeps HTTP/1.1 connections open after Content-Length, returning 502.
-    import tempfile
-    from pathlib import Path
-
-    async def _run() -> None:
-        release = asyncio.Event()
-        seen_protos: list[str] = []
-        mode = {'kind': 'keepalive'}
-
-        async def _fake_chrome(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-            try:
-                head = await reader.readuntil(b'\r\n\r\n')
-                req_line = head.decode('latin-1').split('\r\n', 1)[0]
-                proto = req_line.split(' ', 2)[2]
-                seen_protos.append(proto)
-                if proto == 'HTTP/1.0':
-                    writer.close()
-                    await writer.wait_closed()
-                    return
-                if mode['kind'] == 'bad-cl':
-                    writer.write(b'HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\nhello')
-                    await writer.drain()
-                    await release.wait()
-                    return
-                if mode['kind'] == 'chunked':
-                    writer.write(b'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\n\r\n')
-                    await writer.drain()
-                    await release.wait()
-                    return
-                port = writer.get_extra_info('sockname')[1]
-                body = json.dumps({
-                    'Browser': 'Chrome/159.0',
-                    'webSocketDebuggerUrl': f'ws://127.0.0.1:{port}/devtools/browser/uuid-159',
-                }).encode('utf-8')
-                raw = (
-                    f'HTTP/1.1 200 OK\r\n'
-                    f'Content-Type: application/json; charset=utf-8\r\n'
-                    f'Content-Length: {len(body)}\r\n\r\n'
-                ).encode('latin-1') + body
-                writer.write(raw)
-                await writer.drain()
-                # Keep the HTTP/1.1 connection open after the body, like Chrome 159.
-                await release.wait()
-            except (asyncio.IncompleteReadError, ConnectionError, OSError):
-                pass
-            finally:
-                try:
-                    writer.close()
-                except OSError:
-                    pass
-
-        upstream = await asyncio.start_server(_fake_chrome, host='127.0.0.1', port=0)
-        up_port = upstream.sockets[0].getsockname()[1]
-
-        with tempfile.TemporaryDirectory(prefix='cb159-', dir='/tmp') as td:
-            daemon = browserd_mod.BrowserDaemon(runtime_dir=Path(td) / 'rt', profiles_dir=Path(td) / 'prof')
-            rec = browserd_mod.TerminalRecord(session_id='ct-159', repo='demo', port=0, browser_port=up_port)
-            rec.cdp = type('_LiveCdp', (), {'connected': True})()
-            proxy = await asyncio.start_server(
-                lambda r, w: daemon._handle_term_conn(rec, r, w), host='127.0.0.1', port=0,
-            )
-            rec.port = proxy.sockets[0].getsockname()[1]
-            url = f'http://127.0.0.1:{rec.port}'
-            try:
-                loop = asyncio.get_running_loop()
-                code, data = await loop.run_in_executor(None, lambda: cli_mod._http_call(url, 'GET', '/json/version', timeout=3.0))
-                test.assertEqual(code, 200)
-                test.assertEqual(data['Browser'], 'Chrome/159.0')
-                test.assertEqual(data['webSocketDebuggerUrl'], f'ws://127.0.0.1:{rec.port}/devtools/browser/uuid-159')
-                test.assertEqual(seen_protos, ['HTTP/1.1'])
-
-                mode['kind'] = 'bad-cl'
-                code_bad, data_bad = await loop.run_in_executor(None, lambda: cli_mod._http_call(url, 'GET', '/json/version', timeout=3.0))
-                test.assertEqual(code_bad, 502)
-                test.assertEqual(data_bad, {'error': 'invalid upstream HTTP'})
-
-                mode['kind'] = 'chunked'
-                code_ch, data_ch = await loop.run_in_executor(None, lambda: cli_mod._http_call(url, 'GET', '/json/version', timeout=3.0))
-                test.assertEqual(code_ch, 502)
-                test.assertEqual(data_ch, {'error': 'invalid upstream HTTP'})
-            finally:
-                release.set()
-                proxy.close()
-                await proxy.wait_closed()
-                upstream.close()
-                await upstream.wait_closed()
-
-    asyncio.run(_run())

@@ -8,13 +8,14 @@ import itertools
 import math
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 if __package__:
     from . import cdp as _cdp
+    from . import hit_geom as _hit_geom
 else:
     import cdp as _cdp
+    import hit_geom as _hit_geom
 
 _INTERACTIVE_ROLES = frozenset({
     'button',
@@ -37,16 +38,7 @@ _INTERACTIVE_ROLES = frozenset({
     'heading',
 })
 
-_NATIVE_INPUT_TYPES = frozenset({
-    'date',
-    'time',
-    'datetime-local',
-    'month',
-    'week',
-    'color',
-})
-_FRAME_TAGS = frozenset({'iframe', 'frame', 'object'})
-_NATIVE_REACH_JS = (Path(__file__).parent / 'native_reach.js').read_text(encoding='utf-8')
+_MISS = object()
 _probe_numbers = itertools.count(1)
 
 _KEY_DEFS: dict[str, tuple[str, int]] = {
@@ -67,54 +59,6 @@ _KEY_DEFS: dict[str, tuple[str, int]] = {
     'PageUp': ('PageUp', 33),
     'PageDown': ('PageDown', 34),
 }
-
-
-def _node_attrs(node: dict[str, Any]) -> dict[str, str]:
-    raw = node.get('attributes') or []
-    return {raw[i].lower(): raw[i + 1] for i in range(0, len(raw) - 1, 2)}
-
-
-def _page_offset(metrics: Any) -> tuple[float, float]:
-    """Read the top-level CSS visual viewport offset relative to the document."""
-    viewport = metrics.get('cssVisualViewport') if isinstance(metrics, dict) else None
-    if not isinstance(viewport, dict):
-        raise TypeError(f'Page.getLayoutMetrics returned no cssVisualViewport: {metrics!r}')
-    px, py = viewport.get('pageX'), viewport.get('pageY')
-    for name, val in (('pageX', px), ('pageY', py)):
-        if isinstance(val, bool) or not isinstance(val, (int, float)):
-            raise TypeError(f'Page.getLayoutMetrics returned invalid cssVisualViewport.{name}: {val!r}')
-        if not math.isfinite(val):
-            raise ValueError(f'Page.getLayoutMetrics returned non-finite cssVisualViewport.{name}: {val!r}')
-    return float(px), float(py)
-
-
-def _native_kind(node: dict[str, Any]) -> str:
-    """Return 'select', or the type of a date, time or color input, or '' for each other node."""
-    tag = str(node.get('nodeName', '')).lower()
-    if tag == 'select':
-        return tag
-    itype = _node_attrs(node).get('type', 'text').lower() if tag == 'input' else ''
-    return itype if itype in _NATIVE_INPUT_TYPES else ''
-
-
-def _native_input_ids(document: dict[str, Any]) -> list[int] | None:
-    """List the native inputs in a pierced DOM tree, and its frames, which can hold some.
-
-    None when one is a child of an element with a closed shadow root: page script cannot see what scrolls it there.
-    """
-    found: list[int] = []
-    nodes = [(document, False)]
-    while nodes:
-        node, unseen = nodes.pop()
-        if _native_kind(node) or str(node.get('nodeName', '')).lower() in _FRAME_TAGS:
-            if unseen:
-                return None
-            found.append(node['backendNodeId'])
-        roots = [r for r in node.get('shadowRoots') or [] if r.get('shadowRootType') != 'user-agent']
-        nodes += [(root, unseen) for root in roots]
-        closed = any(root.get('shadowRootType') == 'closed' for root in roots)
-        nodes += [(child, unseen or closed) for child in node.get('children') or []]
-    return found
 
 
 class StaleRefError(ValueError):
@@ -204,6 +148,7 @@ class BrowserController:
     def __init__(self, client: _cdp.CDPClient) -> None:
         self.client = client
         self.refs = RefTable()
+        self._css_sessions: set[str] = set()
         self.client.on_event('Page.frameNavigated', self._on_nav)
         self.client.on_event('DOM.documentUpdated', self._on_doc_updated)
         self.client.on_event('Target.targetDestroyed', self._on_target_destroyed)
@@ -220,6 +165,9 @@ class BrowserController:
     def _on_target_destroyed(self, _method: str, params: dict[str, Any], _target_id: str | None) -> None:
         tid = params.get('targetId', '')
         if tid:
+            st = self.client.targets.get(tid)
+            if st and st.session_id:
+                self._css_sessions.discard(st.session_id)
             self.refs.clear_target(tid)
 
     async def _active_session(self, target_id: str | None = None) -> tuple[_cdp.TargetState, str]:
@@ -297,6 +245,7 @@ class BrowserController:
         removed = self.client.targets.pop(tid, None)
         if removed and removed.session_id:
             self.client.sessions.pop(removed.session_id, None)
+            self._css_sessions.discard(removed.session_id)
         if self.client.active_target_id == tid:
             pages = self.client.page_targets()
             self.client.active_target_id = pages[0].target_id if pages else None
@@ -401,11 +350,19 @@ class BrowserController:
         return st, sid, backend_id, None
 
     async def _resolve_object_id(
-        self, sid: str, backend_node_id: int, ref_label: str | None = None, *, group: str | None = None,
+        self,
+        sid: str,
+        backend_node_id: int,
+        ref_label: str | None = None,
+        *,
+        group: str | None = None,
+        context_id: int | None = None,
     ) -> str:
         params: dict[str, Any] = {'backendNodeId': backend_node_id}
         if group:
             params['objectGroup'] = group
+        if context_id is not None:
+            params['executionContextId'] = context_id
         try:
             resolved = await self.client.send('DOM.resolveNode', params, session_id=sid)
         except _cdp.CDPError as exc:
@@ -460,7 +417,7 @@ class BrowserController:
             tree = await self.client.send(
                 'DOM.describeNode', {'objectId': doc_id, 'depth': -1, 'pierce': True}, session_id=sid,
             )
-            found = _native_input_ids(tree.get('node') or {})
+            found = _hit_geom.native_input_ids(tree.get('node') or {})
             if not found:
                 return found is None
             # Each answer is in before the release below, also when one is an error.
@@ -474,9 +431,9 @@ class BrowserController:
                 'Runtime.callFunctionOn',
                 {
                     'objectId': doc_id,
-                    'functionDeclaration': _NATIVE_REACH_JS,
-                    # The same whole pixels as in hit_test_native_input.
-                    'arguments': [{'value': round(x)}, {'value': round(y)}, *({'objectId': oid} for oid in object_ids)],
+                    'functionDeclaration': _hit_geom.NATIVE_REACH_JS,
+                    # Check the whole pixel [floor(x), floor(x) + 1) x [floor(y), floor(y) + 1) containing (x, y).
+                    'arguments': [{'value': math.floor(x)}, {'value': math.floor(y)}, *({'objectId': oid} for oid in object_ids)],
                     'returnByValue': True,
                 },
                 session_id=sid,
@@ -488,6 +445,265 @@ class BrowserController:
             raise TypeError(f"the page gave no answer: {(res.get('exceptionDetails') or {}).get('text', reaches)}")
         return reaches
 
+    async def _isolated_context_id(self, sid: str, frame_id: str) -> int:
+        res = await self.client.send(
+            'Page.createIsolatedWorld',
+            {'frameId': frame_id, 'worldName': _hit_geom.HIT_TEST_WORLD},
+            session_id=sid,
+        )
+        ctx_id = res.get('executionContextId')
+        if isinstance(ctx_id, bool) or not isinstance(ctx_id, int):
+            raise TypeError(f'Page.createIsolatedWorld returned no executionContextId for frame {frame_id!r}: {res!r}')
+        return ctx_id
+
+    async def _evaluate_document(self, sid: str, ctx_id: int, group: str) -> str | None:
+        doc = await self.client.send(
+            'Runtime.evaluate',
+            {'expression': 'document', 'contextId': ctx_id, 'objectGroup': group},
+            session_id=sid,
+        )
+        if doc.get('exceptionDetails'):
+            raise RuntimeError(f'Could not read document for hit test: {doc["exceptionDetails"]}')
+        return (doc.get('result') or {}).get('objectId')
+
+    async def _box_model(self, sid: str, bid: int) -> dict[str, Any] | None:
+        try:
+            res = await self.client.send('DOM.getBoxModel', {'backendNodeId': bid}, session_id=sid)
+        except _cdp.CDPError as exc:
+            msg = str(exc).lower()
+            if 'could not compute box model' in msg or 'no node with given id' in msg:
+                return None
+            raise
+        model = res.get('model')
+        return model if isinstance(model, dict) else None
+
+    async def _elements_at_point(self, sid: str, scope_id: str, x: float, y: float, group: str) -> list[str]:
+        async def _query(qx: float, qy: float) -> list[str]:
+            hit = await self.client.send(
+                'Runtime.callFunctionOn',
+                {
+                    'objectId': scope_id,
+                    'functionDeclaration': _hit_geom.ELEMENTS_FROM_POINT_JS,
+                    'arguments': [{'value': qx}, {'value': qy}],
+                    'objectGroup': group,
+                },
+                session_id=sid,
+            )
+            if hit.get('exceptionDetails'):
+                raise RuntimeError(f'elementsFromPoint failed: {hit["exceptionDetails"]}')
+            arr_id = (hit.get('result') or {}).get('objectId')
+            if not arr_id:
+                return []
+            props = await self.client.send(
+                'Runtime.getProperties',
+                {'objectId': arr_id, 'ownProperties': True},
+                session_id=sid,
+            )
+            if props.get('exceptionDetails'):
+                raise RuntimeError(f'Could not read elementsFromPoint list: {props["exceptionDetails"]}')
+            indexed = [
+                (int(p['name']), p['value']['objectId'])
+                for p in (props.get('result') or [])
+                if isinstance(p, dict)
+                and str(p.get('name', '')).isdigit()
+                and isinstance(p.get('value'), dict)
+                and isinstance(p['value'].get('objectId'), str)
+            ]
+            indexed.sort(key=lambda item: item[0])
+            return [oid for _, oid in indexed]
+
+        items = await _query(x, y)
+        if items:
+            return items
+        retry = _hit_geom.edge_lookup_point(x, y)
+        return await _query(*retry) if retry is not None else items
+
+    async def _pseudo_hits_point(
+        self,
+        sid: str,
+        el_id: str,
+        node: dict[str, Any],
+        x: float,
+        y: float,
+    ) -> list[tuple[str, dict[str, str] | None]]:
+        """Return visible, pointer-hittable pseudo-elements on node that cover (x, y)."""
+        hits: list[tuple[str, dict[str, str] | None]] = []
+        for pe in node.get('pseudoElements') or []:
+            if not isinstance(pe, dict):
+                continue
+            pe_bid = pe.get('backendNodeId')
+            if not isinstance(pe_bid, int):
+                continue
+            pe_model = await self._box_model(sid, pe_bid)
+            if not _hit_geom.point_in_quad(x, y, (pe_model or {}).get('border') or []):
+                continue
+            pseudo = _hit_geom.pseudo_selector(pe)
+            if pseudo is None:
+                continue
+            if pseudo == '::scroll-button':
+                style = await _hit_geom.pseudo_computed_style(
+                    self.client, sid, pe_bid, self._css_sessions, _cdp.CDPError,
+                )
+                if style is None:
+                    continue
+                if not style.get('pointer-events') or not style.get('visibility'):
+                    raise TypeError(
+                        f'CSS.getComputedStyleForNode omitted pointer-events/visibility for {pseudo}: {style!r}'
+                    )
+                if style['pointer-events'] != 'none' and style['visibility'] == 'visible':
+                    hits.append((pseudo, style))
+                continue
+            res = await self.client.send(
+                'Runtime.callFunctionOn',
+                {
+                    'objectId': el_id,
+                    'functionDeclaration': _hit_geom.PSEUDO_HITTABLE_JS,
+                    'arguments': [{'value': pseudo}],
+                    'returnByValue': True,
+                },
+                session_id=sid,
+            )
+            if res.get('exceptionDetails'):
+                raise RuntimeError(f'Could not read pseudo-element style for {pseudo}: {res["exceptionDetails"]}')
+            hittable = (res.get('result') or {}).get('value')
+            if not isinstance(hittable, bool):
+                raise TypeError(f'Could not read pseudo-element hit state for {pseudo}: {res!r}')
+            if hittable:
+                hits.append((pseudo, None))
+        return hits
+
+    async def _any_pseudo_above(
+        self,
+        sid: str,
+        pending: list[tuple[str, str, dict[str, str] | None]],
+        target_id: str,
+    ) -> bool:
+        """Return True when any deferred (owner_id, pseudo, style) paints above target_id."""
+        for owner_id, pseudo, style in pending:
+            args: list[dict[str, Any]] = [{'value': pseudo}, {'objectId': target_id}]
+            if style is not None:
+                args.append({'value': style})
+            res = await self.client.send(
+                'Runtime.callFunctionOn',
+                {
+                    'objectId': owner_id,
+                    'functionDeclaration': _hit_geom.PSEUDO_ABOVE_JS,
+                    'arguments': args,
+                    'returnByValue': True,
+                },
+                session_id=sid,
+            )
+            if res.get('exceptionDetails'):
+                raise RuntimeError(f'Could not compare pseudo-element order for {pseudo}: {res["exceptionDetails"]}')
+            above = (res.get('result') or {}).get('value')
+            if not isinstance(above, bool):
+                raise TypeError(f'Could not read pseudo-element order for {pseudo}: {res!r}')
+            if above:
+                return True
+        return False
+
+    async def _hit_scope(
+        self,
+        sid: str,
+        ctx_id: int,
+        scope_id: str,
+        x: float,
+        y: float,
+        cx: float,
+        cy: float,
+        frame_ids: set[str],
+        group: str,
+        seen: set[int],
+    ) -> tuple[int, dict[str, Any], str] | None | object:
+        pending_pseudos: list[tuple[str, str, dict[str, str] | None]] = []
+        for el_id in await self._elements_at_point(sid, scope_id, cx, cy, group):
+            desc = await self.client.send(
+                'DOM.describeNode', {'objectId': el_id, 'depth': 0, 'pierce': True}, session_id=sid,
+            )
+            node = desc.get('node') or {}
+            bid = node.get('backendNodeId')
+            if not isinstance(bid, int) or bid in seen:
+                continue
+            seen.add(bid)
+            model = await self._box_model(sid, bid)
+            border_quad = (model or {}).get('border') or []
+            if str(node.get('nodeName', '')).lower() in _hit_geom.FRAME_TAGS:
+                content_quad = (model or {}).get('content') or []
+                if not _hit_geom.point_in_quad(x, y, content_quad):
+                    if _hit_geom.point_in_quad(x, y, border_quad):
+                        return None
+                    pending_pseudos.extend(
+                        (el_id, p, st) for p, st in await self._pseudo_hits_point(sid, el_id, node, x, y)
+                    )
+                    continue
+                child_frame_id = node.get('frameId')
+                if not isinstance(child_frame_id, str) or child_frame_id not in frame_ids:
+                    return None
+                size_res = await self.client.send(
+                    'Runtime.callFunctionOn',
+                    {'objectId': el_id, 'functionDeclaration': _hit_geom.FRAME_SIZE_JS, 'returnByValue': True},
+                    session_id=sid,
+                )
+                if size_res.get('exceptionDetails'):
+                    raise RuntimeError(f'Could not read frame size: {size_res["exceptionDetails"]}')
+                size = (size_res.get('result') or {}).get('value')
+                if not isinstance(size, dict):
+                    return None
+                mapped = _hit_geom.map_point_to_quad(x, y, content_quad, float(size['w']), float(size['h']))
+                if mapped is None:
+                    return None
+                child_ctx = await self._isolated_context_id(sid, child_frame_id)
+                child_doc = await self._evaluate_document(sid, child_ctx, group)
+                if not child_doc:
+                    return None
+                inner = await self._hit_scope(
+                    sid, child_ctx, child_doc, x, y, mapped[0], mapped[1], frame_ids, group, seen,
+                )
+                if inner is not None and inner is not _MISS and await self._any_pseudo_above(sid, pending_pseudos, el_id):
+                    return None
+                return inner
+            for sr in node.get('shadowRoots') or []:
+                if sr.get('shadowRootType') != 'user-agent' and isinstance(sr.get('backendNodeId'), int):
+                    sr_id = await self._resolve_object_id(sid, sr['backendNodeId'], group=group, context_id=ctx_id)
+                    inner = await self._hit_scope(sid, ctx_id, sr_id, x, y, cx, cy, frame_ids, group, seen)
+                    if inner is not _MISS:
+                        if inner is not None and await self._any_pseudo_above(sid, pending_pseudos, el_id):
+                            return None
+                        return inner
+            if not _hit_geom.point_in_quad(x, y, border_quad):
+                pending_pseudos.extend(
+                    (el_id, p, st) for p, st in await self._pseudo_hits_point(sid, el_id, node, x, y)
+                )
+                continue
+            if not _hit_geom.native_kind(node):
+                return None
+            if await self._any_pseudo_above(sid, pending_pseudos, el_id):
+                return None
+            return (bid, node, el_id)
+        return None if pending_pseudos else _MISS
+
+    async def _node_at_point(
+        self,
+        sid: str,
+        x: float,
+        y: float,
+        group: str,
+    ) -> tuple[int, dict[str, Any], str] | None:
+        """Hit-test (x, y) in viewport CSS coords inside an isolated world, piercing shadows and same-origin frames."""
+        ft_res = await self.client.send('Page.getFrameTree', session_id=sid)
+        frame_tree = ft_res.get('frameTree') or {}
+        root_frame_id = (frame_tree.get('frame') or {}).get('id')
+        if not isinstance(root_frame_id, str) or not root_frame_id:
+            return None
+        ctx_id = await self._isolated_context_id(sid, root_frame_id)
+        doc_id = await self._evaluate_document(sid, ctx_id, group)
+        if not doc_id:
+            return None
+        res = await self._hit_scope(
+            sid, ctx_id, doc_id, x, y, x, y, _hit_geom.collect_frame_ids(frame_tree), group, set(),
+        )
+        return None if res is _MISS else res  # type: ignore[return-value]
+
     async def hit_test_native_input(
         self,
         sid: str,
@@ -497,55 +713,52 @@ class BrowserController:
         backend_node_id: int | None = None,
     ) -> dict[str, Any] | None:
         """Inspect the element at (x, y) or backend_node_id for native select/date/time/color inputs."""
-        bid = backend_node_id
-        if bid is None:
-            # DOM.getNodeForLocation uses top-level document CSS coordinates. Round viewport coords before adding
-            # the offset so this matches scroll_may_bring_native_input across odd scroll offsets.
-            page_x, page_y = _page_offset(await self.client.send('Page.getLayoutMetrics', session_id=sid))
-            try:
-                hit = await self.client.send(
-                    'DOM.getNodeForLocation',
-                    {'x': round(x) + round(page_x), 'y': round(y) + round(page_y), 'includeUserAgentShadowDOM': False},
-                    session_id=sid,
-                )
-                bid = hit.get('backendNodeId')
-            except _cdp.CDPError:
-                return None
-        if not isinstance(bid, int):
-            return None
+        group = f'native-hit-{next(_probe_numbers)}'
+        used_group = False
         try:
-            desc = await self.client.send('DOM.describeNode', {'backendNodeId': bid}, session_id=sid)
-        except _cdp.CDPError:
-            return None
-        node = desc.get('node') or {}
-        kind = _native_kind(node)
-        if kind == 'select':
-            obj_id = await self._resolve_object_id(sid, bid)
+            el_id: str | None = None
+            if backend_node_id is None:
+                used_group = True
+                found = await self._node_at_point(sid, x, y, group)
+                if found is None:
+                    return None
+                bid, node, el_id = found
+            else:
+                bid = backend_node_id
+                try:
+                    desc = await self.client.send('DOM.describeNode', {'backendNodeId': bid}, session_id=sid)
+                except _cdp.CDPError:
+                    return None
+                node = desc.get('node') or {}
+            kind = _hit_geom.native_kind(node)
+            if not kind:
+                return None
+            if kind != 'select':
+                return {
+                    'nativeInput': True,
+                    'kind': kind,
+                    'backendDOMNodeId': bid,
+                    'value': _hit_geom.node_attrs(node).get('value', ''),
+                }
+            if el_id is None:
+                used_group = True
+                el_id = await self._resolve_object_id(sid, bid, group=group)
             res = await self.client.send(
                 'Runtime.callFunctionOn',
                 {
-                    'objectId': obj_id,
-                    'functionDeclaration': (
-                        'function() { return { value: this.value, disabled: this.matches(":disabled"), '
-                        'options: Array.from(this.options, o => '
-                        '({ value: o.value, label: o.label, selected: o.selected, disabled: o.matches(":disabled") })) }; }'
-                    ),
+                    'objectId': el_id,
+                    'functionDeclaration': _hit_geom.SELECT_INFO_JS,
                     'returnByValue': True,
                 },
                 session_id=sid,
             )
             val = res.get('result', {}).get('value')
             if not isinstance(val, dict):
-                raise ValueError(f'Could not read the select choices: {res.get("exceptionDetails", res)}')
+                raise TypeError(f'Could not read the select choices: {res.get("exceptionDetails", res)}')
             return {'nativeInput': True, 'kind': 'select', 'backendDOMNodeId': bid, **val}
-        if kind:
-            return {
-                'nativeInput': True,
-                'kind': kind,
-                'backendDOMNodeId': bid,
-                'value': _node_attrs(node).get('value', ''),
-            }
-        return None
+        finally:
+            if used_group:
+                await self.client.send('Runtime.releaseObjectGroup', {'objectGroup': group}, session_id=sid)
 
     async def click(
         self,
