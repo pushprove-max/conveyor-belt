@@ -376,8 +376,8 @@
 .tl-item > .tl-lane { grid-area: lane; }
 .tl-item > .tl-dur { grid-area: time; justify-self: end; }
 /* A model step's pills: model by its CLI, effort by its level (eff-low, eff-high and eff-max share the chip-quiet,
-   chip-warn and chip-bad rules), cost (app-steps.js metaPills). The part is 27ch on every row, an empty one too, never
-   wider, so the lanes stay aligned: the pills wrap in it and a model id too long for it is cut, whole in its tip. */
+   chip-warn and chip-bad rules), cost and tokens (app-steps.js metaPills). The part is 27ch on every row, an empty one
+   too, never wider, so the lanes stay aligned: the pills wrap in it and a model id too long for it is cut, whole in its tip. */
 .tl-item > .tl-meta { grid-area: meta; display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-1); min-width: 0; }
 .tl-meta > .chip { max-width: 100%; }
 .tl-meta code { font: inherit; font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -388,7 +388,7 @@
 .chip.cli-opencode { background: var(--quiet-bg); color: var(--quiet); }
 .chip.cli-antigravity, .chip.cli-opencode { border: 1px solid currentColor; }
 .chip.eff-medium { background: var(--eff-med-bg); color: var(--eff-med); }
-.chip.tl-cost { background: none; color: var(--text); border: 1px solid var(--border); }
+.chip.tl-cost, .chip.tl-tokens { background: none; color: var(--text); border: 1px solid var(--border); }
 @media (max-width: 700px) {
   .tl-item { grid-template-columns: minmax(0, 1fr) max-content 9ch; grid-template-areas: "name state time" "meta meta meta" "lane lane lane"; }
 }

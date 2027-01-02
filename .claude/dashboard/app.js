@@ -76,7 +76,7 @@
     lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay, pageOf,
     panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh, refusal,
     restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab, shownAgain, since,
-    skeleton, stateBlock, survived, tabFromAddress, anchored, tabOf, tag, testProgress, tick, tip, toggle, took, tool, track,
+    skeleton, stateBlock, survived, tabFromAddress, anchored, tabOf, tag, testProgress, tick, tip, toggle, tokCount, tokenSum, took, tool, track,
     trackDetail, trackShell, filedOf, unread, verdictSaid, wantOf, watchMotion, watchPanel, watchView, when, widthsOf, wireTips;
 
   const now = () => Date.now();
@@ -612,7 +612,7 @@
       },
       // The Board's two ways to focus (focus.js): focusQuiet for a draw, focusInto for a move the user asked for.
       focusQuiet: DASH_FOCUS.focusQuiet, focusInto: DASH_FOCUS.focusInto, say,
-      get retry() { return retryText(); }, restartButton: (scope) => restartHere(scope ? `${mod.id}:${scope}` : mod.id), faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, cap, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, drawTrack: app.drawTrack, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
+      get retry() { return retryText(); }, restartButton: (scope) => restartHere(scope ? `${mod.id}:${scope}` : mod.id), faults: panelFaults, get machine() { return machineWord(); }, machineState: () => machineState(), get answerer() { return answerer(); }, details, since, parse, clock, when, stamp, dur, took, tokCount, tokenSum, cap, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, drawTrack: app.drawTrack, trackDetail, trackShell, filedOf, earlierTip, testProgress, fixNow,
       param, params, pickRepo, project, askRules: app.askRules, askProject: (r, then) => app.askProject(r, then), now, tag, behind, setTab, restart, goTo, panelHref: (id, set) => hrefWith(panelHref(id), set), failure, failureLine, failureShort, splitNotBuilt, twice, undoLine, text: findingText, rawButton: app.rawButton,
       pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a), carry: (...a) => app.carry(...a), setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
@@ -946,7 +946,7 @@
       pageOf, panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh,
       refusal, restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab,
       shownAgain, since, skeleton, stateBlock, survived, tabFromAddress, anchored, tabOf, tag, testProgress, tick, tip, toggle,
-      took, tool, track, trackDetail, trackShell, filedOf, unread, verdictSaid, wantOf, watchMotion, watchView, when, widthsOf,
+      took, tokCount, tokenSum, tool, track, trackDetail, trackShell, filedOf, unread, verdictSaid, wantOf, watchMotion, watchView, when, widthsOf,
       watchPanel, wireTips } = app);
     binds.forEach((f) => f());
   }

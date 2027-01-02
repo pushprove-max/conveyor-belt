@@ -24,6 +24,7 @@ asm = importlib.import_module("pylib.tests.asmfix")
 OPEN, line = asm.OPEN, asm.line
 
 FOUR = ("model", "effort", "usd", "cli")
+FIVE = (*FOUR, "tokens")
 # This card's dollars and track records as the snapshot gives them, the Board test's input. Its name holds `fixture`, so
 # the test selector reads it as shared data of the tests, not a test file (SHAREDJQ, lib/testrun.sh).
 CARD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "steppills-card.fixture.json")
@@ -81,11 +82,13 @@ class StepPills(unittest.TestCase):
         self.assertTrue(all(isinstance(v[2], float) and v[2] > 0 for v in got.values()), got)
         self.assertEqual([got["building"][2], got["judge"][2], got["review 1 (NO-GO)"][2]], [usd["build"], usd["judge"], usd["review"]])
         rows = {r["name"]: r for r in recs}
-        self.assertEqual([k for n in ("tests passed", "lint") for k in FOUR if k in rows[n]], [], "a Tests or Lint record given model fields")
+        self.assertEqual([rows[n]["tokens"] for n in ("building", "judge", "review 1 (NO-GO)")], [200000, 2000, 9000], recs)
+        self.assertEqual([k for n in ("tests passed", "lint") for k in FIVE if k in rows[n]], [], "a Tests or Lint record given model fields")
         # The Board's step-pill test (dashboard-view.ct2-step-pills.test.mjs) draws this card from CARD: it must be what
         # the snapshot gives, or the Board test passes on records the snapshot never writes.
         with open(CARD, encoding="utf-8") as f:
-            self.assertEqual({"usd": c["usd"], "done": {"usd": c["done"]["usd"]}, "records": recs}, json.load(f), "steppills-card.fixture.json is not the snapshot's card")
+            self.assertEqual({"usd": c["usd"], "tokens": c["tokens"], "done": {"usd": c["done"]["usd"], "tokens": c["done"]["tokens"]}, "records": recs},
+                             json.load(f), "steppills-card.fixture.json is not the snapshot's card")
 
     def test_hidden_runs_reach_the_track_through_the_snapshot(self):
         """Bug caught (#3102): the Board's Hidden tests pill (app-steps.js hiddenPill) had nothing to draw: the card rows
@@ -110,6 +113,41 @@ class StepPills(unittest.TestCase):
             return [[r["name"]] + [r.get(k) for k in three] for r in c["track"]["records"] if any(k in r for k in three)]
         self.assertEqual(marks(snap.get("landed"), asm.LANDED), [["tests failed", run, None, None], ["landing", None, None, True]], snap.get("landed"))
         self.assertEqual(marks((snap.get("needsYou") or {}).get("blocked"), OPEN), [["stopped", None, True, None]], snap.get("needsYou"))
+
+
+    def test_step_tokens_absent_when_unread_or_missing(self):
+        """Bug caught (#4985): track.py lmodel() returned 0 for missing/unread tokens (or dropped recorded non-zero
+        tokens when one try was unread, E3); jq/track.jq must match."""
+        track = importlib.import_module("pylib.snapshot.track")
+        ports = importlib.import_module("pylib.tests.test_snapshot_ports")
+        ln = {"step": "build", "time": "2026-11-10T02:20:00Z", "cli": "claude"}
+        base = {"step": "build", "time": ln["time"], "model": "claude-opus-5-5", "effort": "medium", "usd": 1.0}
+        self.assertEqual(track.lmodel(ln, {**base, "tokens": {"claude": 0, "codex": 0}})["tokens"], 0)
+        self.assertIsNone(track.lmodel(ln, {**base, "tokens": None})["tokens"])
+        self.assertIsNone(track.lmodel(ln, {**base, "tokens": {"claude": 500, "codex": None}})["tokens"])
+        self.assertEqual(track.lmodel(ln, {**base, "tokens": {"claude": 500, "codex": 0}, "unread": "partial"})["tokens"], 500)
+        self.assertIsNone(track.lmodel(ln, {**base, "tokens": {"claude": 0, "codex": 0}, "unread": "missing"})["tokens"])
+        self.assertEqual(track.lmodel(ln, {**base, "usd": None, "tokens": {"claude": 412000, "codex": 0}})["tokens"], 412000)
+        prog = ports.source("jq/track.jq") + " lmodel(.; .x.log; 0) | .tokens"
+        for st, want in [({**base, "tokens": {"claude": 500, "codex": 0}, "unread": "partial"}, 500),
+                         ({**base, "tokens": {"claude": 0, "codex": 0}, "unread": "missing"}, None),
+                         ({**base, "tokens": {"claude": 0, "codex": 0}}, 0)]:
+            self.assertEqual(json.loads(ports.jq(prog, {"steps": [st], "x": {"log": [ln]}})), want, st)
+
+    def test_landed_row_carries_tokens_with_safety_checks(self):
+        """Bug caught (#4985 E1): landedrow() omitted tokens, so the Card Inspector showed no token total for pushed
+        cards opened from Landed."""
+        part = {"model": "gpt-6.3-astra", "checks": 1, "usage": {"input": 1000, "output": 10, "write": 0, "read": 9000}}
+        lines = [line(asm.LANDED, 4, "picked", "01:00:00", title="four"),
+                 line(asm.LANDED, 4, "build", "02:00:00", model=part["model"], tokens={"claude": 200, "codex": 1100},
+                      usage={"input": 1000, "output": 100, "write": 0, "read": 0},
+                      stats={"approvals": {"checks": 1, "parts": [part]}}),
+                 line(asm.LANDED, 4, "landed", "03:00:00", sha="a" * 40, product=True)] + asm.CARDS[2:]
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in lines))
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        row = next(c for c in json.loads(out)["landed"] if c["card"] == asm.LANDED)
+        self.assertEqual(row["tokens"], {"claude": 200, "codex": 2110}, row)
 
 
 if __name__ == "__main__":

@@ -168,10 +168,11 @@ WANT = ('{"blockedSpend":{"owner-shut":{"blocked":' + ZERO + ',"retried":{"cards
 # before cli was written: cli null), as jq/track.jq gives them on each step that ran a model. The file also starts with
 # the snapshot's "day" (19 bytes), which historySum leaves out.
 # Each landed card with issue > 0 also emits "issueKey":"#<n>" (3 cards * 17 bytes = 51 bytes).
-# Each of the four landed cards adds ,"releaseNotes":null (80 bytes in all).
+# Each of the four landed cards adds ,"releaseNotes":null (80 bytes in all), ,"tokens":{...} (151 bytes: 3x38 + 37),
+# and ,"tokens":<n> on its model step record (67 bytes: 3x17 + 16; 218 bytes in all for #4985).
 # The clock-free checksum uses the declined version. The file checks below use the joined lists.
-HISTSUM = "461968-30788"
-HISTSHA, HISTSIZE = "88d696305b86d4591f97799af40eccfa34bee3b8081324dff95cfa38b175d65f", 32310
+HISTSUM = "1357373620-31006"
+HISTSHA, HISTSIZE = "35ceeeecdda20d01305acf67d0b48fb5f15a08322048a2b4c87e89ec094091d7", 32528
 
 
 class SplitGroups(unittest.TestCase):

@@ -704,18 +704,24 @@ def lpriced(log, c):
 
 
 def lmodel(ln, s):
-    """The model, effort and dollars (as timeline() gives them) and the CLI of the step a journal line ln recorded, from
-    its priced step s (lpriced()): {} for a line that ran no model (a lint, a test run, a set-up step). cli is the
-    line's own field, the CLI its seat ran it on (the engine writes it, never worked out here): null on a line from
-    before the engine wrote it. A line with no priced step that names its model (a keep-warm ping with no usage) keeps
-    its model and cli, with no effort or dollars."""
+    """The model, effort, dollars and tokens (as timeline() gives them) and the CLI of the step a journal line ln
+    recorded, from its priced step s (lpriced()): {} for a line that ran no model (a lint, a test run, a set-up step).
+    cli is the line's own field, the CLI its seat ran it on (the engine writes it, never worked out here): null on a line
+    from before the engine wrote it. tokens is None when s is missing, s.tokens lacks numeric claude or codex counts, or
+    unread is set with a zero total (keeping a non-zero count the journal recorded when one try is unread, while never
+    showing 0 for an unread count). A line with no priced step that names its model (a keep-warm ping with no usage)
+    keeps its model and cli, with no effort, dollars or tokens."""
     t = {} if s is None else timeline(s)
     if not isinstance(t.get("model"), str) or t["model"] == "":
         t = {"model": ln.get("model")}
     if not isinstance(t.get("model"), str) or t["model"] == "":
         return {}
     cli = ln.get("cli")
-    out = {"model": t["model"], "effort": t.get("effort"), "usd": t.get("usd"), "cli": cli if isinstance(cli, str) and cli != "" else None}
+    tk = g(s, "tokens") if s is not None else None
+    raw = tk["claude"] + tk["codex"] if isinstance(tk, dict) and isnum(tk.get("claude")) and isnum(tk.get("codex")) else None
+    tok = raw if raw is not None and (raw > 0 or s.get("unread") is None) else None
+    out = {"model": t["model"], "effort": t.get("effort"), "usd": t.get("usd"), "tokens": tok,
+           "cli": cli if isinstance(cli, str) and cli != "" else None}
     if isinstance(t.get("account"), str) and t["account"]:
         out["account"] = t["account"]
     if isinstance(t.get("attemptAccounts"), list) and len(t["attemptAccounts"]) > 1:

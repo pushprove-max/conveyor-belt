@@ -6,7 +6,7 @@
 // review, its lint and a running fix). Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { cases, cssAt, deliver, full, iso, T0, trackOf } from './dashboard-view.helpers.mjs';
+import { cases, cssAt, deliver, full, iso, next, T0, trackOf } from './dashboard-view.helpers.mjs';
 import { v2, shown, inspectSteps } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -14,29 +14,33 @@ const SNAP = JSON.parse(readFileSync(new URL('../../../conveyor/pylib/tests/step
 const RECORDS = () => structuredClone(SNAP.records);
 
 // The Card Inspector of the belt card, with the snapshot's records edited by edit, its dollars usd, its finished
-// dollars done (done.usd), its earlier attempts earlier and, given marks, its six steps (trackOf); its step rows by name.
-function rows(edit = (r) => r, usd = SNAP.usd, earlier, done = SNAP.done.usd, marks) {
+// dollars done (done.usd), its earlier attempts earlier, its six steps set from marks (trackOf) when given, and its
+// tokens/doneTokens (defaulting to SNAP's); returns its step rows by name plus window/data/card handles.
+function rows(edit = (r) => r, usd = SNAP.usd, earlier, done = SNAP.done.usd, marks, tokens = SNAP.tokens, doneTokens = SNAP.done.tokens, reading = true) {
   const w = v2({ query: '?tab=overview', open: ['belt'] }), d = full(), c = d.panels.belt.data.cards[0];
   c.track.records = edit(RECORDS());
   if (marks) c.track.steps = trackOf(marks, null).steps;
   c.usd = usd;
-  c.done = { ...c.done, usd: done };
+  c.tokens = tokens;
+  c.reading = reading;
+  c.done = { ...c.done, usd: done, tokens: doneTokens };
   if (earlier) c.earlier = earlier;
   deliver(w, d);
   const det = inspectSteps(w, shown(w, 'belt').querySelector(`li[data-key*="${c.card}"]`));
   const items = Array.from(det.querySelectorAll(':scope > ol.timeline > li.tl-item'));
-  return { det, items, row: (name) => items.find((li) => li.querySelector('.tl-label').firstChild.textContent === name), now: items.find((li) => li.dataset.state === 'now') };
+  return { w, d, c, det, items, row: (name) => items.find((li) => li.querySelector('.tl-label').firstChild.textContent === name), now: items.find((li) => li.dataset.state === 'now') };
 }
 const pills = (li) => Array.from(li.querySelector(':scope > .tl-meta').children);
 const costOf = (li) => pills(li).find((p) => p.classList.contains('tl-cost'));
+const tokensOf = (li) => pills(li).find((p) => p.classList.contains('tl-tokens'));
 
-// Bug it catches: the row named no model, effort or cost (#3050: 9 rows and one model in the footer), or drew them in
+// Bug it catches: the row named no model, effort, cost or tokens (#3050, #4985), or drew them in
 // another order or outside the part between the state chip and the lane.
-test('Build row: a cli-claude model pill opus-5-5, an eff-medium effort pill and a cost pill, in order, between its state and its lane', () => {
+test('Build row: a cli-claude model pill opus-5-5, an eff-medium effort pill, a cost pill and a tokens pill, in order, between its state and its lane', () => {
   const { row } = rows(), li = row('Build'), parts = Array.from(li.children, (e) => e.className.split(' ')[0]);
   assert.ok(parts.indexOf('tl-meta') > parts.indexOf('chip') && parts.indexOf('tl-meta') < parts.indexOf('tl-lane'), `meta between state and lane: ${parts}`);
-  const [model, effort, cost, more] = pills(li);
-  assert.equal(more, undefined, 'three pills');
+  const [model, effort, cost, tokens, more] = pills(li);
+  assert.equal(more, undefined, 'four pills');
   assert.ok(model.classList.contains('cli-claude') && model.classList.contains('tl-model'), model.className);
   assert.equal(model.querySelector('code').textContent, 'opus-5-5', 'the id without claude-');
   assert.equal(model.title, 'Model: claude-opus-5-5 (Claude Code)');
@@ -46,6 +50,9 @@ test('Build row: a cli-claude model pill opus-5-5, an eff-medium effort pill and
   assert.ok(cost.classList.contains('tl-cost'), cost.className);
   assert.equal(cost.textContent, '$2.40');
   assert.equal(cost.title, 'Cost of this step');
+  assert.ok(tokens.classList.contains('tl-tokens'), tokens.className);
+  assert.equal(tokens.textContent, '200k tokens');
+  assert.equal(tokens.title, 'Tokens of this step');
 });
 
 // Bug it catches: the model pill took one colour for every CLI (the Codex review drawn in Claude's), or a step that ran
@@ -71,9 +78,40 @@ test('running Fix row: its cost is the card\'s dollars less the finished steps\'
   assert.equal(costOf(rows((r) => r, 3.1, undefined, 2.6).now).textContent, '$0.50 so far');
 });
 
-// Bug it catches: with no dollars on the card, the running row drew a $0.00 or "not priced" pill.
-test('running Fix row: with no card usd, no cost pill', () => {
-  assert.deepEqual(pills(rows((r) => r, null).now).map((p) => p.classList[1]), ['tl-model', 'tl-effort'], 'no cost pill');
+// Bug it catches: with no dollars on the card, the running row drew a $0.00 or "not priced" pill; tokens still show.
+test('running Fix row: with no card usd, no cost pill, and tokens still show', () => {
+  const r = rows((rs) => rs, null).now;
+  assert.deepEqual(pills(r).map((p) => p.classList[1]), ['tl-model', 'tl-effort', 'tl-tokens'], 'no cost pill, tokens kept');
+  assert.equal(tokensOf(r).textContent, '6k tokens so far');
+});
+
+// Bug it catches (#4985 E2): before any usage is read (first Build with reading: false, or a new Fix whose tokens
+// still equal done.tokens), the Inspector showed "0 tokens so far" while the belt said "no reading yet".
+test('first Build before usage hides tokens on pill and total until reading arrives; new Fix hides 0 tokens so far', () => {
+  const first = (rs) => rs.filter((r) => !['review 1 (NO-GO)', 'judge', 'lint', 'tests passed', 'fix after review 1'].includes(r.name))
+    .map((r) => (r.name === 'building' ? { ...r, state: 'now', usd: null, tokens: null } : r));
+  const { w, d, det } = rows(first, null, undefined, 0, undefined, { claude: 0, codex: 0 }, { claude: 0, codex: 0 }, false);
+  assert.equal(det.querySelector('li.tl-item[data-state="now"] .tl-tokens'), null, 'no 0 tokens so far on first Build');
+  assert.doesNotMatch(det.querySelector(':scope > p.tl-total').textContent, /tokens|so far/, 'no 0 tokens so far on total line');
+  const updated = structuredClone(d);
+  Object.assign(updated.panels.belt.data.cards[0], { reading: true, tokens: { claude: 12000, codex: 0 } });
+  next(w, updated);
+  assert.equal(det.querySelector('li.tl-item[data-state="now"] .tl-tokens').textContent, '12k tokens so far');
+  assert.ok(det.querySelector(':scope > p.tl-total').textContent.endsWith(' · 12k tokens so far'));
+  const fix = rows((rs) => rs, SNAP.done.usd, undefined, SNAP.done.usd, undefined, SNAP.done.tokens, SNAP.done.tokens, true);
+  assert.equal(tokensOf(fix.now), undefined, 'no 0 tokens so far on new Fix before usage');
+  assert.ok(fix.det.querySelector(':scope > p.tl-total').textContent.endsWith(' · 211k tokens so far'));
+});
+
+// Bug it catches (#4985): running step tokens did not refresh live when card.tokens grew (missing from tabSig).
+test('running Fix row: token count grows on a live update', () => {
+  const { w, d, c, det } = rows();
+  assert.equal(det.querySelector('li.tl-item[data-state="now"] .tl-tokens').textContent, '6k tokens so far');
+  const updated = structuredClone(d);
+  updated.panels.belt.data.cards[0].tokens = { claude: c.done.tokens.claude + 25000, codex: c.done.tokens.codex };
+  next(w, updated);
+  assert.equal(det.querySelector('li.tl-item[data-state="now"] .tl-tokens').textContent, '25k tokens so far');
+  assert.ok(det.querySelector(':scope > p.tl-total').textContent.endsWith(' · 236k tokens so far'));
 });
 
 // Bug it catches: the card's dollars older than its finished steps' gave the running step a negative cost.
@@ -81,17 +119,28 @@ test('running Fix row: never below $0.00', () => {
   assert.equal(costOf(rows((r) => r, 1).now).textContent, '$0.00 so far');
 });
 
-// Bug it catches: a step with a model and no known dollars drew "not priced" or "$0.00".
-test('a step with a model and no usd has two pills', () => {
-  const { row } = rows((rs) => rs.map((r) => (r.name === 'building' ? { ...r, usd: null } : r)));
-  assert.deepEqual(pills(row('Build')).map((p) => p.textContent), ['opus-5-5', 'medium']);
+// Bug it catches (#4985): a step with a model and no known dollars drew "not priced" or "$0.00", or hid its tokens.
+test('a step with a model and no usd keeps its tokens; no tokens hides the token pill', () => {
+  const { row } = rows((rs) => rs.map((r) => (r.name === 'building' ? { ...r, usd: null }
+    : r.name === 'judge' ? { ...r, tokens: null } : r)));
+  assert.deepEqual(pills(row('Build')).map((p) => p.textContent), ['opus-5-5', 'medium', '200k tokens']);
+  assert.equal(costOf(row('Build')), undefined);
+  assert.equal(tokensOf(row('Judge')), undefined);
 });
 
 // Bug it catches: an older snapshot with none of the fields threw or drew empty pills.
 test('a snapshot with none of the fields draws every row with no pill', () => {
-  const old = rows((rs) => rs.map(({ model, effort, usd, cli, ...r }) => r));
+  const old = rows((rs) => rs.map(({ model, effort, usd, tokens, cli, ...r }) => r), SNAP.usd, undefined, SNAP.done.usd, undefined, null, null);
   assert.ok(old.items.length >= 6, `every row is drawn: ${old.items.length}`);
   for (const li of old.items) assert.equal(pills(li).length, 0, `no pill on ${li.querySelector('.tl-label').textContent}`);
+});
+
+// Bug it catches (#4985): belt row stepBadges showed token pills even though the belt row already shows the card total.
+test('belt stepBadges do not show token pills', () => {
+  const { w, c } = rows();
+  const badges = shown(w, 'belt').querySelector(`li[data-key*="${c.card}"] .belt-models`);
+  assert.ok(badges, 'belt row draws stepBadges');
+  assert.equal(badges.querySelectorAll('.tl-tokens').length, 0, 'no token pill in belt stepBadges');
 });
 
 // Bug it catches: an earlier attempt's rows (drawn by the same trackDetail, inside its closed line) lost their pills;
@@ -102,19 +151,21 @@ test('the rows of an earlier attempt get the same pills, and the running cost su
   const earlier = [{ card: 'c2-63', start: iso(T0 - 7200000), end: iso(T0 - 3600000), sec: 3600, reason: 'timed out', track: { records: [structuredClone(build)] } }];
   const { det, now } = rows((r) => r, SNAP.done.usd + 0.5, earlier);
   const li = det.querySelector(':scope > details.tl-earlier > ol.timeline > li.tl-item');
-  assert.deepEqual(pills(li).map((p) => p.textContent), ['opus-5-5', 'medium', '$2.40']);
+  assert.deepEqual(pills(li).map((p) => p.textContent), ['opus-5-5', 'medium', '$2.40', '200k tokens']);
   assert.equal(costOf(now).textContent, '$0.50 so far');
 });
 
 // The line above the steps (tl-total) of the card drawn by rows(edit, usd), its six steps set from marks (trackOf) when given.
-const totalLine = (edit, usd, marks) => rows(edit, usd, undefined, SNAP.done.usd, marks).det.querySelector(':scope > p.tl-total');
+const totalLine = (edit, usd, marks, tokens = SNAP.tokens) => rows(edit, usd, undefined, SNAP.done.usd, marks, tokens).det.querySelector(':scope > p.tl-total');
 const noneRuns = (rs) => rs.map((r) => (r.state === 'now' ? { ...r, state: 'done', sec: 60, at: '2026-11-10T02:32:00Z' } : r));
 
-// Bug it catches (slice 3): the line above the steps left out the card's total cost or the "so far" of a card in
-// flight, or kept a tip that differs from its text (the line is cut to one line, so the tip is how the reader sees its end).
-test('the tl-total line of a card in flight ends with its dollars and "so far", its tip the same', () => {
-  const flight = totalLine((r) => r, SNAP.usd);
-  assert.ok(flight.textContent.endsWith(` · $${SNAP.usd.toFixed(2)} so far`), flight.textContent);
+// Bug it catches (slice 3, #4985): the line above the steps left out the card's total cost, its tokens (matching the
+// belt row) or the "so far" of a card in flight, or kept a tip that differs from its text.
+test('the tl-total line of a card in flight ends with its dollars, tokens and "so far", matching the belt row', () => {
+  const { w, c, det } = rows(), flight = det.querySelector(':scope > p.tl-total');
+  const beltTok = shown(w, 'belt').querySelector(`li[data-key*="${c.card}"] .live-cost .fact-n`).textContent;
+  assert.equal(beltTok, '217k');
+  assert.ok(flight.textContent.endsWith(` · $${SNAP.usd.toFixed(2)} · ${beltTok} tokens so far`), flight.textContent);
   assert.equal(flight.title, flight.textContent, 'the tip has the same text');
 });
 
@@ -122,20 +173,26 @@ test('the tl-total line of a card in flight ends with its dollars and "so far", 
 // line took "no step runs" for "the card has ended" and dropped "so far" while its Push was still to come.
 test('the tl-total line keeps "so far" for a card with no running step whose Push is to come', () => {
   const waits = totalLine(noneRuns, SNAP.usd, '+++++.');
-  assert.ok(waits.textContent.endsWith(` · $${SNAP.usd.toFixed(2)} so far`), waits.textContent);
+  assert.ok(waits.textContent.endsWith(` · $${SNAP.usd.toFixed(2)} · 217k tokens so far`), waits.textContent);
 });
 
 // Bug it catches: the line said "so far" on a card whose six steps have all ended, or its tip differs from its text.
-test('the tl-total line of a card that has ended ends with its dollars and no "so far"', () => {
+test('the tl-total line of a card that has ended ends with its dollars and tokens and no "so far"', () => {
   const ended = totalLine(noneRuns, SNAP.usd, '+-+++!');
-  assert.ok(ended.textContent.endsWith(` · $${SNAP.usd.toFixed(2)}`), ended.textContent);
+  assert.ok(ended.textContent.endsWith(` · $${SNAP.usd.toFixed(2)} · 217k tokens`), ended.textContent);
   assert.equal(ended.title, ended.textContent);
 });
 
-// Bug it catches: a card with no dollars got "not priced", "$0.00" or "so far" on the line.
-test('the tl-total line of a card with no usd has no dollars', () => {
-  const none = totalLine((r) => r, null);
-  assert.doesNotMatch(none.textContent, /\$|so far|not priced/, none.textContent);
+// Bug it catches: a card with no dollars got "not priced" or "$0.00"; tokens still show, and with neither nothing shows.
+test('the tl-total line shows tokens without usd, cost without tokens, and neither when both are missing', () => {
+  const tokOnly = totalLine((r) => r, null, undefined, { claude: 38000, codex: 0 });
+  assert.doesNotMatch(tokOnly.textContent, /\$|not priced/, tokOnly.textContent);
+  assert.ok(tokOnly.textContent.endsWith(' · 38k tokens so far'), tokOnly.textContent);
+  const costOnly = totalLine((r) => r, SNAP.usd, undefined, null);
+  assert.ok(costOnly.textContent.endsWith(` · $${SNAP.usd.toFixed(2)} so far`), costOnly.textContent);
+  assert.doesNotMatch(costOnly.textContent, /tokens/, costOnly.textContent);
+  const none = totalLine((r) => r, null, undefined, null);
+  assert.doesNotMatch(none.textContent, /\$|tokens|so far|not priced/, none.textContent);
 });
 
 // Bug it catches: on a phone the pills squeezed the name and the lane on one line, or the part had no place in the

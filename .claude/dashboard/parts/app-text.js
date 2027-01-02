@@ -12,6 +12,10 @@
   const dur = (sec) => (typeof sec === 'number' && sec >= 0 ? ago(sec * 1000) : null), cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);  // cap: first letter in capitals
   // A step's time as measured: a step is often under a minute, so its seconds are given then.
   const took = (sec) => (sec < 60 ? `${Math.max(0, Math.round(sec))} s` : sec < 3600 ? `${Math.floor(sec / 60)} min` : `${Math.floor(sec / 3600)} h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')} min`);
+  // A count of tokens in short form: 950, 412k, 1.3M.
+  const tokCount = (n) => (n < 1000 ? `${n}` : n < 999500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1)}M`);
+  // The sum of a card's claude and codex token counts, or null when either is not a number.
+  const tokenSum = (t) => (t && num(t.claude) && num(t.codex) ? t.claude + t.codex : null);
   const clock = (iso) => { const t = parse(iso); return t === null ? 'not read' : stamp(t); };
   // A time of day, with the date when it is not today (when a card was picked up).
   function when(iso, { showZone = false } = {}) {
@@ -985,7 +989,7 @@
     app = given;
     app.bind(bindNames);
     // toggle is given as toggleClass: app.toggle is the layout's (parts/app-layout.js).
-    return { keep, PAGE, pageOf, rowsAbove, took, cap, since, sinceMs, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy, rawButton, foldLines, shownLine, FAILLINE,
+    return { keep, PAGE, pageOf, rowsAbove, took, tokCount, tokenSum, cap, since, sinceMs, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy, rawButton, foldLines, shownLine, FAILLINE,
       codeEl, fill, labelledPart, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
       issueLabel, issueHref, issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });

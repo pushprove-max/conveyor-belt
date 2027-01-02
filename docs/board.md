@@ -5383,13 +5383,18 @@ issue number, as a link, and the issue title.
 - Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its pills, its
   bar and its time at the right. A step with no time shows no time and no bar. The time of a running step counts on.
   On a phone, the name, chip and time are on one line, the pills are on the next line, and the bar is under them.
-- A step that ran a model (Build, Judge, Review, Fix) has up to three pills, in this order:
+- A step that ran a model (Build, Judge, Review, Fix) has up to four pills, in this order:
   - The model, without a leading `claude-` (for example `opus-5-6`). Its color is the color of the CLI that ran it:
     orange for Claude Code, magenta for Codex, blue for Gemini, and gray for another CLI or a step recorded before the
     CLI was recorded.
   - The effort: gray for low, light blue for medium, amber for high, and red for xhigh and max.
   - The cost of the step, for example `$1.92`. The running step shows the card's cost less the cost of the finished
     steps that cost counts, for example `$0.94 so far`, and shows no cost when the card has no cost yet. A step with no known cost has no cost pill.
+  - The token count of the step in the same short form as the belt row (`claude` plus `codex`, which leaves out cached
+    reads), for example `412k tokens`. The running step shows the card's tokens less the finished steps' tokens, for
+    example `12k tokens so far`, once it has read usage. A step with no token record shows no token pill, a finished
+    step whose count was read as 0 shows `0 tokens`, and a step with tokens but no known cost still shows its tokens.
+    Step pills on the belt do not include the token pill because the belt row already shows the card's count.
   Hover over a pill, or tap it on a phone, to see what it is. A model name too long for its pill is cut. Hover over
   it or tap it to see it whole. Tap the pill again, tap elsewhere or press Escape to close the tip. A step that ran
   no model (Setup, Lint, Tests, Land, Push) has none of these pills. The rows of an earlier attempt have the same
@@ -5403,9 +5408,12 @@ issue number, as a link, and the issue title.
   pilot does not block a read of the hidden files: it only marks it. It is not a security boundary
   ([How a card goes](cards.md#tests)).
 - In the Card Inspector, the line above the steps (the card's time on the axis and its wait in the queue) ends with the
-  card's total cost: `· $3.63 so far` while the card is in flight, and `· $3.63` once it has ended (each of its steps
-  is done, skipped or failed). A card with no step running can still be in flight: a landed card that waits for Push
-  shows `so far`. A card with no cost yet shows no cost on the line. The line is one line high and may be cut; hover over it to see it whole.
+  card's total cost and token count: `· $0.10 · 38k tokens so far` while the card is in flight, and `· $3.63 · 1.2M tokens`
+  once it has ended (each of its steps is done, skipped or failed). The token count matches the card's belt row
+  (`claude` plus `codex`, which leaves out cached reads). A card with no step running can still be in flight: a landed
+  card that waits for Push shows `so far`. When the card has no reading yet, no tokens show. When only the cost or only
+  the tokens are known, only that part shows; when neither is known, nothing is added. The line is one line high and may
+  be cut; hover over it to see it whole.
 - After a review passes, more rows come before the Test or Land step. **Fits main** shows if the change still
   fits `main` ("fits" or "conflict") and its time. **Lint** shows the result of the lint commands ("pass", "findings"
   or "error") and its time. **Between steps** shows how long the card waited for its next step, and each thing it
