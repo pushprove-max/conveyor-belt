@@ -978,7 +978,7 @@
       onChatRender: (entry) => { if (termUi) termUi.onChatRender(entry); },
       onChatModeChange: () => { if (termUi) termUi.syncFindUi(); },
       onChatStatusChange: (entry) => { if (entry && entry.id === state.activeId && termChrome) termChrome.renderStatusBar(); },
-      openBrowser: (entry) => { if (termBrowser) termBrowser.openBrowser(entry, { stealFocus: false }); },
+      toggleBrowser: () => Boolean(termBrowser && termBrowser.toggleActive()),
       hideBrowser: (entry) => { if (termBrowser) termBrowser.hideBrowser(entry); },
       isBrowserFullPane: (entry) => Boolean(termBrowser && termBrowser.isFullPane(entry)),
     },

@@ -420,7 +420,7 @@ html, body {
 
 .tbtn:hover { background: var(--chrome-2); color: var(--chrome-text); border-color: var(--chrome-border); }
 .tbtn.on { background: var(--info-bg); color: var(--info); border-color: var(--info); }
-.tbtn:disabled, .tbtn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.tbtn:disabled, .tbtn[aria-disabled="true"], .mobile-view-toggle button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Native Send key menu */
 details.sendkey { position: relative; }
@@ -2595,7 +2595,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   .tbar-right { gap: 2px; }
   .tbar-right .seg { gap: 0; padding: 1px; margin-right: 6px; border-radius: 8px; }
   .tbar-right [data-view-mode="chat"] { order: -1; }
-  #term-shell #mobile-view-toggle [data-view-mode="browser"] { display: none; }
+  #term-shell #mobile-view-toggle [data-view-mode="browser"],
+  #term-shell #mobile-view-toggle:not(:has(button:not([hidden]):not([data-view-mode="browser"]))) { display: none; }
   #btn-lock-toggle[aria-label="Lock"] path:last-child,
   #btn-lock-toggle[aria-label="Unlock"] path:first-child { display: none; }
   .tbar-right > .sendkey .sendkey-menu {
@@ -2720,7 +2721,9 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   .tbar-right #btn-browser .browser-dot { right: 9px; top: 9px; }
   [data-tabs="phone"] .tab-strip { order: 3; flex-basis: 100%; }
 }
-@media (min-width: 600px) and (max-width: 620px) and (pointer: coarse) {
+@media (min-width: 600px) and (max-width: 639px) and (pointer: coarse) {
+  #term-shell .tbar-right > :is(#btn-upload, #btn-history, #btn-popout) { display: none; }
+  #term-shell .more-phone-tools { display: contents; }
   #term-shell .tbar-right { padding-left: 0; }
   .tbar-right .seg { margin-right: 0; }
   #btn-pulse { margin-left: 5px; }

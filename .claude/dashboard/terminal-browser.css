@@ -15,6 +15,7 @@
   background: var(--info-bg, #1a2547); border-color: var(--accent, #93abff);
   color: var(--accent, #93abff); font-weight: 600;
 }
+.tbtn.btn-browser:disabled .browser-dot { background: var(--chrome-muted, #8c97ac); }
 
 .pane.has-browser {
   display: grid;
@@ -57,8 +58,11 @@
   position: absolute; inset: 0; z-index: 8; width: 100%; height: 100%;
 }
 
+.tbar-right > #btn-browser { display: none; }
+@media (min-width: 600px) {
+  .tbar-right > #btn-browser { display: inline-flex; }
+}
 @media (max-width: 700px) {
-  .tbar-right > #btn-browser { display: none; }
   .pane.has-browser { display: flex; flex-direction: column; }
   .pane.has-browser > .browser-resizer { display: none; }
   .pane-browser { position: absolute; inset: 0; z-index: 8; width: 100%; height: 100%; }

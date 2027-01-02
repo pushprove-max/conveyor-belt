@@ -130,17 +130,12 @@
     }
 
     function syncToolbar() {
-      const btn = els.btnBrowser || document.getElementById('btn-browser');
-      if (!btn) return;
+      const chatMode = window.DASH_TERM_CHAT_MODE;
       const entry = state.activeId ? state.tabs.get(state.activeId) : null;
       const session = state.activeId ? sessionOf(state.activeId) : null;
-      btn.hidden = Boolean(!session);
-      btn.disabled = Boolean(!state.unlocked || !session);
-      const b = entry && entry.browser;
-      const isOpen = Boolean(b && b.open);
-      btn.classList.toggle('on', isOpen);
-      btn.classList.toggle('has-badge', Boolean(b && b.hasBadge && !isOpen));
-      btn.setAttribute('aria-pressed', String(isOpen));
+      const st = chatMode.browserButtonState(state.unlocked, session, entry && entry.browser);
+      chatMode.applyBrowserButton(els.btnBrowser || document.getElementById('btn-browser'), st);
+      chatMode.applyBrowserButton(document.querySelector('#mobile-view-toggle button[data-view-mode="browser"]'), st);
     }
 
     function syncStreamState(entry) {
@@ -501,7 +496,7 @@
     }
 
     function openBrowser(entry, opts) {
-      if (!entry || entry.disposed) return false;
+      if (!state.unlocked || !entry || entry.disposed || !sessionOf(entry.id)) return false;
       const b = entry.browser;
       if (!b) return false;
       const options = opts || {};

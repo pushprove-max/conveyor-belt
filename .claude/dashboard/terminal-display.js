@@ -166,7 +166,7 @@
     els.btnPopout.hidden = narrow && !els.shell.classList.contains('embedded');
     // Send key has one live menu. Follow the overflow group that CSS shows with the badge.
     const compact = els.shell.classList.contains('tablet-tabs') ||
-      (!els.needsBadge.hidden && window.getComputedStyle(els.morePhoneTools).display === 'contents');
+      window.getComputedStyle(els.morePhoneTools).display === 'contents';
     const afterKeys = compact ? els.btnMorePopout : narrow ? document.getElementById('btn-alerts') : els.moreMenu;
     if (els.sendkeyMenu.nextElementSibling !== afterKeys) {
       window.DASH_TERM_UI.setSendkeyOpen(els, false);

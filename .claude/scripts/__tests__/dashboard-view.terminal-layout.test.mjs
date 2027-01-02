@@ -1211,7 +1211,7 @@ test('terminal.html and terminal.css cover narrow phone header, tab bridge, ligh
     assert.equal(getComputedStyle(railIcon).width, '21px');
     assert.equal(getComputedStyle(rail).width, '44px');
     assert.equal(getComputedStyle(rail).height, '44px');
-    // E1: at 600 px on touch screens, #btn-split and #btn-browser stay hidden so an unlocked Chat session fits on one row.
+    // E1 (#4960, #4967): at 600 px on touch screens, #btn-browser stays visible and #btn-split/#btn-upload/#btn-history/#btn-popout move off the bar so an unlocked Chat session fits on one row.
     const browserSheet = read('terminal-browser.css');
     style.textContent = cssAt(600, `${sheet}\n${browserSheet}`.replaceAll('(pointer: coarse)', '(min-width: 0px)'));
     const rightGroup = doc.querySelector('.tbar-right');
@@ -1219,14 +1219,27 @@ test('terminal.html and terminal.css cover narrow phone header, tab bridge, ligh
     doc.getElementById('btn-browser').hidden = false;
     doc.getElementById('btn-popout').hidden = false;
     assert.equal(getComputedStyle(doc.getElementById('btn-split')).display, 'none');
-    assert.equal(getComputedStyle(doc.getElementById('btn-browser')).display, 'none');
-    assert.notEqual(getComputedStyle(doc.getElementById('btn-upload')).display, 'none');
+    assert.notEqual(getComputedStyle(doc.getElementById('btn-browser')).display, 'none');
+    assert.equal(getComputedStyle(doc.getElementById('btn-upload')).display, 'none');
+    assert.equal(getComputedStyle(doc.getElementById('btn-history')).display, 'none');
+    assert.equal(getComputedStyle(doc.getElementById('btn-popout')).display, 'none');
+    assert.equal(getComputedStyle(doc.getElementById('more-phone-tools')).display, 'contents');
     const visibleRight = [...rightGroup.querySelectorAll(':scope > .tbtn, :scope > details > summary, #view-toggle > [data-view-mode]')]
       .filter((el) => getComputedStyle(el).display !== 'none');
-    assert.equal(visibleRight.length, 11);
+    assert.equal(visibleRight.length, 9);
     const rightWidth = visibleRight.reduce((sum, el) => sum + parseFloat(getComputedStyle(el).width), 0)
       + 4 + parseFloat(getComputedStyle(pulse).marginLeft || '0');
     assert.ok(18 + 5 + parseFloat(getComputedStyle(rail).width) + rightWidth <= 600 - 12, `600px row overflows: ${rightWidth}`);
+    // At 640 px touch, all 12 buttons (including #btn-browser and #btn-upload) fit on one row.
+    style.textContent = cssAt(640, `${sheet}\n${browserSheet}`.replaceAll('(pointer: coarse)', '(min-width: 0px)'));
+    assert.notEqual(getComputedStyle(doc.getElementById('btn-browser')).display, 'none');
+    assert.notEqual(getComputedStyle(doc.getElementById('btn-upload')).display, 'none');
+    const visible640 = [...rightGroup.querySelectorAll(':scope > .tbtn, :scope > details > summary, #view-toggle > [data-view-mode]')]
+      .filter((el) => getComputedStyle(el).display !== 'none');
+    assert.equal(visible640.length, 12);
+    const rightWidth640 = visible640.reduce((sum, el) => sum + parseFloat(getComputedStyle(el).width), 0)
+      + 4 + 6 + 4 + parseFloat(getComputedStyle(pulse).marginLeft || '0');
+    assert.ok(18 + 5 + parseFloat(getComputedStyle(rail).width) + rightWidth640 <= 640 - 12, `640px row overflows: ${rightWidth640}`);
     // E2: at 390 px touch (tall >= 500 px or short portrait .upright), #btn-rail is 44 px with a 21 px icon inside .tbar
     // while .tbar-right text buttons keep their phone heights (32/26 px, or 30/24 px under 500 px high);
     // narrow landscape (568 x 320 px, not .upright) keeps the compact 32 px bar, 30 px button and 18 px icon.

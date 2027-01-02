@@ -445,7 +445,12 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
 After a browser service update, the next use of **Browser** restarts the service on the machine that runs it.
 Open views reconnect to the same pages. If the service cannot start, the dock shows the reason.
 
-- Select **Browser** to open the dock. On a wide screen, drag the divider to resize it. Select **Full size**
+- Select **Browser** to open the dock. The **Browser** button stays visible in the terminal toolbar at every width,
+  both in the Board and in its own tab. Below 600 px it sits in the compact view toggle. At 600 px and wider it sits
+  on the right side of the toolbar. On narrow touch screens (600–639 px), Upload, History, Pop out, and Send key move
+  into **More** so the row fits on one line. When terminals are locked or no session is active, the **Browser** button
+  stays visible and disabled with the reason in its label and tooltip. On a wide screen, drag the divider to resize
+  it. Select **Full size**
   to fill the pane or **Restore size** to return to the dock. **Back to the terminal** and **Hide the browser**
   both hide the dock. Hiding the dock or switching terminal tabs pauses the live view.
   On a busy page, the dock shows each picture as soon as it is ready unless a newer picture is already on screen.

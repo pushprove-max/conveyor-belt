@@ -697,10 +697,23 @@
         if (showDesktop) setToggleState(els.viewToggle, isChatOpen(activeEntry) ? 'chat' : 'terminal');
       }
       if (els.mobileViewToggle) {
-        els.mobileViewToggle.hidden = !showMobile;
+        const termBtn = els.mobileViewToggle.querySelector('button[data-view-mode="terminal"]');
         const chatBtn = els.mobileViewToggle.querySelector('button[data-view-mode="chat"]');
-        if (chatBtn) chatBtn.hidden = !isChatSupported(activeSession);
-        if (showMobile) setToggleState(els.mobileViewToggle, actions.isBrowserFullPane?.(activeEntry) ? 'browser' : (isChatOpen(activeEntry) ? 'chat' : 'terminal'));
+        const browserBtn = els.mobileViewToggle.querySelector('button[data-view-mode="browser"]');
+        els.mobileViewToggle.hidden = false;
+        if (termBtn) termBtn.hidden = !showMobile;
+        if (chatBtn) chatBtn.hidden = !(showMobile && isChatSupported(activeSession));
+        if (browserBtn) browserBtn.hidden = false;
+        if (showMobile) {
+          setToggleState(els.mobileViewToggle, actions.isBrowserFullPane?.(activeEntry) ? 'browser' : (isChatOpen(activeEntry) ? 'chat' : 'terminal'));
+        } else {
+          for (const btn of [termBtn, chatBtn]) {
+            if (!btn) continue;
+            btn.classList.remove('active');
+            btn.setAttribute('aria-pressed', 'false');
+          }
+          if (browserBtn) browserBtn.classList.remove('active');
+        }
       }
       for (const entry of state.tabs.values()) {
         const seg = ensurePaneToggle(entry);
@@ -721,10 +734,10 @@
       const session = sessionOf(id);
       const entry = state.tabs.get(id);
       if (mode === 'browser') {
-        if (!entry || !actions.openBrowser) return false;
-        actions.openBrowser(entry);
+        if (!state.unlocked || !session || !entry || id !== state.activeId || !actions.toggleBrowser) return false;
+        const ok = actions.toggleBrowser();
         syncToggles();
-        return true;
+        return Boolean(ok);
       }
       const next = mode === 'chat' ? 'chat' : 'terminal';
       if (!entry || (next === 'chat' && !isChatSupported(session))) return false;
