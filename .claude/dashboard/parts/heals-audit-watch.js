@@ -41,9 +41,12 @@ window.DASH_APP.auditStart = (() => {
   const endedRuns = new Map();
   const endedKey = (repo, key) => `${repo}\0${key}`;
   function endedRun(repo, key, id) {
-    return (id && endedRuns.get(endedKey(repo, key))?.get(id)) || null;
+    return (id && endedRuns.get(endedKey(repo, key))?.get(id)?.run) || null;
   }
-  function recordEnded(repo, key, run) {
+  function endedSnapshot(repo, key, id) {
+    return (id && endedRuns.get(endedKey(repo, key))?.get(id)?.raw) || null;
+  }
+  function recordEnded(repo, key, run, raw = undefined) {
     if (!repo || !key || !run?.id) return null;
     if (window.DASH_APP.use('heals-coverage').active(run)) return null;
     const k = endedKey(repo, key);
@@ -52,10 +55,28 @@ window.DASH_APP.auditStart = (() => {
       byId = new Map();
       endedRuns.set(k, byId);
     }
+    const prev = byId.get(run.id);
+    const keepRaw = raw !== undefined ? raw : prev?.raw || null;
     byId.delete(run.id);
-    byId.set(run.id, run);
+    byId.set(run.id, { run, raw: keepRaw });
     if (byId.size > 20) byId.delete(byId.keys().next().value);
     return run;
+  }
+  function resolveSource(repo, key, raw, run = undefined) {
+    const cov = window.DASH_APP.use('heals-coverage');
+    if (run && raw?.run?.id === run.id && !cov.active(raw.run) && !run.awaitingResults) {
+      recordEnded(repo, key, run, raw);
+      return raw;
+    }
+    if (!run && raw?.run && !cov.active(raw.run)) {
+      recordEnded(repo, key, raw.run, raw);
+      return raw;
+    }
+    const target = run || (raw?.run && cov.active(raw.run) ? endedRun(repo, key, raw.run.id) : null);
+    if (!target || target === raw?.run) return raw;
+    const saved = endedSnapshot(repo, key, target.id);
+    return saved ? { ...saved, run: target, coverage: target.coverage }
+      : { ...raw, run: target, coverage: target.coverage, unjudged: [] };
   }
   const validRunId = id => typeof id === 'string' && window.DASH_APP.auditRun.id.test(id);
   const isWaiting = s => Boolean(s && s.state !== 'refused' && s.state !== 'ended');
@@ -67,23 +88,28 @@ window.DASH_APP.auditStart = (() => {
     let current, lastCtx = defaultCtx, lastPane = null;
     const projects = new Map();
     const coverage = window.DASH_APP.use('heals-coverage');
-    const isStrictlyNewer = (prev, next) => Boolean(prev && next && prev.id !== next.id &&
-      Number.isFinite(Date.parse(next.start)) &&
-      (!Number.isFinite(Date.parse(prev.start)) || Date.parse(next.start) > Date.parse(prev.start)));
+    const isStrictlyNewer = (prev, next) => coverage.isNewer(prev, next);
+    function setStopNote(w, runId, errMsg = '') {
+      const s = runId ? w?.stops.get(runId) : null;
+      if (!s?.ctrl?.progress) return;
+      const err = errMsg ? `Status unavailable. ${coverage.sentence(errMsg)}` : '';
+      const lost = s.lost && s.lostMsg ? coverage.sentence(s.lostMsg) : '';
+      s.ctrl.progress({ summary: [err, lost].filter(Boolean).join(' ') });
+    }
     function paneOf() {
       return lastPane?.isConnected ? lastPane : document.getElementById(`sh-audit-pane-${key}`);
     }
     function isPaneHidden() {
       const paneEl = paneOf();
-      return Boolean(document.hidden || (paneEl && paneEl.closest('[hidden], [data-ct-off]')));
+      return Boolean(document.hidden || !paneEl || paneEl.closest('[hidden], [data-ct-off]'));
     }
     function paintAge(ctx, pane, w, now) {
       const age = pane?.querySelector('.audit-age');
       const stop = w.id ? w.stops.get(w.id) : null;
       const lostNote = stop?.lost && stop.lostMsg ? stop.lostMsg : '';
       if (!age || (!w.changed && !w.error && !lostNote)) return;
-      const error = w.error ? `Status unavailable. ${w.error}${/[.!?]$/.test(w.error) ? '' : '.'} ` : '';
-      const stopPart = lostNote ? `${lostNote}${/[.!?]$/.test(lostNote) ? '' : '.'} ` : '';
+      const error = w.error ? `Status unavailable. ${coverage.sentence(w.error)} ` : '';
+      const stopPart = lostNote ? `${coverage.sentence(lostNote)} ` : '';
       const tail = w.changed ? `No new progress reported for ${ctx.text.clockTook(Math.max(0, now - w.changed) / 1000)}.` : '';
       age.replaceChildren();
       ctx.text.fill(age, `${error}${stopPart}${tail}`.trim(), null, new Set(), 'notes');
@@ -161,9 +187,13 @@ window.DASH_APP.auditStart = (() => {
     }
     function handoffStop(w, prevId) {
       if (!prevId || !w.stops.has(prevId)) return;
-      readerFor(w, prevId).next = 0;
-      if (current === w && !isPaneHidden()) readRun(w, prevId, Date.now(), false);
-      else w.wasHidden = true;
+      const r = readerFor(w, prevId);
+      if (current === w && !isPaneHidden()) {
+        if (!r.request && !r.failures) readRun(w, prevId, typeof lastCtx?.now === 'function' ? lastCtx.now() : Date.now(), false);
+      } else {
+        r.next = 0;
+        w.wasHidden = true;
+      }
     }
     function releasePrev(w, prevId) {
       if (!prevId) return;
@@ -233,7 +263,7 @@ window.DASH_APP.auditStart = (() => {
         (snapshot.id === w.id || snapshot.id === w.run?.id);
       const newer = !pending && w.run && snapshot && snapshot.id !== w.run.id &&
         !(snapEnded && coverage.active(snapshot)) &&
-        Date.parse(snapshot.start) > Date.parse(w.run.start);
+        coverage.isNewer(w.run, snapshot);
       if (terminalMatch && (!w.run || w.run.id !== snapshot.id || !coverage.stale(w.run, snapshot))) {
         confirmEnded(w, snapshot, { refresh: false });
       } else if (newer) {
@@ -296,6 +326,7 @@ window.DASH_APP.auditStart = (() => {
           }
           const staleRun = coverage.stale(w.run, run);
           const stop = w.stops.get(runId);
+          setStopNote(w, runId, '');
           const livePane = paneOf();
           if (staleRun || coverage.progressKey(run) === w.signature) {
             if (hadError) redraw();
@@ -308,15 +339,18 @@ window.DASH_APP.auditStart = (() => {
           return;
         }
         if (!coverage.active(run)) confirmEnded(w, run);
+        else setStopNote(w, runId, '');
       } catch (err) {
         if (request.signal.aborted && !timedOut) return;
         if (current !== w || reader.request !== request) return;
         const failedAt = typeof lastCtx?.now === 'function' ? lastCtx.now() : Date.now();
         reader.failures += 1;
         reader.next = failedAt + Math.min(30000, 1000 * (2 ** Math.min(reader.failures - 1, 5)));
+        const errMsg = timedOut ? 'The action read timed out.' : (err?.message || 'Read failed.');
+        setStopNote(w, runId, errMsg);
         if (w.id === runId) {
           const hadError = Boolean(w.error);
-          w.error = timedOut ? 'The action read timed out.' : (err?.message || 'Read failed.');
+          w.error = errMsg;
           if (!hadError) redraw();
           const livePane = paneOf();
           if (lastCtx && livePane) paintAge(lastCtx, livePane, w, failedAt);
@@ -415,7 +449,6 @@ window.DASH_APP.auditStart = (() => {
     return {
       observe, update, suspend, detach, resume,
       check: () => current?.id && readRun(current, current.id, Date.now(), false),
-      reconcile: () => current?.id && readRun(current, current.id, Date.now(), true),
       stopRequested, stopFailed, isStopping,
       error: () => current?.error || '',
     };
@@ -516,5 +549,5 @@ window.DASH_APP.auditStart = (() => {
     b.onclick = (e) => e.currentTarget.closest('.sh-pane').querySelector(selector)?.scrollIntoView?.({ block: 'start' });
     return b;
   }
-  return { begin, answer, waiting, tick, confirm, jump, watch, endedRun, isLostReply, isWaiting };
+  return { begin, answer, waiting, tick, confirm, jump, watch, endedRun, resolveSource, isLostReply, isWaiting };
 })();

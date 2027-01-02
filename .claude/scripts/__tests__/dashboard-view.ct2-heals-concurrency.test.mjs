@@ -255,6 +255,7 @@ test('Concurrency keeps checking beyond 16 reads, holds Stopping until confirmed
       dismissed: [], filed: [],
     }));
     assert.match(get('.audit-coverage-meta').textContent, /(?:^|·)4 min$/);
+    assert.match(get('.audit-coverage-line').textContent, /Reviewed 1 of 40 pairs\. 39 remaining/);
     assert.match(get('.audit-coverage-cause').textContent, /1 invalid output\./);
     assert.match(get('.sh-pane-concurrency .vfy-kpis').textContent, /Open Verified.*1/);
     assert.equal(refreshes.length, 1, 'terminal refresh fires only once');
@@ -267,6 +268,24 @@ test('Concurrency keeps checking beyond 16 reads, holds Stopping until confirmed
     assert.equal(get('.audit-coverage').textContent, finalText);
     assert.match(get('.sh-pane-concurrency .vfy-kpis').textContent, /Open Verified.*1/);
     assert.match(finalText, /Stopped/);
+    assert.notEqual(badge(), 'LIVE');
+
+    // Bug it catches (F7): switching to All projects clears inst.ui.cur; returning while a late running
+    // snapshot is cached must still preserve final invalid outputs and stored open findings.
+    const twoLate = twoProjectSnap({ run: { ...runningRun, batch: 2 }, unjudged: [], open: [] }, { open: [] });
+    snap(w, twoLate);
+    w.CT_OVERLAYS.setProject('');
+    await settle();
+    assert.match(get('[data-repo="sample"] .audit-coverage-cause').textContent, /1 invalid output\./);
+    w.CT_OVERLAYS.setProject('sample');
+    await settle();
+    w.sources.at(-1).readyState = 1;
+    w.sources.at(-1).emit('open');
+    w.sources.at(-1).emit('snapshot', twoLate);
+    await settle();
+    assert.match(get('.audit-coverage-line').textContent, /Reviewed 1 of 40 pairs\. 39 remaining/);
+    assert.match(get('.audit-coverage-cause').textContent, /1 invalid output\./);
+    assert.match(get('.sh-pane-concurrency .vfy-kpis').textContent, /Open Verified.*1/);
     assert.notEqual(badge(), 'LIVE');
 
     // Bug it catches (#4962 E1): starting a new run while the panel still holds the previous
@@ -340,6 +359,7 @@ test('Concurrency handles reopening, Stop failure, backoff, hidden tabs, project
     tick(w, 1000);
     await settle();
     assert.match(get('.sh-ssot-running .chip').textContent, /Status unavailable/);
+    assert.equal(get('.audit-coverage-title').textContent, 'Status unavailable');
     assert.match(get('.audit-age').textContent, /Status unavailable\. Host offline\./);
     assert.equal(calls.length, 2);
     tick(w, 500);
@@ -363,6 +383,7 @@ test('Concurrency handles reopening, Stop failure, backoff, hidden tabs, project
     await settle();
     assert.equal(calls.length, 5);
     assert.match(get('.sh-ssot-running .chip').textContent, /^Running$/);
+    assert.equal(get('.audit-coverage-title').textContent, 'Audit running');
 
     // 4b. Bug it catches (#4962 E5): a slow read failure must back off from failure time, not request start.
     // After 5 polls, the steady-state interval is 5s.
@@ -712,6 +733,139 @@ test('Concurrency reconciles 502/504 Stop, submittedPairs, All projects, older a
     assert.equal(get('.sh-pane-concurrency [data-act="concurrency-stop"]'), null, 'late running snapshot must not revive stopped A');
     assert.match(get('.sh-pane-concurrency .sh-ssot-meta').textContent, /Stopped/);
     assert.notEqual(get('.sh-audits-hub [data-audit="concurrency"] .chip').textContent, 'LIVE');
+
+    // 10. Bug it catches (F1): HTTP 502 status read failure for a handed-off Stop must appear on its toast.
+    const idT1 = '111111111111', idT2 = '222222222222';
+    const startTie = new Date(Date.parse(startNew) + 420000).toISOString();
+    const runT1 = { id: idT1, state: 'running', start: startTie, asked: Date.parse(startTie) * 1000 + 100, batch: 1, batches: 2, coverage: cov() };
+    const runT2 = { id: idT2, state: 'running', start: startTie, asked: Date.parse(startTie) * 1000 + 200, batch: 1, batches: 2, coverage: cov() };
+    src.emit('snapshot', twoProjectSnap({ run: runT1, open: [] }, { open: [] }));
+    let t1Fail = true;
+    responseFor = (url) => {
+      if (url.includes(idT1) && t1Fail) return Promise.resolve({ ok: false, status: 502, text: async () => 'SSH exit 255' });
+      return Promise.resolve({ ok: true, json: async () => ({ run: url.includes(idT1) ? runT1 : runT2 }) });
+    };
+    w.reply = { ok: true, status: 200, text: async () => idT1 };
+    const stopT1 = get('[data-act="concurrency-stop"]');
+    stopT1.click();
+    stopT1.click();
+    await settle();
+    await settle();
+    // Bug it catches (F2): a second audit starting in the same second with higher asked must take over polling and Stop.
+    src.emit('snapshot', twoProjectSnap({ run: runT2, open: [] }, { open: [] }));
+    await settle();
+    assert.equal(get('[data-act="concurrency-stop"]').dataset.key, `stop:sample:${idT2}`);
+    const t1Fb = w.ACT_FEEDBACK.stateOf(`concurrency-audit:sample:stop:${idT1}`);
+    assert.equal(t1Fb.phase, 'run');
+    assert.match(t1Fb.summary, /Status unavailable\. SSH exit 255\./);
+    assert.match(t1Fb.toastEl.querySelector('small').textContent, /Status unavailable\. SSH exit 255\./);
+    t1Fail = false;
+    tick(w, 1000);
+    await settle();
+    assert.equal(t1Fb.summary, '');
+
+    // 11. Bug it catches (F8): All projects with 1 loaded row and 1 healsMissing row must stop polling.
+    const missingSnap = twoProjectSnap({ run: runT2, open: [] }, { open: [] });
+    missingSnap.panels.declined.data.heals = [missingSnap.panels.declined.data.heals[0]];
+    missingSnap.panels.declined.data.healsMissing = [{ repo: 'other', error: 'other offline' }];
+    w.CT_OVERLAYS.setProject('');
+    await settle();
+    w.sources.at(-1).readyState = 1;
+    w.sources.at(-1).emit('open');
+    w.sources.at(-1).emit('snapshot', missingSnap);
+    await settle();
+    const callsAtMissingAll = calls.length;
+    tick(w, 10000);
+    await settle();
+    assert.equal(calls.length, callsAtMissingAll, 'All projects with healsMissing must not poll');
+
+    // Bug it catches (#4962 E2): All projects when a second project has no Self-heals snapshot yet (no healsMissing row) must stop polling.
+    const unseededSnap = twoProjectSnap({ run: runT2, open: [] }, { open: [] });
+    unseededSnap.panels.declined.data.heals = [unseededSnap.panels.declined.data.heals[0]];
+    delete unseededSnap.panels.declined.data.healsMissing;
+    w.sources.at(-1).emit('snapshot', unseededSnap);
+    await settle();
+    tick(w, 10000);
+    await settle();
+    assert.equal(calls.length, callsAtMissingAll, 'All projects with unseeded second repo must not poll');
+
+    // 12. Bug it catches (#4962 E3): returning to a stopped audit with 201 findings after a late running snapshot
+    // must read findingsRev from the saved terminal snapshot so All projects and single view both paginate to #201.
+    const id201 = '333333333333';
+    const start201 = new Date(Date.parse(startNew) + 600000).toISOString();
+    const end201 = new Date(Date.parse(start201) + 60000).toISOString();
+    const rows201 = Array.from({ length: 201 }, (_, i) => finding('unsafe-write', 'Corrupts state', i + 1, false));
+    const stopped201 = {
+      run: { id: id201, state: 'stopped', start: start201, end: end201, batch: 1, batches: 2, coverage: cov({ reviewedPairs: 1, remainingPairs: 39 }) },
+      open: rows201.slice(0, 200),
+      openTotal: 201,
+      findingsRev: 'rev-201',
+      dismissed: [],
+      filed: [],
+    };
+    const late201 = {
+      run: { id: id201, state: 'running', start: start201, batch: 1, batches: 2, coverage: cov() },
+      open: [],
+      dismissed: [],
+      filed: [],
+    };
+    const pageCalls = [];
+    const prevFetch = w.fetch;
+    w.fetch = (url, opts) => {
+      const s = String(url);
+      if (!s.includes('api/audit-findings?') || s.includes('status=progress')) return prevFetch(url, opts);
+      const q = new URL(s, w.location.href).searchParams;
+      const page = Number(q.get('page'));
+      pageCalls.push({ repo: q.get('repo'), page });
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          page,
+          revision: 'rev-201',
+          total: rows201.length,
+          totals: { open: rows201.length, filed: 0, dismissed: 0 },
+          rows: rows201.slice((page - 1) * 50, page * 50),
+          conditions: { 'Corrupts state': rows201.length },
+          signalCounts: {},
+        }),
+      });
+    };
+    try {
+      w.CT_OVERLAYS.setProject('sample');
+      await settle();
+      w.sources.at(-1).readyState = 1;
+      w.sources.at(-1).emit('open');
+      w.sources.at(-1).emit('snapshot', twoProjectSnap(stopped201, { open: [] }));
+      await settle();
+      const lateSnap201 = twoProjectSnap(late201, { open: [] });
+      w.sources.at(-1).emit('snapshot', lateSnap201);
+      await settle();
+      pageCalls.length = 0;
+      w.CT_OVERLAYS.setProject('');
+      await settle();
+      w.sources.at(-1).readyState = 1;
+      w.sources.at(-1).emit('open');
+      w.sources.at(-1).emit('snapshot', lateSnap201);
+      await settle();
+      assert.ok(pageCalls.some((c) => c.repo === 'sample' && c.page === 1), 'All projects fetches page 1 from saved findingsRev');
+      assert.match(get('[data-repo="sample"]').textContent, /1–50 of 201/);
+      pageCalls.length = 0;
+      w.CT_OVERLAYS.setProject('sample');
+      await settle();
+      w.sources.at(-1).readyState = 1;
+      w.sources.at(-1).emit('open');
+      w.sources.at(-1).emit('snapshot', lateSnap201);
+      await settle();
+      assert.match(get('.sh-pane-concurrency').textContent, /1–50 of 201/);
+      for (const expectedRange of ['51–100 of 201', '101–150 of 201', '151–200 of 201', '201–201 of 201']) {
+        get('.sh-pane-concurrency .sh-audit-pages button:last-of-type').click();
+        await settle();
+        assert.match(get('.sh-pane-concurrency').textContent, new RegExp(expectedRange));
+      }
+      assert.match(get('.sh-pane-concurrency').textContent, /Concurrency unsafe-write 201/);
+    } finally {
+      w.fetch = prevFetch;
+    }
   } finally {
     w.CT_OVERLAYS.refreshHeals = origRefresh;
   }

@@ -58,6 +58,7 @@
     data.expectedPairs = data.decidedPairs !== null && fin(cov?.remainingPairs) !== null
       ? data.decidedPairs + cov.remainingPairs : null;
     if (typeof raw.repoVisibility === 'string') data.repoVisibility = raw.repoVisibility;
+    if (typeof raw.findingsRev === 'string' && raw.findingsRev) data.findingsRev = raw.findingsRev;
     data.listed = data.open;
     data.counts = { ...raw.resourceCounts, ...raw.signalCounts };
     if (isObj(raw.filedCounts)) data.filedCounts = raw.filedCounts;
@@ -238,8 +239,8 @@
     if (!isObj(started) || !isObj(run)) return false;
     if (typeof run.id !== 'string' || !RUN_ID.test(run.id) || run.id === started.prevId || started.state === 'sending') return false;
     if (started.runId) return run.id === started.runId;
-    const time = run.asked || run.start;
-    return !time || Date.parse(time) >= Math.floor(started.at / 1000) * 1000;
+    const ms = coverage().runTime(run.asked || run.start);
+    return ms === null || ms >= Math.floor(started.at / 1000) * 1000;
   }
   window.DASH_APP.auditRun = { id: RUN_ID, matches: shouldClearStartNote };
 
@@ -767,14 +768,11 @@
     inst.ui.auditConfirm?.reset();
     const projects = m.lists.map((x) => {
       const raw = x[inst.cfg.key];
-      const ended = window.DASH_APP.auditStart?.endedRun?.(x.repo, inst.cfg.key, raw?.run?.id);
-      const source = ended && raw?.run && coverage().active(raw.run)
-        ? { ...raw, run: ended, coverage: ended.coverage, unjudged: [] }
-        : raw;
+      const source = window.DASH_APP.auditStart?.resolveSource?.(x.repo, inst.cfg.key, raw) || raw;
       return { x, data: normalizeSsot(source) };
     });
     inst.nav.begin(m.lists);
-    const separate = projects.some(p => p.x[inst.cfg.key]?.findingsRev);
+    const separate = projects.some(p => p.data.findingsRev);
     if (separate) projects.forEach(p => { p.view = inst.nav.results(p.x, p.data); });
     const { tiles, tabs, combined } = inst.nav.controls(projects.map(p => p.data));
     const row = h('div', 'vfy-scan-row');
@@ -803,7 +801,9 @@
       if (uLen > 0) head.append(S.ctx.chip(`${uLen} unjudged`, 'warn'));
       if (uLen > 0 && data.watermarkHeld) head.append(S.ctx.chip('Watermark held', 'warn'));
       grp.append(head);
-      if (data.run || data.coverage) grp.append(coverage().summary(S, data.run, data.coverage, x, skippedLabel));
+      if (data.run || data.coverage) grp.append(coverage().summary(S, data.run, data.coverage, x, skippedLabel, {
+        unjudged: coverage().active(data.run) ? [] : data.unjudged,
+      }));
       const trunc = truncBannerEl(inst, data.coverage);
       if (trunc) grp.append(trunc);
       if (view) grp.append(...view.more);
@@ -840,8 +840,8 @@
     const switchingActive = Boolean(run && curRun && run.id !== curRun.id &&
       coverage().active(run) && !coverage().active(curRun));
     if (curRun && !switchingActive && (coverage().stale(curRun, run) ||
-      (!hadPending && !coverage().active(curRun) && coverage().stale(curRun, raw?.run)))) return;
-    const source = run && run !== raw?.run ? { ...raw, run, coverage: run.coverage, unjudged: [] } : raw;
+      (!hadPending && !inst.ui.cur?.pending && !coverage().active(curRun) && coverage().stale(curRun, raw?.run)))) return;
+    const source = window.DASH_APP.auditStart?.resolveSource?.(x.repo, inst.cfg.key, raw, run) || raw;
     const data = applyLocal(normalizeSsot(source), localFor(inst, x.repo));
 
     if (inst.ui.repo !== x.repo) {
@@ -888,6 +888,7 @@
       const summary = coverage().summary(inst.deps.S, data.run, data.coverage, x, skippedLabel, {
         unjudged: prior ? [] : data.unjudged,
         hasProgress: isRunning(data.run),
+        unavailable: Boolean(isRunning(data.run) && inst.progress?.error?.()),
       });
       out.push(summary);
     }
@@ -957,7 +958,7 @@
     inst.verify = window.DASH_APP.use('verify-ui', S.ctx);
     if (!inst.nav) inst.nav = window.DASH_APP.use('heals-audit-tabs', { inst, redrawNow, resetFilters, auditLabel, countLabel, filedStates: FILED_STATES });
     if (!inst.rows) inst.rows = window.DASH_APP.use('heals-audit-rows', { inst, findingTitle, condTone, filedTone, actionsOf });
-    if (m.lists.length !== 1) {
+    if (m.all || m.lists.length !== 1) {
       inst.progress.detach();
       renderAllProjects(inst, sec, m);
     }

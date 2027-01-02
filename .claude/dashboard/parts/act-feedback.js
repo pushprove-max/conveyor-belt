@@ -346,7 +346,7 @@
     if (st.phase === 'ok' && st.doneDetail) return st.doneDetail;
     if (st.phase === 'bad') return st.reason || place;
     if (st.phase === 'lost') return lostText(st, c);
-    return place;
+    return st.phase === 'run' && st.summary ? st.summary : place;
   }
 
   function updateToast(st) {

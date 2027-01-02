@@ -348,6 +348,18 @@ test('formatRunNote, shouldClearStartNote, and validateArea format status notes,
   assert.equal(ssot.shouldClearStartNote(noId, { id: pending.prevId, state: 'queued' }), false, 'stale queued snapshot');
   assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, start: '2026-10-01T11:59:59Z' }), false, 'scan already finished before this click');
   assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, start: '2026-10-01T12:00:00Z' }), true, 'scan records round down to whole seconds');
+  assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, asked: Date.parse('2026-10-01T11:59:59Z') * 1000, start: '2026-10-01T12:00:00Z' }), false, 'microsecond asked before start time');
+  assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, asked: Date.parse('2026-10-01T12:00:00Z') * 1000 + 250, start: '2026-10-01T11:59:59Z' }), true, 'microsecond asked at start time');
+  const cov = parts['heals-coverage']();
+  const baseRun = { id: '111111111111', state: 'running', start: '2026-10-01T12:00:00Z', asked: 1790856000000100 };
+  const newerRun = { id: '222222222222', state: 'running', start: '2026-10-01T12:00:00Z', asked: 1790856000000200 };
+  assert.equal(cov.isNewer(baseRun, newerRun), true, 'breaks start tie using microsecond asked');
+  assert.equal(cov.isNewer(newerRun, baseRun), false);
+  assert.equal(cov.stale(newerRun, baseRun), true, 'older asked in same start second is stale');
+  assert.equal(cov.stale(baseRun, newerRun), false);
+  assert.equal(cov.isNewer({ ...baseRun, asked: '2026-10-01T12:00:00.100Z' }, { ...newerRun, asked: '2026-10-01T12:00:00.200Z' }), true);
+  assert.match(cov.describe({ state: 'running' }, { candidateGroupsTotal: 1, handledGroups: 0, reviewedGroups: 0, remainingGroups: 1, reviewedPairs: 0, remainingPairs: 1 }, null, { unavailable: true }), /^Status unavailable\./);
+  assert.match(cov.describe({ state: 'queued' }, undefined, null, { unavailable: true }), /^Status unavailable\./);
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'queued' }), true);
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'running' }), true);
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'done' }), true);

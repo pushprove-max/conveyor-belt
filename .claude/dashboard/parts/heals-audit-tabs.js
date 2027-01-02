@@ -86,7 +86,10 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     if (state.matches) {
       state.number = number;
       state.serial = ++serial;
-    } else pages.set(repo, { number });
+    } else {
+      pages.set(repo, { number });
+      if (ui.cur?.repo === repo) ui.cur.pending = true;
+    }
     redrawNow(inst);
   }
 
@@ -177,7 +180,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   }
 
   function results(x, data) {
-    const rev = x[cfg.key]?.findingsRev;
+    const rev = data.findingsRev;
     const rows = rev ? [] : ui.tab === 'open'
       ? inst.filter(data.open, ui.cond, ui.query, ui.showDisputed) : data[ui.tab];
     const view = page(rows, x.repo, rev);

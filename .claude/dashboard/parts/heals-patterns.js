@@ -246,13 +246,14 @@
       localS.ctx = healsS.ctx;
       localS.ctxs = { tests: healsS.ctx };
       const rows = list(m?.lists).filter((r) => obj(r) && typeof r.repo === 'string');
-      if (rows.length !== 1) watch.detach();
+      const all = Boolean(m?.all);
+      if (rows.length !== 1 || all) watch.detach();
       if (!rows.length) {
         localS.d = null;
         el.replaceChildren(healsS.ctx.state('empty', 'No commit patterns to show', 'Conveyor has not read Self-heals data for a project yet.'));
         return;
       }
-      if (rows.length > 1) {
+      if (rows.length > 1 || all) {
         localS.d = null;
         el.replaceChildren(healsS.ctx.state('empty', 'Show one project to scan commit patterns', audit.ONE));
         return;

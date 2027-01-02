@@ -617,7 +617,7 @@ def fixpart(f):
     return {**r, "entries": es}
 
 
-AUDIT_RUN_KEYS = ("id", "state", "start", "end", "commit", "area", "cli", "model", "effort", "fallbacks", "skeptic", "modelSkipped", "watermarkHeld", "reason")
+AUDIT_RUN_KEYS = ("id", "state", "start", "asked", "end", "commit", "area", "cli", "model", "effort", "fallbacks", "skeptic", "modelSkipped", "watermarkHeld", "reason")
 AUDIT_FILED_STATES = ("Filed", "Landed", "Verified", "Still present", "Could not verify")
 AUDITS = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security", "leak-audit": "leaks", "concurrency-audit": "concurrency", "perf-audit": "perf"}
 AUDIT_OPEN_CAP = 200

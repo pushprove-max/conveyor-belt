@@ -767,6 +767,8 @@ class SnapshotPanelsTest(unittest.TestCase):
                "commit": "a" * 40, "watermarkHeld": True, "cli": "claude", "model": "claude-opus-5-6",
                "effort": "medium", "fallbacks": [{"cli": "opencode", "model": "ollama/qwen3-coder", "effort": "default"}]}
         ssot_part = snapshot_heals.auditpart(acts, [rec], "ssot")
+        tied = [{"id": f"{i:012x}", "action": "ssot-audit", "state": "running", "pid": os.getpid(), "start": AT, "asked": 1000 + i} for i in (1, 2)]
+        self.assertEqual((snapshot_heals.auditpart(acts, tied, "ssot")["run"]["id"], snapshot_heals.auditpart(acts, tied, "ssot")["run"]["asked"]), ("000000000002", 1002))
         self.assertEqual(ssot_part["unjudged"], [u_item])
         self.assertTrue(ssot_part["watermarkHeld"])
         self.assertEqual((ssot_part["expectedPairs"], ssot_part["decidedPairs"]), (15, None))

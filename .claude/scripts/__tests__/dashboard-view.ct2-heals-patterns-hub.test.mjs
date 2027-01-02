@@ -149,6 +149,24 @@ test('Commit Patterns keeps one paid start through 45 seconds and ignores a diff
   const readsAtAll = reads;
   tick(w, 5000);
   assert.equal(reads, readsAtAll, 'All projects must not poll Commit Patterns');
+  // Bug it catches (F8): All projects with 1 loaded row and 1 healsMissing row must also stop polling.
+  const missingTwo = makeTwo(activeScan);
+  missingTwo.panels.declined.data.heals = [missingTwo.panels.declined.data.heals[0]];
+  missingTwo.panels.declined.data.healsMissing = [{ repo: 'other', error: 'other offline' }];
+  w.sources.at(-1).readyState = 1;
+  w.sources.at(-1).emit('open');
+  w.sources.at(-1).emit('snapshot', missingTwo);
+  tick(w, 5000);
+  assert.equal(reads, readsAtAll, 'All projects with healsMissing must not poll Commit Patterns');
+  assert.match(pane.textContent, /Show one project to scan commit patterns/);
+  // Bug it catches (#4962 E2): All projects when a second project has no Self-heals snapshot yet (no healsMissing row) must also stop polling.
+  const unseededTwo = makeTwo(activeScan);
+  unseededTwo.panels.declined.data.heals = [unseededTwo.panels.declined.data.heals[0]];
+  delete unseededTwo.panels.declined.data.healsMissing;
+  w.sources.at(-1).emit('snapshot', unseededTwo);
+  tick(w, 5000);
+  assert.equal(reads, readsAtAll, 'All projects with unseeded second repo must not poll Commit Patterns');
+  assert.match(pane.textContent, /Show one project to scan commit patterns/);
   w.CT_OVERLAYS.setProject('sample');
   await settle();
   // Bug it catches (#4962 E9): a cached snapshot between windows (same reviewed count, activeWindow null)
@@ -160,6 +178,16 @@ test('Commit Patterns keeps one paid start through 45 seconds and ignores a diff
   tick(w, 5000);
   await settle();
   assert.match(pane.textContent, /Reviewing window 2.*Reviewed 1 of 3/);
+
+  // Bug it catches (F3): temporary read failure must show Status unavailable in coverage heading too.
+  holdRead = () => Promise.resolve({ ok: false, status: 502, text: async () => 'Host offline' });
+  tick(w, 5000);
+  await settle();
+  assert.equal(pane.querySelector('.audit-coverage-title').textContent, 'Status unavailable');
+  holdRead = null;
+  tick(w, 1000);
+  await settle();
+  assert.equal(pane.querySelector('.audit-coverage-title').textContent, 'Scan running');
 
   // Bug it catches (#4962 E4, E10, E11): a lost or HTTP 502 Stop reply must not report Not stopped, must keep
   // Stopping disabled, and must not re-enable Stop on a running read because TERM may still be taking effect.

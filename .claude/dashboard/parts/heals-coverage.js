@@ -12,9 +12,29 @@ window.DASH_APP.part('heals-coverage', () => {
     return JSON.stringify([r.id, r.state, r.start, r.commit, r.batch, r.batches, r.coverage, r.scannedCommits,
       r.activeWindow, r.reviewed, r.total, r.remaining, r.findingCount, r.hasText]);
   }
+  const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+  // Action records store asked as a microsecond integer (EPOCHREALTIME) or legacy ISO string.
+  const runTime = (v) => {
+    const ms = isNum(v) ? v / 1000 : Date.parse(v);
+    return Number.isFinite(ms) ? ms : null;
+  };
+  function cmpAsked(a, b) {
+    if (isNum(a) && isNum(b)) return a > b ? 1 : a < b ? -1 : 0;
+    const am = runTime(a), bm = runTime(b);
+    if (am === null || bm === null) return null;
+    return am > bm ? 1 : am < bm ? -1 : 0;
+  }
+  function isNewer(prev, next) {
+    if (!prev || !next || prev.id === next.id) return false;
+    const ps = Date.parse(prev.start), ns = Date.parse(next.start);
+    if (!Number.isFinite(ns)) return false;
+    if (!Number.isFinite(ps) || ns > ps) return true;
+    if (ns < ps) return false;
+    return cmpAsked(next.asked, prev.asked) === 1;
+  }
   function stale(prev, next) {
     if (!prev || !next) return false;
-    if (prev.id !== next.id) return Date.parse(prev.start) > Date.parse(next.start);
+    if (prev.id !== next.id) return isNewer(next, prev) && Number.isFinite(Date.parse(next.start));
     if (!active(prev) && active(next)) return true;
     if (!active(next)) return false;
     const before = prev.coverage?.reviewedPairs ?? prev.reviewed;
@@ -183,7 +203,7 @@ window.DASH_APP.part('heals-coverage', () => {
       const hasWindows = count(r?.total) && count(r?.reviewed) && count(r?.remaining) && r.reviewed + r.remaining === r.total;
       const found = count(opts.patternsFound) ? opts.patternsFound : Array.isArray(r?.patterns) ? r.patterns.length : undefined;
       if (isActive) {
-        heading = r?.state === 'queued' ? 'Scan queued' : 'Scan running';
+        heading = opts.unavailable ? 'Status unavailable' : (r?.state === 'queued' ? 'Scan queued' : 'Scan running');
         if (hasWindows) {
           const win = posInt(r?.activeWindow) ? `Reviewing window ${fmt(r.activeWindow)}. ` : '';
           line = `${win}Reviewed ${fmt(r.reviewed)} of ${qty(r.total, 'evidence window')}. ${fmt(r.remaining)} remaining.`;
@@ -221,7 +241,7 @@ window.DASH_APP.part('heals-coverage', () => {
       const hasRunningCov = Boolean(opts.hasProgress && r?.state !== 'queued' && count(c?.scannedFiles));
       const wave = waveProgress(r, !hasRunningCov)?.label || null;
       if (isActive) {
-        heading = r?.state === 'queued' ? 'Audit queued' : 'Audit running';
+        heading = opts.unavailable ? 'Status unavailable' : (r?.state === 'queued' ? 'Audit queued' : 'Audit running');
         if (ok) {
           line = `${wave ? `${wave}. ` : ''}Reviewed ${fmt(c.reviewedPairs)} of ${qty(c.reviewedPairs + c.remainingPairs, 'pair')}. ${fmt(c.remainingPairs)} remaining.`;
         } else if (c && count(c.submittedPairs)) {
@@ -391,5 +411,5 @@ window.DASH_APP.part('heals-coverage', () => {
     return box;
   }
 
-  return { active, knownState, progressKey, outstanding, stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable, waveProgress, showsPairs };
+  return { active, knownState, progressKey, outstanding, isNewer, runTime, sentence, stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable, waveProgress, showsPairs };
 });

@@ -7045,7 +7045,9 @@ Select one or more candidates, choose a model and confirm **Retry selected** for
 Click **Stop audit** twice to stop. The button stays **Stopping…** until the build machine confirms the run
 ended or reports a failure. Elapsed time stops at the recorded end, and the Board keeps checking active runs
 while the audit tab is visible (including **Commit Patterns**). It pauses checks while the tab is hidden,
-backs off on read errors, refreshes when you return, and refreshes results once when the run ends. Conveyor
+backs off on read errors, refreshes when you return, and refreshes results once when the run ends. When a status
+read fails, the coverage heading says **Status unavailable**. A pending Stop toast shows **Status unavailable** and
+the error reason. Conveyor
 saves findings, draft cards and skips after each wave.
 Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
 with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a

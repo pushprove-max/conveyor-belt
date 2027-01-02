@@ -618,6 +618,8 @@
       sorted: projectSort,
       // only(): the project Show picks (?project=), or null when it picks none or one the host no longer has.
       only: () => app.projectOnly(),
+      // repos(): the host's projects in its order (machine.repos).
+      repos: () => app.repoNames(),
       // picking(): true while this panel shows the project choice, not its data (Show at every project, a panel that
       // holds one project): a panel's own draw (a timer, a reply that came back) draws nothing then.
       picking: () => app.needsPick(mod),
