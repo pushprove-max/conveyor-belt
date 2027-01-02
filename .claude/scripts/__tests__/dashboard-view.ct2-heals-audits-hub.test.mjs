@@ -7,7 +7,7 @@
 // impactLabel plus checked/mismatch/effect callouts (tests-mutation.js *-audit stop routing is in
 // dashboard-logic.tests-mutation.test.mjs).
 import assert from 'node:assert/strict';
-import { cases, cssAt, full, settle, tick } from './dashboard-view.helpers.mjs';
+import { advance, cases, cssAt, full, settle, tick, STUB_RO } from './dashboard-view.helpers.mjs';
 import { $, live, key, snap, v2, resizeTo, stubAuditProgress } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -1294,4 +1294,221 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
   assert.match($(wGuard, '.sh-pane-guards [data-key="prio-missing"]').textContent, /Priority rules are missing/);
   assert.deepEqual(Array.from(wGuard.document.querySelectorAll('.sh-pane-guards [data-pair]'), el => el.dataset.pair),
     [gContra.pairId, gBreak.pairId]);
+});
+
+// Bug it catches (#4974): on narrow screens .sh-audits-hub wrapped all 10 audit pills into a tall vertical column
+// with "left to right" guidance, no overflow fade cue, no active-pill centering on deep links/keyboard/resize, and
+// no guard against long labels or multi-digit counts pushing past the viewport.
+test('Code Audits hub stays a compact scrollable row at 390 and 660 px with fade cues, centering, and intact desktop wrap', () => {
+  const expectedOrder = ['security', 'deadcode', 'ssot', 'contracts', 'concurrency', 'fallbacks', 'leaks', 'guards', 'perf', 'patterns'];
+  const longLabel = 'Very Long Custom Audit Scanner Label For Overflow Verification';
+  const extra = `
+    ${STUB_RO}
+    window.DASH_APP.codeAudits[3] = { ...window.DASH_APP.codeAudits[3], label: ${JSON.stringify(longLabel)} };
+  `;
+  const data = makeSnap({
+    security: { run: { id: RUN, state: 'done' }, open: [], openTotal: 1234, dismissed: [], filed: [] },
+    contracts: { run: { id: RUN, state: 'done' }, open: [], openTotal: 5678, dismissed: [], filed: [] },
+    patternScan: { running: null, latest: { patterns: [] }, patterns: [] },
+  });
+  const w = live({ query: '?tab=selfheals&view=audits&audit=patterns&project=sample', width: 390, extra }, data);
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  const setWidth = (width) => {
+    resizeTo(w, width, 844);
+    style.textContent = cssAt(width);
+  };
+  const pane = $(w, '.sh-pane-audits');
+  const bar = $(w, '.sh-audits-hub');
+  const pills = () => Array.from(bar.querySelectorAll('[data-audit]'));
+
+  // Orientation-independent guidance, recommended order preserved, no native dropdown.
+  assert.match($(w, '.sh-pane-audits > .sh-hint').textContent, /Recommended order, first to last\./);
+  assert.doesNotMatch($(w, '.sh-pane-audits > .sh-hint').textContent, /left to right/i);
+  assert.deepEqual(pills().map((b) => b.dataset.audit), expectedOrder);
+  assert.equal(bar.querySelector('select'), null);
+  assert.equal($(w, '.sh-audits-hub [data-audit="security"] .chip').textContent, '1234');
+  assert.equal($(w, '.sh-audits-hub [data-audit="contracts"] .chip').textContent, '5678');
+
+  // Verify responsive CSS at 390, 660, and 1280 px.
+  for (const width of [390, 660]) {
+    setWidth(width);
+    const barStyle = w.getComputedStyle(bar);
+    const paneStyle = w.getComputedStyle(pane);
+    const pillStyle = w.getComputedStyle(pills()[3]);
+    const chipStyle = w.getComputedStyle(pills()[3].querySelector('.chip'));
+    assert.equal(paneStyle.minWidth, '0px', `${width}px pane allows shrink`);
+    assert.equal(barStyle.flexWrap, 'nowrap', `${width}px bar stays on one row`);
+    assert.equal(barStyle.overflowX, 'auto', `${width}px bar scrolls horizontally`);
+    assert.equal(barStyle.minWidth, '0px', `${width}px bar allows shrink`);
+    assert.equal(barStyle.maxWidth, '100%', `${width}px bar prevents document overflow`);
+    assert.equal(barStyle.scrollPaddingInline, '24px', `${width}px bar clears fade mask on focus`);
+    assert.equal(barStyle.overscrollBehaviorX, 'contain', `${width}px bar contains horizontal overscroll`);
+    assert.equal(pillStyle.whiteSpace, 'nowrap', `${width}px pills stay single-line`);
+    assert.equal(pillStyle.flexGrow, '0', `${width}px pills do not grow`);
+    assert.equal(pillStyle.flexShrink, '0', `${width}px pills do not shrink`);
+    assert.equal(chipStyle.flexShrink, '0', `${width}px chips do not shrink`);
+    assert.equal(chipStyle.whiteSpace, 'nowrap', `${width}px chips stay intact`);
+  }
+  setWidth(1280);
+  const deskBar = w.getComputedStyle(bar);
+  const deskPill = w.getComputedStyle(pills()[3]);
+  assert.equal(deskBar.flexWrap, 'wrap', '1280px desktop keeps wrapped layout');
+  assert.equal(deskBar.maxWidth, '100%', '1280px bar prevents document overflow');
+  assert.equal(deskPill.maxWidth, '100%', '1280px long pill label stays within container');
+
+  // Wire layout geometry for direct-link centering, fade cues, live badge ticks, keyboard selection, and resize.
+  setWidth(390);
+  let clientWidth = 374;
+  const pillW = 128, gap = 6;
+  let patternsExtra = 40;
+  const pillWidthOf = (el) => pillW + (el?.querySelector?.('.sh-audit-dot-live') ? (el.dataset.audit === 'patterns' ? patternsExtra : 40) : 0);
+  const pillWidths = () => expectedOrder.map((k) => pillWidthOf(bar.querySelector(`[data-audit="${k}"]`)));
+  const scrollWidthOf = () => {
+    const ws = pillWidths();
+    return 16 + ws.reduce((sum, n) => sum + n, 0) + (ws.length - 1) * gap;
+  };
+  let scrollLeft = 0;
+  Object.defineProperty(bar, 'scrollLeft', {
+    configurable: true,
+    get: () => scrollLeft,
+    set: (v) => { scrollLeft = Math.max(0, Math.min(Math.max(0, scrollWidthOf() - clientWidth), Number(v) || 0)); },
+  });
+  Object.defineProperty(bar, 'clientWidth', { configurable: true, get: () => clientWidth });
+  Object.defineProperty(bar, 'scrollWidth', { configurable: true, get: () => scrollWidthOf() });
+  const origRect = w.Element.prototype.getBoundingClientRect;
+  w.Element.prototype.getBoundingClientRect = function () {
+    if (this === bar) return { left: 8, top: 0, right: 8 + clientWidth, bottom: 48, width: clientWidth, height: 48 };
+    const idx = expectedOrder.indexOf(this?.dataset?.audit);
+    if (idx >= 0) {
+      const ws = pillWidths();
+      const left = 8 + 8 + ws.slice(0, idx).reduce((sum, n) => sum + n + gap, 0) - scrollLeft;
+      return { left, top: 8, right: left + ws[idx], bottom: 40, width: ws[idx], height: 32 };
+    }
+    return origRect.call(this);
+  };
+  const barObs = w.observers.find((o) => o.on.includes(bar));
+  assert.ok(barObs, '.sh-audits-hub is observed by ResizeObserver');
+
+  // Direct link to the last audit (?audit=patterns) centers it into view and fades left edge only.
+  barObs.fn([]);
+  const maxScroll = scrollWidthOf() - clientWidth;
+  assert.equal(scrollLeft, maxScroll, 'direct link to last audit scrolls strip to show it');
+  assert.equal(bar.getAttribute('data-fade'), 'left', 'scrolled end fades left edge only');
+  assert.equal(w.getComputedStyle(bar).getPropertyValue('--nav-fade').trim(), '22px', 'bar defines shared --nav-fade mask width');
+  assert.match(w.getComputedStyle(bar).getPropertyValue('mask-image'), /linear-gradient\(.*\b22px\b/, 'data-fade mask resolves --nav-fade');
+  assert.equal(pills()[9].getAttribute('aria-selected'), 'true');
+  assert.ok(pills()[9].classList.contains('active'));
+
+  // User manual scroll updates fade to both; LIVE badge + tick update preserves manual scroll and focus.
+  // Because guards (before patterns) widens by liveExtra, compute the new maxScroll only after updating.
+  scrollLeft = 220;
+  bar.dispatchEvent(new w.Event('scroll'));
+  assert.equal(bar.getAttribute('data-fade'), 'both', 'middle scroll fades both edges');
+  advance(w, 400);  // let the capture-phase scroll hold expire before emitting the snapshot update
+  const activeBeforeTick = pills()[9];
+  activeBeforeTick.focus();
+  assert.equal(w.document.activeElement, activeBeforeTick);
+  snap(w, makeSnap({
+    security: { run: { id: RUN, state: 'done' }, open: [], openTotal: 1234, dismissed: [], filed: [] },
+    contracts: { run: { id: RUN, state: 'done' }, open: [], openTotal: 5678, dismissed: [], filed: [] },
+    guards: { run: { id: 'abcdef012345', state: 'running' }, open: [guardFinding(1)], dismissed: [], filed: [] },
+    patternScan: { running: null, latest: { patterns: [] }, patterns: [] },
+  }));
+  w.DASH_APP.redrawAuditPills();
+  assert.equal(scrollLeft, 220, 'live badge update preserves manual scroll position');
+  assert.equal(w.document.activeElement, activeBeforeTick, 'progress tick never steals focus');
+  assert.equal($(w, '.sh-audits-hub [data-audit="guards"] .chip').textContent, 'LIVE');
+  assert.ok($(w, '.sh-audits-hub [data-audit="guards"] .sh-audit-dot-live'));
+  assert.equal(bar.getAttribute('data-fade'), 'both');
+
+  // Keyboard navigation (Home, ArrowRight, End, ArrowLeft) centers newly active pill and keeps quiet focus on it.
+  const dispatchTabKey = (target, name) => target.dispatchEvent(new w.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+  dispatchTabKey(pills()[9], 'Home');
+  assert.equal(w.document.activeElement, pills()[0]);
+  assert.equal(scrollLeft, 0, 'Home scrolls strip back to first audit');
+  assert.equal(bar.getAttribute('data-fade'), 'right', 'start position fades right edge only');
+
+  // Home on already-selected first audit after manual swipe right brings focus back into view (E2).
+  scrollLeft = 400;
+  bar.dispatchEvent(new w.Event('scroll'));
+  dispatchTabKey(pills()[0], 'Home');
+  assert.equal(w.document.activeElement, pills()[0]);
+  assert.equal(scrollLeft, 0, 'Home re-centers already-selected first audit after manual swipe');
+  assert.equal(bar.getAttribute('data-fade'), 'right');
+
+  dispatchTabKey(pills()[0], 'ArrowRight');
+  assert.equal(w.document.activeElement, pills()[1]);
+  assert.equal(pills()[1].getAttribute('aria-selected'), 'true');
+
+  dispatchTabKey(pills()[1], 'End');
+  assert.equal(w.document.activeElement, pills()[9]);
+  assert.equal(scrollLeft, scrollWidthOf() - clientWidth, 'End scrolls strip to last audit');
+  assert.equal(bar.getAttribute('data-fade'), 'left');
+
+  // End on already-selected last audit after manual swipe left brings focus back into view (E2).
+  scrollLeft = 0;
+  bar.dispatchEvent(new w.Event('scroll'));
+  dispatchTabKey(pills()[9], 'End');
+  assert.equal(w.document.activeElement, pills()[9]);
+  assert.equal(scrollLeft, scrollWidthOf() - clientWidth, 'End re-centers already-selected last audit after manual swipe');
+  assert.equal(bar.getAttribute('data-fade'), 'left');
+
+  // Live scan widening the active last audit keeps its LIVE badge unclipped (E3), including shrink-then-grow and small growth.
+  const emitPatterns = (running) => {
+    advance(w, 400);
+    snap(w, makeSnap({
+      security: { run: { id: RUN, state: 'done' }, open: [], openTotal: 1234, dismissed: [], filed: [] },
+      contracts: { run: { id: RUN, state: 'done' }, open: [], openTotal: 5678, dismissed: [], filed: [] },
+      guards: { run: { id: 'abcdef012345', state: 'running' }, open: [guardFinding(1)], dismissed: [], filed: [] },
+      patternScan: { running, latest: { patterns: [] }, patterns: [] },
+    }));
+    w.DASH_APP.redrawAuditPills();
+  };
+  emitPatterns({ id: 'pat001234567', state: 'running' });
+  assert.equal($(w, '.sh-audits-hub [data-audit="patterns"] .chip').textContent, 'LIVE');
+  assert.ok($(w, '.sh-audits-hub [data-audit="patterns"] .sh-audit-dot-live'));
+  assert.equal(scrollLeft, scrollWidthOf() - clientWidth, 'LIVE badge on last audit scrolls to keep badge unclipped');
+  assert.ok(pills()[9].getBoundingClientRect().right <= bar.getBoundingClientRect().right);
+  assert.equal(bar.getAttribute('data-fade'), 'left');
+  // Stop scan (shrinks and clamps scrollLeft), then restart with small 8px growth that would sit under the --nav-fade mask.
+  emitPatterns(null);
+  scrollLeft = Math.min(scrollLeft, scrollWidthOf() - clientWidth);
+  const clampedScroll = scrollLeft;
+  patternsExtra = 8;
+  bar.style.setProperty('--nav-fade', '0px');
+  emitPatterns({ id: 'pat002234567', state: 'running' });
+  assert.equal(scrollLeft, clampedScroll, 'activeInView reads --nav-fade from CSS rather than a hardcoded width');
+  emitPatterns(null);
+  scrollLeft = Math.min(scrollLeft, scrollWidthOf() - clientWidth);
+  bar.style.removeProperty('--nav-fade');
+  emitPatterns({ id: 'pat003234567', state: 'running' });
+  assert.equal(scrollLeft, scrollWidthOf() - clientWidth, 'small LIVE growth clears right fade mask on last audit');
+  assert.equal(bar.getAttribute('data-fade'), 'left');
+  patternsExtra = 40;
+  emitPatterns(null);
+  scrollLeft = Math.min(scrollLeft, scrollWidthOf() - clientWidth);
+
+  dispatchTabKey(pills()[9], 'ArrowLeft');
+  assert.equal(w.document.activeElement, pills()[8]);
+  assert.equal(pills()[8].getAttribute('aria-selected'), 'true');
+  const scrollAtPerf = scrollLeft;
+
+  // ResizeObserver re-centers active pill on width change, even after a manual scroll (E1), and clears fade at 1280 px.
+  clientWidth = 644;
+  barObs.fn([]);
+  assert.notEqual(scrollLeft, scrollAtPerf, 'ResizeObserver re-centers active pill when width changes at barSet');
+  assert.equal(scrollLeft, scrollWidthOf() - clientWidth, '660px resize keeps near-end active pill visible');
+  scrollLeft = 0;
+  bar.dispatchEvent(new w.Event('scroll'));
+  clientWidth = 374;
+  barObs.fn([]);
+  const barBox390 = bar.getBoundingClientRect();
+  const perfBox390 = pills()[8].getBoundingClientRect();
+  assert.ok(perfBox390.left >= barBox390.left && perfBox390.right <= barBox390.right, 'resizing from 660px to 390px after manual scroll brings active audit back into view');
+  setWidth(1280);
+  clientWidth = scrollWidthOf();
+  barObs.fn([]);
+  assert.equal(scrollLeft, 0, 'fitting desktop layout resets scrollLeft');
+  assert.equal(bar.getAttribute('data-fade'), null, 'fitting desktop layout clears data-fade');
 });

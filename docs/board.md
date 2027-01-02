@@ -6926,7 +6926,8 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Docs list with an open entry, at most one sweep in a day for each area. While any docs sweep card of an area is still
   open, the loop files no other docs sweep for that area. Off, the loop files none.
 - **Code Audits** (`view=audits`) opens **Security** unless the link names an audit.
-  Above the buttons, the Board says “Recommended order, left to right. Land the fixes from one audit before you start the next.”
+  Above the buttons, the Board says “Recommended order, first to last. Land the fixes from one audit before you start the next.”
+  On narrow screens, the audit buttons stay in one horizontally scrollable row with faded edges where more choices sit off screen, and the active audit scrolls into view when you open it or resize the window.
   The ribbon badge shows **LIVE** while any scanner runs or waits in
   the queue, or the sum of open findings and open Commit Patterns proposals across all scanners. Switch scanners with the pills (`audit=<key>`).
   Each scanner keeps its own unsaved form choices, card edits, filters, expanded cards and selections when you switch pills.

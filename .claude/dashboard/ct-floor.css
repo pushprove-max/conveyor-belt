@@ -752,7 +752,7 @@ li.sh-ssot-fold-row { padding: var(--sp-2); border: 1px solid var(--border); bor
   .sh-audit-callouts { grid-template-columns: minmax(0, 1fr); }
 }
 /* Unified Code Audits scanner switcher (parts/heals-audits-hub.js). */
-.sh-pane-audits:not([hidden]) { display: flex; flex-direction: column; gap: var(--sp-2); }
+.sh-pane-audits:not([hidden]) { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .sh-audit-wait, .sh-audit-confirm:not([hidden]) {
   display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: var(--sp-2); align-items: center;
   min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-sm);
@@ -794,10 +794,17 @@ li.sh-ssot-fold-row { padding: var(--sp-2); border: 1px solid var(--border); bor
 .sh-pane-audits .sh-ssot-work, .sh-pane-audits .vfy-tabs, .sh-pane-audits .sh-unjudged { scroll-margin-top: calc(var(--ct-top-h, 64px) + var(--sp-2)); }
 .sh-ssot-empty { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
 .sh-ssot-empty-text { margin: 0; flex: 1 1 240px; min-width: 0; }
-.sh-audits-hub { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.sh-audits-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+.sh-audits-hub { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; min-width: 0; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.sh-audits-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+.sh-audits-pill .chip { flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sh-audits-pill:hover { border-color: var(--border-strong); }
+.sh-audits-pill:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sh-audits-pill.active, .sh-audits-pill[aria-selected="true"] { background: var(--info-bg); border-color: var(--accent); color: var(--accent); }
+@media (max-width: 700px) {
+  .sh-audits-hub { flex-wrap: nowrap; overflow-x: auto; scroll-padding-inline: 24px; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .sh-audits-hub::-webkit-scrollbar { display: none; }
+  .sh-audits-pill { flex: none; max-width: none; white-space: nowrap; }
+}
 .sh-audit-dot-live { background: var(--accent); }
 /* Shared audit model picker drawer (parts/model-picker.js) & unjudged refusal banner (parts/heals-codeaudit.js). */
 .mp-toggle { white-space: nowrap; }
