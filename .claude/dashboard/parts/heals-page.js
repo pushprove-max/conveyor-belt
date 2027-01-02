@@ -949,7 +949,7 @@
     if (o.tagName === 'INPUT' && o.indeterminate !== f.indeterminate) o.indeterminate = f.indeterminate;
     // Run and retry controls close over the current model, even when their labels stay the same.
     if (o.matches('button, input, select') && o.closest('.sh-ssot') &&
-        o.closest('.vfy-scanbar, .vfy-scanlive, .mp-drawer, .sh-unjudged-ctl')) S.ctx.carry(o, f);
+        o.closest('.vfy-scanbar, .vfy-scanlive, .mp-drawer, .sh-unjudged-ctl, .sh-ssot-receipt')) S.ctx.carry(o, f);
     return true;
   }
   // The count and the attention of the tab, read at each feed event: counted again only for another part's data or

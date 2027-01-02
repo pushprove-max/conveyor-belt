@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { T0, deliver, next, settle, frames, STUB_RO, cases, cssAt, advance } from './dashboard-view.helpers.mjs';
-import { v2, two, live, snap, coreOf, key, resizeTo } from './dashboard-view.ct2-helpers.mjs';
+import { v2, two, live, snap, coreOf, key, resizeTo, stubAuditProgress } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const HOUR = 3600000;
@@ -1394,18 +1394,6 @@ test('SSOT Drift: multi-select files with --batch and marks bundled findings fil
 
 // Bug it catches (D3, D4): single-request code audit batch showed no unnumbered ring or ignored run.filed[cardN] /
 // data.filed marks, or Retry re-sent already-filed items.
-// Shared file-local helper for stubbing GET api/audit-findings?...&status=progress in retry/poll tests.
-function stubAuditProgress(w, reply) {
-  const origFetch = w.fetch;
-  w.fetch = (url, opts) => {
-    if (String(url).startsWith('api/audit-findings?') && String(url).includes('status=progress')) {
-      return reply(url, opts);
-    }
-    return origFetch(url, opts);
-  };
-  return () => { w.fetch = origFetch; };
-}
-
 test('Code audit batch uses snapshot marks for single request, retries only failed items, and keeps toast results', async () => {
   const f1 = SSOT_FINDING('diverged-contract:1010101010101010', 'Diverged', { cardN: 1, scanId: SSOT_RUN });
   const f2 = SSOT_FINDING('diverged-contract:2020202020202020', 'Diverged', { cardN: 2, scanId: SSOT_RUN });
@@ -1587,6 +1575,29 @@ test('Code audit feedback stays scoped to its project across project switches an
   assert.equal(runBtn().textContent, 'Run SSOT Drift audit', 'All projects read-only Run button is not overwritten');
   assert.equal(runBtn().disabled, true);
   assert.equal(runBtn().dataset.focus, 'ssot-run:all');
+
+  // F1: switching directly between two projects with completed receipts must not leave Dismiss bound to the first project.
+  w.history.pushState({}, '', '?tab=selfheals&view=ssot&project=widgetshop');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  const cbB2 = doc.querySelector(`.sh-ssot-row[data-pair="${fB.pairId}"] [data-act="ssot-check"]`);
+  cbB2.checked = true; cbB2.dispatchEvent(new w.Event('change'));
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 1, wave 1: #201') }) };
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.ok(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt'), 'widgetshop receipt shown');
+  w.history.pushState({}, '', '?tab=selfheals&view=ssot&project=sample');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  const sampleClose = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt-close');
+  assert.ok(sampleClose, 'sample receipt shown');
+  sampleClose.click();
+  await settle();
+  assert.equal(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt'), null, 'Dismiss closes sample receipt');
+  w.history.pushState({}, '', '?tab=selfheals&view=ssot&project=widgetshop');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  assert.ok(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt'), 'widgetshop receipt stays open after dismissing sample');
 });
 
 // Bug it catches (E2): Stop audit shared data-focus with Run audit, so a refused Stop left Try again on Run audit
@@ -2098,6 +2109,46 @@ test('Code audit late snapshot after HTTP 504 settles receipt and keeps Retry fo
     assert.equal(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt-head .chip')?.textContent, 'Filed');
   } finally {
     restoreProgress();
+  }
+
+  // F4: if a snapshot confirms the last retry item while status=progress is pending, a later 30s timeout must not add a stale alert.
+  const f5 = SSOT_FINDING('diverged-contract:5555666677778888', 'Diverged', { cardN: 5, scanId: SSOT_RUN });
+  snap(w, makeSnap([f5], [
+    { ...f1, status: 'Filed', filedIssue: 611 },
+    { ...f2, status: 'Filed', filedIssue: 612 },
+    { ...f3, status: 'Filed', filedIssue: 613 },
+    { ...f4, status: 'Filed', filedIssue: 614 },
+  ], { 1: '#611', 2: '#612', 3: '#613', 4: '#614' }));
+  await settle();
+  const cb5 = doc.querySelector(`.sh-ssot-row[data-pair="${f5.pairId}"] [data-act="ssot-check"]`);
+  cb5.checked = true; cb5.dispatchEvent(new w.Event('change'));
+  w.replies = { control: Promise.resolve({ ok: false, status: 504, text: () => Promise.resolve('HTTP 504 Gateway Timeout') }) };
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.equal(batchBtn().textContent, 'Try again');
+  const restoreHang = stubAuditProgress(w, (_url, opts) => new Promise((_res, rej) => {
+    opts?.signal?.addEventListener('abort', () => rej(new w.DOMException('Aborted', 'AbortError')));
+  }));
+  try {
+    batchBtn().click();
+    await settle();
+    snap(w, makeSnap([], [
+      { ...f1, status: 'Filed', filedIssue: 611 },
+      { ...f2, status: 'Filed', filedIssue: 612 },
+      { ...f3, status: 'Filed', filedIssue: 613 },
+      { ...f4, status: 'Filed', filedIssue: 614 },
+      { ...f5, status: 'Filed', filedIssue: 615 },
+    ], { 1: '#611', 2: '#612', 3: '#613', 4: '#614', 5: '#615' }));
+    await settle();
+    assert.equal(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt-head .chip')?.textContent, 'Filed');
+    advance(w, 30000);
+    await settle(); await settle();
+    const rF4 = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt');
+    assert.equal(rF4.querySelector('.sh-ssot-receipt-head .chip')?.textContent, 'Filed');
+    assert.equal(rF4.querySelector('[role="alert"]'), null, 'no stale Live status unavailable alert after receipt completed');
+    assert.doesNotMatch(rF4.textContent || '', /Live status unavailable|Retry stopped/);
+  } finally {
+    restoreHang();
   }
 });
 

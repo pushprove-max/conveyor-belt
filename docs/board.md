@@ -7065,7 +7065,8 @@ and its status (**Saved**, **Queued**, **Held**, or **Not queued**). Each row in
 (**Waiting**, **Filing**, **Saved**, **Queued**, **Held**, **Not queued**, **Not filed** with its reason, or
 **Not sent**). A batch of local cards omits `0 issues` from its summary. A partial failure or late reply never rolls
 back confirmed work. Queue failures appear apart from filing failures. Before **Try the N again** sends a retry, the
-Board reconciles live status and sends only outstanding findings.
+Board reconciles live status and sends only outstanding findings. If live status confirms the final finding during that
+check, the Board clears any late read error and keeps the completed receipt visible.
 The result summary starts with a short outcome heading, one line for what the run reviewed, and compact metadata
 for files scanned and run time (commits scanned and revision for **Commit Patterns**). In **Commit Patterns**, the
 outcome heading counts the patterns the scan found, before closed or landed entries are filtered out. A continued

@@ -234,6 +234,40 @@ test('parseFileResult separates filed cards from error lines and detects queue w
   assert.deepEqual(plain(prior.filedNs), [1, 2]);
   assert.deepEqual(plain(prior.beforeNs), [1]);
   assert.deepEqual(plain(prior.remainingNs), []);
+
+  // F3: record-write failure attribution applies only to the affected batch/card, or all cards when unattributed.
+  const batchLost = ssot.parseFileResult(
+    `Batch 1 (cards 1,2): c111\nBatch 2 (cards 3,4): c222\n` +
+    `conveyor: batch 2 (cards 3,4) of the SSOT audit ${RUN} is filed as c222, but the record could not keep it: the batches after it were not filed, and a run again files it twice`,
+    false, [1, 2, 3, 4],
+  );
+  assert.deepEqual(plain(batchLost.filedNs), [1, 2, 3, 4]);
+  assert.deepEqual(plain(batchLost.recordLostNs), [3, 4]);
+  assert.deepEqual(Array.from(batchLost.recordLostRefs), ['c222']);
+  assert.equal(batchLost.recordLostAll, false);
+
+  const cardLost = ssot.parseFileResult(
+    `Card 1, wave 1: https://github.com/example/sample/issues/501\nCard 2, wave 1: https://github.com/example/sample/issues/502\n` +
+    `conveyor: card 2 of the SSOT audit ${RUN} is filed as #502, but its finding could not be set filed in /tmp/store`,
+    false, [1, 2],
+  );
+  assert.deepEqual(plain(cardLost.recordLostNs), [2]);
+  assert.deepEqual(Array.from(cardLost.recordLostRefs), ['#502']);
+  assert.equal(cardLost.recordLostAll, false);
+
+  const allLost = ssot.parseFileResult(
+    'Card 1, wave 1: c111\nCard 2, wave 1: c222\nconveyor: the record could not keep it',
+    false, [1, 2],
+  );
+  assert.deepEqual(plain(allLost.recordLostNs), [1, 2]);
+  assert.equal(allLost.recordLostAll, true);
+
+  const okIgnored = ssot.parseFileResult(
+    'Card 1, wave 1: c111\nconveyor: the record could not keep it',
+    true, [1],
+  );
+  assert.deepEqual(plain(okIgnored.recordLostNs), []);
+  assert.equal(okIgnored.recordLostAll, false);
 });
 
 // Bug it catches (#3694): multi-select ssot-file args omitted --batch for 2+ cards or sent --batch for 1 card, or

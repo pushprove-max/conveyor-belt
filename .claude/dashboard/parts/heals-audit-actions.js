@@ -4,8 +4,8 @@
 window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   'use strict';
   const {
-    inst, RUN_ID, str, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
-    groupBatchByScan, parseFileResult, formatRunNote, validateArea,
+    inst, RUN_ID, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
+    groupBatchByScan, parseRef, fmtRef, parseFileResult, formatRunNote, validateArea,
     validateDismissReason, localFor, draftKey, draftOf, filePrio, redrawNow, snapAuditsSig, savedChainOf, savedSkepticOf,
   } = ctxObj;
 
@@ -30,22 +30,6 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
         const raw = String(t).trim();
         return { ok: res.ok, status: res.status, raw, text: raw || `the build machine answered ${res.status}` };
       }), (e) => ({ ok: false, status: 0, raw: '', localError: e?.localError, text: e?.localError || window.DASH_APP.NO_ANSWER }));
-  }
-
-  function parseRef(raw) {
-    const s = str(raw).trim();
-    const issueUrl = /\/issues\/([0-9]+)$/.exec(s);
-    if (issueUrl) return Number(issueUrl[1]);
-    const hash = /^#([0-9]+)$/.exec(s);
-    if (hash) return Number(hash[1]);
-    const card = /card ([A-Za-z0-9._-]+) queued/.exec(s);
-    return card ? card[1] : (s || null);
-  }
-
-  function fmtRef(raw) {
-    const parsed = parseRef(raw);
-    if (typeof parsed === 'number') return `#${parsed}`;
-    return parsed ? String(parsed) : '';
   }
 
   function markFiled(repo, pairId, ref) {
@@ -579,6 +563,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
         const parsed = parseFileResult(res.text, res.ok, pending.map((e) => e.cardN));
         const byN = new Map(pending.map((e) => [e.cardN, e]));
         const beforeSet = new Set(parsed.beforeNs || []);
+        const lostSet = new Set(parsed.recordLostNs || []);
         const qSet = parsed.queueFailedRefs || new Set();
         const qByRef = parsed.queueErrorByRef || new Map();
         const qErrText = parsed.queueWarn ? (parsed.queueErrorText || parsed.errorText) : '';
@@ -587,7 +572,6 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
             ? 'Missing filing references. Check the audit before retrying.'
             : parsed.errorText),
         );
-        const recordLost = !res.ok && /could not (?:keep it|be kept|be set filed)/.test(res.text);
         const matchedQRefs = new Set();
         parsed.filedNs.forEach((n) => {
           const e = byN.get(n);
@@ -597,7 +581,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
           const qFailed = parsed.queueWarn && (qSet.has(ref) || !qSet.size);
           if (qFailed && qSet.has(ref)) matchedQRefs.add(ref);
           const status = qFailed ? 'queue-failed'
-            : (beforeSet.has(n) || recordLost) ? 'saved'
+            : (beforeSet.has(n) || lostSet.has(n)) ? 'saved'
             : g.mode === 'held' ? 'held'
             : 'queued';
           const reason = qFailed ? (qByRef.get(ref) || qErrText) : '';
@@ -666,8 +650,15 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
           if (res.aborted) return;
           if (inst.ui.batches.get(repo) !== prevBatch || inst.ui.cur?.repo !== repo || inst.ui.cur.pending) return;
           if (!res.ok) {
+            const lateAdded = reconcileBatch(repo, true, { syncCtrl: false });
+            const retryPending = prevBatch.allIds.some((pid) => retrySet.has(pid) && !prevBatch.confirmed.has(pid));
+            if (prevBatch.phase === 'ok' || !retryPending) {
+              prevBatch.readError = '';
+              if (!syncSettledBatch(repo, prevBatch)) redrawNow(inst);
+              return;
+            }
             prevBatch.readError = `${res.error} Retry stopped so saved findings are not sent twice.`;
-            if (!(snapAdded.length || res.added) || !syncSettledBatch(repo, prevBatch)) redrawNow(inst);
+            if (!(snapAdded.length || res.added || lateAdded.length) || !syncSettledBatch(repo, prevBatch)) redrawNow(inst);
             return;
           }
           prevBatch.readError = '';

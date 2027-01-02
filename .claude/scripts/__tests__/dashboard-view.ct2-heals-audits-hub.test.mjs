@@ -8,7 +8,7 @@
 // dashboard-logic.tests-mutation.test.mjs).
 import assert from 'node:assert/strict';
 import { cases, cssAt, full, settle, tick } from './dashboard-view.helpers.mjs';
-import { $, live, key, snap, v2, resizeTo } from './dashboard-view.ct2-helpers.mjs';
+import { $, live, key, snap, v2, resizeTo, stubAuditProgress } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const RUN = '0123456789ab';
@@ -34,6 +34,8 @@ const guardFinding = (n = 1) => ({
   card: { title: `Guard card ${n}`, body: 'Allow draft save.' },
 });
 
+const progressResponse = (filed) => Promise.resolve({ ok: true, json: async () => ({ run: { id: RUN, state: 'done', filed } }) });
+
 test('Late audit pages cannot replace a filter, carry a hidden selection or lose clipped evidence', async () => {
   const w = v2({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample', feed: true });
   const requests = [];
@@ -41,6 +43,7 @@ test('Late audit pages cannot replace a filter, carry a hidden selection or lose
   w.fetch = (url, opts) => url.startsWith('api/audit-findings?')
     ? new Promise(resolve => requests.push({ url: new URL(url, w.location.href), resolve }))
     : fetch(url, opts);
+  stubAuditProgress(w, () => progressResponse({ 1: '#95' }));
   const reply = async (request, data) => {
     request.resolve({ ok: true, json: async () => data });
     await settle();
@@ -273,10 +276,15 @@ test('Mandatory holds stay separate and a filed issue with a queue error is neve
   await settle();
   assert.match($(w, '#toast-stack').textContent, /#81.*release it/);
   assert.equal(w.posts.length, 1);
-  w.reply = { ok: true, status: 200, text: async () => 'Card 2, wave 1: card c123 queued with no GitHub issue' };
-  act('file-batch').click();
-  await settle();
-  assert.deepEqual(w.posts.map(p => p.body.args.slice(2).join(' ')).sort(), ['1 --prio P1 --queue', '2 --prio P1 --held']);
+  const restoreProgress = stubAuditProgress(w, () => progressResponse({ 1: '#81' }));
+  try {
+    w.reply = { ok: true, status: 200, text: async () => 'Card 2, wave 1: card c123 queued with no GitHub issue' };
+    act('file-batch').click();
+    await settle();
+    assert.deepEqual(w.posts.map(p => p.body.args.slice(2).join(' ')).sort(), ['1 --prio P1 --queue', '2 --prio P1 --held']);
+  } finally {
+    restoreProgress();
+  }
 });
 
 function makeSnap(overrides = {}) {

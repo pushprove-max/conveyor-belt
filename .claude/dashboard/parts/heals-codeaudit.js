@@ -200,11 +200,29 @@
     return { groups, unfileable };
   }
 
+  function parseRef(raw) {
+    const s = str(raw).trim();
+    const issueUrl = /\/issues\/([0-9]+)$/.exec(s);
+    if (issueUrl) return Number(issueUrl[1]);
+    const hash = /^#([0-9]+)$/.exec(s);
+    if (hash) return Number(hash[1]);
+    const card = /card ([A-Za-z0-9._-]+) queued/.exec(s);
+    return card ? card[1] : (s || null);
+  }
+
+  function fmtRef(raw) {
+    const parsed = parseRef(raw);
+    if (typeof parsed === 'number') return `#${parsed}`;
+    return parsed ? String(parsed) : '';
+  }
+
   function parseFileResult(text, ok, cardNs) {
     const raw = str(text), filedSet = new Set(), beforeSet = new Set(), refs = new Map();
     const lines = raw.split('\n').map((s) => s.trim()).filter(Boolean);
     const filedLines = [], errLines = [], queueErrLines = [], fileErrLines = [];
     const queueFailedRefs = new Set(), queueErrorByRef = new Map();
+    const recordLostSet = new Set(), recordLostRefs = new Set();
+    let recordLostAll = false;
     for (const ln of lines) {
       const bm = /^Batch [1-9][0-9]* \(cards ([1-9][0-9]*(?:,[1-9][0-9]*)*)\):\s*(.+)$/.exec(ln);
       if (bm) {
@@ -227,15 +245,27 @@
             queueErrorByRef.set(qRef, ln);
           }
         } else fileErrLines.push(ln);
+        if (!ok && /could not (?:keep it|be kept|be set filed)/.test(ln)) {
+          const lb = /^(?:conveyor:\s*)?batch\s+[1-9][0-9]*\s*\(cards\s+([1-9][0-9]*(?:,[1-9][0-9]*)*)\)[^:\n]*?\bis filed as\s+(#[1-9][0-9]*|[A-Za-z0-9._-]+),\s*but\b/.exec(ln);
+          const lc = lb ? null : /^(?:conveyor:\s*)?card\s+([1-9][0-9]*)\b[^:\n]*?\bis filed as\s+(#[1-9][0-9]*|[A-Za-z0-9._-]+),\s*but\b/.exec(ln);
+          if (lb) {
+            lb[1].split(',').forEach((s) => recordLostSet.add(Number(s)));
+            recordLostRefs.add(fmtRef(lb[2]));
+          } else if (lc) {
+            recordLostSet.add(Number(lc[1]));
+            recordLostRefs.add(fmtRef(lc[2]));
+          } else recordLostAll = true;
+        }
       }
     }
     const queueWarn = Boolean(queueFailedRefs.size || queueErrLines.length);
     const want = arr(cardNs);
     const filedNs = want.filter((n) => filedSet.has(n));
     const beforeNs = want.filter((n) => beforeSet.has(n));
+    const recordLostNs = want.filter((n) => recordLostAll || recordLostSet.has(n) || (refs.has(n) && recordLostRefs.has(fmtRef(refs.get(n)))));
     const remainingNs = want.filter((n) => !filedSet.has(n));
     return {
-      filedNs, beforeNs, remainingNs, refs, queueWarn, queueFailedRefs, queueErrorByRef,
+      filedNs, beforeNs, recordLostNs, recordLostRefs, recordLostAll, remainingNs, refs, queueWarn, queueFailedRefs, queueErrorByRef,
       filedSummary: filedLines.join('; '),
       queueErrorText: queueErrLines.join('; '),
       fileErrorText: fileErrLines.join('; '),
@@ -387,7 +417,7 @@
       const mm = modelsOf(inst);
       inst.actions = window.DASH_APP.use('heals-audit-actions', {
         inst, RUN_ID, str, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
-        groupBatchByScan, parseFileResult, formatRunNote, validateArea,
+        groupBatchByScan, parseRef, fmtRef, parseFileResult, formatRunNote, validateArea,
         validateDismissReason, localFor, draftKey, draftOf, filePrio, redrawNow,
         snapAuditsSig: mm.snapAuditsSig, savedChainOf: mm.savedChainOf, savedSkepticOf: mm.savedSkepticOf,
       });

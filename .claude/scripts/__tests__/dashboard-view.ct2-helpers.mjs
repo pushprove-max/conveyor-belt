@@ -280,3 +280,15 @@ export const panelState = {
     return shown(own, id).dataset.state;
   },
 };
+
+// Stubs GET api/audit-findings?...&status=progress requests and forwards all other fetches; returns a restore function.
+export function stubAuditProgress(w, reply) {
+  const origFetch = w.fetch;
+  w.fetch = (url, opts) => {
+    if (String(url).startsWith('api/audit-findings?') && String(url).includes('status=progress')) {
+      return reply(url, opts);
+    }
+    return origFetch(url, opts);
+  };
+  return () => { w.fetch = origFetch; };
+}
