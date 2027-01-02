@@ -333,6 +333,33 @@ test('bandItems expires normalized completed/skipped runs at 600s (visible at 59
   assert.ok(prepSuite);
   assert.match(prepSuite.label, /prep suite 2\.1\.0/);
 
+  // Bug caught: before dispatch hoststart() writes machine.kind === 'actions' with no run ID, so release.suites()
+  // carrying the same concurrent prep under both run.prep and its own entry produced duplicate prep:/suite: items.
+  const preDispatchPrep = {
+    kind: 'release', step: 'release-prep', version: '2.1.0', sha: SHA2, since: isoAt(NOW - 10000),
+    ended: null, state: 'running', machine: { kind: 'actions', name: 'actions', target: null, dir: null, lease: null, step: 'start', secs: {}, reason: null },
+  };
+  const preDispatchDup = G.collect({
+    repo: 'app',
+    suites: [
+      { kind: 'release', step: 'release', version: '2.0.0', sha: SHA, since: isoAt(NOW - 60000), ended: null, state: 'running', deploy: openDeploy, prep: preDispatchPrep },
+      preDispatchPrep,
+    ],
+  }, NOW);
+  const preDispatchSuites = G.bandItems(preDispatchDup, NOW).filter((x) => x.kind === 'suite');
+  assert.deepEqual(plain(preDispatchSuites.map((x) => x.runId)), ['prep:2.1.0:b4e8d12']);
+  assert.equal(preDispatchSuites[0].prep, true);
+  // Release and concurrent prep sharing version and sha before dispatch must remain distinct.
+  const sameShaPrep = { ...preDispatchPrep, version: '2.0.0', sha: SHA };
+  const sameShaItems = G.collect({
+    repo: 'app',
+    suites: [
+      { kind: 'release', step: 'release', version: '2.0.0', sha: SHA, since: isoAt(NOW - 60000), ended: null, state: 'running', machine: { kind: 'actions', step: 'start' }, deploy: openDeploy, prep: sameShaPrep },
+      sameShaPrep,
+    ],
+  }, NOW);
+  assert.deepEqual(plain(G.bandItems(sameShaItems, NOW).filter((x) => x.kind === 'suite').map((x) => x.runId)), ['suite:2.0.0:a3f9c21', 'prep:2.0.0:a3f9c21']);
+
   const setupItems = G.collect({
     repo: 'app',
     githubJobs: [

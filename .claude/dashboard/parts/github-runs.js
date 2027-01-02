@@ -325,6 +325,11 @@
     return null;
   }
 
+  function suiteRunId(entry, machine, url, isPrep) {
+    const fallback = isPrep || entry.step === 'release-prep' ? 'prep' : 'suite';
+    return idStr(machine.run) || str(machine.runId) || actionsRunId(url) || url || `${fallback}:${str(entry.version)}:${sha7(entry.sha)}`;
+  }
+
   function suiteItemsOf(suites, repo, fullTestRuns) {
     const out = [];
     for (const run of list(suites)) {
@@ -348,7 +353,7 @@
             failed: Array.isArray(f.failed) ? f.failed : (num(f.failed) ? f.failed : null),
           }
           : null;
-        const runId = idStr(m.run) || str(m.runId) || actionsRunId(url) || url || `suite:${str(run.version)}:${sha7(run.sha)}`;
+        const runId = suiteRunId(run, m, url, false);
         // Prefer recorded suiteEnded; on older SSH hosts without it, read wholerun()'s recorded suite end time from
         // fullTest.runs (keyed by kind, suiteStarted, sha). Fall back to run.ended only when there is no deploy and
         // no fullTest.runs match for release-prep or a release's own passing run (relsuite() writes timedout: [];
@@ -413,7 +418,7 @@
             failed: Array.isArray(pf.failed) ? pf.failed : (num(pf.failed) ? pf.failed : null),
           }
           : null;
-        const pRunId = idStr(pm.run) || str(pm.runId) || actionsRunId(pUrl) || pUrl || `prep:${str(p.version)}:${sha7(p.sha)}`;
+        const pRunId = suiteRunId(p, pm, pUrl, true);
         const pEndedAt = pState === 'running'
           ? null
           : str(p.suiteEnded)
