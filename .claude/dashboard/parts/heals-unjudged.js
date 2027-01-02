@@ -9,7 +9,8 @@ window.DASH_APP.part('heals-unjudged', ({ arr, str, fin, mp, modelsOf, draftKey,
     box.setAttribute('role', 'status');
     const head = h('div', 'sh-unjudged-head'), titleBox = h('div', 'sh-unjudged-title');
     const n = items.length;
-    titleBox.append(h('strong', 'sh-unjudged-warn', `Review incomplete · ${n} unjudged (model refused)`));
+    const refused = items.every(u => u.cause === 'refused') ? ' (model refused)' : '';
+    titleBox.append(h('strong', 'sh-unjudged-warn', `Review incomplete · ${n} unjudged${refused}`));
     const rev = fin(data.decidedPairs) !== null && fin(data.expectedPairs) !== null
       ? `${data.decidedPairs} of ${data.expectedPairs} reviewed. ` : '';
     titleBox.append(h('div', 'sh-unjudged-sub', `${rev}Unjudged candidates are not ledgered as safe and the scan watermark is held.`));

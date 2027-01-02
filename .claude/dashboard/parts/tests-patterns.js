@@ -248,7 +248,9 @@
   function runRow(s, mark) {
     const h = S.ctx.h, row = h('div', 'vfy-scan-row'), can = !!(S.psForm.cli || tmodel());
     const repo = S.d.repo;
-    const b = button('Run scan', 'btn-primary', 'pattern-run', 'Run scan', null);
+    const r = ps().status;
+    const label = r?.awaitingResults ? 'Loading results' : 'Run scan';
+    const b = button(label, r?.awaitingResults ? 'btn-quiet' : 'btn-primary', 'pattern-run', label, null);
     const refuse = text => S.psSent.set(repo, { state: 'refused', text });
     const launch = args => {
       if (S.d?.repo !== repo || isWaiting(S.psSent.get(repo))) return;
@@ -261,17 +263,19 @@
         }, true, repo, { focus: b.dataset.focus, running: 'Starting', done: 'Scan started' });
     };
     b.dataset.focus = `pattern-run:${S.d.repo}`;
-    b.disabled = !can;
+    b.disabled = !can || !!r?.awaitingResults;
     window.DASH_APP.update.adminOnly(b);
     const form = window.DASH_APP.use('tests-patterns-form', { S, num, ps, MODES, plural, seatSelect, draw, field, filled,
       SOURCES, sourceOf, obj, tmodel, modelsOf, effortsOf });
     row.append(...form, b);
-    const r = ps().status;
     if (window.DASH_APP.use('heals-coverage').resumable(r)) {
       const more = act2('Continue', 'audit-continue', 'Continue', () => {
         if (ps().status?.id === r.id && !running() && !S.busy) launch(['--continue', r.id]);
       }, `Confirm paid review at ${r.commit.slice(0, 7)}`, 'spend', `continue:${S.d.repo}`, r.id);
       more.classList.add('audit-continue');
+      b.classList.remove('btn-primary');
+      b.classList.add('btn-quiet');
+      more.classList.add('btn-primary');
       row.append(more);
     }
     const caption = h('span', '', can ? 'Read-only session: finds recurring bug patterns and proposes prevention cards. Changes nothing until you file.'
@@ -298,7 +302,10 @@
     el.append(start().waiting(S.ctx, S.psSent, repo, () => {
       clearStart(repo);
       draw();
-    }, r => window.CT_OVERLAYS.refreshTests(r)));
+    }, r => {
+      S.checkProgress();
+      window.CT_OVERLAYS.refreshTests(r);
+    }));
     return el;
   }
   // A scan that runs or waits: a bar of its time used, Show output, Stop and Copy.
@@ -937,12 +944,11 @@
     const { strip, tabs } = facts(pending, shown.length - pending.length, harm, drop, clusters.length, ready, impact, counts, historyCount);
     const scan = ps(), n = num(scan.commitsSinceWatermark);
     const info = typeof scan.watermarkSha === 'string' ? `${n === null ? 'Unknown commits' : plural(n, 'commit', 'commits')} since last scan · Watermark ${scan.watermarkSha.slice(0, 7)}` : 'Not scanned yet';
-    el.append(verify().panelHeadEl(chips, waiting ? (l ? 'Previous scan results' : 'Waiting for scan results') : info), strip);
-    const review = a || scan.status || (l && { ...l, state: 'done' });
+    const review = !waiting && (a || scan.status || (l && { ...l, state: 'done' }));
     if (review) el.append(window.DASH_APP.use('heals-coverage').summary(S, review, undefined, S.d));
     const day = l && dayOf(l.start || l.end);
     const mark = h('span', 'tests-patterns-mark', l ? `Last completed scan: ${S.ctx.when(l.end || l.start, { showZone: true })} · ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.` : 'No completed scan yet.');
-    if (l && review.id !== l.id) {
+    if (l && review && review.id !== l.id) {
       const prior = window.DASH_APP.use('heals-coverage').describe({ ...l, state: 'done', previous: true });
       mark.append(' ', filled('span', 'audit-coverage', prior, repo));
     }
@@ -954,7 +960,7 @@
       if (l) live.append(mark);
       el.append(live);
     } else el.append(...runRow(s, mark));
-    el.append(tabs);
+    el.append(verify().panelHeadEl(chips, waiting || a ? (l ? 'Previous scan results' : 'Waiting for scan results') : info), strip, tabs);
     const f = S.psFilters[S.psTab] ||= {};
     if (S.psTab === TABS[3]) el.append(history(l, repo, f));
     else if (S.psTab === TABS[2]) el.append(landed(impact, f, repo));

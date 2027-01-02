@@ -24,7 +24,7 @@ const snapshot = (deadcode) => {
   return data;
 };
 
-test('Dead Code cannot invite a second paid start during 45 seconds of stale snapshots', async () => {
+test('Dead Code shows the accepted wave before the 42 second snapshot without a second paid start', async () => {
   const stale = snapshot({ open: [] });
   const w = live({ query: '?tab=selfheals&view=deadcode&project=sample' }, stale);
   const pane = w.document.querySelector('.sh-pane-deadcode');
@@ -68,27 +68,60 @@ test('Dead Code cannot invite a second paid start during 45 seconds of stale sna
   target.click();
   assert.match(question().textContent, /src.*codex:updated-model:high/);
   assert.equal(w.posts.length, 0);
+  const start = w.clock, trace = [], fetch = w.fetch;
+  const wave = { id, state: 'running', start: new Date(start).toISOString(), batch: 1, batches: 3,
+    coverage: { scannedFiles: 12, submittedPairs: 5 } };
+  let status = wave;
+  w.fetch = async (url, opts) => {
+    if (url !== 'api/audit-findings?repo=sample&audit=deadcode&status=progress&id=' + id) return fetch(url, opts);
+    trace.push(w.clock - start);
+    return status ? { ok: true, json: async () => ({ run: status }) } : { ok: false, text: async () => 'Host offline' };
+  };
   enter(target);
   assert.match(pane.textContent, /Starting/);
-  advance(w, 2804);
+  advance(w, 2560);
   answer({ ok: true, status: 200, text: async () => id });
   await settle();
-  for (const ms of [2528, 39668]) {
-    advance(w, ms);
-    tick(w, 0);
-    snap(w, stale);
-    assert.equal(run().disabled, true);
-    run().click();
-    assert.doesNotMatch(pane.textContent, /Run your first/);
-    assert.match(pane.querySelector('.sh-audit-wait').textContent, /Started/);
-  }
-  assert.match(pane.querySelector('.sh-audit-elapsed').textContent, /45/);
+  assert.match(pane.querySelector('.sh-audit-wait').textContent, /Started/);
+  assert.equal(run().disabled, true);
+  run().click();
   states.push(controls());
+  tick(w, 440);
+  await settle();
+  assert.deepEqual(trace, [3000]);
+  assert.match(pane.textContent, /wave 1 of 3.*5 pairs submitted/s);
+  assert.equal(w.clock - start, 3000, 'Stop and the first wave are visible at publication');
   assert.deepEqual(w.posts.map(p => p.body), [{ action: 'deadcode-audit', args: ['--area', 'src'], repo: 'sample' }]);
-  snap(w, snapshot({ run: { id, state: 'queued' } }));
+  snap(w, stale);
   assert.ok(pane.querySelector('[data-act="deadcode-stop"]'));
   assert.equal(pane.querySelector('.sh-audit-wait'), null);
-  snap(w, snapshot({ run: { id, state: 'done' }, open: [finding('orphan-module', 'Unreferenced', 1)] }));
+  status = null;
+  tick(w, 1000);
+  await settle();
+  tick(w, 100);
+  assert.match(pane.textContent, /Status unavailable\. Host offline\. No new progress reported/);
+  status = { ...wave, id: 'aaaaaaaaaaaa', state: 'done' };
+  tick(w, 1000);
+  await settle();
+  assert.ok(pane.querySelector('[data-act="deadcode-stop"]'));
+  status = wave;
+  tick(w, 36900);
+  await settle();
+  snap(w, snapshot({ run: wave }));
+  status = { id, state: 'failed' };
+  tick(w, 60000);
+  assert.match(pane.querySelector('.audit-age').textContent, /No new progress reported/);
+  assert.doesNotMatch(pane.textContent, /Status unavailable/);
+  await settle();
+  assert.match(pane.textContent, /Waiting for saved results/);
+  assert.equal(run().disabled, true, 'a paid restart must wait for checkpoint compatibility');
+  assert.doesNotMatch(run().textContent, /Start new audit/);
+  const reads = trace.length;
+  tick(w, 60000);
+  assert.equal(trace.length, reads);
+  snap(w, snapshot({ run: status, open: [finding('orphan-module', 'Unreferenced', 1)] }));
+  assert.doesNotMatch(pane.textContent, /Waiting for saved results/);
+  assert.equal(run().disabled, false);
   states.push(controls());
   // jsdom can check wrapping and width constraints but has no layout engine.
   const style = w.document.createElement('style');

@@ -236,6 +236,9 @@ AUDIT_ACTIONS = frozenset(f'{family}-{verb}' for family in CODE_AUDITS
 
 def findings_query(q):
     audit = q['audit']
+    if q['status'] == 'progress':
+        return (len(q) == 4 and (audit in CODE_AUDITS or audit == 'patterns')
+                and _base.REPO.fullmatch(q['repo']) and _base.RUN_ID.fullmatch(q.get('id', '')))
     if audit not in CODE_AUDITS or not _base.REPO.fullmatch(q['repo']) or q['status'] not in ('open', 'filed', 'dismissed'):
         return False
     if 'id' in q or 'version' in q:

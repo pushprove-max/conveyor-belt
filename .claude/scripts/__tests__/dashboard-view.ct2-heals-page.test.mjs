@@ -1036,8 +1036,8 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.equal(wZero.document.querySelector('[data-act="ssot-area"]').disabled, true, 'area input disabled while audit is queued');
   assert.equal(wZero.document.querySelector('#subribbon [data-sub="audits"] .sub-count').textContent, 'LIVE');
   assert.equal(wZero.document.querySelector('.sh-audits-hub [data-audit="ssot"] .chip').textContent, 'LIVE');
-  assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet:not(.sh-ssot-sha-badge)').textContent, /^Queued$/);
-  assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Queued audit');
+  assert.equal(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta'), null, 'the top bar must not repeat the live status and SHA');
+  assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Audit progress');
   assert.match(wZero.document.querySelector('.sh-ssot-running .sh-chk-head .chip-quiet').textContent, /^Queued/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), null);
 

@@ -422,14 +422,15 @@
   function makeRunButton(inst, repo, run) {
     const { h, audit } = inst.deps;
     const running = isRunning(run);
-    const label = running ? 'Stop audit' : run && (run.state !== 'done' || run.coverage?.truncated)
+    const waiting = run?.awaitingResults;
+    const label = waiting ? 'Loading results' : running ? 'Stop audit' : run && !run.canContinue && (run.state !== 'done' || run.coverage?.truncated)
       ? 'Start new audit' : `Run ${inst.cfg.title} audit`;
-    const b = h('button', `btn ${running ? 'btn-quiet' : 'btn-primary'} sh-ssot-run-btn`, label);
+    const b = h('button', `btn ${running || waiting ? 'btn-quiet' : 'btn-primary'} sh-ssot-run-btn`, label);
     b.type = 'button';
     b.dataset.act = running ? `${inst.cfg.prefix}-stop` : `${inst.cfg.prefix}-run`;
     b.dataset.focus = repo ? actionsOf(inst).runFocus(repo, running ? run.id : null) : `${inst.cfg.prefix}-run:all`;
     b.dataset.key = running ? `stop:${repo}:${run.id}` : `run:${repo || 'all'}`;
-    b.disabled = !repo || inst.ui.busy || inst.ui.started.has(repo) || (running && !RUN_ID.test(run.id));
+    b.disabled = !repo || waiting || inst.ui.busy || inst.ui.started.has(repo) || (running && !RUN_ID.test(run.id));
     if (!repo) b.title = audit.ONE;
     return b;
   }
@@ -440,12 +441,13 @@
     const { S, h, chk } = inst.deps;
     const left = h('div', 'sh-ssot-top sh-ssot-meta');
     const pending = inst.ui.started.get(x.repo), start = window.DASH_APP.auditStart;
-    const run = pending ? null : data.run, sha = (run && run.commit) || (data.open[0] && data.open[0].scanSha) || null;
+    const run = pending ? null : data.run;
+    const sha = pending || isRunning(run) ? null : run?.commit || data.open[0]?.scanSha;
     const meta = h('div', 'sh-ssot-meta');
     const badge = shaBadge(inst, sha, x.repoUrl);
     if (badge) meta.append(badge);
     const st = runState(inst, run, data.coverage);
-    if (st) meta.append(S.ctx.chip(st[0], st[1]));
+    if (st && !isRunning(run)) meta.append(S.ctx.chip(st[0], st[1]));
     if (run && run.modelSkipped === true) meta.append(S.ctx.chip('0 model calls', 'quiet'));
     if (run && run.end) meta.append(h('span', 'sh-hint', `Last audit ${chk.day(run.end, true)}`));
     if (meta.childNodes.length) left.append(meta);
@@ -466,6 +468,8 @@
     const more = coverage().continueButton(S, run, data.coverage, x.repo, (b) =>
       actionsOf(inst).runOrStop(x.repo, null, b, null, run.id));
     if (more) {
+      b.classList.remove('btn-primary');
+      b.classList.add('btn-quiet');
       if (inst.ui.busy || inst.ui.started.has(x.repo)) more.disabled = true;
       row.append(more);
     }
@@ -479,7 +483,7 @@
       scan.append(start.waiting(S.ctx, inst.ui.started, x.repo, () => {
         actionsOf(inst).clearFinishedStart(x.repo);
         redrawNow(inst);
-      }));
+      }, () => inst.progress.check()));
     } else {
       const details = () => {
         const rows = mm.activeModelRows(x), skeptic = mm.activeSkeptic(x);
@@ -811,9 +815,12 @@
 
   function renderSingle(inst, sec, x, m) {
     const { h, patch } = inst.deps;
-    if (inst.ui.cur?.repo === x.repo && coverage().stale(inst.ui.cur.data.run, x[inst.cfg.key]?.run)) return;
     const acts = actionsOf(inst);
-    const data = applyLocal(normalizeSsot(x[inst.cfg.key]), localFor(inst, x.repo));
+    const raw = x[inst.cfg.key];
+    const run = inst.progress.observe(x.repo, inst.ui.started.get(x.repo), raw?.run);
+    if (inst.ui.cur?.repo === x.repo && coverage().stale(inst.ui.cur.data.run, run)) return;
+    const source = run && run !== raw?.run ? { ...raw, run, coverage: run.coverage, unjudged: [] } : raw;
+    const data = applyLocal(normalizeSsot(source), localFor(inst, x.repo));
 
     if (inst.ui.repo !== x.repo) {
       inst.ui.auditConfirm?.reset();
@@ -844,19 +851,25 @@
       acts.clearIdleBatchIfChanged(x.repo, Array.from(inst.ui.checked));
     }
     const { tiles, tabs } = inst.nav.controls([data]);
-    const out = [];
-    if ((pending || isRunning(data.run)) && (data.open.length || data.filed.length || data.dismissed.length)) {
+    const out = [topBarEl(inst, x, data, m.now)];
+    const prior = pending || isRunning(data.run) || data.run?.awaitingResults;
+    if (!pending && (data.run || data.coverage)) {
+      const summary = coverage().summary(inst.deps.S, data.run, data.coverage, x, skippedLabel);
+      if (!prior) summary.append(coverage().outstanding(data.unjudged));
+      const stored = data.totals ? data.totals.open : data.open.length + (data.hidden.open || 0);
+      summary.append(` ${stored} stored open findings.`);
+      out.push(summary);
+    }
+    if (prior && (data.open.length || data.filed.length || data.dismissed.length || data.unjudged?.length)) {
       out.push(h('p', 'sh-hint', 'Previous audit results'));
     }
-    out.push(tiles, topBarEl(inst, x, data, m.now));
+    out.push(tiles);
     const drawer = modelsOf(inst).modelsDrawerEl(x);
     if (drawer) out.push(drawer);
     const unjudgedBannerEl = window.DASH_APP.use('heals-unjudged', { arr, str, fin, mp, modelsOf, draftKey, redrawNow, isRunning, actionsOf });
     const unjudged = unjudgedBannerEl(inst, x, data);
     if (unjudged) out.push(unjudged);
-    if (data.run || data.coverage) out.push(coverage().summary(inst.deps.S, data.run, data.coverage, x, skippedLabel));
-    if (isRunning(data.run) && data.open.length) out.push(h('p', 'sh-hint', 'Stored findings include earlier runs.'));
-    const trunc = truncBannerEl(inst, data.coverage);
+    const trunc = !pending && truncBannerEl(inst, data.coverage);
     if (trunc) out.push(trunc);
     const banner = inst.cfg.bannerEl?.(inst, data, x);
     if (banner) out.push(banner);
@@ -884,7 +897,7 @@
     } else if (data.open.length || view.result || view.pending) out.push(workEl(inst, x, data, view));
     else {
       out.push(inst.nav.filters(data));
-      if (!pending && !isRunning(data.run)) out.push(firstAuditEl(inst, data));
+      if (!prior) out.push(firstAuditEl(inst, data));
     }
     const activeRunBtn = document.activeElement?.closest?.('.sh-ssot-run-btn');
     const hadRunFocus = Boolean(activeRunBtn && sec.contains(activeRunBtn));
@@ -901,6 +914,7 @@
   function draw(inst, m, active) {
     const { S, h } = inst.deps;
     if (!active) return;
+    inst.progress ||= window.DASH_APP.auditStart.watch(inst.cfg.prefix, () => redrawNow(inst));
     const pane = S.parts.panes[inst.cfg.key];
     let sec = pane.querySelector(':scope > .sh-ssot');
     if (!sec) {
@@ -911,7 +925,10 @@
     inst.verify = window.DASH_APP.use('verify-ui', S.ctx);
     if (!inst.nav) inst.nav = window.DASH_APP.use('heals-audit-tabs', { inst, redrawNow, resetFilters, auditLabel, countLabel });
     if (!inst.rows) inst.rows = window.DASH_APP.use('heals-audit-rows', { inst, findingTitle, condTone, filedTone, actionsOf });
-    if (m.lists.length !== 1) renderAllProjects(inst, sec, m);
+    if (m.lists.length !== 1) {
+      inst.progress.suspend();
+      renderAllProjects(inst, sec, m);
+    }
     else renderSingle(inst, sec, m.lists[0], m);
     inst.nav.focusPage(sec);
   }
@@ -935,7 +952,11 @@
     };
     return {
       draw: draw.bind(null, inst),
-      suspend: () => inst.nav?.suspend(),
+      get progress() { return inst.progress; },
+      suspend: () => {
+        inst.progress?.suspend();
+        inst.nav?.suspend();
+      },
       START_NOTE: inst.START_NOTE, STOP_NOTE: inst.STOP_NOTE,
       normalizeSsot, isRunning, defaultPrio: defaultPrio.bind(null, inst), condTone: condTone.bind(null, inst), filedTone,
       sortOpen: sortOpen.bind(null, inst), filterOpen: filterOpen.bind(null, inst), diffQuotes, validateCardEdit, validateDismissReason: validateDismissReason.bind(null, inst), validateArea: validateArea.bind(null, inst), cardFileInfo,

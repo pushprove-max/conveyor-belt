@@ -985,6 +985,7 @@
     // Per-view empty states live inside the areas and entries panes so docs, audits, tools and dropped stay usable at 0 active entries.
     isEmpty: () => false,
     tick() { if (S.drawnView === 'audits') auditsHub.tick(); },
+    away() { auditsHub.draw(null, false); },
     empty(el, ctx, d) { render(el, d, ctx); },
     error(el, message, ctx) { delete el.dataset.healsView; delete el.dataset.healsAudit; S.drawnView = null; detail.unwatchSplit(); el.append(ctx.state('error', 'The Board could not read the self-heals list', message)); },
     render,

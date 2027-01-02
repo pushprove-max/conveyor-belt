@@ -21,7 +21,7 @@ window.DASH_APP.openAuditPane = function openAuditPane(key, repo, S) {
 };
 
 // A start belongs to one scanner and project. Feedback toasts may expire before
-// the snapshot arrives. Only the elapsed text needs to change in between.
+// the snapshot arrives. Only a changed action needs a redraw between snapshots.
 window.DASH_APP.auditStart = (() => {
   function begin(map, repo, prevId) {
     const s = { prevId, at: Date.now(), state: 'sending' };
@@ -34,6 +34,92 @@ window.DASH_APP.auditStart = (() => {
     const id = text.split('\n').pop().trim();
     s.runId = window.DASH_APP.auditRun.id.test(id) ? id : null;
     s.text = s.runId ? text.slice(0, text.lastIndexOf(id)).trim() : text;
+    s.accepted = Date.now();
+  }
+
+  // Bridge the panel cache only for a confirmed action. The visible hub supplies the clock.
+  function watch(audit, redraw) {
+    let current;
+    const projects = new Map();
+    const coverage = window.DASH_APP.use('heals-coverage');
+    function suspend() {
+      current?.request?.abort();
+    }
+    function observe(repo, pending, snapshot) {
+      if (current?.repo !== repo) {
+        suspend();
+        current = projects.get(repo);
+      }
+      const id = pending ? pending.runId : current?.id;
+      if (!current || current.id !== id) {
+        suspend();
+        current = { repo, id, attempts: 0, next: 0, changed: pending?.accepted };
+        projects.set(repo, current);
+      }
+      const w = current;
+      const matching = id && snapshot?.id === id;
+      const newer = !pending && w.run && snapshot && !matching && Date.parse(snapshot.start) > Date.parse(w.run.start);
+      if (newer || (matching && !coverage.active(snapshot))) {
+        w.id = undefined;
+        w.run = null;
+        suspend();
+      } else if (matching && !coverage.stale(w.run, snapshot)) {
+        w.run = snapshot;
+      }
+      const run = w.run || snapshot;
+      if (run && (!pending || run.id === id)) {
+        const signature = coverage.progressKey(run);
+        if (signature !== w.signature) {
+          w.signature = signature;
+          w.changed = Date.now();
+          w.error = '';
+        }
+      }
+      return run;
+    }
+    async function check(w) {
+      if (w.request || !w.id || (w.run && !coverage.active(w.run))) return;
+      const request = w.request = new window.AbortController();
+      w.next = Date.now() + (++w.attempts < 4 ? 1000 : 5000);
+      const timer = window.setTimeout(() => {
+        w.error = 'The action read timed out.';
+        request.abort();
+      }, 30000);
+      try {
+        const { run } = await window.DASH_APP.readAudit({ repo: w.repo, audit, status: 'progress', id: w.id }, request.signal);
+        if (request.signal.aborted || current !== w) return;
+        if (run?.id !== w.id || !coverage.knownState(run)) throw new Error('No matching action record.');
+        w.error = '';
+        if (coverage.stale(w.run, run) || coverage.progressKey(run) === w.signature) return;
+        w.run = { ...run, awaitingResults: !coverage.active(run) };
+      } catch (err) {
+        if (!request.signal.aborted) w.error = err.message;
+        return;
+      } finally {
+        window.clearTimeout(timer);
+        w.request = null;
+      }
+      redraw();
+      if (w.run?.awaitingResults) window.CT_OVERLAYS.refreshHeals(w.repo);
+    }
+    function update(ctx, pane) {
+      const w = current;
+      if (!w || !pane || pane.closest('[hidden], [data-ct-off]') || document.hidden) return;
+      const age = pane.querySelector('.audit-age');
+      if (!age) return;
+      const now = ctx.now();
+      const took = at => ctx.text.clockTook(Math.max(0, now - at) / 1000);
+      const elapsed = pane.querySelector('.audit-duration');
+      if (elapsed) elapsed.textContent = took(Number(elapsed.dataset.start));
+      if (w.changed) {
+        const error = w.error ? `Status unavailable. ${w.error}${/[.!?]$/.test(w.error) ? '' : '.'} ` : '';
+        const message = `${error}No new progress reported for ${took(w.changed)}.`;
+        age.replaceChildren();
+        ctx.text.fill(age, message, null, new Set(), 'notes');
+      }
+      if (w.attempts < 16 && now >= w.next) check(w);
+    }
+    return { observe, update, suspend, check: () => check(current) };
   }
 
   function tick(ctx, box) {
@@ -64,7 +150,7 @@ window.DASH_APP.auditStart = (() => {
       map.delete(repo);
       redraw();
     };
-    box.append(note, h('span', 'sh-audit-elapsed'), check, release);
+    box.append(note, h('span', 'sh-audit-elapsed'), h('span', 'audit-age'), check, release);
     tick(ctx, box);
     return box;
   }
@@ -131,7 +217,7 @@ window.DASH_APP.auditStart = (() => {
     b.onclick = (e) => e.currentTarget.closest('.sh-pane').querySelector(selector)?.scrollIntoView?.({ block: 'start' });
     return b;
   }
-  return { begin, answer, waiting, tick, confirm, jump };
+  return { begin, answer, waiting, tick, confirm, jump, watch };
 })();
 
 window.DASH_APP.part('heals-audit-actions', (ctxObj) => {

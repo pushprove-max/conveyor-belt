@@ -1611,8 +1611,15 @@ Each batch can cost money. **Cancel** or a change to the scope or model cancels 
 To stop a run, select **Stop** twice.
 
 **Starting** means the Board sent the request. **Started** means the build machine accepted it.
-The Board shows the elapsed time until it receives progress or the result. Any findings still on the page
-come from the previous run. **Check status** requests fresh data without starting another audit.
+The Board checks the accepted run and shows **Queued** or **Running**. It shows elapsed time and how long
+since the last change. A wave can take time without reporting more reviewed pairs. Commit Patterns counts
+evidence windows. **Status unavailable** means the Board could not read the run. **Check status** asks for
+fresh data without starting another audit. Earlier findings stay below the progress report.
+
+**Coverage incomplete** shows how much work remains and why the review ended. Verified findings from
+this run count separately from all stored open findings. If **Continue** appears, confirm it to review
+the remaining work at the saved revision. The remaining work can cost money.
+
 If the reply is lost, the audit may still run. After five minutes you can confirm that you checked for
 an active run before you start again. **View findings** takes you to the results.
 

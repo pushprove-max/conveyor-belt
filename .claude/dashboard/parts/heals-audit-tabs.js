@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // One set of filters and tabs for single-project and read-only code audits.
+window.DASH_APP.readAudit = async (params, signal) => {
+  const res = await window.fetch('api/audit-findings?' + new URLSearchParams(params), { cache: 'no-store', signal });
+  if (!res.ok) throw new Error(await res.text() || String(res.status));
+  return res.json();
+};
 window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, auditLabel, countLabel }) => {
   const { h } = inst.deps;
   const { ui, cfg } = inst;
@@ -45,11 +50,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     scope = next;
   }
 
-  async function read(params) {
-    const res = await window.fetch('api/audit-findings?' + new URLSearchParams(params), { cache: 'no-store' });
-    if (!res.ok) throw new Error(await res.text() || String(res.status));
-    return res.json();
-  }
+  const read = window.DASH_APP.readAudit;
 
   function params(repo) {
     const q = { repo, audit: cfg.prefix, status: ui.tab };

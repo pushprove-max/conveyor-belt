@@ -46,6 +46,16 @@ class Findings(unittest.TestCase):
         route = ('here', None, dh.ROOT, {'sample': dh.M, 'other': dh.T})
         with mock.patch.object(control, 'conveyor_host', return_value=route):
             self.assertEqual(dh.get('/api/audit-findings').status, 401)
+            # A cached panel must not hide a published wave or return another scanner's action.
+            for audit, action in [('ssot', 'ssot-audit'), ('patterns', 'pattern-scan')]:
+                ident = 'abcdef123456'
+                dh.write(os.path.join(acts, ident + '.json'), json.dumps({
+                    'id': ident, 'action': action, 'state': 'running', 'batch': 2, 'activeWindow': 3}))
+                result = get(status='progress', audit=audit, id=ident)
+                self.assertEqual(result.status, 200, result.body[:300])
+                run = result.json()['run']
+                self.assertEqual(run['batch' if audit == 'ssot' else 'activeWindow'], 2 if audit == 'ssot' else 3)
+                self.assertEqual(get(status='progress', audit='deadcode', id=ident).status, 409)
             for status, count in counts.items():
                 seen = []
                 for n in range(1, (count + 49) // 50 + 1):

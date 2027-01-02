@@ -108,15 +108,37 @@ test('Commit Patterns keeps one paid start through 45 seconds and ignores a diff
   snap(w, makeSnap({ patternScan: { ...scan, running: { id: 'bbbbbbbbbbbb', state: 'running' } } }));
   assert.ok(pane.querySelector('.sh-audit-wait'));
   assert.deepEqual(w.posts.map(p => p.body.action), ['pattern-scan']);
-  snap(w, makeSnap({ patternScan: { ...scan, latest: { ...scan.latest, id } } }));
+  const fetch = w.fetch;
+  let reads = 0;
+  w.fetch = async (url, opts) => {
+    if (url !== 'api/audit-findings?repo=sample&audit=patterns&status=progress&id=' + id) return fetch(url, opts);
+    reads++;
+    return { ok: true, json: async () => ({ run: { id, state: reads === 1 ? 'running' : 'stopped', action: 'pattern-scan',
+      start: new Date(w.clock - 5000).toISOString(),
+      total: 3, reviewed: 1, remaining: 2, activeWindow: 2 } }) };
+  };
+  $(w, '.sh-audits-hub [data-audit="ssot"]').click();
+  tick(w, 1000);
+  assert.equal(reads, 0, 'an inactive scan must not poll');
+  $(w, '.sh-audits-hub [data-audit="patterns"]').click();
+  tick(w, 1000);
+  await settle();
+  assert.match(pane.textContent, /Reviewed 1 of 3.*Reviewing window 2/);
+  assert.equal(pane.querySelector('.audit-duration').textContent, '5 s', 'redraw must use the tick clock format');
   assert.equal(pane.querySelector('.sh-audit-wait'), null);
-  assert.equal(run().disabled, false);
-  snap(w, makeSnap({ patternScan: { ...scan, running: { id, state: 'running', action: 'pattern-scan' } } }));
   const stop = pane.querySelector('[data-act="pattern-stop"]');
   stop.click();
   assert.equal(w.posts.length, 1, 'Stop scan requires a second action');
   stop.click();
   await settle();
+  tick(w, 5000);
+  await settle();
+  assert.equal(run().disabled, true, 'a stopped scan must wait for checkpoint compatibility');
+  assert.doesNotMatch(run().textContent, /Run scan/);
+  snap(w, makeSnap({ patternScan: { ...scan, latest: { ...scan.latest, id } } }));
+  assert.equal(run().disabled, false);
+  tick(w, 5000);
+  assert.equal(reads, 2, 'the terminal scan must stop action reads');
   assert.deepEqual(w.posts[1].body.args, ['stop', id]);
 });
 
@@ -158,6 +180,22 @@ test('Coverage never credits excluded groups or starts an unconfirmed or stale c
   assert.match(status(), /Review count unknown.*30 verified findings/);
   assert.equal(more(), null);
   assert.equal($(w, '.sh-ssot-meta .chip-ok'), null);
+  const invalid = { ...run, state: 'failed', findingCount: 59, canContinue: true,
+    reason: 'Some pairs have no valid decision. Start the audit again to review them.' };
+  const incomplete = audit(invalid, { ...legacy, truncated: false, reviewedGroups: 140, remainingGroups: 5,
+    reviewedPairs: 114, remainingPairs: 5, submittedPairs: 119 });
+  const results = incomplete.panels.declined.data.heals[0].ssot;
+  results.openTotal = 66;
+  results.unjudged = Array.from({ length: 5 }, (_, i) => ({ pairId: String(i), cause: 'invalid_output' }));
+  snap(w, incomplete);
+  assert.match($(w, '.sh-ssot-meta').textContent, /Coverage incomplete/);
+  assert.match(status(), /114 of 119 pairs reviewed.*5 pairs remaining.*59 verified findings.*no valid decision.*Continue.*5 invalid outputs\. 66 stored open/);
+  assert.doesNotMatch(status(), /again|new audit/);
+  const editors = $(w, '.sh-unjudged');
+  for (const el of [more(), $(w, '.audit-coverage')]) assert.ok(el.compareDocumentPosition(editors) & 4);
+  snap(w, audit({ ...run, state: 'failed', reason: 'No valid decisions.', findingCount: 0 }, null));
+  assert.match($(w, '.sh-ssot-meta').textContent, /Failed/);
+  assert.match(status(), /No valid decisions/);
   const empty = { scannedFiles: 0, candidateGroupsTotal: 0, includedGroups: 0, handledGroups: 0,
     reviewedGroups: 0, remainingGroups: 0, reviewedPairs: 0, remainingPairs: 0 };
   snap(w, audit({ ...run, findingCount: 0 }, empty));

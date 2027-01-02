@@ -144,6 +144,7 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
   }
 
   function tick() {
+    instances.get(lastKey)?.progress?.update(S.ctx, scannerPanes[lastKey]);
     const box = scannerPanes[lastKey]?.querySelector('.sh-audit-wait');
     if (!box) return;
     window.DASH_APP.auditStart.tick(S.ctx, box);
