@@ -377,6 +377,7 @@ case "${1:-}" in
     if [ "$mode" != ledger ]; then
       if [ "$mode" = picks ]; then ruling_paths "$@"; else ruling_paths; fi
       pf=$(mktemp "${TMPDIR:-/tmp}/decision-digest.XXXXXX") || die "could not make a temp file"
+      trap '[ -z "$pf" ] || rm -f "$pf"' EXIT
       for log in "${logs[@]}"; do
         jq -nRc '[inputs | fromjson? | objects | select(.source == "ask" and .void != true)]' 2>/dev/null < "$log" >> "$pf" ||
           unread+=("$log")
@@ -408,7 +409,7 @@ case "${1:-}" in
            | ((.question // "") | flat) as $f | select(any($rq[]; . == $f) | not)] | sort_by(.utc)
          | map("- \(.utc | et | .[11:]) \(.id): \(.question | q300) -> \(.answer | one)")) end),
       ($pk[] | strings | "- NOT READ: \(.)")'
-    rc=$?; [ -z "$pf" ] || rm -f "$pf"; exit $rc ;;
+    rc=$?; exit $rc ;;
   list)
     # list --all: every snapshot in the order written, so also a question that its decision no longer asks.
     [ $# -eq 1 ] || [ "$*" = 'list --all' ] || usage

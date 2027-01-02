@@ -420,7 +420,8 @@ update_installed() {
   [ -f "$OUT/conveyor-update.json" ] && [ ! -L "$OUT/conveyor-update.json" ] \
     && prev_check=$(jq -ces 'select(length == 1) | .[0] | objects | {checkedAt: (.checkedAt // null), channel: (.channel // null), latest: (.latest // null), error: (.error // null)}' "$OUT/conveyor-update.json" 2>/dev/null) \
     || prev_check=null
-  errf=$(mktemp "$OUT/.upd-err.XXXXXX") || return 1
+  UPD_ERR=$(mktemp "$OUT/.upd-err.${CONVEYOR_UPD_TAG:+$CONVEYOR_UPD_TAG.}XXXXXX") || { UPD_ERR=''; return 1; }
+  errf=$UPD_ERR
   if [ ! -f "$conv" ]; then
     errs+=("missing conveyor.sh at $conv"); backoff_until=$(_upd_fail_stamp "$now"); skip_reason=check-failed
     cjson=$(jq -cn --arg at "$(iso "$now")" --arg e "${errs[0]}" '{checkedAt: $at, channel: null, latest: null, error: $e}')
@@ -489,7 +490,7 @@ update_installed() {
       fi
     fi
   fi
-  rm -f "$errf"
+  rm -f "$errf"; UPD_ERR=''
   if [ "${#errs[@]}" -gt 0 ]; then
     err_txt=${errs[0]}
     for _e in "${errs[@]:1}"; do err_txt+="; $_e"; done

@@ -6,6 +6,8 @@
 set -euo pipefail
 # iso's date -d is a GNU call: on macOS it runs Homebrew's, as Conveyor's do (portable.sh).
 . "$(dirname "$0")/../../../conveyor/lib/portable.sh"; p_tools
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$(dirname "$0")/../../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 SOURCE=$(git rev-parse --show-toplevel)
 HERE=$SOURCE/.claude/scripts
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}"/dashboard-service-update-test.XXXXXX)" && pwd -P)
@@ -65,6 +67,7 @@ cat > "$CU_INST/conveyor/conveyor.sh" <<EOF
 printf '%s\n' "\$*" >> "$CU/conv.log"
 case "\${1:-} \${2:-}" in
   "self-update status")
+    if [ -n "\${CU_STATUS_READY:-}" ]; then printf '%s\n' "\$\$" > "\$CU_STATUS_READY"; exec sleep 60; fi # sleep: holds self-update status open until TERM arrives
     [ "\${CU_STATUS_RC:-0}" -eq 0 ] || { echo "status boom" >&2; exit "\$CU_STATUS_RC"; }
     cat "$CU/status.json" ;;
   "self-update check")
@@ -108,7 +111,7 @@ cu_run() { # <epoch> [extra env...]
     "$@" bash "${CU_BOARD:-$CU_INST}/.claude/scripts/dashboard.sh" --update 2>"$CU/upd.err"
 }
 cu_assert_no_tmp() {
-  [ -z "$(find "$CU/out" -maxdepth 1 -name '.conveyor-update.json.*')" ] || fail "leftover temp file in $CU/out"
+  [ -z "$(find "$CU/out" -maxdepth 1 \( -name '.conveyor-update.json.*' -o -name '.upd-err.*' \))" ] || fail "leftover temp file in $CU/out"
 }
 
 # UTC helper epochs on 2026-12-20:
@@ -226,6 +229,7 @@ grep -qxF 'self-update apply --auto' "$CU/conv.log" && [ "$(jq -r '.autoApplied'
 
 # 8. Failed auto-apply records error and sets autoApplied false instead of hiding the failure.
 cu_run "$E_2330" CU_APPLY_RC=1 || fail "installed --update exited non-zero on apply error"
+cu_assert_no_tmp
 [ "$(jq -c '[.autoApplied, ((.error // "") | contains("apply boom"))]' "$CU/out/conveyor-update.json")" = '[false,true]' ] \
   || fail "failed auto-apply hid error: $(cat "$CU/out/conveyor-update.json")"
 
@@ -419,5 +423,73 @@ CU_APPLY_WORKER='{"state":"done","step":5,"warnings":[{"step":"machine-restart",
   && grep -qxF 'self-update apply --auto' "$CU/conv.log" \
   && [ "$(jq -c '[.autoApplied, .autoSkipReason, .current.machineState, .worker.warnings[0].step]' "$CU/out/conveyor-update.json")" = '[true,null,"checkout","machine-restart"]' ] \
   || fail "checkout state did not trigger auto-apply or lost machineState/warnings: log=$(cat "$CU/conv.log") json=$(cat "$CU/out/conveyor-update.json")"
+
+# 14. Bug it catches (F1): TERM during self-update left .upd-err.* in $OUT, and --loop did not sweep .upd-err.* after
+# a killed (137) --update.
+rm -f "$CU/out"/.upd-err.* "$CU/status.fifo"
+mkfifo "$CU/status.fifo"
+cu_fixtures auto idle 03:00-05:00 null null v1.1.0 "$CU_SHA_NEW"
+python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
+  env -u CONVEYOR_HOOK_FIRE_LOG HOME="$CU/home" XDG_CONFIG_HOME="$CU/xdg" XDG_DATA_HOME="$CU/home/.local/share" PATH="$CU/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$CU/proj" CONVEYOR_DASHBOARD_DIR="$CU/out" CU_NOW="$E_2330" CU_STATUS_READY="$CU/status.fifo" \
+  bash "$CU_INST/.claude/scripts/dashboard.sh" --update 2>"$CU/term.err" &
+UPD_PID=$!
+STATUS_PID=$(timeout "$(loadlimit 10)" head -n 1 "$CU/status.fifo") || fail "TERM test self-update status stub did not start"
+[[ $STATUS_PID =~ ^[0-9]+$ ]] || fail "TERM test self-update status stub printed invalid pid: $STATUS_PID"
+[ -n "$(find "$CU/out" -maxdepth 1 -name '.upd-err.*')" ] || fail "expected live .upd-err.* during self-update status"
+# GNU timeout runs the CLI in its own process group, so signal both dashboard.sh and the stub like systemd cgroup shutdown.
+kill -TERM -- -"$UPD_PID" "$STATUS_PID" 2>/dev/null || true
+upd_rc=0; wait "$UPD_PID" || upd_rc=$?
+[ "$upd_rc" -eq 143 ] || fail "TERM'd --update exited $upd_rc (expected 143): $(cat "$CU/term.err")"
+[ -z "$(find "$CU/out" -maxdepth 1 -name '.upd-err.*')" ] \
+  || fail "TERM'd --update leaked .upd-err.*: $(find "$CU/out" -maxdepth 1 -name '.upd-err.*')"
+
+KL=$T/loop-kill
+REAL_SLEEP=$(type -P sleep)
+REAL_UNAME=$(type -P uname)
+mkdir -p "$KL/main/.claude/dashboard" "$KL/main/.claude/scripts" "$KL/main/conveyor/lib" "$KL/out" "$KL/home" "$KL/data/conveyor/board-venv/bin" "$KL/bin"
+git init -q -b main "$KL/main"
+git -C "$KL/main" config user.name test && git -C "$KL/main" config user.email test@example.com
+echo x > "$KL/main/a.txt" && git -C "$KL/main" add a.txt && git -C "$KL/main" commit -qm init
+cu_scripts "$KL/main"
+cp "$HERE/../../conveyor/lib/ghremote.sh" "$HERE/../../conveyor/lib/heals.sh" "$HERE/../../conveyor/lib/hostlocal.sh" "$HERE/../../conveyor/lib/portable.sh" "$KL/main/conveyor/lib/"
+echo '{}' > "$KL/main/.claude/dashboard/index.html"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$KL/data/conveyor/board-venv/bin/python3"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$KL/bin/python3"
+# Report Linux for uname -s so dashboard.sh does not prepend /opt/homebrew ahead of $KL/bin stubs on macOS.
+cat > "$KL/bin/uname" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = -s ]; then echo Linux; exit 0; fi
+exec "$REAL_UNAME" "\$@"
+EOF
+cat > "$KL/bin/timeout" <<EOF
+#!/usr/bin/env bash
+case " \$* " in
+  *" --update "*)
+    [ -n "\${CONVEYOR_UPD_TAG:-}" ] || exit 98
+    : > "$KL/out/.upd-err.\${CONVEYOR_UPD_TAG}.killtest"
+    : > "$KL/out/.upd-err.liveother"
+    exit 137 ;;
+esac
+exit 0
+EOF
+mkfifo "$KL/pause.fifo"
+cat > "$KL/bin/sleep" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = 60 ]; then printf 'ok\n' > "$KL/pause.fifo"; fi
+exec "$REAL_SLEEP" "\$@"
+EOF
+chmod +x "$KL/data/conveyor/board-venv/bin/python3" "$KL/bin/python3" "$KL/bin/uname" "$KL/bin/timeout" "$KL/bin/sleep"
+python3 -c 'import os, sys; os.setpgrp(); os.execvp(sys.argv[1], sys.argv[1:])' \
+  env -u CONVEYOR_HOOK_FIRE_LOG HOME="$KL/home" XDG_DATA_HOME="$KL/data" PATH="$KL/bin:$PATH" \
+  CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$KL/main" CONVEYOR_DASHBOARD_DIR="$KL/out" \
+  bash "$KL/main/.claude/scripts/dashboard.sh" --loop </dev/null >/dev/null 2>"$KL/loop.err" & # loop: the timeout rc handling, log line, and tagged .upd-err.* sweep live inline in --loop's case branch with no helper to call directly
+LOOP_PID=$!
+[ "$(timeout "$(loadlimit 10)" head -n 1 "$KL/pause.fifo")" = ok ] || fail "--loop did not reach pause after killed --update (err: $(cat "$KL/loop.err"))"
+kill -TERM -- -"$LOOP_PID" 2>/dev/null || true
+wait "$LOOP_PID" 2>/dev/null || true
+[ -z "$(find "$KL/out" -maxdepth 1 -name '.upd-err.*.killtest')" ] || fail "--loop left killed update's .upd-err file after killed --update (rc=137)"
+[ -e "$KL/out/.upd-err.liveother" ] || fail "--loop removed concurrent update's .upd-err.liveother"
+grep -qF 'update killed' "$KL/loop.err" || fail "--loop did not log killed --update: $(cat "$KL/loop.err")"
 
 echo "dashboard-service-conveyor-update: ok"

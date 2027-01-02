@@ -148,7 +148,7 @@ ACTIVE=600       # a lane's session whose record moved in this many seconds is w
 HISTORY_TTL=60   # --history with no live feed (so no ledger key) gives the copy it built while it is this young
 PUBLISH_LOCK_WAIT=10 # s to wait for another publish holding $CACHE/.publish.lock
 PORT=${CONVEYOR_DASHBOARD_PORT:-8790}
-RUN='' PUB='' SRV='' ALV='' STM='' LCK_FD=''
+RUN='' PUB='' UPD_ERR='' SRV='' ALV='' STM='' LCK_FD=''
 publish_unlock() {
   [ -n "${LCK_FD:-}" ] || return 0
   { exec {LCK_FD}>&-; } 2>/dev/null || true
@@ -175,7 +175,7 @@ wait_srv() {
 cleanup() {
   local p
   trap '' TERM
-  rm -rf "${RUN:-}" "${PUB:-}"
+  rm -rf "${RUN:-}" "${PUB:-}" "${UPD_ERR:-}"
   publish_unlock
   for p in "$SRV" "$ALV" "$STM"; do [ -z "$p" ] || kill "$p" 2>/dev/null; done
   wait_srv "$SRV"
@@ -907,6 +907,7 @@ case "${1:-}" in
           # Every 15 s while this loop lives; a cycle's start and end also write it at once.
           { while kill -0 $$ 2>/dev/null; do alive; sleep 15; done; } & ALV=$!
           last=null
+          upd_seq=0
           while :; do
             # Restarted here if it stopped. Its stderr stays in the log: "no certificate" must be seen. Before each
             # start, a certificate that is missing, empty or does not load is made again (cert): the server would
@@ -933,7 +934,12 @@ case "${1:-}" in
             si=''; [ ! -e "$HERE/sync-install.sh" ] || si=$(timeout -k 10 "$CYCLE_LIMIT" "$BASH" "$HERE/sync-install.sh" 2>&1)
             [ -z "$si" ] || [ "$si" = "${si_last-}" ] || echo "$si" | sed "s/^/$(date +%FT%T) /" >&2
             si_last=$si
-            timeout -k 10 "$CYCLE_LIMIT" "$BASH" "$HERE/$NAME.sh" --update
+            upd_tag="loop-$$-$EPOCHSECONDS-$upd_seq"; upd_seq=$((upd_seq + 1))
+            CONVEYOR_UPD_TAG=$upd_tag timeout -k 10 "$CYCLE_LIMIT" "$BASH" "$HERE/$NAME.sh" --update; rc=$?
+            if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+              echo "$(date +%FT%T) dashboard: update killed after $CYCLE_LIMIT s" >&2
+              rm -f "$OUT/.upd-err.$upd_tag".*
+            fi
             pause; done ;;  # 60 s, 600 s while the live feed says idle (dashboard_service.sh)
   --publish) ensure_board; ensure_out
              mkdir -p "$CACHE" || exit 1
