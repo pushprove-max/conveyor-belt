@@ -273,7 +273,8 @@ echo 'ok running waiter moves to new install before delivering wake with new own
 
 # Bug caught (E1): a #4979 waiter already running calls rules-update without --defer; it must still emit B without
 # advancing owner-rules-digest so a Stop refusal cannot lose the update.
-rm -f owner-rules-digest
+rm -rf pending && mkdir pending
+rm -f owner-rules-digest owner-rules.sent-* owner-rules.confirmed-* refused-stops sent-stop
 printf '# Owner rules A\n' > "$versions/$old_r/conveyor/foreman/owner-rules.md"
 PYTHONPATH="$versions/$old_r/conveyor" python3 -S -c '
 import sys
@@ -466,3 +467,131 @@ trap 'rm -rf "$tmp"' EXIT
   && [ "$(<owner-rules-digest)" = "s1 $(PYTHONPATH="$lock_eng/conveyor" python3 -S -c 'import sys; from pylib.foreman import common, context; common.FHERE=sys.argv[1]; print(context.owner_rules_digest(context.owner_rules_text()))' "$lock_eng/conveyor/foreman")" ] \
   || { echo "failed --commit was not preserved and resolved (rc $rc): err=$(cat lock2.err) files=$(ls owner-rules.* 2>/dev/null)" >&2; exit 1; }
 echo 'ok waiter waits for claim.lock and resolves failed --commit without resending rules'
+
+# Bug caught (#4979 F4 / E3): deliver() ran pending_check/pending_run before waiting on claim.lock in rules-update,
+# so an idle wake that turned busy during the lock wait was still sent stale. Uses the real idle-fresh.sh.
+rm -rf pending && mkdir pending
+rm -f last-wake.txt sent-stop owner-rules-digest owner-rules.sent-* owner-rules.pending.* owner-rules.confirmed-* refused-stops waiter.pid watchers.pid watchers.down idle-busy stale-checked
+echo s1 > session
+stale_repo=${tmp##*/}
+stale_eng=$tmp/stale-engine
+mkdir -p "$stale_eng/conveyor/foreman"
+cp -a "$here/." "$stale_eng/conveyor/foreman/"
+ln -s "$here/../lib" "$stale_eng/conveyor/lib"
+cp -a "$here/../pylib" "$stale_eng/conveyor/pylib"
+ln -s "$here/../conveyor.sh" "$stale_eng/conveyor/conveyor.sh"
+mv "$stale_eng/conveyor/foreman/foreman.sh" "$stale_eng/conveyor/foreman/foreman.real.sh"
+cat > "$stale_eng/conveyor/foreman/foreman.sh" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = rules-update ] && [ "${2:-}" = s1 ] && [ -p "$CONVEYOR_FOREMAN_DIR/stale-in-rules" ]; then
+  echo in > "$CONVEYOR_FOREMAN_DIR/stale-in-rules"
+fi
+exec bash "${BASH_SOURCE[0]%/*}/foreman.real.sh" "$@"
+SH
+chmod +x "$stale_eng/conveyor/foreman/foreman.sh"
+export CONVEYOR_FOREMAN_ASK='case "${CONVEYOR_CMD:-}" in snapshot*) if [ -e "$CONVEYOR_FOREMAN_DIR/idle-busy" ]; then echo busy > "$CONVEYOR_FOREMAN_DIR/stale-checked"; printf "{\"belt\":[],\"queue\":{\"next\":[1]},\"controlNewer\":false,\"recordsNewer\":false}\n"; else echo idle > "$CONVEYOR_FOREMAN_DIR/stale-checked"; printf "{\"belt\":[],\"queue\":{\"next\":[]},\"controlNewer\":false,\"recordsNewer\":false}\n"; fi ;; *) exit 1 ;; esac'
+mkfifo stale-in-rules
+printf 'Conveyor: %s: idle\n%s: Conveyor is idle: nothing in flight and nothing to pick\n' "$stale_repo" "$stale_repo" > pending/1.wake
+export WATCH='kill "$CONVEYOR_FOREMAN_SESSION_PID"'
+sleep 60 & ssess=$! # sleep: stand-in session for stale wake after claim.lock wait
+trap 'kill "$ssess" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+exec 6>>claim.lock
+flock -x 6
+CONVEYOR_FOREMAN_SESSION_PID=$ssess CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$stale_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> stale.err &
+swaiter=$!
+read -r _ < stale-in-rules
+rm -f stale-in-rules
+touch idle-busy
+flock -u 6
+exec 6>&-
+set +e
+wait "$swaiter"
+src=$?
+set -e
+{ read -r hpid _ < waiter.pid && kill "$hpid"; } 2>/dev/null || :
+flock -w 5 waiter.lock true || :
+kill "$ssess" 2>/dev/null || :
+wait "$ssess" || :
+trap 'rm -rf "$tmp"' EXIT
+pending_left=(owner-rules.pending.*)
+[ "$src" = 0 ] && [ "$(cat stale-checked 2>/dev/null || true)" = busy ] && ! grep -q 'Conveyor is idle' stale.err \
+  && [ ! -e pending/1.wake ] && [ ! -e "${pending_left[0]}" ] \
+  || { echo "stale idle wake was sent after claim.lock wait (rc $src, checked=$(cat stale-checked 2>/dev/null || true), err=$(cat stale.err), pending=${pending_left[*]})" >&2; exit 1; }
+echo 'ok waiter rechecks wake freshness after waiting on claim.lock'
+
+# Bug caught (#4979 E2): deliver() returned early when pending/ held only a .later file held back by idle_fresh.py,
+# so the idle wake never reached pending_check to be restored and delivered on the next Stop.
+rm -rf pending && mkdir pending
+rm -f last-wake.txt sent-stop owner-rules-digest owner-rules.sent-* owner-rules.pending.* owner-rules.confirmed-* refused-stops waiter.pid watchers.pid watchers.down idle-busy stale-checked
+printf 'Conveyor: %s: idle\n%s: Conveyor is idle: nothing in flight and nothing to pick\n' "$stale_repo" "$stale_repo" > pending/1.later
+sleep 60 & lsess_lat=$! # sleep: stand-in session for .later wake delivery
+trap 'kill "$lsess_lat" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$lsess_lat CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$stale_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> later.err
+lrc_lat=$?
+set -e
+{ read -r hpid _ < waiter.pid && kill "$hpid"; } 2>/dev/null || :
+flock -w 5 waiter.lock true || :
+kill "$lsess_lat" 2>/dev/null || :
+wait "$lsess_lat" || :
+trap 'rm -rf "$tmp"' EXIT
+unset CONVEYOR_FOREMAN_ASK
+[ "$lrc_lat" = 2 ] && [ "$(cat stale-checked 2>/dev/null || true)" = idle ] && grep -q 'Conveyor is idle' later.err \
+  && [ ! -e pending/1.later ] && [ -e "pending/1.wake.sent-s1.$lsess_lat" ] \
+  || { echo "pending .later idle wake was skipped (rc $lrc_lat, checked=$(cat stale-checked 2>/dev/null || true), err=$(cat later.err), pending=$(ls pending 2>/dev/null))" >&2; exit 1; }
+echo 'ok waiter delivers idle wake held back in .later'
+
+# Bug caught (#4979 F2): when a legacy #4979 record names a wake that failed to reach stderr (never dropped),
+# the next Stop must not commit the digest; when the wake was accepted and dropped, it must commit.
+rm -rf pending && mkdir pending
+rm -f last-wake.txt sent-stop owner-rules-digest owner-rules.sent-* owner-rules.confirmed-* refused-stops waiter.pid watchers.pid watchers.down
+printf '# Owner rules A\n' > "$lock_eng/conveyor/foreman/owner-rules.md"
+PYTHONPATH="$lock_eng/conveyor" python3 -S -c '
+import sys
+from pylib.foreman import common, context
+common.FHERE, common.FD, common.MARK = sys.argv[1], sys.argv[2], sys.argv[2] + "/session"
+context.record_owner_rules("s1", context.owner_rules_text())
+' "$lock_eng/conveyor/foreman" "$tmp"
+digest_a=$(<owner-rules-digest)
+printf '# Owner rules B\n' > "$lock_eng/conveyor/foreman/owner-rules.md"
+digest_b="s1 $(PYTHONPATH="$lock_eng/conveyor" python3 -S -c 'import sys; from pylib.foreman import common, context; common.FHERE=sys.argv[1]; print(context.owner_rules_digest(context.owner_rules_text()))' "$lock_eng/conveyor/foreman")"
+export WATCH='kill "$CONVEYOR_FOREMAN_SESSION_PID"'
+sleep 60 & lsess2=$! # sleep: stand-in session for legacy Stop commit check
+trap 'kill "$lsess2" 2>/dev/null || :; rm -rf "$tmp"' EXIT
+# Failed stderr (1.wake still in pending, not .sent-*): Stop must not commit B, must resend B with wake 1.
+printf 'legacy wake 1\n' > pending/1.wake
+CONVEYOR_FOREMAN_DIR="$tmp" CONVEYOR_FOREMAN_SESSION_PID=$lsess2 bash "$lock_eng/conveyor/foreman/foreman.real.sh" rules-update s1 > /dev/null
+[ "$(<owner-rules-digest)" = "$digest_a" ] && [ -f "owner-rules.sent-s1.$lsess2" ] \
+  || { echo "legacy rules-update did not write sent record while keeping digest A" >&2; exit 1; }
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$lsess2 CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$lock_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> leg1.err
+lrc1=$?
+set -e
+{ read -r hpid _ < waiter.pid && kill "$hpid"; } 2>/dev/null || :
+flock -w 5 waiter.lock true || :
+[ "$lrc1" = 2 ] && grep -q '^# Owner rules B$' leg1.err \
+  || { echo "failed legacy wake skipped resending B (rc $lrc1): $(cat leg1.err)" >&2; exit 1; }
+# Reset to A, simulate accepted legacy wake (2.wake moved to .sent-*): Stop must commit B without resending.
+rm -rf pending && mkdir pending
+rm -f owner-rules.sent-* owner-rules.confirmed-*
+printf '%s\n' "$digest_a" > owner-rules-digest
+printf 'legacy wake 2\n' > pending/2.wake
+CONVEYOR_FOREMAN_DIR="$tmp" CONVEYOR_FOREMAN_SESSION_PID=$lsess2 bash "$lock_eng/conveyor/foreman/foreman.real.sh" rules-update s1 > /dev/null
+mv -f pending/2.wake "pending/2.wake.sent-s1.$lsess2"
+printf 'k-leg\n' > sent-stop
+set +e
+CONVEYOR_FOREMAN_SESSION_PID=$lsess2 CONVEYOR_MAIN=$tmp CONVEYOR_FOREMAN_DIR=$tmp \
+  bash "$lock_eng/conveyor/foreman/waiter.sh" <<<'{"session_id":"s1","stop_hook_active":false}' > /dev/null 2> leg2.err
+lrc2=$?
+set -e
+{ read -r hpid _ < waiter.pid && kill "$hpid"; } 2>/dev/null || :
+flock -w 5 waiter.lock true || :
+kill "$lsess2" 2>/dev/null || :
+wait "$lsess2" || :
+trap 'rm -rf "$tmp"' EXIT
+[ "$lrc2" = 0 ] && [ "$(<owner-rules-digest)" = "$digest_b" ] && ! grep -q 'Owner rules' leg2.err \
+  || { echo "accepted legacy wake was not committed on next Stop (rc $lrc2, digest=$(<owner-rules-digest)): $(cat leg2.err)" >&2; exit 1; }
+echo 'ok Stop handles legacy rules-update sent records accurately'

@@ -262,9 +262,15 @@ fi
 # Each start hook (on any engine) takes away the files of checked, and of foreman-oldclaim (the folder an older shim
 # kept), that find -mtime +7 matches: not written for 8 full days on Linux, or for over 7 days on macOS. Bug: every
 # session left a file that nothing took away.
-checked=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-checked tocheck='' cleared=''
+checked=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-checked tocheck='' cleared='' rules_sync=''
 if [ -n "${CONVEYOR_HOOK:-}" ] && [ $# -ge 2 ] && [ "$1" = conveyor/foreman/foreman.sh ] && [ "$2" = start ]; then
   for f in "$checked" "${checked%/*}/foreman-oldclaim"; do [ ! -d "$f" ] || find "$f" -type f -mtime +7 -delete 2>/dev/null || :; done
+fi
+if [ -n "${CONVEYOR_HOOK:-}" ] && [ $# -eq 2 ] && [ "$1" = conveyor/foreman/foreman.sh ] && [ "$2" = words ] \
+  && [ -f "$dir/conveyor/foreman/owner-rules.md" ] && [ -f "$here/conveyor/foreman/foreman.sh" ] \
+  && ! [ "$dir" -ef "$here" ] \
+  && ! grep -q 'include_sent=defer_path is None' "$dir/conveyor/pylib/foreman/context.py" 2>/dev/null; then
+  rules_sync=1
 fi
 if [ ! -f "$dir/conveyor/foreman/marks.sh" ]; then
   claimer=''
@@ -299,6 +305,32 @@ if [ -n "$tocheck" ]; then
   { mkdir -p "$checked" && : > "$pend"; } 2>/dev/null || pend=''
   "$dir/$1" "${@:2}"; rc=$?
   [ -z "$pend" ] || { [ "$rc" = 0 ] && mv "$pend" "$checked/$tocheck"; } 2>/dev/null || rm -f "$pend" 2>/dev/null || :
+  exit "$rc"
+fi
+if [ -n "$rules_sync" ]; then
+  input=$(cat)
+  out=$(printf '%s' "$input" | "$dir/$1" "${@:2}"); rc=$?
+  if [ -n "$cleared" ]; then
+    rm -f "$checked/$cleared".* 2>/dev/null; rm -f "$checked/$cleared" 2>/dev/null || :
+  fi
+  if [ "$rc" = 0 ] && ! { [ -n "$out" ] && jq -e '.hookSpecificOutput.additionalContext | strings | length > 0' <<<"$out" >/dev/null 2>&1; }; then
+    rsid=$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null)
+    if [[ $rsid =~ ^[A-Za-z0-9_-]{1,128}$ ]] && [ -n "$top" ] && [ -n "$main" ] \
+      && top_r=$(cd "$top" 2>/dev/null && pwd -P) && main_r=$(cd "$main" 2>/dev/null && pwd -P) \
+      && [ "$top_r" = "$main_r" ] && [ -f "$main/.conveyor/project.json" ]; then
+      # Older pinned engines (before #4979 or its revert fix) cannot deliver reverted owner rules on words.
+      upd=$(bash "$here/conveyor/foreman/foreman.sh" rules-update "$rsid" \
+        --rules-file "$dir/conveyor/foreman/owner-rules.md" --if-tracked --wait) || :
+      if [ -n "$upd" ]; then
+        if [ -z "$out" ]; then
+          out=$(jq -cn --arg c "$upd" '{hookSpecificOutput:{hookEventName:"UserPromptSubmit",additionalContext:$c}}')
+        elif merged=$(jq -c --arg c "$upd" 'if type == "object" and (.hookSpecificOutput | type) == "object" then .hookSpecificOutput.additionalContext = $c else . end' <<<"$out" 2>/dev/null); then
+          out=$merged
+        fi
+      fi
+    fi
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out"
   exit "$rc"
 fi
 if [ -n "$cleared" ]; then

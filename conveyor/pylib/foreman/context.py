@@ -204,9 +204,9 @@ def owner_rules_digest_path():
     return os.path.join(common.FD, "owner-rules-digest")
 
 
-def owner_rules_read(terminal=False):
-    """Read and adapt owner-rules.md beside foreman.sh; returns (text, error)."""
-    o = common.FHERE + "/owner-rules.md"
+def owner_rules_read(terminal=False, path=None):
+    """Read and adapt owner-rules.md beside foreman.sh (or at path); returns (text, error)."""
+    o = path or common.FHERE + "/owner-rules.md"
     try:
         with open(o, "rb") as f:
             raw = f.read()
@@ -340,32 +340,71 @@ def _read_refused_stops():
 
 
 def _valid_rules_meta(data, sid=None):
-    return (isinstance(data, dict)
+    if not (isinstance(data, dict)
             and all(isinstance(data.get(k), str) for k in ("sid", "want", "base"))
             and bool(data["sid"]) and bool(data["want"])
             and isinstance(data.get("stop", ""), str)
-            and (sid is None or data["sid"] == sid))
+            and (sid is None or data["sid"] == sid)):
+        return False
+    if "legacy" in data:
+        if not isinstance(data["legacy"], bool):
+            return False
+        if data["legacy"]:
+            wakes = data.get("wakes")
+            if not (isinstance(wakes, list)
+                    and all(isinstance(w, str) and "/" not in w and "\\" not in w and "\0" not in w
+                            and w.endswith(".wake") for w in wakes)):
+                return False
+    return True
 
 
-def _resolve_owner_rules_sent(sid, saved, want_digest, *, include_sent=True):
-    """Commit a confirmed Claude Stop wake's owner-rules digest (and, outside deferred Stop delivery, an unrefused
-    owner-rules.sent-* record) before another wake or prompt can resend it."""
+def _unlink_quiet(path, label):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        print(f"foreman: could not remove {label} ({path}): {exc}", file=sys.stderr)
+
+
+def _legacy_session_pid(sid):
+    env_pid = os.environ.get("CONVEYOR_FOREMAN_SESSION_PID", "")
+    if re.fullmatch(r"[1-9][0-9]*", env_pid):
+        return env_pid
+    fields = common._read(os.path.join(common.FD, "waiter.pid")).partition("\n")[0].split()
+    if len(fields) >= 4 and fields[3] == sid and re.fullmatch(r"[1-9][0-9]*", fields[2]):
+        return fields[2]
+    return "0"
+
+
+def _pending_wakes():
+    try:
+        return sorted(n for n in os.listdir(os.path.join(common.FD, "pending")) if n.endswith(".wake"))
+    except OSError:
+        return []
+
+
+def _resolve_owner_rules_sent(sid, saved, *, include_sent=True):
+    """Apply accepted owner-rules delivery records (confirmed, and outside deferred Stop delivery, sent) onto
+    owner-rules-digest so reverts and interrupted wakes reflect the rules the session actually received."""
     try:
         names = os.listdir(common.FD)
     except FileNotFoundError:
-        return False, ""
+        return saved, ""
     except OSError as exc:
-        return False, f"could not list owner rules state ({common.FD}): {exc.strerror or exc}"
+        return saved, f"could not list owner rules state ({common.FD}): {exc.strerror or exc}"
     prefixes = (f"owner-rules.confirmed-{sid}.", f"owner-rules.sent-{sid}.") if include_sent else (f"owner-rules.confirmed-{sid}.",)
     entries = sorted(n for n in names if n.startswith(prefixes) and OWNER_RULES_SENT_RE.fullmatch(n))
     if not entries:
-        return False, ""
+        return saved, ""
     refused = set()
     if any(n.startswith("owner-rules.sent-") for n in entries):
         refused, err = _read_refused_stops()
         if err:
-            return False, err
+            return saved, err
     fd_real = os.path.realpath(common.FD)
+    pdir = os.path.join(fd_real, "pending")
+    sent_stop = None
     for name in entries:
         path = os.path.join(fd_real, name)
         if os.path.dirname(path) != fd_real or os.path.islink(path):
@@ -379,60 +418,59 @@ def _resolve_owner_rules_sent(sid, saved, want_digest, *, include_sent=True):
             continue
         if not _valid_rules_meta(data, sid=sid) or data["base"] != saved:
             continue
-        stop = data.get("stop", "")
-        if name.startswith("owner-rules.sent-") and stop and stop in refused:
-            try:
-                os.unlink(path)
-            except FileNotFoundError:
-                pass
-            except OSError as exc:
-                print(f"foreman: could not remove refused owner rules digest ({path}): {exc}", file=sys.stderr)
-            continue
-        if data["want"] == want_digest:
-            if not _write_owner_rules_digest(sid, want_digest):
-                return False, f"could not save owner rules digest ({owner_rules_digest_path()})"
-            try:
-                os.unlink(path)
-            except FileNotFoundError:
-                pass
-            except OSError as exc:
-                print(f"foreman: could not remove committed owner rules digest ({path}): {exc}", file=sys.stderr)
-            return True, ""
-        try:
-            os.unlink(path)
-        except FileNotFoundError:
-            pass
-        except OSError as exc:
-            print(f"foreman: could not remove superseded owner rules digest ({path}): {exc}", file=sys.stderr)
-    return False, ""
+        if name.startswith("owner-rules.sent-"):
+            if data.get("legacy") is True:
+                suffix = name.split(".sent-", 1)[1]
+                if not any(os.path.exists(os.path.join(pdir, f"{w}.sent-{suffix}")) for w in data["wakes"]):
+                    _unlink_quiet(path, "undelivered legacy owner rules digest")
+                    continue
+                if sent_stop is None:
+                    sent_stop = common._read(os.path.join(common.FD, "sent-stop")).strip()
+                stop = sent_stop
+            else:
+                stop = data.get("stop", "")
+            if stop and stop in refused:
+                _unlink_quiet(path, "refused owner rules digest")
+                continue
+        if not _write_owner_rules_digest(sid, data["want"]):
+            return saved, f"could not save owner rules digest ({owner_rules_digest_path()})"
+        _unlink_quiet(path, "committed owner rules digest")
+        saved = f"{sid} {data['want']}"
+    return saved, ""
 
 
-def _owner_rules_update_locked(sid, defer_path=None, stop_key="", write_digest=True):
+def _owner_rules_update_locked(sid, defer_path=None, stop_key="", write_digest=True,
+                               rules_path=None, only_if_tracked=False):
     if not common.foreman(sid):
         return ""
-    text, err = owner_rules_read()
-    if err:
-        print(f"foreman: {err}", file=sys.stderr)
-        return f"# WARNING: {err}"
-    want_digest = owner_rules_digest(text)
-    want = f"{sid} {want_digest}"
+    if not only_if_tracked:
+        text, err = owner_rules_read(path=rules_path)
+        if err:
+            print(f"foreman: {err}", file=sys.stderr)
+            return f"# WARNING: {err}"
+        want_digest = owner_rules_digest(text)
+        want = f"{sid} {want_digest}"
     saved, err = _read_owner_rules_digest()
     if err:
         print(f"foreman: {err}", file=sys.stderr)
         return f"# WARNING: {err}"
-    if saved == want:
-        return ""
-    # A confirmed Claude Stop wake (whose --commit failed earlier) is already known delivered even on deferred Stop
-    # delivery; an unrefused owner-rules.sent-* record is resolved here for words/native so an interrupted turn
-    # followed by a prompt does not emit the same rules twice.
-    include_sent = defer_path is None and write_digest
-    if include_sent or defer_path is not None:
-        already, err = _resolve_owner_rules_sent(sid, saved, want_digest, include_sent=include_sent)
+    # Resolve confirmed records (and unrefused sent records outside deferred Stop delivery) before comparing to
+    # want, so reverting to an earlier pin after an interrupted wake still delivers the reverted rules.
+    saved, err = _resolve_owner_rules_sent(sid, saved, include_sent=defer_path is None)
+    if err:
+        print(f"foreman: {err}", file=sys.stderr)
+        return f"# WARNING: {err}"
+    if only_if_tracked:
+        if not saved.startswith(sid + " "):
+            return ""
+        text, err = owner_rules_read(path=rules_path)
         if err:
             print(f"foreman: {err}", file=sys.stderr)
             return f"# WARNING: {err}"
-        if already:
-            return ""
+        want_digest = owner_rules_digest(text)
+        want = f"{sid} {want_digest}"
+    if saved == want:
+        return ""
     # Unknown prior digest (absent, another sid, or pending) cannot prove the session holds the current rules, so
     # deliver them once instead of silently seeding and keeping outdated rules after an upgrade.
     if defer_path:
@@ -443,6 +481,14 @@ def _owner_rules_update_locked(sid, defer_path=None, stop_key="", write_digest=T
             return f"# WARNING: {err}"
     elif write_digest:
         _write_owner_rules_digest(sid, want_digest)
+    else:
+        sent_path = os.path.join(common.FD, f"owner-rules.sent-{sid}.{_legacy_session_pid(sid)}")
+        meta = json.dumps({"sid": sid, "want": want_digest, "base": saved, "stop": "",
+                           "legacy": True, "wakes": _pending_wakes()}) + "\n"
+        if not writeatomic(sent_path, meta, mode=0o600):
+            err = f"could not save pending owner rules digest ({sent_path})"
+            print(f"foreman: {err}", file=sys.stderr)
+            return f"# WARNING: {err}"
     return OWNER_RULES_REPLACED + text
 
 
@@ -481,10 +527,21 @@ def _lock_owner_rules(wait, fn, *args):
     return _try_locked(fn, *args)
 
 
-def rules_update_cmd(sid, defer_name=None, stop_key="", wait=False):
-    """foreman.sh rules-update <sid> [--defer <name>] [--stop <key>] [--wait]: emit updated owner rules once for
-    waiter.sh wakes. Without --defer (older #4979 waiters), omit the digest write so a Stop refusal cannot lose the
-    update. Without --wait, acquire claim.lock non-blockingly; return non-zero with a warning if the lock is busy."""
+def _rules_file_path(rules_file):
+    if not rules_file or not os.path.isabs(rules_file) or os.path.basename(rules_file) != "owner-rules.md":
+        return None, f"invalid owner rules file path ({rules_file})"
+    if os.path.islink(rules_file):
+        return None, f"owner rules file path cannot be a symlink ({rules_file})"
+    return rules_file, ""
+
+
+def rules_update_cmd(sid, defer_name=None, stop_key="", wait=False, rules_file=None, if_tracked=False):
+    """foreman.sh rules-update <sid> [--defer <name>] [--stop <key>] [--rules-file <path>] [--if-tracked] [--wait]:
+    emit updated owner rules once for waiter.sh wakes or shim.sh fallback on older pinned engines. Without --defer or
+    --if-tracked (older #4979 waiters), leave owner-rules-digest unchanged so a Stop refusal cannot lose the update,
+    and save owner-rules.sent-<sid>.<spid> with the pending wakes so an accepted wake interrupted before the next
+    Stop does not repeat them. Without --wait, acquire claim.lock non-blockingly; return non-zero with a warning if
+    the lock is busy."""
     if not sid:
         return 0
     defer_path = None
@@ -493,8 +550,15 @@ def rules_update_cmd(sid, defer_name=None, stop_key="", wait=False):
         if err:
             print(f"foreman: {err}", file=sys.stderr)
             return 2
-    write_digest = defer_path is not None
-    out = _lock_owner_rules(wait, _owner_rules_update_locked, sid, defer_path, stop_key, write_digest)
+    rules_path = None
+    if rules_file is not None:
+        rules_path, err = _rules_file_path(rules_file)
+        if err:
+            print(f"foreman: {err}", file=sys.stderr)
+            return 2
+    write_digest = defer_path is not None or if_tracked
+    out = _lock_owner_rules(wait, _owner_rules_update_locked, sid, defer_path, stop_key, write_digest,
+                            rules_path, if_tracked)
     if out is None:
         err = f"could not lock claim.lock to check owner rules ({common.FD}/claim.lock)"
         print(f"foreman: {err}", file=sys.stderr)
@@ -539,7 +603,7 @@ def rules_update_args(args):
     sid = args[0]
     if not step.valid_id(sid):
         return None
-    defer_name, stop_key, wait, i = None, None, False, 1
+    defer_name, stop_key, wait, rules_file, if_tracked, i = None, None, False, None, False, 1
     while i < len(args):
         flag = args[i]
         if flag == "--wait" and not wait:
@@ -551,11 +615,19 @@ def rules_update_args(args):
         elif flag == "--stop" and stop_key is None and i + 1 < len(args):
             stop_key = args[i + 1]
             i += 2
+        elif flag == "--rules-file" and rules_file is None and i + 1 < len(args) and args[i + 1]:
+            rules_file = args[i + 1]
+            i += 2
+        elif flag == "--if-tracked" and not if_tracked:
+            if_tracked = True
+            i += 1
         else:
             return None
     if stop_key is not None and defer_name is None:
         return None
-    return ("update", (sid, defer_name, stop_key or "", wait))
+    if (rules_file is not None or if_tracked) and defer_name is not None:
+        return None
+    return ("update", (sid, defer_name, stop_key or "", wait, rules_file, if_tracked))
 
 
 def rules_update_main(args):

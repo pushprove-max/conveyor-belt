@@ -150,7 +150,7 @@ from . import (
 )
 
 USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--model <name>] [--effort <name>] [--new] [<claude argument>...] | login --cli <name> | claim <session id> | ask <repo> <command> "
-         "[<argument>...] | note <card> [--ask | --answer] <text> [--options <file>] | off [session id] | start | rules | rules-update <session id> [--defer <name>] [--stop <key>] [--wait] | --commit <name> [--wait] | state | words | live | "
+         "[<argument>...] | note <card> [--ask | --answer] <text> [--options <file>] | off [session id] | start | rules | rules-update <session id> [--defer <name>] [--stop <key>] [--rules-file <path>] [--if-tracked] [--wait] | --commit <name> [--wait] | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
 
@@ -914,7 +914,7 @@ def _usage(argv):
         _err("usage: foreman.sh plan-drop <plan file>")
         return 2
     if cmd == "rules-update" and context.rules_update_args(argv[1:]) is None:
-        _err("usage: foreman.sh rules-update <session id> [--defer <name>] [--stop <key>] [--wait] | --commit <name> [--wait]")
+        _err("usage: foreman.sh rules-update <session id> [--defer <name>] [--stop <key>] [--rules-file <path>] [--if-tracked] [--wait] | --commit <name> [--wait]")
         return 2
     if cmd not in ("claim", "ask", "setup", "launch", "start", "rules", "rules-update", "state", "words", "live",
                    "filing", "filed", "off", "procedures", "plan-drop"):

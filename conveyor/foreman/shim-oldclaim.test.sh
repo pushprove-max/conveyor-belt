@@ -165,7 +165,67 @@ t_logoutsweep() {
   ) || exit 1
 }
 
-cases=(oldclaim hookclaim claimrace newhook logoutsweep)
+# Bug caught (#4979 F3 / E1): starting on an older installed engine without owner_rules_update(), upgrading to a
+# newer engine that delivers rules B in an interrupted wake (digest still absent), and pinning the older engine again
+# left the Foreman on rules B because the older pin's words hook could not restore rules A.
+t_revertoldpin() {
+  CASE=revertoldpin T=$B/revertoldpin
+  local NEW=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  local M=$T/main FD=$T/fd o=$T/data/conveyor/versions/$OLD n=$T/data/conveyor/versions/$NEW out digest_a digest_b
+  ( export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M CONVEYOR_FOREMAN_DIR=$FD
+    mkdir -p "$HOME" "$T/shm" "$FD/pending" "$M/.conveyor" "$o/conveyor/foreman" "$n/conveyor/foreman" && git init -q "$M" \
+      && printf 's1\n' > "$FD/session" \
+      && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
+      && printf '# Owner rules A\nRule one.\n' > "$o/conveyor/foreman/owner-rules.md" \
+      && printf '#!/usr/bin/env bash\ncat >/dev/null\nmode=$(cat %q 2>/dev/null || true)\ncase "$mode" in\n  title) echo '"'"'{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","sessionTitle":"proj - foreman"}}'"'"' ;;\n  claim) echo '"'"'{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","sessionTitle":"proj - foreman","additionalContext":"claimed"}}'"'"' ;;\nesac\n' "$T/mode" > "$o/conveyor/foreman/foreman.sh" \
+      && chmod +x "$o/conveyor/foreman/foreman.sh" \
+      && cp -a "$ROOT/conveyor/foreman/." "$n/conveyor/foreman/" \
+      && ln -s "$ROOT/conveyor/lib" "$n/conveyor/lib" \
+      && cp -a "$ROOT/conveyor/pylib" "$n/conveyor/pylib" \
+      && ln -s "$ROOT/conveyor/conveyor.sh" "$n/conveyor/conveyor.sh" \
+      && printf '# Owner rules B\nRule two.\n' > "$n/conveyor/foreman/owner-rules.md" \
+      || fail "the fixture was not made"
+    digest_a=$(PYTHONPATH="$n/conveyor" python3 -S -c 'import sys; from pylib.foreman import context; print(context.owner_rules_digest(context.owner_rules_read(path=sys.argv[1])[0]))' "$o/conveyor/foreman/owner-rules.md")
+    digest_b=$(PYTHONPATH="$n/conveyor" python3 -S -c 'import sys; from pylib.foreman import context; print(context.owner_rules_digest(context.owner_rules_read(path=sys.argv[1])[0]))' "$n/conveyor/foreman/owner-rules.md")
+    # Pure older-engine session (no digest, no delivery record): shim emits nothing and writes no digest.
+    out=$(echo '{"session_id":"s1","prompt":"hi"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh words) \
+      || fail "pure older words failed"
+    [ -z "$out" ] && [ ! -e "$FD/owner-rules-digest" ] \
+      || fail "pure older session unexpectedly emitted or saved digest: out=$out"
+    # Pin newer engine, deliver B in an interrupted wake (digest stays absent), then pin older engine again.
+    jq -n --arg c "$NEW" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json"
+    bash "$n/conveyor/foreman/foreman.sh" rules-update s1 --defer owner-rules.pending.r1 --stop k1 --wait > /dev/null \
+      || fail "new rules-update failed"
+    mv "$FD/owner-rules.pending.r1" "$FD/owner-rules.sent-s1.123"
+    jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json"
+    out=$(echo '{"session_id":"s1","prompt":"hi"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh words) \
+      || fail "reverted older words failed"
+    jq -e '.hookSpecificOutput.additionalContext | contains("# Owner rules A")' <<<"$out" >/dev/null 2>&1 \
+      || fail "older pin words did not restore rules A: $out"
+    [ ! -e "$FD/owner-rules.sent-s1.123" ] && [ "$(<"$FD/owner-rules-digest")" = "s1 $digest_a" ] \
+      || fail "older pin words did not resolve sent record and save digest A"
+    # Second prompt on the older pin must not repeat rules A.
+    out=$(echo '{"session_id":"s1","prompt":"again"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh words) \
+      || fail "second older words failed"
+    [ -z "$out" ] || fail "second older prompt repeated rules A: $out"
+    # Committed digest B + older pin returning sessionTitle only: merges additionalContext cleanly.
+    printf 's1 %s\n' "$digest_b" > "$FD/owner-rules-digest"
+    echo title > "$T/mode"
+    out=$(echo '{"session_id":"s1","prompt":"hi"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh words) \
+      || fail "title merge older words failed"
+    jq -e '.hookSpecificOutput.sessionTitle == "proj - foreman" and (.hookSpecificOutput.additionalContext | contains("# Owner rules A"))' <<<"$out" >/dev/null 2>&1 \
+      || fail "older pin words did not merge additionalContext with sessionTitle: $out"
+    # Older pin returning claim additionalContext: leaves it untouched and does not double-send.
+    printf 's1 %s\n' "$digest_b" > "$FD/owner-rules-digest"
+    echo claim > "$T/mode"
+    out=$(echo '{"session_id":"s1","prompt":"be foreman"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh words) \
+      || fail "claim older words failed"
+    jq -e '.hookSpecificOutput.additionalContext == "claimed"' <<<"$out" >/dev/null 2>&1 \
+      || fail "older pin claim additionalContext was overwritten: $out"
+  ) || exit 1
+}
+
+cases=(oldclaim hookclaim claimrace newhook logoutsweep revertoldpin)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

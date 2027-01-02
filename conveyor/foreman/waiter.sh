@@ -386,11 +386,12 @@ ACK=$(mktemp "$FD/ack.XXXXXX") || { why='no temporary file could be made'; exit 
 # last, and one whose snapshot it cannot show current. It prints the wakes it listed before its reads: a wake with an
 # idle line that it did not list (put since, or no list as it did not run) waits for the next deliver, which checks it.
 deliver() {
+  local has_wake='' f
+  for f in "$PENDING"/*.wake "$PENDING"/*.later; do [ -f "$f" ] && { has_wake=1; break; }; done
+  [ -n "$has_wake" ] || return 1
   : > "$ACK"
   live
-  pending_check
-  local text; text=$(exec 7>&-; pending_run "$ACK" "$CHECKED") || return 1
-  local fhere=$FHERE new_c rules_upd='' rules_rc=0 out=$text
+  local fhere=$FHERE new_c rules_upd='' rules_rc=0 out
   # k: the stop sent-stop names, the turn the wake opens follows it: this stop's KEY, or for another hook (the
   # session's start) the transcript's last reply now, empty before the session's first one.
   local k=$KEY; [ -n "$k" ] || k=$(exec 7>&-; stop_key "$TPATH")
@@ -420,6 +421,10 @@ deliver() {
       rm -f "$ROUT" "$RERR"; ROUT='' RERR=''
     fi
   fi
+  # Check wake freshness after waiting on claim.lock so a control release or card retry during the wait is seen.
+  pending_check
+  local text; text=$(exec 7>&-; pending_run "$ACK" "$CHECKED") || { [ -z "$RMETA" ] || { rm -f "$RMETA"; RMETA=''; }; return 1; }
+  out=$text
   [ -z "$rules_upd" ] || out+=$'\n\n'"$rules_upd"
   trap '' TERM HUP INT PIPE
   printf '%s\n' "$out" >&2 || { [ -z "$RMETA" ] || { rm -f "$RMETA"; RMETA=''; }; why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending, and the waiter its restarter starts relays it at the next stop"; stop_all; reviver; exit 0; }
@@ -486,15 +491,23 @@ if [ -z "$MODE" ] && [ -n "$AFTER" ]; then
     fi
     return 1
   }
+  declare -A dropped_wakes=()
   for f in "$PENDING"/*.wake.sent-*; do
     [ -f "$f" ] || continue
-    if sent_drop "${f##*.sent-}"; then rm -f "$f"; else mv -f "$f" "${f%.sent-*}"; fi
+    if sent_drop "${f##*.sent-}"; then dropped_wakes["${f##*/}"]=1; rm -f "$f"; else mv -f "$f" "${f%.sent-*}"; fi
   done
   for f in "$FD"/owner-rules.sent-* "$FD"/owner-rules.confirmed-*; do
     [ -f "$f" ] || continue
     case ${f##*/} in
       owner-rules.sent-*)
-        if ! sent_drop "${f##*.sent-}"; then rm -f "$f"; continue; fi ;;
+        if ! sent_drop "${f##*.sent-}"; then rm -f "$f"; continue; fi
+        if [ "$(jq -r '.legacy // false' "$f" 2>/dev/null)" = true ]; then
+          lw='' lhit=''
+          while IFS= read -r lw; do
+            [ -z "${dropped_wakes["$lw.sent-${f##*.sent-}"]:-}" ] || { lhit=1; break; }
+          done < <(jq -r '.wakes[]? | strings' "$f" 2>/dev/null)
+          [ -n "$lhit" ] || { rm -f "$f"; continue; }
+        fi ;;
     esac
     if [ -f "$FHERE/foreman.sh" ]; then
       RERR=$(mktemp "$FD/rules.err.XXXXXX") || RERR=''

@@ -532,6 +532,13 @@ finally:
         for bad in (outside, "../README.md", "README.md", "owner-rules.sent-s-foreman.999"):
             with self.subTest(commit=bad), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(context.rules_commit_cmd(bad), 2)
+        sym_rules = os.path.join(self.t, "owner-rules.md")
+        os.symlink(outside, sym_rules)
+        for bad in (outside, "owner-rules.md", sym_rules):
+            with self.subTest(rules_file=bad), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(context.rules_update_cmd("s-foreman", rules_file=bad, if_tracked=True), 2)
+        self.assertIsNone(context.rules_update_args(["s-foreman", "--defer", "owner-rules.pending.x", "--if-tracked"]))
+        self.assertIsNone(context.rules_update_args(["s-foreman", "--defer", "owner-rules.pending.x", "--rules-file", sym_rules]))
         with open(outside, encoding="utf-8") as f:
             self.assertEqual(f.read(), "keep me\n")
 
@@ -596,6 +603,121 @@ finally:
         self.assertIn("# WARNING: owner rules file is empty", ctx)
         self.assertIn("owner rules file is empty", err.getvalue())
         self.assertFalse(os.path.exists(context.owner_rules_digest_path()))
+
+    def test_legacy_rules_update_tracks_sent_wakes_without_advancing_digest(self):
+        # Bug caught (#4979 F2 / E3): a running #4979 waiter calling rules-update without --defer emitted B without
+        # saving a digest or delivery record, so an accepted wake interrupted before the next Stop resent B at words().
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(context.rules(), 0)
+        digest_a = common._read(context.owner_rules_digest_path())
+        pdir = os.path.join(common.FD, "pending")
+        os.makedirs(pdir, exist_ok=True)
+        with mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_SESSION_PID": "222"}):
+            # Accepted legacy wake interrupted before next Stop: words() commits B without resending B.
+            self.write_rules("# Owner rules B\nRule two.\n")
+            digest_b = context.owner_rules_digest(context.owner_rules_text())
+            with open(os.path.join(pdir, "1.wake"), "w", encoding="utf-8") as f:
+                f.write("wake 1\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(context.rules_update_cmd("s-foreman"), 0)
+            self.assertIn("# Owner rules B", out.getvalue())
+            self.assertEqual(common._read(context.owner_rules_digest_path()), digest_a)
+            os.replace(os.path.join(pdir, "1.wake"), os.path.join(pdir, "1.wake.sent-s-foreman.222"))
+            with open(os.path.join(common.FD, "sent-stop"), "w", encoding="utf-8") as f:
+                f.write("k1\n")
+            self.assertEqual(self.run_words(), "")
+            self.assertEqual(common._read(context.owner_rules_digest_path()), f"s-foreman {digest_b}")
+            self.assertFalse(os.path.exists(os.path.join(common.FD, "owner-rules.sent-s-foreman.222")))
+
+            # Refused legacy wake: words() must resend C.
+            self.write_rules("# Owner rules C\nRule three.\n")
+            with open(os.path.join(pdir, "2.wake"), "w", encoding="utf-8") as f:
+                f.write("wake 2\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(context.rules_update_cmd("s-foreman"), 0)
+            os.replace(os.path.join(pdir, "2.wake"), os.path.join(pdir, "2.wake.sent-s-foreman.222"))
+            with open(os.path.join(common.FD, "sent-stop"), "w", encoding="utf-8") as f:
+                f.write("k2\n")
+            with open(os.path.join(common.FD, "refused-stops"), "w", encoding="utf-8") as f:
+                f.write("k2\n")
+            delivered_c = self.run_words()
+            self.assertIn("# Owner rules C", json.loads(delivered_c)["hookSpecificOutput"]["additionalContext"])
+
+            # Failed stderr write (wake stays .wake): words() must resend D.
+            self.write_rules("# Owner rules D\nRule four.\n")
+            with open(os.path.join(pdir, "3.wake"), "w", encoding="utf-8") as f:
+                f.write("wake 3\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(context.rules_update_cmd("s-foreman"), 0)
+            delivered_d = self.run_words()
+            self.assertIn("# Owner rules D", json.loads(delivered_d)["hookSpecificOutput"]["additionalContext"])
+
+    def test_revert_to_earlier_pin_delivers_reverted_rules(self):
+        # Bug caught (#4979 F3): after a Claude wake delivered B and was interrupted before the next Stop, pinning A
+        # again left owner-rules-digest at A, so _owner_rules_update_locked returned early before reading the B record.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(context.rules(), 0)
+        digest_a = context.owner_rules_digest(context.owner_rules_text())
+
+        # A -> B (sent, interrupted) -> pin A: words() must deliver A and commit A.
+        self.write_rules("# Owner rules B\nRule two.\n")
+        digest_b = context.owner_rules_digest(context.owner_rules_text())
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(context.rules_update_cmd("s-foreman", defer_name="owner-rules.pending.r1", stop_key="k1"), 0)
+        sent1 = os.path.join(common.FD, "owner-rules.sent-s-foreman.101")
+        os.replace(os.path.join(common.FD, "owner-rules.pending.r1"), sent1)
+        self.write_rules("# Owner rules A\nRule one.\n")
+        reverted = self.run_words()
+        self.assertTrue(reverted, "expected A to be resent after interrupted B wake")
+        self.assertIn("# Owner rules A", json.loads(reverted)["hookSpecificOutput"]["additionalContext"])
+        self.assertFalse(os.path.exists(sent1))
+        self.assertEqual(common._read(context.owner_rules_digest_path()), f"s-foreman {digest_a}")
+
+        # A -> B (refused) -> pin A: words() sends nothing and drops the refused record.
+        self.write_rules("# Owner rules B\nRule two.\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(context.rules_update_cmd("s-foreman", defer_name="owner-rules.pending.r2", stop_key="k2"), 0)
+        sent2 = os.path.join(common.FD, "owner-rules.sent-s-foreman.102")
+        os.replace(os.path.join(common.FD, "owner-rules.pending.r2"), sent2)
+        with open(os.path.join(common.FD, "refused-stops"), "w", encoding="utf-8") as f:
+            f.write("k2\n")
+        self.write_rules("# Owner rules A\nRule one.\n")
+        self.assertEqual(self.run_words(), "")
+        self.assertFalse(os.path.exists(sent2))
+
+        # A -> B (confirmed, commit failed) -> pin A during deferred Stop: emits A with base=B.
+        self.write_rules("# Owner rules B\nRule two.\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(context.rules_update_cmd("s-foreman", defer_name="owner-rules.pending.r3", stop_key="k3"), 0)
+        conf = os.path.join(common.FD, "owner-rules.confirmed-s-foreman.103")
+        os.replace(os.path.join(common.FD, "owner-rules.pending.r3"), conf)
+        self.write_rules("# Owner rules A\nRule one.\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(context.rules_update_cmd("s-foreman", defer_name="owner-rules.pending.r4", stop_key="k4"), 0)
+        self.assertIn("# Owner rules A", out.getvalue())
+        self.assertFalse(os.path.exists(conf))
+        self.assertEqual(common._read(context.owner_rules_digest_path()), f"s-foreman {digest_b}")
+        with open(os.path.join(common.FD, "owner-rules.pending.r4"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["base"], f"s-foreman {digest_b}")
+
+        # Chained A -> B (confirmed) -> C (sent) -> pin B: words() must emit B instead of stopping at confirmed B.
+        with open(os.path.join(common.FD, "owner-rules-digest"), "w", encoding="utf-8") as f:
+            f.write(f"s-foreman {digest_a}\n")
+        with open(os.path.join(common.FD, "owner-rules.confirmed-s-foreman.104"), "w", encoding="utf-8") as f:
+            json.dump({"sid": "s-foreman", "want": digest_b, "base": f"s-foreman {digest_a}", "stop": "k5"}, f)
+        with open(os.path.join(common.FD, "owner-rules.sent-s-foreman.105"), "w", encoding="utf-8") as f:
+            json.dump({"sid": "s-foreman", "want": "c" * 64, "base": f"s-foreman {digest_b}", "stop": "k6"}, f)
+        self.write_rules("# Owner rules B\nRule two.\n")
+        chained = self.run_words()
+        self.assertTrue(chained, "expected B to be resent after confirmed B and sent C")
+        self.assertIn("# Owner rules B", json.loads(chained)["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(common._read(context.owner_rules_digest_path()), f"s-foreman {digest_b}")
 
 
 if __name__ == "__main__":
