@@ -66,6 +66,11 @@ def day(t):
     return time.strftime("%Y-%m-%d", time.localtime(fromdate(t)))
 
 
+def donereading(steps):
+    """True when any finished step ran a model (not test)."""
+    return any(s.get("step") != "test" for s in steps)
+
+
 def donetokens(c, steps=None):
     """A card's finished tokens (x.tokens plus safety-check tokens from its priced steps)."""
     steps = each(alt(c.get("runSteps"), c.get("steps"))) if steps is None else steps
@@ -80,7 +85,7 @@ def sofar(c):
     u = alt(g(lv, "usage"), None)
     lu = g(c, "live", "usd")
     steps = each(alt(c.get("runSteps"), c.get("steps")))
-    reading = any(s.get("step") != "test" for s in steps) or jcmp(alt(add(list(alt(u, {}).values())), 0), 0) > 0
+    reading = donereading(steps) or jcmp(alt(add(list(alt(u, {}).values())), 0), 0) > 0
     tk = donetokens(c, steps)
     done_tokens = tk
     if u is not None:
@@ -289,7 +294,7 @@ class Snap:
     def landedrow(self, c):
         x = alt(c.get("x"), {})
         r = {"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "step": c.get("step"), "time": x.get("endAt"), "usd": c.get("usd"),
-             "tokens": donetokens(c),
+             "tokens": donetokens(c), "reading": donereading(each(alt(c.get("runSteps"), c.get("steps")))),
              **gap(c), "reviews": c.get("runReviews"), "followups": x.get("followups"), "parent": self.parent(c), "rounds": reviews(c),
              "fixes": c.get("runFixes"), "track": self.track(c, self.perr), "sha": c.get("sha"),
              "pushed": None if c.get("step") == "closed" or c.get("sha") == "" else jkey(c.get("sha")) not in self.un, "metrics": c.get("metrics"),

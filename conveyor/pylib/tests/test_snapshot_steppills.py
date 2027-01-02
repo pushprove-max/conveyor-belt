@@ -119,7 +119,7 @@ class StepPills(unittest.TestCase):
         """Bug caught (#4985): track.py lmodel() returned 0 for missing/unread tokens (or dropped recorded non-zero
         tokens when one try was unread, E3); jq/track.jq must match."""
         track = importlib.import_module("pylib.snapshot.track")
-        ports = importlib.import_module("pylib.tests.test_snapshot_ports")
+        snapfix = importlib.import_module("pylib.tests.snapfix")
         ln = {"step": "build", "time": "2026-11-10T02:20:00Z", "cli": "claude"}
         base = {"step": "build", "time": ln["time"], "model": "claude-opus-5-5", "effort": "medium", "usd": 1.0}
         self.assertEqual(track.lmodel(ln, {**base, "tokens": {"claude": 0, "codex": 0}})["tokens"], 0)
@@ -128,26 +128,32 @@ class StepPills(unittest.TestCase):
         self.assertEqual(track.lmodel(ln, {**base, "tokens": {"claude": 500, "codex": 0}, "unread": "partial"})["tokens"], 500)
         self.assertIsNone(track.lmodel(ln, {**base, "tokens": {"claude": 0, "codex": 0}, "unread": "missing"})["tokens"])
         self.assertEqual(track.lmodel(ln, {**base, "usd": None, "tokens": {"claude": 412000, "codex": 0}})["tokens"], 412000)
-        prog = ports.source("jq/track.jq") + " lmodel(.; .x.log; 0) | .tokens"
+        prog = snapfix.source("jq/track.jq") + " lmodel(.; .x.log; 0) | .tokens"
         for st, want in [({**base, "tokens": {"claude": 500, "codex": 0}, "unread": "partial"}, 500),
                          ({**base, "tokens": {"claude": 0, "codex": 0}, "unread": "missing"}, None),
                          ({**base, "tokens": {"claude": 0, "codex": 0}}, 0)]:
-            self.assertEqual(json.loads(ports.jq(prog, {"steps": [st], "x": {"log": [ln]}})), want, st)
+            self.assertEqual(json.loads(snapfix.jq(prog, {"steps": [st], "x": {"log": [ln]}})), want, st)
 
     def test_landed_row_carries_tokens_with_safety_checks(self):
-        """Bug caught (#4985 E1): landedrow() omitted tokens, so the Card Inspector showed no token total for pushed
-        cards opened from Landed."""
+        """Bug caught (#4985 E1, F2): landedrow() omitted tokens (hiding totals for pushed cards opened from Landed)
+        and omitted reading (showing 0 tokens for a card closed before any model ran, e.g. greenclose())."""
+        closed = "c20261110T015000-ex-0"
         part = {"model": "gpt-6.3-astra", "checks": 1, "usage": {"input": 1000, "output": 10, "write": 0, "read": 9000}}
         lines = [line(asm.LANDED, 4, "picked", "01:00:00", title="four"),
                  line(asm.LANDED, 4, "build", "02:00:00", model=part["model"], tokens={"claude": 200, "codex": 1100},
                       usage={"input": 1000, "output": 100, "write": 0, "read": 0},
                       stats={"approvals": {"checks": 1, "parts": [part]}}),
-                 line(asm.LANDED, 4, "landed", "03:00:00", sha="a" * 40, product=True)] + asm.CARDS[2:]
+                 line(asm.LANDED, 4, "landed", "03:00:00", sha="a" * 40, product=True),
+                 line(closed, 0, "picked", "01:50:00", title="main red", origin="main-red"),
+                 line(closed, 0, "closed", "01:51:00", reason="main-red cases now pass")] + asm.CARDS[2:]
         asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in lines))
         rc, out, err = asm.run_in(self.st, self.args)
         self.assertEqual(rc, 0, err)
-        row = next(c for c in json.loads(out)["landed"] if c["card"] == asm.LANDED)
+        landed = {c["card"]: c for c in json.loads(out)["landed"]}
+        row = landed[asm.LANDED]
         self.assertEqual(row["tokens"], {"claude": 200, "codex": 2110}, row)
+        self.assertIs(row["reading"], True, row)
+        self.assertIs(landed[closed]["reading"], False, landed[closed])
 
 
 if __name__ == "__main__":

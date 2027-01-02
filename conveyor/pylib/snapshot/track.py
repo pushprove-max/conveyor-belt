@@ -4,7 +4,7 @@ and track(of, perr), its six steps, the 17 steps of its detail and every line it
 from ..rowsview import START_STEP, latest_start
 from .jqv import alt, each, fromdate, g, isnum, jcmp, jin, jlen, test
 from .jqv import tostring as tstr
-from .metrics import timeline
+from .metrics import own_tokens, timeline
 
 NAMES = ["queued", "picked", "worktree ready", "dependencies linked", "brief written", "building", "review 1", "fix 1", "review 2", "fix 2",
          "review 3", "tests", "rebuild", "landing", "pushed", "issue closed", "follow-ups filed"]
@@ -718,7 +718,7 @@ def lmodel(ln, s):
         return {}
     cli = ln.get("cli")
     tk = g(s, "tokens") if s is not None else None
-    raw = tk["claude"] + tk["codex"] if isinstance(tk, dict) and isnum(tk.get("claude")) and isnum(tk.get("codex")) else None
+    raw = own_tokens(s) if isinstance(tk, dict) and isnum(tk.get("claude")) and isnum(tk.get("codex")) else None
     tok = raw if raw is not None and (raw > 0 or s.get("unread") is None) else None
     out = {"model": t["model"], "effort": t.get("effort"), "usd": t.get("usd"), "tokens": tok,
            "cli": cli if isinstance(cli, str) and cli != "" else None}

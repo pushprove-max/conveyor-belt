@@ -85,14 +85,20 @@ test('running Fix row: with no card usd, no cost pill, and tokens still show', (
   assert.equal(tokensOf(r).textContent, '6k tokens so far');
 });
 
-// Bug it catches (#4985 E2): before any usage is read (first Build with reading: false, or a new Fix whose tokens
-// still equal done.tokens), the Inspector showed "0 tokens so far" while the belt said "no reading yet".
+// Bug it catches (#4985 E2): before any usage is read (first Build with reading: false, or with reading: true after a
+// timed-out split judge with no usage, or a new Fix whose tokens still equal done.tokens), the Inspector showed
+// "0 tokens so far" while the belt said "no reading yet"; a landed card closed before Build (reading: false) hid 0 tokens.
 test('first Build before usage hides tokens on pill and total until reading arrives; new Fix hides 0 tokens so far', () => {
   const first = (rs) => rs.filter((r) => !['review 1 (NO-GO)', 'judge', 'lint', 'tests passed', 'fix after review 1'].includes(r.name))
     .map((r) => (r.name === 'building' ? { ...r, state: 'now', usd: null, tokens: null } : r));
   const { w, d, det } = rows(first, null, undefined, 0, undefined, { claude: 0, codex: 0 }, { claude: 0, codex: 0 }, false);
   assert.equal(det.querySelector('li.tl-item[data-state="now"] .tl-tokens'), null, 'no 0 tokens so far on first Build');
   assert.doesNotMatch(det.querySelector(':scope > p.tl-total').textContent, /tokens|so far/, 'no 0 tokens so far on total line');
+  const timedSplit = rows(first, null, undefined, 0, undefined, { claude: 0, codex: 0 }, { claude: 0, codex: 0 }, true);
+  assert.equal(timedSplit.det.querySelector('li.tl-item[data-state="now"] .tl-tokens'), null, 'no 0 tokens so far after timed-out split');
+  assert.doesNotMatch(timedSplit.det.querySelector(':scope > p.tl-total').textContent, /tokens|so far/, 'no 0 tokens so far on total line after timed-out split');
+  const closed = rows(noneRuns, null, undefined, 0, '++++++', { claude: 0, codex: 0 }, { claude: 0, codex: 0 }, false);
+  assert.doesNotMatch(closed.det.querySelector(':scope > p.tl-total').textContent, /tokens/, 'no 0 tokens on closed card with reading false');
   const updated = structuredClone(d);
   Object.assign(updated.panels.belt.data.cards[0], { reading: true, tokens: { claude: 12000, codex: 0 } });
   next(w, updated);

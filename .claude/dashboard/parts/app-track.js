@@ -546,7 +546,8 @@
     const ended = !open && (six ? six.steps.every((s) => s.state !== 'now' && s.state !== 'todo') : true);
     const to = Math.max(from, ...bars.map((b) => b.from + b.secs * 1000)), span = to - from, work = bars.reduce((a, b) => a + (b.parts[0].name === 'judge' ? 0 : b.secs), 0);
     const at = (ms) => when(new Date(ms).toISOString());
-    const tok = cost && cost.reading !== false ? tokenSum(cost.tokens) : null;
+    const rawTok = cost && cost.reading !== false ? tokenSum(cost.tokens) : null;
+    const tok = rawTok !== null && (ended || rawTok > 0) ? rawTok : null;
     const spend = [cost && num(cost.usd) ? money(cost.usd) : null, tok !== null ? `${tokCount(tok)} tokens` : null].filter(Boolean);
     const text = (timed ? `${took(span / 1000)} from ${at(from)} to ${open ? 'now' : at(to)}${work < span / 1000 - 60 ? `, ${took(work)} of it in steps` : ''}` : `${took(work)} in steps`)
       + (num(wait) ? ` · waited ${took(wait)} in the queue before` : '')
