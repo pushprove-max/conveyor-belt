@@ -159,7 +159,10 @@
   function go(what, r, ns, repo, opts) {
     const id = idOf(r);
     if (what === 'depends') return later.depend(r.x, 'add', ns, repo, opts);
-    if (what === 'release') return send('release', [id], () => { if (!r.card && waitsOf(r.x).length) S.released.add(r.x.issue); }, repo, undefined, undefined, undefined, opts);
+    if (what === 'release') {
+      const args = !r.card && later.benefitOnly(r.x) ? ['--benefit', id] : [id];
+      return send('release', args, () => { if (!r.card && waitsOf(r.x).length) S.released.add(r.x.issue); }, repo, undefined, undefined, undefined, opts);
+    }
     return send(what, [id], null, repo, undefined, undefined, undefined, opts);
   }
   const VERB = { release: 'Released', hold: 'Held', retry: 'Retried', depends: 'Set Depends on for', 'close-issue': 'Closed' };
@@ -233,7 +236,18 @@
     }) || null;
     const outcomes = new Map(keys.map((k) => [k, { state: 'waiting' }]));
     let answered = 0, status = '', unknown = false, undo = null;
-    const starts = [], startBenefit = new Set();
+    const starts = [], startBenefit = new Set(), releasedBenefit = [];
+    const undoByAt = (action, items) => (r) => {
+      const byAt = new Map();
+      for (const { id, at } of items) {
+        if (!byAt.has(at)) byAt.set(at, []);
+        byAt.get(at).push(id);
+      }
+      return Array.from(byAt.entries()).reduce(
+        (p, [at, list]) => p.then((good) => (good ? send(action, ['--undo', at, ...list], null, r) : false)),
+        Promise.resolve(true),
+      );
+    };
     ctrl?.progress({ completed: 0, outcomes });
     B.running.add(repo);
     const one = (k) => {
@@ -253,10 +267,18 @@
       if (what === 'now') { starts.push(k); if (later.benefitOnly(r.x)) startBenefit.add(k); return; }
       ctrl?.progress({ completed: answered, outcomes });
       draw();
-      let lastRefusal = null;
-      return Promise.resolve(go(what, r, ns, repo, { quiet: true, onRefuse: (msg) => { lastRefusal = msg; } })).then((ok) => {
+      let lastRefusal = null, relAt = null;
+      const rowOpts = { quiet: true, onRefuse: (msg) => { lastRefusal = msg; } };
+      if (what === 'release') {
+        rowOpts.batchRecord = (text) => {
+          if (!r.card && later.benefitOnly(r.x)) relAt = later.releaseLineAt('release', text, idOf(r));
+          return later.recordLine(text);
+        };
+      }
+      return Promise.resolve(go(what, r, ns, repo, rowOpts)).then((ok) => {
         if (ok) {
           done.push(nameOf(r));
+          if (what === 'release' && !r.card && later.benefitOnly(r.x)) releasedBenefit.push({ id: idOf(r), at: relAt });
           selection.delete(k);
           outcomes.set(k, { state: 'filed' });
         } else {
@@ -279,7 +301,7 @@
       if (!starts.length) return;
       draw();
       const ids = starts.map((k) => idOf(all.get(k)));
-      let rows, reason, batchRec = null;
+      let rows, reason;
       const ok = await send('now', ['--batch', ...ids], null, repo, undefined, undefined, undefined, {
         quiet: true, onRefuse: (msg, code) => {
           reason = msg;
@@ -290,7 +312,6 @@
         batchRecord: (text) => {
           const reply = startReceipt(text, ids);
           rows = reply.results;
-          batchRec = reply.record;
           return JSON.stringify(reply.record);
         },
       });
@@ -311,32 +332,29 @@
           skipped.push([name, reason]);
           outcomes.set(k, { state: 'skipped', reason });
         } else {
-          if (state === 'accepted' && startBenefit.has(k)) acceptedBenefit.push({ id: ids[i], at: later.releasedAt(batchRec, ids[i]) });
+          if (state === 'accepted' && startBenefit.has(k)) acceptedBenefit.push({ id: ids[i], at: later.releaseLineAt('now', reason, ids[i]) });
           (state === 'pending' ? pending : state === 'picked' ? picked : done).push(name);
           selection.delete(k);
           outcomes.set(k, { state: 'filed', doneChip: state === 'picked' ? 'Already picked' : 'Accepted' });
         }
       });
-      if (done.length > 0 && acceptedBenefit.length === done.length && acceptedBenefit.every((x) => x.at)) {
-        undo = (r) => {
-          const byAt = new Map();
-          for (const { id, at } of acceptedBenefit) {
-            if (!byAt.has(at)) byAt.set(at, []);
-            byAt.get(at).push(id);
-          }
-          Array.from(byAt.entries()).reduce(
-            (p, [at, list]) => p.then((good) => (good ? send('now', ['--undo', at, ...list], null, r) : false)),
-            Promise.resolve(true),
-          );
-        };
-      }
+      const nowUndo = acceptedBenefit.filter((x) => x.at);
+      if (nowUndo.length > 0) undo = undoByAt('now', nowUndo);
       status = [pending.length && `Already waiting for a pick: ${pending.join(', ')}.`,
-        picked.length && `Already picked: ${picked.join(', ')}.`].filter(Boolean).join(' ');
+        picked.length && `Already picked: ${picked.join(', ')}.`,
+        nowUndo.length > 0 && nowUndo.length < done.length && `Undo covers ${nowUndo.map((x) => `#${x.id}`).join(', ')}.`].filter(Boolean).join(' ');
       ctrl?.progress({ completed: keys.length, outcomes });
     };
     const work = what === 'now' ? start() : keys.reduce((p, k) => p.then(() => one(k)), Promise.resolve());
     return work.then(() => {
       B.running.delete(repo);
+      if (what === 'release') {
+        const relUndo = releasedBenefit.filter((x) => x.at);
+        if (relUndo.length > 0) {
+          undo = undoByAt('release', relUndo);
+          if (relUndo.length < done.length) status = [status, `Undo covers ${relUndo.map((x) => `#${x.id}`).join(', ')}.`].filter(Boolean).join(' ');
+        }
+      }
       if (what === 'depends' && done.length && S.d && repo === S.d.repo) { B.dep = false; B.depText = ''; }
       const skipNote = skipText(skipped);
       if (unknown) {

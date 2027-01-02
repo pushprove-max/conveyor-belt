@@ -394,26 +394,44 @@ test('Board: a no live benefit issue releases by drag, Inspector and guarded Und
   assert.doesNotMatch(insp79.textContent, /cannot queue|prevents queuing/);
   assert.ok(act(insp79, 'release'));
   assert.ok(act(insp79, 'now'));
-  // Dragging #4879 to Up Next sends release and moves it out of Held Back once control.released includes it.
-  const relAt = iso(T0 + 1000);
-  w.reply = record({ held: [], released: { 4879: relAt } }, T0 + 1000);
+  const savedReply = (line, rec, atMs) => ({
+    ok: true, status: 200,
+    headers: { get: (k) => (k.toLowerCase() === 'x-answered-at' ? String(Math.ceil(atMs / 1000)) : null) },
+    text: () => Promise.resolve(`${line}\n${JSON.stringify({ ...d.panels.board.data.control, ...rec })}`),
+  });
+  // Dragging #4879 to Up Next sends order + release --benefit, captures --at from the saved line (not the unlocked
+  // trailing JSON record), and moves it out of Held Back.
+  const relAt = iso(T0 + 1000), newerAt = iso(T0 + 9000);
+  w.reply = savedReply(`conveyor: control release --at ${relAt} 4879: saved`, { held: [], released: { 4879: newerAt } }, T0 + 1000);
   dragTo(w, bcard(w, 4879), column(w, 'queue'));
   await settle(); await settle();
   const sent = w.posts.filter((p) => p.url === 'control').map((p) => p.body);
-  assert.deepEqual(sent.map((b) => [b.action, b.args]), [['release', ['4879']]]);
+  assert.deepEqual(sent.map((b) => [b.action, b.args]), [['release', ['--benefit', '4879']]]);
   assert.ok(inCol(w, 'queue').includes(4879), 'released benefit issue moves to Up Next');
   assert.equal(inCol(w, 'held').includes(4879), false);
-  // Undo sends guarded release --undo <at> 4879 (never hold) and moves it back to Held Back with no owner hold.
+  // Undo sends guarded release --undo <relAt> 4879 (using the saved line, not newerAt from the trailing record).
   w.reply = record({ held: [], released: {} }, T0 + 2000);
   shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
   await settle(); await settle();
-  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['release', ['4879']], ['release', ['--undo', relAt, '4879']]]);
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['release', ['--benefit', '4879']], ['release', ['--undo', relAt, '4879']]]);
   assert.ok(inCol(w, 'held').includes(4879), 'Undo moves the issue back to Held Back');
   assert.doesNotMatch(bcard(w, 4879).textContent, /Held by you/);
-  // One-click Start now in Inspector sends control now in one click and Undo sends guarded now --undo <at> 4879.
+  // F1: a release reply whose saved line omits --at refuses to capture a timestamp from the trailing JSON record.
+  w.posts.length = 0;
+  w.reply = savedReply('conveyor: control release 4879: saved', { held: [], released: { 4879: newerAt } }, T0 + 2500);
+  act(shown(w, 'board').querySelector('.board-inspector[data-issue="4879"]'), 'release').click();
+  await settle(); await settle();
+  shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
+  await settle(); await settle();
+  assert.match(note(w), /Undo has no release time for #4879/);
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['release', ['--benefit', '4879']]]);
+  const freshSnap = (base, ms) => { const s = clone(base); s.panels.board.data.readAt = iso(ms); return s; };
+  // One-click Start now in Inspector sends control now in one click; Undo sends guarded now --undo <at> 4879 and F7:
+  // does not report that --undo will start.
+  next(w, freshSnap(d, T0 + 3000));
   w.posts.length = 0;
   const nowAt = iso(T0 + 3000);
-  w.reply = record({ held: [], now: [4879], nowSince: { 4879: nowAt }, nowAt: { 4879: 1 }, released: { 4879: nowAt } }, T0 + 3000);
+  w.reply = savedReply(`conveyor: control now --at ${nowAt} 4879: saved`, { held: [], now: [4879], nowSince: { 4879: nowAt }, nowAt: { 4879: 1 }, released: { 4879: newerAt } }, T0 + 3000);
   act(shown(w, 'board').querySelector('.board-inspector[data-issue="4879"]'), 'now').click();
   await settle(); await settle();
   assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['now', ['4879']]]);
@@ -421,28 +439,98 @@ test('Board: a no live benefit issue releases by drag, Inspector and guarded Und
   shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
   await settle(); await settle();
   assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['now', ['4879']], ['now', ['--undo', nowAt, '4879']]]);
+  assert.doesNotMatch(note(w), /--undo|starts at the first pick/);
   assert.ok(inCol(w, 'held').includes(4879), 'Start now Undo moves the issue back to Held Back');
   assert.doesNotMatch(bcard(w, 4879).textContent, /Held by you/);
-  // Multiple selection with only #4879 sends now --batch in one click and Undo sends guarded now --undo <at> 4879.
+  // F5: dragging unpinned benefit-held #4879 before unpinned queued #20 pins #19 and #4879 and releases; Undo un-releases then unpins both.
+  const f5D = freshSnap(d, T0 + 4100);
+  f5D.panels.board.data.queue = [{ issue: 19, title: 'First', url: `${P}/19` }, { issue: 20, title: 'Ready', url: `${P}/20` }];
+  next(w, f5D);
+  w.posts.length = 0;
+  const dragAt = iso(T0 + 4500);
+  const replies = [
+    record({ held: [], order: [19, 4879], released: {} }, T0 + 4400),
+    savedReply(`conveyor: control release --at ${dragAt} 4879: saved`, { held: [], order: [19, 4879], released: { 4879: dragAt } }, T0 + 4500),
+    record({ held: [], order: [19, 4879], released: {} }, T0 + 4600),
+    record({ held: [], order: [], released: {} }, T0 + 4700),
+  ];
+  Object.defineProperty(w, 'reply', { configurable: true, get: () => replies.shift() });
+  dragTo(w, bcard(w, 4879), bcard(w, 20));
+  await settle(); await settle(); await settle();
+  shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [
+    ['order', ['--was', '[]', '19', '4879']],
+    ['release', ['--benefit', '4879']],
+    ['release', ['--undo', dragAt, '4879']],
+    ['unpin', ['--was', '["19","4879"]', '19', '4879']],
+  ]);
+  // Multiple selection with only #4879 sends now --batch in one click and reads --at from results[].reason even after a warning line (E1).
+  const selD = freshSnap(d, T0 + 4800);
+  selD.panels.board.data.open.held.push({ issue: 4881, title: 'Benefit two', url: `${P}/4881`, reasons: [{ kind: 'standing', rule: 'no live benefit' }] });
+  selD.panels.board.data.open.issues.push({ issue: 4881, title: 'Benefit two', url: `${P}/4881`, labels: [] });
+  selD.panels.board.data.skipped.push({ issue: 4881, title: 'Benefit two', url: `${P}/4881`, rule: 'no live benefit' });
+  next(w, selD);
   w.posts.length = 0;
   bcard(w, 4879).querySelector('.sel-box').click();
-  const selAt = iso(T0 + 5000);
-  w.reply = {
-    ok: true,
-    status: 200,
-    headers: { get: (k) => (k.toLowerCase() === 'x-answered-at' ? selAt : null) },
-    text: () => Promise.resolve(JSON.stringify({
-      record: { ...d.panels.board.data.control, held: [], now: [4879], nowSince: { 4879: selAt }, nowAt: { 4879: 2 }, released: { 4879: selAt } },
-      results: [{ id: '4879', state: 'accepted', reason: 'accepted' }],
-    })),
-  };
+  const selAt = iso(T0 + 5000), relAt1 = iso(T0 + 7000), relAt2 = iso(T0 + 8000), relAt3 = iso(T0 + 9000);
+  const batchReplies = [
+    {
+      ok: true, status: 200,
+      headers: { get: (k) => (k.toLowerCase() === 'x-answered-at' ? selAt : null) },
+      text: () => Promise.resolve(JSON.stringify({
+        record: { ...selD.panels.board.data.control, held: [], now: [4879], nowSince: { 4879: selAt }, nowAt: { 4879: 2 }, released: { 4879: newerAt } },
+        results: [{ id: '4879', state: 'accepted', reason: `conveyor: #4879: edit history has more than 100 versions\nconveyor: control now --at ${selAt} 4879: saved` }],
+      })),
+    },
+    record({ held: [], now: [], nowSince: {}, nowAt: {}, released: {} }, T0 + 6000),
+    savedReply(`conveyor: control release --at ${relAt1} 4879: saved`, { held: [], released: { 4879: relAt1 } }, T0 + 7000),
+    savedReply(`conveyor: control release --at ${relAt2} 4881: saved`, { held: [], released: { 4879: relAt1, 4881: relAt2 } }, T0 + 8000),
+    record({ held: [], released: { 4881: relAt2 } }, T0 + 8200),
+    record({ held: [], released: {} }, T0 + 8400),
+    savedReply('conveyor: control release 4879: saved', { held: [], released: { 4879: relAt1 } }, T0 + 8800),
+    savedReply(`conveyor: control release --at ${relAt3} 4881: saved`, { held: [], released: { 4879: relAt1, 4881: relAt3 } }, T0 + 9000),
+    record({ held: [], released: { 4879: relAt1 } }, T0 + 9200),
+  ];
+  Object.defineProperty(w, 'reply', { configurable: true, get: () => batchReplies.shift() });
   shown(w, 'board').querySelector('.board-selbar [data-act="sel-now"]').click();
   await settle(); await settle();
   assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['now', ['--batch', '4879']]]);
-  w.reply = record({ held: [], now: [], nowSince: {}, nowAt: {}, released: {} }, T0 + 6000);
   shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
   await settle(); await settle();
   assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [['now', ['--batch', '4879']], ['now', ['--undo', selAt, '4879']]]);
   assert.ok(inCol(w, 'held').includes(4879), 'selection Start now Undo moves the issue back to Held Back');
   assert.doesNotMatch(bcard(w, 4879).textContent, /Held by you/);
+  // F4/E5: Queue from multiple selection of two benefit-only issues sends release --benefit for each; distinct timestamps yield two Undo requests.
+  w.posts.length = 0;
+  bcard(w, 4879).querySelector('.sel-box').click();
+  bcard(w, 4881).querySelector('.sel-box').click();
+  shown(w, 'board').querySelector('.board-selbar [data-act="sel-release"]').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [
+    ['release', ['--benefit', '4879']],
+    ['release', ['--benefit', '4881']],
+  ]);
+  shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [
+    ['release', ['--benefit', '4879']],
+    ['release', ['--benefit', '4881']],
+    ['release', ['--undo', relAt1, '4879']],
+    ['release', ['--undo', relAt2, '4881']],
+  ]);
+  // E2: when the first selected issue returns no --at (already released elsewhere), Undo still covers the second.
+  w.posts.length = 0;
+  bcard(w, 4879).querySelector('.sel-box').click();
+  bcard(w, 4881).querySelector('.sel-box').click();
+  shown(w, 'board').querySelector('.board-selbar [data-act="sel-release"]').click();
+  await settle(); await settle(); await settle();
+  assert.match(note(w), /Undo covers #4881\./);
+  shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [
+    ['release', ['--benefit', '4879']],
+    ['release', ['--benefit', '4881']],
+    ['release', ['--undo', relAt3, '4881']],
+  ]);
 });

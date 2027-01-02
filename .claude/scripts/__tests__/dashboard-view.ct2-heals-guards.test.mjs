@@ -17,7 +17,7 @@ const finding = (cardN, kind, condition, forceHeld = false) => ({
 test('Guard Conflicts stays usable with zero entries, keeps focus and blocks queueing only for held findings', async () => {
   const data = full();
   const snapshot = (state, open = [], filed = []) => {
-    const guards = { run: { id, state }, open, filed };
+    const guards = { run: state === null ? null : { id, state }, open, filed };
     data.panels.declined.data.heals = [{ repo: 'sample', entries: [], dropped: [], areas: [], guards }];
     return data;
   };
@@ -30,6 +30,7 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
     if (reply) {
       w.reply = { ok: true, status: 200, text: async () => reply };
       act(name).click();
+      await settle();
       assert.equal(w.posts.length, 0, name + ' needs confirmation');
     }
     act(name).click();

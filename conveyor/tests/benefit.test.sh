@@ -255,21 +255,37 @@ t_benefitrelease() {
   [ "$(jq -c '.released["4"] // null' "$ST/control.json")" = null ] || fail "engine release wrote released[4]: $(cat "$ST/control.json")"
   fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map(select(.number == 4) | .rule)"'
   [ "$(cat "$T/$CASE/run.out")" = '["no live benefit"]' ] || fail "engine release lifted NOBENEFIT on #4: $(cat "$T/$CASE/run.out")"
-  # Owner release of unheld benefit issue #5 dates released with no "not held" warning and lets pick --dry pick it.
-  local err rc=0 at5
-  err=$(loop control release 5 2>&1 >/dev/null) || rc=$?
-  [ "$rc" = 0 ] && [ -z "$err" ] || fail "owner release 5 failed (rc=$rc): $err"
+  # Plain control release on unheld issue #3 (no hold, no released entry) skips openissues() and prints the --benefit hint.
+  : > "$T/$CASE/gh.calls"
+  fx_in 'openissues() { echo x >> "$T/$CASE/gh.calls"; cat "$STUB/issues.json"; }; control release 3 2>"$T/$CASE/rel3.err" >/dev/null; wc -l < "$T/$CASE/gh.calls"'
+  [ "$(tr -d ' ' < "$T/$CASE/run.out")" = 0 ] \
+    || fail "plain control release 3 called openissues $(cat "$T/$CASE/run.out") times, want 0"
+  [[ "$(cat "$T/$CASE/rel3.err")" == *'control release --benefit 3'* ]] \
+    || fail "plain control release 3 did not name --benefit hint: $(cat "$T/$CASE/rel3.err")"
+  # Owner release --benefit of unheld benefit issue #5 prints --at matching released[5] with no warning and lifts NOBENEFIT.
+  local err out rc=0 at5
+  out=$(loop control release --benefit 5 2>"$T/$CASE/rel5.err") || rc=$?
+  err=$(cat "$T/$CASE/rel5.err")
+  [ "$rc" = 0 ] && [ -z "$err" ] || fail "owner release --benefit 5 failed (rc=$rc): $err"
   at5=$(jq -r '.released["5"] | if type == "object" then .at else . end // empty' "$ST/control.json")
-  [ -n "$at5" ] || fail "owner release 5 did not date released[5]: $(cat "$ST/control.json")"
+  [ -n "$at5" ] || fail "owner release --benefit 5 did not date released[5]: $(cat "$ST/control.json")"
+  [ "$out" = "conveyor: control release --at $at5 5: saved" ] \
+    || fail "owner release --benefit 5 saved line '$out', want 'conveyor: control release --at $at5 5: saved'"
   fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map(select(.number == 5) | .rule)"'
-  [ "$(cat "$T/$CASE/run.out")" = '[null]' ] || fail "owner release 5 did not lift NOBENEFIT: $(cat "$T/$CASE/run.out")"
-  # A second release on already-released #5 does not call openissues, warns it is not held, and does not call shutback.
+  [ "$(cat "$T/$CASE/run.out")" = '[null]' ] || fail "owner release --benefit 5 did not lift NOBENEFIT: $(cat "$T/$CASE/run.out")"
+  # A second release --benefit on already-released #5 does not call openissues, warns it is not held, and does not call shutback.
   printf '%s\n' '{"card":"c20270101T000000-p-5","issue":5,"step":"closed","result":"ok","reason":"shut by owner","time":"2027-01-01T00:00:00Z"}' >> "$ST/ended.jsonl"
-  err=$(loop control release 5 2>&1 >/dev/null) || rc=$?
+  err=$(loop control release --benefit 5 2>&1 >/dev/null) || rc=$?
   [ "$rc" = 0 ] && [[ $err == *'#5 is not held in this record'* ]] \
-    || fail "second release 5 should warn not held (rc=$rc): $err"
+    || fail "second release --benefit 5 should warn not held (rc=$rc): $err"
   [ ! -e "$ST/retried.jsonl" ] || ! jq -e 'select(.issue == 5)' "$ST/retried.jsonl" >/dev/null \
-    || fail "second release 5 retried a shut card: $(cat "$ST/retried.jsonl")"
+    || fail "second release --benefit 5 retried a shut card: $(cat "$ST/retried.jsonl")"
+  # F3: release --undo refuses when a newer Start now request placed #5 in now, keeping both now and released[5].
+  ctlset ".held = [] | .now = [5] | .released[\"5\"] = \"$at5\""
+  rc=0; err=$(loop control release --undo "$at5" 5 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 2 ] && [ "$(jq -c '[(.now | index(5) != null), .released["5"]]' "$ST/control.json")" = "[true,\"$at5\"]" ] \
+    || fail "release --undo 5 while in now did not refuse and keep now+released (rc=$rc): $err $(cat "$ST/control.json")"
+  ctlset ".held = [] | .now = [] | .released[\"5\"] = \"$at5\""
   # release --undo removes released[5] without adding 5 to held, restoring NOBENEFIT only.
   loop control release --undo "$at5" 5 >/dev/null || fail "release --undo 5 failed"
   [ "$(jq -c '[(.held | index(5) != null), (.released["5"] // null)]' "$ST/control.json")" = '[false,null]' ] \
@@ -286,9 +302,9 @@ t_benefitrelease() {
   rc=0; err=$(loop control release --undo 2026-12-03T00:00:00Z 5 2>&1 >/dev/null) || rc=$?
   [ "$rc" = 2 ] && [ "$(jq -c '[(.held | index(5) != null), .released["5"]]' "$ST/control.json")" = '[true,"2026-12-03T00:00:00Z"]' ] \
     || fail "release --undo 5 on held issue did not refuse (rc=$rc): $err $(cat "$ST/control.json")"
-  # Single-issue control now on unheld benefit issue #6 reads open issues once, dates released, and adds #6 to now.
+  # Single-issue control now on unheld benefit issue #6 reads open issues once, prints --at matching released[6]/nowSince[6], and adds #6 to now.
   : > "$T/$CASE/gh.calls"
-  fx_in 'openissues() { echo x >> "$T/$CASE/gh.calls"; cat "$STUB/issues.json"; }; control now 6 >/dev/null; wc -l < "$T/$CASE/gh.calls"'
+  fx_in 'openissues() { echo x >> "$T/$CASE/gh.calls"; cat "$STUB/issues.json"; }; control now 6 >"$T/$CASE/now6.out"; wc -l < "$T/$CASE/gh.calls"'
   [ "$(tr -d ' ' < "$T/$CASE/run.out")" = 1 ] \
     || fail "control now 6 read open issues $(cat "$T/$CASE/run.out") times, want 1"
   [ "$(jq -c '[(.released["6"] != null), (.now | index(6) != null)]' "$ST/control.json")" = '[true,true]' ] \
@@ -296,6 +312,8 @@ t_benefitrelease() {
   # now --undo removes #6 from now, nowSince, nowAt and released without adding a hold; refuses if stale, held or not in now.
   local at6
   at6=$(jq -r '.released["6"] | if type == "object" then .at else . end // empty' "$ST/control.json")
+  [ "$(cat "$T/$CASE/now6.out")" = "conveyor: control now --at $at6 6: saved" ] \
+    || fail "control now 6 saved line '$(cat "$T/$CASE/now6.out")', want 'conveyor: control now --at $at6 6: saved'"
   [ "$at6" = "$(jq -r '.nowSince["6"] // empty' "$ST/control.json")" ] \
     || fail "owner control now 6 wrote different released and nowSince times: $(cat "$ST/control.json")"
   rc=0; err=$(loop control now --undo 2026-12-03T00:00:00Z 6 2>&1 >/dev/null) || rc=$?

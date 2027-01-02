@@ -196,6 +196,9 @@ test('pinsBack: the Undo of a move that pinned 51 issues unpins all 51, 50 a req
     send: (action, ns) => { sent.push([action, [...ns]]); return Promise.resolve(true); } });
   await pinsBack([], moved, 'r');
   assert.deepEqual(sent, [['unpin', moved.slice(0, 50)], ['unpin', ['51']]]);
+  sent.length = 0;
+  await pinsBack([], moved, 'r', moved);
+  assert.deepEqual(sent, [['unpin', ['--was', JSON.stringify(moved), ...moved.slice(0, 50)]], ['unpin', ['--was', '["51"]', '51']]]);
 });
 
 // Bug it catches: pickState took the guard and the daily limit from a control answer (a Rules save of the guard, or a
@@ -298,7 +301,8 @@ function rowFixture(d, depSaid = new Map()) {
     button,
     hold: () => {},
     release: () => {},
-    releaseTime: () => null,
+    releaseLineAt: () => null,
+    recordLine: (t) => t,
     shift: () => {},
     send: (action, args) => sent.push([action, [...args]]),
     arm: (k) => { S.armed = k; },

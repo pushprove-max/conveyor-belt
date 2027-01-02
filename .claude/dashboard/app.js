@@ -412,7 +412,9 @@
   }
   // What a one-click change says it did, with Undo when undo is given: it sends the opposite change once.
   function undoLine(text, undo) {
-    const box = h('span', 'undo-line', text);
+    const isNode = text && typeof text === 'object';
+    const box = h('span', 'undo-line', isNode ? null : text);
+    if (isNode) box.append(text);
     if (typeof undo === 'function') {
       const b = h('button', 'btn btn-quiet btn-undo', 'Undo');
       b.type = 'button'; b.dataset.act = 'undo';

@@ -252,7 +252,7 @@
   // A panel's line (id: the panel's), with what an action there said last (S.said): a panel built again after its
   // loading state keeps an answer that came while it loaded.
   const noteLine = (id) => { const n = S.ctx.h('p', 'board-note'); n.setAttribute('aria-live', 'polite'); n.append(...saidParts(id)); return n; };
-  const doneText = (action, said, args, here) => (action === 'merge-pr' && said ? said : action === 'now' && here ? nowSaid(args[0]) : 'Done. The Board shows it in about a minute.');  // an ok action's line: a Merge shows the build machine's own reply (merged, or merged already), Start now what still stops it in the project on screen (nowSaid)
+  const doneText = (action, said, args, here) => (action === 'merge-pr' && said ? said : action === 'now' && args[0] !== '--undo' && here ? nowSaid(args[0]) : 'Done. The Board shows it in about a minute.');  // an ok action's line: a Merge shows the build machine's own reply (merged, or merged already), Start now what still stops it in the project on screen (nowSaid)
   // One action to the page's host. A control action's answer is the record as it now stands. One at a time for each
   // project: while an action is out for it (S.out), its controls are off and no other is sent to it, so a second click
   // cannot resend what the first sent (two raises of the cap from the same number would be one raise). undo: what Undo on the line sends, once done;
@@ -320,7 +320,7 @@
   // record had above it and before every pin the record had below it, so it moves past none of them. The issue moved does
   // not set that place, as it can now be anywhere; but when it was above the newer pin and still is in that place, the
   // newer pin stays after it.
-  function place(item, before) {
+  function place(item, before, onUndo) {
     const q = lanes().queue || [];
     const rest = q.filter((x) => x.issue !== item.issue);
     const at = before ? rest.findIndex((x) => x.issue === before.issue) : rest.length;
@@ -347,7 +347,8 @@
     // Undo puts back the issue moved and each pin this dropped (a held issue is in no queue), and unpins those this
     // pinned, in the newest pins (pinsBack).
     const changed = out.filter((n) => n === moved || !was.includes(n)).concat(was.filter((n) => !out.includes(n)));
-    const back = (r) => pinsBack(was, changed, r);
+    const back = (r) => pinsBack(was, changed, r, out);
+    if (onUndo) onUndo(back);
     return send('order', ['--was', JSON.stringify(was)].concat(out), null, null, back);
   }
   function shift(item, by) {

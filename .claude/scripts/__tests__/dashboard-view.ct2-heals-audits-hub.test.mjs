@@ -304,17 +304,18 @@ test('Code Audits hub keeps an uncertain start separate from rejection and stale
   const w = live({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' }, makeSnap());
   const pane = $(w, '.sh-pane-ssot');
   const run = () => pane.querySelector('[data-act="ssot-run"]');
-  const send = async reply => {
-    w.replies = { control: reply };
+  const send = async makeReply => {
     run().click();
+    await settle();
+    w.replies = { control: makeReply() };
     run().click();
     await settle();
     await settle();
   };
-  await send(Promise.resolve({ ok: false, status: 409, text: async () => 'seat busy' }));
+  await send(() => Promise.resolve({ ok: false, status: 409, text: async () => 'seat busy' }));
   assert.match(pane.textContent, /seat busy/);
   assert.equal(run().disabled, false);
-  await send(Promise.reject(new Error('offline')));
+  await send(() => Promise.reject(new Error('offline')));
   const checks = [], refresh = w.CT_OVERLAYS.refreshHeals;
   w.CT_OVERLAYS.refreshHeals = repo => checks.push(repo);
   try {
@@ -484,11 +485,13 @@ test('Code Audits hub: running toast shows on pill switch and Show opens the rig
   const w = live({ query: '?tab=selfheals&view=audits&audit=fallbacks&project=sample' }, makeSnap());
   let resolveRun;
   const pending = new Promise((res) => { resolveRun = res; });
-  w.fetch = (url) => (String(url).includes('control') ? pending : Promise.resolve({ ok: true, status: 200, text: async () => '' }));
+  const origFetch = w.fetch;
+  w.fetch = (url, opts) => (String(url).includes('control') ? pending : origFetch(url, opts));
 
   // Arm and confirm Silent Fallbacks audit start.
   const runBtn = $(w, '.sh-pane-fallbacks [data-act="fallback-run"]');
   runBtn.click();
+  await settle();
   $(w, '.sh-pane-fallbacks [data-act="fallback-run"]').click();
   await settle();
   assert.equal($(w, '#toast-stack .toast.run'), null, 'no running toast while Silent Fallbacks is visible');

@@ -517,9 +517,13 @@ window.DASH_APP.auditStart = (() => {
     return box;
   }
 
+  let confirmSeq = 0;
+
   // Keep the button and its label in place. The question goes below the row.
-  function confirm(ctx, ui, b, bar, details, go, stop = false) {
-    const h = ctx.h, key = b.dataset.focus;
+  function confirm(ctx, ui, b, bar, details, go, stop = false, opts = {}) {
+    const h = ctx.h, key = b.dataset.focus, prepare = typeof opts.prepare === 'function' ? opts.prepare : null;
+    const label = opts.label || b.textContent || 'Run';
+    const previewApi = window.DASH_APP.auditPreview;
     const question = h('div', 'sh-audit-confirm');
     const note = h('span');
     note.setAttribute('role', 'status');
@@ -529,30 +533,153 @@ window.DASH_APP.auditStart = (() => {
     bar.append(question);
     b.dataset.guard = stop ? 'final' : 'spend';
     b.classList.add(stop ? 'btn-final' : 'btn-cost');
-    const reset = (btn, box) => {
-      if (ui.auditConfirm?.key === key) ui.auditConfirm = null;
-      btn.setAttribute('aria-pressed', 'false');
-      box.hidden = true;
+    const questionFor = btn => btn.closest('.vfy-scanlive, .vfy-scanbar, .sh-unjudged-item')?.querySelector('.sh-audit-confirm');
+    const liveBtnFor = () => {
+      for (const btn of document.querySelectorAll('[data-guard]')) {
+        if (btn.dataset.focus === key && btn.isConnected) return btn;
+      }
+      return b;
     };
-    const questionFor = btn => btn.closest('.vfy-scanlive, .vfy-scanbar, .sh-unjudged-item').querySelector('.sh-audit-confirm');
+    const cleanup = (st) => {
+      if (!st) return;
+      if (st.timer) { window.clearTimeout(st.timer); st.timer = null; }
+      if (st.controller) { st.controller.abort(); st.controller = null; }
+    };
+    const reset = (btn, box) => {
+      if (ui.auditConfirm?.key === key) {
+        cleanup(ui.auditConfirm);
+        ui.auditConfirm = null;
+      }
+      if (btn) btn.setAttribute('aria-pressed', 'false');
+      if (box) box.hidden = true;
+    };
     // Snapshot patches can keep the live controls and discard the ones being drawn.
     const resetLive = () => {
+      const prev = ui.auditConfirm;
+      if (prev?.key === key) cleanup(prev);
       ui.auditConfirm = null;
       for (const btn of document.querySelectorAll('[data-guard][aria-pressed="true"]')) {
         if (btn.dataset.focus === key) reset(btn, questionFor(btn));
       }
     };
+    const makeCancel = (box) => {
+      const c = h('button', 'btn btn-quiet', 'Cancel');
+      c.type = 'button';
+      c.onclick = (e) => {
+        const curBox = e.currentTarget.closest('.sh-audit-confirm') || box;
+        const btn = curBox?.parentElement?.querySelector('[data-guard]') || liveBtnFor();
+        reset(btn, curBox);
+        ctx.focusQuiet(btn);
+      };
+      return c;
+    };
+    const paint = (st, btn, box) => {
+      if (!box) return;
+      if (btn) btn.setAttribute('aria-pressed', 'true');
+      box.hidden = false;
+      if (prepare && previewApi) {
+        previewApi.render(ctx, box, st, { label, cancelBtn: makeCancel(box) });
+        return;
+      }
+      const n = h('span');
+      n.setAttribute('role', 'status');
+      ctx.text.fill(n, stop ? 'Select Stop again to stop this audit.'
+        : `${st.value}. Each batch may cost money. Select the same button again to confirm.`, null, new Set(), 'notes');
+      const active = document.activeElement;
+      const hadCancelFocus = Boolean(active && box.contains(active) && active.tagName === 'BUTTON');
+      const nextCancel = makeCancel(box);
+      box.replaceChildren(n, nextCancel);
+      if (hadCancelFocus) ctx.focusQuiet(nextCancel);
+    };
     const show = (value, btn, box) => {
       if (ui.auditConfirm?.key !== key) ui.auditConfirm?.reset();
-      ui.auditConfirm = { key, value, reset: resetLive };
-      btn.setAttribute('aria-pressed', 'true');
-      box.hidden = false;
-      box.firstElementChild.replaceChildren();
-      ctx.text.fill(box.firstElementChild, stop ? 'Select Stop again to stop this audit.'
-        : `${value}. Each batch may cost money. Select the same button again to confirm.`, null, new Set(), 'notes');
+      const st = { key, value, phase: 'ready', reset: resetLive };
+      ui.auditConfirm = st;
+      paint(st, btn, box);
     };
-    if (ui.auditConfirm?.key === key && ui.auditConfirm.value === details()) show(ui.auditConfirm.value, b, question);
-    else reset(b, question);
+    const startPreview = (value, btn, box) => {
+      if (ui.auditConfirm) ui.auditConfirm.reset();
+      const controller = new window.AbortController();
+      const token = ++confirmSeq;
+      const st = {
+        key, value, token, phase: 'loading', startedAt: ctx.now(), elapsedSec: 0,
+        preview: null, error: '', controller, timer: null, reset: resetLive,
+      };
+      ui.auditConfirm = st;
+      paint(st, btn, box);
+      const scheduleTick = () => {
+        st.timer = window.setTimeout(() => {
+          if (ui.auditConfirm !== st || st.phase !== 'loading') { st.timer = null; return; }
+          st.elapsedSec = Math.max(0, Math.floor((ctx.now() - st.startedAt) / 1000));
+          const liveBtn = liveBtnFor();
+          const liveBox = questionFor(liveBtn);
+          if (liveBox) {
+            const s = liveBox.querySelector('.sh-audit-preview-status');
+            if (s) s.textContent = `Preparing preview… · ${st.value} · ${st.elapsedSec} s`;
+          }
+          scheduleTick();
+        }, 1000);
+      };
+      scheduleTick();
+      let req;
+      try {
+        req = Promise.resolve(prepare({ signal: controller.signal }));
+      } catch (err) {
+        req = Promise.reject(err);
+      }
+      req.then((pv) => {
+        if (ui.auditConfirm !== st || st.token !== token) return;
+        if (st.timer) { window.clearTimeout(st.timer); st.timer = null; }
+        st.controller = null;
+        const head = opts.currentHead?.();
+        if (value !== details()) {
+          resetLive();
+          return;
+        }
+        if (head && pv?.commit && pv.commit !== head) {
+          st.phase = 'error';
+          st.error = 'HEAD changed while preparing preview.';
+        } else {
+          st.phase = 'ready';
+          st.preview = pv;
+        }
+        const liveBtn = liveBtnFor();
+        paint(st, liveBtn, questionFor(liveBtn) || box);
+      }).catch((err) => {
+        if (err?.name === 'AbortError' || ui.auditConfirm !== st || st.token !== token) return;
+        if (st.timer) { window.clearTimeout(st.timer); st.timer = null; }
+        st.controller = null;
+        st.phase = 'error';
+        st.error = err?.message || 'Cannot prepare preview.';
+        const liveBtn = liveBtnFor();
+        paint(st, liveBtn, questionFor(liveBtn) || box);
+      });
+    };
+    const cur = ui.auditConfirm;
+    if (cur?.key === key && cur.value === details()) {
+      const head = opts.currentHead?.();
+      if (cur.phase === 'ready' && head && cur.preview?.commit && cur.preview.commit !== head) {
+        reset(b, question);
+      } else {
+        paint(cur, b, question);
+      }
+    } else {
+      reset(b, question);
+    }
+    question.onkeydown = (e) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      const box = e.currentTarget;
+      const btn = box.parentElement?.querySelector('[data-guard]') || liveBtnFor();
+      reset(btn, box);
+      ctx.focusQuiet(btn);
+    };
+    b.onkeydown = (e) => {
+      if (e.key !== 'Escape' || ui.auditConfirm?.key !== key) return;
+      e.preventDefault();
+      resetLive();
+      ctx.focusQuiet(e.currentTarget);
+    };
     cancel.onclick = e => {
       const box = e.currentTarget.parentElement;
       const btn = box.parentElement.querySelector('[data-guard]');
@@ -564,12 +691,29 @@ window.DASH_APP.auditStart = (() => {
       if (!btn.isConnected || btn.disabled) return;
       const box = questionFor(btn);
       const value = details();
-      if (ui.auditConfirm?.key !== key || ui.auditConfirm.value !== value) {
-        show(value, btn, box);
+      const st = ui.auditConfirm;
+      if (!prepare) {
+        if (st?.key !== key || st.value !== value) {
+          show(value, btn, box);
+          return;
+        }
+        reset(btn, box);
+        go(btn);
         return;
       }
+      if (st?.key !== key || st.value !== value || st.phase === 'error') {
+        startPreview(value, btn, box);
+        return;
+      }
+      if (st.phase === 'loading') return;
+      const head = opts.currentHead?.();
+      if (head && st.preview?.commit && st.preview.commit !== head) {
+        startPreview(value, btn, box);
+        return;
+      }
+      const pv = st.preview;
       reset(btn, box);
-      go(btn);
+      go(btn, pv);
     };
   }
 

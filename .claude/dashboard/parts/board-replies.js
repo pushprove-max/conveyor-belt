@@ -38,7 +38,7 @@
     // this change.
     function answerRecord(action, to, said, r, here) {
       let rec = null;
-      try { rec = JSON.parse(said); } catch { /* not a record: the answer is text */ }
+      try { rec = JSON.parse(window.DASH_APP.control.recordLine(said)); } catch { /* not a record: the answer is text */ }
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
       const ms = Number.isFinite(at) && at > 0 ? at * 1000 : null;
       if (rec && typeof rec === 'object' && typeof rec.mode === 'string') {
@@ -123,13 +123,7 @@
     }
     // Hold and Queue undo each other.
     function hold(item) { const n = String(item.issue); send('hold', [n], null, null, (r) => send('release', [n], null, r)); }
-    function releasedAt(rec, n) {
-      const e = rec && rec.released && typeof rec.released === 'object' ? rec.released[String(n)] : null;
-      return typeof e === 'string' ? e : e && typeof e.at === 'string' ? e.at : null;
-    }
-    function releaseTime(text, n) {
-      try { return releasedAt(JSON.parse(text), n); } catch { return null; }
-    }
+    const { releasedAt, releaseLineAt, recordLine } = window.DASH_APP.control;
     // Released before a queued card: its place in the order is set while it is still held, and only then is it
     // released, so a loop that picks between the two never takes it ahead of where it was put. Both name the project
     // the card was moved in, whichever is picked while the first is out.
@@ -137,21 +131,25 @@
     // still waits, in the project it was released in: another project picked forgets it.
     function release(item, before) {
       const n = String(item.issue), wasHeld = Boolean(ctl() && issues(ctl().held).includes(item.issue));
-      let relAt = null;
-      const capture = (text) => { relAt = releaseTime(text, n); return text; };
+      const isBenefit = !wasHeld && shared.benefitOnly(item);
+      let relAt = null, orderBack = null;
+      const capture = (text) => { relAt = releaseLineAt('release', text, n); return recordLine(text); };
       const done = () => { if (waitsOf(item).length) S.released.add(item.issue); };
       // A benefit-only issue was not in held: Undo removes only its released entry if still at relAt, never adding a hold.
+      // After a drag onto Queue, restore the prior pins once the release Undo succeeds.
       const undo = (r) => {
-        if (wasHeld) { send('hold', [n], null, r); return; }
-        if (!relAt) { say(`Not done: Undo has no release time for #${n}.`); return; }
-        send('release', ['--undo', relAt, n], null, r);
+        const rel = wasHeld ? send('hold', [n], null, r)
+          : relAt ? send('release', ['--undo', relAt, n], null, r)
+            : (say(`Not done: Undo has no release time for #${n}.`), Promise.resolve(false));
+        return rel.then((ok) => (ok && orderBack ? orderBack(r) : ok));
       };
-      if (!before) { send('release', [n], done, null, undo, undefined, undefined, { batchRecord: capture }); return; }
+      const args = isBenefit ? ['--benefit', n] : [n];
+      if (!before) { send('release', args, done, null, undo, undefined, undefined, { batchRecord: capture }); return; }
       const repo = S.d.repo;
-      place(item, before).then((ok) => { if (ok) send('release', [n], done, repo, undo, undefined, undefined, { batchRecord: capture }); });
+      place(item, before, (b) => { orderBack = b; }).then((ok) => { if (ok) send('release', args, done, repo, undo, undefined, undefined, { batchRecord: capture }); });
     }
     window.DASH_APP.control.hear(hear);
     window.DASH_APP.control.idle(clearWait);
-    return { answerRecord, heard, keepFor, hear, hold, release, releasedAt, releaseTime, captureBtn, takeBtn, fbPlace, fbStart, fbDone, fbSync };
+    return { answerRecord, heard, keepFor, hear, hold, release, releasedAt, releaseLineAt, recordLine, captureBtn, takeBtn, fbPlace, fbStart, fbDone, fbSync };
   });
 })();

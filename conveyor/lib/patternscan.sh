@@ -75,16 +75,22 @@ The severity is P0, P1, P2 or P3. The cluster id is lower-case letters, digits a
 # the model: --model's, else the Tests seat (taseat()), which --model does not need. With neither --since nor --diff,
 # the scan starts at the store's watermarkSha (psstore()) when it is a commit, else at all.
 patternscan() { # [<flag> <value>]...
-  local cli model effort since='' area='' diff='' diffs='' spec='' src='' seen=' ' sha id w x usage pinned=()
-  usage='usage: conveyor.sh testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--source <commits|selfheals|both>] [--model <cli>:<model>:<effort>]'
+  local cli model effort since='' area='' diff='' diffs='' spec='' src='' seen=' ' sha id w x usage pinned=() preview=0 preview_id=''
+  usage='usage: conveyor.sh testaction pattern-scan [--preview | --preview-id <id>] [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--source <commits|selfheals|both>] [--model <cli>:<model>:<effort>]'
   while [ $# -gt 0 ]; do
-    [ $# -ge 2 ] && [[ $1 =~ ^--(since|area|diff|diffs|source|model)$ ]] || { echo "$usage" >&2; return 2; }
+    if [ "$1" = --preview ]; then
+      [ "$preview" = 0 ] || { echo "conveyor: --preview is given twice; no session started" >&2; return 2; }
+      preview=1; shift; continue
+    fi
+    [ $# -ge 2 ] && [[ $1 =~ ^--(since|area|diff|diffs|source|model|preview-id)$ ]] || { echo "$usage" >&2; return 2; }
     [[ $seen != *" $1 "* ]] || { echo "conveyor: $1 is given twice; no session started" >&2; return 2; }
     [ -n "$2" ] || { echo "conveyor: $1 has no value; no session started" >&2; return 2; }
     seen+="$1 "
-    case $1 in --since) since=$2 ;; --area) area=$2 ;; --diff) diff=$2 ;; --diffs) diffs=$2 ;; --source) src=$2 ;; *) spec=$2 ;; esac
+    case $1 in --since) since=$2 ;; --area) area=$2 ;; --diff) diff=$2 ;; --diffs) diffs=$2 ;; --source) src=$2 ;; --preview-id) preview_id=$2 ;; *) spec=$2 ;; esac
     shift 2
   done
+  [ "$preview" = 0 ] || { [ -z "$preview_id" ] && [ -z "${continuation:-}" ]; } \
+    || { echo "conveyor: --preview cannot be combined with --preview-id or --continue" >&2; return 2; }
   sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) && [ -n "$sha" ] \
     || { echo "conveyor: $BRANCH has no commit; no session started" >&2; return 2; }
   [ -z "$since" ] || [ -z "$diff" ] || { echo "conveyor: give --since or --diff, not both; no session started" >&2; return 2; }
@@ -118,14 +124,22 @@ patternscan() { # [<flag> <value>]...
     w=$(jq -r 'objects | .watermarkSha | strings' "$TESTACTS/$PSSTORE" 2>/dev/null)
     if [[ $w =~ ^[0-9a-f]{40,64}$ ]] && git -C "$MAIN" cat-file -e "$w^{commit}" 2>/dev/null; then since=$w; else since=all; fi
   fi
+  if [ "$preview" = 1 ]; then
+    ca_preview_pattern "$sha" "$since" "$area" "$diff" "${diffs:-hotspots}" "$src" "$cli" "$model" "$effort"
+    return $?
+  fi
+  if [ -n "$preview_id" ]; then
+    ca_preview_pattern_claim "$preview_id" "$sha" "$since" "$area" "$diff" "${diffs:-hotspots}" "$src" "$cli" "$model" "$effort" || return $?
+  fi
   id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
-  taput "$TESTACTS/$id.json" "$(jq -cn --arg resume "${continuation:-}" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson l "$TESTACTION_TIMEOUT" \
+  taput "$TESTACTS/$id.json" "$(jq -cn --arg pid "$preview_id" --arg resume "${continuation:-}" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson l "$TESTACTION_TIMEOUT" \
     --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg s "$since" --arg a "${area%/}" --arg d "$diff" --arg ds "${diffs:-hotspots}" --arg src "$src" 'def opt: if . == "" then null else . end;
     {id: $id, action: "pattern-scan", file: null, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e,
       limit: $l, verdict: null, mode: (if $d == "" then "history" else "diff" end), since: ($s | opt), area: ($a | opt), diffSpec: ($d | opt), diffs: $ds,
       source: $src, patterns: null, cards: null, skipped: null, promoteHarm: null, dropStale: null, clusterBatches: null, closed: null}
-    + (if $resume=="" then {} else {continueId:$resume} end)')" \
+    + (if $resume=="" then {} else {continueId:$resume} end)
+    + (if $pid=="" then {} else {previewId:$pid} end)')" \
     || { echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
   taask "$id"
 }
@@ -136,40 +150,59 @@ patternscan() { # [<flag> <value>]...
 # selfHeals.escalationRadar). commitaudit.py reads the record's source (commits for a record with none) and the state
 # folder (--state), read only. The store's landed patterns, with their healIds, go to $TESTACTS/<id>.landed
 # (commitaudit.py --landed), and the ids of the known patterns the prompt names to $TESTACTS/<id>.known (psstore()). A dossier that cannot be made fails the action, with why (return 1).
-# shellcheck disable=SC2034,SC2154 # p: tastart()'s prompt, which it gives tarun(); r: tastart()'s record
-psfacts() { # <id>
-  local f=$TESTACTS/$1 since area diff diffs head src args=() out st
-  local psid='select(.id | test("^[a-z0-9][a-z0-9-]{0,63}$"))'
-  jqget "$r" since since area area diffSpec diff diffs diffs commit head source src || { tafail "$1" "the record of the scan does not read"; return 1; }
-  # A history scan reads up to the record's commit, the one its read-only copy of main holds (tastart()).
-  [ "$diff" = null ] && args=(--since "$since" --head "$head") || args=(--diff "$diff")
-  [ "$area" = null ] || args+=(--area "$area")
-  # The self-heals of the state folder, read only (a record asked before --source is a scan of the commits alone).
+# Read-only Commit Patterns dossier preparation shared by psfacts() and ca_preview_pattern().
+# Reads $TESTACTS/$PSSTORE (never calls psland()), writes <prefix>.topics, <prefix>.known, <prefix>.landed (history),
+# <prefix>.shas, <prefix>.pages and <prefix>.facts. Returns 1 with reason on stderr on failure.
+ps_prepare_dossier() { # <prefix> <head> <since> <area> <diff> <diffs> <src>
+  local f=$1 head=$2 since=$3 area=$4 diff=$5 diffs=$6 src=$7
+  local args=() out st psid='select(.id | test("^[a-z0-9][a-z0-9-]{0,63}$"))'
+  if [ -z "$diff" ] || [ "$diff" = null ]; then
+    args=(--since "$since" --head "$head")
+  else
+    args=(--diff "$diff")
+  fi
+  [ -z "$area" ] || [ "$area" = null ] || args+=(--area "${area%/}")
   [[ $src =~ ^(commits|selfheals|both)$ ]] || src=commits
   args+=(--source "$src" --state "${STATE%/*}" --prompt)
-  # The filed patterns whose cards landed since the last scan are set landed first (psland()).
-  psland
-  # Keep all topics in the review copy for lookup, and page their summaries alongside evidence.
   st=$PSEMPTY
   if [ -e "$TESTACTS/$PSSTORE" ]; then
-    st=$(jq -cse "$PSSTOREOK" "$TESTACTS/$PSSTORE") || { tafail "$1" "the patterns store does not read"; return 1; }
+    st=$(jq -cse "$PSSTOREOK" "$TESTACTS/$PSSTORE") || { echo "the patterns store does not read" >&2; return 1; }
   fi
   jq -c '{known: [.patterns[] | select(.status | IN("proposed", "filed")) | '"$psid"' | {id, tier, target, summary}],
     closed: [.patterns[] | select(.status == "closed") | '"$psid"'] | sort_by(.closedAt) | map({id, tier, target, summary}),
     dismissed: [.patterns[] | select(.status == "dismissed") | '"$psid"' | .id]}' <<<"$st" > "$f.topics" &&
-    jq -c '[.known[].id]' "$f.topics" > "$f.known" || { tafail "$1" "the known patterns could not be written"; return 1; }
+    jq -c '[.known[].id]' "$f.topics" > "$f.known" || { echo "the known patterns could not be written" >&2; return 1; }
   args+=(--topics "$f.topics" --topic-page "$PSMAXKNOWN")
-  if [ "$diff" = null ]; then
+  if [ -z "$diff" ] || [ "$diff" = null ]; then
     jq -c --arg hid "$PSHEALID" '[.patterns[] | select(.status == "landed" and (.landedSha | type) == "string")
       | {id, landedSha, signature, area, healIds: [.healIds | arrays | .[] | strings | select(test($hid))]}
         + if (.match | type) == "string" and (.matchGlob | type) == "string" then {match, matchGlob} else {} end]' <<<"$st" > "$f.landed" \
-      || { tafail "$1" "the landed patterns could not be written to $f.landed"; return 1; }
-    # A landed pattern's match counts no test file unless its glob fits test files only (TESTRX, names()).
+      || { echo "the landed patterns could not be written to $f.landed" >&2; return 1; }
     [ -n "${TESTRX:-}" ] || names > /dev/null 2>&1 || :
     args+=(--landed "$f.landed" --tests "${TESTRX:-}")
   fi
-  out=$(python3 "$CODE/tools/commitaudit.py" --repo "$MAIN" "${args[@]}" --diffs "$diffs" --shas "$f.shas" --out "$f.facts" 2>&1 > "$f.pages" < /dev/null 8>&- {TALOCK}>&-) \
-    || { tafail "$1" "the dossier of the commits could not be made: ${out:0:300}"; return 1; }
+  if [ -n "${TALOCK:-}" ]; then
+    out=$(python3 "$CODE/tools/commitaudit.py" --repo "$MAIN" "${args[@]}" --diffs "$diffs" --shas "$f.shas" --out "$f.facts" 2>&1 > "$f.pages" < /dev/null 8>&- {TALOCK}>&-)
+  else
+    out=$(python3 "$CODE/tools/commitaudit.py" --repo "$MAIN" "${args[@]}" --diffs "$diffs" --shas "$f.shas" --out "$f.facts" 2>&1 > "$f.pages" < /dev/null 8>&-)
+  fi || { echo "the dossier of the commits could not be made: ${out:0:300}" >&2; return 1; }
+}
+
+# shellcheck disable=SC2034,SC2154 # p: tastart()'s prompt, which it gives tarun(); r: tastart()'s record
+psfacts() { # <id>
+  local f=$TESTACTS/$1 since area diff diffs head src out preview_id
+  jqget "$r" since since area area diffSpec diff diffs diffs commit head source src || { tafail "$1" "the record of the scan does not read"; return 1; }
+  preview_id=$(jq -r '.previewId // ""' <<<"$r") || preview_id=''
+  psland
+  if [ -n "$preview_id" ]; then
+    ca_preview_pattern_use "$preview_id" "$r" "$f" \
+      || { tafail "$1" "Preview $preview_id is stale or missing. Prepare a new preview before starting Commit Patterns."; return 1; }
+  else
+    if ! out=$(ps_prepare_dossier "$f" "$head" "$since" "$area" "$diff" "$diffs" "$src" 2>&1); then
+      tafail "$1" "$out"
+      return 1
+    fi
+  fi
   local total key
   total=$(wc -l < "$f.pages") && (( total > 0 )) &&
     key=$({ jq -c '[.project,.commit,.since,.area,.diffSpec,.diffs,.source,.cli,.model,.effort]' <<<"$r" && cat "$f.pages" "$f.shas"; } | p_sha256) &&

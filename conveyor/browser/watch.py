@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any
 
 if __package__:
-    from . import cdp, viewer
+    from . import cdp, launch, viewer
 else:
     import cdp
+    import launch
     import viewer
 
 
@@ -65,8 +66,34 @@ def attach(rec, client):
     client.on_event('Page.frameNavigated', lambda _, p, tid: on_frame_navigated(rec, tid, p['frame']))
 
 
-def prepare(rec, method: str, route: str, body: dict[str, Any]) -> tuple[int, dict | Watch]:
+def browser_state(rec, launcher) -> tuple[bool, str]:
+    """Return (available, error) without conflating invalid CB_BROWSER_BIN with ordinary absence."""
+    if rec.cdp is not None or launcher is not launch.launch_browser:
+        return True, ''
+    try:
+        return launch.discover_browser() is not None, ''
+    except launch.BrowserNotFoundError as exc:
+        return False, str(exc)
+
+
+def status_payload(rec, launcher) -> dict[str, Any]:
+    """Build /cb/v1/status payload including hasBrowser and any browserError."""
+    has_browser, browser_err = browser_state(rec, launcher)
+    data = {**rec.status_dict(), 'hasBrowser': has_browser}
+    if browser_err:
+        data['browserError'] = browser_err
+    return data
+
+
+def prepare(rec, method: str, route: str, body: dict[str, Any], *, launcher=None) -> tuple[int, dict | Watch]:
     """Return an HTTP response or a validated watch (status zero) for lazy launch."""
+    if route == '/cb/v1/watch' and method == 'POST' and body.get('auto') is True and launcher is not None:
+        has_browser, browser_err = browser_state(rec, launcher)
+        if browser_err:
+            rec.last_error = browser_err
+            return 503, {'error': browser_err, 'hint': rec.browser_hint}
+        if not has_browser:
+            return 200, {'skipped': True, 'reason': 'no-browser', 'watching': False}
     if method == 'GET' and route == '/cb/v1/watch':
         return 200, {'watches': _list(rec)}
     if method != 'POST':

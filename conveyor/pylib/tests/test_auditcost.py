@@ -2,8 +2,10 @@
 """Unit and auditpage.py progress checks for live per-run audit cost snapshots."""
 import json
 import os
+import signal
 import tempfile
 import unittest
+from unittest import mock
 
 from pylib.snapshot import acts as snap_acts
 from pylib.snapshot import auditcost, auditpage
@@ -584,6 +586,105 @@ class TestAuditCost(unittest.TestCase):
             mismatch_err = auditcost.read_cost(acts, RUN_B, {"state": "done", "model": MODEL_SONNET})
             self.assertEqual(mismatch_err["state"], "error")
             self.assertIn("run ID mismatch", mismatch_err["error"])
+
+    # Bug it catches (#4963 F3): _stat_live_file() duplicated nofollow.open_regular() without O_NONBLOCK,
+    # so a FIFO event file or rollout file could block progress reads indefinitely.
+    def test_stat_live_file_uses_nonblocking_nofollow_open(self):
+        class _Blocked(BaseException):
+            pass
+
+        def _alarm(_sig, _frame):
+            raise _Blocked("blocked opening FIFO")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            acts = os.path.join(tmp, "testactions")
+            os.makedirs(acts)
+            fifo_ev = os.path.join(acts, f"{RUN_A}.ev.try.1")
+            fifo_roll = os.path.join(tmp, "rollout-2027-01-02T05-00-00-fifo.jsonl")
+            os.mkfifo(fifo_ev)
+            os.mkfifo(fifo_roll)
+            real = os.path.join(acts, f"{RUN_A}.real")
+            hard = os.path.join(acts, f"{RUN_A}.hard")
+            sym = os.path.join(acts, f"{RUN_A}.sym")
+            with open(real, "w", encoding="utf-8") as fh:
+                fh.write("ok\n")
+            os.link(real, hard)
+            os.symlink(real, sym)
+            prev_handler = signal.signal(signal.SIGALRM, _alarm)
+            try:
+                signal.alarm(2)
+                self.assertIsNone(auditcost._stat_live_file(fifo_ev, inside_dir=acts))
+                self.assertIsNone(auditcost._stat_live_file(fifo_roll, rollout=True))
+                self.assertIsNone(auditcost._stat_live_file(sym, inside_dir=acts))
+                self.assertIsNone(auditcost._stat_live_file(hard, inside_dir=acts))
+                # Hard-linked regular file is still rejected inside acts, allowed only for rollouts.
+                roll_real = os.path.join(tmp, "rollout-2027-01-02T05-00-00-real.jsonl")
+                roll_hard = os.path.join(tmp, "rollout-2027-01-02T05-00-00-hard.jsonl")
+                with open(roll_real, "w", encoding="utf-8") as fh:
+                    fh.write("ok\n")
+                os.link(roll_real, roll_hard)
+                self.assertEqual(auditcost._stat_live_file(roll_hard, rollout=True), 3)
+
+                # Bug it catches (E3, E7): a recorded Codex rollout replaced by a FIFO or missing must report
+                # state=error instead of silently falling back to saved usage or invoking _run_live_reader().
+                ev_codex = os.path.join(acts, f"{RUN_A}.ev.try.cx")
+                with open(ev_codex, "w", encoding="utf-8") as fh:
+                    fh.write('{"type":"thread.started","thread_id":"fifo-tid"}\n')
+                auditcost.update_usage(acts, RUN_A, {
+                    "attemptId": "w1.m0.t1",
+                    "state": "inflight",
+                    "cli": "codex",
+                    "model": "gpt-6.2-sol",
+                    "effort": "medium",
+                    "time": "2027-01-02T05:00:10Z",
+                    "liveSource": {"evPath": ev_codex, "evSize": 0, "rollPath": fifo_roll, "rollSize": 10},
+                })
+                with mock.patch.object(auditcost, "_run_live_reader", side_effect=AssertionError("must not invoke live reader for rejected rollout")):
+                    res = auditcost.read_cost(acts, RUN_A, {"state": "running", "cli": "codex", "model": "gpt-6.2-sol"}, live=True)
+                self.assertIsNone(res["usd"])
+                self.assertEqual(res["state"], "error")
+                self.assertEqual(res["freshness"], "error")
+                self.assertIn("FIFO", res["error"])
+
+                missing_roll = os.path.join(tmp, "rollout-2027-01-02T05-00-00-missing.jsonl")
+                auditcost.update_usage(acts, RUN_B, {
+                    "attemptId": "w1.m0.t1",
+                    "state": "inflight",
+                    "cli": "codex",
+                    "model": "gpt-6.2-sol",
+                    "effort": "medium",
+                    "time": "2027-01-02T05:00:10Z",
+                    "liveSource": {"evPath": ev_codex, "evSize": 0, "rollPath": missing_roll, "rollSize": 10},
+                })
+                with mock.patch.object(auditcost, "_run_live_reader", side_effect=AssertionError("must not invoke live reader for missing rollout")):
+                    res_missing = auditcost.read_cost(acts, RUN_B, {"state": "running", "cli": "codex", "model": "gpt-6.2-sol"}, live=True)
+                self.assertIsNone(res_missing["usd"])
+                self.assertEqual(res_missing["state"], "error")
+                self.assertEqual(res_missing["freshness"], "error")
+                self.assertIn(os.path.basename(missing_roll), res_missing["error"])
+
+                # A live event file replaced by a FIFO must also report state=error instead of silently falling back.
+                auditcost.update_usage(acts, RETRY_A, {
+                    "attemptId": "w1.m0.t1",
+                    "state": "inflight",
+                    "cli": "claude",
+                    "model": MODEL_SONNET,
+                    "effort": "medium",
+                    "time": "2027-01-02T05:00:10Z",
+                    "liveSource": {"evPath": fifo_ev, "evSize": 0},
+                })
+                with mock.patch.object(auditcost, "_run_live_reader", side_effect=AssertionError("must not invoke live reader for rejected event file")):
+                    res_ev = auditcost.read_cost(acts, RETRY_A, {"state": "running", "cli": "claude", "model": MODEL_SONNET}, live=True)
+                self.assertIsNone(res_ev["usd"])
+                self.assertEqual(res_ev["state"], "error")
+                self.assertEqual(res_ev["freshness"], "error")
+                self.assertIn("FIFO", res_ev["error"])
+
+                # Direct _run_live_reader call with a FIFO rollout path is also rejected before cxtotal().
+                self.assertIsNone(auditcost._run_live_reader("codex", ev_codex, "gpt-6.2-sol", "medium", 1, fifo_roll))
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, prev_handler)
 
 
 if __name__ == "__main__":

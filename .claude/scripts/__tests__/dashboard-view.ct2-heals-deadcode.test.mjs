@@ -44,8 +44,9 @@ test('Dead Code shows the accepted wave before the 42 second snapshot without a 
     button.click();
   };
   enter(target);
+  await settle();
   assert.equal(w.document.activeElement, target);
-  assert.match(question().textContent, /All areas.*Tests model.*batch/);
+  assert.match(question().textContent, /All areas.*Tests model.*wave/);
   states.push(controls());
   advance(w, 6000);
   assert.equal(question().hidden, false);
@@ -53,6 +54,7 @@ test('Dead Code shows the accepted wave before the 42 second snapshot without a 
   assert.equal(w.document.activeElement, target);
   assert.equal(question().hidden, true);
   target.click();
+  await settle();
   // A snapshot must not redirect the next area edit to detached confirmation controls.
   snap(w, snapshot({ open: [finding('orphan-module', 'Unreferenced', 1)] }));
   assert.equal(question().hidden, false);
@@ -65,7 +67,14 @@ test('Dead Code shows the accepted wave before the 42 second snapshot without a 
   const updated = snapshot({ open: [] });
   updated.panels.declined.data.heals[0].testsSeat = { cli: 'codex', model: 'updated-model', effort: 'high' };
   snap(w, updated);
+  w.previewReply = { ok: true, status: 200, json: async () => ({
+    previewId: null, action: 'deadcode-audit', commit: 'ce81341000000000000000000000000000000000',
+    area: 'src', cli: 'codex', model: 'updated-model', effort: 'high', fallbacks: [], skeptic: null,
+    coverage: { scannedFiles: 12, handledGroups: 0, remainingCandidates: 2, remainingGroups: 2, batchCount: 1 },
+    cost: { state: 'unknown', usd: null, reason: 'No comparable runs yet.', uncertainty: 'Retries and fallbacks can add extra calls.' },
+  }) };
   target.click();
+  await settle();
   assert.match(question().textContent, /src.*codex:updated-model:high/);
   assert.equal(w.posts.length, 0);
   const start = w.clock, trace = [], fetch = w.fetch;
@@ -155,6 +164,7 @@ test('Dead Code loads from shared registry, filters Test-only/Unreferenced chips
     if (reply) {
       w.reply = { ok: true, status: 200, text: async () => reply };
       button.click();
+      await settle();
       assert.equal(w.posts.length, 0, name + ' must arm before posting');
     }
     button.click();

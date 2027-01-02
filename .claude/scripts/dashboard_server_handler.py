@@ -338,12 +338,12 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
         # apply or filing, a pattern scan's filing (a line a setting or card), or a suite reset's apply (tests-reset.js applyOf()); the ruling row keeps its last line.
         # So is a Diff Scan filing's (release-scan file: the card filed and the warnings it left out, then its hold, lib/heals.sh).
-        # So is Order first's release --plain, and its Undo's hold --released: the engine's line, which names the issues
-        # it released or held, then the record (post(), parts/rules-moves.js).
+        # So is Order first's release --plain, release --benefit, its Undo's hold --released, and now (whose saved line carries --at
+        # for benefit-only Undo): the engine's line, then the record (post(), parts/rules-moves.js; board-replies.js).
         # So is suite-workflow-show (the full workflow YAML preview).
         whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) or (action == 'tests-reset' and args[:1] == ['apply']) \
             or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file', 'release-scan-file', 'suite-workflow-show') or _patterns.is_audit_file_action(action) \
-            or (action == 'release' and args[:1] == ['--plain']) or (action == 'hold' and args[:1] == ['--released'])
+            or (action == 'release' and args[:1] in (['--plain'], ['--benefit'])) or (action == 'now' and args[:1] not in (['--undo'], ['--batch'])) or (action == 'hold' and args[:1] == ['--released'])
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         if results is None and self._merged_after(action, run):
             answer = '\n'.join([said] + run.stderr.strip().splitlines())
@@ -391,6 +391,8 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return _automations.handle_get(self, path)
         if path == '/api/audit-findings':
             return self.audit_findings()
+        if path == '/api/audit-preview':
+            return self.audit_preview()
         if path.startswith(_ghchecks.PATH):
             return self.github_checks(path.removeprefix(_ghchecks.PATH))
         if path == '/api/remote' or path.startswith('/api/remote/'):
@@ -618,6 +620,32 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
             return self.reply(400, result['invalid'])
         if 'error' in result:
             return self.reply(409, result['error'])
+        return Handler.json_reply(self, 200, result, {'Cache-Control': 'no-store'})
+
+    def audit_preview(self):
+        user = self.authed()
+        if not user:
+            return self.reply(401, 'Log in to preview an audit.')
+        if not _auth.is_admin(user):
+            return self.reply(403, 'Only an admin can preview a code audit or commit pattern scan.')
+        qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+        cli_action, args, why = _patterns.preview_args(qs)
+        if why:
+            return self.reply(400, why)
+        route = self._tracker_host(qs['repo'][0])
+        if not route:
+            return
+        host, target, engine, records = route
+        err, run = _tracker.exec_host_script(host, target, _patterns.preview_script(engine, records[qs['repo'][0]], cli_action, args), None, 180)
+        if err:
+            return self.reply(*err)
+        if run.returncode:
+            msg = (run.stderr.strip().splitlines() or ['Cannot prepare audit preview.'])[-1]
+            return self.reply(400 if run.returncode == 2 else 502, msg)
+        try:
+            result = json.loads(run.stdout)
+        except ValueError:
+            return self.reply(502, 'The host returned an invalid audit preview.')
         return Handler.json_reply(self, 200, result, {'Cache-Control': 'no-store'})
 
     def github_checks(self, what):

@@ -642,6 +642,25 @@ test('costDisplay and costKey distinguish all cost states without altering progr
   assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 2, liveBytes: 500, usd: 0.12, freshness: 'live', model: 'm1' } }), true);
   assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 3, liveBytes: 200, usd: 0.12, freshness: 'live', model: 'm1' } }), true);
   assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 4, liveBytes: 100, usd: 0.50, freshness: 'final', model: 'm2' } }), false);
+  // Writer race within the same wave: a higher seq saved from earlier event bytes (or pending before usage) must not roll back live progress.
+  const liveWave = { id: RUN, cost: { seq: 2, liveBytes: 400, usd: 0.45, attempts: 1, completed: 0, state: 'estimated', freshness: 'live', model: 'm1', updatedAt: '2027-01-02T05:00:10Z' } };
+  assert.equal(cov.costStale(liveWave, { id: RUN, cost: { seq: 3, liveBytes: 100, usd: 0.12, attempts: 1, completed: 0, freshness: 'live', model: 'm1', updatedAt: '2027-01-02T05:00:11Z' } }), true);
+  // Same-wave race where both writer and progress stat'd the same bytes before parsing (E1),
+  // or writer stat'd more bytes after parsing earlier usage than progress parsed (E6).
+  assert.equal(cov.costStale(liveWave, { id: RUN, cost: { seq: 3, liveBytes: 400, usd: 0.12, attempts: 1, completed: 0, freshness: 'live', model: 'm1', updatedAt: '2027-01-02T05:00:11Z' } }), true);
+  assert.equal(cov.costStale(liveWave, { id: RUN, cost: { seq: 3, liveBytes: 500, usd: 0.12, attempts: 1, completed: 0, freshness: 'live', model: 'm1', updatedAt: '2027-01-02T05:00:11Z' } }), true);
+  assert.equal(cov.costStale(liveWave, { id: RUN, cost: { seq: 2, liveBytes: 400, usd: 0.12, attempts: 1, completed: 0, freshness: 'live', model: 'm1', updatedAt: '2027-01-02T05:00:11Z' } }), true);
+  assert.equal(cov.costStale(liveWave, { id: RUN, cost: { seq: 2, liveBytes: 500, usd: 0.12, attempts: 1, completed: 0, freshness: 'live', model: 'm1', updatedAt: '2027-01-02T05:00:11Z' } }), true);
+  assert.equal(cov.costStale(liveWave, { id: RUN, cost: { seq: 3, liveBytes: 500, usd: null, attempts: 1, completed: 0, freshness: 'pending', model: 'm1', updatedAt: '2027-01-02T05:00:11Z' } }), true);
+  assert.equal(cov.costStale(liveWave, { id: RUN, cost: { seq: 3, liveBytes: 400, usd: null, attempts: 1, completed: 0, freshness: 'pending', model: 'm1', updatedAt: '2027-01-02T05:00:11Z' } }), true);
+  assert.equal(cov.costStale(liveWave, { id: RUN, cost: { seq: 3, liveBytes: 0, usd: null, attempts: 1, completed: 0, freshness: 'pending', model: 'm1', updatedAt: '2027-01-02T05:00:11Z' } }), true);
+  assert.equal(cov.costStale(liveWave, { id: RUN, cost: { seq: 3, liveBytes: 0, usd: null, attempts: 2, completed: 1, freshness: 'pending', model: 'm2' } }), false);
+  assert.equal(cov.costStale(liveWave, { id: RUN, cost: { seq: 3, liveBytes: 450, usd: 0.50, attempts: 1, completed: 0, freshness: 'live', model: 'm1' } }), false);
+  // A higher-seq final snapshot may still replace a lower-seq final snapshot (e.g. repricing).
+  assert.equal(cov.costStale(
+    { id: RUN, cost: { seq: 3, usd: 0.50, attempts: 1, completed: 1, freshness: 'final', model: 'm1' } },
+    { id: RUN, cost: { seq: 4, usd: 0.45, attempts: 1, completed: 1, freshness: 'final', model: 'm1' } },
+  ), false);
   assert.equal(cov.costStale(
     { id: RUN, cost: { usd: 0.45, freshness: 'live', model: 'm2', updatedAt: '2027-01-02T05:00:10Z' } },
     { id: RUN, cost: { usd: 0.12, freshness: 'live', model: 'm1', updatedAt: '2027-01-02T05:00:05Z' } },

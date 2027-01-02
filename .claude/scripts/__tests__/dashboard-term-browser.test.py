@@ -312,7 +312,7 @@ class DaemonAndProxyTest(unittest.TestCase):
             h.call_async(_ws_echo('/devtools/browser/never-issued'))
         self.assertIn('404', str(bad_uuid.exception))
 
-        from term_browser_fake_cdp import verify_http11_keepalive_proxy
+        from term_browser_proxy_check import verify_http11_keepalive_proxy
         verify_http11_keepalive_proxy(self, browserd, cli)
 
     # Bug it catches: slot leasing collides or skips lowest-free slot, clear wipes slot lock, fresh destroys
@@ -758,7 +758,7 @@ class ActionsCLIScreencastTest(unittest.TestCase):
     def test_viewer_click_keys_and_drag_do_not_wait_behind_mouse_moves(self):
         # Bug (#4820): the viewer loop waited for Chromium's answer to each move, so a click after 120 moves
         # of 60 ms each arrived about 7 s late, with every later key behind it.
-        from term_browser_fake_cdp import verify_viewer_input_order
+        from term_browser_viewer_checks import verify_viewer_input_order
 
         h = _DaemonHarness(self)
         port = h.call_async(h.daemon.reserve('ct-input', 'input-repo'))['port']
@@ -771,7 +771,7 @@ class ActionsCLIScreencastTest(unittest.TestCase):
         h.call_async(verify_viewer_click_in_scroll(self, cdp, port, h.fakes, h.daemon.terminals['ct-scroll']))
 
     def test_viewer_move_over_the_old_tab_does_not_reach_the_new_tab(self):
-        from term_browser_fake_cdp import verify_viewer_stale_tab_move
+        from term_browser_viewer_checks import verify_viewer_stale_tab_move
         h = _DaemonHarness(self)
         port = h.call_async(h.daemon.reserve('ct-tabs', 'input-repo'))['port']
         h.call_async(verify_viewer_stale_tab_move(self, cdp, port, h.fakes, h.daemon.terminals['ct-tabs']))

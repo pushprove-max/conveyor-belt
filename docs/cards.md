@@ -171,7 +171,7 @@ Each card builds, reviews, tests and lands as any card does. No size check split
 An issue with a `Benefit:` or `Guards:` line that says `Not measured` or `No live case` does not start a card until
 the owner approves it. The Board shows it as skipped by the rule `no live benefit`, a rule of Conveyor's own: you
 cannot change it in Rules, but you can release it from the Board (drag to the queue, Release hold, Start now, or
-multiple selection), run `conveyor.sh control release <issue>`, add a comment with a line such as
+multiple selection), run `conveyor.sh control release --benefit <issue>`, add a comment with a line such as
 `Benefit approved: 2026-12-02, approve and build` as the repository's owner, or add the label `benefit-approved`.
 [The benefit hold](configuration.md#the-benefit-hold) gives the lines that Conveyor reads, who the owner is, and when
 a line in the issue text counts.
@@ -1607,9 +1607,7 @@ The list is fixed in batches, by area. The Board's Self-heals tab splits into si
 **Resource Leaks**, **Guard Conflicts**, **Performance** and **Commit Patterns**.
 Older links such as `?view=ssot`, `?view=fallbacks` and `?view=guards` still open the named audit.
 
-Choose a scope and model, then select **Run**. Check the choices and select the same button again to start.
-Each batch can cost money. **Cancel** or a change to the scope or model cancels the confirmation.
-To stop a run, select **Stop** twice.
+Choose a scope and model, then select **Run**. The first click prepares a read-only preview with no model calls and no changes to findings, coverage, or checkpoints. For Code Audits, the preview shows scope, pinned commit SHA, judge and effort (including fallbacks and skeptic), files scanned, already handled groups, remaining candidates, and planned batch count. For Commit Patterns, it shows range, source, commits scanned, open self-heals when included, and planned evidence windows. When credible price and past usage data exist for the selected model, it shows an estimated USD range separate from candidate counts; when a price or comparable run history is missing, it says **Cost unknown** rather than showing zero. Variable factors such as retries, split rescue, fallback models, and skeptic cross-checks are noted. A slow preview stays open and never expires on its own. Select **Cancel** (or press **Escape**) to abort the preview or dismiss it, or change the scope or model to invalidate it. Select the same button again to launch the approved scope once, reusing the prepared preview when HEAD, scope, model, and findings have not changed; if any input changed, Conveyor rejects the stale preview and asks for a new one. To stop a run, select **Stop** twice.
 
 **Starting** means the Board sent the request. **Started** means the build machine accepted it.
 The Board keeps checking an active run while the audit tab is visible, including long runs and runs opened

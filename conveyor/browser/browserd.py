@@ -665,14 +665,6 @@ class BrowserDaemon:
             self._writers.discard(writer)
             writer.close()
 
-    def _has_browser(self, rec: TerminalRecord) -> bool:
-        if rec.cdp is not None or self._launcher is not _launch.launch_browser:
-            return True
-        try:
-            return _launch.discover_browser() is not None
-        except _launch.BrowserNotFoundError:
-            return False
-
     async def _handle_cb_api(
         self,
         rec: TerminalRecord,
@@ -696,13 +688,11 @@ class BrowserDaemon:
 
         # Non-driving routes never launch a browser lazily.
         if path in ('/cb/v1/watch', '/cb/v1/unwatch'):
-            if path == '/cb/v1/watch' and payload.get('auto') is True and not self._has_browser(rec):
-                return await self._send_json(writer, 200, {'skipped': True, 'reason': 'no-browser', 'watching': False})
-            status, result = watch.prepare(rec, method, path, payload)
+            status, result = watch.prepare(rec, method, path, payload, launcher=self._launcher)
             if status:
                 return await self._send_json(writer, status, result, HTTPStatus(status).phrase)
         if path == '/cb/v1/status':
-            return await self._send_json(writer, 200, {**rec.status_dict(), 'hasBrowser': self._has_browser(rec)})
+            return await self._send_json(writer, 200, watch.status_payload(rec, self._launcher))
         if path == '/cb/v1/cdp-url':
             ws = q.get('ws', ['0'])[0] == '1'
             return await self._send_json(writer, 200, {'url': rec.public_ws_url() if ws else rec.cdp_url()})
@@ -905,7 +895,7 @@ class BrowserDaemon:
                     rec = next((r for r in self.terminals.values() if r.tmux_pane == pane), None)
                 if rec is None:
                     return await self._send_json(writer, 404, {'error': 'terminal browser reservation not found'}, 'Not Found')
-                return await self._send_json(writer, 200, rec.status_dict())
+                return await self._send_json(writer, 200, watch.status_payload(rec, self._launcher))
             if path == '/reap' and method == 'POST':
                 reaped = await self.reap_once()
                 return await self._send_json(writer, 200, {'reaped': reaped})

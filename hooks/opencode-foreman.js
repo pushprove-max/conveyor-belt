@@ -283,11 +283,13 @@ async function setup(ctx) {
       const [tool_name, mapInput] = GUARDED_TOOLS[tool]
       const tool_input = mapInput(input, cwd)
       const tool_use_id = call.callID ?? call.id ?? ''
-      const { error, stdout, stderr } = await exec('pretool', sessionID, {
+      const pretoolFields = {
         tool_use_id,
         tool_name,
         tool_input,
-      })
+      }
+      if (tool !== 'shell') pretoolFields.posttool_html = true
+      const { error, stdout, stderr } = await exec('pretool', sessionID, pretoolFields)
       let parsed = null
       if (stdout) {
         try {
@@ -343,7 +345,7 @@ async function setup(ctx) {
           const tool_input = mapInput(input, cwd)
           const raw = tool === 'patch' ? tool_input.patchText : tool_input.file_path
           const htmlHit = typeof raw === 'string' && (tool === 'patch'
-            ? /\*\*\*\s+(?:(?:Add|Update)\s+File|Move\s+to):\s*[^\r\n]*\.html(?:\s|$)/i.test(raw)
+            ? /(?:^|\r?\n)\*\*\*[ \t]+(?:(?:Add|Update)[ \t]+File|Move[ \t]+to):[ \t]*[^\r\n]*\.html[ \t]*(?:\r?\n|$)/i.test(raw)
             : /\.html$/i.test(raw))
           if (htmlHit) {
             await exec('posttool', sessionID, { tool_use_id: callID, tool_name, tool_input })

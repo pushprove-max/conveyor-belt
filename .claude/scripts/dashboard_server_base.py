@@ -350,11 +350,11 @@ def card_act_script(conv, action, card):
 
 def order_ok(a, v):
     """`control order` (at most 500) and `unpin` (1 to 50) take issue numbers and card ids. Each order the Board sends,
-    and its Undo, is `order --was <pins> <issue>...`: pins is the list it was worked out from, a JSON list of at most 500 issue numbers
-    and card ids, each a string, and the host saves the order only while its record holds those pins."""
+    and its Undo (order or unpin), may pass `--was <pins>`: pins is the list it was worked out from, a JSON list of at most 500 issue numbers
+    and card ids, each a string, and the host saves the change only while its record holds those pins."""
     def pin(x):
         return isinstance(x, str) and (ISSUE.fullmatch(x) or CARD.fullmatch(x)) is not None
-    w = 2 if a == 'order' and v[:1] == ['--was'] else 0
+    w = 2 if v[:1] == ['--was'] else 0
     if w:
         try:
             was = json.loads(v[1]) if len(v) > 1 else None

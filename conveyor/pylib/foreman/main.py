@@ -231,7 +231,7 @@ def install_opencode_plugin(plugins):
         os.makedirs(plugins, exist_ok=True)
         if writeatomic(path, content):
             if previous is not None and previous != content:
-                _err(f"foreman: updated {path}; restart already-open OpenCode sessions so they load the new plugin")
+                _err(f"foreman: updated {path}; restart already-open OpenCode sessions to load JS plugin changes (HTML mockup auto-watch runs immediately via pretool)")
             return True
     except OSError as exc:
         _err(str(exc))

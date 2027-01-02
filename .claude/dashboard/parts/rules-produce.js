@@ -504,30 +504,8 @@
     for (let i = 0; i < ns.length; i += RELEASE_MAX) out.push([action, ns.slice(i, i + RELEASE_MAX)]);
     return out;
   };
-  // The record's held issues as text, or null when the record has no held list it can read.
-  const heldIn = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.held) ? rec.held.map(String) : null);
-  // The issues the host's line `conveyor: control <head> <issues>: saved` names, or null for any other text.
-  const hostNamed = (head, line) => {
-    const m = new RegExp(`^conveyor: control ${head}((?: [1-9][0-9]{0,8})*): saved$`).exec(typeof line === 'string' ? line : '');
-    return m ? m[1].split(' ').filter(Boolean) : null;
-  };
-  // A time of the record's released entries (`control release` writes it in whole seconds, UTC).
-  const RELEASED_AT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
-  // What a `release --plain` released, from the host's line (`conveyor: control release --plain --at <time> <issues>:
-  // saved`, control(), conveyor/lib/control.sh: only those it released under its lock, and the one time it dated them
-  // with), as {at, ns}; null for any other text, such as the line of one that released none.
-  const plainReleased = (line) => {
-    const m = /^conveyor: control release --plain --at (\S+) /.exec(typeof line === 'string' ? line : '');
-    const ns = m && RELEASED_AT.test(m[1]) ? hostNamed(`release --plain --at ${m[1]}`, line) : null;
-    return ns && ns.length ? { at: m[1], ns } : null;
-  };
-  // When the record rec shows the issue n released (released.<n>: its time, or {at, sum} for an issue not the owner's,
-  // conveyor/lib/control.sh) and not held; else null: held again, or with no time it can read.
-  const releasedAt = (rec, n) => {
-    const held = heldIn(rec), r = rec && rec.released && typeof rec.released === 'object' ? rec.released[n] : null;
-    const at = r && typeof r === 'object' ? r.at : r;
-    return held && !held.includes(n) && typeof at === 'string' && RELEASED_AT.test(at) ? at : null;
-  };
+  // Shared release timestamp and saved-line readers (parts/app-pins.js).
+  const { heldIn, hostNamed, RELEASED_AT, plainReleased, releasedAt } = window.DASH_APP.control;
   function stopOrder(action) {
     const message = `${action} stopped. The host accepted the last step, but the Board could not read which issues are held. Check the issue list before you continue.`;
     throw Object.assign(new Error(message), { localError: message });

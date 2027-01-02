@@ -8,6 +8,7 @@
 . "${BASH_SOURCE[0]%/*}/codeaudit-skeptic.sh" || return 1 # ca_skeptic(), ca_skeptic_parse(), ca_skeptic_prompt(): optional cross-check pass
 . "${BASH_SOURCE[0]%/*}/codeaudit-batch.sh" || return 1   # ca_batchplan(), ca_filebatch(): area-grouped batch card planning and filing
 . "${BASH_SOURCE[0]%/*}/codeaudit-profile.sh" || return 1 # ca_profile(), ca_rank(): the profile of perf-audit --profile and the priority it gives a card
+. "${BASH_SOURCE[0]%/*}/codeaudit-preview.sh" || return 1 # ca_preview_*(): read-only preview and prepared-scan reuse
 
 CA_BATCHBODYMAX=60000
 CA_HELD='IN("Dismissed", "Filed", "Landed")'
@@ -431,10 +432,14 @@ Canonical and copy spans must not overlap, and both quotes must match the pinned
 # validates flags, pins $BRANCH commit SHA, queues the action record, and asks taask() to start or queue it. An audit with
 # CA_PROFILE=true takes --profile <name> too, and reads that profile here (ca_profile(), lib/codeaudit-profile.sh).
 ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]
-  local cli model effort pcli pmodel peffort area='' spec='' sk_spec='' sk_set=0 sk_json='null' fb_specs=() fb_json='[]' fb seen=' ' sha id usage profile='' prof=null flags='area|model|fallback|skeptic'
-  usage="usage: conveyor.sh testaction $CA_ACT [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]"
+  local cli model effort pcli pmodel peffort area='' spec='' sk_spec='' sk_set=0 sk_json='null' fb_specs=() fb_json='[]' fb seen=' ' sha id usage profile='' prof=null flags='area|model|fallback|skeptic|preview-id' preview=0 preview_id=''
+  usage="usage: conveyor.sh testaction $CA_ACT [--preview | --preview-id <id>] [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]"
   [ "${CA_PROFILE:-false}" != true ] || { flags+='|profile'; usage+=' [--profile <name>]'; }
   while [ $# -gt 0 ]; do
+    if [ "$1" = --preview ]; then
+      [ "$preview" = 0 ] || { echo "conveyor: --preview is given twice; no session started" >&2; return 2; }
+      preview=1; shift; continue
+    fi
     [ $# -ge 2 ] && [[ $1 =~ ^--($flags)$ ]] || { echo "$usage" >&2; return 2; }
     if [ "$1" = --fallback ]; then
       [ "${#fb_specs[@]}" -lt 2 ] || { echo "conveyor: at most 2 --fallback models may be given; no session started" >&2; return 2; }
@@ -444,10 +449,12 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
       [[ $seen != *" $1 "* ]] || { echo "conveyor: $1 is given twice; no session started" >&2; return 2; }
       [ -n "$2" ] || { echo "conveyor: $1 has no value; no session started" >&2; return 2; }
       seen+="$1 "
-      case $1 in --area) area=$2 ;; --model) spec=$2 ;; --skeptic) sk_spec=$2 sk_set=1 ;; --profile) profile=$2 ;; esac
+      case $1 in --area) area=$2 ;; --model) spec=$2 ;; --skeptic) sk_spec=$2 sk_set=1 ;; --profile) profile=$2 ;; --preview-id) preview_id=$2 ;; esac
     fi
     shift 2
   done
+  [ "$preview" = 0 ] || { [ -z "$preview_id" ] && [ -z "${continuation:-}" ] && [ "${ca_retry:-null}" = null ]; } \
+    || { echo "conveyor: --preview cannot be combined with --preview-id, --continue or --retry" >&2; return 2; }
   sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) && [ -n "$sha" ] \
     || { echo "conveyor: $BRANCH has no commit; no session started" >&2; return 2; }
   [ -z "$area" ] || { [[ $area != /* && $area != -* && /$area/ != */../* && /$area/ != */./* && $area != *[$'\n\t']* ]] && git -C "$MAIN" cat-file -e "$sha:${area%/}" 2>/dev/null; } \
@@ -481,13 +488,20 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
     tamodel "$CA_LABEL audit skeptic" "$CLINAMES" "$sk_spec" || return
     sk_json=$(jq -cn --arg c "$cli" --arg m "$model" --arg e "$effort" '{cli: $c, model: $m, effort: $e}')
   fi
+  if [ "$preview" = 1 ]; then
+    ca_preview_prepare "$sha" "$area" "$pcli" "$pmodel" "$peffort" "$fb_json" "$sk_json" "$profile"
+    return $?
+  fi
   id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
   if [ -n "$profile" ]; then
     mkdir -p "$TESTACTS/$CA_SUB" && prof=$(ca_profile "$profile" "$sha" "$TESTACTS/$CA_SUB/$id.profile") \
       || { echo "conveyor: the profile's result could not be kept; no session started" >&2; return 1; }
   fi
-  ca_queue_record "$TESTACTS/$id.json" "$(jq -cn --argjson retry "${ca_retry:-null}" --arg resume "${continuation:-}" --argjson prof "$prof" --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson sk "$sk_json" --argjson l "$TESTACTION_TIMEOUT" \
+  if [ -n "$preview_id" ]; then
+    ca_preview_claim "$preview_id" "$sha" "$area" "$pcli" "$pmodel" "$peffort" "$fb_json" "$sk_json" "$prof" || { local _prc=$?; rm -f "$TESTACTS/$CA_SUB/$id.profile"; return "$_prc"; }
+  fi
+  ca_queue_record "$TESTACTS/$id.json" "$(jq -cn --arg pid "$preview_id" --argjson retry "${ca_retry:-null}" --arg resume "${continuation:-}" --argjson prof "$prof" --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson sk "$sk_json" --argjson l "$TESTACTION_TIMEOUT" \
     --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg a "${area%/}" \
     '{id: $id, action: $action, file: null, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, fallbacks: $fb, skeptic: $sk,
       limit: $l, verdict: null, area: (if $a == "" then null else $a end), findings: null, cards: null, skipped: null, unjudged: null,
@@ -496,10 +510,14 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
       batch:0,batches:null,modelSkipped:null,watermarkHeld:true}
       + (if $resume == "" then {} else {continueId:$resume} end)
       + (if $retry == null then {} else {retry:$retry} end)
-      + (if $prof == null then {} else {profile: $prof} end)')" \
+      + (if $prof == null then {} else {profile: $prof} end)
+      + (if $pid == "" then {} else {previewId:$pid} end)')" \
     || { ca_scanrm "$TESTACTS/$id"; return 1; }
   taask "$id"
 }
+
+# Run the selected audit scanner tool declared by CA_TOOL above (shared with lib/codeaudit-preview.sh).
+ca_run_tool() { python3 "$CODE/tools/$CA_TOOL" "$@"; }
 
 # Extract coverage summary from a dossier or batch manifest file written by tools/$CA_TOOL.
 ca_cov() { # <facts file>
@@ -586,27 +604,40 @@ ca_run() { # <the record> <worktree>
     ca_finish "$r" "$f" failed "Cannot lock this $CA_LABEL audit. Check for a running audit of the same commit and area." '{}'
     taqueue; return 0
   fi
-  local ids fps args=() scan=(--repo "$MAIN" --sha "$sha" --project "$REPO")
-  [ "$area" = null ] || scan+=(--area "$area")
-  if [ "${CA_PROFILE:-false}" = true ]; then
-    # This scan reads the pinned code alone. The findings store and a profile are read after it has ended: they say
-    # which of its candidates the judge gets, and in which order.
-    ca_prescan "$sdir/$id.scan" "$CODE/tools/perfaudit_scan.py" "${scan[@]}" || return 0
-    args=(--scanned "$sdir/$id.scan") # perfaudit.py takes --scanned, then --profile, in the first places only
-    [ "$(jq -r '.profile.used // false' <<<"$r")" != true ] || args+=(--profile "$sdir/$id.profile" "$(clock)")
+  local ids fps args=() scan=(--repo "$MAIN" --sha "$sha" --project "$REPO") preview_id
+  preview_id=$(jq -r '.previewId // ""' <<<"$r") || preview_id=''
+  if [ -n "$preview_id" ]; then
+    ca_land
+    local prc=0
+    # ca_preview_use checks the exclusion digest (invariant across Filed -> Landed), copies prepared files,
+    # and sets prior_result under one $CA_LOCK hold with no ca_land() after it.
+    ca_preview_use "$preview_id" "$r" "$sdir/$id.facts" "$exfile" "$bdir" || prc=$?
+    case $prc in
+      0) ;;
+      2) rm -rf "$bdir"; ca_finish "$r" "$f" failed "Cannot lock the $CA_LABEL findings store ($TESTACTS/$CA_LOCK). Check its permissions, then try again." '{}'; taqueue; return 0 ;;
+      3) rm -rf "$bdir"; ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read. Fix or remove that file, then run conveyor.sh testaction $CA_ACT again" '{}'; taqueue; return 0 ;;
+      *) rm -rf "$bdir"; ca_finish "$r" "$f" failed "Preview $preview_id is stale or missing. Prepare a new preview before starting $CA_LABEL audit." '{}'; taqueue; return 0 ;;
+    esac
+  else
+    [ "$area" = null ] || scan+=(--area "$area")
+    if [ "${CA_PROFILE:-false}" = true ]; then
+      ca_prescan "$sdir/$id.scan" "$CODE/tools/perfaudit_scan.py" "${scan[@]}" || return 0
+      args=(--scanned "$sdir/$id.scan")
+      [ "$(jq -r '.profile.used // false' <<<"$r")" != true ] || args+=(--profile "$sdir/$id.profile" "$(clock)")
+    fi
+    ca_land
+    ex=$(ca_handled) \
+      || { ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read. Fix or remove that file, then run conveyor.sh testaction $CA_ACT again" '{}'; taqueue; return 0; }
+    if ! prior_result=$(jq -c .prior <<<"$ex") || ! ids=$(jq -c .ids <<<"$ex") || ! fps=$(jq -c .fingerprints <<<"$ex") ||
+       ! taput "$exfile" "$ids" || ! taput "$exfile.fp" "$fps"; then
+      ca_finish "$r" "$f" failed "the $CA_LABEL exclude lists $exfile and $exfile.fp could not be written" '{}'; taqueue; return 0
+    fi
+    args+=("${scan[@]}" --out "$sdir/$id.facts" --exclude-file "$exfile" --exclude-fingerprints "$exfile.fp" --batches-dir "$bdir")
+    [ -z "${CA_MAX_GROUPS:-}" ] || args+=(--max-groups "$CA_MAX_GROUPS")
+    [ -z "${CA_MAX_BYTES:-}" ] || args+=(--max-bytes "$CA_MAX_BYTES")
+    [ -z "${CA_MAX_BATCHES:-}" ] || args+=(--max-batches "$CA_MAX_BATCHES")
+    ca_prescan /dev/null "$CODE/tools/$CA_TOOL" "${args[@]}" || return 0
   fi
-  ca_land
-  ex=$(ca_handled) \
-    || { ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read. Fix or remove that file, then run conveyor.sh testaction $CA_ACT again" '{}'; taqueue; return 0; }
-  if ! prior_result=$(jq -c .prior <<<"$ex") || ! ids=$(jq -c .ids <<<"$ex") || ! fps=$(jq -c .fingerprints <<<"$ex") ||
-     ! taput "$exfile" "$ids" || ! taput "$exfile.fp" "$fps"; then
-    ca_finish "$r" "$f" failed "the $CA_LABEL exclude lists $exfile and $exfile.fp could not be written" '{}'; taqueue; return 0
-  fi
-  args+=("${scan[@]}" --out "$sdir/$id.facts" --exclude-file "$exfile" --exclude-fingerprints "$exfile.fp" --batches-dir "$bdir")
-  [ -z "${CA_MAX_GROUPS:-}" ] || args+=(--max-groups "$CA_MAX_GROUPS")
-  [ -z "${CA_MAX_BYTES:-}" ] || args+=(--max-bytes "$CA_MAX_BYTES")
-  [ -z "${CA_MAX_BATCHES:-}" ] || args+=(--max-batches "$CA_MAX_BATCHES")
-  ca_prescan /dev/null "$CODE/tools/$CA_TOOL" "${args[@]}" || return 0
   if ! cov=$(ca_cov "$sdir/$id.facts"); then
     rm -rf "$bdir"
     ca_finish "$r" "$f" failed "the $CA_LABEL pre-scanner failed: its result $sdir/$id.facts does not read" '{}'; taqueue; return 0

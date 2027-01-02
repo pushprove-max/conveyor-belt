@@ -74,12 +74,34 @@ class PlainRelease(unittest.TestCase):
         self.assertEqual((out.status, calls()), (400, ''), f'released_hold_bad_time: POST /control hold --released soon 5 answered {out!r}, calls {calls()!r}')
 
     def test_benefit_undo_accepts_issues_and_rejects_bad_args(self):
-        # Bug it catches: POST /control refused release --undo or now --undo, or accepted card ids or bad times for them.
+        # Bug it catches: POST /control refused release --benefit, release --undo or now --undo, dropped the saved line
+        # for release/now, or accepted card ids or bad times for them.
+        fresh_control()
+        out = dh.ctl(act('release', '--benefit', '5', '6'), self.ct)
+        self.assertEqual((out.status, out.text, calls()),
+                         (200, '{"mode":"run"}\n{"mode":"run"}', f'CONVEYOR_MAIN={HM} control release --benefit 5 6\nCONVEYOR_MAIN={HM} control'),
+                         f'release_benefit_ok: {out!r}')
+        for bad_args in (['--benefit'], ['--benefit', 'c20261201T000000-p-0']):
+            fresh_control()
+            out = dh.ctl(act('release', *bad_args), self.ct)
+            self.assertEqual((out.status, calls()), (400, ''), f'release_benefit_bad({bad_args}): {out!r}')
+        fresh_control()
+        out = dh.ctl(act('release', '5'), self.ct)
+        self.assertEqual((out.status, out.text), (200, '{"mode":"run"}'), f'release_plain_issue_json_only: {out!r}')
+        fresh_control()
+        out = dh.ctl(act('unpin', '--was', '["5"]', '5'), self.ct)
+        self.assertEqual((out.status, calls()), (200, f'CONVEYOR_MAIN={HM} control unpin --was ["5"] 5\nCONVEYOR_MAIN={HM} control'), f'unpin_was_ok: {out!r}')
+        fresh_control()
+        out = dh.ctl(act('unpin', '--was', '[5]', '5'), self.ct)
+        self.assertEqual((out.status, calls()), (400, ''), f'unpin_was_bad: {out!r}')
+        fresh_control()
+        out = dh.ctl(act('now', '5'), self.ct)
+        self.assertEqual((out.status, out.text), (200, '{"mode":"run"}\n{"mode":"run"}'), f'now_whole_ok: {out!r}')
         for action in ('release', 'now'):
             fresh_control()
             out = dh.ctl(act(action, '--undo', '2026-12-01T00:00:00Z', '5', '6'), self.ct)
-            self.assertEqual((out.status, calls()),
-                             (200, f'CONVEYOR_MAIN={HM} control {action} --undo 2026-12-01T00:00:00Z 5 6\nCONVEYOR_MAIN={HM} control'),
+            self.assertEqual((out.status, out.text, calls()),
+                             (200, '{"mode":"run"}', f'CONVEYOR_MAIN={HM} control {action} --undo 2026-12-01T00:00:00Z 5 6\nCONVEYOR_MAIN={HM} control'),
                              f'{action}_undo_ok: {out!r}')
             for bad_args in (['--undo', 'bad', '5'], ['--undo', '2026-12-01T00:00:00Z'], ['--undo', '2026-12-01T00:00:00Z', 'c20261201T000000-p-0']):
                 fresh_control()

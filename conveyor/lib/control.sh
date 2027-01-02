@@ -2113,14 +2113,14 @@ newestissue() {
 # ctlsaid: that one line, also printed by commands/control.sh for a hold or release of card ids and issue numbers.
 ctlsaid() { local IFS=' '; printf 'conveyor: control %s: saved\n' "$*"; } # <action> [arguments]
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' ov='' open='' hc='' ma='' pw='' um='' bf='[]' reliss='' fl=0 lw=() rl=() ul=()
+  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' ov='' open='' hc='' ma='' pw='' um='' bf='[]' reliss='' rben=0 fl=0 lw=() rl=() ul=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   undokept "$@" || return
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")
-  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | codex-guard <1-100|off> | codex-guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>] | actions [--machines <1-256>]> | hold [--released <UTC time>] <issue>... | release [--plain | --undo <UTC time>] <issue>... | refresh <issue> | now [--undo <UTC time>] <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|p3fix|followups|push|visible|lint|willcheck|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|<areaPrefix><name>>=<on|off>... | rules split=<off|shadow|on> | rules pick=off | rules pick=on | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | relnotes <cli> <model> [effort] | relnotes default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge skip-p01 <on|off> | judge always [<kind>...] | judge rare <P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | account-order <claude|codex> <default|name>... | account-order <claude|codex> --clear | account-policy <json> | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | push-tests-on <local|actions> | push-ci <on|off|default> | card-checks <workflow <path|clear> | paths <path>... | paths clear | wait <1-20> | repair <on|off>> | deploy-checks workflow <path|clear> | push-checks <name>... | push-checks clear | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default | audits <scanner|default> --model <cli>:<model>:<effort> [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off] | audits <scanner|default> --skeptic <cli>:<model>:<effort>|off | audits <scanner|default> --reset]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause [--for <duration> | --until <UTC|HH:MM>] | resume | stop | cap <1-100|off> [keep [edit <json array, null for a lane kept> from <json array>]] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | guard-5h <1-100|off> | codex-guard <1-100|off> | codex-guard-5h <1-100|off> | atonce <number> | suite-mode <serial|parallel> | fix-session <resume|fresh> | build-prompt <full|lean> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>] | actions [--machines <1-256>]> | hold [--released <UTC time>] <issue>... | release [--plain | --benefit | --undo <UTC time>] <issue>... | refresh <issue> | now [--undo <UTC time>] <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|p3fix|followups|push|visible|lint|willcheck|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|healbatch|nightly|testissues|foremanissues|followupissues|releaseissues|relnotes|splitissues|<areaPrefix><name>>=<on|off>... | rules split=<off|shadow|on> | rules pick=off | rules pick=on | rules healsdays=<1-3650> | rules batchsize=<1-20> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules quiet=<HH:MM-HH:MM|off> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules <reviewsmax|reviewsmin>=<1-50> | rules minorstop=<on|off> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | relnotes <cli> <model> [effort] | relnotes default | fix <cli> <model> [effort] | fix default | test-fix <cli> <model> [effort] | test-fix default | judge <on|off> | judge skip-p01 <on|off> | judge always [<kind>...] | judge rare <P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | account-order <claude|codex> <default|name>... | account-order <claude|codex> --clear | account-policy <json> | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | push-tests-on <local|actions> | push-ci <on|off|default> | card-checks <workflow <path|clear> | paths <path>... | paths clear | wait <1-20> | repair <on|off>> | deploy-checks workflow <path|clear> | push-checks <name>... | push-checks clear | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> [<cli>] <model> [effort] | heals <check.first|check.second|fix.fixer|fix.judge|fix.second> default | audits <scanner|default> --model <cli>:<model>:<effort> [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off] | audits <scanner|default> --skeptic <cli>:<model>:<effort>|off | audits <scanner|default> --reset]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -2381,7 +2381,8 @@ control() { # [action [arguments]]
       fi
       [ "$a" != release ] || [ -n "${CONVEYOR_RELEASEBY:-}" ] || ! declare -F lanefastcheck >/dev/null || lanefastcheck "$MAIN" fl || return
       if [ "$a" != now ] || [[ $1 != c* ]]; then
-      [ "${1:-}" != --plain ] || { shift; [ $# != 0 ] && nums "$@" || { bad; return; }
+      [ "${1:-}" != --benefit ] || { [ "$a" = release ] || { bad; return; }; rben=1; shift; [ $# != 0 ] && nums "$@" || { bad; return; }; }
+      [ "${1:-}" != --plain ] || { [ "$rben" = 0 ] || { bad; return; }; shift; [ $# != 0 ] && nums "$@" || { bad; return; }
         x=$(jq -r '.held as $h | (.released // {}) as $r | [$ARGS.positional[] | select((tonumber | IN($h[]))
           and (($r[.] | type) != "object" or $r[.].changed == null))] | join(" ")' --args "$@" <<<"$c") || return 1
         read -r -a rl <<<"$x"
@@ -2412,12 +2413,14 @@ control() { # [action [arguments]]
         notice=''
       fi
       if [ -z "${CONVEYOR_RELEASEBY:-}" ]; then
-        if [ -z "$pw" ]; then
+        if [ -z "$pw" ] && { [ "$a" = now ] || [ "$rben" = 1 ]; }; then
           benefitunheld "$c" "$@" || return 1
-          # Hold the lock until this second ends (like release --plain) so dated() and nowlist() share one UTC time and a later release in the same second gets a newer time.
+          # Hold the lock until this second ends (like release --plain) so dated() and nowlist() share one UTC time, print --at, and keep a later release in a newer second.
           if [ -n "$bf" ] && [ "$bf" != '[]' ]; then
             [[ ${CONVEYOR_NOW:-} =~ ^[0-9]+$ ]] && pw=$CONVEYOR_NOW || printf -v pw '%(%s)T' -1
             local -x CONVEYOR_NOW=$pw
+            x=$(clock) || return 1
+            said=$(ctlsaid "$a" --at "$x" "$@")
           fi
         fi
         p=$(CONVEYOR_RELBENEFIT=$bf relsums "$c" "$@") || return 1
@@ -2429,12 +2432,12 @@ control() { # [action [arguments]]
     # list of issue numbers and card ids, each a string. When the record read here, under the lock, holds other pins
     # (a change from another tab or device since), nothing changes: the order would drop or move a pin set since.
     # It is checked under the lock, so no pin can come between the check and the write.
-    order | unpin) if [ "$a" = order ] && [ "${1:-}" = --was ]; then
+    order | unpin) if [ "${1:-}" = --was ]; then
         [ $# -ge 3 ] || { bad; return; }
         x=$(jq -r --argjson w "$2" 'if ($w | type == "array" and all(.[]; type == "string")) | not then "bad"
           elif ((.order // []) | map(tostring)) == $w then "same" else "changed" end' <<<"$c" 2>/dev/null) || x=bad
-        [ "$x" != bad ] || { echo "conveyor: control order --was: \"$2\" is not a JSON list of pins; nothing changed" >&2; return 2; }
-        [ "$x" = same ] || { echo "conveyor: control order: the pins changed since this order was worked out; nothing changed" >&2; return 2; }
+        [ "$x" != bad ] || { echo "conveyor: control $a --was: \"$2\" is not a JSON list of pins; nothing changed" >&2; return 2; }
+        [ "$x" = same ] || { echo "conveyor: control $a: the pins changed since this order was worked out; nothing changed" >&2; return 2; }
         shift 2
       fi
       [ $# != 0 ] || { bad; return; }
@@ -2697,7 +2700,7 @@ control() { # [action [arguments]]
   # Unheld issues held by a benefit claim (bf) are dated in released, so they are not warned either.
   if [ "$a" = release ] && [ -z "${CONVEYOR_UNLABELED:-}" ]; then
     for x in $(jq -r --argjson b "${bf:-[]}" '.held as $h | $ARGS.positional[] | select((tonumber | IN($h[]) | not) and (tonumber | IN($b[]) | not))' --args "$@" <<<"$c"); do
-      echo "conveyor: #$x is not held in this record, so nothing changed; foreman status says what holds it" >&2
+      echo "conveyor: #$x is not held in this record, so nothing changed; foreman status says what holds it (for no live benefit, run control release --benefit $x)" >&2
     done
   fi
   # A release (a now too) dates only the issues the record held (or unheld benefit-held ones in bf); an adopt, or the filing hooks' Queue, only those it held now.
@@ -3476,8 +3479,8 @@ ovlsums() { # <control record> <umbrellas json> <issue>...
 }
 # Unheld issues among <issue>... that have no entry in .released yet and that pylib.snapshot.benefitwait holds (outside
 # a code fence, or in a text the fence reader refuses). Reads controlissues once into reliss (reusing a read from
-# control now) so relsums() reuses it with no second GitHub call. Sets bf to their JSON list (none: []). Only runs when
-# CONVEYOR_UNLABELED is empty and at least one issue is neither in .held nor already released.
+# control now) so relsums() reuses it with no second GitHub call. Sets bf to their JSON list (none: []). Only runs for
+# control now or control release --benefit when CONVEYOR_UNLABELED is empty and at least one issue is neither in .held nor already released.
 benefitunheld() { # <control record> <issue>...
   local u
   bf='[]'

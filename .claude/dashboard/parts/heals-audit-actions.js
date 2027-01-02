@@ -124,7 +124,35 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   const mp = () => window.DASH_APP.use('model-picker');
 
   // ---- mutations ----
-  function runOrStop(repo, runId, btn, retry = null, resume = null) {
+  function buildStartArgs(repo) {
+    const { S } = inst.deps;
+    let args = [];
+    const area = validateArea(inst, inst.ui.areas.get(repo) || '');
+    if (!area.ok) return { ok: false, error: area.error };
+    if (area.area) args = ['--area', area.area];
+    const rows = inst.ui.modelDrafts.get(repo);
+    if (Array.isArray(rows) && rows.length) {
+      const built = mp().chainArgs(rows, MODEL_RX);
+      if (!built.ok) return { ok: false, error: built.error };
+      args = args.concat(built.args);
+    }
+    if (inst.ui.skepticDrafts.has(repo)) {
+      const snapX = S.m?.lists?.find((l) => l.repo === repo);
+      const sk = mp().skepticArgs(inst.ui.skepticDrafts.get(repo), Boolean(savedSkepticOf(inst, snapX)), MODEL_RX);
+      if (!sk.ok) return { ok: false, error: sk.error };
+      args = args.concat(sk.args);
+    }
+    return { ok: true, args };
+  }
+
+  function prepareRun(repo, { signal } = {}) {
+    const built = buildStartArgs(repo);
+    if (!built.ok) return Promise.reject(new Error(built.error));
+    const api = window.DASH_APP.auditPreview;
+    return api.fetchPreview(api.paramsFromArgs(repo, pfx(), built.args), signal);
+  }
+
+  function runOrStop(repo, runId, btn, retry = null, resume = null, previewId = null) {
     if (resume && (inst.ui.busy || inst.ui.cur?.repo !== repo ||
       inst.ui.cur.data.run?.id !== resume || !inst.ui.cur.data.run.canContinue)) return;
     const { S } = inst.deps;
@@ -143,21 +171,9 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       if (!built.ok) { failLocal(fbOpts, `Not started: ${built.error}`); return; }
       args = ['--retry', resume, ...built.args, ...retry.ids];
     } else if (!stop && !resume) {
-      const area = validateArea(inst, inst.ui.areas.get(repo) || '');
-      if (!area.ok) { failLocal(fbOpts, `Not started: ${area.error}`); return; }
-      if (area.area) args = ['--area', area.area];
-      const rows = inst.ui.modelDrafts.get(repo);
-      if (Array.isArray(rows) && rows.length) {
-        const built = mp().chainArgs(rows, MODEL_RX);
-        if (!built.ok) { failLocal(fbOpts, `Not started: ${built.error}`); return; }
-        args = args.concat(built.args);
-      }
-      if (inst.ui.skepticDrafts.has(repo)) {
-        const snapX = S.m?.lists?.find((l) => l.repo === repo);
-        const sk = mp().skepticArgs(inst.ui.skepticDrafts.get(repo), Boolean(savedSkepticOf(inst, snapX)), MODEL_RX);
-        if (!sk.ok) { failLocal(fbOpts, `Not started: ${sk.error}`); return; }
-        args = args.concat(sk.args);
-      }
+      const built = buildStartArgs(repo);
+      if (!built.ok) { failLocal(fbOpts, `Not started: ${built.error}`); return; }
+      args = previewId ? ['--preview-id', previewId, ...built.args] : built.args;
     }
     const prevId = inst.ui.cur && inst.ui.cur.repo === repo && inst.ui.cur.data.run ? inst.ui.cur.data.run.id : null;
     const ctrl = startFb(fbOpts);
@@ -886,7 +902,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   return {
     runFbKey, runFocus, batchFbKey, batchFocus, fileFbKey, fileFocus, dismissFbKey, dismissFocus, restoreFbKey, restoreFocus,
     clearFinishedStart, clearIdleBatchIfChanged, clearIdleBatch, rowFbState, reconcileBatch, suspendBatch, batchReceiptEl,
-    runOrStop, fileOne, fileBatch, dismissFinding, restoreFinding,
+    prepareRun, runOrStop, fileOne, fileBatch, dismissFinding, restoreFinding,
     saveAuditDefault, resetAuditDefault, retryUnjudged, dismissUnjudged,
   };
 });

@@ -712,13 +712,19 @@ test('Snap & Annotate freezes frame, maps letterboxed coords, flattens Box/Arrow
 });
 
 // Bugs: a click in a scroll waited for a <select> that no scroll moves, and did not wait for one that a pane in a
+const loadBrowserFn = (w, file) => {
+  const flatParent = fs.readFileSync(path.join(HERE, '../../../conveyor/browser/flat_parent.js'), 'utf8');
+  const src = fs.readFileSync(path.join(HERE, '../../../conveyor/browser', file), 'utf8');
+  return w.eval(`(${src.replace(/^(function\s+\w+\([^)]*\)\s*\{)/m, `$1\n${flatParent}\n`)})`);
+};
+
 // closed shadow root moves, or that a transformed pane moves although its position is fixed.
 test('a click waits for a scroll only when the scroll can bring a native input to its place', () => {
   const { window: w } = new JSDOM(`<!doctype html><header style="position: fixed"><select></select></header>
     <div id="host"></div><div id="moving" style="overflow: auto; transform: translateX(0)">
     <div style="position: fixed"><select></select></div></div>`, { runScripts: 'outside-only' });
   const { document } = w;
-  const reach = w.eval(`(${fs.readFileSync(path.join(HERE, '../../../conveyor/browser/native_reach.js'), 'utf8')})`);
+  const reach = loadBrowserFn(w, 'native_reach.js');
   // jsdom lays nothing out: each element gets its box and its content height here.
   const place = (el, top, bottom, content = bottom - top) => {
     el.getBoundingClientRect = () => ({ left: 0, right: 800, top, bottom });
@@ -760,6 +766,134 @@ test('a click waits for a scroll only when the scroll can bring a native input t
   place(moving, 250, 350, 900);
   place(held, 500, 530);
   assert.equal(reach(400, 300, held), true, 'the transformed pane moves the fixed select in it');
+});
+
+// Bug: a pseudo-element behind a <select> (such as z-index: -1 or an earlier stacking context) blocked its picker.
+test('pseudoAbove compares CSS painting order for pseudo-elements against a select', () => {
+  const { window: w } = new JSDOM(`<!doctype html>
+    <div id="owner-neg" style="position: relative"></div>
+    <select id="sel-zero" style="position: relative; z-index: 0"></select>
+    <div id="owner-sc-hi" style="position: relative; z-index: 1">
+      <select id="sel-in-hi" style="position: relative; z-index: 0"></select>
+    </div>
+    <div id="owner-sc-zero" style="position: relative; z-index: 0"></div>
+    <select id="sel-after-zero" style="position: relative; z-index: 0"></select>
+    <div id="owner-neg-sc" style="position: relative; z-index: -1"></div>
+    <select id="sel-after-neg" style="position: relative; z-index: 0"></select>
+    <div id="outer-neg-sc" style="position: relative; z-index: -1">
+      <div id="inner-carousel" style="position: relative"></div>
+    </div>
+    <select id="sel-after-outer" style="position: relative; z-index: 0"></select>
+    <div id="owner-static" style="position: static">
+      <select id="sel-in-static" style="position: static"></select>
+    </div>
+    <div id="owner-frame" style="position: relative"></div>
+    <select id="sel-outside" style="position: relative; z-index: 99"></select>`, { runScripts: 'outside-only' });
+  const { document: d } = w;
+  const above = loadBrowserFn(w, 'pseudo_order.js');
+  const orig = w.getComputedStyle.bind(w);
+  const pseudoStyles = new Map();
+  w.getComputedStyle = (el, pseudo) => {
+    if (pseudo && pseudoStyles.has(`${el.id}|${pseudo}`)) {
+      const overrides = pseudoStyles.get(`${el.id}|${pseudo}`);
+      const base = { position: 'static', zIndex: 'auto', opacity: '1', isolation: 'auto', mixBlendMode: 'normal',
+        transformStyle: 'flat', contain: '', willChange: '', float: 'none', display: 'block', ...overrides };
+      return { ...base, getPropertyValue: (name) => base[name] ?? '' };
+    }
+    return orig(el, pseudo || null);
+  };
+  const ownerNeg = d.getElementById('owner-neg');
+  const selZero = d.getElementById('sel-zero');
+  pseudoStyles.set('owner-neg|::before', { position: 'absolute', zIndex: '-1' });
+  assert.equal(above.call(ownerNeg, '::before', selZero), false, 'z-index:-1 pseudo behind select');
+  pseudoStyles.set('owner-neg|::scroll-button(inline-end)', { position: 'absolute', zIndex: '2' });
+  assert.equal(above.call(ownerNeg, '::scroll-button(inline-end)', selZero), true, 'z-index:2 scroll-button above select');
+  pseudoStyles.set('owner-neg|::scroll-button(inline-end)', { position: 'absolute', zIndex: '-1' });
+  assert.equal(above.call(ownerNeg, '::scroll-button(inline-end)', selZero), false, 'z-index:-1 scroll-button behind select');
+
+  const ownerScHi = d.getElementById('owner-sc-hi');
+  const selInHi = d.getElementById('sel-in-hi');
+  pseudoStyles.set('owner-sc-hi|::before', { position: 'absolute', zIndex: '-1' });
+  assert.equal(above.call(ownerScHi, '::before', selZero), true, 'z-index:1 stacking context paints pseudo above sibling z-index:0');
+  assert.equal(above.call(ownerScHi, '::before', selInHi), false, 'z-index:-1 pseudo stays behind child select in same context');
+
+  const ownerScZero = d.getElementById('owner-sc-zero');
+  const selAfterZero = d.getElementById('sel-after-zero');
+  pseudoStyles.set('owner-sc-zero|::before', { position: 'absolute', zIndex: '999' });
+  assert.equal(above.call(ownerScZero, '::before', selAfterZero), false, 'z-index:0 stacking context traps z-index:999 behind later sibling');
+
+  const ownerStatic = d.getElementById('owner-static');
+  const selInStatic = d.getElementById('sel-in-static');
+  pseudoStyles.set('owner-static|::before', { position: 'static', display: 'inline-block' });
+  pseudoStyles.set('owner-static|::after', { position: 'static', display: 'inline-block' });
+  assert.equal(above.call(ownerStatic, '::before', selInStatic), false, 'static ::before paints behind child select');
+  assert.equal(above.call(ownerStatic, '::after', selInStatic), true, 'inline-block ::after paints above child select');
+  pseudoStyles.set('owner-static|::after', { position: 'static', display: 'block' });
+  assert.equal(above.call(ownerStatic, '::after', selInStatic), false, 'block ::after paints behind inline-block child select');
+  assert.equal(above.call(ownerStatic, '::before', selZero), false, 'static ::before paints behind positioned select');
+
+  const ownerFrame = d.getElementById('owner-frame');
+  const selOutside = d.getElementById('sel-outside');
+  assert.equal(above.call(ownerFrame, '::backdrop', selOutside), true, '::backdrop paints above outside select');
+  assert.equal(above.call(ownerStatic, '::backdrop', selInStatic), false, '::backdrop paints behind its own contained select');
+  assert.equal(
+    above.call(ownerNeg, '::scroll-button', selZero, { position: 'absolute', 'z-index': '2' }),
+    true,
+    'CDP-styled z-index:2 ::scroll-button paints above select',
+  );
+  assert.equal(
+    above.call(ownerNeg, '::scroll-button', selZero, { position: 'absolute', 'z-index': '-1' }),
+    false,
+    'CDP-styled z-index:-1 ::scroll-button paints behind select',
+  );
+  // E10: ::scroll-button is a layout sibling of its carousel, escaping the carousel's negative stacking context.
+  const ownerNegSc = d.getElementById('owner-neg-sc');
+  const selAfterNeg = d.getElementById('sel-after-neg');
+  pseudoStyles.set('owner-neg-sc|::scroll-button(inline-end)', { position: 'absolute', zIndex: '2' });
+  assert.equal(
+    above.call(ownerNegSc, '::scroll-button(inline-end)', selAfterNeg),
+    true,
+    'z-index:2 ::scroll-button(inline-end) escapes z-index:-1 carousel and paints above sibling select',
+  );
+  assert.equal(
+    above.call(ownerNegSc, '::scroll-button', selAfterNeg, { position: 'absolute', 'z-index': '2' }),
+    true,
+    'CDP-styled z-index:2 ::scroll-button escapes z-index:-1 carousel and paints above sibling select',
+  );
+  pseudoStyles.set('owner-neg-sc|::scroll-button(inline-end)', { position: 'absolute', zIndex: '-1' });
+  assert.equal(
+    above.call(ownerNegSc, '::scroll-button(inline-end)', selAfterNeg),
+    false,
+    'z-index:-1 ::scroll-button(inline-end) still paints behind sibling z-index:0 select',
+  );
+  const innerCarousel = d.getElementById('inner-carousel');
+  const selAfterOuter = d.getElementById('sel-after-outer');
+  pseudoStyles.set('inner-carousel|::scroll-button(inline-end)', { position: 'absolute', zIndex: '2' });
+  assert.equal(
+    above.call(innerCarousel, '::scroll-button(inline-end)', selAfterOuter),
+    false,
+    '::scroll-button(inline-end) stays inside its carousel parent stacking context',
+  );
+  // Same stacking tier: ::scroll-button precedes its owner (and child selects).
+  pseudoStyles.set('owner-sc-zero|::scroll-button(inline-end)', { position: 'absolute', zIndex: '0' });
+  assert.equal(
+    above.call(ownerScZero, '::scroll-button(inline-end)', selAfterZero),
+    false,
+    'z-index:0 ::scroll-button(inline-end) paints behind following sibling z-index:0 select',
+  );
+  pseudoStyles.set('owner-sc-hi|::scroll-button(inline-end)', { position: 'absolute', zIndex: '1' });
+  assert.equal(
+    above.call(ownerScHi, '::scroll-button(inline-end)', selInHi),
+    false,
+    'same-z ::scroll-button(inline-end) precedes its owner and paints behind owner child select',
+  );
+  // ::scroll-marker-group is also a sibling of its owner, escaping a negative stacking context.
+  pseudoStyles.set('owner-neg-sc|::scroll-marker-group', { position: 'absolute', zIndex: '2' });
+  assert.equal(
+    above.call(ownerNegSc, '::scroll-marker-group', selAfterNeg),
+    true,
+    'z-index:2 ::scroll-marker-group escapes z-index:-1 carousel and paints above sibling select',
+  );
 });
 
 test('remote browser WS reconnects on close 1012 and Check again re-opens closed socket', async () => {

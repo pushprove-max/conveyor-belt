@@ -77,12 +77,14 @@ window.DASH_APP.part('heals-audit-models', ({ inst, isObj, redrawNow, actionsOf 
         if (!silent) redrawNow(inst);
       },
       onAddFallback: () => {
+        inst.ui.auditConfirm?.reset();
         const d = ensureDraft();
         if (d.length < picker.MAX_ROWS) d.push(picker.alternateRow(d.map(picker.formatSpec), clis, catalog));
         inst.ui.modelNotes.delete(x.repo);
         redrawNow(inst);
       },
       onRemoveFallback: (i) => {
+        inst.ui.auditConfirm?.reset();
         const d = ensureDraft();
         d.splice(i, 1);
         inst.ui.modelNotes.delete(x.repo);

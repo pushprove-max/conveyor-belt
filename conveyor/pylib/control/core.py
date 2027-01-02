@@ -625,7 +625,7 @@ def release(c, a, args, o):
         for n in v:
             e = rel.get(str(n))
             at = e.get("at") if isinstance(e, dict) else e
-            if n in c["held"] or at != t or (a == "now" and n not in c["now"]):
+            if n in c["held"] or at != t or (n in c["now"]) != (a == "now"):
                 kept.append(f"#{n}")
         if kept:
             what = "Start now" if a == "now" else "release"
@@ -671,24 +671,24 @@ def release(c, a, args, o):
         nowlist(c, v, o)
 
 
-def was(c, text):
-    """order --was <pins>: Refused unless the record's order is the JSON list of pins text (each a string)."""
+def was(c, text, a="order"):
+    """order/unpin --was <pins>: Refused unless the record's order is the JSON list of pins text (each a string)."""
     try:
         w = json.loads(text)
     except ValueError:
         w = None
     if type(w) is not list or not all(type(x) is str for x in w):
-        raise Refused(f'conveyor: control order --was: "{text}" is not a JSON list of pins; nothing changed', 2)
+        raise Refused(f'conveyor: control {a} --was: "{text}" is not a JSON list of pins; nothing changed', 2)
     if [x if type(x) is str else str(x) for x in c["order"]] != w:
-        raise Refused("conveyor: control order: the pins changed since this order was worked out; nothing changed", 2)
+        raise Refused(f"conveyor: control {a}: the pins changed since this order was worked out; nothing changed", 2)
 
 
 def order(c, a, args, o):
-    """order [--was <pins>] <issue | card id>...: the whole order, each once; unpin <issue | card id>...: those out."""
-    if a == "order" and args[:1] == ["--was"]:
+    """order [--was <pins>] <issue | card id>...: the whole order, each once; unpin [--was <pins>] <issue | card id>...: those out."""
+    if args[:1] == ["--was"]:
         if len(args) < 3:
             bad(a, args)
-        was(c, args[1])
+        was(c, args[1], a)
         args = args[2:]
     if not args:
         bad(a, args)

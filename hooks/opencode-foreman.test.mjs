@@ -520,7 +520,16 @@ test('read-only tools skip guard subprocesses, rewrites update shell input, and 
     delete process.env.CONVEYOR_CARD
     await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'w1', tool: 'write', input: { path: 'app.js' }, output: 'ok' })
     await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'pm1', tool: 'patch', input: { patchText: '*** Begin Patch\n*** Update File: reports/notes.md\n@@\n+See mockup.html\n*** End Patch\n' }, output: 'ok' })
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'pm2', tool: 'patch', input: { patchText: '*** Begin Patch\n*** Add File: reports/mockup.html notes.md\n+hello\n*** End Patch\n' }, output: 'ok' })
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'pm3', tool: 'patch', input: { patchText: '*** Begin Patch\n*** Add File: reports/notes.md\n+Example: *** Add File: reports/mockup.html\n*** End Patch\n' }, output: 'ok' })
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'pm4', tool: 'patch', input: { patchText: '*** Begin Patch\n*** Add File: reports/notes.md\n+Example: \\n*** Add File: reports/mockup.html\n*** End Patch\n' }, output: 'ok' })
     assert.equal(calls.length, 0)
+    nextReply = { error: null, stdout: '', stderr: '' }
+    await toolHooks['execute.before']({ sessionID: 'ses_one', callID: 'wb1', tool: 'write', input: { path: 'reports/m.html' } })
+    assert.equal(calls.at(-1).action, 'pretool')
+    assert.equal(calls.at(-1).posttool_html, true)
+    calls.length = 0
+    nextReply = { error: null, stdout: 'should not be enqueued', stderr: '' }
     await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'w2', tool: 'write', input: { path: 'reports/m.html' }, output: 'ok' })
     await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'e1', tool: 'edit', input: { path: 'reports/m.html' }, output: 'ok' })
     await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'p1', tool: 'patch', input: { patchText: '*** Begin Patch\n*** Add File: reports/m.html\n+<html></html>\n*** End Patch\n' }, output: 'ok' })

@@ -46,24 +46,37 @@ window.DASH_APP.part('heals-coverage', () => {
     if (!isObj(nc)) return true;
     if (nc.state === 'error') return false;
     if (pc.state === 'error') return !opts?.fresh;
-    const ps = typeof pc.seq === 'number' && Number.isFinite(pc.seq) ? pc.seq : null;
-    const ns = typeof nc.seq === 'number' && Number.isFinite(nc.seq) ? nc.seq : null;
-    if (ps !== null && ns !== null && ps !== ns) return ns < ps;
-    const plb = typeof pc.liveBytes === 'number' && Number.isFinite(pc.liveBytes) ? pc.liveBytes : null;
-    const nlb = typeof nc.liveBytes === 'number' && Number.isFinite(nc.liveBytes) ? nc.liveBytes : null;
+    const ps = isNum(pc.seq) ? pc.seq : null;
+    const ns = isNum(nc.seq) ? nc.seq : null;
+    const plb = isNum(pc.liveBytes) ? pc.liveBytes : null;
+    const nlb = isNum(nc.liveBytes) ? nc.liveBytes : null;
+    const pcDone = isNum(pc.completed) ? pc.completed : null;
+    const ncDone = isNum(nc.completed) ? nc.completed : null;
+    const pcAtt = isNum(pc.attempts) ? pc.attempts : null;
+    const ncAtt = isNum(nc.attempts) ? nc.attempts : null;
+    const pr = FRESH_RANK[pc.freshness] ?? -1, nr = FRESH_RANK[nc.freshness] ?? -1;
+    const pu = isNum(pc.usd) ? pc.usd : null;
+    const nu = isNum(nc.usd) ? nc.usd : null;
+    const sameWave = (pcDone === null || ncDone === null || pcDone === ncDone)
+      && (pcAtt === null || ncAtt === null || pcAtt === ncAtt)
+      && nr <= pr
+      && !(pr === FRESH_RANK.final && nr === FRESH_RANK.final);
+    const regressed = (plb !== null && nlb !== null && nlb < plb)
+      || nr < pr
+      || (pu !== null && nu !== null && nu < pu);
+    if (ps !== null && ns !== null && ps !== ns) {
+      if (ns < ps) return true;
+      // Within the same wave (no new attempt, completion, or higher freshness), liveBytes is only a lower bound
+      // (measured before parse), so a sample that parsed earlier usage must not roll back liveBytes, freshness, or usd.
+      return sameWave && regressed;
+    }
+    if (sameWave && regressed) return true;
     if (ps !== null && ns !== null && ps === ns && plb !== null && nlb !== null && plb !== nlb) return nlb < plb;
     const pt = Date.parse(pc.updatedAt || ''), nt = Date.parse(nc.updatedAt || '');
     if (Number.isFinite(pt) && Number.isFinite(nt) && pt !== nt) return nt < pt;
-    const pcDone = typeof pc.completed === 'number' && Number.isFinite(pc.completed) ? pc.completed : null;
-    const ncDone = typeof nc.completed === 'number' && Number.isFinite(nc.completed) ? nc.completed : null;
     if (pcDone !== null && ncDone !== null && pcDone !== ncDone) return ncDone < pcDone;
-    const pcAtt = typeof pc.attempts === 'number' && Number.isFinite(pc.attempts) ? pc.attempts : null;
-    const ncAtt = typeof nc.attempts === 'number' && Number.isFinite(nc.attempts) ? nc.attempts : null;
     if (pcAtt !== null && ncAtt !== null && pcAtt !== ncAtt) return ncAtt < pcAtt;
-    const pr = FRESH_RANK[pc.freshness] ?? -1, nr = FRESH_RANK[nc.freshness] ?? -1;
     if (pr !== nr) return nr < pr;
-    const pu = typeof pc.usd === 'number' && Number.isFinite(pc.usd) ? pc.usd : null;
-    const nu = typeof nc.usd === 'number' && Number.isFinite(nc.usd) ? nc.usd : null;
     if (pu !== null && nu !== null && pu !== nu) return nu < pu;
     return false;
   }

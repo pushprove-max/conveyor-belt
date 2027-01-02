@@ -273,23 +273,95 @@ def audit_cli(a):
     return CODE_AUDITS[a.partition('-')[0]][0]
 
 
+def _preview_id_fault(v):
+    """Strip and validate at most one --preview-id <12-hex> from scan/audit args."""
+    out, seen, i = [], False, 0
+    while i < len(v):
+        if v[i] == '--preview-id':
+            if seen:
+                return None, '--preview-id goes once; nothing ran'
+            if i + 1 >= len(v) or _base.RUN_ID.fullmatch(v[i + 1]) is None:
+                return None, ''
+            seen = True
+            i += 2
+        else:
+            out.append(v[i])
+            i += 1
+    return out, None
+
+
+def preview_args(qs):
+    """Validate GET /api/audit-preview query dict (from parse_qs) and return (cli_action, args, error)."""
+    def single(k):
+        vals = qs.get(k)
+        if vals is None:
+            return None, None
+        if len(vals) != 1 or not vals[0]:
+            return None, f'{k} must be given once with a value'
+        return vals[0], None
+
+    repo, err = single('repo')
+    if err or not repo or not _base.REPO.fullmatch(repo):
+        return None, None, err or 'Invalid project name.'
+    audit, err = single('audit')
+    if err or not audit or (audit not in CODE_AUDITS and audit != 'patterns'):
+        return None, None, err or 'Invalid audit name.'
+    is_pat = audit == 'patterns'
+    allowed = {'repo', 'audit'} | ({'since', 'area', 'diff', 'diffs', 'source', 'model'} if is_pat
+                                   else {'area', 'model', 'fallback', 'skeptic'})
+    extra = sorted(set(qs) - allowed)
+    if extra:
+        return None, None, f'Unknown preview option: {extra[0]}'
+    args = []
+    for key in ('since', 'area', 'diff', 'diffs', 'source', 'model', 'skeptic'):
+        if key not in qs:
+            continue
+        val, err = single(key)
+        if err:
+            return None, None, err
+        args.extend([f'--{key}', val])
+    for fb in qs.get('fallback', []):
+        if not fb:
+            return None, None, 'fallback has no value'
+        args.extend(['--fallback', fb])
+    fault = _flags_fault(args, PS_FLAGS if is_pat else AUDIT_FLAGS)
+    if fault is not None:
+        return None, None, fault or 'Check the preview options.'
+    cli_action = 'pattern-scan' if is_pat else CODE_AUDITS[audit][0]
+    return cli_action, ['--preview', *args], None
+
+
+def preview_script(engine, record, cli_action, args):
+    """Build the read-only host command for GET /api/audit-preview."""
+    conv = f'{_base.OWNER_ENV}CONVEYOR_MAIN={shlex.quote(record)} bash {shlex.quote(engine + "/conveyor/conveyor.sh")}'
+    return f'{_base.portable_path(engine)}{conv} testaction {shlex.quote(cli_action)} {shlex.join(args)}'
+
+
 def ps_fault(a, v):
     """Flag or reason error for a scan or dismissal. Empty text for a malformed request, None on success."""
     if is_control_audits(a):
         return control_audits_fault(v)
     if a == 'pattern-scan' or a.endswith('-audit'):
-        if v[:1] == ['--retry']:
-            family = a.partition('-')[0]
-            if family not in CODE_AUDITS or not 5 <= len(v) <= 404:
+        rest, pid_err = _preview_id_fault(v)
+        if pid_err is not None:
+            return pid_err
+        has_pid = len(rest) != len(v)
+        if rest[:1] == ['--retry']:
+            if has_pid:
                 return ''
-            ids = v[4:]
-            if (_base.RUN_ID.fullmatch(v[1]) and v[2] == '--model' and pattern_scan_model_ok(v[3])
+            family = a.partition('-')[0]
+            if family not in CODE_AUDITS or not 5 <= len(rest) <= 404:
+                return ''
+            ids = rest[4:]
+            if (_base.RUN_ID.fullmatch(rest[1]) and rest[2] == '--model' and pattern_scan_model_ok(rest[3])
                     and len(set(ids)) == len(ids) and all(CODE_AUDITS[family][1].fullmatch(i) for i in ids)):
                 return None
             return ''
-        if len(v) == 2 and v[0] == '--continue':
-            return None if _base.RUN_ID.fullmatch(v[1]) else ''
-        return _flags_fault(v, PS_FLAGS if a == 'pattern-scan' else AUDIT_FLAGS)
+        if len(rest) == 2 and rest[0] == '--continue':
+            if has_pid:
+                return ''
+            return None if _base.RUN_ID.fullmatch(rest[1]) else ''
+        return _flags_fault(rest, PS_FLAGS if a == 'pattern-scan' else AUDIT_FLAGS)
     if is_audit_action(a):
         _, pair_id = CODE_AUDITS[a.partition('-')[0]]
         if not (len(v) == 3 and pair_id.fullmatch(v[0]) and v[1] == '--why'):

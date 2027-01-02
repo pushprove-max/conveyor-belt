@@ -35,7 +35,8 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   choose. Use `default` to remove the setting. The defaults are 400,000 tokens for Claude, 240,000 for Codex
   and the CLI's own limit for Antigravity.
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
-  them be built again. When you release a held issue whose prior cards all ended shut, Conveyor moves those shut cards
+  them be built again. For an unheld issue held only by `no live benefit`, add `--benefit` so plain
+  `control release` does not read open issues from GitHub. When you release a held issue whose prior cards all ended shut, Conveyor moves those shut cards
   to the retried file before waking the loop so the loop picks a new card. Open, blocked, landed and already-fixed cards
   stay as they are.
   When a Foreman or a lane releases issues, Conveyor checks the paths in each title and body against files on
@@ -384,7 +385,7 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   `control order <issue>...` sets the whole order list, in the order given: it replaces the list, so give every
   issue that is to stay on it. With no issue, it is refused. `control order --was <json list> <issue>...` changes
   the list only when it holds the pins in the JSON list (each a string) now; else it is refused and the list stays as
-  it was. Each order the Board sends, and its Undo, sends it. `control unpin <issue>...` takes issues out of the list.
+  it was. Each order the Board sends, and its Undo, sends it. `control unpin [--was <json list>] <issue>...` takes issues out of the list (with `--was`, only when the list matches now).
   `control order` takes issue numbers and card IDs. Ready issues and ready cards in the list start first, in the
   order given. A card also takes the place of its parent issue, or of the umbrella of that parent: an umbrella issue in
   the list puts its split parts and their follow-ups there. Then the other cards with no GitHub issue start, then the
