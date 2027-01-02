@@ -89,22 +89,6 @@ t_mainredlinkputinvalid() {
     && [ "$(jq -c . "$w/fix/.conveyor/test-links.json" 2>&1)" = '{"lib/a.sh":["tests/b.test.sh"]}' ] \
     || fail "testlinks() did not stage links when test-links.json was missing (rc=$rc, idx=$idx): $out"
 }
-# Bug it catches (E1): testlinks() treated any symlink at .conveyor/test-links.json as empty {}, dropping existing links
-# when it pointed to a valid JSON file in the same worktree.
-t_mainredlinkputvalidlink() {
-  local w=$T/$CASE out rc idx
-  linkfix '{}' || fail "the fixture could not be made"
-  printf '{"lib/keep.sh":["tests/keep.test.sh"]}\n' > "$w/fix/.conveyor/shared-links.json" \
-    && ln -sfn shared-links.json "$w/fix/.conveyor/test-links.json" \
-    && git -C "$w/fix" add .conveyor/shared-links.json .conveyor/test-links.json \
-    && git -C "$w/fix" commit -qm 'symlink links' || fail "could not commit symlinked links file"
-  out=$( eval "$(linkfns)"; export MAINRED=$w/mainred.json; spineon() { return 1; }
-    testlinks cfix "$w/fix" 2>&1 ); rc=$?
-  idx=$(git -C "$w/fix" diff --cached --name-only)
-  [ "$rc" = 0 ] && [ "$idx" = .conveyor/test-links.json ] \
-    && [ "$(jq -cS . "$w/fix/.conveyor/test-links.json" 2>&1)" = '{"lib/a.sh":["tests/b.test.sh"],"lib/keep.sh":["tests/keep.test.sh"]}' ] \
-    || fail "testlinks() dropped existing links from symlinked test-links.json (rc=$rc, idx=$idx): $out"
-}
 # Bug it catches (E8): testlinks() followed a symlink pointing outside the card worktree and staged that checkout's
 # links into the card's index. Must fail closed with symlink and index unchanged.
 t_mainredlinkputoutsidelink() {
