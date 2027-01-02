@@ -425,7 +425,7 @@ Board's page (a page that loads app.js) with no data.js beside it, run conveyor.
 object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change),
 skip it.` The line then says that the page's pictures are taken
 with the Needs you list closed, and that `?dock=open` added to the page pictures the list. A card with no mockup does not get the line.
-On a card with a mockup, the reviewer checks the pictures against it for missing sections, broken controls and layout errors.
+On a card with a mockup, the reviewer checks the pictures against it for missing sections, broken controls and layout errors. At each available width, it checks for clipped or overlapping content, hidden actions and text that is hard to read. It flags wasted space only when that space hides useful content or actions. It names the affected view, width and consequence, and respects intentional differences the issue explains.
 
 A Claude, Codex, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
 (`claude --resume`, `codex exec resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line

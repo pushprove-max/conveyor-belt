@@ -16,6 +16,34 @@ When the pack defines `areas` (mapping path globs to area rule files), a card al
 gets each area rule file whose glob matches a path named in the issue's title or body, either as written or by its
 trailing path segments (when the path's first folder is not at the repository root and the full path exists in the
 checkout), in the pack's order and each file once.
+Conveyor reads those rule files from the project checkout, not from the plugin.
+`areas` matches paths named in the issue's title or body, not paths from the card's eventual git diff.
+This setting is separate from `review.pageFiles`, which gates whether lane issues need a mockup or a reason at filing time.
+
+To apply your own UI interaction rules on UI cards (including `Mockup: none` cards), commit a tracked
+`.conveyor/rules/ui-interaction.md` file in the project:
+
+```markdown
+# UI interaction rules
+
+- Every action works by keyboard and shows visible focus.
+- Overlays close on Escape and return focus to the control that opened them.
+- Async actions show waiting, success, failure and retry states.
+- Recoverable failures keep the text or choices the user already entered.
+- Controls and primary actions stay reachable on narrow screens.
+- Respect reduced motion, and do not make hover the only way to reach an action.
+```
+
+Then map your UI globs to that file under `areas` in `.conveyor/project.json`:
+
+```json
+{
+  "areas": {
+    "src/ui/*": ".conveyor/rules/ui-interaction.md",
+    "src/components/*": ".conveyor/rules/ui-interaction.md"
+  }
+}
+```
 
 Conveyor ignores pack fields it does not know. **Needs you** and `conveyor doctor` list those fields.
 Conveyor still rejects a wrong value for a field it knows. Run `conveyor.sh check` to find a misspelled
