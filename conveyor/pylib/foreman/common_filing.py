@@ -4,10 +4,15 @@ names (ask, benefit_line and askfiling keep a bash twin there, which says why, f
 whole ask (ask, with the checks of an issue the Foreman files,
 benefit_line, and askfiling), and the filing hooks' shared state in the folder of filings SF for the Bash call TID
 (ends, mark, unmark, kept_file, kept_put, kept_hold). SF and TID are set by the caller (main.py)."""
+import contextlib
+import hashlib
 import os
 import re
+import secrets
 import shlex
+import stat
 import sys
+import tempfile
 import time
 
 from ..snapshot.jqv import todate
@@ -113,25 +118,89 @@ def _filing_limit(limit, parts, plan=False, umbrella=False):
     return limit + GHWAIT * (GHWRITES * (parts or 1) + GHATTACH * children)
 
 
-def _plan_push(plan, host, lim):
-    """Copy local plan to a new temp dir on host under its basename; (dir, remote_path, 0), or ("", "", rc) on error."""
-    name = os.path.basename(plan)
-    cmd = (
-        'd=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-plan.XXXXXXXX") || exit; '
-        f'if cat > "$d/"{shlex.quote(name)} && rp=$(cd -- "$d" && pwd -P); then printf "%s\\n" "$rp"; '
-        'else rc=$?; rm -rf -- "$d"; exit "$rc"; fi'
+def _read_plan(plan, plan_bytes=None, plan_sha=""):
+    if plan_bytes is None:
+        try:
+            with open(plan, "rb") as f:
+                data = f.read(filing_plan.PLAN_MAX + 1)
+        except OSError:
+            return None, f"the plan {plan} is not a file that can be read: nothing filed", 1
+    else:
+        data = plan_bytes
+    if len(data) > filing_plan.PLAN_MAX:
+        return None, f"the plan {plan} is over 1 MiB ({filing_plan.PLAN_MAX} bytes): nothing filed", 2
+    if plan_sha and hashlib.sha256(data).hexdigest()[:12] != plan_sha:
+        return None, f"the plan {plan} changed after approval: nothing filed", 2
+    return data, "", 0
+
+
+_PLAN_READER = (
+    "import os,sys; n=int(sys.argv[1]); p=sys.argv[2]; "
+    "fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600); r=n\n"
+    "try:\n"
+    " while r>0:\n"
+    "  b=os.read(0,min(65536,r))\n"
+    "  if not b: sys.exit('plan upload truncated')\n"
+    "  v=memoryview(b)\n"
+    "  while v: v=v[os.write(fd,v):]\n"
+    "  r-=len(b)\n"
+    "finally: os.close(fd)"
+)
+
+
+_BREW_BIN = ("/opt/homebrew/bin", "/usr/local/bin")
+
+
+def _plan_remote_cmd(repo, main, args, e, data_len, dname, name):
+    """Build one remote shell command that sets up the engine env, reads data_len plan bytes, runs planissues, and
+    removes $d."""
+    token = f"__CONVEYOR_PLAN_{dname}__"
+    inner = common.ask_line(repo, main, (args[0], token, *args[2:]), e)
+    head = common.engine_at(main) + " && "
+    qtoken = shlex.quote(token)
+    if not inner.startswith(head) or inner.count(qtoken) != 1:
+        return ""
+    run_cmd = inner.removeprefix(head).replace(qtoken, f'"$rp/"{shlex.quote(name)}', 1)
+    brew_path = ":".join(shlex.quote(d) for d in _BREW_BIN)
+    reader = shlex.quote(_PLAN_READER)
+    qname = shlex.quote(name)
+    return (
+        f'td=$(cd -- "${{TMPDIR:-/tmp}}" && pwd -P) || exit; '
+        f'{head}'
+        f'd="$td/{dname}" && '
+        'umask 077 && mkdir -- "$d" || exit; '
+        'trap \'rm -rf -- "$d"\' EXIT HUP INT TERM; '
+        'rp=$(cd -- "$d" && pwd -P) && '
+        f'PATH={brew_path}:"$PATH" python3 -S -c {reader} {data_len} "$rp/"{qname} || exit; '
+        f'{run_cmd}'
     )
-    rc, out = common.askrun(cmd, lim, err=common.INHERIT, infile=plan, host=host)
-    rdir = out.rstrip("\n")
-    if (rc != 0 or not rdir.startswith("/") or any(ord(c) < 32 or ord(c) == 127 for c in rdir)
-            or not os.path.basename(rdir).startswith("conveyor-plan.")):
-        print(f"foreman: ask: planissues: could not copy the plan {plan} to {host}: nothing filed", file=sys.stderr)
-        return "", "", rc or 1
-    return rdir, f"{rdir}/{name}", 0
+
+
+def _read_mockup(infile):
+    """Read optional mockup bytes (at most MOCKUP_MAX + 1); return (bytes, error, rc)."""
+    if not infile:
+        return b"", "", 0
+    from .step import Pause
+
+    try:
+        limit = filing_plan._mockup_max()
+    except Pause as exc:
+        return b"", str(exc), 1
+    try:
+        with open(infile, "rb") as src:
+            st = os.fstat(src.fileno())
+            if stat.S_ISREG(st.st_mode) and st.st_size > limit:
+                return b"", f"the mockup {infile} is larger than {limit} bytes: nothing filed", 2
+            mockup = src.read(limit + 1)
+    except OSError:
+        return b"", f"the mockup {infile} is not a file that can be read: nothing filed", 1
+    if len(mockup) > limit:
+        return b"", f"the mockup {infile} is larger than {limit} bytes: nothing filed", 2
+    return mockup, "", 0
 
 
 def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.INHERIT, envs=None, host=None,
-        copy_plan=False, on_plan=None):
+        copy_plan=False, on_plan=None, plan_bytes=None, plan_sha=""):
     """lib.sh ask: one Conveyor command of a record, where the record is (common.ask), reading the file ASK_IN names
     (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
     err: this process's own by default). An issue it files (card, testissue, parts <parent> --new, planissues) is refused (exit
@@ -184,24 +253,57 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask
         cmd = common.ask_line(repo, main, args, e)
         return report(common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True, host=target))
-    rdir = ""
-    if copy_plan and plan and target:
-        rdir, rplan, prc = _plan_push(args[1], target, _filing_limit(lim, k, plan, umbrella))
+    if plan and (copy_plan and target or plan_bytes is not None or plan_sha):
+        data, why, prc = _read_plan(args[1], plan_bytes=plan_bytes, plan_sha=plan_sha)
         if prc != 0:
+            print(f"foreman: ask: planissues: {why}", file=sys.stderr)
             return prc, ""
-        if on_plan is not None:
-            on_plan(rplan)
-        args = (args[0], rplan, *args[2:])
-    try:
-        cmd = common.ask_line(repo, main, args, e)
-        return askfiling(repo, cmd, lim, k, infile, plan, umbrella=umbrella, host=host), ""
-    finally:
-        if rdir:
-            rm_rc, _ = common.askrun(f"rm -rf -- {shlex.quote(rdir)}", max(lim, GHWAIT),
-                                     err=common.INHERIT, host=target)
-            if rm_rc != 0:
-                print(f"foreman: ask: planissues: could not remove temporary folder {rdir} on {target}",
-                      file=sys.stderr)
+        if copy_plan and target:
+            dname = f"conveyor-plan.{secrets.token_hex(16)}"
+            name = os.path.basename(args[1])
+            cmd = _plan_remote_cmd(repo, main, args, e, len(data), dname, name)
+            if not cmd:
+                print("foreman: ask: planissues: could not build remote plan command: nothing filed", file=sys.stderr)
+                return 1, ""
+            mockup, err_msg, mrc = _read_mockup(infile)
+            if mrc != 0:
+                print(f"foreman: ask: planissues: {err_msg}", file=sys.stderr)
+                return mrc, ""
+            with contextlib.ExitStack() as stack:
+                try:
+                    tmp = stack.enter_context(tempfile.NamedTemporaryFile())
+                    tmp.write(data)
+                    if mockup:
+                        tmp.write(mockup)
+                    tmp.flush()
+                except OSError as exc:
+                    print(f"foreman: ask: planissues: could not stage the plan input ({exc.strerror}): nothing filed",
+                          file=sys.stderr)
+                    return 1, ""
+                if on_plan is not None:
+                    on_plan((dname, name))
+                return askfiling(repo, cmd, lim, k, tmp.name, plan, umbrella=umbrella, host=host), ""
+        orig_plan = os.path.realpath(args[1])
+        if any(ord(c) < 32 or ord(c) == 127 for c in orig_plan):
+            print(f"foreman: ask: planissues: {args[1]} is not a plan file that can be read: nothing filed",
+                  file=sys.stderr)
+            return 2, ""
+        local_dir = tempfile.TemporaryDirectory(prefix="conveyor-plan.")
+        try:
+            lplan = os.path.join(os.path.realpath(local_dir.name), os.path.basename(args[1]))
+            with open(lplan, "wb") as f:
+                f.write(data)
+            if on_plan is not None:
+                on_plan(orig_plan)
+            rewrite_plan = (lplan, orig_plan)
+            args = (args[0], lplan, *args[2:])
+            cmd = common.ask_line(repo, main, args, e)
+            return askfiling(repo, cmd, lim, k, infile, plan, umbrella=umbrella, host=host,
+                             rewrite_plan=rewrite_plan), ""
+        finally:
+            local_dir.cleanup()
+    cmd = common.ask_line(repo, main, args, e)
+    return askfiling(repo, cmd, lim, k, infile, plan, umbrella=umbrella, host=host), ""
 
 
 def _planfailed(repo, how, rc, u, umbrella):
@@ -222,7 +324,7 @@ def _planfailed(repo, how, rc, u, umbrella):
     return rc
 
 
-def askfiling(repo, cmd, limit, parts, infile, plan=False, *, umbrella=False, host=None):
+def askfiling(repo, cmd, limit, parts, infile, plan=False, *, umbrella=False, host=None, rewrite_plan=None):
     """lib.sh askfiling: allow GHWAIT for each gh call to file issues and attach children
     (parts: a split's number of parts, a plan's number of issues, or 0 for one issue).
     It prints the command's output; failed after the issue's link (or a split's
@@ -230,6 +332,11 @@ def askfiling(repo, cmd, limit, parts, infile, plan=False, *, umbrella=False, ho
     lim = _filing_limit(limit, parts, plan, umbrella)
     rc, out = common.askrun(cmd, lim, err=common.INHERIT, infile=infile, host=host, merge=host is not None)
     out = out.rstrip("\n")
+    if rewrite_plan and out:
+        src, dst = rewrite_plan
+        prefix = f"Plan filed: {src} "
+        out = "\n".join(f"Plan filed: {dst} {line[len(prefix):]}" if line.startswith(prefix) else line
+                        for line in out.split("\n"))
     if out:
         print(out, flush=True)
     links = [x for x in out.split("\n") if LINK.fullmatch(x)] if out else []

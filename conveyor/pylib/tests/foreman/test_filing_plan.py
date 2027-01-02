@@ -161,6 +161,90 @@ class Terminal(unittest.TestCase):
                 with self.assertRaisesRegex(Pause, "Check .* and read it again"):
                     filing_plan._local(main, outside, 1024)
 
+    def test_terminal_uses_local_checkout_when_remote_main_differs(self):
+        # Bug caught (F1, E3): actions.dispatch() used remote proposal["main"] instead of real local_checkout()
+        # when host is set, failing reads logged under local and trying to open remote main locally.
+        import hashlib
+        import subprocess
+
+        from pylib.foreman import common, common_local
+        from pylib.foreman import main as fmain
+        from pylib.foreman.step import Pause
+
+        with tempfile.TemporaryDirectory() as tmp:
+            local = os.path.realpath(os.path.join(tmp, "alpha"))
+            os.makedirs(os.path.join(local, ".conveyor"))
+            with open(os.path.join(local, ".conveyor", "project.json"), "w", encoding="utf-8") as f:
+                json.dump({"plugin": {"follow": "main"}}, f)
+            subprocess.run(["git", "init", "-q", local], check=True)
+            subprocess.run(["git", "-C", local, "remote", "add", "origin", "https://github.com/example/alpha.git"],
+                           check=True)
+            remote = "/mnt/build/alpha"
+            host_json = os.path.join(tmp, "host.json")
+            with open(host_json, "w", encoding="utf-8") as f:
+                json.dump({"ssh": "build@host.example.com", "records": [{"repo": "alpha", "main": remote}]}, f)
+            plan_bytes = b"# Plan\n- Build it\n"
+            plan_local = os.path.join(local, "plan.md")
+            html_local = os.path.join(local, "tiny.html")
+            with open(plan_local, "wb") as f:
+                f.write(plan_bytes)
+            with open(html_local, "wb") as f:
+                f.write(b"<p>small</p>")
+
+            class FakeHistory:
+                mark = "s1"
+
+                def __init__(self):
+                    self.sent = {}
+                    self.rows = []
+
+                def evidence(self):
+                    return [
+                        ({"kind": "read"}, {"root": "alpha", "path": plan_local, "size": len(plan_bytes), "utc": 1}),
+                        ({"kind": "read"}, {"root": "alpha", "path": html_local, "size": 12, "utc": 2}),
+                    ]
+
+                def _put(self, kind, data):
+                    self.rows.append((kind, data))
+                    return {"seq": len(self.rows)}
+
+            sent_plans = []
+
+            def fake_askrun(cmd, _limit, **kwargs):
+                with open(kwargs["infile"], "rb") as f:
+                    sent_plans.append(f.read())
+                return 0, "checked"
+
+            with mock.patch.object(common, "CONVEYOR_MAIN", local), \
+                    mock.patch.object(common, "HOSTF", host_json), \
+                    mock.patch.object(common, "FD", tmp), \
+                    mock.patch.object(common, "filed_put"), \
+                    mock.patch.object(common_local, "host_identity", return_value=("github.com", "example", "alpha")), \
+                    mock.patch.object(actions, "guard"), \
+                    mock.patch.object(actions.common_claim, "launcher_path", return_value="/bin/foreman"), \
+                    mock.patch.object(actions.proc, "check_push"), \
+                    mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \
+                    mock.patch.object(common, "askrun", side_effect=fake_askrun), \
+                    mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_ASK": ""}):
+                self.assertEqual(fmain.member("alpha", require_record=True), remote)
+                for plan_arg in ("plan.md", remote + "/plan.md"):
+                    act = {"project": "alpha", "verb": "planissues",
+                           "args": [plan_arg, "--check", "One", BODY], "rulingId": None}
+                    page = actions.dispatch(FakeHistory(), act)
+                    self.assertTrue(page.startswith("Exit 0\n"), page)
+                self.assertEqual(sent_plans, [plan_bytes, plan_bytes])
+
+                # A missing local checkout must pause rather than falling back to remote main.
+                with tempfile.TemporaryDirectory() as isolated, \
+                        mock.patch.object(common, "CONVEYOR_MAIN", isolated), \
+                        mock.patch.object(fmain, "member", return_value=remote), \
+                        self.assertRaisesRegex(Pause, "local checkout"):
+                    act = {"project": "alpha", "verb": "planissues",
+                           "args": ["plan.md", "--check", "One", BODY], "rulingId": None}
+                    actions.dispatch(FakeHistory(), act)
+            self.assertEqual(hashlib.sha256(sent_plans[0]).hexdigest()[:12],
+                             hashlib.sha256(plan_bytes).hexdigest()[:12])
+
 
 class MockupLeft(unittest.TestCase):
     def setUp(self):

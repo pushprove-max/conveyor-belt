@@ -3,10 +3,12 @@
 ask release-run skip (AskReleaseSkip), and ask land-branch (AskLandBranch, issue 4542), split from test_main.py to keep
 it under the 1000-line size limit."""
 # unit: conveyor/pylib/foreman/main.py
+import glob
 import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -130,9 +132,15 @@ class AskPlanOverSsh(unittest.TestCase):
         ssh_dir = ssh(
             self,
             'if [ "${FAKE_UPLOAD_FAIL:-0}" = 1 ]; then echo "upload failed" >&2; exit 255; fi\n'
-            'if [ "${FAKE_UPLOAD_BAD_DIR:-0}" = 1 ]; then printf "not-a-dir\\n"; exit 0; fi\n'
             'cmd=${!#}\n'
-            'printf "%s\\n" "$cmd" >> "$SSH_LOG"\n'
+            'if [ "${FAKE_DROP_AFTER_WRITE:-0}" = 1 ]; then\n'
+            '  if [ -e "$SSH_LOG.dropped" ]; then echo "ssh outage" >&2; exit 255; fi\n'
+            '  : > "$SSH_LOG.dropped"\n'
+            '  printf "%s\\0" "$cmd" >> "$SSH_LOG"\n'
+            '  bash -c "$cmd" >/dev/null\n'
+            '  exit 255\n'
+            'fi\n'
+            'printf "%s\\0" "$cmd" >> "$SSH_LOG"\n'
             'exec bash -c "$cmd"',
         )
         self.env = {
@@ -194,10 +202,9 @@ class AskPlanOverSsh(unittest.TestCase):
         self.assertEqual(seen, [self.plan])
         self.assertFalse(os.path.exists(self.gh_body), "planissues should refuse a body missing a plan item")
         with open(self.ssh_log, encoding="utf-8") as f:
-            ssh_cmds = f.read()
-        self.assertIn("rm -rf -- ", ssh_cmds, "remote temp folder should be removed on failure")
-        rm_dir = ssh_cmds.splitlines()[-1].split("rm -rf -- ", 1)[1].strip("'")
-        self.assertFalse(os.path.exists(rm_dir), "remote temp folder should be removed on failure")
+            ssh_cmds = [c for c in f.read().split("\0") if c]
+        self.assertEqual(len(ssh_cmds), 1, ssh_cmds)
+        self.assertEqual(glob.glob(os.path.join(self.root, "conveyor-plan.*")), [], "remote temp dir leaked")
 
     def test_unreadable_local_plan_exits_nonzero_and_skips_ssh(self):
         missing = os.path.join(self.root, "missing-plan.md")
@@ -207,17 +214,14 @@ class AskPlanOverSsh(unittest.TestCase):
         self.assertIn("nothing filed", err)
         self.assertFalse(os.path.exists(self.ssh_log), "ssh should not run for an unreadable local plan")
 
-    def test_upload_failure_and_bad_temp_dir_file_nothing(self):
-        for flag, expected_rc in (("FAKE_UPLOAD_FAIL", 255), ("FAKE_UPLOAD_BAD_DIR", 1)):
-            with self.subTest(flag=flag):
-                rc, out, err = self.run_ask("planissues", self.plan, "One", self.BODY, extra_env={flag: "1"})
-                self.assertEqual(rc, expected_rc)
-                self.assertEqual(out, "")
-                self.assertIn(self.plan, err)
-                self.assertIn("build@host.example.com", err)
-                self.assertIn("nothing filed", err)
-                self.assertFalse(os.path.exists(self.gh_body), "planissues should not run when upload fails")
-                self.assertFalse(os.path.exists(self.ssh_log), "rm -rf should not run on an invalid temp dir")
+    def test_upload_failure_files_nothing_and_leaves_no_temp_dir(self):
+        rc, out, err = self.run_ask("planissues", self.plan, "One", self.BODY, extra_env={"FAKE_UPLOAD_FAIL": "1"})
+        self.assertEqual(rc, 255)
+        self.assertEqual(out, "")
+        self.assertIn("lost its connection", err)
+        self.assertFalse(os.path.exists(self.gh_body), "planissues should not run when upload fails")
+        self.assertFalse(os.path.exists(self.ssh_log))
+        self.assertEqual(glob.glob(os.path.join(self.root, "conveyor-plan.*")), [], "remote temp dir leaked")
 
     def test_upload_uses_filing_timeout_when_ask_limit_is_zero(self):
         limits = []
@@ -233,23 +237,47 @@ class AskPlanOverSsh(unittest.TestCase):
                 extra_env={"ASK_LIMIT": "0"},
             )
         self.assertEqual(rc, 0, f"stdout={out}\nstderr={err}")
-        self.assertEqual(len(limits), 3, limits)
-        upload_lim, run_lim, rm_lim = (lim for _, lim in limits)
-        self.assertEqual(upload_lim, run_lim, "plan upload should get the same timeout as the filing command")
-        self.assertEqual(upload_lim, 120)
-        self.assertEqual(rm_lim, common_filing.GHWAIT)
+        self.assertEqual(len(limits), 1, limits)
+        self.assertEqual(limits[0][1], 120)
 
-    def test_terminal_actions_copy_plan_over_ssh_and_verify_remote_path(self):
+    def _fake_history(self, reads=()):
         class FakeHistory:
+            mark = "s1"
+
             def __init__(self):
                 self.sent = {}
                 self.rows = []
+                self.active = []
+
+            def evidence(self):
+                return list(reads)
 
             def _put(self, kind, data):
                 self.rows.append((kind, data))
-                return {"seq": len(self.rows)}
+                row = {"seq": len(self.rows), "kind": kind, "data": data}
+                self.active.append(row)
+                return row
 
-        history = FakeHistory()
+        return FakeHistory()
+
+    def _dispatch_approved(self, history, act, host, mutate_before_exec=None):
+        def mutate_guard(_main, _host, _cmd):
+            if mutate_before_exec is not None:
+                mutate_before_exec()
+
+        with mock.patch.object(common, "filed_put"), \
+                mock.patch.object(common, "host_ssh", return_value=host), \
+                mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \
+                mock.patch.object(actions, "guard", side_effect=mutate_guard), \
+                mock.patch.object(actions, "approved", return_value=True), \
+                mock.patch.object(actions.common_claim, "launcher_path", return_value="/bin/foreman"), \
+                mock.patch.object(actions.proc, "check_push"), \
+                mock.patch.dict(os.environ, self.env), \
+                mock.patch("pylib.foreman.main.member", return_value=self.main_dir):
+            return actions.dispatch(history, act)
+
+    def test_terminal_actions_copy_plan_over_ssh_and_verify_remote_path(self):
+        history = self._fake_history()
         proposal = {"main": self.main_dir, "host": "build@host.example.com", "files": self.plan_sha}
         act = {"project": "alpha", "verb": "planissues", "args": [self.plan, "One", self.BODY], "rulingId": "r1"}
         argv = ["planissues", self.plan, "One", self.BODY]
@@ -266,6 +294,213 @@ class AskPlanOverSsh(unittest.TestCase):
         self.assertEqual(sha, self.plan_sha)
         self.assertEqual(os.path.basename(remote_plan), "approved-plan.md")
         self.assertFalse(os.path.exists(os.path.dirname(remote_plan)), "remote temp folder should be removed")
+
+    def test_terminal_plan_change_after_approval_files_approved_bytes_or_refuses(self):
+        # Bug caught (F2, E3, E5): dispatch() must pass the captured plan snapshot so changing prose with the same
+        # bullets after approval still uploads/files the approved bytes, and local filing prints the checkout path.
+        changed_bytes = b"# Plan\nChanged prose.\n- Build the thing\n"
+        reads = [({"kind": "read"}, {"root": "alpha", "path": self.plan, "size": len(self.plan_bytes), "utc": 1})]
+        act = {"project": "alpha", "verb": "planissues", "args": [self.plan, "One", self.BODY], "rulingId": "r1"}
+
+        def overwrite():
+            with open(self.plan, "wb") as f:
+                f.write(changed_bytes)
+
+        # Through actions.dispatch() over SSH: file changes after _prepare() captures it.
+        with mock.patch.object(common, "local_checkout", return_value=os.path.dirname(self.plan)):
+            page = self._dispatch_approved(self._fake_history(reads), act, "build@host.example.com", overwrite)
+        self.assertTrue(page.startswith("Exit 0\n"), page)
+        with open(self.gh_body, encoding="utf-8") as f:
+            self.assertTrue(f.read().endswith(f"\nPlan: approved-plan.md {self.plan_sha}"))
+        _, sha = self._remote_plan_from_output(page)
+        self.assertEqual(sha, self.plan_sha)
+        self.assertEqual(glob.glob(os.path.join(self.root, "conveyor-plan.*")), [], "remote temp dir leaked")
+
+        # Without plan_body, checksum mismatch must refuse before SSH upload or filing.
+        os.unlink(self.gh_body)
+        os.unlink(self.ssh_log)
+        proposal = {"main": self.main_dir, "host": "build@host.example.com", "files": self.plan_sha}
+        argv = ["planissues", self.plan, "One", self.BODY]
+        with mock.patch.object(common, "filed_put"), \
+                mock.patch.object(common, "host_ssh", return_value="build@host.example.com"), \
+                mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \
+                mock.patch.dict(os.environ, self.env):
+            refused = actions._execute(self._fake_history(), act, proposal, list(argv), None, "k1", {"seq": 1})
+        self.assertTrue(refused.startswith("Exit 2\n"), refused)
+        self.assertIn("changed after approval", refused)
+        self.assertFalse(os.path.exists(self.ssh_log))
+        self.assertFalse(os.path.exists(self.gh_body))
+
+        # Local (non-SSH) filing through actions.dispatch(): files approved bytes and prints the checkout path (E5).
+        local_checkout_plan = os.path.join(self.main_dir, "approved-plan.md")
+        with open(local_checkout_plan, "wb") as f:
+            f.write(self.plan_bytes)
+        local_reads = [({"kind": "read"}, {"root": "alpha", "path": local_checkout_plan,
+                                          "size": len(self.plan_bytes), "utc": 1})]
+        local_act = {"project": "alpha", "verb": "planissues",
+                     "args": [local_checkout_plan, "One", self.BODY], "rulingId": "r1"}
+
+        def overwrite_local():
+            with open(local_checkout_plan, "wb") as f:
+                f.write(changed_bytes)
+
+        local_page = self._dispatch_approved(self._fake_history(local_reads), local_act, "", overwrite_local)
+        self.assertTrue(local_page.startswith("Exit 0\n"), local_page)
+        with open(self.gh_body, encoding="utf-8") as f:
+            self.assertTrue(f.read().endswith(f"\nPlan: approved-plan.md {self.plan_sha}"))
+        local_plan, local_sha = self._remote_plan_from_output(local_page)
+        self.assertEqual(local_sha, self.plan_sha)
+        self.assertEqual(local_plan, os.path.realpath(local_checkout_plan))
+        self.assertTrue(os.path.exists(local_plan))
+        self.assertEqual(glob.glob(os.path.join(self.root, "conveyor-plan.*")), [], "local temp dir leaked")
+
+    def test_oversized_plan_refused_before_ssh(self):
+        # Bug caught (F3): _plan_push() streamed oversized plans over SSH before parts.sh enforced the 1 MiB limit.
+        big = os.path.join(self.root, "big-plan.md")
+        with open(big, "wb") as f:
+            f.write(b"# Plan\n- Build the thing\n" + b"x" * (2 * 1024 * 1024))
+        rc, out, err = self.run_ask("planissues", big, "One", self.BODY)
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertIn("1 MiB", err)
+        self.assertIn("nothing filed", err)
+        self.assertFalse(os.path.exists(self.ssh_log), "ssh should not run for an oversized plan")
+        self.assertFalse(os.path.exists(self.gh_body))
+
+    def test_broken_ssh_after_write_cleans_remote_temp_dir(self):
+        # Bug caught (F4, E2): SSH exit 255 during a permanent outage after writing the plan leaked conveyor-plan.*.
+        # One remote shell call runs upload, filing, and EXIT/HUP/INT/TERM cleanup so no second SSH call is needed.
+        rc, out, err = self.run_ask(
+            "planissues", self.plan, "One", self.BODY,
+            extra_env={"FAKE_DROP_AFTER_WRITE": "1"},
+        )
+        self.assertEqual(rc, 255)
+        self.assertEqual(out, "")
+        self.assertIn("lost its connection", err)
+        self.assertEqual(glob.glob(os.path.join(self.root, "conveyor-plan.*")), [], "remote temp dir leaked")
+        with open(self.ssh_log, encoding="utf-8") as f:
+            cmds = [c for c in f.read().split("\0") if c]
+        self.assertEqual(len(cmds), 1, cmds)
+
+    def test_remote_plan_upload_prefers_homebrew_python3_over_failing_shim(self):
+        # Bug caught (E6): engine_at() appends Homebrew after /usr/bin, so a failing Xcode python3 shim ran first.
+        real_python = shutil.which("python3")
+        assert real_python is not None
+        fake_brew = os.path.join(self.root, "fake-brew-bin")
+        min_bin = os.path.join(self.root, "min-bin")
+        os.makedirs(fake_brew)
+        os.makedirs(min_bin)
+        os.symlink(real_python, os.path.join(fake_brew, "python3"))
+        for d in self.env["PATH"].split(":"):
+            if not d or not os.path.isdir(d):
+                continue
+            for entry in os.listdir(d):
+                if entry == "python3":
+                    continue
+                src = os.path.join(d, entry)
+                dst = os.path.join(min_bin, entry)
+                if not os.path.lexists(dst) and os.access(src, os.X_OK):
+                    os.symlink(src, dst)
+        shim = os.path.join(min_bin, "python3")
+        with open(shim, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\necho "xcode-select: no developer tools" >&2\nexit 1\n')
+        os.chmod(shim, 0o755)
+
+        # Replace the symlinked engine with a minimal script so Linux tests do not fail inside conveyor.sh after
+        # _PLAN_READER succeeds (on macOS, p_path() puts Homebrew first inside conveyor.sh).
+        os.unlink(os.path.join(self.main_dir, "conveyor"))
+        eng_dir = os.path.join(self.main_dir, "conveyor")
+        os.makedirs(eng_dir)
+        eng_sh = os.path.join(eng_dir, "conveyor.sh")
+        with open(eng_sh, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/usr/bin/env bash\n"
+                'set -euo pipefail\n'
+                'cmp -s "$2" "$EXPECT_PLAN" || exit 3\n'
+                'printf "Plan filed: %s %s\\n" "$2" "$EXPECT_SHA"\n'
+            )
+        os.chmod(eng_sh, 0o755)
+
+        stderr_lines = []
+        real_askrun = common.askrun
+
+        def capture_askrun(cmd, limit=45, *args, **kwargs):
+            kwargs["err"] = stderr_lines.append
+            return real_askrun(cmd, limit, *args, **kwargs)
+
+        with mock.patch.object(common_filing, "_BREW_BIN", (fake_brew,)), \
+                mock.patch.object(common, "askrun", side_effect=capture_askrun):
+            rc, out, err = self.run_ask(
+                "planissues", self.plan, "One", self.BODY,
+                extra_env={"PATH": min_bin, "EXPECT_PLAN": self.plan, "EXPECT_SHA": self.plan_sha},
+            )
+        combined_err = err + "\n".join(stderr_lines)
+        self.assertEqual(rc, 0, f"stdout={out}\nstderr={combined_err}")
+        self.assertNotIn("xcode-select", combined_err)
+        remote_plan, sha = self._remote_plan_from_output(out)
+        self.assertEqual(sha, self.plan_sha)
+        self.assertEqual(os.path.basename(remote_plan), "approved-plan.md")
+        self.assertEqual(glob.glob(os.path.join(self.root, "conveyor-plan.*")), [], "remote temp dir leaked")
+
+    def test_stale_checkout_exits_without_mkdir_error(self):
+        # Bug caught: ';' after engine_at() let mkdir -- "" run when a stale checkout failed engine_at().
+        os.unlink(os.path.join(self.main_dir, ".conveyor", "project.json"))
+        stderr_lines = []
+        real_askrun = common.askrun
+
+        def capture_askrun(cmd, limit=45, *args, **kwargs):
+            kwargs["err"] = stderr_lines.append
+            return real_askrun(cmd, limit, *args, **kwargs)
+
+        with mock.patch.object(common, "askrun", side_effect=capture_askrun):
+            rc, out, err = self.run_ask("planissues", self.plan, "One", self.BODY)
+        combined_err = err + "\n".join(stderr_lines)
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out, "")
+        self.assertIn("project.json", combined_err)
+        self.assertNotIn("mkdir", combined_err)
+        self.assertFalse(os.path.exists(self.gh_body))
+        self.assertEqual(glob.glob(os.path.join(self.root, "conveyor-plan.*")), [], "remote temp dir leaked")
+
+    def test_oversized_mockup_refused_before_staging_or_ssh(self):
+        # Bug caught (E7): _plan_stdin copied an oversized mockup in full into TMPDIR before checking MOCKUP_MAX.
+        limit = filing_plan._mockup_max()
+        big_mockup = os.path.join(self.root, "big-mockup.html")
+        with open(big_mockup, "wb") as f:
+            f.write(b"<!doctype html>")
+            f.truncate(limit + 1)
+        with mock.patch.object(tempfile, "NamedTemporaryFile",
+                               side_effect=AssertionError("must not stage oversized mockup")):
+            rc, out, err = self.run_ask(
+                "planissues", self.plan, "--mockup", big_mockup, "One", self.BODY,
+            )
+        self.assertEqual(rc, 2, f"stdout={out}\nstderr={err}")
+        self.assertEqual(out, "")
+        self.assertIn(f"larger than {limit} bytes", err)
+        self.assertIn("nothing filed", err)
+        self.assertFalse(os.path.exists(self.ssh_log), "ssh should not run for an oversized mockup")
+        self.assertFalse(os.path.exists(self.gh_body))
+
+        # Non-regular or growing mockup: bounded read stops at MOCKUP_MAX + 1 without touching TMPDIR or SSH.
+        out_buf, err_buf = io.StringIO(), io.StringIO()
+        with mock.patch.object(common_filing.stat, "S_ISREG", return_value=False), \
+                mock.patch.object(common, "host_ssh", return_value="build@host.example.com"), \
+                mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \
+                mock.patch.object(tempfile, "NamedTemporaryFile",
+                                  side_effect=AssertionError("must not stage oversized mockup")), \
+                mock.patch.dict(os.environ, self.env), \
+                mock.patch("sys.stdout", out_buf), \
+                mock.patch("sys.stderr", err_buf):
+            rc, _ = common_filing.ask(
+                "alpha", self.main_dir, "planissues", self.plan, "--mockup", "-", "One", self.BODY,
+                envs={"ASK_IN": big_mockup}, host="build@host.example.com", copy_plan=True,
+            )
+        self.assertEqual(rc, 2, f"stdout={out_buf.getvalue()}\nstderr={err_buf.getvalue()}")
+        self.assertEqual(out_buf.getvalue(), "")
+        self.assertIn(f"larger than {limit} bytes", err_buf.getvalue())
+        self.assertIn("nothing filed", err_buf.getvalue())
+        self.assertFalse(os.path.exists(self.ssh_log), "ssh should not run for an oversized mockup")
+        self.assertFalse(os.path.exists(self.gh_body))
 
 
 class AskTimeout(unittest.TestCase):

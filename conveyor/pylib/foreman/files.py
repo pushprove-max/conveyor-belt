@@ -50,6 +50,14 @@ def _source(root, path):
     return _project(root, path)
 
 
+def checkout_rel(path, checkout, local):
+    """Strip a matching local or remote checkout prefix from path."""
+    for prefix in dict.fromkeys((local, checkout)):
+        if prefix and path.startswith(prefix + "/"):
+            return path.removeprefix(prefix + "/")
+    return path
+
+
 def _project(root, path):
     checkout = dict(common.mine(quiet=True) or []).get(root)
     if not checkout:
@@ -57,10 +65,7 @@ def _project(root, path):
     local = common.local_checkout(root, checkout)
     if not local:
         raise ValueError
-    for prefix in (local + "/", checkout + "/"):
-        if path.startswith(prefix):
-            path = path.removeprefix(prefix)
-            break
+    path = checkout_rel(path, checkout, local)
     ext = Path(path).suffix.lower()
     if os.path.isabs(path) or ext in SECRET_EXTS:
         raise ValueError

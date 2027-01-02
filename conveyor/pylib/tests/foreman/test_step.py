@@ -4,9 +4,9 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -26,48 +26,17 @@ from pylib.foreman import (
     step,
     terminal_filing,
 )
+from pylib.tests.foreman.step_fixture import TurnCase, event
 
 EDIT = '{"edit":{"path":"state.md","old":"","new":"started"}}'
 
 
-def event(text='{"reply":"done"}', **changes):
-    return {"id": "a-1", "text": text, "finished": True, "error": False, **changes}
-
-
-class Turn(unittest.TestCase):
+class Turn(TurnCase):
     def setUp(self):
-        self.driver = mock.Mock(model=None)
-        self.driver.cli = "codex"
-        self.policy = {"authenticated": True, "deny_all": True, "tools": []}
-        self.driver.inspect.side_effect = lambda argv, cwd, env: {"cwd": cwd, "env": env, **self.policy}
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        roots = mock.patch.multiple(common, FD=tmp.name, MARK=tmp.name + "/session", HOSTF=tmp.name + "/host.json",
-                                    CONVEYOR_MAIN=tmp.name + "/project")
-        roots.start()
-        self.addCleanup(roots.stop)
-        env = mock.patch.dict(os.environ, XDG_STATE_HOME=tmp.name, CODEX_HOME=tmp.name, XDG_DATA_HOME=tmp.name)
-        env.start()
-        self.addCleanup(env.stop)
-        holder = common_claim.terminal_claim("codex", "")
-        holder.__enter__()
-        self.addCleanup(holder.__exit__, None, None, None)
-        self.driver.events = json.loads
-        self.reader = mock.Mock(return_value=None)
+        super().setUp()
         send = mock.patch.object(history.stop, "_run", return_value=(0, ""))
         self.send = send.start()
         self.addCleanup(send.stop)
-        self.err = io.StringIO()
-        patch = mock.patch("sys.stderr", self.err)
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def refused(self, reason):
-        self.assertIsNone(step.turn(self.driver, "prompt", self.reader, "a-1"))
-        self.reader.assert_not_called()
-        self.driver.argv.assert_called_once_with("a-1")
-        self.assertIn(reason, self.err.getvalue())
-        self.assertIn("pending", self.err.getvalue())
 
     def test_uncertain_answer_never_acts_or_retries(self):
         """A plausible action in progress, a second answer or a changed ID could pass a first-match reader."""
@@ -417,19 +386,27 @@ class Turn(unittest.TestCase):
         filing = {"project": "project", "verb": "planissues", "args": base + pairs, "rulingId": None}
         link = "https://github.com/example/project/issues/"
         digest = hashlib.sha256(plan.read_bytes()).hexdigest()[:12]
-        remote, cmds = f"/tmp/conveyor-plan.12345678/{plan.name}", []
-        results = iter([(0, "checked"), (1, link + "7\n"), (0, f"{link}8\nPlan filed: {remote} {digest}\n")])
+        cmds = []
 
         def host(cmd, limit, **kwargs):
-            if cmd.startswith("d=$(mktemp"):
-                self.assertEqual(Path(kwargs["infile"]).read_bytes(), plan.read_bytes())
-                return 0, "/tmp/conveyor-plan.12345678\n"
-            if cmd.startswith("rm -rf -- "):
-                return 0, ""
+            m = re.search(r'd="\$td/(conveyor-plan\.[0-9a-f]{32})" && ', cmd)
+            assert m is not None, cmd
+            self.assertIn('PATH=/opt/homebrew/bin:/usr/local/bin:"$PATH" python3 -S -c ', cmd)
+            dname = m.group(1)
+            size_m = re.search(r" (\d+) \"\$rp/\"", cmd)
+            assert size_m is not None, cmd
+            n = int(size_m.group(1))
+            raw = Path(kwargs["infile"]).read_bytes()
+            self.assertEqual(raw[:n], plan.read_bytes())
+            self.assertEqual(raw[n:], html.read_bytes())
+            self.assertIn(f'planissues "$rp/"{plan.name} --mockup -', cmd)
             cmds.append(cmd)
-            self.assertEqual(Path(kwargs["infile"]).read_bytes(), html.read_bytes())
-            self.assertIn(f"planissues {remote} --mockup -", cmd)
-            return next(results)
+            remote = f"/tmp/{dname}/{plan.name}"
+            if len(cmds) == 1:
+                return 0, "checked"
+            if len(cmds) == 2:
+                return 1, link + "7\n"
+            return 0, f"{link}8\nPlan filed: {remote} {digest}\n"
 
         with mock.patch.object(actions, "guard"), mock.patch.object(common, "askrun", side_effect=host), \
                 mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \

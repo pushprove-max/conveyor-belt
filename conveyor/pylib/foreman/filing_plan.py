@@ -448,6 +448,15 @@ def check_only(args):
 
 
 def filed(path, digest, output):
+    if isinstance(path, tuple):
+        dname, name = path
+        return any(
+            os.path.basename(p) == name
+            and os.path.basename(os.path.dirname(p)) == dname
+            and not any(ord(c) < 32 or ord(c) == 127 for c in p)
+            and d == digest[:12]
+            for p, d in FILED_LINE.findall(output)
+        )
     return (path, digest[:12]) in FILED_LINE.findall(output)
 
 
@@ -477,7 +486,21 @@ def resuming(history, act, rid):
             and prefix + [r.rsplit("/", 1)[-1] for r in result["refs"]] == args[i + 1].split(","))
 
 
-def _terminal_reads(history, repo, main):
+def _project_rel(raw, main, local):
+    from . import files
+
+    if not isinstance(raw, str) or not raw:
+        return None
+    rel = files.checkout_rel(raw, main, local)
+    if os.path.isabs(rel):
+        return None
+    norm = os.path.normpath(rel)
+    if norm == "." or norm != rel or norm.startswith("../") or norm == "..":
+        return None
+    return rel
+
+
+def _terminal_reads(history, repo, main, local):
     from .step import Pause
 
     first, shown = {}, {}
@@ -487,9 +510,12 @@ def _terminal_reads(history, repo, main):
                 raise Pause("Incomplete read history. Check turns.jsonl before filing.")
             if value["root"] != repo:
                 continue
-            path = os.path.join(main, value["path"])
-            if not path.startswith(main + "/") or os.path.normpath(path) != path:
+            if not local:
+                raise Pause(f"No local checkout found for {repo}.")
+            rel = _project_rel(value["path"], main, local)
+            if rel is None:
                 raise Pause("Check the project path in turns.jsonl before filing.")
+            path = os.path.join(local, rel)
             if MARKDOWN.search(path):
                 first.setdefault(path, value["utc"])
             elif HTML.search(path):
@@ -534,26 +560,34 @@ def _local(main, rel, limit):
     return body
 
 
-def terminal(history, proposal, argv, rid):
+def terminal(history, proposal, argv, rid, *, plan_out=None):
     from .step import Pause
 
     act, main = proposal["act"], proposal["main"]
     verb, args = act["verb"], act["args"]
     if verb in ("card", "parts"):
         return None
-    first, shown = _terminal_reads(history, act["project"], main)
+    local = common.local_checkout(act["project"], main) if proposal.get("host") else main
+    first, shown = _terminal_reads(history, act["project"], main, local)
+    if not local:
+        raise Pause(f"No local checkout found for {act['project']}.")
     if verb == "plan-drop":
-        path = os.path.join(main, args[0])
+        rel = _project_rel(args[0], main, local)
+        path = os.path.join(local, rel) if rel is not None else ""
         if path not in first or not rid or not _drop_yes(dict(act, rulingId=rid), history.mark, first[path]):
             raise Pause("After reading the plan, ask the owner to Drop it by name and cite that ruling.")
         return None
     digest = ""
     if verb == "planissues":
-        path = os.path.join(main, args[0])
+        rel = _project_rel(args[0], main, local)
+        path = os.path.join(local, rel) if rel is not None else ""
         if path not in first:
             raise Pause("Read the plan in this project before filing.")
         argv[1] = path
-        digest = hashlib.sha256(_local(main, args[0], PLAN_MAX)).hexdigest()[:12]
+        plan_body = _local(local, rel, PLAN_MAX)
+        if plan_out is not None:
+            plan_out.append(plan_body)
+        digest = hashlib.sha256(plan_body).hexdigest()[:12]
         if args[1] != "--mockup":
             why = _mockup(shown, history.mark, path, first[path])
             if why:
@@ -561,10 +595,11 @@ def terminal(history, proposal, argv, rid):
             proposal["files"] = digest
             return None
     index = 2 if verb == "mockup" else 3
-    path = os.path.join(main, argv[index])
+    mrel = _project_rel(argv[index], main, local)
+    path = os.path.join(local, mrel) if mrel is not None else ""
     if path not in shown:
         raise Pause("Read the mockup in this project before sending it.")
-    body = _local(main, argv[index], _mockup_max())
+    body = _local(local, mrel, _mockup_max())
     proposal["files"] = digest + hashlib.sha256(body).hexdigest()
     argv[index] = "-"
     return body
