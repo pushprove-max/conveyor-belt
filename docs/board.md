@@ -842,8 +842,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   In phone view on touch screens 600 to 800 pixels wide, **Upload**, **History**, **Send key** and **Pop out ↗**
   move into **More ▾** while the **Needs you** badge shows. They return to the bar when the badge goes away.
   To see a tool's name, move the mouse over it or use the Tab key to focus it.
-  On phones, top-bar buttons are 32 pixels high (the session rail button is 44 pixels on screens 500 pixels high or
-  taller; all are 30 pixels in a 32-pixel bar under 500 pixels high) and menu rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
+  On phones, top-bar buttons are 32 pixels high (30 pixels on screens under 500 pixels high; the session rail button
+  is 44 pixels on upright phones and on screens 500 pixels high or taller, and 30 pixels in a 32-pixel bar on narrow
+  phones on their side under 500 pixels high) and menu rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
   **Pulse**, **Send key** and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
   status row hides the lock state (such as `Board session`), truncates long session names with an ellipsis, and keeps
   the connection state and **End** visible. Tap **^C** to send `0x03` directly,
