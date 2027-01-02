@@ -129,6 +129,26 @@
     const githubActions = runsApi
       ? runsApi.bandItems(runsApi.collect({ projects: githubRuns, cardOf }, nowMs), nowMs)
       : [];
+    const suitesApi = globalThis.DASH_PULSE_SUITES;
+    const suites = suitesApi
+      ? suitesApi.collect(
+        groups.map(g => ({
+          repo: groups.length > 1 ? g.repo : '',
+          suites: rows(allReleases.find(r => r.repo === g.repo)?.suites),
+        })),
+        nowMs,
+        { excludeActions: true },
+      )
+      : [];
+    const awaitingDeploy = suitesApi
+      ? suitesApi.awaitingDeploy(
+        groups.map(g => ({ repo: g.repo, awaitingDeploy: g.awaitingDeploy })),
+        nowMs,
+      )
+      : [];
+    const awaitingDeployErrors = groups
+      .filter(g => g.awaitingDeploy === null)
+      .map(g => ({ repo: g.repo, why: g.awaitingDeployError || 'Open issues not read.' }));
     return {
       repo: board.repo, ...header(panels, board, groups),
       ...groups.find(g => g.repo === board.repo)?.dock, groups, belt, needs, landed, total, foremen, faults, limit: data('health')?.limit,
@@ -136,7 +156,7 @@
       weeklyMeters: window.BELT_RULES?.weeklyMeters?.(machine, primary, data('health'), data('belt')?.cards, project, window.DASH_APP?.use?.('seat-menus', {}) || {}) || null,
       counts: [belt.length, count('queue'), count('waits'), needs.length, total],
       pushCount: count('unpushed') ?? unknown,
-      machineState: machine?.state, board, release: releaseRec?.release, githubRuns, githubActions,
+      machineState: machine?.state, board, release: releaseRec?.release, githubRuns, githubActions, suites, awaitingDeploy, awaitingDeployErrors,
     };
   }
 
@@ -557,7 +577,14 @@
       debug: projectTests?.testSummary?.debug ?? rows(projectTests?.testActions?.actions).filter(a => a.action === 'debug' && a.round),
       ...stoppedCards(b, p, data('needs')), ...day,
       slots: (p?.used ?? belt.length) + '/' + (p?.cap ?? b.cap ?? '—'),
-      ...pick(b, p, belt), unpushed, push, remoteCi, repoUrl, map: mapText(map), testsFault, lanes: laneRows(lanes) };
+      ...pick(b, p, belt),
+      awaitingDeploy: b.awaitingDeploy === null ? null : rows(b.awaitingDeploy),
+      awaitingDeployError: b.awaitingDeploy === null
+        ? (typeof b.issuesError === 'string' && b.issuesError
+          ? window.DASH_TRACKER.engineSaid(b.issuesError, repo, b.issuesError, rows(data('health')?.records))
+          : 'Open issues not read.')
+        : '',
+      unpushed, push, remoteCi, repoUrl, map: mapText(map), testsFault, lanes: laneRows(lanes) };
   }
   function header(panels, board, groups) {
     const machine = panels.machine?.data;

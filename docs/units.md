@@ -15,6 +15,16 @@ When one Foreman handles more than one project, the tag names the project (`<pro
 A paused project with no Foreman line gets its own line with the project name and **Paused**.
 On a narrow pane the line wraps, and no tag is cut.
 
+On **Board**, a **Whole suite** band appears below **Needs you** and above **GitHub Actions** when a local, SSH, or
+Devbox whole-suite run is active, making its coverage map, or ended in the last 10 minutes. Suites running on GitHub
+Actions appear in the **GitHub Actions** band instead, never twice. When none apply, **Whole suite** hides. Each row
+shows the status tag, the project name when more than one project is shown, the suite kind and commit (with the machine
+name for SSH or Devbox), elapsed time or step label (`starting the box`, `setting up`, `checking out`,
+`bringing back results`), cases done and failures (with a progress bar when the total case count is known), coverage
+map progress (`making the coverage map`), failed-case rerun progress (`failed cases again: pass N of M`, files done,
+failed count, and last moved time), and `box given back` once a Devbox lease ends. Finished runs leave the band
+10 minutes after they end unless the coverage map is still running.
+
 On **Board**, a **GitHub Actions** band appears below **Needs you** and above **Build matrix** when any project has
 an active run, a failed run, a run finished in the last 10 minutes, or a drop-in job file (`*-job.json`). When none
 apply, the band hides. Each row shows the state tag, the project tag when more than one project is shown, the run
@@ -25,6 +35,11 @@ card waits on GitHub or fixes a failed run (the card's stepper keeps the GitHub 
 **Push** shows inline **Remote checks** and **Repair** rows when remote checks are on and have reported beyond
 `none`. Live `release` updates redraw **Board**, and finished runs leave the band automatically 10 minutes after
 they end (on the clock tick or when you return to the tab).
+
+On **Board**, an **Awaiting PROD deploy** band appears below **Push** when open issues carry the `awaiting-deploy`
+label. It lists each issue number (with the project name when more than one project is shown), its title, and how long
+it has waited (`waiting 2d` once it has waited a day or more, or minutes and hours before that). When no issue waits,
+the band hides. When the open issues could not be read, the band stays visible and reports the read failure.
 
 When you change the light or dark theme in another Board or Pulse tab or frame, `/pulse` updates its theme at once.
 When a page on the same origin embeds `/pulse`, **Open full Board** and **Edit on Board** open in a new tab.

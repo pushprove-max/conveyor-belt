@@ -417,3 +417,260 @@ test('Web Pulse and Terminal Pulse share the required-check note for pending, mi
     w.close();
   }
 });
+
+// Bug caught: Web Pulse drifted from Terminal Pulse on non-GHA whole-suite runs (local, SSH step labels,
+// Devbox lease return, coverage-map phase, failed-case reruns, 10-minute expiry) or duplicated GHA suites.
+test('Web Pulse and Terminal Pulse share whole-suite rules and Web Pulse excludes GHA suites', () => {
+  const w = makeWebPulse(NOW);
+  try {
+    const devboxRunning = {
+      kind: 'release', version: '1.70.0', sha: SHA_A, since: iso(NOW - 320_000), ended: null, state: 'running',
+      done: 912, of: 1204, failed: 0, machine: { kind: 'devbox', name: 'Devbox XL', step: 'run' },
+    };
+    const devboxEnded = {
+      kind: 'release', version: '1.69.0', sha: SHA_B, since: iso(NOW - 900_000), ended: iso(NOW - 599_000),
+      state: 'passed', suiteResult: 'passed', done: 1204, failed: 0,
+      machine: { kind: 'devbox', name: 'Devbox XL', step: 'done', lease: 'lease-42' },
+    };
+    const sshStart = {
+      kind: 'release', version: '1.71.0', sha: SHA_A, since: iso(NOW - 45_000), ended: null, state: 'running',
+      done: 0, failed: 0, machine: { kind: 'ssh', name: 'linux-box', step: 'start' },
+    };
+    const sshSetup = {
+      kind: 'release', version: '1.71.1', sha: SHA_A, since: iso(NOW - 60_000), ended: null, state: 'running',
+      done: 0, failed: 0, machine: { kind: 'ssh', name: 'linux-box', step: 'setup' },
+    };
+    const sshCheckout = {
+      kind: 'release', version: '1.71.2', sha: SHA_A, since: iso(NOW - 75_000), ended: null, state: 'running',
+      done: 0, failed: 0, machine: { kind: 'ssh', name: 'linux-box', step: 'checkout' },
+    };
+    const sshResults = {
+      kind: 'release', version: '1.71.3', sha: SHA_A, since: iso(NOW - 180_000), ended: null, state: 'running',
+      suiteResult: 'passed', done: 88, failed: 1, machine: { kind: 'ssh', name: 'linux-box', step: 'results' },
+    };
+    // Bug caught (E1): raw snapshot rerun objects carry case counts in done/failed and file counts in files.done/files.failed.
+    const localRerun = {
+      kind: 'release', version: '1.72.0', sha: SHA_B, since: iso(NOW - 420_000), ended: null, state: 'running',
+      done: 200, failed: 2,
+      rerun: { round: 2, of: 6, done: 9, failed: 5, files: { done: 3, failed: ['a.test.sh', 'b.test.sh'] }, at: iso(NOW - 180_000) },
+    };
+    // Bug caught (E2): cached file counts (files.of) must never be substituted for an unknown case total (of: null).
+    const fileOnlyRunning = {
+      kind: 'release', version: '1.74.0', sha: SHA_B, since: iso(NOW - 90_000), ended: null, state: 'running',
+      done: 12, of: null, failed: 0, files: { done: 2, of: 5, failed: [] },
+    };
+    const coverageMap = {
+      kind: 'release', version: '1.68.0', sha: SHA_A, since: iso(NOW - 1_200_000), ended: iso(NOW - 900_000),
+      state: 'passed', suiteResult: 'passed', coverage: 'running', done: 140, failed: 0,
+    };
+    const ghaSuite = {
+      kind: 'release', version: '1.73.0', sha: SHA_A, since: iso(NOW - 120_000), ended: null, state: 'running',
+      machine: { kind: 'actions', run: 9901, workflow: 'gha-suite.yml', url: SUITE_URL, machines: 2, done: 1, running: 1, failed: 0 },
+    };
+    const allSuites = [devboxRunning, devboxEnded, sshStart, sshSetup, sshCheckout, sshResults, localRerun, fileOnlyRunning, coverageMap, ghaSuite];
+    const panels = {
+      machine: { data: { host: 'buildbox', state: 'running', used: 0, cap: 2, projects: [{ repo: 'alpha', mode: 'run', state: 'running', used: 0, cap: 2, belt: [] }] } },
+      board: { data: { repo: 'alpha', repoUrl: 'https://github.com/example/alpha', control: { mode: 'run' }, building: [], review: [], queue: [], waits: [], landed: [], unpushed: [], remoteCi: { mode: 'off' } } },
+      belt: { data: { cards: [] } },
+      release: { data: { records: [{ repo: 'alpha', url: 'https://github.com/example/alpha', suites: allSuites }] } },
+      health: { data: { host: { name: 'buildbox' }, records: [{ repo: 'alpha', remoteCi: { mode: 'off' }, unpushed: [] }] } },
+      needs: { data: { cards: { waiting: [], blocked: [] } } },
+      landed: { data: { cards: [] } },
+    };
+    const web = renderWeb(w, panels, NOW, 'board');
+    const suiteBand = web.body.querySelector('[data-suite-band]');
+    assert.ok(suiteBand, 'Web Pulse renders Whole suite band when non-GHA suites exist');
+    const suiteText = [...web.body.querySelectorAll('[data-suite-row]')].map(el => el.textContent).join('\n');
+    const ghText = [...web.body.querySelectorAll('[data-gh-row]')].map(el => el.textContent).join('\n');
+    assert.ok(!suiteText.includes('1.73.0') && ghText.includes('gha-suite.yml'), 'Web Pulse shows GHA suite only in GitHub Actions band');
+
+    // Band ordering: Needs you -> Whole suite -> GitHub Actions.
+    const bandTitles = [...web.body.querySelectorAll('.band-title')].map(el => el.textContent);
+    assert.ok(bandTitles.indexOf('Needs you') < bandTitles.indexOf('Whole suite'), 'Whole suite sits below Needs you');
+    assert.ok(bandTitles.indexOf('Whole suite') < bandTitles.indexOf('GitHub Actions'), 'Whole suite sits above GitHub Actions');
+
+    const snap = {
+      time: iso(NOW), day: '2027-01-02', needsYou: { waiting: [], blocked: [] }, belt: [], queue: { next: [] }, landed: [],
+      cost: { today: 0, week: 0, perLanded: null, landedAfter: {}, unpricedSteps: 0 },
+      health: { loop: true, state: 'running', builderCap: 2, unpushed: [], remoteCi: { mode: 'off' } },
+      suites: allSuites.filter(x => x.machine?.kind !== 'actions'),
+    };
+    const fetchOut = `paths\t/r/ws\t/r/home\talpha\nfast\tnone\nhost\tbuildbox\tlocal\t0\nalpha\t${JSON.stringify(snap)}\n`;
+    const s = { now: NOW, ...boardOf(parseFetch(fetchOut)), limit: null, fast: { state: 'none' }, research: { state: 'none' } };
+    const termText = tableText(s, 140);
+
+    const sharedFacts = [
+      'release 1.70.0', 'on Devbox XL', '5m 20s',
+      'release 1.69.0', 'box given back', '1204 cases done',
+      'starting the box', 'setting up', 'checking out', 'bringing back results',
+      '88 cases done', '1 failure',
+      'failed cases again: pass 2 of 6', '3 files done', '2 failed', 'moved 3m ago',
+      'making the coverage map', '140 cases done',
+    ];
+    for (const fact of sharedFacts) {
+      assert.ok(suiteText.includes(fact), `Web Pulse Whole suite missing "${fact}"`);
+      assert.ok(termText.includes(fact), `Terminal Pulse missing "${fact}"`);
+    }
+    assert.ok(suiteText.includes('912 of 1204 cases · 0 failed'), 'Web Pulse shows progress bar label when total cases are known');
+    assert.ok(!suiteText.includes('9 files done') && !suiteText.includes('5 failed'), 'Web Pulse ignores rerun case counts when reporting file counts');
+    assert.ok(!suiteText.includes('5 cases') && !suiteText.includes('12 of 5 cases'), 'Web Pulse does not substitute files.of for an unknown case total');
+    const fileOnlyRow = [...web.body.querySelectorAll('[data-suite-row]')].find(el => el.textContent.includes('1.74.0'));
+    assert.ok(fileOnlyRow && !fileOnlyRow.querySelector('progress'), 'Web Pulse draws no case progress bar when raw.of is null');
+
+    // Expiry at 600s: devboxEnded (ended 599s ago at NOW) disappears at NOW + 1000 while coverageMap (ended 15m ago) stays.
+    const webLater = renderWeb(w, panels, NOW + 1000, 'board');
+    const laterSuiteText = [...webLater.body.querySelectorAll('[data-suite-row]')].map(el => el.textContent).join('\n');
+    const termLater = tableText({ ...s, now: NOW + 1000 }, 140);
+    assert.ok(!laterSuiteText.includes('1.69.0'), 'Web Pulse hides ended Devbox suite at 600s');
+    assert.ok(!termLater.includes('1.69.0'), 'Terminal Pulse hides ended Devbox suite at 600s');
+    assert.ok(laterSuiteText.includes('1.68.0') && laterSuiteText.includes('making the coverage map'), 'Web Pulse keeps coverage-map suite past 10 minutes');
+    assert.ok(termLater.includes('1.68.0') && termLater.includes('making the coverage map'), 'Terminal Pulse keeps coverage-map suite past 10 minutes');
+
+    // Live tickSuites removes expired row and updates band summary.
+    const webTick = renderWeb(w, panels, NOW, 'board');
+    w.UNITS.tickSuites(webTick.body, NOW + 1000);
+    assert.ok(![...webTick.body.querySelectorAll('[data-suite-row]')].map(el => el.textContent).join('\n').includes('1.69.0'), 'tickSuites drops expired suite row');
+
+    // Idle with only a GHA suite hides Whole suite band.
+    const ghaOnlyPanels = { ...panels, release: { data: { records: [{ repo: 'alpha', suites: [ghaSuite] }] } } };
+    const webGhaOnly = renderWeb(w, ghaOnlyPanels, NOW, 'board');
+    assert.equal(webGhaOnly.body.querySelector('[data-suite-band]'), null, 'Web Pulse hides Whole suite when only a GHA suite runs');
+  } finally {
+    w.close();
+  }
+});
+
+// Bug caught: Web Pulse omitted Awaiting PROD deploy or formatted wait ages differently from Terminal Pulse.
+test('Web Pulse and Terminal Pulse render matching Awaiting PROD deploy bands and hide when empty', () => {
+  const w = makeWebPulse(NOW);
+  try {
+    const alphaDeploy = [
+      { issue: 398, title: 'Migrate session cookie to SameSite=Lax', url: 'https://github.com/example/alpha/issues/398', since: iso(NOW - 2 * 86_400_000 - 3_600_000) },
+    ];
+    const betaDeploy = [
+      { issue: 404, title: 'Add webhook retry backoff', url: 'https://github.com/example/beta/issues/404', since: iso(NOW - 6 * 3_600_000) },
+    ];
+    const panels = {
+      machine: { data: { host: 'buildbox', state: 'running', used: 0, cap: 2, projects: [
+        { repo: 'alpha', mode: 'run', state: 'running', used: 0, cap: 2, belt: [] },
+        { repo: 'beta', mode: 'run', state: 'running', used: 0, cap: 2, belt: [] },
+      ] } },
+      board: { data: {
+        repo: 'alpha', repoUrl: 'https://github.com/example/alpha', control: { mode: 'run' },
+        building: [], review: [], queue: [], waits: [], landed: [], unpushed: [], remoteCi: { mode: 'off' },
+        awaitingDeploy: alphaDeploy,
+        others: {
+          beta: {
+            repo: 'beta', repoUrl: 'https://github.com/example/beta', control: { mode: 'run' },
+            building: [], review: [], queue: [], waits: [], landed: [], unpushed: [], remoteCi: { mode: 'off' },
+            awaitingDeploy: betaDeploy,
+          },
+        },
+      } },
+      belt: { data: { cards: [] } },
+      release: { data: { records: [{ repo: 'alpha', suites: [] }, { repo: 'beta', suites: [] }] } },
+      health: { data: { host: { name: 'buildbox' }, records: [{ repo: 'alpha', remoteCi: { mode: 'off' }, unpushed: [] }, { repo: 'beta', remoteCi: { mode: 'off' }, unpushed: [] }] } },
+      needs: { data: { cards: { waiting: [], blocked: [] } } },
+      landed: { data: { cards: [] } },
+    };
+    const web = renderWeb(w, panels, NOW, 'board');
+    assert.ok(web.body.querySelector('[data-deploy-band]'), 'Web Pulse renders Awaiting PROD deploy band');
+    const bandTitles = [...web.body.querySelectorAll('.band-title')].map(el => el.textContent);
+    assert.ok(bandTitles.lastIndexOf('Push') < bandTitles.indexOf('Awaiting PROD deploy'), 'Awaiting PROD deploy sits below Push');
+    assert.ok(bandTitles.indexOf('Awaiting PROD deploy') < bandTitles.indexOf('Pick order'), 'Awaiting PROD deploy sits above Pick order');
+
+    const deployText = [...web.body.querySelectorAll('[data-deploy-row]')].map(el => el.textContent).join('\n');
+    const baseSnap = {
+      time: iso(NOW), day: '2027-01-02', needsYou: { waiting: [], blocked: [] }, belt: [], queue: { next: [] }, landed: [],
+      cost: { today: 0, week: 0, perLanded: null, landedAfter: {}, unpricedSteps: 0 },
+      health: { loop: true, state: 'running', builderCap: 2, unpushed: [], remoteCi: { mode: 'off' } },
+    };
+    const fetchOut = [
+      'paths\t/r/ws\t/r/home\talpha',
+      'fast\tnone',
+      'host\tbuildbox\tlocal\t0',
+      `alpha\t${JSON.stringify({ ...baseSnap, awaitingDeploy: alphaDeploy })}`,
+      `beta\t${JSON.stringify({ ...baseSnap, awaitingDeploy: betaDeploy })}`,
+    ].join('\n');
+    const s = { now: NOW, ...boardOf(parseFetch(fetchOut)), limit: null, fast: { state: 'none' }, research: { state: 'none' } };
+    const termText = tableText(s, 140);
+
+    for (const [webFact, termFact] of [
+      ['alpha#398', '#398'],
+      ['Migrate session cookie to SameSite=Lax', 'Migrate session cookie to SameSite=Lax'],
+      ['waiting 2d', 'waiting 2d'],
+      ['beta#404', 'beta#404'],
+      ['Add webhook retry backoff', 'Add webhook retry backoff'],
+      ['waiting 6h 0m', 'waiting 6h 0m'],
+    ]) {
+      assert.ok(deployText.includes(webFact), `Web Pulse Awaiting PROD deploy missing "${webFact}"`);
+      assert.ok(termText.includes(termFact), `Terminal Pulse awaiting deploy missing "${termFact}"`);
+    }
+
+    // Bug caught (E5): issue numbers in Awaiting PROD deploy must be plain text, matching the stored mockup.
+    assert.equal(web.body.querySelectorAll('[data-deploy-row] a').length, 0, 'Web Pulse Awaiting PROD deploy renders plain issue numbers without links');
+
+    // Single-project Web Pulse omits repo prefix, matching Terminal Pulse's own-project row.
+    const singlePanels = {
+      ...panels,
+      machine: { data: { host: 'buildbox', state: 'running', used: 0, cap: 2, projects: [{ repo: 'alpha', mode: 'run', state: 'running', used: 0, cap: 2, belt: [] }] } },
+      board: { data: { ...panels.board.data, others: {} } },
+    };
+    const webSingle = renderWeb(w, singlePanels, NOW, 'board');
+    const singleDeployText = [...webSingle.body.querySelectorAll('[data-deploy-row]')].map(el => el.textContent).join('\n');
+    assert.ok(singleDeployText.includes('#398') && !singleDeployText.includes('alpha#398'), 'single-project Web Pulse omits repo prefix');
+
+    // Bug caught (E4/E7): awaitingDeploy: null (failed open-issue read) must keep the band visible and name the project's tracker.
+    const failedIssuePanels = {
+      ...panels,
+      health: { data: { host: { name: 'buildbox' }, records: [{ repo: 'alpha', trackerType: 'linear', remoteCi: { mode: 'off' }, unpushed: [] }, { repo: 'beta', remoteCi: { mode: 'off' }, unpushed: [] }] } },
+      board: {
+        data: {
+          ...panels.board.data,
+          awaitingDeploy: null,
+          issuesError: 'GitHub did not list the open issues on buildbox.',
+          others: {
+            beta: {
+              ...panels.board.data.others.beta,
+              awaitingDeploy: betaDeploy,
+            },
+          },
+        },
+      },
+    };
+    const webFailed = renderWeb(w, failedIssuePanels, NOW, 'board');
+    assert.ok(webFailed.body.querySelector('[data-deploy-band]'), 'Web Pulse keeps Awaiting PROD deploy visible when open issues fail to load');
+    const failedErrText = [...webFailed.body.querySelectorAll('[data-deploy-error]')].map(el => el.textContent).join('\n');
+    const failedRowText = [...webFailed.body.querySelectorAll('[data-deploy-row]')].map(el => el.textContent).join('\n');
+    assert.ok(failedErrText.includes('alpha:') && failedErrText.includes('Linear did not list the open issues on buildbox.'), 'Web Pulse names Linear when a Linear open-issue read fails');
+    assert.ok(!failedErrText.includes('GitHub'), 'Web Pulse does not blame GitHub for a Linear read failure');
+    assert.ok(failedRowText.includes('beta#404'), 'Web Pulse still renders awaiting deploy rows for other projects');
+
+    // Unknown trackerType falls back to neutral "The issue tracker" wording rather than blaming GitHub.
+    const webUnknownTracker = renderWeb(w, {
+      ...failedIssuePanels,
+      health: { data: { host: { name: 'buildbox' }, records: [{ repo: 'alpha', remoteCi: { mode: 'off' }, unpushed: [] }, { repo: 'beta', remoteCi: { mode: 'off' }, unpushed: [] }] } },
+    }, NOW, 'board');
+    const unknownErrText = [...webUnknownTracker.body.querySelectorAll('[data-deploy-error]')].map(el => el.textContent).join('\n');
+    assert.ok(unknownErrText.includes('The issue tracker did not list the open issues on buildbox.'), 'Web Pulse uses neutral tracker wording when trackerType is missing');
+    assert.ok(!unknownErrText.includes('GitHub'), 'Web Pulse does not blame GitHub when trackerType is missing');
+
+    // Empty awaitingDeploy hides band in both Pulses.
+    const emptyPanels = {
+      ...panels,
+      board: { data: { ...panels.board.data, awaitingDeploy: [], others: { beta: { ...panels.board.data.others.beta, awaitingDeploy: [] } } } },
+    };
+    const webEmpty = renderWeb(w, emptyPanels, NOW, 'board');
+    assert.equal(webEmpty.body.querySelector('[data-deploy-band]'), null, 'Web Pulse hides Awaiting PROD deploy when empty');
+    const emptyFetch = [
+      'paths\t/r/ws\t/r/home\talpha',
+      'fast\tnone',
+      'host\tbuildbox\tlocal\t0',
+      `alpha\t${JSON.stringify({ ...baseSnap, awaitingDeploy: [] })}`,
+    ].join('\n');
+    const termEmpty = tableText({ now: NOW, ...boardOf(parseFetch(emptyFetch)), limit: null, fast: { state: 'none' }, research: { state: 'none' } }, 140);
+    assert.ok(!termEmpty.includes('WAITING FOR YOUR PROD DEPLOY'), 'Terminal Pulse hides awaiting deploy when empty');
+  } finally {
+    w.close();
+  }
+});

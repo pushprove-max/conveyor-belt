@@ -3,6 +3,8 @@
 // (dollars, ages, clock times, model names) the sections share. Nothing here knows the snapshot.
 // The width rule in terminal cells (cols(), below): it sets CONVEYOR_CELLS.
 import './cells.js'
+// Shared duration and singular/plural formatters (fmtSec, count): sets DASH_PULSE_SUITES.
+import '../.claude/dashboard/parts/pulse-suites.js'
 // i: drawn inverse (a filled label). k: the run is a Button with that address (the pane's Machine details toggle).
 // p: the pane draws the run as a Progress with these props and the colour c (with no value, a spinner; with a value
 // and max, a bar); t is its text where no Progress is drawn (the /pulse text and a surface with no Progress).
@@ -67,8 +69,13 @@ export const spread = (left: Line, right: Seg | Line | null, w: number): Line =>
 // The mark of a card on the belt. It turns only while the `motion` option is on; frame 0 is the still mark.
 export const workMark = (frame: number) => '◐◓◑◒'[((frame % 4) + 4) % 4]
 
+const PULSE_SUITES = (globalThis as unknown as { DASH_PULSE_SUITES: {
+  fmtSec: (s: number) => string
+  count: (n: number, word: string) => string
+} }).DASH_PULSE_SUITES
 // Minutes and hours only: seconds churn every poll and say nothing a person acts on.
-export const fmtSec = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.max(1, Math.floor(s / 60))}m`)
+export const fmtSec = PULSE_SUITES.fmtSec
+export const count = PULSE_SUITES.count
 // A step of a card's track is often seconds long, so under a minute its seconds are given.
 export const fmtStep = (s: number) => (s < 60 ? `${Math.max(0, Math.round(s))}s` : fmtSec(s))
 export const since = (t: number | null, now: number) => (t ? fmtSec(Math.max(0, Math.round((now - t) / 1000))) : '')

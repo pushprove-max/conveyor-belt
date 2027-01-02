@@ -114,9 +114,13 @@
       return Number.isFinite(exp) && nowMs >= exp;
     });
   }
+  function hasExpiredSuite(nowMs = Date.now()) {
+    if (!Array.isArray(view?.suites)) return false;
+    return view.suites.some(item => Number.isFinite(item?.expiresAtMs) && nowMs >= item.expiresAtMs);
+  }
   function age(skipExpiry = false, nowMs = Date.now()) {
     if (document.hidden) return;
-    if (!skipExpiry && hasExpiredGithubRun(nowMs)) {
+    if (!skipExpiry && (hasExpiredGithubRun(nowMs) || hasExpiredSuite(nowMs))) {
       redraw(nowMs);
       return;
     }
@@ -133,6 +137,7 @@
     window.UNITS.tickTimes?.(body);
     window.UNITS.tickPush(body, unreachable);
     window.UNITS.tickGithubRuns?.(body, nowMs);
+    window.UNITS.tickSuites?.(body, nowMs);
   }
   function redraw(nowMs = Date.now()) {
     view = panels ? window.UNITS.read(panels, project, partFailed, nowMs) : null;
@@ -488,7 +493,7 @@
       return;
     }
     if (dirty !== NONE) flush();
-    else if (hasExpiredGithubRun(Date.now())) redraw();
+    else if (hasExpiredGithubRun(Date.now()) || hasExpiredSuite(Date.now())) redraw();
     else age();
     if (missedPoll) {
       missedPoll = false;

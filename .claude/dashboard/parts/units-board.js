@@ -50,6 +50,48 @@
     if (el.textContent !== age.text) el.textContent = age.text;
     el.className = age.warn ? 'warn' : 'muted';
   }
+  function tickSuites(root, nowMs = Date.now()) {
+    const api = globalThis.DASH_PULSE_SUITES;
+    if (!api || !root || typeof root.querySelectorAll !== 'function') return;
+    let removed = false;
+    for (const rowEl of root.querySelectorAll('[data-suite-row][data-suite-expires-at]')) {
+      const exp = Number(rowEl.dataset.suiteExpiresAt);
+      if (Number.isFinite(exp) && nowMs >= exp) {
+        rowEl.remove();
+        removed = true;
+      }
+    }
+    if (removed) {
+      const bandEl = root.querySelector('[data-suite-band]');
+      const leftRows = [...root.querySelectorAll('[data-suite-row]')];
+      if (bandEl) {
+        if (!leftRows.length) bandEl.remove();
+        else {
+          const meta = bandEl.querySelector('.muted');
+          if (meta) meta.textContent = api.bandSummary(leftRows.map(el => ({ phase: el.dataset.suitePhase || 'running' })));
+        }
+      }
+    }
+    for (const el of root.querySelectorAll('[data-suite-since]')) {
+      const next = api.elapsedText(Number(el.dataset.suiteSince), nowMs, el.dataset.suiteBox === '1');
+      if (el.textContent !== next) el.textContent = next;
+    }
+    for (const el of root.querySelectorAll('[data-suite-ended]')) {
+      const ago = api.agoText(Number(el.dataset.suiteEnded), nowMs, el.dataset.suiteBox === '1');
+      const next = [el.dataset.suiteTook || '', ago ? `${ago} ago` : '', el.dataset.suiteGiven === '1' ? 'box given back' : '']
+        .filter(Boolean).join(' · ');
+      if (el.textContent !== next) el.textContent = next;
+    }
+    for (const el of root.querySelectorAll('[data-suite-rerun-at]')) {
+      const next = `moved ${api.fmtSec((nowMs - Number(el.dataset.suiteRerunAt)) / 1000)} ago`;
+      if (el.textContent !== next) el.textContent = next;
+    }
+    for (const el of root.querySelectorAll('[data-deploy-since]')) {
+      const age = api.deployAge(Number(el.dataset.deploySince), nowMs);
+      const next = age ? `waiting ${age}` : '';
+      if (el.textContent !== next) el.textContent = next;
+    }
+  }
   function tickTimes(root) {
     for (const el of root.querySelectorAll('[data-action-at]')) tickAction(el);
     for (const el of root.querySelectorAll('[data-age-iso]')) {
@@ -175,7 +217,7 @@
     out.append(drawer);
   }
 
-  Object.assign(window.UNITS, { h, part, line, band, label, title, dim, ageSpan, machine: machineDetails, tickTimes });
+  Object.assign(window.UNITS, { h, part, line, band, label, title, dim, ageSpan, machine: machineDetails, tickTimes, tickSuites });
   const collapsed = new Set();
   function needs(out, v, select, summary) {
     out.append(summary ? band('Needs you', v.needs.length + ' open') :
@@ -263,6 +305,101 @@
     if (prog.bar) out.push(ghaProgEl(prog.bar.done, prog.bar.of, prog.bar.label));
     if (prog.chips.length) out.push(line('inline', ...prog.chips.map(ch => part(`tag ${ch.tone}`, ch.label))));
     return out;
+  }
+  function countListEl(cls, items) {
+    const el = h('div', cls);
+    items.forEach((c, i) => {
+      if (i > 0) el.append(' · ');
+      const span = h('span', c.tone === 'bad' ? 'bad' : null, c.text);
+      if (Number.isFinite(c.atMs)) span.dataset.suiteRerunAt = String(c.atMs);
+      el.append(span);
+    });
+    return el;
+  }
+  function suitesBand(out, v) {
+    const items = Array.isArray(v.suites) ? v.suites : [];
+    const api = globalThis.DASH_PULSE_SUITES;
+    if (!items.length || !api) return;
+    const sBand = band('Whole suite', api.bandSummary(items));
+    sBand.dataset.suiteBand = '1';
+    out.append(sBand);
+    for (const s of items) {
+      const box = line(`stack ${s.accent}`);
+      box.dataset.suiteRow = '1';
+      box.dataset.suitePhase = s.phase;
+      if (Number.isFinite(s.expiresAtMs)) box.dataset.suiteExpiresAt = String(s.expiresAtMs);
+      const head = line('gha-head', part(`tag ${s.statusTone}`, s.statusTag), part('gha-title', s.what));
+      const meta = h('span', 'gha-meta');
+      if (s.phase === 'running') {
+        if (s.stepLabel !== 'running') meta.append(part('', s.stepLabel));
+        if (s.elapsed) {
+          const elSpan = h('span', null, s.elapsed);
+          if (Number.isFinite(s.startedAtMs)) {
+            elSpan.dataset.suiteSince = String(s.startedAtMs);
+            if (s.isBox) elSpan.dataset.suiteBox = '1';
+          }
+          meta.append(elSpan);
+        }
+      } else if (s.phase === 'rerun' && s.elapsed) {
+        const elSpan = h('span', null, s.elapsed);
+        if (Number.isFinite(s.startedAtMs)) {
+          elSpan.dataset.suiteSince = String(s.startedAtMs);
+          if (s.isBox) elSpan.dataset.suiteBox = '1';
+        }
+        meta.append(elSpan);
+      } else if (s.phase === 'ended') {
+        const text = [s.took, s.ago ? `${s.ago} ago` : '', s.givenBack ? 'box given back' : ''].filter(Boolean).join(' · ');
+        if (text) {
+          const endSpan = h('span', null, text);
+          if (Number.isFinite(s.endedAtMs)) {
+            endSpan.dataset.suiteEnded = String(s.endedAtMs);
+            if (s.isBox) endSpan.dataset.suiteBox = '1';
+            if (s.took) endSpan.dataset.suiteTook = s.took;
+            if (s.givenBack) endSpan.dataset.suiteGiven = '1';
+          }
+          meta.append(endSpan);
+        }
+      }
+      if (meta.childElementCount) head.append(meta);
+      box.append(head);
+      if (s.phase === 'mapping') {
+        box.append(h('div', 'gha-detail', `${s.mapping} · ${s.stepLabel}`));
+        if (s.counts.length) box.append(countListEl('gha-detail mono', s.counts));
+      } else if (s.phase === 'rerun' && s.rerun) {
+        box.append(h('div', 'gha-detail', s.rerun.label));
+        if (s.rerun.progress.length) box.append(countListEl('gha-detail mono', s.rerun.progress));
+      } else if (s.phase === 'running' && s.bar) {
+        box.append(ghaProgEl(s.bar.done, s.bar.of, s.bar.label));
+      } else if (s.counts.length) {
+        box.append(countListEl('gha-detail mono', s.counts));
+      }
+      out.append(box);
+    }
+  }
+  function awaitingDeployBand(out, v) {
+    const items = Array.isArray(v.awaitingDeploy) ? v.awaitingDeploy : [];
+    const errors = Array.isArray(v.awaitingDeployErrors) ? v.awaitingDeployErrors : [];
+    if (!items.length && !errors.length) return;
+    const summary = errors.length
+      ? (items.length ? `${items.length} · not read` : 'not read')
+      : String(items.length);
+    const dBand = band('Awaiting PROD deploy', summary);
+    dBand.dataset.deployBand = '1';
+    out.append(dBand);
+    for (const err of errors) {
+      const label = v.multi && err.repo ? `${err.repo}: ` : '';
+      const r = row(part('tag warn', 'Not read'), part('grow bad', `${label}${err.why}`));
+      r.dataset.deployError = '1';
+      out.append(r);
+    }
+    for (const d of items) {
+      const issueText = v.multi && d.repo ? `${d.repo}#${d.issue}` : `#${d.issue}`;
+      const ageEl = dim(d.ageText);
+      if (Number.isFinite(d.sinceMs)) ageEl.dataset.deploySince = String(d.sinceMs);
+      const r = row(part('mono ident', issueText), part('grow', d.title || 'untitled'), ageEl);
+      r.dataset.deployRow = '1';
+      out.append(r);
+    }
   }
   function githubActionsBand(out, v) {
     const items = Array.isArray(v.githubActions) ? v.githubActions : [];
@@ -550,10 +687,14 @@
     partFaults(out, v);
     out.append(machine);
     if (tab === 'needs' || tab === 'board') needs(out, v, select, tab === 'board');
-    if (tab === 'board') githubActionsBand(out, v);
+    if (tab === 'board') {
+      suitesBand(out, v);
+      githubActionsBand(out, v);
+    }
     if (tab === 'belt' || tab === 'board') builds(out, v, tab === 'belt', body);
     if (tab === 'board') {
       pushes(out, v, body);
+      awaitingDeployBand(out, v);
       picks(out, v);
     }
     if (tab === 'landed' || tab === 'board') landings(out, v, tab === 'landed');
