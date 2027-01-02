@@ -218,6 +218,23 @@ class CardChecksSnapshotTest(unittest.TestCase):
             _base_rec("c-active-retry", 13, "start", of="github", time="2027-01-02T11:00:00Z"),
             _base_rec("c-tmo-retried", 14, "blocked", time="2027-01-02T11:55:00Z", retriedAt="2027-01-02T11:56:00Z",
                       reason="github: the run of ci.yml ended after the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/93)"),
+            _base_rec("c-dispatch-tmo-name", 15, "start", of="github", time="2027-01-02T11:50:00Z"),
+            _base_rec("c-dispatch-tmo-name", 15, "blocked", time="2027-01-02T11:51:00Z",
+                      reason="github: the run of testTimeout.yml did not start, after it was started again once; nothing landed"),
+            _base_rec("c-tmo-wf-name", 16, "start", of="github", time="2027-01-02T10:50:00Z"),
+            _base_rec("c-tmo-wf-name", 16, "blocked", time="2027-01-02T11:50:00Z",
+                      reason="github: the run of testTimeout.yml went past the time limit of a test run, 3600 s (testTimeout); nothing landed"),
+            _base_rec("c-tmo-block-note", 17, "start", of="github", time="2027-01-02T10:51:00Z"),
+            _base_rec("c-tmo-block-note", 17, "blocked", time="2027-01-02T11:51:00Z",
+                      reason="github: the run of ci.yml ended after the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/94) [this could not be posted on the issue]"),
+            _base_rec("c-tmo-cut-note", 18, "start", of="github", time="2027-01-02T10:52:00Z"),
+            _base_rec("c-tmo-cut-note", 18, "blocked", time="2027-01-02T11:52:00Z",
+                      reason=(
+                          f"github: the run of {'w' * 246}.yml could not be read 5 times in a row: {'e' * 240}, "
+                          f"and the run of {'w' * 246}.yml went past the time limit of a test run, 3600 s (testTimeout); "
+                          f"nothing landed (https://github.com/o/r/actions/runs/95) "
+                          f"[this not posted on the issue: {'d' * 600}]"
+                      )[:1500]),
         ]
         got = {c["card"]: c for c in githubjobs.githubjobs(SimpleNamespace(st=""), records, now)["cardChecks"]}
         self.assertEqual(got["c-tmo"]["result"], "timed out")
@@ -233,6 +250,15 @@ class CardChecksSnapshotTest(unittest.TestCase):
         self.assertNotIn("c-active-retry", got)
         self.assertEqual(got["c-tmo-retried"]["result"], "timed out")
         self.assertFalse(got["c-tmo-retried"]["unresolved"])
+        # Bug caught: matching substring "testTimeout" labeled start/dispatch failures for testTimeout.yml as timed out.
+        self.assertEqual(got["c-dispatch-tmo-name"]["result"], "fail")
+        self.assertEqual(got["c-dispatch-tmo-name"]["workflow"], "testTimeout.yml")
+        self.assertTrue(got["c-dispatch-tmo-name"]["unresolved"])
+        self.assertEqual(got["c-tmo-wf-name"]["result"], "timed out")
+        self.assertEqual(got["c-tmo-wf-name"]["workflow"], "testTimeout.yml")
+        self.assertEqual(got["c-tmo-block-note"]["result"], "timed out")
+        # Bug caught (E1): records.sh cuts reason at 1500 chars, dropping the closing "]" of a long block note.
+        self.assertEqual(got["c-tmo-cut-note"]["result"], "timed out")
 
 
 if __name__ == "__main__":

@@ -40,6 +40,11 @@ CARD_CHECK_FIELDS = (
 _RUN_URL_RE = re.compile(r"/actions/runs/([0-9]+)(?:[/?#]|$)")
 _BLOCK_GH_URL = re.compile(r"\((https://[^)\s]+)\)\s*$")
 _BLOCK_GH_WF = re.compile(r"\bthe run of ([^\s;:()]+)")
+_BLOCK_GH_TIMEOUT = re.compile(
+    r"(?:ended after|went past) the time limit of a test run, [0-9]+ s \(testTimeout\); nothing landed"
+    r"(?: \(https://[^)\s]+(?:\)|$))?"
+    r"(?: \[[^\n]*)?\s*$"
+)
 
 
 def _unreadable(job_id=None):
@@ -369,7 +374,7 @@ def _read_card_checks(records, now):
         if use_blk:
             g = ls[blk_idx]
             reason = g["reason"]
-            res = "timed out" if "testTimeout" in reason else "fail"
+            res = "timed out" if _BLOCK_GH_TIMEOUT.search(reason) else "fail"
             later = ls[blk_idx + 1:]
             unresolved = not g.get("retriedAt") and not any(
                 y.get("step") in ("landed", "closed")
