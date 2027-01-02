@@ -150,6 +150,7 @@ if [ "${1:-}" = api ]; then
         if [ -n "$entry" ]; then printf '%s\n' "$entry"; exit 0; fi
         printf '{"message":"Not Found","status":"404"}\ngh: Not Found (HTTP 404)\n' >&2; exit 1 ;;
       repos/o/r/actions/workflows/conveyor-suite.yml/runs\?*)
+        if [ -x "$SA/on_runs" ]; then exec "$SA/on_runs" "$ep"; fi
         jq -c '{workflow_runs: .runs}' "$CFG"; exit 0 ;;
       repos/o/r/actions/runs/*/jobs\?*)
         rest=${ep#repos/o/r/actions/runs/}
