@@ -57,7 +57,7 @@ def _agy_rec_meta(start, raw):
     return rec, data, sid_base, ev_name, stype_low
 
 
-def _agy_call_ids_in_rec(data, sid_base, ev_name, stype_low):
+def _agy_call_ids_in_rec(data, sid_base, ev_name, stype_low, *, include_questions=False):
     """Return (is_boundary, is_call_turn, call_ids) for pairing GENERIC results from history."""
     if stype_low in ('user', 'user_input', 'checkpoint'):
         return True, False, []
@@ -70,10 +70,10 @@ def _agy_call_ids_in_rec(data, sid_base, ev_name, stype_low):
             for idx, block in enumerate(content):
                 if isinstance(block, dict) and block.get('type') in ('tool_use', 'tool_call'):
                     name = str(block.get('name') or '')
-                    if name != 'ask_question':
+                    if include_questions or name != 'ask_question':
                         cids.append(str(block.get('id') or f'{sid_base}:{idx}'))
         for idx, tc in enumerate(tcs_list):
-            if isinstance(tc, dict) and str(tc.get('name') or '') != 'ask_question':
+            if isinstance(tc, dict) and (include_questions or str(tc.get('name') or '') != 'ask_question'):
                 cids.append(str(tc.get('id') or f'agy-call-{sid_base}-{idx}'))
         if cids:
             return True, True, cids
@@ -82,7 +82,7 @@ def _agy_call_ids_in_rec(data, sid_base, ev_name, stype_low):
         return False, False, []
     if stype_low == 'tool_call' or isinstance(data.get('toolCall'), dict):
         tc = data['toolCall'] if isinstance(data.get('toolCall'), dict) else data
-        if str(tc.get('name') or '') != 'ask_question':
+        if include_questions or str(tc.get('name') or '') != 'ask_question':
             return False, False, [str(tc.get('id') or f'agy-call-{sid_base}')]
     return False, False, []
 

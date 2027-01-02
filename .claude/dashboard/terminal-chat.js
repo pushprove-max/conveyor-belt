@@ -24,12 +24,6 @@
   const mergeChatEvents = window.DASH_TERM_CHAT_RUN.mergeChatEvents;
   const syncBackground = window.DASH_TERM_CHAT_STATUS.syncBackground;
 
-  function recordBgSnapshot(chat, data) {
-    if (!Array.isArray(data?.background)) return;
-    chat.bgSnapshot = { background: data.background, backgroundEnds: data.backgroundEnds };
-    chat.pollDoneSeq += 1;
-  }
-
   function createTermChat(deps) {
     const { els, state, actions } = deps;
     const lightbox = window.DASH_TERM_CHAT_LIGHTBOX.createChatLightbox({ els, actions });
@@ -113,12 +107,19 @@
     function refreshSoon(entry) {
       const chat = entry && entry.chat;
       if (!chat || !canPoll(entry)) return;
-      if (chat.pollInFlight) {
+      if (chat.pollInFlight || chat.olderLoading) {
         chat.pollRefreshQueued = true;
         return;
       }
       stopPolling(entry);
       pollOnce(entry);
+    }
+
+    function resumeQueuedPoll(entry) {
+      const chat = entry && entry.chat;
+      if (!chat || !chat.pollRefreshQueued) return;
+      chat.pollRefreshQueued = false;
+      if (canPoll(entry)) pollOnce(entry);
     }
 
     const promptApi = window.DASH_TERM_CHAT_PROMPT;
@@ -226,9 +227,8 @@
         emptyReason: null,
         pollTimer: null,
         pollSeq: 0,
-        pollDoneSeq: 0,
-        bgSnapshot: null,
         pollInFlight: false,
+        pollPromise: null,
         pollRefreshQueued: false,
         loadedOnce: false,
         tailFollow: true,
@@ -257,99 +257,11 @@
       if (promptDock) promptDock.ensureDom(entry);
       if (composer) {
         const { comp } = composer.ensureDom(entry);
-        entry.chat.background = createBackground(entry, comp);
+        entry.chat.background = window.DASH_TERM_CHAT_STATUS.createBackground(entry, comp, {
+          isNearBottom, reconcileScroll, clearUserScrollIntent, captureAnchor, recordStreamMetrics, syncTailFollowUi,
+        });
       }
       return entry.chat;
-    }
-
-    function createBackground(entry, comp) {
-      const chat = entry.chat;
-      const root = document.getElementById('chat-background').content.firstElementChild.cloneNode(true);
-      const toggle = root.querySelector('.chat-bg-toggle');
-      const list = root.querySelector('.chat-bg-list');
-      const prototype = list.firstElementChild;
-      prototype.remove();
-      comp.querySelector('.chat-cbox').before(root);
-
-      function expand(open) {
-        list.hidden = !open;
-        toggle.setAttribute('aria-expanded', String(open));
-      }
-
-      toggle.onclick = () => {
-        expand(list.hidden);
-        reconcileScroll(entry);
-      };
-
-      function escape() {
-        if (list.hidden) return false;
-        toggle.click();
-        window.DASH_FOCUS.focusQuiet(toggle);
-        return true;
-      }
-
-      function jump(step) {
-        expand(false);
-        clearUserScrollIntent(chat);
-        const summary = step.querySelector('summary');
-        window.DASH_FOCUS.focusQuiet(summary);
-        summary.scrollIntoView({ block: 'center' });
-        chat.tailFollow = isNearBottom(chat.stream);
-        chat.scrollAnchor = null;
-        if (!chat.tailFollow) captureAnchor(chat, step);
-        recordStreamMetrics(chat);
-        syncTailFollowUi(entry);
-      }
-
-      function showTime(button, start) {
-        const time = button.querySelector('time');
-        if (Number.isFinite(start)) time.dataset.stepStartMs = String(start);
-        else {
-          delete time.dataset.stepStartMs;
-          time.textContent = '';
-        }
-      }
-
-      // The inline renderer has already resolved revisions, turn ends and session exits.
-      function sync() {
-        const rows = new Map(Array.from(list.children, row => [row.dataset.id, row]));
-        const titles = new Map();
-        let oldest = Infinity;
-        for (const step of chat.streamInner.querySelectorAll('.chat-step.is-background')) {
-          const id = step.dataset.stepId;
-          if (titles.has(id)) continue;
-          const title = step.querySelector('.chat-step-label').textContent;
-          const start = Number(step.querySelector('[data-step-start-ms]')?.dataset.stepStartMs);
-          const row = rows.get(id) || prototype.cloneNode(true);
-          rows.delete(id);
-          row.dataset.id = id;
-          row.querySelector('span').textContent = title;
-          row.querySelector('.chat-bg-agent')?.remove();
-          if (step.dataset.agent) {
-            const chip = document.createElement('b');
-            chip.className = 'chip chip-muted chat-bg-agent';
-            chip.textContent = 'Agent';
-            row.querySelector('span').before(chip);
-          }
-          row.onclick = () => jump(step);
-          showTime(row, start);
-          const at = list.children[titles.size];
-          if (row !== at) list.insertBefore(row, at || null);
-          if (Number.isFinite(start)) oldest = Math.min(oldest, start);
-          titles.set(id, title);
-        }
-        for (const row of rows.values()) row.remove();
-        root.hidden = !titles.size;
-        if (root.hidden) {
-          expand(false);
-          return;
-        }
-        toggle.querySelector('b').textContent = `${titles.size} running in background`;
-        toggle.querySelector('.chat-bg-title').textContent = [...titles.values()].join(' · ');
-        showTime(toggle, oldest);
-      }
-
-      return { sync, escape };
     }
 
     function ensurePaneToggle(entry) {
@@ -463,6 +375,7 @@
       }
       chat.pollSeq += 1;
       chat.pollInFlight = false;
+      chat.pollRefreshQueued = false;
       chat.olderSeq += 1;
       const wasOlderLoading = chat.olderLoading;
       chat.olderLoading = false;
@@ -515,33 +428,49 @@
         return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor });
       }
       const seq = (chat.olderSeq += 1);
-      const pollDoneAtStart = chat.pollDoneSeq;
-      const pollStarted = window.performance.now();
       chat.olderLoading = true;
       chat.olderError = false;
       syncPageStatusEl(entry);
-      const url = `/api/terms/${encodeURIComponent(entry.id)}/chat?before=${encodeURIComponent(chat.beforeCursor)}`;
       const p = (async () => {
         const res = { loaded: false, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
+        // Wait for any in-flight poll so polls and scroll-back never overlap or drop live updates.
+        if (chat.pollInFlight && chat.pollPromise) {
+          await chat.pollPromise;
+          if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return res;
+          if (!state.unlocked || state.unloading || !canPoll(entry) || !chat.hasMore || !chat.beforeCursor) {
+            chat.olderLoading = false;
+            syncPageStatusEl(entry);
+            if (!state.unlocked || state.unloading || !canPoll(entry)) chat.pollRefreshQueued = false;
+            else if (chat.pollRefreshQueued) resumeQueuedPoll(entry);
+            else if (chat.pollTimer === null) scheduleNextPoll(entry);
+            return Object.assign(res, { hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor });
+          }
+          res.hasMore = Boolean(chat.hasMore);
+          res.beforeCursor = chat.beforeCursor;
+        }
+        const pollStarted = window.performance.now();
+        const url = `/api/terms/${encodeURIComponent(entry.id)}/chat?before=${encodeURIComponent(chat.beforeCursor)}`;
         let data;
         try {
           data = await actions.fetchJson(url);
         } catch {
           if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return res;
           chat.olderLoading = false;
-          if (!state.unlocked || state.unloading) { syncPageStatusEl(entry); return res; }
+          if (!state.unlocked || state.unloading) { chat.pollRefreshQueued = false; syncPageStatusEl(entry); return res; }
           chat.olderError = true;
           syncPageStatusEl(entry);
+          resumeQueuedPoll(entry);
           return Object.assign(res, { error: true });
         }
         if (seq !== chat.olderSeq || entry.disposed || state.tabs.get(entry.id) !== entry) return res;
         chat.olderLoading = false;
         chat.olderError = false;
-        if (!state.unlocked || state.unloading) { syncPageStatusEl(entry); return res; }
+        if (!state.unlocked || state.unloading) { chat.pollRefreshQueued = false; syncPageStatusEl(entry); return res; }
         if (data && typeof data === 'object') {
           if (data.reset) {
             chat.pollSeq += 1;
             chat.pollInFlight = false;
+            chat.pollRefreshQueued = false;
             chat.emptyReason = null;
             chat.errBanner.hidden = !data.backgroundError;
             chat.errBanner.textContent = data.backgroundError || '';
@@ -549,7 +478,6 @@
             if (chat.openFolds) chat.openFolds.clear();
             const prevEvents = chat.events;
             chat.events = Array.isArray(data.events) ? data.events.slice() : [];
-            recordBgSnapshot(chat, data);
             syncBackground(chat.events, data);
             applyChatReset(chat, data, prevEvents, chat.events);
             sends.reconcile(entry);
@@ -578,13 +506,15 @@
             }
           }
           chat.events = mergeChatEvents(data.events, chat.events, false);
-          syncBackground(chat.events, chat.pollDoneSeq !== pollDoneAtStart && chat.bgSnapshot ? chat.bgSnapshot : data);
+          syncBackground(chat.events, data);
           chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : false;
           chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
           chat.tailFollow = false;
           renderChat(entry, { anchor, shiftWithoutRects: true });
+          resumeQueuedPoll(entry);
           return { loaded: true, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor };
         }
+        resumeQueuedPoll(entry);
         return res;
       })().finally(() => {
         if (chat.olderPromise === p) chat.olderPromise = null;
@@ -593,10 +523,21 @@
       return p;
     }
 
-    async function pollOnce(entry) {
+    function pollOnce(entry) {
       if (!canPoll(entry)) return;
       const chat = ensureChatDom(entry);
-      if (chat.pollInFlight) return;
+      if (chat.pollInFlight || chat.olderLoading) {
+        if (chat.olderLoading) chat.pollRefreshQueued = true;
+        return;
+      }
+      const p = runPoll(entry, chat).finally(() => {
+        if (chat.pollPromise === p) chat.pollPromise = null;
+      });
+      chat.pollPromise = p;
+      return p;
+    }
+
+    async function runPoll(entry, chat) {
       const seq = (chat.pollSeq += 1);
       const pollStarted = window.performance.now();
       chat.pollInFlight = true;
@@ -627,8 +568,6 @@
             chat.cursor = null;
             chat.hasMore = null;
             chat.beforeCursor = null;
-            chat.bgSnapshot = null;
-            chat.pollDoneSeq += 1;
             chat.olderSeq += 1;
             chat.olderLoading = false;
             chat.olderError = false;
@@ -665,7 +604,6 @@
         const prevEvents = chat.events;
         const infoChanged = window.DASH_TERM_CHAT_STATUS.applyChatInfo(chat, data, isReset);
         const nextEvents = mergeChatEvents(chat.events, data.events, isReset);
-        recordBgSnapshot(chat, data);
         const backgroundChanged = syncBackground(nextEvents, data);
         if (isReset || !hadCursor) {
           if (isReset) {
@@ -702,8 +640,10 @@
       if (composer) composer.syncAgentState(entry);
       chat.pollInFlight = false;
       if (chat.pollRefreshQueued) {
-        chat.pollRefreshQueued = false;
-        if (canPoll(entry)) pollOnce(entry);
+        if (!chat.olderLoading) {
+          chat.pollRefreshQueued = false;
+          if (canPoll(entry)) pollOnce(entry);
+        }
         return;
       }
       scheduleNextPoll(entry);
@@ -738,7 +678,7 @@
         else reconcileScroll(entry);
       }
       if (canPoll(entry)) {
-        if (!chat.pollInFlight && (!chat.loadedOnce || chat.pollTimer === null)) {
+        if (!chat.pollInFlight && !chat.olderLoading && (!chat.loadedOnce || chat.pollTimer === null)) {
           stopPolling(entry);
           pollOnce(entry);
         }

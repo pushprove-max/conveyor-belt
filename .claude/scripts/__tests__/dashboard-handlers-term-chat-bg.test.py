@@ -785,12 +785,17 @@ class TerminalChatBgTests(unittest.TestCase):
     def test_4954_agy_wrapped_agent_end_clears_background_and_allows_resume(self):
         # Bug (#4954): Tasks.agy() passed raw <SYSTEM_MESSAGE> preamble text to _parse_agy_msg_envelope(),
         # leaving finished agents running in Chat and in background_counts().
+        # Bug (#4954 F2): removing the child transcript check let a mid-run progress message mark an agent ok
+        # while its child transcript still ended in a tool call.
         ag_root = self.tmp / 'agy-4954'
         log_path = ag_root / 'brain' / 's-4954' / '.system_generated' / 'logs' / 'transcript.jsonl'
         child_path = ag_root / 'brain' / 'child-4954' / '.system_generated' / 'logs' / 'transcript.jsonl'
         log_path.parent.mkdir(parents=True)
         child_path.parent.mkdir(parents=True)
-        child_path.write_text(_jsonl([{'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': 'done'}]), encoding='utf-8')
+        child_path.write_text(_jsonl([{
+            'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '',
+            'tool_calls': [{'id': 'ch-1', 'name': 'run_command', 'args': {'CommandLine': json.dumps('pytest')}}],
+        }]), encoding='utf-8')
         agent_id = 'aaaaaaaa-1111-2222-3333-444444444444'
         wrapped_end = (
             'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n'
@@ -810,6 +815,33 @@ class TerminalChatBgTests(unittest.TestCase):
         log_path.write_text(_jsonl(recs), encoding='utf-8')
         meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'antigravity',
                 'agentSessionId': 's-4954', 'transcriptPath': str(log_path)}
+        # A progress message while the child transcript still ends in a tool call keeps the agent running.
+        mid_page = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
+        self.assertEqual([t['id'] for t in mid_page['background']], ['tool:c-sub'])
+        self.assertEqual(mid_page['backgroundEnds'], {})
+        self.assertEqual(next(e for e in mid_page['events'] if e['id'] == 'tool:c-sub')['status'], 'running')
+        with mock.patch.object(
+            ds._term_chat_norm, '_resolve_transcript_target', return_value=(str(log_path), [str(ag_root)], 's-4954'),
+        ):
+            self.assertEqual(
+                ds._term_chat_norm.background_counts(ds._term_chat_norm, {'ct-ag-4954': meta}, []),
+                {'ct-ag-4954': 1},
+            )
+        # Bug (#4954 E3): a child transcript ending in ask_question must also keep the agent running.
+        child_path.write_text(_jsonl([{
+            'step_index': 2, 'type': 'PLANNER_RESPONSE', 'created_at': '2026-12-30T10:00:00Z',
+            'tool_calls': [{'id': 'pq3', 'name': 'ask_question', 'args': {'questions': [{'question': 'Proceed?'}]}}],
+        }]), encoding='utf-8')
+        ask_page = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
+        self.assertEqual([t['id'] for t in ask_page['background']], ['tool:c-sub'])
+        self.assertEqual(ask_page['backgroundEnds'], {})
+        # Once the child transcript ends in a final text response, the wrapped message clears background.
+        child_path.write_text(_jsonl([{'step_index': 3, 'type': 'PLANNER_RESPONSE', 'content': 'done'}]), encoding='utf-8')
+        page = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
+        self.assertEqual(page['background'], [])
+        self.assertEqual(page['backgroundEnds'], {'tool:c-sub': 'ok'})
+        self.assertEqual(next(e for e in page['events'] if e['id'] == 'tool:c-sub')['status'], 'ok')
+        # Bug (#4954 E2): later refreshes must not reopen a completed child transcript.
         import dashboard_server_term_chat_tasks as chat_tasks
 
         opened = []
@@ -820,10 +852,8 @@ class TerminalChatBgTests(unittest.TestCase):
             return real_open(path, roots)
 
         with mock.patch.object(chat_tasks, 'open_validated_regular', side_effect=spy_open):
-            page = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
-            self.assertEqual(page['background'], [])
-            self.assertEqual(page['backgroundEnds'], {'tool:c-sub': 'ok'})
-            self.assertEqual(next(e for e in page['events'] if e['id'] == 'tool:c-sub')['status'], 'ok')
+            again = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
+            self.assertEqual(again['background'], [])
             with mock.patch.object(
                 ds._term_chat_norm, '_resolve_transcript_target', return_value=(str(log_path), [str(ag_root)], 's-4954'),
             ):
@@ -831,7 +861,6 @@ class TerminalChatBgTests(unittest.TestCase):
                     ds._term_chat_norm.background_counts(ds._term_chat_norm, {'ct-ag-4954': meta}, []),
                     {'ct-ag-4954': 0},
                 )
-        # Wrapped agent end must not open the child transcript file on task reads.
         self.assertNotIn(str(child_path), opened)
         self.assertTrue(opened and all(p == str(log_path) for p in opened))
         # A new message to the finished agent puts it back in background until its next end.

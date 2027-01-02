@@ -8,6 +8,7 @@ import threading
 from collections import OrderedDict, deque
 from contextlib import closing
 from functools import partial
+from urllib.parse import unquote, urlsplit
 
 from dashboard_server_term_chat_agy import (
     _agy_call_ids_in_rec,
@@ -20,6 +21,8 @@ from dashboard_server_term_chat_msg import (
     _merge_tool_event,
     _origin_kind,
     _read_jsonl_forward,
+    _read_jsonl_lines_before,
+    _scan_jsonl_complete_eof,
     _text_from_blocks,
     open_validated_regular,
 )
@@ -67,6 +70,8 @@ class Tasks:
         self.pending = deque()
         self.tasks = {}
         self.steps = {}
+        self.children = {}
+        self.child_done = set()
         self.missing = ''
         self.ends = {}
 
@@ -80,12 +85,18 @@ class Tasks:
         event.update(stepKind=kind, label=_one_line(title or label or tid), rev=2)
         self.tasks[tid] = self.steps[cid] = event
         self.ends.pop(tid, None)
+        self.child_done.discard(tid)
 
     def end(self, tid, status, ts):
         if not isinstance(tid, str):
             return
-        if tid not in self.tasks or self.tasks[tid]['status'] != 'running':
+        if tid not in self.tasks or (self.tasks[tid]['status'] != 'running' and tid not in self.children):
             return
+        if status in ('stopped', 'error'):
+            self.children.pop(tid, None)
+            self.child_done.discard(tid)
+        elif status == 'ok':
+            self.child_done.discard(tid)
         self.tasks[tid].update(status=status, rev=3, isError=status == 'error')
         self.ends[tid] = ts
 
@@ -233,6 +244,9 @@ class Tasks:
                 tid = _first_str(fields, ('conversationId',)) or _agent_field(text, 'conversationId')
                 title = _first_str(fields, ('title', 'name', 'role', 'description'))
                 self.start(tid, cid, ts, title)
+                uri = _first_str(fields, ('logAbsoluteUri',)) or _agent_field(text, 'logAbsoluteUri')
+                if uri and tid in self.tasks:
+                    self.children[tid] = uri
             else:
                 self.command(cid, parse_agy_generic(data, text)[0], ts)
         elif kind in ('system', 'system_message'):
@@ -383,6 +397,33 @@ def read_tasks(path, roots, source, max_line_bytes, strip_fn, *, header_check=No
                 else:
                     tasks.agy(meta, ts)
             tasks.missing = ''
+            for tid, uri in tasks.children.items():
+                if tid not in tasks.ends or tid in tasks.child_done:
+                    continue
+                child = urlsplit(uri)
+                if child.scheme not in ('', 'file') or child.netloc:
+                    raise ValueError('invalid subagent log URI')
+                try:
+                    cfd, cs = open_validated_regular(unquote(child.path), roots)
+                except FileNotFoundError:
+                    tasks.missing = f'Cannot check agent {tid}. Its log is missing.'
+                    tasks.tasks[tid].update(status='error', isError=True)
+                    continue
+                try:
+                    end = _scan_jsonl_complete_eof(cfd, cs.st_size)
+                    rows = _read_jsonl_lines_before(cfd, end, 1, max_line_bytes, strip_fn)[0]
+                    last = _agy_rec_meta(*rows[-1]) if rows else None
+                    if last:
+                        _, _, calls = _agy_call_ids_in_rec(*last[1:], include_questions=True)
+                        finished = last[3] == 'result' or (last[4] in ('planner_response', 'agent_response', 'assistant')
+                                                           and not calls and not last[1].get('thinking'))
+                        tasks.tasks[tid].update(status='ok' if finished else 'running', isError=False)
+                        if finished:
+                            tasks.child_done.add(tid)
+                    else:
+                        tasks.child_done.add(tid)
+                finally:
+                    os.close(cfd)
             _cache[key] = offset, st.st_size, st.st_mtime_ns, tasks
             if len(_cache) > 64:
                 _cache.popitem(last=False)
