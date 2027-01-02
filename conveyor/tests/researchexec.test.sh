@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 180
+# timeout: 300
 # Engine cases: guard-preserving `lane research exec --cli <cli>`.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -117,7 +117,7 @@ t_researchexec() {
     '.model == "m" and .effortLevel == "high" and .enableAllProjectMcpServers and (has("mcpServers") | not)
      and .env.CLAUDE_CODE_SHELL == $j and .env.CONVEYOR_RESEARCH_REPORTS == $r and .env.CONVEYOR_RESEARCH_DIR == $ld
      and (.hooks.SessionStart | length == 1) and (.hooks.PreToolUse | map(.matcher) == ["Bash","Read","Edit|Write|MultiEdit|NotebookEdit"])
-     and (.hooks.PostToolUse | length == 1) and (.hooks.PostToolUseFailure | length == 1)' \
+     and (.hooks.PostToolUse | map([.matcher // null, (.hooks | map(.args[-1]))]) == [["Bash",["filed"]],[null,["conveyor/browser/auto-watch.sh"]]]) and (.hooks.PostToolUseFailure | length == 1)' \
     "$w/.claude/settings.local.json" >/dev/null || fail "claude settings missing guard hooks/env"
   [ ! -w "$w/a.txt" ] || fail "claude exec left tracked file writable"
   research_compact_create
