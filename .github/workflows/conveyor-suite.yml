@@ -36,6 +36,11 @@ on:
         required: false
         default: false
         type: boolean
+      file_mode:
+        description: Run test.fileCommand once per listed file instead of test.full
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -96,6 +101,8 @@ jobs:
           LIST_B64: ${{ matrix.list }}
           SHARD: ${{ strategy.job-index }}
           TEST_CMD: "bash .conveyor/test-full.sh"
+          TEST_FILE_CMD: "bash .conveyor/test-file.sh"
+          FILE_MODE: ${{ inputs.file_mode }}
           CONVEYOR_SUITE_PROGRESS_SEC: "60"
           CONVEYOR_SUITE_STALL_SEC: "600"
         run: |
@@ -117,14 +124,42 @@ jobs:
           mkfifo "$progress" || exit 1
           cat "$progress" &
           exec 3> "$progress"
-          CONVEYOR_SUITE_MODE="$MODE" \
-          CONVEYOR_SUITE_AT_ONCE="$AT_ONCE" \
-          CONVEYOR_SUITE_FILES="$files" \
-          CONVEYOR_SUITE_PROGRESS="$progress" \
-          CONVEYOR_TEST_LOG="$out/testlog" \
-            bash -c "$TEST_CMD" > "$out/wt.test" 2>&1 3>&-
-          rc=$?
-          echo "$rc" > "$out/wt.rc"
+          if [ "${FILE_MODE:-false}" = true ]; then
+            if [ -z "$TEST_FILE_CMD" ]; then
+              echo "conveyor: test.fileCommand is not set in .conveyor/project.json" > "$out/wt.test"
+              echo "1" > "$out/wt.rc"
+              rc=1
+            else
+              total=$(awk 'NF { n++ } END { print n + 0 }' "$files")
+              {
+                printf 'TESTRUN files=%s\n' "$total"
+                rc=0
+                while IFS= read -r f || [ -n "$f" ]; do
+                  [ -n "$f" ] || continue
+                  printf '== %s\n' "$f"
+                  CONVEYOR_TEST_FILE="$f" CONVEYOR_TEST_LOG="$out/testlog" bash -c "$TEST_FILE_CMD \"\$1\"" _ "$f" < /dev/null
+                  frc=$?
+                  if [ "$frc" -eq 0 ]; then
+                    printf -- '-- ok %s\n' "$f"
+                  else
+                    printf -- '-- FAIL %s\n' "$f"
+                    rc=1
+                  fi
+                done < "$files"
+                echo "$rc" > "$out/wt.rc"
+              } > "$out/wt.test" 2>&1 3>&-
+              rc=$(cat "$out/wt.rc")
+            fi
+          else
+            CONVEYOR_SUITE_MODE="$MODE" \
+            CONVEYOR_SUITE_AT_ONCE="$AT_ONCE" \
+            CONVEYOR_SUITE_FILES="$files" \
+            CONVEYOR_SUITE_PROGRESS="$progress" \
+            CONVEYOR_TEST_LOG="$out/testlog" \
+              bash -c "$TEST_CMD" > "$out/wt.test" 2>&1 3>&-
+            rc=$?
+            echo "$rc" > "$out/wt.rc"
+          fi
           exec 3>&-
           wait
           echo 'Failed or unrun test files'

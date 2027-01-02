@@ -871,7 +871,7 @@ pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> <running>
       links=$(jq -c --arg f "$f" --arg p "$(testlinked "$f" "$at" < /dev/null)" '.[$f] = ($p | split("\n") | map(select(. != "")))' <<<"$links")
     done <<<"$4"
   fi
-  jq -c --arg stage "$1" --arg c "${2:-}" --arg d "${3:-}" --arg f "${4:-}" --arg r "${5:-}" --arg at "${5:-}" --argjson links "$links" --argjson skipped "${skipped:-0}" --arg resume "${resume:-}" '
+  rm -f "$t" && (umask 077 && jq -c --arg stage "$1" --arg c "${2:-}" --arg d "${3:-}" --arg f "${4:-}" --arg r "${5:-}" --arg at "${5:-}" --argjson links "$links" --argjson skipped "${skipped:-0}" --arg resume "${resume:-}" '
     def l: split("\n") | map(select(. != ""));
     (.stage != $stage) as $new |
     if $new then .since = (now | todate) | .stage = $stage else . end |
@@ -886,7 +886,7 @@ pushupdate() { # <stage> [<checked> <total> | <chosen> <done> <failed> <running>
     elif $c == "" and $skipped == 0 then del(.files)
     elif $stage == "checking" then .files = {checked: ($c | tonumber), total: ($d | tonumber)}
     else .files = {chosen: ($c | l), done: ($d | l), failed: ($f | l), running: ($r | l), skipped: $skipped, links: ((.files.links // {}) + $links)} end |
-    if $resume != "" then .files.resume = $resume else . end' "$PUSHING" > "$t" &&
+    if $resume != "" then .files.resume = $resume else . end' "$PUSHING" > "$t") &&
     mv -f "$t" "$PUSHING" || { echo "conveyor: could not update $PUSHING for $1" >&2; rm -f "$t"; }
 }
 # Runs <command> with the lock that push-stop (commands/push-stop.sh) holds from its read of the push record to the end
@@ -904,7 +904,7 @@ pushshut() { # <command> [<argument>...]
 pushclosing() { # <true | false>
   local t=$PUSHING.$BASHPID
   [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" = "${pproc:-$BASHPID}" ] || return 0
-  jq -c --argjson on "$1" '.closing = $on' "$PUSHING" > "$t" && mv -f "$t" "$PUSHING" \
+  rm -f "$t" && (umask 077 && jq -c --argjson on "$1" '.closing = $on' "$PUSHING" > "$t") && mv -f "$t" "$PUSHING" \
     || { echo "conveyor: could not write closing in $PUSHING" >&2; rm -f "$t"; return 1; }
 }
 . "${BASH_SOURCE[0]%/*}/pushhook.sh" || return 1

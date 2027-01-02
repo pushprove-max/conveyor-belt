@@ -9,61 +9,7 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/suiteactions.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
-
-# Override sa_setup's git stub so push/fetch/ls-remote all redirect to the fixture's bare repo.
-pa_setup() {
-  local machines=${1:-2} real_git orig
-  real_git=$(command -v git)
-  sa_setup
-  orig=$SA_ORIG
-  # stub: redirect git fetch/ls-remote/push of the fake GitHub origin URL to the fixture bare repo
-  cat > "$STUB/git" <<EOF
-#!/usr/bin/env bash
-cmd=''
-for a in "\$@"; do
-  case \$a in
-    fetch|ls-remote|push) cmd=\$a; break ;;
-  esac
-done
-if [ -n "\$cmd" ]; then
-  args=()
-  for a in "\$@"; do
-    if [ "\$a" = origin ] || [ "\$a" = https://github.com/o/r.git ]; then
-      args+=("$orig")
-    else
-      args+=("\$a")
-    fi
-  done
-  exec "$real_git" "\${args[@]}"
-fi
-exec "$real_git" "\$@"
-EOF
-  chmod +x "$STUB/git"
-  # Set push.check and test commands so pushtests() selects changed test files.
-  tune '.test.command = "true" | .test.fileCommand = "true" | .push.check = true | .test.full = "bash .conveyor/test-full.sh"'
-  sa_ready_actions "$machines"
-  loop control push-tests-on actions >/dev/null || fail "could not set push-tests-on actions"
-}
-
-pa_land_test() { # <test file> [content]
-  local f=$1 body=${2:-'echo ok'} sha
-  mkdir -p "$R/$(dirname "$f")"
-  printf '#!/usr/bin/env bash\n%s\n' "$body" > "$R/$f"
-  chmod +x "$R/$f"
-  git -C "$R" add "$f"
-  git -C "$R" commit -qm "add $f"
-  sha=$(git -C "$R" rev-parse HEAD)
-  printf '{"card":"c-pa-%s","issue":7,"step":"landed","time":"2027-01-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"%s","reason":"","product":false}\n' "${sha:0:8}" "$sha" >> "$ST/cards.jsonl"
-  printf '%s\n' "$sha"
-}
-
-pa_push() { # <card> <issue> <sha> [env prefix]
-  fx_in "${4:-} push '$1' '$2' '$3'"
-}
-
-pa_branch_exists() {
-  git -C "$SA_ORIG" show-ref --verify --quiet refs/heads/conveyor/push-test
-}
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/pushactions.sh"
 
 # Bugs caught: default pushTestsOn is not local; invalid value accepted or mutates control.json.
 t_pushtestsoncontrol() {
@@ -77,45 +23,6 @@ t_pushtestsoncontrol() {
   out=$(loop control push-tests-on bogus 2>&1) || rc=$?
   [ "$rc" = 2 ] && [ -n "$out" ] && [ "$(jq -r .pushTestsOn "$C")" = local ] \
     || fail "invalid push-tests-on accepted (rc=$rc): $out"
-}
-
-pa_on_dispatch() { # <rc> <wt_test> <conclusion>
-  local rc=$1 wtest=$2 conc=$3
-  cat > "$STUB/sa/on_dispatch" <<EOF
-#!/usr/bin/env bash
-set -euo pipefail
-SA="$STUB/sa"
-CFG="\$SA/config.json"
-input=\$1
-run_id=\$(jq -r '.inputs.run_id' <<<"\$input")
-commit=\$(jq -r '.inputs.commit' <<<"\$input")
-bsha=\$(git -C "$SA_ORIG" rev-parse --verify refs/heads/conveyor/push-test 2>/dev/null || echo "")
-if [ "\$bsha" != "\$commit" ]; then
-  echo "MISSING_OR_WRONG_BRANCH expected=\$commit got=\$bsha" >> "\$SA/branch_err.log"
-  exit 1
-fi
-printf '%s\n' "\$bsha" >> "\$SA/branch_ok.log"
-n=\$(jq -r '.inputs.lists | fromjson | length' <<<"\$input")
-rid=\$(jq -r '.next_run_id // 101' "\$CFG")
-. "\$SA/make_zip.sh"
-jobs='[]' arts='[]'
-for ((i = 0; i < n; i++)); do
-  b64=\$(jq -r --argjson i "\$i" '.inputs.lists | fromjson | .[\$i]' <<<"\$input")
-  printf '%s' "\$b64" | base64 -d | gzip -dc >> "\$SA/dispatched_files.log"
-  aid=\$((rid * 10 + i))
-  sa_make_zip "\$SA/artifacts/\$aid.zip" "$rc" $(printf '%q' "$wtest") 'log'
-  jobs=\$(jq -c --argjson i "\$i" '. + [{name: ("suite-" + (\$i | tostring)), status: "completed", conclusion: "$conc"}]' <<<"\$jobs")
-  arts=\$(jq -c --argjson id "\$aid" --arg nm "conveyor-suite-\${run_id}-\$i" '. + [{id: \$id, name: \$nm}]' <<<"\$arts")
-done
-url="https://github.com/o/r/actions/runs/\$rid"
-jq -c --argjson rid "\$rid" --arg nm "conveyor-suite \$run_id" --arg url "\$url" --argjson jobs "\$jobs" --argjson arts "\$arts" '
-  .next_run_id = (\$rid + 1)
-  | .runs += [{id: \$rid, name: \$nm, display_title: \$nm, status: "completed", conclusion: "$conc", html_url: \$url}]
-  | .run_details[(\$rid | tostring)] = {id: \$rid, status: "completed", conclusion: "$conc", html_url: \$url}
-  | .jobs[(\$rid | tostring)] = \$jobs
-  | .artifacts[(\$rid | tostring)] = \$arts' "\$CFG" > "\$CFG.new" && mv "\$CFG.new" "\$CFG"
-EOF
-  chmod +x "$STUB/sa/on_dispatch"
 }
 
 # Bugs caught: commit not pushed to conveyor/push-test before dispatch; wrong files/machines dispatched;
@@ -214,7 +121,8 @@ t_pushactionsstop() {
   jq -cn --argjson p "$spid" --arg st "$sstart" --arg s "$sha" --arg j "$spid.12345" \
     '{pid:$p, procStarted:$st, job:$j, sha:$s, card:"c-pa", issue:7, by:"loop", stage:"tests", closing:false,
       started:"2027-01-01T00:00:00Z", since:"2027-01-01T00:00:00Z",
-      actions:true, actionsRun:4242, actionsSlug:"o/r", actionsBranch:"conveyor/push-test"}' > "$ST/pushing"
+      actions:true, actionsRun:4242, actionsSlug:"o/r", actionsBranch:"conveyor/push-test",
+      actionsRemote:"https://github.com/o/r.git"}' > "$ST/pushing"
   out=$(loop push-stop --why "owner cancelled" 2>&1) || fail "push-stop failed: $out"
   grep -qxF '4242' "$STUB/sa/cancels.log" \
     || fail "push-stop did not cancel GitHub run 4242: $(cat "$STUB/sa/cancels.log" 2>/dev/null)"
@@ -339,7 +247,8 @@ t_pushactionsstoprunid() {
   jq -cn --argjson p "$spid" --arg st "$sstart" --arg s "$sha" --arg j "$spid.54321" \
     '{pid:$p, procStarted:$st, job:$j, sha:$s, card:"c-pa", issue:7, by:"loop", stage:"tests", closing:false,
       started:"2027-01-01T00:00:00Z", since:"2027-01-01T00:00:00Z",
-      actions:true, actionsRunId:"rel-pending-99", actionsSlug:"o/r", actionsBranch:"conveyor/push-test"}' > "$ST/pushing"
+      actions:true, actionsRunId:"rel-pending-99", actionsSlug:"o/r", actionsBranch:"conveyor/push-test",
+      actionsRemote:"https://github.com/o/r.git"}' > "$ST/pushing"
   out=$(CONVEYOR_ACTIONS_CANCEL_POLL_SEC=0 loop push-stop --why "owner cancelled" 2>&1) || fail "push-stop failed: $out"
   grep -qxF '7777' "$STUB/sa/cancels.log" \
     || fail "push-stop did not cancel queued GitHub run 7777 by runId: $(cat "$STUB/sa/cancels.log" 2>/dev/null)"
@@ -348,40 +257,12 @@ t_pushactionsstoprunid() {
 # Bugs caught (E7): failed deletion of conveyor/push-test returns success and lets push update origin/main.
 t_pushactionsdeletefail() {
   pa_setup 2
-  local sha prev real_git orig line
-  real_git=$(command -v git)
+  local sha prev orig line
   orig=$SA_ORIG
   prev=$(git -C "$R" rev-parse HEAD)
   sha=$(pa_land_test 'df.test.sh')
-  # stub: fail only --delete of conveyor/push-test while forwarding other git commands
-  cat > "$STUB/git" <<EOF
-#!/usr/bin/env bash
-for a in "\$@"; do
-  if [ "\$a" = "--delete" ]; then
-    echo "remote: error: protected branch conveyor/push-test" >&2
-    exit 1
-  fi
-done
-cmd=''
-for a in "\$@"; do
-  case \$a in
-    fetch|ls-remote|push) cmd=\$a; break ;;
-  esac
-done
-if [ -n "\$cmd" ]; then
-  args=()
-  for a in "\$@"; do
-    if [ "\$a" = origin ] || [ "\$a" = https://github.com/o/r.git ]; then
-      args+=("$orig")
-    else
-      args+=("\$a")
-    fi
-  done
-  exec "$real_git" "\${args[@]}"
-fi
-exec "$real_git" "\$@"
-EOF
-  chmod +x "$STUB/git"
+  pushact_git_stub 'https://github.com/o/r.git' "$orig" \
+    'for a in "$@"; do if [ "$a" = "--delete" ]; then echo "remote: error: protected branch conveyor/push-test" >&2; exit 1; fi; done'
   pa_on_dispatch 0 $'TESTRUN files=1\n== df.test.sh\n-- ok df.test.sh\n' success
   pa_push 'c-pa' 7 "$sha" 'CONVEYOR_ACTIONS_POLL_SEC=0'
   [ "$RC" != 0 ] && [ "$(git -C "$SA_ORIG" rev-parse refs/heads/main)" = "$prev" ] \
@@ -423,4 +304,251 @@ t_pushactionsretrytime() {
   exp_at='2027-01-01T00:10:00Z'
   [ "$retry_at" = "$exp_at" ] \
     || fail "expected retryAt=$exp_at from pstart, got [$retry_at] (line=$line)"
+}
+
+# Bugs caught (E7, E8): real test-full.sh rejected by static gate; unfiltered test.full runs unselected files after
+# filter; empty test.fileCommand not refused before dispatch.
+t_pushactionsunfiltered() {
+  pa_setup 2
+  local sha prev line wf b64 step=$T/$CASE/step.sh d=$T/$CASE/wf list_b64
+  prev=$(git -C "$R" rev-parse HEAD)
+  pa_land_test 'u1.test.sh' >/dev/null
+  sha=$(pa_land_test 'u2.test.sh')
+  pa_on_dispatch 0 $'TESTRUN files=2\n== u1.test.sh\n-- ok u1.test.sh\n== u2.test.sh\n-- ok u2.test.sh\n' success
+  # Missing test.fileCommand waits without pushing or dispatching.
+  tune 'del(.test.fileCommand)'
+  wf=$(loop suite-machine workflow show) || fail "workflow show failed"
+  b64=$(printf '%s\n' "$wf" | base64 | tr -d '\n\r')
+  sa_cfg '.files["main:.github/workflows/conveyor-suite.yml"].content = $c' --arg c "$b64"
+  pa_push 'c-pa' 7 "$sha" 'CONVEYOR_ACTIONS_POLL_SEC=0'
+  [ "$RC" != 0 ] && [ "$(git -C "$SA_ORIG" rev-parse refs/heads/main)" = "$prev" ] && ! pa_branch_exists && [ ! -s "$STUB/sa/dispatches.jsonl" ] \
+    || fail "dispatched with empty test.fileCommand (rc=$RC): $(cat "$T/$CASE/run.out")"
+  line=$(jq -c 'select(.step == "push" and .result == "fail")' "$ST/cards.jsonl" | tail -n 1)
+  jq -e '.actionsWait == true and (.githubReason | contains("test.fileCommand"))' <<<"$line" >/dev/null \
+    || fail "empty test.fileCommand wait record wrong: line=[$line]"
+  # Real test-full.sh shape (list mode before filter) and unfiltered test.full both dispatch with file_mode: true.
+  tune '.test.fileCommand = "true" | .test.full = "bash .conveyor/test-full.sh"'
+  printf '#!/usr/bin/env bash\nif [ -n "${CONVEYOR_TEST_LIST:-}" ]; then exit 0; fi\nnode --test\n' > "$R/.conveyor/test-full.sh"
+  git -C "$R" add -f .conveyor/test-full.sh && git -C "$R" commit -qm "real-shape test-full.sh"
+  sha=$(git -C "$R" rev-parse HEAD)
+  wf=$(loop suite-machine workflow show) || fail "workflow show failed"
+  b64=$(printf '%s\n' "$wf" | base64 | tr -d '\n\r')
+  sa_cfg '.files["main:.github/workflows/conveyor-suite.yml"].content = $c' --arg c "$b64"
+  pa_push 'c-pa' 7 "$sha" 'CONVEYOR_ACTIONS_POLL_SEC=0'
+  jq -e '.inputs.file_mode == true' "$STUB/sa/dispatches.jsonl" >/dev/null \
+    || fail "push dispatch did not set file_mode: true (rc=$RC): $(cat "$STUB/sa/dispatches.jsonl" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+  # Run the real shard step from conveyor-suite.yml with FILE_MODE=true and prove only the listed file runs.
+  awk '/^      - name: / { on = ($0 ~ /: Run suite shard$/); run = 0 } on && run { sub(/^          /, ""); print } on && /^        run: \|$/ { run = 1 }' \
+    "$SRC/lib/conveyor-suite.yml" > "$step" && [ -s "$step" ] || fail "cannot extract shard step"
+  mkdir -p "$d/run" "$d/repo"
+  list_b64=$(printf 'u1.test.sh\n' | gzip -nc | base64 | tr -d '\n')
+  (cd "$d/repo" && RUNNER_TEMP="$d/run" FILE_MODE=true MODE=serial AT_ONCE=1 LIST_B64="$list_b64" SHARD=0 \
+    TEST_CMD='echo RAN_UNFILTERED_TEST_FULL >> "'"$d/ran"'"' \
+    TEST_FILE_CMD='printf "%s\n" "${CONVEYOR_TEST_FILE:-UNSET_RAN_ALL}" >> "'"$d/ran"'"; :' bash -e "$step") >/dev/null 2>&1 || fail "file_mode shard step failed: $(cat "$d/run/conveyor-suite-out/wt.test" 2>/dev/null)"
+  [ "$(cat "$d/ran")" = "u1.test.sh" ] || fail "file_mode ran wrong files or omitted CONVEYOR_TEST_FILE: [$(cat "$d/ran" 2>/dev/null)]"
+  grep -qxF -- '-- ok u1.test.sh' "$d/run/conveyor-suite-out/wt.test" \
+    || fail "file_mode missing ok line: $(cat "$d/run/conveyor-suite-out/wt.test")"
+}
+
+# Bugs caught (E1, E9): credentialed HTTPS remote URL written world-readable (0644) or exposed in git fetch/push
+# remote-http/https argv; username-only HTTPS URL clearing the operator's credential helper.
+t_pushactionscredmode() {
+  pa_setup 2
+  local sha real_git orig mode py tr_out
+  real_git=$(pa_real_git) || return 1; py=$(command -v python3); orig=$SA_ORIG
+  chmod 755 "$ST"
+  "$real_git" -C "$R" remote set-url origin "https://user:secret-tok@github.com/o/r.git"
+  pushact_git_stub 'https://user:secret-tok@github.com/o/r.git' "$orig" \
+    "if [ \"\${1:-}\" = fetch ] || [[ \" \$* \" == *\" fetch \"* ]]; then printf '%s\\n' \"\$*\" >> \"$STUB/fetch.log\"; fi; for a in \"\$@\"; do [[ \$a != *secret-tok* ]] || { echo \"LEAK_ARGV:\$a\" >&2; exit 1; }; done; for k in \$(compgen -e GIT_CONFIG_); do [[ \${!k} != *secret-tok* ]] || { echo \"LEAK_CFG:\$k\" >&2; exit 1; }; done"
+  sha=$(pa_land_test 'cred.test.sh')
+  pa_on_dispatch 0 $'TESTRUN files=1\n== cred.test.sh\n-- ok cred.test.sh\n' success
+  printf '\n"%s" -c "import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777)[2:])" "%s" > "%s/pushing.mode"\n' "$py" "$ST/pushing" "$STUB" >> "$STUB/sa/on_dispatch"
+  local old_umask; old_umask=$(umask)
+  umask 022
+  pa_push 'c-pa' 7 "$sha" 'CONVEYOR_ACTIONS_POLL_SEC=0'
+  umask "$old_umask"
+  [ "$RC" = 0 ] || fail "credentialed push failed or leaked token (rc=$RC): $(cat "$T/$CASE/run.out")"
+  grep -qF 'conveyor-pa-' "$STUB/fetch.log" 2>/dev/null \
+    || fail "fetch bypassed pa_target_env stand-in URL: $(cat "$STUB/fetch.log" 2>/dev/null)"
+  mode=$(cat "$STUB/pushing.mode" 2>/dev/null || echo missing)
+  [ "$mode" = "600" ] || fail "expected pushing record mode 600 while Actions ran with credentialed URL, got [$mode]"
+  # Verify real git remote-http never receives credentials in argv (user:pass) and preserves operator helper (user@).
+  tr_out=$("$py" - "$real_git" "$SRC/lib/pushactions.sh" <<'PY'
+import base64, http.server, os, shlex, subprocess, sys, tempfile, threading
+real_git, lib = sys.argv[1], sys.argv[2]
+seen = []
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        seen.append((self.path, self.headers.get("Authorization")))
+        if self.headers.get("Authorization") == "Basic " + base64.b64encode(b"user:secret-tok").decode():
+            self.send_response(200); self.end_headers()
+        else:
+            self.send_response(401); self.send_header("WWW-Authenticate", 'Basic realm="t"'); self.end_headers()
+    def log_message(self, *a): pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+port = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+want = "Basic " + base64.b64encode(b"user:secret-tok").decode()
+helper = '!f() { [ "$1" != get ] || printf "password=%s\\n" "$TEST_TOK"; }; f'
+try:
+    def run_case(url, extra_cfg="", cfg_file="/dev/null"):
+        seen.clear()
+        cmd = f'PUSH_ACTIONS_BRANCH=conveyor/push-test; eval "$(sed -n "/^pa_target_env()/,/^}}/p" "{lib}")"; {extra_cfg} pa_target_env pe "{url}" && export "${{pe[@]}}" && TEST_TOK=secret-tok GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="{cfg_file}" HOME=/tmp/nonexistent-pa-home GIT_TRACE=1 "{real_git}" ls-remote "$PA_PLACE"'
+        return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+    r = run_case(f"http://user:secret-tok@127.0.0.1:{port}/o/r.git", 'pe=(); PA_PLACE="";')
+    assert r.returncode == 0 and "secret-tok" not in r.stderr and any(a == want for _, a in seen), (r.returncode, r.stderr, seen)
+    for k in ("credential.helper", f"credential.http://user@127.0.0.1:{port}.helper"):
+        hv = shlex.quote(f"GIT_CONFIG_VALUE_0={helper}")
+        r2 = run_case(f"http://user@127.0.0.1:{port}/o/r.git", f'pe=("GIT_CONFIG_COUNT=1" "GIT_CONFIG_KEY_0={k}" {hv}); PA_PLACE="";')
+        assert r2.returncode == 0 and f"http://user@127.0.0.1:{port}" not in r2.stderr and any(a == want for _, a in seen), (k, r2.returncode, r2.stderr, seen)
+    with tempfile.TemporaryDirectory() as td:
+        gcfg = os.path.join(td, "gitconfig")
+        subprocess.run(["git", "config", "--file", gcfg, f"credential.http://user@127.0.0.1:{port}.helper", helper], check=True)
+        r3 = run_case(f"http://user@127.0.0.1:{port}/o/r.git", 'pe=(); PA_PLACE="";', gcfg)
+        assert r3.returncode == 0 and f"http://user@127.0.0.1:{port}" not in r3.stderr and any(a == want for _, a in seen), ("global", r3.returncode, r3.stderr, seen)
+    print("OK")
+finally:
+    srv.shutdown()
+PY
+) || fail "real git remote-http credential check failed: $tr_out"
+  [ "$tr_out" = OK ] || fail "unexpected credential check output: $tr_out"
+}
+
+# Bugs caught (F3, E3): changing origin URL or adding url.<new>.insteadOf while Actions runs leaves conveyor/push-test in the original repo.
+t_pushactionsoriginchanged() {
+  pa_setup 2
+  local sha other=$T/$CASE/other.git real_git orig spid sstart out
+  real_git=$(pa_real_git) || return 1; orig=$SA_ORIG
+  git init --bare -q "$other"
+  pushact_git_stub 'https://github.com/o/r.git' "$orig"
+  sha=$(pa_land_test 'oc.test.sh')
+  pa_on_dispatch 0 $'TESTRUN files=1\n== oc.test.sh\n-- ok oc.test.sh\n' success
+  printf '\n"%s" -C "%s" remote set-url origin "%s"\n"%s" -C "%s" config "url.%s.insteadOf" "%s"\n' "$real_git" "$R" "$other" "$real_git" "$R" "$other" "$orig" >> "$STUB/sa/on_dispatch"
+  pa_push 'c-pa' 7 "$sha" 'CONVEYOR_ACTIONS_POLL_SEC=0'
+  [ "$RC" = 0 ] || fail "push failed when origin changed during Actions run (rc=$RC): $(cat "$T/$CASE/run.out")"
+  ! pa_branch_exists || fail "conveyor/push-test remained in original repo after origin changed/insteadOf during Actions run"
+  "$real_git" -C "$R" config --unset-all "url.$other.insteadOf"
+  "$real_git" -C "$R" remote set-url origin https://github.com/o/r.git
+  "$real_git" -C "$R" push --no-verify --force "$orig" "$sha:refs/heads/conveyor/push-test" >/dev/null 2>&1
+  pa_branch_exists || fail "setup did not recreate conveyor/push-test"
+  "$real_git" -C "$R" remote set-url origin "$other"
+  "$real_git" -C "$R" config "url.$other.insteadOf" "$orig"
+  sleep 60 & spid=$! # sleep: dummy live push process for push-stop to signal
+  sstart=$(LC_ALL=C ps -p "$spid" -o lstart= | sed 's/^ *//')
+  mkdir -p "$ST"
+  jq -cn --argjson p "$spid" --arg st "$sstart" --arg s "$sha" --arg j "$spid.67890" \
+    '{pid:$p, procStarted:$st, job:$j, sha:$s, card:"c-pa", issue:7, by:"loop", stage:"tests", closing:false,
+      started:"2027-01-01T00:00:00Z", since:"2027-01-01T00:00:00Z",
+      actions:true, actionsRun:4243, actionsSlug:"o/r", actionsBranch:"conveyor/push-test",
+      actionsRemote:"https://github.com/o/r.git"}' > "$ST/pushing"
+  out=$(loop push-stop --why "origin changed" 2>&1) || fail "push-stop failed after origin changed/insteadOf: $out"
+  ! pa_branch_exists || fail "push-stop left conveyor/push-test in original repo after origin changed/insteadOf"
+}
+
+# Bugs caught (E4): push-stop arriving after GitHub accepts conveyor/push-test but before git push returns leaves the branch published.
+t_pushactionsstopduringpush() {
+  pa_setup 2
+  local sha orig=$SA_ORIG real_git ready=$T/$CASE/push.ready bpid out
+  real_git=$(pa_real_git) || return 1
+  mkfifo "$ready"
+  sha=$(pa_land_test 'sp.test.sh')
+  # stub: pause git push right after updating the bare repo until push-stop terminates it
+  pushact_git_stub 'https://github.com/o/r.git' "$orig" \
+    "if [[ \" \$* \" == *\" push \"* ]] && [[ \" \$* \" == *\"conveyor/push-test\"* ]] && [[ \" \$* \" != *\" --delete \"* ]]; then
+       \"$real_git\" push -q --no-verify --force \"$orig\" \"$sha:refs/heads/conveyor/push-test\" || exit 1
+       printf 'ready\\n' > '$ready'
+       cat < '$ready' >/dev/null
+       exit 0
+     fi"
+  (pa_push 'c-pa' 7 "$sha" 'CONVEYOR_ACTIONS_POLL_SEC=0' >/dev/null 2>&1) & bpid=$!
+  read -r _ < "$ready" || fail "git push stub never reached the barrier"
+  pa_branch_exists || fail "setup did not publish conveyor/push-test before push-stop"
+  out=$(loop push-stop --why "stopped mid push" 2>&1) || fail "push-stop failed during push: $out"
+  wait "$bpid" 2>/dev/null || :
+  rm -f "$ready"
+  ! pa_branch_exists || fail "push-stop left conveyor/push-test published when stopping mid-push"
+}
+
+# Bugs caught (E11): pushtests() called without push() (as idleone() and relbranch() do) published conveyor/push-test
+# with no $PUSHING stop record; pa_push_patch() silently returned 0 when $PUSHING was absent.
+t_pushactionsidle() {
+  pa_setup 2
+  local sha base ready=$T/$CASE/idle.ready bpid out
+  base=$(git -C "$R" rev-parse HEAD)
+  sha=$(pa_land_test 'idle.test.sh')
+  pa_on_dispatch 0 $'TESTRUN files=1\n== idle.test.sh\n-- ok idle.test.sh\n' success
+  # Missing $PUSHING must refuse pa_push_patch() instead of succeeding silently.
+  rm -f "$ST/pushing"
+  fx_in "pa_push_patch '.actions = true'"
+  [ "$RC" != 0 ] || fail "pa_push_patch succeeded without a matching \$PUSHING record"
+  # Unreadable/missing-procStarted record must be refused without overwriting.
+  printf '{"pid":99999,"job":"99999.1"}\n' > "$ST/pushing"
+  fx_in "printf 'https://github.com/o/r.git' > '$T/$CASE/rm'; CONVEYOR_PUSH_JOB=\"\$BASHPID.9\" pa_ensure_pushing 1 o/r conveyor/push-test '$T/$CASE/rm'"
+  [ "$RC" != 0 ] && [ "$(jq -r .pid "$ST/pushing")" = 99999 ] || fail "pa_ensure_pushing overwrote record missing procStarted"
+  rm -f "$ST/pushing"
+  # Normal pushtests() call outside push() creates $PUSHING while running and removes it when done.
+  fx_in "PUSHTESTED='$ST/prtested' CONVEYOR_ACTIONS_POLL_SEC=0 pushtests c-pa 7 '$sha' '$base'"
+  [ "$RC" = 0 ] || fail "idle-style pushtests failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  [ ! -e "$ST/pushing" ] || fail "idle-style pushtests left \$PUSHING behind after completion"
+  # Stale $PUSHING with the same PID as the idle worker (PID reuse) must not be reused: pa_push_patch refuses it,
+  # and pushtests() replaces it with the live worker's procStarted and job so push-stop succeeds.
+  mkfifo "$ready"
+  cat >> "$STUB/sa/on_dispatch" <<EOF
+printf 'ready\n' > '$ready'
+cat < '$ready' >/dev/null
+EOF
+  (fx_in "jq -cn --argjson p \"\$BASHPID\" --arg j \"\$BASHPID.1\" --arg s '$sha' '{pid:\$p, procStarted:\"Mon Jan  1 00:00:00 1999\", job:\$j, sha:\$s, card:\"old\", issue:1, by:\"loop\", stage:\"tests\", closing:false}' > '$ST/pushing'; CONVEYOR_PUSH_JOB=\"\$BASHPID.1\" pa_push_patch '.actions = true' && exit 99; PUSHTESTED='$ST/prtested2' CONVEYOR_ACTIONS_POLL_SEC=0 pushtests c-pa 7 '$sha' '$base'" >/dev/null 2>&1) & bpid=$!
+  read -r _ < "$ready" || fail "on_dispatch never reached barrier"
+  jq -e '(.pid | type == "number") and (.procStarted | length > 0) and (.procStarted != "Mon Jan  1 00:00:00 1999") and (.job | test("^[1-9][0-9]*\\.[0-9]+$")) and (.job != ((.pid | tostring) + ".1")) and .actionsBranch == "conveyor/push-test" and (.actionsRemote | length > 0)' "$ST/pushing" >/dev/null \
+    || fail "idle-style pushtests reused stale same-PID record or wrote invalid stop record: $(cat "$ST/pushing" 2>/dev/null)"
+  out=$(loop push-stop --why "stopped idle actions" 2>&1) || fail "push-stop failed on idle-style Actions run: $out"
+  wait "$bpid" 2>/dev/null || :
+  rm -f "$ready"
+  ! pa_branch_exists || fail "push-stop left conveyor/push-test behind for idle-style Actions run"
+}
+
+# Bugs caught (E12): pa_git() dropped remote.<remote>.proxy for fetch, push and push --delete because it used a bare stand-in URL.
+t_pushactionsproxy() {
+  pa_setup 2
+  local real_git py out
+  real_git=$(pa_real_git) || return 1; py=$(command -v python3)
+  out=$("$py" - "$real_git" "$SRC/lib/push.sh" "$SRC/lib/pushactions.sh" <<'PY'
+import http.server, subprocess, sys, tempfile, threading
+real_git, push_lib, pa_lib = sys.argv[1], sys.argv[2], sys.argv[3]
+seen = []
+class Proxy(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        seen.append(("GET", self.path))
+        self.send_response(200); self.end_headers()
+    def do_POST(self):
+        seen.append(("POST", self.path))
+        self.send_response(200); self.end_headers()
+    def log_message(self, *a): pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), Proxy)
+port = srv.server_address[1]
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+try:
+    with tempfile.TemporaryDirectory() as td:
+        subprocess.run([real_git, "init", "-q", td], check=True)
+        subprocess.run([real_git, "-C", td, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-qm", "init"], check=True)
+        subprocess.run([real_git, "-C", td, "config", "remote.origin.proxy", f"http://127.0.0.1:{port}"], check=True)
+        for op in ("fetch -q @PA_PLACE@ HEAD", "push --no-verify --force @PA_PLACE@ HEAD:refs/heads/conveyor/push-test", "push --no-verify --delete @PA_PLACE@ conveyor/push-test"):
+            seen.clear()
+            cmd = (
+                f'REMOTE=origin; PUSH_ACTIONS_BRANCH=conveyor/push-test; '
+                f'pushenv() {{ local -n _e=$1; _e=(); }}; '
+                f'eval "$(sed -n "/^remotecfg()/,/^}}/p" "{push_lib}")"; '
+                f'eval "$(sed -n "/^pa_target_env()/,/^}}/p" "{pa_lib}")"; '
+                f'eval "$(sed -n "/^pa_git()/,/^}}/p" "{pa_lib}")"; '
+                f'GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 '
+                f'pa_git "{td}" "http://127.0.0.1:1/o/r.git" "" {op}'
+            )
+            subprocess.run(["bash", "-c", cmd], capture_output=True, text=True)
+            assert any("/o/r.git" in p for _, p in seen), (op, seen)
+    print("OK")
+finally:
+    srv.shutdown()
+PY
+) || fail "remote.origin.proxy check failed: $out"
+  [ "$out" = OK ] || fail "unexpected proxy check output: $out"
 }

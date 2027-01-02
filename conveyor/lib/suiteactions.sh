@@ -45,14 +45,14 @@ sa_strip_nl() {
 }
 
 sa_workflow_show() {
-  local ws='' tf='' tt='' out
+  local ws='' tf='' tfc='' tt='' out
   [ -r "$SA_TEMPLATE" ] || { echo "conveyor: suite-machine workflow: template $SA_TEMPLATE cannot be read" >&2; return 1; }
   # The pack's own testTimeout, never this run's TEST_TIMEOUT: the file must read the same in each run (sa_check()).
-  packget worktree.setup ws test.full tf tunables.testTimeout tt \
-    || { echo "conveyor: suite-machine workflow: the pack's worktree.setup, test.full or tunables.testTimeout cannot be read" >&2; return 1; }
+  packget worktree.setup ws test.full tf test.fileCommand tfc tunables.testTimeout tt \
+    || { echo "conveyor: suite-machine workflow: the pack's worktree.setup, test.full, test.fileCommand or tunables.testTimeout cannot be read" >&2; return 1; }
   [ -n "$tf" ] || { echo "conveyor: suite-machine workflow: the pack's test.full is not set" >&2; return 1; }
-  out=$(jq -Rrs --arg s "$ws" --arg t "$tf" --arg m "$(((tt + 59) / 60))" \
-    'split("__WORKTREE_SETUP__") | join($s | tojson) | split("__TEST_FULL__") | join($t | tojson) | split("__TIMEOUT_MINUTES__") | join($m) | sub("\n$"; "")' \
+  out=$(jq -Rrs --arg s "$ws" --arg t "$tf" --arg f "$tfc" --arg m "$(((tt + 59) / 60))" \
+    'split("__WORKTREE_SETUP__") | join($s | tojson) | split("__TEST_FULL__") | join($t | tojson) | split("__TEST_FILE__") | join($f | tojson) | split("__TIMEOUT_MINUTES__") | join($m) | sub("\n$"; "")' \
     "$SA_TEMPLATE") || { echo "conveyor: suite-machine workflow: template rendering failed" >&2; return 1; }
   printf '%s\n' "$out"
 }
@@ -841,9 +841,11 @@ sa_tests() { # <worktree> <field> [alone]
     && n=$(jq -r 'length' <<<"$lists_json") && [[ $n =~ ^[1-9][0-9]*$ ]] \
     || { printf 'conveyor: could not split test files across GitHub Actions machines\n' > "$wt.test"; rm -rf "$wt.shards"; return 1; }
 
+  local file_mode=false
+  [ "${CONVEYOR_SUITE_FILE_MODE:-}" != 1 ] || file_mode=true
   run_id="rel-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
-  disp_payload=$(jq -cn --arg ref "$base" --arg id "$run_id" --arg sha "$sha" --arg mode "$mode" --arg at "$at_once" --arg lists "$lists_json" \
-    '{ref: $ref, inputs: {run_id: $id, commit: $sha, mode: $mode, at_once: $at, lists: $lists, probe: false}}') || return 1
+  disp_payload=$(jq -cn --arg ref "$base" --arg id "$run_id" --arg sha "$sha" --arg mode "$mode" --arg at "$at_once" --arg lists "$lists_json" --argjson fm "$file_mode" \
+    '{ref: $ref, inputs: ({run_id: $id, commit: $sha, mode: $mode, at_once: $at, lists: $lists, probe: false} + (if $fm then {file_mode: true} else {} end))}') || return 1
   disp_out=$(printf '%s' "$disp_payload" | gh_write api "repos/$slug/actions/workflows/$SA_WF_FILE/dispatches" -X POST --input - 2>&1) \
     || { printf 'conveyor: could not start suite on GitHub Actions: %s\n' "$(sa_err_line "$disp_out")" > "$wt.test"; rm -rf "$wt.shards"; return 1; }
 

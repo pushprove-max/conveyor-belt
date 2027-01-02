@@ -663,6 +663,74 @@ test('v2 Setup: the Release suite machine check starts only on the step that sho
   assert.deepEqual(seen, seen.map(([s], i) => [s, i === 0 ? 1 : 0]), 'one suite-machine-check, the Rules panel\'s own as the tab shows');
 });
 
+// Bug (F2): opening Rules with devbox for releases and GitHub Actions for pushes never sent an Actions readiness
+// check, because a single LAST slot kept only the devbox result and every refresh repeated the devbox branch.
+test('v2 Rules: devbox release suite with Actions push tests runs both readiness checks without repeating', async () => {
+  const seen = [];
+  const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
+  d.panels.rules.data.control.suiteMachine = { kind: 'devbox' };
+  d.panels.rules.data.control.pushTestsOn = 'actions';
+  const w = rulesPage();
+  w.fetch = (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : null;
+    if (body?.action === 'suite-machine-check') {
+      seen.push(body.args || []);
+      const isAct = (body.args || []).includes('--actions');
+      const rec = isAct
+        ? { kind: 'actions', needs: [{ need: 'Actions enabled', ok: true, detail: 'on' }, { need: 'GitHub login', ok: true, detail: 'ok' }], workflow: { state: 'on_default' }, probe: { state: 'passed' } }
+        : { kind: 'devbox', needs: [{ need: 'Namespace login', ok: true, detail: 'ok' }], slots: 4 };
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(rec)) });
+    }
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('{}') });
+  };
+  deliver(w, d);
+  for (let i = 0; i < 6; i += 1) await settle();
+  assert.deepEqual(seen, [['--no-create'], ['--no-create', '--actions']], 'runs devbox check then Actions check once each');
+  // A subsequent refresh must keep both cached results and send neither check again.
+  const d2 = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
+  d2.panels.rules.data.control.suiteMachine = { kind: 'devbox' };
+  d2.panels.rules.data.control.pushTestsOn = 'actions';
+  d2.panels.rules.data.readAt = new Date(w.clock + 1000).toISOString();
+  next(w, d2);
+  for (let i = 0; i < 6; i += 1) await settle();
+  assert.deepEqual(seen, [['--no-create'], ['--no-create', '--actions']], 'refresh keeps both cached checks without re-checking');
+});
+
+// Bug (E5): returning to an earlier machine limit restored a stale passing Actions readiness check from LASTS without re-checking.
+test('v2 Rules: returning to an earlier machine limit re-checks Actions readiness instead of restoring stale Ready', async () => {
+  const seen = [];
+  let actOk = true;
+  const snapFor = (machines) => {
+    const d = snap({ at: '2026-11-01T00:00:00Z', rules: ['build'] });
+    d.panels.rules.data.control.suiteMachine = { kind: 'actions', machines };
+    d.panels.rules.data.control.pushTestsOn = 'actions';
+    return d;
+  };
+  const w = rulesPage();
+  w.fetch = (url, init) => {
+    const body = init?.body ? JSON.parse(init.body) : null;
+    if (body?.action === 'suite-machine-check') {
+      seen.push(actOk);
+      const rec = { kind: 'actions', needs: [{ need: 'Actions enabled', ok: actOk, detail: actOk ? 'on' : 'off' }, { need: 'GitHub login', ok: true, detail: 'ok' }], workflow: { state: 'on_default' }, probe: { state: 'passed' } };
+      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(rec)) });
+    }
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('{}') });
+  };
+  deliver(w, snapFor(4));
+  for (let i = 0; i < 6; i += 1) await settle();
+  assert.deepEqual(seen, [true]);
+  assert.match(w.document.querySelector('[data-rule="suite-connection"]')?.textContent || '', /Actions on/);
+  actOk = false;
+  next(w, snapFor(5));
+  for (let i = 0; i < 6; i += 1) await settle();
+  assert.deepEqual(seen, [true, false]);
+  assert.match(w.document.querySelector('[data-rule="suite-connection"]')?.textContent || '', /Actions off/);
+  next(w, snapFor(4));
+  for (let i = 0; i < 6; i += 1) await settle();
+  assert.deepEqual(seen, [true, false, false], 'returning to 4 machines must run a fresh Actions readiness check');
+  assert.match(w.document.querySelector('[data-rule="suite-connection"]')?.textContent || '', /Actions off/);
+});
+
 // Bug it catches: with the setup open, each Rules part that changed only its readAt (every refresh of an idle Board)
 // rebuilt the setup's rows (onbDraw), so the control in focus was replaced on each poll.
 test('v2 Setup: a Rules part that changes only its readAt keeps the open setup\'s rows in place', () => {
