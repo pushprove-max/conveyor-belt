@@ -770,6 +770,9 @@ test('SSOT Drift shows older P1 first across initial, refreshed, filtered and >5
   assert.deepEqual(new Set([...p1Ids, ...p2Ids]), new Set(ordered.map(r => r.pairId)));
 
   // Historical tabs keep chronological order returned by the server.
+  pane('.vfy-tabs button:nth-child(2)').click();
+  await settle();
+  assert.deepEqual(ids(), ['duplicate-helper:0000000000000200', 'diverged-contract:0000000000000201']);
   pane('.vfy-tabs button:nth-child(3)').click();
   await settle();
   assert.deepEqual(ids(), ['duplicate-helper:0000000000000300', 'diverged-contract:0000000000000301']);
