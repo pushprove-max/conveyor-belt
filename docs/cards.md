@@ -1618,7 +1618,10 @@ can take time without reporting more reviewed pairs. Commit Patterns counts evid
 asks for fresh data without starting another audit. After you confirm **Stop**, the button stays
 **Stopping…** until the build machine confirms the run ended or reports a failure. When a run ends, the
 elapsed time stops at the recorded end, the **LIVE** badge clears, stale active updates are ignored, and
-the Board refreshes the results once. Earlier findings stay below the progress report.
+the Board refreshes the results once. If the summary lags behind the finished run (including after a reload),
+the Board reads the matching scoped results and keeps the pill and counts in step without showing old rows as
+current (**…** appears on the pill while matching counts load). A new start resets elapsed time and progress age.
+Earlier findings stay below the progress report.
 
 **Coverage incomplete** shows how much work remains and why the review ended. Verified findings from
 this run count separately from all stored open findings. If **Continue** appears, confirm it to review

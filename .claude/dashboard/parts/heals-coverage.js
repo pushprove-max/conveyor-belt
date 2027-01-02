@@ -677,7 +677,11 @@ window.DASH_APP.part('heals-coverage', () => {
         if (model.meta.length) meta.append(h('span', 'audit-coverage-sep', '·'));
         meta.append(...modelCostEls(S.ctx, r, repo));
       }
-      if (active(r)) meta.append(h('span', 'audit-age'));
+      if (active(r)) {
+        const age = h('span', 'audit-age');
+        if (r.id) age.dataset.runId = r.id;
+        meta.append(age);
+      }
       box.append(meta);
     }
     model.causes.forEach((msg) => box.append(text.fill(h('p', 'audit-coverage-cause'), msg, repo, new Set(), 'notes')));
@@ -726,6 +730,7 @@ window.DASH_APP.part('heals-coverage', () => {
       const endMs = t1 !== null && t1 >= t0 ? t1 : null;
       const dur = h('span', 'audit-duration', S.ctx.text.clockTook(Math.max(0, (endMs ?? now) - t0) / 1000));
       dur.dataset.start = t0;
+      if (run.id) dur.dataset.runId = run.id;
       if (endMs !== null) dur.dataset.end = endMs;
       head.append(dur);
     }

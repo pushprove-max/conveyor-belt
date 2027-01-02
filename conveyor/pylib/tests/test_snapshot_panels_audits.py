@@ -114,6 +114,74 @@ class SnapshotPanelsAuditsTest(unittest.TestCase):
             self.assertFalse(unheld_groups["open"][0].get("needsRereview"))
             self.assertEqual(unheld_why, "")
 
+    # Bug it catches (#4975): auditpage.read omitted lastScanId on paginated list reads (so the Board could not
+    # confirm findings.json matched the finished run), and tabs.revisions omitted *.facts / *.usage from hs so
+    # the real panel=heals reader served cached heals data instead of updated coverage and usage.
+    def test_auditpage_reports_last_scan_id_and_heals_panel_tracks_facts_and_usage(self):
+        from unittest import mock
+
+        from pylib.snapshot import auditcost, auditpage, procs
+        from pylib.tests import asmfix
+        asmfix.putback(self)
+        with tempfile.TemporaryDirectory() as tmp:
+            st, args = asmfix.fixture(tmp)
+            acts = os.path.join(st, "testactions")
+            leaks_dir = os.path.join(acts, "leaks")
+            os.makedirs(leaks_dir, exist_ok=True)
+            scan_id = "e41533bb0fe9"
+            with open(os.path.join(tmp, "host.json"), "w", encoding="utf-8") as fh:
+                fh.write("{}")
+            with open(os.path.join(leaks_dir, "findings.json"), "w", encoding="utf-8") as fh:
+                json.dump({"lastScanId": scan_id, "findings": []}, fh)
+            with mock.patch.object(auditpage.local_checkout, "state_dir_for_main", return_value=st):
+                page = auditpage.read("/tmp/main", {"audit": "leak", "status": "open", "repo": "app", "page": "1"})
+            self.assertEqual(page["lastScanId"], scan_id)
+
+            with open(os.path.join(acts, f"{scan_id}.json"), "w", encoding="utf-8") as fh:
+                json.dump({"id": scan_id, "action": "leak-audit", "state": "running", "start": AT,
+                           "asked": 1796817600000000, "pid": os.getpid(), "model": "claude-sonnet-4-6"}, fh)
+            facts_path = os.path.join(leaks_dir, f"{scan_id}.facts")
+            with open(facts_path, "w", encoding="utf-8") as fh:
+                fh.write('{"scannedFiles": 10}')
+
+            def read_heals():
+                with mock.patch.object(procs, "kill0", return_value=True):
+                    rc, out, err = asmfix.run_in(st, [*args, "panel=live"])
+                    self.assertEqual(rc, 0, err[-2000:])
+                    live_doc = json.loads(out)
+                    with open(os.path.join(st, "snapshot.live.json"), "w", encoding="utf-8") as fh:
+                        json.dump(live_doc, fh)
+                    rc, out, err = asmfix.run_in(st, [*args, "panel=heals"])
+                    self.assertEqual(rc, 0, err[-2000:])
+                    return live_doc["partRevs"]["heals"], json.loads(out)["selfheals"]["leaks"]
+
+            rev1, leaks1 = read_heals()
+            self.assertEqual(leaks1["coverage"]["scannedFiles"], 10)
+            self.assertEqual(leaks1["run"]["cost"]["freshness"], "waiting")
+            self.assertEqual(leaks1["run"]["cost"]["attempts"], 0)
+
+            with open(facts_path, "w", encoding="utf-8") as fh:
+                fh.write('{"scannedFiles": 120}')
+            rev2, leaks2 = read_heals()
+            self.assertNotEqual(rev1, rev2, "coverage .facts change must bump heals revision")
+            self.assertEqual(leaks2["coverage"]["scannedFiles"], 120, "panel=heals must publish updated .facts")
+
+            auditcost.update_usage(acts, scan_id, {
+                "attemptId": "w1.m0.t1",
+                "state": "inflight",
+                "cli": "claude",
+                "model": "claude-sonnet-4-6",
+                "effort": "medium",
+                "of": "leak-audit",
+                "time": AT,
+                "usage": {"input": 1000, "write": 0, "write1h": 0, "read": 0, "output": 100},
+            })
+            rev3, leaks3 = read_heals()
+            self.assertNotEqual(rev2, rev3, "live .usage change must bump heals revision")
+            self.assertIsNotNone(leaks3["run"].get("cost"), "panel=heals must publish updated .usage cost")
+            self.assertEqual(leaks3["run"]["cost"]["freshness"], "live")
+            self.assertEqual(leaks3["run"]["cost"]["attempts"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

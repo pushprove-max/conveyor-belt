@@ -125,7 +125,8 @@ def revisions(f, k, c, common):
                 (c or {}).get("heals"), ((c or {}).get("rules") or {}).get("healsdays"),
                 (c or {}).get("audits"), (c or {}).get("tests"),
                 stats([*files(f.st, "heals*json*"), *files(f.st, "selfheals.jsonl"),
-                       *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json"), *live_logs]))
+                       *files(f.st, "docsdrift.jsonl"), *files(acts, "*/*.json"),
+                       *files(acts, "*/*.facts"), *files(acts, "*.usage"), *live_logs]))
     return records, hs, running
 
 

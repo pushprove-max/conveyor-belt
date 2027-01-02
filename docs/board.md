@@ -7069,7 +7069,10 @@ When no open findings remain but filed findings exist, the empty state links to 
 Click **Stop audit** twice to stop. The button stays **Stopping…** until the build machine confirms the run
 ended or reports a failure. Elapsed time stops at the recorded end, and the Board keeps checking active runs
 while the audit tab is visible (including **Commit Patterns**). It pauses checks while the tab is hidden,
-backs off on read errors, refreshes when you return, and refreshes results once when the run ends. When a status
+backs off on read errors, refreshes when you return, and refreshes results once when the run ends. The hub pill,
+subribbon badge, timer, and counts follow the same run: a new start resets elapsed time and progress age, and
+when the summary lags behind a finished run, the Board reads the matching scoped results instead of showing old
+rows (showing **…** on the pill until those counts arrive, or **Loading findings…** until the saved results match). When a status
 read fails, the coverage heading says **Status unavailable**. A pending Stop toast shows **Status unavailable** and
 the error reason. **Audit progress** shows the run's cost in USD next to the active model (including fallback and
 Skeptic calls), updated on the normal progress read without resetting review progress age or focus. It shows `est.`

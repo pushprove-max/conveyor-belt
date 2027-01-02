@@ -152,6 +152,7 @@ def read(main, query):
     counts = (heals._audit_perf_counts(opened) if folder == "perf" else
               {"signalCounts": {"disputed": sum(x.get("corroboration", {}).get("verdict") == "disputed" for x in opened)}})
     return {"rows": previews, "total": len(rows), "page": page, "revision": revision,
+            "lastScanId": store.get("lastScanId"),
             "totals": {k: len(v) for k, v in groups.items()},
             "filedCounts": heals._audit_filed_counts(groups["filed"]),
             "conditions": Counter(x["condition"] for x in opened if isinstance(x.get("condition"), str)),

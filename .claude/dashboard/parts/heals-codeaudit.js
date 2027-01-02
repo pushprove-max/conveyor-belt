@@ -59,6 +59,10 @@
       ? data.decidedPairs + cov.remainingPairs : null;
     if (typeof raw.repoVisibility === 'string') data.repoVisibility = raw.repoVisibility;
     if (typeof raw.findingsRev === 'string' && raw.findingsRev) data.findingsRev = raw.findingsRev;
+    if (typeof raw.laggingRunId === 'string' && raw.laggingRunId) {
+      data.laggingRunId = raw.laggingRunId;
+      data.laggingRequiresScanId = raw.laggingRequiresScanId !== false;
+    }
     data.listed = data.open;
     data.counts = { ...raw.resourceCounts, ...raw.signalCounts };
     if (isObj(raw.filedCounts)) data.filedCounts = raw.filedCounts;
@@ -790,13 +794,11 @@
     const { h, patch } = inst.deps;
     const acts = actionsOf(inst);
     const raw = x[inst.cfg.key];
-    const hadPending = inst.ui.started.has(x.repo);
-    const run = inst.progress.observe(x.repo, inst.ui.started.get(x.repo), raw?.run);
+    const run = inst.progress.observe(x.repo, inst.ui.started.get(x.repo), raw?.run, inst.deps.S.ctx.now());
     const curRun = inst.ui.cur?.repo === x.repo ? inst.ui.cur.data.run : null;
     const switchingActive = Boolean(run && curRun && run.id !== curRun.id &&
       coverage().active(run) && !coverage().active(curRun));
-    if (curRun && !switchingActive && (coverage().stale(curRun, run) ||
-      (!hadPending && !inst.ui.cur?.pending && !coverage().active(curRun) && coverage().stale(curRun, raw?.run)))) return;
+    if (curRun && !switchingActive && coverage().stale(curRun, run)) return;
     const source = window.DASH_APP.auditStart?.resolveSource?.(x.repo, inst.cfg.key, raw, run) || raw;
     const data = applyLocal(normalizeSsot(source), localFor(inst, x.repo));
 
@@ -875,7 +877,7 @@
     const key = inst.ui.tab;
     const receipt = acts.batchReceiptEl?.(x);
     if (receipt) out.push(receipt);
-    if (key === 'open' && !view.pending && !x[inst.cfg.key]?.findingsRev) out.push(...inst.nav.missingPrios([data]));
+    if (key === 'open' && !view.pending && !data.findingsRev) out.push(...inst.nav.missingPrios([data]));
     if (inst.ui.selectionNote) out.push(inst.deps.said(h('p', 'sh-hint'), inst.ui.selectionNote, x));
     const { shown, more } = view;
     if (view.pending && key !== 'open') {
@@ -897,6 +899,7 @@
     const activeRunBtn = document.activeElement?.closest?.('.sh-ssot-run-btn');
     const hadRunFocus = Boolean(activeRunBtn && sec.contains(activeRunBtn));
     patch(sec, out);
+    inst.progress?.paint?.(inst.deps.S.ctx, inst.deps.S.parts?.panes?.[inst.cfg.key]);
     window.ACT_FEEDBACK?.sync?.(sec);
     if (hadRunFocus) {
       const nextRunBtn = sec.querySelector('.sh-ssot-run-btn');

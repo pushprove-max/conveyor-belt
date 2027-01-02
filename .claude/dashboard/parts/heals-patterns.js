@@ -238,7 +238,7 @@
       if (!el || !localS.d) return;
       const repo = localS.d.repo;
       const saved = published.running || published.status || published.latest;
-      const run = watch.observe(repo, localS.psSent.get(repo), saved);
+      const run = watch.observe(repo, localS.psSent.get(repo), saved, localS.ctx.now());
       if (run) {
         if (live(run) && watch.isStopping(repo, run.id)) localS.stopping.add(run.id);
         else localS.stopping.delete(run.id);

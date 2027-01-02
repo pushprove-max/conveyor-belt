@@ -179,14 +179,14 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const ctrl = startFb(fbOpts);
     if (window.ACT_FEEDBACK && !ctrl) return;
     const start = window.DASH_APP.auditStart;
-    const pending = stop ? null : start.begin(inst.ui.started, repo, prevId);
+    const pending = stop ? null : start.begin(inst.ui.started, repo, prevId, S.ctx.now());
     inst.ui.busy = stop;
     redrawNow(inst);
     postControl(stop ? `${pfx()}-audit-stop` : `${pfx()}-audit`, args, repo).then((res) => {
       if (stop) inst.ui.busy = false;
       if (res.ok) {
         const msg = formatRunNote(inst, res.raw, stop);
-        if (pending) start.answer(pending, res.raw, false);
+        if (pending) start.answer(pending, res.raw, false, S.ctx.now());
         if (stop) {
           inst.progress?.stopRequested?.(repo, runId, ctrl, msg);
           redrawNow(inst);
@@ -196,7 +196,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       } else if (start.isLostReply(res) && (pending || stop)) {
         if (pending) {
           const reason = res.localError || (res.status ? res.text : 'The Board received no reply. Check status before starting again.');
-          start.answer(pending, reason, true);
+          start.answer(pending, reason, true, S.ctx.now());
           ctrl?.lost({ msg: reason });
         } else {
           const detail = (res.localError || (res.status ? res.text : 'No answer came back')).replace(/[.!?]+$/, '');
