@@ -499,8 +499,7 @@ def _term_host_state(target, host, active_sock, deadline, observations, *,
     return _term_host_stamp_waits(target, sessions)
 
 
-def term_host_list_sessions(target, host, remote_sock=None, *, require_service=False, deadline=None, observations=None,
-                            batch=False):
+def term_host_list_sessions(target, host, remote_sock=None, *, require_service=False, deadline=None, observations=None):
     """List active tmux sessions on the remote conveyor-term socket, prefixing exposed ids with host-.
     Reuses _TERM_HOST_SOCK_CACHE (single combined probe+list when cold) and updates/honors
     _TERM_HOST_PROBE_BACKOFF on failures when polling (remote_sock is None and not require_service)."""
@@ -508,7 +507,7 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     if skip:
         return []
     cold = active_sock is None
-    if deadline is not None or (batch and not require_service):
+    if deadline is not None or not require_service:
         return _term_host_state(
             target, host, active_sock,
             time.monotonic() + TERM_SSH_TIMEOUT if deadline is None else deadline,
@@ -519,14 +518,9 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     if run.returncode != 0:
         return _term_host_list_error(run, target, active_sock, require_service=require_service, from_cold=cold)
     panes = {}
-    background = None if require_service else {}
-    sessions, _ = _term_host_rows(run.stdout, target, host, active_sock, panes, background)
+    sessions, _ = _term_host_rows(run.stdout, target, host, active_sock, panes, None)
     _state.term_reuse_panes(panes)
     result = _term._term_reconcile_sessions(sessions, run.stdout, id_prefix=TERM_HOST_SESSION_PREFIX)
-    if not require_service:
-        import dashboard_server_term_chat_tasks as _term_chat_tasks
-        _term_chat_tasks.prune_child_done(row['id'] for row in result)
-        _state.update_background(result, background, target)
     with _TERM_HOST_PROBE_LOCK:
         _TERM_HOST_PROBE_BACKOFF.pop(target, None)
     return _term_host_stamp_waits(target, result)
@@ -541,8 +535,7 @@ def term_host_status_sessions(*, deadline=None, observations=None):
     if not target:
         return [], None
     try:
-        return term_host_list_sessions(target=target, host=host, deadline=deadline, observations=observations,
-                                       batch=True), None
+        return term_host_list_sessions(target=target, host=host, deadline=deadline, observations=observations), None
     except _auth.Refused as e:
         print(f'dashboard: term_host_status_sessions failed: {e}', file=sys.stderr, flush=True)
         return [], str(e)

@@ -553,11 +553,11 @@ class TerminalState(unittest.TestCase):
                                               capture_output=True, text=True, check=True)
                 self.assertEqual(json.loads(res_cx_moved.stdout), {'host-cx': 0})
 
-                # Bug (#4980 E2): GET /api/terms batch path (deadline=None, batch=True) uses 1 SSH call.
+                # Bug (#4980 E2): GET /api/terms batch path (deadline=None) uses 1 SSH call.
                 cl_path.unlink()
                 cl_path.write_text(init_line, encoding='utf-8')
                 ssh_log.write_text('', encoding='utf-8')
-                rows_no_dl = term_host.term_host_list_sessions('ops@box.example.com', 'box', sock, batch=True)
+                rows_no_dl = term_host.term_host_list_sessions('ops@box.example.com', 'box', sock)
                 calls_no_dl = [line for line in ssh_log.read_text(encoding='utf-8').splitlines() if line]
                 self.assertEqual(len(calls_no_dl), 1, calls_no_dl)
                 self.assertNotIn('agentBackground', rows_no_dl[0])
@@ -568,7 +568,7 @@ class TerminalState(unittest.TestCase):
                                'agentUpdatedAt': ds.stamp(100)}
                 with mock.patch.object(ds._term_state, '_term_previous_panes',
                                        side_effect=lambda panes: {k: waiting_obs for k in panes}):
-                    rows_wait = term_host.term_host_list_sessions('ops@box.example.com', 'box', sock, batch=True)
+                    rows_wait = term_host.term_host_list_sessions('ops@box.example.com', 'box', sock)
                 self.assertEqual((rows_wait[0].get('agentState'), rows_wait[0].get('agentDetail'),
                                   rows_wait[0].get('waitingSince')),
                                  ('waiting', 'permission', ds.stamp(100)))
@@ -582,7 +582,7 @@ class TerminalState(unittest.TestCase):
                     if found:
                         (no_py_dir / tool).symlink_to(found)
                 with mock.patch.object(term_browser, '_PYTHON_CANDIDATES', ('python3', 'python', sys.executable)):
-                    rows_ext_py = term_host.term_host_list_sessions('ops@box.example.com', 'box', sock, batch=True)
+                    rows_ext_py = term_host.term_host_list_sessions('ops@box.example.com', 'box', sock)
                 self.assertEqual(rows_ext_py[0]['id'], 'host-ct-4980')
                 self.assertNotIn('agentBackgroundError', rows_ext_py[0])
                 with mock.patch.object(term_browser, '_PYTHON_CANDIDATES', ('missing-py-4980',)), \
