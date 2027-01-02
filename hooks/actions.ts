@@ -15,13 +15,45 @@ import '../.claude/dashboard/parts/release-skip.js'
 import '../.claude/dashboard/parts/app-sentence.js'
 // The shared remote check warning and link rules (ciWarning(), ciWarningText()): it sets DASH_REMOTE_CI.
 import '../.claude/dashboard/parts/remote-ci.js'
+// The shared GitHub Actions view model (pushInline(), collect(), bandItems(), expiresAtMs()): it sets DASH_GITHUB_RUNS.
+import '../.claude/dashboard/parts/github-runs.js'
 const { skipOf, notAbove, VERSION } = (globalThis as unknown as { DASH_RELEASE_SKIP: {
   skipOf: (run: Suite | null, typed: string, tag: string) => { version: string; why: string } | null
   notAbove: (version: string, tag: string) => boolean; VERSION: RegExp } }).DASH_RELEASE_SKIP
 const { firstSentence } = (globalThis as unknown as { DASH_SENTENCE: { firstSentence: (s: string) => string } }).DASH_SENTENCE
-const { ciWarning, ciWarningText } = (globalThis as unknown as { DASH_REMOTE_CI: {
-  ciWarning: (ci: Loop['remoteCi'], repoUrl?: string) => { chip: string; text: string; note: string; linkLabel: string; url: string } | null
-  ciWarningText: (w: { chip: string; text: string; note: string; linkLabel: string; url: string } | null) => string } }).DASH_REMOTE_CI
+type GithubRunItem = { kind: string; repo: string; runId: string; state: string; workflow?: string | null; label?: string; sha?: string; url?: string; inline?: { warningText?: string } }
+const { pushInline, collect: collectGithubRuns, bandItems: githubBandItems, expiresAtMs: githubExpiresAtMs } = (globalThis as unknown as { DASH_GITHUB_RUNS: {
+  pushInline: (ci: Loop['remoteCi'], cardOf?: unknown, repoUrl?: string) => { state: string; inBand: boolean; warningText: string } | null
+  collect: (input: unknown, nowMs?: number) => GithubRunItem[]
+  bandItems: (items: GithubRunItem[], nowMs?: number) => GithubRunItem[]
+  expiresAtMs: (item: GithubRunItem) => number | null } }).DASH_GITHUB_RUNS
+
+// Normalized GitHub Actions items currently visible in Terminal Pulse for snap at now.
+export const githubRunsOf = (snap: Snap, now: number): GithubRunItem[] => {
+  const own = snap.own ?? ''
+  const recOf = (repo: string) => repo || own
+  const ghProjects = snap.loops.map(l => {
+    const repo = recOf(l.repo)
+    const raw = (snap.githubRuns ?? []).find(r => recOf(r.repo) === repo)
+    return {
+      repo,
+      repoUrl: l.repoUrl,
+      cards: (snap.belt ?? []).filter(c => recOf(c.repo) === repo),
+      suites: raw ? raw.suites : (snap.suites ?? []).filter(s => recOf(s.repo) === repo),
+      fullTestRuns: raw?.fullTestRuns ?? [],
+      githubJobs: raw ? raw.githubJobs : [],
+      remoteCi: l.remoteCi,
+    }
+  })
+  return githubBandItems(collectGithubRuns({ projects: ghProjects }, now), now)
+}
+
+// Whether any GitHub Actions item shown at shownAt crosses its expiry window by nowMs.
+export const hasExpiredGithubRun = (snap: Snap, shownAt: number, nowMs: number): boolean =>
+  nowMs > shownAt && githubRunsOf(snap, shownAt).some(item => {
+    const exp = githubExpiresAtMs(item)
+    return typeof exp === 'number' && Number.isFinite(exp) && exp > shownAt && nowMs >= exp
+  })
 
 export type Def = { id: string; presses: 1 | 2; undo: string | null; key: string | null }
 // One button: its address (addr, unique in the tab), the action id and the arguments sent with it, the project it
@@ -197,7 +229,9 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
     const dr = (snap.drafts ?? []).find(x => recOf(x.repo) === repo)
     const notes = (dr?.versions ?? []).filter(v => VERSION.test(v) && !notAbove(v, dr?.tag ?? ''))
       .reduce((a, v) => (a && notAbove(v, `v${a}`) ? a : v), '')
-    if (!mine && !(unpushed > 0 || unknown || loop.landingPr || rel || notes)) return null
+    const ci = pushInline(loop.remoteCi, undefined, loop.repoUrl)
+    const directWarn = !loop.landingPr && ci?.inBand === true ? ci.warningText : ''
+    if (!mine && !(unpushed > 0 || unknown || loop.landingPr || directWarn || rel || notes)) return null
     // A row of another project whose value did not read has no button.
     const offer = (unread: boolean, acts: Act[]): Act[] => (!mine && unread ? [] : acts)
     const rows: Row[] = [
@@ -207,9 +241,10 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
         ...(push?.anyway ? [act(`push-anyway:${repo}:${push.anyway.at}`, 'push-anyway', repo, 'Push anyway', `${mine ? '' : `${repo}: `}${push.anyway.ask}`, 'Push anyway started.', [push.anyway.at])] : [])] : []) },
       { addr: rowAt('full-test'), lead: 'full test suite', tail: result, acts: offer(result.includes('not read'), full ? [act(`full-test:${repo}`, 'full-test', repo, 'Run full test suite', `run the full suite${of}`, 'The full test suite started.')] : []) },
       ...(loop.landingPr ? [{ addr: rowAt('merge'), lead: `pull request #${loop.landingPr} · ${loop.prWait ?? 0}`,
-        tail: ciWarningText(ciWarning(loop.remoteCi, loop.repoUrl)),
+        tail: ci?.warningText ?? '',
         // The button's address names the pull request, so a first press for one never arms Merge for the next.
         acts: [act(`merge-pr:${repo}:${loop.landingPr}`, 'merge-pr', repo, 'Merge the pull request', `merge pull request #${loop.landingPr}${of}`, `Merge sent for pull request #${loop.landingPr}.`, [String(loop.landingPr)])] }] : []),
+      ...(directWarn ? [{ addr: rowAt('remote-ci'), lead: 'remote checks', tail: directWarn, acts: [] }] : []),
       // Release without tests (rel, above). The version is checked again where the act runs (control_cli.py, the
       // server's control_ok), which refuses one it does not take.
       ...(rel ? [{ addr: rowAt('release'), lead: `release ${rel.version} · ${rel.state || 'state not read'}`, tail: '',
@@ -228,6 +263,18 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
   const ownLoop = snap.loops.find(l => l.repo === own)
   const blocks = [ownLoop ? pushBlock(ownLoop) : session ? unreadPush(session) : null, ...snap.loops.filter(l => l.repo !== session).map(pushBlock)]
   sections.push(...blocks.filter((b): b is Section => !!b))
+  const ghActive = githubRunsOf(snap, now)
+  if (ghActive.length) {
+    sections.push({
+      title: 'GITHUB ACTIONS',
+      rows: ghActive.map(x => ({
+        addr: `gh:${x.repo}:${x.runId}`,
+        lead: x.label || x.inline?.warningText || [x.workflow || x.kind, x.state, x.sha].filter(Boolean).join(' · '),
+        tail: x.url || '',
+        acts: [],
+      })),
+    })
+  }
   // A card's buttons; the Needs you tab draws them under its card (hooks/units-actions.tsx needsEl). A live feed's card
   // gives each its from.
   const card = (x: Need): Row => {

@@ -117,7 +117,7 @@ export type Track = { steps: Step[]; at: number | null; label: string; since: nu
 // that time the running session's route reports no usage until its step ends: "cost shown when the step ends".
 // tokens: the card's fresh tokens so far, both seats together (null when the snapshot does not give them).
 // live: the running step as it streams: what it is doing now, its turns so far and when it last printed.
-export type Live = { step: string; action: string; actionAt: number | null; turns: number | null; lastOutputAt: number | null }
+export type Live = { step: string; action: string; actionAt: number | null; turns: number | null; lastOutputAt: number | null; github?: Record<string, unknown> }
 const worker = (globalThis as unknown as { DASH_WORKER: {
   words(action: string): string
   description(card: Belt, live: Live | null): string
@@ -129,7 +129,7 @@ const worker = (globalThis as unknown as { DASH_WORKER: {
 // notPriced, how many are not (null and 0 from a snapshot that does not give them); estimate, true when a step is
 // priced as an estimate (its usage was read only in part, or not at all).
 export type Priced = { usd: number | null; usdKnown: number | null; notPriced: number; estimate: boolean }
-export type Belt = Card & Times & Priced & { step: string; review: number | null; of: number | null; stepAt: number | null; model: string | null; tokens: number | null; reading: boolean; atEnd: boolean; parent: number | null; umbrella: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; live: Live | null; waitsOn: Card | null }
+export type Belt = Card & Times & Priced & { step: string; review: number | null; of: number | null; stepAt: number | null; model: string | null; tokens: number | null; reading: boolean; atEnd: boolean; parent: number | null; umbrella: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; live: Live | null; waitsOn: Card | null; githubFix?: Record<string, unknown> }
 // room: why the machine holds it back ("waiting for a machine slot: ..."), "" when it does not. release: the version
 // of the release it waits for while the release limit keeps it off the belt, "" when it does not.
 export type Queued = Ref & { priority: string; followup: boolean; retried: boolean; parent: number | null; umbrella: number | null; room: string; release: string }
@@ -174,7 +174,7 @@ export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; 
 // landing pull request of Land as pr (landingPrOf()), absent with none; prWait: how many cards wait in it (its card
 // count, never fewer than the cards prCardsOf() finds). Those cards are off the belt: the BUILD MATRIX has no row for them.
 // followups: the follow-up cards among its cards on the belt (followupsOf()), for its ON THE BELT head (projectHead()).
-export type RemoteCi = { mode: 'on' | 'off' | 'unconfigured' | 'unknown'; sha?: string; names?: string[]; state?: string; reason?: string; url?: string; unpushed?: number | null }
+export type RemoteCi = { mode: 'on' | 'off' | 'unconfigured' | 'unknown'; sha?: string; names?: string[]; state?: string; reason?: string; url?: string; unpushed?: number | null; checks?: unknown[]; repair?: Record<string, unknown>; cards?: number | null; landingParent?: Record<string, unknown> | null }
 export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; parked?: number; followups?: number; testSkip?: boolean | null; landingPr?: number; prWait?: number; machinePaused?: boolean | null
   mode?: 'run' | 'pause' | 'stop' | null; stays?: number
   full?: { command: boolean; running: boolean; suiteStarts?: boolean } | null
@@ -217,7 +217,8 @@ export type Push = {
 // this checkout is no record of the host file). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
 // the host file in its order, its snapshot read or not (the METRICS lines' by project; absent: those of loops).
-export type Snap = { projects?: string[]; own?: string; session?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; readyMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number; why: string; every: number | null }[]; rates?: Rates[]; pipeline?: Pipeline[] }
+export type GithubRunInput = { repo: string; suites: unknown[]; githubJobs: unknown; fullTestRuns?: unknown[] }
+export type Snap = { projects?: string[]; own?: string; session?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; readyMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; githubRuns?: GithubRunInput[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number; why: string; every: number | null }[]; rates?: Rates[]; pipeline?: Pipeline[] }
 // A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline). from: as a Need's.
 export type Pipeline = { repo: string; issue: number; title: string; from?: Need['from'] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' | 'config' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
@@ -392,6 +393,7 @@ const partOf = (x: any) => {
 const pricedOf = (x: any): Priced => ({ usd: num(x.usd), usdKnown: num(x.usdKnown), notPriced: num(x.notPriced) ?? 0, estimate: x.estimate === true })
 const liveOf = (v: any): Live | null => (v && typeof v === 'object' ? {
   step: one(v.step), action: v.action ?? '', actionAt: time(v.actionAt), turns: num(v.turns), lastOutputAt: time(v.lastOutputAt),
+  ...(v.github && typeof v.github === 'object' && !Array.isArray(v.github) ? { github: v.github } : {}),
 } : null)
 
 // The records' queues as one list. Each queue is already in the engine's pick order (a pinned issue can stand ahead of a
@@ -454,7 +456,7 @@ const followupsOf = (j: any, repo: string): Followups => {
     next: f.next.map(x => ({ repo, card: one(x.card), title: one(x.title), priority: one(x.priority) })),
   }
 }
-type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; readyMore: boolean; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
+type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; readyMore: boolean; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; githubRuns: GithubRunInput; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
 // One window of metrics.rates, or null when it is not an object with its hours, running hours and buckets. A bucket that
 // is not an object, or that has no running hour, is idle: its figures are null.
 const isObj = (v: any) => Boolean(v && typeof v === 'object' && !Array.isArray(v))
@@ -533,7 +535,11 @@ const remoteCiOf = (j: any): RemoteCi => {
     && (raw.state !== 'green' || raw.sha !== '')
   if (!ok) return { mode: 'on', state: 'unavailable', sha: one(raw.sha), names: [], reason: 'cached CI feed is malformed', url: '' }
   return { mode: 'on', state: raw.state, sha: raw.sha, names: [...raw.names], reason: raw.reason, url: raw.url,
-    unpushed: typeof raw.unpushed === 'number' && Number.isInteger(raw.unpushed) && raw.unpushed >= 0 ? raw.unpushed : null }
+    unpushed: typeof raw.unpushed === 'number' && Number.isInteger(raw.unpushed) && raw.unpushed >= 0 ? raw.unpushed : null,
+    ...(Array.isArray(raw.checks) ? { checks: raw.checks } : {}),
+    ...(raw.repair && typeof raw.repair === 'object' && !Array.isArray(raw.repair) ? { repair: raw.repair } : {}),
+    ...(typeof raw.cards === 'number' && Number.isInteger(raw.cards) && raw.cards >= 0 ? { cards: raw.cards } : {}),
+    ...(raw.landingParent && typeof raw.landingParent === 'object' && !Array.isArray(raw.landingParent) ? { landingParent: raw.landingParent } : {}) }
 }
 const landingPrOf = (h: any): { number: number; cards: number; carried: string[] } | null => {
   const p = h?.landingPr
@@ -630,7 +636,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [],
       ...blocked.filter((n: Need) => !n.foreman || n.foreman.ask),
     ],
     foremanHas: blocked.filter((n: Need) => n.foreman && !n.foreman.ask),
-    belt: j.belt.map((x: any): Belt => ({ ...card(x), ...timesOf(x), step: one(x.step), review: num(x.review), of: num(x.of), stepAt: time(x.stepAt), model: one(x.model) || null, tokens: num(x.tokens?.claude) === null || num(x.tokens?.codex) === null ? null : x.tokens.claude + x.tokens.codex, ...pricedOf(x), reading: x.reading === true, atEnd: x.atEnd === true, parent: parentOf(x), umbrella: umbrellaOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), live: liveOf(x.live), waitsOn: x.waitsOn && typeof x.waitsOn === 'object' && one(x.waitsOn.card) ? card(x.waitsOn) : null })),
+    belt: j.belt.map((x: any): Belt => ({ ...card(x), ...timesOf(x), step: one(x.step), review: num(x.review), of: num(x.of), stepAt: time(x.stepAt), model: one(x.model) || null, tokens: num(x.tokens?.claude) === null || num(x.tokens?.codex) === null ? null : x.tokens.claude + x.tokens.codex, ...pricedOf(x), reading: x.reading === true, atEnd: x.atEnd === true, parent: parentOf(x), umbrella: umbrellaOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), live: liveOf(x.live), waitsOn: x.waitsOn && typeof x.waitsOn === 'object' && one(x.waitsOn.card) ? card(x.waitsOn) : null,
+      ...(x.githubFix && typeof x.githubFix === 'object' && !Array.isArray(x.githubFix) ? { githubFix: x.githubFix } : {}) })),
     queue: next && next.map((x: any): Queued => ({ repo, issue: num(x.issue) ?? 0, title: one(x.title), priority: one(x.priority), followup: x.followup === true, retried: x.retried === true, parent: parentOf(x), umbrella: umbrellaOf(x), room: one(x.room), release: one(x.release) })),
     readyMore, order,
     // A record whose loop does not give the list (from an older engine, or GitHub did not list the issues) has none.
@@ -684,6 +691,12 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [],
           ? { kind: x.machine.kind, name: one(x.machine.name), step: one(x.machine.step), given: x.machine.kind === 'devbox' && one(x.machine.step) === 'done' && one(x.machine.lease) !== '' } : null,
         rerun: x.rerun && typeof x.rerun === 'object' && num(x.rerun.round) !== null ? { pass: x.rerun.round, of: num(x.rerun.of), done: num(x.rerun.files?.done),
           failed: Array.isArray(x.rerun.files?.failed) ? x.rerun.files.failed.length : 0, at: time(x.rerun.at) } : null })),
+    githubRuns: {
+      repo,
+      suites: (Array.isArray(j.suites) ? j.suites : []).filter((x: unknown) => x && typeof x === 'object'),
+      githubJobs: j.health?.githubJobs && typeof j.health.githubJobs === 'object' ? j.health.githubJobs : null,
+      fullTestRuns: Array.isArray(j.fullTest?.runs) ? j.fullTest.runs : [],
+    },
     // Each open parent issue (open.umbrellas); none when GitHub did not list the issues, or from an older engine.
     umbrellas: (Array.isArray(j.open?.umbrellas) ? j.open.umbrellas : []).filter((x: any) => x && typeof x === 'object' && num(x.issue) !== null)
       .map((x: any): Umbrella => ({ repo, issue: x.issue, title: one(x.title), done: num(x.done) ?? 0, all: num(x.all) ?? 0, notClosed: num(x.notClosed) ?? 0,
@@ -908,6 +921,7 @@ const boardFrom = (name: string, records: ProjectRead[], own: string, kept: Feed
       // Records that keep their state under one folder share a declined list, so a line is counted once by its id.
       judgeDeclined: [...new Map(recs.flatMap(r => r.judgeDeclined).map((d, i) => [d.id || `#${i}`, d.at])).values()],
       suites: recs.flatMap(r => r.suites),
+      githubRuns: recs.map(r => r.githubRuns),
       drafts: recs.map(r => r.drafts),
       umbrellas: recs.flatMap(r => r.umbrellas),
       pipeline: recs.flatMap(r => r.pipeline),

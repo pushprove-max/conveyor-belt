@@ -94,40 +94,15 @@
     return { line, extra: [count, bar, ul, tools].filter(Boolean) };
   }
 
-  // The deployment test of a release run (run.deploy, lib/reldeploy.sh) as data; null when the run has none. One that
-  // still says running on a run that ended was left by a killed release: its result is not known.
-  const DEPLOY_SAID = { failed: 'Failed', cancelled: 'Cancelled', 'timed out': 'Timed out', unverified: 'Not verified' };
+  // The deployment test of a release run (run.deploy, lib/reldeploy.sh) as data; null when the run has none.
+  // Delegates to DASH_GITHUB_RUNS (parts/github-runs.js).
   const fileOf = (path) => String(path || '').split('/').pop();
   function deployOf(run) {
-    const d = run && run.deploy;
-    if (!d || typeof d !== 'object') return null;
-    const running = d.status === 'running' && run.ended === null;
-    const label = DEPLOY_SAID[d.status] || 'Not known';
-    const started = num(d.startedAt) ? d.startedAt * 1000 : NaN, of = int0(d.of), done = int0(d.done);
-    return {
-      status: d.status, running, label, workflow: fileOf(d.workflow), sha: sha7(d.sha), release: String(d.conveyorRun || ''), url: d.url,
-      started, secs: Math.max(0, (Date.parse(d.ended) - started) / 1000), of, done, job: String(d.job || ''), step: String(d.step || ''),
-    };
+    return globalThis.DASH_GITHUB_RUNS.deployOf(run);
   }
-  // The step Deployment test as data: its state and label (release.js STATUS), what it says when no run of the test is
-  // recorded, and block: why Release waits, '' when the test does not hold it. d: deployOf(); why: the reasons of the
-  // ended run about the test; moved: main moved since the run; skipped: a release made without tests; workflow: the one
-  // chosen now; released: the version is out. fix: File a fix card is offered; retry: Run it again is, which
-  // `release-run deploy again` refuses with no workflow chosen, and Release then waits for it. With none chosen, a test
-  // that did not pass blocks nothing: the next release runs no deployment test. chip: the release's own chip while a test
-  // that did not pass blocks it.
-  function deployState(d, { why, moved, skipped, workflow, released }) {
-    if (d && d.running) return { state: 'now', label: '', none: '', block: 'the deployment test is running' };
-    if (d && d.status === 'passed') {
-      return moved ? { state: 'todo', label: '', none: '', block: '' } : { state: 'done', label: 'Passed', none: '', block: '' };
-    }
-    if (d || why.length) {
-      const said = d ? { failed: 'failed', cancelled: 'was cancelled', 'timed out': 'timed out' }[d.status] || 'has no result that counts' : 'did not start';
-      const fix = !!d && Object.hasOwn(DEPLOY_SAID, d.status) && !released, retry = fix && !!workflow;
-      return { state: 'failed', label: d ? d.label : '', none: 'did not start', fix, retry, chip: `Deployment test ${said}`,
-        block: workflow ? `the deployment test ${said}${d && d.sha ? ` on ${d.sha}` : ''}${retry ? '' : '. The next release runs it again'}` : '' };
-    }
-    return { state: 'todo', label: '', none: skipped ? 'not run' : 'runs after the suite', block: '' };
+  // The step Deployment test as data; delegates to DASH_GITHUB_RUNS (parts/github-runs.js).
+  function deployState(d, opts) {
+    return globalThis.DASH_GITHUB_RUNS.deployState(d, opts);
   }
   // Its drawn parts, as the approved mockup has them: the line, then the jobs with a bar while it runs, where it failed,
   // the reasons, and the buttons. stop: the panel's Stop while the test runs, else null; acts: deployActs().

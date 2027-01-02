@@ -586,6 +586,8 @@ NEEDS YOU
   When remote checks are not green (or when an older remote engine omits the remote check status), the row adds the
   check status, the note "GitHub blocks this only if the check is required there.", and a run or commit checks link
   when available. `[ Merge the pull request ]` stays available.
+  With no open pull request, a remote checks row shows when checks after a push are pending, failed, missing, or
+  unavailable, with a link when available.
   Then `release <version>` with `[ Release without tests ]`, while the project's last release run is not released,
   its version is higher than the newest tag and its release step does not run. It does not show while the ended run
   still holds the release lock as it cleans up.
@@ -595,6 +597,10 @@ NEEDS YOU
   `https://localhost:<port>/?notesOf=<project>&notes=<version>#release-notes`, which this machine's browser opens.
   Open it to read and edit the notes on the Board's Release panel ([The Board](board.md#release)): the page goes
   to the notes under step 1. After the release, the line is gone.
+- **GITHUB ACTIONS**: shows active GitHub Actions runs across your projects when any are open or recently finished:
+  card checks, Actions suites, deployment tests, setup jobs, suite probes, and remote check warnings while pending,
+  failed, missing, or unavailable. Idle green remote checks stay off this band. Finished runs leave after a short
+  window; Web Pulse clears expired rows on its clock tick.
 - **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when the card has a GitHub
   issue and Conveyor has a fix for its reason), `[ Hold ]` (when the card has a GitHub issue) and `[ Close ]`.

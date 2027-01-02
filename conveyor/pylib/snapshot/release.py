@@ -231,9 +231,24 @@ def _release(f, rec_name="run.json", lock_name="lock", create_lock=True):
     return _with_areas(f, r)
 
 
+def _read_active_prep(f, r):
+    if not os.path.isfile(os.path.join(f.cards, "release", "prep.json")):
+        return None
+    prep = _release(f, "prep.json", "prep.lock", create_lock=False)
+    return prep if _prep_active_beside(r, prep) else None
+
+
 def release(f):
-    """The release's run (CARDS/release/run.json) as the panel shows it; None with none."""
-    return _release(f)
+    """The release's run (CARDS/release/run.json) as the panel shows it; None with none.
+    Attaches concurrent release-prep (CARDS/release/prep.json, relbesiderec() in lib/reldeploy.sh) under prep
+    when active beside it."""
+    r = _release(f)
+    if r is None:
+        return None
+    prep = _read_active_prep(f, r)
+    if prep is not None:
+        r = {**r, "prep": {k: v for k, v in prep.items() if k != "main"}}
+    return r
 
 
 AREASSH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "lib", "areas.sh")
@@ -373,14 +388,12 @@ def running(f, r, rd, rec_name="run.json"):
 
 
 def _prep_active_beside(r, prep):
-    """Keep a concurrent prep entry while it runs, or while it belongs to the active deployment test beside it."""
+    """Keep a concurrent prep entry while it runs, or while it ran beside the current release's deployment test."""
     if not isinstance(prep, dict):
         return False
     if prep.get("ended") is None or prep.get("state") == "running" or prep.get("closing") is True or prep.get("coverage") == "running":
         return True
-    if not isinstance(r, dict) or r.get("ended") is not None:
-        return False
-    if not (isinstance(r.get("deploy"), dict) and r["deploy"].get("status") == "running"):
+    if not isinstance(r, dict) or not isinstance(r.get("deploy"), dict):
         return False
     r_since = fromdate_or(r.get("since")) if isinstance(r.get("since"), str) else None
     if r_since is not None:
@@ -396,9 +409,7 @@ def _prep_active_beside(r, prep):
 def suites(f):
     """suites(): the release's run, any concurrent release-prep run beside it, and the full test's, each in the panel's shape."""
     r = release(f)
-    prep = _release(f, "prep.json", "prep.lock", create_lock=False) if os.path.isfile(os.path.join(f.cards, "release", "prep.json")) else None
-    if not _prep_active_beside(r, prep):
-        prep = None
+    prep = r.get("prep") if isinstance(r, dict) else _read_active_prep(f, None)
     p = f.path("FULLTEST")
     m = readtext(p + ".running")
     free = freelock(p + ".lock", shared=True)

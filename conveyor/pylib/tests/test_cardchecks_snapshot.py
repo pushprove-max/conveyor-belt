@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for the github step in schema, rowsview, snapshot livefiles, track, and acts."""
+import json
 import os
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest import mock
 
 from pylib import rowsview, schema
-from pylib.snapshot import acts, livefiles, snapbelt, track
+from pylib.snapshot import acts, livefiles, release, snapbelt, track
 
 
 def _base_rec(card, issue, step, result="ok", time="2026-12-31T10:00:00Z", **extra):
@@ -101,6 +104,135 @@ class CardChecksSnapshotTest(unittest.TestCase):
         self.assertEqual(snapbelt.githubfix("fix", log), {"githubFix": log[0]["githubFix"]})
         self.assertEqual(snapbelt.githubfix("review", log), {})
         self.assertEqual(snapbelt.githubfix("fix", [*log, {"step": "fix"}, {"step": "start", "of": "fix"}]), {})
+
+    def test_release_prep_filter_and_panels_forward_health_github_jobs(self):
+        # Bugs caught:
+        # - E1: assemble/snapmain published a second top-level githubJobs field bypassing githubjobs.py's write filter;
+        #   panels must forward health.githubJobs only.
+        # - E2: release.release() attached an old failed prep.json to a newer release without _prep_active_beside().
+        # - E18: concurrent release/prep.json skipped live file progress reading from release/wt.
+        import fcntl
+
+        from pylib.snapshot import githubjobs, panels_views, snapmain
+        with tempfile.TemporaryDirectory() as d:
+            st = os.path.join(d, "state")
+            cards = os.path.join(d, "cards")
+            ghc = os.path.join(st, "github-checks")
+            rel = os.path.join(cards, "release")
+            wt_log = os.path.join(rel, "wt.testlog")
+            os.makedirs(ghc)
+            os.makedirs(wt_log)
+            f = SimpleNamespace(st=st, cards=cards, main=d, o={"branch": "main"},
+                              path=lambda _k: os.path.join(d, "fulltest.jsonl"))
+
+            # E1: githubjobs.githubjobs() skips kind == "write"; release no longer exposes a second reader.
+            with open(os.path.join(ghc, "deploy-job.json"), "w", encoding="utf-8") as fh:
+                json.dump({"purpose": "deploy", "kind": "write", "state": "running"}, fh)
+            with open(os.path.join(ghc, "card-job.json"), "w", encoding="utf-8") as fh:
+                json.dump({"purpose": "card", "kind": "setup", "state": "running"}, fh)
+            self.assertFalse(hasattr(release, "github_jobs"))
+            self.assertFalse(hasattr(release, "card_github_jobs"))
+            gj = githubjobs.githubjobs(f, [], 1700000000)
+            self.assertEqual([j["id"] for j in gj["jobs"]], ["card"])
+            self.assertIsNone(panels_views._github_jobs_of({"githubJobs": [{"kind": "write", "state": "running"}]}))
+            self.assertEqual(panels_views._github_jobs_of({"health": {"githubJobs": gj}}), gj)
+            self.assertFalse(hasattr(snapmain, "card_github_jobs"))
+
+            # Concurrent prep.json ignores stale parent release/wt.testlog during startup (no suiteStarted),
+            # then reads live files counts once suiteStarted is set.
+            with open(os.path.join(rel, "run.json"), "w", encoding="utf-8") as fh:
+                json.dump({"kind": "release", "step": "release", "version": "1.0.0", "state": "running", "ended": None}, fh)
+            with open(os.path.join(rel, "prep.json"), "w", encoding="utf-8") as fh:
+                json.dump({"kind": "release", "step": "release-prep", "version": "1.1.0", "state": "running",
+                           "sha": "a" * 40, "ended": None}, fh)
+            with open(os.path.join(wt_log, "run.log"), "w", encoding="utf-8") as fh:
+                fh.write("TESTRUN files=4\n-- ok one.test.sh\n-- ok two.test.sh\n")
+            with open(os.path.join(rel, "prep.lock"), "a", encoding="utf-8") as lk:
+                fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with mock.patch.object(release, "git", return_value="a" * 40):
+                    starting_rel = release.release(f)
+                self.assertEqual(starting_rel["prep"]["files"], {"done": 0, "of": None, "failed": []})
+                with open(os.path.join(rel, "prep.json"), "w", encoding="utf-8") as fh:
+                    json.dump({"kind": "release", "step": "release-prep", "version": "1.1.0", "state": "running",
+                               "sha": "a" * 40, "suiteStarted": "2027-01-01T12:00:00Z", "ended": None}, fh)
+                with mock.patch.object(release, "git", return_value="a" * 40):
+                    got_rel = release.release(f)
+            self.assertEqual(got_rel["prep"]["files"], {"done": 2, "of": 4, "failed": []})
+
+            # E2: old failed release-prep is NOT attached to a newer release waiting for deployment.
+            with open(os.path.join(rel, "run.json"), "w", encoding="utf-8") as fh:
+                json.dump({"kind": "release", "step": "release", "version": "2.0.0", "state": "running",
+                           "since": "2027-01-02T11:55:00Z", "ended": None, "deploy": {"status": "running"}}, fh)
+            with open(os.path.join(rel, "prep.json"), "w", encoding="utf-8") as fh:
+                json.dump({"kind": "release", "step": "release-prep", "version": "1.9.0", "state": "failed",
+                           "since": "2027-01-02T11:00:00Z", "ended": "2027-01-02T11:10:00Z",
+                           "machine": {"kind": "actions", "run": 42}}, fh)
+            with open(os.path.join(rel, "lock"), "a", encoding="utf-8") as rlk:
+                fcntl.flock(rlk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                newer_rel = release.release(f)
+                suites = release.suites(f)
+            self.assertNotIn("prep", newer_rel)
+            self.assertEqual([s["version"] for s in suites], ["2.0.0"])
+
+            # E5: a passed Actions release-prep that ran beside the current release stays in suites() after deploy
+            # passes and prep exits (both while the release still tags and after it ends) so Pulse keeps it 600s.
+            for r_ended in (None, "2027-01-02T11:58:00Z"):
+                with open(os.path.join(rel, "run.json"), "w", encoding="utf-8") as fh:
+                    json.dump({"kind": "release", "step": "release", "version": "2.1.0",
+                               "state": "released" if r_ended else "running",
+                               "since": "2027-01-02T11:50:00Z", "ended": r_ended,
+                               "deploy": {"status": "passed", "ended": "2027-01-02T11:56:00Z"}}, fh)
+                with open(os.path.join(rel, "prep.json"), "w", encoding="utf-8") as fh:
+                    json.dump({"kind": "release", "step": "release-prep", "version": "2.2.0", "state": "passed",
+                               "since": "2027-01-02T11:52:00Z", "ended": "2027-01-02T11:59:00Z",
+                               "suiteEnded": "2027-01-02T11:59:00Z",
+                               "machine": {"kind": "actions", "run": 43}}, fh)
+                kept_rel = release.release(f)
+                kept_suites = release.suites(f)
+                self.assertEqual(kept_rel["prep"]["version"], "2.2.0")
+                self.assertEqual([s["version"] for s in kept_suites], ["2.1.0", "2.2.0"])
+
+    def test_githubjobs_captures_timeout_blocks_without_overwriting_same_attempt_fail(self):
+        # Bug caught (E3): cc_stop() at testTimeout writes a blocked "github: ..." line with no github outcome line,
+        # so unresolved timed-out runs vanished from health.githubJobs.cardChecks once the card left the belt.
+        from pylib.snapshot import githubjobs
+        now = 1798891200  # 2027-01-02T12:00:00Z
+        records = [
+            _base_rec("c-tmo", 10, "start", of="github", time="2027-01-02T11:00:00Z"),
+            _base_rec("c-tmo", 10, "blocked", time="2027-01-02T11:40:00Z",
+                      reason="github: the run of ci.yml ended after the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/77)"),
+            _base_rec("c-fail-stop", 11, "start", of="github", time="2027-01-02T11:54:00Z"),
+            _base_rec("c-fail-stop", 11, "github", "fail", time="2027-01-02T11:55:00Z",
+                      runId="88", url="https://github.com/o/r/actions/runs/88", commit="a" * 40, reason="linux: test failed"),
+            _base_rec("c-fail-stop", 11, "blocked", time="2027-01-02T11:55:01Z",
+                      reason="github: the check failed (linux: test), and the repair of a failed check is off (cardChecksRepair); nothing landed (https://github.com/o/r/actions/runs/88)"),
+            _base_rec("c-retry-tmo", 12, "github", "fail", time="2027-01-02T10:00:00Z",
+                      runId="90", url="https://github.com/o/r/actions/runs/90", reason="linux: test failed"),
+            _base_rec("c-retry-tmo", 12, "start", of="github", time="2027-01-02T11:00:00Z"),
+            _base_rec("c-retry-tmo", 12, "blocked", time="2027-01-02T11:45:00Z",
+                      reason="github: the run of ci.yml went past the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/91)"),
+            _base_rec("c-active-retry", 13, "github", "fail", time="2027-01-02T09:00:00Z",
+                      runId="89", url="https://github.com/o/r/actions/runs/89", reason="old fail"),
+            _base_rec("c-active-retry", 13, "blocked", time="2027-01-02T10:00:00Z",
+                      reason="github: the run of ci.yml went past the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/92)"),
+            _base_rec("c-active-retry", 13, "start", of="github", time="2027-01-02T11:00:00Z"),
+            _base_rec("c-tmo-retried", 14, "blocked", time="2027-01-02T11:55:00Z", retriedAt="2027-01-02T11:56:00Z",
+                      reason="github: the run of ci.yml ended after the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/93)"),
+        ]
+        got = {c["card"]: c for c in githubjobs.githubjobs(SimpleNamespace(st=""), records, now)["cardChecks"]}
+        self.assertEqual(got["c-tmo"]["result"], "timed out")
+        self.assertEqual(got["c-tmo"]["url"], "https://github.com/o/r/actions/runs/77")
+        self.assertEqual(got["c-tmo"]["workflow"], "ci.yml")
+        self.assertTrue(got["c-tmo"]["unresolved"])
+        self.assertEqual(got["c-fail-stop"]["result"], "fail")
+        self.assertEqual(got["c-fail-stop"]["runId"], "88")
+        self.assertEqual(got["c-fail-stop"]["commit"], "a" * 40)
+        self.assertEqual(got["c-retry-tmo"]["result"], "timed out")
+        self.assertEqual(got["c-retry-tmo"]["url"], "https://github.com/o/r/actions/runs/91")
+        self.assertTrue(got["c-retry-tmo"]["unresolved"])
+        self.assertNotIn("c-active-retry", got)
+        self.assertEqual(got["c-tmo-retried"]["result"], "timed out")
+        self.assertFalse(got["c-tmo-retried"]["unresolved"])
 
 
 if __name__ == "__main__":

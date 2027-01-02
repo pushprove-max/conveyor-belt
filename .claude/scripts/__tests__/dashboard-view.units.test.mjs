@@ -2493,3 +2493,83 @@ test('/pulse two-press confirmation uses DASH_SHARED.ARM_MS for prompt text and 
     w.close();
   }
 });
+
+// Bugs it catches:
+// - E11: Web Pulse left expired completed runs on screen until the body redrew.
+// - E12: Web Pulse filtered remote-ci warnings out of the GitHub Actions band.
+// - E20: Web Pulse hid "0 landed, not pushed" on a merge-only Push section.
+test('/pulse Actions expires finished GitHub runs on tick, shows remote-ci warnings in band, and keeps landed count on merge-only Push', async () => {
+  const w = pulseDom('https://example.com/pulse?tab=actions');
+  try {
+    const now = Date.parse('2027-01-01T12:00:00Z');
+    let clock = now;
+    const RealDate = w.Date;
+    w.Date = class extends RealDate {
+      constructor(...a) { super(...(a.length ? a : [clock])); }
+      static now() { return clock; }
+    };
+    const data = singleProjectActions();
+    const b = data.panels.board.data;
+    b.unpushed = [];
+    b.landingPr = { number: 418, url: 'https://github.com/example/app/pull/418', cards: 1 };
+    b.remoteCi = {
+      mode: 'on', state: 'red', sha: 'a3f9c21000000000000000000000000000000001',
+      names: ['ci-gate'], checks: [{ name: 'ci-gate', state: 'red' }], reason: 'failed',
+      url: 'https://github.com/example/app/actions/runs/1002', unpushed: 0,
+    };
+    b.githubJobs = [
+      { key: 'card', purpose: 'card', kind: 'setup', state: 'done', runId: 'setup-1', endedAt: '2027-01-01T11:50:01Z', url: 'https://github.com/example/app/actions/runs/1003' },
+      { key: 'probe', purpose: 'probe', kind: 'probe', state: 'failed', asOf: '2027-01-01T11:55:00Z', url: 'https://github.com/example/app/actions/runs/1004' },
+    ];
+    const relRec = data.panels.release?.data?.records?.[0];
+    if (relRec) {
+      relRec.suites = [{
+        kind: 'release', version: '2.1.0', sha: 'a3f9c21000000000000000000000000000000001',
+        since: '2027-01-01T11:55:00Z', ended: null, state: 'running',
+        files: { done: 3, of: 5, failed: [] }, rerun: { round: 2, done: 1, total: 2 }, coverage: 'running', prep: { active: true },
+        machine: { kind: 'actions', run: 5001, url: 'https://github.com/example/app/actions/runs/5001', machines: 4, done: 2, running: 2, failed: 0 },
+      }];
+    } else {
+      data.panels.release = {
+        data: {
+          records: [{
+            repo: b.repo,
+            suites: [{
+              kind: 'release', version: '2.1.0', sha: 'a3f9c21000000000000000000000000000000001',
+              since: '2027-01-01T11:55:00Z', ended: null, state: 'running',
+              files: { done: 3, of: 5, failed: [] }, rerun: { round: 2, done: 1, total: 2 }, coverage: 'running', prep: { active: true },
+              machine: { kind: 'actions', run: 5001, url: 'https://github.com/example/app/actions/runs/5001', machines: 4, done: 2, running: 2, failed: 0 },
+            }],
+          }],
+        },
+      };
+    }
+    w.fetch = async (url) => {
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      return { ok: true, json: () => ({}) };
+    };
+    startPulse(w);
+    deliver(w, data);
+    await settle();
+    w.document.querySelector('[data-tab="actions"]').click();
+    await settle();
+
+    const text = w.document.querySelector('main').textContent;
+    assert.match(text, /0 landed, not pushed/, 'merge-only Push section must keep landed count');
+    assert.match(text, /GitHub Actions/);
+    assert.match(text, /3 of 5 files.*rerun 2: 1 of 2.*coverage running.*prep concurrent/, 'Web Pulse suite row must show progress, rerun, coverage, and prep marker (E24)');
+    assert.match(text, /Suite probe · failed \(as of 2027-01-01T11:55:00Z\)/, 'Web Pulse probe row must show its state (E26)');
+    assert.equal(w.document.querySelectorAll('[data-gh-row]').length, 4, 'setup run, probe, suite, and remote-ci warning all appear');
+    assert.match(w.document.querySelector('[data-gh-band]').textContent, /4 active/);
+
+    // Advance 1s so setup-1 hits the 600s completion window; the 1s tick must remove it without redrawing.
+    clock = now + 1000;
+    const tick = w.intervals.find((i) => i.ms === 1000);
+    assert.ok(tick, '1s interval registered');
+    tick.fn();
+    assert.equal(w.document.querySelectorAll('[data-gh-row]').length, 3, 'expired setup row removed on 1s tick');
+    assert.match(w.document.querySelector('[data-gh-band]').textContent, /3 active/);
+  } finally {
+    w.close();
+  }
+});

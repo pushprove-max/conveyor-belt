@@ -113,6 +113,7 @@
     if (src.textContent !== srcText) src.textContent = srcText;
     window.UNITS.tickTimes?.(body);
     window.UNITS.tickPush(body, unreachable);
+    window.UNITS.tickGithubRuns?.(body, Date.now());
   }
   function redraw() {
     view = panels ? window.UNITS.read(panels, project, partFailed) : null;

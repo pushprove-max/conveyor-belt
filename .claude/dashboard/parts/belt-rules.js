@@ -475,19 +475,7 @@
   // none. since: when the run started, drawn as a clock between the two texts, or null. A card that waits names the run
   // of its live record (live: DASH_WORKER.current(c)); a card in the fix of a failed run names what failed (githubFix).
   function githubLine(c, live) {
-    const o = c && typeof c === 'object' ? c : {}, f = o.githubFix, off = 'uses no place on the belt';
-    if (f) {
-      const at = !f.job ? 'GitHub did not give the failed job' : `the job ${f.job} ${f.jobStep ? `stopped at "${f.jobStep}"` : 'failed'}`;
-      return { before: `${f.workflow} failed: ${at}. A fix session has the log. Fix ${f.fixRound} of ${f.fixRounds}.`,
-        since: null, after: '', url: f.url || '' };
-    }
-    if (o.step !== 'github') return null;
-    const g = live && live.github;
-    if (!g) return { before: 'The run on GitHub is not read yet', since: null, after: off, url: '' };
-    if (!g.commit) return { before: `${g.workflow} waits for its turn on GitHub`, since: null, after: off, url: '' };
-    const jobs = !g.url ? 'GitHub has not listed the run yet' : !g.jobs ? 'job count not read'
-      : g.jobs.of === 0 ? 'no job started yet' : `${g.jobs.done} of ${g.jobs.of} ${g.jobs.of === 1 ? 'job' : 'jobs'} done`;
-    return { before: `${g.workflow} on ${g.commit.slice(0, 7)}`, since: g.startedAt || null, after: `${jobs} · ${off}`, url: g.url || '' };
+    return globalThis.DASH_GITHUB_RUNS.cardInline(c, live);
   }
   // What a belt row of card c says in place of a model, when its step runs none: lint or a proof run waiting for a slot
   // (its live action, testrun.sh), a card whose test was skipped, a step that runs tests, else no model. A card that

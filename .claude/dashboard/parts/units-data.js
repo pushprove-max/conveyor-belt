@@ -70,6 +70,21 @@
     const foremen = rows(machine?.foremen).filter(f => !project || rows(f.projects).includes(project))
       .map(f => ({ ...f, why: offline(f) }));
     const count = key => groups.every(g => Array.isArray(g[key])) ? groups.reduce((n, g) => n + g[key].length, 0) : undefined;
+    const releaseRec = rows(data('release')?.records).find(r => r.repo === board.repo);
+    const allReleases = rows(data('release')?.records);
+    const githubRuns = groups.map(g => {
+      const rel = allReleases.find(r => r.repo === g.repo);
+      const b = forRepo(primary, g.repo);
+      return {
+        repo: g.repo,
+        repoUrl: b?.repoUrl || g.dock?.repoUrl || '',
+        cards: rows(data('belt')?.cards).filter(c => c.repo === g.repo),
+        suites: rows(rel?.suites),
+        fullTestRuns: rows(b?.fullTest?.runs),
+        remoteCi: g.dock?.remoteCi,
+        githubJobs: b?.githubJobs || rel?.githubJobs || [],
+      };
+    });
     return {
       repo: board.repo, ...header(panels, board, groups),
       ...groups.find(g => g.repo === board.repo)?.dock, groups, belt, needs, landed, total, foremen, faults, limit: data('health')?.limit,
@@ -77,7 +92,7 @@
       weeklyMeters: window.BELT_RULES?.weeklyMeters?.(machine, primary, data('health'), data('belt')?.cards, project, window.DASH_APP?.use?.('seat-menus', {}) || {}) || null,
       counts: [belt.length, count('queue'), count('waits'), needs.length, total],
       pushCount: count('unpushed') ?? unknown,
-      machineState: machine?.state, board, release: rows(data('release')?.records).find(r => r.repo === board.repo)?.release,
+      machineState: machine?.state, board, release: releaseRec?.release, githubRuns,
     };
   }
 

@@ -38,6 +38,8 @@ CARD_CHECK_FIELDS = (
     "workflow", "job", "jobStep", "fixRound", "fixRounds",
 )
 _RUN_URL_RE = re.compile(r"/actions/runs/([0-9]+)(?:[/?#]|$)")
+_BLOCK_GH_URL = re.compile(r"\((https://[^)\s]+)\)\s*$")
+_BLOCK_GH_WF = re.compile(r"\bthe run of ([^\s;:()]+)")
 
 
 def _unreadable(job_id=None):
@@ -344,9 +346,58 @@ def _read_card_checks(records, now):
     found = []
     for ls in health.bycard(records or []):
         last_idx = None
+        blk_idx = None
         for idx, line in enumerate(ls):
             if line.get("step") == "github" and line.get("result") in CARD_OUTCOMES:
                 last_idx = idx
+            elif (line.get("step") == "blocked"
+                  and isinstance(line.get("reason"), str)
+                  and line["reason"].startswith("github: ")):
+                blk_idx = idx
+        # cc_stop() after a timeout/start failure writes a blocked "github: ..." line with no github outcome line.
+        # Keep a preceding github outcome from the same attempt, and skip blocked attempts once a retry started.
+        retry_after_blk = blk_idx is not None and any(
+            y.get("step") == "start" and y.get("of") == "github"
+            for y in ls[blk_idx + 1:]
+        )
+        use_blk = blk_idx is not None and not retry_after_blk and (
+            last_idx is None or any(
+                y.get("step") == "start" and y.get("of") == "github"
+                for y in ls[last_idx + 1:blk_idx]
+            )
+        )
+        if use_blk:
+            g = ls[blk_idx]
+            reason = g["reason"]
+            res = "timed out" if "testTimeout" in reason else "fail"
+            later = ls[blk_idx + 1:]
+            unresolved = not g.get("retriedAt") and not any(
+                y.get("step") in ("landed", "closed")
+                or (y.get("step") == "github" and y.get("result") in ("pass", "skipped"))
+                for y in later
+            )
+            ts = fromdate_or(g.get("time")) if isinstance(g.get("time"), str) else None
+            recent = ts is not None and now - ts <= RECENT_WINDOW_SEC
+            if not (unresolved or recent):
+                continue
+            entry = {
+                "card": g.get("card"),
+                "issue": g.get("issue"),
+                "result": res,
+                "time": g.get("time"),
+                "unresolved": unresolved,
+                "reason": reason,
+            }
+            um = _BLOCK_GH_URL.search(reason)
+            if um:
+                entry["url"] = um.group(1)
+            wm = _BLOCK_GH_WF.search(reason)
+            if wm:
+                entry["workflow"] = wm.group(1)
+            found.append((0 if unresolved else 1, -(ts if ts is not None else 0), str(g.get("card") or ""), entry))
+            continue
+        if retry_after_blk and (last_idx is None or last_idx < blk_idx):
+            continue
         if last_idx is None:
             continue
         g = ls[last_idx]
