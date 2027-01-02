@@ -563,7 +563,7 @@ window.DASH_APP.part('heals-coverage', () => {
         ref.append(fp);
       }
       if (posInt(row.line)) ref.append(h('span', 'audit-coverage-skip-line', `Reply line ${fmt(row.line)}`));
-      li.append(ref, text.fill(h('p', 'audit-skip-reason'), row.reason, repoUrl, new Set(), 'notes'));
+      li.append(ref, text.fill(h('p', 'audit-skip-reason'), row.reason, repoUrl, new Set(), 'notes', undefined, meta.sha));
       ul.append(li);
     });
     sec.append(ul);

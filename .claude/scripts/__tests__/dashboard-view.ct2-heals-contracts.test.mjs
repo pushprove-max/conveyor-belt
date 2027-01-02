@@ -92,9 +92,15 @@ test('Contract Drift loads from shared registry, shows Producer/Consumer quotes,
 test('Contract Drift Review details lazily loads paged accepted review skips with keyboard focus and run isolation', async () => {
   const sha1 = 'a'.repeat(40), sha2 = 'b'.repeat(40);
   const r1 = '111111111111', r2 = '222222222222', rOld = '333333333333', rBig = '444444444444';
+  const repoUrl = 'https://github.com/o/r';
+  const snapWithRepo = (contracts) => {
+    const data = snapshot(contracts);
+    data.panels.declined.data.heals[0].repoUrl = repoUrl;
+    return data;
+  };
   const makeRows = (n, tag, sha) => Array.from({ length: n }, (_, i) => ({
     pairId: `payload-key-drift:${i.toString(16).padStart(16, '0')}`,
-    reason: `${tag} reason ${String(i).padStart(3, '0')}`,
+    reason: i === 0 ? `${tag} reason ${String(i).padStart(3, '0')} (\`conveyor/lib/codeaudit.sh:741\`)` : `${tag} reason ${String(i).padStart(3, '0')}`,
     location: `src/f${i}.py:${i + 1} | fn_${i}`,
     fingerprint: String(i).padStart(64, '0'),
     line: i + 1,
@@ -114,7 +120,7 @@ test('Contract Drift Review details lazily loads paged accepted review skips wit
     commit: sha, findingCount: 0, acceptedSkips, ...extra,
   });
 
-  const w = live({ query: '?tab=selfheals&view=contracts&project=sample' }, snapshot({
+  const w = live({ query: '?tab=selfheals&view=contracts&project=sample' }, snapWithRepo({
     run: baseRun(r1, sha1, { available: true, count: 2, runId: r1, sha: sha1, revision: 'rev1' }, { coverage: cov(2) }),
     coverage: cov(2), open: [], filed: [], dismissed: [],
     unjudged: [{ pairId: 'route-drift:9999999999999999', cause: 'no_answer' }],
@@ -158,6 +164,8 @@ test('Contract Drift Review details lazily loads paged accepted review skips wit
   assert.equal(calls.length, 1);
   assert.match(skipsEl().textContent, /Run1 reason 000/);
   assert.match(skipsEl().textContent, /Run1 reason 001/);
+  assert.equal(skipsEl().querySelector('.audit-skip-reason a.notes-at')?.getAttribute('href'),
+    `${repoUrl}/blob/${sha1}/conveyor/lib/codeaudit.sh#L741`);
   assert.match(skipsEl().textContent, /src\/f0\.py:1 \| fn_0/);
   assert.match(skipsEl().textContent, /Reply line 1/);
   assert.doesNotMatch(skipsEl().textContent, /\bLine 1\b/);
@@ -204,7 +212,7 @@ test('Contract Drift Review details lazily loads paged accepted review skips wit
   assert.match(skipsEl().textContent, /Big reason 119/);
 
   // Switching to a later run clears previous reasons and loads only the new run's reasons.
-  snap(w, snapshot({
+  snap(w, snapWithRepo({
     run: baseRun(r2, sha2, { available: true, count: 1, runId: r2, sha: sha2, revision: 'rev2' }, { coverage: cov(1) }),
     coverage: cov(1), open: [], filed: [], dismissed: [],
   }));
@@ -212,6 +220,8 @@ test('Contract Drift Review details lazily loads paged accepted review skips wit
   await settle();
   assert.match(skipsEl().textContent, /Run2 reason 000/);
   assert.doesNotMatch(skipsEl().textContent, /Big reason/);
+  assert.equal(skipsEl().querySelector('.audit-skip-reason a.notes-at')?.getAttribute('href'),
+    `${repoUrl}/blob/${sha2}/conveyor/lib/codeaudit.sh#L741`);
 
   // Focus moved away to Review details summary while Next is in flight must not be stolen when Next resolves.
   const gates = [];
