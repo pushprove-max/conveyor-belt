@@ -6938,6 +6938,7 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   or newest first when paged or over that limit. If results change between pages (for example, a performance profile
   expires), reload page 1 before moving further. Filter open findings by condition or search their text.
   Each page shows up to 50 findings. **Previous** and **Next** replace the visible page (the bar also shows the range, such as `1–50 of 51`).
+  If a page fails to load because of a temporary error, select **Retry** to load that same page again without returning to page 1.
   With all projects in **Show**, you can read findings across projects. Pick one project to run an audit or change a finding.
 - **Security** (`audit=security`, or legacy `view=security`) checks a pinned commit for injection, access-control, path, URL, decoding, verification, CI privilege and exposed-secret issues.
   Choose one project and enter an optional area path. Select **Run Security audit** twice to start a scan.

@@ -840,6 +840,7 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
   const betaOldP1 = make(199, 'Diverged', oldAt);
   const betaOrdered = [...betaP1s, betaOldP1];
   let betaRev = 'beta-rev-1';
+  let betaOffline = false;
   const betaSeen = [];
   const wAllMerge = live({ query: '?tab=selfheals&view=audits&audit=ssot' }, {
     ...makeSnap({ ssot: { run: { id: RUN, state: 'done' }, open: fourP3, priorities: ssotPrios, dismissed: [], filed: [] } }),
@@ -849,6 +850,7 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
     if (!url.startsWith('api/audit-findings?')) return origMergeFetch(url, opts);
     const q = new URL(url, wAllMerge.location.href).searchParams;
     betaSeen.push([q.get('repo'), q.get('page'), q.get('revision')]);
+    if (betaOffline) return { ok: false, status: 503, text: async () => 'unavailable' };
     if (q.get('revision') && q.get('revision') !== betaRev) {
       return { ok: false, status: 409, text: async () => 'Audit results changed. Reload the findings and try again.' };
     }
@@ -870,7 +872,14 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
   assert.deepEqual(mergeIds(), betaP1s.map(r => r.pairId), 'page 1 must contain only beta 50 newest P1s');
   assert.match($(wAllMerge, '.sh-pane-ssot .sh-audit-pages').textContent, /1–50 of 55/);
   assert.deepEqual(betaSeen, [['beta', '1', null]]);
+  // Temporary error loading page 2 keeps Retry and pins the same beta revision.
+  betaOffline = true;
   $(wAllMerge, '.sh-pane-ssot .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.match($(wAllMerge, '.sh-pane-ssot .sh-audit-pages').textContent, /unavailable/);
+  assert.equal($(wAllMerge, '.sh-pane-ssot .sh-audit-pages button').textContent, 'Retry');
+  betaOffline = false;
+  $(wAllMerge, '.sh-pane-ssot .sh-audit-pages button').click();
   await settle();
   assert.deepEqual(betaSeen.at(-1), ['beta', '2', 'beta-rev-1']);
   assert.deepEqual(mergeIds(), [betaOldP1.pairId, ...fourP3.map(r => r.pairId)]);
@@ -900,6 +909,7 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
     version: 'v1', profileState: 'none', summary: `RW ${i + 1}`,
   }));
   let rev = 'rev-fresh';
+  let perfOffline = false;
   const wPerf = live({ query: '?tab=selfheals&view=audits&audit=perf&project=sample' },
     makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [], dismissed: [], filed: [] } }));
   const origFetch = wPerf.fetch;
@@ -908,6 +918,7 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
     if (!url.startsWith('api/audit-findings?')) return origFetch(url, opts);
     const q = new URL(url, wPerf.location.href).searchParams;
     seenRevs.push([q.get('page'), q.get('revision')]);
+    if (perfOffline) throw new TypeError('offline');
     if (q.get('revision') && q.get('revision') !== rev) {
       return { ok: false, status: 409, text: async () => 'Audit results changed. Reload the findings and try again.' };
     }
@@ -922,6 +933,19 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
   await settle();
   const perfIds = () => Array.from(wPerf.document.querySelectorAll('.sh-pane-perf [data-pair]'), el => el.dataset.pair);
   assert.equal(perfIds()[0], hot.pairId);
+  // Temporary error loading page 2 keeps Retry and preserves expectedRevision.
+  perfOffline = true;
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  assert.match($(wPerf, '.sh-pane-perf .sh-audit-pages').textContent, /offline/);
+  assert.equal($(wPerf, '.sh-pane-perf .sh-audit-pages button').textContent, 'Retry');
+  perfOffline = false;
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(seenRevs.at(-1), ['2', 'rev-fresh']);
+  assert.deepEqual(perfIds(), [repeated[49].pairId]);
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
   rev = 'rev-expired';
   $(wPerf, '.sh-pane-perf .sh-audit-pages button:last-child').click();
   await settle();
@@ -932,6 +956,15 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
   await settle();
   assert.deepEqual(seenRevs.at(-1), ['1', null]);
   assert.deepEqual(perfIds(), repeated.map(r => r.pairId));
+  // Previous from page 2 still checks the displayed revision before returning to page 1.
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  rev = 'rev-expired-2';
+  $(wPerf, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(seenRevs.at(-1), ['1', 'rev-expired']);
+  assert.match($(wPerf, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerf, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
 
   // E7: while viewing page 2, a live snapshot with a new revision must NOT silently reload page 2 against the shifted order.
   rev = 'rev-fresh';

@@ -2,7 +2,11 @@
 // One set of filters and tabs for single-project and read-only code audits.
 window.DASH_APP.readAudit = async (params, signal) => {
   const res = await window.fetch('api/audit-findings?' + new URLSearchParams(params), { cache: 'no-store', signal });
-  if (!res.ok) throw new Error(await res.text() || String(res.status));
+  if (!res.ok) {
+    const err = new Error(await res.text() || String(res.status));
+    err.status = res.status;
+    throw err;
+  }
   return res.json();
 };
 window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, auditLabel, countLabel, filedStates }) => {
@@ -12,6 +16,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   const size = 50;
   const ALL_KEY = '\0all';
   const CHANGED_MSG = 'Audit results changed. Reload the findings and try again.';
+  const changedError = () => Object.assign(new Error(CHANGED_MSG), { changed: true });
   const rowId = r => r?.pairId ?? (r?.x?.repo !== undefined ? r.x.repo + '\0' + r.f?.pairId : undefined);
   const samePrefix = (prev, next, count, cmp) => {
     if (!prev || next.length < count) return false;
@@ -104,7 +109,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       if (!fresh && state.mergedFor >= number) {
         state.number = number;
         state.serial = ++serial;
-      } else if (!fresh && state.streams && number !== state.number) {
+      } else if (state.streams && ((!fresh && number !== state.number) || (fresh && number === state.number && !state.changed && number > 1))) {
         state.number = number;
         state.serial = ++serial;
         state.loading = true;
@@ -119,7 +124,9 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       state.number = number;
       state.serial = ++serial;
     } else {
-      const expectedRevision = !fresh && ui.tab === 'open' && number !== state.number ? state.result?.revision : undefined;
+      const keepRev = ui.tab === 'open' && !state.changed &&
+        ((!fresh && number !== state.number) || (fresh && number === state.number));
+      const expectedRevision = keepRev ? (state.result?.revision || state.expectedRevision) : undefined;
       pages.set(repo, { number, expectedRevision, forRevision: expectedRevision ? state.revision : undefined });
       if (ui.cur?.repo === repo) ui.cur.pending = true;
     }
@@ -135,7 +142,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       const part = n === first.page ? first : await read({ ...query, page: n, revision: first.revision });
       if (!first.revision || part.revision !== first.revision || part.total !== first.total ||
           part.page !== n || !Array.isArray(part.rows) || part.rows.length !== Math.min(size, first.total - rows.length)) {
-        throw new Error('Audit results changed. Reload the findings and try again.');
+        throw changedError();
       }
       rows.push(...part.rows);
     }
@@ -183,7 +190,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     bar.setAttribute('role', 'status');
     bar.dataset.key = 'page:' + state.serial;
     if (state.error) {
-      const reload = Boolean(state.expectedRevision || state.changed);
+      const reload = Boolean(state.changed);
       bar.append(inst.deps.said(h('span', 'sh-hint'), 'Cannot load findings. ' + state.error, { repo }),
         button(reload ? 'Reload page 1' : 'Retry', () => move(repo, reload ? 1 : state.number, true)));
     } else bar.append('Loading findings…');
@@ -257,9 +264,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
         const part = await read({ ...params(st.repo), page: nextPage, revision: st.serverRev });
         if (stale()) return;
         if (!validPage(part, nextPage, st.serverRev, st.total, st.rows.length)) {
-          const err = new Error(CHANGED_MSG);
-          err.changed = true;
-          throw err;
+          throw changedError();
         }
         st.rows.push(...part.rows.map(f => ({ x: st.x, data: st.data, f })));
         st.pagesLoaded = nextPage;
@@ -267,7 +272,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     })().catch(err => {
       if (stale()) return;
       state.error = err.message;
-      state.changed = Boolean(state.number > 1 || err.changed);
+      state.changed = Boolean(err.changed || (err.status === 409 && state.streams.some(st => st.serverRev)));
     }).finally(() => {
       if (stale()) return;
       state.inFlight = 0;
@@ -399,11 +404,14 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
           if (expectedRevision) q.revision = expectedRevision;
           read(q).then(async result => {
             if (!validPage(result, number, null, null, 0)) throw new Error('Invalid findings page.');
-            if (expectedRevision && result.revision !== expectedRevision) throw new Error(CHANGED_MSG);
+            if (expectedRevision && result.revision !== expectedRevision) throw changedError();
             if (ui.across && ui.checked.size) await matching(repo, state, result);
             state.result = result;
             state.number = result.page;
-          }).catch(err => { state.error = err.message; }).finally(() => {
+          }).catch(err => {
+            state.error = err.message;
+            state.changed = Boolean(err.changed || (expectedRevision && err.status === 409));
+          }).finally(() => {
             if (pages.get(repo) === state) redrawNow(inst);
           });
         }
