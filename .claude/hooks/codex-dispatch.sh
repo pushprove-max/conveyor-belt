@@ -103,10 +103,27 @@ CWD=$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev/null)
 # the registration pins ONE dispatcher, and a worktree must run its own
 # checkout's hooks (a worktree's guards can differ from main's mid-plan).
 #
-# Exit 0, not 1: the registration is user-level, so Codex opens plenty of
-# folders that are no checkout at all. There is no settings.json to run there,
-# which is not-applicable rather than a failure.
-ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || exit 0
+# Exit 0 only for a folder that is not in a checkout: the registration is
+# user-level, so Codex opens plenty of folders with no repo at all. When git
+# fails inside a folder with a .git entry in it or above it (a broken worktree
+# link, an ownership refusal, a dangling .git symlink), call cannot_run instead
+# of exiting 0 and run no hook from the unresolved checkout.
+ROOT=$(git -C "$CWD" rev-parse --show-toplevel 2>/dev/null) || {
+  rc=$?
+  dir=$(CDPATH='' cd -P -- "$CWD" 2>/dev/null && pwd -P && printf x) || cannot_run "cannot enter cwd $CWD"
+  dir=${dir%$'\nx'}
+  while :; do
+    if [ -e "${dir%/}/.git" ] || [ -L "${dir%/}/.git" ]; then
+      err=$(git -C "$CWD" rev-parse --show-toplevel 2>&1 >/dev/null) || :
+      err=${err%%$'\n'*}
+      cannot_run "git could not resolve checkout (${err:-exit $rc})"
+    fi
+    [ "$dir" != / ] || break
+    dir=${dir%/*}
+    dir=${dir:-/}
+  done
+  exit 0
+}
 
 LOG="${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/codex-dispatch.log"
 mkdir -p "${LOG%/*}" 2>/dev/null

@@ -1135,7 +1135,10 @@ Claude session goes unenforced in a Codex one, so the card's report names none. 
 card blocks saying why, when Codex is not on PATH, its `exec` has no `--dangerously-bypass-hook-trust` (an older Codex,
 whose hooks would wait on a trust prompt and never run), `node` is not on PATH, the guard hook, `opencode/screen.mjs`
 or `opencode/guard.sh` is missing, or the card's settings file is. Personal hooks in
-`~/.codex/hooks.json` run beside the guard hook only when a fix resumes a thread in the user's home.
+`~/.codex/hooks.json` run beside the guard hook only when a fix resumes a thread in the user's home. When
+`.claude/hooks/codex-dispatch.sh` runs for a folder with a `.git` entry in it or above it and Git cannot resolve the
+checkout (a broken worktree link, an ownership refusal or a dangling `.git` symlink), it runs no hook and exits 1 with
+a message that says hooks did not run.
 
 ## Agent programs
 
