@@ -209,14 +209,15 @@
     button.onclick = () => {
       if (!def || busy || !button.isConnected) return;
       if (def.presses === 2 && (armed?.token !== token || Date.now() >= armed.until)) {
+        const armMs = window.DASH_SHARED.ARM_MS;
         disarm();
-        armed = { token, until: Date.now() + 5000 };
+        armed = { token, until: Date.now() + armMs };
         const w = id === 'merge-pr' ? ciWarnOf(view.groups.find(g => g.repo === repo)?.dock) : null;
         const effect = id === 'merge-pr' && w ? ` · ${w.chip} · ${w.note}`
           : id === 'retry-land' ? ' · Open findings become released follow-ups' : id === 'push-anyway' ? ' · ' + context : '';
         const target = id === 'push-anyway' || place === 'board' ? caption : [caption, ...args].join(' ');
-        show('Press again within 5 seconds · ' + repo + ' · ' + target + effect);
-        timer = window.setTimeout(() => { clearNotice(); disarm(); }, 5000);
+        show(`Press again within ${armMs / 1000} seconds · ${repo} · ${target}${effect}`);
+        timer = window.setTimeout(() => { clearNotice(); disarm(); }, armMs);
         refresh();
         return;
       }

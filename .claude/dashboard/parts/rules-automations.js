@@ -10,7 +10,6 @@
 (() => {
   'use strict';
 
-  const ARM_MS = 5000;
   const CLIS = ['claude', 'codex', 'opencode', 'antigravity'];
   const DAYS = [
     ['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'],
@@ -173,7 +172,7 @@
         st.armTimer = null;
         render();
       }
-    }, ARM_MS);
+    }, sh.ARM_MS);
   }
 
   function formatUsd(usd, spendKnown, status) {
