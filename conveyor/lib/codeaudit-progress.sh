@@ -1,15 +1,45 @@
 # SPDX-License-Identifier: Apache-2.0
+# --retry <run> --model <spec> <pair>... keeps the original chain for checkpoint compatibility.
+ca_retry_args() {
+  local cli model effort pid
+  [ "$#" -ge 6 ] && [ "$#" -le 405 ] && [ "$4" = --model ] || return 1
+  tamodel "$CA_LABEL retry" "$CLINAMES" "$5" || return 1
+  for pid in "${@:6}"; do
+    [[ $pid =~ $CA_PAIRRX ]] || return 1
+  done
+  ca_retry=$(jq -cen --arg c "$cli" --arg m "$model" --arg e "$effort" --args '
+    $ARGS.positional | select(length == (unique|length)) | {cli:$c,model:$m,effort:$e,pairIds:.}' -- "${@:6}") || return 1
+  ca_continue "$1" "$3"
+}
+
+# Serialize the current-run check and enqueue with taqueue. Release the lock before taask.
+ca_queue_record() (
+  if [ "${ca_retry:-null}" != null ]; then
+    exec {TALOCK}>>"$TESTACTS/queue.lock" && flock "$TALOCK" ||
+      { echo "conveyor: cannot lock the test action queue for retry" >&2; return 1; }
+    jq -se --argjson new "$2" '
+      map(select(.action==$new.action and .project==$new.project))
+      | select(all(.[]; .state!="running" and .state!="queued"))
+      | max_by([.end // .start,.start,.asked])
+      | .id==$new.continueId and .commit==$new.commit and .area==$new.area
+        and ($new.retry.pairIds - [.unjudged[].pairId] == [])' "$TESTACTS"/*.json >/dev/null ||
+      { echo "conveyor: audit changed or busy. Refresh before retrying." >&2; return 1; }
+  fi
+  [ -n "$2" ] && taput "$1" "$2" ||
+    { echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
+)
+
 # Rebuild only the original scope. Run it through the usual flag and model checks.
 ca_continue() {
   local args head
   [[ $2 =~ ^[0-9a-f]{12}$ ]] || return 1
   head=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || return 1
-  args=$(jq -er --arg head "$head" --arg a "$1" --arg id "$2" --arg p "$REPO" '
+  args=$(jq -er --argjson retry "$ca_retry" --arg head "$head" --arg a "$1" --arg id "$2" --arg p "$REPO" '
     def spec: [.cli,.model,.effort] | join(":");
     select(.action==$a and .id==$id and .project==$p and .end and .state!="done"
       and .commit==$head)
     | select(if $a=="pattern-scan" then .canContinue and .remaining>0 and .reviewed>0
-             else .action!="security-audit" and .coverage.resumable and .coverage.remainingPairs>0
+             else (.action!="security-audit" or $retry!=null) and .coverage.resumable and .coverage.remainingPairs>0
                and (.coverage.truncated|not) and .profile==null end)
     | ["--model", spec, (if .area then "--area", .area else empty end),
        (if $a=="pattern-scan" then
@@ -38,7 +68,8 @@ ca_launch_ok() {
 
 # Count each submitted pair once, including when a fallback retries it.
 ca_submit() {
-  submitted=$(jq -ce --argjson p "$pids" '. + $p | unique' <<<"$submitted") &&
+  attempts=$(jq -ce --arg model "$mspec" --argjson pairs "$pids" '. + [{model:$model,pairIds:$pairs}]' <<<"$attempts") &&
+    submitted=$(jq -ce --argjson p "$pids" '. + $p | unique' <<<"$submitted") &&
     cov=$(jq -ce --slurpfile p <(printf '%s' "$submitted") '.submittedPairs=($p[0]|length)' <<<"$cov") &&
     ca_publish
 }
@@ -67,23 +98,28 @@ ca_resume() {
       return 1
     fi
     if jq -e --arg d "$ca_digest" '.digest == $d' <<<"$prior_result" >/dev/null; then
-      ca_checkpoint=$(jq -ce '.result | .unjudged = []' <<<"$prior_result") || return 1
+      ca_checkpoint=$(jq -ce --argjson ids "$retry_ids" '
+        .result | if $ids==null then .unjudged=[] else select(($ids - [.unjudged[].pairId]) == []) end' <<<"$prior_result") || return 1
       r=$(jq -c --arg from "$(jq -r .scanId <<<"$prior_result")" '.resumedFrom = $from' <<<"$r") || return 1
     fi
   fi
-  jq -e '.continueId == null or .continueId == .resumedFrom' <<<"$r" >/dev/null || return 1
-  ca_progress "$ca_checkpoint" || return 1
+  jq -e 'if has("retry") then .continueId != null and .continueId == .resumedFrom
+           and (.retry.pairIds | type=="array" and length>0 and length==(unique|length))
+         else .continueId == null or .continueId == .resumedFrom end' <<<"$r" >/dev/null || return 1
+  ca_progress "$ca_checkpoint" "$retry_ids" || return 1
   ca_publish
 }
 
 # Inclusion is not a decision. Every required pair in a group must have passed the proof or SKIP gate.
 ca_progress() {
   local result=$1
-  cov=$(jq -ce --slurpfile m <(printf '%s' "$result") --argjson cov "$cov" --slurpfile held "$exfile" '
+  cov=$(jq -ce --slurpfile m <(printf '%s' "$result") --argjson cov "$cov" --slurpfile held "$exfile" --argjson ids "${2:-null}" '
     INDEX(($m[0].findings[], ($m[0].skipped[] | select(.fingerprint))); .pairId) as $done
     | INDEX($held[0][]; .) as $excluded
     | [.requiredGroups[] | map(select($excluded[.] == null))] as $groups
     | ($groups | add // [] | unique) as $pairs
+    | select($ids==null or
+        ((.truncated|not) and ($ids - ($pairs | map(select($done[.] == null)))) == []))
     | ($pairs | map(select($done[.] != null)) | length) as $reviewed
     | ($groups | map(select(all(.[]; $done[.] != null))) | length) as $complete
     | $cov + {findingCount:($m[0].findings|length), submittedPairs:($cov.submittedPairs // 0), reviewedPairs:$reviewed, remainingPairs:(($pairs|length)-$reviewed),
@@ -96,7 +132,8 @@ ca_progress() {
 }
 
 ca_publish() {
-  r=$(jq -c --argjson c "$cov" '. + {coverage:$c, watermarkHeld:true}' <<<"$r") || return 1
+  r=$(jq -c --argjson c "$cov" --slurpfile log <(printf '%s' "$attempts") '
+    . + {coverage:$c, watermarkHeld:true, attempts:$log[0]}' <<<"$r") || return 1
   taput "$f.json" "$(jq -c --argjson p "$me" '.pid=$p' <<<"$r")"
 }
 

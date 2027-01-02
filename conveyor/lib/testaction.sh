@@ -465,8 +465,11 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
     [[ $4 = 12-hour || $4 = 24-hour ]] || { echo "conveyor: the Time setting is 12-hour or 24-hour, not \"$4\"; no session started" >&2; return 2; }
     zone=$3 hours=$4; set -- explain "$5"
   fi
-  local continuation='' resume_args=()
-  if [ "${2:-}" = --continue ] && { [ "$1" = pattern-scan ] || ca_spec "$1"; }; then
+  local continuation='' resume_args=() ca_retry=null
+  if [ "${2:-}" = --retry ] && ca_spec "$1"; then
+    ca_retry_args "$@" || { echo "conveyor: invalid or stale retry. Refresh the audit and select outstanding pairs." >&2; return 2; }
+    set -- "$1" "${resume_args[@]}"
+  elif [ "${2:-}" = --continue ] && { [ "$1" = pattern-scan ] || ca_spec "$1"; }; then
     [ "$#" = 3 ] && ca_continue "$1" "$3" || { echo "conveyor: checkpoint missing or incompatible. Start a new audit." >&2; return 2; }
     set -- "$1" "${resume_args[@]}"
   fi

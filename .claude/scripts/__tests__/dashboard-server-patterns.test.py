@@ -64,6 +64,10 @@ class PatternScan(unittest.TestCase):
         cases = (
             (act('pattern-scan', '--continue', ID), ['testaction', 'pattern-scan', '--continue', ID]),
             (act('ssot-audit', '--continue', ID), ['testaction', 'ssot-audit', '--continue', ID]),
+            (act('deadcode-audit', '--retry', ID, '--model', 'antigravity:gemini-helium-medium:medium',
+                 'orphan-module:0123456789abcdef', 'test-only-symbol:0123456789abcdef'),
+             ['testaction', 'deadcode-audit', '--retry', ID, '--model', 'antigravity:gemini-helium-medium:medium',
+              'orphan-module:0123456789abcdef', 'test-only-symbol:0123456789abcdef']),
             (act('pattern-scan'), ['testaction', 'pattern-scan']),
             (act('pattern-scan', 'stop', ID), ['testaction', 'pattern-scan', 'stop', ID]),
             (act('pattern-scan', '--since', '30d', '--area', 'conveyor/lib', '--diffs', 'hotspots', '--model', 'claude:claude-opus-5-5:high'),
@@ -104,7 +108,10 @@ class PatternScan(unittest.TestCase):
         bad += [('--since', s) for s in ('-1', 'a..b', '', 's' * 121, '0d', '00d', '3651d', '10000d')] + [('--diffs', 'some')]
         # --source: any value but commits, selfheals or both (the host's exit 2), its case or spacing changed included.
         bad += [('--source', s) for s in ('', 'all', 'Commits', 'selfheal', 'both ', 'commits,selfheals', '-x', 'both;id')]
+        retry = ('deadcode-audit', '--retry', ID, '--model', 'claude:m:low')
         bodies = [act('pattern-scan', k, v) for k, v in bad] + [
+            act(*retry), act(*retry, 'duplicate-helper:0123456789abcdef'),
+            act(*retry, 'orphan-module:0123456789abcdef', 'orphan-module:0123456789abcdef'),
             act('pattern-scan', '--area'), act('pattern-scan', '--area', 'a', '--area', 'b'), act('pattern-scan', '--source', 'commits', '--source', 'both'),act('pattern-scan', '--output', 'x'),
             act('pattern-scan', '--source'),  # --source with its value missing, not only an empty one
             act('pattern-scan', '--since', 'all', '--diff', 'main'), act('pattern-scan', 'stop'), act('pattern-scan', 'stop', 'nope'),

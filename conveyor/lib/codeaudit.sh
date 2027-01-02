@@ -487,7 +487,7 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
     mkdir -p "$TESTACTS/$CA_SUB" && prof=$(ca_profile "$profile" "$sha" "$TESTACTS/$CA_SUB/$id.profile") \
       || { echo "conveyor: the profile's result could not be kept; no session started" >&2; return 1; }
   fi
-  taput "$TESTACTS/$id.json" "$(jq -cn --arg resume "${continuation:-}" --argjson prof "$prof" --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson sk "$sk_json" --argjson l "$TESTACTION_TIMEOUT" \
+  ca_queue_record "$TESTACTS/$id.json" "$(jq -cn --argjson retry "${ca_retry:-null}" --arg resume "${continuation:-}" --argjson prof "$prof" --arg action "$CA_ACT" --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$pcli" --arg m "$pmodel" --arg e "$peffort" --argjson fb "$fb_json" --argjson sk "$sk_json" --argjson l "$TESTACTION_TIMEOUT" \
     --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg a "${area%/}" \
     '{id: $id, action: $action, file: null, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e, fallbacks: $fb, skeptic: $sk,
       limit: $l, verdict: null, area: (if $a == "" then null else $a end), findings: null, cards: null, skipped: null, unjudged: null,
@@ -495,8 +495,9 @@ ca_audit() { # [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli
         remainingGroups:null,remainingPairs:null,incompleteReason:null,resumable:false},
       batch:0,batches:null,modelSkipped:null,watermarkHeld:true}
       + (if $resume == "" then {} else {continueId:$resume} end)
+      + (if $retry == null then {} else {retry:$retry} end)
       + (if $prof == null then {} else {profile: $prof} end)')" \
-    || { ca_scanrm "$TESTACTS/$id"; echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
+    || { ca_scanrm "$TESTACTS/$id"; return 1; }
   taask "$id"
 }
 
@@ -572,6 +573,8 @@ ca_run() { # <the record> <worktree>
   local ca_scope='' ca_digest='' ca_fd='' prior_result=null facts ca_deadline=$((EPOCHSECONDS + TESTACTION_TIMEOUT))
   local ca_checkpoint='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}'
   local r=$1 wt=$2 id sha area tc f sdir bdir exfile rc=0 stopped='' out cov ex bfiles=() bcount=0 hv me=$BASHPID ssotwh=false need_agy=false ca_direct_hv='' direct_n=0
+  local retry_ids attempts='[]'
+  retry_ids=$(jq -c '.retry.pairIds' <<<"$r") || return 1
   trap 'stopped=1' TERM
   jqget "$r" id id commit sha area area cli tc || return 1
   f=$TESTACTS/$id sdir=$TESTACTS/$CA_SUB bdir=$sdir/$id.batches exfile=$sdir/$id.exclude
@@ -648,7 +651,7 @@ ca_run() { # <the record> <worktree>
       || { rm -rf "$bdir"; ca_direct_hv=''; ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE could not be written" '{}'; taqueue; return 0; }
     direct_done=$(jq -c --argjson cov "$cov" '. + {unjudged: [], coverage: $cov, modelSkipped: false, watermarkHeld: true}' <<<"$ca_direct_hv")
   fi
-  need_agy=$(jq -r '[.cli, (.fallbacks // [] | .[] | .cli), (.skeptic.cli // empty)] | any(. == "antigravity")' <<<"$r" 2>/dev/null) || need_agy=false
+  need_agy=$(jq -r '[(.retry.cli // .cli), (.fallbacks // [] | .[] | .cli), (.skeptic.cli // empty)] | any(. == "antigravity")' <<<"$r") || return 1
   out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null \
     && { [ "${CA_REDACT_WT:-false}" != true ] || python3 "$CODE/tools/$CA_TOOL" --redact-worktree "$wt" 2>&1; } \
     && { [ "$need_agy" != true ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
@@ -752,7 +755,7 @@ ca_parse() { # <text file> <the record> [<dossier file>] [<event cause>] [<model
           pairId: $pid,
           detector: ($meta[$pid].detector // null),
           location: ($meta[$pid].location // null),
-          cause: $c,
+          cause: $c, tried: (if $mspec=="" then [] else [$mspec] end),
           refusedBy: (if ($c == "refused" or $c == "filtered") and $mspec != "" then $mspec else null end)
         })) as $unjudged
     | del(.textKeys, .refusalProse)

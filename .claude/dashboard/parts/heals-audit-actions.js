@@ -359,7 +359,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   const mp = () => window.DASH_APP.use('model-picker');
 
   // ---- mutations ----
-  function runOrStop(repo, runId, btn, modelOverride = null, resume = null) {
+  function runOrStop(repo, runId, btn, retry = null, resume = null) {
     if (resume && (inst.ui.busy || inst.ui.cur?.repo !== repo ||
       inst.ui.cur.data.run?.id !== resume || !inst.ui.cur.data.run.canContinue)) return;
     const { S } = inst.deps;
@@ -373,11 +373,15 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     };
     let args = stop ? [runId] : resume ? ['--continue', resume] : [];
     if (!stop && inst.ui.started.has(repo)) return;
-    if (!stop && !resume) {
+    if (retry) {
+      const built = mp().chainArgs([retry.row], MODEL_RX);
+      if (!built.ok) { failLocal(fbOpts, `Not started: ${built.error}`); return; }
+      args = ['--retry', resume, ...built.args, ...retry.ids];
+    } else if (!stop && !resume) {
       const area = validateArea(inst, inst.ui.areas.get(repo) || '');
       if (!area.ok) { failLocal(fbOpts, `Not started: ${area.error}`); return; }
       if (area.area) args = ['--area', area.area];
-      const rows = modelOverride || inst.ui.modelDrafts.get(repo);
+      const rows = inst.ui.modelDrafts.get(repo);
       if (Array.isArray(rows) && rows.length) {
         const built = mp().chainArgs(rows, MODEL_RX);
         if (!built.ok) { failLocal(fbOpts, `Not started: ${built.error}`); return; }
@@ -715,8 +719,9 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     });
   }
 
-  function retryUnjudged(repo, row, btn) {
-    runOrStop(repo, null, btn, [row]);
+  function retryUnjudged(repo, run, row, ids, btn) {
+    if (!ids.length || !run?.id || !ids.every(id => inst.ui.cur?.data.unjudged.some(u => u.pairId === id))) return;
+    runOrStop(repo, null, btn, { row, ids }, run.id);
   }
 
   function dismissUnjudged(repo, pairId) {

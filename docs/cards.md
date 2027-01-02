@@ -1727,6 +1727,13 @@ If you pass `--fallback` (up to two models), Conveyor retries only unjudged pair
 If all models refuse a multi-candidate batch, Conveyor splits the batch into smaller slices (at most six calls on the last model).
 If no candidates remain, Conveyor makes no model call. A non-empty run with zero valid decisions ends `failed`.
 A verified pair can reopen if the problem returns.
+
+**Review incomplete** lists the cause for each candidate, such as invalid output or a refusal.
+Select one or more candidates, or choose **Select all visible**. **Clear** removes the selection.
+Choose a CLI, model and effort for this retry. Select **Retry selected**, check the count, model and revision,
+then select it again to confirm the cost. Conveyor sends only those candidates and keeps the earlier decisions.
+The retry keeps the fallback settings and leaves your defaults unchanged. **Continue** uses the original model
+for all remaining pairs. Both actions need a current checkpoint at the same revision.
 After a card lands, run the audit's [`verify` command](commands.md). It checks the original symbols or
 replays the inputs that exposed a guard conflict. If it cannot check the evidence, it reports `Could not verify`.
 

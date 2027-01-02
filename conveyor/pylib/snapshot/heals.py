@@ -724,6 +724,10 @@ def _audit_recent(item):
 def _audit_run(r, folder, now):
     """Use the run's own coverage or its pre-scanner facts while it runs. Only a run with a profile needs now."""
     out = {k: r.get(k) for k in AUDIT_RUN_KEYS}
+    # The live judge can differ from the original chain shown for Continue.
+    if r.get("state") in ("queued", "running") and isinstance(r.get("retry"), dict):
+        for key in ("cli", "model", "effort"):
+            out[key] = r["retry"].get(key)
     for k in ("batch", "batches"):
         val = r.get(k)
         if type(val) is int and val > 0:

@@ -6991,9 +6991,9 @@ Cards show **2/2 Confirmed** (green), **Disputed by Skeptic** (amber, with the v
 **Not cross-checked** (when the Skeptic refuses, times out or fails). When disputed findings exist, use
 **Show Disputed (N)** (**Disputed** in **Performance**) in the filter bar to show or hide them. Disputed findings stay in **Open** so you can dismiss,
 **File held** or **File & queue** them.
-If a model refuses or cannot finish a candidate, the amber **Review incomplete · N unjudged (model refused)** banner lists each
-`path:line`, detector, models tried, and a **Watermark held** badge. Pick an alternate model and select **Retry with model** to rerun
-it, or select **Dismiss** to hide it locally. While unjudged candidates remain, the view never reports a clean empty state alone.
+**Review incomplete** shows each candidate’s `path:line`, detector, cause and model. The watermark stays on hold.
+Select one or more candidates, choose a model and confirm **Retry selected** for the revision shown.
+**Continue** uses the original model for all remaining pairs. **Dismiss** hides a candidate locally.
 Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and skips after each wave.
 Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
 with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a

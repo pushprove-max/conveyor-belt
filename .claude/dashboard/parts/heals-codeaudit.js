@@ -755,6 +755,8 @@
   function renderAllProjects(inst, sec, m) {
     const { S, h, patch } = inst.deps;
     inst.ui.cur = null;
+    inst.ui.retry = null;
+    inst.ui.auditConfirm?.reset();
     const projects = m.lists.map(x => ({ x, data: normalizeSsot(x[inst.cfg.key]) }));
     inst.nav.begin(m.lists);
     const separate = projects.some(p => p.x[inst.cfg.key]?.findingsRev);
@@ -866,7 +868,7 @@
     out.push(tiles);
     const drawer = modelsOf(inst).modelsDrawerEl(x);
     if (drawer) out.push(drawer);
-    const unjudgedBannerEl = window.DASH_APP.use('heals-unjudged', { arr, str, fin, mp, modelsOf, draftKey, redrawNow, isRunning, actionsOf });
+    const unjudgedBannerEl = window.DASH_APP.use('heals-unjudged', { arr, str, fin, mp, modelsOf, draftKey, redrawNow, coverage, actionsOf });
     const unjudged = unjudgedBannerEl(inst, x, data);
     if (unjudged) out.push(unjudged);
     const trunc = !pending && truncBannerEl(inst, data.coverage);
@@ -938,7 +940,7 @@
     const ui = {
       repo: null, cond: 'all', query: '', showDisputed: false, signals: new Set(), tab: 'open', checked: new Set(), busy: false, started: new Map(), batchTarget: null,
       areas: new Map(), drafts: new Map(), reasons: new Map(), expanded: new Set(), local: new Map(), cur: null,
-      modelsOpen: new Set(), modelDrafts: new Map(), skepticDrafts: new Map(), modelNotes: new Map(), savedOverrides: new Map(), retryModels: new Map(),
+      modelsOpen: new Set(), modelDrafts: new Map(), skepticDrafts: new Map(), modelNotes: new Map(), savedOverrides: new Map(), retry: null,
     };
     const chips = cfg.conditions.map((c, order) => ({ ...c, key: c.label, order }));
     const inst = {

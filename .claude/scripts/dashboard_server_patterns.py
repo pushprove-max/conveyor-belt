@@ -278,6 +278,15 @@ def ps_fault(a, v):
     if is_control_audits(a):
         return control_audits_fault(v)
     if a == 'pattern-scan' or a.endswith('-audit'):
+        if v[:1] == ['--retry']:
+            family = a.partition('-')[0]
+            if family not in CODE_AUDITS or not 5 <= len(v) <= 404:
+                return ''
+            ids = v[4:]
+            if (_base.RUN_ID.fullmatch(v[1]) and v[2] == '--model' and pattern_scan_model_ok(v[3])
+                    and len(set(ids)) == len(ids) and all(CODE_AUDITS[family][1].fullmatch(i) for i in ids)):
+                return None
+            return ''
         if len(v) == 2 and v[0] == '--continue':
             return None if _base.RUN_ID.fullmatch(v[1]) else ''
         return _flags_fault(v, PS_FLAGS if a == 'pattern-scan' else AUDIT_FLAGS)

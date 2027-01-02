@@ -17,6 +17,8 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   }
 
   function suspend() {
+    ui.auditConfirm?.reset();
+    ui.retry = null;
     detail = null;
     focusRepo = undefined;
     for (const [repo, state] of pages) {
@@ -205,7 +207,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       };
       tiles.append(inst.verify.kpiTileEl({
         label: 'Unjudged', value: String(uCount), active: false, onClick: onUnjudged,
-        sub: uCount ? 'Model refused; watermark held' : 'No unjudged candidates',
+        sub: uCount ? 'Review incomplete · Watermark held' : 'No unjudged candidates',
         status: uCount ? 'Held' : 'Clear', tone: uCount ? 'warn' : 'ok',
       }));
       const uTab = h('button', '', 'Unjudged ');
