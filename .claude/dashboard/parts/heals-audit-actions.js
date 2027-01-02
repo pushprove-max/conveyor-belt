@@ -1,225 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Code audit mutation handlers and ACT_FEEDBACK wiring for the Code Audits hub.
-// Loaded right before parts/heals-codeaudit.js (panels/index.js).
-window.DASH_APP.openAuditPane = function openAuditPane(key, repo, S) {
-  'use strict';
-  const ov = window.CT_OVERLAYS;
-  const ctx = S?.ctx;
-  const curRepo = ov?.currentRepo?.() || '';
-  if (repo && curRepo && curRepo !== repo && typeof ov?.setProject === 'function') {
-    ov.setProject(repo);
-  }
-  const ds = document.documentElement.dataset;
-  const want = { view: 'audits', audit: key, list: null };
-  if (ds.ctDest !== 'selfheals' || ds.ctSub !== 'audits') {
-    ov?.go?.('selfheals', 'audits', true, false, null, want);
-    if (ctx?.param?.('view') !== 'audits' || ctx?.param?.('audit') !== key) ctx?.params?.(want);
-  } else if (ctx?.param?.('view') !== 'audits' || ctx?.param?.('audit') !== key) {
-    ctx?.params?.(want);
-  }
-  if (S?.parts?.panes?.[key]?.hidden !== false) ctx?.redraw?.();
-};
-
-// A start belongs to one scanner and project. Feedback toasts may expire before
-// the snapshot arrives. Only a changed action needs a redraw between snapshots.
-window.DASH_APP.auditStart = (() => {
-  function begin(map, repo, prevId) {
-    const s = { prevId, at: Date.now(), state: 'sending' };
-    map.set(repo, s);
-    return s;
-  }
-
-  function answer(s, text, lost) {
-    s.state = lost ? 'unknown' : 'started';
-    const id = text.split('\n').pop().trim();
-    s.runId = window.DASH_APP.auditRun.id.test(id) ? id : null;
-    s.text = s.runId ? text.slice(0, text.lastIndexOf(id)).trim() : text;
-    s.accepted = Date.now();
-  }
-
-  // Bridge the panel cache only for a confirmed action. The visible hub supplies the clock.
-  function watch(audit, redraw) {
-    let current;
-    const projects = new Map();
-    const coverage = window.DASH_APP.use('heals-coverage');
-    function suspend() {
-      current?.request?.abort();
-    }
-    function observe(repo, pending, snapshot) {
-      if (current?.repo !== repo) {
-        suspend();
-        current = projects.get(repo);
-      }
-      const id = pending ? pending.runId : current?.id;
-      if (!current || current.id !== id) {
-        suspend();
-        current = { repo, id, attempts: 0, next: 0, changed: pending?.accepted };
-        projects.set(repo, current);
-      }
-      const w = current;
-      const matching = id && snapshot?.id === id;
-      const newer = !pending && w.run && snapshot && !matching && Date.parse(snapshot.start) > Date.parse(w.run.start);
-      if (newer || (matching && !coverage.active(snapshot))) {
-        w.id = undefined;
-        w.run = null;
-        suspend();
-      } else if (matching && !coverage.stale(w.run, snapshot)) {
-        w.run = snapshot;
-      }
-      const run = w.run || snapshot;
-      if (run && (!pending || run.id === id)) {
-        const signature = coverage.progressKey(run);
-        if (signature !== w.signature) {
-          w.signature = signature;
-          w.changed = Date.now();
-          w.error = '';
-        }
-      }
-      return run;
-    }
-    async function check(w) {
-      if (w.request || !w.id || (w.run && !coverage.active(w.run))) return;
-      const request = w.request = new window.AbortController();
-      w.next = Date.now() + (++w.attempts < 4 ? 1000 : 5000);
-      const timer = window.setTimeout(() => {
-        w.error = 'The action read timed out.';
-        request.abort();
-      }, 30000);
-      try {
-        const { run } = await window.DASH_APP.readAudit({ repo: w.repo, audit, status: 'progress', id: w.id }, request.signal);
-        if (request.signal.aborted || current !== w) return;
-        if (run?.id !== w.id || !coverage.knownState(run)) throw new Error('No matching action record.');
-        w.error = '';
-        if (coverage.stale(w.run, run) || coverage.progressKey(run) === w.signature) return;
-        w.run = { ...run, awaitingResults: !coverage.active(run) };
-      } catch (err) {
-        if (!request.signal.aborted) w.error = err.message;
-        return;
-      } finally {
-        window.clearTimeout(timer);
-        w.request = null;
-      }
-      redraw();
-      if (w.run?.awaitingResults) window.CT_OVERLAYS.refreshHeals(w.repo);
-    }
-    function update(ctx, pane) {
-      const w = current;
-      if (!w || !pane || pane.closest('[hidden], [data-ct-off]') || document.hidden) return;
-      const age = pane.querySelector('.audit-age');
-      if (!age) return;
-      const now = ctx.now();
-      const took = at => ctx.text.clockTook(Math.max(0, now - at) / 1000);
-      const elapsed = pane.querySelector('.audit-duration');
-      if (elapsed) elapsed.textContent = took(Number(elapsed.dataset.start));
-      if (w.changed) {
-        const error = w.error ? `Status unavailable. ${w.error}${/[.!?]$/.test(w.error) ? '' : '.'} ` : '';
-        const message = `${error}No new progress reported for ${took(w.changed)}.`;
-        age.replaceChildren();
-        ctx.text.fill(age, message, null, new Set(), 'notes');
-      }
-      if (w.attempts < 16 && now >= w.next) check(w);
-    }
-    return { observe, update, suspend, check: () => check(current) };
-  }
-
-  function tick(ctx, box) {
-    const ms = Math.max(0, ctx.now() - Number(box.dataset.wait));
-    box.querySelector('.sh-audit-elapsed').textContent = ctx.text.clockTook(ms / 1000);
-    box.lastElementChild.hidden = box.dataset.sending === 'true' || ms < 5 * 60 * 1000;
-  }
-
-  function waiting(ctx, map, repo, redraw, checkAction) {
-    const s = map.get(repo), h = ctx.h;
-    const box = h('div', 'sh-audit-wait');
-    box.dataset.wait = String(s.at);
-    box.dataset.sending = String(s.state === 'sending');
-    const label = s.state === 'sending' ? 'Starting…' : s.state === 'unknown'
-      ? 'The audit may have started.' : 'Started. Waiting for progress.';
-    const note = ctx.text.fill(h('span'), [label, s.text].filter(Boolean).join(' '), null, new Set(), 'notes');
-    note.setAttribute('role', 'status');
-    const check = h('button', 'btn btn-quiet', 'Check status');
-    check.type = 'button';
-    check.onclick = () => {
-      window.CT_OVERLAYS.refreshHeals(repo);
-      if (s.runId && checkAction) checkAction(repo);
-    };
-    const release = h('button', 'btn btn-quiet', 'I verified that no audit is active');
-    release.type = 'button';
-    release.onclick = () => {
-      if (map.get(repo) !== s) return;
-      map.delete(repo);
-      redraw();
-    };
-    box.append(note, h('span', 'sh-audit-elapsed'), h('span', 'audit-age'), check, release);
-    tick(ctx, box);
-    return box;
-  }
-
-  // Keep the button and its label in place. The question goes below the row.
-  function confirm(ctx, ui, b, bar, details, go, stop = false) {
-    const h = ctx.h, key = b.dataset.focus;
-    const question = h('div', 'sh-audit-confirm');
-    const note = h('span');
-    note.setAttribute('role', 'status');
-    const cancel = h('button', 'btn btn-quiet', 'Cancel');
-    cancel.type = 'button';
-    question.append(note, cancel);
-    bar.append(question);
-    b.dataset.guard = stop ? 'final' : 'spend';
-    b.classList.add(stop ? 'btn-final' : 'btn-cost');
-    const reset = (btn, box) => {
-      if (ui.auditConfirm?.key === key) ui.auditConfirm = null;
-      btn.setAttribute('aria-pressed', 'false');
-      box.hidden = true;
-    };
-    const questionFor = btn => btn.closest('.vfy-scanlive, .vfy-scanbar, .sh-unjudged-item').querySelector('.sh-audit-confirm');
-    // Snapshot patches can keep the live controls and discard the ones being drawn.
-    const resetLive = () => {
-      ui.auditConfirm = null;
-      for (const btn of document.querySelectorAll('[data-guard][aria-pressed="true"]')) {
-        if (btn.dataset.focus === key) reset(btn, questionFor(btn));
-      }
-    };
-    const show = (value, btn, box) => {
-      if (ui.auditConfirm?.key !== key) ui.auditConfirm?.reset();
-      ui.auditConfirm = { key, value, reset: resetLive };
-      btn.setAttribute('aria-pressed', 'true');
-      box.hidden = false;
-      box.firstElementChild.replaceChildren();
-      ctx.text.fill(box.firstElementChild, stop ? 'Select Stop again to stop this audit.'
-        : `${value}. Each batch may cost money. Select the same button again to confirm.`, null, new Set(), 'notes');
-    };
-    if (ui.auditConfirm?.key === key && ui.auditConfirm.value === details()) show(ui.auditConfirm.value, b, question);
-    else reset(b, question);
-    cancel.onclick = e => {
-      const box = e.currentTarget.parentElement;
-      const btn = box.parentElement.querySelector('[data-guard]');
-      reset(btn, box);
-      ctx.focusQuiet(btn);
-    };
-    b.onclick = (e) => {
-      const btn = e.currentTarget;
-      if (!btn.isConnected || btn.disabled) return;
-      const box = questionFor(btn);
-      const value = details();
-      if (ui.auditConfirm?.key !== key || ui.auditConfirm.value !== value) {
-        show(value, btn, box);
-        return;
-      }
-      reset(btn, box);
-      go(btn);
-    };
-  }
-
-  function jump(ctx, selector) {
-    const b = ctx.h('button', 'btn btn-quiet', 'View findings');
-    b.type = 'button';
-    b.onclick = (e) => e.currentTarget.closest('.sh-pane').querySelector(selector)?.scrollIntoView?.({ block: 'start' });
-    return b;
-  }
-  return { begin, answer, waiting, tick, confirm, jump, watch };
-})();
-
+// Loaded right after parts/heals-audit-watch.js and before parts/heals-codeaudit.js (panels/index.js).
 window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   'use strict';
   const {
@@ -405,13 +186,28 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       if (res.ok) {
         const msg = formatRunNote(inst, res.raw, stop);
         if (pending) start.answer(pending, res.raw, false);
+        if (stop) {
+          inst.progress?.stopRequested?.(repo, runId, ctrl, msg);
+          redrawNow(inst);
+          return;
+        }
         ctrl?.ok({ note: msg });
-      } else if (pending && !res.status && (!res.localError || /^No answer\b/.test(res.localError))) {
-        const reason = res.localError || 'The Board received no reply. Check status before starting again.';
-        start.answer(pending, reason, true);
-        ctrl?.lost({ msg: reason });
+      } else if (start.isLostReply(res) && (pending || stop)) {
+        if (pending) {
+          const reason = res.localError || (res.status ? res.text : 'The Board received no reply. Check status before starting again.');
+          start.answer(pending, reason, true);
+          ctrl?.lost({ msg: reason });
+        } else {
+          const detail = (res.localError || (res.status ? res.text : 'No answer came back')).replace(/[.!?]+$/, '');
+          inst.progress?.stopRequested?.(repo, runId, ctrl, 'Stop confirmed.', {
+            unconfirmed: true,
+            lostMsg: `${detail}. Checking status; the stop may still be taking effect.`,
+          });
+          redrawNow(inst);
+        }
       } else {
         if (pending) inst.ui.started.delete(repo);
+        if (stop) inst.progress?.stopFailed?.(repo, runId);
         const reason = res.localError || `${stop ? 'Not stopped' : 'Not started'}: ${S.ctx.refusal(res.text)}`;
         ctrl?.fail({ reason });
       }

@@ -19,9 +19,15 @@ window.DASH_APP.part('heals-coverage', () => {
     if (!active(next)) return false;
     const before = prev.coverage?.reviewedPairs ?? prev.reviewed;
     const after = next.coverage?.reviewedPairs ?? next.reviewed;
+    const prevSub = prev.coverage?.submittedPairs;
+    const nextSub = next.coverage?.submittedPairs;
+    const sameReviewed = count(before) && count(after) && after === before;
     return (prev.state === 'running' && next.state === 'queued') ||
       (count(before) && (!count(after) || after < before)) ||
-      (count(prev.batch) && (!count(next.batch) || next.batch < prev.batch));
+      (count(prevSub) && (!count(nextSub) || nextSub < prevSub)) ||
+      (count(prev.batch) && (!count(next.batch) || next.batch < prev.batch)) ||
+      (sameReviewed && posInt(prev.activeWindow) !== null &&
+        (posInt(next.activeWindow) === null || next.activeWindow < prev.activeWindow));
   }
 
   function consistent(c) {
@@ -352,11 +358,14 @@ window.DASH_APP.part('heals-coverage', () => {
     const box = h('section', 'sh-chk sh-ssot-running'), head = h('div', 'sh-chk-head');
     box.dataset.key = 'running';
     const t0 = S.ctx.parse(run.start || run.asked);
-    const st = runState(inst, run) || ['Running', 'info'];
+    const t1 = S.ctx.parse(run.end);
+    const st = inst.progress?.error?.() ? ['Status unavailable', 'warn'] : runState(inst, run) || ['Running', 'info'];
     head.append(h('h4', 'sh-sub', 'Audit progress'), S.ctx.chip(st[0], st[1]));
     if (t0 !== null) {
-      const dur = h('span', 'audit-duration', S.ctx.text.clockTook(Math.max(0, now - t0) / 1000));
+      const endMs = t1 !== null && t1 >= t0 ? t1 : null;
+      const dur = h('span', 'audit-duration', S.ctx.text.clockTook(Math.max(0, (endMs ?? now) - t0) / 1000));
       dur.dataset.start = t0;
+      if (endMs !== null) dur.dataset.end = endMs;
       head.append(dur);
     }
     const badge = shaBadge(inst, run.commit, x.repoUrl);

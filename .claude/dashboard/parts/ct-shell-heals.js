@@ -20,8 +20,8 @@ window.CT_SHELL_HEALS = (obj) => {
   const auditKeys = () => auditRegistry().map((e) => e.key);
   const auditOpen = (s) => (Number.isInteger(s.openTotal) && s.openTotal >= 0
     ? s.openTotal : Array.isArray(s.open) ? s.open.filter(obj).length : 0);
-  const auditLive = (s) => Boolean(obj(s.run) && (s.run.state === 'running' || s.run.state === 'queued'));
-  const patternLive = (s) => Boolean(obj(s.running) && (s.running.state === 'running' || s.running.state === 'queued'));
+  const liveOf = (repo, key, run) => Boolean(obj(run) && (run.state === 'running' || run.state === 'queued')
+    && !window.DASH_APP?.auditStart?.endedRun?.(repo, key, run.id));
   const patternOpen = (s) => {
     const l = obj(s.latest);
     if (!l || !Array.isArray(l.patterns)) return 0;
@@ -32,13 +32,13 @@ window.CT_SHELL_HEALS = (obj) => {
   };
   const auditSummary = (x, key) => {
     if (key === 'patterns') {
-      const scans = healsLists(x)?.map((r) => obj(r.patternScan)).filter(Boolean);
-      if (!scans?.length) return null;
-      return { live: scans.some(patternLive), open: scans.reduce((n, s) => n + patternOpen(s), 0) };
+      const rows = healsLists(x)?.filter((r) => obj(r.patternScan));
+      if (!rows?.length) return null;
+      return { live: rows.some((r) => liveOf(r.repo, key, r.patternScan.running)), open: rows.reduce((n, r) => n + patternOpen(r.patternScan), 0) };
     }
-    const audits = healsLists(x)?.map((r) => obj(r[key])).filter(Boolean);
-    if (!audits?.length) return null;
-    return { live: audits.some(auditLive), open: audits.reduce((n, s) => n + auditOpen(s), 0) };
+    const rows = healsLists(x)?.filter((r) => obj(r[key]));
+    if (!rows?.length) return null;
+    return { live: rows.some((r) => liveOf(r.repo, key, r[key].run)), open: rows.reduce((n, r) => n + auditOpen(r[key]), 0) };
   };
   const auditsTotal = (x) => {
     const ls = healsLists(x);

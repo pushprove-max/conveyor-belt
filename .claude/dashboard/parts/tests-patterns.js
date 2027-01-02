@@ -222,7 +222,7 @@
   }
   const start = () => window.DASH_APP.auditStart;
   const clearStart = repo => window.ACT_FEEDBACK?.clear(`tests:${repo}:pattern-run:${repo}`);
-  const isWaiting = s => s && s.state !== 'refused' && s.state !== 'ended';
+  const isWaiting = s => start().isWaiting(s);
   function sent(a, l) {
     const repo = S.d.repo, s = S.psSent.get(repo);
     if (!isWaiting(s)) return s;
@@ -313,16 +313,18 @@
     const h = S.ctx.h, el = h('div', 'vfy-scanlive tests-patterns-live'), head = h('div', 'tests-box-head'), btns = h('div', 'tests-box-btns');
     const text = S.texts.get(a.id) || '';
     el.dataset.id = a.id;
-    head.append(S.ctx.chip(a.state === 'queued' ? 'Queued' : 'Running', 'info'), h('span', 'board-label', NAME), ...actNow(a, false));
+    const err = S.progressError?.(), stopping = S.stopping.has(a.id);
+    head.append(S.ctx.chip(err ? 'Status unavailable' : a.state === 'queued' ? 'Queued' : 'Running', err ? 'warn' : 'info'), h('span', 'board-label', NAME), ...actNow(a, false));
     const out = a.hasText && !text ? S.showOutput(a) : h('pre', 'tests-out', text || 'Started. No output yet.');
     out.setAttribute('aria-live', 'polite');
     if (text) btns.append(button('Copy log', 'btn-quiet', 'pattern-copy', `Copy the text: ${NAME}`, () => copy(text)));
     const repo = S.d.repo;
-    const stop = button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop scan', 'btn-armed', 'pattern-stop', `Stop: ${NAME}`,
-      () => send('pattern-scan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => {
+    const stop = button(stopping ? 'Stopping…' : 'Stop scan', 'btn-armed', 'pattern-stop', `Stop: ${NAME}`,
+      (e) => (S.stopScan ? S.stopScan(repo, a.id, e?.tagName ? e : stop) : send('pattern-scan', ['stop', a.id], (t) => `Stop sent: ${NAME}. ${t}`, () => {
         if (S.psSent.get(repo)?.runId === a.id) S.psSent.delete(repo);
         if (S.d?.repo === repo) S.stopping.add(a.id);
-      }, null, true, repo));
+      }, null, true, repo)));
+    if (stopping || S.busy) stop.disabled = true;
     stop.dataset.focus = `pattern-stop:${repo}:${a.id}`;
     btns.append(stop);
     head.append(btns);

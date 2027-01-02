@@ -417,15 +417,15 @@
   function makeRunButton(inst, repo, run) {
     const { h, audit } = inst.deps;
     const running = isRunning(run);
-    const waiting = run?.awaitingResults;
-    const label = waiting ? 'Loading results' : running ? 'Stop audit' : run && !run.canContinue && (run.state !== 'done' || run.coverage?.truncated)
+    const waiting = run?.awaitingResults, stopping = running && inst.progress?.isStopping?.(repo, run.id);
+    const label = waiting ? 'Loading results' : stopping ? 'Stopping…' : running ? 'Stop audit' : run && !run.canContinue && (run.state !== 'done' || run.coverage?.truncated)
       ? 'Start new audit' : `Run ${inst.cfg.title} audit`;
     const b = h('button', `btn ${running || waiting ? 'btn-quiet' : 'btn-primary'} sh-ssot-run-btn`, label);
     b.type = 'button';
     b.dataset.act = running ? `${inst.cfg.prefix}-stop` : `${inst.cfg.prefix}-run`;
     b.dataset.focus = repo ? actionsOf(inst).runFocus(repo, running ? run.id : null) : `${inst.cfg.prefix}-run:all`;
     b.dataset.key = running ? `stop:${repo}:${run.id}` : `run:${repo || 'all'}`;
-    b.disabled = !repo || waiting || inst.ui.busy || inst.ui.started.has(repo) || (running && !RUN_ID.test(run.id));
+    b.disabled = !repo || waiting || stopping || inst.ui.busy || inst.ui.started.has(repo) || (running && !RUN_ID.test(run.id));
     if (!repo) b.title = audit.ONE;
     return b;
   }
@@ -765,7 +765,14 @@
     inst.ui.cur = null;
     inst.ui.retry = null;
     inst.ui.auditConfirm?.reset();
-    const projects = m.lists.map(x => ({ x, data: normalizeSsot(x[inst.cfg.key]) }));
+    const projects = m.lists.map((x) => {
+      const raw = x[inst.cfg.key];
+      const ended = window.DASH_APP.auditStart?.endedRun?.(x.repo, inst.cfg.key, raw?.run?.id);
+      const source = ended && raw?.run && coverage().active(raw.run)
+        ? { ...raw, run: ended, coverage: ended.coverage, unjudged: [] }
+        : raw;
+      return { x, data: normalizeSsot(source) };
+    });
     inst.nav.begin(m.lists);
     const separate = projects.some(p => p.x[inst.cfg.key]?.findingsRev);
     if (separate) projects.forEach(p => { p.view = inst.nav.results(p.x, p.data); });
@@ -827,8 +834,13 @@
     const { h, patch } = inst.deps;
     const acts = actionsOf(inst);
     const raw = x[inst.cfg.key];
+    const hadPending = inst.ui.started.has(x.repo);
     const run = inst.progress.observe(x.repo, inst.ui.started.get(x.repo), raw?.run);
-    if (inst.ui.cur?.repo === x.repo && coverage().stale(inst.ui.cur.data.run, run)) return;
+    const curRun = inst.ui.cur?.repo === x.repo ? inst.ui.cur.data.run : null;
+    const switchingActive = Boolean(run && curRun && run.id !== curRun.id &&
+      coverage().active(run) && !coverage().active(curRun));
+    if (curRun && !switchingActive && (coverage().stale(curRun, run) ||
+      (!hadPending && !coverage().active(curRun) && coverage().stale(curRun, raw?.run)))) return;
     const source = run && run !== raw?.run ? { ...raw, run, coverage: run.coverage, unjudged: [] } : raw;
     const data = applyLocal(normalizeSsot(source), localFor(inst, x.repo));
 
@@ -934,7 +946,7 @@
   function draw(inst, m, active) {
     const { S, h } = inst.deps;
     if (!active) return;
-    inst.progress ||= window.DASH_APP.auditStart.watch(inst.cfg.prefix, () => redrawNow(inst));
+    inst.progress ||= window.DASH_APP.auditStart.watch(inst.cfg.prefix, () => redrawNow(inst), inst.cfg.key, S.ctx);
     const pane = S.parts.panes[inst.cfg.key];
     let sec = pane.querySelector(':scope > .sh-ssot');
     if (!sec) {
@@ -946,7 +958,7 @@
     if (!inst.nav) inst.nav = window.DASH_APP.use('heals-audit-tabs', { inst, redrawNow, resetFilters, auditLabel, countLabel, filedStates: FILED_STATES });
     if (!inst.rows) inst.rows = window.DASH_APP.use('heals-audit-rows', { inst, findingTitle, condTone, filedTone, actionsOf });
     if (m.lists.length !== 1) {
-      inst.progress.suspend();
+      inst.progress.detach();
       renderAllProjects(inst, sec, m);
     }
     else renderSingle(inst, sec, m.lists[0], m);

@@ -110,10 +110,13 @@ test('Commit Patterns keeps one paid start through 45 seconds and ignores a diff
   assert.deepEqual(w.posts.map(p => p.body.action), ['pattern-scan']);
   const fetch = w.fetch;
   let reads = 0;
+  let stopMode = false;
+  let holdRead = null;
   w.fetch = async (url, opts) => {
     if (url !== 'api/audit-findings?repo=sample&audit=patterns&status=progress&id=' + id) return fetch(url, opts);
     reads++;
-    return { ok: true, json: async () => ({ run: { id, state: reads === 1 ? 'running' : 'stopped', action: 'pattern-scan',
+    if (holdRead) return holdRead();
+    return { ok: true, json: async () => ({ run: { id, state: typeof stopMode === 'string' ? stopMode : stopMode ? 'stopped' : 'running', action: 'pattern-scan',
       start: new Date(w.clock - 5000).toISOString(),
       total: 3, reviewed: 1, remaining: 2, activeWindow: 2 } }) };
   };
@@ -126,20 +129,113 @@ test('Commit Patterns keeps one paid start through 45 seconds and ignores a diff
   assert.match(pane.textContent, /Reviewing window 2.*Reviewed 1 of 3/);
   assert.equal(pane.querySelector('.audit-duration').textContent, '5 s', 'redraw must use the tick clock format');
   assert.equal(pane.querySelector('.sh-audit-wait'), null);
+
+  // Bug it catches (#4962 E6): non-admin members must not have Stop scan enabled.
+  w.DASH_APP.update.setMe({ role: 'member' });
+  assert.equal(pane.querySelector('[data-act="pattern-stop"]').disabled, true, 'member cannot confirm Stop scan');
+  w.DASH_APP.update.setMe({ role: 'admin' });
+
+  // Bug it catches (#4962 E3): switching Commit Patterns to All projects must detach the watcher and stop polling.
+  const makeTwo = (ps) => {
+    const t = makeSnap({ patternScan: ps });
+    t.panels.machine.data.repos = ['sample', 'other'];
+    t.panels.declined.data.heals.push({ ...t.panels.declined.data.heals[0], repo: 'other', patternScan: makePatternScan() });
+    return t;
+  };
+  const activeScan = { ...scan, running: { id, state: 'running', start: new Date(w.clock - 5000).toISOString(), total: 3, reviewed: 1, remaining: 2, activeWindow: 2 } };
+  snap(w, makeTwo(activeScan));
+  w.CT_OVERLAYS.setProject('');
+  await settle();
+  const readsAtAll = reads;
+  tick(w, 5000);
+  assert.equal(reads, readsAtAll, 'All projects must not poll Commit Patterns');
+  w.CT_OVERLAYS.setProject('sample');
+  await settle();
+  // Bug it catches (#4962 E9): a cached snapshot between windows (same reviewed count, activeWindow null)
+  // must not overwrite fresh direct progress showing Reviewing window 2 on redraw.
+  const betweenWindows = { ...scan, running: { id, state: 'running', start: new Date(w.clock - 5000).toISOString(), total: 3, reviewed: 1, remaining: 2, activeWindow: null } };
+  w.sources.at(-1).readyState = 1;
+  w.sources.at(-1).emit('open');
+  w.sources.at(-1).emit('snapshot', makeTwo(betweenWindows));
+  tick(w, 5000);
+  await settle();
+  assert.match(pane.textContent, /Reviewing window 2.*Reviewed 1 of 3/);
+
+  // Bug it catches (#4962 E4, E10, E11): a lost or HTTP 502 Stop reply must not report Not stopped, must keep
+  // Stopping disabled, and must not re-enable Stop on a running read because TERM may still be taking effect.
+  let resolveLost;
+  const readsBeforeLost = reads;
+  holdRead = () => new Promise(resolve => { resolveLost = resolve; });
   const stop = pane.querySelector('[data-act="pattern-stop"]');
   stop.click();
   assert.equal(w.posts.length, 1, 'Stop scan requires a second action');
+  w.replies = { control: Promise.resolve({ ok: false, status: 502, text: async () => 'devbox did not answer' }) };
   stop.click();
   await settle();
-  tick(w, 5000);
   await settle();
-  assert.equal(run().disabled, true, 'a stopped scan must wait for checkpoint compatibility');
+  assert.equal(reads, readsBeforeLost + 1, 'HTTP 502 Stop reply forces a status read');
+  assert.equal(pane.querySelector('[data-act="pattern-stop"]').disabled, true, 'Stop stays disabled while checking');
+  assert.match(pane.querySelector('[data-act="pattern-stop"]').textContent, /Stopping/);
+  assert.doesNotMatch(pane.textContent, /Not stopped/);
+  assert.match(pane.querySelector('.tests-note').textContent, /devbox did not answer/);
+
+  holdRead = null;
+  resolveLost({ ok: true, json: async () => ({ run: { id, state: 'running', action: 'pattern-scan',
+    start: new Date(w.clock - 5000).toISOString(), total: 3, reviewed: 1, remaining: 2, activeWindow: 2 } }) });
+  await settle();
+  const stopStill = pane.querySelector('[data-act="pattern-stop"]');
+  assert.equal(stopStill.disabled, true, 'running read after lost Stop must not re-enable Stop scan');
+  assert.match(stopStill.textContent, /Stopping/);
+  assert.match(pane.querySelector('.audit-age').textContent, /devbox did not answer/);
+  stopMode = true;
+  tick(w, 1000);
+  await settle();
+  assert.equal(reads, readsBeforeLost + 2, 'keeps polling after running read following lost Stop');
+  assert.equal(pane.querySelector('[data-act="pattern-stop"]'), null, 'confirmed stopped clears Stop scan');
+  w.sources.at(-1).emit('snapshot', makeTwo({ ...scan, latest: { ...scan.latest, id } }));
+  delete w.replies;
+
+  // Bug it catches (#4962): a Stop reply arriving after switching away to another audit pane must not poll
+  // while hidden, and a done progress read must title Stop feedback Scan finished instead of Scan stopped.
+  const id2 = 'cccccccccccc';
+  stopMode = false;
+  w.sources.at(-1).emit('snapshot', makeTwo({ ...scan, running: { id: id2, state: 'running',
+    start: new Date(w.clock - 2000).toISOString(), total: 3, reviewed: 0, remaining: 3, activeWindow: 1 } }));
+  let resolveHiddenStop;
+  const readsBeforeHiddenStop = reads;
+  w.replies = { control: new Promise(resolve => { resolveHiddenStop = resolve; }) };
+  const stop2 = pane.querySelector('[data-act="pattern-stop"]');
+  stop2.click();
+  stop2.click();
+  $(w, '.sh-audits-hub [data-audit="ssot"]').click();
+  await settle();
+  resolveHiddenStop({ ok: true, status: 200, text: async () => id2 });
+  await settle();
+  await settle();
+  assert.equal(reads, readsBeforeHiddenStop, 'hidden Commit Patterns Stop reply must not poll');
+  delete w.replies;
+  stopMode = 'done';
+  w.fetch = async (url, opts) => {
+    if (url !== 'api/audit-findings?repo=sample&audit=patterns&status=progress&id=' + id2) return fetch(url, opts);
+    reads++;
+    return { ok: true, json: async () => ({ run: { id: id2, state: 'done', action: 'pattern-scan',
+      start: new Date(w.clock - 5000).toISOString(), total: 3, reviewed: 3, remaining: 0 } }) };
+  };
+  $(w, '.sh-audits-hub [data-audit="patterns"]').click();
+  tick(w, 1000);
+  await settle();
+  assert.equal(reads, readsBeforeHiddenStop + 1);
+  const patFb = w.ACT_FEEDBACK.stateOf(`tests:sample:pattern-stop:sample:${id2}`);
+  assert.equal(patFb.doneText, 'Scan finished');
+  assert.match(patFb.okMsg, /Scan ended: done\./);
+  assert.equal(run().disabled, true, 'a finished scan must wait for checkpoint compatibility');
   assert.doesNotMatch(run().textContent, /Run scan/);
-  snap(w, makeSnap({ patternScan: { ...scan, latest: { ...scan.latest, id } } }));
+  w.sources.at(-1).emit('snapshot', makeTwo({ ...scan, latest: { ...scan.latest, id: id2 } }));
   assert.equal(run().disabled, false);
+  const readsAfterDone = reads;
   tick(w, 5000);
-  assert.equal(reads, 2, 'the terminal scan must stop action reads');
-  assert.deepEqual(w.posts[1].body.args, ['stop', id]);
+  assert.equal(reads, readsAfterDone, 'the terminal scan must stop action reads');
+  assert.deepEqual(w.posts[2].body.args, ['stop', id2]);
 });
 
 test('Commit Patterns reports a failed action when the last successful result has not changed', async () => {
@@ -166,6 +262,36 @@ test('Commit Patterns reports a failed action when the last successful result ha
   tick(w, 1000);
   assert.match($(w, '.sh-pane-patterns .tests-refused').textContent, /Failed.*Model refused/);
   assert.equal(run().disabled, false);
+
+  // Bug it catches (#4962 E12): a refused start leaves a refused entry in psSent; the watcher must ignore it
+  // and poll the next live scan published for the same project.
+  const mode = $(w, '.sh-pane-patterns [data-act="pattern-mode"]');
+  mode.value = 'area';
+  mode.dispatchEvent(new w.Event('change', { bubbles: true }));
+  const area = $(w, '.sh-pane-patterns [data-act="pattern-area"]');
+  area.value = 'missing/area';
+  area.dispatchEvent(new w.Event('input', { bubbles: true }));
+  w.reply = { ok: false, status: 400, text: async () => 'area does not exist' };
+  run().click();
+  run().click();
+  await settle();
+  await settle();
+  assert.match($(w, '.sh-pane-patterns .tests-refused').textContent, /Not started: area does not exist/);
+  const liveId = 'cccccccccccc';
+  const origFetch = w.fetch;
+  let liveReads = 0;
+  w.fetch = async (url, opts) => {
+    if (url !== `api/audit-findings?repo=sample&audit=patterns&status=progress&id=${liveId}`) return origFetch(url, opts);
+    liveReads++;
+    return { ok: true, json: async () => ({ run: { id: liveId, state: 'running', action: 'pattern-scan',
+      start: new Date(w.clock - 3000).toISOString(), total: 4, reviewed: 2, remaining: 2, activeWindow: 3 } }) };
+  };
+  snap(w, makeSnap({ patternScan: { ...makePatternScan(), running: { id: liveId, state: 'running',
+    start: new Date(w.clock - 3000).toISOString(), total: 4, reviewed: 0, remaining: 4, activeWindow: 1 } } }));
+  tick(w, 1000);
+  await settle();
+  assert.equal(liveReads, 1, 'refused start must not block watching the next live scan');
+  assert.match($(w, '.sh-pane-patterns').textContent, /Reviewing window 3.*Reviewed 2 of 4/);
 });
 
 test('Coverage never credits excluded groups or starts an unconfirmed or stale checkpoint', async () => {

@@ -174,8 +174,49 @@
       return root;
     }
 
-    const watch = window.DASH_APP.auditStart.watch('patterns', drawNow);
+    const watch = window.DASH_APP.auditStart.watch('patterns', drawNow, 'patterns', healsS.ctx);
     localS.checkProgress = watch.check;
+    localS.progressError = () => watch.error();
+    localS.stopScan = (repo, id, btn) => {
+      if (localS.busy) { say(WAIT); return; }
+      const af = window.ACT_FEEDBACK;
+      const focus = `pattern-stop:${repo}:${id}`;
+      const ctrl = af?.start?.({
+        key: `tests:${repo}:${focus}`, focus, btn, repo, page: 'Code Audits',
+        dest: 'selfheals', sub: 'audits',
+        onShow: () => openPatterns(repo),
+        running: 'Stopping', done: 'Scan stopped', onDraw: () => drawNow(),
+      }) || null;
+      if (af && !ctrl) return;
+      const note = (raw) => `Stop sent: ${ACTS['pattern-scan']}.${raw ? ` ${raw}` : ''}`;
+      send('pattern-scan', ['stop', id], (t) => note(t), (t) => {
+        if (localS.psSent.get(repo)?.runId === id) localS.psSent.delete(repo);
+        if (localS.d?.repo === repo) localS.stopping.add(id);
+        watch.stopRequested(repo, id, ctrl, note(t));
+      }, (why, lost, came, status) => {
+        if (came) {
+          if (localS.psSent.get(repo)?.runId === id) localS.psSent.delete(repo);
+          if (localS.d?.repo === repo) localS.stopping.add(id);
+          watch.stopRequested(repo, id, ctrl, note(''));
+          return ui.CAME;
+        }
+        if (lost || window.DASH_APP.auditStart.isLostReply({ status })) {
+          if (localS.d?.repo === repo) localS.stopping.add(id);
+          const detail = (why || 'No answer came back').replace(/[.!?]+$/, '');
+          const msg = `${detail}. Checking status; the stop may still be taking effect.`;
+          watch.stopRequested(repo, id, ctrl, note(''), {
+            unconfirmed: true,
+            lostMsg: msg,
+          });
+          return msg;
+        }
+        watch.stopFailed(repo, id);
+        localS.stopping.delete(id);
+        const reason = `Not stopped: ${why}`;
+        ctrl?.fail({ reason });
+        return reason;
+      }, true, repo, { ctrl, keepOpen: true });
+    };
     let published;
     function drawNow() {
       const el = localS.el;
@@ -183,6 +224,10 @@
       const repo = localS.d.repo;
       const saved = published.running || published.status || published.latest;
       const run = watch.observe(repo, localS.psSent.get(repo), saved);
+      if (run) {
+        if (live(run) && watch.isStopping(repo, run.id)) localS.stopping.add(run.id);
+        else localS.stopping.delete(run.id);
+      }
       if (run && run !== saved) {
         localS.d.tests.patternScan = live(run) ? { ...published, running: run }
           : { ...published, running: null, status: run };
@@ -201,7 +246,7 @@
       localS.ctx = healsS.ctx;
       localS.ctxs = { tests: healsS.ctx };
       const rows = list(m?.lists).filter((r) => obj(r) && typeof r.repo === 'string');
-      if (rows.length !== 1) watch.suspend();
+      if (rows.length !== 1) watch.detach();
       if (!rows.length) {
         localS.d = null;
         el.replaceChildren(healsS.ctx.state('empty', 'No commit patterns to show', 'Conveyor has not read Self-heals data for a project yet.'));

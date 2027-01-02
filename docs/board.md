@@ -7037,7 +7037,11 @@ Cards show **2/2 Confirmed** (green), **Disputed by Skeptic** (amber, with the v
 **Review incomplete** shows each candidate’s `path:line`, detector, cause and model. The watermark stays on hold.
 Select one or more candidates, choose a model and confirm **Retry selected** for the revision shown.
 **Continue** uses the original model for all remaining pairs. **Dismiss** hides a candidate locally.
-Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and skips after each wave.
+Click **Stop audit** twice to stop. The button stays **Stopping…** until the build machine confirms the run
+ended or reports a failure. Elapsed time stops at the recorded end, and the Board keeps checking active runs
+while the audit tab is visible (including **Commit Patterns**). It pauses checks while the tab is hidden,
+backs off on read errors, refreshes when you return, and refreshes results once when the run ends. Conveyor
+saves findings, draft cards and skips after each wave.
 Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
 with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a
 toast shows the result and any message from the build machine. When a single request files multiple findings, the

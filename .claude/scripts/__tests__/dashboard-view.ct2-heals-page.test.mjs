@@ -1111,8 +1111,26 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   await settle(); await settle();
   wZero.reply = origReplyZero;
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit-stop', args: [SSOT_RUN], repo: 'sample' }]);
-  assert.match(wZero.document.querySelector('[data-act="ssot-stop"]').textContent, /Audit stopped/);
-  assert.equal(wZero.document.querySelector('[data-act="ssot-stop"]').nextElementSibling?.textContent, 'SSOT audit stop requested.');
+  assert.match(wZero.document.querySelector('[data-act="ssot-stop"]').textContent, /Stopping/);
+  assert.equal(wZero.document.querySelector('[data-act="ssot-stop"]').disabled, true);
+  snap(wZero, {
+    ...dPre,
+    panels: {
+      ...dPre.panels,
+      declined: {
+        ...dPre.panels.declined,
+        data: {
+          ...dPre.panels.declined.data,
+          heals: [{
+            ...LIST('sample', 30, []),
+            ssot: { run: { id: SSOT_RUN, state: 'stopped', start: new Date(T0 - MIN).toISOString(), end: new Date(T0).toISOString(), commit: SSOT_SHA }, coverage: prevCov, open: [prevF], dismissed: [], filed: [] },
+          }],
+        },
+      },
+    },
+  });
+  assert.equal(wZero.document.querySelector('[data-act="ssot-stop"]'), null);
+  assert.match(wZero.document.querySelector('.sh-ssot-meta').textContent, /Stopped/);
 
   // 4. All projects renders a read-only grouped view (including Queued chip) with disabled area input and Run button.
   const dAll = two();
