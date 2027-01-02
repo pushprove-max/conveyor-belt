@@ -21,6 +21,7 @@ import sys
 from ..rowsview import issuepick, wholeend
 from . import auditprio, auditskips, procs
 from .acts import Bad, actrecords, markdead, values
+from .areas import LINE, areamap, fileof, repopath
 from .declined import one as _one
 from .facts import PackError, lastline, readjson, readtext
 from .jqv import (
@@ -44,52 +45,10 @@ from .records import loads
 from .release import branch, freelock, git
 from .testfiles import runnerfiles, testpaths, tracked
 
-LINE = re.compile(r"([A-Za-z0-9_./-]+):([0-9]{1,9})")
-TICK = re.compile(r"`([A-Za-z0-9_./-]+)(?=`)")
-PLAIN = re.compile(r"(?<![A-Za-z0-9_./:-])([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]*)?\.[A-Za-z][A-Za-z0-9]*)(?![A-Za-z0-9_/-])")
-
 
 def stream(path):
     """jq -c 'objects' <file>: each object of the file's values, up to the first that does not read."""
     return [v for v in values(readtext(path) or "", whole=False) if isinstance(v, dict)]
-
-
-def repopath(p, c):
-    """AREAJQ's repopath($c): p as a path from the repository's root (one under the cards folder c read in its card's
-    worktree); None when it is no path of a file."""
-    p = p.removeprefix("./")
-    if p.startswith("/"):
-        if c == "" or not p.startswith(c + "/"):
-            return None
-        p = re.sub("^[^/]+/", "", p[len(c) + 1:], count=1)
-    if p == "" or re.search(r"/\.\.?/", "/" + p + "/") or not re.search(r"/|\.[A-Za-z][A-Za-z0-9]*$", p):
-        return None
-    return p
-
-
-def fileof(t, m, c):
-    """AREAJQ's fileof($m; $c): the first file the text t names, None for none."""
-    def known(f):
-        return "/" in f or (isinstance(m, dict) and isinstance(m.get("paths"), dict) and f in m["paths"])
-    cands = [x[1] for x in LINE.finditer(t)]
-    cands += [x[1] for x in TICK.finditer(t) if known(x[1])]
-    cands += [x[1] for x in PLAIN.finditer(t) if known(x[1])]
-    if re.search(r"^[A-Za-z0-9_./-]+$", t):
-        cands.append(t)
-    for x in cands:
-        p = repopath(x, c)
-        if p is not None:
-            return p
-    return None
-
-
-def areamap(f):
-    """areamap(): the pack's labels.areaPaths, None when it has none or the pack does not read."""
-    try:
-        v = f.get("labels.areaPaths")
-    except PackError:
-        return None
-    return None if v == "" else v
 
 
 def mapsources(f, vals, name=""):

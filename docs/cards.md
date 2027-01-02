@@ -149,7 +149,8 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   that is not one card id and not a list of issues in the form #N (`Depends on: repo #12oops`) holds the card until you
   correct it. The card is not shown as ready, and its rule names the line.
 - **Never build**: a card with a label that the Rules tab sets to Never build (an area) is not started, as an issue with that
-  label is not.
+  label is not. When `labels.areaPaths` is set, an open issue with no area label is also skipped when its mapped area is
+  set to Never build, before GitHub gets the label.
 - **On a block**: Conveyor tries the card again one time, with its work kept. It does not retry automatically when the
   card stopped for your yes (a visible change or lint policy), waits for your decision or asks you a question, waits
   on a shut sibling, or stopped at a dollar limit, or when it is a `land-branch` card with no kept patch whose branch

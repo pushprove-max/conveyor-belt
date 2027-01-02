@@ -129,9 +129,26 @@ _areapatchissues() { # <added json map>
       && touch -r "$ISSUES" "$ISSUES.new" && mv -f "$ISSUES.new" "$ISSUES" || { rm -f "$ISSUES.new"; exit 1; }
   ) 6>> "$ISSUES.lock" || echo "conveyor: could not update $ISSUES with added area labels" >&2
 }
+_arearetrysave() { # <now> <fail lines> <ok lines> <nowrite at>
+  [ -n "${ISSUESAREA:-}" ] || return 0
+  (flock 9 || exit 1
+    local cur='{}'
+    if [ -s "$ISSUESAREA" ]; then
+      cur=$(jq -ce 'objects' "$ISSUESAREA" 2>/dev/null) || { echo "conveyor: cannot read $ISSUESAREA; resetting area-label retry times" >&2; cur='{}'; }
+    fi
+    jq -cn --argjson cur "$cur" --argjson now "$1" --arg fails "$2" --arg oks "$3" --arg nw "$4" '
+      ($fails | split("\n") | map(select(length > 0) | split("\t") | {k: .[0], t: (.[1] | tonumber)})) as $f
+      | ($oks | split("\n") | map(select(length > 0) | split("\t")[0])) as $ok
+      | ($cur | with_entries(select((.value | type) == "number" and ($now - .value) < 3600)))
+      | reduce $ok[] as $n (.; del(.[$n]))
+      | reduce $f[] as $x (.; .[$x.k] = $x.t)
+      | if $nw != "" then ._noWrite = ($nw | tonumber) else . end' > "$ISSUESAREA.new" \
+      && mv -f "$ISSUESAREA.new" "$ISSUESAREA" || { rm -f "$ISSUESAREA.new"; exit 1; }
+  ) 9>> "$ISSUESAREA.lock" || echo "conveyor: could not save $ISSUESAREA" >&2
+}
 _labelissues_run() { # <targets json> <all | loop> <map json> <now> <out var name | "">
   local targets=$1 mode=$2 m=$3 outvar=${5:-}
-  local need have l n err cerr errf rc=0 done=0 ok_lines='' fail_lines='' nowrite_at='' fat save_now
+  local need have l n err cerr errf rc=0 done=0 ok_lines='' fat
   local -A failed_labels=() failed_label_at=()
   if [ "$mode" = all ]; then
     errf=$(mktemp "${TMPDIR:-/tmp}/conveyor-area.XXXXXX" 2>/dev/null) || errf=/dev/null
@@ -157,7 +174,7 @@ _labelissues_run() { # <targets json> <all | loop> <map json> <now> <out var nam
     [ -n "$n" ] || continue
     if [ "$mode" != all ] && [ "${failed_labels[$l]+set}" = set ]; then
       echo "conveyor: #$n could not be given the label $l (the label could not be made${failed_labels[$l]:+: ${failed_labels[$l]}})" >&2
-      fail_lines+="$n"$'\t'"${failed_label_at[$l]}"$'\n'
+      _arearetrysave "${failed_label_at[$l]}" "$n"$'\t'"${failed_label_at[$l]}"$'\n' '' ''
       rc=1
       continue
     fi
@@ -179,14 +196,13 @@ _labelissues_run() { # <targets json> <all | loop> <map json> <now> <out var nam
         rc=1
         if _areapermerr "$cerr"; then
           echo "conveyor: #$n could not be given the label $l; pausing area labeling for 1 hour (the label could not be made${cerr:+: $cerr})" >&2
-          nowrite_at=$fat
-          fail_lines+="$n"$'\t'"$fat"$'\n'
+          _arearetrysave "$fat" "$n"$'\t'"$fat"$'\n' '' "$fat"
           break
         fi
         failed_labels[$l]=$cerr
         failed_label_at[$l]=$fat
         echo "conveyor: #$n could not be given the label $l (the label could not be made${cerr:+: $cerr})" >&2
-        fail_lines+="$n"$'\t'"$fat"$'\n'
+        _arearetrysave "$fat" "$n"$'\t'"$fat"$'\n' '' ''
         continue
       fi
     fi
@@ -195,30 +211,14 @@ _labelissues_run() { # <targets json> <all | loop> <map json> <now> <out var nam
     rc=1
     if [ "$mode" != all ] && _areapermerr "$err"; then
       echo "conveyor: #$n could not be given the label $l; pausing area labeling for 1 hour${err:+: $err}" >&2
-      nowrite_at=$fat
-      fail_lines+="$n"$'\t'"$fat"$'\n'
+      _arearetrysave "$fat" "$n"$'\t'"$fat"$'\n' '' "$fat"
       break
     fi
     echo "conveyor: #$n could not be given the label $l${err:+: $err}" >&2
-    fail_lines+="$n"$'\t'"$fat"$'\n'
+    [ "$mode" = all ] || _arearetrysave "$fat" "$n"$'\t'"$fat"$'\n' '' ''
   done < <(jq -r '.[] | @tsv' <<<"$targets")
-  if [ "$mode" != all ] && [ -n "${ISSUESAREA:-}" ] && { [ -n "$fail_lines" ] || [ -n "$nowrite_at" ] || { [ -n "$ok_lines" ] && [ -s "$ISSUESAREA" ]; }; }; then
-    save_now=${CONVEYOR_NOW:-$EPOCHSECONDS}
-    (flock 9 || exit 1
-      local cur='{}'
-      if [ -s "$ISSUESAREA" ]; then
-        cur=$(jq -ce 'objects' "$ISSUESAREA" 2>/dev/null) || { echo "conveyor: cannot read $ISSUESAREA; resetting area-label retry times" >&2; cur='{}'; }
-      fi
-      jq -cn --argjson cur "$cur" --argjson now "$save_now" --arg fails "$fail_lines" --arg oks "$ok_lines" --arg nw "$nowrite_at" '
-        ($fails | split("\n") | map(select(length > 0) | split("\t") | {k: .[0], t: (.[1] | tonumber)})) as $f
-        | ($oks | split("\n") | map(select(length > 0) | split("\t")[0])) as $ok
-        | ($cur | with_entries(select((.value | type) == "number" and ($now - .value) < 3600)))
-        | (if ($ok | length) > 0 then del(._noWrite) else . end)
-        | reduce $ok[] as $n (.; del(.[$n]))
-        | reduce $f[] as $x (.; .[$x.k] = $x.t)
-        | if $nw != "" then ._noWrite = ($nw | tonumber) else . end' > "$ISSUESAREA.new" \
-        && mv -f "$ISSUESAREA.new" "$ISSUESAREA" || { rm -f "$ISSUESAREA.new"; exit 1; }
-    ) 9>> "$ISSUESAREA.lock" || echo "conveyor: could not save $ISSUESAREA" >&2
+  if [ "$mode" != all ] && [ -n "$ok_lines" ] && [ -s "${ISSUESAREA:-}" ]; then
+    _arearetrysave "${CONVEYOR_NOW:-$EPOCHSECONDS}" '' "$ok_lines" ''
   fi
   if [ "$mode" = all ]; then
     echo "conveyor: $done open issues given an area label"

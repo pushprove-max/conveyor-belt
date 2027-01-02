@@ -16,9 +16,10 @@ import time
 
 from ..views import enc
 from . import procs
+from .areas import areajq
 from .facts import PackError, readjson, readtext, writeatomic
 from .githubjobs import RECENT_WINDOW_SEC
-from .jqv import fromdate_or, isnum, jmin, jround, loads, sort_by, todate
+from .jqv import JqError, fromdate_or, isnum, jmin, jround, loads, sort_by, todate
 from .linesum import sha
 from .livefiles import redtitle
 from .metrics import tok
@@ -260,33 +261,14 @@ def release(f, now=None):
     return r
 
 
-AREASSH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "lib", "areas.sh")
-
-
 def _areas_for(f, paths, m):
     """Resolve path -> area label using the canonical areaof($m) in conveyor/lib/areas.sh."""
     if not paths or not isinstance(m, dict):
         return {}
-    env = {**os.environ, "PATH": f.binpath} if getattr(f, "binpath", None) else None
-    script = (
-        'gh_run() { :; }; . "$1" && jq -cn --argjson m "$2" --argjson ps "$3" '
-        '"$AREAJQ"\'reduce $ps[] as $p ({}; .[$p] = ($p | areaof($m)))\''
-    )
     try:
-        r = subprocess.run(
-            ["bash", "-c", script, "_", AREASSH, enc(m), enc(paths)],
-            capture_output=True, stdin=subprocess.DEVNULL, timeout=10, env=env, check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        print(f"release areas not resolved: {e}", file=sys.stderr)
-        return {}
-    if r.returncode != 0:
-        err = r.stderr.decode("utf-8", "replace").strip().split("\n", 1)[0]
-        print(f"release areas not resolved: {err or f'exit {r.returncode}'}", file=sys.stderr)
-        return {}
-    try:
-        got = loads(r.stdout.decode("utf-8", "replace"))
-    except ValueError as e:
+        got = areajq(".m as $m | reduce .paths[] as $p ({}; .[$p] = ($p | areaof($m)))",
+                     {"m": m, "paths": paths}, binpath=getattr(f, "binpath", None))
+    except JqError as e:
         print(f"release areas not resolved: {e}", file=sys.stderr)
         return {}
     return got if isinstance(got, dict) else {}

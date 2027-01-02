@@ -355,8 +355,9 @@ def keptpicks(f, c, iss, k, cs, old, landed, area, fu, builtl, only):
     if not isinstance(c, dict):
         return unread
     try:
+        from . import heals
         o = {"mode": "", "all": "all", "ctl": c, "only": only, "sh": f.get("test.surveyHour"), "ow": f.get("owners") or [],
-             "fu": fu, "prio": f.get("labels.priorities"), "area": area,
+             "fu": fu, "prio": f.get("labels.priorities"), "area": area, "areaPaths": heals.areamap(f), "cards": f.cards,
              "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": builtl,
              "now": f.clock(), "guarded": guarded(f, c, iss, k.daily), "shuts": [f.shut, f.ownshut, f.engshut]}
         path = os.path.join(f.st, "overlap-waits.json")
@@ -385,7 +386,7 @@ def keptpicks(f, c, iss, k, cs, old, landed, area, fu, builtl, only):
 
     def make():
         try:
-            ua = upnext(iss, cs, old, o)
+            ua = upnext(iss, cs, old, o, binpath=getattr(f, "binpath", None))
         except (PackError, JqError, TypeError, AttributeError, OSError):
             return None
         return picklists(ua, rw, area, fu, iss, builtl, labelled)
