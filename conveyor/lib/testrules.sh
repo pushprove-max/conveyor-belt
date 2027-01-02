@@ -50,7 +50,11 @@ testrulesettings() {
 testrulesmatches() { # <now> <settings: testrulesettings()>
   local fl defs refs
   jq -e 'any(.list[]; .on == true)' <<<"$2" > /dev/null || { echo '[]'; return 0; }
-  fl=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) || fl='{}'
+  if p_absent "$FLAKY" || { [ -f "$FLAKY" ] && [ -r "$FLAKY" ] && [ ! -s "$FLAKY" ]; }; then
+    fl='{}'
+  else
+    fl=$(jq -ces 'select(length == 1) | .[0] | objects' "$FLAKY" 2>/dev/null) || return 1
+  fi
   testowners
   { olds; recs; } 2>/dev/null | { grep -F '"step":"test"' || :; } | jq -cRn --argjson now "$1" --argjson s "$2" --arg st "$(histstart)" \
     --slurpfile fl <(printf '%s' "$fl") --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") "$HISTFROM"'$fl[0] as $fl | '"$OWNERS"'

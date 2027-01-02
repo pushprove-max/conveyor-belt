@@ -2655,7 +2655,9 @@ or `guard` and `why`. The log is also the record of the issues filed: the guards
 50 lines, newest first, in `tests.rules.log`, for the Board's Tests page.
 
 `conveyor.sh testrules preview` lists what the rules match now, one line a match: the rule, the file, the measured
-values, and "would file" or the guard that stops it. It files and writes nothing, with the switch on or off.
+values, and "would file" or the guard that stops it. It files and writes nothing, with the switch on or off. When a rule
+is on and `flaky.json` cannot be confirmed missing or empty, or does not parse as one JSON object, a pass and `preview`
+stop, report that the records could not be read, and file nothing.
 
 The commands that set the rules change main's pack and nothing else; each checks its value and the changed pack before
 it saves, and a bad value is refused with the reason:
