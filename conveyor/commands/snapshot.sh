@@ -689,7 +689,7 @@ snapprint() {
   [ -z "$nf" ] || jf+="$kb | $nf$NOTESNOW"
   [ -z "$na" ] || jf+=' | .foremanNoteAt = ([$fn[] | objects | .since | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))] | max)'
   [[ $r != *'"lines":["'* ]] || jf+=$ASKSNOW; [[ $r != *'"steps":{"'* ]] || jf+=$STEPSNOW; [[ $r != *'"gone":["'* ]] || jf+=$GONENOW; [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
-      | [(.queue | objects | (.next, .order, .holding, .waiting)), (.open | objects | .held) | arrays | .[] | objects | select(.followup == true) | .issue | numbers] as $kfu | .belt =(.belt // []) + ($r.started | map(. + bykept + {followup: (.cardKind == "followup" or ((.issue // 0) > 0 and (.issue | IN($kfu[]))))} | del(.mainRed, .entry)))
+      | [(.queue | objects | (.next, .order, .holding, .waiting)), (.open | objects | .held) | arrays | .[] | objects | select(.followup == true) | .issue | numbers] as $kfu | .belt =(.belt // []) + ($r.started | map(select((.card | type) != "string" or $kbc[.card] == null) | . + bykept + {followup: (.cardKind == "followup" or ((.issue // 0) > 0 and (.issue | IN($kfu[]))))} | del(.mainRed, .entry)))
       | (.queue | objects | (.next, .order, .holding, .waiting, .skipped) | arrays) |= map(select((.issue | IN($n[])) | not))
       | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs
       | (.queue | objects | .cards | arrays) |= map(select(any((.pins // [.card])[]; IN($zc[])) | not))

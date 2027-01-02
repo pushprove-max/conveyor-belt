@@ -1051,3 +1051,59 @@ test('Belt card action taken 500 omits Not done prefix', async () => {
   await settle(); await settle();
   assert.equal(stopBtn.parentElement.querySelector(`.af-why[data-for-focus="${stopBtn.dataset.focus}"]`)?.textContent, 'stopped and kept; ruling NOT logged');
 });
+
+// Bug it catches (#4984): list() drew duplicate items, left earlier duplicate-key rows stuck in the DOM after
+// redraw or card removal, and dropped keyboard focus when focus sat on a later duplicate copy.
+test('Live Floor list draws one row per card, keeps focus on a later duplicate copy, preserves help lines, and clears removed cards', () => {
+  const w = v2({ query: '?tab=live&view=active' }), d1 = full(), c0 = d1.panels.belt.data.cards[0];
+  d1.panels.belt.data.cards = [{ ...c0, title: 'First copy' }, { ...c0, title: 'Second copy' }];
+  deliver(w, d1);
+  const belt = shown(w, 'belt'), ul = belt.querySelector('ul.rows.belt');
+  assert.equal(ul.querySelectorAll('li.belt-card').length, 1);
+  assert.match(ul.querySelector('li.belt-card .title').textContent, /First copy/);
+  const kept = ul.querySelector('li.belt-card');
+
+  const d2 = full();
+  d2.panels.belt.data.cards = [{ ...d2.panels.belt.data.cards[0], title: 'Updated once' }];
+  next(w, d2);
+  assert.equal(ul.querySelectorAll('li.belt-card').length, 1);
+  assert.equal(ul.querySelector('li.belt-card'), kept);
+  assert.match(kept.querySelector('.title').textContent, /Updated once/);
+
+  // Insert an earlier duplicate copy before kept so kept is the second copy; focus its issue link.
+  // (A real duplicate made by list() holds Belt's own part keys on its nodes, so kept stays the live second copy.)
+  const earlier = kept.cloneNode(true);
+  ul.insertBefore(earlier, kept);
+  const keptLink = kept.querySelector('a.issue');
+  assert.ok(keptLink, 'second copy has an issue link');
+  keptLink.focus();
+  assert.equal(w.document.activeElement, keptLink);
+
+  const d3 = full();
+  d3.panels.belt.data.cards = [{ ...d3.panels.belt.data.cards[0], title: 'Still running' }];
+  next(w, d3);
+  assert.equal(ul.querySelectorAll('li.belt-card').length, 1);
+  assert.equal(ul.querySelector('li.belt-card'), kept, 'focused second copy is kept');
+  assert.equal(w.document.activeElement, keptLink, 'keyboard focus stays on the issue link');
+  assert.match(kept.querySelector('.title').textContent, /Still running/);
+
+  const d4 = full();
+  d4.panels.belt.data.cards = [];
+  next(w, d4);
+  assert.equal(ul.querySelectorAll('li.belt-card').length, 0);
+
+  // Check list() directly in jsdom with a real .help-line[data-help] child (app-feed's helpLines() strips
+  // unlisted data-help nodes from a panel after render).
+  const app = coreOf(w), box = w.document.createElement('ul');
+  const help = w.document.createElement('p');
+  help.className = 'help-line';
+  help.dataset.help = 'belt';
+  help.textContent = 'Help text';
+  const row1 = w.document.createElement('li'); row1.dataset.key = 'c1'; row1.textContent = 'one';
+  const row2 = w.document.createElement('li'); row2.dataset.key = 'c1'; row2.textContent = 'two';
+  box.append(row1, help, row2);
+  app.list(box, [{ id: 'c1', label: 'kept' }], (x) => x.id, (x) => { const li = w.document.createElement('li'); li.textContent = x.label; return li; }, (n, x) => { n.textContent = x.label; });
+  assert.deepEqual(Array.from(box.children, (n) => [n.dataset.key || '', n.textContent]), [['c1', 'kept'], ['', 'Help text']]);
+  app.list(box, [], (x) => x.id, () => w.document.createElement('li'));
+  assert.deepEqual(Array.from(box.children), [help], 'help line stays after card leaves');
+});
