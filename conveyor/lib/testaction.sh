@@ -635,7 +635,11 @@ testfacts() { # <file> [judge|explain]
   local fl defs refs st su
   su=$(suitehistory) || return 1
   st=$(histstart)
-  fl=$(jq -c --arg f "$1" --arg st "$st" "$HISTFROM"'[.entries | arrays | .[] | objects | select(.case == $f or ((.case | strings) | startswith($f + ": "))) | fromstart($st)]' "$FLAKY" 2>/dev/null) || fl='[]'
+  if [ -s "$FLAKY" ]; then
+    fl=$(jq -ce --arg f "$1" --arg st "$st" "$HISTFROM"'objects | [.entries | arrays | .[] | objects | select(.case == $f or ((.case | strings) | startswith($f + ": "))) | fromstart($st)]' "$FLAKY") || return 1
+  else
+    fl='[]'
+  fi
   testowners
   { olds; endedrecs; recs; } 2>/dev/null | jq -cRn --arg f "$1" --arg st "$st" --slurpfile fl <(printf '%s' "$fl") --arg how "${2:-}" --argjson limit "$TAHISTORY" --argjson n "$TAFAILS" --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") \
     --slurpfile su <(printf '%s' "$su") --slurpfile sv <(testsurvey) \
