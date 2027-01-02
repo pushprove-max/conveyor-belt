@@ -203,11 +203,11 @@ class CardChecksSnapshotTest(unittest.TestCase):
             _base_rec("c-tmo", 10, "start", of="github", time="2027-01-02T11:00:00Z", repo="ex"),
             _base_rec("c-tmo", 10, "blocked", "blocked", time="2027-01-02T11:40:00Z", repo="ex",
                       reason="github: the run of ci.yml ended after the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/77)"),
-            _base_rec("c-fail-stop", 11, "picked", time="2027-01-02T11:53:00Z", repo="ex", title="fail stop"),
-            _base_rec("c-fail-stop", 11, "start", of="github", time="2027-01-02T11:54:00Z", repo="ex"),
-            _base_rec("c-fail-stop", 11, "github", "fail", time="2027-01-02T11:55:00Z", repo="ex",
+            _base_rec("c-fail-stop", 11, "picked", time="2027-01-02T11:38:00Z", repo="ex", title="fail stop"),
+            _base_rec("c-fail-stop", 11, "start", of="github", time="2027-01-02T11:39:00Z", repo="ex"),
+            _base_rec("c-fail-stop", 11, "github", "fail", time="2027-01-02T11:40:00Z", repo="ex",
                       runId="88", url="https://github.com/o/r/actions/runs/88", commit="a" * 40, reason="linux: test failed"),
-            _base_rec("c-fail-stop", 11, "blocked", "blocked", time="2027-01-02T11:55:01Z", repo="ex",
+            _base_rec("c-fail-stop", 11, "blocked", "blocked", time="2027-01-02T11:40:01Z", repo="ex",
                       reason="github: the check failed (linux: test), and the repair of a failed check is off (cardChecksRepair); nothing landed (https://github.com/o/r/actions/runs/88)"),
             _base_rec("c-retry-tmo", 12, "picked", time="2027-01-02T09:59:00Z", repo="ex", title="retry timeout"),
             _base_rec("c-retry-tmo", 12, "github", "fail", time="2027-01-02T10:00:00Z", repo="ex",
@@ -244,6 +244,12 @@ class CardChecksSnapshotTest(unittest.TestCase):
                           f"nothing landed (https://github.com/o/r/actions/runs/95) "
                           f"[this not posted on the issue: {'d' * 600}]"
                       )[:1500]),
+            _base_rec("c-fail-stop-retried", 19, "start", of="github", time="2027-01-02T11:54:00Z", repo="ex"),
+            _base_rec("c-fail-stop-retried", 19, "github", "fail", time="2027-01-02T11:55:00Z", repo="ex",
+                      runId="96", url="https://github.com/o/r/actions/runs/96", commit="b" * 40, reason="linux: test failed"),
+            _base_rec("c-fail-stop-retried", 19, "blocked", "blocked", time="2027-01-02T11:55:01Z", repo="ex",
+                      retriedAt="2027-01-02T11:56:00Z",
+                      reason="github: the check failed (linux: test), and the repair of a failed check is off (cardChecksRepair); nothing landed (https://github.com/o/r/actions/runs/96)"),
         ]
         asmfix.putback(self)
         with tempfile.TemporaryDirectory() as d:
@@ -262,6 +268,10 @@ class CardChecksSnapshotTest(unittest.TestCase):
         self.assertEqual(got["c-fail-stop"]["result"], "fail")
         self.assertEqual(got["c-fail-stop"]["runId"], "88")
         self.assertEqual(got["c-fail-stop"]["commit"], "a" * 40)
+        # Bug caught: un-retried blocked line after cc_failed() resolved the failure and dropped it after 10 min.
+        self.assertTrue(got["c-fail-stop"]["unresolved"])
+        self.assertEqual(got["c-fail-stop-retried"]["result"], "fail")
+        self.assertFalse(got["c-fail-stop-retried"]["unresolved"])
         self.assertEqual(got["c-retry-tmo"]["result"], "timed out")
         self.assertEqual(got["c-retry-tmo"]["url"], "https://github.com/o/r/actions/runs/91")
         self.assertTrue(got["c-retry-tmo"]["unresolved"])

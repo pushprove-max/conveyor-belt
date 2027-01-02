@@ -32,7 +32,7 @@ JOB_FIELDS = (
 )
 PROBE_FIELDS = ("blob", "runId", "at", "state", "url", "checkedAt")
 CARD_OUTCOMES = frozenset({"pass", "fail", "skipped"})
-CARD_CLOSE_STEPS = frozenset({"landed", "closed", "blocked"})
+CARD_CLOSE_STEPS = frozenset({"landed", "closed"})
 CARD_CHECK_FIELDS = (
     "runId", "url", "commit", "branch", "reason", "skippedBy",
     "workflow", "job", "jobStep", "fixRound", "fixRounds",
@@ -347,6 +347,16 @@ def _read_probe(st):
     return out
 
 
+def _card_check_resolved(lines):
+    """True when lines contain a closing step, a passing/skipped github outcome, or a retried blocked line."""
+    return any(
+        y.get("step") in CARD_CLOSE_STEPS
+        or (y.get("step") == "blocked" and isinstance(y.get("retriedAt"), str) and bool(y["retriedAt"]))
+        or (y.get("step") == "github" and y.get("result") in ("pass", "skipped"))
+        for y in lines
+    )
+
+
 def _read_card_checks(records, now):
     found = []
     for ls in health.bycard(records or []):
@@ -375,12 +385,7 @@ def _read_card_checks(records, now):
             g = ls[blk_idx]
             reason = g["reason"]
             res = "timed out" if _BLOCK_GH_TIMEOUT.search(reason) else "fail"
-            later = ls[blk_idx + 1:]
-            unresolved = not g.get("retriedAt") and not any(
-                y.get("step") in ("landed", "closed")
-                or (y.get("step") == "github" and y.get("result") in ("pass", "skipped"))
-                for y in later
-            )
+            unresolved = not _card_check_resolved(ls[blk_idx:])
             ts = fromdate_or(g.get("time")) if isinstance(g.get("time"), str) else None
             recent = ts is not None and now - ts <= RECENT_WINDOW_SEC
             if not (unresolved or recent):
@@ -399,7 +404,9 @@ def _read_card_checks(records, now):
             wm = _BLOCK_GH_WF.search(reason)
             if wm:
                 entry["workflow"] = wm.group(1)
-            found.append((0 if unresolved else 1, -(ts if ts is not None else 0), str(g.get("card") or ""), entry))
+            # Keep unresolved blocked failures (rank 1) behind open/repairing failures (rank 0) so MAX_CARD_CHECKS
+            # cannot let retained blocked cards evict an active repair (E1); resolved/recent items sit at rank 2.
+            found.append((1 if unresolved else 2, -(ts if ts is not None else 0), str(g.get("card") or ""), entry))
             continue
         if retry_after_blk and (last_idx is None or last_idx < blk_idx):
             continue
@@ -408,11 +415,7 @@ def _read_card_checks(records, now):
         g = ls[last_idx]
         res = g["result"]
         later = ls[last_idx + 1:]
-        unresolved = res == "fail" and not any(
-            y.get("step") in CARD_CLOSE_STEPS
-            or (y.get("step") == "github" and y.get("result") in ("pass", "skipped"))
-            for y in later
-        )
+        unresolved = res == "fail" and not _card_check_resolved(later)
         ts = fromdate_or(g.get("time")) if isinstance(g.get("time"), str) else None
         recent = ts is not None and now - ts <= RECENT_WINDOW_SEC
         if not (unresolved or recent):
@@ -428,7 +431,8 @@ def _read_card_checks(records, now):
             v = g.get(k)
             if isinstance(v, str) or isnum(v):
                 entry[k] = v
-        found.append((0 if unresolved else 1, -(ts if ts is not None else 0), str(g.get("card") or ""), entry))
+        rank = (1 if any(y.get("step") == "blocked" for y in later) else 0) if unresolved else 2
+        found.append((rank, -(ts if ts is not None else 0), str(g.get("card") or ""), entry))
     found.sort(key=lambda item: item[:3])
     return [item[3] for item in found[:MAX_CARD_CHECKS]]
 

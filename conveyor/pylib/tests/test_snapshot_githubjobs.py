@@ -157,7 +157,7 @@ class GithubJobsSnapshotTest(unittest.TestCase):
             # Retried card whose recent github fail moved to retried.jsonl (E6) must still appear within 10 minutes.
             retried = [
                 _rec("c-retried-fail", 6, "github", "fail", at="2027-01-02T11:56:00Z", reason="ci red"),
-                _rec("c-retried-fail", 6, "blocked", at="2027-01-02T11:56:30Z", reason="ci red"),
+                _rec("c-retried-fail", 6, "blocked", at="2027-01-02T11:56:30Z", retriedAt="2027-01-02T11:57:00Z", reason="ci red"),
             ]
             out = _health_body(d, cards, retried_lines=retried)
             gj = out["githubJobs"]
@@ -501,7 +501,8 @@ class GithubJobsSnapshotTest(unittest.TestCase):
             self.assertEqual(gj["probe"], {"state": "unreadable", "reason": "could not be read"})
 
     def test_card_checks_bounded_with_unresolved_preserved(self):
-        """Bug caught: cardChecks grew unbounded or evicted unresolved failures behind newer passing cards."""
+        """Bug caught: cardChecks grew unbounded, evicted unresolved failures behind newer passing cards, or let newer
+        blocked failures evict an older open/repairing failure (E1)."""
         cards = [
             _rec("old-fail", 1, "github", "fail", at="2027-01-02T09:00:00Z"),
             *[_rec(f"pass-{i:02d}", i + 2, "github", "pass", at="2027-01-02T11:59:00Z") for i in range(60)],
@@ -511,6 +512,27 @@ class GithubJobsSnapshotTest(unittest.TestCase):
         self.assertEqual(got[0]["card"], "old-fail")
         self.assertTrue(got[0]["unresolved"])
         self.assertEqual(got[1]["card"], "pass-00")
+
+        blocked_cards = [
+            _rec("old-repair", 1, "github", "fail", at="2027-01-02T09:00:00Z"),
+            _rec("old-repair", 1, "start", of="fix", at="2027-01-02T09:01:00Z"),
+        ]
+        for i in range(githubjobs.MAX_CARD_CHECKS - 1):
+            t = f"2027-01-02T10:{i:02d}:00Z"
+            blocked_cards.append(_rec(f"blk-{i:02d}", i + 2, "github", "fail", at=t))
+            blocked_cards.append(_rec(f"blk-{i:02d}", i + 2, "blocked", "blocked", at=t,
+                                      reason="github: the check failed (ci: test), and the repair of a failed check is off (cardChecksRepair); nothing landed"))
+        blocked_cards.append(_rec(
+            "blk-tmo", githubjobs.MAX_CARD_CHECKS + 2, "blocked", "blocked", at="2027-01-02T10:55:00Z",
+            reason="github: the run of ci.yml ended after the time limit of a test run, 3600 s (testTimeout); nothing landed",
+        ))
+        got_blk = healthin.githubjobs(mock.Mock(st=""), blocked_cards, NOW)["cardChecks"]
+        self.assertEqual(len(got_blk), githubjobs.MAX_CARD_CHECKS)
+        self.assertEqual(got_blk[0]["card"], "old-repair")
+        self.assertTrue(got_blk[0]["unresolved"])
+        self.assertEqual(got_blk[1]["card"], "blk-tmo")
+        self.assertTrue(got_blk[1]["unresolved"])
+        self.assertNotIn("blk-00", [c["card"] for c in got_blk])
 
     def test_concurrent_release_prep_in_suites_keeps_primary_first(self):
         """Bug caught: suites() ignored CARDS/release/prep.json beside an active deployment test, or created prep.lock
