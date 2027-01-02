@@ -6,6 +6,7 @@ import asyncio
 import importlib
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
@@ -651,6 +652,52 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
             pass
         with engine_locks.held(aw_dir / 'pending.lock', wait=False):
             pass
+
+        # F1: Pending snapshot writes delegate to login_common.write_private_json (mode 0600),
+        # including when CB_BROWSER_STATE_DIR is relative.
+        from conveyor.pylib import login_common as engine_login_common
+        tc.assertFalse(hasattr(auto_watch_mod._pending, 'write_json_private'))
+        f1_html = reports / 'f1-private.html'
+        f1_payload = {
+            'cwd': str(repo), 'session_id': 's-oc-f1', 'tool_use_id': 'call-f1-1', 'tool_name': 'Write',
+            'tool_input': {'file_path': str(f1_html), 'content': '<html><body>f1</body></html>'},
+        }
+        f1_snap = auto_watch_mod.pretool_snapshot(f1_payload, env=tmux_env)
+        tc.assertIsNotNone(f1_snap)
+        with mock.patch.object(
+            engine_login_common, 'write_private_json', wraps=engine_login_common.write_private_json
+        ) as spy_write:
+            f1_pf = auto_watch_mod._save_pending_snapshot(f1_snap, f1_payload, tmux_env)
+        tc.assertIsNotNone(f1_pf)
+        tc.assertEqual(spy_write.call_count, 1)
+        tc.assertEqual(stat.S_IMODE(f1_pf.stat().st_mode), 0o600)
+        f1_pf.unlink(missing_ok=True)
+        auto_watch_mod._cleanup_pending_dirs(aw_dir, f1_pf.parent)
+
+        first_key = next(iter(f1_snap['paths']))
+        other_key = str(reports / 'f1-other.html')
+        rel_snap = {
+            **f1_snap,
+            'paths': {
+                first_key: f1_snap['paths'][first_key],
+                other_key: {'before': None, 'sha256s': ['0' * 64]},
+            },
+        }
+        old_cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as rel_td:
+            (Path(rel_td) / '.browser-state').mkdir(mode=0o700)
+            rel_env = {**tmux_env, 'CB_BROWSER_STATE_DIR': '.browser-state'}
+            os.chdir(rel_td)
+            try:
+                rel_pf = auto_watch_mod._save_pending_snapshot(rel_snap, f1_payload, rel_env)
+                tc.assertIsNotNone(rel_pf)
+                tc.assertFalse(rel_pf.is_absolute())
+                tc.assertEqual(stat.S_IMODE(rel_pf.stat().st_mode), 0o600)
+                auto_watch_mod._update_pending_file(str(rel_pf), [first_key], rel_env)
+                tc.assertEqual(set(json.loads(rel_pf.read_text(encoding='utf-8'))['paths']), {other_key})
+                tc.assertEqual(stat.S_IMODE(rel_pf.stat().st_mode), 0o600)
+            finally:
+                os.chdir(old_cwd)
 
         # E8 (subagent): Legacy OpenCode emits state only for top-level sessions. A subagent snapshot stays
         # pending across parent working/clearPrompt and idle/stop events while its process is alive, opens once

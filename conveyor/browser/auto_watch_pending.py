@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -14,6 +13,7 @@ from typing import Any
 
 if __package__:
     from ..pylib import locks as _locks
+    from ..pylib import login_common as _login_common
     from . import slots as _slots
 else:
     import slots as _slots
@@ -22,6 +22,7 @@ else:
     if _conveyor_dir not in sys.path:
         sys.path.insert(0, _conveyor_dir)
     from pylib import locks as _locks
+    from pylib import login_common as _login_common
 
 LogFn = Callable[[str, Mapping[str, str]], None]
 
@@ -40,21 +41,6 @@ def cleanup_pending_dirs(aw_dir: Path, pending_dir: Path) -> None:
             d.rmdir()
         except OSError:
             pass
-
-
-def write_json_private(path: Path, data: dict[str, Any]) -> None:
-    fd, tmp_name = tempfile.mkstemp(prefix='.cb-pend-', dir=str(path.parent))
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            os.fchmod(f.fileno(), 0o600)
-            json.dump(data, f)
-        os.replace(tmp_name, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
 
 
 def valid_pid(value: Any) -> int | None:
@@ -105,9 +91,9 @@ def save_pending_snapshot(
             os.chmod(aw_dir / 'pending', 0o700)
             os.chmod(pending_dir, 0o700)
             dest = pending_dir / f'{time.time_ns()}-{os.getpid()}-{os.urandom(4).hex()}.json'
-            write_json_private(dest, record)
+            _login_common.write_private_json(os.path.abspath(dest), record, prefix='.cb-pend-', label='pending snapshot')
             return dest
-    except OSError as exc:
+    except (OSError, _login_common.LoginError) as exc:
         log_error(f'could not save pending snapshot: {exc}', env)
         return None
 
@@ -143,6 +129,6 @@ def update_pending_file(
                 p.unlink(missing_ok=True)
                 cleanup_pending_dirs(aw_dir, pending_dir)
             else:
-                write_json_private(p, data)
-    except OSError as exc:
+                _login_common.write_private_json(os.path.abspath(p), data, prefix='.cb-pend-', label='pending snapshot')
+    except (OSError, _login_common.LoginError) as exc:
         log_error(f'could not update pending snapshot: {exc}', env)
