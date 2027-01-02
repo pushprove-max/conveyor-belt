@@ -27,7 +27,7 @@ comp_load_cmds() { # populates COMP_TOP with public commands from conveyor.sh's 
 # Static subcommand lists matching lib/control.sh + commands/control.sh, commands/preset.sh,
 # commands/lane.sh, and commands/login.sh.
 comp_init_lists() {
-  COMP_CONTROL='pause resume stop cap lanes guard guard-5h atonce suite-mode fix-session build-prompt tests-from suite-machine hold release refresh now adopt filing order unpin rules model reviewer judge tests fix test-fix account review-account start dep-guard flakyheld land-as pr-merge push-check push-ci card-checks deploy-checks push-checks force depends onboarded card heals'
+  COMP_CONTROL='pause resume stop cap lanes guard guard-5h atonce suite-mode fix-session build-prompt tests-from suite-machine hold release refresh now adopt filing order unpin rules model reviewer judge tests fix test-fix account review-account start dep-guard flakyheld land-as pr-merge push-check push-tests-on push-ci card-checks deploy-checks push-checks force depends onboarded card heals'
   COMP_PRESET='list show diff apply undo putback save export import delete'
   COMP_LANE='research ask fast'
   COMP_LANE_RESEARCH='create exec'
@@ -160,6 +160,8 @@ _conveyor_complete() {
         case "\$prev" in
           suite-machine)
             COMPREPLY=( \$(compgen -W "\$suite_machine_kinds" -- "\$cur") ) ;;
+          push-tests-on)
+            COMPREPLY=( \$(compgen -W "local actions" -- "\$cur") ) ;;
           hold | release | now)
             ids=\$(_conveyor_dynamic_ids "\$bin")
             [ -n "\$ids" ] && COMPREPLY=( \$(compgen -W "\$ids" -- "\$cur") ) ;;

@@ -219,7 +219,7 @@ MAX_CONTROL_BODY = 8192
 CONTROL_KEYS = {'action', 'args', 'repo'}
 # The Setup box's rules (the Rules tab's rows, ROWKEYS in parts/rules-moves.js) that are one action of the same name.
 SETUP_SAME = frozenset({'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'reviewer', 'judge', 'account', 'review-account',
-                        'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'fix-session', 'build-prompt'})
+                        'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-tests-on', 'push-ci', 'fix-session', 'build-prompt'})
 # The engine's default rules file, read once per path by setup_rule_names() so a rule added to control-defaults.json
 # needs no edit here. Any name not in its rules object (nor in SETUP_PACK_RULES) is an area of the row Never build.
 CONTROL_DEFAULTS = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'conveyor', 'lib', 'control-defaults.json')
@@ -294,7 +294,7 @@ def setup_script(keys, script):
 # lib/control.sh), each step one the route takes (control_ok); never with setup: true. The Board's UNDO_CHECKED
 # (panels/rules.js) matches this list.
 UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'codex-guard', 'codex-guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
-                          'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'standing', 'split-limits',
+                          'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-tests-on', 'push-ci', 'standing', 'split-limits',
                           'pick-models', 'relnotes', 'card-checks', 'deploy-checks', 'push-checks'})
 
 

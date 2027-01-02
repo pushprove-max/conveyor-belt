@@ -46,6 +46,7 @@
     'suite-machines': 'child row of Release suite runs on',
     'suite-workflow': 'child row of Release suite runs on',
     'suite-connection': 'child row of Release suite runs on',
+    'push-tests-on-setup': 'child row of Push tests run on',
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
     'rules.p2followups':'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     codexGuard: 'no row sets it: conveyor.sh control codex-guard <1-100|off> sets the weekly Codex usage guard',
@@ -83,6 +84,7 @@
     if (k === 'split') return ['off', 'shadow', 'on'].includes(r[k]);
     if (k === 'dep-guard') return typeof c.depGuard === 'boolean';
     if (k === 'push-check') return typeof S.d.pushCheck === 'boolean';
+    if (k === 'push-tests-on') return c.pushTestsOn === 'local' || c.pushTestsOn === 'actions';
     return true;
   }
   // The rows the setup asks of the record c (the record in force), by their rule: each row the Rules tab draws but
@@ -238,7 +240,7 @@
       return [['lanes', [JSON.stringify(list(src.lanes))]], ['lanes', ['lend', src.laneLend ? 'on' : 'off']]];
     }
     const top = { cap: 'cap', guard: 'guard', guard5h: 'guard-5h', atonce: 'atonce', 'suite-mode': 'suite-mode', suite: 'suite-machine', builder: 'model',
-      reviewer: 'reviewer', account: 'account', 'review-account': 'review-account', start: 'start', 'push-check': 'push-check', 'dep-guard': 'dep-guard',
+      reviewer: 'reviewer', account: 'account', 'review-account': 'review-account', start: 'start', 'push-check': 'push-check', 'push-tests-on': 'push-tests-on', 'dep-guard': 'dep-guard',
       'fix-session': 'fix-session', 'build-prompt': 'build-prompt' };
     // undoOf gives the change that puts a record's value back: here, src's value. A seat that names no CLI (the
     // engine's seed, as control-defaults.json has it) is the default.

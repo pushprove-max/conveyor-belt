@@ -440,9 +440,9 @@ button.gh-opt:disabled { cursor: default; opacity: .6; }
 .gh-os > .row-meta { flex-basis: 100%; }
 .gh-file summary { cursor: pointer; color: var(--accent); font-size: 14px; margin-bottom: 8px; }
 .gh-list { max-height: 40vh; overflow: auto; }
-.rules-row:is([data-parent="card-checks"], [data-parent="push-ci"]) { margin-left: 22px; }
+.rules-row:is([data-parent="card-checks"], [data-parent="push-ci"], [data-parent="push-tests-on"]) { margin-left: 22px; }
 .rules-row:is([data-rule="card-checks"], [data-rule="deploy-checks"]) .rules-suite-steps { flex-basis: 100%; }
-@media (max-width: 760px) { .rules-row:is([data-parent="suite"], [data-parent="card-checks"], [data-parent="push-ci"]) { margin-left: 0; } }
+@media (max-width: 760px) { .rules-row:is([data-parent="suite"], [data-parent="card-checks"], [data-parent="push-ci"], [data-parent="push-tests-on"]) { margin-left: 0; } }
 /* Rules -> Issue tracker (parts/rules-tracker.js) */
 .tracker-head, .tracker-card-head, .tracker-test-head, .tracker-save-bar, .tracker-detect-bar, .tracker-profile-row {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3);

@@ -394,7 +394,133 @@
     return box;
   }
 
+  function pushRowActions(li, { b, push, track }, ctx) {
+    const h = ctx.h, head = h('div', 'row-main'), meta = h('p', 'row-meta');
+    li.classList.add('pb-actions');
+    head.append(h('span', 'issue', 'Push'), h('span', 'title', push.head));
+    meta.append(ctx.chip(push.tag, push.tone));
+    if (push.actionsWait) {
+      if (push.started) meta.append(ctx.text.measure('Since', ctx.clock(push.started)));
+      if (push.retryAt) meta.append(ctx.text.measure('Next try', ctx.clock(push.retryAt)));
+    } else {
+      if (push.started) meta.append(ctx.text.measure('Started', ctx.clock(push.started)));
+      if (push.actionsRun && push.actionsMachines) meta.append(ctx.text.measure('Machines', `${push.actionsMachines} on GitHub`));
+      if (push.actionsFailed && typeof push.tookSec === 'number') {
+        const m = Math.floor(push.tookSec / 60), s = Math.round(push.tookSec % 60);
+        meta.append(ctx.text.measure('Took', m > 0 ? `${m}m ${s}s` : `${s}s`));
+      }
+    }
+    meta.append(ctx.tag(b.repo));
+    const parts = [head, meta];
+    if (push.actionsRun && push.bar) {
+      const mid = h('div', 'pb-mid');
+      const bar = h('progress', 'pb-prog');
+      bar.max = push.bar.chosen;
+      bar.value = push.bar.done;
+      bar.setAttribute('aria-label', push.bar.progress);
+      mid.append(h('strong', null, push.bar.progress), bar);
+      parts.push(mid);
+    } else if (push.actionsFailed) {
+      const mid = h('div', 'pb-mid');
+      const total = push.chosenCount || push.failedFiles.length;
+      const summary = `${push.failedFiles.length} of ${total} test files failed`;
+      const bar = h('progress', 'pb-prog pb-prog-bad');
+      bar.max = 100; bar.value = 100; bar.setAttribute('aria-label', summary);
+      mid.append(h('strong', null, summary), bar);
+      if (push.failedFiles.length) {
+        const ul = h('ul', 'release-reasons');
+        for (const file of push.failedFiles) {
+          const item = h('li');
+          item.append(h('code', 'why-code', file), ' failed again when it ran alone. A fix card starts.');
+          ul.append(item);
+        }
+        mid.append(ul);
+      }
+      parts.push(mid);
+    } else if (push.actionsWait) {
+      const mid = h('div', 'pb-mid'), p = h('p', null);
+      ctx.text.fill(p, `GitHub says: ${push.githubReason || 'no reason given'}. Nothing was pushed to main.`, ctx.text.repoOf(b), new Set(), 'text-sentence');
+      mid.append(p);
+      parts.push(mid);
+    }
+    const line = h('div', 'track-line'), steps = h('ol', 'track6'), acts = h('div', 'answer card-acts');
+    ctx.drawTrack(steps, track);
+    const af = window.ACT_FEEDBACK, fbEntries = [];
+    const sendAct = (action, args, btn, fbKey) => {
+      const [running, doneVerb] = af?.verbs(action, args) || ['Working', 'Done'];
+      const ctrl = af?.start({ key: fbKey, focus: fbKey, btn, repo: b.repo, page: 'On the belt', dest: 'live', sub: 'active', multiRepo: true, running, done: doneVerb, onRetry: () => sendAct(action, args, btn, fbKey) });
+      if (af && !ctrl) return;
+      if (!af) btn.disabled = true;
+      window.DASH_APP.controlSaid(ctx, { action, args, repo: b.repo }).then((r) => {
+        if (r.ok) ctrl?.ok({ doneText: doneVerb, detail: r.said || undefined });
+        else ctrl?.fail({ reason: r.taken || r.localError ? r.said : `Not done: ${r.said}`, taken: r.taken, takenTitle: `${doneVerb} with warning` });
+      }).finally(() => { if (!af) btn.disabled = false; ctx.redraw(); });
+    };
+    const mkBtn = (label, cls, action, args) => {
+      const fbKey = `belt:${b.repo}:push:${action}${args.length ? ':' + args.join(':') : ''}`;
+      const btn = h('button', `btn ${cls}`, label);
+      btn.type = 'button';
+      btn.dataset.act = action;
+      btn.dataset.focus = fbKey;
+      btn.addEventListener('click', () => sendAct(action, args, btn, fbKey));
+      fbEntries.push([fbKey, btn]);
+      return btn;
+    };
+    if (push.actionsUrl) {
+      const a = h('a', 'btn btn-quiet', 'Open on GitHub');
+      a.href = push.actionsUrl; a.target = '_blank'; a.rel = 'noopener';
+      acts.append(a);
+    }
+    if (push.actionsRun) {
+      acts.append(mkBtn('Cancel push', 'btn-quiet', 'push-stop', []));
+    }
+    if (push.actionsWait) {
+      acts.append(mkBtn('Try again', 'btn-primary', 'push-now', []));
+      acts.append(mkBtn('Test on this machine this time', 'btn-quiet', 'push-now', ['--local']));
+    } else {
+      const offer = globalThis.DASH_PUSH_ANYWAY?.offer?.({ unpushed: b.unpushed, pushing: b.pushing, last: b.pushLast, error: b.pushError, fullTest: b.fullTest });
+      if (offer) {
+        const fbKey = `belt:${b.repo}:push:push-anyway`;
+        const anyway = h('button', 'btn btn-final', 'Push anyway');
+        anyway.type = 'button';
+        anyway.dataset.act = 'push-anyway';
+        anyway.dataset.focus = fbKey;
+        anyway.addEventListener('click', () => {
+          if (anyway.dataset.armed !== '1') {
+            anyway.dataset.armed = '1';
+            anyway.textContent = `Click again: ${offer.ask}`;
+            return;
+          }
+          sendAct('push-anyway', [offer.at], anyway, fbKey);
+        });
+        fbEntries.push([fbKey, anyway]);
+        acts.append(anyway);
+      }
+    }
+    line.append(steps, acts);
+    parts.push(line);
+    if (!push.undivided) {
+      const cards = push.current.length ? push.current : push.waiting;
+      const fold = h('details', 'landed-build-details'), list = h('ul', 'pb-ul');
+      fold.dataset.key = 'In this push'; fold.open = true;
+      fold.append(h('summary', null, `In this push (${cards.length})`), list);
+      for (const c of cards) {
+        const row = h('li', 'pb-li'), title = h('span', 'title');
+        ctx.text.fill(title, c.title || 'not known', ctx.text.repoOf(c), new Set(), 'title');
+        row.append(h('span', 'num', ctx.clock(c.time)), ctx.issueLink(c), title,
+          h('span', 'num row-cost', ctx.money(c.usd, c.estimate === true)));
+        list.append(row);
+      }
+      parts.push(fold);
+    }
+    ctx.patch(li, parts);
+    for (const [fbKey, btn] of fbEntries) af?.apply(btn, fbKey);
+    window.ACT_FEEDBACK?.sync?.(li);
+  }
+
   function pushRow(li, { b, push, waiting, track }, ctx) {
+    if (push.actions) return pushRowActions(li, { b, push, track }, ctx);
+    li.classList.remove('pb-actions');
     const h = ctx.h, head = h('div', 'row-main'), meta = h('p', 'row-meta');
     head.append(h('span', 'issue', waiting ? 'Next push' : 'Push'),
       h('span', 'title', waiting ? push.text : push.head));

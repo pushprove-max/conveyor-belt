@@ -129,6 +129,7 @@
     'land-as': (a) => (a[0] === 'pr' ? 'land as one pull request' : 'land on main'),
     'pr-merge': (a) => `merge the pull request ${PRMERGE[a[0]] || a[0]}`,
     'push-check': (a) => `test before a push ${a[0]}`,
+    'push-tests-on': (a) => `push tests run on ${a[0] === 'actions' ? 'GitHub Actions' : 'this machine'}`,
     'push-ci': (a) => `checks after a push ${a[0]}`,
     'card-checks': (a, action) => window.DASH_GITHUB_RULES.words(action, a), 'deploy-checks': (a, action) => window.DASH_GITHUB_RULES.words(action, a),
     'push-checks': (a, action) => window.DASH_GITHUB_RULES.words(action, a),
@@ -234,6 +235,7 @@
     'land-as': (r, action, a) => { r.landAs = a[0] === 'default' ? null : a[0]; return [r, 'land-as']; },
     'pr-merge': (r, action, a) => { r.prMerge = a[0] === 'default' ? null : a[0]; return [r, 'pr-merge']; },
     'push-check': (r, action, a) => { r.pushCheck = a[0] === 'default' ? null : a[0] === 'on'; return [r, 'push-check']; },
+    'push-tests-on': (r, action, a) => { r.pushTestsOn = a[0] === 'actions' ? 'actions' : 'local'; return [r, 'push-tests-on']; },
     'push-ci': (r, action, a) => { r.pushCi = a[0] === 'default' ? null : a[0] === 'on'; return [r, 'push-ci']; },
     'card-checks': (...x) => window.DASH_GITHUB_RULES.guess(...x), 'deploy-checks': (...x) => window.DASH_GITHUB_RULES.guess(...x), 'push-checks': (...x) => window.DASH_GITHUB_RULES.guess(...x),
     onboarded: (r, action, a) => { r.onboarded = { at: new Date(Date.now()).toISOString(), rules: a.slice() }; return [r, ONB]; },
@@ -459,7 +461,7 @@
     relnotes: ['relnotes', 'rules.relnotes'],
     'review-account': ['reviewAccount'], 'codex-guard': ['codexGuard', 'codexGuard5h'], start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
     split: R('split'), pick: R('pick'), healsdays: R('healsdays'), batchsize: R('batchsize'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), healbatch: R('healbatch'), nightly: R('nightly'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
-    push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'], 'push-ci': ['pushCi', 'pushChecks'],
+    push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'], 'push-tests-on': ['pushTestsOn'], 'push-ci': ['pushCi', 'pushChecks'],
     'card-checks': ['cardChecksWorkflow'], 'card-checks-paths': ['cardChecksPaths'], 'card-checks-wait': ['cardChecksWait'], 'card-checks-repair': ['cardChecksRepair'], 'deploy-checks': ['deployChecksWorkflow'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), willcheck: R('willcheck'), visible: R('visible'),
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
@@ -474,7 +476,7 @@
   // draws, as its data-find, and Search rules reads them (index(), rules-rows.js).
   const ROWFIND = {
     cardusd: 'budget dollars cost spend', issueusd: 'budget dollars cost spend', dayusd: 'budget dollars cost spend', guard: 'budget usage claude', guard5h: 'guard usage claude five hour',
-    'land-as': 'PR github branch', 'pr-merge': 'PR github', push: 'github', 'push-check': 'tests', 'push-ci': 'github actions ci remote checks', 'card-checks': 'github actions ci workflow', 'deploy-checks': 'github actions staging workflow', 'card-checks-repair': 'github ci', pushbatch: 'github tests',
+    'land-as': 'PR github branch', 'pr-merge': 'PR github', push: 'github', 'push-check': 'tests', 'push-tests-on': 'github actions tests push', 'push-ci': 'github actions ci remote checks', 'card-checks': 'github actions ci workflow', 'deploy-checks': 'github actions staging workflow', 'card-checks-repair': 'github ci', pushbatch: 'github tests',
     builder: 'claude codex opencode', reviewer: 'claude codex opencode', judge: 'claude codex opencode', account: 'claude login', 'review-account': 'claude login',
     'heals-check-first': 'claude codex opencode antigravity self-heals', 'heals-check-second': 'claude codex opencode antigravity self-heals',
     'heals-fix-fixer': 'claude codex opencode antigravity self-heals', 'heals-fix-judge': 'claude codex opencode antigravity self-heals',

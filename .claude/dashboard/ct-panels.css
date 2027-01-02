@@ -117,7 +117,12 @@
 .card-times .since { display: inline-block; min-width: 11ch; }
 .row-meta > .since { min-width: 15ch; }
 .belt-card > .row-meta > .since { min-width: 24ch; } /* a belt card's "10 h 05 min in this step" (panels/belt.js) */
+.pb-mid { display: grid; gap: var(--sp-2); margin: var(--sp-1) 0; width: 100%; }
+.pb-mid > p { margin: 0; }
+.belt .belt-card.pb-actions > .row-main { flex-wrap: nowrap; align-items: baseline; }
+.belt .belt-card.pb-actions > .row-main > .title { flex: 1 1 0%; min-width: 0; margin: 0; }
 .pb-prog { width: 100%; height: 8px; accent-color: var(--accent); margin: 4px 0 8px; }
+.pb-prog-bad { accent-color: var(--bad); }
 .pb-ul { list-style: none; margin: 6px 0 0; padding: 0; }
 .pb-li { display: grid; grid-template-columns: 72px 210px 1fr 64px; gap: 12px; padding: 8px 4px; border-top: 1px solid var(--border); align-items: baseline; font-size: 13px; }
 .pb-li .row-cost { text-align: right; }

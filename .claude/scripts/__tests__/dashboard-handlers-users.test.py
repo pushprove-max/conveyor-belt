@@ -262,6 +262,15 @@ class Users(unittest.TestCase):
         fresh_control()
         self.assertEqual((dh.ctl(act('suite-machine-check'), ana).status, calls()), (200, f'CONVEYOR_MAIN={HM} suite-machine check --json --no-create'),
                          'member_may_check_the_suite_machine')
+        # Bug caught (E5): suite-machine-check --actions must reach suite-machine check --actions for push-test setup while release suite is local.
+        fresh_control()
+        self.assertEqual((dh.ctl(act('suite-machine-check', '--actions'), ana).status, calls()),
+                         (200, f'CONVEYOR_MAIN={HM} suite-machine check --json --no-create --actions'),
+                         'member_may_check_actions_suite_machine')
+        fresh_control()
+        self.assertEqual((dh.ctl(act('suite-machine-check', '--actions'), self.adm).status, calls()),
+                         (200, f'CONVEYOR_MAIN={HM} suite-machine check --json --actions'),
+                         'admin_may_check_actions_suite_machine_with_probe')
         # Bug it catches (#4613): release-run fixcards must be accepted by _release_ok so File fix cards works.
         import tempfile
 

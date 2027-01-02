@@ -4,7 +4,15 @@
 // for it by name (DASH_APP.use) before rules-rows; boot.js loads it before the panels.
 (() => {
   'use strict';
-  let S, row, seg, choice, send, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn;
+  let S, row, seg, choice, button, send, draw, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, pushActionsStatus, pushActionsSetup, suiteAgain;
+
+  function openReleaseSuite() {
+    S.ruleSet = 'testing';
+    S.ruleFind = '';
+    if (draw) draw();
+    const target = document.querySelector('[data-rule="suite"]');
+    if (target && typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'center' });
+  }
 
   const offLine = (on, text) => (on ? null : S.ctx.h('span', 'board-from rules-off', `off: ${text}`));
   const newer = (known) => (known ? null : S.ctx.h('span', 'board-from', 'needs a newer Conveyor'));
@@ -49,8 +57,55 @@
       seg('Approve visible changes', yOn, yOff), yesKnown ? offLine(yesOn, 'a change still waits for your yes if it differs from what the issue or your approval specifies') : newer(yesKnown)));
   }
 
+  function rulesPushTestsOn(el, c) {
+    const h = S.ctx.h;
+    const known = !!c && (c.pushTestsOn === 'local' || c.pushTestsOn === 'actions');
+    const now = known ? c.pushTestsOn : 'local';
+    const sel = h('select', 'field board-select');
+    sel.dataset.act = 'push-tests-on';
+    sel.setAttribute('aria-label', 'Push tests run on');
+    sel.disabled = !known;
+    [['local', 'This machine'], ['actions', 'GitHub Actions']].forEach(([v, label]) => {
+      const o = h('option', null, label);
+      o.value = v; o.selected = v === now;
+      sel.append(o);
+    });
+    sel.addEventListener('change', () => {
+      const next = sel.value === 'actions' ? 'actions' : 'local';
+      if (known && next !== now) send('push-tests-on', [next], null, ['push-tests-on', [now]]);
+    });
+    const r = row('push-tests-on', 'Push tests run on',
+      'Where the tests before a push run. The same test files run in both places. On GitHub, the landed commits first go to a temporary branch, conveyor/push-test, so GitHub can test them. The privacy check runs before that. Each push that has test files starts one GitHub run. That is free for a public repository, and a private one uses its Actions minutes. A push waits until this place is ready. It never moves the tests to another place by itself.',
+      sel, known ? null : newer(known));
+    el.append(r);
+    if (!known || now !== 'actions') return;
+    if (suiteAgain) suiteAgain(c);
+    const st = pushActionsStatus ? pushActionsStatus(c) : { ready: false, machines: 12, wfState: '', admin: false, busy: false };
+    const child = h('div', 'rules-row'), head = h('div', 'rules-key'), ctlBox = h('div', 'rules-ctl');
+    child.dataset.rule = 'push-tests-on-setup';
+    child.dataset.parent = 'push-tests-on';
+    if (st.ready) {
+      head.append(h('span', 'board-label', 'GitHub Actions'),
+        h('span', 'rules-what', `Uses the workflow file, the connection and the machine limit (${st.machines}) of Release test suite. A small push uses only as many machines as it needs.`));
+      const openBtn = button('Open Release test suite', 'btn-quiet', 'push-tests-open-suite', 'Open Release test suite', openReleaseSuite);
+      ctlBox.append(S.ctx.chip('Ready', 'ok'), openBtn);
+    } else {
+      head.append(h('span', 'board-label', 'Set up GitHub Actions'),
+        h('span', 'rules-what', 'Adds the workflow file, merges the pull request, and runs one short test job. The release suite can then use it too.'));
+      const chipText = st.wfState === 'in_pr' ? `In pull request #${st.wfPr}` : st.wfState === 'outdated' ? 'Update ready' : st.pState === 'running' ? 'Test job running' : st.pState === 'failed' ? 'Test job failed' : st.checked ? 'Not in this project' : 'Not checked';
+      const chipTone = st.wfState === 'in_pr' || st.pState === 'running' ? 'info' : st.pState === 'failed' ? 'bad' : st.checked ? 'warn' : 'quiet';
+      const btnLabel = st.wfState === 'in_pr' || (st.wfState === 'on_default' && st.pState === 'not_run') ? 'Continue setup' : st.wfState === 'outdated' ? 'Update it' : st.pState === 'failed' ? 'Try again' : 'Set it up';
+      const setupBtn = button(btnLabel, 'btn-primary', 'push-tests-setup', btnLabel, () => { if (pushActionsSetup) pushActionsSetup(c, setupBtn); });
+      setupBtn.disabled = !st.admin || st.busy || !!S.probe;
+      if (!st.admin) setupBtn.title = 'Only an admin sets up GitHub Actions.';
+      ctlBox.append(S.ctx.chip(chipText, chipTone), setupBtn);
+    }
+    child.append(head, ctlBox);
+    el.append(child);
+  }
+
   window.DASH_APP.part('rules-landing', function (shared) {
-    ({ S, row, seg, choice, send, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn } = shared);
-    return { offLine, newer, rulesLand, rulesCheck };
+    ({ S, row, seg, choice, button, send, draw, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, pushActionsStatus, pushActionsSetup, suiteAgain } = shared);
+    return { offLine, newer, rulesLand, rulesCheck, rulesPushTestsOn };
   });
 })();

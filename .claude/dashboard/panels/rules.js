@@ -121,7 +121,7 @@
     ['testing', 'Testing & checks', 'Choose the checks of each card and of a release.', [['checks', 'Card checks', 'lint', 'willcheck', 'testskip', 'teststep', 'spine', 'teststeponly', 'failfast'],
       ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'suite-setup', 'suite-machines', 'suite-workflow', 'suite-connection', 'nightly']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
-      ['prepush', 'Pre-push verification', 'push-check', 'pushbatch'],
+      ['prepush', 'Pre-push verification', 'push-check', 'pushbatch', 'push-tests-on', 'push-tests-on-setup'],
       ['github', 'GitHub checks', 'card-checks', 'card-checks-paths', 'card-checks-wait', 'push-ci', 'card-checks-repair', 'deploy-checks']]],
     ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage & dollar guards', 'guard', 'guard5h', 'cardusd', 'issueusd', 'dayusd']]],
     ['automation', 'Automation & Foreman', 'Choose what the Foreman and the belt do without asking.', [['standing', 'Foreman acts without asking & Skip GitHub issues', ...STANDING.map(([k]) => `standing-${k}`),
@@ -288,6 +288,7 @@
     if (action === 'review-account') return ['review-account', typeof c.reviewAccount === 'string' && c.reviewAccount ? [c.reviewAccount] : []];
     if (action === 'start') return a[0] === 'collaborator' ? ['start', ['collaborator', c.startCollaborator === 'queue' ? 'queue' : 'held']] : ['start', [c.start === 'held' ? 'held' : 'queue']];
     if (action === 'push-check') return ['push-check', [typeof c.pushCheck === 'boolean' ? (c.pushCheck ? 'on' : 'off') : 'default']];
+    if (action === 'push-tests-on') return ['push-tests-on', [c.pushTestsOn === 'actions' ? 'actions' : 'local']];
     if (action === 'push-ci') return ['push-ci', [typeof c.pushCi === 'boolean' ? (c.pushCi ? 'on' : 'off') : 'default']];
     if (['card-checks', 'deploy-checks', 'push-checks'].includes(action)) return window.DASH_GITHUB_RULES.undo(c, action, a);
     if (action === 'dep-guard') return ['dep-guard', [c.depGuard === false ? 'off' : 'on']];
@@ -621,7 +622,7 @@
   // A lanes step goes without its `from <lanes>` (lanesFrom, parts/rules-lanes.js): made again now, over the lanes it
   // already saved, that guard would fail and the engine would refuse every Undo of it.
   const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'guard-5h', 'codex-guard', 'codex-guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
-    'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'standing', 'split-limits', 'pick-models', 'relnotes',
+    'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-tests-on', 'push-ci', 'standing', 'split-limits', 'pick-models', 'relnotes',
     'card-checks', 'deploy-checks', 'push-checks']);
   const unguarded = (action, as) => (action === 'lanes' && as.indexOf('from') > 0 ? as.slice(0, as.indexOf('from')) : as);
   const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], unguarded(s[0], list(s[1]).map(String))]);

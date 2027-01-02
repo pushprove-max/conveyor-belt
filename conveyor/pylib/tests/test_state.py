@@ -233,14 +233,14 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 # as schema.py and the line the engine writes have it for those added since (buildPrompt); it takes each other one so.
 NULLBAD = {"runId", "commit", "skippedBy", "workflow", "job", "jobStep", "fixRound", "fixRounds", "card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust", "judgeSkipped",
            "scope", "portDiff", "caseTotal", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits", "healsFix", "now", "codexCorrection",
-           "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "parent", "rootIssue", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "batchChecks", "passedOn", "fixSession", "fixResumeMiss", "attemptAccounts", "attemptReasons", "buildPrompt", "hidden", "timedOut", "releaseNotes", "notesMissing", "carriedSec", "testsSkipped", "stage"}
+           "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "parent", "rootIssue", "offService", "filing", "ownerLand", "zeroTests", "landedDiffers", "batchChecks", "passedOn", "fixSession", "fixResumeMiss", "attemptAccounts", "attemptReasons", "buildPrompt", "hidden", "timedOut", "actions", "actionsWait", "actionsChosen", "releaseNotes", "notesMissing", "carriedSec", "testsSkipped", "stage"}
 FALSEBAD = {"runId", "testsSkipped", "stage", "commit", "skippedBy", "workflow", "job", "jobStep", "fixRound", "fixRounds", "card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "now", "lockSec", "serverSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "healsFix", "brokeMain", "class", "waitsOn", "port", "misses",
             "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped", "wontfix",
             "queueReadAt", "dependsOn", "overlap", "overlapAhead", "key", "url", "parent", "rootIssue", "offService", "excerpt", "fitKind", "filing", "ownerLand", "zeroTests", "landedDiffers", "fixSession", "fixResumeMiss", "attemptAccounts", "attemptReasons", "buildPrompt", "hidden",
-            "timedOut", "passedOn", "batchChecks", "releaseNotes", "judgeSkipped", "notesMissing", "codexCorrection", "carriedSec"}
+            "timedOut", "actions", "actionsWait", "actionsChosen", "passedOn", "batchChecks", "releaseNotes", "judgeSkipped", "notesMissing", "codexCorrection", "carriedSec"}
 
 
 class Append(Folder):

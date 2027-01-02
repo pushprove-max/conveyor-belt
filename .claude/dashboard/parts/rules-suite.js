@@ -51,8 +51,10 @@
   // The change that puts the record's rule back (the undo of a change of it).
   const undoArgs = (c) => argsOf(rec(c));
   const drafting = () => !!DRAFT && DRAFT.repo === S.d.repo;
-  // The last check, when it is for the rule now.
+  // The last check, when it is for the rule now (or for GitHub Actions when checking pushTestsOn while release suite is local).
+  const keyOf = (c, forActions) => (forActions && kindOf(c) !== 'actions' ? 'actions' : JSON.stringify(rec(c)));
   const last = (c) => (LAST && LAST.repo === S.d.repo && LAST.key === JSON.stringify(rec(c)) ? LAST : null);
+  const actionsLast = (c) => (LAST && LAST.repo === S.d.repo && (LAST.key === keyOf(c, true) || LAST.rec?.kind === 'actions') ? LAST : null);
   const checked = (c) => (last(c) ? last(c).rec : null);
   // Whether the Namespace login is there: true, false, or null (not read).
   function loggedIn(c) {
@@ -100,13 +102,15 @@
     if (logMiss) return `The GitHub login cannot complete these steps${text(logNeed.detail) ? `: ${text(logNeed.detail)}` : '.'}`;
     return '';
   }
-  function check(c, args, quiet, btn) {
+  function check(c, args, quiet, btn, forActions) {
     if (OUT) return;
-    const repo = S.d.repo, key = JSON.stringify(rec(c)), was = last(c), before = was ? JSON.stringify([was.rec, was.error]) : null;
-    const fb = !quiet && btn && fbDirect ? fbDirect(btn, checkFbKey(repo), repo, 'rules', 'Checking', 'Checked', () => check(c, args, false, btn)) : null;
+    const isAct = Boolean(forActions) || args.includes('--actions');
+    const sendArgs = isAct && !args.includes('--actions') && kindOf(c) !== 'actions' ? args.concat(['--actions']) : args;
+    const repo = S.d.repo, key = keyOf(c, isAct), was = isAct ? actionsLast(c) : last(c), before = was ? JSON.stringify([was.rec, was.error]) : null;
+    const fb = !quiet && btn && fbDirect ? fbDirect(btn, checkFbKey(repo), repo, 'rules', 'Checking', 'Checked', () => check(c, args, false, btn, forActions)) : null;
     OUT = true; BUSY = false;
     if (!quiet) draw();
-    post('suite-machine-check', args, repo).then((r) => {
+    post('suite-machine-check', sendArgs, repo).then((r) => {
       const res = checkReply(r);
       LAST = { repo, key, at: Date.now(), rec: res.rec, error: res.error, lost: false };
       if (res.good) fb?.ok();
@@ -472,10 +476,12 @@
       return;
     }
     const fb = fbDirect ? fbDirect(btn, sk, repo, 'rules', 'Running test job', 'Ready', retry) : null;
+    const checkArgs = kindOf(c) === 'actions' ? [] : ['--actions'];
+    const checkKey = keyOf(c, true);
     OUT = true; BUSY = false; draw();
-    post('suite-machine-check', [], repo).then((r) => {
+    post('suite-machine-check', checkArgs, repo).then((r) => {
       const res = checkReply(r);
-      if (repo === S.d.repo) LAST = { repo, key: JSON.stringify(rec(c)), at: Date.now(), rec: res.rec, error: res.error, lost: false };
+      if (repo === S.d.repo) LAST = { repo, key: checkKey, at: Date.now(), rec: res.rec, error: res.error, lost: false };
       OUT = false;
       if (SETUPS.get(repo) !== st) { window.ACT_FEEDBACK?.clear?.(sk); draw(); return; }
       if (!res.good) { failAt('check', `The check did not run: ${res.error}`, fb, false); return; }
@@ -505,7 +511,7 @@
         failAt('check', 'The test job did not start.', fb, false);
       }
     }, () => {
-      if (repo === S.d.repo) LAST = { repo, key: JSON.stringify(rec(c)), at: Date.now(), rec: null, error: 'the host did not answer', lost: true };
+      if (repo === S.d.repo) LAST = { repo, key: checkKey, at: Date.now(), rec: null, error: 'the host did not answer', lost: true };
       failAt('check', 'The check did not run: the host did not answer.', fb, true);
     });
   }
@@ -833,11 +839,12 @@
   // Also asked by the Rules panel for a refresh that draws nothing, so the retry does not wait on a redraw. Not for
   // the setup's probe draw (S.probe, rules-setup.js): that draw shows nothing.
   function again(c, quiet) {
-    const l = last(c), k = kindOf(c);
+    const k = kindOf(c), forActions = k !== 'actions' && c && c.pushTestsOn === 'actions';
+    const l = forActions ? actionsLast(c) : last(c);
     if (k === 'devbox' && !S.probe && !drafting() && !OUT && (!l || (loggedIn(c) === false && Date.now() - l.at > AGAIN))) {
       Promise.resolve().then(() => check(c, ['--no-create'], quiet));
-    } else if (k === 'actions' && !S.probe && !drafting() && !OUT && (!l || (l.rec && l.rec.probe && l.rec.probe.state === 'running' && Date.now() - l.at > AGAIN))) {
-      Promise.resolve().then(() => check(c, ['--no-create'], quiet));
+    } else if ((k === 'actions' || forActions) && !S.probe && !drafting() && !OUT && (!l || (l.rec && l.rec.probe && l.rec.probe.state === 'running' && Date.now() - l.at > AGAIN))) {
+      Promise.resolve().then(() => check(c, ['--no-create'], quiet, null, forActions || k === 'actions'));
     }
   }
   // What the chosen machine shows under the choices: its texts or fields, the buttons and the last check's lines.
@@ -958,10 +965,34 @@
     rulesFixSession(el, c);
     rulesBuildPrompt(el, c);
   }
+  function pushActionsStatus(c) {
+    const l = actionsLast(c), r = l && l.rec;
+    const needs = r && Array.isArray(r.needs) ? r.needs : [];
+    const actNeed = needs.find((x) => x.need === 'Actions enabled');
+    const logNeed = needs.find((x) => x.need === 'GitHub login');
+    const miss = r ? missingPrereqText(actNeed, logNeed) : '';
+    const wf = r && r.workflow && typeof r.workflow === 'object' ? r.workflow : null;
+    const wfState = wf ? wf.state : '';
+    const wfPr = wf && Number.isInteger(wf.pr) && wf.pr > 0 ? wf.pr : null;
+    const wfUrl = wf ? safeHref(wf.url) : null;
+    const probe = r && r.probe && typeof r.probe === 'object' ? r.probe : null;
+    const pState = probe ? probe.state : '';
+    const ready = Boolean(r && wfState === 'on_default' && pState === 'passed' && !miss);
+    const machines = kindOf(c) === 'actions' ? machinesOf(rec(c)) : (r && Number.isInteger(r.machines) && r.machines >= 1 ? r.machines : DEFAULT_MACHINES);
+    return { checked: Boolean(l), ready, wfState, wfPr, wfUrl, pState, miss, machines, admin: isAdmin(), busy: OUT, last: l };
+  }
+  function pushActionsSetup(c, btn) {
+    const st = pushActionsStatus(c);
+    if (!st.admin || S.probe) return;
+    if (st.wfState === 'in_pr' && st.wfPr !== null) startSetup(c, false, 'merge', st.wfPr, st.wfUrl);
+    else if (st.wfState === 'on_default' && st.pState !== 'passed') startSetup(c, false, 'check', null, null);
+    else workflowDialog(c, st.wfState === 'outdated', btn);
+  }
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg, text, suiteDefault, ruleNumber, stepper, fbDirect } = shared);
     // The suite machine's kinds and its control: the Presets editor's rows and preview.
     return { rulesSuite, rulesMode, rulesNightly, nightlyNow, rulesTestChecks, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, TESTSKIPBAD, SOLOBAD, rulesPushBatch, rulesReviews, reviewsNow, reviewStopChips, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
+      pushActionsStatus, pushActionsSetup,
       SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
   });
 })();

@@ -697,3 +697,39 @@ test('Pulse leaves Review and Fix to do during a first test without a track, mar
   assert.deepEqual(barStates([{ card: 'c5', step: 'tests', track: null, reviews: [] }])[0],
     ['done', 'todo', 'todo', 'now', 'todo', 'todo']);
 });
+
+// Bug it catches: Live Floor pushInfo drops GitHub Actions running, failed, or waiting states and their track states.
+test('Live Floor pushInfo shapes GitHub Actions running, failed, and waiting push cards', () => {
+  const unpushed = [{ card: 'c1', issue: 1, title: 'First' }, { card: 'c2', issue: 2, title: 'Second' }];
+  const run = window.UNITS.beltRows({ cards: [], pushes: [{ repo: 'one', unpushed,
+    pushing: { cards: unpushed, stage: 'tests', actions: true, actionsMachines: 6,
+      actionsUrl: 'https://github.com/o/r/actions/runs/9', files: { chosen: Array(4), done: Array(2) } } }] })[0].batchPush;
+  assert.equal(run.push.actionsRun, true);
+  assert.equal(run.push.tag, 'Running');
+  assert.equal(run.push.actionsMachines, 6);
+  assert.equal(run.push.bar.progress, '2 of 4 test files');
+  assert.deepEqual(Array.from(run.track.steps, s => s.state), ['now', 'todo']);
+
+  // Bug caught (E11): progress stays at 0 when GitHub completes shards before files.done is populated.
+  const shardRun = window.UNITS.beltRows({ cards: [], pushes: [{ repo: 'one', unpushed,
+    pushing: { cards: unpushed, stage: 'tests', actions: true, actionsMachines: 2, actionsDone: 1,
+      files: { chosen: Array(4), done: [] } } }] })[0].batchPush;
+  assert.equal(shardRun.push.bar.done, 1);
+  assert.equal(shardRun.push.bar.chosen, 2);
+  assert.equal(shardRun.push.bar.progress, '1 of 2 GitHub machines');
+
+  const failed = window.UNITS.beltRows({ cards: [], pushes: [{ repo: 'one', unpushed,
+    pushError: { cards: unpushed, kind: 'check', actions: true, actionsChosen: 4, sec: 150,
+      failedChecks: ['a.test.sh'], actionsUrl: 'https://github.com/o/r/actions/runs/10' } }] })[0].batchPush;
+  assert.equal(failed.push.actionsFailed, true);
+  assert.equal(failed.push.tag, 'Failed');
+  assert.deepEqual(Array.from(failed.track.steps, s => s.state), ['failed', 'todo']);
+
+  const wait = window.UNITS.beltRows({ cards: [], pushes: [{ repo: 'one', unpushed,
+    pushError: { cards: unpushed, kind: 'transport', actions: true, actionsWait: true,
+      githubReason: 'Actions is off', retryAt: '2027-01-01T10:25:00Z' } }] })[0].batchPush;
+  assert.equal(wait.push.actionsWait, true);
+  assert.equal(wait.push.tag, 'Waiting');
+  assert.equal(wait.push.githubReason, 'Actions is off');
+  assert.deepEqual(Array.from(wait.track.steps, s => s.state), ['todo', 'todo']);
+});

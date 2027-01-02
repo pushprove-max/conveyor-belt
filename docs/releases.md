@@ -467,6 +467,17 @@ can continue until that limit. When the step stops the suite, it fails, and the 
 reason, the files that completed, the files that still ran, and each process with its state, the kernel function it waits in and its open pipes. The
 results so far are uploaded as usual. The suite of another project gets the time limit of the job, but not these lines.
 
+The pre-push tests can reuse this same workflow and machine limit with **Push tests run on** set to **GitHub Actions**
+(`conveyor.sh control push-tests-on actions`; **This machine**, `local`, is the default). Conveyor selects the same test
+files as on the build machine, starts only as many GitHub machines as the selected files need (up to the release
+suite's **GitHub machines at once**), checks the commits with the privacy check, sends them to the temporary branch
+`conveyor/push-test`, and deletes that branch after the run. A failed file runs again alone once on GitHub; if it fails
+again, the push is held as a failed push test is held today. If GitHub does not start the run or its result cannot be
+read, the push waits with GitHub's reason and tries again at `pushRetry`; it never moves to the build machine by itself.
+Use **Test on this machine this time** (`conveyor.sh push-now --local`) to run one push locally without changing the
+setting. **Cancel push** (`conveyor.sh push-stop`) and **Push anyway** also cancel the GitHub run and remove
+`conveyor/push-test`.
+
 ## The deployment test
 
 When `deployChecksWorkflow` names a workflow ([Commands](commands.md): `control deploy-checks workflow`), `release`

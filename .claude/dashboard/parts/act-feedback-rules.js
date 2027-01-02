@@ -167,6 +167,7 @@
     'whole-dismiss': ['Dismissing', 'Dismissed'],
     'ask-push': ['Asking', 'Asked'],
     'push-now': ['Pushing', 'Started'],
+    'push-stop': ['Stopping', 'Stopped'],
     'push-anyway': ['Pushing', 'Started'],
     'merge-pr': ['Merging', 'Started'],
     standing: ['Saving', 'Saved'],

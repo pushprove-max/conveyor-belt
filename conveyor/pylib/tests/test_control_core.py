@@ -953,6 +953,7 @@ class Parity(Base):
             if line == "now 7":
                 since = {"7": "2026-01-01T00:00:00Z"}
             self.assertEqual(record.pop("nowSince", None), since, line)
+            self.assertEqual(record.pop("pushTestsOn", None), "local", line)
             got.append((line, rc, sha(rc, json.loads(out), core.dump(record), json.loads(holds))))
         return got
 

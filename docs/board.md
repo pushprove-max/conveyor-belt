@@ -4130,7 +4130,18 @@ not filed: these actions use GitHub for every project. See
 5. **Landing & push**
    - **Approvals & publishing**: **Approve visible changes**, **Auto-push landed cards**, **Send landed cards to** and
      **Merge pull request**.
-   - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
+   - **Pre-push verification**: **Test before a push**, **Batch pushes after combined tests** and **Push tests run on**.
+     **Push tests run on** picks where the tests before a push run: **This machine** (the default) or **GitHub Actions**
+     (`conveyor.sh control push-tests-on local|actions`). With **GitHub Actions** picked, a child row shows **Ready**
+     and **Open Release test suite** once the release suite's GitHub Actions setup is complete; otherwise it shows
+     **Set it up** to run that same setup. On GitHub, Conveyor sends the landed commits to the temporary branch
+     `conveyor/push-test` after the privacy check passes, runs the same selected test files with the release suite's
+     workflow and machine limit, and deletes the branch after the run. A public repository uses free Actions minutes;
+     a private repository uses its own minutes. When GitHub does not start the run or its result cannot be read, the
+     push waits on Live Floor with GitHub's reason, retries at the project's `pushRetry` time, and never moves to the
+     build machine by itself; the push card offers **Try again** and **Test on this machine this time**
+     (`conveyor.sh push-now --local`). While tests run there, the card offers **Open on GitHub**, **Cancel push** and
+     **Push anyway**, and both stop buttons also cancel the GitHub run.
    - **GitHub checks**, for a project on GitHub: **Check each card on GitHub**, **Only for cards that change**, **Cards
      waiting on GitHub at once**, **Checks after a push**, **Repair a failed check** and **Deployment test before a
      release**.

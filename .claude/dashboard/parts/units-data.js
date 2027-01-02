@@ -316,6 +316,28 @@
     const size = n + (n === 1 ? ' landing' : ' landings');
     const merge = toMerge(b);
     const info = { current: current.reverse(), waiting: waiting.reverse(), facts, merge };
+    const safeHttps = u => (typeof u === 'string' && /^https:\/\//.test(u) ? u : null);
+    if (run && run.actions === true) {
+      const files = run.files;
+      const done = Array.isArray(files?.done) ? files.done.length : null;
+      const chosen = Array.isArray(files?.chosen) ? files.chosen.length : null;
+      const mDone = Number.isInteger(run.actionsDone) && run.actionsDone >= 0 ? run.actionsDone : null;
+      const mTotal = Number.isInteger(run.actionsMachines) && run.actionsMachines > 0 ? run.actionsMachines : null;
+      const bar = done !== null && chosen !== null && chosen > 0 && (done > 0 || !mDone)
+        ? { done, chosen, progress: `${done} of ${chosen} test files` }
+        : mDone !== null && mTotal !== null
+          ? { done: Math.min(mDone, mTotal), chosen: mTotal, progress: `${mDone} of ${mTotal} GitHub machines` }
+          : done !== null && chosen !== null && chosen > 0
+            ? { done, chosen, progress: `${done} of ${chosen} test files` } : null;
+      return { ...info, actions: true, actionsRun: true,
+        actionsMachines: Number.isInteger(run.actionsMachines) && run.actionsMachines > 0 ? run.actionsMachines : null,
+        actionsUrl: safeHttps(run.actionsUrl),
+        head: size + ', tests running on GitHub Actions',
+        tag: run.stale ? 'Push stopped' : 'Running', tone: run.stale ? 'warn' : 'info',
+        commit: run.sha?.slice(0, 7), testing: true, text: bar ? bar.progress : '', bar, undivided,
+        updated: run.updated, unreachable: b.unreachable,
+        at: run.started, started: run.started, running: !run.stale, gone: run.stale };
+    }
     if (run) {
       const files = run.files;
       const testing = run.stage ? ['tests', 'retry', 'search'].includes(run.stage) : !!files;
@@ -341,6 +363,27 @@
         ...(testing ? pushProgress(run) : {}),
         ...(run.stale ? { tag: 'Push stopped', text: '', file: null, bar: null } : {}),
       };
+    }
+    if (error && error.actions === true && error.actionsWait === true) {
+      return { ...info, actions: true, actionsWait: true,
+        head: size + ' wait: GitHub Actions did not start the tests',
+        tag: 'Waiting', tone: 'warn', at: error.time, started: error.time,
+        githubReason: typeof error.githubReason === 'string' && error.githubReason ? error.githubReason : (typeof error.reason === 'string' ? error.reason : ''),
+        retryAt: typeof error.retryAt === 'string' ? error.retryAt : null,
+        actionsUrl: safeHttps(error.actionsUrl),
+        commit: error.sha?.slice(0, 7), testing: false, text: '' };
+    }
+    if (error && error.actions === true && error.kind === 'check' && error.check !== 'privacy') {
+      const failed = rows(error.failedChecks);
+      const countText = failed.length + ' test file' + (failed.length === 1 ? '' : 's') + ' failed';
+      return { ...info, actions: true, actionsFailed: true,
+        head: size + ', ' + countText + ' on GitHub Actions',
+        tag: 'Failed', tone: 'bad', at: error.time, started: error.started || error.time,
+        tookSec: typeof error.sec === 'number' ? error.sec : null,
+        chosenCount: Number.isInteger(error.actionsChosen) && error.actionsChosen > 0 ? error.actionsChosen : null,
+        failedFiles: failed,
+        actionsUrl: safeHttps(error.actionsUrl),
+        commit: error.sha?.slice(0, 7), testing: true, text: countText };
     }
     if (error) {
       const fix = error.fix, failed = error.failedChecks;
@@ -496,10 +539,10 @@
       if (!push.pr && !push.unknown && !push.running && !push.gone && !push.current.length && !push.waiting.length) continue;
       for (const item of rows(b.unpushed)) grouped.add(b.repo + ':' + item.card);
       const waiting = !push.pr && !push.unknown && !push.running && !push.gone && !b.pushError;
-      const active = push.testing ? 0 : 1;
+      const active = push.actionsWait ? -1 : push.testing || push.actionsFailed ? 0 : 1;
       const track = { at: push.running ? active : null, since: push.started,
         steps: ['Tests', 'Push to GitHub'].map((name, i) => ({ name,
-          state: push.unknown || waiting || i > active ? 'todo' : i < active ? 'done' : push.running ? 'now' : 'failed' })) };
+          state: push.unknown || waiting || push.actionsWait || i > active ? 'todo' : i < active ? 'done' : push.running ? 'now' : 'failed' })) };
       pushes.push({ repo: b.repo, batchPush: { b, push, waiting, track } });
     }
     return d.cards.filter(c => !c.landed || !grouped.has(c.repo + ':' + c.card) ||
