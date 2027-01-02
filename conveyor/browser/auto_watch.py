@@ -564,7 +564,7 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
         calls = [(tool, ti)]
 
     virtual_text: dict[str, str | None] = {}
-    patch_written: set[str] = set()
+    patch_add_nl: set[str] = set()
     invalid: set[str] = set()
     for call_tool, call_ti in calls:
         raw_fp = call_ti.get('file_path') or call_ti.get('notebook_path') or call_ti.get('path')
@@ -588,7 +588,7 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
                     content = '\ufeff' + content
             virtual_text[fp] = content
             if is_patch:
-                patch_written.add(fp)
+                patch_add_nl.add(fp)
         elif call_tool == 'Edit':
             old_s = call_ti.get('old_string')
             new_s = call_ti.get('new_string')
@@ -601,6 +601,8 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
                     invalid.add(fp)
                     continue
                 virtual_text[fp] = cur
+                if is_patch and cur is not None and not cur.endswith('\n'):
+                    patch_add_nl.add(fp)
             nxt = _apply_text_edit(
                 virtual_text[fp],
                 old_s,
@@ -624,6 +626,8 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
                     invalid.add(fp)
                     continue
                 virtual_text[fp] = cur
+                if is_patch and cur is not None and not cur.endswith('\n'):
+                    patch_add_nl.add(fp)
             cur_text = virtual_text[fp]
             for item in edits:
                 if not isinstance(item, dict):
@@ -653,9 +657,9 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
     for fp, text in virtual_text.items():
         if fp not in invalid and isinstance(text, str) and text:
             digests = [hashlib.sha256(text.encode('utf-8')).hexdigest()]
-            # screen.mjs joins Add File lines with '\n', always omitting OpenCode's final newline;
-            # OpenCode apply_patch also ensures a trailing newline on Update File when missing.
-            if is_patch and (fp in patch_written or not text.endswith('\n')):
+            # screen.mjs joins patch lines with '\n', omitting OpenCode's final newline on Add File
+            # and Update File when the original file lacked a trailing newline.
+            if is_patch and (fp in patch_add_nl or not text.endswith('\n')):
                 digests.append(hashlib.sha256((text + '\n').encode('utf-8')).hexdigest())
             hashes[fp] = digests
     return hashes

@@ -449,6 +449,9 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         oc_del_eof_html.write_text('<html>\n</html>\n<!-- remove -->', encoding='utf-8')
         oc_blank_repl_html = reports / 'oc-blank-repl.html'
         oc_blank_repl_html.write_text('<html>\n<!-- remove -->\n</html>\n', encoding='utf-8')
+        # E10: Blank replacement at EOF on a file without a trailing newline must match OpenCode 2.x's extra newline.
+        oc_blank_eof_html = reports / 'oc-blank-eof.html'
+        oc_blank_eof_html.write_bytes(b'<html></html>\n<!-- remove -->')
         # E9/E10: Patch delete and blank-line replacement hunks match whole lines only, not a substring inside another line.
         oc_del_sub_html = reports / 'oc-del-sub.html'
         oc_del_sub_html.write_text('<html>\n<div><!-- remove --></div>\n</html>\n', encoding='utf-8')
@@ -464,7 +467,8 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         ))
         opened_events = {
             p.resolve().as_uri(): threading.Event()
-            for p in (oc_bom_html, oc_nl_html, oc_blank_html, oc_ctx_html, oc_del_html, oc_del_eof_html, oc_blank_repl_html)
+            for p in (oc_bom_html, oc_nl_html, oc_blank_html, oc_ctx_html, oc_del_html, oc_del_eof_html,
+                      oc_blank_repl_html, oc_blank_eof_html)
         }
 
         def on_e7(event):
@@ -549,6 +553,18 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
             oc_blank_repl_html.write_text('<html>\n\n</html>\n', encoding='utf-8')
             tc.assertTrue(opened_events[oc_blank_repl_html.resolve().as_uri()].wait(5),
                           'legacy OpenCode patch replacing a line with a blank line missed preview')
+
+            blank_eof_patch = (
+                '*** Begin Patch\n*** Update File: reports/oc-blank-eof.html\n'
+                '@@\n-<!-- remove -->\n+\n*** End Patch\n'
+            )
+            r = _run_hook({'cwd': str(repo), 'session_id': 's-oc-old', 'tool_name': 'patch',
+                           'tool_input': {'patchText': blank_eof_patch}},
+                          hook_env, script=installed['oc_launcher'], args=('pretool',))
+            tc.assertEqual(r.returncode, 0, r.stderr)
+            oc_blank_eof_html.write_bytes(b'<html></html>\n\n')
+            tc.assertTrue(opened_events[oc_blank_eof_html.resolve().as_uri()].wait(5),
+                          'legacy OpenCode patch replacing last line without trailing newline with a blank line missed preview')
         finally:
             rec.viewer_listeners.remove(on_e7)
 
