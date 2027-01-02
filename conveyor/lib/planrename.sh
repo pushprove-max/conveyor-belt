@@ -78,7 +78,7 @@ plancopysave() (
   echo "$id"
 )
 # Move an idle, unfiled plan to another project record, holding both records' index.lock in canonical path order.
-. "$HERE/lib/hostlocal.sh" || exit 1
+. "${BASH_SOURCE[0]%/*}/hostlocal.sh" || return 1
 planmove() {
   local id=$1 to=$3 rev=$5 tmain tst tplans path src_real dst_real LC_ALL=C
   [[ $# = 5 && $2 = --to && -n $to && $4 = --rev && $rev =~ ^(0|[1-9][0-9]{0,8})$ ]] \

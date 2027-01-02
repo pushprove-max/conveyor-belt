@@ -172,7 +172,7 @@ def fulldead(f):
         m = {}
     pid = f" ({enc(m['pid'])})" if m.get("pid") else ""
     since = f"its running marker of {m['since']}" if m.get("since") else "an empty running marker"
-    return {"time": todate(t), "kind": "run", "push": m.get("how") == "push", "sha": m.get("sha"), "state": "error",
+    return {"time": todate(t), "id": m.get("id"), "kind": "run", "push": m.get("how") == "push", "sha": m.get("sha"), "state": "error",
             "reason": f"the run ended without a result: its process{pid} is gone, and it left {since}", "exit": None, "cases": [],
             "pushed": None}
 
@@ -405,7 +405,7 @@ def suites(f):
     fr = readjson(p + ".running") if not free else None
     if not free and isinstance(fr, dict):
         pr = suiteprog(os.path.join(f.cards, "fulltest", "wt"))
-        fr = {"kind": "full test", "version": None, "step": fr.get("how"), "sha": fr.get("sha"), "since": fr.get("since"), "ended": None,
+        fr = {"kind": "full test", "version": None, "step": fr.get("how"), "id": fr.get("id"), "sha": fr.get("sha"), "since": fr.get("since"), "ended": None,
               "state": "running", "moved": False, "reasons": [], **(fr.get("counts") if fr.get("counts") is not None else pr)}
     else:
         dead = fulldead(f) if free and m and readtext(p + ".running") == m else None
@@ -415,7 +415,7 @@ def suites(f):
                 dead = loads(t) if t else None
             dead = dead if isinstance(dead, dict) and dead.get("kind") == "run" else None
         fr = None if dead is None else {
-            "kind": "full test", "version": None, "step": "push" if dead.get("push") else "run", "sha": dead.get("sha"), "since": dead.get("started"),
+            "kind": "full test", "version": None, "step": "push" if dead.get("push") else "run", "id": dead.get("id"), "sha": dead.get("sha"), "since": dead.get("started"),
             "ended": dead.get("time"), "state": dead.get("state"), "done": None, "failed": len(dead.get("cases") or []),
             "cases": [c.get("case") for c in dead.get("cases") or []], "moved": False, "reasons": [dead["reason"]] if dead.get("reason") else []}
     return [{k: v for k, v in x.items() if k != "main"} for x in (r, prep, fr) if isinstance(x, dict)]

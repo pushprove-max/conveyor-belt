@@ -349,6 +349,7 @@ test('shared notify-rules-cases.json matches CT_NOTIFY_RULES outputs', () => {
     const got = plain(R.diff(c.prev, c.next, c.prefs, new Set(c.seen)));
     assert.deepEqual(got.map((e) => e.key), c.expectedKeys, c.name);
     assert.deepEqual(got.map((e) => e.target), c.expectedTargets, c.name);
+    if (c.expectedBodies) assert.deepEqual(got.map((e) => e.body), c.expectedBodies, c.name);
     if (c.expectedLastBodySuffix) assert.ok(got.at(-1).body.endsWith(c.expectedLastBodySuffix), c.name);
   }
   for (const c of cases.terminalDiff) {

@@ -55,6 +55,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 . "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" && . "${BASH_SOURCE[0]%/*}/fullside.sh" && . "${BASH_SOURCE[0]%/*}/fulllimit.sh" && . "${BASH_SOURCE[0]%/*}/areabatch.sh" && . "${BASH_SOURCE[0]%/*}/fullfix.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop(); fulllimit(); fullonce() and fullside(), which fulljudge() calls; fullarea() and areabatch(), which fullfix() calls; fullopen() and fullfix()
 declare -F offmain >/dev/null 2>&1 && declare -F branchtip >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/lane.sh" || return 1 # branchtip(), offmain()
 declare -F relheldsplits >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/relfix.sh" || return 1 # relheldsplits(), relfixsplit()
+declare -F plannewid >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/planrename.sh" || return 1 # plannewid()
 # The line $FULLTEST keeps (fullline()) for a run that ended with no result: its $FULLTEST.running is left, and the
 # lock is free (a run removes that file before its lock goes, so its process was killed, or the machine stopped). Its
 # time is when the run last wrote that file, so the snapshot (suites()), which shows it before the next ask records
@@ -76,7 +77,7 @@ fulldead() {
 # [end]: a run found dead, the time its marker was last written (fulldead()'s); a stop's, none: it ends now.
 fullgone() { # <line> [end]
   wholegone "full test" "$(cat "$FULLTEST.running" 2>/dev/null)" "${2:-}" || echo "conveyor: the full test run's line of $WHOLERUNS could not be written" >&2
-  fullline "$1" && rm -f "$FULLTEST.running"
+  FULLRUNID=$(jq -r 'if (.id | type) == "string" then .id else empty end' "$FULLTEST.running" 2>/dev/null) fullline "$1" && rm -f "$FULLTEST.running"
 }
 # A marker whose run's process is gone, recorded as an error line (as the next ask does, below) and removed, on each maintenance check
 # of the loop: with no ask, a marker left by a killed run, or by an engine older than this one, stayed for days and the
@@ -260,7 +261,7 @@ wholefound() { local t; t=$(p_stat "$1") && jq -rn --argjson t "${t#* }" '$t | t
 # shellcheck disable=SC2034 # FULL_OUTSIDE is read by fullonce() in lib/fullside.sh
 FULL_OUTSIDE='ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|Could not resolve host|Network is unreachable|Temporary failure in name resolution|Connection (refused|reset|timed out)|No space left on device|Disk quota exceeded|Cannot allocate memory|out of memory|command not found|exec: [^ ]+: not found|^([^ ]*/)?(da)?sh: [0-9]+: [^ ]+: not found|is not on PATH|spawn [^ ]+ ENOENT|^([^ ]*/)?(env|(ba|da|z)?sh): (line [0-9]+: )?[^ ]+: No such file or directory'
 fulltest() { # [--no-cache] [push]
-  local nc=''; [ "${1:-}" != --no-cache ] || { nc=1; shift; }; local how=${1:-run} cmd lk sha o='' dead
+  local nc=''; [ "${1:-}" != --no-cache ] || { nc=1; shift; }; local how=${1:-run} cmd lk sha o='' dead rid
   case $#:${1:-} in
     0: | 1:push) ;;
     *) echo "usage: conveyor.sh full-test [--no-cache] [push] | stop" >&2; return 2 ;;
@@ -276,12 +277,13 @@ fulltest() { # [--no-cache] [push]
   fi
   sha=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || { echo "conveyor: main could not be read; nothing run" >&2; return 1; }
   [ "$how" = run ] || o=$(fullowed "$sha") || { echo "conveyor: no landed commit of ${sha:0:12} is unpushed; nothing pushed" >&2; return 2; }
-  jq -cn --arg s "$sha" --arg h "$how" --arg t "$(clock)" '{since: $t, sha: $s, how: $h}' > "$FULLTEST.running" || return 1; set -m
+  rid=$(plannewid) && [[ $rid =~ ^[0-9a-f]{12}$ ]] || { echo "conveyor: could not make a full test run id; nothing run" >&2; return 1; }
+  jq -cn --arg s "$sha" --arg h "$how" --arg t "$(clock)" --arg i "$rid" '{since: $t, sha: $s, how: $h, id: $i}' > "$FULLTEST.running" || return 1; set -m
   # The run holds the lock (lk) to its end. It is given no other descriptor of this process's: the Board's ssh ends with this process, not with the run. It is a process group of its own (set -m, as machineloop() starts a loop), led by the pid its marker keeps: a timeout or the end of the caller's session signals the caller's group, never the run (its test command, under timeout, is a group of its own again). A TERM to the run's process (the marker's pid) stops it: every process under it ends (taend(), lib/testaction.sh), the test command too, which timeout puts in a process group of its own (testonce(), lib/testrun.sh), so a signal to the run's group does not reach it. fullrun() waits on each long step in the background (fullwait(); watch() on the test command), so the trap runs at once, or once a short step under way ends; the stopped run leaves its marker, recorded as a run that ended without a result (fulldead()). The trap writes to the run's log the children it ends ("told to end: ending <pids>", or "no child found") and, once taend() returned, "its children ended": a run whose children outlived it shows if the trap ran. The trap unsets IFS first: it runs with the IFS of the line it cut into, and a TERM in `IFS=$'\t' read` (watch()'s first) left the children's pids one word, so taend() ended none of them and they kept the lock (#3069).
   # shellcheck disable=SC2034 # FULLNOCACHE (full-test --no-cache) is read by fullcached(), lib/fullcache.sh
   ( set +m; trap '' HUP; FULLRUNPID=$BASHPID; trap 'trap "" TERM; unset IFS; FULLKIDS=$(pgrep -P "$FULLRUNPID"); echo "conveyor: full-test: told to end: "${FULLKIDS:+ending }${FULLKIDS:-no child found}; for p in $FULLKIDS; do taend "$p"; done; echo "conveyor: full-test: told to end: its children ended"; exit 143' TERM; exec {LOGFD}>&- && exec {LOGFD}>&2
     jq -c --argjson p "$BASHPID" '. + {pid: $p}' "$FULLTEST.running" > "$FULLTEST.running.new" && mv -f "$FULLTEST.running.new" "$FULLTEST.running"
-    FULLNOCACHE=$nc; fullrun "$how" "$sha" "$cmd" "$o"; rm -f "$FULLTEST.running" ) > "$FULLTEST.log" 2>&1 < /dev/null 8>&- &
+    FULLNOCACHE=$nc; FULLRUNID=$rid; fullrun "$how" "$sha" "$cmd" "$o"; rm -f "$FULLTEST.running" ) > "$FULLTEST.log" 2>&1 < /dev/null 8>&- &
   set +m; exec {lk}>&-
   case $how in
     run) echo "conveyor: the full test suite is running on ${sha:0:12}; it pushes nothing" ;;
@@ -359,7 +361,7 @@ fullowed() { # <commit>
   done < <(stdb ask lines cards 2>/dev/null | jq -rs 'map(select(.step == "landed")) | reverse[] | "\(.card) \(.issue) \(.sha)"' 2>/dev/null)
   return 1
 }
-fullline() { jq -c --arg t "$(clock)" --arg i "$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')" '{time: $t, id: $i} + .' <<<"$1" >> "$FULLTEST"; } # <the line, without its time and id>
+fullline() { local id=${FULLRUNID:-}; [ -n "$id" ] || { id=$(plannewid) && [[ $id =~ ^[0-9a-f]{12}$ ]]; } || return 1; jq -c --arg t "$(clock)" --arg i "$id" '{time: $t, id: $i} + .' <<<"$1" >> "$FULLTEST"; } # <the line, without its time and id>
 # The push of <commit> (push()), as {ok, reason}: ok once origin holds it; else, when this push stopped before it
 # started (no push line: a release run, the lock, the rules, or pushfirst() when the default branch fetch failed with
 # Land as pr or the missing pushed lines could not be written), the why of its last push record ($PUSHFULL, pushlast(),

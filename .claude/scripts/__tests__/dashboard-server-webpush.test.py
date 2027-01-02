@@ -248,6 +248,8 @@ class WebPushRulesParityTest(unittest.TestCase):
             got = wp.diff(c['prev'], c['next'], c['prefs'], set(c['seen']))
             self.assertEqual([e['key'] for e in got], c['expectedKeys'], c['name'])
             self.assertEqual([e['target'] for e in got], c['expectedTargets'], c['name'])
+            if 'expectedBodies' in c:
+                self.assertEqual([e['body'] for e in got], c['expectedBodies'], c['name'])
             if 'expectedLastBodySuffix' in c:
                 self.assertTrue(got[-1]['body'].endswith(c['expectedLastBodySuffix']), c['name'])
         for c in cases['terminalDiff']:
