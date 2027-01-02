@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-// What the Board (app.js and its parts) and the standalone Terminal page (terminal-alert.js, which has no app.js) both
-// use, with no page (window.DASH_SHARED). index.html, pulse.html and terminal.html load it before app.js and its parts.
+// What the Board (app.js and its parts), the standalone Terminal page (terminal-alert.js, which has no app.js) and the
+// Pulse hook (hooks/units-actions.tsx) share, with no page (DASH_SHARED on globalThis and window). index.html,
+// pulse.html and terminal.html load it before app.js and its parts.
 (() => {
   'use strict';
+
+  // How long a two-click confirmation waits for its second press unless a caller sets an override.
+  const ARM_MS = 5000;
 
   // The icon of each tone: a status is never colour alone.
   const TONE_ICONS = Object.freeze({
@@ -55,5 +59,7 @@
   const reposOf = (d) => (isObj(d) && Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : []);
   const projectIn = (d, p) => (p && reposOf(d).includes(p) ? p : null);
 
-  window.DASH_SHARED = Object.freeze({ TONE_ICONS, isObj, healsSummary, healsSummaryCount, byProject, reposOf, projectIn });
+  const SHARED = Object.freeze({ ARM_MS, TONE_ICONS, isObj, healsSummary, healsSummaryCount, byProject, reposOf, projectIn });
+  globalThis.DASH_SHARED = SHARED;
+  if (typeof window !== 'undefined' && window !== globalThis) window.DASH_SHARED = SHARED;
 })();

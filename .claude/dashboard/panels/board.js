@@ -58,7 +58,6 @@
 // filters, bulk actions and issue lists). Each panel has its own line, saying what an action in it did (say).
 (function () {
   'use strict';
-  const ARM_MS = 5000;  // Stop now, Remove the label, Push landed, Push now, Run full test suite and Push anyway wait this long for their second click
   const LONG = 8;       // a Held group longer than this starts closed
   const PAGE = 100;     // a column shows this many cards, then more on a click (the owner's figure for the Board)
   const STATES = {
@@ -493,7 +492,7 @@
   // A two-step control (Stop now, Remove the label): the first click arms it, the second acts; it forgets the first
   // after ms (Close issue on the Queue page's bar waits longer: guarded() in parts/board-push.js). One arming at a time:
   // a first click that takes it from another control (Health's pair) draws Health again too, as that one's timer ends here.
-  function arm(what, ms = ARM_MS) {
+  function arm(what, ms = window.DASH_SHARED.ARM_MS) {
     const was = S.armed;
     S.armed = what; draw();
     if (was && was !== what) shared.armRedraw();

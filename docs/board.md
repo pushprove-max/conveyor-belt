@@ -829,7 +829,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   in your browser. Select **Zoom** on either pane header to expand that pane without leaving Split, and **Restore** to
   show both panes again. The pane **⋯** menu has **Rename session…**, **Continue in…**, **Clear context…**,
   **Replace session…** and **Remove from split**. The last two leave the former session running.
-  Entering **Split** collapses the session rail, and **◧** toggles it open again without
+  Entering **Split** collapses the session rail, and the session rail button toggles it open again without
   closing **Split**. When **Pulse** is open on a desktop, the panes and **History** use the width that remains. If
   either side-by-side pane would be narrower than 360 pixels, the panes stack until you close **Pulse** or widen the
   space, and then your split direction and ratio return.
@@ -842,8 +842,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   In phone view on touch screens 600 to 800 pixels wide, **Upload**, **History**, **Send key** and **Pop out ↗**
   move into **More ▾** while the **Needs you** badge shows. They return to the bar when the badge goes away.
   To see a tool's name, move the mouse over it or use the Tab key to focus it.
-  On phones, top-bar buttons are 32 pixels high (30 pixels in a 32-pixel bar under 500 pixels high) and menu
-  rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
+  On phones, top-bar buttons are 32 pixels high (the session rail button is 44 pixels on screens 500 pixels high or
+  taller; all are 30 pixels in a 32-pixel bar under 500 pixels high) and menu rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
   **Pulse**, **Send key** and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
   status row hides the lock state (such as `Board session`), truncates long session names with an ellipsis, and keeps
   the connection state and **End** visible. Tap **^C** to send `0x03` directly,
@@ -885,7 +885,7 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   the kind of terminal, the CLI, the state and the position in the list. An amber count shows how many other
   terminals need input. The arrows and desktop tabs follow the project order in the list.
   Tap **‹** or **›** to move between terminals, or **+** to start one.
-  Tap **◧** to open the side panel from the left. Tap the switcher to open the same list from the bottom. Tap a row to switch
+  Tap the session rail button to open the side panel from the left. Tap the switcher to open the same list from the bottom. Tap a row to switch
   without opening the keyboard. Tap **×** or outside the list, or press Escape, to close it.
 - On a phone or desktop, drag the grip on the left of a terminal to move it within its project. Drag the grip
   beside a project name to move the whole project. You can also focus a grip and press ↑ or ↓.
@@ -7115,7 +7115,7 @@ that had none. An entry still shows "not read" when the judge gave it no clear w
 Conveyor manages CLI accounts inside existing Board tabs with no new top-level tab.
 
 - **System › Health:** Shows a four-tile summary strip (Claude pool, Codex pool, Antigravity & OpenCode status, and build-host credential boundary) and grouped rows for all four CLIs on the active build host. Each row shows the label, status chip (`In use`, `At guard`, `Ready`, `Limit until HH:MM`, `Sign in needed`, or `Standby`), weekly and five-hour usage bars with guard ticks, and admin-only actions (`+ Add Claude account`, `+ Add Codex account`, `Sign in` / `Re-sign in`, and two-click `Remove` for named accounts). If removal fails because a project references the account, Health shows the affected projects and leaves other projects' rules untouched. Non-admin members see usage and status only, with no sign-in controls, OAuth links, or email addresses.
-- **Rules › Models & AI › Accounts:** Shows one reorderable account list for Claude and one for Codex with `↑`, `↓`, and `On` / `Off` controls. Newly added accounts start `Off` (standby) and do not spend on a project until an admin turns them `On` and saves. The **Claude review preferred first account** menu distinguishes **Follow Claude order**, **Default (native `~/.claude`)** (only when the default login is included), and each included named account. Turning off the selected review account resets it to **Follow Claude order** and shows a notice. Both Claude and Codex have weekly and five-hour usage guard buttons; Codex guards default to `Off`. **Save rules** sends one compare-and-swap `account-policy` update, refuses empty pools, and rejects stale saves (HTTP 412) without overwriting newer saves. **Cancel** restores the last saved policy.
+- **Rules › Models & AI › Accounts:** Shows one reorderable account list for Claude and one for Codex with `↑`, `↓`, and `On` / `Off` controls. Newly added accounts start `Off` (standby) and do not spend on a project until an admin turns them `On` and saves. The **Claude review preferred first account** menu distinguishes **Follow Claude order**, **Default (native `~/.claude`)** (only when the default login is included), and each included named account. Turning off the selected review account resets it to **Follow Claude order** and shows a notice. Both Claude and Codex have weekly and five-hour usage guard buttons; Codex guards default to `Off`. If loading the full host account inventory fails, the warning shows the server's JSON or plain-text error message (or the HTTP status when the reply is empty) and Rules shows accounts from the project snapshot. **Save rules** sends one compare-and-swap `account-policy` update, refuses empty pools, and rejects stale saves (HTTP 412) without overwriting newer saves. **Cancel** restores the last saved policy.
 - **Needs You:** Shows scoped pool alerts when one CLI has no usable account (including earliest recovery across mixed login and limit states), names the CLIs that keep running, and gives admins direct **Sign in to `<CLI>`** and **+ Add backup `<CLI>` account** buttons.
 - **Sign-In Modal:** Supports Claude (stdout link and one-time pasted code, rejecting localhost redirects), Codex (empty-stage device code with host/account confirmation banner), Antigravity (Google OAuth link, `https://antigravity.google/oauth-callback`, and restartable verification handling), and OpenCode (ephemeral non-tmux PTY at `/ws/accounts/login`, or a copyable `conveyor.sh login opencode` command when terminals are unavailable). Account names must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, reserving `default` for both CLIs and `review` for Codex. Pasted codes clear on submit, close, and tab switch, and switching tabs or closing cancels the active host worker.
 - **Card Inspector › Steps & Timeline:** Shows each step's CLI and account chip and renders multi-attempt rollover timelines from persisted step records after worktree cleanup: each attempt's CLI and account, the rollover reason, fresh-session continuation note, combined step spend, and `$0.00 paid API fallback` when no paid API fallback route ran (`conveyor/README.md`, Accounts).

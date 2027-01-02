@@ -8,6 +8,8 @@ import type { Line as Drawn } from './elements'
 import { needLinesOf, noteLines } from './sources'
 import type { Need, Snap, State } from './sources'
 import type { PaneSaid } from '../types'
+// The shared default two-click confirmation duration (ARM_MS): it sets DASH_SHARED on globalThis.
+import '../.claude/dashboard/app-shared.js'
 
 // The /pulse pane's five tabs, Board, Actions, On the belt, Needs you and Landed (hooks/units.tsx draws them under the
 // count band and keeps the tab), the Actions tab's presses, the Needs you tab's cards (needsEl), and the named actions you
@@ -39,8 +41,8 @@ export const presses = atom({ plugin: 'conveyor-belt', key: 'presses' } as const
 // reads that project in another checkout: its next press asks again and sends nothing.
 const armedOn = (armed: Presses['armed'], a: Act) => armed?.addr === a.addr && armed.again === a.again
   && armed.from?.ssh === a.from?.ssh && armed.from?.main === a.from?.main
-// A first press of a two-press action is forgotten after ARM_MS, as the Board's ARM_MS.
-export const ARM_MS = 5000
+// A first press of a two-press action is forgotten after ARM_MS, shared with the Board (.claude/dashboard/app-shared.js).
+export const ARM_MS: number = (globalThis as unknown as { DASH_SHARED: { ARM_MS: number } }).DASH_SHARED.ARM_MS
 // An action waits on the host as long as the Board's server gives it (units-fetch.sh act, control_timeout): 190 s at
 // most for the actions of actions.json (approve and decline); this leaves it room to answer.
 const ACT_MS = 210_000

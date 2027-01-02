@@ -28,22 +28,6 @@
     return out;
   }
   const existingNames = (d) => existingNamesFrom(acctState.inv, d, window.DASH_APP.use('health-snap', {}));
-  async function postAcctJson(url, body) {
-    const res = await window.fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    let data;
-    const ct = res.headers?.get?.('content-type') || '';
-    if (/json/i.test(ct)) {
-      try { data = await res.json(); } catch { data = null; }
-    } else {
-      const t = await res.text().catch(() => '');
-      try { data = t ? JSON.parse(t) : null; } catch { data = t ? { message: t.trim() } : null; }
-    }
-    return { ok: res.ok, status: res.status, data };
-  }
   async function loadAcctInventory(ctx, hostKey, force = false) {
     if (!window.DASH_APP.update?.isAdmin?.()) return;
     if (acctState.loading) return;
@@ -51,7 +35,7 @@
     acctState.loading = true;
     acctState.error = null;
     try {
-      const res = await postAcctJson('/api/accounts/list', {});
+      const res = await window.CT_CLI_SIGNIN.postJson('/api/accounts/list', {});
       acctState.fetchedFor = hostKey;
       if (res.ok && res.data?.ok && res.data.accounts) {
         acctState.inv = res.data.accounts;
@@ -75,7 +59,7 @@
     acctState.error = null;
     ctx.redraw?.();
     try {
-      const res = await postAcctJson('/api/accounts/remove', { cli, account });
+      const res = await window.CT_CLI_SIGNIN.postJson('/api/accounts/remove', { cli, account });
       if (res.ok && res.data?.ok) {
         acctState.conflict = null;
         await loadAcctInventory(ctx, hostKey, true);

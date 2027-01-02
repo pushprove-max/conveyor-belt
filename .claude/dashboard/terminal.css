@@ -1293,6 +1293,38 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 .more-phone-tools { display: none; }
 .pulse-page, .tool-icon { display: none; }
+:is(.btn-rail, .tbar-right) .tool-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.btn-rail { position: relative; }
+.btn-rail .tool-icon { display: block; }
+:is(.btn-rail, .tbar-right :is(.tbtn, [data-view-mode]))::after {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  padding: 5px 9px;
+  border: 1px solid var(--chrome-border);
+  border-radius: 6px;
+  background: var(--chrome-3);
+  color: var(--chrome-text);
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-menu);
+}
+#btn-rail::after { left: 0; transform: none; }
+.btn-rail:focus-visible::after { content: attr(aria-label); }
+@media (hover: hover) {
+  .btn-rail:hover::after { content: attr(aria-label); }
+}
 .more-menu .sendkey-menu {
   position: static;
   margin: 4px 0 2px;
@@ -2228,7 +2260,6 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 }
 
 @media (max-width: 700px) {
-  .btn-upload { display: none; }
   .shell-app.pulse-sheet .pulse-resizer { display: none; }
   .shell-app.pulse-sheet .pulse-dock {
     position: absolute;
@@ -2567,17 +2598,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     grid-template-columns: repeat(3, 1fr);
     gap: 6px;
   }
-  .tbar-right .tool-icon {
-    display: block;
-    flex: none;
-    width: 18px;
-    height: 18px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.8;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
+  .tbar-right .tool-icon { display: block; }
   .tbar-right :is(.tbtn, [data-view-mode]) > span:not(.browser-dot, .browser-badge),
   .phone-arrow { display: none; }
   .tbar-right #btn-browser .browser-dot {
@@ -2587,9 +2608,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     margin: 0;
   }
   .tbar-right #btn-browser .browser-badge { right: 1px; top: auto; bottom: 2px; }
-  #term-shell .tbar-right :is(.tbtn, [data-view-mode]) {
+  #term-shell :is(.btn-rail, .tbar-right :is(.tbtn, [data-view-mode])) {
     position: relative;
-    display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
@@ -2603,13 +2623,13 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     color: var(--chrome-muted);
     font: 600 12px var(--font);
   }
-  #term-shell .tbar-right .seg button { height: 26px; }
-  #term-shell .tbar-right :is(.tbtn, [data-view-mode]):hover {
+  #term-shell .tbar-right .seg button { display: inline-flex; height: 26px; }
+  #term-shell :is(.btn-rail, .tbar-right :is(.tbtn, [data-view-mode])):hover {
     background: var(--chrome-2);
     color: var(--chrome-text);
     border-color: var(--chrome-border);
   }
-  #term-shell .tbar-right :is(.tbtn, [data-view-mode]):is([aria-pressed="true"], [aria-expanded="true"]) {
+  #term-shell :is(.btn-rail, .tbar-right :is(.tbtn, [data-view-mode])):is([aria-pressed="true"], [aria-expanded="true"]) {
     background: var(--info-bg);
     color: var(--info);
     border-color: var(--info);
@@ -2622,21 +2642,6 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
     width: 1px;
     height: 18px;
     background: var(--chrome-border);
-  }
-  .tbar-right :is(.tbtn, [data-view-mode])::after {
-    position: absolute;
-    top: calc(100% + 7px);
-    left: 50%;
-    transform: translateX(-50%);
-    z-index: 60;
-    padding: 5px 9px;
-    border: 1px solid var(--chrome-border);
-    border-radius: 6px;
-    background: var(--chrome-3);
-    color: var(--chrome-text);
-    white-space: nowrap;
-    pointer-events: none;
-    box-shadow: var(--shadow-menu);
   }
   .tbar-right :is(.tbtn, [data-view-mode]):focus-visible::after { content: attr(aria-label); }
   :is(#btn-popout, #btn-lock-toggle)::after { left: auto; right: 0; transform: none; }
@@ -2653,7 +2658,7 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   .tablet-tabs:is([data-tabs="groups"], [data-tabs="menu"]) .gtab .tab-cli { display: none; }
 }
 @media (min-width: 600px) and (hover: hover) {
-  .tbar-right:has(:is(.tbtn, [data-view-mode]):hover) :focus-visible:not(:hover)::after { content: none; }
+  .tbar:has(:is(.btn-rail, .tbar-right :is(.tbtn, [data-view-mode])):hover) :is(.btn-rail, .tbar-right :is(.tbtn, [data-view-mode])):focus-visible:not(:hover)::after { content: none; }
   .tbar-right :is(.tbtn, [data-view-mode]):hover::after { content: attr(aria-label); }
 }
 @media (min-width: 600px) and (max-width: 800px) and (pointer: coarse) {
@@ -2671,12 +2676,16 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 @media (min-width: 600px) and (pointer: coarse) {
   #term-shell .tbar { height: auto; max-height: none; min-height: 52px; flex-wrap: wrap; }
   #term-shell .tbar-right { gap: 0; }
-  #term-shell #btn-rail { width: 44px; min-height: 44px; }
-  #term-shell .tbar-right :is(.tbtn, [data-view-mode]) { width: 44px; height: 44px; }
+  #term-shell :is(.btn-rail, .tbar-right :is(.tbtn, [data-view-mode])) { width: 44px; height: 44px; }
   #term-shell .tbar-right .seg button { height: 42px; min-height: 42px; }
-  .tbar-right .tool-icon { width: 21px; height: 21px; }
+  :is(.btn-rail, .tbar-right) .tool-icon { width: 21px; height: 21px; }
   .tbar-right #btn-browser .browser-dot { right: 9px; top: 9px; }
   [data-tabs="phone"] .tab-strip { order: 3; flex-basis: 100%; }
+}
+/* Portrait phones (< 600px) keep the same 44 px / 21 px touch target on the icon-only rail button; short landscape bars keep 30 px. */
+@media (pointer: coarse) and (min-height: 500px) {
+  #term-shell .btn-rail { width: 44px; height: 44px; }
+  .btn-rail .tool-icon { width: 21px; height: 21px; }
 }
 @media (min-width: 600px) and (max-width: 620px) and (pointer: coarse) {
   #term-shell .tbar-right { padding-left: 0; }

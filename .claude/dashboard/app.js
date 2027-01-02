@@ -378,9 +378,8 @@
   // A change easily undone (hold, queue, move, pause, a rule) acts on one click, and the line that confirms it carries
   // Undo (undoLine). One that costs money or time ('spend': retry, queue all, queue anyway, a test run, a restart) and one
   // that cannot be undone ('final': close, stop now, dismiss, remove a user, its consequence in its words) act on a
-  // second click: the first turns the button to `ask` for ARM_MS, and it looks apart from a one-click button. No browser
+  // second click: the first turns the button to `ask` for DASH_SHARED.ARM_MS, and it looks apart from a one-click button. No browser
   // dialog: it looks like nothing else on the page and blocks it.
-  const ARM_MS = 5000;
   // A button with its own aria-label hears the ask too while armed: its label would hide the changed text. The armed
   // window's end is in data-arm-end; a caller that arms a new copy of a button armed before (a row drawn anew) sets it
   // first, so the copy keeps the window of the first click and does not start a new one. The label is b's nodes as drawn (text.fill's parts stay); ask is a text or nodes (a fragment text.fill drew).
@@ -400,7 +399,7 @@
       const phase = e.currentTarget.dataset?.afPhase;
       if (b.disabled || (phase && phase !== 'lost') || e.currentTarget.dataset?.afRetry || !e.currentTarget.isConnected) { if (!e.currentTarget.isConnected && timer !== null) reset(); return; }
       if (timer === null) {
-        const now = Date.now(), set = Number(b.dataset.armEnd), end = set > now && set <= now + ARM_MS ? set : now + ARM_MS;
+        const now = Date.now(), armMs = window.DASH_SHARED.ARM_MS, set = Number(b.dataset.armEnd), end = set > now && set <= now + armMs ? set : now + armMs;
         if (typeof ask === 'string') b.textContent = ask; else b.replaceChildren(ask.cloneNode(true)); b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; b.dataset.armEnd = String(end);
         if (named !== null) b.setAttribute('aria-label', words);
         timer = window.setTimeout(reset, end - now);

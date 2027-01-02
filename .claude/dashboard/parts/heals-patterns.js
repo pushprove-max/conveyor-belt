@@ -7,7 +7,6 @@
   'use strict';
   const ROWS = 50;
   const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;
-  const NO_SEAT = 'Set the Tests model first.';
   const ACTS = { 'pattern-scan': 'Commit pattern scan' };
   const ENDED = { done: 'Done', stopped: 'Stopped', failed: 'Failed', 'timed out': 'Timed out' };
   const ADMIN_ACTS = new Set(['audit-continue', 'pattern-stop', 'pattern-dismiss', 'pattern-cluster-file']);
@@ -65,6 +64,7 @@
     };
 
     const WAIT = window.DASH_APP.waitLine.text;
+    const NO_SEAT = window.DASH_APP.noTestsModel;
     const limits = () => window.DASH_APP.filingLimits || { title: 200, body: 2500, said: 300 };
     const BODY_MAX = limits().body;
     const TITLE_MAX = limits().title;

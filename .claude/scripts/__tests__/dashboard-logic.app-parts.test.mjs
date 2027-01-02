@@ -183,3 +183,61 @@ test('app.js: DASH_APP.DEPENDS_MAX is the single browser definition across dashb
     assert.match(read(panelFile), /DEPENDS_MAX:\s*window\.DASH_APP\.DEPENDS_MAX/, `${panelFile} must share window.DASH_APP.DEPENDS_MAX`);
   }
 });
+
+// Bug it catches: the 5000 ms default confirmation duration was duplicated across app.js, panels/board.js,
+// panels/rules.js, parts/rules-automations.js, parts/units-actions.js, and hooks/units-actions.tsx, so changing it drifted.
+test('app-shared.js: DASH_SHARED.ARM_MS is the single default confirmation duration for twice() and consumers', () => {
+  const now = 100000;
+  const timers = [];
+  const win = {
+    document: {},
+    setTimeout: (fn, ms) => { timers.push({ fn, ms, cleared: false }); return timers.length; },
+    clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].cleared = true; },
+  };
+  const sandbox = { window: win, Date: { now: () => now } };
+  vm.runInNewContext(read('app-shared.js'), sandbox);
+  assert.equal(sandbox.DASH_SHARED.ARM_MS, 5000, 'app-shared.js sets globalThis.DASH_SHARED.ARM_MS');
+  assert.equal(win.DASH_SHARED.ARM_MS, 5000, 'app-shared.js sets window.DASH_SHARED.ARM_MS when window !== globalThis');
+
+  win.DASH_SHARED = Object.freeze({ ...win.DASH_SHARED, ARM_MS: 3200 });
+  vm.runInNewContext(read('app.js'), { ...sandbox, window: win, document: win.document });
+  const listeners = {};
+  const attrs = new Map();
+  const node = (text) => ({ text, cloneNode: () => node(text) });
+  const btn = {
+    childNodes: [node('Stop')],
+    dataset: {},
+    disabled: false,
+    isConnected: true,
+    classList: { add() {} },
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    setAttribute: (k, v) => attrs.set(k, v),
+    replaceChildren() {},
+    addEventListener: (ev, fn) => { (listeners[ev] ||= []).push(fn); },
+  };
+  let fired = 0, twice;
+  win.DASH_APP.core((a) => { ({ twice } = a); return {}; });
+  twice(btn, 'final', 'Confirm', () => { fired += 1; });
+  const click = () => listeners.click.forEach((fn) => fn({ currentTarget: btn }));
+
+  click();
+  assert.equal(btn.dataset.armEnd, String(now + 3200), 'twice() arms using window.DASH_SHARED.ARM_MS');
+  assert.equal(timers[0].ms, 3200, 'twice() expiry timer uses window.DASH_SHARED.ARM_MS');
+  timers[0].fn();
+  assert.equal(btn.dataset.armed, undefined, 'expiry clears data-armed');
+  click();
+  assert.equal(fired, 0, 'click after expiry re-arms instead of firing');
+  click();
+  assert.equal(fired, 1, 'second click within window fires');
+
+  // Source files are scanned because a dead local default constant in another file is not caught by calling twice() alone.
+  const fiveSecDefs = dashFiles().filter((f) => f !== 'app-shared.js' && /\b(?:const|let|var)\s+ARM_MS\s*=\s*5000\b/.test(read(f)));
+  assert.deepEqual(fiveSecDefs, [], 'default ARM_MS = 5000 must live only in app-shared.js');
+  assert.match(read('panels/board.js'), /function\s+arm\([^)]*=\s*window\.DASH_SHARED\.ARM_MS\)/);
+  assert.match(read('panels/rules.js'), /\bconst\s+ARM_MS\s*=\s*window\.DASH_SHARED\.ARM_MS\s*;/);
+  assert.match(read('parts/rules-automations.js'), /sh\.ARM_MS/);
+  assert.doesNotMatch(read('parts/units-actions.js'), /\b5000\b|within 5 seconds/);
+  const hookSrc = readFileSync(new URL('../../../hooks/units-actions.tsx', import.meta.url), 'utf8');
+  assert.match(hookSrc, /import '\.\.\/\.claude\/dashboard\/app-shared\.js'/);
+  assert.doesNotMatch(hookSrc, /\bARM_MS\s*=\s*5000\b/);
+});

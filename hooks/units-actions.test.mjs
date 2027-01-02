@@ -605,3 +605,46 @@ test('the key n and the named Push now push the session\'s project only', () => 
   assert.match(said, /not on the Actions tab for bookstore now; nothing was sent/)
   assert.equal(t.acts.length, 1)
 }))
+
+// Bug it catches: Pulse defined its own ARM_MS = 5000 instead of reading DASH_SHARED.ARM_MS from app-shared.js.
+test('Pulse confirmation uses DASH_SHARED.ARM_MS for countdown text, expiry timer, and late-press rejection', () => keep(async () => {
+  const { ARM_MS, pressNamed, presses } = await import('./units-actions.tsx?case=arm-ms')
+  assert.equal(ARM_MS, globalThis.DASH_SHARED?.ARM_MS, 'Pulse ARM_MS must come from DASH_SHARED.ARM_MS')
+  const acts = []
+  let t = NOW
+  const scheduled = []
+  const { $ } = fakeEngine(acts)
+  $.clock.now = async () => t
+  $.clock.after = (ms, fn) => { scheduled.push({ ms, fn }) }
+  const b = { snap: snapOf(LANDED), now: NOW, ctx }
+
+  const first = await pressNamed($, { id: 'push-now', label: 'Push now' }, b, { at: t, armed: null })
+  assert.match(first, new RegExp(`within ${ARM_MS / 1000} s to push`))
+  assert.equal(scheduled.length, 1)
+  assert.equal(scheduled[0].ms, ARM_MS, 'clock.after uses ARM_MS')
+
+  // Late press past ARM_MS does not send and re-arms instead.
+  const armed = (await read(null, presses)).armed
+  assert.ok(armed, 'first press armed push-now')
+  t = armed.at + ARM_MS + 1
+  const late = await pressNamed($, { id: 'push-now', label: 'Push now' }, b, { at: t, armed })
+  assert.equal(acts.length, 0, 'press after ARM_MS must not send')
+  assert.match(late, new RegExp(`within ${ARM_MS / 1000} s to push`))
+
+  // Scheduled expiry clears the armed state.
+  const armed2 = (await read(null, presses)).armed
+  assert.ok(armed2, 'late press re-armed push-now')
+  scheduled[0].fn()
+  await flush()
+  assert.ok((await read(null, presses)).armed, 'stale timer from first arm must not clear the second arm')
+  scheduled[1].fn()
+  await flush()
+  assert.equal((await read(null, presses)).armed, null, 'expiry timer clears armed state')
+
+  // Second press within ARM_MS sends once.
+  await pressNamed($, { id: 'push-now', label: 'Push now' }, b, { at: t, armed: null })
+  const armed3 = (await read(null, presses)).armed
+  const within = await pressNamed($, { id: 'push-now', label: 'Push now' }, b, { at: armed3.at + ARM_MS, armed: armed3 })
+  assert.equal(within, 'Push now started.')
+  assert.equal(acts.length, 1, 'second press at ARM_MS boundary sends once')
+}))

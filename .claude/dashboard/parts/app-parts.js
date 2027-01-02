@@ -562,6 +562,9 @@
   }
   waitLine.text = WAIT_TEXT;
   window.DASH_APP.waitLine = waitLine;
+  // Shared missing-Tests-model message (panels/tests.js, parts/heals-patterns.js): lives in app-parts.js (required by
+  // boot.js) so Code Audits never shows undefined if panels/tests.js fails to load.
+  window.DASH_APP.noTestsModel = 'Set the Tests model first.';
   // Shared spend split tooltip text (head.js, Pulse, Machine, Belt, Cost).
   function costSplitText(parts, ctx) {
     if (!Array.isArray(parts) || !parts.length) return null;

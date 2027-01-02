@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
-import { cases, full, deliver, issuesP, next, produced, withOpen, settle } from './dashboard-view.helpers.mjs';
+import { cases, full, deliver, issuesP, next, produced, withOpen, settle, advance } from './dashboard-view.helpers.mjs';
 import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -232,4 +232,22 @@ test('Umbrellas: split issue with 5 card parts shows 1 of 5 done, states, tab co
   act(rows.get(c5), 'dep-remove').click();
   await settle();
   assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.args]), [['depends', [c5, 'remove', c4]]]);
+});
+
+// Bug it catches: Queue selection bar actions Start now and Close issue losing their explicit 6000 ms override.
+test('Queue selection: Start now and Close issue stay armed past 5000 ms and expire at 6000 ms', () => {
+  const w = v2({ query: '?tab=overview&view=board' });
+  deliver(w, full());
+  const board = shown(w, 'board');
+  board.querySelector('.bcard .sel-box').click();
+  for (const [key, label] of [['sel-now', 'Start now'], ['sel-close', 'Close issue']]) {
+    const btn = () => board.querySelector(`.board-selbar [data-act="${key}"]`);
+    btn().click();
+    assert.equal(btn().hasAttribute('data-armed'), true, `${label} is armed on first click`);
+    advance(w, 5000);
+    assert.equal(btn().hasAttribute('data-armed'), true, `${label} stays armed at default 5000 ms`);
+    advance(w, 1000);
+    assert.equal(btn().hasAttribute('data-armed'), false, `${label} expires at 6000 ms`);
+    assert.equal(btn().textContent, label, `${label} resets its label after expiry`);
+  }
 });

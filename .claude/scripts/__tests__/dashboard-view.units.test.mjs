@@ -2460,3 +2460,36 @@ test('/pulse clears dock feedback and ignores old refusal when view.repo changes
     w.close();
   }
 });
+
+// Bug it catches: Web Pulse hardcoded 5000 ms and 'Press again within 5 seconds' instead of reading DASH_SHARED.ARM_MS.
+test('/pulse two-press confirmation uses DASH_SHARED.ARM_MS for prompt text and expiry timer', async () => {
+  const w = pulseDom('https://example.com/pulse/');
+  try {
+    const doc = w.document, $ = (s) => doc.querySelector(s);
+    const data = singleProjectActions();
+    const timers = new Map();
+    let tid = 1, feed;
+    w.setTimeout = (fn, ms) => { const id = tid++; timers.set(id, { fn, ms }); return id; };
+    w.clearTimeout = (id) => { timers.delete(id); };
+    mockFeed(w, (s) => { feed = s; });
+    w.fetch = async (url) => {
+      if (url === '/actions.json') return { ok: true, json: () => JSON.parse(read('actions.json')) };
+      return { ok: true, json: () => ({}) };
+    };
+    startPulse(w);
+    w.DASH_SHARED = Object.freeze({ ...w.DASH_SHARED, ARM_MS: 3000 });
+    feed.emit('snapshot', data);
+    await settle();
+
+    const pushDock = $('#dock [data-act="push-now"]');
+    pushDock.click();
+    assert.match($('#notice').textContent, /Press again within 3 seconds/);
+    const armTimer = [...timers.values()].find((t) => t.ms === 3000);
+    assert.ok(armTimer, 'confirmation expiry timer uses DASH_SHARED.ARM_MS');
+    armTimer.fn();
+    assert.equal($('#notice').hidden, true, 'notice hides when confirmation expires');
+    assert.equal(pushDock.classList.contains('armed'), false, 'button disarms when confirmation expires');
+  } finally {
+    w.close();
+  }
+});
