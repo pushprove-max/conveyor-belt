@@ -114,7 +114,10 @@ window.DASH_APP.part('heals-unjudged', ({ arr, str, fin, mp, modelsOf, draftKey,
               const liveSub = pane?.querySelector('.sh-unjudged .sh-unjudged-sub');
               if (liveSub) liveSub.textContent = rev + detail + nextText();
               const liveBtn = pane?.querySelector('.sh-unjudged-retry');
-              if (liveBtn) liveBtn.disabled = retryBtnDisabled();
+              if (liveBtn) {
+                liveBtn.disabled = retryBtnDisabled();
+                window.DASH_APP.update.adminOnly(liveBtn);
+              }
             } else {
               redrawNow(inst);
             }

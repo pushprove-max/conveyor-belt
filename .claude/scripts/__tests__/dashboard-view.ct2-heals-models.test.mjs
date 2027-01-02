@@ -853,6 +853,17 @@ test('Code Audits #4970: compact unjudged fold keeps findings reachable, preserv
   assert.match(w.document.querySelector('.sh-unjudged-sub').textContent, /Retry selected uses codex:gpt-6\.1-custom:medium for selected IDs\./);
   assert.equal(w.document.querySelector('[data-act="ssot-unjudged-retry"]').disabled, false, 'valid custom model re-enables Retry selected');
 
+  // Non-admin typing a valid custom model must not overwrite adminOnly's disabled state.
+  w.DASH_APP.update.setMe({ role: 'member' });
+  const memberRetry = () => w.document.querySelector('[data-act="ssot-unjudged-retry"]');
+  assert.equal(memberRetry().disabled, true, 'non-admin starts with Retry selected disabled');
+  const memberIn = w.document.querySelector('[data-act="ssot-retry-models-model"]');
+  memberIn.value = 'gpt-6.1-member';
+  memberIn.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.equal(memberRetry().disabled, true, 'typing a valid custom model keeps Retry selected disabled for a non-admin');
+  assert.equal(memberRetry().title, 'Only an admin can do this');
+  assert.equal(memberRetry().getAttribute('aria-description'), 'Only an admin can do this');
+
   // E2: Security audit banner does not promise Continue for remaining work.
   const secSnap = mkSnap([], []);
   secSnap.panels.declined.data.heals[0].security = {
