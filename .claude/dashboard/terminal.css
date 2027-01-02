@@ -769,7 +769,6 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dot-working, .dot-waiting, .chat-pending-ring, .chat-step.is-now > .chat-step-sum svg { animation: none; }
   .term-progress.is-indeterminate .term-progress-fill {
     animation: none;
     transform: scaleX(1);
@@ -4466,4 +4465,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .chat-prompt-other:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-working, .dot-waiting, .chat-pending-ring, .chat-step.is-now > .chat-step-sum svg { animation: none; }
 }
