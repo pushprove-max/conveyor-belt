@@ -2,7 +2,8 @@
 # Part of dashboard_server_webpush.py: pure notification rules with parity to .claude/dashboard/parts/ct-notify-rules.js.
 import math
 import re
-from datetime import UTC, datetime
+
+from dashboard_term_state import term_stamp_time as _term_stamp_time
 
 PARTS = ('needs', 'belt', 'release', 'landed', 'board', 'belt3d')
 MAX_BATCH = 5
@@ -272,13 +273,8 @@ def _parse_ts(value):
     raw = value.strip()
     if not raw:
         return None
-    try:
-        dt = datetime.fromisoformat(raw[:-1] + '+00:00' if raw.endswith(('Z', 'z')) else raw)
-    except ValueError:
-        return math.nan
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=UTC)
-    return dt.timestamp()
+    ts = _term_stamp_time(raw)
+    return math.nan if ts is None else ts
 
 
 def _suite_run_key(repo, s):
