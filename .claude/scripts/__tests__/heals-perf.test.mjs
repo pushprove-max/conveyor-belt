@@ -69,7 +69,7 @@ test('Performance is one pill of the Code Audits hub, with its full count, LIVE 
   assert.equal(pill()[0].getAttribute('aria-selected'), 'true');
   assert.equal(w.document.querySelectorAll('#subribbon [data-sub]').length, 6);
   assert.equal(w.document.querySelector('#subribbon [data-sub="perf"]'), null);
-  snap(w, snapshot({ ...counted(all4), run: { ...done(), state: 'running' } }));
+  snap(w, snapshot({ ...counted(all4), run: { ...done(), id: 'fedcba987654', state: 'running' } }));
   assert.match(pill()[0].textContent, /LIVE/);
   w.document.querySelector('.sh-audits-hub [data-audit="leaks"]').click();
   pill()[0].click();
