@@ -125,9 +125,22 @@ ca_resume() {
       return 1
     fi
   fi
-  jq -e 'if has("retry") then .continueId != null and .continueId == .resumedFrom
-           and (.retry.pairIds | type=="array" and length>0 and length==(unique|length))
-         else .continueId == null or .continueId == .resumedFrom end' <<<"$r" >/dev/null || return 1
+  local cont_id resumed_id
+  cont_id=$(jq -r '.continueId // ""' <<<"$r") || return 1
+  resumed_id=$(jq -r '.resumedFrom // ""' <<<"$r") || return 1
+  if [ -n "$cont_id" ] && [ -n "$resumed_id" ] && [ "$cont_id" != "$resumed_id" ] \
+     && [[ $cont_id =~ ^[0-9a-f]{12}$ ]] && [ -f "$TESTACTS/$cont_id.json" ]; then
+    # A prior Continue stopped before saving keeps the earlier run's checkpoint scanId.
+    jq -e --arg rf "$resumed_id" --arg a "$(jq -r .action <<<"$r")" --arg p "$(jq -r .project <<<"$r")" \
+      --arg c "$(jq -r .commit <<<"$r")" --argjson ar "$(jq -c .area <<<"$r")" \
+      '.action==$a and .project==$p and .commit==$c and .area==$ar and .resumedFrom==$rf' \
+      "$TESTACTS/$cont_id.json" >/dev/null || return 1
+    jq -e 'if has("retry") then (.retry.pairIds | type=="array" and length>0 and length==(unique|length)) else true end' <<<"$r" >/dev/null || return 1
+  else
+    jq -e 'if has("retry") then .continueId != null and .continueId == .resumedFrom
+             and (.retry.pairIds | type=="array" and length>0 and length==(unique|length))
+           else .continueId == null or .continueId == .resumedFrom end' <<<"$r" >/dev/null || return 1
+  fi
   ca_progress "$ca_checkpoint" "$retry_ids" || return 1
   ca_publish
 }

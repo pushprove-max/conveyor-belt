@@ -300,9 +300,8 @@ tasess() { # <cli> <model> <effort> <acct> <wt> <prompt> <txt> <ev> <err> <lim> 
   # A try whose login failed, with the proxy as the builder's fallback, runs again at once through the proxy
   # (loginfallback()): its output is read once it is all written, so each try has its own writer and spend record.
   while :; do
-    if [ -n "${ca_deadline:-}" ]; then
+    if [ -n "${ca_guard:-}" ]; then
       ca_launch_ok || { rc=1; break; }
-      lim=$((ca_deadline - EPOCHSECONDS))
       if [ "$lim" -le 0 ]; then rc=124; break; fi
       if [ -n "$stopped" ]; then rc=143; break; fi
       if [ -n "${ca_submitting:-}" ] && ! ca_submit; then

@@ -610,7 +610,7 @@ ca_prompt() { # <sha> <area or null> <held map json> <filtered dossier json>
 # skips model execution with 0 spend when no actionable candidates remain, and routes both 1-batch and multi-batch runs
 # through ca_waves().
 ca_run() { # <the record> <worktree>
-  local ca_scope='' ca_digest='' ca_resume_why='' ca_fd='' prior_result=null facts ca_deadline=$((EPOCHSECONDS + TESTACTION_TIMEOUT))
+  local ca_scope='' ca_digest='' ca_resume_why='' ca_fd='' prior_result=null facts
   local ca_checkpoint='{"findings":[],"cards":[],"skipped":[],"unjudged":[]}'
   local r=$1 wt=$2 id sha area tc f sdir bdir exfile rc=0 stopped='' out cov ex bfiles=() bcount=0 hv me=$BASHPID ssotwh=false need_agy=false ca_direct_hv='' direct_n=0
   local retry_ids attempts='[]'

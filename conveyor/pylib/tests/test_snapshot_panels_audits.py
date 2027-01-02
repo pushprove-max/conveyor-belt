@@ -40,6 +40,11 @@ class SnapshotPanelsAuditsTest(unittest.TestCase):
             with open(os.path.join(acts, "ssot", "findings.json"), "w") as f:
                 json.dump({"continuations": {"scope": checkpoint}}, f)
             self.assertTrue(snapshot_heals.auditpart(acts, [run], "ssot")["run"]["canContinue"])
+            # E5 (#4966): a Continue stopped before saving a decision stays continuable via resumedFrom.
+            cont_stopped = {**run, "id": "fedcba987654", "state": "stopped", "resumedFrom": run["id"],
+                            "continueId": run["id"], "end": "2026-12-09T12:05:00Z"}
+            self.assertTrue(snapshot_heals.auditpart(acts, [run, cont_stopped], "ssot")["run"]["canContinue"])
+            self.assertFalse(snapshot_heals.auditpart(acts, [run, {**cont_stopped, "model": "other"}], "ssot")["run"].get("canContinue"))
             run["model"] = "other"
             self.assertFalse(snapshot_heals.auditpart(acts, [run], "ssot")["run"].get("canContinue"))
 

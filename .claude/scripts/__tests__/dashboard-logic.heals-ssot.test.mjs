@@ -755,3 +755,63 @@ test('sortOpen and filterOpen align on priorities, recency ties, unknown fallbac
   ], null, null);
   assert.deepEqual(plain(perfBatch.groups.map(g => g.scanId)), [RUN, otherRun]);
 });
+
+// Bug it catches (#4966): coverage accounting ignored interrupted and never-submitted pairs, double-counted
+// explicit timed_out entries, or inferred bogus counts on resumed runs where submittedPairs < reviewedPairs.
+test('heals-coverage accounting separates reviewed, invalid, interrupted and never submitted out of 415', () => {
+  const cov = parts['heals-coverage']();
+  const baseRun = {
+    id: '19bf9ffee313', state: 'timed out', commit: '1'.repeat(40),
+    canContinue: false, checkpointReason: 'The current revision differs from the saved revision.',
+  };
+  const baseCov = {
+    scannedFiles: 120, candidateGroupsTotal: 415, handledGroups: 0, includedGroups: 415,
+    reviewedGroups: 199, remainingGroups: 216, submittedPairs: 240, reviewedPairs: 199, remainingPairs: 216,
+    truncated: false, truncationReason: null,
+  };
+  // Historical record shape: only 1 invalid_output recorded in unjudged; 40 submitted-unreviewed inferred interrupted.
+  const onlyInvalid = [{ pairId: 'swallowed-error:0000000000000001', cause: 'invalid_output' }];
+  const a1 = cov.accounting(baseRun, baseCov, onlyInvalid);
+  assert.deepEqual(plain(a1), {
+    expected: 415, reviewed: 199, remaining: 216, submitted: 240,
+    invalid: 1, interrupted: 40, neverSubmitted: 175, otherUnjudged: 0,
+  });
+  assert.equal(a1.reviewed + a1.invalid + a1.interrupted + a1.neverSubmitted, 415);
+
+  // New record shape: 1 invalid_output + 40 explicit timed_out entries must never double-count interrupted.
+  const withExplicit = [
+    ...onlyInvalid,
+    ...Array.from({ length: 40 }, (_, i) => ({ pairId: `swallowed-error:${String(i + 2).padStart(16, '0')}`, cause: 'timed_out' })),
+  ];
+  const a2 = cov.accounting(baseRun, baseCov, withExplicit);
+  assert.deepEqual(plain(a2), plain(a1));
+
+  // Incomplete coverage summary includes all counts and actionable revision-changed reason.
+  const desc = cov.describe(baseRun, baseCov, null, { unjudged: onlyInvalid });
+  assert.match(desc, /Reviewed 199 of 415 pairs\. 216 remaining/);
+  assert.match(desc, /1 invalid output\./);
+  assert.match(desc, /40 interrupted\./);
+  assert.match(desc, /175 never submitted\./);
+  assert.match(desc, /revision differs/i);
+  assert.match(desc, /cannot be credited to the new revision/i);
+
+  // Resumed run where submittedPairs < reviewedPairs must not infer bogus interrupted/neverSubmitted counts.
+  const resumed = cov.accounting(
+    { ...baseRun, state: 'stopped', resumedFrom: 'aaaaaaaaaaaa' },
+    { ...baseCov, submittedPairs: 40, reviewedPairs: 199, remainingPairs: 216 },
+    onlyInvalid,
+  );
+  assert.equal(resumed.invalid, 1);
+  assert.equal(resumed.interrupted, 0);
+  assert.equal(resumed.neverSubmitted, null);
+
+  // Non-timeout refused items are classified as otherUnjudged, not interrupted.
+  const refused = cov.accounting(
+    { ...baseRun, state: 'failed' },
+    baseCov,
+    [...onlyInvalid, ...Array.from({ length: 40 }, (_, i) => ({ pairId: `r:${i}`, cause: 'refused' }))],
+  );
+  assert.equal(refused.interrupted, 0);
+  assert.equal(refused.otherUnjudged, 40);
+  assert.equal(refused.neverSubmitted, 175);
+});

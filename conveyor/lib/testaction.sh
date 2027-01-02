@@ -804,7 +804,7 @@ tarun() { # <the record> <worktree> <prompt>
     rm -rf "$wt.briefs" "$wt.settings" "$wt.trailers" "$wt.guardfail" "$wt.refusals" "$wt.shots.d" "$wt.opencode.json" "$wt.ochome"
   fi
   if [ -n "$stopped" ]; then state=stopped
-  elif [ $rc = 124 ] || { [ $rc = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then state="timed out"
+  elif [ $rc = 124 ] || { [ -z "$psdir" ] && [ $rc = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then state="timed out"
   elif [ $rc = 0 ]; then state=done
   else state=failed; why=$(jq -cn --arg r "exit $rc: $(cliwords "$(tail -n 12 "$f.err" 2>/dev/null)")" '$r[0:600]'); fi
   if [ "$how" = suite-plan ]; then hv=$(spparse "$f.txt" "$r") || hv='{"toggles": [], "cards": [], "skipped": []}'; elif [ "$how" = pattern-scan ]; then # spparse(): lib/suiteplan.sh

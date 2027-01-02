@@ -160,9 +160,39 @@ window.DASH_APP.part('heals-coverage', () => {
       && c.candidateGroupsTotal === c.handledGroups + c.reviewedGroups + c.remainingGroups;
   }
 
+  function accounting(r, c, items = []) {
+    const list = Array.isArray(items) ? items : [];
+    const isActive = active(r);
+    const resumed = Boolean(r?.resumedFrom || (r?.continueId && !r?.partialReason));
+    const invalid = list.filter((u) => u?.cause === 'invalid_output').length;
+    const isInt = (u) => u?.cause === 'timed_out' || u?.cause === 'stopped' || u?.cause === 'interrupted';
+    const explicitInterrupted = isActive ? 0 : list.filter(isInt).length;
+    const otherUnjudged = list.filter((u) => u?.cause !== 'invalid_output' && !isInt(u)).length;
+    const ok = consistent(c);
+    const expected = ok ? c.reviewedPairs + c.remainingPairs : null;
+    const reviewed = ok ? c.reviewedPairs : null;
+    const remaining = ok ? c.remainingPairs : null;
+    const submitted = ok && count(c.submittedPairs) ? c.submittedPairs : null;
+    let interrupted = explicitInterrupted;
+    let neverSubmitted = null;
+    if (!isActive && !resumed && ok && submitted !== null && submitted >= reviewed && submitted <= expected) {
+      const submittedUnreviewed = submitted - reviewed;
+      const tracked = invalid + explicitInterrupted + otherUnjudged;
+      if (submittedUnreviewed >= tracked) {
+        interrupted = explicitInterrupted + (submittedUnreviewed - tracked);
+        neverSubmitted = expected - submitted;
+      }
+    }
+    return { expected, reviewed, remaining, submitted, invalid, interrupted, neverSubmitted, otherUnjudged };
+  }
+
   function outstanding(items = []) {
     const invalid = items.filter(u => u.cause === 'invalid_output').length;
-    return invalid ? ` ${invalid} invalid ${invalid === 1 ? 'output' : 'outputs'}.` : '';
+    const interrupted = items.filter(u => u.cause === 'timed_out' || u.cause === 'stopped' || u.cause === 'interrupted').length;
+    return [
+      invalid ? `${invalid} invalid ${invalid === 1 ? 'output' : 'outputs'}.` : '',
+      interrupted ? `${interrupted} interrupted.` : '',
+    ].filter(Boolean).map(s => ` ${s}`).join('');
   }
 
   function partial(r, c) {
@@ -250,12 +280,17 @@ window.DASH_APP.part('heals-coverage', () => {
     if (r?.awaitingResults) return null;
     if (resumable(r, c)) {
       const scope = [r.area || 'all areas', r.diffSpec || r.since, r.source].filter(Boolean).join(', ');
-      return `Continue uses the saved scope (${scope}) and ${r.model}. Remaining work can incur charges.`;
+      return `Continue uses the saved scope (${scope}) and ${r.model} without repeating already credited decisions. Remaining work can incur charges.`;
     }
     if (!active(r) && !complete(r, c)) {
+      const revChanged = /revision/i.test(r?.checkpointReason || '');
       const base = c === undefined
-        ? 'No compatible checkpoint. Choose Run scan for a new scan.'
-        : 'No compatible checkpoint. Use the run button for a new audit.';
+        ? (revChanged
+          ? 'No compatible checkpoint. Previous evidence windows cannot be credited to a new revision. Choose Run scan for a new scan.'
+          : 'No compatible checkpoint. Choose Run scan for a new scan.')
+        : (revChanged
+          ? 'No compatible checkpoint. Previous decisions cannot be credited to the new revision. Use the run button for a new audit; existing Dismissed, Filed, and Landed findings stay excluded.'
+          : 'No compatible checkpoint. Use the run button for a new audit; existing Dismissed, Filed, and Landed findings stay excluded.');
       return r?.checkpointReason ? `${sentence(r.checkpointReason)} ${base}` : base;
     }
     return null;
@@ -296,7 +331,8 @@ window.DASH_APP.part('heals-coverage', () => {
     const isComplete = complete(r, c);
     const resumed = Boolean(r?.resumedFrom || (r?.continueId && !r?.partialReason));
     const findings = isPattern ? undefined : (r?.findingCount ?? c?.findingCount);
-    const invalid = (Array.isArray(opts.unjudged) ? opts.unjudged : []).filter((u) => u?.cause === 'invalid_output').length;
+    const acct = isPattern ? { invalid: 0, interrupted: 0, neverSubmitted: null, otherUnjudged: 0 } : accounting(r, c, opts.unjudged);
+    const invalid = acct.invalid;
     const meta = [];
     const causes = [];
     const groups = [];
@@ -389,6 +425,10 @@ window.DASH_APP.part('heals-coverage', () => {
         countRow('Remaining', c?.remainingPairs),
       ];
       if (invalid > 0) pairRows.push(['Invalid outputs', fmt(invalid), false]);
+      if (!isActive && acct.interrupted > 0) pairRows.push(['Interrupted', fmt(acct.interrupted), false]);
+      if (!isActive && count(acct.neverSubmitted) && (acct.neverSubmitted > 0 || isComplete)) {
+        pairRows.push(['Never submitted', fmt(acct.neverSubmitted), false]);
+      }
       if (!isActive && !count(findings)) {
         pairRows.push([resumed ? 'Findings in continued audit' : 'Findings in this run', 'Unknown', true]);
       }
@@ -412,6 +452,9 @@ window.DASH_APP.part('heals-coverage', () => {
       if (reason) causes.push(reason.replace(/ Start the audit again to review them\.$/, ''));
     }
     if (invalid > 0) causes.push(`${qty(invalid, 'invalid output')}.`);
+    if (!isActive && acct.interrupted > 0) causes.push(`${fmt(acct.interrupted)} interrupted.`);
+    if (!isActive && count(acct.neverSubmitted) && acct.neverSubmitted > 0) causes.push(`${fmt(acct.neverSubmitted)} never submitted.`);
+    if (!isActive && acct.otherUnjudged > 0) causes.push(`${fmt(acct.otherUnjudged)} other unjudged.`);
     if (r?.awaitingResults && !r?.previous) causes.push('Waiting for saved results and checkpoint status.');
     const action = nextActionText(r, c);
     return { heading, line, meta, causes, action, groups, showChip: isPattern && !isActive };
@@ -519,5 +562,5 @@ window.DASH_APP.part('heals-coverage', () => {
     return box;
   }
 
-  return { active, knownState, progressKey, costKey, costStale, costDisplay, modelCostEls, outstanding, isNewer, runTime, sentence, stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable, waveProgress, showsPairs };
+  return { active, knownState, progressKey, costKey, costStale, costDisplay, modelCostEls, accounting, outstanding, nextActionText, isNewer, runTime, sentence, stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable, waveProgress, showsPairs };
 });

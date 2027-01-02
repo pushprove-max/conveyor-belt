@@ -891,6 +891,15 @@ Tests:
   `testaction pattern-scan stop <id>` stops a pattern scan, and no other action. `testaction stop <id>` does not stop
   one. A scan that you stop while it reads the model's text keeps no patterns.
 - `testaction ssot-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **SSOT Drift** outside the queue lock.
+  Code audits run one judge session at a time. Each active judge session (wave, fallback, split rescue or Skeptic wave)
+  uses the pack's `tunables.testActionTimeout` limit, so completed waves and queue time do not count against later waves.
+  Windowed **Commit Patterns** scans do the same per review window. A timeout ends that active session and keeps
+  completed work in the checkpoint without an automatic retry; code audits record their interrupted pairs in `unjudged`,
+  while a **Commit Patterns** scan keeps no `unjudged` list and returns no patterns until all windows finish.
+  On the Board, review details separate reviewed, invalid, interrupted and never submitted pairs; coverage stays
+  incomplete until every pair has a decision. Continue reuses only compatible checkpoints on the same commit and
+  inputs. When the commit changes, the Board hides incompatible retry controls and explains why a new audit is needed
+  while existing Dismissed, Filed and Landed findings stay excluded.
   The scanner excludes dismissed, filed and landed pairs. Set `SSOT_MAX_BATCHES` to change the number of waves
   the scanner writes at a time. Start the same audit again to continue unfinished work.
   Pass `--fallback` up to two times to retry unjudged candidates or switch waves after a rate, quota, login or CLI error.

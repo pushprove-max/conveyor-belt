@@ -379,8 +379,9 @@
       local.unjudgedDismissed = new Set();
     }
     const disU = local.unjudgedDismissed || new Set();
-    const unjudged = arr(data.unjudged).filter((u) => !disU.has(u.pairId));
-    const next = { ...data, open, dismissed, filed, unjudged };
+    const recordedUnjudged = arr(data.unjudged);
+    const unjudged = recordedUnjudged.filter((u) => !disU.has(u.pairId));
+    const next = { ...data, open, dismissed, filed, unjudged, recordedUnjudged };
     if (localFiled && isObj(data.filedCounts) && Number.isInteger(data.filedCounts.Filed)) {
       next.filedCounts = { ...data.filedCounts, Filed: data.filedCounts.Filed + localFiled };
     }
@@ -721,7 +722,7 @@
       if (uLen > 0 && data.watermarkHeld) head.append(S.ctx.chip('Watermark held', 'warn'));
       grp.append(head);
       if (data.run || data.coverage) grp.append(coverage().summary(S, data.run, data.coverage, x, skippedLabel, {
-        unjudged: coverage().active(data.run) ? [] : data.unjudged,
+        unjudged: coverage().active(data.run) ? [] : (data.recordedUnjudged || data.unjudged),
       }));
       const trunc = truncBannerEl(inst, data.coverage);
       if (trunc) grp.append(trunc);
@@ -820,7 +821,7 @@
     const prior = pending || isRunning(data.run) || data.run?.awaitingResults;
     if (!pending && (data.run || data.coverage)) {
       const summary = coverage().summary(inst.deps.S, data.run, data.coverage, x, skippedLabel, {
-        unjudged: prior ? [] : data.unjudged,
+        unjudged: prior ? [] : (data.recordedUnjudged || data.unjudged),
         hasProgress: isRunning(data.run),
         unavailable: Boolean(isRunning(data.run) && inst.progress?.error?.()),
       });

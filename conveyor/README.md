@@ -3541,9 +3541,10 @@ Each action keeps two files in `testactions/` of the state folder, which stay af
 `conveyor.sh testaction stop <id>` can also stop one of those actions while it runs.
 For any other action, the command exits with code 2. To stop a suite plan, a pattern scan or a code audit,
 put `suite-plan`, `pattern-scan`, `ssot-audit`, `fallback-audit` or `guard-audit` before `stop`.
-On the Board, only an admin can stop a suite plan. One time
-limit applies to every action: the pack's `tunables.testActionTimeout`, 900 seconds by default. An action that runs
-past it is ended, and its record says timed out.
+On the Board, only an admin can stop a suite plan. The pack's `tunables.testActionTimeout` limits each single-session
+action (900 seconds by default). For multi-wave **Code Audits** and windowed **Commit Patterns** scans, that limit
+applies to each active judge session, not to prior waves or queue time. An action or session that runs past its limit
+is ended and recorded as timed out.
 
 ### Plan a faster test file
 

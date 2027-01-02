@@ -638,4 +638,56 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
   const patModel = w5.document.querySelector('[data-act="pattern-model"]');
   assert.ok(patModel && patModel.tagName === 'SELECT', 'E6: Commit patterns keeps model dropdown for unlisted seat model');
   assert.deepEqual([...patModel.options].map((o) => o.value), ['claude-custom', 'claude-opus-5-6']);
+
+  // E7 (#4966): incompatible revision hides retry controls, shows actionable reason, and accounts for all 415 pairs.
+  const d415 = mkAuditSnap([{
+    pairId: 'swallowed-error:0000000000000001',
+    location: 'src/a.py:10 | read_cfg',
+    detector: 'swallowed-error',
+    cause: 'invalid_output',
+    reason: 'Missing SITE QUOTE',
+  }]);
+  const a415 = d415.panels.declined.data.heals[0].ssot;
+  Object.assign(a415.run, {
+    id: '19bf9ffee313', state: 'timed out', canContinue: false,
+    checkpointReason: 'The current revision differs from the saved revision.',
+    batch: 6, batches: 11, findingCount: 18, watermarkHeld: true,
+  });
+  Object.assign(a415.coverage, {
+    candidateGroupsTotal: 415, handledGroups: 0, includedGroups: 415,
+    reviewedGroups: 199, remainingGroups: 216,
+    submittedPairs: 240, reviewedPairs: 199, remainingPairs: 216,
+    truncated: false, truncationReason: null,
+  });
+  a415.expectedPairs = 415;
+  a415.decidedPairs = 199;
+  a415.watermarkHeld = true;
+  const w6 = v2({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample' });
+  w6.DASH_APP.update.setMe({ role: 'admin' });
+  deliver(w6, d415);
+  const covBox = w6.document.querySelector('.audit-coverage');
+  const unjBox = w6.document.querySelector('.sh-unjudged');
+  assert.match(covBox.textContent, /Reviewed 199 of 415 pairs/);
+  assert.match(covBox.textContent, /1 invalid output\./);
+  assert.match(covBox.textContent, /40 interrupted\./);
+  assert.match(covBox.textContent, /175 never submitted\./);
+  assert.match(covBox.textContent, /Invalid outputs1.*Interrupted40.*Never submitted175/);
+  assert.equal(w6.document.querySelector('[data-act="audit-continue"]'), null, 'hides Continue on changed revision');
+  assert.equal(unjBox.querySelector('[data-act="ssot-unjudged-retry"]'), null, 'hides Retry selected on changed revision');
+  assert.equal(unjBox.querySelector('.mp-row'), null, 'hides retry model picker on changed revision');
+  assert.equal(unjBox.querySelector('input[type="checkbox"]'), null, 'hides retry checkboxes on changed revision');
+  assert.match(unjBox.textContent, /1 invalid · 40 interrupted · 175 never submitted/);
+  assert.match(unjBox.textContent, /revision differs from the saved revision/i);
+  assert.match(unjBox.textContent, /cannot be credited to the new revision/i);
+  assert.equal(w6.document.querySelector('.sh-ssot-meta .chip-ok'), null, 'keeps coverage incomplete');
+
+  // E4 (#4966): dismissing the invalid row hides it from the retry list without altering the recorded breakdown.
+  unjBox.querySelector('[data-act="ssot-unjudged-dismiss"]').click();
+  await settle();
+  const covAfter = w6.document.querySelector('.audit-coverage');
+  assert.equal(w6.document.querySelector('.sh-unjudged'), null, 'hides dismissed invalid row');
+  assert.match(covAfter.textContent, /1 invalid output\./);
+  assert.match(covAfter.textContent, /40 interrupted\./);
+  assert.match(covAfter.textContent, /175 never submitted\./);
+  assert.match(covAfter.textContent, /Invalid outputs1.*Interrupted40.*Never submitted175/);
 });

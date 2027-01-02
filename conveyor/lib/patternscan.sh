@@ -601,10 +601,10 @@ psprivate() { # <title> <text>
   elif [ -n "$why" ]; then echo "holds a ${why%%$'\t'*}, which the privacy check refuses"; fi
 }
 
-# tarun owns the deadline, the stop trap and the running record. Serialize matching
-# requests separately so the store remains available during a review.
+# Each review window gets its own $lim timeout; tarun owns the stop trap and the running record.
+# Serialize matching requests separately so the store remains available during a review.
 psreview() {
-  local key page p total n=0 done=0 left plan lock cause
+  local key page p total n=0 done=0 att_t0=0 plan lock cause
   jqget "$r" checkpoint key total total || return 1
   [[ $key =~ ^[0-9a-f]{64}$ && $total =~ ^[1-9][0-9]*$ ]] || return 1
   psdir=$TESTACTS/pattern-$key
@@ -634,13 +634,13 @@ psreview() {
       continue
     fi
     psprogress "$done" "$n" && pswindow "$page" "$n" || return 1
-    left=$((lim - (EPOCHSECONDS - t0)))
-    (( left > 0 )) || return 124
     [ -z "$stopped" ] || return 1
     : > "$f.window" || return 1
     : > "$f.window-events" || return 1
-    TARUN_ID="${id:-}" TAATTEMPT="window.${n}" TAACTION=pattern-scan tasess "$cli" "$model" "$effort" "$acct" "$wt" "$p" "$f.window" "$f.window-events" "$f.err" "$left" "$f.txt"
+    att_t0=$EPOCHSECONDS
+    TARUN_ID="${id:-}" TAATTEMPT="window.${n}" TAACTION=pattern-scan tasess "$cli" "$model" "$effort" "$acct" "$wt" "$p" "$f.window" "$f.window-events" "$f.err" "$lim" "$f.txt"
     cat "$f.window-events" >> "$f.events" || return 1
+    if [ -z "$stopped" ] && [ "$rc" = 137 ] && [ $((EPOCHSECONDS - att_t0)) -ge "$lim" ]; then rc=124; fi
     [ -z "$stopped" ] && [ "$rc" = 0 ] || return "$rc"
     cause=$(ta_classify_events "$cli" "$f.window-events" "$f.err" "$rc") || return 1
     [ -z "$cause" ] || { echo "review window $n: $cause" >&2; return 1; }
@@ -654,7 +654,6 @@ psreview() {
   done < "$f.pages"
   (( done == total )) || { echo "expected $total review windows, read $done" >&2; return 1; }
   psprogress "$done" null || return 1
-  (( EPOCHSECONDS - t0 < lim )) || return 124
 }
 
 psprogress() { # <reviewed> <active window or null>

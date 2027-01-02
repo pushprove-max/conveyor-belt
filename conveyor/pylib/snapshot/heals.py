@@ -874,19 +874,24 @@ def _audit_checkpoint(run, store, subdir=None):
     saved = store.get("continuations")
     if not isinstance(saved, dict) or not re.fullmatch("[0-9a-f]{12}", str(run.get("id"))):
         return False
-    for item in saved.values():
-        if not isinstance(item, dict) or item.get("scanId") != run["id"]:
-            continue
-        if subdir == "ssot" and item.get("pairBinding") != 1:
-            return False
-        result = item.get("result")
-        try:
-            digest = json.loads(item.get("digest"))
-        except (TypeError, ValueError):
-            return False
-        return (isinstance(digest, list) and len(digest) == 2 and isinstance(digest[0], str)
-                and digest[1] == [run.get(k) for k in ("cli", "model", "effort", "fallbacks", "profile")]
-                and isinstance(result, dict) and all(isinstance(result.get(k), list) for k in ("cards", "findings", "skipped")))
+    targets = [run["id"]]
+    resumed = run.get("resumedFrom")
+    if isinstance(resumed, str) and resumed != run["id"] and re.fullmatch("[0-9a-f]{12}", resumed):
+        targets.append(resumed)
+    for target in targets:
+        for item in saved.values():
+            if not isinstance(item, dict) or item.get("scanId") != target:
+                continue
+            if subdir == "ssot" and item.get("pairBinding") != 1:
+                return False
+            result = item.get("result")
+            try:
+                digest = json.loads(item.get("digest"))
+            except (TypeError, ValueError):
+                return False
+            return (isinstance(digest, list) and len(digest) == 2 and isinstance(digest[0], str)
+                    and digest[1] == [run.get(k) for k in ("cli", "model", "effort", "fallbacks", "profile")]
+                    and isinstance(result, dict) and all(isinstance(result.get(k), list) for k in ("cards", "findings", "skipped")))
     return False
 
 
