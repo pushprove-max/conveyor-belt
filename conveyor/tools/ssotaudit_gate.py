@@ -232,9 +232,26 @@ def miscredited_match_keys(store, project, incoming):
     return out
 
 
+def ssot_held_map(entries, project_for):
+    """Return (expected_by_index, held_by_owner) for SSOT rows under the shared filing rule."""
+    from pylib.snapshot.heals import AUDIT_HELD_STATES
+    held_states = frozenset(AUDIT_HELD_STATES)
+    expected, held = {}, {}
+    for idx, row in enumerate(entries):
+        if not isinstance(row, dict) or not isinstance(row.get('pairId'), str):
+            continue
+        pid = row['pairId']
+        exp = pair_id_for_finding(project_for(row), row)
+        expected[idx] = exp
+        status = row.get('status')
+        if status in held_states:
+            owner_key = exp if (exp is not None and exp != pid) else pid
+            held.setdefault(owner_key, (status, pid))
+    return expected, held
+
+
 def check_card_holds(store_path, project, cards, gone, scan_path=None):
     """Return refusal reasons for SSOT cards whose finding is miscredited or duplicates a held cited pair."""
-    from pylib.snapshot.heals import AUDIT_FILED_STATES
     if store_path:
         with open(store_path, encoding='utf-8') as fh:
             store = json.load(fh)
@@ -256,19 +273,10 @@ def check_card_holds(store_path, project, cards, gone, scan_path=None):
         for f in scan_fs:
             if isinstance(f, dict) and isinstance(f.get('pairId'), str):
                 scan_by_pid.setdefault(f['pairId'], pair_id_for_finding(project, f))
-    held_states = {'Dismissed', *AUDIT_FILED_STATES}
-    by_pid, held_by_exp = {}, {}
-    for is_legacy, rows in ((False, findings), (True, legacy)):
-        for f in rows:
-            if not isinstance(f, dict) or not isinstance(f.get('pairId'), str):
-                continue
-            pid = f['pairId']
-            exp = pair_id_for_finding(project, f)
-            if not is_legacy:
-                by_pid[pid] = exp
-            if f.get('status') in held_states:
-                owner_key = exp if (exp is not None and exp != pid) else pid
-                held_by_exp.setdefault(owner_key, (f['status'], pid))
+    rows = [(is_legacy, f) for is_legacy, grp in ((False, findings), (True, legacy))
+            for f in grp if isinstance(f, dict) and isinstance(f.get('pairId'), str)]
+    exp_map, held_by_exp = ssot_held_map([f for _, f in rows], lambda _: project)
+    by_pid = {f['pairId']: exp_map[idx] for idx, (is_legacy, f) in enumerate(rows) if not is_legacy}
     msgs = []
     for c in cards:
         pid = str(c.get('pairId', ''))

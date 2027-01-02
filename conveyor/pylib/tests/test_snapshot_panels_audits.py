@@ -74,6 +74,41 @@ class SnapshotPanelsAuditsTest(unittest.TestCase):
                     self.assertEqual(got["finding"]["filedIssue"], row["filedIssue"])
                     self.assertEqual(bool(got["finding"].get("legacy")), bool(row.get("legacy")))
 
+    # Bug it catches: Board and CLI drifting apart on held-status or owner-key rules instead of sharing
+    # AUDIT_HELD_STATES and ssot_held_map when a legacy miscredited row is Still present.
+    def test_ssot_legacy_still_present_blocks_board_and_cli(self):
+        import importlib
+        from unittest import mock
+
+        tools = os.path.join(CONVEYOR, "tools")
+        if tools not in sys.path:
+            sys.path.insert(0, tools)
+        gate = importlib.import_module("ssotaudit_gate")
+
+        p_ab = gate.scan.pair_id("app", "diverged-contract", "retry_window",
+                                 ("src/a.py", "retry_window"), ("src/b.py", "retry_window"))
+        p_bc = gate.scan.pair_id("app", "diverged-contract", "retry_window",
+                                 ("src/b.py", "retry_window"), ("src/c.py", "retry_window"))
+        open_bc = {"pairId": p_bc, "key": "retry_window", "status": "Open",
+                   "canonical": {"path": "src/b.py", "symbol": "RETRY_WINDOW", "startLine": 1, "endLine": 1},
+                   "copy": {"path": "src/c.py", "symbol": "RETRY_WINDOW", "startLine": 1, "endLine": 1}}
+        legacy = {**open_bc, "pairId": p_ab, "status": "Still present", "filedIssue": 7, "filedIssues": [7]}
+        store = {"findings": [open_bc], "legacyFindings": [legacy]}
+        groups = snapshot_heals.audit_groups(store, [], "ssot", None, project="app")
+        self.assertTrue(groups["open"][0]["needsRereview"])
+        self.assertIn(f"already Still present under `{p_ab}`", groups["open"][0]["rereviewReason"])
+        with tempfile.TemporaryDirectory() as tmp:
+            store_path = os.path.join(tmp, "findings.json")
+            with open(store_path, "w", encoding="utf-8") as fh:
+                json.dump(store, fh)
+            why = gate.check_card_holds(store_path, "app", [{"n": 1, "pairId": p_bc}], {})
+            self.assertIn(f"already Still present under {p_ab}", why)
+            with mock.patch.object(snapshot_heals, "AUDIT_HELD_STATES", ("Dismissed",)):
+                unheld_groups = snapshot_heals.audit_groups(store, [], "ssot", None, project="app")
+                unheld_why = gate.check_card_holds(store_path, "app", [{"n": 1, "pairId": p_bc}], {})
+            self.assertFalse(unheld_groups["open"][0].get("needsRereview"))
+            self.assertEqual(unheld_why, "")
+
 
 if __name__ == "__main__":
     unittest.main()

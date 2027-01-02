@@ -620,6 +620,7 @@ def fixpart(f):
 
 AUDIT_RUN_KEYS = ("id", "state", "start", "asked", "end", "commit", "area", "cli", "model", "effort", "fallbacks", "skeptic", "modelSkipped", "watermarkHeld", "reason")
 AUDIT_FILED_STATES = ("Filed", "Landed", "Verified", "Still present", "Could not verify")
+AUDIT_HELD_STATES = ("Dismissed",) + AUDIT_FILED_STATES
 AUDITS = {"ssot-audit": "ssot", "fallback-audit": "fallbacks", "guard-audit": "guards", "deadcode-audit": "deadcode", "contract-audit": "contracts", "security-audit": "security", "leak-audit": "leaks", "concurrency-audit": "concurrency", "perf-audit": "perf"}
 AUDIT_OPEN_CAP = 200
 AUDIT_CORR_VERDICTS = ("confirmed", "disputed", "unavailable")
@@ -791,12 +792,12 @@ def _repo_visibility(st):
     return "public"
 
 
-def _ssot_pair_id_fn():
+def _ssot_held_map_fn():
     import importlib
     tools = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "tools")
     if tools not in sys.path:
         sys.path.insert(0, tools)
-    return importlib.import_module("ssotaudit_gate").pair_id_for_finding
+    return importlib.import_module("ssotaudit_gate").ssot_held_map
 
 
 def _ssot_rereview(item, expected, held_by_pair):
@@ -832,18 +833,10 @@ def audit_groups(store, recs, subdir, now, project=None):
                  if isinstance(x, dict) and isinstance(x.get("pairId"), str)]
     ssot_exp, held_by_pair = {}, {}
     if subdir == "ssot":
-        fn = _ssot_pair_id_fn()
-        held_states = ("Dismissed",) + AUDIT_FILED_STATES
-        for idx, (_, x) in enumerate(raw_list):
-            sid = x.get("scanId")
-            proj = (proj_by_scan.get(sid) if isinstance(sid, str) else None) or project
-            exp = fn(proj, x) if (proj and isinstance(x.get("key"), str)
-                                  and isinstance(x.get("canonical"), dict)
-                                  and isinstance(x.get("copy"), dict)) else None
-            ssot_exp[idx] = exp
-            if x.get("status") in held_states:
-                owner_key = exp if (exp is not None and exp != x["pairId"]) else x["pairId"]
-                held_by_pair.setdefault(owner_key, (x["status"], x["pairId"]))
+        ssot_exp, held_by_pair = _ssot_held_map_fn()(
+            [x for _, x in raw_list],
+            lambda x: (proj_by_scan.get(x.get("scanId")) if isinstance(x.get("scanId"), str) else None) or project,
+        )
     for idx, (is_legacy, x) in enumerate(raw_list):
         sid = x.get("scanId")
         cn = card_ns.get((sid, x["pairId"])) if isinstance(sid, str) and not is_legacy else None
