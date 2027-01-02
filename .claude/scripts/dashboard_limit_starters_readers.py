@@ -197,10 +197,13 @@ def _close_cmd_entry(cmds, cid, sec):
         entry[1] = sec if entry[0] is None or sec >= entry[0] else entry[0]
 
 
-def _close_open_foreground_cmds(cmds, started_cids, turn_ts):
+def _close_open_foreground_cmds(cmds, started_cids, turn_ts, live_until=None):
     for cid, entry in cmds.items():
         if entry[1] is None and cid not in started_cids:
             end_sec = turn_ts if turn_ts is not None else entry[0]
+            prev_lu = live_until.get(cid) if isinstance(live_until, dict) else None
+            if isinstance(prev_lu, (int, float)) and not isinstance(prev_lu, bool):
+                end_sec = max(end_sec, prev_lu) if end_sec is not None else prev_lu
             _close_cmd_entry(cmds, cid, end_sec)
 
 
@@ -219,6 +222,7 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
             self._claude_bg_cids = set()
             self._agy_running_cid = None
             self._agy_hdr = None
+            self.live_until = {}
             if isinstance(state, dict):
                 raw_cmds = state.get("cmds")
                 if isinstance(raw_cmds, dict):
@@ -247,6 +251,12 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
                 self.first_ts = ft if isinstance(ft, (int, float)) else None
                 self.last_ts = lt if isinstance(lt, (int, float)) else None
                 self.turn_ts = tt if isinstance(tt, (int, float)) else None
+                raw_lu = state.get("liveUntil")
+                if isinstance(raw_lu, dict):
+                    self.live_until = {
+                        k: v for k, v in raw_lu.items()
+                        if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool)
+                    }
 
         def note_ts(self, ts_val):
             sec = _ts_sec(ts_val)
@@ -266,7 +276,7 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
             _close_cmd_entry(self.cmds, cid, sec)
 
         def _close_open_foreground(self):
-            _close_open_foreground_cmds(self.cmds, self.started_cids, self.turn_ts)
+            _close_open_foreground_cmds(self.cmds, self.started_cids, self.turn_ts, self.live_until)
 
         def _close_task(self, tid, sec):
             if not isinstance(tid, str) or not tid:
@@ -566,6 +576,7 @@ def extract_opencode_commands(db, session_id, cutoff, *, old_entry=None, db_ino=
     sess_cur = None
     bad = False
     bad_why = None
+    live_until = None
     if reuse:
         raw_cmds = old_entry.get("cmds")
         if isinstance(raw_cmds, dict):
@@ -588,6 +599,9 @@ def extract_opencode_commands(db, session_id, cutoff, *, old_entry=None, db_ino=
         sess_cur = cur_val if isinstance(cur_val, (int, float)) and not isinstance(cur_val, bool) else None
         bad = bool(old_entry.get("bad"))
         bad_why = old_entry.get("badWhy")
+        raw_lu = old_entry.get("liveUntil")
+        if isinstance(raw_lu, dict):
+            live_until = raw_lu
 
     def _note(sec):
         nonlocal first_ts, last_ts
@@ -609,7 +623,7 @@ def extract_opencode_commands(db, session_id, cutoff, *, old_entry=None, db_ino=
             _close_cmd_entry(cmds, cid, sec)
 
     def _close_open_foreground():
-        _close_open_foreground_cmds(cmds, started_cids, turn_ts)
+        _close_open_foreground_cmds(cmds, started_cids, turn_ts, live_until)
 
     msg_cols = {r[1] for r in db.execute("PRAGMA table_info(session_message)")}
     seq_col = "m.seq" if "seq" in msg_cols else "m.time_created"

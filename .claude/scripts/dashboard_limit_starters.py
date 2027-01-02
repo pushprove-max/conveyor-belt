@@ -37,6 +37,20 @@ _FOREMAN_SPEND_FILES = (
 _SPEND_FILES = _NON_FOREMAN_SPEND_FILES + _FOREMAN_SPEND_FILES
 # conveyor/lib/planrun.sh and planreview.sh run detached read-only worktrees under $CARDS/plans/<12-hex>.<n|reviewn>.
 PLAN_WT = re.compile(r"(?:^|/)plans/[0-9a-f]{12}\.(?:review)?[1-9][0-9]*(?:/|$)")
+_TERM_ABSENT_LINE_RES = {
+    "tmux socket absent": re.compile(r"conveyor-term: tmux socket absent: [^\r\n]+"),
+    "socket directory is missing": re.compile(
+        r"conveyor-term: socket directory is missing(?: or not a directory)?: [^\r\n]+"
+    ),
+    "no server running": re.compile(r"no server running(?: on [^\r\n]+)?"),
+    "error connecting to": re.compile(
+        r"error connecting to [^\r\n]+ \((?:no such file or directory|connection refused)\)"
+    ),
+    "tmux not found": re.compile(r"conveyor-term: tmux not found on path"),
+    "xdg_runtime_dir is unset": re.compile(
+        r"conveyor-term: xdg_runtime_dir is unset and /run/user/[0-9]+ does not exist"
+    ),
+}
 
 # Re-export reader/resolver helpers so callers use one namespace.
 _ts_sec = _readers._ts_sec
@@ -328,7 +342,14 @@ def lane_live_sessions(*, missed_cb=None):
     if run.returncode != 0:
         err = (run.stderr or "").strip()
         low = err.lower()
-        if any(tok in low for tok in _TERM_TMUX_ABSENT) or "no sessions" in low or "no current target" in low:
+        absent = any(
+            (rx := _TERM_ABSENT_LINE_RES.get(tok)) is not None and rx.fullmatch(low)
+            for tok in _TERM_TMUX_ABSENT
+        )
+        no_session = run.returncode == 1 and (
+            low == "no sessions" or (not (run.stdout or "") and low == "no current target")
+        )
+        if absent or no_session:
             return {}
         msg = err or f"exit {run.returncode}"
         print(f"dashboard_limit_starters: conveyor-term list-panes failed: {msg}", file=sys.stderr)
