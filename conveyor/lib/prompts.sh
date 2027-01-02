@@ -554,9 +554,10 @@ heldbrief() { # <issue json> <section> <approval count>
 # (rollouts()). Only a line of exactly that shape is one (ROLLOUT, after the prefix): any other line that starts so is a finding.
 ROLLOUT='[^|]*[^|[:space:]][^|]* \| [^|]*[^|[:space:]][^|]* \| [^|[:space:]]+:[0-9]+[[:space:]]*$'
 # A `DONE-WHEN: D<n> holds` line, allowing harmless Markdown wrapping (leading list bullet `- ` or `* `, balanced
-# backticks or `**`, and an optional trailing period) while rejecting prose, negations or mismatched markers.
-# Shared by NOTFINDING below and reviewholds() (lib/review.sh).
-DWHOLD='^[[:space:]]*([*-][[:space:]]+)?(\*\*`DONE-WHEN: D[1-9][0-9]* holds(\.`\*\*|`\*\*\.?)|\*\*DONE-WHEN: D[1-9][0-9]* holds(\.\*\*|\*\*\.?)|`DONE-WHEN: D[1-9][0-9]* holds(\.`|`\.?)|DONE-WHEN: D[1-9][0-9]* holds\.?)[[:space:]]*$'
+# backticks or `**`, and an optional trailing period) or a period/colon followed by whitespace and non-whitespace evidence
+# containing no `[P0]`-`[P3]` mark, while rejecting prose without punctuation, negations, double punctuation or mismatched markers.
+# Shared by NOTFINDING below and reviewholds() (lib/review.sh). Kept as one self-contained assignment for callers that eval it.
+DWHOLD='^[[:space:]]*([*-][[:space:]]+)?((\*\*`DONE-WHEN: D[1-9][0-9]* holds(\.`\*\*|`\*\*\.?)|\*\*DONE-WHEN: D[1-9][0-9]* holds(\.\*\*|\*\*\.?)|`DONE-WHEN: D[1-9][0-9]* holds(\.`|`\.?)|DONE-WHEN: D[1-9][0-9]* holds\.?)[[:space:]]*$|(\*\*`DONE-WHEN: D[1-9][0-9]* holds([.:]`\*\*|`\*\*[.:])|\*\*DONE-WHEN: D[1-9][0-9]* holds([.:]\*\*|\*\*[.:])|`DONE-WHEN: D[1-9][0-9]* holds([.:]`|`[.:])|DONE-WHEN: D[1-9][0-9]* holds[.:])[[:space:]]+(([^[:space:][]|\[+(P[0-3]?\[+)*([^P[]|P([^0-3[]|[0-3][^][])))([^[]|\[+(P[0-3]?\[+)*([^P[]|P([^0-3[]|[0-3][^][])))*(\[+(P[0-3]?\[+)*(P[0-3]?)?)?|\[+(P[0-3]?\[+)*(P[0-3]?)?)$)'
 NOTFINDING='^(NEW CARD|UNPROVEN|DECLINED|MINOR|OUTSIDE|SELFHEALS|COVERED-BY|NOTE|VERDICT|USER-VISIBLE|INHERITED):|^(Status|STATUS):[^[]*$|'"$DWHOLD"'|^EARLIER: E[0-9]+ holds[[:space:]]*$|^ROLLOUT: '"$ROLLOUT"'|^[[:space:]]*$'
 # The rollout actions a file names, as a JSON array of {action, fails, place} ([] when none): a review's ROLLOUT lines
 # (prefix ROLLOUT) or a card's `Rollout:` commit trailers (prefix Rollout, donewhen.sh trailerbrief()), each of the shape above.
