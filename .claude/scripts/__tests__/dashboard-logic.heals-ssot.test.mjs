@@ -15,6 +15,7 @@ win.DASH_APP.use = (name, shared) => parts[name](shared);
 vm.runInContext(load('heals-quotes.js'), cx);
 vm.runInContext(load('heals-coverage.js'), cx);
 vm.runInContext(load('heals-audit-tabs.js'), cx);
+vm.runInContext(load('heals-audit-batch.js'), cx);
 vm.runInContext(load('heals-codeaudit.js'), cx);
 vm.runInContext(load('heals-ssot.js'), cx);
 vm.runInContext(load('heals-fallbacks.js'), cx);
@@ -203,6 +204,36 @@ test('parseFileResult separates filed cards from error lines and detects queue w
   assert.equal(qWarn.filedSummary, 'Card 3, wave 1: https://github.com/example/sample/issues/92');
   assert.equal(qWarn.errorText, 'conveyor: #92 is filed, but could not be queued');
   assert.equal(qWarn.queueWarn, true);
+  assert.deepEqual(Array.from(qWarn.queueFailedRefs), ['#92']);
+  assert.deepEqual(Array.from(partial.queueFailedRefs), []);
+
+  const localQWarn = ssot.parseFileResult(
+    'Batch 1 (cards 1,2): c20270101T000001-sample-0\nBatch 2 (cards 3): c20270101T000002-sample-0\nconveyor: card c20270101T000002-sample-0 is filed, but could not be queued',
+    false, [1, 2, 3],
+  );
+  assert.equal(localQWarn.queueWarn, true);
+  assert.deepEqual(Array.from(localQWarn.queueFailedRefs), ['c20270101T000002-sample-0']);
+
+  // #4968 E2: queue failure and filing failure in one reply stay split into separate error texts.
+  const bothErr = ssot.parseFileResult(
+    'Batch 1 (cards 1): #501\nconveyor: #501 is filed, but could not be queued: release it\nconveyor: batch 2 failed: rate limit\nconveyor: it and the batches after it were not filed',
+    false, [1, 2],
+  );
+  assert.equal(bothErr.queueWarn, true);
+  assert.equal(bothErr.queueErrorText, 'conveyor: #501 is filed, but could not be queued: release it');
+  assert.equal(bothErr.fileErrorText, 'conveyor: batch 2 failed: rate limit; conveyor: it and the batches after it were not filed');
+  assert.doesNotMatch(bothErr.queueErrorText, /rate limit/);
+  assert.doesNotMatch(bothErr.fileErrorText, /could not be queued/);
+  assert.equal(bothErr.queueErrorByRef.get('#501'), 'conveyor: #501 is filed, but could not be queued: release it');
+
+  // #4968 E6: already-filed cards are tracked in beforeNs so the receipt never treats them as newly queued.
+  const prior = ssot.parseFileResult(
+    'Card 1: filed before as #501\nCard 2, wave 1: https://github.com/example/sample/issues/502',
+    true, [1, 2],
+  );
+  assert.deepEqual(plain(prior.filedNs), [1, 2]);
+  assert.deepEqual(plain(prior.beforeNs), [1]);
+  assert.deepEqual(plain(prior.remainingNs), []);
 });
 
 // Bug it catches (#3694): multi-select ssot-file args omitted --batch for 2+ cards or sent --batch for 1 card, or
@@ -434,4 +465,91 @@ test('filedCountsOf and filedSummary distinguish landed awaiting verification fr
   const applied = ssot.applyLocal(norm, local);
   assert.equal(rawCounts.Filed, 1);
   assert.equal(applied.filedCounts.Filed, 2);
+});
+
+// Bug it catches (#4968): split batch state regressed confirmed refs on stale reads or partial failure, emitted
+// duplicate card refs and "0 issues" for local cards, used speculative counts instead of active group + confirmed count,
+// or mixed queue failures into not-filed outcomes.
+test('auditBatch keeps confirmed refs monotonic, deduplicates cards, omits 0 issues for local cards, and separates queue failure', () => {
+  const ab = win.DASH_APP.auditBatch;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const ids = Array.from({ length: 8 }, (_, i) => `undisposed-listener:${String(i + 1).repeat(16)}`);
+  const entries = new Map(ids.map((id, i) => [id, { item: { pairId: id }, scanId: RUN, cardN: i + 1, mode: 'queue' }]));
+  const groups = [
+    { scanId: RUN, mode: 'queue', entries: [0, 1, 2].map((i) => entries.get(ids[i])) },
+    { scanId: RUN, mode: 'queue', entries: [3, 4, 5, 6, 7].map((i) => entries.get(ids[i])) },
+  ];
+  const b = ab.create({ repo: 'sample', groups, allIds: ids, entries });
+  assert.equal(ab.progressNote(b), 'group 1 of 2');
+  assert.equal(ab.headline(b, ab.summarize(b), plural), 'Filing group 1 of 2 · 0 of 8 saved');
+
+  // Groups of 1, 1, 2, 3, 1 across 5 distinct local cards.
+  const cardOf = ['c1', 'c2', 'c3', 'c3', 'c4', 'c4', 'c4', 'c5'];
+  for (let i = 0; i < 3; i += 1) ab.recordConfirmed(b, ids[i], cardOf[i], 'queued');
+  b.activeGroup = 1;
+  // Stale live read for first 3 cards must never downgrade 'queued' back to 'saved', and confirms 4 more.
+  ab.reconcileLive(b, (pid) => {
+    const idx = ids.indexOf(pid);
+    return idx >= 0 && idx < 7 ? { state: 'filed', ref: cardOf[idx] } : null;
+  });
+  assert.equal(b.confirmed.get(ids[0]).status, 'queued');
+  assert.equal(b.confirmed.get(ids[6]).status, 'saved');
+  assert.equal(ab.headline(b, ab.summarize(b), plural), 'Filing group 2 of 2 · 7 of 8 saved');
+  // Partial failure / unsent calls must ignore already confirmed IDs.
+  assert.equal(ab.recordFailed(b, ids[6], 'timeout'), false);
+  assert.equal(ab.recordUnsent(b, ids[0]), false);
+  assert.deepEqual(ab.outstandingIds(b), [ids[7]]);
+
+  ab.recordConfirmed(b, ids[3], 'c3', 'queued');
+  ab.recordConfirmed(b, ids[4], 'c4', 'queued');
+  ab.recordConfirmed(b, ids[5], 'c4', 'queued');
+  ab.recordConfirmed(b, ids[6], 'c4', 'queued');
+  ab.recordConfirmed(b, ids[7], 'c5', 'queued');
+  b.phase = 'ok';
+  b.activeGroup = -1;
+  const sum = ab.summarize(b);
+  assert.equal(sum.confirmed, 8);
+  assert.equal(sum.uniqueCards, 5);
+  assert.equal(sum.issueCount, 0);
+  assert.equal(ab.headline(b, sum, plural), '8 findings queued in 5 cards');
+  assert.equal(ab.totalsText(sum, plural), '8 findings filed in 5 cards');
+  assert.equal(ab.refsLine(sum, plural), 'c1 (1 finding), c2 (1 finding), c3 (2 findings), c4 (3 findings), c5 (1 finding)');
+  assert.doesNotMatch(ab.refsLine(sum, plural), /Batch|undisposed-listener|0 issues/);
+
+  // Queue failure stays distinct from filing failure and never regresses to saved or queued.
+  const b2 = ab.create({ repo: 'sample', groups: [groups[0]], allIds: ids.slice(0, 3), entries });
+  ab.recordConfirmed(b2, ids[0], '#501', 'queued');
+  ab.recordConfirmed(b2, ids[1], '#502', 'queue-failed', { reason: 'release #502' });
+  ab.recordConfirmed(b2, ids[1], '#502', 'saved');
+  ab.recordFailed(b2, ids[2], 'network error');
+  b2.phase = 'partial';
+  const sum2 = ab.summarize(b2);
+  assert.equal(sum2.queued, 1);
+  assert.equal(sum2.queueFailed, 1);
+  assert.equal(sum2.failed, 1);
+  assert.equal(sum2.issueCount, 2);
+  assert.equal(ab.headline(b2, sum2, plural), '1 queued, 1 not queued, 1 not filed');
+  assert.equal(ab.totalsText(sum2, plural), '2 findings filed in 2 cards · 2 issues');
+  const om = ab.outcomesMap(b2);
+  assert.equal(om.get(ids[1]).doneChip, 'Not queued');
+  assert.equal(om.get(ids[1]).tone, 'warn');
+  assert.equal(om.get(ids[1]).reason, 'release #502');
+  assert.equal(om.get(ids[2]).state, 'not-filed');
+  assert.deepEqual(ab.outstandingIds(b2), [ids[2]]);
+  // #4968 E9: failReason omits the receipt's card list.
+  const reason2 = ab.failReason(b2, sum2, plural);
+  assert.match(reason2, /2 findings filed in 2 cards · 2 issues/);
+  assert.match(reason2, /release #502/);
+  assert.match(reason2, /network error/);
+  assert.doesNotMatch(reason2, /#501|1 finding/);
+  // #4968 E7 & E8: retry preserves earlier queue failure alongside a second one, and clears filing failure once confirmed.
+  const b2Retry = ab.create({ repo: 'sample', groups: [groups[0]], allIds: [ids[2]], entries, prev: b2 });
+  assert.deepEqual(plain(ab.queueErrors(b2Retry)), ['release #502']);
+  assert.equal(b2Retry.confirmed.get(ids[0]).status, 'queued');
+  assert.equal(b2Retry.confirmed.get(ids[1]).status, 'queue-failed');
+  ab.recordFailed(b2Retry, ids[2], 'HTTP 504');
+  assert.deepEqual(plain(ab.filingErrors(b2Retry)), ['HTTP 504']);
+  ab.recordConfirmed(b2Retry, ids[2], '#503', 'queue-failed', { reason: 'release #503' });
+  assert.deepEqual(plain(ab.queueErrors(b2Retry)), ['release #502', 'release #503']);
+  assert.deepEqual(plain(ab.filingErrors(b2Retry)), []);
 });

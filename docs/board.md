@@ -7051,11 +7051,15 @@ the error reason. Conveyor
 saves findings, draft cards and skips after each wave.
 Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
 with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a
-toast shows the result and any message from the build machine. When a single request files multiple findings, the
-button shows an unnumbered ring until snapshot marks confirm items, then counts the confirmed items. When filing
-sends multiple requests in sequence, the count advances as each reply arrives. Each row in a batch shows its state
-(**Waiting**, **Filing**, **Filed**, **Not filed** with its reason, or **Not sent**). After a partial failure,
-**Try the N again** sends only the findings that failed or were not sent.
+toast shows the result and any message from the build machine. While a batch runs, the Board reads live status and updates confirmed progress before each request ends. A single
+request shows an unnumbered ring until live status confirms items, then counts confirmed items. A split batch shows
+the active group and the last confirmed count (for example, `Filing · group 1 of 2`, then `Filing 7 of 8 · group 2 of 2`).
+A compact receipt above the list shows each unique card reference once with its finding count, a link when supported,
+and its status (**Saved**, **Queued**, **Held**, or **Not queued**). Each row in a batch shows its state
+(**Waiting**, **Filing**, **Saved**, **Queued**, **Held**, **Not queued**, **Not filed** with its reason, or
+**Not sent**). A batch of local cards omits `0 issues` from its summary. A partial failure or late reply never rolls
+back confirmed work. Queue failures appear apart from filing failures. Before **Try the N again** sends a retry, the
+Board reconciles live status and sends only outstanding findings.
 The result summary starts with a short outcome heading, one line for what the run reviewed, and compact metadata
 for files scanned and run time (commits scanned and revision for **Commit Patterns**). In **Commit Patterns**, the
 outcome heading counts the patterns the scan found, before closed or landed entries are filtered out. A continued

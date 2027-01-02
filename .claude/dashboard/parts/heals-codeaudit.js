@@ -201,29 +201,44 @@
   }
 
   function parseFileResult(text, ok, cardNs) {
-    const raw = str(text), filedSet = new Set(), refs = new Map();
+    const raw = str(text), filedSet = new Set(), beforeSet = new Set(), refs = new Map();
     const lines = raw.split('\n').map((s) => s.trim()).filter(Boolean);
-    const filedLines = [], errLines = [];
+    const filedLines = [], errLines = [], queueErrLines = [], fileErrLines = [];
+    const queueFailedRefs = new Set(), queueErrorByRef = new Map();
     for (const ln of lines) {
       const bm = /^Batch [1-9][0-9]* \(cards ([1-9][0-9]*(?:,[1-9][0-9]*)*)\):\s*(.+)$/.exec(ln);
       if (bm) {
         const ref = bm[2].trim();
         bm[1].split(',').forEach((s) => { const n = Number(s); filedSet.add(n); refs.set(n, ref); });
         filedLines.push(ln);
-        continue;
+      } else if (/^Card ([1-9][0-9]*), wave [0-9]+:\s*(.+)$/.test(ln)) {
+        const m = /^Card ([1-9][0-9]*), wave [0-9]+:\s*(.+)$/.exec(ln);
+        const n = Number(m[1]); filedSet.add(n); refs.set(n, m[2].trim()); filedLines.push(ln);
+      } else if (/^Card ([1-9][0-9]*): filed before as (.+)$/.test(ln)) {
+        const m = /^Card ([1-9][0-9]*): filed before as (.+)$/.exec(ln);
+        const n = Number(m[1]); filedSet.add(n); beforeSet.add(n); refs.set(n, m[2].trim()); filedLines.push(ln);
+      } else {
+        errLines.push(ln);
+        if (/is filed, but could not be queued/i.test(ln)) {
+          queueErrLines.push(ln);
+          for (const qm of ln.matchAll(/(?:#([1-9][0-9]*)|card\s+([A-Za-z0-9._-]+))\s+is filed, but could not be queued/gi)) {
+            const qRef = qm[1] ? `#${qm[1]}` : qm[2];
+            queueFailedRefs.add(qRef);
+            queueErrorByRef.set(qRef, ln);
+          }
+        } else fileErrLines.push(ln);
       }
-      const m = /^Card ([1-9][0-9]*), wave [0-9]+:\s*(.+)$/.exec(ln)
-        || /^Card ([1-9][0-9]*): filed before as (.+)$/.exec(ln);
-      if (m) { const n = Number(m[1]); filedSet.add(n); refs.set(n, m[2].trim()); filedLines.push(ln); }
-      else errLines.push(ln);
     }
-    const queueWarn = /is filed, but could not be queued/.test(raw);
+    const queueWarn = Boolean(queueFailedRefs.size || queueErrLines.length);
     const want = arr(cardNs);
     const filedNs = want.filter((n) => filedSet.has(n));
+    const beforeNs = want.filter((n) => beforeSet.has(n));
     const remainingNs = want.filter((n) => !filedSet.has(n));
     return {
-      filedNs, remainingNs, refs, queueWarn,
+      filedNs, beforeNs, remainingNs, refs, queueWarn, queueFailedRefs, queueErrorByRef,
       filedSummary: filedLines.join('; '),
+      queueErrorText: queueErrLines.join('; '),
+      fileErrorText: fileErrLines.join('; '),
       errorText: errLines.join('; ') || raw,
       summary: lines.join('; '),
     };
@@ -584,73 +599,14 @@
     return `${loc.path}${span}`;
   }
 
-  function editorEl(inst, x, f, run) {
-    const { h } = inst.deps;
-    const info = cardFileInfo(f, run), d = draftOf(inst, x.repo, f, info), sec = h('div', 'sh-ssot-editor');
-    sec.append(h('h5', 'sh-label', 'Review & edit card'));
-    const lt = h('label', 'sh-sheet-field', 'Title'), ti = h('input', 'sh-search sh-ssot-title-in');
-    ti.type = 'text'; ti.maxLength = titleMax(); ti.value = d.title; ti.dataset.act = `${inst.cfg.prefix}-edit-title`; ti.dataset.focus = `${inst.cfg.prefix}-title:${f.pairId}`;
-    ti.addEventListener('input', () => { d.title = ti.value; });
-    lt.append(ti);
-    const lp = h('label', 'sh-sheet-field', 'Priority'), ps = h('select', 'sh-sort sh-ssot-prio');
-    ps.dataset.act = `${inst.cfg.prefix}-edit-prio`; ps.dataset.focus = `${inst.cfg.prefix}-prio:${f.pairId}`;
-    const { prio, auto } = filePrio(inst, f, d);
-    const option = (value, label, on) => { const o = h('option', null, label); o.value = value; o.selected = on; ps.append(o); };
-    if (inst.cfg.expires?.(f)) option('', `Automatic (${defaultPrio(inst, rankOf(inst, f))})`, auto);
-    PRIOS.forEach((p) => option(p, p, !auto && prio === p));
-    ps.addEventListener('change', () => { d.prio = ps.value; d.picked = ps.value !== ''; });
-    lp.append(ps);
-    const lb = h('label', 'sh-sheet-field', 'Body'), ta = h('textarea', 'sh-search sh-ssot-body-in');
-    ta.rows = 6; ta.maxLength = bodyMax(); ta.value = d.body; ta.dataset.act = `${inst.cfg.prefix}-edit-body`; ta.dataset.focus = `${inst.cfg.prefix}-body:${f.pairId}`;
-    ta.addEventListener('input', () => { d.body = ta.value; });
-    lb.append(ta);
-    if (info.bodyCut) {
-      ti.readOnly = ta.readOnly = true;
-      sec.append(h('p', 'sh-hint', 'The Board shows only part of the body. Filing uses the full original title and body.'));
+  function editorOf(inst) {
+    if (!inst.editor) {
+      inst.editor = window.DASH_APP.use('heals-audit-editor', {
+        inst, cardFileInfo, draftOf, titleMax, bodyMax, whyMax, filePrio,
+        defaultPrio, rankOf, PRIOS, draftKey, actionsOf,
+      });
     }
-    sec.append(lt, lp, lb);
-    if (!inst.cfg.cardActions) sec.append(fileActsEl(inst, x, f, info));
-    if (f.forceHeld) sec.append(h('p', 'sh-hint', 'This change relaxes a guard. File it held for owner approval.'));
-    if (!info.canFile) sec.append(h('p', 'sh-hint', noCardHint(inst)));
-    return sec;
-  }
-
-  const noCardHint = (inst) => `Run a new ${inst.cfg.name} audit to attach a card number before filing.`;
-
-  // In the card's editor, or in the card's own row of buttons (cfg.cardActions).
-  function fileActsEl(inst, x, f, info) {
-    const { S, h } = inst.deps;
-    const acts = h('div', 'sh-acts'), held = h('button', 'btn', 'File held'), queue = h('button', 'btn btn-primary', 'File & queue');
-    [['held', held, 'Click again to file held'], ['queue', queue, 'Click again to file and queue']].forEach(([mode, b, ask]) => {
-      if (mode === 'queue' && inst.cfg.forceHeld) return;
-      acts.append(b);
-      b.type = 'button'; b.dataset.act = `${inst.cfg.prefix}-file-${mode}`; b.dataset.key = `file:${mode}:${f.pairId}`;
-      b.dataset.focus = actionsOf(inst).fileFocus(x.repo, f.pairId, mode); b.disabled = inst.ui.busy || !info.canFile;
-      if (!info.canFile) b.title = noCardHint(inst);
-      S.ctx.twice(b, 'spend', ask, () => actionsOf(inst).fileOne(x.repo, f.pairId, mode, b));
-    });
-    if (f.forceHeld) queue.disabled = true;
-    return acts;
-  }
-
-  function dismissEl(inst, x, f) {
-    const { h } = inst.deps;
-    const box = h('details', 'vfy-drawer'), bar = h('div', 'vfy-dismiss-bar'), k = draftKey(x.repo, f.pairId);
-    const inp = h('input', 'sh-search sh-ssot-why-in');
-    inp.type = 'text'; inp.maxLength = whyMax(); inp.value = inst.ui.reasons.get(k) || '';
-    inp.placeholder = `Why this ${inst.cfg.finding} is intentional (one line)`;
-    inp.dataset.act = `${inst.cfg.prefix}-dismiss-why`; inp.dataset.focus = `${inst.cfg.prefix}-why:${f.pairId}`;
-    inp.setAttribute('aria-label', `Reason this ${inst.cfg.finding} is intentional`);
-    inp.addEventListener('input', () => { inst.ui.reasons.set(k, inp.value); });
-    const btn = h('button', 'btn btn-quiet', 'Dismiss as intentional');
-    btn.type = 'button'; btn.dataset.act = `${inst.cfg.prefix}-dismiss`; btn.dataset.focus = actionsOf(inst).dismissFocus(x.repo, f.pairId); btn.disabled = inst.ui.busy;
-    btn.addEventListener('click', (ev) => { if (btn.disabled || ev.currentTarget?.dataset?.afRetry) return; actionsOf(inst).dismissFinding(x.repo, f.pairId, btn); });
-    const cancel = h('button', 'btn btn-quiet', 'Cancel');
-    cancel.type = 'button';
-    cancel.addEventListener('click', () => { box.open = false; });
-    bar.append(inp, btn, cancel);
-    box.append(h('summary', null, 'Dismiss'), bar);
-    return box;
+    return inst.editor;
   }
 
   function cardEl(inst, x, f, run) {
@@ -719,13 +675,14 @@
       if (!inst.ui.expanded.delete(id)) inst.ui.expanded.add(id);
       redrawNow(inst);
     });
-    const editor = inst.ui.expanded.has(id) ? [editorEl(inst, x, f, run)] : [];
+    const ed = editorOf(inst);
+    const editor = inst.ui.expanded.has(id) ? [ed.editorEl(x, f, run)] : [];
     if (inst.cfg.cardActions) {
       const row = h('div', 'sh-card-acts');
       row.dataset.key = 'acts';
-      row.append(toggle, dismissEl(inst, x, f), fileActsEl(inst, x, f, cardFileInfo(f, run)));
+      row.append(toggle, ed.dismissEl(x, f), ed.fileActsEl(x, f, cardFileInfo(f, run)));
       det.append(...editor, row);
-    } else det.append(toggle, ...editor, dismissEl(inst, x, f));
+    } else det.append(toggle, ...editor, ed.dismissEl(x, f));
     return det;
   }
 
@@ -866,6 +823,7 @@
     const candidates = inst.ui.across && inst.ui.checked.size && inst.ui.tab === 'open' ? view.matches : open;
     const identities = view.pending ? previous : new Map(candidates.map(f => [f.pairId, f]));
     inst.ui.cur = { repo: x.repo, data: { ...data, open }, identities, pending: view.pending };
+    acts.reconcileBatch?.(x.repo, false, { deferCtrl: true });
     if (!view.pending) {
       let skipped = 0;
       for (const id of inst.ui.checked) {
@@ -914,6 +872,8 @@
       out.push(tabs);
     }
     const key = inst.ui.tab;
+    const receipt = acts.batchReceiptEl?.(x);
+    if (receipt) out.push(receipt);
     if (inst.ui.selectionNote) out.push(inst.deps.said(h('p', 'sh-hint'), inst.ui.selectionNote, x));
     const { shown, more } = view;
     if (view.pending && key !== 'open') {
@@ -969,7 +929,7 @@
   window.DASH_APP.part('heals-codeaudit', ({ cfg, deps }) => {
     const { diffQuotes, quotesEl, corroborationOf, isDisputed, corroborationBadgeEl, corroborationStripEl } = window.DASH_APP.use('heals-quotes');
     const ui = {
-      repo: null, cond: 'all', query: '', showDisputed: false, signals: new Set(), tab: 'open', checked: new Set(), busy: false, started: new Map(), batchTarget: null,
+      repo: null, cond: 'all', query: '', showDisputed: false, signals: new Set(), tab: 'open', checked: new Set(), busy: false, started: new Map(), batchTarget: null, batches: new Map(),
       areas: new Map(), drafts: new Map(), reasons: new Map(), expanded: new Set(), local: new Map(), cur: null,
       modelsOpen: new Set(), modelDrafts: new Map(), skepticDrafts: new Map(), modelNotes: new Map(), savedOverrides: new Map(), retry: null,
     };
@@ -989,6 +949,7 @@
       suspend: () => {
         inst.progress?.suspend();
         inst.nav?.suspend();
+        inst.actions?.suspendBatch?.();
       },
       START_NOTE: inst.START_NOTE, STOP_NOTE: inst.STOP_NOTE,
       normalizeSsot, isRunning, defaultPrio: defaultPrio.bind(null, inst), condTone: condTone.bind(null, inst), filedTone, filedStates: FILED_STATES,

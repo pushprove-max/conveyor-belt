@@ -1777,8 +1777,12 @@ Uncheck exceptions on any page. New arrivals stay unchecked. Changing filters cl
 Check the counts and confirm **File and queue**. This approves the batch for the normal queue. You do not
 need to start each card in **Needs You**. Conveyor groups findings by scan, priority and area. Several
 findings can share one card. The Board shows how many findings must stay held for review and files them
-separately. If a request fails, retry only the findings still selected. If a card was filed but could not
-be queued, use the release instruction beside its reference.
+separately. While a split batch runs, the Board reconciles confirmed saves from live status and shows the active
+group and last confirmed count. A compact receipt lists each unique card once with its finding count and status
+(**Saved**, **Queued**, **Held**, or **Not queued**), without repeating batch numbers or showing `0 issues` for local
+cards. On a partial failure or late reply, confirmed work stays saved and retries reconcile live status before sending
+only outstanding findings. If a card was filed but could not be queued, the queue failure appears apart from filing
+failures; use the release instruction beside its reference.
 
 **Short preview** marks a cut quote or card body. Choose
 **Full evidence and card** to read the stored text, including the skeptic's quote. If the preview cuts the

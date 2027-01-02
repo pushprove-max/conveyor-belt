@@ -46,7 +46,7 @@ def progress(state, acts, query):
                 "reviewed", "remaining", "total", "activeWindow", "continueId")
         return {"run": {**{k: run[k] for k in keys if k in run}, "hasText": testmap.hastext(acts, ident)}}
     folder = os.path.join(acts, heals.AUDITS[action])
-    return {"run": heals._audit_run(run, folder, time.time())}
+    return {"run": heals._audit_run(run, folder, time.time(), filed_cap=None)}
 
 
 def read(main, query):

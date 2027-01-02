@@ -56,6 +56,21 @@ class Findings(unittest.TestCase):
                 run = result.json()['run']
                 self.assertEqual(run['batch' if audit == 'ssot' else 'activeWindow'], 2 if audit == 'ssot' else 3)
                 self.assertEqual(get(status='progress', audit='deadcode', id=ident).status, 409)
+            # #4968 E4: status=progress returns all filed marks beyond the 200-entry snapshot cap.
+            many_id = 'fedcba654321'
+            many_filed = {str(i): f'c{i}' for i in range(1, 206)}
+            many_rec = {'id': many_id, 'action': 'ssot-audit', 'state': 'done', 'filed': many_filed}
+            dh.write(os.path.join(acts, many_id + '.json'), json.dumps(many_rec))
+            capped = auditpart(acts, [many_rec], 'ssot')['run']
+            self.assertEqual(len(capped['filed']), 200)
+            self.assertEqual(capped['filedTotal'], 205)
+            live_prog = get(status='progress', audit='ssot', id=many_id)
+            self.assertEqual(live_prog.status, 200, live_prog.body[:300])
+            live_run = live_prog.json()['run']
+            self.assertEqual(len(live_run['filed']), 205)
+            self.assertEqual(live_run['filed']['201'], 'c201')
+            self.assertEqual(live_run['filed']['205'], 'c205')
+            self.assertNotIn('filedTotal', live_run)
             for status, count in counts.items():
                 seen = []
                 for n in range(1, (count + 49) // 50 + 1):

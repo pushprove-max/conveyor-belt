@@ -726,7 +726,7 @@ def _audit_recent(item):
     return max((v for k, v in item.items() if k.endswith("At") and isinstance(v, str)), default="")
 
 
-def _audit_run(r, folder, now):
+def _audit_run(r, folder, now, filed_cap=AUDIT_OPEN_CAP):
     """Use the run's own coverage or its pre-scanner facts while it runs. Only a run with a profile needs now."""
     out = {k: r.get(k) for k in AUDIT_RUN_KEYS}
     # The live judge can differ from the original chain shown for Continue.
@@ -759,9 +759,12 @@ def _audit_run(r, folder, now):
             out[key + "Total"] = len(items)
     filed = r.get("filed")
     pairs = [(k, v) for k, v in filed.items() if isinstance(v, str)] if isinstance(filed, dict) else []
-    out["filed"] = dict(pairs[:AUDIT_OPEN_CAP])
-    if len(pairs) > AUDIT_OPEN_CAP:
-        out["filedTotal"] = len(pairs)
+    if filed_cap is None:
+        out["filed"] = dict(pairs)
+    else:
+        out["filed"] = dict(pairs[:filed_cap])
+        if len(pairs) > filed_cap:
+            out["filedTotal"] = len(pairs)
     return out
 
 

@@ -138,6 +138,9 @@ test('realCountOnly shows unnumbered verb until confirmed items arrive, then cou
   const two = R.countsOf(['a', 'b', 'c'], new Map([['a', { state: 'filed' }], ['b', { state: 'filed' }]]), 0);
   assert.equal(R.runningLabel({ running: 'Filing', realCountOnly: true }, two), 'Filing 2 of 3');
   assert.equal(R.toastTitle({ phase: 'run', running: 'Filing', realCountOnly: true, itemNoun: ['entry', 'entries'] }, two), 'Filing entries: 2 of 3');
+  assert.equal(R.runningLabel({ running: 'Filing', realCountOnly: true, progressNote: 'group 1 of 2' }, zero), 'Filing · group 1 of 2');
+  assert.equal(R.runningLabel({ running: 'Filing', realCountOnly: true, progressNote: 'group 2 of 2' }, two), 'Filing 2 of 3 · group 2 of 2');
+  assert.equal(R.toastTitle({ phase: 'run', running: 'Filing', realCountOnly: true, progressNote: 'group 2 of 2', itemNoun: ['finding', 'findings'] }, two), 'Filing findings: 2 of 3 · group 2 of 2');
 });
 
 // Bug it catches: a failed wave marked only its first item as failed and mislabelled non-filing actions as "filed".

@@ -110,7 +110,10 @@
   function runningLabel(st, c) {
     const verb = st.running || 'Working';
     if (c.total <= 0) return verb;
-    if (st.realCountOnly) return c.done > 0 ? `${verb} ${c.done} of ${c.total}` : verb;
+    if (st.realCountOnly) {
+      const base = c.done > 0 ? `${verb} ${c.done} of ${c.total}` : verb;
+      return st.progressNote ? `${base} · ${st.progressNote}` : base;
+    }
     return `${verb} ${c.showNum} of ${c.total}`;
   }
 
@@ -119,7 +122,10 @@
       const verb = st.running || 'Working';
       const noun = st.itemNoun ? st.itemNoun[1] : 'items';
       if (c.total <= 0) return verb;
-      if (st.realCountOnly) return c.done > 0 ? `${verb} ${noun}: ${c.done} of ${c.total}` : `${verb} ${noun}`;
+      if (st.realCountOnly) {
+        const base = c.done > 0 ? `${verb} ${noun}: ${c.done} of ${c.total}` : `${verb} ${noun}`;
+        return st.progressNote ? `${base} · ${st.progressNote}` : base;
+      }
       return `${verb} ${noun}: ${c.showNum} of ${c.total}`;
     }
     if (st.phase === 'ok') return st.doneText || doneLabel(st, c.total);
