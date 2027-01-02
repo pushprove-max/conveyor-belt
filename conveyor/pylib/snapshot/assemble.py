@@ -812,7 +812,7 @@ def inputs(f, err, *, live=False):
             "rb": release.relbodies(f, c),
             "mt": parts.maintest(f, iss),
             "ft": parts.fulltest(f, iss, read_at=issues_read_at, card_lines=ended + healthrun.recs(f, k)[0], cards=ft_cards),
-            "su": alt(release.suites(f), []), "rl": release.releasemain(f),
+            "su": alt(release.suites(f, f.clock()), []), "rl": release.releasemain(f),
             "dr": release.driftof(f, *(k.drift or (k.cards, k.retried))),
             "fl": parts.flaky(f, ht, iss, defs, refs, c, rem), "eng": parts.engrefused(f), "wh": parts.wholefailed(f), "hd": parts.dropped(f),
             "tr": parts.testrulesburst(f), "np": np_, "smp": k.samples, "pu": k.pushes + apushes, "every": every,

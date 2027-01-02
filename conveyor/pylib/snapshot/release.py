@@ -17,6 +17,7 @@ import time
 from ..views import enc
 from . import procs
 from .facts import PackError, readjson, readtext, writeatomic
+from .githubjobs import RECENT_WINDOW_SEC
 from .jqv import fromdate_or, isnum, jmin, jround, loads, sort_by, todate
 from .linesum import sha
 from .livefiles import redtitle
@@ -231,21 +232,29 @@ def _release(f, rec_name="run.json", lock_name="lock", create_lock=True):
     return _with_areas(f, r)
 
 
-def _read_active_prep(f, r):
+def _read_active_prep(f, r, now=None):
     if not os.path.isfile(os.path.join(f.cards, "release", "prep.json")):
         return None
     prep = _release(f, "prep.json", "prep.lock", create_lock=False)
-    return prep if _prep_active_beside(r, prep) else None
+    if not isinstance(prep, dict):
+        return None
+    if _prep_active_beside(r, prep):
+        return prep
+    if _fresh_actions_prep_pass(prep, time.time() if now is None else now):
+        # Retained only to keep the recent Actions pass visible; its old scan belongs to no active run and
+        # release-scan (commands/release-scan.sh) reads only run.json.
+        return {k: v for k, v in prep.items() if k != "patternWarnings"}
+    return None
 
 
-def release(f):
+def release(f, now=None):
     """The release's run (CARDS/release/run.json) as the panel shows it; None with none.
     Attaches concurrent release-prep (CARDS/release/prep.json, relbesiderec() in lib/reldeploy.sh) under prep
     when active beside it."""
     r = _release(f)
     if r is None:
         return None
-    prep = _read_active_prep(f, r)
+    prep = _read_active_prep(f, r, now=now)
     if prep is not None:
         r = {**r, "prep": {k: v for k, v in prep.items() if k != "main"}}
     return r
@@ -387,6 +396,28 @@ def running(f, r, rd, rec_name="run.json"):
     return r
 
 
+def _fresh_actions_prep_pass(prep, now):
+    """Whether a completed concurrent Actions prep passed within RECENT_WINDOW_SEC of now."""
+    machine = prep.get("machine")
+    if not isinstance(machine, dict) or machine.get("kind") != "actions":
+        return False
+    passed = prep.get("suiteResult") == "passed" or (
+        prep.get("suiteResult") is None and prep.get("state") == "passed"
+    )
+    if not passed:
+        return False
+    suite_ended = prep.get("suiteEnded")
+    if isinstance(suite_ended, str) and suite_ended:
+        end_s = suite_ended
+    elif not isinstance(prep.get("deploy"), dict) and prep.get("step") in (None, "release-prep"):
+        ended = prep.get("ended")
+        end_s = ended if isinstance(ended, str) and ended else None
+    else:
+        return False
+    end_ts = fromdate_or(end_s) if end_s else None
+    return end_ts is not None and now - end_ts < RECENT_WINDOW_SEC
+
+
 def _prep_active_beside(r, prep):
     """Keep a concurrent prep entry while it runs, or while it ran beside the current release's deployment test."""
     if not isinstance(prep, dict):
@@ -406,10 +437,10 @@ def _prep_active_beside(r, prep):
     return True
 
 
-def suites(f):
+def suites(f, now=None):
     """suites(): the release's run, any concurrent release-prep run beside it, and the full test's, each in the panel's shape."""
-    r = release(f)
-    prep = r.get("prep") if isinstance(r, dict) else _read_active_prep(f, None)
+    r = release(f, now=now)
+    prep = r.get("prep") if isinstance(r, dict) else _read_active_prep(f, None, now=now)
     p = f.path("FULLTEST")
     m = readtext(p + ".running")
     free = freelock(p + ".lock", shared=True)

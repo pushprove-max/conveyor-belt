@@ -288,6 +288,120 @@ class CardChecksSnapshotTest(unittest.TestCase):
         # Bug caught (E1): records.sh cuts reason at 1500 chars, dropping the closing "]" of a long block note.
         self.assertEqual(got["c-tmo-cut-note"]["result"], "timed out")
 
+    def test_fresh_concurrent_actions_prep_pass_survives_next_prep_start(self):
+        # Bug caught: starting a new release-prep replaces run.json without a deploy dict and with a newer since,
+        # which dropped a fresh concurrent Actions prep pass from release() and suites() before 600s elapsed.
+        import fcntl
+
+        from pylib.tests import asmfix
+        passed_at = 1798891140  # 2027-01-02T11:59:00Z
+        asmfix.putback(self)
+        with tempfile.TemporaryDirectory() as d:
+            st, base_args = asmfix.fixture(d)
+            rel = os.path.join(d, "cards", "release")
+            os.makedirs(rel)
+            new_prep = {
+                "kind": "release", "step": "release-prep", "version": "2.3.0", "state": "running",
+                "since": "2027-01-02T12:01:00Z", "sha": "c" * 40, "ended": None,
+            }
+            old_scan = {
+                "sha": "b" * 40, "baseTag": "v2.1.0", "count": 1, "rev": 1, "error": None,
+                "items": [{"id": "old-warn", "file": "a.py", "line": 3, "kind": "trap", "side": "add", "summary": "old"}],
+            }
+            new_scan = {
+                "sha": "c" * 40, "baseTag": "v2.2.0", "count": 1, "rev": 2, "error": None,
+                "items": [{"id": "new-warn", "file": "b.py", "line": 7, "kind": "trap", "side": "add", "summary": "new"}],
+            }
+            fresh_pass = {
+                "kind": "release", "step": "release-prep", "version": "2.2.0", "state": "passed",
+                "suiteResult": "passed", "since": "2027-01-02T11:52:00Z",
+                "suiteEnded": "2027-01-02T11:59:00Z", "ended": "2027-01-02T11:59:00Z",
+                "machine": {"kind": "actions", "run": 43},
+                "patternWarnings": old_scan,
+            }
+            asmfix.write(os.path.join(rel, "run.json"), json.dumps(new_prep))
+
+            def snap_at(prep_rec, now_ts):
+                asmfix.write(os.path.join(rel, "prep.json"), json.dumps(prep_rec))
+                args = [f"now={now_ts}" if a == f"now={asmfix.NOW}" else a for a in base_args]
+                with open(os.path.join(rel, "lock"), "a", encoding="utf-8") as lk:
+                    fcntl.flock(lk, fcntl.LOCK_EX)
+                    rc, out, err = asmfix.run_in(st, args)
+                self.assertEqual(rc, 0, err)
+                return json.loads(out)
+
+            # Kept at 599s after suiteEnded, dropped at 600s.
+            kept = snap_at(fresh_pass, passed_at + 599)
+            self.assertEqual([s["version"] for s in kept["suites"]], ["2.3.0", "2.2.0"])
+            self.assertEqual(kept["suites"][0]["prep"]["version"], "2.2.0")
+            # Bug caught (E1): retained prep.json's patternWarnings leaked into release.patternWarnings while run.json had none.
+            self.assertIsNone(kept["release"]["patternWarnings"])
+            self.assertNotIn("patternWarnings", kept["suites"][1])
+            self.assertNotIn("patternWarnings", kept["suites"][0]["prep"])
+            expired = snap_at(fresh_pass, passed_at + 600)
+            self.assertEqual([s["version"] for s in expired["suites"]], ["2.3.0"])
+            self.assertNotIn("prep", expired["suites"][0])
+
+            # run.json's own scan still surfaces even while the retained prep pass is present.
+            asmfix.write(os.path.join(rel, "run.json"), json.dumps({**new_prep, "patternWarnings": new_scan}))
+            with_scan = snap_at(fresh_pass, passed_at + 599)
+            self.assertEqual(with_scan["release"]["patternWarnings"], new_scan)
+            self.assertNotIn("patternWarnings", with_scan["suites"][1])
+
+            # Without run.json, retained prep.json still must not publish patternWarnings.
+            os.remove(os.path.join(rel, "run.json"))
+            alone = snap_at(fresh_pass, passed_at + 599)
+            self.assertEqual([s["version"] for s in alone["suites"]], ["2.2.0"])
+            self.assertIsNone(alone["release"]["patternWarnings"])
+            self.assertNotIn("patternWarnings", alone["suites"][0])
+
+            # Bug caught (E2): an active concurrent release-prep running beside a deployment test keeps its scan.
+            active_rel = {
+                "kind": "release", "step": "release", "version": "2.1.0", "state": "running",
+                "since": "2027-01-02T11:50:00Z", "sha": "a" * 40, "ended": None,
+                "deploy": {"status": "running"},
+            }
+            running_prep = {
+                **fresh_pass, "state": "running", "ended": None, "suiteResult": None, "suiteEnded": None,
+            }
+            asmfix.write(os.path.join(rel, "run.json"), json.dumps(active_rel))
+            with open(os.path.join(rel, "prep.lock"), "a", encoding="utf-8") as plk:
+                fcntl.flock(plk, fcntl.LOCK_EX)
+                live_prep = snap_at(running_prep, passed_at + 120)
+            self.assertEqual(live_prep["release"]["patternWarnings"], old_scan)
+            self.assertEqual(live_prep["suites"][1]["patternWarnings"], old_scan)
+
+            # A retained Actions pass predating a newer release with deploy still omits its old scan.
+            newer_rel = {
+                "kind": "release", "step": "release", "version": "2.3.0", "state": "running",
+                "since": "2027-01-02T12:01:00Z", "sha": "c" * 40, "ended": None,
+                "deploy": {"status": "running"},
+            }
+            asmfix.write(os.path.join(rel, "run.json"), json.dumps(newer_rel))
+            beside_newer = snap_at(fresh_pass, passed_at + 599)
+            self.assertEqual([s["version"] for s in beside_newer["suites"]], ["2.3.0", "2.2.0"])
+            self.assertIsNone(beside_newer["release"]["patternWarnings"])
+            self.assertNotIn("patternWarnings", beside_newer["suites"][1])
+
+            asmfix.write(os.path.join(rel, "run.json"), json.dumps(new_prep))
+
+            # Failed Actions prep and non-Actions passed prep are dropped under the new release-prep.
+            failed_prep = {**fresh_pass, "state": "failed", "suiteResult": "failed"}
+            local_prep = {**fresh_pass, "machine": {"kind": "local"}}
+            for rec in (failed_prep, local_prep):
+                dropped = snap_at(rec, passed_at + 120)
+                self.assertEqual([s["version"] for s in dropped["suites"]], ["2.3.0"])
+                self.assertNotIn("prep", dropped["suites"][0])
+
+            # Missing suiteEnded falls back to ended; stale suiteEnded wins over a fresh ended.
+            no_suite_end = {k: v for k, v in fresh_pass.items() if k != "suiteEnded"}
+            fallback_kept = snap_at(no_suite_end, passed_at + 599)
+            self.assertEqual([s["version"] for s in fallback_kept["suites"]], ["2.3.0", "2.2.0"])
+            stale_suite_end = {**fresh_pass, "suiteEnded": "2027-01-02T11:49:00Z", "ended": "2027-01-02T11:59:00Z"}
+            stale_dropped = snap_at(stale_suite_end, passed_at + 120)
+            self.assertEqual([s["version"] for s in stale_dropped["suites"]], ["2.3.0"])
+            self.assertNotIn("prep", stale_dropped["suites"][0])
+
 
 if __name__ == "__main__":
     unittest.main()
