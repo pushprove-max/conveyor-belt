@@ -451,30 +451,19 @@ def make_remote_bg_handler(background, target):
     return on_bg, on_trailer, on_bg_error, apply_to
 
 
-def update_background(rows, background, target=None, *, timeout=2):
-    """Read all counts after the tmux batch, with one trip to a build host."""
+def update_background(rows, background):
+    """Read local background task counts after the tmux batch."""
     if not background:
         return
     import dashboard_server_term_chat as chat
     import dashboard_server_term_chat_norm as norm
     import dashboard_server_term_chat_tasks as tasks
-    if target:
-        opts, meta_keys, cache_in = _remote_bg_opts(background, target, chat, norm, tasks)
-        cmd = "python3 -IS - ''"
-        try:
-            run = _host._term_run_isolated_ssh(_host.term_ssh_argv(target, cmd, poll=True), timeout,
-                                               'remote background tasks', stdin=norm.remote_script(opts=opts))
-            _host._term_host_check_rc(run, None, target, 'could not read remote background tasks')
-            counts = _parse_remote_bg_reply(run.stdout, background, target, meta_keys, cache_in, tasks)
-        except (_auth.Refused, ValueError) as exc:
-            counts = dict.fromkeys(background, f'Could not read remote background tasks: {exc}')
-    else:
-        roots = chat._allowed_foreman_roots(remote=False) if any(
-            norm._resolve_chat_source(m) == 'foreman' for m in background.values()) else []
-        for meta in background.values():
-            if norm._resolve_chat_source(meta) == 'foreman' and not meta['foremanDir']:
-                meta['foremanDir'] = chat._local_resolve_foreman_dir(meta)
-        counts = tasks.background_counts(norm, background, roots)
+    roots = chat._allowed_foreman_roots(remote=False) if any(
+        norm._resolve_chat_source(m) == 'foreman' for m in background.values()) else []
+    for meta in background.values():
+        if norm._resolve_chat_source(meta) == 'foreman' and not meta['foremanDir']:
+            meta['foremanDir'] = chat._local_resolve_foreman_dir(meta)
+    counts = tasks.background_counts(norm, background, roots)
     _apply_background_counts(rows, counts)
 
 

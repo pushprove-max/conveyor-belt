@@ -516,7 +516,7 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
             record_backoff=deadline is None, reuse_previous=deadline is None)
     run = _term_host_list_run(target, active_sock, list(_term.TERM_TMUX_LIST_ARGS))
     if run.returncode != 0:
-        return _term_host_list_error(run, target, active_sock, require_service=require_service, from_cold=cold)
+        return _term_host_list_error(run, target, active_sock, require_service=True, from_cold=cold)
     panes = {}
     sessions, _ = _term_host_rows(run.stdout, target, host, active_sock, panes, None)
     _state.term_reuse_panes(panes)

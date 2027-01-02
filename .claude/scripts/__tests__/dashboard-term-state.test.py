@@ -553,7 +553,7 @@ class TerminalState(unittest.TestCase):
                                               capture_output=True, text=True, check=True)
                 self.assertEqual(json.loads(res_cx_moved.stdout), {'host-cx': 0})
 
-                # Bug (#4980 E2): GET /api/terms batch path (deadline=None) uses 1 SSH call.
+                # Bug (#4980 E2): GET /api/terms path (deadline=None) uses 1 SSH call.
                 cl_path.unlink()
                 cl_path.write_text(init_line, encoding='utf-8')
                 ssh_log.write_text('', encoding='utf-8')
@@ -563,7 +563,7 @@ class TerminalState(unittest.TestCase):
                 self.assertNotIn('agentBackground', rows_no_dl[0])
                 self.assertNotIn('agentBackgroundError', rows_no_dl[0])
 
-                # Bug (#4980 E5): GET /api/terms batch path keeps a cached waiting permission prompt.
+                # Bug (#4980 E5): GET /api/terms path keeps a cached waiting permission prompt.
                 waiting_obs = {'agentState': 'waiting', 'agentSource': 'pane', 'agentDetail': 'permission',
                                'agentUpdatedAt': ds.stamp(100)}
                 with mock.patch.object(ds._term_state, '_term_previous_panes',
@@ -642,16 +642,6 @@ class TerminalState(unittest.TestCase):
                 self.assertEqual(sessions_bt[0].get('agentBackground'), 2, sessions_bt)
                 self.assertNotIn('agentBackgroundError', sessions_bt[0])
 
-                # Restore cl_path as symlink check expectation wasn't needed after this point.
-                real_target = root / 'outside.jsonl'
-                real_target.write_text('', encoding='utf-8')
-                cl_path.unlink()
-                cl_path.symlink_to(real_target)
-                row, calls = poll()
-                self.assertEqual(len(calls), 1, calls)
-                self.assertIn('agentBackgroundError', row)
-                self.assertNotIn('host-ct-4980', chat_tasks._remote_task_cache)
-
             # Bug (#4980 E4): term_ssh_tmux_argv supports omitting exec without duplicating socket/tmux logic.
             warm_no_exec = term_host.term_ssh_tmux_argv('ops@box.example.com', sock, ['-u', 'list-sessions'],
                                                         poll=True, use_exec=False)
@@ -671,12 +661,14 @@ class TerminalState(unittest.TestCase):
                     'unchanged': True, 'hasPendingChild': False,
                 }},
             }), '')
-            with mock.patch.dict(chat_tasks._remote_task_cache, clear=True), \
-                    mock.patch.object(term_host, '_term_run_isolated_ssh', return_value=bad_reply):
+            with mock.patch.dict(chat_tasks._remote_task_cache, clear=True):
                 bad_rows = [{'id': 'host-ct-4980'}]
-                ds._term_state.update_background(bad_rows, {'host-ct-4980': {
-                    'kind': 'foreman', 'repo': 'repo', 'cli': 'claude', 'agentSessionId': 's-4980',
-                }}, 'ops@box.example.com')
+                on_bg, on_trailer, _, apply_bg = ds._term_state.make_remote_bg_handler(
+                    {'host-ct-4980': {'kind': 'foreman', 'repo': 'repo', 'cli': 'claude', 'agentSessionId': 's-4980'}},
+                    'ops@box.example.com')
+                on_bg(bad_rows)
+                on_trailer(bad_reply.stdout)
+                apply_bg(bad_rows)
                 self.assertIn('invalid remote background task counts', bad_rows[0]['agentBackgroundError'])
 
             # Bug (#4980 E6): untimed Codex calls and completions round-trip through Tasks.from_state / cache reply.

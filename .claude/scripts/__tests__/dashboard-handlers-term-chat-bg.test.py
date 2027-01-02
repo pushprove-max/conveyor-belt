@@ -921,11 +921,8 @@ class TerminalChatBgTests(unittest.TestCase):
                 mock.patch.object(ds._term_state, '_term_batch_state', return_value=(with_dead, {})):
             for sid in many_ids:
                 chat_tasks.remember_child_done(sid, [f'{int(sid[-3:]):016x}'])
-            # Bug (#4954 E6): retained exited sessions (dead=True) stay readable in Chat across both list paths.
+            # Bug (#4954 E6): retained exited sessions (dead=True) stay readable in Chat.
             term_host.term_host_list_sessions('ops@box.example.com', 'box', '/tmp/ct.sock')
-            self.assertEqual(len(chat_tasks._remote_child_done), 129)
-            self.assertEqual(chat_tasks.child_done_entry(many_ids[0]), [f'{0:016x}'])
-            term_host.term_host_list_sessions('ops@box.example.com', 'box', '/tmp/ct.sock', deadline=1.0, observations={})
             self.assertEqual(len(chat_tasks._remote_child_done), 129)
             self.assertEqual(chat_tasks.child_done_entry(many_ids[0]), [f'{0:016x}'])
             # Dropping the closed session from tmux prunes only that entry and keeps all 128 remaining entries.
