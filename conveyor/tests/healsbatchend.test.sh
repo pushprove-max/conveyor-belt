@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: the entries of the self-heals list leave it only for an end that still stands: a batch card that
 # ended (healsbatchgone(), lib/healsrejudge.sh, at each turn's healsexpire(), lib/heals.sh), or the owner's `heals fixed`
-# of a check's mark (lib/healscheck.sh) that no later sighting of the finding (healsagain(), lib/healslist.sh) undid.
+# of a check's mark (lib/healscheck.sh) that no later sighting of the finding (healsmany(), lib/healslist.sh) undid.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -38,7 +38,7 @@ t_healsbatchnoentry() {
 }
 
 # Self-heals entry h9faaf3c1a4cb. Bug it catches: `heals fixed` dropped an entry a check marked fixed-unchanged, a
-# later review listed the finding again (healsagain() took the entry back with its id and its check), and `heals
+# later review listed the finding again (healsmany() took the entry back with its id and its check), and `heals
 # fixed` dropped it again on that old mark, as `heals check keep` kept it on it. A sighting after the check undoes the
 # mark: both commands then refuse the entry.
 t_healsfixedseen() {
@@ -46,7 +46,7 @@ t_healsfixedseen() {
   setup '[]'
   bline h-1 null "$mark" > "$ST/selfheals.jsonl"
   out=$(loop heals fixed h-1 2>&1) && [ ! -s "$ST/selfheals.jsonl" ] || fail "heals fixed h-1 did not drop the marked entry: $out"
-  fx_in "healsagain \"\$SELFHEALS\" '' '{\"card\": \"c2-8\", \"issue\": 8, \"repo\": \"r\", \"finding\": \"F h-1\", \"effect\": \"self-heals\", \"why\": \"w\", \"from\": \"review\"}' 2026-12-01T00:00:00Z 1"
+  fx_in "CONVEYOR_NOW=$HNOW REPO=r healsadd c2-8 8 '' w 'F h-1' review"
   [ "$RC" = 0 ] && [ "$(jq -r .id "$ST/selfheals.jsonl")" = h-1 ] || fail "the review's listing did not take h-1 back to the list (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl")"
   out=$(loop heals fixed h-1 2>&1); rc=$?
   [ "$rc" = 2 ] && [ "$(jq -r .id "$ST/selfheals.jsonl")" = h-1 ] || fail "heals fixed h-1 dropped the entry again on the mark made before the review listed it again (exit $rc): $out"

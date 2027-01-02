@@ -26,7 +26,7 @@ t_healsputmany() {
 # Bug it catches: a single read of the list for all findings that drops a sighting, applies one to the wrong entry, or
 # does not let a later finding see what an earlier one of the same call did to the entries. The one call also reads each
 # file once: a jq function in front of jq logs each run given the list or the record as a file. Bug it catches: each
-# finding of a call reads the whole list and record again (one healsagain() per finding), so the time under the lock
+# finding of a call reads the whole list and record again (one healsmany() per finding), so the time under the lock
 # grows with findings x list size (issue 3234).
 t_healsseenmany() {
   local a=('[P2] a1.sh:3 finding number 1' '[P2] a2.sh:7 finding number 2' '[P2] `a3.sh:3`: finding number 3' '[P2] d1.sh:3 dropped 1'

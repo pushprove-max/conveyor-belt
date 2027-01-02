@@ -62,7 +62,7 @@ HEALSBACK='def healswas: ["card", "issue", "area", "effect", "why", "heal", "fin
     | if $w == null then . else reduce healswas[] as $k (.; if $w | has($k) then .[$k] = $w[$k] else del(.[$k]) end) end;'
 # jq, on {f: <list's entries>, d: <HEALSDROPPED's>, fw, dw, rids}: the sightings of $ls ([{id, l, b?}], each a sighting $l
 # with the id $id its entry would have and optional batch ids $hb from healsids(), HEALSSAME) at time $t, in order, each on the entries as the ones before it left
-# them (healsagain() says what one does; $all: no listing, $sd: the list is the self-heals list). A sighting names the
+# them (healsmany() says what one does; $all: no listing, $sd: the list is the self-heals list). A sighting names the
 # first entry of the nearest tier that has one: 2, its finding text as the sighting has it (its Proof and How aside, its
 # line numbers kept: exk), 1, the same but for the level marks, backticks and the colon after a place (lkey), 0, the
 # same but for the line numbers too (key). fw and dw say which list changed; rids gets the id each sighting names, or "".
@@ -80,12 +80,16 @@ HEALSMANY="$HEALSKEYS$HEALSBACK"'def kept: {e: ., k: (if type == "object" then .
       .fw = true | .f += [({id: $id, time: $t} + $l) | kept] | .rids += [$id]
     else .rids += [$rid // $drid // ""] end)
   | .f |= map(.e) | .d |= map(.e)'
-# The sightings <sightings> (JSON [{id, l}], HEALSMANY) at time <time> of findings of entries of <list>, with the caller
+# In the nearest matching tier, a listing (add) renews the first live entry or restores the first dropped
+# self-heal, keeping its expiry details so healsdrop() can put it back. With no match it adds a new entry.
+# A sighting without a listing (0) renews all live matches in that tier and records the sighting on all
+# dropped matches there without restoring them. Matches in other tiers keep their expiry dates.
+# The sightings <sightings> (JSON [{id, l, b}], HEALSMANY) at time <time> of findings of entries of <list>, with the caller
 # holding the list's lock: one read of the list and of HEALSDROPPED for all of them, and one write of each that changed,
 # so the time under the lock does not grow with the sightings times the list's size (issue 3234). A list that is missing
 # has no entries. Prints the id each sighting names, one a line, an empty line for one that names none. Fails when a
 # file cannot be read (a line that is no JSON too) or written.
-healsmany() { # <list> <time> <restore: 1 | 0 | add (list new entries too)> <sightings: JSON>
+healsmany() { # <list> <time> <restore: 0 | add (list new entries too)> <sightings: JSON>
   local f=$1 o=$1.many fl=/dev/null dl=/dev/null sd=false r w=()
   [ ! -e "$f" ] || fl=$f
   [ "$f" != "$SELFHEALS" ] || { sd=true; [ ! -e "$HEALSDROPPED" ] || dl=$HEALSDROPPED; }
@@ -104,28 +108,9 @@ healswrite() { # <list> <card> <issue> <entry>...
   b=$(healsids "$2" "$3") && ls=$(printf '%s\n' "${@:4}" | jq -cs --argjson b "$b" 'map(.b = $b)') || return 1
   ( flock 9 && t=$(clock) && healsmany "$1" "$t" add "$ls" ) 9>>"$1.lock"
 }
-# A sighting at time <time> of the finding of an entry of <list>, with the caller holding the list's lock (healsmany()).
-# It names the entries of the nearest tier (HEALSMANY) that has one, in the list and in HEALSDROPPED. A listing (<restore> 1) names
-# one entry, the first of: one of the list of that tier, one of HEALSDROPPED of it (a finding that is listed live and in
-# the record with only its line numbers apart is two findings; the entry it names starts its days to expire over, and no
-# other entry changes). A sighting that is no listing (<restore> 0, the logs showed the finding) starts the days over of
-# every entry of the list that it names in that tier, and so does not touch an entry of the same finding at another line
-# while one at its own line is named. On the self-heals list, an entry of HEALSDROPPED that a listing names takes its line
-# back to the list and leaves the record; it keeps when it expired and the fields the sighting sets (expired, HEALSBACK),
-# so healsdrop() can put it back as it was. A sighting
-# that is no listing leaves an expired entry in the record, with its seen set to the sighting (the record shows the
-# finding came back), whether or not a live entry of the list is named too: its finding is filed another way. Prints the
-# id of the entry. Returns 3 when no entry is named, and fails when a file cannot be written.
-healsagain() { # <list> <id | ""> <the sighting: JSON> <time> <restore: 1 | 0> [<batch ids: JSON>]
-  local s rid b=${6:-}
-  [ -n "$b" ] || b=$(healsids "$(jq -r 'if (.card | type) == "string" then .card else "" end' <<<"$3")" "$(jq -r 'if (.issue | type) == "number" then .issue else 0 end' <<<"$3")") || return 1
-  s=$(jq -cn --arg id "$2" --argjson l "$3" --argjson b "$b" '[{id: $id, l: $l, b: $b}]') && rid=$(healsmany "$1" "$4" "$5" "$s") || return 1
-  [ -n "$rid" ] || return 3
-  printf '%s\n' "$rid"
-}
 # A finding the judge ruled harm (one whose Proof says it was seen in real logs is harm: SEENRX) or accepted, that an
 # entry of the self-heals list names too, was seen again on <card> of <issue>: that entry starts its days to expire over
-# (healsagain(), healsexpire(), lib/heals.sh), as when healsadd() finds it again. An entry that expired stays expired, and its record notes the sighting:
+# (healsmany(), healsexpire(), lib/heals.sh), as when healsadd() finds it again. An entry that expired stays expired, and its record notes the sighting:
 # such a finding is filed as a follow-up or fixed in the card, so it is not listed a second time. judged() (lib/review.sh)
 # and healsapply() (lib/heals.sh) call it, as such a finding goes to no list. Fails when the list cannot be written.
 healsseen() { # <card> <issue> <finding>...

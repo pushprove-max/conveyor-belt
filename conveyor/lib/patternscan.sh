@@ -10,8 +10,8 @@
 # "pattern-scan", file null, mode (history, or diff with --diff), since, area, diffSpec, diffs and source; at its end,
 # the PATTERN lines, CARD blocks and self-heal triage lines of its text (psparse()): patterns, cards, skipped,
 # promoteHarm, dropStale and clusterBatches. The scan reads the self-heals lists, and never changes them. A scan that ended done keeps its
-# patterns in $TESTACTS/patterns.json (psstore()), and pssnap() gives the store, with the scan running and the newest done, for the snapshot's
-# tests.patternScan (lib/snapshot.sh; pylib/snapshot/suite.py psnap() makes the same). `conveyor.sh pattern-scan file
+# patterns in $TESTACTS/patterns.json (psstore()). For tests.patternScan, psnap() in pylib/snapshot/suite.py
+# reads the store, the running or queued scan and the newest completed scan. `conveyor.sh pattern-scan file
 # <id>` files a scan's cards (psfile()), and `conveyor.sh pattern-scan dismiss <id> <pattern id> --why <reason>` sets
 # one of its patterns dismissed (psdismiss()), each in the store (psmark()).
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # issueform(), which a card's text passes to be kept (psparse())
@@ -27,7 +27,7 @@ PSFILEMAX=15 PSMAXKNOWN=100 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX
 # healIds, area}], landedSha, afterPerWeek (the old rate, which no scan writes now), before, after
 # ({hits, exposed}), outcome, signatureKnown (true for a matched match), healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
 # its lock (psstore()). PSSTOREOK, of the file read whole (jq -s): the store when it reads, one object whose patterns
-# are objects, each with an id; else nothing (psstore() and pssnap() read it so). PSSTOREONE, its first part: one
+# are objects, each with an id; else nothing (psstore() and psnap() read it so). PSSTOREONE, its first part: one
 # object with a list of patterns, else nothing (willcheck(), lib/willcheck.sh, checks each pattern itself).
 PSSTORE=patterns.json PSLOCK=patterns.lock
 PSSTOREONE='if length == 1 then .[0] else null end | objects | select(.patterns | type == "array")'
@@ -882,50 +882,4 @@ psdismiss() { # dismiss <id> <pattern id> --why <reason>
     || { echo "conveyor: the pattern scan $2 has no pattern $3; nothing dismissed" >&2; return 2; }
   psmark "$2" "$3" dismissed "$5" || { echo "conveyor: the pattern $3 could not be set dismissed in $TESTACTS/$PSSTORE" >&2; return 1; }
   echo "Pattern $3: dismissed"
-}
-
-# The snapshot's tests.patternScan (lib/snapshot.sh): {running: of all the pattern scans' records (not only those
-# testacts() lists), the one running now, else the queued one asked first, null when none; a record that says running
-# whose runner is gone (as testacts() sets it failed) is none; latest: the pattern scan that ended done last (the
-# greatest end), {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs, source, patterns, cards,
-# skipped, promoteHarm, dropStale, clusterBatches, filed (each card filed: {"<n>": its issue or card}, as spfile() writes it; {} with none),
-# selfHeals (of its dossier, $TESTACTS/<id>.facts: {promoteHarm, dropStale, escalationRadar, clusters} of its selfHeals;
-# null when the dossier has none or does not read as one object)}, else null: not the store's lastScanId, which a scan writes before its record says done; then from the
-# store (psstore()): watermarkSha; commitsSinceWatermark, the commits on main after the watermark (null with no
-# watermark, or one main does not hold); lastScanId, lastScanAt and patterns; tracked, the count of each landed
-# pattern: [{id, landedSha, before, after, outcome, estimate}], of a pattern a scan counted (it has before, and an
-# outcome: a timed-out one's before and after are null) with estimate null, or of a pattern kept with only the old rates
-# a week (baselinePerWeek and afterPerWeek numbers, no before) with before, after and outcome null and estimate
-# {baselinePerWeek, afterPerWeek}}. With no store, those of the empty store (PSEMPTY); with a store that does not read, each store key is null (`running` and `latest` still come from the scan records).
-# The records are each $TESTACTS/*.json but the store (tarecords(), tadead(), lib/testaction.sh): when one of them does not read, none do, as in testacts().
-pssnap() {
-  local s=null w h m n=null a d r=null i hs=null status
-  a=$(tarecords "$PSSTORE" 'map(select(.action == "pattern-scan"))')
-  d=$(tadead "$a")
-  status=$(jq -cs '[.[][] | select(.end != null)] | max_by([.end,.asked,.id])
-    | if .total == null then {} else {status:{id,start,state,scannedCommits,total,reviewed,remaining,activeWindow,partialReason,canContinue}} end' <<<"$a") || return
-  r=$(jq -c --argjson d "$d" '[.[] | select(.state == "running" and (.pid | IN($d[]) | not))]
-    + ([.[] | select(.state == "queued")] | sort_by(.asked)) | .[0]' <<<"$a") && [ -n "$r" ] || r=null
-  s=$(jq -c '[.[] | select(.state == "done")] | max_by(.end) | if . == null then null else {id, start, end, commit, cli, model, effort, mode, since, area, diffSpec, diffs, source,
-    patterns: (.patterns // []), cards: (.cards // []), skipped: (.skipped // []),
-    promoteHarm: (.promoteHarm // []), dropStale: (.dropStale // []), clusterBatches: (.clusterBatches // []),
-    filed: ((.filed | objects | with_entries(select(.value | strings))) // {})} end' <<<"$a") && [ -n "$s" ] || s=null
-  i=$(jq -r '.id? | strings' <<<"$s")
-  if [[ $i =~ ^[0-9a-f]{12}$ ]]; then
-    hs=$(jq -cs 'if length == 1 then .[0] | objects | .selfHeals | objects | {promoteHarm, dropStale, escalationRadar, clusters} else null end // null' \
-      "$TESTACTS/$i.facts" 2>/dev/null) && [ -n "$hs" ] || hs=null
-  fi
-  [ "$s" = null ] || s=$(jq -c '.selfHeals = input' <<<"$s $hs")
-  if [ ! -e "$TESTACTS/$PSSTORE" ]; then w=$PSEMPTY
-  else w=$(jq -cs "$PSSTOREOK" "$TESTACTS/$PSSTORE" 2>/dev/null) && [ -n "$w" ] || w='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": null}'; fi
-  h=$(jq -r '.watermarkSha | strings' <<<"$w")
-  if [[ $h =~ ^[0-9a-f]{40,64}$ ]] && m=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) \
-    && git -C "$MAIN" merge-base --is-ancestor "$h" "$m" 2>/dev/null; then
-    n=$(git -C "$MAIN" rev-list --count "$h..$m" 2>/dev/null) && [[ $n =~ ^[0-9]+$ ]] || n=null
-  fi
-  jq -c --slurpfile r <(printf '%s' "$r") --argjson n "$n" --slurpfile w <(printf '%s' "$w") --argjson status "$status" '$r[0] as $r | $w[0] as $w | . as $s | $w | $status + {running: $r, latest: $s, watermarkSha, commitsSinceWatermark: $n, lastScanId, lastScanAt, patterns,
-    tracked: (.patterns | if . == null then null else [.[] | select(.status == "landed")
-      | if has("before") then select((.outcome | type) == "string") | {id, landedSha, before, after, outcome, estimate: null}
-        elif (.baselinePerWeek | type) == "number" and (.afterPerWeek | type) == "number" then {id, landedSha, before: null, after: null, outcome: null, estimate: {baselinePerWeek, afterPerWeek}}
-        else empty end] end)}' <<<"$s"
 }

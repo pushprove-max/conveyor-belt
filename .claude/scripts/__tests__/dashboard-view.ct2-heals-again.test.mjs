@@ -13,7 +13,7 @@ const DAY = 86400000, AT = new Date(T0 - DAY).toISOString();
 const MOVED = (id, st) => ({ repo: 'sample', id, area: 'area:board', effect: 'harm', why: 'w', time: AT, finding: `[P1] src/${id}.js:4 the ${id} row lags`,
   dropped: { why: 'harm', time: AT, filed: `c-${id}`, ended: st === 'landed' || st === 'closed', ...(st ? { state: st } : {}) } });
 const STATES = { fly: 'in flight', que: 'queued', blk: 'blocked', nor: 'no record', lan: 'landed', clo: 'closed', old: null };
-// A blocked move a later review listed again (healsagain()): its harm mark kept as expired, on the list (exl) or
+// A blocked move a later review listed again (healsmany()): its harm mark kept as expired, on the list (exl) or
 // dropped again (exd). The engine's heals harm --again finds no dropped harm record for either.
 const EXPIRED = (id, dropped) => { const { dropped: mark, ...e } = MOVED(id, 'blocked'); return { ...e, expired: mark, ...(dropped ? { dropped: { why: 'expired', time: AT } } : {}) }; };
 function show() {

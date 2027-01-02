@@ -442,20 +442,3 @@ t_sppromptproof() {
     && $out == *"uncaptured viewport widths"* ]] \
     || fail "suite-plan prompt lacks the build-session proof or sandbox/viewport rule: $out"
 }
-
-# Bug it catches (#4518): spsnap() sorted qualifying suite runs after landed newest-first, so a later run replaced the
-# first qualifying run's SAVES comparison.
-t_spsnapafterfirst() {
-  local sha
-  setup '[]'
-  sha=$(git -C "$R" rev-parse HEAD)
-  mkdir -p "$ST/testactions"
-  jq -cn --arg s "$sha" '{id:"p1",action:"suite-plan",state:"done",start:"2026-11-06T00:00:00Z",end:"2026-11-06T01:00:00Z",commit:$s,target:10,toggles:[],cards:[],skipped:[],accelerators:{},filed:{"1":"#21"}}' > "$ST/testactions/p1.json"
-  jq -cn --arg s "$sha" '{card:"c20261108T000000-ex-21",issue:21,step:"landed",time:"2026-11-08T00:00:00Z",sha:$s,product:false}' >> "$ST/cards.jsonl"
-  jq -cn --arg s "$sha" '({time:"2026-11-05T00:00:00Z",wall:40,files:{a:{cpu:100}}}),
-    ({time:"2026-11-09T00:00:00Z",wall:30,sha:$s,files:{a:{cpu:95}}}),
-    ({time:"2026-11-09T05:00:00Z",wall:20,sha:$s,files:{a:{cpu:85}}})' > "$ST/suiteruns.jsonl"
-  fx_in '. "$CODE/lib/suiteplan.sh" && spsnap'
-  [ "$RC" = 0 ] && jq -e '.after == {time:"2026-11-09T00:00:00Z",wall:30,cpu:95}' "$T/$CASE/run.out" >/dev/null \
-    || fail "spsnap() did not pick the first qualifying run after landed (rc=$RC): $(cat "$T/$CASE/run.out")"
-}

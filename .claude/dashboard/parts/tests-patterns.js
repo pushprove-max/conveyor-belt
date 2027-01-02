@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Tests panel's Commit patterns box (#2665), after the Suite speed box. Part of panels/tests.js, which asks for it by
 // name (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
-// The box reads the snapshot's tests.patternScan (lib/patternscan.sh pssnap()): the commits on main since the store's
+// The box reads the snapshot's tests.patternScan (pylib/snapshot/suite.py psnap()): the commits on main since the store's
 // watermark ("N commits since last scan", or "Not scanned yet" with no watermark) and, of the landed patterns that have
 // a rate before and after (tracked), how many recur less now. A mode picks the commits the scan reads: Incremental (from
 // the watermark: no flag, which the engine takes so), Last 30d (--since 30d), All commits (--since all), Area / file
@@ -54,7 +54,7 @@
   const latest = () => { const l = obj(ps().latest); return l && typeof l.id === 'string' ? l : null; };
   const patternsOf = (l) => list(l.patterns).filter((p) => obj(p) && typeof p.id === 'string' && typeof p.summary === 'string' && typeof p.target === 'string');
   const cardsOf = (l) => list(l.cards).filter((c) => obj(c) && num(c.n) !== null && typeof c.title === 'string' && typeof c.body === 'string' && typeof c.pattern === 'string');
-  // The tracked entries the Board reads (pssnap()): a count with its outcome, or the old rates a week as an estimate.
+  // The tracked entries the Board reads (psnap()): a count with its outcome, or the old rates a week as an estimate.
   const tracked = () => list(ps().tracked).filter((t) => obj(t) && typeof t.id === 'string'
     && (typeof t.outcome === 'string' || (obj(t.estimate) && num(t.estimate.baselinePerWeek) !== null && num(t.estimate.afterPerWeek) !== null)));
   // A pattern's entry in the store (proposed, filed, landed, dismissed or closed); null when the store has none.
@@ -847,7 +847,7 @@
     return d;
   }
   // The Recurrence text and the Outcome chip {rate, word, tone} of the landed pattern x of the store, from its tracked
-  // entry t (pssnap()), or none: a count gives "<hits> of <exposed> commits before, <hits> of <exposed> after" and its
+  // entry t (psnap()), or none: a count gives "<hits> of <exposed> commits before, <hits> of <exposed> after" and its
   // outcome (commitaudit.py landed()); a count the time limit ended, that state and no numbers; a record kept with only
   // the old rates a week, those rates as an estimate. With no t: Waiting for commits while a scan can count its
   // signature, else Not measured (no signature, or one a scan found it counts no commits of: signatureKnown false,

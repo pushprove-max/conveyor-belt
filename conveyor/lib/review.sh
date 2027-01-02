@@ -646,7 +646,7 @@ healsunput() { # <card> <the decisions file> [all]
       | select($all != "" or (.heals | not) or ((.effect == "docs drift") != ($docs != ""))) | .finding | one]' 2>/dev/null <<<"$d") && [ -n "$gone" ] || return 1
     [ "$gone" != '[]' ] || continue
     ( flock 9 || exit 1
-      # An entry a review took back from the dropped record (healsagain(), lib/healslist.sh) goes back to it as it
+      # An entry a review took back from the dropped record (healsmany(), lib/healslist.sh) goes back to it as it
       # expired, as healsdrop() (lib/heals.sh) does, written before the list is: a failure between the two leaves it
       # in both, never in neither.
       [ "$f" != "$SELFHEALS" ] || jq -c --arg c "$1" --argjson g "$gone" "$HEALSBACK"'select(type == "object" and .card == $c and .from == "review" and .batched == null
