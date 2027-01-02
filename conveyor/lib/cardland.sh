@@ -360,10 +360,19 @@ passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun
 # is not counted, and pretfix keeps the rounds given, as the review after them is no last review: loopstop()) or end. A fix session for a merged file that no longer parses (mergeparse()) is such a
 # round too.
 pretest() {
-  local fc red mainreason='' timed=1
+  local fc red mainreason='' timed=1 own_out own_err
   go=end; [ -z "${pretested:-}" ] || { go=''; return 0; }; pretested=1 # card() sets pretested; a test that calls cardreview() alone may not
   # With the rule Skip the Test step on (testskip(), lib/testrun.sh) no test runs here either: on to the review, with no test line.
-  if testskip "$c" || [ -n "$fin" ] || { [ -z "${dwtest:-}" ] && [ -z "$(owntests "$wt")" ]; } || redmain || ! packget test.fileCommand fc || [ -z "$fc" ]; then tmain=''; go=''; return 0; fi # tmain: a fit of an earlier run of these tests (cardfailed(): settle() gave next) is not the Test step's either
+  if testskip "$c" || [ -n "$fin" ] || redmain || ! packget test.fileCommand fc || [ -z "$fc" ]; then tmain=''; go=''; return 0; fi # tmain: a fit of an earlier run of these tests (cardfailed(): settle() gave next) is not the Test step's either
+  if [ -z "${dwtest:-}" ]; then
+    own_err=$(mktemp) || { block "$c" "$n" "$wt" "test: could not create temp file"; return; }
+    if ! own_out=$(owntests "$wt" 2>"$own_err"); then
+      out=$(<"$own_err"); rm -f "$own_err"
+      block "$c" "$n" "$wt" "test: ${out:-could not read the changed test files}"; return
+    fi
+    rm -f "$own_err"
+    [ -n "$own_out" ] || { tmain=''; go=''; return 0; }
+  fi
   while :; do
     # A fit onto main that moved (cardfailed(): settle()) may merge files that no longer parse: they are checked
     # before the tests run there, as cardtest() checks them; the fix session after a fail is a fix round with no review.

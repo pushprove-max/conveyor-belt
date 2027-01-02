@@ -282,3 +282,137 @@ t_firstrustkind() {
   sq_rust 'test result: ok. 1 passed; 0 failed; 0 ignored' 0 src/lib.rs $'#[check]\nfn works() {}'
   sq_ran src/lib.rs 'cargo-run test --lib'
 }
+
+# Set up a non-first Rust crate (test.command set, no test.fileCommand) and run cardtest() on a change to src/util.rs.
+later_rust() { # <cargo output> <cargo exit> <src/util.rs content> <after cmd>
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test = {command:"run-suite"} | del(.tests) | .productPaths = ["src/"]' || fail "later rust pack"
+  mkdir -p "$R/src" || fail "src"
+  cargostub "$STUB" '[["lib","app","src/lib.rs"]]'
+  sq_runner cargo-run "$1" "$2"
+  printf '%s\n' "$3" > "$STUB/util.rs" || fail "util.rs"
+  fx_wt 'cat "$STUB/util.rs" > src/util.rs' Cargo.toml '[package]' src/lib.rs 'mod util;' src/util.rs 'pub fn a() {}'
+  git -C "$R" push -q origin main || fail "push crate"
+  fx_in 'cd "$R" && claim c7 "$FXWT" "$BASHPID" >/dev/null || exit 3
+    c=c7 n=7 wt=$FXWT issue=$(jq -c ".[0]" "$STUB/issues.json") cmsg="later" ro="[]" mates=()
+    go="" br="" sprompt="" last="" ups="" left="" dec="" tskip="" checkbase="" parsing="" parsecheck="" deferred=""
+    tfix="" fixed=0 voids=0 mainsec=0 waitsec=0 lintfixed="" tmain="" away="" docpass="" mk=""
+    cardcheck() { return 0; }; mainredhold() { return 9; }; began() { :; }; stepwait() { :; }
+    slowtests() { :; }; testskip() { return 1; }; marktested() { :; }; checkedgate() { return 0; }
+    session() { printf "%s\n" "$2" > "$STUB/fix"; echo "{}"; }
+    cardtest
+    '"$4"
+}
+
+# Bug: Rust tests inside src/ counted only on the first card, so later cards bounced for a missing test.
+t_laterrustinline() {
+  later_rust 'test result: ok. 1 passed; 0 failed; 0 ignored' 0 "$RUSTTEST" '
+    [ "$rc" = 0 ] && [ -z "$go" ] && [ -z "${TEST_NONE:-}" ] && [ ! -e "$wt.zerotests" ] && [ ! -s "$STUB/fix" ] || exit 4
+    [ "$(jq -r ".by" "$wt.testlist")" = own ] && [ "$(jq -r ".reasons[\"src/util.rs\"]" "$wt.testlist")" = own ] || exit 5
+    grep -qxF "== src/util.rs" "$wt.test" || exit 6'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/runs")" = 'cargo-run test --lib' ] \
+    || fail "later Rust inline test did not run or bounced: rc=$RC runs=$(cat "$STUB/runs" 2>&1) out=$(cat "$FXWT.test" "$FXWT.testlist" "$STUB/fix" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug: a failing assertion in an inline Rust test on a later card must fail the Test step and name the case.
+t_laterrustfail() {
+  later_rust $'test tests::works ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored' 101 "$RUSTTEST" '
+    [ "$rc" != 0 ] && grep -qF "tests::works ... FAILED" "$wt.test" || exit 4
+    tf=$(testfails "$wt.test" "$rc")
+    jq -e "any(.files[]; .file == \"src/util.rs\" and any(.cases[]; .name == \"tests::works\" and (.line | contains(\"tests::works ... FAILED\"))))" <<<"$tf" >/dev/null || { echo "$tf"; exit 5; }'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/runs")" = 'cargo-run test --lib' ] \
+    || fail "later Rust inline failure did not name the case: rc=$RC runs=$(cat "$STUB/runs" 2>&1) out=$(cat "$FXWT.test" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug: enabling inline tests on later cards must not stop a code-only src/ change from bouncing once.
+t_laterrustnone() {
+  later_rust '' 0 'pub fn a() {} pub fn b() {}' '
+    [ "$go" = next ] && [ "$(cat "$wt.zerotests")" = bounced ] && [ -s "$STUB/fix" ] && [ ! -e "$STUB/runs" ] || exit 4'
+  [ "$RC" = 0 ] && grep -q 'No test file is linked to your change' "$STUB/fix" \
+    || fail "code-only later Rust card did not bounce once: rc=$RC runs=$(cat "$STUB/runs" 2>&1) fix=$(cat "$STUB/fix" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug (E1): deleting a line from an existing #[cfg(test)] test still changes the test and must run it instead of bouncing.
+t_laterrustdelete() {
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test = {command:"run-suite"} | del(.tests) | .productPaths = ["src/"]' || fail "pack"
+  mkdir -p "$R/src" || fail "src"
+  cargostub "$STUB" '[["lib","app","src/lib.rs"]]'
+  sq_runner cargo-run 'test result: ok. 1 passed; 0 failed; 0 ignored' 0
+  printf '%s\n' '#[cfg(test)]' 'mod tests {' '  #[test]' '  fn works() {' '    assert_eq!(1, 1);' '  }' '}' > "$STUB/util.rs" || fail "util.rs"
+  fx_wt 'cat "$STUB/util.rs" > src/util.rs' Cargo.toml '[package]' src/lib.rs 'mod util;' \
+    src/util.rs $'#[cfg(test)]\nmod tests {\n  #[test]\n  fn works() {\n    assert_eq!(1, 1);\n    assert_eq!(2, 2);\n  }\n}'
+  git -C "$R" push -q origin main || fail "push crate"
+  fx_in 'owntests "$FXWT" > "$STUB/own" 2> "$STUB/err"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/own")" = src/util.rs ] && [ ! -s "$STUB/err" ] \
+    || fail "deleting an inline test line was not detected: rc=$RC own=$(cat "$STUB/own" 2>&1) err=$(cat "$STUB/err" 2>&1) out=$(cat "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug (E2): an inline Rust test on a later card that runs zero cases (all ignored) must fail with zero cases.
+t_laterrustzero() {
+  later_rust 'test result: ok. 0 passed; 0 failed; 1 ignored' 0 "$RUSTTEST" '
+    [ "$rc" != 0 ] && [ -s "$wt.zerocase" ] && grep -qxF "src/util.rs" "$wt.zerocase" || exit 4
+    grep -qF "zero cases: src/util.rs" "$wt.noresult" || exit 5'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/runs")" = 'cargo-run test --lib' ] \
+    || fail "later Rust inline zero-case run passed: rc=$RC runs=$(cat "$STUB/runs" 2>&1) out=$(cat "$FXWT.test" "$FXWT.noresult" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug (E4): an invalid tests.inline regex causes inlinesplit() to fail; listcmd() and pretest() must fail and say why.
+t_laterinlineerr() {
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test = {command:"run-suite",fileCommand:"bash"} | del(.tests) | .productPaths = ["src/"] | .tests.inline.rust = {files:["*.rs"],start:"[",end:"braces"}' || fail "pack"
+  fx_wt 'mkdir -p src && printf "%s\n" "pub fn a() {}" > src/a.rs' README.md 'base'
+  fx_in '! listcmd "$FXWT" && grep -q "could not scan inline test blocks" "$FXWT.stop" || exit 4
+    c=c7 n=7 wt=$FXWT fin="" dwtest="" pretested="" go=end tmain=""
+    testskip() { return 1; }; redmain() { return 1; }
+    block() { printf "%s\n" "$4" > "$STUB/block"; }
+    pretest
+    [ -s "$STUB/block" ] && grep -q "could not scan inline test blocks" "$STUB/block" || exit 5'
+  [ "$RC" = 0 ] || fail "inlinetests scan error was swallowed: $(cat "$FXWT.stop" "$STUB/block" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug (E5): a later card editing an inline Rust file that no target reaches (no mod line) must skip it, not refuse.
+t_laterrustorphan() {
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test = {command:"run-suite"} | del(.tests) | .productPaths = ["src/"]' || fail "pack"
+  mkdir -p "$R/src" || fail "src"
+  cargostub "$STUB" '[["lib","app","src/lib.rs"]]'
+  printf '%s\n' "$RUSTTEST" > "$STUB/old.rs" || fail "old.rs"
+  fx_wt 'cat "$STUB/old.rs" > src/old.rs' Cargo.toml '[package]' src/lib.rs 'pub fn a() {}' src/old.rs 'pub fn old() {}'
+  git -C "$R" push -q origin main || fail "push crate"
+  fx_in 'owntests "$FXWT" > "$STUB/own" 2> "$STUB/err" && listcmd "$FXWT" && [ -n "$LISTNONE" ] && [ ! -e "$FXWT.stop" ]'
+  [ "$RC" = 0 ] && [ ! -s "$STUB/own" ] && [ ! -s "$STUB/err" ] \
+    || fail "orphan Rust inline file refused later card: rc=$RC own=$(cat "$STUB/own" 2>&1) err=$(cat "$STUB/err" 2>&1) stop=$(cat "$FXWT.stop" 2>&1) out=$(cat "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug (E6): editing production code on a line shared with an unchanged inline test must not count as a changed test.
+t_laterrustsharedcode() {
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test = {command:"run-suite"} | del(.tests) | .productPaths = ["src/"]' || fail "pack"
+  mkdir -p "$R/src" || fail "src"
+  cargostub "$STUB" '[["lib","app","src/lib.rs"]]'
+  printf '%s\n' '#[test] fn works() {} pub fn count() -> u32 { 2 }' > "$STUB/util.rs" || fail "util.rs"
+  fx_wt 'cat "$STUB/util.rs" > src/util.rs' Cargo.toml '[package]' src/lib.rs 'mod util;' \
+    src/util.rs '#[test] fn works() {} pub fn count() -> u32 { 1 }'
+  git -C "$R" push -q origin main || fail "push crate"
+  fx_in 'owntests "$FXWT" > "$STUB/own" 2> "$STUB/err"'
+  [ "$RC" = 0 ] && [ ! -s "$STUB/own" ] && [ ! -s "$STUB/err" ] \
+    || fail "code edit on shared line counted as inline test: rc=$RC own=$(cat "$STUB/own" 2>&1) err=$(cat "$STUB/err" 2>&1) out=$(cat "$T/$CASE/run.out" 2>&1)"
+  # Editing the test itself on the same shared line must still count it.
+  printf '%s\n' '#[test] fn works() { assert_eq!(1, 1); } pub fn count() -> u32 { 1 }' > "$FXWT/src/util.rs"
+  git -C "$FXWT" add src/util.rs || fail "stage test edit"
+  fx_in 'owntests "$FXWT" > "$STUB/own" 2> "$STUB/err"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/own")" = src/util.rs ] && [ ! -s "$STUB/err" ] \
+    || fail "test edit on shared line was missed: rc=$RC own=$(cat "$STUB/own" 2>&1) err=$(cat "$STUB/err" 2>&1) out=$(cat "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug: inline kinds with no runner must cause no failure or refusal on later cards.
+t_laterinlinenorunner() {
+  setup "[$(issue 7 2026-01-01)]"
+  tune '.test = {command:"run-suite"} | del(.tests) | .productPaths = ["src/"] | .tests.inline.lua = {files:["*.lua"],start:"^-- test",end:"^-- end"}' || fail "pack"
+  printf '%s\n' "$DOCTEST" > "$STUB/app.py" || fail "app.py"
+  fx_wt 'mkdir -p src && printf "%s\n" "-- test" "assert(true)" "-- end" > src/mod.lua && printf "%s\n" "@doc \"\"\"" "iex> 1 + 1" "2" "\"\"\"" > src/mod.ex && cat "$STUB/app.py" > src/app.py' README.md 'base'
+  fx_in 'owntests "$FXWT" > "$STUB/own" 2> "$STUB/err"'
+  [ "$RC" = 0 ] && [ ! -s "$STUB/own" ] && [ ! -s "$STUB/err" ] \
+    || fail "inline kind with no runner failed or was included: rc=$RC own=$(cat "$STUB/own" 2>&1) err=$(cat "$STUB/err" 2>&1) out=$(cat "$T/$CASE/run.out" 2>&1)"
+}

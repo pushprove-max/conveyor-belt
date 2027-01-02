@@ -501,13 +501,13 @@ each such product file alone on main's code, with these tests and without the re
 test file: with `test.fileCommand`, else with the runner of its language, else the check stops with exit 2 and names
 `test.fileCommand`. At least one test must fail there.
 
-The first card with code in a project also runs the tests inside the product files that it changes, when Conveyor has a
-runner for them. It has one for Rust files under `src/` that contain a test case. A file with only helpers under
-`#[cfg(test)]` does not count. It runs Python doctests when the project's pytest settings contain `--doctest-modules`.
-It does not run tests of the `elixir` kind. If you set `test.fileCommand`, that command runs the Rust and Python files
-and the kinds that you add. When it uses pytest, doctests also need `--doctest-modules` in the command or in the pytest
-settings. Later cards do not look for tests inside product files. [Which tests a card runs](#which-tests-a-card-runs)
-says how they get their test files.
+A card also runs the tests inside the product files that it changes, when Conveyor has a runner for them. This applies
+to the first card with code and to later cards. It has a runner for Rust files under `src/` that contain a test case. A
+file with only helpers under `#[cfg(test)]` does not count. It runs Python doctests when the project's pytest settings
+contain `--doctest-modules`. It does not run tests of the `elixir` kind. If you set `test.fileCommand`, that command
+runs the Rust and Python files and the kinds that you add. When it uses pytest, doctests also need `--doctest-modules`
+in the command or in the pytest settings. [Which tests a card runs](#which-tests-a-card-runs) says how they get their
+test files.
 
 Conveyor knows these kinds of test:
 

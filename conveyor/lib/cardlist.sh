@@ -18,7 +18,7 @@
 # A red main, its repair card and a retry after a main-only failure need a complete run.
 listcmd() { # <worktree> [report args] [batch: defer linked files]
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin()
-  local s fs=() by fc pc rn='' SELOFF='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY='' COVWHY=''
+  local s fs=() by fc pc rn='' SELOFF='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY='' COVWHY='' own_out own_err
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''; TEST_SPINE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -32,8 +32,14 @@ listcmd() { # <worktree> [report args] [batch: defer linked files]
   # The push selects changed and failed tests separately (pushtests(), lib/pushrun.sh).
   # The run before the first review (tests() pretest: OWNONLY) is given the card's own files alone (listown()), and with
   # none it runs nothing: the map's files, the links, main's links and the command's files are the Test step's. With test.cardSpine, the Test step's list is the own files and the Spine alone (spinelist(); not for release-prep's draft, NOSPINE).
-  mapfile -t fs < <(owntests "$1")
   packget test.fileCommand fc || return 1
+  own_err=$(mktemp) || { narrowstop "the list of the card's tests could not be made: could not create temp file" ${fc:+bare} > "$1.stop"; return 1; }
+  if ! own_out=$(owntests "$1" 2>"$own_err"); then
+    s=$(<"$own_err"); rm -f "$own_err"
+    narrowstop "the list of the card's tests could not be made: ${s:-could not read the changed test files}" ${fc:+bare} > "$1.stop"; return 1
+  fi
+  rm -f "$own_err"
+  [ -z "$own_out" ] || mapfile -t fs <<<"$own_out"
   onetarget "$1"
   # With no own files, distinguish a deferred selection from a genuinely untested change (zeroowed).
   local linkedonly='' OWNONLY=${OWNONLY:-}
@@ -178,14 +184,25 @@ listown() { # <worktree>
 }
 # The test files the staged change against <base> (default HEAD, in index <index> when given) adds or changes
 # (listcmd()'s own files), one a line: the pack's test patterns (testpaths()), no shared helper or data file
-# (testonly()) and no helper module of a test folder (nothelpers()). cardland.sh pretest() and followups.sh mainholds()
-# ask it too: a change with none runs no test before its review. In a project's first tests, the product files with
-# changed tests inside them too (INLINETESTS: zerotests.sh firsttests()).
+# (testonly()) and no helper module of a test folder (nothelpers()), and the product files whose change adds or
+# changes a test inside them (inlinetests(), zerotests.sh; INLINETESTS when already computed by firsttests()).
+# cardland.sh pretest() and followups.sh mainholds() ask it too: a change with none runs no test before its review.
+# Fails, saying why on stderr and printing nothing to stdout, when test.fileCommand or inlinetests() cannot be read.
 owntests() { # <worktree> [<base>] [<index>]
   local a=(-C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM "${2:-HEAD}" --)
-  if [ -n "${3:-}" ]; then GIT_INDEX_FILE=$3 git "${a[@]}"
-  else git "${a[@]}"; fi 2>/dev/null | testonly | nothelpers "$1"
-  [ -z "${INLINETESTS:-}" ] || printf '%s\n' "$INLINETESTS"
+  local out inl fc=''
+  out=$(if [ -n "${3:-}" ]; then GIT_INDEX_FILE=$3 git "${a[@]}"; else git "${a[@]}"; fi 2>/dev/null | testonly | nothelpers "$1")
+  if [ -n "${INLINETESTS+x}" ]; then
+    inl=$INLINETESTS
+  elif ! packget test.fileCommand fc; then
+    echo "could not read test.fileCommand from the project pack" >&2
+    return 1
+  elif ! inl=$(inlinetests "$1" "$fc" "${2:-}" "${3:-}"); then
+    echo "could not read the changed product files for tests inside them (tests.inline)" >&2
+    return 1
+  fi
+  [ -z "$out" ] || printf '%s\n' "$out"
+  [ -z "$inl" ] || printf '%s\n' "$inl"
 }
 # Of the test files on stdin (testpaths()), one a line, those that are no helper module of a test folder: a file in a
 # test folder (test, tests, __tests__) whose name no name glob of the pack's tests.patterns matches, nor is named as a

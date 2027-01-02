@@ -84,25 +84,30 @@ firstcode() { # <worktree>
   grep -Ev "^$|$TESTDOCRX" <<<"$paths" >/dev/null
 }
 
-# The product files whose staged change adds or changes a test inside them (bugproof.sh inlinekinds(), inlinesplit(): the
-# pack's tests.inline), one a line, of the kinds that <test.fileCommand>, or with none a runner of lib/filerun.sh, runs
-# so. A Python file is one only where doctestrun() says so, and an Elixir file never is: mix runs its doctests from a
-# test file. A src/ file of Rust is listed even when filerun.sh refuses it, so the run stops and says why, but not when
-# it holds no test case (exit 3).
-inlinetests() { # <worktree> <test.fileCommand>
+# The product files whose staged change against <base> (default HEAD, in index <index> when given) adds, changes or
+# removes a test inside them (inline.sh inlinekinds(), inlinesplit(): the pack's tests.inline), one a line, of the
+# kinds that <test.fileCommand>, or with none a runner of lib/filerun.sh, runs so. A Python file is one only where
+# doctestrun() says so, and an Elixir file never is: mix runs its doctests from a test file. On the first tests
+# (FIRSTTESTS set), a src/ file of Rust is listed even when filerun.sh refuses it, so the run stops and says why, but
+# not when it holds no test case (exit 3); on later cards, a file with no runner is skipped. Fails on a scan error.
+inlinetests() { # <worktree> <test.fileCommand> [<base>] [<index>]
   local f k rc
   while IFS= read -r -d '' f && IFS= read -r -d '' k; do
-    inlinesplit "$1" "$f" "$k" > /dev/null; rc=$?
-    [ $rc = 0 ] || [ $rc = 3 ] || continue # 3: a line holds both a test and code
+    inlinesplit "$1" "$f" "$k" "${3:-}" "${4:-}" check > /dev/null; rc=$?
+    case $rc in
+      0|3) ;; # 3: a shared line changed its test-block text
+      1) continue ;;
+      *) return "$rc" ;;
+    esac
     case $f in
       *.py) doctestrun "$1" "$f" "$2" || continue ;;
       *.ex|*.exs) continue ;;
       *) (cd "$1" && bash "$HERE/lib/filerun.sh" --which "$f") > /dev/null 2>&1; rc=$?
         [ $rc != 3 ] || continue
-        [ $rc = 0 ] || [ -n "$2" ] || [[ /$f == */src/*.rs ]] || continue ;;
+        [ $rc = 0 ] || [ -n "$2" ] || { [ -n "${FIRSTTESTS:-}" ] && [[ /$f == */src/*.rs ]]; } || continue ;;
     esac
     printf '%s\n' "$f"
-  done < <(inlinekinds "$1")
+  done < <(inlinekinds "$1" "${3:-}" "${4:-}")
   wait $!
 }
 # Whether the run of the product file <file> runs its doctests. pytest, which is also Conveyor's own runner, does so only
@@ -123,11 +128,11 @@ doctestrun() { # <worktree> <file> <test.fileCommand>
     [ "$d" != . ] || return 1
   done
 }
-# A project's first tests: the files owntests() gives, with those of inlinetests() (INLINETESTS, which owntests() and
-# nocounts() read; unset for each later card).
+# A project's first tests: the files owntests() gives, reusing INLINETESTS from inlinetests(), and FIRSTTESTS=1 (which
+# nocounts() reads; unset for each later card).
 # The caller restores main's names before landing or fixing.
 firsttests() { # <worktree>
-  local PACK=$1/.conveyor/project.json tc fc INLINETESTS='' firstfiles=() norunner=''
+  local PACK=$1/.conveyor/project.json tc fc INLINETESTS='' FIRSTTESTS=1 firstfiles=() norunner=''
   norun "$1" ""
   if ! packget test.command tc test.fileCommand fc 2>"$1.test" || ! names 2>>"$1.test"; then
     echo "Could not read the test settings in $PACK." >> "$1.test"
@@ -152,18 +157,18 @@ firsttests() { # <worktree>
 # given it: the check of lib/filerun.sh reads it so too) is no case, and comes off its pass count. Python unittest's
 # `Ran <n> test(s) in` line, less the `skipped=<k>` of its `OK` or `FAILED` line. Bugs: node's line counted as one
 # case run, and a Python file whose every case was skipped counted nothing, so neither was named.
-# In a project's first tests alone (firsttests(): INLINETESTS set), cargo's `test result: ok. <n> passed; <n> failed;`
-# lines too, their ignored cases in neither count; go's `ok <package> <time> [no tests to run]` and `? <package> [no
-# test files]`, which are no case run; and pytest's last line (`== 1 passed, 2 skipped in 0.1s ==`), less its skipped
-# cases. Go says nothing of a skipped test, so a Go file with skipped tests alone is not named.
+# cargo's `test result: ok. <n> passed; <n> failed;` lines too, their ignored cases in neither count; pytest's last
+# line (`== 1 passed, 2 skipped in 0.1s ==`), less its skipped cases; and in a project's first tests alone
+# (firsttests(): FIRSTTESTS set), go's `ok <package> <time> [no tests to run]` and `? <package> [no test files]`, which
+# are no case run. Go says nothing of a skipped test, so a Go file with skipped tests alone is not named.
 # Prints `<file><TAB><cases run>` for each file with such a line; any other line counts nothing (nocases()).
 nocounts() { # <worktree>
-  awk -v first="${INLINETESTS+1}" '/^== / { f = substr($0, 4); next } /^-- / { f = ""; next } f == "" { next }
+  awk -v first="${FIRSTTESTS+1}" '/^== / { f = substr($0, 4); next } /^-- / { f = ""; next } f == "" { next }
     NF == 3 && ($1 == "#" || $1 == "ℹ") && ($2 == "pass" || $2 == "fail") && $3 ~ /^[0-9]+$/ { n[f, $2] = $3; k[f] = 1; next }
     /^Ran [0-9]+ tests? in / { r[f] = $2; k[f] = 1; next }
-    first && /^test result: / && $5 == "passed;" && $7 == "failed;" { r[f] += $4 + $6; k[f] = 1; next }
+    /^test result: / && $5 == "passed;" && $7 == "failed;" { r[f] += $4 + $6; k[f] = 1; next }
     first && (/^ok[ \t].*\[no tests to run\]$/ || /^\?[ \t].*\[no test files\]$/) { r[f] += 0; k[f] = 1; next }
-    first && /^(=+ )?[0-9]+ (passed|failed|errors?|skipped|deselected|xfailed|xpassed|warnings?)(, .*)? in [0-9.]+s/ {
+    /^(=+ )?[0-9]+ (passed|failed|errors?|skipped|deselected|xfailed|xpassed|warnings?)(, .*)? in [0-9.]+s/ {
       t = $0; k[f] = 1; while (match(t, /[0-9]+ (passed|failed|error|xfailed|xpassed)/)) { r[f] += substr(t, RSTART) + 0; t = substr(t, RSTART + RLENGTH) }; next }
     /^(OK|FAILED)( \(.*\))?$/ { s[f] = match($0, /skipped=[0-9]+/) ? substr($0, RSTART + 8, RLENGTH - 8) : 0; next }
     /^ok [0-9]+ - / || /^✔ / { t = $0; sub(/^ok [0-9]+ - /, "", t); sub(/^✔ /, "", t); sub(/ \([0-9.]+m?s\)$/, "", t)
