@@ -714,6 +714,17 @@ div.audit-coverage { display: flex; flex-direction: column; gap: var(--sp-1); pa
 .audit-coverage-row dt { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
 .audit-coverage-row dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .audit-coverage-row dd.is-unknown { color: var(--muted); font-style: italic; }
+.audit-coverage-skips { display: flex; flex-direction: column; gap: var(--sp-1); margin-top: var(--sp-2); padding-top: var(--sp-2); border-top: 1px solid var(--border); min-width: 0; }
+.audit-coverage-skips-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-2); min-width: 0; }
+.audit-coverage-skips-count { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; color: var(--text); }
+.audit-coverage-skips-count.is-unknown { color: var(--muted); font-style: italic; }
+.audit-coverage-skips-note { margin: 0; font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.audit-coverage-skips-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; min-width: 0; }
+.audit-coverage-skip-item { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-1) 0; font-size: var(--fs-xs); min-width: 0; }
+.audit-coverage-skip-item + .audit-coverage-skip-item { border-top: 1px solid var(--border); }
+.audit-coverage-skip-ref { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--sp-2); min-width: 0; }
+.audit-coverage-skip-line { color: var(--muted); }
+.audit-skip-reason { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 .sh-ssot-trunc-text, .sh-ssot-running .sh-chk-step-what { min-width: 0; overflow-wrap: anywhere; }
 .audit-coverage code, .vfy-scan-row .audit-continue { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .sh-ssot-work { display: flex; flex-direction: column; gap: var(--sp-2); }

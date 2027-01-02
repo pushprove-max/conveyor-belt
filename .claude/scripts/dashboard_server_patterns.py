@@ -239,6 +239,11 @@ def findings_query(q):
     if q['status'] == 'progress':
         return (len(q) == 4 and (audit in CODE_AUDITS or audit == 'patterns')
                 and _base.REPO.fullmatch(q['repo']) and _base.RUN_ID.fullmatch(q.get('id', '')))
+    if q['status'] == 'skips':
+        return (len(q) == 6 and audit in CODE_AUDITS
+                and _base.REPO.fullmatch(q['repo']) and _base.RUN_ID.fullmatch(q.get('id', ''))
+                and RS_SHA.fullmatch(q.get('sha', '')) is not None
+                and re.fullmatch('[1-9][0-9]{0,8}', q.get('page', '')) is not None)
     if audit not in CODE_AUDITS or not _base.REPO.fullmatch(q['repo']) or q['status'] not in ('open', 'filed', 'dismissed'):
         return False
     if 'id' in q or 'version' in q:

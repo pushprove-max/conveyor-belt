@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
+(() => {
+const skipCache = new Map();
+const skipLoaders = new Map();
+let skipReqSeq = 0;
 window.DASH_APP.part('heals-coverage', () => {
   const count = (n) => Number.isSafeInteger(n) && n >= 0;
   const posInt = (n) => (Number.isSafeInteger(n) && n > 0 ? n : null);
@@ -8,9 +12,13 @@ window.DASH_APP.part('heals-coverage', () => {
   const countRow = (label, n) => count(n) ? [label, fmt(n), false] : [label, 'Unknown', true];
   const active = (r) => r?.state === 'running' || r?.state === 'queued';
   const knownState = r => active(r) || ['done', 'failed', 'stopped', 'timed out'].includes(r.state);
+  const RUN_ID = /^[0-9a-f]{12}$/;
+  const COMMIT_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
   function progressKey(r) {
     return JSON.stringify([r.id, r.state, r.start, r.commit, r.batch, r.batches, r.coverage, r.scannedCommits,
-      r.activeWindow, r.reviewed, r.total, r.remaining, r.findingCount, r.hasText]);
+      r.activeWindow, r.reviewed, r.total, r.remaining, r.findingCount, r.hasText,
+      r.acceptedSkips?.available, r.acceptedSkips?.count, r.acceptedSkips?.revision]);
   }
   const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
   // Action records store asked as a microsecond integer (EPOCHREALTIME) or legacy ISO string.
@@ -471,6 +479,176 @@ window.DASH_APP.part('heals-coverage', () => {
     ].filter(Boolean).join(' ');
   }
 
+  function skipMetaOf(r) {
+    if (!r || !RUN_ID.test(r.id || '') || !COMMIT_SHA.test(r.commit || '')) return null;
+    const raw = isObj(r.acceptedSkips) ? r.acceptedSkips : null;
+    if (!raw) return { available: false, count: null, runId: r.id, sha: r.commit, revision: null, reason: 'Accepted skip reasons are not recorded for this run.' };
+    if (raw.runId !== r.id || raw.sha !== r.commit) {
+      return { available: false, count: null, runId: r.id, sha: r.commit, revision: null, reason: 'Recorded skip reasons do not match this run.' };
+    }
+    if (raw.available === true && count(raw.count)) {
+      return { available: true, count: raw.count, runId: r.id, sha: r.commit, revision: typeof raw.revision === 'string' ? raw.revision : null, reason: null };
+    }
+    return {
+      available: false, count: null, runId: r.id, sha: r.commit, revision: null,
+      reason: typeof raw.reason === 'string' && raw.reason ? raw.reason : 'Accepted skip reasons are not recorded for this run.',
+    };
+  }
+
+  function fillSkipsEl(sec, S, repo, repoUrl, audit, meta, x) {
+    const { h, text } = S.ctx;
+    const key = `${repo}\0${audit}\0${meta.runId}\0${meta.sha}`;
+    const st = skipCache.get(key);
+    sec.dataset.skipKey = key;
+    sec.dataset.key = `coverage-skips:${key}:${meta.revision || meta.available}:${st?.phase || 'idle'}:${st?.page || 1}`;
+    sec.replaceChildren();
+    const head = h('div', 'audit-coverage-skips-head');
+    head.append(h('h5', 'audit-coverage-group-title', 'Accepted review skips'));
+    if (meta.available) head.append(h('span', 'audit-coverage-skips-count', fmt(meta.count)));
+    else head.append(h('span', 'audit-coverage-skips-count is-unknown', 'Unavailable'));
+    sec.append(head);
+
+    if (!meta.available) {
+      sec.append(text.fill(h('p', 'audit-coverage-skips-note'), meta.reason, repoUrl, new Set(), 'notes'));
+      return;
+    }
+    if (meta.count === 0) {
+      sec.append(h('p', 'audit-coverage-skips-note', 'No accepted review skips recorded for this run.'));
+      return;
+    }
+    if (!st || st.revision !== meta.revision) {
+      sec.append(h('p', 'audit-coverage-skips-note', 'Open Review details to load accepted skip reasons.'));
+      return;
+    }
+    if (st.phase === 'unavailable') {
+      sec.append(text.fill(h('p', 'audit-coverage-skips-note'), st.reason, repoUrl, new Set(), 'notes'));
+      return;
+    }
+    if (st.phase === 'error') {
+      const retry = h('button', 'btn btn-quiet', 'Retry');
+      retry.type = 'button';
+      retry.addEventListener('click', () => loadSkipPage(sec, S, repo, repoUrl, audit, meta, x, st.page || 1, true));
+      sec.append(text.fill(h('p', 'audit-coverage-skips-note audit-coverage-cause'), st.error, repoUrl, new Set(), 'notes'), retry);
+      return;
+    }
+    if (st.phase === 'loading' && !st.rows) {
+      const note = h('p', 'audit-coverage-skips-note', 'Loading accepted review skips…');
+      note.setAttribute('role', 'status');
+      sec.append(note);
+      return;
+    }
+    const rows = Array.isArray(st.rows) ? st.rows : [];
+    const total = count(st.total) ? st.total : meta.count;
+    const pageSize = posInt(st.pageSize) || 50;
+    const curPage = posInt(st.page) || 1;
+    const start = (curPage - 1) * pageSize;
+    if (total > pageSize) {
+      const bar = window.DASH_APP.use('verify-ui', S.ctx).resultBar(start, rows.length, total, delta => {
+        const nextPage = Math.max(1, curPage + delta);
+        if (nextPage === curPage) return;
+        loadSkipPage(sec, S, repo, repoUrl, audit, meta, x, nextPage, true, delta > 0 ? 'next' : 'prev');
+      }, st.phase === 'loading');
+      bar.dataset.key = `skips-page:${key}:${curPage}:${total}`;
+      sec.append(bar);
+    }
+    const ul = h('ul', 'audit-coverage-skips-list');
+    rows.forEach((row) => {
+      const li = h('li', 'audit-coverage-skip-item');
+      const ref = h('div', 'audit-coverage-skip-ref');
+      if (row.location) ref.append(h('code', 'audit-skip-loc', row.location));
+      ref.append(h('code', 'sh-key', row.pairId));
+      if (typeof row.fingerprint === 'string' && row.fingerprint) {
+        const fp = h('code', 'audit-skip-fp', row.fingerprint.slice(0, 12));
+        fp.title = `Fingerprint ${row.fingerprint}`;
+        ref.append(fp);
+      }
+      if (posInt(row.line)) ref.append(h('span', 'audit-coverage-skip-line', `Reply line ${fmt(row.line)}`));
+      li.append(ref, text.fill(h('p', 'audit-skip-reason'), row.reason, repoUrl, new Set(), 'notes'));
+      ul.append(li);
+    });
+    sec.append(ul);
+  }
+
+  function loadSkipPage(sec, S, repo, repoUrl, audit, meta, x, page = 1, force = false, focusNav = null) {
+    if (!meta.available || meta.count === 0 || !repo) return;
+    const key = `${repo}\0${audit}\0${meta.runId}\0${meta.sha}`;
+    const prev = skipCache.get(key);
+    if (!force && prev && prev.revision === meta.revision && prev.page === page && (prev.phase === 'ready' || prev.phase === 'loading')) {
+      return;
+    }
+    if (typeof window.DASH_APP.readAudit !== 'function') {
+      skipCache.set(key, { phase: 'error', page, revision: meta.revision, error: 'Audit reader is unavailable.' });
+      if (sec.isConnected && sec.dataset.skipKey === key) fillSkipsEl(sec, S, repo, repoUrl, audit, meta, x);
+      return;
+    }
+    const reqId = ++skipReqSeq;
+    const hostDet = sec.closest('details');
+    const loading = { phase: 'loading', page, revision: meta.revision, reqId, rows: prev?.revision === meta.revision ? prev.rows : null,
+      total: prev?.revision === meta.revision ? prev.total : meta.count, pageSize: prev?.pageSize || 50 };
+    skipCache.set(key, loading);
+    if (sec.isConnected && sec.dataset.skipKey === key) fillSkipsEl(sec, S, repo, repoUrl, audit, meta, x);
+    let settled = false;
+    window.DASH_APP.readAudit({ repo, audit, status: 'skips', id: meta.runId, sha: meta.sha, page: String(page) }).then((res) => {
+      const cur = skipCache.get(key);
+      if (cur !== loading || cur.reqId !== reqId) return;
+      settled = true;
+      if (!isObj(res) || res.repo !== repo || res.audit !== audit || res.runId !== meta.runId || res.sha !== meta.sha) {
+        throw new Error('Skip reasons did not match this audit run.');
+      }
+      if (res.available === false) {
+        skipCache.set(key, { phase: 'unavailable', page: 1, revision: meta.revision,
+          reason: typeof res.reason === 'string' && res.reason ? res.reason : 'Accepted skip reasons are not recorded for this run.' });
+      } else if (res.available === true && Array.isArray(res.rows) && count(res.total) && posInt(res.page) && posInt(res.pageSize)) {
+        skipCache.set(key, { phase: 'ready', page: res.page, pageSize: res.pageSize, total: res.total, revision: meta.revision, rows: res.rows });
+      } else {
+        throw new Error('Invalid accepted skips page.');
+      }
+    }).catch((err) => {
+      const cur = skipCache.get(key);
+      if (cur !== loading || cur.reqId !== reqId) return;
+      settled = true;
+      skipCache.set(key, { phase: 'error', page, revision: meta.revision, error: err?.message || 'Cannot load accepted review skips.' });
+    }).finally(() => {
+      if (!settled) return;
+      const liveSec = sec.isConnected && sec.dataset.skipKey === key ? sec : hostDet?.querySelector('.audit-coverage-skips');
+      if (!liveSec || !liveSec.isConnected || liveSec.dataset.skipKey !== key) return;
+      const doc = liveSec.ownerDocument;
+      const activeEl = doc?.activeElement;
+      const stillHere = Boolean(focusNav && liveSec.closest('details')?.open)
+        && (!activeEl || activeEl === doc.body || activeEl === doc.documentElement
+            || liveSec.querySelector('.sh-audit-pages')?.contains(activeEl));
+      fillSkipsEl(liveSec, S, repo, repoUrl, audit, meta, x);
+      if (stillHere) {
+        const btns = liveSec.querySelectorAll('.sh-audit-pages button');
+        const pick = focusNav === 'next' ? (!btns[1]?.disabled ? btns[1] : btns[0]) : (!btns[0]?.disabled ? btns[0] : btns[1]);
+        if (pick && !pick.disabled) S.ctx.focusQuiet(pick);
+      }
+    });
+  }
+
+  function skipsSectionEl(S, r, c, x, opts) {
+    if (c === undefined || !opts.audit) return null;
+    const repo = typeof x?.repo === 'string' ? x.repo : '';
+    if (!repo) return null;
+    const repoUrl = S.ctx.text.repoOf(x);
+    const meta = skipMetaOf(r);
+    if (!meta) return null;
+    const sec = S.ctx.h('div', 'audit-coverage-skips');
+    const key = `${repo}\0${opts.audit}\0${meta.runId}\0${meta.sha}`;
+    const trigger = (el) => loadSkipPage(el, S, repo, repoUrl, opts.audit, meta, x, 1, false);
+    skipLoaders.set(key, trigger);
+    fillSkipsEl(sec, S, repo, repoUrl, opts.audit, meta, x);
+    const st = skipCache.get(key);
+    if ((!meta.available || meta.count === 0) && st?.phase === 'loading') skipCache.delete(key);
+    const needsFetch = meta.available && meta.count > 0 && (!st || st.revision !== meta.revision);
+    if (needsFetch) {
+      Promise.resolve().then(() => {
+        if (sec.isConnected && sec.dataset.skipKey === key && sec.closest('details')?.open) trigger(sec);
+      });
+    }
+    return sec;
+  }
+
   function summary(S, r, c, x, skippedLabel, opts = {}) {
     const { h, chip, text } = S.ctx;
     const repo = text.repoOf(x);
@@ -519,6 +697,14 @@ window.DASH_APP.part('heals-coverage', () => {
         grid.append(sec);
       });
       det.append(sum, grid);
+      const skipsSec = skipsSectionEl(S, r, c, x, opts);
+      if (skipsSec) det.append(skipsSec);
+      det.addEventListener('toggle', () => {
+        if (!det.open) return;
+        const curSec = det.querySelector('.audit-coverage-skips');
+        const trigger = curSec && skipLoaders.get(curSec.dataset.skipKey);
+        if (trigger) trigger(curSec);
+      });
       box.append(det);
     }
     return box;
@@ -564,3 +750,4 @@ window.DASH_APP.part('heals-coverage', () => {
 
   return { active, knownState, progressKey, costKey, costStale, costDisplay, modelCostEls, accounting, outstanding, nextActionText, isNewer, runTime, sentence, stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable, waveProgress, showsPairs };
 });
+})();

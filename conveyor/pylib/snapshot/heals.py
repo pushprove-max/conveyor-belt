@@ -19,7 +19,7 @@ import subprocess
 import sys
 
 from ..rowsview import issuepick, wholeend
-from . import auditprio, procs
+from . import auditprio, auditskips, procs
 from .acts import Bad, actrecords, markdead, values
 from .declined import one as _one
 from .facts import PackError, lastline, readjson, readtext
@@ -753,6 +753,8 @@ def _audit_run(r, folder, now, filed_cap=AUDIT_OPEN_CAP, prices=None):
         out["findingCount"] = len(r["findings"])
     for key in ("cards", "skipped"):
         items = [c for c in r[key] if isinstance(c, dict)] if isinstance(r.get(key), list) else []
+        if key == "skipped":
+            items = auditskips.non_accepted_skips(items)
         out[key] = [_audit_preview(c) for c in items[:AUDIT_OPEN_CAP]]
         if len(items) > AUDIT_OPEN_CAP:
             out[key + "Total"] = len(items)
@@ -903,9 +905,12 @@ def auditpart(acts, recs, subdir, now=None, prices=None, project=None):
     queued = sort_by([r for r in recs if r.get("state") == "queued"], lambda r: [r.get("asked"), r.get("start")])
     ended = sort_by([r for r in recs if r.get("state") not in ("running", "queued")], lambda r: [r.get("end") or r.get("start"), r.get("start"), r.get("asked")])
     raw_run = running[-1] if running else queued[0] if queued else ended[-1] if ended else None
-    store = readjson(os.path.join(folder, "findings.json"))
-    store = store if isinstance(store, dict) else {}
+    store, store_err = auditskips.read_findings_store(os.path.join(folder, "findings.json"))
     run = None if raw_run is None else _audit_run(raw_run, folder, now, prices=prices)
+    if run is not None:
+        skips_meta = auditskips.audit_skips_meta(store, run, error=store_err)
+        if skips_meta is not None:
+            run["acceptedSkips"] = skips_meta
     same = run is None or store.get("lastScanId") == run["id"]
     cov = run and run["coverage"]
     if run and _audit_checkpoint(raw_run, store, subdir):

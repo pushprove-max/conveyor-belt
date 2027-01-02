@@ -30,7 +30,9 @@ def ca_pair_meta($doc):
                   else null end),
       location: (if ($c.pairs[.] | type) == "array" and ($c.pairs[.] | length) == 2
                  then "\($c.pairs[.][0] | ca_fmt_loc) ↔ \($c.pairs[.][1] | ca_fmt_loc)"
-                 elif ($c.locations[0] | type) == "object" then ($c.locations[0] | ca_fmt_loc)
+                 elif ($c.pairIds | length) == 1 and ($c.locations[0] | type) == "object"
+                   and ((($c.kind // "") | IN("duplicate-helper", "diverged-contract", "wrapper-bypass") | not)
+                        or ($c.locations | length) <= 2) then ($c.locations[0] | ca_fmt_loc)
                  else null end)
     }
   })] | from_entries;'
@@ -807,6 +809,9 @@ ca_parse() { # <text file> <the record> [<dossier file>] [<event cause>] [<model
     | (.refusalProse // false) as $rprose
     | ca_pair_meta($dos[0]) as $meta
     | ($expected - $kept - $vskips - $handled | unique) as $uids
+    | .skipped |= map(if .pairId and .fingerprint then
+        (($meta[.pairId] // {}) | with_entries(select(.value != null))) + .
+      else . end)
     | .skipped as $sk
     | ($uids | map(. as $pid |
         (first($sk[] | select(.about == $pid and (.fingerprint | not)) | .why) // null) as $why |

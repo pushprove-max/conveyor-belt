@@ -9,7 +9,7 @@ from collections import Counter
 
 from .. import local_checkout, nofollow
 from ..tracker.local import _read_host_config
-from . import auditcost, auditprio, heals, suite, testmap
+from . import auditcost, auditprio, auditskips, heals, suite, testmap
 from .tabs import digest
 
 SIZE = 50
@@ -32,6 +32,15 @@ def matches(item, query):
                for value in obj.values())
 
 
+def _read_store(state, folder):
+    with nofollow.directory(state, "testactions/" + folder) as directory, \
+            os.fdopen(nofollow.open_regular(directory, "findings.json"), encoding="utf-8") as stream:
+        store = json.load(stream)
+    if not isinstance(store, dict):
+        raise TypeError("Invalid findings store")
+    return store
+
+
 def progress(state, acts, query, prices=None):
     ident = query["id"]
     action = "pattern-scan" if query["audit"] == "patterns" else query["audit"] + "-audit"
@@ -46,12 +55,53 @@ def progress(state, acts, query, prices=None):
                 "reviewed", "remaining", "total", "activeWindow", "continueId")
         out = {**{k: run[k] for k in keys if k in run}, "hasText": testmap.hastext(acts, ident)}
     else:
-        folder = os.path.join(acts, heals.AUDITS[action])
+        subdir = heals.AUDITS[action]
+        folder = os.path.join(acts, subdir)
         out = heals._audit_run(run, folder, time.time(), filed_cap=None, prices=prices)
+        store_err = None
+        try:
+            store = _read_store(state, subdir)
+        except FileNotFoundError:
+            store = {}
+        except (OSError, ValueError, TypeError):
+            store = {}
+            store_err = auditskips.UNREADABLE_STORE
+        skips_meta = auditskips.audit_skips_meta(store, out, error=store_err)
+        if skips_meta is not None:
+            out["acceptedSkips"] = skips_meta
     cost = auditcost.read_cost(acts, ident, out, prices=prices, live=True)
     if cost is not None:
         out["cost"] = cost
     return {"run": out}
+
+
+def skips(state, query):
+    ident, sha, audit = query["id"], query["sha"], query["audit"]
+    action = audit + "-audit"
+    subdir = heals.AUDITS[action]
+    try:
+        with nofollow.directory(state, "testactions") as directory, \
+                os.fdopen(nofollow.open_regular(directory, ident + ".json"), encoding="utf-8") as stream:
+            record = json.load(stream)
+    except FileNotFoundError:
+        record = None
+    if record is not None and (not isinstance(record, dict) or record.get("id") != ident
+                               or record.get("action") != action or record.get("commit") != sha):
+        return {"error": "The action record does not match this audit or revision."}
+    base = {"repo": query["repo"], "audit": audit, "runId": ident, "sha": sha, "pageSize": SIZE}
+    try:
+        store = _read_store(state, subdir)
+    except FileNotFoundError:
+        store = {}
+    except (OSError, ValueError, TypeError):
+        return {**base, "available": False, "reason": auditskips.UNREADABLE_STORE,
+                "total": 0, "page": 1, "revision": None, "rows": []}
+    available, items, why = auditskips.accepted_skip_entries(store, ident, sha)
+    if not available:
+        return {**base, "available": False, "reason": why, "total": 0, "page": 1, "revision": None, "rows": []}
+    page = min(int(query["page"]), max(1, (len(items) + SIZE - 1) // SIZE))
+    rows = items[(page - 1) * SIZE:page * SIZE]
+    return {**base, "available": True, "total": len(items), "page": page, "revision": digest(items), "rows": rows}
 
 
 def read(main, query):
@@ -60,6 +110,8 @@ def read(main, query):
     if query["status"] == "progress":
         prices = auditcost.prices_for_main(main, os.environ)
         return progress(state, acts, query, prices=prices)
+    if query["status"] == "skips":
+        return skips(state, query)
     action = query["audit"] + "-audit"
     folder = heals.AUDITS[action]
     if "resource" in query and query["resource"] not in heals.AUDIT_RESOURCES:
@@ -72,10 +124,8 @@ def read(main, query):
         direct = folder == "security" and query["condition"] == "Exposed secret"
         if not direct and query["condition"] not in spec.conditions:
             return {"invalid": "Unknown condition for this audit."}
-    with nofollow.directory(state, "testactions/" + folder) as directory, \
-            os.fdopen(nofollow.open_regular(directory, "findings.json"), encoding="utf-8") as stream:
-        store = json.load(stream)
-    if not isinstance(store, dict) or not isinstance(store.get("findings"), list) \
+    store = _read_store(state, folder)
+    if not isinstance(store.get("findings"), list) \
             or ("legacyFindings" in store and not isinstance(store["legacyFindings"], list)):
         raise TypeError("Invalid findings store")
     records = [r for r in heals.actrecords(acts).valid if r.get("action") == action]

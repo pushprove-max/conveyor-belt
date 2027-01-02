@@ -242,6 +242,16 @@ ca_store() { # <the record> <proposals json> <coverage json> [advance watermark:
     if new=$(jq -c --arg reopen "$reopen" --slurpfile p <(printf '%s' "$2") --arg id "$id" --arg sha "$sha" --arg t "$now" --arg w "$adv" --arg a "$area" --argjson cov "${3:-null}" \
       --arg scope "${ca_scope:-}" --arg digest "${ca_digest:-}" --arg final "${4:-1}" --arg sub "${CA_SUB:-}" --argjson mis "$mis" \
       --slurpfile progress <(printf '%s' "${ca_checkpoint:-null}") "$CA_DISPLACE_MIS_JQ"'
+      def accepted_skip:
+        select((.pairId | type) == "string"
+               and (.fingerprint | type) == "string" and (.fingerprint | test("^[0-9a-f]{64}$"))
+               and (.why | type) == "string" and (.why | test("[^[:space:]]")));
+      def skip_entry($t; $sha):
+        {fingerprint: .fingerprint, reason: .why, skippedAt: $t, scanSha: $sha}
+        + (if (.line | type) == "number" and .line > 0 and (.line == (.line | floor)) then {line: .line} else {} end)
+        + (if (.location | type) == "string" and .location != "" then {location: .location} else {} end)
+        + (if (.detector | type) == "string" and .detector != "" then {detector: .detector} else {} end)
+        + (if (.skipCode | type) == "string" and .skipCode != "" then {skipCode: .skipCode} else {} end);
       $p[0] as $prop
       | ca_displace_mis($mis)
       | if $scope == "" or $digest == "" then .
@@ -251,8 +261,18 @@ ca_store() { # <the record> <proposals json> <coverage json> [advance watermark:
           + (if $sub == "ssot" then {pairBinding: 1} else {} end)) end
       | .lastScanId = $id | .lastScanAt = $t | .lastCoverage = $cov | .unjudged = ($prop.unjudged // [])
       | (if $w != "" then .watermarkSha = $w else . end)
-      | reduce ($prop.skipped[] | select(.pairId and .fingerprint)) as $s (.;
+      | reduce ($prop.skipped[]? | select(.pairId and .fingerprint)) as $s (.;
           .skippedLedger[$s.pairId] = {fingerprint: $s.fingerprint, reason: $s.why, skippedAt: $t, scanSha: $sha})
+      | if ($id | test("^[0-9a-f]{12}$")) and ($sha | test("^[0-9a-f]{40,64}$")) then
+          if (.skippedByRun[$id].sha // null) != null and .skippedByRun[$id].sha != $sha then
+            error("skippedByRun sha mismatch for " + $id)
+          else
+            .skippedByRun[$id] = {sha: $sha, items: (.skippedByRun[$id].items // {})}
+            | reduce ([$prop.skipped[]? | accepted_skip])[] as $s (.;
+                if (.skippedByRun[$id].items | has($s.pairId)) then .
+                else .skippedByRun[$id].items[$s.pairId] = ($s | skip_entry($t; $sha)) end)
+          end
+        else . end
       | ($prop.cards | map({key: .pairId, value: {title, body}}) | from_entries) as $cs
       | reduce ($prop.findings | arrays // [])[] as $n (.;
           ($n + {area: (if $a == "" then null else $a end), scanId: $id, scanSha: $sha, card: ($cs[$n.pairId] // null), writtenAt: $t}) as $base

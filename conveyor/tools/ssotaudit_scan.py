@@ -502,9 +502,12 @@ def _build_dup_candidates(funcs, groups, sims, project):
         ordered = _dedupe_func_members(members)
         key = _pick_group_key([norm_key(m.name) for m in ordered])
         ident_members = [(m.path, norm_key(m.name)) for m in ordered]
+        top = ordered[:MAX_LOCS]
+        locs = [{'path': m.path, 'symbol': m.name, 'line': m.line, 'endLine': m.end_line,
+                 'production': m.production} for m in top]
         pair_map = {}
-        for i, a in enumerate(ordered[:MAX_LOCS]):
-            for b in ordered[i + 1:MAX_LOCS]:
+        for i, a in enumerate(top):
+            for b in top[i + 1:]:
                 if a.path != b.path:
                     pid = pair_id(project, 'duplicate-helper', min(norm_key(a.name), norm_key(b.name)),
                                   (a.path, norm_key(a.name)), (b.path, norm_key(b.name)))
@@ -527,11 +530,7 @@ def _build_dup_candidates(funcs, groups, sims, project):
             'score': score,
             'similarity': round(avg_sim, 3),
             'summary': f'{len(paths)} files define structurally similar helper functions ({state})',
-            'locations': [
-                {'path': m.path, 'symbol': m.name, 'line': m.line, 'endLine': m.end_line,
-                 'production': m.production}
-                for m in ordered[:MAX_LOCS]
-            ],
+            'locations': locs,
         })
     return candidates
 
@@ -726,9 +725,12 @@ def _build_fact_candidates(grouped, project):
         if not diverged and ordered[0].trivial:
             continue
         ident_members = [(it.path, it.key) for it in ordered]
+        top = ordered[:MAX_LOCS]
+        locs = [{'path': it.path, 'symbol': it.raw_name, 'line': it.line, 'value': it.preview,
+                 'production': True} for it in top]
         pair_map = {}
-        for i, a in enumerate(ordered[:MAX_LOCS]):
-            for b in ordered[i + 1:MAX_LOCS]:
+        for i, a in enumerate(top):
+            for b in top[i + 1:]:
                 pid = pair_id(project, 'diverged-contract', key, (a.path, a.key), (b.path, b.key))
                 pair_map.setdefault(pid, [_pair_ep(a.path, a.raw_name, a.line), _pair_ep(b.path, b.raw_name, b.line)])
         pids = sorted(pair_map)
@@ -749,11 +751,7 @@ def _build_fact_candidates(grouped, project):
             'score': score,
             'values': list(dict.fromkeys(it.preview for it in ordered))[:4],
             'summary': f'{len(ordered)} files define {subtype} `{key}` ({state})',
-            'locations': [
-                {'path': it.path, 'symbol': it.raw_name, 'line': it.line, 'value': it.preview,
-                 'production': True}
-                for it in ordered[:MAX_LOCS]
-            ],
+            'locations': locs,
         })
     return candidates
 

@@ -7093,9 +7093,11 @@ check, the Board clears any late read error and keeps the completed receipt visi
 The result summary starts with a short outcome heading, one line for what the run reviewed, and compact metadata
 for files scanned and run time (commits scanned and revision for **Commit Patterns**). In **Commit Patterns**, the
 outcome heading counts the patterns the scan found, before closed or landed entries are filtered out. A continued
-audit labels its findings and reviewed counts as including saved results. Open **Review details** to read
-aligned counts for groups, pairs and skipped files (or evidence windows in **Commit Patterns**). Unknown counts say
-**Unknown** instead of `0`. Stored open findings stay in the **Open Verified** tile and **Open** tab rather than
+audit labels its findings and reviewed counts as including saved results. Open **Review details** to read aligned counts for groups, pairs and skipped files (or evidence windows in **Commit Patterns**).
+In the Code Audits that review candidate pairs, **Accepted review skips** inside **Review details** shows the count, source reference and reason for each candidate the reviewer accepted as skipped in that run, with **Previous** and **Next** paging for large lists.
+It loads when you open **Review details** and stays separate from skipped files, already handled work, invalid or missing replies, and dismissals.
+If an earlier run did not record skip reasons, or the findings store cannot be read, the section says **Unavailable** instead of `0`.
+Unknown counts say **Unknown** instead of `0`. Stored open findings stay in the **Open Verified** tile and **Open** tab rather than
 inside the run summary. An incomplete run keeps remaining work, the cause and the next action visible without opening
 **Review details**. An active run keeps the wave or window and reviewed progress visible without repeating the wave
 or file count already shown in **Audit progress**.

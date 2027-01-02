@@ -742,6 +742,7 @@
       grp.append(head);
       if (data.run || data.coverage) grp.append(coverage().summary(S, data.run, data.coverage, x, skippedLabel, {
         unjudged: coverage().active(data.run) ? [] : (data.recordedUnjudged || data.unjudged),
+        audit: inst.cfg.prefix,
       }));
       const trunc = truncBannerEl(inst, data.coverage);
       if (trunc) grp.append(trunc);
@@ -842,6 +843,7 @@
     const prior = pending || isRunning(data.run) || data.run?.awaitingResults;
     if (!pending && (data.run || data.coverage)) {
       const summary = coverage().summary(inst.deps.S, data.run, data.coverage, x, skippedLabel, {
+        audit: inst.cfg.prefix,
         unjudged: prior ? [] : (data.recordedUnjudged || data.unjudged),
         hasProgress: isRunning(data.run),
         unavailable: Boolean(isRunning(data.run) && inst.progress?.error?.()),

@@ -431,7 +431,7 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
     fi
   fi
   if [ "$state" = done ]; then
-    if [ "$has_sk" = 1 ]; then empty_wres=$merged; fi
+    if [ "$has_sk" = 1 ]; then empty_wres=$(jq -c '.skipped = []' <<<"$merged"); fi
     ca_save_incremental "$r" "$empty_wres" "$merged" "$cov" '[]' "final" 1 || :
     if [ "$state" = done ] && [ "$ever_held" = 1 ]; then state=failed; why="Some groups still need a decision."; fi
   fi
