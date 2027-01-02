@@ -1767,7 +1767,8 @@ or narrow the area first.
 Use **Previous** and **Next** to read long lists of findings. The range shows which matches are on the page
 and how many there are in all. Search and filters apply to all open findings in the project. To include findings
 that the skeptic disputed, choose **Show Disputed**. In **Performance**, **Disputed** shows only those findings.
-The ribbon counts all open findings. If a page fails to load, choose **Retry**.
+The ribbon counts all open findings. If results change before the next page loads, including during
+**Previous**, choose **Reload page 1**. If a page fails to load for another reason, choose **Retry**.
 
 **Select all visible** checks only this page. Those checks clear when you leave the page.
 **Select all matching** checks the open findings on every page for this project, audit and set of filters.

@@ -972,10 +972,17 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
     makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: [], dismissed: [], filed: [] } }));
   const origLiveFetch = wPerfLive.fetch;
   const liveRevs = [];
+  let holdPrev = null;
+  let releasePrev = null;
   wPerfLive.fetch = async (url, opts) => {
     if (!url.startsWith('api/audit-findings?')) return origLiveFetch(url, opts);
     const q = new URL(url, wPerfLive.location.href).searchParams;
     liveRevs.push([q.get('page'), q.get('revision')]);
+    if (holdPrev && q.get('page') === '1' && q.get('revision')) {
+      const gate = holdPrev;
+      holdPrev = null;
+      await gate;
+    }
     if (q.get('revision') && q.get('revision') !== rev) {
       return { ok: false, status: 409, text: async () => 'Audit results changed. Reload the findings and try again.' };
     }
@@ -1005,6 +1012,58 @@ test('all-projects paging ranks P1 on page 1, expired page transition asks to re
   assert.deepEqual(liveRevs.at(-1), ['1', null]);
   assert.deepEqual(Array.from(wPerfLive.document.querySelectorAll('.sh-pane-perf [data-pair]'), el => el.dataset.pair),
     repeated.map(r => r.pairId));
+  // Live update arriving while Previous from page 2 is in flight must keep expectedRevision instead of loading the changed page 1.
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  rev = 'rev-dismissed';
+  holdPrev = new Promise(resolve => { releasePrev = resolve; });
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button').click();
+  snap(wPerfLive, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: repeated.slice(0, 50), openTotal: 51,
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    findingsRev: 'rev-snap-3', dismissed: [], filed: [] } }));
+  releasePrev();
+  await settle();
+  assert.deepEqual(liveRevs.at(-1), ['1', 'rev-expired']);
+  assert.match($(wPerfLive, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerfLive, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(liveRevs.at(-1), ['1', null]);
+  // After Previous completes successfully onto page 1, a later live update refreshes page 1 normally without carrying revision.
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button').click();
+  await settle();
+  assert.deepEqual(liveRevs.at(-1), ['1', 'rev-dismissed']);
+  rev = 'rev-dismissed-2';
+  snap(wPerfLive, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: repeated.slice(0, 50), openTotal: 51,
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    findingsRev: 'rev-snap-4', dismissed: [], filed: [] } }));
+  await settle();
+  assert.deepEqual(liveRevs.at(-1), ['1', null]);
+  assert.doesNotMatch($(wPerfLive, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  // Dropping from server-paged to unpaged during an in-flight Previous from page 2 must also require Reload page 1.
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button:last-child').click();
+  await settle();
+  holdPrev = new Promise(resolve => { releasePrev = resolve; });
+  $(wPerfLive, '.sh-pane-perf .sh-audit-pages button').click();
+  snap(wPerfLive, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: repeated.slice(0, 50),
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    dismissed: [], filed: [] } }));
+  releasePrev();
+  await settle();
+  assert.match($(wPerfLive, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerfLive, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
+  // Returning to server-paged before clicking Reload page 1 must not clear the prompt or fetch page 1 unchecked.
+  const revsBeforeReturn = liveRevs.length;
+  rev = 'rev-restored';
+  snap(wPerfLive, makeSnap({ perf: { run: { id: RUN, state: 'done' }, open: repeated.slice(0, 50), openTotal: 51,
+    priorities: { 'Measured hot': 1, 'Repeated work': 2, 'Startup work': 2, 'Large input': 3 },
+    findingsRev: 'rev-snap-5', dismissed: [], filed: [] } }));
+  await settle();
+  assert.equal(liveRevs.length, revsBeforeReturn);
+  assert.match($(wPerfLive, '.sh-pane-perf .sh-audit-pages').textContent, /Audit results changed/);
+  assert.equal($(wPerfLive, '.sh-pane-perf .sh-audit-pages button').textContent, 'Reload page 1');
 
   // E7 (local/unpaged): when all 51 rows fit in the snapshot (no findingsRev) and the profile expires while
   // viewing page 2, the Board must stop and ask to reload page 1 instead of repeating the former hot finding.

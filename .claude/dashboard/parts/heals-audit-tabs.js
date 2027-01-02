@@ -27,12 +27,16 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     return true;
   };
   const sameOrder = (prev, next, cmp) => prev && prev.length === next.length && samePrefix(prev, next, prev.length, cmp);
+  const carriedRevisionOf = state => {
+    if (ui.tab !== 'open' || !state) return undefined;
+    return state.number > 1 ? (state.result?.revision || state.expectedRevision) : (!state.result ? state.expectedRevision : undefined);
+  };
   let scope, detail, focusRepo, serial = 0;
 
   function refresh(repo) {
     const state = pages.get(repo);
     if (state?.revision) {
-      const expectedRevision = ui.tab === 'open' && state.number > 1 ? (state.result?.revision || state.expectedRevision) : undefined;
+      const expectedRevision = carriedRevisionOf(state);
       pages.set(repo, { number: state.number, expectedRevision, forRevision: expectedRevision ? state.revision : undefined });
     }
   }
@@ -385,16 +389,23 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     let state = pages.get(repo);
     if (!state || state.revision !== revision) {
       const number = state?.number || 1;
-      const modeChanged = ui.tab === 'open' && number > 1 && (
-        (!state?.revision && revision && state?.matches) ||
-        (state?.revision && !revision && (state.result || state.expectedRevision || state.changed)) ||
-        (state?.all && (state.mergedFor > 0 || state.streams || state.changed))
+      const pendingPrev = Boolean(!state?.result && state?.expectedRevision);
+      const modeChanged = ui.tab === 'open' && (
+        Boolean(state?.changed) ||
+        (number > 1 && (
+          (!state?.revision && revision && state?.matches) ||
+          (state?.all && (state.mergedFor > 0 || state.streams))
+        )) ||
+        (!revision && (
+          Boolean(state?.revision && number > 1 && (state.result || state.expectedRevision)) ||
+          pendingPrev
+        ))
       );
       if (modeChanged) {
         state = { number, revision, serial: ++serial, error: CHANGED_MSG, changed: true };
         pages.set(repo, state);
       } else {
-        const carriedRevision = ui.tab === 'open' && number > 1 ? (state?.result?.revision || state?.expectedRevision) : undefined;
+        const carriedRevision = carriedRevisionOf(state);
         const expectedRevision = state?.forRevision === revision ? state.expectedRevision : carriedRevision;
         state = { number, revision, expectedRevision, serial: ++serial };
         pages.set(repo, state);
