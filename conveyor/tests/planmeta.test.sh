@@ -268,6 +268,7 @@ t_planbudgetset() {
 }
 
 # Bug it catches (#4981 E5): planspend() dropped Antigravity conversation_id, so outside-cost exclusions could not skip it.
+# Live planuse() reads must omit agyId; only planspend() requests it.
 t_planagyid() {
   setup '[]'
   mkdir -p "$ST/plans" || fail "plans directory"
@@ -277,8 +278,11 @@ t_planagyid() {
 EOF
   fx_in '. "$HERE/lib/planrun.sh" || exit 1
     stepsusd() { echo 0.25; }
+    planuse antigravity gemini-4-neon-high "" "'"$T/$CASE/agy.out"'" > "'"$T/$CASE/live.json"'" || exit 1
     planspend "{\"plan\":\"0123456789ab\",\"run\":1,\"cli\":\"antigravity\"}" antigravity gemini-4-neon-high "" "'"$T/$CASE/agy.out"'"'
-  [ "$RC" = 0 ] || fail "planspend failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] || fail "planuse/planspend failed (rc=$RC): $(cat "$T/$CASE/run.out")"
+  jq -e 'has("agyId") | not' "$T/$CASE/live.json" > /dev/null \
+    || fail "planuse() included agyId without being asked by planspend(): $(cat "$T/$CASE/live.json")"
   jq -e '.step.agyId == "conv-plan-1"' "$ST/plans/spend.jsonl" > /dev/null \
     || fail "planspend did not keep Antigravity conversation_id as step.agyId: $(cat "$ST/plans/spend.jsonl")"
 }

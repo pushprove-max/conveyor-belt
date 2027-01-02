@@ -224,10 +224,12 @@ planmockfromdec() {
 . "$HERE/lib/planmock.sh" || exit 1
 . "$HERE/lib/plandraft.sh" || exit 1
 . "$HERE/lib/planexec.sh" || exit 1
-# <cli> <model> <effort> <output>: the run's usage as a step line {step, model, usage, tokens or stats, time, cli},
-# read by its CLI's own reader (SESSIONREAD, CODEXREAD, OPENCODEREAD, AGYREAD), with unread when it could not be read.
+# <cli> <model> <effort> <output> [agyid]: the run's usage as a step line {step, model, usage, tokens or stats, time,
+# cli}, read by its CLI's own reader (SESSIONREAD, CODEXREAD, OPENCODEREAD, AGYREAD), with unread when it could not be
+# read. With agyid, an Antigravity line keeps agyId (only planspend() asks for it).
 planuse() {
-  local d='' roll
+  local d='' roll agyid=false
+  [ "${5:-}" != agyid ] || agyid=true
   case $1 in
     claude) jq -cRn --arg m "$2" --arg e "$3" --argjson s 0 "$SESSIONREAD" "$4" | tail -n 1 \
       | jq -c --arg t "$(clock)" '{step: "plan", model, usage, stats, time: $t, cli: "claude"} + (if (.unread | type) == "string" then {unread} else {} end)' ;;
@@ -236,7 +238,7 @@ planuse() {
         + if .tokens != null then {usage, tokens} else {unread} end' "$4" ;;
     opencode) jq -Rcn --arg m "$2" --argjson s 0 --arg now "$(clock)" "$OPENCODEREAD"' | {step: "plan", model, time: $now, cli: "opencode"}
         + (if .tokens != null then {usage, tokens} else {} end) + (if (.unread | type) == "string" then {unread} else {} end)' "$4" ;;
-    antigravity) jq -cRn --arg m "$2" --arg e "$3" --argjson s 0 "$AGYREAD" "$4" | tail -n 1 \
+    antigravity) jq -cRn --arg m "$2" --arg e "$3" --argjson s 0 --argjson agyid "$agyid" "$AGYREAD" "$4" | tail -n 1 \
       | jq -c --arg t "$(clock)" '{step: "plan", model, usage, tokens, stats, time: $t, cli: "antigravity", agyId, unread} | del(.[] | nulls)' ;;
   esac
 }
@@ -246,7 +248,7 @@ planuse() {
 planspend() {
   local u usd=0
   if jq -Rne 'any(inputs; fromjson? | objects)' "$5" > /dev/null 2>&1; then
-    u=$(planuse "$2" "$3" "$4" "$5") && [ -n "$u" ] || u=$(jq -cn --arg m "$3" --arg c "$2" '{step: "plan", model: $m, cli: $c, unread: "the usage reader failed"}')
+    u=$(planuse "$2" "$3" "$4" "$5" agyid) && [ -n "$u" ] || u=$(jq -cn --arg m "$3" --arg c "$2" '{step: "plan", model: $m, cli: $c, unread: "the usage reader failed"}')
     if [ "$2" = codex ] && jq -e '.cxThread' <<<"$u" >/dev/null; then
       jq -c '.cxThread | {id, cxTotal: .total}' <<<"$u" > "$5.cxthread" || return 1
       cxfault "$u" "$(jq -r .plan <<<"$1")" 0

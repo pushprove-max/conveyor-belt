@@ -421,9 +421,10 @@ SH
 # Bug: an agy build stopped before its result was read as a Claude session's output (SESSIONREAD), which agy's events
 # are not, so its line had no usage and the Board could not price what it used. Its usage is the sum of the usage
 # of its steps that ended (a step still running is not counted, as watch() counts it).
+# Bug (#4981): AGYREAD gave the conversation id as agyId, which no card line may hold, so the records refused the line.
 t_agystopbuild() {
   agystopcase build .out <<'JSON'
-{"event":"init","init":{"model":"gem-1"}}
+{"event":"init","conversation_id":"conv-1","init":{"model":"gem-1"}}
 {"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"list_dir","usage":{"input_tokens":100,"cache_read_tokens":40,"output_tokens":5}}}
 {"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":50,"output_tokens":3}}}
 {"event":"step_update","step_update":{"step_index":3,"state":"RUNNING","step_type":"tool","tool_name":"run_command","usage":{"input_tokens":999,"output_tokens":9}}}
