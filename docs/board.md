@@ -1076,8 +1076,8 @@ test reports outside those folders do not open.
 Each mockup opens by itself at most once per session. If you close the tab or run `cb-browser unwatch`, the next save
 does not open it again in that session. It never replaces an open page, and on a narrow screen the Board shows the
 browser chip only. Card sessions and sessions with no browser installed run no check and show no error. A mockup of the
-Plan page keeps its own live preview. After updating Conveyor, run `foreman.sh setup` and restart any already-open
-OpenCode session once so it loads the new plugin.
+Plan page keeps its own live preview. After updating Conveyor, run `foreman.sh setup`; already-open OpenCode sessions
+still preview newly saved mockups through `pretool`, and a restart is needed only to load JS plugin changes.
 
 Agents save a complete page with its frame first, then save again after each section by moving a temporary file from
 the same folder over the mockup. Each save reloads the mockup in its own tab and keeps the scroll position and which

@@ -39,7 +39,9 @@ export const abs = (dir, p) => (typeof p === "string" && p !== "" && !isAbsolute
 // between an update's header, its `*** End of File` and its next `@@` is no line of a chunk, as OpenCode 2.x skips it.
 // The patch closes at its last line that is not blank, which, its indent taken off as OpenCode 2.x does, is
 // `*** End Patch`; an `*** End Patch` before it outside a hunk's context is refused at the next line that is not blank.
-export function patchcalls(text, d) {
+// When `markEmptyDelete` is true, an update chunk that removes lines with no `+` line carries `delete_lines: true`
+// so callers can distinguish line deletion from replacing a line with a single blank line (`+`).
+export function patchcalls(text, d, { markEmptyDelete = false } = {}) {
   const t = String(text ?? "").trim()
   const h = t.match(/^(?:cat\s+)?<<['"]?(\w+)['"]?\s*\n([\s\S]*?)\n\1\s*$/)
   const lines = (h ? h[2] : t).split("\n")
@@ -118,8 +120,9 @@ export function patchcalls(text, d) {
       else { chunk.n.push(l.slice(1)); added.push(l.slice(1)) }
     }
     close()
-    if (chunks.length === 1) calls.push(["Edit", { file_path: file, old_string: chunks[0].o.join("\n"), new_string: chunks[0].n.join("\n"), replace_all: false }])
-    else if (chunks.length > 1) calls.push(["MultiEdit", { file_path: file, edits: chunks.map((c) => ({ old_string: c.o.join("\n"), new_string: c.n.join("\n"), replace_all: false })) }])
+    const del = (c) => (markEmptyDelete && c.o.length > 0 && c.n.length === 0 ? { delete_lines: true } : {})
+    if (chunks.length === 1) calls.push(["Edit", { file_path: file, old_string: chunks[0].o.join("\n"), new_string: chunks[0].n.join("\n"), replace_all: false, ...del(chunks[0]) }])
+    else if (chunks.length > 1) calls.push(["MultiEdit", { file_path: file, edits: chunks.map((c) => ({ old_string: c.o.join("\n"), new_string: c.n.join("\n"), replace_all: false, ...del(c) })) }])
     else if (to) calls.push(["Write", { file_path: file, content: "" }])
     if (to) {
       const target = abs(d, to)

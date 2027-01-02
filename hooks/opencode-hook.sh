@@ -50,6 +50,13 @@ if [ "${1:-}" = state ]; then
   [ -z "${clear_prompt_kind:-}" ] || args+=(--clear-prompt-kind "$clear_prompt_kind")
   [ -z "${prompt_rev:-}" ] || args+=(--prompt-rev "$prompt_rev")
   CONVEYOR_INTERACTIVE_CLI=opencode command bash "$hook_dir/term-state.sh" set "${args[@]}" "$state" "${detail:-}" >/dev/null 2>&1 || true
+  if [ -z "${CONVEYOR_CARD:-}" ] && [[ $state == working || $state == idle || $state == clear ]]; then
+    aw_rt=${CB_BROWSER_STATE_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/conveyor-browser}}
+    aw_rt=${aw_rt:-/tmp/cb-$UID}
+    if [ -d "$aw_rt/autowatch/pending" ]; then
+      bash "$hook_dir/../conveyor/browser/auto-watch.sh" --check-pending <<<"$hook" >/dev/null 2>&1 || true
+    fi
+  fi
   exit 0
 fi
 pass() { exit 0; }
@@ -114,10 +121,18 @@ case ${1:-} in
         if [ -n "$guard_out" ]; then
           deny "conveyor: a shared guard rewrote this $tool call, and only a command's rewrite can be applied here: refused"
         fi
+        if [ -z "${CONVEYOR_CARD:-}" ] && { [ -n "${CB_BROWSER_URL:-}" ] || [ -n "${TMUX_PANE:-}" ]; } \
+            && ! jq -e '.posttool_html == true' <<<"$hook" >/dev/null 2>&1; then
+          bash "${here:?}/../browser/auto-watch.sh" --after-pretool <<<"$hook" >/dev/null 2>&1 || true
+        fi
         ;;
       patch | apply_patch)
         if ! guard_out=$(run_patch_guards); then
           deny "${guard_out:-Refused by Conveyor guard.}"
+        fi
+        if [ -z "${CONVEYOR_CARD:-}" ] && { [ -n "${CB_BROWSER_URL:-}" ] || [ -n "${TMUX_PANE:-}" ]; } \
+            && ! jq -e '.posttool_html == true' <<<"$hook" >/dev/null 2>&1; then
+          bash "${here:?}/../browser/auto-watch.sh" --after-pretool <<<"$hook" >/dev/null 2>&1 || true
         fi
         ;;
     esac
