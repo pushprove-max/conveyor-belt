@@ -280,6 +280,7 @@
     summary.append(h(doc, 'span', 'chat-step-label', stepLabel(ev)));
     if (active && ev.status === 'running') {
       details.classList.add('is-background');
+      if (ev.stepKind === 'agent') details.dataset.agent = '1';
       summary.append(h(doc, 'span', 'chat-step-badge', 'Running in background'));
     }
 

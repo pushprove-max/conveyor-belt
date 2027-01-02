@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Claude Code JSONL transcript normalizer for dashboard_server_term_chat_norm.py.
 import json
+import re
 
 from dashboard_server_term_chat_media import (
     extract_content_image,
@@ -31,6 +32,32 @@ from dashboard_server_term_chat_step import (
     extract_stopped_task_id,
     finalize_pending_steps,
 )
+
+
+def async_launch(rec, block, text):
+    """A synchronous agent also returns an agentId. Its result must never start a timer."""
+    result = rec.get('toolUseResult')
+    if isinstance(result, dict):
+        owner = result.get('tool_use_id') or result.get('toolUseId') or rec.get('toolUseID')
+        msg = rec.get('message')
+        content = msg.get('content') if isinstance(msg, dict) else rec.get('content')
+        if owner:
+            if owner != block.get('tool_use_id'):
+                result = None
+        elif isinstance(content, list) and any(
+                other is not block and isinstance(other, dict) and other.get('type') == 'tool_result'
+                for other in content):
+            result = None
+    data = result if isinstance(result, dict) else block
+    if data.get('resumedAgentId') or data.get('status') == 'async_launched' or data.get('isAsync') is True:
+        ids = extract_bg_task_ids(data)
+        if ids:
+            return ids[0], data
+    elif result is None and text.startswith('Async agent launched successfully'):
+        match = re.search(r'\bagentId:\s*([\w.-]+)', text)
+        if match:
+            return match[1], {'agentId': match[1]}
+    return '', {}
 
 
 def _claude_context_from_history(read_before, end_off, records):
@@ -74,7 +101,9 @@ def _claude_context_from_history(read_before, end_off, records):
             elif btype == 'tool_result':
                 cid = block.get('tool_use_id')
                 if cid:
-                    for tid in extract_bg_task_ids(block, _tool_output_text(block.get('content'))):
+                    text = _tool_output_text(block.get('content'))
+                    agent, _ = async_launch(rec, block, text)
+                    for tid in ([agent] if agent else extract_bg_task_ids(block, text)):
                         bg_tasks[tid] = str(cid)
     return bg_tasks, stopped_tasks
 
@@ -160,11 +189,12 @@ def _normalize_claude(records, oversized, *, file_id='', max_media_bytes=None, o
                         has_tool_result = True
                         call_id = block.get('tool_use_id') or f'{uid}:{idx}'
                         out_txt = _tool_output_text(block.get('content'))
-                        for tid in extract_bg_task_ids(block, out_txt):
+                        agent, _ = async_launch(rec, block, out_txt)
+                        for tid in ([agent] if agent else extract_bg_task_ids(block, out_txt)):
                             bg_tasks[tid] = str(call_id)
                         t_imgs = extract_tool_result_images(start, tag, idx, block.get('content'), max_bytes=max_media_bytes)
                         _touch_origin(origins, _merge_tool_event(events, by_id, call_id, ts=ts,
-                                          output=out_txt,
+                                          output=out_txt, status='running' if agent else None,
                                           is_error=bool(block.get('is_error')), rev=2, images=t_imgs), start)
                     elif rtype == 'assistant' and btype == 'thinking':
                         events.append({'id': f'{uid}:{idx}', 'kind': 'thinking', 'rev': 1, 'role': 'assistant',

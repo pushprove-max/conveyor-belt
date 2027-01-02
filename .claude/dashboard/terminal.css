@@ -488,6 +488,7 @@ details.sendkey summary::-webkit-details-marker { display: none; }
   border-top-color: var(--info);
   animation: agent-spin 1s linear infinite;
 }
+.dot-working.dot-background { --info: var(--chrome-muted); }
 .dot-waiting { animation: agent-pulse 1.6s ease-out infinite; }
 @keyframes agent-spin { to { transform: rotate(360deg); } }
 @keyframes agent-pulse {

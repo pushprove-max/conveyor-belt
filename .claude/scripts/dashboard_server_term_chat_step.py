@@ -140,7 +140,8 @@ _BG_TASK_ID_RES = (
     re.compile(r'\brunning\s+in\s+(?:the\s+)?background[^.\r\n]{0,40}?\bid\s*[:=]?\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s,.;)\]]+))', re.IGNORECASE),
 )
 _BG_TASK_TOKEN_RE = re.compile(r'^(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]*\d[A-Za-z0-9._-]*$')
-_BG_TASK_REC_KEYS = ('task_id', 'taskId', 'background_task_id', 'backgroundTaskId', 'shell_id', 'shellId', 'command_id', 'commandId')
+_BG_TASK_REC_KEYS = ('resumedAgentId', 'agentId', 'task_id', 'taskId', 'background_task_id', 'backgroundTaskId',
+                     'shell_id', 'shellId', 'command_id', 'commandId', 'workflowId')
 _BG_STOP_TOOL_NAMES = frozenset({'taskstop', 'killshell', 'manage_task', 'kill_task', 'stop_task', 'cancel_task'})
 _AGY_HDR_RE = re.compile(r'^(Created At|Completed At):\s*(\S[^\r\n]*)$')
 _AGY_NUM_RE = re.compile(r'-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?')

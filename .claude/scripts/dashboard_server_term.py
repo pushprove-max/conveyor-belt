@@ -61,7 +61,7 @@ TERM_SERVICE_SCRIPT = os.path.join(_base.HERE, 'dashboard_term_service.sh')
 TERM_TMUX_LIST_FMT = (
     _BASE_TERM_TMUX_LIST_FMT + '\t'
     '#{pane_id}\t#{@conveyor_agent_session}\t#{@conveyor_foreman_session}\t#{@conveyor_foreman_cli}\t#{@conveyor_foreman_dir}\t'
-    + TERM_TMUX_CLOCK_FMT
+    + TERM_TMUX_CLOCK_FMT + '\t#{@conveyor_background}\t#{@conveyor_agent_transcript}\t#{pane_current_path}'
 )
 # One tmux command for the sessions and all their panes. list-sessions reads only the active pane, but a session marked dead
 # can have a live pane, and a split session can wait, work or have a finished turn in a background pane. A pane's line starts
@@ -148,9 +148,9 @@ def term_attach_command(sock_path, session_name, *, no_start=True):
     return f'{prefix} {_term_shell_quote(sock_path)} attach-session -t {_term_shell_quote("=" + session_name)}'
 
 
-def _term_parse_session_line(line, *, panes=None):
+def _term_parse_session_line(line, *, panes=None, background=None):
     parts = line.split('\t')
-    parts += [''] * (30 - len(parts))
+    parts += [''] * (33 - len(parts))
     item, sock_path = term_parse_session_fields(
         '\t'.join(parts[:24]), panes=panes, stamp_fn=_auth.stamp,
         state_fn=functools.partial(_term_state.term_agent_state, clock=parts[29]),
@@ -166,6 +166,8 @@ def _term_parse_session_line(line, *, panes=None):
         item['paneId'] = pane_id
     if agent_sid or fm_sid:
         item['agentSessionId'] = agent_sid or fm_sid
+    if item['chatSupported'] and not item['dead']:
+        _term_state.queue_background(background, item, parts)
     attach_cmd = term_attach_command(sock_path, item['id']) if sock_path else None
     if attach_cmd:
         item['attachCommand'] = attach_cmd
@@ -215,9 +217,13 @@ def term_list_sessions(*, require_service=False, auto_start=False):
             return term_list_sessions(require_service=True, auto_start=False)
         return _handle_rc(run)
     panes = {}
-    sessions = _term_file.term_local_sessions(run.stdout, lambda line: _term_parse_session_line(line, panes=panes))
+    background = {}
+    sessions = _term_file.term_local_sessions(run.stdout, lambda line: _term_parse_session_line(
+        line, panes=panes, background=background))
     _term_state.term_reuse_panes(panes)
-    return _term_reconcile_sessions(sessions, run.stdout)
+    result = _term_reconcile_sessions(sessions, run.stdout)
+    _term_state.update_background(result, background)
+    return result
 
 
 def term_local_targets():

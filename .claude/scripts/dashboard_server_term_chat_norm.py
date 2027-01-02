@@ -42,6 +42,11 @@ from dashboard_server_term_chat_media import (
     read_opencode_image_by_ref,
     strip_oversized_image_data,
 )
+from dashboard_server_term_chat_meta import (
+    TERM_CHAT_CLIS,
+    _parse_pane_meta,
+    _resolve_chat_source,
+)
 from dashboard_server_term_chat_msg import (
     TERM_CHAT_MAX_BYTES,
     _before_cutoff,
@@ -50,7 +55,6 @@ from dashboard_server_term_chat_msg import (
     _find_agy_transcript,
     _find_codex_rollout,
     _first_in_roots,
-    _jsonl_chat_page,
     _mark_new_origins,
     _merge_tool_event,
     _path_under_roots,
@@ -72,6 +76,13 @@ from dashboard_server_term_chat_opencode import (
     _usage_entry,
 )
 from dashboard_server_term_chat_step import _iso_sec, _iso_ts, step_kind_and_label
+from dashboard_server_term_chat_tasks import (
+    _jsonl_chat_page,
+    background_counts,
+    chat_envelope,
+    read_jobs,
+    read_tasks,
+)
 from pylib.agymodel import EFFORT_SUFFIX
 
 TERM_CHAT_MAX_LINE_BYTES = 1 * 1024 * 1024
@@ -80,7 +91,6 @@ TERM_CHAT_TAIL_SEEK_BYTES = 512 * 1024
 TERM_CHAT_HEAD_BYTES = 256
 TERM_CHAT_OPENCODE_OVERLAP_MS = 1000
 TERM_CHAT_CURSOR_RE = re.compile(r'^[A-Za-z0-9._:=-]{1,512}$')
-TERM_CHAT_CLIS = frozenset({'claude', 'codex', 'opencode', 'antigravity'})
 TERM_CHAT_PANE_FMT = (
     '#{pane_id}\t#{@conveyor_kind}\t#{@conveyor_repo}\t#{@conveyor_cli}\t'
     '#{@conveyor_agent_session}\t#{@conveyor_agent_transcript}\t'
@@ -565,6 +575,7 @@ def _foreman_running(foreman_dir, allowed_roots, meta, session_id, cur, envelope
         if meta.get('questionVisible'):
             _read_codex_question(path, allowed_roots, Path(path).stem[-36:], envelope)
         live['run'], running = _codex_foreman_running(path, allowed_roots, session_id, seen)
+        read_tasks(path, allowed_roots, cli, TERM_CHAT_MAX_LINE_BYTES, strip_oversized_image_data).apply(envelope, [])
         return live, running
     if native is None:
         return {}, {}
@@ -575,6 +586,7 @@ def _foreman_running(foreman_dir, allowed_roots, meta, session_id, cur, envelope
         return {}, {}
     os.close(fd)
     with closing(_connect_opencode_db(db_path)) as db:
+        read_jobs(db, native).apply(envelope, [])
         return {}, _opencode_running(db, native) or {}
 
 
@@ -696,32 +708,6 @@ def _read_foreman(foreman_dir, allowed_roots, cursor_tok, tail):
     return res['events'], res['cursor'], res['reset']
 
 
-def _parse_pane_meta(stdout):
-    lines = (stdout or '').splitlines()
-    if not lines:
-        return None
-    parts = lines[0].split('\t', 10)
-    parts += [''] * (11 - len(parts))
-    return {
-        'paneId': parts[0] if re.fullmatch(r'%[0-9]+', parts[0]) else None,
-        'kind': parts[1], 'repo': parts[2], 'cli': parts[3],
-        'agentSessionId': parts[4] or parts[8] or None,
-        'transcriptPath': parts[5] or None, 'foremanDir': parts[6] or None,
-        'foremanCli': parts[7] or None, 'foremanSession': parts[8] or None,
-        'cwd': parts[9] or None, 'dead': parts[10] == '1',
-    }
-
-
-def _resolve_chat_source(meta):
-    fdir, fcli, kind, cli = meta.get('foremanDir'), meta.get('foremanCli'), meta.get('kind'), meta.get('cli')
-    if (fdir and fcli in TERM_CHAT_CLIS and fcli != 'claude') or (kind == 'foreman' and cli in TERM_CHAT_CLIS and cli != 'claude'):
-        return 'foreman'
-    eff_cli = fcli if fcli in TERM_CHAT_CLIS else cli
-    if eff_cli in TERM_CHAT_CLIS and (kind in ('foreman', 'lane-fast', 'lane-research') or fdir):
-        return eff_cli
-    return None
-
-
 def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=None, opencode_root=None,
                                agy_roots=None, claude_candidates_fn=None, codex_find_fn=None):
     home, agent_sid = os.path.expanduser('~'), meta.get('agentSessionId')
@@ -775,12 +761,6 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
             raise FileNotFoundError('Antigravity transcript not found')
         return tpath, roots, agent_sid or tpath
     return None, [], None
-
-
-def chat_envelope(session_id, meta, source):
-    return {'source': source, 'sessionId': session_id, 'paneId': meta.get('paneId'),
-            'agentSessionId': meta.get('agentSessionId'), 'cursor': '', 'reset': False,
-            'hasMore': False, 'beforeCursor': None}
 
 
 def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=None,
@@ -921,11 +901,13 @@ def remote_script(*, max_media_bytes=None):
         'dashboard_server_term_chat_media',
         'dashboard_server_term_chat_hook',
         'dashboard_server_term_chat_step',
+        'dashboard_server_term_chat_meta',
         'dashboard_server_term_chat_msg',
         'dashboard_server_term_chat_claude',
         'dashboard_server_term_chat_codex',
         'dashboard_server_term_chat_opencode',
         'dashboard_server_term_chat_agy',
+        'dashboard_server_term_chat_tasks',
     )
     lim = TERM_CHAT_MEDIA_MAX_BYTES if max_media_bytes is None else int(max_media_bytes)
     parts = ['import sys, types\n']
@@ -949,6 +931,9 @@ def remote_script(*, max_media_bytes=None):
 def _remote_main():
     meta = _parse_pane_meta(sys.argv[1] if len(sys.argv) > 1 else '')
     opts = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
+    if opts.get('action') == 'background':
+        print(json.dumps(background_counts(sys.modules[__name__], opts['sessions'], opts['foremanRoots'])))
+        return 0
     if meta is None:
         if opts.get('action') == 'media':
             print('ERR 404 terminal session not found')

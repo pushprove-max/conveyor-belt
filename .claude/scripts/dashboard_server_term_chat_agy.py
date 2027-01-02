@@ -38,6 +38,10 @@ from dashboard_server_term_chat_step import (
 )
 
 
+def _agy_system_text(data):
+    return _text_from_blocks(data.get('message') or data.get('text') or data.get('content') or '')
+
+
 def _agy_rec_meta(start, raw):
     try:
         rec = json.loads(raw.decode('utf-8'))
@@ -94,7 +98,7 @@ def _agy_context_from_history(read_before, end_off, records):
             continue
         _, data, _, ev_name, stype_low = parsed
         if stype_low == 'system_message':
-            raw_m = _text_from_blocks(data.get('message') or data.get('text') or data.get('content') or '')
+            raw_m = _agy_system_text(data)
             if parse_agy_bg_message(raw_m, sender=data.get('sender')) is not None:
                 needs_bg = True
         if not needs_pending and not saw_pending_boundary:
@@ -348,7 +352,7 @@ def _normalize_antigravity(records, oversized, *, file_id='', max_media_bytes=No
             _touch_origin(origins, _merge_tool_event(events, by_id, cid, ts=end_ts or ts, output=out,
                               is_error=is_err, status=st_name, rev=2, images=out_imgs), start)
         elif stype_low in ('system', 'system_message') or ev_name == 'init':
-            raw_m = _text_from_blocks(data.get('message') or data.get('text') or data.get('content') or '')
+            raw_m = _agy_system_text(data)
             if stype_low == 'system_message':
                 bg_info = parse_agy_bg_message(raw_m, sender=data.get('sender'))
                 if bg_info is not None:

@@ -543,6 +543,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   A dim green dot means **Idle**, a blue ring means **Working**, a lavender dot means **Finished turn**, and an amber dot means **Waiting for input**.
   While Antigravity waits for a background command, a subagent or a timer, the session shows **Working** with the note **Running background task**.
   One minute after the turn ends, **Finished turn** becomes **Idle**. This is the same for each CLI, and for sessions on a build host.
+  If work continues after the turn, a dim ring and a count such as **3 in background** appear in the session list, on the project tab and on the status line.
+  You still get the alert and the unread mark when the turn ends. You can send a message or use **Clear context**.
+  The dialog tells you how many tasks still run.
   When an agent finishes a turn after working, a small lavender unread dot appears on its tab and rail row.
   The dot stays when the session becomes **Idle** or starts a new turn, and when another pane of a split session works or waits. It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.
   In a split session, a report of a finished turn with OSC 7501 does not name its pane, so Conveyor shows each such report as a new finished turn. If a report comes late or comes again, a turn that you already read can show **Finished turn** and the dot again.
@@ -623,9 +626,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
   result arrives or the turn ends. A command marked **Running in background** keeps its spinner and timer after
   the turn ends. It folds into the run when the result arrives or the session ends.
-  Above the Chat input, **running in background** shows how many commands still run and how long the oldest has
-  run. The count stays in view as you scroll. Select it to see each command and its time. On a phone, open this
-  list to see the titles. Select a command to go to its step, or press Esc to close the list.
+  Above the Chat input, **running in background** counts commands and agents and shows how long the oldest has run.
+  The count stays in view as you scroll. Select it to see each title and time. The **Agent** chip marks an agent.
+  Select a title to go to its step, or press Esc to close the list.
   While a run goes on, its line
   shows the start time and the time so far. When the run ends, the timer shows how long it took.
   A step with no output (or only `OK` in Antigravity)

@@ -666,11 +666,12 @@
 
   function fillProject(button, repo, counts) {
     const dot = document.createElement('span');
-    const [classes, word] = window.DASH_TERM_STATUS.styles[counts.status];
+    const background = window.DASH_TERM_STATUS.backgroundStyle(counts.background, counts.status);
+    const [classes, word] = background || window.DASH_TERM_STATUS.styles[counts.status];
     dot.className = 'dot ' + classes;
     const badge = document.createElement('span');
     badge.className = counts.waiting ? 'term-wait' : 'tab-cli';
-    badge.textContent = counts.waiting ? counts.waiting + ' waiting' : counts.total;
+    badge.textContent = counts.waiting ? counts.waiting + ' waiting' : background ? word : counts.total;
     const name = document.createElement('span');
     name.className = 'project-name';
     name.textContent = repo;

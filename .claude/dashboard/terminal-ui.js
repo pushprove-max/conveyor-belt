@@ -245,6 +245,7 @@
       clearConfirm: byId('clear-confirm'),
       clearCommand: byId('clear-command'),
       clearTarget: byId('clear-target'),
+      clearBackground: byId('clear-background'),
       clearError: byId('clear-error'),
       modalEnd: byId('modal-end'),
       endTitle: byId('end-title'),
@@ -526,6 +527,10 @@
     ui.clearTarget = { id, entry, cli: session.cli };
     actions.setText(els.clearCommand, clearCommandForSession(session));
     actions.setText(els.clearTarget, `${sessionLabelOf(session)} (${sessionCliLabel(session)})`);
+    const count = session.agentBackground;
+    els.clearBackground.hidden = !count;
+    actions.setText(els.clearBackground, count === 1 ? '1 background task is still running.'
+      : `${count} background tasks are still running.`);
     actions.setErr(els.clearError, '');
     els.clearConfirm.disabled = false;
     actions.setModalState(els.modalClear, true, els.clearCancel);
