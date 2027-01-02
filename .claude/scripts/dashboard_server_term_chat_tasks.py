@@ -8,7 +8,6 @@ import threading
 from collections import OrderedDict, deque
 from contextlib import closing
 from functools import partial
-from urllib.parse import unquote, urlsplit
 
 from dashboard_server_term_chat_agy import (
     _agy_call_ids_in_rec,
@@ -19,19 +18,21 @@ from dashboard_server_term_chat_claude import async_launch
 from dashboard_server_term_chat_codex import _CODEX_EXEC_TOOLS
 from dashboard_server_term_chat_msg import (
     _merge_tool_event,
+    _origin_kind,
     _read_jsonl_forward,
-    _read_jsonl_lines_before,
-    _scan_jsonl_complete_eof,
     _text_from_blocks,
     open_validated_regular,
 )
 from dashboard_server_term_chat_step import (
+    _TASK_NOTIF_SEARCH_RE,
+    _TASK_NOTIF_WHOLE_RE,
     _as_input_obj,
     _first_str,
     _iso_ts,
     _one_line,
     _parse_agy_msg_envelope,
     bg_status,
+    clean_agy_system_text,
     clean_codex_exec_output,
     extract_bg_task_ids,
     extract_stopped_task_id,
@@ -66,7 +67,6 @@ class Tasks:
         self.pending = deque()
         self.tasks = {}
         self.steps = {}
-        self.children = {}
         self.missing = ''
         self.ends = {}
 
@@ -84,10 +84,8 @@ class Tasks:
     def end(self, tid, status, ts):
         if not isinstance(tid, str):
             return
-        if tid not in self.tasks or (self.tasks[tid]['status'] != 'running' and tid not in self.children):
+        if tid not in self.tasks or self.tasks[tid]['status'] != 'running':
             return
-        if status in ('stopped', 'error'):
-            self.children.pop(tid, None)
         self.tasks[tid].update(status=status, rev=3, isError=status == 'error')
         self.ends[tid] = ts
 
@@ -120,9 +118,19 @@ class Tasks:
                 label = _first_str(obj, ('description', 'task_name', 'name', 'Role', 'role'))
             self.calls[cid] = (name, _one_line(label), ts)
 
-    def notification(self, text, ts):
-        if '<task-notification>' in text:
-            info = parse_task_notification_info(text)
+    def notification(self, text, ts, *, origin_kind=None, search_embedded=False):
+        if origin_kind == 'human':
+            return
+        s = str(text or '').strip()
+        if origin_kind != 'task-notification' and not _TASK_NOTIF_WHOLE_RE.fullmatch(s):
+            if not search_embedded:
+                return
+            match = _TASK_NOTIF_SEARCH_RE.search(s)
+            if not match:
+                return
+            s = match.group(0)
+        if '<task-notification' in s.lower():
+            info = parse_task_notification_info(s)
             if info:
                 self.end(info['task_id'], bg_status(info['exit_code'], info['raw_status'], info['raw_text']), ts)
 
@@ -133,18 +141,33 @@ class Tasks:
             self.calls.pop(cid, None)
 
     def claude(self, rec, ts):
-        content = _object(rec.get('message')).get('content', rec.get('content'))
-        if isinstance(content, str):
-            if rec.get('type') == 'user':
-                self.notification(content, ts)
+        rtype = rec.get('type')
+        is_queued = False
+        if rtype == 'attachment':
+            att = _object(rec.get('attachment'))
+            if att.get('type') != 'queued_command':
+                return
+            rtype, content, is_queued = 'user', att.get('prompt'), True
+            okind = _origin_kind(rec, att)
+        elif rtype in ('user', 'assistant'):
+            content = _object(rec.get('message')).get('content', rec.get('content'))
+            okind = _origin_kind(rec)
+        else:
             return
+        if isinstance(content, str):
+            if rtype == 'user':
+                self.notification(content, ts, origin_kind=okind)
+            return
+        user_texts = []
         for block in content if isinstance(content, list) else []:
             block = _object(block)
-            if block.get('type') == 'tool_use':
+            if block.get('type') == 'tool_use' and rtype == 'assistant':
                 self.call(block.get('id'), block.get('name'), block.get('input'), ts)
-            elif block.get('type') == 'text' and rec.get('type') == 'user':
-                self.notification(_text_from_blocks(block.get('text')), ts)
-            elif block.get('type') == 'tool_result' and not block.get('is_error'):
+            elif block.get('type') == 'text' and rtype == 'user':
+                text = _text_from_blocks(block.get('text'))
+                if text.strip():
+                    user_texts.append(text)
+            elif block.get('type') == 'tool_result' and rtype == 'user' and not is_queued and not block.get('is_error'):
                 cid = block.get('tool_use_id')
                 if not isinstance(cid, str):
                     continue
@@ -156,6 +179,8 @@ class Tasks:
                     self.start(tid, cid, ts, title, 'agent' if agent else 'other')
                 else:
                     self.command(cid, text, ts)
+        if user_texts:
+            self.notification('\n'.join(user_texts), ts, origin_kind=okind)
 
     def codex(self, rec, ts):
         p = _object(rec.get('payload')) or rec
@@ -177,7 +202,9 @@ class Tasks:
             if re.search(r'(?m)^Message Type: FINAL_ANSWER\s*$', message):
                 self.end(p.get('author') or rec.get('author'), 'ok', ts)
         elif kind == 'message' and p.get('role') in ('user', 'developer'):
-            self.notification(_text_from_blocks(p.get('content')), ts)
+            self.notification(_text_from_blocks(p.get('content')), ts,
+                              origin_kind=_origin_kind(rec, p),
+                              search_embedded=p.get('role') == 'developer')
 
     def agy(self, meta, ts):
         _, data, sid, event, kind = meta
@@ -206,15 +233,13 @@ class Tasks:
                 tid = _first_str(fields, ('conversationId',)) or _agent_field(text, 'conversationId')
                 title = _first_str(fields, ('title', 'name', 'role', 'description'))
                 self.start(tid, cid, ts, title)
-                uri = _first_str(fields, ('logAbsoluteUri',)) or _agent_field(text, 'logAbsoluteUri')
-                if uri and tid in self.tasks:
-                    self.children[tid] = uri
             else:
                 self.command(cid, parse_agy_generic(data, text)[0], ts)
         elif kind in ('system', 'system_message'):
             text = _agy_system_text(data) or text
-            sender = data.get('sender') or (_parse_agy_msg_envelope(text) or {}).get('sender')
-            info = parse_agy_bg_message(text, sender=sender)
+            cleaned = clean_agy_system_text(text)
+            sender = data.get('sender') or (_parse_agy_msg_envelope(cleaned) or {}).get('sender')
+            info = parse_agy_bg_message(cleaned, sender=sender)
             if info:
                 self.end(info['task_id'], bg_status(info['exit_code'], info['raw_status'], info['raw_text']), ts)
             elif isinstance(sender, str) and self.tasks.get(sender, {}).get('stepKind') == 'agent':
@@ -358,29 +383,6 @@ def read_tasks(path, roots, source, max_line_bytes, strip_fn, *, header_check=No
                 else:
                     tasks.agy(meta, ts)
             tasks.missing = ''
-            for tid, uri in tasks.children.items():
-                if tid not in tasks.ends:
-                    continue
-                child = urlsplit(uri)
-                if child.scheme not in ('', 'file') or child.netloc:
-                    raise ValueError('invalid subagent log URI')
-                try:
-                    cfd, cs = open_validated_regular(unquote(child.path), roots)
-                except FileNotFoundError:
-                    tasks.missing = f'Cannot check agent {tid}. Its log is missing.'
-                    tasks.tasks[tid]['status'] = 'error'
-                    continue
-                try:
-                    end = _scan_jsonl_complete_eof(cfd, cs.st_size)
-                    rows = _read_jsonl_lines_before(cfd, end, 1, max_line_bytes, strip_fn)[0]
-                    last = _agy_rec_meta(*rows[-1]) if rows else None
-                    if last:
-                        _, _, calls = _agy_call_ids_in_rec(*last[1:])
-                        finished = last[3] == 'result' or (last[4] in ('planner_response', 'agent_response', 'assistant')
-                                                           and not calls and not last[1].get('thinking'))
-                        tasks.tasks[tid]['status'] = 'ok' if finished else 'running'
-                finally:
-                    os.close(cfd)
             _cache[key] = offset, st.st_size, st.st_mtime_ns, tasks
             if len(_cache) > 64:
                 _cache.popitem(last=False)

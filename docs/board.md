@@ -625,7 +625,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   label, other scripts show `Script` with the tool names they call and open to the code, and `wait` sends its output
   to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
   result arrives or the turn ends. A command marked **Running in background** keeps its spinner and timer after
-  the turn ends. It folds into the run when the result arrives or the session ends.
+  the turn ends. It folds into the run when the result arrives or the session ends. When you scroll back to load a
+  step that has already ended, it shows its end status right away.
   Above the Chat input, **running in background** counts commands and agents and shows how long the oldest has run.
   The count stays in view as you scroll. Select it to see each title and time. The **Agent** chip marks an agent.
   Select a title to go to its step, or press Esc to close the list.

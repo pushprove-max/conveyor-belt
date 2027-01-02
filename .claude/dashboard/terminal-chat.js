@@ -22,35 +22,12 @@
   } = window.DASH_TERM_CHAT_MODE;
 
   const mergeChatEvents = window.DASH_TERM_CHAT_RUN.mergeChatEvents;
+  const syncBackground = window.DASH_TERM_CHAT_STATUS.syncBackground;
 
-  // Tasks outside the loaded page still need a step to jump to. A later page
-  // with the original call replaces that placeholder by ID.
-  function syncBackground(events, { background: tasks, backgroundEnds }) {
-    if (!Array.isArray(tasks)) return false;
-    const live = new Map(tasks.map(task => [task.id, task]));
-    let changed = false;
-    for (let i = events.length - 1; i >= 0; i--) {
-      const step = events[i];
-      const task = live.get(step.id);
-      if (task) {
-        live.delete(step.id);
-        if (!step.tracked || step.status !== 'running' || step.ts !== task.ts) {
-          events[i] = { ...step, tracked: true, status: 'running', ts: task.ts,
-            label: task.stepKind === 'run' && step.label ? step.label : task.label, stepKind: task.stepKind };
-          changed = true;
-        }
-      } else if (step.status === 'running' && (step.tracked || backgroundEnds?.[step.id])) {
-        const status = backgroundEnds?.[step.id];
-        if (status) events[i] = { ...step, status, isError: status === 'error' };
-        else events.splice(i, 1);
-        changed = true;
-      }
-    }
-    for (const task of live.values()) {
-      const index = events.findIndex(ev => ev.ts && ev.ts > task.ts);
-      events.splice(index < 0 ? events.length : index, 0, { ...task, tracked: true });
-    }
-    return changed || live.size > 0;
+  function recordBgSnapshot(chat, data) {
+    if (!Array.isArray(data?.background)) return;
+    chat.bgSnapshot = { background: data.background, backgroundEnds: data.backgroundEnds };
+    chat.pollDoneSeq += 1;
   }
 
   function createTermChat(deps) {
@@ -249,6 +226,8 @@
         emptyReason: null,
         pollTimer: null,
         pollSeq: 0,
+        pollDoneSeq: 0,
+        bgSnapshot: null,
         pollInFlight: false,
         pollRefreshQueued: false,
         loadedOnce: false,
@@ -536,6 +515,7 @@
         return Promise.resolve({ loaded: false, error: false, reset: false, hasMore: Boolean(chat.hasMore), beforeCursor: chat.beforeCursor });
       }
       const seq = (chat.olderSeq += 1);
+      const pollDoneAtStart = chat.pollDoneSeq;
       const pollStarted = window.performance.now();
       chat.olderLoading = true;
       chat.olderError = false;
@@ -569,6 +549,7 @@
             if (chat.openFolds) chat.openFolds.clear();
             const prevEvents = chat.events;
             chat.events = Array.isArray(data.events) ? data.events.slice() : [];
+            recordBgSnapshot(chat, data);
             syncBackground(chat.events, data);
             applyChatReset(chat, data, prevEvents, chat.events);
             sends.reconcile(entry);
@@ -597,6 +578,7 @@
             }
           }
           chat.events = mergeChatEvents(data.events, chat.events, false);
+          syncBackground(chat.events, chat.pollDoneSeq !== pollDoneAtStart && chat.bgSnapshot ? chat.bgSnapshot : data);
           chat.hasMore = Object.prototype.hasOwnProperty.call(data, 'hasMore') ? Boolean(data.hasMore) : false;
           chat.beforeCursor = typeof data.beforeCursor === 'string' && data.beforeCursor ? data.beforeCursor : null;
           chat.tailFollow = false;
@@ -645,6 +627,8 @@
             chat.cursor = null;
             chat.hasMore = null;
             chat.beforeCursor = null;
+            chat.bgSnapshot = null;
+            chat.pollDoneSeq += 1;
             chat.olderSeq += 1;
             chat.olderLoading = false;
             chat.olderError = false;
@@ -681,6 +665,7 @@
         const prevEvents = chat.events;
         const infoChanged = window.DASH_TERM_CHAT_STATUS.applyChatInfo(chat, data, isReset);
         const nextEvents = mergeChatEvents(chat.events, data.events, isReset);
+        recordBgSnapshot(chat, data);
         const backgroundChanged = syncBackground(nextEvents, data);
         if (isReset || !hadCursor) {
           if (isReset) {

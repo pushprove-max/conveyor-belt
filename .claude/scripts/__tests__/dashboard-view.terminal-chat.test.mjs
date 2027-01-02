@@ -6182,3 +6182,212 @@ test('Chat displays device-zone date and time across messages, runs, steps, hook
     page.close();
   }
 });
+
+// Bug it catches (#4954): loadOlder() merged older events and drew them without calling syncBackground(),
+// so ended background commands whose start lived on an older page rendered as running until the next poll
+// across all four CLIs (claude, codex, antigravity, opencode).
+for (const cli of ['claude', 'codex', 'antigravity', 'opencode']) {
+  test(`scroll back applies backgroundEnds and keeps live background work for ${cli} before the next poll`, async () => {
+    const liveTask = {
+      id: 'tool:live', callId: 'live', kind: 'tool', tool: 'Bash', stepKind: 'run',
+      rev: 2, label: 'Keep running', status: 'running', ts: '2027-01-01T10:00:00Z',
+    };
+    const ended = [
+      { id: 'tool:ok', callId: 'ok', kind: 'tool', tool: 'Bash', stepKind: 'run', rev: 2, label: 'Good end', status: 'running', ts: '2027-01-01T10:00:01Z' },
+      { id: 'tool:err', callId: 'err', kind: 'tool', tool: 'Bash', stepKind: 'run', rev: 2, label: 'Failed end', status: 'running', ts: '2027-01-01T10:00:02Z' },
+      { id: 'tool:stop', callId: 'stop', kind: 'tool', tool: 'Bash', stepKind: 'run', rev: 2, label: 'Stopped end', status: 'running', ts: '2027-01-01T10:00:03Z' },
+    ];
+    const backgroundEnds = { 'tool:ok': 'ok', 'tool:err': 'error', 'tool:stop': 'stopped' };
+    const session = sessionRow({ id: `ct-bg-${cli}`, cli, agentState: 'idle', chatSupported: true });
+    let polls = 0;
+    const baseRouter = makeChatRouter({
+      sessions: [session],
+      chatReplies: [{
+        source: cli, cursor: 'c1', reset: false, hasMore: true, beforeCursor: 'older-1',
+        background: [liveTask], backgroundEnds,
+        events: [{ id: 'a-tail', kind: 'assistant', rev: 1, text: 'Latest turn', ts: '2027-01-01T10:05:00Z' }],
+      }],
+    });
+    const page = await bootTerminalPage({
+      width: 669,
+      fetchHandler: async (url, init) => {
+        const u = String(url);
+        if (u.includes('before=older-1')) {
+          return jsonResp({
+            source: cli, cursor: 'c1', reset: false, hasMore: false, beforeCursor: null,
+            background: [liveTask], backgroundEnds,
+            events: [liveTask, ...ended],
+          });
+        }
+        if (u.includes('/chat?cursor=')) {
+          polls += 1;
+          return jsonResp({ source: cli, cursor: 'c1', reset: false, background: [liveTask], backgroundEnds, events: [] });
+        }
+        return baseRouter(url, init);
+      },
+      setup: (w) => {
+        installFakeTimers(w);
+        w.Date.now = () => Date.parse('2027-01-01T10:06:00Z');
+        w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+      },
+    });
+    try {
+      const { w, doc } = page;
+      doc.querySelector(`#srail-list .sitem[data-session-id="ct-bg-${cli}"]`).click();
+      await settle();
+      await settle();
+
+      const stream = doc.querySelector('.chat-stream');
+      Object.defineProperties(stream, {
+        scrollHeight: { configurable: true, get: () => 2000 },
+        clientHeight: { configurable: true, get: () => 400 },
+        scrollTop: { configurable: true, get: () => 0, set: () => {} },
+      });
+      stream.dispatchEvent(new w.Event('scroll'));
+      await settle();
+      await settle();
+
+      assert.equal(polls, 0, 'check must run before the next poll');
+      const strip = doc.querySelector('.chat-background');
+      assert.equal(strip.hidden, false);
+      assert.equal(strip.querySelector('button b').textContent, '1 running in background');
+      strip.querySelector('button').click();
+      const rows = [...strip.querySelectorAll('.chat-bg-list > *')];
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].querySelector('span').textContent, 'Keep running');
+
+      const stepOf = (id) => stream.querySelector(`.chat-step[data-step-id="${id}"]`);
+      assert.ok(stepOf('tool:live').classList.contains('is-background'));
+      for (const id of ['tool:ok', 'tool:err', 'tool:stop']) {
+        const el = stepOf(id);
+        assert.ok(el, `${cli}: ${id} rendered`);
+        assert.equal(el.classList.contains('is-now'), false, `${cli}: ${id} must not render active`);
+        assert.equal(el.classList.contains('is-background'), false, `${cli}: ${id} must not render running in background`);
+        assert.equal(el.querySelector('.chat-step-badge'), null, `${cli}: ${id} must have no background badge`);
+      }
+      assert.equal(stepOf('tool:ok').querySelector('.chat-err, .chat-stopped'), null);
+      assert.equal(stepOf('tool:err').querySelector('.chat-err').textContent, 'failed');
+      assert.equal(stepOf('tool:stop').querySelector('.chat-stopped').textContent, 'stopped');
+    } finally {
+      page.close();
+    }
+  });
+}
+
+// Bug it catches (#4954 E1): a late loadOlder() response applied its stale background snapshot after a
+// live poll had already completed a task or added a resumed agent, resurrecting or dropping that step.
+test('late scroll-back response does not resurrect ended tasks or drop resumed agents', async () => {
+  const liveTask = {
+    id: 'tool:live', callId: 'live', kind: 'tool', tool: 'Bash', stepKind: 'run',
+    rev: 2, label: 'Keep running', status: 'running', ts: '2027-01-01T10:00:00Z',
+  };
+  const ended = [
+    { id: 'tool:ok', callId: 'ok', kind: 'tool', tool: 'Bash', stepKind: 'run', rev: 2, label: 'Good end', status: 'running', ts: '2027-01-01T10:00:01Z' },
+    { id: 'tool:err', callId: 'err', kind: 'tool', tool: 'Bash', stepKind: 'run', rev: 2, label: 'Failed end', status: 'running', ts: '2027-01-01T10:00:02Z' },
+    { id: 'tool:stop', callId: 'stop', kind: 'tool', tool: 'Bash', stepKind: 'run', rev: 2, label: 'Stopped end', status: 'running', ts: '2027-01-01T10:00:03Z' },
+  ];
+  const resumedTask = {
+    id: 'tool:c-msg', callId: 'c-msg', kind: 'tool', tool: 'send_message', stepKind: 'agent',
+    rev: 2, label: 'Checker', status: 'running', ts: '2027-01-01T10:05:30Z',
+  };
+  const baseEnds = { 'tool:ok': 'ok', 'tool:err': 'error', 'tool:stop': 'stopped' };
+
+  async function runRace({ id, pollBackground, pollEnds, expectCount, expectSteps }) {
+    let timers;
+    let resolveOlder;
+    const olderPromise = new Promise((resolve) => { resolveOlder = resolve; });
+    const session = sessionRow({ id, cli: 'claude', agentState: 'idle', chatSupported: true });
+    const baseRouter = makeChatRouter({
+      sessions: [session],
+      chatReplies: [{
+        source: 'claude', cursor: 'c1', reset: false, hasMore: true, beforeCursor: 'older-1',
+        background: [liveTask], backgroundEnds: baseEnds,
+        events: [{ id: 'a-tail', kind: 'assistant', rev: 1, text: 'Latest turn', ts: '2027-01-01T10:05:00Z' }],
+      }],
+    });
+    const page = await bootTerminalPage({
+      width: 669,
+      fetchHandler: async (url, init) => {
+        const u = String(url);
+        if (u.includes('before=older-1')) return olderPromise;
+        if (u.includes('/chat?cursor=')) {
+          return jsonResp({ source: 'claude', cursor: 'c2', reset: false, background: pollBackground, backgroundEnds: pollEnds, events: [] });
+        }
+        return baseRouter(url, init);
+      },
+      setup: (w) => {
+        timers = installFakeTimers(w);
+        w.Date.now = () => Date.parse('2027-01-01T10:06:00Z');
+        w.localStorage.setItem('conveyor-terminal-prefs-1', JSON.stringify({ viewMode: 'chat' }));
+      },
+    });
+    try {
+      const { w, doc } = page;
+      doc.querySelector(`#srail-list .sitem[data-session-id="${id}"]`).click();
+      await settle();
+      await settle();
+
+      const stream = doc.querySelector('.chat-stream');
+      Object.defineProperties(stream, {
+        scrollHeight: { configurable: true, get: () => 2000 },
+        clientHeight: { configurable: true, get: () => 400 },
+        scrollTop: { configurable: true, get: () => 0, set: () => {} },
+      });
+      stream.dispatchEvent(new w.Event('scroll'));
+      await settle();
+
+      // Force the live poll to finish while loadOlder() is still in flight.
+      const pollTimer = timers.timers.find((t) => !t.cleared && !t.ran && t.ms === 5000);
+      assert.ok(pollTimer, 'idle poll timer scheduled');
+      pollTimer.ran = true;
+      pollTimer.fn();
+      await settle();
+      await settle();
+
+      // Now deliver the stale older page carrying the pre-poll background snapshot.
+      resolveOlder(jsonResp({
+        source: 'claude', cursor: 'c1', reset: false, hasMore: false, beforeCursor: null,
+        background: [liveTask], backgroundEnds: baseEnds,
+        events: [liveTask, ...ended],
+      }));
+      await settle();
+      await settle();
+
+      const strip = doc.querySelector('.chat-background');
+      assert.equal(strip.hidden, expectCount === 0);
+      if (expectCount > 0) {
+        assert.equal(strip.querySelector('button b').textContent, `${expectCount} running in background`);
+      }
+      expectSteps(stream);
+    } finally {
+      page.close();
+    }
+  }
+
+  await runRace({
+    id: 'ct-race-end',
+    pollBackground: [],
+    pollEnds: { ...baseEnds, 'tool:live': 'ok' },
+    expectCount: 0,
+    expectSteps: (stream) => {
+      for (const id of ['tool:live', 'tool:ok', 'tool:err', 'tool:stop']) {
+        const el = stream.querySelector(`.chat-step[data-step-id="${id}"]`);
+        assert.ok(el, `${id} rendered`);
+        assert.equal(el.classList.contains('is-background'), false, `${id} must stay ended`);
+      }
+      assert.equal(stream.querySelector('.chat-step[data-step-id="tool:err"] .chat-err').textContent, 'failed');
+      assert.equal(stream.querySelector('.chat-step[data-step-id="tool:stop"] .chat-stopped').textContent, 'stopped');
+    },
+  });
+
+  await runRace({
+    id: 'ct-race-resume',
+    pollBackground: [liveTask, resumedTask],
+    pollEnds: baseEnds,
+    expectCount: 2,
+    expectSteps: (stream) => {
+      assert.ok(stream.querySelector('.chat-step[data-step-id="tool:live"].is-background'));
+      assert.ok(stream.querySelector('.chat-step[data-step-id="tool:c-msg"].is-background'), 'resumed agent must not be removed');
+    },
+  });
+});
