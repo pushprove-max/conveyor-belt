@@ -77,6 +77,7 @@ from dashboard_server_term_chat_opencode import (
 )
 from dashboard_server_term_chat_step import _iso_sec, _iso_ts, step_kind_and_label
 from dashboard_server_term_chat_tasks import (
+    CHILD_DONE_SEP,
     _jsonl_chat_page,
     background_counts,
     chat_envelope,
@@ -766,7 +767,8 @@ def _resolve_transcript_target(source, meta, *, claude_roots=None, codex_root=No
 def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=None,
                         claude_roots=None, claude_config_dir=None, codex_root=None, opencode_root=None,
                         agy_roots=None, foreman_roots=None, claude_candidates_fn=None,
-                        codex_find_fn=None, max_bytes=TERM_CHAT_MAX_BYTES, max_media_bytes=None):
+                        codex_find_fn=None, max_bytes=TERM_CHAT_MAX_BYTES, max_media_bytes=None,
+                        child_done_in=None, child_done_out=None):
     """Read and normalize one session's transcript from validated pane metadata."""
     source = _resolve_chat_source(meta)
     if source is None:
@@ -859,6 +861,7 @@ def read_chat_from_meta(session_id, meta, *, cursor=None, tail=False, before=Non
         return _jsonl_chat_page(
             tpath, roots, 'antigravity', file_id, envelope, _agy_norm,
             cursor, tail, before, **jp_kw, context_fn=_agy_ctx, bg_fallbacks=agy_state['fallbacks'],
+            child_done_in=child_done_in, child_done_out=child_done_out,
         )
     fdir = meta.get('foremanDir')
     if not fdir:
@@ -893,7 +896,7 @@ def read_chat_media_from_meta(meta, ref, *, claude_roots=None, codex_root=None, 
         os.close(fd)
 
 
-def remote_script(*, max_media_bytes=None):
+def remote_script(*, max_media_bytes=None, opts=None, child_done=None):
     """Return a self-contained Python bundle (all chat normalizer modules) for SSH stdin execution."""
     here = os.path.dirname(os.path.abspath(__file__))
     order = (
@@ -924,15 +927,23 @@ def remote_script(*, max_media_bytes=None):
         parts.append(f'sys.modules[{name!r}] = _m\n')
     with open(os.path.abspath(__file__), 'r', encoding='utf-8') as f:
         norm_src = f.read()
+    for name, val in (('_REMOTE_OPTS', opts), ('_REMOTE_CHILD_DONE', child_done)):
+        if val is not None:
+            parts.append(f'{name} = {json.dumps(val, separators=(",", ":"))!r}\n')
     parts.append(norm_src)
     return ''.join(parts)
 
 
 def _remote_main():
     meta = _parse_pane_meta(sys.argv[1] if len(sys.argv) > 1 else '')
-    opts = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
+    opts = json.loads(globals()['_REMOTE_OPTS']) if '_REMOTE_OPTS' in globals() else (json.loads(sys.argv[2]) if len(sys.argv) > 2 else {})
+    if '_REMOTE_CHILD_DONE' in globals():
+        opts['childDone'] = json.loads(globals()['_REMOTE_CHILD_DONE'])
     if opts.get('action') == 'background':
-        print(json.dumps(background_counts(sys.modules[__name__], opts['sessions'], opts['foremanRoots'])))
+        done_out = {}
+        counts = background_counts(sys.modules[__name__], opts['sessions'], opts['foremanRoots'],
+                                   child_done_in=opts.get('childDone'), done_out=done_out)
+        print(json.dumps({'counts': counts, 'childDone': done_out}))
         return 0
     if meta is None:
         if opts.get('action') == 'media':
@@ -966,10 +977,12 @@ def _remote_main():
         foreman_roots = []
     if 'codexRunning' in opts:
         _CODEX_FOREMAN_RUNNING[opts.get('sessionId', '')] = opts['codexRunning']
+    done_out = [] if _resolve_chat_source(meta) == 'antigravity' else None
     try:
         res = read_chat_from_meta(opts.get('sessionId', ''), meta, cursor=opts.get('cursor'),
                                   tail=bool(opts.get('tail')), before=opts.get('before'),
-                                  foreman_roots=foreman_roots, max_media_bytes=max_media)
+                                  foreman_roots=foreman_roots, max_media_bytes=max_media,
+                                  child_done_in=opts.get('childDone'), child_done_out=done_out)
     except FileNotFoundError as exc:
         page = chat_envelope(opts['sessionId'], meta, _resolve_chat_source(meta))
         print(json.dumps(dict(page, error='not-found', message=str(exc))))
@@ -978,6 +991,8 @@ def _remote_main():
         print(json.dumps({'error': 'invalid', 'message': str(exc)}))
         return 0
     sys.stdout.write(json.dumps(res, separators=(',', ':')))
+    if done_out is not None:
+        sys.stdout.write(CHILD_DONE_SEP + json.dumps(done_out, separators=(',', ':')))
     return 0
 
 

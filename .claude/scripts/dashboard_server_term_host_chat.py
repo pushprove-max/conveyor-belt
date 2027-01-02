@@ -104,6 +104,7 @@ def _capture_chat(session_id, *, cursor=None, tail=False, before=None):
     import dashboard_server_term_chat as _term_chat
     import dashboard_server_term_chat_io as _io
     import dashboard_server_term_chat_norm as _term_chat_norm
+    import dashboard_server_term_chat_tasks as _term_chat_tasks
     import dashboard_server_term_grants as _term_grants
     import dashboard_server_term_host as _host
     import dashboard_server_term_prompt as _prompt
@@ -124,6 +125,7 @@ def _capture_chat(session_id, *, cursor=None, tail=False, before=None):
     known_running = _term_chat_norm.codex_running_entry(session_id)
     if known_running is not None:
         opts['codexRunning'] = known_running
+    known_done = _term_chat_tasks.child_done_entry(session_id)
     opts_json = json.dumps(opts, separators=(',', ':'))
     q_sock = shlex.quote(remote_sock)
     q_target = shlex.quote('=' + raw_sid + ':')
@@ -136,17 +138,28 @@ def _capture_chat(session_id, *, cursor=None, tail=False, before=None):
         f'printf "\\n\\036\\n" && '
         f'printf "%s" "$info"'
     )
-    script = _term_chat_norm.remote_script(max_media_bytes=_base.TERM_MEDIA_MAX_BYTES)
+    script = _term_chat_norm.remote_script(max_media_bytes=_base.TERM_MEDIA_MAX_BYTES, child_done=known_done)
     argv = _host.term_ssh_argv(target, remote_cmd, tty=False)
     run = _host._term_run_isolated_ssh(argv, _host.TERM_SSH_TIMEOUT, 'remote conveyor-term chat', stdin=script)
     _host._term_host_check_rc(run, session_id, target, 'could not read remote chat transcript', cached_sock=remote_sock)
     chat_raw, sep, prompt_raw = run.stdout.partition(_prompt.TERM_CHAT_PROMPT_SEP)
     if not sep:
         raise refuse('invalid remote chat transcript response', 502, 'transcript-failed')
+    chat_raw, has_done, done_raw = chat_raw.partition(_term_chat_tasks.CHILD_DONE_SEP)
     if len(chat_raw.encode('utf-8')) > _host.TERM_HISTORY_MAX_BYTES:
         raise refuse('remote chat response exceeded size limit', 502, 'transcript-failed')
     if len(prompt_raw.encode('utf-8')) > _prompt.TERM_CHAT_PROMPT_WIRE_MAX_BYTES:
         raise refuse('remote chat prompt exceeded size limit', 502, 'transcript-failed')
+    child_done = None
+    if has_done:
+        if len(done_raw.encode('utf-8')) > _host.TERM_HISTORY_MAX_BYTES:
+            raise refuse('remote chat response exceeded size limit', 502, 'transcript-failed')
+        try:
+            child_done = json.loads(done_raw)
+        except ValueError:
+            raise refuse('invalid remote chat transcript response', 502, 'transcript-failed') from None
+        if _term_chat_tasks._valid_child_done_list(child_done) is None:
+            raise refuse('invalid remote chat transcript response', 502, 'transcript-failed')
     try:
         data = json.loads(chat_raw)
     except ValueError:
@@ -173,6 +186,8 @@ def _capture_chat(session_id, *, cursor=None, tail=False, before=None):
             raise refuse(msg, 400, 'chat-unsupported')
         raise refuse(msg, 400, 'bad-transcript')
     _term_chat_norm.remember_codex_running(session_id, data, opened=cursor is None and before is None)
+    if child_done is not None:
+        _term_chat_tasks.remember_child_done(session_id, child_done)
     _io.attach_chat_prompt(session_id, data, active_prompt)
     return data
 

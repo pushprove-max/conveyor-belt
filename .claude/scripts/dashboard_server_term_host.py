@@ -573,6 +573,8 @@ def _term_host_state(target, host, active_sock, deadline, observations):
         raise _term_grants._term_refuse(
             f'Could not read terminal activity on {host}: {exc}', 503, 'service-unavailable') from exc
     observations.update(seen)
+    import dashboard_server_term_chat_tasks as _term_chat_tasks
+    _term_chat_tasks.prune_child_done(row['id'] for row in sessions)
     _state.update_background(sessions, background, target)
     return _term_host_stamp_waits(target, sessions)
 
@@ -595,6 +597,8 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     sessions, _ = _term_host_rows(run.stdout, target, host, active_sock, panes, background)
     _state.term_reuse_panes(panes)
     result = _term._term_reconcile_sessions(sessions, run.stdout, id_prefix=TERM_HOST_SESSION_PREFIX)
+    import dashboard_server_term_chat_tasks as _term_chat_tasks
+    _term_chat_tasks.prune_child_done(row['id'] for row in result)
     _state.update_background(result, background, target)
     with _TERM_HOST_PROBE_LOCK:
         _TERM_HOST_PROBE_BACKOFF.pop(target, None)
