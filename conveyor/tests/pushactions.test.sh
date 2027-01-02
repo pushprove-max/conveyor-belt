@@ -335,8 +335,8 @@ t_pushactionsunfiltered() {
   b64=$(printf '%s\n' "$wf" | base64 | tr -d '\n\r')
   sa_cfg '.files["main:.github/workflows/conveyor-suite.yml"].content = $c' --arg c "$b64"
   pa_push 'c-pa' 7 "$sha" 'CONVEYOR_ACTIONS_POLL_SEC=0'
-  jq -e '.inputs.file_mode == true' "$STUB/sa/dispatches.jsonl" >/dev/null \
-    || fail "push dispatch did not set file_mode: true (rc=$RC): $(cat "$STUB/sa/dispatches.jsonl" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+  jq -e '.inputs.file_mode == true and .inputs.mode == "parallel" and .inputs.at_once == "2"' "$STUB/sa/dispatches.jsonl" >/dev/null \
+    || fail "push dispatch did not set file_mode/parallel/at_once=2 (rc=$RC): $(cat "$STUB/sa/dispatches.jsonl" 2>/dev/null) $(cat "$T/$CASE/run.out")"
   # Run the real shard step from conveyor-suite.yml with FILE_MODE=true and prove only the listed file runs.
   awk '/^      - name: / { on = ($0 ~ /: Run suite shard$/); run = 0 } on && run { sub(/^          /, ""); print } on && /^        run: \|$/ { run = 1 }' \
     "$SRC/lib/conveyor-suite.yml" > "$step" && [ -s "$step" ] || fail "cannot extract shard step"
@@ -348,6 +348,41 @@ t_pushactionsunfiltered() {
   [ "$(cat "$d/ran")" = "u1.test.sh" ] || fail "file_mode ran wrong files or omitted CONVEYOR_TEST_FILE: [$(cat "$d/ran" 2>/dev/null)]"
   grep -qxF -- '-- ok u1.test.sh' "$d/run/conveyor-suite-out/wt.test" \
     || fail "file_mode missing ok line: $(cat "$d/run/conveyor-suite-out/wt.test")"
+  # Parallel FILE_MODE must honor MODE=parallel AT_ONCE=2 (overlap p1+p2 via FIFO barrier, cap at 2 with p3) and order output.
+  mkfifo "$d/bar" && printf '0\n' > "$d/cur" && printf '0\n' > "$d/max"
+  cat > "$d/fc.sh" <<'EOF'
+#!/usr/bin/env bash
+d=$1; f=$2
+upd() { flock "$d/lk" bash -c 'c=$(<"$1/cur"); m=$(<"$1/max"); c=$((c+$2)); [ "$c" -le "$m" ] || m=$c; printf "%s\n" "$c" > "$1/cur"; printf "%s\n" "$m" > "$1/max"' _ "$d" "$1"; }
+upd 1
+case $f in
+  p1.test.sh) printf '1\n' > "$d/bar" ;;
+  p2.test.sh) read -r _ < "$d/bar" ;;
+esac
+printf 'ran %s\n' "$f"
+upd -1
+EOF
+  list_b64=$(printf 'p1.test.sh\np2.test.sh\np3.test.sh\n' | gzip -nc | base64 | tr -d '\n')
+  mkdir -p "$d/run2" "$d/run3" "$d/run4" "$d/run5"
+  (cd "$d/repo" && RUNNER_TEMP="$d/run2" FILE_MODE=true MODE=parallel AT_ONCE=2 LIST_B64="$list_b64" SHARD=0 \
+    TEST_CMD=: TEST_FILE_CMD="bash '$d/fc.sh' '$d'" timeout "$(loadlimit 10)" bash -e "$step") >/dev/null 2>&1 \
+    || fail "parallel file_mode shard step failed or deadlocked: $(cat "$d/run2/conveyor-suite-out/wt.test" 2>/dev/null)"
+  [ "$(cat "$d/max")" = 2 ] || fail "parallel file_mode max concurrency was $(cat "$d/max"), expected 2"
+  [ "$(grep '^-- ok ' "$d/run2/conveyor-suite-out/wt.test")" = $'-- ok p1.test.sh\n-- ok p2.test.sh\n-- ok p3.test.sh' ] \
+    || fail "parallel file_mode output order wrong: $(cat "$d/run2/conveyor-suite-out/wt.test")"
+  (cd "$d/repo" && RUNNER_TEMP="$d/run3" FILE_MODE=true MODE=parallel AT_ONCE=0 LIST_B64="$list_b64" SHARD=0 \
+    TEST_CMD=: TEST_FILE_CMD=: bash -e "$step") >/dev/null 2>&1 && fail "invalid AT_ONCE=0 succeeded"
+  [ "$(cat "$d/run3/conveyor-suite-out/wt.rc")" = 2 ] && grep -q 'invalid at_once' "$d/run3/conveyor-suite-out/wt.test" \
+    || fail "invalid AT_ONCE=0 error wrong: $(cat "$d/run3/conveyor-suite-out/wt.test" 2>/dev/null)"
+  # Explicitly empty AT_ONCE="" and MODE="" must be rejected rather than replaced by defaults.
+  (cd "$d/repo" && RUNNER_TEMP="$d/run4" FILE_MODE=true MODE=parallel AT_ONCE='' LIST_B64="$list_b64" SHARD=0 \
+    TEST_CMD=: TEST_FILE_CMD=: bash -e "$step") >/dev/null 2>&1 && fail "empty AT_ONCE succeeded"
+  [ "$(cat "$d/run4/conveyor-suite-out/wt.rc")" = 2 ] && grep -q "invalid at_once value ''" "$d/run4/conveyor-suite-out/wt.test" \
+    || fail "empty AT_ONCE error wrong: $(cat "$d/run4/conveyor-suite-out/wt.test" 2>/dev/null)"
+  (cd "$d/repo" && RUNNER_TEMP="$d/run5" FILE_MODE=true MODE='' AT_ONCE=1 LIST_B64="$list_b64" SHARD=0 \
+    TEST_CMD=: TEST_FILE_CMD=: bash -e "$step") >/dev/null 2>&1 && fail "empty MODE succeeded"
+  [ "$(cat "$d/run5/conveyor-suite-out/wt.rc")" = 2 ] && grep -q "invalid mode value ''" "$d/run5/conveyor-suite-out/wt.test" \
+    || fail "empty MODE error wrong: $(cat "$d/run5/conveyor-suite-out/wt.test" 2>/dev/null)"
 }
 
 # Bugs caught (E1, E9): credentialed HTTPS remote URL written world-readable (0644) or exposed in git fetch/push
