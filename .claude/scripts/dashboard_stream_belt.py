@@ -36,9 +36,9 @@ def merge(snap, running):
         if prev is None:
             rows.append(dict(card, landed=False, fromRecords=True))
         elif (prev.get('step'), prev.get('stepAt')) != (card['step'], card.get('stepAt')):
-            # Pulse reads the track label before step. It and the last action belong to the old step.
+            # Pulse reads the track label before step. It, the last action, review, and githubFix belong to the old step or attempt.
             moved.add(card['card'])
-            rows.append({**prev, **card, 'track': None, 'live': None, 'review': None, 'landed': False})
+            rows.append({**prev, **card, 'track': None, 'live': None, 'review': None, 'githubFix': None, 'landed': False})
         else:
             rows.append(prev)
     rows.extend(b for b in old.values() if b.get('landed'))

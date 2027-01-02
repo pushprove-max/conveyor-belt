@@ -181,6 +181,63 @@ ostamp() { (cd "$T/far2" && HOME=$OH XDG_CONFIG_HOME=$OH/.config XDG_CACHE_HOME=
 ostamp; ostamp
 same 'with an engine that has no p_absent, the second stamp asks the engine for no state folder' \
   'state-dir' "$(cat "$O/log" 2>&1)" stamp-cache-old-engine
+# Bug it catches (#4893): stamp only checked cards.jsonl, control.json, snapgh/issues and *.live, so changes in
+# github-checks/*-job.json (including future drop-ins), *-setup.json, suite-actions-probe.json, or release/{run,prep}.json
+# went unseen until the 1-minute poll. It must also ignore *-job.log and invoke state-dir zero extra times.
+G=$T/ghjobs GH=$T/ghhome GC=$T/conveyor-cards-gh
+mkdir -p "$G/conveyor/state/github-checks" "$GC/release" "$GH"
+printf '%s\n' 'conveyor-cards-gh' > "$G/conveyor/state/cards-folder"
+jq -n --arg g "$G" '{records: [{repo: "ghjobs", main: $g}]}' > "$G/conveyor/host.json"
+gstamp() { (cd "$G" && HOME=$GH XDG_CONFIG_HOME=$GH/.config XDG_CACHE_HOME=$GH/.cache bash "$FETCH" stamp 2>&1); }
+st_base=$(gstamp)
+echo '{"state":"running"}' > "$G/conveyor/state/github-checks/setup-job.json"
+st_job=$(gstamp)
+same 'stamp changes when a *-job.json file appears' 'differs' "$([ "$st_job" != "$st_base" ] && echo differs || echo "same: $st_job")" stamp-gh-job-create
+echo '{"state":"pending"}' > "$G/conveyor/state/github-checks/setup-job.json"
+st_job2=$(gstamp)
+same 'stamp changes on same-size rewrite of *-job.json' 'differs' "$([ "$st_job2" != "$st_job" ] && echo differs || echo "same: $st_job2")" stamp-gh-job-rewrite
+echo 'noisy log line' > "$G/conveyor/state/github-checks/setup-job.log"
+same 'stamp ignores *-job.log writes' "$st_job2" "$(gstamp)" stamp-gh-job-log-ignored
+echo '{"id":"future"}' > "$G/conveyor/state/github-checks/future-job.json"
+st_future=$(gstamp)
+same 'stamp changes for a future drop-in *-job.json' 'differs' "$([ "$st_future" != "$st_job2" ] && echo differs || echo "same: $st_future")" stamp-gh-future-job
+echo '{"runId":"99"}' > "$G/conveyor/state/github-checks/setup-setup.json"
+st_setup=$(gstamp)
+same 'stamp changes when a *-setup.json file appears' 'differs' "$([ "$st_setup" != "$st_future" ] && echo differs || echo "same: $st_setup")" stamp-gh-setup
+echo '{"state":"pass"}' > "$G/conveyor/state/suite-actions-probe.json"
+st_probe=$(gstamp)
+same 'stamp changes when suite-actions-probe.json updates' 'differs' "$([ "$st_probe" != "$st_setup" ] && echo differs || echo "same: $st_probe")" stamp-gh-probe
+echo '{"version":"1.2.3"}' > "$GC/release/prep.json"
+st_prep=$(gstamp)
+same 'stamp changes when release/prep.json updates' 'differs' "$([ "$st_prep" != "$st_probe" ] && echo differs || echo "same: $st_prep")" stamp-gh-prep
+echo '{"version":"1.2.2"}' > "$GC/release/run.json"
+st_run=$(gstamp)
+same 'stamp changes when release/run.json updates' 'differs' "$([ "$st_run" != "$st_prep" ] && echo differs || echo "same: $st_run")" stamp-gh-run
+rm -f "$GC/release/prep.json"
+same 'stamp changes when release/prep.json is removed' 'differs' "$([ "$(gstamp)" != "$st_run" ] && echo differs || echo "same")" stamp-gh-prep-removed
+# Verify warm cache invokes state-dir zero times and still detects state-dir probe updates when cards folder is absent.
+O3=$T/eng3 OH3=$T/home3 R3=$T/rec3
+mkdir -p "$O3/conveyor/lib" "$OH3" "$T/far3/conveyor" "$R3/conveyor/state/github-checks"
+cp "$DIR/../conveyor/lib/portable.sh" "$O3/conveyor/lib/portable.sh"
+printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$O3/log'" '[ "$1" != state-dir ] || echo "$CONVEYOR_MAIN/conveyor/state"' > "$O3/conveyor/conveyor.sh"
+jq -n --arg o "$O3" --arg r "$R3" '{host: "lab", ssh: "lab", main: $o, records: [{repo: "rec3", main: $r}]}' > "$T/far3/conveyor/host.json"
+o3stamp() { (cd "$T/far3" && HOME=$OH3 XDG_CONFIG_HOME=$OH3/.config XDG_CACHE_HOME=$OH3/.cache PATH=$M/bin:$PATH bash "$FETCH" stamp 2>&1); }
+s3a=$(o3stamp)
+echo '{"state":"pass"}' > "$R3/conveyor/state/suite-actions-probe.json"
+s3b=$(o3stamp)
+same 'stamp with missing cards folder still detects probe change with zero extra state-dir calls' \
+  "$(printf 'differs\nstate-dir')" "$([ "$s3b" != "$s3a" ] && echo differs || echo same; cat "$O3/log" 2>&1)" stamp-gh-no-cards-no-extra-engine
+# Bug it catches (#4893 E1): rssh ran stamp directly in the remote login shell; on macOS zsh (default NOMATCH),
+# an unmatched *-setup.json glob aborted stf before reading suite-actions-probe.json or release/{run,prep}.json.
+mkdir -p "$T/zbin"
+printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" = -o ]; do shift 2; done' '[ "$1" != -O ] || exit 255' \
+  'bash -O failglob -c "$2"' > "$T/zbin/ssh" && chmod +x "$T/zbin/ssh"
+zstamp() { (cd "$T/far3" && HOME=$OH3 XDG_CONFIG_HOME=$OH3/.config XDG_CACHE_HOME=$OH3/.cache PATH=$T/zbin:$PATH bash "$FETCH" stamp 2>&1); }
+zs1=$(zstamp)
+echo '{"state":"fail"}' > "$R3/conveyor/state/suite-actions-probe.json"
+zs2=$(zstamp)
+same 'stamp over a NOMATCH remote shell still detects probe updates without *-setup.json' \
+  'differs' "$([ "$zs2" != "$zs1" ] && echo differs || echo "same: $zs2")" stamp-gh-ssh-nomatch
 # capabilities: read-only declaration of supported modes. Bug it catches: capabilities missing a token, needing a host
 # file, or accepting unexpected arguments instead of exiting 2.
 cap_out=$(cd / && HOME=/dev/null XDG_CONFIG_HOME=/dev/null CONVEYOR_FOREMAN_DIR=/dev/null bash "$FETCH" capabilities 2>&1); cap_rc=$?

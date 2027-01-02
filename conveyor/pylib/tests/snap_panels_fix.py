@@ -1,8 +1,130 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared snapshot panel fixture extracted from test_snapshot_panels.py to keep the test file under 1000 lines."""
+import contextlib
+import io
+import json
+import os
+import shutil
+import socket
+import tempfile
+import time
+import unittest
+import unittest.mock
+
+from pylib.snapshot import panels as snapshot_panels
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_CONVEYOR = os.path.dirname(os.path.dirname(_HERE))
+_ROOT = os.path.dirname(_CONVEYOR)
+_SCRIPTS = os.path.join(_ROOT, ".claude", "scripts")
+
 NOW = 1796817600  # 2026-12-09T12:00:00Z
 AT = "2026-12-09T12:00:00Z"
 LOCAL_DAY = "2026-12-09"
+
+
+class PanelsHarnessTestCase(unittest.TestCase):
+    """Shared unittest harness for writing panel inputs and invoking pylib.snapshot.panels.main."""
+
+    def setUp(self):
+        hostname = unittest.mock.patch.object(socket, "gethostname", return_value="board-01")
+        hostname.start()
+        self.addCleanup(hostname.stop)
+        self.tmp = tempfile.mkdtemp(prefix="snap-panels-test.")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.run_dir = os.path.join(self.tmp, "run")
+        os.makedirs(self.run_dir)
+
+    def _write_json_or_rm(self, path, obj):
+        if os.path.islink(path) or os.path.exists(path):
+            os.unlink(path)
+        if obj is not None:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(obj, f)
+
+    def _write_inputs(self, conv, lim, dec=None, lanes=None, fm=None, upd=None, cupd=None, dism=None, cli_versions=None, plugin_ver=None):
+        def dump(name, obj):
+            p = os.path.join(self.run_dir, name)
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(obj, f)
+            return p
+
+        paths = {
+            "conv": dump("conveyor.json", conv),
+            "lim": dump("limit.json", lim),
+        }
+        if dec is not None:
+            paths["dec"] = dump("decisions.json", dec)
+        if lanes is not None:
+            paths["lanes"] = dump("lanes.json", lanes)
+        if fm is not None:
+            paths["fm"] = dump("foremen.json", fm)
+        upd_path = os.path.join(self.tmp, "update.json")
+        cupd_path = os.path.join(self.tmp, "conveyor-update.json")
+        dism_path = os.path.join(self.tmp, "update-dismissed.json")
+        cv_path = os.path.join(self.tmp, "cli-versions.json")
+        self._write_json_or_rm(upd_path, upd)
+        self._write_json_or_rm(cupd_path, cupd)
+        self._write_json_or_rm(dism_path, dism)
+        if os.path.isdir(cv_path) and not os.path.islink(cv_path):
+            shutil.rmtree(cv_path)
+        self._write_json_or_rm(cv_path, cli_versions)
+        pdir = os.path.join(self.tmp, ".claude-plugin")
+        pfile = os.path.join(pdir, "plugin.json")
+        if plugin_ver is not None:
+            os.makedirs(pdir, exist_ok=True)
+            self._write_json_or_rm(pfile, {"version": plugin_ver})
+        elif os.path.exists(pfile) or os.path.islink(pfile):
+            os.unlink(pfile)
+        paths["upd"] = upd_path
+        paths["cupd"] = cupd_path
+        paths["dism"] = dism_path
+        paths["cli_versions"] = cv_path
+        paths["board_root"] = self.tmp
+        return paths
+
+    def _call_py_panels(self, argv):
+        old_tz = os.environ.get("TZ")
+        out = io.StringIO()
+        err = io.StringIO()
+        try:
+            os.environ["TZ"] = "UTC"
+            if hasattr(time, "tzset"):
+                time.tzset()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = snapshot_panels.main(argv)
+        finally:
+            if old_tz is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old_tz
+            if hasattr(time, "tzset"):
+                time.tzset()
+        return rc, out.getvalue(), err.getvalue()
+
+    def _run_py_panels(self, mode, paths, fnt="{}", inst="", idle="null"):
+        if mode == "history":
+            argv = ["--mode", "history", "--conv", paths["conv"], "--lim", paths["lim"], "--at", AT]
+        else:
+            argv = [
+                "--mode", "full",
+                "--conv", paths["conv"], "--lim", paths["lim"],
+                "--dec", paths["dec"], "--lanes", paths["lanes"], "--fm", paths["fm"],
+                "--kinds", os.path.join(_SCRIPTS, "dashboard_needs.json"),
+                "--ctl0", os.path.join(_CONVEYOR, "lib", "control-defaults.json"),
+                "--upd-file", paths["upd"],
+                "--conveyor-upd-file", paths["cupd"],
+                "--dismissed-file", paths["dism"],
+                "--cli-versions-file", paths["cli_versions"],
+                "--board-root", paths["board_root"],
+                "--fnt", fnt, "--inst", inst,
+                "--at", AT, "--idle", str(idle), "--local-day", LOCAL_DAY,
+            ]
+            if mode == "limit":
+                argv.append("--limit")
+        rc, stdout, stderr = self._call_py_panels(argv)
+        self.assertEqual(rc, 0, f"py panels {mode} failed: {stderr}")
+        return stdout
 
 
 def _snap(**overrides):

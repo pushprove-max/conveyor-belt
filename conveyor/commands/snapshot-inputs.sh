@@ -26,6 +26,7 @@
 # old map until the kept snapshot was SNAPOLD old.
 # snapwanted runs before install.sh loads the update cache reader.
 . "$HERE/lib/selfupdate.sh" || exit 1
+. "$HERE/lib/ghclist.sh" || exit 1
 KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs KEPTREAD=$KEPT.records KEPTGHC=$KEPT.githubjobs
 # The roots and match patterns snapinputs() passes to find. Keep both in one place so the watch test checks every
 # input snapinputs() reads.
@@ -36,16 +37,7 @@ snapinputlist() {
     "$ST/record.error" "$ST/outside-cost.json" "$DISPATCHLOG" "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ST/suite-actions-probe.json" "$ta" "$ghc" "$M/project.json" "$CARDS/release/run.json" "$CARDS/release/prep.json" "$GHLIMIT" "$sw")
   SNAP_MATCHES=("$CARDS/*.answered" "$sw/runs.jsonl" "$sw/board.json" "$M/test-map.json" "$M/test-map.run.json" "$M/test-map.build.json" "$M/project.json" "$CARDS/release/run.json" "$CARDS/release/prep.json" "$ghc/*-job.json" "$ghc/*-setup.json")
 }
-# Sorted list of present githubJobs/probe/prep JSON state files (builtins only) so snapinputs() detects removals.
-snapghclist() {
-  local ghc=$ST/github-checks p ng=0
-  shopt -q nullglob && ng=1 || shopt -s nullglob
-  for p in "$ST/suite-actions-probe.json" "$CARDS/release/prep.json" "$ghc"/*-job.json "$ghc"/*-setup.json; do
-    [ -e "$p" ] && printf '%s\n' "$p"
-  done
-  [ "$ng" = 1 ] || shopt -u nullglob
-  return 0
-}
+# snapghclist() is loaded from lib/ghclist.sh above so snapshot-inputs.sh and hooks/units-fetch.sh share one list.
 snapinputs() {
   local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe ghc=$ST/github-checks mp='' me='' own=() rw='' fault='' swd=() p match=() gh_cur='' gh_was=''
   local SNAP_INPUTS=() SNAP_MATCHES=()

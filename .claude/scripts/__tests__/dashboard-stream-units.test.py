@@ -969,6 +969,27 @@ class IssuesNow(unittest.TestCase):
         f.take_snap(rec, {"type": "snapshot", "snap": {"snapshotAt": "2026-12-22T03:05:11Z"}}, t0 + 100)
         self.assertIsNone(rec["issuesNow"])
 
+    def test_merged_clears_stale_github_fix_on_step_or_attempt_change(self):
+        # Bug it catches (#4893): dashboard_stream_belt.merge() left stale githubFix banners after a card moved
+        # off fix (e.g. to review) or started a new fix attempt (same step, new stepAt).
+        fix_info = {"workflow": "ci.yml", "job": "linux", "jobStep": "test", "fixRound": 1, "fixRounds": 3, "url": "https://github.com/o/r/actions/runs/1"}
+        base = {"belt": [{"card": "c1", "step": "fix", "stepAt": "2026-12-22T03:00:00Z", "landed": False,
+                          "githubFix": fix_info, "track": {"stage": "fix"}, "live": {"turns": 1}}]}
+
+        same = ds.Feed.merged({"snap": base, "overlay": None, "keptAt": None, "loopNow": None,
+                               "running": [{"card": "c1", "step": "fix", "stepAt": "2026-12-22T03:00:00Z"}]})
+        self.assertEqual(same["belt"][0]["githubFix"], fix_info)
+
+        moved_off = ds.Feed.merged({"snap": base, "overlay": None, "keptAt": None, "loopNow": None,
+                                    "running": [{"card": "c1", "step": "review", "stepAt": "2026-12-22T03:01:00Z"}]})
+        self.assertEqual(moved_off["belt"][0]["step"], "review")
+        self.assertIsNone(moved_off["belt"][0]["githubFix"])
+
+        new_attempt = ds.Feed.merged({"snap": base, "overlay": None, "keptAt": None, "loopNow": None,
+                                      "running": [{"card": "c1", "step": "fix", "stepAt": "2026-12-22T03:02:00Z"}]})
+        self.assertEqual(new_attempt["belt"][0]["step"], "fix")
+        self.assertIsNone(new_attempt["belt"][0]["githubFix"])
+
 
 if __name__ == "__main__":
     unittest.main()

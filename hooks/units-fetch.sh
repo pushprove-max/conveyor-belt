@@ -60,6 +60,7 @@ if [ "$mode" = capabilities ]; then
   exit 0
 fi
 . "${BASH_SOURCE[0]%/*}/../conveyor/lib/portable.sh" && p_tools
+. "${BASH_SOURCE[0]%/*}/../conveyor/lib/ghclist.sh"
 here=$PWD
 feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/null}
 # The Foreman (conveyor/foreman/lib.sh FD, the folder its own hooks name): printed only where one is expected, its
@@ -299,6 +300,8 @@ fi
 # there are (each card's <card>.live and each bug card's proof run, mainrun/<card>.unfixed.live, views.sh proofs()),
 # and the step and the card waited on that each card's names, as a step that only a live record writes shows (a fix
 # after a GO, a wait, a proof run). A live record's other fields, rewritten as the step runs, are not read.
+# Also file keys (p_filekey, lib/portable.sh) for release/run.json and snapghclist() (lib/ghclist.sh: probe,
+# release/prep.json, github-checks/*-job.json including future drop-ins, and *-setup.json; never reading logs).
 # hooks/units.tsx checks `capabilities` for stamp; older plugins read the next line's text.
 if [ "$mode" = stamp ]; then
   [ -e "$cfg" ] && [ "$ok" = 0 ] || { printf 'stamps\tnone\n'; exit 0; }
@@ -320,12 +323,15 @@ if [ "$mode" = stamp ]; then
   uk=$(cksum <<<"$got") uk=${uk%% *}
   kc='set -o pipefail; '"$(declare -f p_absent)"'; . "$1" && p_path || exit 1; h=$2; shift 2; { if [ -f "$h" ]; then jq -r "(.main, .stateDir, (.records | arrays | .[] | objects | .main)) | strings" "$h" || exit 1; elif ! p_absent "$h"; then exit 1; fi; printf "%s\n" "$@"; } | while IFS= read -r p; do p_realpath "$p" && p_realpath "$p/conveyor/state" || exit 1; printf "%s\n" "$(cd "$p" 2>/dev/null && pwd -P)"; done | tr "\n" "\t"'
   kc=$(jq -r --arg s "$kc" --arg l "$engine/conveyor/lib/portable.sh" '"bash -c \($s | @sh) _ \($l | @sh) \"$h\" \([.records[].main | @sh] | join(" "))"' <<<"$got")
-  sp='nl=$(printf "\n_"); nl=${nl%_}; h=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json; sf=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/units-dirs-'"$uk"'; hi=$(stat -L -c "%Y %d:%i" "$h" 2>/dev/null || stat -L -f "%m %d:%i" "$h" 2>/dev/null); sk=${hi%% *} sw=1 sn=; ks=$hi/$('"$kc"' 2>/dev/null) || sw=0; sc=$(cat "$sf" 2>/dev/null)$nl; kk=${sc%%"$nl"*} sc=${sc#*"$nl"} su=0; [ "$sw" = 0 ] || [ "$kk" != "$ks" ] || su=1; '
+  pl=$(jq -r --arg l "$engine/conveyor/lib/portable.sh" '". \($l | @sh) && p_path || exit 1; "' <<<"$got")
+  sp=$pl$(declare -f p_filekey snapghclist)$'\n''stf() { _d=$1 _c=$2; { [ ! -e "$_c/release/run.json" ] || printf "%s\n" "$_c/release/run.json"; snapghclist "$_d" "$_c"; } | while IFS= read -r _f; do LC_ALL=C p_filekey "$_f"; done; }; nl=$(printf "\n_"); nl=${nl%_}; h=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json; sf=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/units-dirs-'"$uk"'; hi=$(stat -L -c "%Y %d:%i" "$h" 2>/dev/null || stat -L -f "%m %d:%i" "$h" 2>/dev/null); sk=${hi%% *} sw=1 sn=; ks=$hi/$('"$kc"' 2>/dev/null) || sw=0; sc=$(cat "$sf" 2>/dev/null)$nl; kk=${sc%%"$nl"*} sc=${sc#*"$nl"} su=0; [ "$sw" = 0 ] || [ "$kk" != "$ks" ] || su=1; '
   ss='[ "$su" = 1 ] || [ "$sw" = 0 ] || [ "${sk:-0}" -ge "$(date +%s)" ] || { mkdir -p "${sf%/*}" && printf "%s\n%s" "$ks" "$sn" > "$sf.$$" && mv -f "$sf.$$" "$sf"; } 2>/dev/null; :'
   scmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg sp "$sp" --arg ss "$ss" '$sp, (.records[]
-    | "d=; [ \"$su\" = 0 ] || { d=${sc%%\"$nl\"*}; sc=${sc#*\"$nl\"}; }; [ -n \"$d\" ] || d=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) state-dir 2>/dev/null); case $d in \"\"|*\"$nl\"*) sw=0 ;; esac; sn=$sn$d$nl; k=$(head -n 1 \"$d/cards-folder\" 2>/dev/null); case $k in conveyor-cards|conveyor-cards-*) ;; *) k=conveyor-cards ;; esac; c=\(.main | sub("/+$"; "") | sub("/[^/]*$"; "") | @sh)/$k; printf \"%s\\t%s\\n\" \(.repo | @sh) \"$({ wc -c < \"$d/cards.jsonl\"; tail -c 4096 \"$d/cards.jsonl\"; cat \"$d/control.json\" \"$d/snapgh/issues\"; cd \"$c\" && { ls -1 -- *.live mainrun/*.unfixed.live; grep -o -H -E \"[{,].(step|on).:.[^,}]*\" -- *.live; }; } 2>/dev/null | cksum)\"; "), $ss' <<<"$got")
+    | "d=; [ \"$su\" = 0 ] || { d=${sc%%\"$nl\"*}; sc=${sc#*\"$nl\"}; }; [ -n \"$d\" ] || d=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) state-dir 2>/dev/null); case $d in \"\"|*\"$nl\"*) sw=0 ;; esac; sn=$sn$d$nl; k=$(head -n 1 \"$d/cards-folder\" 2>/dev/null); case $k in conveyor-cards|conveyor-cards-*) ;; *) k=conveyor-cards ;; esac; c=\(.main | sub("/+$"; "") | sub("/[^/]*$"; "") | @sh)/$k; printf \"%s\\t%s\\n\" \(.repo | @sh) \"$({ wc -c < \"$d/cards.jsonl\"; tail -c 4096 \"$d/cards.jsonl\"; cat \"$d/control.json\" \"$d/snapgh/issues\"; stf \"$d\" \"$c\"; cd \"$c\" && { ls -1 -- *.live mainrun/*.unfixed.live; grep -o -H -E \"[{,].(step|on).:.[^,}]*\" -- *.live; }; } 2>/dev/null | cksum)\"; "), $ss' <<<"$got")
   if [ "$remote" = 0 ]; then out=$(timeout -k 2 10 bash -c "$scmd"); rc=$?; how=local
-  else out=$(rssh 10 "$scmd"); rc=$?; how=ssh; fi
+  # The host's shell can be zsh (macOS default, where NOMATCH aborts on unmatched globs) or sh:
+  # run scmd under bash quoted for any shell, as file mode does above.
+  else out=$(rssh 10 "bash -c '${scmd//\'/\'\\\'\'}'"); rc=$?; how=ssh; fi
   [ "$rc" = 0 ] || exit 1
   printf 'stamps\t%s\n%s\n' "$how" "$out"; exit 0
 fi

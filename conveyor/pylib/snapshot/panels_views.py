@@ -352,6 +352,7 @@ def _board_of(rec, host_name):
         "pushing": g(s, "health", "pushing"),
         "pushLast": g(s, "health", "pushLast"),
         "pushError": g(s, "health", "pushError"),
+        "githubJobs": g(s, "health", "githubJobs"),
         "open": _open_of(rec),
         "readAt": g(rec, "readAt"),
         "streamLive": g(rec, "live") is True,
