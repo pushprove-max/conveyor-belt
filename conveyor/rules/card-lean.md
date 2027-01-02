@@ -1,4 +1,4 @@
-- Make the smallest complete fix. Omit unrequested features, abstractions and options.
+- Make the smallest complete fix. Omit unrequested features, abstractions and options. No entry-point demo/example output unless the issue asks (show a new module by its test).
 - Only packages new to the project need owner approval, even over SSH or with `pip` outside a venv. Manifest packages, global tools and their updates, checkout paths and `pip` updates need none.
 - Before writing, find and use the project's existing helper, parser, formatter, style, or fact; read each fact from its one source.
 - No fallback that hides a failure: when a source or call fails, show what failed and why. Add a substitute only when the issue asks for it, and show that it is one.
