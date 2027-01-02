@@ -9,6 +9,13 @@ _AUDIT_ID_RE = re.compile(r"[0-9a-f]{12}")
 UNREADABLE_STORE = "Cannot read the findings store for this audit."
 
 
+def valid_findings_store(data):
+    """Return True when data is a findings store object with valid findings arrays."""
+    return (isinstance(data, dict)
+            and isinstance(data.get("findings"), list)
+            and ("legacyFindings" not in data or isinstance(data["legacyFindings"], list)))
+
+
 def read_findings_store(path):
     """Read findings.json as (store_dict, error_reason). A missing file returns ({}, None)."""
     try:
@@ -18,7 +25,7 @@ def read_findings_store(path):
         return {}, None
     except (OSError, ValueError):
         return {}, UNREADABLE_STORE
-    if not isinstance(data, dict):
+    if not valid_findings_store(data):
         return {}, UNREADABLE_STORE
     return data, None
 

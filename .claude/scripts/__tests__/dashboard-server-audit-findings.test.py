@@ -422,22 +422,32 @@ class Findings(unittest.TestCase):
                 'repo': 'sample', 'audit': 'leak', 'status': 'open', 'page': '1',
             }), jar).status, 502)
 
-            # Bug caught (#4973, E13): corrupt findings.json must say the store cannot be read, never "not recorded".
+            # Bug caught (#4973, E13): corrupt or invalid-shape findings.json must say the store cannot be read, never "not recorded".
             corrupt_rec = {'id': '666666666666', 'action': 'ssot-audit', 'state': 'failed', 'start': dh.ASKED, 'end': dh.ASKED, 'commit': sha1}
             dh.write(os.path.join(acts, corrupt_rec['id'] + '.json'), json.dumps(corrupt_rec))
-            dh.write(os.path.join(acts, 'ssot', 'findings.json'), '{"findings": []}{"findings": []}\n')
-            bad_skips = get(audit='ssot', id=corrupt_rec['id']).json()
-            self.assertEqual((bad_skips['available'], bad_skips['total']), (False, 0))
-            self.assertIn('Cannot read the findings store', bad_skips['reason'])
-            self.assertNotIn('not recorded', bad_skips['reason'])
-            bad_prog = dh.get('/api/audit-findings?' + urlencode({
-                'repo': 'sample', 'audit': 'ssot', 'status': 'progress', 'id': corrupt_rec['id'],
-            }), jar).json()
-            self.assertEqual(bad_prog['run']['acceptedSkips']['available'], False)
-            self.assertIn('Cannot read the findings store', bad_prog['run']['acceptedSkips']['reason'])
-            bad_part = auditpart(acts, [corrupt_rec], 'ssot')
-            self.assertEqual(bad_part['run']['acceptedSkips']['available'], False)
-            self.assertIn('Cannot read the findings store', bad_part['run']['acceptedSkips']['reason'])
+            for bad_raw in (
+                '{"findings": []}{"findings": []}\n',
+                '{"findings":null}',
+                '{}',
+                '{"findings":[],"legacyFindings":null}',
+            ):
+                with self.subTest(store=bad_raw.strip()):
+                    dh.write(os.path.join(acts, 'ssot', 'findings.json'), bad_raw)
+                    bad_skips = get(audit='ssot', id=corrupt_rec['id']).json()
+                    self.assertEqual((bad_skips['available'], bad_skips['total']), (False, 0))
+                    self.assertIn('Cannot read the findings store', bad_skips['reason'])
+                    self.assertNotIn('not recorded', bad_skips['reason'])
+                    bad_prog = dh.get('/api/audit-findings?' + urlencode({
+                        'repo': 'sample', 'audit': 'ssot', 'status': 'progress', 'id': corrupt_rec['id'],
+                    }), jar).json()
+                    self.assertEqual(bad_prog['run']['acceptedSkips']['available'], False)
+                    self.assertIn('Cannot read the findings store', bad_prog['run']['acceptedSkips']['reason'])
+                    bad_part = auditpart(acts, [corrupt_rec], 'ssot')
+                    self.assertEqual(bad_part['run']['acceptedSkips']['available'], False)
+                    self.assertIn('Cannot read the findings store', bad_part['run']['acceptedSkips']['reason'])
+                    self.assertEqual(dh.get('/api/audit-findings?' + urlencode({
+                        'repo': 'sample', 'audit': 'ssot', 'status': 'open', 'page': '1',
+                    }), jar).status, 502)
             miss_part = auditpart(acts, [missing_rec], 'leaks')
             self.assertEqual(miss_part['run']['acceptedSkips']['available'], False)
             self.assertIn('not recorded', miss_part['run']['acceptedSkips']['reason'])

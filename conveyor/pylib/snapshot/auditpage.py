@@ -36,7 +36,7 @@ def _read_store(state, folder):
     with nofollow.directory(state, "testactions/" + folder) as directory, \
             os.fdopen(nofollow.open_regular(directory, "findings.json"), encoding="utf-8") as stream:
         store = json.load(stream)
-    if not isinstance(store, dict):
+    if not auditskips.valid_findings_store(store):
         raise TypeError("Invalid findings store")
     return store
 
@@ -125,9 +125,6 @@ def read(main, query):
         if not direct and query["condition"] not in spec.conditions:
             return {"invalid": "Unknown condition for this audit."}
     store = _read_store(state, folder)
-    if not isinstance(store.get("findings"), list) \
-            or ("legacyFindings" in store and not isinstance(store["legacyFindings"], list)):
-        raise TypeError("Invalid findings store")
     records = [r for r in heals.actrecords(acts).valid if r.get("action") == action]
     groups = heals.audit_groups(store, records, folder, time.time(), project=query["repo"])
     items = groups[query["status"]]

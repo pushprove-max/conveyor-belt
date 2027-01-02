@@ -34,11 +34,11 @@ class SnapshotPanelsAuditsTest(unittest.TestCase):
             checkpoint = {"scanId": run["id"], "digest": json.dumps(["evidence", ["claude", "m", "low", [], None]]),
                           "result": {"cards": [], "findings": [], "skipped": [{"pairId": "a", "fingerprint": "b" * 64}]}}
             with open(os.path.join(acts, "ssot", "findings.json"), "w") as f:
-                json.dump({"continuations": {"scope": checkpoint}}, f)
+                json.dump({"findings": [], "continuations": {"scope": checkpoint}}, f)
             self.assertFalse(snapshot_heals.auditpart(acts, [run], "ssot")["run"].get("canContinue"))
             checkpoint["pairBinding"] = 1
             with open(os.path.join(acts, "ssot", "findings.json"), "w") as f:
-                json.dump({"continuations": {"scope": checkpoint}}, f)
+                json.dump({"findings": [], "continuations": {"scope": checkpoint}}, f)
             self.assertTrue(snapshot_heals.auditpart(acts, [run], "ssot")["run"]["canContinue"])
             # E5 (#4966): a Continue stopped before saving a decision stays continuable via resumedFrom.
             cont_stopped = {**run, "id": "fedcba987654", "state": "stopped", "resumedFrom": run["id"],
