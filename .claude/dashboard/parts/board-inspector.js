@@ -86,7 +86,8 @@
   }
 
   function releaseWarning(reasons, text) {
-    const other = text.filter((_, i) => reasons[i]?.kind !== 'you');
+    const isSt = (r) => window.DASH_REASONS.isStanding(r, S.ctx.text.ruleName);
+    const other = text.filter((_, i) => reasons[i]?.kind !== 'you' && !isSt(reasons[i]));
     return other.length ? `Release hold. It stays held: ${other.join(', ')}` : '';
   }
 
@@ -120,8 +121,8 @@
       } else if (kind === 'label') {
         p.append(h('strong', null, `${text[i]}. `), 'Remove the label below.');
         box.append(p);
-      } else if (kind === 'standing' && R.isNamedRule(r, S.ctx.text.ruleName)) {
-        p.append(h('strong', null, text[i]), ' Conveyor\'s own rule prevents queuing from the Board.');
+      } else if (R.isStanding(r, S.ctx.text.ruleName)) {
+        p.append(h('strong', null, `${text[i]}. `), 'No live benefit is stated. Release it to build it anyway.');
         box.append(p);
       } else if (kind === 'rule' && R.isNamedRule(r, S.ctx.text.ruleName)) {
         p.append(h('strong', null, `${text[i]}. `), 'Change it in ', rulesLink(), ' to queue it.');

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Direct tests for managed Tailscale Step 3 sign-in polling, background `tailscale up --json`,
 link reuse/expiry, error scrubbing, and server shutdown cleanup."""
+import json
 import os
 import subprocess
 import sys
@@ -743,6 +744,87 @@ class SignInBackgroundProcess(unittest.TestCase):
                 shutdown.assert_not_called()
                 fake_poller.stop.assert_called_once()
                 stop_proc.assert_called_once()
+
+    def test_managed_uninstall_skips_serve_off_on_damaged_store(self):
+        # Bug: remove_managed() drops the Serve hostname check (exp_host=None) when AUTH fails to parse,
+        # turning off a Serve proxy for a hostname that differs from the saved one.
+        port = 8790
+        serve_cfg = {
+            'TCP': {'443': {'HTTPS': True}},
+            'Web': {
+                'other.example.ts.net:443': {
+                    'Handlers': {'/': {'Proxy': f'https+insecure://127.0.0.1:{port}'}},
+                },
+            },
+        }
+        raw_damaged = b'{"remote":{"origin":"https://saved.example.ts.net","port":443},"extra":NaN}'
+        with tempfile.TemporaryDirectory() as d:
+            auth_path = os.path.join(d, 'dashboard-auth.json')
+            with open(auth_path, 'wb') as f:
+                f.write(raw_damaged)
+            ts_dir = os.path.join(d, 'tailscale')
+            os.makedirs(os.path.join(ts_dir, 'state'), mode=0o700, exist_ok=True)
+            with open(os.path.join(ts_dir, 'tailscaled.sock'), 'w', encoding='utf-8') as f:
+                f.write('')
+            bin_dir = os.path.join(d, 'bin')
+            os.makedirs(bin_dir, exist_ok=True)
+            ts_log = os.path.join(d, 'ts.log')
+            ts_stub = os.path.join(bin_dir, 'tailscale')
+            # stub: records tailscale invocations and returns canned serve status JSON for a mismatched host.
+            self._write_up_stub(
+                ts_stub,
+                f'printf "%s\\n" "$*" >> {json.dumps(ts_log)}\n'
+                'if [[ "${1:-}" == --socket=* ]]; then shift; fi\n'
+                f'if [[ "$*" == "serve status --json" ]]; then printf \'%s\\n\' {json.dumps(json.dumps(serve_cfg))}; exit 0; fi\n'
+                'if [[ "${1:-}" == "serve" && "${2:-}" == --https=* && "${3:-}" == "off" ]]; then exit 0; fi\n'
+                'if [[ "${1:-}" == "logout" ]]; then exit 0; fi\n'
+                'exit 1\n',
+            )
+            # stub: prevents remove_managed() from calling the host systemd user manager.
+            self._write_up_stub(os.path.join(bin_dir, 'systemctl'), 'exit 0\n')
+            with open(os.path.join(d, 'tailscale-install.json'), 'w', encoding='utf-8') as f:
+                json.dump({'managed': True, 'installedByConveyor': False,
+                           'binPath': ts_stub, 'tailscaledPath': ts_stub}, f)
+            env = dict(
+                os.environ,
+                HOME=d,
+                XDG_CONFIG_HOME=os.path.join(d, 'config'),
+                CONVEYOR_HOST_OS='Linux',
+                CONVEYOR_DASHBOARD_AUTH=auth_path,
+                CONVEYOR_DASHBOARD_PORT=str(port),
+                PATH=f'{bin_dir}:{os.environ["PATH"]}',
+            )
+            res = subprocess.run(
+                [sys.executable, os.path.join(SCRIPTS, 'dashboard_server_remote.py'), 'uninstall', '--port', str(port)],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            with open(ts_log, encoding='utf-8') as f:
+                logged = f.read()
+            with open(auth_path, 'rb') as f:
+                after_bytes = f.read()
+            self.assertEqual(res.returncode, 1, f'stderr={res.stderr!r}')
+            self.assertIn(auth_path, res.stderr)
+            self.assertIn('could not read remote config', res.stderr)
+            self.assertIn('serve status --json', logged)
+            self.assertIn('logout', logged)
+            self.assertNotIn('serve --https=443 off', logged)
+            self.assertEqual(after_bytes, raw_damaged)
+
+    def test_validate_auth_url_allowlist(self):
+        # Bug: lookalike or non-HTTPS URLs pass authUrl validation.
+        val = ds._remote_install.validate_auth_url
+        self.assertEqual(val('https://login.tailscale.com/a/12345'), 'https://login.tailscale.com/a/12345')
+        for bad in (
+            'http://login.tailscale.com/a/12345',
+            'https://login.tailscale.com.evil.example/a/12345',
+            'https://evil.example/login.tailscale.com/a/12345',
+            'https://login.tailscale.com@evil.example/a/12345',
+            'https://login.tailscale.com/a/12345\\bad',
+            'https://login.tailscale.com/a/12345\nx',
+            '',
+            None,
+        ):
+            self.assertIsNone(val(bad), f'must reject {bad!r}')
 
 
 if __name__ == '__main__':

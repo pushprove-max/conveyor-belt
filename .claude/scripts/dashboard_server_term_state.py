@@ -3,7 +3,6 @@
 import json
 import os
 import re
-import shlex
 import subprocess
 import threading
 import time
@@ -263,19 +262,29 @@ def update_background(rows, background, target=None):
         return
     import dashboard_server_term_chat as chat
     import dashboard_server_term_chat_norm as norm
+    import dashboard_server_term_chat_tasks as tasks
     roots = chat._allowed_foreman_roots(remote=bool(target)) if any(
         norm._resolve_chat_source(m) == 'foreman' for m in background.values()) else []
     if target:
         opts = {'action': 'background', 'sessions': background, 'foremanRoots': roots}
-        cmd = "python3 -IS - '' " + shlex.quote(json.dumps(opts, separators=(',', ':')))
+        done_in = tasks.child_done_for(background.keys())
+        if done_in:
+            opts['childDone'] = done_in
+        cmd = "python3 -IS - ''"
         try:
             run = _host._term_run_isolated_ssh(_host.term_ssh_argv(target, cmd, poll=True), 2,
-                                               'remote background tasks', stdin=norm.remote_script())
+                                               'remote background tasks', stdin=norm.remote_script(opts=opts))
             _host._term_host_check_rc(run, None, target, 'could not read remote background tasks')
-            counts = json.loads(run.stdout)
-            if not isinstance(counts, dict) or counts.keys() != background.keys() or not all(
-                    type(c) is int and c >= 0 or isinstance(c, str) for c in counts.values()):
+            reply = json.loads(run.stdout)
+            if (not isinstance(reply, dict) or set(reply) != {'counts', 'childDone'}
+                    or not isinstance(reply['counts'], dict) or reply['counts'].keys() != background.keys()
+                    or not all(type(c) is int and c >= 0 or isinstance(c, str) for c in reply['counts'].values())
+                    or tasks._valid_child_done_map(reply['childDone']) is None
+                    or not reply['childDone'].keys() <= background.keys()):
                 raise ValueError('invalid remote background task counts')
+            counts = reply['counts']
+            for sid, sigs in reply['childDone'].items():
+                tasks.remember_child_done(sid, sigs)
         except (_auth.Refused, ValueError) as exc:
             counts = dict.fromkeys(background, f'Could not read remote background tasks: {exc}')
     else:

@@ -73,6 +73,19 @@ class PlainRelease(unittest.TestCase):
         out = dh.ctl(act('hold', '--released', 'soon', '5'), self.ct)
         self.assertEqual((out.status, calls()), (400, ''), f'released_hold_bad_time: POST /control hold --released soon 5 answered {out!r}, calls {calls()!r}')
 
+    def test_benefit_undo_accepts_issues_and_rejects_bad_args(self):
+        # Bug it catches: POST /control refused release --undo or now --undo, or accepted card ids or bad times for them.
+        for action in ('release', 'now'):
+            fresh_control()
+            out = dh.ctl(act(action, '--undo', '2026-12-01T00:00:00Z', '5', '6'), self.ct)
+            self.assertEqual((out.status, calls()),
+                             (200, f'CONVEYOR_MAIN={HM} control {action} --undo 2026-12-01T00:00:00Z 5 6\nCONVEYOR_MAIN={HM} control'),
+                             f'{action}_undo_ok: {out!r}')
+            for bad_args in (['--undo', 'bad', '5'], ['--undo', '2026-12-01T00:00:00Z'], ['--undo', '2026-12-01T00:00:00Z', 'c20261201T000000-p-0']):
+                fresh_control()
+                out = dh.ctl(act(action, *bad_args), self.ct)
+                self.assertEqual((out.status, calls()), (400, ''), f'{action}_undo_bad({bad_args}): {out!r}')
+
     def test_refusal_names_what_it_refused(self):
         # Bug it catches: a shape control_ok refuses was answered with a bare 400, so the Board could not say which
         # action or value was refused (an hour of 24 for the survey).

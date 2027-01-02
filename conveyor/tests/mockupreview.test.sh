@@ -21,6 +21,7 @@ mockupreviewpass() {
 
 # Bug it catches (E4): the review brief stopped at 12 images, dropping the Landed Today page images when three mockup
 # views and three Board views are captured at the three default widths (18 images). It now keeps up to 24.
+# Also catches a visual review prompt that drops the width-aware layout, readability and intentional-difference checks.
 t_mockupreviewcapture() {
   mockupreviewpass '
     echo "<main>Page</main>" > "$wt.mockup.html"
@@ -35,9 +36,12 @@ t_mockupreviewcapture() {
   [ -f "$FXWT/renders/view.png" ] && git -C "$FXWT" diff --cached --quiet -- renders \
     || fail "capture failed or a build or fix staged a screenshot"
   ! grep -E '/(00|old|build)\.png$' "$p" || fail "the reviewer got stale pictures from a prior route or the build"
-  grep -qxF '# Visual mockup check' "$p" && grep -qF "$FXWT.mockup.html" "$p" && grep -qxF "$FXWT/renders/view.png" "$p" \
+  grep -qxF '# Visual mockup check' "$p" && grep -qF "$FXWT.mockup.html" "$p" \
+    && grep -qF 'Flag layout or formatting regressions (raw JSON dumps, missing cards or sections, broken controls) as [P1] or [P2].' "$p" \
+    && grep -qF 'At each available width, check for clipped or overlapping content, hidden actions and text that is hard to read. Flag wasted space only when it hides useful content or actions. Name the affected view, width and consequence. Respect intentional differences the issue explains.' "$p" \
+    && grep -qxF "$FXWT/renders/view.png" "$p" \
     && grep -qxF "$FXWT.shots.d/shots/01.jpg" "$p" && grep -qxF "$FXWT.shots.d/shots/02.webp" "$p" && [ "$(grep -cF "$FXWT.shots.d/shots/" "$p")" = 23 ] \
-    || fail "the reviewer did not get the mockup and twenty-four images across both folders"
+    || fail "the reviewer did not get the mockup, width-aware visual review checks and twenty-four images across both folders"
 }
 
 # A claim fit once staged screenshots that the shell left out of the same card.

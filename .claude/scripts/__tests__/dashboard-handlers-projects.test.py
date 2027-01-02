@@ -463,6 +463,17 @@ class ProjectsHandlerTests(unittest.TestCase):
         self.assertIn(JOB_2, LOG.getvalue())
         self.assertIn('older than 7 days', LOG.getvalue())
 
+        # Bug caught (F2): a failing closing read returned False with no log, leaving pending jobs unpolled.
+        ds.enqueue_pending(JOB_1, 'buildhost')
+        saved = ds.read_pending()
+        for err in (OSError('disk error'), ValueError('corrupt pending file')):
+            before = len(LOG.getvalue())
+            with (mock.patch.object(ds._projects_pending, 'read_pending', side_effect=[saved, err]),
+                  mock.patch.object(ds, 'run_script', return_value=_cp(['ssh'], 0, json.dumps(JOB_RUNNING)))):
+                self.assertTrue(poller.poll_once())
+            self.assertIn(str(err), LOG.getvalue()[before:])
+        ds.remove_pending(JOB_1)
+
     def test_token_never_leaks_in_response_logs_or_argv(self):
         # Bug caught: raw token appearing in HTTP responses, ruling logs, stderr logs, command argv, or temp answers files.
         seen_argv = []

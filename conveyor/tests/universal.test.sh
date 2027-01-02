@@ -100,3 +100,59 @@ t_universalnorunner() {
     [[ $out == *runner* ]] || fail "no missing runner reason for .$ext: $out"
   done
 }
+
+# Bug it catches (F2): a filtered node run with CONVEYOR_TEST_LOG wrote output to a mktemp file and removed it only
+# after the pipeline ended, so TERM at a time limit leaked the file.
+t_filerunnodefilter() {
+  local d=$T/$CASE root=$T/$CASE/project bin=$T/$CASE/bin tmp=$T/$CASE/tmp log=$T/$CASE/log evp ready hold p rc out left
+  mkdir -p "$root" "$bin" "$tmp" "$log" || fail "fixture dirs"
+  echo '{}' > "$root/package.json" && echo '// test' > "$root/a.test.js" || fail "js fixture"
+  printf 'fail\ta.test.js\tmycase\n' > "$d/rerun" || fail "rerun fixture"
+  # stub: fake node CLI to control filtered test output, exit codes, and hang for TERM
+  cat > "$bin/node" <<'EOF'
+#!/usr/bin/env bash
+case ${STUB_MODE:-pass} in
+  hang) echo ready > "$STUB_READY"; exec 3<> "$STUB_HOLD"; read -r _ <&3 ;;
+  zero) echo '# tests 0'; exit 0 ;;
+  fail) echo 'not ok 1 - mycase'; echo '# tests 1'; exit 3 ;;
+  pass) echo 'ok 1 - mycase'; echo '# tests 1'; exit 0 ;;
+esac
+EOF
+  chmod +x "$bin/node" || fail "node stub"
+  # TERM to the process group while node hangs must remove the temp file.
+  ev_open ready && ready=$evp && ev_pipe hold && hold=$evp || fail "event pipe"
+  ( cd "$root" || exit 1
+    unset CONVEYOR_TEST_FILE
+    export PATH="$bin:$PATH" TMPDIR="$tmp" CONVEYOR_TEST_LOG="$log" CONVEYOR_TEST_RERUN="$d/rerun" \
+      STUB_MODE=hang STUB_READY="$ready" STUB_HOLD="$hold"
+    p_execsid bash "$SRC/lib/filerun.sh" a.test.js ) > "$d/hang.out" 2>&1 &
+  p=$!
+  ev_wait ready || { kill -TERM -- "-$p" "$p" 2>/dev/null; wait "$p" 2>/dev/null; fail "hang stub never started"; }
+  left=$(find "$tmp" -mindepth 1 -maxdepth 1)
+  [ -n "$left" ] || { kill -TERM -- "-$p" "$p" 2>/dev/null; wait "$p" 2>/dev/null; fail "filerun.sh did not create a temp file in TMPDIR"; }
+  kill -TERM -- "-$p" 2>/dev/null || kill -TERM "$p"
+  wait "$p"; rc=$?
+  [ "$rc" = 143 ] || fail "TERM filtered node run exited $rc, expected 143: $(cat "$d/hang.out")"
+  left=$(find "$tmp" -mindepth 1 -maxdepth 1)
+  [ -z "$left" ] || fail "TERM filtered node run leaked temp file(s): $left"
+  # Zero-match run exits 0, writes results/filerun.*, and removes temp file.
+  rm -rf "$log/results"
+  out=$(cd "$root" && env -u CONVEYOR_TEST_FILE PATH="$bin:$PATH" TMPDIR="$tmp" CONVEYOR_TEST_LOG="$log" CONVEYOR_TEST_RERUN="$d/rerun" \
+    STUB_MODE=zero bash "$SRC/lib/filerun.sh" a.test.js 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'# tests 0'* ]] || fail "zero-match run failed ($rc): $out"
+  jq -se 'length == 1 and .[0] == {file: "a.test.js"}' "$log"/results/filerun.* >/dev/null 2>&1 \
+    || fail "zero-match run did not write results/filerun.*: $(cat "$log"/results/filerun.* 2>&1)"
+  [ -z "$(find "$tmp" -mindepth 1 -maxdepth 1)" ] || fail "zero-match run leaked temp file"
+  # Passing and failing runs keep exit codes and output and remove temp file.
+  rm -rf "$log/results"
+  out=$(cd "$root" && env -u CONVEYOR_TEST_FILE PATH="$bin:$PATH" TMPDIR="$tmp" CONVEYOR_TEST_LOG="$log" CONVEYOR_TEST_RERUN="$d/rerun" \
+    STUB_MODE=pass bash "$SRC/lib/filerun.sh" a.test.js 2>&1); rc=$?
+  [ "$rc" = 0 ] && [[ $out == *'ok 1 - mycase'* ]] && [ ! -e "$log/results" ] \
+    || fail "passing run wrong result ($rc): $out"
+  [ -z "$(find "$tmp" -mindepth 1 -maxdepth 1)" ] || fail "passing run leaked temp file"
+  out=$(cd "$root" && env -u CONVEYOR_TEST_FILE PATH="$bin:$PATH" TMPDIR="$tmp" CONVEYOR_TEST_LOG="$log" CONVEYOR_TEST_RERUN="$d/rerun" \
+    STUB_MODE=fail bash "$SRC/lib/filerun.sh" a.test.js 2>&1); rc=$?
+  [ "$rc" = 3 ] && [[ $out == *'not ok 1 - mycase'* ]] && [ ! -e "$log/results" ] \
+    || fail "failing run wrong result ($rc): $out"
+  [ -z "$(find "$tmp" -mindepth 1 -maxdepth 1)" ] || fail "failing run leaked temp file"
+}

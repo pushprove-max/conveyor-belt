@@ -445,7 +445,12 @@ back to a local browser. If the relay drops or the Board restarts, the relay rec
 After a browser service update, the next use of **Browser** restarts the service on the machine that runs it.
 Open views reconnect to the same pages. If the service cannot start, the dock shows the reason.
 
-- Select **Browser** to open the dock. On a wide screen, drag the divider to resize it. Select **Full size**
+- Select **Browser** to open the dock. The **Browser** button stays visible in the terminal toolbar at every width,
+  both in the Board and in its own tab. Below 600 px it sits in the compact view toggle. At 600 px and wider it sits
+  on the right side of the toolbar. On narrow touch screens (600–639 px), Upload, History, Pop out, and Send key move
+  into **More** so the row fits on one line. When terminals are locked or no session is active, the **Browser** button
+  stays visible and disabled with the reason in its label and tooltip. On a wide screen, drag the divider to resize
+  it. Select **Full size**
   to fill the pane or **Restore size** to return to the dock. **Back to the terminal** and **Hide the browser**
   both hide the dock. Hiding the dock or switching terminal tabs pauses the live view.
   On a busy page, the dock shows each picture as soon as it is ready unless a newer picture is already on screen.
@@ -477,9 +482,10 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   On macOS, `Cmd` maps to `Ctrl` for shortcuts inside the page. `Escape` goes to the page; press `F6` or
   `Ctrl+Shift+Esc` to move focus out of the browser dock. JavaScript `alert`, `confirm`, and `prompt` dialogs show
   an inline bar with **Cancel** and **OK**. Main-frame HTTP 401 sign-in challenges show an inline bar with **Cancel**
-  and **Sign in**. Click a drop-down field once to see its choices. Scroll the list and click a choice, or use
-  the arrow keys and press Enter. Press Escape or click outside the list to cancel. Date, time and color fields
-  open a picker at the field.
+  and **Sign in**. Click a drop-down field once to see its choices, before or after you scroll down or across the
+  page. The menu opens at the clicked spot and updates that field. Disabled fields do not open a menu. Scroll the
+  list and click a choice, or use the arrow keys and press Enter. Press Escape or click outside the list to cancel.
+  Date, time and color fields open a picker at the field.
 - **Browser menu** (⋯) shows **Profile**, **Picture format**, **Open automatically**, the viewport switch, **Clear browsing data**,
   **Close browser** (frees browser memory while keeping the profile), and **Install browser** when Chromium is absent.
 - On a desktop, **Snapshot**, **Annotate** and **Downloads** sit beside the address. **Downloads** shows the
@@ -625,7 +631,8 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   label, other scripts show `Script` with the tool names they call and open to the code, and `wait` sends its output
   to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
   result arrives or the turn ends. A command marked **Running in background** keeps its spinner and timer after
-  the turn ends. It folds into the run when the result arrives or the session ends.
+  the turn ends. It folds into the run when the result arrives or the session ends. When you scroll back to load a
+  step that has already ended, it shows its end status right away.
   Above the Chat input, **running in background** counts commands and agents and shows how long the oldest has run.
   The count stays in view as you scroll. Select it to see each title and time. The **Agent** chip marks an agent.
   Select a title to go to its step, or press Esc to close the list.
@@ -842,8 +849,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   In phone view on touch screens 600 to 800 pixels wide, **Upload**, **History**, **Send key** and **Pop out ↗**
   move into **More ▾** while the **Needs you** badge shows. They return to the bar when the badge goes away.
   To see a tool's name, move the mouse over it or use the Tab key to focus it.
-  On phones, top-bar buttons are 32 pixels high (the session rail button is 44 pixels on screens 500 pixels high or
-  taller; all are 30 pixels in a 32-pixel bar under 500 pixels high) and menu rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
+  On phones, top-bar buttons are 32 pixels high (30 pixels on screens under 500 pixels high; the session rail button
+  is 44 pixels on upright phones and on screens 500 pixels high or taller, and 30 pixels in a 32-pixel bar on narrow
+  phones on their side under 500 pixels high) and menu rows are 40 pixels high. Below 600 pixels wide, the top bar hides the logo and moves **Find**, **Upload**, **History**,
   **Pulse**, **Send key** and **Pop out ↗** into **More ▾** so the controls stay on one row. In the same width range, the bottom
   status row hides the lock state (such as `Board session`), truncates long session names with an ellipsis, and keeps
   the connection state and **End** visible. Tap **^C** to send `0x03` directly,
@@ -1059,10 +1067,25 @@ cb-browser status
 cb-browser cdp-url
 ```
 
-To see a local HTML mockup in the Browser dock, run `cb-browser watch <file>` once the file exists.
-In a remote session, use a file on the build host. Each save reloads the mockup in its own tab.
-The page keeps its scroll position unless you add `--no-preserve-scroll`.
-Use `--interval-ms <n>` to set how often Conveyor checks the file in milliseconds.
+In a Foreman, Research lane or Fast lane session with a Virtual Browser, a local HTML mockup opens in the Browser dock
+by itself at its first save. This works for file tools, shell commands and subagents across Claude Code, Codex,
+Antigravity and OpenCode. A file counts as a mockup when it ends in `.html`, holds `<html`, and is either in the
+project's or lane's reports folder or is untracked and not ignored by Git. Tracked pages, ignored build outputs and
+test reports outside those folders do not open.
+
+Each mockup opens by itself at most once per session. If you close the tab or run `cb-browser unwatch`, the next save
+does not open it again in that session. It never replaces an open page, and on a narrow screen the Board shows the
+browser chip only. Card sessions and sessions with no browser installed run no check and show no error. A mockup of the
+Plan page keeps its own live preview. After updating Conveyor, run `foreman.sh setup` and restart any already-open
+OpenCode session once so it loads the new plugin.
+
+Agents save a complete page with its frame first, then save again after each section by moving a temporary file from
+the same folder over the mockup. Each save reloads the mockup in its own tab and keeps the scroll position and which
+`<details>` parts are open (unless you pass `--no-preserve-scroll` to `cb-browser watch`).
+
+You can still run `cb-browser watch <file>` by hand once the file exists, for example to watch a mockup again after
+closing its tab. In a remote session, use a file on the build host. Use `--interval-ms <n>` to set how often Conveyor
+checks the file in milliseconds.
 
 Run `cb-browser watches` to list the files, tab IDs and reload counts. Add `--json` for JSON.
 Run `cb-browser unwatch` to stop updates in the active tab. Give a tab ID to stop another tab
@@ -1176,6 +1199,13 @@ switch off when a raw TCP forward on the same machine serves the Board, because 
 still come from a loopback address.
 An admin sets the switch in **Account &
 Security**, on its **No login on this device** tab.
+
+If the login store (`dashboard-auth.json`) holds invalid JSON or a value that is not a JSON object, the Board logs no
+one in (even with **No login on this device** turned on) and refuses changes, leaving the file unchanged. Account
+requests made after the store is damaged return `401`. Sign-in and changes that hit the damaged store return `503`
+with a message that says the login store cannot be read or written, without the file name. The `add-user`,
+`set-password`, `revoke` and `can-open` commands exit with an error that names the store, and Board uninstall leaves
+the file unchanged and prints that error.
 
 ## Tabs and panels
 
@@ -4121,7 +4151,18 @@ not filed: these actions use GitHub for every project. See
 5. **Landing & push**
    - **Approvals & publishing**: **Approve visible changes**, **Auto-push landed cards**, **Send landed cards to** and
      **Merge pull request**.
-   - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
+   - **Pre-push verification**: **Test before a push**, **Batch pushes after combined tests** and **Push tests run on**.
+     **Push tests run on** picks where the tests before a push run: **This machine** (the default) or **GitHub Actions**
+     (`conveyor.sh control push-tests-on local|actions`). With **GitHub Actions** picked, a child row shows **Ready**
+     and **Open Release test suite** once the release suite's GitHub Actions setup is complete; otherwise it shows
+     **Set it up** to run that same setup. On GitHub, Conveyor sends the landed commits to the temporary branch
+     `conveyor/push-test` after the privacy check passes, runs the same selected test files with the release suite's
+     workflow and machine limit, and deletes the branch after the run. A public repository uses free Actions minutes;
+     a private repository uses its own minutes. When GitHub does not start the run or its result cannot be read, the
+     push waits on Live Floor with GitHub's reason, retries at the project's `pushRetry` time, and never moves to the
+     build machine by itself; the push card offers **Try again** and **Test on this machine this time**
+     (`conveyor.sh push-now --local`). While tests run there, the card offers **Open on GitHub**, **Cancel push** and
+     **Push anyway**, and both stop buttons also cancel the GitHub run.
    - **GitHub checks**, for a project on GitHub: **Check each card on GitHub**, **Only for cards that change**, **Cards
      waiting on GitHub at once**, **Checks after a push**, **Repair a failed check** and **Deployment test before a
      release**.
@@ -5618,9 +5659,10 @@ the box shows "Started." with its answer, until the scan shows as running. If yo
 back, the box is still there, also when you started a scan in the other project. If the build machine refuses the scan,
 **Run scan** comes back with "Not started:" and the reason under it. If the Board loses the reply to **Run scan**
 or **Continue**, it shows "The audit may have started." Select **Check status** to check the scan.
-While the scan runs, the bar shows how many evidence windows the scan has reviewed. If the count is unknown,
+While the scan runs, the bar shows the current window and how many evidence windows are reviewed. If the count is unknown,
 the bar shows activity only. Select **Show output** to read the scan log. Only an admin can start or stop a
-scan.
+scan. The summary above the scan box uses the same **Review details** disclosure as the other Code Audits, with commit
+and evidence-window counts.
 
 The scan box gives the last scan time and the pattern and card counts. It leaves out closed and landed patterns.
 Each tab shows its count. The line under the active tab marks your place. The date beside the tabs tells you
@@ -6969,9 +7011,12 @@ With no active entry, **Overview & Areas** and **Entries** explain what the list
   Check **Filed & Landed** for verification results.
 - **Commit Patterns** (`audit=patterns`, or the older `?tab=tests&view=patterns`) looks for recurring bugs in commit history and self-heals.
 
-For one project, select **Open Verified**, **Filed & Verified** or **Dismissed** to see the findings in that group.
-The filed count includes cards that still need verification. Under **Open**, search the findings, paths and code
-as you type. **Reset** clears the search and the other filters.
+For one project, select **Open Verified**, **Filed & Landed** or **Dismissed** to see the findings in that group.
+The **Filed & Landed** tile counts all tracked findings across every result page as filed, landed awaiting verification,
+verified, still present and could not verify. Recording a landing or finishing an audit with no open findings does not
+verify a fix. Run the audit's [`verify` command](commands.md) (for example `conveyor.sh deadcode-audit verify`) to check
+landed fixes. Under **Open**, search the findings, paths and code as you type. **Reset** clears the search and the other
+filters.
 
 Compare the verified quotes side by side. **Copy** copies the code without the line numbers.
 If an audit view warns that a quote may be cut, open the source file to copy the full code.
@@ -6997,14 +7042,40 @@ Cards show **2/2 Confirmed** (green), **Disputed by Skeptic** (amber, with the v
 **Review incomplete** shows each candidate’s `path:line`, detector, cause and model. The watermark stays on hold.
 Select one or more candidates, choose a model and confirm **Retry selected** for the revision shown.
 **Continue** uses the original model for all remaining pairs. **Dismiss** hides a candidate locally.
-Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and skips after each wave.
+Click **Stop audit** twice to stop. The button stays **Stopping…** until the build machine confirms the run
+ended or reports a failure. Elapsed time stops at the recorded end, and the Board keeps checking active runs
+while the audit tab is visible (including **Commit Patterns**). It pauses checks while the tab is hidden,
+backs off on read errors, refreshes when you return, and refreshes results once when the run ends. When a status
+read fails, the coverage heading says **Status unavailable**. A pending Stop toast shows **Status unavailable** and
+the error reason. **Audit progress** shows the run's cost in USD next to the active model (including fallback and
+Skeptic calls), updated on the normal progress read without resetting review progress age or focus. It shows `est.`
+for live or partial estimates, `<$0.01` for positive amounts below one cent, `$0.00` only for a verified zero,
+**Waiting for usage** before usage arrives, **Active call pending** while an active call has no live usage yet
+(keeping any confirmed subtotal), `partial` when some calls lack usage or prices, **Pricing unavailable** when
+no price is available, and **Usage unavailable** when a usage snapshot cannot be read (hover for the reason). The final cost stays visible in the run summary when an audit completes, fails, times out or
+stops. Conveyor
+saves findings, draft cards and skips after each wave.
 Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
 with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a
-toast shows the result and any message from the build machine. When a single request files multiple findings, the
-button shows an unnumbered ring until snapshot marks confirm items, then counts the confirmed items. When filing
-sends multiple requests in sequence, the count advances as each reply arrives. Each row in a batch shows its state
-(**Waiting**, **Filing**, **Filed**, **Not filed** with its reason, or **Not sent**). After a partial failure,
-**Try the N again** sends only the findings that failed or were not sent.
+toast shows the result and any message from the build machine. While a batch runs, the Board reads live status and updates confirmed progress before each request ends. A single
+request shows an unnumbered ring until live status confirms items, then counts confirmed items. A split batch shows
+the active group and the last confirmed count (for example, `Filing · group 1 of 2`, then `Filing 7 of 8 · group 2 of 2`).
+A compact receipt above the list shows each unique card reference once with its finding count, a link when supported,
+and its status (**Saved**, **Queued**, **Held**, or **Not queued**). Each row in a batch shows its state
+(**Waiting**, **Filing**, **Saved**, **Queued**, **Held**, **Not queued**, **Not filed** with its reason, or
+**Not sent**). A batch of local cards omits `0 issues` from its summary. A partial failure or late reply never rolls
+back confirmed work. Queue failures appear apart from filing failures. Before **Try the N again** sends a retry, the
+Board reconciles live status and sends only outstanding findings. If live status confirms the final finding during that
+check, the Board clears any late read error and keeps the completed receipt visible.
+The result summary starts with a short outcome heading, one line for what the run reviewed, and compact metadata
+for files scanned and run time (commits scanned and revision for **Commit Patterns**). In **Commit Patterns**, the
+outcome heading counts the patterns the scan found, before closed or landed entries are filtered out. A continued
+audit labels its findings and reviewed counts as including saved results. Open **Review details** to read
+aligned counts for groups, pairs and skipped files (or evidence windows in **Commit Patterns**). Unknown counts say
+**Unknown** instead of `0`. Stored open findings stay in the **Open Verified** tile and **Open** tab rather than
+inside the run summary. An incomplete run keeps remaining work, the cause and the next action visible without opening
+**Review details**. An active run keeps the wave or window and reviewed progress visible without repeating the wave
+or file count already shown in **Audit progress**.
 The `SKIP` ledger keeps a pair out of later reviews until its evidence fingerprint changes.
 If the coverage banner says the scan stopped at a limit, the remaining groups still need review.
 

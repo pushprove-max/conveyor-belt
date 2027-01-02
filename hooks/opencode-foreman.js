@@ -332,7 +332,25 @@ async function setup(ctx) {
       const callID = call?.callID ?? call?.id ?? ''
       const clearExtra = typeof callID === 'string' && PROMPT_ID_RE.test(callID) ? { clearPrompt: `opencode:${callID}` } : null
       emitState(sessionID, 'working', '', call?.parentID ?? call?.info?.parentID, false, clearExtra)
-      if (call?.tool !== 'shell') return
+      const tool = call?.tool
+      if (tool !== 'shell') {
+        if (!process.env.CONVEYOR_CARD && (process.env.CB_BROWSER_URL || process.env.TMUX_PANE)
+            && typeof tool === 'string' && Object.hasOwn(GUARDED_TOOLS, tool)) {
+          const input = call.input && typeof call.input === 'object'
+            ? call.input
+            : (call.args && typeof call.args === 'object' ? call.args : {})
+          const [tool_name, mapInput] = GUARDED_TOOLS[tool]
+          const tool_input = mapInput(input, cwd)
+          const raw = tool === 'patch' ? tool_input.patchText : tool_input.file_path
+          const htmlHit = typeof raw === 'string' && (tool === 'patch'
+            ? /\*\*\*\s+(?:(?:Add|Update)\s+File|Move\s+to):\s*[^\r\n]*\.html(?:\s|$)/i.test(raw)
+            : /\.html$/i.test(raw))
+          if (htmlHit) {
+            await exec('posttool', sessionID, { tool_use_id: callID, tool_name, tool_input })
+          }
+        }
+        return
+      }
       const input = call.input && typeof call.input === 'object'
         ? call.input
         : (call.args && typeof call.args === 'object' ? call.args : {})

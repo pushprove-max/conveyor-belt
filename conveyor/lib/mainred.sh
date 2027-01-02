@@ -709,7 +709,13 @@ testlinks() { # <card> <worktree>
   add=$(jq -c --arg c "$1" --slurpfile d <(printf '%s' "$d") '$d[0] as $d | reduce (.reds[]? | select(.card == $c) | .cases[] | .links // {} | to_entries[]) as $e ({}; .[$e.key] += $e.value)
     | with_entries(.value = (.value - ($d[.key] // []) | unique)) | with_entries(select(.value != []))' "$MAINRED" 2>/dev/null) || return 0
   [ "$add" != '{}' ] || return 0
-  old=$(jq -ce objects "$f" 2>/dev/null) || old='{}'
+  if old=$(p_read_worktree "$2" .conveyor/test-links.json); then
+    old=$(jq -cse 'if length == 1 and (.[0] | type) == "object" then .[0] else empty end' <<<"$old" 2>/dev/null) \
+      || { echo "conveyor: .conveyor/test-links.json could not be read" >&2; return 1; }
+  else
+    [ $? = 3 ] || { echo "conveyor: .conveyor/test-links.json could not be read" >&2; return 1; }
+    old='{}'
+  fi
   mkdir -p "${f%/*}" && new=$(jq -n --slurpfile a <(printf '%s' "$old") --slurpfile b <(printf '%s' "$add") '$a[0] as $a | $b[0] as $b
       | reduce ($b | to_entries[]) as $e ($a; .[$e.key] = ((.[$e.key] // []) + $e.value | unique))') \
     && printf '%s\n' "$new" | linkput "$2" && git -C "$2" add -- .conveyor/test-links.json \

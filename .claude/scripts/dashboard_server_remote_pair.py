@@ -380,7 +380,10 @@ def redeem_pair(handler, body):
                 PAIR_FAILS[0] = 0
         if entry is not None:
             kept_dev = _auth.own_cookies(handler.headers.get('Cookie', '')).get('pp_device')
-            cookies = _auth.start_session(entry['user'], entry['epoch'], True, label, now, entry['coded'], kept_dev)
+            try:
+                cookies = _auth.start_session(entry['user'], entry['epoch'], True, label, now, entry['coded'], kept_dev)
+            except OSError:
+                return handler.reply(503, 'the login store cannot be read or written: no login was completed')
     if wiped:
         _auth.audit('login', 'pair-wipe', '-')
         return handler.reply(401, 'too many wrong pairing codes: all active codes were cleared')

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import itertools
+import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -71,6 +72,20 @@ _KEY_DEFS: dict[str, tuple[str, int]] = {
 def _node_attrs(node: dict[str, Any]) -> dict[str, str]:
     raw = node.get('attributes') or []
     return {raw[i].lower(): raw[i + 1] for i in range(0, len(raw) - 1, 2)}
+
+
+def _page_offset(metrics: Any) -> tuple[float, float]:
+    """Read the top-level CSS visual viewport offset relative to the document."""
+    viewport = metrics.get('cssVisualViewport') if isinstance(metrics, dict) else None
+    if not isinstance(viewport, dict):
+        raise TypeError(f'Page.getLayoutMetrics returned no cssVisualViewport: {metrics!r}')
+    px, py = viewport.get('pageX'), viewport.get('pageY')
+    for name, val in (('pageX', px), ('pageY', py)):
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            raise TypeError(f'Page.getLayoutMetrics returned invalid cssVisualViewport.{name}: {val!r}')
+        if not math.isfinite(val):
+            raise ValueError(f'Page.getLayoutMetrics returned non-finite cssVisualViewport.{name}: {val!r}')
+    return float(px), float(py)
 
 
 def _native_kind(node: dict[str, Any]) -> str:
@@ -484,10 +499,13 @@ class BrowserController:
         """Inspect the element at (x, y) or backend_node_id for native select/date/time/color inputs."""
         bid = backend_node_id
         if bid is None:
+            # DOM.getNodeForLocation uses top-level document CSS coordinates. Round viewport coords before adding
+            # the offset so this matches scroll_may_bring_native_input across odd scroll offsets.
+            page_x, page_y = _page_offset(await self.client.send('Page.getLayoutMetrics', session_id=sid))
             try:
                 hit = await self.client.send(
                     'DOM.getNodeForLocation',
-                    {'x': round(x), 'y': round(y), 'includeUserAgentShadowDOM': False},
+                    {'x': round(x) + round(page_x), 'y': round(y) + round(page_y), 'includeUserAgentShadowDOM': False},
                     session_id=sid,
                 )
                 bid = hit.get('backendNodeId')

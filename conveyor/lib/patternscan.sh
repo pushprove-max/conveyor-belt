@@ -606,7 +606,7 @@ psreview() {
     [ -z "$stopped" ] || return 1
     : > "$f.window" || return 1
     : > "$f.window-events" || return 1
-    tasess "$cli" "$model" "$effort" "$acct" "$wt" "$p" "$f.window" "$f.window-events" "$f.err" "$left" "$f.txt"
+    TARUN_ID="${id:-}" TAATTEMPT="window.${n}" TAACTION=pattern-scan tasess "$cli" "$model" "$effort" "$acct" "$wt" "$p" "$f.window" "$f.window-events" "$f.err" "$left" "$f.txt"
     cat "$f.window-events" >> "$f.events" || return 1
     [ -z "$stopped" ] && [ "$rc" = 0 ] || return "$rc"
     cause=$(ta_classify_events "$cli" "$f.window-events" "$f.err" "$rc") || return 1

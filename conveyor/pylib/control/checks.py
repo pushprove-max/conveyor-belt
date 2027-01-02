@@ -158,6 +158,7 @@ def tests(f):
         ("testsFrom", lambda c: nullor(c.get("testsFrom"), utc)),
         ("pauseUntil", lambda c: nullor(c.get("pauseUntil"), utc)),
         ("suiteMachine", lambda c: machine(c["suiteMachine"])),
+        ("pushTestsOn", lambda c: c.get("pushTestsOn") in ("local", "actions")),
         ("account", lambda c: all(nullor(c.get(k), lambda v: test(acct, v)) for k in ("account", "reviewAccount"))),
         ("accountOrder", lambda c: account_order_ok(c.get("accountOrder"), acct)),
         ("reviewAccount", review_account_ok),

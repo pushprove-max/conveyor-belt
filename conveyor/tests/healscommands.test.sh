@@ -63,6 +63,58 @@ t_hcsendnone() {
   CONVEYOR_FOREMAN_ASK='echo "$CONVEYOR_CMD" >> "$CALLS"' CALLS=$T/$CASE/calls hcloop auto send > "$T/$CASE/out" 2>&1 \
     || fail "auto send failed: $(cat "$T/$CASE/out")"
   [ ! -s "$T/$CASE/calls" ] || fail "auto send with no profile and no earlier send asked the host: $(cat "$T/$CASE/calls")"
+  # Bug it catches: GNU cat quotes a path with a space in stderr, so matching cat's error string treated a missing sent
+  # record under a state folder with a space as unreadable and contacted the host.
+  jq -n --arg sd "$T/$CASE/Conveyor State" '{ssh: "box", stateDir: $sd}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the host file could not be written"
+  # shellcheck disable=SC2016 # expanded in the ask's shell
+  CONVEYOR_FOREMAN_ASK='echo "$CONVEYOR_CMD" >> "$CALLS"' CALLS=$T/$CASE/calls hcloop auto send > "$T/$CASE/out" 2>&1 \
+    || fail "auto send with space in stateDir failed: $(cat "$T/$CASE/out")"
+  [ ! -s "$T/$CASE/calls" ] || fail "auto send with space in stateDir and no earlier send asked the host: $(cat "$T/$CASE/calls")"
+}
+
+# Bug it catches: `auto send` treated an unreadable sent record as `[]`, so with an empty profile it skipped sending
+# and left removed items on the host (exit 0). A directory fails `cat` even as root; a dangling symlink checks `-L`.
+t_hcsendunreadable() {
+  setup '[]'
+  local sf=$ST/auto/sent/origin.json rc err
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$sf" || fail "the host file or sent directory could not be made"
+  echo '{"ssh":"build.example.com","records":[{"repo":"origin","main":"/remote/origin"}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  : > "$T/$CASE/rulings.jsonl"
+  # shellcheck disable=SC2016 # expanded in the ask's shell
+  CONVEYOR_FOREMAN_ASK='cat > "$SENT"; echo "$CONVEYOR_REPO $CONVEYOR_CMD" >> "$CALLS"' SENT=$T/$CASE/sent CALLS=$T/$CASE/calls \
+    hcloop auto send > "$T/$CASE/out" 2> "$T/$CASE/err"; rc=$?
+  err=$(cat "$T/$CASE/err")
+  [ "$rc" = 0 ] && [[ $err == *"$sf"* ]] \
+    && grep -qxF 'origin auto rulings' "$T/$CASE/calls" \
+    && grep -qxF '{"source":"profile","held":[]}' "$T/$CASE/sent" \
+    || fail "auto send did not report unreadable sent record on stderr and resend empty profile (exit $rc): err=$err out=$(cat "$T/$CASE/out")"
+  # Keep the present exit status: when the host cannot be sent the items, auto send fails.
+  CONVEYOR_FOREMAN_ASK='exit 1' hcloop auto send > "$T/$CASE/out" 2> "$T/$CASE/err"; rc=$?
+  err=$(cat "$T/$CASE/err")
+  [ "$rc" != 0 ] && [[ $err == *"$sf"* ]] || fail "auto send exited $rc instead of failing when hostrulings failed: $err"
+  rmdir "$sf" && ln -s "$T/$CASE/missing-target" "$sf" && rm -f "$T/$CASE/calls" "$T/$CASE/sent" || fail "the dangling symlink could not be made"
+  # shellcheck disable=SC2016 # expanded in the ask's shell
+  CONVEYOR_FOREMAN_ASK='cat > "$SENT"; echo "$CONVEYOR_REPO $CONVEYOR_CMD" >> "$CALLS"' SENT=$T/$CASE/sent CALLS=$T/$CASE/calls \
+    hcloop auto send > "$T/$CASE/out" 2> "$T/$CASE/err"; rc=$?
+  err=$(cat "$T/$CASE/err")
+  [ "$rc" = 0 ] && [[ $err == *"$sf"* ]] \
+    && grep -qxF 'origin auto rulings' "$T/$CASE/calls" \
+    && grep -qxF '{"source":"profile","held":[]}' "$T/$CASE/sent" \
+    || fail "auto send did not report dangling symlink sent record on stderr and resend empty profile (exit $rc): err=$err out=$(cat "$T/$CASE/out")"
+  # Remove search permission from the sent directory: stat/lstat fail with EACCES, so path tests must not treat it as missing.
+  if [ "$(id -u)" != 0 ]; then
+    rm -f "$sf" "$T/$CASE/missing-target" "$T/$CASE/calls" "$T/$CASE/sent" && echo '[]' > "$sf" && chmod 000 "$ST/auto/sent" || fail "the unsearchable sent directory could not be made"
+    # shellcheck disable=SC2016 # expanded in the ask's shell
+    CONVEYOR_FOREMAN_ASK='cat > "$SENT"; echo "$CONVEYOR_REPO $CONVEYOR_CMD" >> "$CALLS"' SENT=$T/$CASE/sent CALLS=$T/$CASE/calls \
+      hcloop auto send > "$T/$CASE/out" 2> "$T/$CASE/err"; rc=$?
+    err=$(cat "$T/$CASE/err")
+    chmod 755 "$ST/auto/sent" || fail "the sent directory permissions could not be restored"
+    [ "$rc" = 0 ] && [[ $err == *"$sf"* ]] \
+      && grep -qxF 'origin auto rulings' "$T/$CASE/calls" \
+      && grep -qxF '{"source":"profile","held":[]}' "$T/$CASE/sent" \
+      || fail "auto send treated sent record under unsearchable directory as missing (exit $rc): err=$err out=$(cat "$T/$CASE/out")"
+  fi
 }
 
 # Bug it catches: auto decide held a question that may be cut and has no kept text, and wrote it to <log>.seen, so once

@@ -278,6 +278,7 @@ PY
         fi
       fi
       if foreman "$sid" && native_hook; then check; fi
+      bash "${here:?}/../browser/auto-watch.sh" <<<"$hook" >/dev/null 2>&1 || true
       if [ -n "$filed_msg" ]; then
         jq -cn --arg msg "$filed_msg" '{injectSteps:[{systemMessage:{systemMessage:$msg}}]}'
         exit 0

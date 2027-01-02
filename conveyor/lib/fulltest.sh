@@ -304,8 +304,9 @@ fulltest() { # [--no-cache] [push]
 # Board is not kept waiting for the pre-push hook.
 PUSHNOW_LOG=${STATE%/*}/pushnow.log
 pushnow() {
-  local lk hk sha o c n rc
-  [ $# = 0 ] || { echo "usage: conveyor.sh push-now" >&2; return 2; }
+  local lk hk sha o c n rc local_only=''
+  [ "${1:-}" != --local ] || { local_only=1; shift; }
+  [ $# = 0 ] || { echo "usage: conveyor.sh push-now [--local]" >&2; return 2; }
   mkdir -p "$CARDS/fulltest" && { exec {lk}>>"$FULLTEST.lock"; } 2>/dev/null || { echo "conveyor: the full test's lock could not be made; nothing pushed" >&2; return 1; }
   flock -n "$lk" || { exec {lk}>&-; nowrefused "a full test run is under way$(jq -r '" (\(.how), since \(.since), on \(.sha[0:12]))"' "$FULLTEST.running" 2>/dev/null)"; return 2; }
   exec {lk}>&-
@@ -327,7 +328,7 @@ pushnow() {
   # $PUSHNOW_LOG gets push()'s line naming the push's own log at once. The job is a process group of its own, as a full test run is (fulltest()).
   set -m; ( set +m; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2
     # Set, not given on push's line: bash exports those to the test files, whose own pushes then ignored the push rule.
-    RELKEPT=$hk; PUSHBY=now; push "$c" "$n" ) > "$PUSHNOW_LOG" 2>&1 < /dev/null 8>&- &
+    RELKEPT=$hk; PUSHBY=now; PUSHLOCAL=$local_only; push "$c" "$n" ) > "$PUSHNOW_LOG" 2>&1 < /dev/null 8>&- &
   set +m; exec {hk}>&-
   echo "conveyor: main (${sha:0:12}) is being pushed through the pre-push hook, with no full test run"
 }

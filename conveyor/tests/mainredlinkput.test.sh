@@ -69,3 +69,91 @@ t_mainredlinkputfilelink() {
   [ ! -L "$w/fix/.conveyor/test-links.json" ] && [ "$(jq -c . "$w/fix/.conveyor/test-links.json" 2>&1)" = '{"lib/a.sh":["tests/b.test.sh"]}' ] \
     || fail "testlinks() with test-links.json a symlink to an outside folder did not write the links in its place: $got"
 }
+# Bug it catches (F3): testlinks() treated an invalid .conveyor/test-links.json as {} and overwrote and staged it with
+# only the new links, dropping every other link. Invalid file must fail with file and index unchanged; missing file
+# still stages the entry's links.
+t_mainredlinkputinvalid() {
+  local w=$T/$CASE out rc idx
+  linkfix '{broken' || fail "the fixture could not be made"
+  out=$( eval "$(linkfns)"; export MAINRED=$w/mainred.json; spineon() { return 1; }
+    testlinks cfix "$w/fix" 2>&1 ); rc=$?
+  idx=$(git -C "$w/fix" diff --cached --name-only)
+  [ "$rc" != 0 ] && grep -q 'test-links.json could not be read' <<<"$out" \
+    && [ "$(cat "$w/fix/.conveyor/test-links.json")" = '{broken' ] && [ -z "$idx" ] \
+    || fail "testlinks() overwrote or staged invalid test-links.json (rc=$rc, idx=$idx): $out"
+  git -C "$w/fix" rm -q .conveyor/test-links.json && git -C "$w/fix" commit -qm 'drop links' || fail "could not remove links file"
+  out=$( eval "$(linkfns)"; export MAINRED=$w/mainred.json; spineon() { return 1; }
+    testlinks cfix "$w/fix" 2>&1 ); rc=$?
+  idx=$(git -C "$w/fix" diff --cached --name-only)
+  [ "$rc" = 0 ] && [ "$idx" = .conveyor/test-links.json ] \
+    && [ "$(jq -c . "$w/fix/.conveyor/test-links.json" 2>&1)" = '{"lib/a.sh":["tests/b.test.sh"]}' ] \
+    || fail "testlinks() did not stage links when test-links.json was missing (rc=$rc, idx=$idx): $out"
+}
+# Bug it catches (E8): testlinks() followed a symlink pointing outside the card worktree and staged that checkout's
+# links into the card's index. Must fail closed with symlink and index unchanged.
+t_mainredlinkputoutsidelink() {
+  local w=$T/$CASE out rc idx
+  linkfix '{}' || fail "the fixture could not be made"
+  printf '{"lib/outside.sh":["tests/outside.test.sh"]}\n' > "$w/out/other-links.json" \
+    && ln -sfn "$w/out/other-links.json" "$w/fix/.conveyor/test-links.json" \
+    || fail "could not create outside symlink fixture"
+  out=$( eval "$(linkfns)"; export MAINRED=$w/mainred.json; spineon() { return 1; }
+    testlinks cfix "$w/fix" 2>&1 ); rc=$?
+  idx=$(git -C "$w/fix" diff --cached --name-only)
+  [ "$rc" != 0 ] && grep -q 'test-links.json could not be read' <<<"$out" \
+    && [ -L "$w/fix/.conveyor/test-links.json" ] && [ -z "$idx" ] \
+    || fail "testlinks() read or staged outside symlink target (rc=$rc, idx=$idx): $out"
+}
+# Bug it catches (E9): testlinks() treated a symlink whose target lies behind an unsearchable directory as missing
+# (because -e is false while -L is true), or collapsed locked/.. before opening locked, and staged a replacement
+# instead of refusing.
+t_mainredlinkputunsearchable() {
+  [ "$(id -u)" != 0 ] || return 0
+  local w=$T/$CASE out rc idx
+  linkfix '{}' || fail "the fixture could not be made"
+  mkdir -p "$w/fix/.conveyor/locked" \
+    && printf '{"lib/keep.sh":["tests/keep.test.sh"]}\n' > "$w/fix/.conveyor/locked/links.json" \
+    && printf '{"lib/keep.sh":["tests/keep.test.sh"]}\n' > "$w/fix/.conveyor/shared-links.json" \
+    && ln -sfn locked/links.json "$w/fix/.conveyor/test-links.json" \
+    && chmod 0000 "$w/fix/.conveyor/locked" \
+    || fail "could not create unsearchable symlink target fixture"
+  out=$( eval "$(linkfns)"; export MAINRED=$w/mainred.json; spineon() { return 1; }
+    testlinks cfix "$w/fix" 2>&1 ); rc=$?
+  idx=$(git -C "$w/fix" diff --cached --name-only)
+  if [ "$rc" = 0 ] || ! grep -q 'test-links.json could not be read' <<<"$out" \
+    || [ ! -L "$w/fix/.conveyor/test-links.json" ] || [ -n "$idx" ]; then
+    chmod 0700 "$w/fix/.conveyor/locked"
+    fail "testlinks() replaced symlink behind unsearchable dir (rc=$rc, idx=$idx): $out"
+  fi
+  ln -sfn locked/../shared-links.json "$w/fix/.conveyor/test-links.json" || { chmod 0700 "$w/fix/.conveyor/locked"; fail "could not point symlink through locked/.."; }
+  out=$( eval "$(linkfns)"; export MAINRED=$w/mainred.json; spineon() { return 1; }
+    testlinks cfix "$w/fix" 2>&1 ); rc=$?
+  idx=$(git -C "$w/fix" diff --cached --name-only)
+  if [ "$rc" = 0 ] || ! grep -q 'test-links.json could not be read' <<<"$out" \
+    || [ ! -L "$w/fix/.conveyor/test-links.json" ] || [ -n "$idx" ]; then
+    chmod 0700 "$w/fix/.conveyor/locked"
+    fail "testlinks() collapsed locked/.. and replaced symlink behind unsearchable dir (rc=$rc, idx=$idx): $out"
+  fi
+  # Bug it catches (E11): locked with mode 0400 opens for reading, then stepping through '..' popped the fd stack
+  # without checking search permission on locked.
+  chmod 0400 "$w/fix/.conveyor/locked" || { chmod 0700 "$w/fix/.conveyor/locked"; fail "could not set locked dir mode 0400"; }
+  out=$( eval "$(linkfns)"; export MAINRED=$w/mainred.json; spineon() { return 1; }
+    testlinks cfix "$w/fix" 2>&1 ); rc=$?
+  idx=$(git -C "$w/fix" diff --cached --name-only)
+  chmod 0700 "$w/fix/.conveyor/locked" || fail "could not restore locked dir permissions"
+  [ "$rc" != 0 ] && grep -q 'test-links.json could not be read' <<<"$out" \
+    && [ -L "$w/fix/.conveyor/test-links.json" ] && [ -z "$idx" ] \
+    || fail "testlinks() stepped back through 0400 dir without checking search permission (rc=$rc, idx=$idx): $out"
+}
+# Bug it catches (E10): testlinks() passed a FIFO at .conveyor/test-links.json to blocking jq instead of failing fast.
+t_mainredlinkputfifo() {
+  local w=$T/$CASE out rc idx
+  linkfix '{}' || fail "the fixture could not be made"
+  rm -f "$w/fix/.conveyor/test-links.json" && mkfifo "$w/fix/.conveyor/test-links.json" \
+    || fail "could not create FIFO fixture"
+  out=$( timeout "$(loadlimit 10)" bash -c "$(declare -p w SRC); . \"\$SRC/lib/portable.sh\"; $(linkfns); export MAINRED=\$w/mainred.json; spineon() { return 1; }; testlinks cfix \"\$w/fix\"" 2>&1 ); rc=$?
+  idx=$(git -C "$w/fix" diff --cached --name-only)
+  rm -f "$w/fix/.conveyor/test-links.json"
+  [ "$rc" != 0 ] && [ "$rc" != 124 ] && grep -q 'test-links.json could not be read' <<<"$out" && [ -z "$idx" ] \
+    || fail "testlinks() hung or failed wrongly on FIFO test-links.json (rc=$rc, idx=$idx): $out"
+}

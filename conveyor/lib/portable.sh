@@ -722,3 +722,59 @@ p_write_atomic() { # <path> <label> <text>
   rm -f "$tmp"
   return 1
 }
+
+# True when <path> is non-empty, unreadable, non-regular, a symlink, or under an unsearchable directory (EACCES).
+# False only when <path> is absent or a regular readable 0-byte file. Parses in bash 3.2.
+# Fast skip only: callers must read through p_read_state() / p_read_worktree(), never jq <path>.
+p_hasdata() { # <path>
+  local d nd
+  [ -n "${1:-}" ] || return 0
+  [ -s "$1" ] && return 0
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    [ -f "$1" ] && [ ! -L "$1" ] && [ -r "$1" ] && return 1
+    return 0
+  fi
+  d=${1%/*}
+  [ "$d" != "$1" ] || d=.
+  [ -n "$d" ] || d=/
+  while :; do
+    if [ -d "$d" ]; then
+      [ -x "$d" ] && return 1
+      return 0
+    fi
+    if [ -e "$d" ] || [ -L "$d" ]; then
+      return 0
+    fi
+    [ "$d" != / ] && [ "$d" != . ] || return 1
+    nd=${d%/*}
+    [ "$nd" != "$d" ] || { d=.; continue; }
+    d=${nd:-/}
+  done
+}
+
+# Reads JSON state file <path> via pylib/nofollow.py --read-file (O_NOFOLLOW | O_NONBLOCK) and applies <jq filter>.
+# Prints <empty json> when missing (3) or a regular 0-byte file (4). Returns 1 on error or filter mismatch.
+# Parses in bash 3.2.
+p_read_state() { # <path> <jq filter> <empty json>
+  local raw rc=0
+  raw=$(python3 -S -I "$P_DIR/../pylib/nofollow.py" --read-file "$1") || rc=$?
+  if [ "$rc" = 3 ] || [ "$rc" = 4 ]; then
+    printf '%s\n' "$3"
+    return 0
+  fi
+  [ "$rc" = 0 ] || return 1
+  jq -cse "$2" <<<"$raw" 2>/dev/null
+}
+
+# Reads the Tests page's cards array from <path> via p_read_state().
+# Prints <empty json> (default '[]') when missing or a regular 0-byte file. Parses in bash 3.2.
+p_read_tacards() { # <path> [empty json]
+  p_read_state "$1" 'if length == 1 and (.[0] | type) == "object" and (.[0].cards | type) == "array" then .[0].cards else empty end' "${2-[]}"
+}
+
+# Reads <rel> inside <worktree> via pylib/nofollow.py --read-worktree without blocking or reading outside <worktree>.
+# Returns 0 (data on stdout), 3 (missing or symlink to searchable directory), 4 (regular 0-byte file), or 1 (error).
+# Parses in bash 3.2.
+p_read_worktree() { # <worktree> <rel>
+  python3 -S -I "$P_DIR/../pylib/nofollow.py" --read-worktree "$1" "$2"
+}

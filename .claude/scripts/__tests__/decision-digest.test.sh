@@ -79,4 +79,34 @@ rc=0; err=$(PPL="$T/bad.jsonl" dec digest 2026-01-01 2>&1 >/dev/null) || rc=$?
 [ "$rc" -eq 1 ] && grep -qF "malformed ledger (line 2)" <<<"$err" || fail "malformed ledger (default) gave rc=$rc err=$err"
 rc=0; err=$(PPL="$T/bad.jsonl" dec digest 2026-01-01 --no-picks 2>&1 >/dev/null) || rc=$?
 [ "$rc" -eq 1 ] && grep -qF "malformed ledger (line 2)" <<<"$err" || fail "malformed ledger (--no-picks) gave rc=$rc err=$err"
+# Bug caught (F2): failing to record an unread ruling log exited before rm "$pf" and leaked decision-digest.*.
+DTMP=$T/digest-tmp
+mkdir -p "$DTMP" "$T/failbin"
+REAL_JQ=$(type -P jq)
+REAL_UNAME=$(type -P uname)
+# Report Linux for uname -s so decision.sh does not prepend /opt/homebrew ahead of $T/failbin/jq on macOS.
+cat > "$T/failbin/uname" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = -s ]; then echo Linux; exit 0; fi
+exec "$REAL_UNAME" "\$@"
+EOF
+cat > "$T/failbin/jq" <<EOF
+#!/usr/bin/env bash
+if [ "\${1:-}" = -cn ] && [ "\${2:-}" = --arg ] && [ "\${3:-}" = log ]; then
+  exit 1
+fi
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$T/failbin/uname" "$T/failbin/jq"
+TMPDIR="$DTMP" dec digest 2026-01-01 >/dev/null || fail "digest with TMPDIR failed"
+[ -z "$(find "$DTMP" -maxdepth 1 -name 'decision-digest.*')" ] \
+  || fail "successful digest left decision-digest.* in $DTMP"
+TMPDIR="$DTMP" dec digest 2026-01-01 --no-picks >/dev/null || fail "digest --no-picks with TMPDIR failed"
+[ -z "$(find "$DTMP" -maxdepth 1 -name 'decision-digest.*')" ] \
+  || fail "digest --no-picks created decision-digest.* in $DTMP"
+rc=0; err=$(TMPDIR="$DTMP" RL="$missing_rl" PATH="$T/failbin:$PATH" dec digest 2026-01-01 2>&1 >/dev/null) || rc=$?
+[ "$rc" -eq 1 ] && grep -qF "cannot record unread ruling log $missing_rl" <<<"$err" \
+  || fail "failed unread-log record gave rc=$rc err=$err"
+[ -z "$(find "$DTMP" -maxdepth 1 -name 'decision-digest.*')" ] \
+  || fail "failed digest leaked decision-digest.* in $DTMP: $(find "$DTMP" -maxdepth 1 -name 'decision-digest.*')"
 echo "ok: decision-digest"

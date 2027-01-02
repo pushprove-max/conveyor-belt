@@ -211,6 +211,159 @@ class ConcurrencyDetectorsTest(unittest.TestCase):
             _sf('sh/state.sh', 'shell',
                 'save() {\n  echo ok > "$sh_state"\n}\n'
                 'load() {\n  cat "$sh_state"\n}\n'),
+            # False-positive shell syntax: quoted jq/awk comparisons, arithmetic, [[ ]], >/dev/null), backticks, comments
+            _sf('sh/false_pos.sh', 'shell',
+                'check_a() {\n'
+                '  jq -e \'select(length > 0)\' <<< "$DATA" >/dev/null\n'
+                '  x=$(jq -r \'select(length > 0 and .n > 0)\' <<< "$DATA" 2>/dev/null)\n'
+                '  y=$(cmd 2>&1 >/dev/null)\n'
+                '  w=`other >/dev/null`\n'
+                '  if (( a > 0 )); then echo "$(( b > 0 ? 1 : 0 ))"; fi\n'
+                '  for (( i = 0; i < 3; i++ )); do :; done\n'
+                '  if [[ "$a" > 0 ]]; then echo ok; fi\n'
+                '  awk -v t=1 \'$1 > 0 && $2 > t { print }\' <<< "$DATA" >/dev/null\n'
+                '  echo hi # > fake_comment\n'
+                '  cat <<\'EOF\'\n'
+                'echo fake > fake_heredoc\n'
+                'EOF\n'
+                '}\n'
+                'check_b() {\n'
+                '  jq -e \'select(length > 0)\' <<< "$OTHER" >/dev/null\n'
+                '  z=$(other 2>&1 >/dev/null)\n'
+                '  awk \'{ if (d > 0) print t }\' <<< "$OTHER" >/dev/null\n'
+                '}\n'),
+            # Real shell writes: quoted path, literal file named 0, and real redirect beside comparison / >>
+            _sf('sh/real_writes.sh', 'shell',
+                'write_quoted() {\n  echo a > "shared state.json"\n}\n'
+                'read_quoted() {\n  cat "shared state.json"\n}\n'
+                'write_zero() {\n  echo a > 0\n}\n'
+                'read_zero() {\n  cat "0"\n}\n'
+                'beside_cmp() {\n  echo log >> app.log; jq -r \'select(length > 0)\' "cmp_in.json" > "cmp_out.json"\n}\n'
+                'read_beside() {\n  cat "cmp_out.json"\n}\n'),
+            # Unrelated private mktemp locals and distinct concrete locals do not contend
+            _sf('sh/mktemp_a.sh', 'shell',
+                'use_tmp_a() {\n  local t\n  t=$(mktemp) || return 1\n  echo a > "$t"\n  cat "$t"\n  rm -f "$t"\n}\n'
+                'use_tmp_init() {\n  local t=\'\'\n  if t=$(mktemp); then\n    echo a > "$t"\n    cat "$t"\n  fi\n}\n'
+                'use_tmp_reused() {\n  local t\n  t=$(date)\n  t=$(mktemp) || return 1\n  echo a > "$t"\n  cat "$t"\n}\n'
+                'use_tmp_mod_a() {\n  local d\n  d=$(mktemp -d) || return 1\n  echo a > "$d/out"\n  cat "$d/out"\n}\n'
+                'distinct_a() {\n  local t="$HOME/one.json"\n  echo a > "$t"\n}\n'),
+            _sf('sh/mktemp_b.sh', 'shell',
+                'use_tmp_b() {\n  local t\n  t=$(mktemp) || return 1\n  echo b > "$t"\n  cat "$t"\n  rm -f "$t"\n}\n'
+                'distinct_b() {\n  local t="$HOME/two.json"\n  cat "$t"\n}\n'),
+            # Shared destination reached by different variable names, including unlocked atomic-mv RMW
+            _sf('sh/alias_shared.sh', 'shell',
+                'STATE="$HOME/.app/shared.json"\n'
+                'update_rmw() {\n'
+                '  local src="$STATE"\n'
+                '  local dst="$HOME/.app/shared.json"\n'
+                '  local cur tmp\n'
+                '  cur=$(cat "$src")\n'
+                '  tmp=$(mktemp) || return 1\n'
+                '  echo "$cur+" > "$tmp"\n'
+                '  mv "$tmp" "$dst"\n'
+                '}\n'
+                'write_alias() {\n'
+                '  local out="$STATE"\n'
+                '  echo x > "$out"\n'
+                '}\n'),
+            # File descriptor writes (coproc, exec {fd}>, >&"$fd") are not file-state candidates; literal >&file still is
+            _sf('sh/fd_a.sh', 'shell',
+                'pushstart() {\n  coproc PUSHWORK { pushworker >&2; }\n}\n'
+                'pushwake() {\n  echo wake >&"${PUSHWORK[1]}"\n}\n'
+                'slot_ask() {\n  local d="$HOME/asks"\n  SLOT_ASK=\'\'\n'
+                '  exec {SLOT_ASK}>"$d/a" && printf "tag\\n" >&"$SLOT_ASK"\n}\n'
+                'slot_served() {\n  echo served >&"$SLOT_ASK"\n}\n'
+                'log_msg() {\n  echo hi >&"${LOGFD:-2}"\n}\n'
+                'write_dup_file() {\n  echo x >&dup_out.json\n}\n'),
+            _sf('sh/fd_b.sh', 'shell',
+                'pushjoin() {\n  local output=${PUSHWORK[1]:-}\n  echo "$1" >&"$output"\n}\n'
+                'turnopen() {\n  echo turn >&"${PUSHWORK[1]}"\n}\n'
+                'read_dup_file() {\n  cat dup_out.json\n}\n'),
+            # Shared file across a real function call pairs caller and callee on the same key
+            _sf('sh/call_share.sh', 'shell',
+                'relnotes() {\n'
+                '  reltrace "$4.raw" "$4"\n'
+                '  jq -e \'length > 0\' "${4%.md}.sources.json" >/dev/null\n'
+                '}\n'
+                'reltrace() {\n'
+                '  local raw=$1 f=$2\n'
+                '  printf \'%s\\n\' "[]" > "${f%.md}.sources.json"\n'
+                '}\n'
+                'uncalled_a() {\n  local ua=$1\n  echo x > "$ua"\n}\n'
+                'uncalled_b() {\n  local ub=$1\n  cat "$ub"\n}\n'),
+            # Sourced shell files share call sites across shift, "$@", and arity-guarded rewrites,
+            # and keep every cross-file contender (relnotes AND relrewrite) on the same key.
+            _sf('sh/relprep.sh', 'shell',
+                '. "$HERE/lib/reltests.sh"\n'
+                '. "$HERE/lib/askmodel.sh"\n'
+                'relnotes() {\n'
+                '  if [ -z "$2" ]; then\n'
+                '    t=$(relfix "$3" "$4"); reltested "$1" "$3" "$4"; return\n'
+                '  fi\n'
+                '  first=$(grep -m 1 -v "^$" "$4.raw")\n'
+                '  reltrace "$4.raw" "$4" "$iss" "$hs" "$2"\n'
+                '  jq -e \'length > 0\' "${4%.md}.sources.json" >/dev/null\n'
+                '  relfix "$3" "$4" "$4.raw" "$iss" "$hs" "$2"\n'
+                '  reltested "$1" "$3" "$4" "$4.raw" "$iss" "$hs" "$2"\n'
+                '}\n'
+                'reltrace() {\n'
+                '  local raw=$1 f=$2\n'
+                '  grep -m 1 . "$raw" >/dev/null\n'
+                '  printf \'%s\' "$keep" > "$raw" && printf \'%s\\n\' "[]" > "${f%.md}.sources.json"\n'
+                '}\n'
+                'relask() {\n'
+                '  local d\n'
+                '  d=$(mktemp -d) || return 1\n'
+                '  askmodel "$d"\n'
+                '}\n'
+                'relfix() {\n'
+                '  local c=$1 f=$2; shift\n'
+                '  relrewrite "p" "h" "out" style "$@"\n'
+                '}\n'
+                'out=$(relnotes "$v" "$last" "$sha" "$d")\n'),
+            _sf('sh/lib/askmodel.sh', 'shell',
+                'askmodel() {\n'
+                '  local d=$1\n'
+                '  echo x > "$d/raw"\n'
+                '}\n'),
+            _sf('sh/lib/reltests.sh', 'shell',
+                'relrewrite() {\n'
+                '  local p=$1 h=$2 out=$3 k=$4 f=$5; shift 5\n'
+                '  if [ $# = 0 ]; then\n'
+                '    return 0\n'
+                '  fi\n'
+                '  reltrace "$1" "$f" "$2" "$3" "$4"\n'
+                '  jq -e \'length > 0\' "${f%.md}.sources.json" >/dev/null\n'
+                '}\n'
+                'reltested() {\n'
+                '  local v=$1 c=$2; shift 2\n'
+                '  relrewrite "p" "h" "out" test "$@"\n'
+                '}\n'),
+            # Sliced "$@" (${@:3}, ${@:3:2}) and $* are not treated as the full argument list
+            _sf('sh/hidden_slice.sh', 'shell',
+                'hiddenput() {\n'
+                '  local n=$1 d=$HIDDEN/$1\n'
+                '  printf \'{}\' > "$d/hidden.json"\n'
+                '}\n'
+                'hiddenlist() {\n'
+                '  cat "$HIDDEN/$1/hidden.json"\n'
+                '}\n'
+                'hiddenput "${@:3}"\n'
+                'hiddenlist "$3"\n'),
+            # Atomic mv into a directory keeps the destination filename (-t, --target-directory=, trailing /, mkdir)
+            _sf('sh/mv_dir.sh', 'shell',
+                'cardjoin() {\n'
+                '  cat "$moved/$1.patch"\n'
+                '  mkdir -p "$moved"\n'
+                '  mv "$ST/$k/$1.patch" "$moved/"\n'
+                '}\n'
+                'read_patch() {\n  cat "$moved/$1.patch"\n}\n'
+                'mv_mkdir() {\n  cat "$destdir/report.json"\n  mkdir -p "$destdir"\n  mv "$src/report.json" "$destdir"\n}\n'
+                'read_report() {\n  cat "$destdir/report.json"\n}\n'
+                'mv_tflag() {\n  cat "$tdir/item.json"\n  mv -t "$tdir" "$src/item.json"\n}\n'
+                'read_tflag() {\n  cat "$tdir/item.json"\n}\n'
+                'mv_longflag() {\n  cat "$ldir/long.json"\n  mv --target-directory="$ldir" "$src/long.json"\n}\n'
+                'read_longflag() {\n  cat "$ldir/long.json"\n}\n'),
             _sf('go/state.go', 'go',
                 'package s\nimport "os"\n'
                 'func save(b []byte) { os.WriteFile("go_state.json", b, 0644) }\n'
@@ -229,6 +382,67 @@ class ConcurrencyDetectorsTest(unittest.TestCase):
         self.assertFalse(any(p == 'py/safe.py' for p, _ in subkinds))
         for path in ('js/state.js', 'sh/state.sh', 'go/state.go', 'rs/state.rs'):
             self.assertIn((path, 'torn-write'), subkinds)
+        # Shell false positives from quoted jq/awk comparisons, arithmetic, [[ ]], >/dev/null), comments, heredocs
+        self.assertFalse(any(c['path'] == 'sh/false_pos.sh' for c in uw),
+                         [c['key'] for c in uw if c['path'] == 'sh/false_pos.sh'])
+        # Real shell writes to quoted path, literal 0, and redirect beside comparison / >>
+        real_hits = {(c['symbol'], c['witness']['target'], c['witness']['subkind'])
+                     for c in uw if c['path'] == 'sh/real_writes.sh'}
+        self.assertEqual(real_hits, {
+            ('write_quoted', 'shared_state_json', 'torn-write'),
+            ('write_zero', '0', 'torn-write'),
+            ('beside_cmp', 'cmp_out_json', 'torn-write'),
+        })
+        # Unaffected IDs remain stable
+        sh_cand = next(c for c in uw if c['path'] == 'sh/state.sh')
+        self.assertEqual(sh_cand['id'], scan.target_pair_id('p', 'unsafe-write', 'sh/state.sh', 'save', 'sh_state', 0))
+        py_cand = next(c for c in uw if c['path'] == 'py/torn.py')
+        self.assertEqual(py_cand['id'], scan.target_pair_id('p', 'unsafe-write', 'py/torn.py', 'write_state', 'state_json', 0))
+        # Unrelated local mktemp variables and distinct concrete locals do not contend
+        self.assertFalse(any(c['path'] in ('sh/mktemp_a.sh', 'sh/mktemp_b.sh') for c in uw),
+                         [(c['path'], c['key']) for c in uw if c['path'] in ('sh/mktemp_a.sh', 'sh/mktemp_b.sh')])
+        # Shared destination reached by different variable names still flags torn-write and lost-update RMW
+        alias_hits = {(c['symbol'], c['witness']['subkind']) for c in uw if c['path'] == 'sh/alias_shared.sh'}
+        self.assertEqual(alias_hits, {
+            ('update_rmw', 'lost-update'),
+            ('write_alias', 'torn-write'),
+        })
+        # FD writes produce no pushwork/slot_ask/logfd candidates; real literal >&file still does
+        fd_hits = {(c['symbol'], c['witness']['target']) for c in uw if c['path'] in ('sh/fd_a.sh', 'sh/fd_b.sh')}
+        self.assertEqual(fd_hits, {('write_dup_file', 'dup_out_json')})
+        # Shared file across a real function call pairs caller and callee; uncalled locals do not collapse
+        call_hits = {(c['symbol'], c['witness']['target']) for c in uw if c['path'] == 'sh/call_share.sh'}
+        self.assertEqual(call_hits, {('reltrace', '4_sources_json')})
+        # Sourced files keep both relnotes and relrewrite as contenders for d_sources_json,
+        # and arity-guarded short calls do not break d_raw pairing between reltrace and relnotes.
+        sourced_by_tgt = {
+            (c['symbol'], c['witness']['target']): (
+                {(loc['path'], loc['symbol']) for loc in c['locations'][1:]},
+                {ref.rsplit(':', 1)[0] for ref in c['witness']['callers']},
+            )
+            for c in uw if c['path'] == 'sh/relprep.sh'
+        }
+        self.assertEqual(set(sourced_by_tgt), {('reltrace', 'd_raw'), ('reltrace', 'd_raw:rmw'), ('reltrace', 'd_sources_json')})
+        expected_src_conts = {('sh/relprep.sh', 'relnotes'), ('sh/lib/reltests.sh', 'relrewrite')}
+        self.assertEqual(sourced_by_tgt[('reltrace', 'd_sources_json')][0], expected_src_conts)
+        self.assertEqual(sourced_by_tgt[('reltrace', 'd_sources_json')][1],
+                         {'sh/relprep.sh:relnotes', 'sh/lib/reltests.sh:relrewrite'})
+        # "$d/raw" inside askmodel must not collide with "$d.raw" in torn-write or lost-update candidates.
+        self.assertEqual(sourced_by_tgt[('reltrace', 'd_raw')][0], {('sh/relprep.sh', 'relnotes')})
+        self.assertEqual(sourced_by_tgt[('reltrace', 'd_raw:rmw')][0], {('sh/relprep.sh', 'relnotes')})
+        self.assertFalse(any(c['path'] == 'sh/lib/askmodel.sh' for c in uw))
+        # "${@:3}" slice does not alias hiddenput's $1 to the outer $1
+        slice_targets = {c['witness']['target'] for c in uw if c['path'] == 'sh/hidden_slice.sh'}
+        self.assertNotIn('hidden__1_hidden_json', slice_targets)
+        self.assertFalse(any(c['path'] == 'sh/hidden_slice.sh' for c in uw), slice_targets)
+        # Atomic mv into a directory keeps the destination filename (atomic write + RMW => lost-update only)
+        mv_hits = {(c['symbol'], c['witness']['target'], c['witness']['subkind']) for c in uw if c['path'] == 'sh/mv_dir.sh'}
+        self.assertEqual(mv_hits, {
+            ('cardjoin', 'moved__1_patch:rmw', 'lost-update'),
+            ('mv_mkdir', 'destdir_report_json:rmw', 'lost-update'),
+            ('mv_tflag', 'tdir_item_json:rmw', 'lost-update'),
+            ('mv_longflag', 'ldir_long_json:rmw', 'lost-update'),
+        })
 
     def test_blocking_lock_all_languages_helper_hop_and_offload(self):
         # Catches blocking calls inside async loops or shared locks (including 1-hop helper),

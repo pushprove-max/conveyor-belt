@@ -662,8 +662,9 @@ class PendingProjects:
                 self._log(f'could not save the state of pending project {entry["job"]}: {e}')
         try:
             return bool(read_pending(self.path))
-        except (OSError, ValueError):
-            return False
+        except (OSError, ValueError) as e:
+            self._log(f'cannot read pending project registrations after poll: {e}')
+            return True
 
     def run(self):
         while True:

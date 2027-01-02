@@ -5,8 +5,8 @@
 // Shared setup: dashboard-view.helpers.mjs (the snapshot) and dashboard-view.ct2-helpers.mjs (the page, two projects).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, deliver, next, settle, frames, STUB_RO, cases, cssAt } from './dashboard-view.helpers.mjs';
-import { v2, two, live, snap, coreOf, key, resizeTo } from './dashboard-view.ct2-helpers.mjs';
+import { T0, deliver, next, settle, frames, STUB_RO, cases, cssAt, advance } from './dashboard-view.helpers.mjs';
+import { v2, two, live, snap, coreOf, key, resizeTo, stubAuditProgress } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const HOUR = 3600000;
@@ -815,9 +815,11 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   const truncText = doc.querySelector('.sh-ssot-trunc-text').textContent;
   assert.doesNotMatch(truncText, /Truncated coverage/i, 'coverage text does not repeat the warning chip');
   assert.doesNotMatch(truncText, /watermark|nonSource|parseErrors|1 symlinks/i, 'coverage text omits jargon and raw keys');
-  assert.match(truncText, /Included 10 of 20 candidate groups across 42 scanned files/);
+  assert.match(truncText, /Included 10 of 20 candidate groups \(candidate group limit reached\)\./);
   assert.match(truncText, /Groups beyond the limit were not reviewed yet\./);
-  assert.match(truncText, /226 non-source, 1 symlink, 7 fixtures, 2 parse errors, 3 vendored/);
+  assert.doesNotMatch(truncText, /42 scanned files|non-source/i, 'truncation notice does not duplicate summary metadata or file exclusions');
+  assert.match(doc.querySelector('.audit-coverage-meta').textContent, /42 files scanned/);
+  assert.match(doc.querySelector('.audit-coverage-details').textContent, /Non-source226.*Symlink1.*Fixtures7.*Parse errors2.*Vendored3/s);
 
   // Rows order Diverged -> Bypass -> Exact copy; filter pills narrow the list cleanly.
   const rowPairs = () => Array.from(doc.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row'), (li) => li.dataset.pair);
@@ -1093,8 +1095,13 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   snap(wZero, dWave);
   assert.match(wZero.document.querySelector('.sh-ssot-running [data-step="judge"]').textContent, /Reviewing wave 2 of 3…/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), '25');
+  assert.equal(wZero.document.querySelector('.audit-coverage-line').textContent, 'Reviewed 3 of 12 pairs. 9 remaining.');
+  assert.doesNotMatch(wZero.document.querySelector('.audit-coverage').textContent, /Wave 2 of 3|18 files scanned/);
   snap(wZero, dPre);
-  assert.match(wZero.document.querySelector('.audit-coverage').textContent, /1 already handled.*6 pairs submitted.*3 of 12 pairs reviewed/);
+  const preCov = wZero.document.querySelector('.audit-coverage');
+  assert.match(preCov.querySelector('.audit-coverage-line').textContent, /Reviewed 3 of 12 pairs\. 9 remaining\./);
+  assert.doesNotMatch(preCov.textContent, /Wave 2 of 3|18 files scanned/);
+  assert.match(preCov.querySelector('.audit-coverage-details').textContent, /Already handled1.*Submitted this run6/s);
 
   const stopBtn = wZero.document.querySelector('[data-act="ssot-stop"]');
   wZero.posts.splice(0);
@@ -1104,8 +1111,26 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   await settle(); await settle();
   wZero.reply = origReplyZero;
   assert.deepEqual(wZero.posts.splice(0).map((p) => p.body), [{ action: 'ssot-audit-stop', args: [SSOT_RUN], repo: 'sample' }]);
-  assert.match(wZero.document.querySelector('[data-act="ssot-stop"]').textContent, /Audit stopped/);
-  assert.equal(wZero.document.querySelector('[data-act="ssot-stop"]').nextElementSibling?.textContent, 'SSOT audit stop requested.');
+  assert.match(wZero.document.querySelector('[data-act="ssot-stop"]').textContent, /Stopping/);
+  assert.equal(wZero.document.querySelector('[data-act="ssot-stop"]').disabled, true);
+  snap(wZero, {
+    ...dPre,
+    panels: {
+      ...dPre.panels,
+      declined: {
+        ...dPre.panels.declined,
+        data: {
+          ...dPre.panels.declined.data,
+          heals: [{
+            ...LIST('sample', 30, []),
+            ssot: { run: { id: SSOT_RUN, state: 'stopped', start: new Date(T0 - MIN).toISOString(), end: new Date(T0).toISOString(), commit: SSOT_SHA }, coverage: prevCov, open: [prevF], dismissed: [], filed: [] },
+          }],
+        },
+      },
+    },
+  });
+  assert.equal(wZero.document.querySelector('[data-act="ssot-stop"]'), null);
+  assert.match(wZero.document.querySelector('.sh-ssot-meta').textContent, /Stopped/);
 
   // 4. All projects renders a read-only grouped view (including Queued chip) with disabled area input and Run button.
   const dAll = two();
@@ -1408,13 +1433,27 @@ test('Code audit batch uses snapshot marks for single request, retries only fail
   assert.equal(batchBtn().nextElementSibling?.textContent, '2 filed, 1 not filed');
   assert.match(doc.querySelector(`.sh-ssot-row[data-pair="${f3.pairId}"] .af-state`)?.textContent || '', /Not filed.*card 3 failed/);
 
-  w.posts.splice(0);
-  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 3, wave 1: #202') }) };
-  batchBtn().click(); await settle(); await settle();
-  assert.deepEqual(w.posts.map((p) => p.body), [{
-    action: 'ssot-file', args: [SSOT_RUN, '--cards', '3', '--prio', 'P1', '--queue'], repo: 'sample',
-  }]);
-  assert.match(doc.querySelector('#toast-stack .toast.ok')?.textContent || '', /1 finding filed in 1 card.*#202/);
+  const restoreProgress = stubAuditProgress(w, () => Promise.resolve({
+    ok: true, json: async () => ({ run: { id: SSOT_RUN, state: 'done', filed: { 1: '#201', 2: '#201' } } }),
+  }));
+  try {
+    w.posts.splice(0);
+    w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 3, wave 1: #202') }) };
+    batchBtn().click(); await settle(); await settle();
+    assert.deepEqual(w.posts.map((p) => p.body), [{
+      action: 'ssot-file', args: [SSOT_RUN, '--cards', '3', '--prio', 'P1', '--queue'], repo: 'sample',
+    }]);
+    // #4968 E3: retry preserves the 2 cards confirmed before the partial failure in the receipt without repeating them in the toast.
+    const toast = doc.querySelector('#toast-stack .toast.ok')?.textContent || '';
+    assert.match(toast, /3 findings filed in 2 cards · 2 issues/);
+    assert.doesNotMatch(toast, /#201|#202/);
+    assert.deepEqual(
+      Array.from(doc.querySelectorAll('.sh-pane-ssot .sh-ssot-receipt-card'), (el) => el.textContent),
+      ['#2012 findingsQueued', '#2021 findingQueued'],
+    );
+  } finally {
+    restoreProgress();
+  }
 });
 
 // Bug it catches (D3, D4): multi-group code audit batch counted requests instead of items and retried already-filed groups;
@@ -1440,11 +1479,12 @@ test('Code audit multi-group batch counts items as replies arrive, retries faile
   w.replies = { control: new Promise((r) => { g1 = r; }) };
   const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
   batchBtn().click(); await settle(); batchBtn().click(); await settle();
-  assert.equal(batchBtn().textContent, 'Filing 1 of 3');
+  // #4968: split batches report active group and confirmed count rather than speculative done + 1.
+  assert.equal(batchBtn().textContent, 'Filing · group 1 of 3');
   w.replies = { control: new Promise((r) => { g2 = r; }) };
   g1({ ok: true, status: 200, text: () => Promise.resolve('Card 1, wave 1: #301') });
   await settle(); await settle();
-  assert.equal(batchBtn().textContent, 'Filing 2 of 3');
+  assert.equal(batchBtn().textContent, 'Filing 1 of 3 · group 2 of 3');
   g2({ ok: false, status: 500, text: () => Promise.resolve('rate limit') });
   await settle(); await settle();
   assert.equal(batchBtn().textContent, 'Try the 2 again');
@@ -1452,13 +1492,20 @@ test('Code audit multi-group batch counts items as replies arrive, retries faile
   assert.match(doc.querySelector(`.sh-ssot-row[data-pair="${f2.pairId}"] .af-state`)?.textContent || '', /Not filed.*rate limit/);
   assert.match(doc.querySelector(`.sh-ssot-row[data-pair="${f3.pairId}"] .af-state`)?.textContent || '', /Not sent/);
 
-  w.posts.splice(0);
-  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 2, wave 1: #302') }) };
-  batchBtn().click(); await settle(); await settle(); await settle();
-  assert.deepEqual(w.posts.map((p) => p.body.args), [
-    [SSOT_RUN, '--cards', '2', '--prio', 'P2', '--queue'],
-    [SSOT_RUN, '--cards', '3', '--prio', 'P3', '--queue'],
-  ]);
+  const restoreProgress = stubAuditProgress(w, () => Promise.resolve({
+    ok: true, json: async () => ({ run: { id: SSOT_RUN, state: 'done', filed: { 1: '#301' } } }),
+  }));
+  try {
+    w.posts.splice(0);
+    w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 2, wave 1: #302') }) };
+    batchBtn().click(); await settle(); await settle(); await settle();
+    assert.deepEqual(w.posts.map((p) => p.body.args), [
+      [SSOT_RUN, '--cards', '2', '--prio', 'P2', '--queue'],
+      [SSOT_RUN, '--cards', '3', '--prio', 'P3', '--queue'],
+    ]);
+  } finally {
+    restoreProgress();
+  }
 
   // Single-card File & queue with queueWarn shows warn toast after editor closes.
   doc.querySelector(`.sh-ssot-row[data-pair="${f4.pairId}"] [data-act="ssot-open"]`).click();
@@ -1528,6 +1575,29 @@ test('Code audit feedback stays scoped to its project across project switches an
   assert.equal(runBtn().textContent, 'Run SSOT Drift audit', 'All projects read-only Run button is not overwritten');
   assert.equal(runBtn().disabled, true);
   assert.equal(runBtn().dataset.focus, 'ssot-run:all');
+
+  // F1: switching directly between two projects with completed receipts must not leave Dismiss bound to the first project.
+  w.history.pushState({}, '', '?tab=selfheals&view=ssot&project=widgetshop');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  const cbB2 = doc.querySelector(`.sh-ssot-row[data-pair="${fB.pairId}"] [data-act="ssot-check"]`);
+  cbB2.checked = true; cbB2.dispatchEvent(new w.Event('change'));
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 1, wave 1: #201') }) };
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.ok(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt'), 'widgetshop receipt shown');
+  w.history.pushState({}, '', '?tab=selfheals&view=ssot&project=sample');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  const sampleClose = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt-close');
+  assert.ok(sampleClose, 'sample receipt shown');
+  sampleClose.click();
+  await settle();
+  assert.equal(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt'), null, 'Dismiss closes sample receipt');
+  w.history.pushState({}, '', '?tab=selfheals&view=ssot&project=widgetshop');
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle(); await settle();
+  assert.ok(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt'), 'widgetshop receipt stays open after dismissing sample');
 });
 
 // Bug it catches (E2): Stop audit shared data-focus with Run audit, so a refused Stop left Try again on Run audit
@@ -1633,6 +1703,527 @@ test('Code audit batch keeps ok confirmation and skipped note when an unfileable
   await settle();
   assert.equal(batchBtn().textContent, 'File and queue 1');
   assert.equal(batchBtn().nextElementSibling?.className, 'btn btn-quiet', 'stale ok note cleared on selection change');
+});
+
+// Bug it catches (#4968 D1, D3): split batch across 2 requests disabled polling and live reconciliation, showed stale
+// "Filing 3 of 8" while 7 were already saved across 4 cards, printed "0 issues" for local cards and repeated Batch 1/2
+// labels and raw pairIds, and lacked a compact wrapping receipt at 390px.
+test('Resource Leaks split batch shows live confirmed progress, ends at 8 findings in 5 queued cards with no 0 issues, and fits 390px', async () => {
+  const leak = (n, condition) => ({
+    pairId: `undisposed-listener:${String(n).repeat(16)}`, condition, cardN: n, scanId: SSOT_RUN,
+    kind: 'Listener/timer', fix: 'ADD-CLEANUP', summary: `Leak ${n}`, trigger: `t${n}`, impact: `i${n}`,
+    acquire: { path: `app/m${n}.js`, startLine: n, endLine: n + 1, quote: `on(${n})` },
+    card: { title: `Fix leak ${n}`, body: `## Cause\nLeak ${n}.\n\n## Done when\n- Cleaned up.` },
+  });
+  // Group 1 (P1 / Never released): cards 1..4 -> local cards c1 (1), c2 (1), c3 (2).
+  // Group 2 (P2 / Error path leaks): cards 5..8 -> local cards c4 (3), c5 (1). Total: 1,1,2,3,1 across 5 cards.
+  const open = [
+    leak(1, 'Never released'), leak(2, 'Never released'), leak(3, 'Never released'), leak(4, 'Never released'),
+    leak(5, 'Error path leaks'), leak(6, 'Error path leaks'), leak(7, 'Error path leaks'), leak(8, 'Error path leaks'),
+  ];
+  const makeSnap = (filed = {}) => {
+    const d = two();
+    d.panels.declined.data.heals = [{
+      ...LIST('sample', 30, []),
+      leaks: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA, filed, cards: [] }, coverage: null, open, dismissed: [], filed: [] },
+    }];
+    return d;
+  };
+  const w = live({ query: '?tab=selfheals&view=audits&audit=leaks&project=sample' }, makeSnap({}));
+  const doc = w.document;
+  let progressFiled = {};
+  let progressAsks = 0;
+  let progressMode = 'fast';
+  const restoreProgress = stubAuditProgress(w, (url, opts) => {
+    progressAsks += 1;
+    if (progressMode === 'slow16') {
+      return new Promise((resolve, reject) => {
+        const onAbort = () => reject(new w.DOMException('Aborted', 'AbortError'));
+        opts?.signal?.addEventListener('abort', onAbort, { once: true });
+        w.setTimeout(() => {
+          opts?.signal?.removeEventListener('abort', onAbort);
+          resolve({ ok: true, json: async () => ({ run: { id: SSOT_RUN, state: 'done', filed: { ...progressFiled } } }) });
+        }, 16000);
+      });
+    }
+    if (progressMode === 'hang') {
+      return new Promise((_, reject) => {
+        opts?.signal?.addEventListener('abort', () => reject(new w.DOMException('Aborted', 'AbortError')), { once: true });
+      });
+    }
+    return Promise.resolve({ ok: true, json: async () => ({ run: { id: SSOT_RUN, state: 'done', filed: { ...progressFiled } } }) });
+  });
+  const pane = (sel) => doc.querySelector(`.sh-pane-leaks ${sel}`);
+  const style = doc.createElement('style');
+  doc.head.append(style);
+  try {
+    pane('[data-act="leak-pick-matching"]').click();
+    let resolveG1, resolveG2;
+    w.replies = { control: new Promise((r) => { resolveG1 = r; }) };
+    const batchBtn = () => pane('[data-act="leak-file-batch"]');
+    batchBtn().click();
+    assert.match(batchBtn().textContent, /Click again to confirm/);
+    batchBtn().click();
+    await settle();
+    assert.equal(w.posts.length, 1, 'single approval starts group 1 immediately');
+    assert.equal(batchBtn().textContent, 'Filing · group 1 of 2');
+    assert.equal(pane('.sh-ssot-receipt-sum')?.getAttribute('role'), 'status');
+    assert.match(pane('.sh-ssot-receipt-sum')?.textContent || '', /Filing group 1 of 2 · 0 of 8 saved/);
+
+    // #4968 E5: a 16s status=progress reply completes without aborting (server limit is 30s).
+    progressFiled = { 1: 'c1', 2: 'c2' };
+    progressMode = 'slow16';
+    advance(w, 2000);
+    await settle();
+    assert.equal(progressAsks, 1);
+    advance(w, 16000);
+    await settle(); await settle();
+    assert.equal(batchBtn().textContent, 'Filing 2 of 8 · group 1 of 2');
+    assert.match(pane('.sh-ssot-receipt-sum')?.textContent || '', /Filing group 1 of 2 · 2 of 8 saved/);
+    assert.match(pane('.sh-ssot-receipt-cards')?.textContent || '', /c11 findingSaved/);
+    assert.equal(pane('.sh-ssot-receipt-err'), null, '16s status read must not show timeout error');
+
+    // Group 1 replies with 4 findings in cards c1 (1), c2 (1), and c3 (2).
+    progressMode = 'fast';
+    w.replies = { control: new Promise((r) => { resolveG2 = r; }) };
+    resolveG1({ ok: true, status: 200, text: () => Promise.resolve('Batch 1 (cards 1): c1\nBatch 2 (cards 2): c2\nBatch 3 (cards 3,4): c3') });
+    await settle(); await settle();
+    assert.equal(w.posts.length, 2, 'group 2 sent without a second approval');
+    assert.equal(batchBtn().textContent, 'Filing 4 of 8 · group 2 of 2');
+
+    // While group 2 is pending, status=progress confirms 7 of 8 across 4 cards (c1, c2, c3, c4).
+    progressFiled = { 1: 'c1', 2: 'c2', 3: 'c3', 4: 'c3', 5: 'c4', 6: 'c4', 7: 'c4' };
+    advance(w, 2000);
+    await settle(); await settle();
+    assert.equal(batchBtn().textContent, 'Filing 7 of 8 · group 2 of 2');
+    assert.match(pane('.sh-ssot-receipt-sum')?.textContent || '', /Filing group 2 of 2 · 7 of 8 saved/);
+    const midCards = Array.from(pane('.sh-ssot-receipt').querySelectorAll('.sh-ssot-receipt-card'), (el) => el.textContent);
+    assert.deepEqual(midCards, ['c11 findingQueued', 'c21 findingQueued', 'c32 findingsQueued', 'c43 findingsSaved']);
+
+    // #4968 E5: a status=progress read that hangs past 30s reports Live status unavailable in the receipt.
+    progressMode = 'hang';
+    advance(w, 2000);
+    await settle();
+    advance(w, 30000);
+    await settle(); await settle();
+    assert.match(pane('.sh-ssot-receipt-err')?.textContent || '', /Live status unavailable\. The action read timed out\./);
+
+    // Group 2 completes with the 8th finding in c5.
+    resolveG2({ ok: true, status: 200, text: () => Promise.resolve('Batch 1 (cards 5,6,7): c4\nBatch 2 (cards 8): c5') });
+    await settle(); await settle();
+
+    const receipt = pane('.sh-ssot-receipt');
+    assert.ok(receipt, 'compact receipt remains visible after all findings leave selection');
+    assert.equal(receipt.querySelector('.sh-ssot-receipt-sum').textContent, '8 findings queued in 5 cards');
+    assert.doesNotMatch(receipt.textContent, /0 issues|Batch 1|Batch 2|Batch 3|undisposed-listener|Live status unavailable/);
+    const cards = Array.from(receipt.querySelectorAll('.sh-ssot-receipt-card'));
+    assert.equal(cards.length, 5, 'five distinct card references');
+    assert.deepEqual(cards.map((el) => el.textContent), [
+      'c11 findingQueued', 'c21 findingQueued', 'c32 findingsQueued', 'c43 findingsQueued', 'c51 findingQueued',
+    ]);
+    assert.ok(cards.every((el) => el.querySelector('a.issue-link')), 'each card reference links to the Board');
+    const toast = doc.querySelector('#toast-stack .toast.ok')?.textContent || '';
+    assert.match(toast, /8 findings filed in 5 cards/);
+    assert.doesNotMatch(toast, /0 issues|Batch 1|Batch 2|Batch 3|\bc1\b|\bc2\b|\bc3\b|\bc4\b|\bc5\b/);
+
+    for (const width of [1280, 660, 390]) {
+      resizeTo(w, width, 900);
+      style.textContent = cssAt(width);
+      assert.equal(w.getComputedStyle(receipt).overflowWrap, 'anywhere', `receipt wraps at ${width}px`);
+      assert.equal(w.getComputedStyle(pane('.sh-ssot-receipt-head')).flexWrap, 'wrap', `head wraps at ${width}px`);
+      assert.equal(w.getComputedStyle(pane('.sh-ssot-receipt-cards')).flexWrap, 'wrap', `card refs wrap at ${width}px`);
+    }
+  } finally {
+    restoreProgress();
+  }
+});
+
+// Bug it catches (#4968 D2): a partial failure or late/stale snapshot regressed confirmed cards, retry re-sent
+// cards already saved in live status, and queue failures were mixed into filing failure messages.
+test('Code audit partial failure keeps confirmed refs, reconciles before retry, and separates queue failure from filing failure', async () => {
+  const f1 = SSOT_FINDING('diverged-contract:9191919191919191', 'Diverged', { cardN: 1, scanId: SSOT_RUN });
+  const f2 = SSOT_FINDING('diverged-contract:9292929292929292', 'Diverged', { cardN: 2, scanId: SSOT_RUN });
+  const f3 = SSOT_FINDING('wrapper-bypass:9393939393939393', 'Bypass', { cardN: 3, scanId: SSOT_RUN });
+  const f4 = SSOT_FINDING('wrapper-bypass:9494949494949494', 'Bypass', { cardN: 4, scanId: SSOT_RUN });
+  const makeSnap = (runFiled = {}) => {
+    const d = two();
+    d.panels.declined.data.heals = [{
+      ...LIST('sample', 30, []),
+      ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA, filed: runFiled, cards: [] }, coverage: null, open: [f1, f2, f3, f4], dismissed: [], filed: [] },
+    }];
+    return d;
+  };
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, makeSnap({}));
+  const doc = w.document;
+  for (const f of [f1, f2, f3, f4]) {
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${f.pairId}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
+  w.replies = { control: Promise.resolve({
+    ok: false, status: 409,
+    text: () => Promise.resolve('Batch 1 (cards 1): #501\nBatch 2 (cards 2): #502\nconveyor: #502 is filed, but could not be queued: release it'),
+  }) };
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+
+  const receipt = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt');
+  const alerts = Array.from(receipt.querySelectorAll('[role="alert"]'), (el) => el.textContent);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /^Queue failure:.*#502 is filed, but could not be queued/);
+  assert.deepEqual(Array.from(receipt.querySelectorAll('.sh-ssot-receipt-card'), (el) => el.textContent), [
+    '#5011 findingQueued', '#5021 findingNot queued',
+  ]);
+  // #4968 E9: queue failure toast must not repeat the receipt's card list.
+  const qToast = doc.querySelector('#toast-stack .toast.bad, #toast-stack .toast.warn')?.textContent || '';
+  assert.match(qToast, /#502 is filed, but could not be queued/);
+  assert.doesNotMatch(qToast, /#501|1 finding/);
+  assert.equal(batchBtn().textContent, 'Try the 2 again');
+
+  let progressReply = () => Promise.resolve({ ok: false, status: 502, text: async () => 'host offline' });
+  const restoreProgress = stubAuditProgress(w, () => progressReply());
+  try {
+    // Stale snapshot missing #501/#502 must never regress them.
+    snap(w, makeSnap({}));
+    await settle();
+    const afterSnap = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt');
+    assert.deepEqual(Array.from(afterSnap.querySelectorAll('.sh-ssot-receipt-card'), (el) => el.textContent), [
+      '#5011 findingQueued', '#5021 findingNot queued',
+    ]);
+
+    // #4968 E1: if status=progress fails on retry, stop without resending and report Live status unavailable.
+    w.posts.splice(0);
+    batchBtn().click();
+    await settle(); await settle();
+    assert.equal(w.posts.length, 0, 'retry must not resend when live status reconciliation fails');
+    const errs = Array.from(doc.querySelectorAll('.sh-pane-ssot .sh-ssot-receipt-err'), (el) => el.textContent);
+    assert.ok(errs.some((t) => /Live status unavailable\. host offline/.test(t)), `expected live status error in ${JSON.stringify(errs)}`);
+
+    // #4968 E1 & E2: snapshot stays stale while status=progress confirms card 3 (e.g. saved before HTTP 504).
+    // Retry sends only card 4, and a combined queue+filing failure stays separated under each label.
+    progressReply = () => Promise.resolve({ ok: true, json: async () => ({ run: { id: SSOT_RUN, state: 'done', filed: { 3: '#503' } } }) });
+    w.replies = { control: Promise.resolve({
+      ok: false, status: 500,
+      text: () => Promise.resolve('conveyor: #502 is filed, but could not be queued: release it\nconveyor: batch 1 failed: rate limit'),
+    }) };
+    batchBtn().click();
+    await settle(); await settle();
+    assert.deepEqual(w.posts.map((p) => p.body.args), [
+      [SSOT_RUN, '--cards', '4', '--prio', 'P2', '--queue'],
+    ], 'retry reconciles status=progress and sends only card 4');
+    const bothAlerts = Array.from(doc.querySelectorAll('.sh-pane-ssot .sh-ssot-receipt [role="alert"]'), (el) => el.textContent);
+    const qAlert = bothAlerts.find((t) => /^Queue failure:/.test(t)) || '';
+    const fAlert = bothAlerts.find((t) => /^Filing failure:/.test(t)) || '';
+    assert.match(qAlert, /#502 is filed, but could not be queued/);
+    assert.doesNotMatch(qAlert, /rate limit/, 'queue failure must not contain filing failure text');
+    assert.match(fAlert, /rate limit/);
+    assert.doesNotMatch(fAlert, /could not be queued/, 'filing failure must not contain queue failure text');
+
+    // #4968 E7: a second queue failure on retry keeps both cards' release instructions.
+    w.replies = { control: Promise.resolve({
+      ok: false, status: 409,
+      text: () => Promise.resolve('Card 4, wave 1: https://github.com/example/sample/issues/504\nconveyor: #504 is filed, but could not be queued: release 504'),
+    }) };
+    batchBtn().click();
+    await settle(); await settle();
+    const afterTwoQ = Array.from(doc.querySelectorAll('.sh-pane-ssot .sh-ssot-receipt [role="alert"]'), (el) => el.textContent);
+    const qAlertTwo = afterTwoQ.find((t) => /^Queue failure:/.test(t)) || '';
+    assert.match(qAlertTwo, /#502 is filed, but could not be queued: release it/);
+    assert.match(qAlertTwo, /#504 is filed, but could not be queued: release 504/);
+    assert.equal(afterTwoQ.find((t) => /^Filing failure:/.test(t)), undefined, 'filing failure cleared once card 4 confirmed');
+    const qToastTwo = doc.querySelector('#toast-stack .toast.warn')?.textContent || '';
+    assert.match(qToastTwo, /#502 is filed, but could not be queued: release it/);
+    assert.match(qToastTwo, /#504 is filed, but could not be queued: release 504/);
+    assert.doesNotMatch(qToastTwo, /#501|#503|1 finding/);
+  } finally {
+    restoreProgress();
+  }
+});
+
+// Bug it catches (#4968 E6, E8 & E10): an already-held card reported as `filed before as <ref>` was labeled Queued on a
+// File-and-queue reply, retry confirming the last HTTP-504 finding left a stale Filing failure alert behind, and a late
+// HTTP 504 with no receipt lines left the receipt stuck at Partial after live status confirmed every finding was saved.
+test('Code audit batch marks prior filings as Saved and clears Filing failure when retry confirms all saved', async () => {
+  const f1 = SSOT_FINDING('diverged-contract:e6e6e6e6e6e6e6e6', 'Diverged', { cardN: 1, scanId: SSOT_RUN });
+  const f2 = SSOT_FINDING('diverged-contract:e8e8e8e8e8e8e8e8', 'Diverged', { cardN: 2, scanId: SSOT_RUN });
+  const f3 = SSOT_FINDING('diverged-contract:e9e9e9e9e9e9e9e9', 'Diverged', { cardN: 3, scanId: SSOT_RUN });
+  const f4 = SSOT_FINDING('diverged-contract:eaeaeaeaeaeaeaea', 'Diverged', { cardN: 4, scanId: SSOT_RUN });
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA, filed: {}, cards: [] }, coverage: null, open: [f1, f2, f3, f4], dismissed: [], filed: [] },
+  }];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+  const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
+
+  // E6: HTTP 200 `Card 1: filed before as #601` on File and queue must read Filed / Saved, never Queued.
+  const cb1 = doc.querySelector(`.sh-ssot-row[data-pair="${f1.pairId}"] [data-act="ssot-check"]`);
+  cb1.checked = true; cb1.dispatchEvent(new w.Event('change'));
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 1: filed before as #601') }) };
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  const r0 = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt');
+  assert.equal(r0.querySelector('.sh-ssot-receipt-head .chip')?.textContent, 'Filed');
+  assert.deepEqual(Array.from(r0.querySelectorAll('.sh-ssot-receipt-card'), (el) => el.textContent), ['#6011 findingSaved']);
+
+  // E8: partial HTTP 504 leaves Filing failure, then retry confirming via status=progress clears it completely.
+  for (const f of [f2, f3]) {
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${f.pairId}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  w.replies = { control: Promise.resolve({
+    ok: false, status: 504,
+    text: () => Promise.resolve('Card 2, wave 1: https://github.com/example/sample/issues/602\nHTTP 504 Gateway Timeout'),
+  }) };
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  const r1 = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt');
+  assert.deepEqual(Array.from(r1.querySelectorAll('.sh-ssot-receipt-card'), (el) => el.textContent), ['#6021 findingQueued']);
+  assert.match(r1.querySelector('[role="alert"]')?.textContent || '', /^Filing failure:.*504/);
+
+  const restoreProgress = stubAuditProgress(w, () => Promise.resolve({
+    ok: true, json: async () => ({ run: { id: SSOT_RUN, state: 'done', filed: { 2: '#602', 3: '#603' } } }),
+  }));
+  try {
+    w.posts.splice(0);
+    batchBtn().click();
+    await settle(); await settle();
+    assert.equal(w.posts.length, 0, 'retry sends nothing once live status confirms card 3');
+    const r2 = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt');
+    assert.equal(r2.querySelector('.sh-ssot-receipt-head .chip')?.textContent, 'Filed');
+    assert.deepEqual(Array.from(r2.querySelectorAll('.sh-ssot-receipt-card'), (el) => el.textContent), [
+      '#6021 findingQueued', '#6031 findingSaved',
+    ]);
+    assert.equal(r2.querySelector('[role="alert"]'), null, 'no stale Filing failure alert after retry confirms all saved');
+  } finally {
+    restoreProgress();
+  }
+
+  // E10: a late HTTP 504 with no receipt lines after live status confirms every pending finding must end at Filed, not Partial.
+  let resolveLate;
+  const cb4 = doc.querySelector(`.sh-ssot-row[data-pair="${f4.pairId}"] [data-act="ssot-check"]`);
+  cb4.checked = true; cb4.dispatchEvent(new w.Event('change'));
+  const restoreLate = stubAuditProgress(w, () => Promise.resolve({
+    ok: true, json: async () => ({ run: { id: SSOT_RUN, state: 'done', filed: { 4: '#604' } } }),
+  }));
+  try {
+    doc.querySelector('#toast-stack')?.replaceChildren();
+    w.replies = { control: new Promise((r) => { resolveLate = r; }) };
+    batchBtn().click(); batchBtn().click();
+    await settle();
+    advance(w, 2000);
+    await settle(); await settle();
+    resolveLate({ ok: false, status: 504, text: () => Promise.resolve('HTTP 504 Gateway Timeout') });
+    await settle(); await settle();
+    const r3 = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt');
+    assert.equal(r3.querySelector('.sh-ssot-receipt-head .chip')?.textContent, 'Filed');
+    assert.equal(r3.querySelector('.sh-ssot-receipt-sum')?.textContent, '1 finding filed in 1 card · 1 issue');
+    assert.deepEqual(Array.from(r3.querySelectorAll('.sh-ssot-receipt-card'), (el) => el.textContent), ['#6041 findingSaved']);
+    assert.equal(r3.querySelector('[role="alert"]'), null, 'no alert after late timeout when live status confirmed all findings');
+    assert.equal(doc.querySelector('#toast-stack .toast.bad, #toast-stack .toast.warn'), null, 'no failure toast after late timeout when live status confirmed all findings');
+  } finally {
+    restoreLate();
+  }
+});
+
+// Bug it catches (#4968 E12): a late snapshot confirming a 504 finding after it leaves open left the receipt stuck at
+// Partial/Failed, or dropped the Retry button for the remaining unconfirmed finding.
+test('Code audit late snapshot after HTTP 504 settles receipt and keeps Retry for remaining findings', async () => {
+  const f1 = SSOT_FINDING('diverged-contract:f1f1f1f1f1f1f1f1', 'Diverged', { cardN: 1, scanId: SSOT_RUN });
+  const f2 = SSOT_FINDING('diverged-contract:f2f2f2f2f2f2f2f2', 'Diverged', { cardN: 2, scanId: SSOT_RUN });
+  const f3 = SSOT_FINDING('diverged-contract:f3f3f3f3f3f3f3f3', 'Diverged', { cardN: 3, scanId: SSOT_RUN });
+  const f4 = SSOT_FINDING('diverged-contract:f4f4f4f4f4f4f4f4', 'Diverged', { cardN: 4, scanId: SSOT_RUN });
+  const makeSnap = (open, filed = [], runFiled = {}) => {
+    const d = two();
+    d.panels.declined.data.heals = [{
+      ...LIST('sample', 30, []),
+      ssot: { run: { id: SSOT_RUN, state: 'done', commit: SSOT_SHA, filed: runFiled, cards: [] }, coverage: null, open, dismissed: [], filed },
+    }];
+    return d;
+  };
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, makeSnap([f1, f2, f3, f4]));
+  const doc = w.document;
+  const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
+
+  // Case A: f1 queued, f2 timed out (504). Late snapshot moves f2 out of open into filed.
+  for (const f of [f1, f2]) {
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${f.pairId}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  w.replies = { control: Promise.resolve({
+    ok: false, status: 504,
+    text: () => Promise.resolve('Card 1, wave 1: https://github.com/example/sample/issues/611\nHTTP 504 Gateway Timeout'),
+  }) };
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.equal(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt-head .chip')?.textContent, 'Partial');
+  assert.equal(batchBtn().textContent, 'Try the 1 again');
+
+  doc.querySelector('#toast-stack')?.replaceChildren();
+  snap(w, makeSnap([f3, f4], [{ ...f1, status: 'Filed', filedIssue: 611 }, { ...f2, status: 'Filed', filedIssue: 612 }], { 1: '#611', 2: '#612' }));
+  await settle(); await settle();
+  const rA = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt');
+  assert.equal(rA.querySelector('.sh-ssot-receipt-head .chip')?.textContent, 'Filed');
+  assert.equal(rA.querySelector('.sh-ssot-receipt-sum')?.textContent, '2 findings filed in 2 cards · 2 issues');
+  assert.deepEqual(Array.from(rA.querySelectorAll('.sh-ssot-receipt-card'), (el) => el.textContent), [
+    '#6111 findingQueued', '#6121 findingSaved',
+  ]);
+  assert.equal(rA.querySelector('[role="alert"]'), null, 'no stale alert after late snapshot confirms all findings');
+  assert.equal(batchBtn(), null, 'no stale Retry button once all findings leave open');
+  assert.equal(doc.querySelector('#toast-stack .toast.bad, #toast-stack .toast.warn'), null, 'no failure toast after late snapshot confirms all findings');
+  assert.doesNotMatch(doc.querySelector('.sh-pane-ssot')?.textContent || '', /skipped\. The findings changed/);
+
+  // Case B: f3 and f4 both time out (504). Late snapshot moves only f3 out of open into filed.
+  for (const f of [f3, f4]) {
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${f.pairId}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  w.replies = { control: Promise.resolve({ ok: false, status: 504, text: () => Promise.resolve('HTTP 504 Gateway Timeout') }) };
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.equal(batchBtn().textContent, 'Try again');
+
+  snap(w, makeSnap([f4], [
+    { ...f1, status: 'Filed', filedIssue: 611 },
+    { ...f2, status: 'Filed', filedIssue: 612 },
+    { ...f3, status: 'Filed', filedIssue: 613 },
+  ], { 1: '#611', 2: '#612', 3: '#613' }));
+  await settle(); await settle();
+  assert.equal(batchBtn().textContent, 'Try the 1 again', 'Retry button stays active for the remaining unconfirmed finding');
+  assert.deepEqual(Array.from(doc.querySelectorAll('.sh-pane-ssot .sh-ssot-receipt-card'), (el) => el.textContent), ['#6131 findingSaved']);
+  assert.doesNotMatch(doc.querySelector('.sh-pane-ssot')?.textContent || '', /skipped\. The findings changed/);
+
+  let progressAsks = 0;
+  const restoreProgress = stubAuditProgress(w, () => {
+    progressAsks += 1;
+    return Promise.resolve({ ok: true, json: async () => ({ run: { id: SSOT_RUN, state: 'done', filed: { 1: '#611', 2: '#612', 3: '#613' } } }) });
+  });
+  try {
+    w.posts.splice(0);
+    w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 4, wave 1: #614') }) };
+    batchBtn().click();
+    await settle(); await settle();
+    assert.equal(progressAsks, 1, 'Retry reconciles live status before resending card 4');
+    assert.deepEqual(w.posts.map((p) => p.body.args), [[SSOT_RUN, '--cards', '4', '--prio', 'P1', '--queue']]);
+    assert.equal(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt-head .chip')?.textContent, 'Filed');
+  } finally {
+    restoreProgress();
+  }
+
+  // F4: if a snapshot confirms the last retry item while status=progress is pending, a later 30s timeout must not add a stale alert.
+  const f5 = SSOT_FINDING('diverged-contract:5555666677778888', 'Diverged', { cardN: 5, scanId: SSOT_RUN });
+  snap(w, makeSnap([f5], [
+    { ...f1, status: 'Filed', filedIssue: 611 },
+    { ...f2, status: 'Filed', filedIssue: 612 },
+    { ...f3, status: 'Filed', filedIssue: 613 },
+    { ...f4, status: 'Filed', filedIssue: 614 },
+  ], { 1: '#611', 2: '#612', 3: '#613', 4: '#614' }));
+  await settle();
+  const cb5 = doc.querySelector(`.sh-ssot-row[data-pair="${f5.pairId}"] [data-act="ssot-check"]`);
+  cb5.checked = true; cb5.dispatchEvent(new w.Event('change'));
+  w.replies = { control: Promise.resolve({ ok: false, status: 504, text: () => Promise.resolve('HTTP 504 Gateway Timeout') }) };
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.equal(batchBtn().textContent, 'Try again');
+  const restoreHang = stubAuditProgress(w, (_url, opts) => new Promise((_res, rej) => {
+    opts?.signal?.addEventListener('abort', () => rej(new w.DOMException('Aborted', 'AbortError')));
+  }));
+  try {
+    batchBtn().click();
+    await settle();
+    snap(w, makeSnap([], [
+      { ...f1, status: 'Filed', filedIssue: 611 },
+      { ...f2, status: 'Filed', filedIssue: 612 },
+      { ...f3, status: 'Filed', filedIssue: 613 },
+      { ...f4, status: 'Filed', filedIssue: 614 },
+      { ...f5, status: 'Filed', filedIssue: 615 },
+    ], { 1: '#611', 2: '#612', 3: '#613', 4: '#614', 5: '#615' }));
+    await settle();
+    assert.equal(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt-head .chip')?.textContent, 'Filed');
+    advance(w, 30000);
+    await settle(); await settle();
+    const rF4 = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt');
+    assert.equal(rF4.querySelector('.sh-ssot-receipt-head .chip')?.textContent, 'Filed');
+    assert.equal(rF4.querySelector('[role="alert"]'), null, 'no stale Live status unavailable alert after receipt completed');
+    assert.doesNotMatch(rF4.textContent || '', /Live status unavailable|Retry stopped/);
+  } finally {
+    restoreHang();
+  }
+});
+
+// Bug it catches (#4968 E13): retry with mixed status=progress results across two scans removed the confirmed finding
+// from selection, cleared the Retry button on the error redraw, and let the replacement File button skip reconciliation.
+test('Code audit retry with mixed scan status results keeps Retry action and reconciles before resending', async () => {
+  const SCAN_A = 'aa1111111111';
+  const SCAN_B = 'bb2222222222';
+  const fA = SSOT_FINDING('diverged-contract:1212121212121212', 'Diverged', { cardN: 1, scanId: SCAN_A });
+  const fB = SSOT_FINDING('diverged-contract:3434343434343434', 'Diverged', { cardN: 2, scanId: SCAN_B });
+  const d = two();
+  d.panels.declined.data.heals = [{
+    ...LIST('sample', 30, []),
+    ssot: { run: { id: SCAN_B, state: 'done', commit: SSOT_SHA, filed: {}, cards: [] }, coverage: null, open: [fA, fB], dismissed: [], filed: [] },
+  }];
+  const w = live({ query: '?tab=selfheals&view=ssot&project=sample' }, d);
+  const doc = w.document;
+  const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
+
+  for (const f of [fA, fB]) {
+    const cb = doc.querySelector(`.sh-ssot-row[data-pair="${f.pairId}"] [data-act="ssot-check"]`);
+    cb.checked = true; cb.dispatchEvent(new w.Event('change'));
+  }
+  w.replies = { control: Promise.resolve({ ok: false, status: 500, text: () => Promise.resolve('initial failure') }) };
+  batchBtn().click(); batchBtn().click();
+  await settle(); await settle();
+  assert.equal(batchBtn().textContent, 'Try again');
+
+  let scanBState = 'fail';
+  const progressIds = [];
+  const restoreProgress = stubAuditProgress(w, (url) => {
+    const id = new URL(url, w.location.href).searchParams.get('id');
+    progressIds.push(id);
+    if (id === SCAN_A) {
+      return Promise.resolve({ ok: true, json: async () => ({ run: { id: SCAN_A, state: 'done', filed: { 1: '#701' } } }) });
+    }
+    if (scanBState === 'fail') {
+      return Promise.resolve({ ok: false, status: 502, text: async () => 'scanB offline' });
+    }
+    return Promise.resolve({ ok: true, json: async () => ({ run: { id: SCAN_B, state: 'done', filed: {} } }) });
+  });
+  try {
+    // First retry: scanA confirms fA (removes it from selection), scanB fails.
+    w.posts.splice(0);
+    batchBtn().click();
+    await settle(); await settle();
+    assert.deepEqual(progressIds.splice(0).sort(), [SCAN_A, SCAN_B]);
+    assert.equal(w.posts.length, 0, 'retry must not resend when scanB read fails');
+    assert.equal(batchBtn().textContent, 'Try the 1 again', 'Retry button stays visible instead of reverting to File and queue 1');
+    assert.deepEqual(Array.from(doc.querySelectorAll('.sh-pane-ssot .sh-ssot-receipt-card'), (el) => el.textContent), ['#7011 findingSaved']);
+    assert.match(doc.querySelector('.sh-pane-ssot .sh-ssot-receipt-err')?.textContent || '', /Live status unavailable\. scanB offline/);
+
+    // Second retry while scanB is still down: must reconcile scanB again and still not send.
+    batchBtn().click();
+    await settle(); await settle();
+    assert.deepEqual(progressIds.splice(0), [SCAN_B]);
+    assert.equal(w.posts.length, 0, 'second retry still reconciles scanB before sending');
+    assert.equal(batchBtn().textContent, 'Try the 1 again');
+
+    // Third retry once scanB recovers: reconciles scanB, then sends only card 2.
+    scanBState = 'ok';
+    w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 2, wave 1: #702') }) };
+    batchBtn().click();
+    await settle(); await settle();
+    assert.deepEqual(progressIds.splice(0), [SCAN_B]);
+    assert.deepEqual(w.posts.map((p) => p.body.args), [[SCAN_B, '--cards', '2', '--prio', 'P1', '--queue']]);
+    const r = doc.querySelector('.sh-pane-ssot .sh-ssot-receipt');
+    assert.equal(r.querySelector('.sh-ssot-receipt-head .chip')?.textContent, 'Filed');
+    assert.equal(r.querySelector('.sh-ssot-receipt-sum')?.textContent, '2 findings filed in 2 cards · 2 issues');
+    assert.deepEqual(Array.from(r.querySelectorAll('.sh-ssot-receipt-card'), (el) => el.textContent), [
+      '#7011 findingSaved', '#7021 findingQueued',
+    ]);
+  } finally {
+    restoreProgress();
+  }
 });
 
 // Bug it catches (D2): heals-fix.js Land the saved work omitted ACT_FEEDBACK.apply(), dropping progress state on direct redraws.

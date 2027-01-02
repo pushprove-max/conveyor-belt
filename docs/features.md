@@ -34,7 +34,7 @@ Open Claude Code, Codex, OpenCode or Antigravity sessions on the Board, and swit
 
 - Watch and use a live browser beside a session, also on a remote build machine, with phone layout, downloads and uploads.
 - **Snap & Annotate** marks up a screenshot.
-- `cb-browser watch` reloads a local HTML mockup each time you save it. `cb-browser unwatch` stops it.
+- Local HTML mockups open in the Browser dock by itself at first save and reload as you save them. `cb-browser watch` starts one by hand and `cb-browser unwatch` stops it.
 
 [Docs](board.md#virtual-browser-snapshot-and-annotate)
 
@@ -329,7 +329,8 @@ The 3D View tab shows cards traveling across Build to Push on a live factory flo
 - **Code search.** Sessions use `ast-grep` for syntax search.
 - **Parent issues.** Group sub-issues under a parent issue that Conveyor skips and closes after all parts finish. A parent with two parts or more first gets one review of the whole feature.
 - **Benefit checks.** An issue whose `Benefit:` or `Guards:` line says `Not measured` or `No live case` waits for the
-  owner's `Benefit approved:` comment or the `benefit-approved` label.
+  owner's release on the Board or `conveyor.sh control release`, a `Benefit approved:` comment or the
+  `benefit-approved` label.
 - **Repeat-block detection.** When cards block repeatedly for the same reason, Conveyor adds a plugin problem note for the Foreman, and the Board files it only on your yes.
 - **Rollout notes.** Builder and reviewer rollout notes carry into commits and appear under landed cards.
 

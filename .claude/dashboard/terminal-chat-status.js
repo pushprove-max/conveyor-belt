@@ -614,6 +614,127 @@
   });
   window.addEventListener('pagehide', stopTimer);
 
+  // Tasks outside the loaded page still need a step to jump to. A later page
+  // with the original call replaces that placeholder by ID.
+  function syncBackground(events, { background: tasks, backgroundEnds }) {
+    if (!Array.isArray(tasks)) return false;
+    const live = new Map(tasks.map(task => [task.id, task]));
+    let changed = false;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const step = events[i];
+      const task = live.get(step.id);
+      if (task) {
+        live.delete(step.id);
+        if (!step.tracked || step.status !== 'running' || step.ts !== task.ts) {
+          events[i] = { ...step, tracked: true, status: 'running', ts: task.ts,
+            label: task.stepKind === 'run' && step.label ? step.label : task.label, stepKind: task.stepKind };
+          changed = true;
+        }
+      } else if (step.status === 'running' && (step.tracked || backgroundEnds?.[step.id])) {
+        const status = backgroundEnds?.[step.id];
+        if (status) events[i] = { ...step, status, isError: status === 'error' };
+        else events.splice(i, 1);
+        changed = true;
+      }
+    }
+    for (const task of live.values()) {
+      const index = events.findIndex(ev => ev.ts && ev.ts > task.ts);
+      events.splice(index < 0 ? events.length : index, 0, { ...task, tracked: true });
+    }
+    return changed || live.size > 0;
+  }
+
+  function createBackground(entry, comp, deps) {
+    const { isNearBottom, reconcileScroll, clearUserScrollIntent, captureAnchor, recordStreamMetrics, syncTailFollowUi } = deps;
+    const chat = entry.chat;
+    const root = document.getElementById('chat-background').content.firstElementChild.cloneNode(true);
+    const toggle = root.querySelector('.chat-bg-toggle');
+    const list = root.querySelector('.chat-bg-list');
+    const prototype = list.firstElementChild;
+    prototype.remove();
+    comp.querySelector('.chat-cbox').before(root);
+
+    function expand(open) {
+      list.hidden = !open;
+      toggle.setAttribute('aria-expanded', String(open));
+    }
+
+    toggle.onclick = () => {
+      expand(list.hidden);
+      reconcileScroll(entry);
+    };
+
+    function escape() {
+      if (list.hidden) return false;
+      toggle.click();
+      window.DASH_FOCUS.focusQuiet(toggle);
+      return true;
+    }
+
+    function jump(step) {
+      expand(false);
+      clearUserScrollIntent(chat);
+      const summary = step.querySelector('summary');
+      window.DASH_FOCUS.focusQuiet(summary);
+      summary.scrollIntoView({ block: 'center' });
+      chat.tailFollow = isNearBottom(chat.stream);
+      chat.scrollAnchor = null;
+      if (!chat.tailFollow) captureAnchor(chat, step);
+      recordStreamMetrics(chat);
+      syncTailFollowUi(entry);
+    }
+
+    function showTime(button, start) {
+      const time = button.querySelector('time');
+      if (Number.isFinite(start)) time.dataset.stepStartMs = String(start);
+      else {
+        delete time.dataset.stepStartMs;
+        time.textContent = '';
+      }
+    }
+
+    // The inline renderer has already resolved revisions, turn ends and session exits.
+    function sync() {
+      const rows = new Map(Array.from(list.children, row => [row.dataset.id, row]));
+      const titles = new Map();
+      let oldest = Infinity;
+      for (const step of chat.streamInner.querySelectorAll('.chat-step.is-background')) {
+        const id = step.dataset.stepId;
+        if (titles.has(id)) continue;
+        const title = step.querySelector('.chat-step-label').textContent;
+        const start = Number(step.querySelector('[data-step-start-ms]')?.dataset.stepStartMs);
+        const row = rows.get(id) || prototype.cloneNode(true);
+        rows.delete(id);
+        row.dataset.id = id;
+        row.querySelector('span').textContent = title;
+        row.querySelector('.chat-bg-agent')?.remove();
+        if (step.dataset.agent) {
+          const chip = document.createElement('b');
+          chip.className = 'chip chip-muted chat-bg-agent';
+          chip.textContent = 'Agent';
+          row.querySelector('span').before(chip);
+        }
+        row.onclick = () => jump(step);
+        showTime(row, start);
+        const at = list.children[titles.size];
+        if (row !== at) list.insertBefore(row, at || null);
+        if (Number.isFinite(start)) oldest = Math.min(oldest, start);
+        titles.set(id, title);
+      }
+      for (const row of rows.values()) row.remove();
+      root.hidden = !titles.size;
+      if (root.hidden) {
+        expand(false);
+        return;
+      }
+      toggle.querySelector('b').textContent = `${titles.size} running in background`;
+      toggle.querySelector('.chat-bg-title').textContent = [...titles.values()].join(' · ');
+      showTime(toggle, oldest);
+    }
+
+    return { sync, escape };
+  }
+
   window.DASH_TERM_CHAT_STATUS = Object.freeze({
     formatElapsed,
     formatRelativeAge,
@@ -622,6 +743,8 @@
     shortModelName,
     modelInfo,
     applyChatInfo,
+    syncBackground,
+    createBackground,
     normalizeUsage,
     readChatInfo,
     resolveDisplayState,

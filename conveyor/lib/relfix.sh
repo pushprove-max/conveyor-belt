@@ -92,10 +92,10 @@ reltitle() { # <issue>
   echo "conveyor: #$1: its title at your yes is not kept, so its text is not read; release it again" >&2
   return 1
 }
-# The Tests page's cards list from TACARDS, or [] when unset, absent or empty.
+# The Tests page's cards list from TACARDS, or [] when unset, /dev/null, absent or empty.
 reltacards() {
-  if [ -n "${TACARDS:-}" ] && [ -s "$TACARDS" ]; then
-    jq -ce '.cards | arrays' "$TACARDS"
+  if [ -n "${TACARDS:-}" ] && [ "$TACARDS" != /dev/null ]; then
+    p_read_tacards "$TACARDS"
   else
     printf '[]\n'
   fi

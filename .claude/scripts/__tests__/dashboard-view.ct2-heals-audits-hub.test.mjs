@@ -8,7 +8,7 @@
 // dashboard-logic.tests-mutation.test.mjs).
 import assert from 'node:assert/strict';
 import { cases, cssAt, full, settle, tick } from './dashboard-view.helpers.mjs';
-import { $, live, key, snap, v2, resizeTo } from './dashboard-view.ct2-helpers.mjs';
+import { $, live, key, snap, v2, resizeTo, stubAuditProgress } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const RUN = '0123456789ab';
@@ -34,6 +34,8 @@ const guardFinding = (n = 1) => ({
   card: { title: `Guard card ${n}`, body: 'Allow draft save.' },
 });
 
+const progressResponse = (filed) => Promise.resolve({ ok: true, json: async () => ({ run: { id: RUN, state: 'done', filed } }) });
+
 test('Late audit pages cannot replace a filter, carry a hidden selection or lose clipped evidence', async () => {
   const w = v2({ query: '?tab=selfheals&view=audits&audit=ssot&project=sample', feed: true });
   const requests = [];
@@ -41,6 +43,7 @@ test('Late audit pages cannot replace a filter, carry a hidden selection or lose
   w.fetch = (url, opts) => url.startsWith('api/audit-findings?')
     ? new Promise(resolve => requests.push({ url: new URL(url, w.location.href), resolve }))
     : fetch(url, opts);
+  stubAuditProgress(w, () => progressResponse({ 1: '#95' }));
   const reply = async (request, data) => {
     request.resolve({ ok: true, json: async () => data });
     await settle();
@@ -273,10 +276,15 @@ test('Mandatory holds stay separate and a filed issue with a queue error is neve
   await settle();
   assert.match($(w, '#toast-stack').textContent, /#81.*release it/);
   assert.equal(w.posts.length, 1);
-  w.reply = { ok: true, status: 200, text: async () => 'Card 2, wave 1: card c123 queued with no GitHub issue' };
-  act('file-batch').click();
-  await settle();
-  assert.deepEqual(w.posts.map(p => p.body.args.slice(2).join(' ')).sort(), ['1 --prio P1 --queue', '2 --prio P1 --held']);
+  const restoreProgress = stubAuditProgress(w, () => progressResponse({ 1: '#81' }));
+  try {
+    w.reply = { ok: true, status: 200, text: async () => 'Card 2, wave 1: card c123 queued with no GitHub issue' };
+    act('file-batch').click();
+    await settle();
+    assert.deepEqual(w.posts.map(p => p.body.args.slice(2).join(' ')).sort(), ['1 --prio P1 --queue', '2 --prio P1 --held']);
+  } finally {
+    restoreProgress();
+  }
 });
 
 function makeSnap(overrides = {}) {
@@ -516,4 +524,163 @@ test('Code Audits hub: running toast shows on pill switch and Show opens the rig
 
   resolveRun({ ok: true, status: 200, text: async () => 'aaaaaaaaaaaa' });
   await settle();
+});
+
+// Bug it catches (#4957): Filed & Landed KPI tile showed "Filed & Verified" and "Re-checked automatically after landing"
+// for 66 unverified Landed Dead Code fixes across 2 pages, varied with pagination, or omitted verification details.
+test('Filed & Landed distinguishes 66 Landed across two pages from Verified, updates on verification, and ignores empty rescans', async () => {
+  const landedSha = '1'.repeat(40);
+  const verifiedSha = '2'.repeat(40);
+  const landedRows = Array.from({ length: 66 }, (_, i) => ({
+    pairId: 'unreferenced-symbol:' + String(i).padStart(16, '0'),
+    condition: 'Unreferenced',
+    status: 'Landed',
+    filedIssue: i + 1,
+    landedSha,
+    site: { path: `src/dead${i}.js`, startLine: 1, endLine: 2, quote: 'export function dead() {}' },
+    card: { title: `Remove dead ${i}`, body: 'Delete unused export.' },
+    version: 'a'.repeat(64),
+  }));
+  let rows = landedRows;
+  let openRows = [];
+  let counts = { Filed: 0, Landed: 66, Verified: 0, 'Still present': 0, 'Could not verify': 0 };
+  let revision = 'rev1';
+  const w = v2({ query: '?tab=selfheals&view=audits&audit=deadcode&project=sample', feed: true });
+  const fetch = w.fetch;
+  w.fetch = async (url, opts) => {
+    if (!url.startsWith('api/audit-findings?')) return fetch(url, opts);
+    const q = new URL(url, w.location.href).searchParams;
+    const isOpen = q.get('status') === 'open';
+    const src = isOpen ? openRows : rows;
+    if (q.has('id')) {
+      const finding = src.find((r) => r.pairId === q.get('id'));
+      return { ok: true, json: async () => ({ finding }) };
+    }
+    const page = Number(q.get('page')) || 1;
+    return {
+      ok: true,
+      json: async () => ({
+        page, revision, total: src.length,
+        totals: { open: openRows.length, filed: rows.length, dismissed: 0 },
+        filedCounts: counts,
+        conditions: isOpen ? { Unreferenced: openRows.length } : {},
+        signalCounts: { disputed: 0 },
+        rows: src.slice((page - 1) * 50, page * 50),
+      }),
+    };
+  };
+  const pane = (sel) => $(w, '.sh-pane-deadcode ' + sel);
+  const filedTile = () => pane('.vfy-kpis .vfy-kpi:nth-child(2)');
+  const pushSnap = (runId = RUN, filedSlice = rows.slice(0, 1), openSlice = []) => snap(w, makeSnap({
+    deadcode: {
+      run: { id: runId, state: 'done', commit: landedSha, findings: [] },
+      open: openSlice, dismissed: [], filed: filedSlice, filedTotal: rows.length,
+      filedCounts: counts, findingsRev: revision,
+    },
+  }));
+
+  // Page 1 and page 2 of 66 Landed entries show 66 awaiting verification and 0 verified, with no automatic claim.
+  pushSnap();
+  pane('.vfy-tabs button:nth-child(2)').click();
+  await settle();
+  const check66 = () => {
+    const t = filedTile();
+    assert.equal(t.querySelector('.vfy-label').textContent, 'Filed & Landed');
+    assert.equal(t.querySelector('.vfy-kpi-val').textContent, '66');
+    assert.equal(t.querySelector('.chip').textContent, '66 awaiting verify');
+    assert.ok(t.querySelector('.chip').classList.contains('chip-warn'));
+    const sub = t.querySelector('.vfy-kpi-sub').textContent;
+    assert.match(sub, /0 filed · 66 landed awaiting verification · 0 verified · 0 still present · 0 could not verify/);
+    assert.doesNotMatch(sub, /Re-checked automatically/i);
+    assert.equal(t.querySelector('.vfy-kpi-sub code').textContent, 'conveyor.sh deadcode-audit verify');
+  };
+  check66();
+  assert.equal(pane('tbody').querySelectorAll('tr').length, 50);
+  pane('.sh-audit-pages button:last-child').click();
+  await settle();
+  assert.equal(pane('tbody').querySelectorAll('tr').length, 16);
+  check66();
+
+  // An empty new completed audit does not change these counts.
+  pushSnap('fedcba987654');
+  await settle();
+  check66();
+
+  // Mixed statuses and a later verification update reflect counts, revision, result, and reason in row and details.
+  rows = landedRows.map((r, i) => {
+    if (i === 0) return { ...r, status: 'Verified', verifiedSha, verifiedAt: '2026-12-30T12:00:00Z', verifyReason: 'symbol deleted' };
+    if (i === 1) return { ...r, status: 'Still present', verifiedSha, verifiedAt: '2026-12-30T12:00:00Z', verifyReason: 'still exported' };
+    if (i === 2) return { ...r, status: 'Could not verify', verifiedSha, verifiedAt: '2026-12-30T12:00:00Z', verifyReason: 'parse error' };
+    if (i === 3) return { ...r, status: 'Filed', landedSha: null };
+    return r;
+  });
+  counts = { Filed: 1, Landed: 62, Verified: 1, 'Still present': 1, 'Could not verify': 1 };
+  revision = 'rev2';
+  pushSnap('fedcba987654');
+  await settle();
+  const tile = filedTile();
+  assert.equal(tile.querySelector('.chip').textContent, '1 still present');
+  assert.ok(tile.querySelector('.chip').classList.contains('chip-bad'));
+  assert.match(tile.querySelector('.vfy-kpi-sub').textContent,
+    /1 filed · 62 landed awaiting verification · 1 verified · 1 still present · 1 could not verify/);
+  pane('.sh-audit-pages button:first-child').click();
+  await settle();
+  const firstRow = pane(`tbody tr[data-pair="${rows[0].pairId}"]`);
+  assert.match(firstRow.cells[3].textContent, /Verified/);
+  assert.match(firstRow.cells[3].textContent, /landed 1111111/);
+  assert.match(firstRow.cells[3].textContent, /verified 2222222/);
+  assert.match(firstRow.cells[3].textContent, /symbol deleted/);
+  firstRow.querySelector('.sh-audit-evidence button').click();
+  await settle();
+  const evText = firstRow.querySelector('.sh-audit-evidence').textContent;
+  assert.match(evText, /Status: Verified/);
+  assert.match(evText, new RegExp(`Verified revision: ${verifiedSha}`));
+  assert.match(evText, /Verification reason: symbol deleted/);
+
+  const unvRow = pane(`tbody tr[data-pair="${rows[2].pairId}"]`);
+  assert.match(unvRow.cells[3].textContent, /checked 2222222/);
+  assert.doesNotMatch(unvRow.cells[3].textContent, /verified 2222222/);
+  unvRow.querySelector('.sh-audit-evidence button').click();
+  await settle();
+  const unvEv = unvRow.querySelector('.sh-audit-evidence').textContent;
+  assert.match(unvEv, /Status: Could not verify/);
+  assert.match(unvEv, new RegExp(`Checked revision: ${verifiedSha}`));
+  assert.match(unvEv, /Checked at: 2026-12-30T12:00:00Z/);
+  assert.doesNotMatch(unvEv, /Verified (revision|at):/);
+
+  // Filing an Open finding does not double-count Filed while the older snapshot still holds it in open.
+  const openRow = {
+    pairId: 'unreferenced-symbol:' + 'f'.repeat(16),
+    condition: 'Unreferenced',
+    cardN: 70,
+    scanId: RUN,
+    site: { path: 'src/open.js', startLine: 1, endLine: 2, quote: 'export function unused() {}' },
+    card: { title: 'Remove open', body: 'Delete unused export.' },
+    version: 'b'.repeat(64),
+  };
+  openRows = [openRow];
+  pushSnap('fedcba987654', rows.slice(0, 1), openRows);
+  pane('.vfy-tabs button:first-child').click();
+  await settle();
+  pane('[data-act="deadcode-check"]').click();
+  pane('[data-act="deadcode-file-batch"]').click();
+  w.reply = { ok: true, status: 200, text: async () => 'Batch 1 (cards 70): #99' };
+  const origRows = rows, origCounts = counts;
+  openRows = [];
+  rows = [{ ...openRow, status: 'Filed', filedIssue: 99, landedSha: null }, ...origRows];
+  counts = { ...origCounts, Filed: origCounts.Filed + 1 };
+  revision = 'rev3';
+  pane('[data-act="deadcode-file-batch"]').click();
+  await settle();
+  assert.equal(w.posts.length, 1);
+  assert.equal(w.posts[0].body.action, 'deadcode-file');
+  assert.equal(filedTile().querySelector('.vfy-kpi-val').textContent, '67');
+  assert.match(filedTile().querySelector('.vfy-kpi-sub').textContent,
+    /2 filed · 62 landed awaiting verification · 1 verified · 1 still present · 1 could not verify/);
+
+  // Switching to another audit pill uses the same lifecycle and its own verify command.
+  $(w, '.sh-audits-hub [data-audit="ssot"]').click();
+  await settle();
+  assert.equal($(w, '.sh-pane-ssot .vfy-kpis .vfy-kpi:nth-child(2) .vfy-kpi-sub code').textContent,
+    'conveyor.sh ssot-audit verify');
 });

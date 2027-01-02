@@ -122,3 +122,27 @@ t_redflakyerr() {
     && grep -q 'flaky' "$T/$CASE/run.out" \
     || fail "gh filing failure misreported a write error or dropped saved entries (rc $RC): $(cat "$T/$CASE/run.out"; cat "$ST/flaky.json")"
 }
+
+# Bug it catches (F1): flaky() treated a damaged or non-object flaky.json as {}, overwriting earlier entries and filed
+# issues. Damaged files must fail with a message and keep their bytes; a missing file still creates the record.
+t_flakybadrecord() {
+  setup '[]'
+  local bad
+  for bad in '{broken' '[]'; do
+    printf '%s\n' "$bad" > "$ST/flaky.json" || fail "could not write damaged flaky.json"
+    fx_in 'flaky s1 '\''[{"case":"a.test.sh: one"}]'\'' nofile'
+    [ "$RC" != 0 ] && grep -q 'flaky-test record could not be read' "$T/$CASE/run.out" \
+      && [ "$(cat "$ST/flaky.json")" = "$bad" ] \
+      || fail "flaky() did not refuse damaged record ($bad) or changed it (rc $RC): $(cat "$ST/flaky.json"; cat "$T/$CASE/run.out")"
+  done
+  rm -f "$ST/flaky.json"
+  fx_in 'flaky s1 '\''[{"case":"a.test.sh: one"}]'\'' nofile'
+  [ "$RC" = 0 ] && [ "$(jq -r '[.entries[].case] | join(",")' "$ST/flaky.json")" = 'a.test.sh: one' ] \
+    || fail "flaky() did not create flaky.json when missing (rc $RC): $(cat "$ST/flaky.json" 2>&1; cat "$T/$CASE/run.out")"
+  # Bug it catches (E10): a FIFO at flaky.json must fail immediately instead of blocking in jq under lock.
+  rm -f "$ST/flaky.json" && mkfifo "$ST/flaky.json" || fail "could not create FIFO flaky.json"
+  fx_in 'flaky s1 '\''[{"case":"a.test.sh: one"}]'\'' nofile'
+  rm -f "$ST/flaky.json"
+  [ "$RC" != 0 ] && grep -q 'flaky-test record could not be read' "$T/$CASE/run.out" \
+    || fail "flaky() did not fail fast on FIFO flaky.json (rc $RC): $(cat "$T/$CASE/run.out")"
+}

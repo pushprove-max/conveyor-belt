@@ -92,7 +92,9 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   your yes.
   It also refuses an eleventh open issue while 10 open issues are in `now`. A refusal changes nothing, and its
   message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
-  second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
+  second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)). For an issue held only by
+  `no live benefit`, **Start now** sends `control now` on the first click and offers **Undo**
+  (`control now --undo <UTC time> <issue>...`, which removes it from `now` and `released` without adding a hold).
   If Conveyor splits a card that you started with `control now`, it adds the parts that can start to `now`
   after the waiting requests until the list is full. Parts that wait for another part or do not fit go first in the
   pick order. If you use `control now` to resume a split, the parts keep that priority even if the loop
@@ -332,7 +334,9 @@ or `now`. If all three fail, Conveyor logs that it stopped the pick.
   slice is in the queue or on the belt, including a slice with its own GitHub issue. If none is blocked,
   the command saves the limit and says that it gave no card back. After an issue or its split slices land, raising
   the root issue's limit also keeps the raise and gives back any local review follow-up stopped at the dollar limit
-  (or leaves queued, running or otherwise blocked follow-ups in place). The value is a whole number of dollars
+  (or leaves queued, running or otherwise blocked follow-ups in place). If it cannot read the issue's card records
+  while checking whether the issue landed, it prints that the card records of `#<issue>` could not be read, gives back
+  no card, restores the previous limit, reopens any closed decision, and exits with an error. The value is a whole number of dollars
   from 1 to 100000. It replaces `cardusd` and
   `issueusd` for that issue: each card of the issue, and all of its cards together, can spend up to it. When you retry
   a split part by its issue number, it checks and raises the shared limit of its parent issue. The raise stays
@@ -980,6 +984,7 @@ Tests:
 - `testaction concurrency-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Concurrency** at a pinned commit.
   It scans Python, JS/TS, Shell, Go and Rust across the full repository so contending readers, writers, locks and callers stay visible, and uses `--area` to filter reported candidates only.
   It checks unbounded network or remote-CLI calls (up to two caller hops for outer timeouts), torn overwrites and unlocked read-modify-write on shared files, blocking work in async loops or shared locks (one same-file helper hop), and stale async UI or worker writes when the labelled corpus precision is at least 50%.
+  For Shell scripts, it parses redirections, commands and variable bindings so comparisons inside quoted programs, arithmetic, tests and comments do not count as file writes, ignores `/dev/null`, append-only redirections and file descriptor writes, skips proven `mktemp` temporaries, resolves single concrete aliases and call-site arguments (including `mv` destinations and moves into directories), and keeps ambiguous targets for review.
   Each finding uses a legal `(detector, fix)` pair, and every fix except `ADD-TIMEOUT` requires a `CONTENDER` quote.
   Use `testaction concurrency-audit stop <id>` to stop the audit.
 - `concurrency-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`
@@ -1166,6 +1171,11 @@ Tests:
   - 5: the card already ran `shots` 3 times in this round. Each fix round starts a new count.
   - 6: the host has no Playwright Chromium (`shots: no browser on this host`). `conveyor.sh doctor` shows this as a
     note. To add the browser, run `npx playwright install chromium`.
+
+  Before each screenshot, `shots` checks the view's layout width against the requested viewport width. If the content
+  is wider than the viewport by more than 1 CSS pixel, `shots` prints
+  `shots: warning: horizontal overflow view=<name> width=<width> excess=<px>` on stderr. The warning does not fail
+  the run or change the stdout PNG paths or exit code.
 
   The pictures and the run count go when the card ends.
 - `term` lists, reads, messages, and waits on managed `conveyor-term` sessions. Every call uses the `conveyor-term`
@@ -1498,7 +1508,8 @@ Plans:
   newest mockup of the plan". When your last message starts with `Update mockup <name> ` and the plan has that
   mockup, the turn gets that one in its place, under "The
   mockup of the plan that the owner's last message names". Each is the whole page when it is 300,000 bytes or less,
-  else a line that says it is too large to give.
+  else a line that says it is too large to give. Each mockup turn also includes the UX design guide
+  (`conveyor/rules/ux-design.md`); plain chat turns leave it out.
 - `plan read-draft <id>` reads the saved revision, plan Markdown, issues and mockup name. In **Issues**, open
   **Issue body (as filed)** to read each issue. When the saved draft source differs from the filed body beyond
   whitespace and the `Plan:` footer, **Draft source Markdown (differs from filed body)** shows the source. The filing
@@ -1526,7 +1537,9 @@ Plans:
   If the plan has a spec and no saved decision, you can draft from the spec alone.
   If you reopen a finding and accept it again, the next draft gets it again.
   If the plan and its batch are both saved, the planner gets both. To revise them, put your changes in a
-  message file or use `-` to read them from standard input. To change seats, give all three seat options.
+  message file or use `-` to read them from standard input. When a draft turn includes a saved mockup, it adds a
+  handoff instruction to carry the approved layout, responsive behavior, interaction states and recovery paths into
+  the relevant issues without redesigning the mockup. To change seats, give all three seat options.
   For `POST /api/plans/<id>/draft`, send `repo` and `rev`. You can include a `message` with your changes
   and a `seat` with `cli`, `model` and `effort`. Either field can be left out.
   The planner returns one fenced block for `plan` and one for `issues` (three or more backticks or tildes,
@@ -2104,8 +2117,10 @@ Reading the belt:
     commit, the seconds of all its steps and its cost in dollars when its steps have a price.
   - `steps:`: one line for each record line of the card, but the start lines. A line has the time, the step, the
     model, the seconds, the result and the start of the reason.
-  - `live:`, only while the card's worktree is there: the step, time and action of its live record, its process and
-    whether it runs, the context of its last session, and its change as `git diff --stat` shows it, 10 lines at most.
+  - `live:`, only while the card's worktree is there: the step, time and action of its live record (or a line saying
+    the record could not be read and the running step is unknown when the live file cannot be read or parsed), its
+    process and whether it runs, the context of its last session, and its change as `git diff --stat` shows it, 10
+    lines at most.
   - `review:`, when the card has a review: the verdict and the P0 to P3 counts of the last review. Then how many
     Done-when items the builder says are met, how many the review holds, and the items it does not hold.
   - `failure:`, when the card blocked or its last step failed: the reason, the kept folder (`kept/<card>`) and its

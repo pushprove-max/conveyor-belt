@@ -18,6 +18,7 @@ PLANMOCKASK="Make the mockup from the plan's current decisions.
 5. For a new screen, start from the nearest existing page of the same product. Add , nearest page at the end of that comment.
 6. Return one HTML page with nothing before or after it.
 7. Put all styles in one <style> block first. Write the visible page from top to bottom, then hidden parts such as dialogs and menus last. Do not use a script to build the page."
+PLANMOCKHANDOFF='Carry the approved layout, responsive behavior, interaction states and recovery paths into the relevant issues without redesigning the mockup.'
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
 # Mark fences as planmarked does. Keep a slot for lines the Markdown reader hides
 # so the ranges still point into the original answer, including after HTML comments.
@@ -77,14 +78,16 @@ planspecask() {
 # names with `Update mockup <name> ` if the plan has it, else the newest numbered version (planmockvs()).
 # With neither, use the saved mockup from the chosen options if it exists.
 planprompt() {
-  local x hd='' f s n w findings=${5:-} h t='' wt=$4
+  local x hd='' f s n w findings=${5:-} h t='' wt=$4 g gx
   printf '%s\n\n' "$PLANASK"
   planspecask "$1" || return 1
   x=$(jq -r '(.issueTarget // "github") | split(":")[0]' "$PLANS/$1/plan.json") && x=$(tracker_name "$x") || return 1
   jq -r --arg name "$x" 'if .issueNum then "## \($name) issue \(.issueKey // "#\(.issueNum)") (reference only)\n\n\(.issueTitle)\n\n\(.description)\n" else empty end' "$PLANS/$1/plan.json" || return 1
   planshoteach "$PLANS/$1/plan.json" planshotline "$wt" || return 1
   if [ "${2:-}" = mockup ]; then
-    printf '%s\n\n' "$PLANMOCKASK"
+    g=${CODE:-$HERE}/rules/ux-design.md
+    gx=$(prvread "$g" "the UX design guide") || return 1
+    printf '%s\n\n%s\n\n' "$PLANMOCKASK" "$gx"
     [ -z "${3:-}" ] || printf 'Try again because %s.\n\n' "$3"
   fi
   plantalk "$PLANS/$1" "${2:-}" || return 1
@@ -121,7 +124,9 @@ planprompt() {
   if [ "$x" = decisions ]; then h='The mockup from the chosen options'
   elif [ "$x" = "v$n" ]; then h='The newest mockup of the plan'; else h="The mockup of the plan that the owner's last message names${n:+ (the newest is v$n)}"; fi
   printf '## %s\n\n### mockup/%s\n\n' "$h" "$x"
-  if [ "$s" -le "$PLANMOCKUPBYTES" ]; then printf '%s\n' "$(<"$f")"
+  if [ "$s" -le "$PLANMOCKUPBYTES" ]; then
+    x=$(<"$f") && printf '%s\n' "$x" || return 1
+    [ "${2:-}" != draft ] || printf '\n%s\n' "$PLANMOCKHANDOFF" || return 1
   else printf 'It is %s bytes, over the %s a prompt gives: too large to give.\n' "$s" "$PLANMOCKUPBYTES"; fi
 }
 planshotline() {

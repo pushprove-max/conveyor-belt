@@ -1,230 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Code audit mutation handlers and ACT_FEEDBACK wiring for the Code Audits hub.
-// Loaded right before parts/heals-codeaudit.js (panels/index.js).
-window.DASH_APP.openAuditPane = function openAuditPane(key, repo, S) {
-  'use strict';
-  const ov = window.CT_OVERLAYS;
-  const ctx = S?.ctx;
-  const curRepo = ov?.currentRepo?.() || '';
-  if (repo && curRepo && curRepo !== repo && typeof ov?.setProject === 'function') {
-    ov.setProject(repo);
-  }
-  const ds = document.documentElement.dataset;
-  const want = { view: 'audits', audit: key, list: null };
-  if (ds.ctDest !== 'selfheals' || ds.ctSub !== 'audits') {
-    ov?.go?.('selfheals', 'audits', true, false, null, want);
-    if (ctx?.param?.('view') !== 'audits' || ctx?.param?.('audit') !== key) ctx?.params?.(want);
-  } else if (ctx?.param?.('view') !== 'audits' || ctx?.param?.('audit') !== key) {
-    ctx?.params?.(want);
-  }
-  if (S?.parts?.panes?.[key]?.hidden !== false) ctx?.redraw?.();
-};
-
-// A start belongs to one scanner and project. Feedback toasts may expire before
-// the snapshot arrives. Only a changed action needs a redraw between snapshots.
-window.DASH_APP.auditStart = (() => {
-  function begin(map, repo, prevId) {
-    const s = { prevId, at: Date.now(), state: 'sending' };
-    map.set(repo, s);
-    return s;
-  }
-
-  function answer(s, text, lost) {
-    s.state = lost ? 'unknown' : 'started';
-    const id = text.split('\n').pop().trim();
-    s.runId = window.DASH_APP.auditRun.id.test(id) ? id : null;
-    s.text = s.runId ? text.slice(0, text.lastIndexOf(id)).trim() : text;
-    s.accepted = Date.now();
-  }
-
-  // Bridge the panel cache only for a confirmed action. The visible hub supplies the clock.
-  function watch(audit, redraw) {
-    let current;
-    const projects = new Map();
-    const coverage = window.DASH_APP.use('heals-coverage');
-    function suspend() {
-      current?.request?.abort();
-    }
-    function observe(repo, pending, snapshot) {
-      if (current?.repo !== repo) {
-        suspend();
-        current = projects.get(repo);
-      }
-      const id = pending ? pending.runId : current?.id;
-      if (!current || current.id !== id) {
-        suspend();
-        current = { repo, id, attempts: 0, next: 0, changed: pending?.accepted };
-        projects.set(repo, current);
-      }
-      const w = current;
-      const matching = id && snapshot?.id === id;
-      const newer = !pending && w.run && snapshot && !matching && Date.parse(snapshot.start) > Date.parse(w.run.start);
-      if (newer || (matching && !coverage.active(snapshot))) {
-        w.id = undefined;
-        w.run = null;
-        suspend();
-      } else if (matching && !coverage.stale(w.run, snapshot)) {
-        w.run = snapshot;
-      }
-      const run = w.run || snapshot;
-      if (run && (!pending || run.id === id)) {
-        const signature = coverage.progressKey(run);
-        if (signature !== w.signature) {
-          w.signature = signature;
-          w.changed = Date.now();
-          w.error = '';
-        }
-      }
-      return run;
-    }
-    async function check(w) {
-      if (w.request || !w.id || (w.run && !coverage.active(w.run))) return;
-      const request = w.request = new window.AbortController();
-      w.next = Date.now() + (++w.attempts < 4 ? 1000 : 5000);
-      const timer = window.setTimeout(() => {
-        w.error = 'The action read timed out.';
-        request.abort();
-      }, 30000);
-      try {
-        const { run } = await window.DASH_APP.readAudit({ repo: w.repo, audit, status: 'progress', id: w.id }, request.signal);
-        if (request.signal.aborted || current !== w) return;
-        if (run?.id !== w.id || !coverage.knownState(run)) throw new Error('No matching action record.');
-        w.error = '';
-        if (coverage.stale(w.run, run) || coverage.progressKey(run) === w.signature) return;
-        w.run = { ...run, awaitingResults: !coverage.active(run) };
-      } catch (err) {
-        if (!request.signal.aborted) w.error = err.message;
-        return;
-      } finally {
-        window.clearTimeout(timer);
-        w.request = null;
-      }
-      redraw();
-      if (w.run?.awaitingResults) window.CT_OVERLAYS.refreshHeals(w.repo);
-    }
-    function update(ctx, pane) {
-      const w = current;
-      if (!w || !pane || pane.closest('[hidden], [data-ct-off]') || document.hidden) return;
-      const age = pane.querySelector('.audit-age');
-      if (!age) return;
-      const now = ctx.now();
-      const took = at => ctx.text.clockTook(Math.max(0, now - at) / 1000);
-      const elapsed = pane.querySelector('.audit-duration');
-      if (elapsed) elapsed.textContent = took(Number(elapsed.dataset.start));
-      if (w.changed) {
-        const error = w.error ? `Status unavailable. ${w.error}${/[.!?]$/.test(w.error) ? '' : '.'} ` : '';
-        const message = `${error}No new progress reported for ${took(w.changed)}.`;
-        age.replaceChildren();
-        ctx.text.fill(age, message, null, new Set(), 'notes');
-      }
-      if (w.attempts < 16 && now >= w.next) check(w);
-    }
-    return { observe, update, suspend, check: () => check(current) };
-  }
-
-  function tick(ctx, box) {
-    const ms = Math.max(0, ctx.now() - Number(box.dataset.wait));
-    box.querySelector('.sh-audit-elapsed').textContent = ctx.text.clockTook(ms / 1000);
-    box.lastElementChild.hidden = box.dataset.sending === 'true' || ms < 5 * 60 * 1000;
-  }
-
-  function waiting(ctx, map, repo, redraw, checkAction) {
-    const s = map.get(repo), h = ctx.h;
-    const box = h('div', 'sh-audit-wait');
-    box.dataset.wait = String(s.at);
-    box.dataset.sending = String(s.state === 'sending');
-    const label = s.state === 'sending' ? 'Starting…' : s.state === 'unknown'
-      ? 'The audit may have started.' : 'Started. Waiting for progress.';
-    const note = ctx.text.fill(h('span'), [label, s.text].filter(Boolean).join(' '), null, new Set(), 'notes');
-    note.setAttribute('role', 'status');
-    const check = h('button', 'btn btn-quiet', 'Check status');
-    check.type = 'button';
-    check.onclick = () => {
-      window.CT_OVERLAYS.refreshHeals(repo);
-      if (s.runId && checkAction) checkAction(repo);
-    };
-    const release = h('button', 'btn btn-quiet', 'I verified that no audit is active');
-    release.type = 'button';
-    release.onclick = () => {
-      if (map.get(repo) !== s) return;
-      map.delete(repo);
-      redraw();
-    };
-    box.append(note, h('span', 'sh-audit-elapsed'), h('span', 'audit-age'), check, release);
-    tick(ctx, box);
-    return box;
-  }
-
-  // Keep the button and its label in place. The question goes below the row.
-  function confirm(ctx, ui, b, bar, details, go, stop = false) {
-    const h = ctx.h, key = b.dataset.focus;
-    const question = h('div', 'sh-audit-confirm');
-    const note = h('span');
-    note.setAttribute('role', 'status');
-    const cancel = h('button', 'btn btn-quiet', 'Cancel');
-    cancel.type = 'button';
-    question.append(note, cancel);
-    bar.append(question);
-    b.dataset.guard = stop ? 'final' : 'spend';
-    b.classList.add(stop ? 'btn-final' : 'btn-cost');
-    const reset = (btn, box) => {
-      if (ui.auditConfirm?.key === key) ui.auditConfirm = null;
-      btn.setAttribute('aria-pressed', 'false');
-      box.hidden = true;
-    };
-    const questionFor = btn => btn.closest('.vfy-scanlive, .vfy-scanbar, .sh-unjudged-item').querySelector('.sh-audit-confirm');
-    // Snapshot patches can keep the live controls and discard the ones being drawn.
-    const resetLive = () => {
-      ui.auditConfirm = null;
-      for (const btn of document.querySelectorAll('[data-guard][aria-pressed="true"]')) {
-        if (btn.dataset.focus === key) reset(btn, questionFor(btn));
-      }
-    };
-    const show = (value, btn, box) => {
-      if (ui.auditConfirm?.key !== key) ui.auditConfirm?.reset();
-      ui.auditConfirm = { key, value, reset: resetLive };
-      btn.setAttribute('aria-pressed', 'true');
-      box.hidden = false;
-      box.firstElementChild.replaceChildren();
-      ctx.text.fill(box.firstElementChild, stop ? 'Select Stop again to stop this audit.'
-        : `${value}. Each batch may cost money. Select the same button again to confirm.`, null, new Set(), 'notes');
-    };
-    if (ui.auditConfirm?.key === key && ui.auditConfirm.value === details()) show(ui.auditConfirm.value, b, question);
-    else reset(b, question);
-    cancel.onclick = e => {
-      const box = e.currentTarget.parentElement;
-      const btn = box.parentElement.querySelector('[data-guard]');
-      reset(btn, box);
-      ctx.focusQuiet(btn);
-    };
-    b.onclick = (e) => {
-      const btn = e.currentTarget;
-      if (!btn.isConnected || btn.disabled) return;
-      const box = questionFor(btn);
-      const value = details();
-      if (ui.auditConfirm?.key !== key || ui.auditConfirm.value !== value) {
-        show(value, btn, box);
-        return;
-      }
-      reset(btn, box);
-      go(btn);
-    };
-  }
-
-  function jump(ctx, selector) {
-    const b = ctx.h('button', 'btn btn-quiet', 'View findings');
-    b.type = 'button';
-    b.onclick = (e) => e.currentTarget.closest('.sh-pane').querySelector(selector)?.scrollIntoView?.({ block: 'start' });
-    return b;
-  }
-  return { begin, answer, waiting, tick, confirm, jump, watch };
-})();
-
+// Loaded right after parts/heals-audit-watch.js and before parts/heals-codeaudit.js (panels/index.js).
 window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   'use strict';
   const {
-    inst, RUN_ID, str, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
-    groupBatchByScan, parseFileResult, formatRunNote, validateArea,
+    inst, RUN_ID, isObj, normalizeSsot, cardFileInfo, buildFileArgs,
+    groupBatchByScan, parseRef, fmtRef, parseFileResult, formatRunNote, validateArea,
     validateDismissReason, localFor, draftKey, draftOf, filePrio, redrawNow, snapAuditsSig, savedChainOf, savedSkepticOf,
   } = ctxObj;
 
@@ -249,22 +30,6 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
         const raw = String(t).trim();
         return { ok: res.ok, status: res.status, raw, text: raw || `the build machine answered ${res.status}` };
       }), (e) => ({ ok: false, status: 0, raw: '', localError: e?.localError, text: e?.localError || window.DASH_APP.NO_ANSWER }));
-  }
-
-  function parseRef(raw) {
-    const s = str(raw).trim();
-    const issueUrl = /\/issues\/([0-9]+)$/.exec(s);
-    if (issueUrl) return Number(issueUrl[1]);
-    const hash = /^#([0-9]+)$/.exec(s);
-    if (hash) return Number(hash[1]);
-    const card = /card ([A-Za-z0-9._-]+) queued/.exec(s);
-    return card ? card[1] : (s || null);
-  }
-
-  function fmtRef(raw) {
-    const parsed = parseRef(raw);
-    if (typeof parsed === 'number') return `#${parsed}`;
-    return parsed ? String(parsed) : '';
   }
 
   function markFiled(repo, pairId, ref) {
@@ -307,7 +72,8 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     if (!af) return;
     const k = batchFbKey(repo);
     const st = af.stateOf?.(k);
-    if (st && st.phase !== 'run' && !(st.phase === 'ok' && !selIds.length) && inst.ui.batchTarget !== selSig(selIds)) {
+    const lateOk = inst.ui.batches.get(repo)?.phase === 'ok' && !selIds.length;
+    if (st && st.phase !== 'run' && !(st.phase === 'ok' && !selIds.length) && !lateOk && inst.ui.batchTarget !== selSig(selIds)) {
       af.clear(k);
       inst.ui.batchTarget = null;
     }
@@ -405,13 +171,28 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       if (res.ok) {
         const msg = formatRunNote(inst, res.raw, stop);
         if (pending) start.answer(pending, res.raw, false);
+        if (stop) {
+          inst.progress?.stopRequested?.(repo, runId, ctrl, msg);
+          redrawNow(inst);
+          return;
+        }
         ctrl?.ok({ note: msg });
-      } else if (pending && !res.status && (!res.localError || /^No answer\b/.test(res.localError))) {
-        const reason = res.localError || 'The Board received no reply. Check status before starting again.';
-        start.answer(pending, reason, true);
-        ctrl?.lost({ msg: reason });
+      } else if (start.isLostReply(res) && (pending || stop)) {
+        if (pending) {
+          const reason = res.localError || (res.status ? res.text : 'The Board received no reply. Check status before starting again.');
+          start.answer(pending, reason, true);
+          ctrl?.lost({ msg: reason });
+        } else {
+          const detail = (res.localError || (res.status ? res.text : 'No answer came back')).replace(/[.!?]+$/, '');
+          inst.progress?.stopRequested?.(repo, runId, ctrl, 'Stop confirmed.', {
+            unconfirmed: true,
+            lostMsg: `${detail}. Checking status; the stop may still be taking effect.`,
+          });
+          redrawNow(inst);
+        }
       } else {
         if (pending) inst.ui.started.delete(repo);
+        if (stop) inst.progress?.stopFailed?.(repo, runId);
         const reason = res.localError || `${stop ? 'Not stopped' : 'Not started'}: ${S.ctx.refusal(res.text)}`;
         ctrl?.fail({ reason });
       }
@@ -463,67 +244,442 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     });
   }
 
-  function runBatchGroups(repo, prepared, ctrl, outcomes, refMap) {
-    const filedAll = [], saidAll = [], failedIds = [], unsentIds = [];
-    const multi = prepared.length > 1;
-    let firstErr = '', localError = null;
-    const step = (idx) => {
-      if (idx >= prepared.length) return Promise.resolve({ ok: true });
-      const g = prepared[idx];
-      if (multi) {
-        g.entries.forEach((e) => { outcomes.set(e.item.pairId, { state: 'filing' }); });
-        ctrl?.progress({ completed: filedAll.length, refs: refMap, outcomes });
+  const AB = () => window.DASH_APP.auditBatch;
+  const BATCH_POLL_MAX = 60;
+  const BATCH_READ_TIMEOUT_MS = 30000;
+  let activePoller = null;
+  let activeRetry = null;
+
+  function stopPoller(batch) {
+    if (activePoller && (!batch || activePoller.batch === batch)) {
+      window.clearTimeout(activePoller.timer);
+      activePoller.ctrl.abort();
+      activePoller = null;
+    }
+  }
+
+  function suspendBatch() {
+    stopPoller(null);
+    if (activeRetry) {
+      for (const c of activeRetry.ctrls) { window.clearTimeout(c.timer); c.ctrl.abort(); }
+      activeRetry = null;
+      inst.ui.busy = false;
+    }
+  }
+
+  function syncBatchTargetAfterMark(repo, wasMatched, batch) {
+    if (!wasMatched || inst.ui.repo !== repo) return;
+    const next = selSig(Array.from(inst.ui.checked));
+    inst.ui.batchTarget = batch.phase === 'ok' ? (next || null) : next;
+  }
+
+  function applyProgressFiled(repo, batch, scanId, data, markNow = false) {
+    const filed = data?.run?.id === scanId && isObj(data.run.filed) ? data.run.filed : null;
+    if (!filed) return { valid: false, changed: false, added: 0 };
+    const targetMatched = markNow && inst.ui.repo === repo && inst.ui.batchTarget !== null
+      && inst.ui.batchTarget === selSig(Array.from(inst.ui.checked));
+    let changed = false, added = 0;
+    for (const pairId of batch.allIds) {
+      const e = batch.entries.get(pairId);
+      if (!e || e.scanId !== scanId || e.cardN === null) continue;
+      const ref = filed[String(e.cardN)];
+      if (typeof ref === 'string' && ref.trim()) {
+        if (!batch.confirmed.has(pairId)) added += 1;
+        if (AB().recordConfirmed(batch, pairId, fmtRef(ref), 'saved')) changed = true;
+        if (markNow) markFiled(repo, pairId, ref);
+      }
+    }
+    if (added && targetMatched) syncBatchTargetAfterMark(repo, true, batch);
+    return { valid: true, changed, added };
+  }
+
+  function readAuditWithTimeout(repo, scanId, onTimeout) {
+    const ctrl = new window.AbortController();
+    const state = { ctrl, timedOut: false, timer: null };
+    state.timer = window.setTimeout(() => {
+      state.timedOut = true;
+      ctrl.abort();
+      if (onTimeout) onTimeout(state);
+    }, BATCH_READ_TIMEOUT_MS);
+    const promise = window.DASH_APP.readAudit({ repo, audit: pfx(), status: 'progress', id: scanId }, ctrl.signal)
+      .finally(() => window.clearTimeout(state.timer));
+    return { state, promise };
+  }
+
+  function reconcileProgress(repo, batch, scanIds) {
+    const ctrls = [];
+    const job = { batch, ctrls };
+    activeRetry = job;
+    const tasks = scanIds.map((scanId) => {
+      const { state, promise } = readAuditWithTimeout(repo, scanId);
+      ctrls.push(state);
+      return promise.then((data) => {
+        if (state.timedOut) return { ok: false, error: 'The action read timed out.' };
+        if (state.ctrl.signal.aborted) return { ok: true, aborted: true };
+        const applied = applyProgressFiled(repo, batch, scanId, data, true);
+        return applied.valid ? { ok: true, added: applied.added } : { ok: false, error: 'No matching action record.' };
+      }).catch((err) => {
+        if (state.timedOut) return { ok: false, error: 'The action read timed out.' };
+        if (state.ctrl.signal.aborted) return { ok: true, aborted: true };
+        return { ok: false, error: err?.message || 'Status read failed.' };
+      });
+    });
+    return Promise.all(tasks).then((results) => {
+      if (activeRetry === job) activeRetry = null;
+      if (results.some((r) => r.aborted)) return { aborted: true };
+      const added = results.reduce((n, r) => n + (r.added || 0), 0);
+      const bad = results.find((r) => !r.ok);
+      return bad ? { ok: false, error: bad.error, added } : { ok: true, added };
+    });
+  }
+
+  function readAuditLive(repo, pairId, infoByPair) {
+    return liveAuditRef(repo, pairId, infoByPair);
+  }
+
+  function batchOutcome(batch) {
+    const { plural } = inst.deps, ab = AB();
+    const sum = ab.summarize(batch);
+    const retryKeys = ab.outstandingIds(batch).filter((id) => batch.failed.has(id) || batch.unsent.has(id));
+    const qErrs = ab.queueErrors(batch);
+    const fErrs = ab.filingErrors(batch);
+    const hasQueueErr = Boolean(sum.queueFailed || qErrs.length);
+    const allClean = !retryKeys.length && !sum.pending && !hasQueueErr && !fErrs.length;
+    const skip = batch.skippedUnfileable ? ` (${plural(batch.skippedUnfileable, 'finding', 'findings')} skipped: no card number)` : '';
+    const skipText = skip.trim();
+    const toastDetail = skipText ? `${batch.repo} · ${inst.cfg.title} ${skipText}` : `${batch.repo} · ${inst.cfg.title}`;
+    return { sum, retryKeys, qErrs, fErrs, hasQueueErr, allClean, skip, toastDetail, refsObj: ab.refsObject(batch) };
+  }
+
+  function applyBatchOutcome(repo, batch, ctrl, forceToast = false, out = batchOutcome(batch)) {
+    const { plural } = inst.deps, ab = AB();
+    if (out.allClean) {
+      batch.phase = 'ok';
+      batch.readError = '';
+      ctrl?.ok({ count: out.sum.confirmed, refs: out.refsObj, note: `${ab.refsLine(out.sum, plural)}${out.skip}`, detail: out.toastDetail });
+    } else {
+      batch.phase = out.sum.confirmed || out.hasQueueErr ? 'partial' : 'bad';
+      const sumText = window.ACT_FEEDBACK?.rules?.summaryText(out.sum.confirmed, out.sum.failed, out.sum.unsent) || '';
+      ctrl?.fail({
+        reason: ab.failReason(batch, out.sum, plural, out.skip),
+        taken: !out.retryKeys.length,
+        takenTitle: out.hasQueueErr ? 'Filed, not queued' : 'Filed',
+        forceToast: forceToast || out.hasQueueErr || !out.retryKeys.length,
+        refs: out.refsObj,
+        outcomes: ab.outcomesMap(batch),
+        retryKeys: out.retryKeys,
+        ...(out.skip ? { summary: `${sumText}${out.skip}` } : {}),
+      });
+    }
+    return out;
+  }
+
+  function syncSettledBatch(repo, batch, { defer = false, forceToast = false } = {}) {
+    if (!batch || batch.phase === 'run') return false;
+    const out = batchOutcome(batch);
+    batch.phase = out.allClean ? 'ok' : (out.sum.confirmed || out.hasQueueErr ? 'partial' : 'bad');
+    if (out.allClean) batch.readError = '';
+    const ctrl = batch.ctrl;
+    const st = window.ACT_FEEDBACK?.stateOf?.(batchFbKey(repo));
+    if (!ctrl || !st || st.phase !== 'bad') return false;
+    const run = () => {
+      if (inst.ui.batches.get(repo) !== batch || batch.phase === 'run') return;
+      const curSt = window.ACT_FEEDBACK?.stateOf?.(batchFbKey(repo));
+      if (!curSt || curSt.phase !== 'bad') return;
+      applyBatchOutcome(repo, batch, ctrl, forceToast);
+    };
+    if (defer) window.queueMicrotask(run);
+    else run();
+    return true;
+  }
+
+  function syncBatchProgress(batch, ctrl) {
+    if (!batch || !ctrl) return;
+    const ab = AB(), sum = ab.summarize(batch);
+    ctrl.progress({
+      completed: sum.confirmed,
+      refs: ab.refsObject(batch),
+      outcomes: ab.outcomesMap(batch),
+      progressNote: ab.progressNote(batch),
+    });
+  }
+
+  function reconcileBatch(repo, markNow = false, { deferCtrl = false, syncCtrl = true } = {}) {
+    const batch = inst.ui.batches.get(repo);
+    if (!batch) return [];
+    const targetMatched = inst.ui.repo === repo && inst.ui.batchTarget !== null
+      && inst.ui.batchTarget === selSig(Array.from(inst.ui.checked));
+    const added = AB().reconcileLive(batch, (pid) => readAuditLive(repo, pid, batch.entries));
+    const shouldMark = markNow || (batch.phase !== 'run' && added.length > 0);
+    if (shouldMark && added.length) {
+      for (const pid of added) markFiled(repo, pid, batch.confirmed.get(pid)?.ref);
+    }
+    if (added.length && batch.phase === 'run' && batch.ctrl) {
+      batch.readError = '';
+      syncBatchProgress(batch, batch.ctrl);
+    } else if (added.length && batch.phase !== 'run') {
+      const out = batchOutcome(batch);
+      batch.phase = out.allClean ? 'ok' : (out.sum.confirmed || out.hasQueueErr ? 'partial' : 'bad');
+      if (out.allClean) batch.readError = '';
+      syncBatchTargetAfterMark(repo, targetMatched, batch);
+      if (syncCtrl) syncSettledBatch(repo, batch, { defer: deferCtrl });
+    }
+    return added;
+  }
+
+  function pollBatchProgress(repo, batch) {
+    if (!batch.active || batch.phase !== 'run') return;
+    window.CT_OVERLAYS?.refreshHeals?.(repo);
+    const added = reconcileBatch(repo);
+    if (added.length) redrawNow(inst);
+    if (AB().outstandingIds(batch).length === 0) return;
+    const activeG = batch.groups[batch.activeGroup];
+    const scanId = activeG?.scanId;
+    if (!scanId || typeof window.DASH_APP.readAudit !== 'function') return;
+    const now = inst.deps.S.ctx.now();
+    if (activePoller || batch.readAttempts >= BATCH_POLL_MAX || now < batch.nextReadAt) return;
+    const { state, promise } = readAuditWithTimeout(repo, scanId, (s) => {
+      if (activePoller !== s || !batch.active || batch.phase !== 'run') return;
+      activePoller = null;
+      batch.readBackoff = Math.min(30000, batch.readBackoff * 2);
+      batch.nextReadAt = inst.deps.S.ctx.now() + batch.readBackoff;
+      batch.readError = 'The action read timed out.';
+      redrawNow(inst);
+    });
+    state.batch = batch;
+    activePoller = state;
+    batch.readAttempts += 1;
+    promise.then((data) => {
+      if (state.timedOut || state.ctrl.signal.aborted || !batch.active || batch.phase !== 'run') return;
+      const applied = applyProgressFiled(repo, batch, scanId, data, false);
+      if (!applied.valid) return;
+      batch.readError = '';
+      batch.readBackoff = 2000;
+      if (applied.changed) {
+        syncBatchProgress(batch, batch.ctrl);
         redrawNow(inst);
       }
-      return postControl(`${pfx()}-file`, g.args, repo).then((res) => {
-        const parsed = parseFileResult(res.text, res.ok, g.entries.map((e) => e.cardN));
-        const byN = new Map(g.entries.map((e) => [e.cardN, e]));
+    }).catch((err) => {
+      if (state.timedOut || state.ctrl.signal.aborted || !batch.active || batch.phase !== 'run') return;
+      batch.readBackoff = Math.min(30000, batch.readBackoff * 2);
+      batch.nextReadAt = inst.deps.S.ctx.now() + batch.readBackoff;
+      batch.readError = err?.message || 'Status read failed.';
+      redrawNow(inst);
+    }).finally(() => {
+      if (activePoller === state) activePoller = null;
+    });
+  }
+
+  function batchReceiptEl(x) {
+    const batch = inst.ui.batches.get(x.repo);
+    if (!batch || batch.dismissed) return null;
+    const { S, h, plural } = inst.deps, ab = AB(), sum = ab.summarize(batch);
+    const qErrs = ab.queueErrors(batch), fErrs = ab.filingErrors(batch);
+    const sec = h('section', 'sh-ssot-receipt');
+    sec.dataset.key = 'batch-receipt';
+    sec.setAttribute('aria-label', 'Batch filing receipt');
+    const head = h('div', 'sh-ssot-receipt-head');
+    const chipInfo = batch.phase === 'run' ? ['Filing', 'info']
+      : batch.phase === 'ok' ? (sum.held === sum.confirmed ? ['Held', 'info'] : sum.queued === sum.confirmed ? ['Queued', 'ok'] : ['Filed', 'ok'])
+      : (sum.queueFailed || qErrs.length) && !sum.failed && !sum.unsent && !fErrs.length ? ['Not queued', 'warn']
+      : sum.confirmed ? ['Partial', 'warn'] : ['Failed', 'bad'];
+    head.append(S.ctx.chip(chipInfo[0], chipInfo[1]));
+    const sumEl = h('span', 'sh-ssot-receipt-sum', ab.headline(batch, sum, plural));
+    sumEl.setAttribute('role', 'status');
+    head.append(sumEl);
+    if (batch.phase !== 'run') {
+      const close = h('button', 'btn btn-quiet sh-ssot-receipt-close', 'Dismiss');
+      close.type = 'button';
+      close.addEventListener('click', () => { batch.dismissed = true; redrawNow(inst); });
+      head.append(close);
+    }
+    sec.append(head);
+    if (batch.phase === 'run' && sum.total > 0 && sum.confirmed > 0) {
+      const bar = h('div', 'mk-bar'), fill = h('i');
+      fill.style.width = `${Math.max(0, Math.min(100, (100 * sum.confirmed) / sum.total))}%`;
+      bar.append(fill);
+      sec.append(bar);
+    }
+    if (sum.cards.length) {
+      const ul = h('ul', 'sh-ssot-receipt-cards');
+      const linkForRef = window.ACT_FEEDBACK_DOM?.linkForRef;
+      const badge = { queued: ['Queued', 'ok'], held: ['Held', 'info'], saved: ['Saved', 'quiet'], 'queue-failed': ['Not queued', 'warn'] };
+      for (const c of sum.cards) {
+        const li = h('li', 'sh-ssot-receipt-card');
+        if (c.ref && linkForRef) li.append(linkForRef(c.ref, x.repoUrl, c.url));
+        else if (c.ref) li.append(h('span', null, c.ref));
+        li.append(h('span', 'sh-hint', plural(c.count, 'finding', 'findings')));
+        const [lbl, tone] = badge[c.status] || badge.saved;
+        li.append(S.ctx.chip(lbl, tone));
+        ul.append(li);
+      }
+      sec.append(ul);
+    }
+    if (qErrs.length) {
+      const p = h('p', 'af-why sh-ssot-receipt-err');
+      p.setAttribute('role', 'alert');
+      window.DASH_APP.text.fill(p, `Queue failure: ${qErrs.join('; ')}`, null, new Set(), 'notes');
+      sec.append(p);
+    }
+    if (fErrs.length) {
+      const p = h('p', 'af-why sh-ssot-receipt-err');
+      p.setAttribute('role', 'alert');
+      window.DASH_APP.text.fill(p, `Filing failure: ${fErrs.join('; ')}`, null, new Set(), 'notes');
+      sec.append(p);
+    }
+    if (batch.readError) {
+      const p = h('p', 'sh-hint sh-ssot-receipt-err');
+      p.setAttribute('role', batch.phase === 'run' ? 'status' : 'alert');
+      window.DASH_APP.text.fill(p, `Live status unavailable. ${batch.readError}`, null, new Set(), 'notes');
+      sec.append(p);
+    }
+    return sec;
+  }
+
+  function runBatchGroups(repo, prepared, batch, ctrl) {
+    const ab = AB();
+    const step = (idx) => {
+      if (idx >= prepared.length) return Promise.resolve();
+      const g = prepared[idx];
+      batch.activeGroup = idx;
+      reconcileBatch(repo);
+      const pending = g.entries.filter((e) => !batch.confirmed.has(e.item.pairId));
+      if (!pending.length) return step(idx + 1);
+      let args = g.args;
+      if (pending.length < g.entries.length) {
+        const rebuilt = buildFileArgs(inst, g.scanId, pending, { prio: g.prio, mode: g.mode, batch: true });
+        if (!rebuilt.ok) {
+          const msg = `Not filed: ${rebuilt.error}`;
+          for (const e of pending) ab.recordFailed(batch, e.item.pairId, msg);
+          for (const restG of prepared.slice(idx + 1)) for (const e of restG.entries) ab.recordUnsent(batch, e.item.pairId);
+          return Promise.resolve();
+        }
+        args = rebuilt.args;
+      }
+      syncBatchProgress(batch, ctrl);
+      redrawNow(inst);
+      return postControl(`${pfx()}-file`, args, repo).then((res) => {
+        reconcileBatch(repo);
+        const parsed = parseFileResult(res.text, res.ok, pending.map((e) => e.cardN));
+        const byN = new Map(pending.map((e) => [e.cardN, e]));
+        const beforeSet = new Set(parsed.beforeNs || []);
+        const lostSet = new Set(parsed.recordLostNs || []);
+        const qSet = parsed.queueFailedRefs || new Set();
+        const qByRef = parsed.queueErrorByRef || new Map();
+        const qErrText = parsed.queueWarn ? (parsed.queueErrorText || parsed.errorText) : '';
+        const fErrText = res.localError || inst.deps.S.ctx.refusal(
+          parsed.fileErrorText || (res.ok || parsed.queueWarn
+            ? 'Missing filing references. Check the audit before retrying.'
+            : parsed.errorText),
+        );
+        const matchedQRefs = new Set();
         parsed.filedNs.forEach((n) => {
           const e = byN.get(n);
           if (!e) return;
-          const ref = fmtRef(parsed.refs.get(n));
-          filedAll.push(e.item.pairId);
-          refMap[e.item.pairId] = { ref };
-          outcomes.set(e.item.pairId, { state: 'filed', ref });
-          markFiled(repo, e.item.pairId, parsed.refs.get(n));
+          const rawRef = parsed.refs.get(n);
+          const ref = fmtRef(rawRef);
+          const qFailed = parsed.queueWarn && (qSet.has(ref) || !qSet.size);
+          if (qFailed && qSet.has(ref)) matchedQRefs.add(ref);
+          const status = qFailed ? 'queue-failed'
+            : (beforeSet.has(n) || lostSet.has(n)) ? 'saved'
+            : g.mode === 'held' ? 'held'
+            : 'queued';
+          const reason = qFailed ? (qByRef.get(ref) || qErrText) : '';
+          ab.recordConfirmed(batch, e.item.pairId, ref, status, reason ? { reason } : {});
+          markFiled(repo, e.item.pairId, rawRef);
         });
-        if (parsed.filedSummary) saidAll.push(parsed.filedSummary);
-        else if (res.ok && parsed.summary) saidAll.push(parsed.summary);
+        if (parsed.queueWarn) {
+          const unmatched = qSet.size
+            ? Array.from(qSet).filter((r) => !matchedQRefs.has(r)).map((r) => qByRef.get(r) || qErrText)
+            : (parsed.filedNs.length ? [] : [qErrText]);
+          for (const msg of unmatched) ab.recordExtraQueueError(batch, msg);
+        }
         if (!res.ok || parsed.remainingNs.length) {
-          localError = res.localError || null;
-          firstErr = res.ok ? 'Missing filing references. Check the audit before retrying.' : res.localError || parsed.errorText;
-          const errShown = parsed.queueWarn ? parsed.errorText : res.localError || inst.deps.S.ctx.refusal(firstErr);
+          const hasFileErr = Boolean(res.localError || parsed.fileErrorText || !parsed.queueWarn || parsed.remainingNs.length);
+          if (hasFileErr && !parsed.remainingNs.length) ab.recordExtraFileError(batch, fErrText);
           parsed.remainingNs.forEach((n) => {
             const e = byN.get(n);
-            if (!e) return;
-            failedIds.push(e.item.pairId);
-            outcomes.set(e.item.pairId, { state: 'not-filed', reason: errShown });
+            if (e) ab.recordFailed(batch, e.item.pairId, fErrText);
           });
           prepared.slice(idx + 1).forEach((restG) => {
-            restG.entries.forEach((e) => {
-              unsentIds.push(e.item.pairId);
-              outcomes.set(e.item.pairId, { state: 'not-sent' });
-            });
+            restG.entries.forEach((e) => ab.recordUnsent(batch, e.item.pairId));
           });
-          return { ok: false, err: firstErr, localError, errShown, queueWarn: parsed.queueWarn };
+          return;
         }
         return step(idx + 1);
       });
     };
-    return step(0).then((out) => ({ ...out, filedAll, saidAll, failedIds, unsentIds }));
+    return step(0);
+  }
+
+  function finishBatch(repo, batch, ctrl, remainingSel, forceToast = false) {
+    const { S } = inst.deps;
+    batch.active = false;
+    batch.activeGroup = -1;
+    batch.readError = '';
+    stopPoller(batch);
+    for (const pid of batch.confirmed.keys()) markFiled(repo, pid, batch.confirmed.get(pid)?.ref);
+    const out = batchOutcome(batch);
+    if (out.sum.confirmed > 0) {
+      inst.nav.refresh(repo);
+      window.CT_OVERLAYS?.refreshHeals?.(repo);
+    }
+    inst.ui.busy = false;
+    if (inst.ui.repo === repo) inst.ui.batchTarget = out.allClean ? (remainingSel() || null) : remainingSel();
+    applyBatchOutcome(repo, batch, ctrl, forceToast, out);
+    S.ctx.redraw();
   }
 
   function fileBatch(repo, btn, retryIds = null) {
-    const { S, plural } = inst.deps;
     const cur = inst.ui.cur && inst.ui.cur.repo === repo ? inst.ui.cur : null;
     if (!cur || inst.ui.busy || cur.pending) return;
     const retrySet = Array.isArray(retryIds) && retryIds.length ? new Set(retryIds.map(String)) : null;
-    const chosen = Array.from(inst.ui.checked).filter(id => !retrySet || retrySet.has(id)).map(id => cur.identities.get(id));
-    const refMap = {};
-    const totals = n => {
-      const refs = new Set(Object.values(refMap).map(x => x.ref));
-      const issues = [...refs].filter(ref => ref.startsWith('#')).length;
-      return `${plural(n, 'finding', 'findings')} filed in ${plural(refs.size, 'card', 'cards')} · ${plural(issues, 'issue', 'issues')}`;
+    const prevBatch = retrySet ? inst.ui.batches.get(repo) : null;
+    if (prevBatch) {
+      const snapAdded = reconcileBatch(repo, true, { syncCtrl: false });
+      const scanIds = Array.from(new Set(
+        prevBatch.allIds
+          .filter((pid) => retrySet.has(pid) && !prevBatch.confirmed.has(pid))
+          .map((pid) => prevBatch.entries.get(pid)?.scanId)
+          .filter(Boolean),
+      ));
+      if (scanIds.length && typeof window.DASH_APP.readAudit === 'function') {
+        inst.ui.busy = true;
+        reconcileProgress(repo, prevBatch, scanIds).then((res) => {
+          inst.ui.busy = false;
+          if (res.aborted) return;
+          if (inst.ui.batches.get(repo) !== prevBatch || inst.ui.cur?.repo !== repo || inst.ui.cur.pending) return;
+          if (!res.ok) {
+            const lateAdded = reconcileBatch(repo, true, { syncCtrl: false });
+            const retryPending = prevBatch.allIds.some((pid) => retrySet.has(pid) && !prevBatch.confirmed.has(pid));
+            if (prevBatch.phase === 'ok' || !retryPending) {
+              prevBatch.readError = '';
+              if (!syncSettledBatch(repo, prevBatch)) redrawNow(inst);
+              return;
+            }
+            prevBatch.readError = `${res.error} Retry stopped so saved findings are not sent twice.`;
+            if (!(snapAdded.length || res.added || lateAdded.length) || !syncSettledBatch(repo, prevBatch)) redrawNow(inst);
+            return;
+          }
+          prevBatch.readError = '';
+          runFileBatch(repo, btn, retrySet, prevBatch);
+        });
+        return;
+      }
+    }
+    runFileBatch(repo, btn, retrySet, prevBatch);
+  }
+
+  function runFileBatch(repo, btn, retrySet, prevBatch) {
+    const { plural } = inst.deps, ab = AB();
+    const cur = inst.ui.cur && inst.ui.cur.repo === repo ? inst.ui.cur : null;
+    if (!cur || inst.ui.busy || cur.pending) return;
+    const chosenIds = Array.from(inst.ui.checked)
+      .filter((id) => (!retrySet || retrySet.has(id)) && !prevBatch?.confirmed?.has(id));
+    const chosen = chosenIds.map((id) => cur.identities.get(id)).filter(Boolean);
+    const totals = () => {
+      const b = inst.ui.batches.get(repo);
+      return b ? ab.totalsText(ab.summarize(b), plural) : 'Filed';
     };
     const fbKey = batchFbKey(repo), focus = batchFocus(repo);
     const baseOpts = {
@@ -536,6 +692,11 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     };
     const remainingSel = () => selSig(Array.from(inst.ui.checked));
     const currentSel = remainingSel();
+    if (retrySet && prevBatch && !chosen.length) {
+      const ctrl = startFb({ ...baseOpts, items: prevBatch.allIds, hasRows: true, realCountOnly: true, customOutcomes: true });
+      finishBatch(repo, prevBatch, ctrl, remainingSel, true);
+      return;
+    }
     const { groups, unfileable } = groupBatchByScan(inst, chosen, cur.data.run, (item, info) => draftOf(inst, repo, item, info));
     if (!groups.length) {
       inst.ui.batchTarget = currentSel;
@@ -548,57 +709,34 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
       for (const entries of inst.deps.cards.wavesOf(g.entries, 40)) {
         const built = buildFileArgs(inst, g.scanId, entries, { prio: g.prio, mode: g.mode, batch: true });
         if (!built.ok) { inst.ui.batchTarget = currentSel; failLocal(baseOpts, `Not filed: ${built.error}`); return; }
-        prepared.push({ entries, args: built.args });
+        prepared.push({ scanId: g.scanId, prio: g.prio, mode: g.mode, entries, args: built.args });
       }
     }
     const allEntries = prepared.flatMap((g) => g.entries);
     const allIds = allEntries.map((e) => e.item.pairId);
-    const infoByPair = new Map(allEntries.map((e) => [e.item.pairId, e]));
-    const multi = prepared.length > 1;
-    const skip = unfileable.length ? ` (${plural(unfileable.length, 'finding', 'findings')} skipped: no card number)` : '';
-    const outcomes = new Map();
-    if (multi) {
-      prepared.forEach((g, idx) => {
-        g.entries.forEach((e) => { outcomes.set(e.item.pairId, { state: idx === 0 ? 'filing' : 'waiting' }); });
-      });
-    }
+    const entryMap = new Map(allEntries.map((e) => [e.item.pairId, e]));
+    const batch = ab.create({ repo, groups: prepared, allIds, entries: entryMap, skippedUnfileable: unfileable.length, prev: prevBatch });
+    inst.ui.batches.set(repo, batch);
+    reconcileBatch(repo);
+    const sumStart = ab.summarize(batch);
     const ctrl = startFb({
       ...baseOpts,
-      items: allIds,
+      items: batch.allIds,
       hasRows: true,
-      realCountOnly: !multi,
-      customOutcomes: multi,
-      readItem: !multi ? (pid) => liveAuditRef(repo, pid, infoByPair) : null,
-      poll: !multi ? () => window.CT_OVERLAYS?.refreshHeals?.(repo) : null,
+      realCountOnly: true,
+      customOutcomes: true,
+      progressNote: ab.progressNote(batch),
+      readItem: (pid) => readAuditLive(repo, pid, batch.entries),
+      poll: () => pollBatchProgress(repo, batch),
     });
     if (window.ACT_FEEDBACK && !ctrl) return;
+    batch.ctrl = ctrl;
     inst.ui.batchTarget = currentSel;
-    if (multi) ctrl?.progress({ completed: 0, outcomes });
+    if (sumStart.confirmed > 0 || batch.groups.length > 1) syncBatchProgress(batch, ctrl);
     inst.ui.busy = true;
     redrawNow(inst);
-    runBatchGroups(repo, prepared, ctrl, outcomes, refMap).then((out) => {
-      if (out.filedAll.length) inst.nav.refresh(repo);
-      inst.ui.busy = false;
-      if (out.ok) {
-        if (inst.ui.repo === repo) inst.ui.batchTarget = remainingSel() || null;
-        ctrl?.ok({ count: out.filedAll.length, refs: refMap, note: `${out.saidAll.join('; ')}${skip}` });
-      } else {
-        const retryKeys = [...out.failedIds, ...out.unsentIds];
-        if (inst.ui.repo === repo) inst.ui.batchTarget = remainingSel();
-        const sum = window.ACT_FEEDBACK?.rules?.summaryText(out.filedAll.length, out.failedIds.length, out.unsentIds.length) || '';
-        const reason = `${out.filedAll.length ? totals(out.filedAll.length) + '. ' : ''}${out.saidAll.length ? `${out.saidAll.join('; ')}. ` : ''}${out.errShown}${skip}`;
-        ctrl?.fail({
-          reason,
-          taken: !retryKeys.length,
-          takenTitle: out.queueWarn ? 'Filed, not queued' : 'Filed',
-          forceToast: out.queueWarn || !retryKeys.length,
-          refs: refMap,
-          outcomes,
-          retryKeys,
-          ...(skip ? { summary: `${sum}${skip}` } : {}),
-        });
-      }
-      S.ctx.redraw();
+    runBatchGroups(repo, prepared, batch, ctrl).then(() => {
+      finishBatch(repo, batch, ctrl, remainingSel);
     });
   }
 
@@ -747,7 +885,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
 
   return {
     runFbKey, runFocus, batchFbKey, batchFocus, fileFbKey, fileFocus, dismissFbKey, dismissFocus, restoreFbKey, restoreFocus,
-    clearFinishedStart, clearIdleBatchIfChanged, clearIdleBatch, rowFbState,
+    clearFinishedStart, clearIdleBatchIfChanged, clearIdleBatch, rowFbState, reconcileBatch, suspendBatch, batchReceiptEl,
     runOrStop, fileOne, fileBatch, dismissFinding, restoreFinding,
     saveAuditDefault, resetAuditDefault, retryUnjudged, dismissUnjudged,
   };

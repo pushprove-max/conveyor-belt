@@ -182,7 +182,7 @@ mockupexcludes() { # <worktree> <pathspec array>
 mockupreviewshots() { # <worktree>
   [ -f "$1.mockup.html" ] || return 0
   local root dir f n=0 dirs=() start=$1.shots.d/start
-  printf '# Visual mockup check\nCompare the rendered screenshots with %s.mockup.html. Flag layout or formatting regressions (raw JSON dumps, missing cards or sections, broken controls) as [P1] or [P2].\n' "$1"
+  printf '# Visual mockup check\nCompare the rendered screenshots with %s.mockup.html. Flag layout or formatting regressions (raw JSON dumps, missing cards or sections, broken controls) as [P1] or [P2]. At each available width, check for clipped or overlapping content, hidden actions and text that is hard to read. Flag wasted space only when it hides useful content or actions. Name the affected view, width and consequence. Respect intentional differences the issue explains.\n' "$1"
   if shotsetting mockup; then
     if [ -n "$SHOTCMD" ] && ! { mkdir -p "$1.shots.d" && touch "$1.shots.d/capture" && runshotcmd "$1"; }; then
       echo 'The screenshot command failed. Report that you could not verify the current rendering.'

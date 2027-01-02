@@ -239,6 +239,7 @@ function rowFixture(d, depSaid = new Map()) {
         remove(...cs) { const s = new Set(node.cls.split(/\s+/).filter(Boolean)); cs.forEach((c) => s.delete(c)); node.cls = [...s].join(' '); },
       },
       append(...xs) { this.kids.push(...xs); },
+      get lastChild() { return this.kids[this.kids.length - 1] || this; },
       setAttribute(k, v) { this.attrs[k] = String(v); },
       addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
       closest() { return null; },
@@ -297,6 +298,7 @@ function rowFixture(d, depSaid = new Map()) {
     button,
     hold: () => {},
     release: () => {},
+    releaseTime: () => null,
     shift: () => {},
     send: (action, args) => sent.push([action, [...args]]),
     arm: (k) => { S.armed = k; },
@@ -383,4 +385,20 @@ test('moves: startable queued and held cards end with Start now (btn-primary, tw
   assert.deepEqual(sliceUmbrella.btns.map((b) => b.text), []);
   const pendingDep = movesOfCard('queue', { issue: 24, title: 'Pending dep' });
   assert.deepEqual(pendingDep.btns.map((b) => b.text), ['Hold', 'Move up', 'Move down']);
+
+  // Bug it catches (#4976): a held card skipped only by no live benefit (or with your hold) must offer Queue;
+  // benefit-only Start now must act on one click (no data-arm), while benefit+you keeps the two-click spend guard;
+  // combining it with a label, a Rules-page rule, or an unnamed standing reason must not offer Queue.
+  const bOnly = movesOfCard('held', { issue: 30, title: 'Benefit', reasons: [{ kind: 'standing', rule: 'no live benefit' }] });
+  assert.deepEqual(bOnly.btns.map((b) => b.text), ['Queue', 'Start now']);
+  assert.equal(bOnly.btns[1].dataset.arm, undefined, 'benefit-only Start now acts on one click');
+  const bYou = movesOfCard('held', { issue: 31, title: 'Benefit+You', reasons: [{ kind: 'you' }, { kind: 'standing', rule: 'no live benefit' }] });
+  assert.deepEqual(bYou.btns.map((b) => b.text), ['Queue', 'Start now']);
+  assert.ok(bYou.btns[1].dataset.arm, 'benefit+you Start now keeps the two-click guard');
+  const bLabel = movesOfCard('held', { issue: 32, title: 'Benefit+Label', reasons: [{ kind: 'label', label: 'awaiting-deploy' }, { kind: 'standing', rule: 'no live benefit' }] });
+  assert.deepEqual(bLabel.btns.map((b) => b.text), ['Start now']);
+  const bRule = movesOfCard('held', { issue: 33, title: 'Benefit+Rule', reasons: [{ kind: 'rule', rule: 'area:infra' }, { kind: 'standing', rule: 'no live benefit' }] });
+  assert.deepEqual(bRule.btns.map((b) => b.text), ['Start now']);
+  const bUnnamed = movesOfCard('held', { issue: 34, title: 'Unnamed', reasons: [{ kind: 'standing' }] });
+  assert.deepEqual(bUnnamed.btns.map((b) => b.text), ['Start now']);
 });

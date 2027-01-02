@@ -57,13 +57,24 @@ _LOG_OVERRIDE = os.environ.get('CONVEYOR_RULING_LOG')
 _BOARD_STORE = os.path.dirname(_LOG_OVERRIDE) if _LOG_OVERRIDE else os.path.expanduser('~/.claude/rulings')
 
 
+def _ensure_conveyor_path():
+    conveyor_dir = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'conveyor')
+    if conveyor_dir not in sys.path:
+        sys.path.insert(0, conveyor_dir)
+
+
+def retrynotes():
+    """Import conveyor/pylib/retrynotes.py directly as the single source of truth for strict JSON and notes validation."""
+    _ensure_conveyor_path()
+    from pylib import retrynotes as rn
+    return rn
+
+
 def rulings_path(board_main):
     """Resolve the picker log only when the Board writes a ruling."""
     if _LOG_OVERRIDE:
         return _LOG_OVERRIDE
-    conveyor_dir = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'conveyor')
-    if conveyor_dir not in sys.path:
-        sys.path.insert(0, conveyor_dir)
+    _ensure_conveyor_path()
     from pylib.control.core import rulings_log
     try:
         path = rulings_log(board_main())
@@ -71,6 +82,19 @@ def rulings_path(board_main):
         raise OSError(f'cannot locate the ruling log: {e}') from e
     os.makedirs(os.path.dirname(path), exist_ok=True)
     return path
+
+
+def load_auth_store(path):
+    """Parse the login store JSON object strictly; raise OSError when unreadable or invalid."""
+    rn = retrynotes()
+    with open(path, encoding='utf-8') as f:
+        try:
+            store = json.load(f, parse_constant=rn._reject_constant)
+        except (ValueError, RecursionError) as e:
+            raise OSError(f'login store {path} is not valid JSON ({e})') from e
+    if not isinstance(store, dict):
+        raise OSError(f'login store {path} is not a JSON object')
+    return store
 
 
 # Records an earlier version kept for an answer it could not pass on to main; none is written now.
@@ -195,7 +219,7 @@ MAX_CONTROL_BODY = 8192
 CONTROL_KEYS = {'action', 'args', 'repo'}
 # The Setup box's rules (the Rules tab's rows, ROWKEYS in parts/rules-moves.js) that are one action of the same name.
 SETUP_SAME = frozenset({'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'reviewer', 'judge', 'account', 'review-account',
-                        'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'fix-session', 'build-prompt'})
+                        'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-tests-on', 'push-ci', 'fix-session', 'build-prompt'})
 # The engine's default rules file, read once per path by setup_rule_names() so a rule added to control-defaults.json
 # needs no edit here. Any name not in its rules object (nor in SETUP_PACK_RULES) is an area of the row Never build.
 CONTROL_DEFAULTS = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'conveyor', 'lib', 'control-defaults.json')
@@ -270,7 +294,7 @@ def setup_script(keys, script):
 # lib/control.sh), each step one the route takes (control_ok); never with setup: true. The Board's UNDO_CHECKED
 # (panels/rules.js) matches this list.
 UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'guard-5h', 'codex-guard', 'codex-guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
-                          'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-ci', 'standing', 'split-limits',
+                          'reviewer', 'heals', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'push-tests-on', 'push-ci', 'standing', 'split-limits',
                           'pick-models', 'relnotes', 'card-checks', 'deploy-checks', 'push-checks'})
 
 

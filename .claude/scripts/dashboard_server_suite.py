@@ -52,7 +52,7 @@ def suite_ok(a, v):
         # An ssh target is user@host or a host, never one ssh reads as an option: it does not start with a dash.
         return v[:1] == ['ssh'] and n in (2, 4) and suite_word(v[1], '._', '._@-', 128) and (n == 2 or (v[2] == '--dir' and suite_dir_ok(v[3])))
     if a == 'suite-machine-check':
-        return v in ([], ['--no-create'])
+        return v in ([], ['--no-create'], ['--actions'], ['--actions', '--no-create'], ['--no-create', '--actions'])
     if a in ('suite-workflow-show', 'suite-workflow-add'):
         return v == []
     if a == 'suite-workflow-merge':
@@ -80,7 +80,7 @@ def suite_workflow_script(action, args, conv, main, record=''):
         f'. {tracker_sh} || {{ echo "conveyor: suite-workflow merge: could not load tracker helper; nothing merged" >&2; exit 1; }}\n'
         f'n={pr}\n'
         f'wf_path={wf_path}\n'
-        f'o=$({conv} suite-machine check --json --no-create) || [ $? = 1 ]; '
+        f'o=$({conv} suite-machine check --json --no-create --actions) || [ $? = 1 ]; '
         '[ -n "$o" ] || { echo "conveyor: suite-workflow merge: could not check the workflow pull request; nothing merged" >&2; exit 1; }\n'
         'wf_state=$(jq -r \'.workflow.state // ""\' <<<"$o" 2>/dev/null) || { echo "conveyor: suite-workflow merge: invalid check output; nothing merged" >&2; exit 1; }\n'
         'wf_pr=$(jq -r \'.workflow.pr // ""\' <<<"$o" 2>/dev/null)\n'

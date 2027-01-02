@@ -449,7 +449,7 @@ def checkpoint_revision_reason(run, head):
     return None
 
 
-def psnap(f, records):
+def psnap(f, records, prices=None):
     """tests.patternScan: {running: of all the pattern scans' records, the one running
     now (not one whose runner is gone), else the queued one asked first, else None; latest: the one that ended done
     last (by end or start, then asked and id), with its selfHeals (psheals()) and filed, each card filed ({"<n>": its issue or card}, the text
@@ -457,6 +457,7 @@ def psnap(f, records):
     commits on main after it, None with no watermark or one main does not hold), lastScanId, lastScanAt and patterns,
     and tracked (the count of each landed pattern, pstracked()). With no store, those of the empty store; with a store that does not read (PSSTOREOK: one object whose
     patterns are objects with an id), each of them None."""
+    from . import auditcost
     acts = os.path.join(f.st, "testactions")
     ps = markdead(psrecords(records.scans))
     r = [x for x in ps if x.get("state") == "running"] \
@@ -468,7 +469,7 @@ def psnap(f, records):
     x = max_by([x for x in ps if x.get("state") == "done"], ended_order)
     s = None if x is None else {
         **{k: x.get(k) for k in PSKEYS},
-        **{k: x[k] for k in ("scannedCommits", "reviewed", "remaining", "total") if k in x},
+        **{k: x[k] for k in ("scannedCommits", "reviewed", "remaining", "total", "continueId") if k in x},
         **{k: alt(x.get(k), []) for k in ("patterns", "cards", "skipped", "promoteHarm", "dropStale", "clusterBatches")},
         "filed": {k: v for k, v in x["filed"].items() if isinstance(v, str)} if isinstance(x.get("filed"), dict) else {},
         "selfHeals": psheals(acts, x.get("id"))}
@@ -509,7 +510,20 @@ def psnap(f, records):
             summary["canContinue"] = reason is None
             if reason:
                 summary["checkpointReason"] = reason
-    return {**status, "running": r[0] if r else None, "latest": s, "watermarkSha": h, "commitsSinceWatermark": n,
+    running = r[0] if r else None
+    if running is not None:
+        rcost = auditcost.read_cost(acts, running.get("id"), running, prices=prices)
+        if rcost is not None:
+            running = {**running, "cost": rcost}
+    if s is not None:
+        scost = auditcost.read_cost(acts, s.get("id"), {**s, "state": "done"}, prices=prices)
+        if scost is not None:
+            s["cost"] = scost
+    if "status" in status:
+        st_cost = auditcost.read_cost(acts, status["status"].get("id"), status["status"], prices=prices)
+        if st_cost is not None:
+            status["status"]["cost"] = st_cost
+    return {**status, "running": running, "latest": s, "watermarkSha": h, "commitsSinceWatermark": n,
             "lastScanId": w.get("lastScanId"), "lastScanAt": w.get("lastScanAt"),
             "patterns": p, "tracked": None if p is None else [t for t in map(pstracked, p) if t is not None]}
 

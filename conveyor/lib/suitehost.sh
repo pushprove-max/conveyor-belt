@@ -555,9 +555,17 @@ hostboxneed() { # [no-create]
 # `# needs: <tool> [<version>]` line (the tool is the command; the version is for people, not checked), then its CPU count and test slots (slot_pool's, here or on the box: HOSTFACTS). With
 # json: {kind, name, ok, needs: [{need, ok, detail}], cpus, slots, boxes (a devbox's: the account's devbox names, else null)}. Exit 0: every need ok; 1: one is missing. For a
 # devbox, the needs are the Namespace login (hostlogin()) and the box (hostboxneed()), and cpus and slots are null unless the rule names a box: a box leased for a run is leased only for it.
-hostcheck() { # [json [no-create]]
-  local tools=() f='' rc=0 v='' n=() ok sl='' facts=''
+hostcheck() { # [json [no-create [actions]]]
+  local tools=() f='' rc=0 v='' n=() ok sl='' facts='' cr=''
   SH_BOXES=null
+  if [ "${3:-}" = actions ]; then
+    SH_KIND=actions SH_NAME='GitHub Actions'
+    cr=$(ctl 2>/dev/null) || cr='{}'
+    SH_MACHINES=$(jq -r 'if .suiteMachine.kind == "actions" and (.suiteMachine.machines | type) == "number" and .suiteMachine.machines >= 1 then (.suiteMachine.machines | floor) else empty end' <<<"$cr" 2>/dev/null) || SH_MACHINES=''
+    [ -n "$SH_MACHINES" ] || SH_MACHINES=${SUITEMACHINES:-12}
+    sa_check "${1:-}" "${2:-}"
+    return
+  fi
   hostrule suite-machine || return 1
   [ "$SH_KIND" != actions ] || { sa_check "${1:-}" "${2:-}"; return; }
   if [ "$SH_KIND" = devbox ]; then

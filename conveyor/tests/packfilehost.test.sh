@@ -517,3 +517,62 @@ t_packfilelive() {
   wait "$p"; rc=$?
   [ "$seen" = 1 ] && [ "$rc" = 0 ] || fail "test-file.sh output did not hold '-- ok t/live.test.sh' before the file went on (seen=$seen rc=$rc): $log"
 }
+
+# Bug it catches (F1): fileeach() exited directly when <log>.out could not be created (side, traced, or pool runs)
+# without an EXIT trap, leaving /tmp/conveyor-path.* (and traced PATH symlinks) behind.
+t_fileeachpathcleanup() {
+  local d=$T/$CASE made=$T/$CASE/made real_mktemp evp ready hold p rc
+  setup '[]'
+  real_mktemp=$(command -v mktemp)
+  mkdir -p "$d/bin" "$d/log" "$d/deps" "$d/traced_ok" || fail "fixture dirs"
+  printf '#!/usr/bin/env bash\nout=$(%q "$@") || exit $?\ncase $out in /tmp/conveyor-path.*) printf "%%s\\n" "$out" >> %q ;; esac\nprintf "%%s\\n" "$out"\n' \
+    "$real_mktemp" "$made" > "$d/bin/mktemp" && chmod +x "$d/bin/mktemp" || fail "mktemp wrapper"
+  check_gone() {
+    local label=$1 path left=0
+    [ -s "$made" ] || fail "$label: fileeach never created /tmp/conveyor-path.*"
+    while IFS= read -r path; do
+      [ ! -e "$path" ] || { rm -rf "$path"; left=1; }
+    done < "$made"
+    : > "$made"
+    [ "$left" = 0 ] || fail "$label: leaked /tmp/conveyor-path.* folder"
+  }
+  # Setup failure: side run, traced run, and pool run with a regular file blocking <log>.out.
+  : > "$d/log/files.out"
+  fx_in "export PATH=\"$d/bin:\$PATH\" CONVEYOR_TEST_LOG=\"$d/log\" CONVEYOR_TEST_SLOTS=\"\$CODE/lib/slots.sh\"; (fileeach side true '' '' \"$d/log/files\" a.test.sh)"
+  [ "$RC" = 1 ] || fail "blocked side run exited $RC, expected 1"
+  check_gone "blocked side run"
+  fx_in "export PATH=\"$d/bin:\$PATH\" CONVEYOR_TEST_LOG=\"$d/log\" CONVEYOR_TEST_SLOTS=\"\$CODE/lib/slots.sh\" CONVEYOR_DEPS_DIR=\"$d/deps\" CONVEYOR_DEPS_LIB=/nonexistent; (fileeach side true '' '' \"$d/log/files\" a.test.sh)"
+  [ "$RC" = 1 ] || fail "blocked traced run exited $RC, expected 1"
+  check_gone "blocked traced run"
+  fx_in "export PATH=\"$d/bin:\$PATH\" CONVEYOR_TEST_LOG=\"$d/log\" CONVEYOR_TEST_POOLCMD=cat; (fileeach side true '' '' \"$d/log/files\" a.test.sh)"
+  [ "$RC" = 1 ] || fail "blocked pool run exited $RC, expected 1"
+  check_gone "blocked pool run"
+  # Run the command printed by filecmd() itself against the blocked output folder and check exit 1 and cleanup.
+  printf 'a.test.sh\n' > "$d/filelist" || fail "filelist"
+  fx_in 'filecmd "true" files'
+  [ "$RC" = 0 ] || fail "filecmd() failed: $(cat "$T/$CASE/run.out")"
+  ( PATH="$d/bin:$PATH" CONVEYOR_TEST_LOG="$d/log" CONVEYOR_TEST_SLOTS="$SRC/lib/slots.sh" \
+      CONVEYOR_TEST_FILELIST="$d/filelist" bash -c "$(<"$T/$CASE/run.out")" ) > "$d/filecmd.out" 2>&1; rc=$?
+  [ "$rc" = 1 ] || fail "filecmd() command on blocked output folder exited $rc, expected 1: $(cat "$d/filecmd.out")"
+  check_gone "filecmd() blocked side run"
+  # Normal pass, fail, and TERM-stopped runs preserve exit codes and leave no folder.
+  rm -f "$d/log/files.out"
+  fx_in "export PATH=\"$d/bin:\$PATH\" CONVEYOR_TEST_LOG=\"$d/log\" CONVEYOR_TEST_SLOTS=\"\$CODE/lib/slots.sh\"; (fileeach side 'exit 0 #' '' '' \"$d/log/files\" a.test.sh)"
+  [ "$RC" = 0 ] || fail "passing run exited $RC, expected 0: $(cat "$T/$CASE/run.out")"
+  check_gone "passing run"
+  fx_in "export PATH=\"$d/bin:\$PATH\" CONVEYOR_TEST_LOG=\"$d/log\" CONVEYOR_TEST_SLOTS=\"\$CODE/lib/slots.sh\"; (fileeach side 'exit 1 #' '' '' \"$d/log/files\" a.test.sh)"
+  [ "$RC" = 1 ] || fail "failing run exited $RC, expected 1: $(cat "$T/$CASE/run.out")"
+  check_gone "failing run"
+  ev_open ready && ready=$evp && ev_pipe hold && hold=$evp || fail "event pipe"
+  ( PATH=$d/bin:$PATH CONVEYOR_TEST_LOG=$d/log CONVEYOR_TEST_SLOTS=$SRC/lib/slots.sh bash -c \
+      ". '$SRC/lib/fileeach.sh'; fileeach side 'echo ready > \"$ready\"; exec 3<> \"$hold\"; read -r _ <&3' '' '' '$d/log/files' a.test.sh" ) > "$d/term.out" 2>&1 &
+  p=$!
+  ev_wait ready || { kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; fail "TERM run never started"; }
+  kill -TERM "$p"; wait "$p"; rc=$?
+  [ "$rc" = 143 ] || fail "TERM run exited $rc, expected 143: $(cat "$d/term.out")"
+  check_gone "TERM run"
+  # Traced passing run: per-file subshell must not remove pd before the run ends.
+  fx_in "export PATH=\"$d/bin:\$PATH\" CONVEYOR_TEST_LOG=\"$d/traced_ok\" CONVEYOR_TEST_SLOTS=\"\$CODE/lib/slots.sh\" CONVEYOR_DEPS_DIR=\"$d/deps\" CONVEYOR_DEPS_LIB=/nonexistent; (fileeach side 'case \$PATH in /tmp/conveyor-path.*) [ -d \"\${PATH%%:*}\" ] ;; *) exit 2 ;; esac; #' '' '' \"$d/traced_ok/files\" a.test.sh b.test.sh)"
+  [ "$RC" = 0 ] || fail "traced passing run exited $RC: $(cat "$T/$CASE/run.out")"
+  check_gone "traced passing run"
+}

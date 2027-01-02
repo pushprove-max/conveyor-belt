@@ -170,7 +170,8 @@ Each card builds, reviews, tests and lands as any card does. No size check split
 
 An issue with a `Benefit:` or `Guards:` line that says `Not measured` or `No live case` does not start a card until
 the owner approves it. The Board shows it as skipped by the rule `no live benefit`, a rule of Conveyor's own: you
-cannot queue it from the Board or change it in Rules. To release it, add a comment with a line such as
+cannot change it in Rules, but you can release it from the Board (drag to the queue, Release hold, Start now, or
+multiple selection), run `conveyor.sh control release <issue>`, add a comment with a line such as
 `Benefit approved: 2026-12-02, approve and build` as the repository's owner, or add the label `benefit-approved`.
 [The benefit hold](configuration.md#the-benefit-hold) gives the lines that Conveyor reads, who the owner is, and when
 a line in the issue text counts.
@@ -425,7 +426,7 @@ Board's page (a page that loads app.js) with no data.js beside it, run conveyor.
 object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change),
 skip it.` The line then says that the page's pictures are taken
 with the Needs you list closed, and that `?dock=open` added to the page pictures the list. A card with no mockup does not get the line.
-On a card with a mockup, the reviewer checks the pictures against it for missing sections, broken controls and layout errors.
+On a card with a mockup, the reviewer checks the pictures against it for missing sections, broken controls and layout errors. At each available width, it checks for clipped or overlapping content, hidden actions and text that is hard to read. It flags wasted space only when that space hides useful content or actions. It names the affected view, width and consequence, and respects intentional differences the issue explains.
 
 A Claude, Codex, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
 (`claude --resume`, `codex exec resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
@@ -1611,10 +1612,15 @@ Each batch can cost money. **Cancel** or a change to the scope or model cancels 
 To stop a run, select **Stop** twice.
 
 **Starting** means the Board sent the request. **Started** means the build machine accepted it.
-The Board checks the accepted run and shows **Queued** or **Running**. It shows elapsed time and how long
-since the last change. A wave can take time without reporting more reviewed pairs. Commit Patterns counts
-evidence windows. **Status unavailable** means the Board could not read the run. **Check status** asks for
-fresh data without starting another audit. Earlier findings stay below the progress report.
+The Board keeps checking an active run while the audit tab is visible, including long runs and runs opened
+after they started. It pauses checks while the tab is hidden, backs off on read errors, and refreshes when
+you return. It shows **Queued** or **Running**, elapsed time, and how long since the last change. A wave
+can take time without reporting more reviewed pairs. Commit Patterns counts evidence windows.
+**Status unavailable** means the Board could not read the run, distinct from **Running**. **Check status**
+asks for fresh data without starting another audit. After you confirm **Stop**, the button stays
+**Stopping…** until the build machine confirms the run ended or reports a failure. When a run ends, the
+elapsed time stops at the recorded end, the **LIVE** badge clears, stale active updates are ignored, and
+the Board refreshes the results once. Earlier findings stay below the progress report.
 
 **Coverage incomplete** shows how much work remains and why the review ended. Verified findings from
 this run count separately from all stored open findings. If **Continue** appears, confirm it to review
@@ -1772,8 +1778,12 @@ Uncheck exceptions on any page. New arrivals stay unchecked. Changing filters cl
 Check the counts and confirm **File and queue**. This approves the batch for the normal queue. You do not
 need to start each card in **Needs You**. Conveyor groups findings by scan, priority and area. Several
 findings can share one card. The Board shows how many findings must stay held for review and files them
-separately. If a request fails, retry only the findings still selected. If a card was filed but could not
-be queued, use the release instruction beside its reference.
+separately. While a split batch runs, the Board reconciles confirmed saves from live status and shows the active
+group and last confirmed count. A compact receipt lists each unique card once with its finding count and status
+(**Saved**, **Queued**, **Held**, or **Not queued**), without repeating batch numbers or showing `0 issues` for local
+cards. On a partial failure or late reply, confirmed work stays saved and retries reconcile live status before sending
+only outstanding findings. If a card was filed but could not be queued, the queue failure appears apart from filing
+failures; use the release instruction beside its reference.
 
 **Short preview** marks a cut quote or card body. Choose
 **Full evidence and card** to read the stored text, including the skeptic's quote. If the preview cuts the

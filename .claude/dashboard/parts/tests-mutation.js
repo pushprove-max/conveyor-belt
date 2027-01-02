@@ -271,15 +271,15 @@
     st.busy = true; host.draw();
     st.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
-      return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, false];
+      return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, false, null, r.status];
     }, () => [false, 'the build machine did not answer', null, true, r.ok === true])).catch((e) => {
       const local = e?.localError;
       return [false, 'the build machine did not answer', null, !local || /^No answer\b/.test(local), false, local];
-    }).then(([ok, text, at, lost, came, error]) => {
+    }).then(([ok, text, at, lost, came, error, status]) => {
       st.busy = false;
       const mine = any || repo === st.d?.repo;
       if (ok && then && mine) then(text, at);
-      const told = !ok && no && mine ? no(st.ctx.refusal(text), lost, came) : null;
+      const told = !ok && no && mine ? no(st.ctx.refusal(text), lost, came, status) : null;
       let lostResult = null;
       if (!fb?.keepOpen && ctrl && !st.busy) {
         if (ok || came) ctrl.ok({ count: fb?.items?.length });

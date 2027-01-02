@@ -492,6 +492,7 @@ sa_check() { # [json [no-create]]
 }
 
 sa_relrec() {
+  if [ -n "${SA_REC_FN:-}" ]; then "$SA_REC_FN" "$@"; return; fi
   ! declare -F relrec >/dev/null 2>&1 || [ ! -s "${RELRUN:-}" ] || relrec "$@"
 }
 
@@ -532,31 +533,7 @@ sa_checkout() { # <command name> <commit>
   return 0
 }
 
-sa_cancel_run() { # <slug> <gh_run_id>
-  local slug=$1 rid=$2 out rc=0
-  [[ $rid =~ ^[1-9][0-9]*$ ]] || { echo "could not be cancelled on GitHub: invalid run id \"$rid\""; return 1; }
-  out=$(</dev/null gh_write api "repos/$slug/actions/runs/$rid/cancel" -X POST 2>&1) || rc=$?
-  if [ "$rc" = 0 ]; then
-    echo "was cancelled on GitHub (run $rid)"
-    return 0
-  fi
-  echo "could not be cancelled on GitHub (run $rid): $(sa_err_line "$out")"
-  return 1
-}
-
-sa_stop() { # <gh_run_id>
-  local rid=$1 slug out
-  [ -n "$rid" ] && [ "$rid" != null ] || return 0
-  if ! slug=$(sa_repo_slug 2>&1); then
-    echo "conveyor: release-run stop: could not cancel GitHub Actions run $rid: $(sa_err_line "$slug")" >&2
-    return 1
-  fi
-  out=$(sa_cancel_run "$slug" "$rid") || {
-    echo "conveyor: release-run stop: GitHub Actions run $rid $out" >&2
-    return 1
-  }
-  return 0
-}
+. "${BASH_SOURCE[0]%/*}/suiteactions-cancel.sh" || return 1
 
 sa_api_pages() { # <endpoint with query> <array_key> [the seconds all pages may take together]
   local ep=$1 key=$2 end=${3:+$((EPOCHSECONDS + $3))} sec=20 page=1 sep='&' total=0 got=0 acc='[]' out len
@@ -844,7 +821,13 @@ sa_tests() { # <worktree> <field> [alone]
   fi
 
   if [ "$alone" = alone ]; then
-    machines=$(grep -c . <<<"$ftxt")
+    local need_m cap_m=${SH_MACHINES:-}
+    need_m=$(grep -c . <<<"$ftxt")
+    if [[ $cap_m =~ ^[1-9][0-9]*$ ]] && [ "$need_m" -gt "$cap_m" ]; then
+      machines=$cap_m
+    else
+      machines=$need_m
+    fi
     mode=serial
     at_once=1
   else
@@ -906,6 +889,7 @@ sa_tests() { # <worktree> <field> [alone]
           sa_fetch_artifacts "$slug" "$gh_rid" "$run_id" "$n" "$wt" fetched rcs 2>"$wt.shards/art.err" || art_rc=$?
           if [ "$art_rc" = 0 ]; then
             pr=$(date -u +%FT%TZ)
+            sa_relrec '.machine.artifacts = (.machine.artifacts // 0) + 1'
           elif [ "$art_rc" = 2 ]; then
             :
           else

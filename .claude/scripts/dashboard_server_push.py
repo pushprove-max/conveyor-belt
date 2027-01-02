@@ -10,8 +10,11 @@ import dashboard_server_base as _base
 def push_ok(a, v):
     if a == 'full-test':  # Run the suite, or push landed cards when it passes.
         return v in ([], ['push'])
-    # push-now: push what landed with no full test run; the push check and pre-push hook still run.
+    # push-now: push what landed with no full test run; --local runs that one push's tests on this machine.
     if a == 'push-now':
+        return v in ([], ['--local'])
+    # push-stop: cancel the running push (and its GitHub Actions run when one runs).
+    if a == 'push-stop':
         return not v
     # push-anyway: with no test run at all; the two quick checks of lib/pushanyway.sh still run. Its argument is the
     # newest landed commit the page showed at the press, which is what it pushes.

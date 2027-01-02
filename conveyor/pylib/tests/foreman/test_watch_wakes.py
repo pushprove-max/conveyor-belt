@@ -424,7 +424,7 @@ class NewHeldOnce(Watcher):
             W.Poll(NOW).run()
         self.assertEqual(len(puts), 1, puts)
         want = ('#12 waits for the owner\'s yes: its text says that the gain is not measured or that no live case is known. '
-                'On a yes, comment "Benefit approved: <reason>" on the issue.')
+                'On a yes, run control release 12 in its record or comment "Benefit approved: <reason>" on the issue.')
         self.assertIn(want, puts[0])
         self.assertNotIn('a "Benefit:"', puts[0])
 

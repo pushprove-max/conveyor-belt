@@ -420,7 +420,7 @@ html, body {
 
 .tbtn:hover { background: var(--chrome-2); color: var(--chrome-text); border-color: var(--chrome-border); }
 .tbtn.on { background: var(--info-bg); color: var(--info); border-color: var(--info); }
-.tbtn:disabled, .tbtn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.tbtn:disabled, .tbtn[aria-disabled="true"], .mobile-view-toggle button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* Native Send key menu */
 details.sendkey { position: relative; }
@@ -769,7 +769,6 @@ details.sendkey summary::-webkit-details-marker { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dot-working, .dot-waiting, .chat-pending-ring, .chat-step.is-now > .chat-step-sum svg { animation: none; }
   .term-progress.is-indeterminate .term-progress-fill {
     animation: none;
     transform: scaleX(1);
@@ -1295,8 +1294,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .pulse-page, .tool-icon { display: none; }
 :is(.btn-rail, .tbar-right) .tool-icon {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: var(--tool-icon-size, 18px);
+  height: var(--tool-icon-size, 18px);
   fill: none;
   stroke: currentColor;
   stroke-width: 1.8;
@@ -2246,10 +2245,11 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   .touch-bar { display: grid; }
   .tbanner-close { width: 32px; height: 32px; }
   .srail-toggle { min-height: 44px; }
+  .tbar { --tbar-tbtn-h: 32px; --tbar-seg-h: 26px; }
   .tbar .tbtn,
-  .shell-app.embedded .tbar .tbtn { height: 32px; min-height: 32px; }
+  .shell-app.embedded .tbar .tbtn { height: var(--tbar-tbtn-h); min-height: var(--tbar-tbtn-h); }
   .tbar .view-toggle button,
-  .tbar .mobile-view-toggle button { height: 26px; padding: 0 8px; }
+  .tbar .mobile-view-toggle button { height: var(--tbar-seg-h); padding: 0 8px; }
   .mitem { min-height: 40px; }
   .more-popover { max-height: calc(100dvh - 48px); overflow-y: auto; }
 }
@@ -2494,9 +2494,14 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 @media (pointer: coarse) and (max-height: 499px) {
   .tbar,
   .shell-app.embedded .tbar {
-    height: 32px;
-    min-height: 0;
-    max-height: 32px;
+    --tbar-h: 32px;
+    --tbar-min-h: 0;
+    --tbar-max-h: 32px;
+    --tbar-tbtn-h: 30px;
+    --tbar-seg-h: 24px;
+    height: var(--tbar-h);
+    min-height: var(--tbar-min-h);
+    max-height: var(--tbar-max-h);
     flex-wrap: nowrap;
     align-items: center;
     padding: 0 6px;
@@ -2504,12 +2509,12 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   }
   .tbar .tbtn,
   .shell-app.embedded .tbar .tbtn {
-    height: 30px;
-    min-height: 30px;
+    height: var(--tbar-tbtn-h);
+    min-height: var(--tbar-tbtn-h);
   }
   .tbar .view-toggle button,
   .tbar .mobile-view-toggle button {
-    height: 24px;
+    height: var(--tbar-seg-h);
     padding: 0 7px;
   }
   .tab-strip {
@@ -2590,7 +2595,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   .tbar-right { gap: 2px; }
   .tbar-right .seg { gap: 0; padding: 1px; margin-right: 6px; border-radius: 8px; }
   .tbar-right [data-view-mode="chat"] { order: -1; }
-  #term-shell #mobile-view-toggle [data-view-mode="browser"] { display: none; }
+  #term-shell #mobile-view-toggle [data-view-mode="browser"],
+  #term-shell #mobile-view-toggle:not(:has(button:not([hidden]):not([data-view-mode="browser"]))) { display: none; }
   #btn-lock-toggle[aria-label="Lock"] path:last-child,
   #btn-lock-toggle[aria-label="Unlock"] path:first-child { display: none; }
   .tbar-right > .sendkey .sendkey-menu {
@@ -2673,21 +2679,51 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
   .tbar-right #btn-browser .browser-dot { position: static; }
   #btn-browser .tool-icon { order: -1; }
 }
+/* Touch screens share one 44 px / 21 px target rule between .btn-rail and .tbar-right controls.
+   Below 600 px, .tbar-right buttons show text labels so --touch-btn-size resets and they fall back
+   to the existing phone heights (--tbar-tbtn-h / --tbar-seg-h from lines 2249-2253 and 2495-2519).
+   Narrow landscape bars (< 600 px wide, < 500 px high, not .upright) reset the bar, rail button and
+   icon vars back to those compact rules and line 1296; watchUpright() (terminal-viewport.js) sets
+   .upright from the outer screen so a short portrait frame keeps the larger rail target. */
+@media (pointer: coarse) {
+  #term-shell .tbar {
+    --touch-tbar-h: auto;
+    --touch-tbar-min-h: 45px;
+    --touch-tbar-max-h: none;
+    height: var(--touch-tbar-h, var(--tbar-h));
+    min-height: var(--touch-tbar-min-h, var(--tbar-min-h));
+    max-height: var(--touch-tbar-max-h, var(--tbar-max-h));
+  }
+  #term-shell :is(.btn-rail, .tbar-right :is(.tbtn, [data-view-mode])) {
+    --touch-btn-size: 44px;
+    width: var(--touch-btn-size, auto);
+    height: var(--touch-btn-size, var(--tbar-tbtn-h));
+  }
+  :is(.btn-rail, .tbar-right) .tool-icon { --tool-icon-size: 21px; }
+}
+@media (pointer: coarse) and (max-width: 599px) {
+  #term-shell .tbar-right :is(.tbtn, [data-view-mode]) { --touch-btn-size: initial; }
+  #term-shell .tbar-right :is(.view-toggle, .mobile-view-toggle) button { height: var(--tbar-seg-h); }
+}
+@media (pointer: coarse) and (max-width: 599px) and (max-height: 499px) {
+  #term-shell:not(.upright) .tbar {
+    --touch-tbar-h: initial;
+    --touch-tbar-min-h: initial;
+    --touch-tbar-max-h: initial;
+  }
+  #term-shell:not(.upright) .tbar .btn-rail { --touch-btn-size: initial; }
+  #term-shell:not(.upright) .btn-rail .tool-icon { --tool-icon-size: initial; }
+}
 @media (min-width: 600px) and (pointer: coarse) {
-  #term-shell .tbar { height: auto; max-height: none; min-height: 52px; flex-wrap: wrap; }
+  #term-shell .tbar { min-height: 52px; flex-wrap: wrap; }
   #term-shell .tbar-right { gap: 0; }
-  #term-shell :is(.btn-rail, .tbar-right :is(.tbtn, [data-view-mode])) { width: 44px; height: 44px; }
   #term-shell .tbar-right .seg button { height: 42px; min-height: 42px; }
-  :is(.btn-rail, .tbar-right) .tool-icon { width: 21px; height: 21px; }
   .tbar-right #btn-browser .browser-dot { right: 9px; top: 9px; }
   [data-tabs="phone"] .tab-strip { order: 3; flex-basis: 100%; }
 }
-/* Portrait phones (< 600px) keep the same 44 px / 21 px touch target on the icon-only rail button; short landscape bars keep 30 px. */
-@media (pointer: coarse) and (min-height: 500px) {
-  #term-shell .btn-rail { width: 44px; height: 44px; }
-  .btn-rail .tool-icon { width: 21px; height: 21px; }
-}
-@media (min-width: 600px) and (max-width: 620px) and (pointer: coarse) {
+@media (min-width: 600px) and (max-width: 639px) and (pointer: coarse) {
+  #term-shell .tbar-right > :is(#btn-upload, #btn-history, #btn-popout) { display: none; }
+  #term-shell .more-phone-tools { display: contents; }
   #term-shell .tbar-right { padding-left: 0; }
   .tbar-right .seg { margin-right: 0; }
   #btn-pulse { margin-left: 5px; }
@@ -4432,4 +4468,8 @@ details.more-menu > summary::-webkit-details-marker { display: none; }
 .chat-prompt-other:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot-working, .dot-waiting, .chat-pending-ring, .chat-step.is-now > .chat-step-sum svg { animation: none; }
 }

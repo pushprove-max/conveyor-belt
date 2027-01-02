@@ -13,10 +13,14 @@ const parts = {}, win = { DASH_APP: { part: (name, fn) => { parts[name] = fn; },
 const cx = vm.createContext({ window: win, Uint16Array });
 win.DASH_APP.use = (name, shared) => parts[name](shared);
 vm.runInContext(load('heals-quotes.js'), cx);
+vm.runInContext(load('heals-coverage.js'), cx);
+vm.runInContext(load('heals-audit-tabs.js'), cx);
+vm.runInContext(load('heals-audit-batch.js'), cx);
 vm.runInContext(load('heals-codeaudit.js'), cx);
 vm.runInContext(load('heals-ssot.js'), cx);
 vm.runInContext(load('heals-fallbacks.js'), cx);
 const ssot = parts['heals-ssot']();
+const tabs = parts['heals-audit-tabs']({ inst: { deps: {}, ui: {}, cfg: {} }, filedStates: ssot.filedStates });
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const RUN = '0123456789ab';
@@ -200,6 +204,70 @@ test('parseFileResult separates filed cards from error lines and detects queue w
   assert.equal(qWarn.filedSummary, 'Card 3, wave 1: https://github.com/example/sample/issues/92');
   assert.equal(qWarn.errorText, 'conveyor: #92 is filed, but could not be queued');
   assert.equal(qWarn.queueWarn, true);
+  assert.deepEqual(Array.from(qWarn.queueFailedRefs), ['#92']);
+  assert.deepEqual(Array.from(partial.queueFailedRefs), []);
+
+  const localQWarn = ssot.parseFileResult(
+    'Batch 1 (cards 1,2): c20270101T000001-sample-0\nBatch 2 (cards 3): c20270101T000002-sample-0\nconveyor: card c20270101T000002-sample-0 is filed, but could not be queued',
+    false, [1, 2, 3],
+  );
+  assert.equal(localQWarn.queueWarn, true);
+  assert.deepEqual(Array.from(localQWarn.queueFailedRefs), ['c20270101T000002-sample-0']);
+
+  // #4968 E2: queue failure and filing failure in one reply stay split into separate error texts.
+  const bothErr = ssot.parseFileResult(
+    'Batch 1 (cards 1): #501\nconveyor: #501 is filed, but could not be queued: release it\nconveyor: batch 2 failed: rate limit\nconveyor: it and the batches after it were not filed',
+    false, [1, 2],
+  );
+  assert.equal(bothErr.queueWarn, true);
+  assert.equal(bothErr.queueErrorText, 'conveyor: #501 is filed, but could not be queued: release it');
+  assert.equal(bothErr.fileErrorText, 'conveyor: batch 2 failed: rate limit; conveyor: it and the batches after it were not filed');
+  assert.doesNotMatch(bothErr.queueErrorText, /rate limit/);
+  assert.doesNotMatch(bothErr.fileErrorText, /could not be queued/);
+  assert.equal(bothErr.queueErrorByRef.get('#501'), 'conveyor: #501 is filed, but could not be queued: release it');
+
+  // #4968 E6: already-filed cards are tracked in beforeNs so the receipt never treats them as newly queued.
+  const prior = ssot.parseFileResult(
+    'Card 1: filed before as #501\nCard 2, wave 1: https://github.com/example/sample/issues/502',
+    true, [1, 2],
+  );
+  assert.deepEqual(plain(prior.filedNs), [1, 2]);
+  assert.deepEqual(plain(prior.beforeNs), [1]);
+  assert.deepEqual(plain(prior.remainingNs), []);
+
+  // F3: record-write failure attribution applies only to the affected batch/card, or all cards when unattributed.
+  const batchLost = ssot.parseFileResult(
+    `Batch 1 (cards 1,2): c111\nBatch 2 (cards 3,4): c222\n` +
+    `conveyor: batch 2 (cards 3,4) of the SSOT audit ${RUN} is filed as c222, but the record could not keep it: the batches after it were not filed, and a run again files it twice`,
+    false, [1, 2, 3, 4],
+  );
+  assert.deepEqual(plain(batchLost.filedNs), [1, 2, 3, 4]);
+  assert.deepEqual(plain(batchLost.recordLostNs), [3, 4]);
+  assert.deepEqual(Array.from(batchLost.recordLostRefs), ['c222']);
+  assert.equal(batchLost.recordLostAll, false);
+
+  const cardLost = ssot.parseFileResult(
+    `Card 1, wave 1: https://github.com/example/sample/issues/501\nCard 2, wave 1: https://github.com/example/sample/issues/502\n` +
+    `conveyor: card 2 of the SSOT audit ${RUN} is filed as #502, but its finding could not be set filed in /tmp/store`,
+    false, [1, 2],
+  );
+  assert.deepEqual(plain(cardLost.recordLostNs), [2]);
+  assert.deepEqual(Array.from(cardLost.recordLostRefs), ['#502']);
+  assert.equal(cardLost.recordLostAll, false);
+
+  const allLost = ssot.parseFileResult(
+    'Card 1, wave 1: c111\nCard 2, wave 1: c222\nconveyor: the record could not keep it',
+    false, [1, 2],
+  );
+  assert.deepEqual(plain(allLost.recordLostNs), [1, 2]);
+  assert.equal(allLost.recordLostAll, true);
+
+  const okIgnored = ssot.parseFileResult(
+    'Card 1, wave 1: c111\nconveyor: the record could not keep it',
+    true, [1],
+  );
+  assert.deepEqual(plain(okIgnored.recordLostNs), []);
+  assert.equal(okIgnored.recordLostAll, false);
 });
 
 // Bug it catches (#3694): multi-select ssot-file args omitted --batch for 2+ cards or sent --batch for 1 card, or
@@ -264,31 +332,18 @@ test('coverageNote, runningSteps, and applyLocal report plain truncation, wave p
     truncated: true, truncationReason: 'max_groups',
     skipped: { nonSource: 226, symlinks: 1, fixtures: 7, parseErrors: 1, vendored: 4, binary: 2, generated: 3, nonRegular: 1, tooLarge: 2, customKind: 2, ignoredZero: 0 },
   });
-  assert.match(msg, /^Included 10 of 25 candidate groups across 40 scanned files \(candidate group limit reached\)\./);
-  assert.doesNotMatch(msg, /Truncated coverage/i);
+  assert.match(msg, /^Included 10 of 25 candidate groups \(candidate group limit reached\)\./);
+  assert.doesNotMatch(msg, /Truncated coverage|scanned files|Skipped:/i);
   assert.doesNotMatch(msg, /watermark/i);
   assert.match(msg, /Groups beyond the limit were not reviewed yet\./);
-  assert.match(msg, /226 non-source/);
-  assert.match(msg, /1 symlink\b/);
-  assert.match(msg, /7 fixtures/);
-  assert.match(msg, /1 parse error\b/);
-  assert.match(msg, /4 vendored/);
-  assert.match(msg, /2 binary/);
-  assert.match(msg, /3 generated/);
-  assert.match(msg, /1 non-regular/);
-  assert.match(msg, /2 too large/);
-  assert.match(msg, /2 custom kind/);
-  assert.doesNotMatch(msg, /nonSource|parseErrors|1 symlinks|ignoredZero/);
 
   const pluralMsg = ssot.coverageNote({
     scannedFiles: 1, candidateGroupsTotal: 1, includedGroups: 1,
     truncated: true, truncationReason: 'max_bytes',
     skipped: { symlinks: 2, fixtures: 1, parseErrors: 3 },
   });
-  assert.match(pluralMsg, /^Included 1 of 1 candidate group across 1 scanned file \(dossier byte limit reached\)\./);
-  assert.match(pluralMsg, /2 symlinks/);
-  assert.match(pluralMsg, /1 fixture\b/);
-  assert.match(pluralMsg, /3 parse errors/);
+  assert.match(pluralMsg, /^Included 1 of 1 candidate group \(dossier byte limit reached\)\./);
+  assert.doesNotMatch(pluralMsg, /scanned file|Skipped:/i);
   const noSkip = ssot.coverageNote({ scannedFiles: 12, candidateGroupsTotal: 8, includedGroups: 4, truncated: true, truncationReason: 'max_groups', skipped: {} });
   assert.doesNotMatch(noSkip, /Skipped:/);
   const waveMsg = ssot.coverageNote({
@@ -358,6 +413,18 @@ test('formatRunNote, shouldClearStartNote, and validateArea format status notes,
   assert.equal(ssot.shouldClearStartNote(noId, { id: pending.prevId, state: 'queued' }), false, 'stale queued snapshot');
   assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, start: '2026-10-01T11:59:59Z' }), false, 'scan already finished before this click');
   assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, start: '2026-10-01T12:00:00Z' }), true, 'scan records round down to whole seconds');
+  assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, asked: Date.parse('2026-10-01T11:59:59Z') * 1000, start: '2026-10-01T12:00:00Z' }), false, 'microsecond asked before start time');
+  assert.equal(ssot.shouldClearStartNote(noId, { id: RUN, asked: Date.parse('2026-10-01T12:00:00Z') * 1000 + 250, start: '2026-10-01T11:59:59Z' }), true, 'microsecond asked at start time');
+  const cov = parts['heals-coverage']();
+  const baseRun = { id: '111111111111', state: 'running', start: '2026-10-01T12:00:00Z', asked: 1790856000000100 };
+  const newerRun = { id: '222222222222', state: 'running', start: '2026-10-01T12:00:00Z', asked: 1790856000000200 };
+  assert.equal(cov.isNewer(baseRun, newerRun), true, 'breaks start tie using microsecond asked');
+  assert.equal(cov.isNewer(newerRun, baseRun), false);
+  assert.equal(cov.stale(newerRun, baseRun), true, 'older asked in same start second is stale');
+  assert.equal(cov.stale(baseRun, newerRun), false);
+  assert.equal(cov.isNewer({ ...baseRun, asked: '2026-10-01T12:00:00.100Z' }, { ...newerRun, asked: '2026-10-01T12:00:00.200Z' }), true);
+  assert.match(cov.describe({ state: 'running' }, { candidateGroupsTotal: 1, handledGroups: 0, reviewedGroups: 0, remainingGroups: 1, reviewedPairs: 0, remainingPairs: 1 }, null, { unavailable: true }), /^Status unavailable\./);
+  assert.match(cov.describe({ state: 'queued' }, undefined, null, { unavailable: true }), /^Status unavailable\./);
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'queued' }), true);
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'running' }), true);
   assert.equal(ssot.shouldClearStartNote(pending, { id: RUN, state: 'done' }), true);
@@ -370,4 +437,218 @@ test('formatRunNote, shouldClearStartNote, and validateArea format status notes,
   for (const bad of ['/etc/passwd', '-flag', 'src/../etc', 'src//api', 'src/./api', '.', 'src/has space', 'a'.repeat(201)]) {
     assert.equal(ssot.validateArea(bad).ok, false, `must reject invalid area ${bad}`);
   }
+});
+
+// Bug it catches (#4957): Filed & Landed conflated Landed entries with Verified fixes, hid partial counts behind a cap,
+// or dropped optimistic local filings from filedCounts.
+test('filedCountsOf and filedSummary distinguish landed awaiting verification from verified fixes', () => {
+  const cmd = 'conveyor.sh deadcode-audit verify';
+  const landed66 = Array.from({ length: 66 }, (_, i) => ({ pairId: `unreferenced-symbol:${i}`, status: 'Landed' }));
+  const s66 = tabs.filedSummary({ open: [], filed: landed66 }, cmd);
+  assert.deepEqual(plain(s66.counts), { Filed: 0, Landed: 66, Verified: 0, 'Still present': 0, 'Could not verify': 0 });
+  assert.equal(s66.status, '66 awaiting verify');
+  assert.equal(s66.tone, 'warn');
+  assert.match(s66.sub, /0 filed · 66 landed awaiting verification · 0 verified · 0 still present · 0 could not verify/);
+  assert.match(s66.sub, /`conveyor\.sh deadcode-audit verify`/);
+  assert.doesNotMatch(s66.sub, /automatically/i);
+
+  const mixed = tabs.filedSummary({
+    filedCounts: { Filed: 2, Landed: 3, Verified: 1, 'Still present': 1, 'Could not verify': 1 },
+  }, cmd);
+  assert.equal(mixed.status, '1 still present');
+  assert.equal(mixed.tone, 'bad');
+  assert.match(mixed.sub, /2 filed · 3 landed awaiting verification · 1 verified · 1 still present · 1 could not verify/);
+
+  const allVer = tabs.filedSummary({
+    filedCounts: { Filed: 0, Landed: 0, Verified: 4, 'Still present': 0, 'Could not verify': 0 },
+  }, cmd);
+  assert.equal(allVer.status, 'All verified');
+  assert.equal(allVer.tone, 'ok');
+  assert.doesNotMatch(allVer.sub, /automatically/i);
+  assert.match(allVer.sub, /Run `conveyor\.sh deadcode-audit verify <pair id>` to recheck a verified fix\./);
+
+  // Unknown statuses never count as Verified, and missing status matches row display ("Filed").
+  assert.deepEqual(plain(tabs.filedCountsOf({ filed: [{ pairId: 'a' }, { pairId: 'b', status: 'Pending' }] })),
+    { Filed: 1, Landed: 0, Verified: 0, 'Still present': 0, 'Could not verify': 0 });
+
+  // Capped snapshot without filedCounts refuses to report misleading partial counts.
+  const capped = tabs.filedSummary({ filed: landed66.slice(0, 50), hidden: { filed: 16 } }, cmd);
+  assert.equal(capped.counts, null);
+  assert.equal(capped.tone, 'quiet');
+  assert.doesNotMatch(capped.sub, /0 verified/);
+
+  // Invalid filedCounts is rejected rather than defaulting.
+  assert.equal(tabs.filedCountsOf({ filedCounts: { Filed: 0, Landed: -1, Verified: 0, 'Still present': 0, 'Could not verify': 0 } }), null);
+
+  // Empty store shows None and explains explicit verification.
+  const empty = tabs.filedSummary({ filed: [] }, cmd);
+  assert.equal(empty.status, 'None');
+  assert.equal(empty.tone, 'quiet');
+
+  // Multi-project summing combines all projects' counts accurately.
+  const multi = tabs.filedCountsOf({ projects: [
+    { filedCounts: { Filed: 1, Landed: 2, Verified: 0, 'Still present': 0, 'Could not verify': 0 } },
+    { filedCounts: { Filed: 0, Landed: 4, Verified: 3, 'Still present': 1, 'Could not verify': 0 } },
+  ] });
+  assert.deepEqual(plain(multi), { Filed: 1, Landed: 6, Verified: 3, 'Still present': 1, 'Could not verify': 0 });
+
+  // Optimistic local filing increments a shallow copy of filedCounts.Filed without mutating the snapshot object.
+  const rawCounts = { Filed: 1, Landed: 2, Verified: 0, 'Still present': 0, 'Could not verify': 0 };
+  const norm = ssot.normalizeSsot({ open: [{ pairId: P1 }], filed: [], filedCounts: rawCounts });
+  const local = { dismissed: new Map(), restored: new Set(), filed: new Map([[P1, { ref: '#10' }]]) };
+  const applied = ssot.applyLocal(norm, local);
+  assert.equal(rawCounts.Filed, 1);
+  assert.equal(applied.filedCounts.Filed, 2);
+});
+
+// Bug it catches (#4968): split batch state regressed confirmed refs on stale reads or partial failure, emitted
+// duplicate card refs and "0 issues" for local cards, used speculative counts instead of active group + confirmed count,
+// or mixed queue failures into not-filed outcomes.
+test('auditBatch keeps confirmed refs monotonic, deduplicates cards, omits 0 issues for local cards, and separates queue failure', () => {
+  const ab = win.DASH_APP.auditBatch;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const ids = Array.from({ length: 8 }, (_, i) => `undisposed-listener:${String(i + 1).repeat(16)}`);
+  const entries = new Map(ids.map((id, i) => [id, { item: { pairId: id }, scanId: RUN, cardN: i + 1, mode: 'queue' }]));
+  const groups = [
+    { scanId: RUN, mode: 'queue', entries: [0, 1, 2].map((i) => entries.get(ids[i])) },
+    { scanId: RUN, mode: 'queue', entries: [3, 4, 5, 6, 7].map((i) => entries.get(ids[i])) },
+  ];
+  const b = ab.create({ repo: 'sample', groups, allIds: ids, entries });
+  assert.equal(ab.progressNote(b), 'group 1 of 2');
+  assert.equal(ab.headline(b, ab.summarize(b), plural), 'Filing group 1 of 2 · 0 of 8 saved');
+
+  // Groups of 1, 1, 2, 3, 1 across 5 distinct local cards.
+  const cardOf = ['c1', 'c2', 'c3', 'c3', 'c4', 'c4', 'c4', 'c5'];
+  for (let i = 0; i < 3; i += 1) ab.recordConfirmed(b, ids[i], cardOf[i], 'queued');
+  b.activeGroup = 1;
+  // Stale live read for first 3 cards must never downgrade 'queued' back to 'saved', and confirms 4 more.
+  ab.reconcileLive(b, (pid) => {
+    const idx = ids.indexOf(pid);
+    return idx >= 0 && idx < 7 ? { state: 'filed', ref: cardOf[idx] } : null;
+  });
+  assert.equal(b.confirmed.get(ids[0]).status, 'queued');
+  assert.equal(b.confirmed.get(ids[6]).status, 'saved');
+  assert.equal(ab.headline(b, ab.summarize(b), plural), 'Filing group 2 of 2 · 7 of 8 saved');
+  // Partial failure / unsent calls must ignore already confirmed IDs.
+  assert.equal(ab.recordFailed(b, ids[6], 'timeout'), false);
+  assert.equal(ab.recordUnsent(b, ids[0]), false);
+  assert.deepEqual(ab.outstandingIds(b), [ids[7]]);
+
+  ab.recordConfirmed(b, ids[3], 'c3', 'queued');
+  ab.recordConfirmed(b, ids[4], 'c4', 'queued');
+  ab.recordConfirmed(b, ids[5], 'c4', 'queued');
+  ab.recordConfirmed(b, ids[6], 'c4', 'queued');
+  ab.recordConfirmed(b, ids[7], 'c5', 'queued');
+  b.phase = 'ok';
+  b.activeGroup = -1;
+  const sum = ab.summarize(b);
+  assert.equal(sum.confirmed, 8);
+  assert.equal(sum.uniqueCards, 5);
+  assert.equal(sum.issueCount, 0);
+  assert.equal(ab.headline(b, sum, plural), '8 findings queued in 5 cards');
+  assert.equal(ab.totalsText(sum, plural), '8 findings filed in 5 cards');
+  assert.equal(ab.refsLine(sum, plural), 'c1 (1 finding), c2 (1 finding), c3 (2 findings), c4 (3 findings), c5 (1 finding)');
+  assert.doesNotMatch(ab.refsLine(sum, plural), /Batch|undisposed-listener|0 issues/);
+
+  // Queue failure stays distinct from filing failure and never regresses to saved or queued.
+  const b2 = ab.create({ repo: 'sample', groups: [groups[0]], allIds: ids.slice(0, 3), entries });
+  ab.recordConfirmed(b2, ids[0], '#501', 'queued');
+  ab.recordConfirmed(b2, ids[1], '#502', 'queue-failed', { reason: 'release #502' });
+  ab.recordConfirmed(b2, ids[1], '#502', 'saved');
+  ab.recordFailed(b2, ids[2], 'network error');
+  b2.phase = 'partial';
+  const sum2 = ab.summarize(b2);
+  assert.equal(sum2.queued, 1);
+  assert.equal(sum2.queueFailed, 1);
+  assert.equal(sum2.failed, 1);
+  assert.equal(sum2.issueCount, 2);
+  assert.equal(ab.headline(b2, sum2, plural), '1 queued, 1 not queued, 1 not filed');
+  assert.equal(ab.totalsText(sum2, plural), '2 findings filed in 2 cards · 2 issues');
+  const om = ab.outcomesMap(b2);
+  assert.equal(om.get(ids[1]).doneChip, 'Not queued');
+  assert.equal(om.get(ids[1]).tone, 'warn');
+  assert.equal(om.get(ids[1]).reason, 'release #502');
+  assert.equal(om.get(ids[2]).state, 'not-filed');
+  assert.deepEqual(ab.outstandingIds(b2), [ids[2]]);
+  // #4968 E9: failReason omits the receipt's card list.
+  const reason2 = ab.failReason(b2, sum2, plural);
+  assert.match(reason2, /2 findings filed in 2 cards · 2 issues/);
+  assert.match(reason2, /release #502/);
+  assert.match(reason2, /network error/);
+  assert.doesNotMatch(reason2, /#501|1 finding/);
+  // #4968 E7 & E8: retry preserves earlier queue failure alongside a second one, and clears filing failure once confirmed.
+  const b2Retry = ab.create({ repo: 'sample', groups: [groups[0]], allIds: [ids[2]], entries, prev: b2 });
+  assert.deepEqual(plain(ab.queueErrors(b2Retry)), ['release #502']);
+  assert.equal(b2Retry.confirmed.get(ids[0]).status, 'queued');
+  assert.equal(b2Retry.confirmed.get(ids[1]).status, 'queue-failed');
+  ab.recordFailed(b2Retry, ids[2], 'HTTP 504');
+  assert.deepEqual(plain(ab.filingErrors(b2Retry)), ['HTTP 504']);
+  ab.recordConfirmed(b2Retry, ids[2], '#503', 'queue-failed', { reason: 'release #503' });
+  assert.deepEqual(plain(ab.queueErrors(b2Retry)), ['release #502', 'release #503']);
+  assert.deepEqual(plain(ab.filingErrors(b2Retry)), []);
+});
+
+// Bug it catches (#4963): costDisplay must distinguish zero, sub-cent, estimated, waiting, pending, partial and unavailable pricing,
+// and costKey must track cost updates without changing progressKey (which drives review progress age).
+test('costDisplay and costKey distinguish all cost states without altering progressKey', () => {
+  const cov = parts['heals-coverage']();
+  const baseRun = { id: RUN, state: 'running', start: '2027-01-02T05:00:00Z', batch: 1, batches: 3 };
+  const money = (v, est) => `${est ? '~' : ''}$${v.toFixed(2)}`;
+
+  // progressKey stays invariant on cost-only changes while costKey changes.
+  const pk0 = cov.progressKey(baseRun);
+  const pk1 = cov.progressKey({ ...baseRun, cost: { usd: 0.12, state: 'estimated', freshness: 'live', estimated: true, model: 'm1' } });
+  assert.equal(pk0, pk1);
+  assert.notEqual(
+    cov.costKey({ ...baseRun, cost: { usd: 0.12, state: 'estimated', model: 'm1' } }),
+    cov.costKey({ ...baseRun, cost: { usd: 0.25, state: 'estimated', model: 'm1' } }),
+  );
+  assert.notEqual(
+    cov.costKey({ ...baseRun, cost: { usd: 0.12, state: 'estimated', model: 'm1' } }),
+    cov.costKey({ ...baseRun, cost: { usd: 0.12, state: 'estimated', model: 'm2' } }),
+  );
+
+  assert.equal(cov.costDisplay(null, true, money), null);
+  assert.equal(cov.costDisplay({ usd: 0, state: 'exact', estimated: false, pendingCall: false }, false, money).label, '$0.00');
+  assert.equal(cov.costDisplay({ usd: 0.0023, state: 'exact', estimated: false, pendingCall: false }, false, money).label, '<$0.01');
+  const nearCent = cov.costDisplay({ usd: 0.0099998, state: 'exact', estimated: false, pendingCall: false }, false, money);
+  assert.equal(nearCent.label, '<$0.01');
+  assert.equal(nearCent.title, '$0.0099998');
+  assert.equal(cov.costDisplay({ usd: 0.0004, state: 'estimated', estimated: true, pendingCall: false }, true, money).label, '~<$0.01 est.');
+  assert.equal(cov.costDisplay({ usd: 0.42, state: 'estimated', estimated: true, pendingCall: false }, true, money).label, '~$0.42 est.');
+  assert.equal(cov.costDisplay({ usd: null, state: 'waiting', pendingCall: false }, true, money).label, 'Waiting for usage');
+  assert.equal(cov.costDisplay({ usd: null, state: 'pending', pendingCall: true }, true, money).label, 'Active call pending');
+  assert.equal(cov.costDisplay({ usd: 0.15, state: 'partial', pendingCall: true }, true, money).label, '$0.15 · active call pending');
+  assert.equal(cov.costDisplay({ usd: 0.15, state: 'partial', pendingCall: false, unpriced: 1 }, false, money).label, '$0.15 · partial');
+  assert.equal(cov.costDisplay({ usd: null, state: 'unavailable', unpriced: 1 }, false, money).label, 'Pricing unavailable');
+  // Bug it catches (#4963 E17): unreadable usage snapshot must show Usage unavailable with its reason, not Waiting for usage.
+  const errDisp = cov.costDisplay({ usd: null, state: 'error', error: 'Cannot read usage snapshot' }, true, money);
+  assert.equal(errDisp.label, 'Usage unavailable');
+  assert.equal(errDisp.tone, 'warn');
+  assert.equal(errDisp.title, 'Cannot read usage snapshot');
+  assert.notEqual(
+    cov.costKey({ ...baseRun, cost: { usd: null, state: 'error', error: 'a' } }),
+    cov.costKey({ ...baseRun, cost: { usd: null, state: 'error', error: 'b' } }),
+  );
+
+  // Bug it catches (#4963 E6, E17, F2): delayed snapshots must not roll back a newer cost/model or clear a usage
+  // read error; only a fresh host progress read clears an error.
+  const newer = { id: RUN, cost: { seq: 3, liveBytes: 400, usd: 0.45, state: 'estimated', freshness: 'live', model: 'm2', updatedAt: '2027-01-02T05:00:10Z' } };
+  const errRun = { id: RUN, cost: { seq: 0, state: 'error', freshness: 'error', error: 'unreadable' } };
+  assert.equal(cov.costStale(newer, errRun), false);
+  assert.equal(cov.costStale(errRun, newer), true);
+  assert.equal(cov.costStale(errRun, newer, { fresh: true }), false);
+  assert.equal(cov.costStale(newer, { id: RUN, cost: null }), true);
+  assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 2, liveBytes: 500, usd: 0.12, freshness: 'live', model: 'm1' } }), true);
+  assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 3, liveBytes: 200, usd: 0.12, freshness: 'live', model: 'm1' } }), true);
+  assert.equal(cov.costStale(newer, { id: RUN, cost: { seq: 4, liveBytes: 100, usd: 0.50, freshness: 'final', model: 'm2' } }), false);
+  assert.equal(cov.costStale(
+    { id: RUN, cost: { usd: 0.45, freshness: 'live', model: 'm2', updatedAt: '2027-01-02T05:00:10Z' } },
+    { id: RUN, cost: { usd: 0.12, freshness: 'live', model: 'm1', updatedAt: '2027-01-02T05:00:05Z' } },
+  ), true);
+  assert.equal(cov.costStale(
+    { id: RUN, cost: { usd: 0.45, freshness: 'live', model: 'm2' } },
+    { id: RUN, cost: { usd: 0.12, freshness: 'live', model: 'm1' } },
+  ), true);
+  assert.equal(cov.costStale(newer, { id: 'eeeeeeeeeeee', cost: { seq: 1, usd: 0.01 } }), false);
 });

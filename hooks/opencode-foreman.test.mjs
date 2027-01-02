@@ -511,6 +511,32 @@ test('read-only tools skip guard subprocesses, rewrites update shell input, and 
   // Bug caught (#4005): outside tmux, emitState must not spawn the launcher on read-only tools.
   assert.equal(calls.length, 0)
 
+  // Bug caught (#4927): execute.after forwards HTML file writes/edits/patches only when a browser env is set and enqueues no context.
+  nextReply = { error: null, stdout: 'should not be enqueued', stderr: '' }
+  const savedUrl = process.env.CB_BROWSER_URL
+  const savedCard = process.env.CONVEYOR_CARD
+  try {
+    process.env.CB_BROWSER_URL = 'http://127.0.0.1:20099'
+    delete process.env.CONVEYOR_CARD
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'w1', tool: 'write', input: { path: 'app.js' }, output: 'ok' })
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'pm1', tool: 'patch', input: { patchText: '*** Begin Patch\n*** Update File: reports/notes.md\n@@\n+See mockup.html\n*** End Patch\n' }, output: 'ok' })
+    assert.equal(calls.length, 0)
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'w2', tool: 'write', input: { path: 'reports/m.html' }, output: 'ok' })
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'e1', tool: 'edit', input: { path: 'reports/m.html' }, output: 'ok' })
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'p1', tool: 'patch', input: { patchText: '*** Begin Patch\n*** Add File: reports/m.html\n+<html></html>\n*** End Patch\n' }, output: 'ok' })
+    assert.equal(calls.length, 3)
+    assert.deepEqual(calls.map(c => c.tool_name), ['Write', 'Edit', 'patch'])
+    assert.deepEqual(await drainContext('ses_one'), [])
+    process.env.CONVEYOR_CARD = 'c-1'
+    await toolHooks['execute.after']({ sessionID: 'ses_one', callID: 'w3', tool: 'write', input: { path: 'reports/m.html' }, output: 'ok' })
+    assert.equal(calls.length, 3)
+  } finally {
+    if (savedUrl === undefined) delete process.env.CB_BROWSER_URL
+    else process.env.CB_BROWSER_URL = savedUrl
+    if (savedCard === undefined) delete process.env.CONVEYOR_CARD
+    else process.env.CONVEYOR_CARD = savedCard
+  }
+
   // Command rewrite updates call.input.command in place and preserves any allow-with-note message.
   nextReply = {
     error: null,

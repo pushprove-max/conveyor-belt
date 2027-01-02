@@ -583,14 +583,15 @@ def migrate_parents(c, folder, repo, opened=None):
 
 
 def dated(c, v, o):
-    """The owner's release: each issue of v the record holds (each of v when o's unlabeled is set) dated in released,
-    with the sum of its body (o's sums, relsums()) when it has one."""
+    """The owner's release: each issue of v the record holds (each of v when o's unlabeled is set, or each in o's
+    benefit) dated in released, with the sum of its body (o's sums, relsums()) when it has one."""
     if o.get("sums") is None:
         raise Refused("conveyor: control release: the owner's release needs the sums of the bodies it dates (sums=); nothing changed", 2)
     t = clock(o.get("clock"))
+    bf = o.get("benefit") or ()
     add = {}
     for n in v:
-        if n in c["held"] or o.get("unlabeled"):
+        if n in c["held"] or o.get("unlabeled") or n in bf:
             s = o["sums"].get(str(n))
             add[str(n)] = t if s is None else {"at": t, "sum": s}
     c["released"] = {**c["released"], **add}
@@ -609,9 +610,35 @@ def nowlist(c, v, o):
 
 
 def release(c, a, args, o):
-    """release <issue>..., and now <issue>: the owner's (no releaseby) dated (dated()); each issue unheld and seen,
-    but o's umbrellas, which the split still holds (lib/control.sh: control() releases their parts).
-    now <card id> (a card with no GitHub issue: cardidre, ending in -0) only joins now."""
+    """release <issue>..., release --undo <UTC time> <issue>..., now <issue>, and now --undo <UTC time> <issue>...:
+    the owner's (no releaseby) dated (dated()); each issue unheld and seen, but o's umbrellas, which the split still
+    holds (lib/control.sh: control() releases their parts). --undo removes only released entries (and, for now, now
+    entries) still at that UTC time on unheld issues, never adding a hold. now <card id> (a card with no GitHub issue:
+    cardidre, ending in -0) only joins now."""
+    if args[:1] == ["--undo"]:
+        if len(args) < 3 or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", args[1]):
+            bad(a, args)
+        v = issues(a, args[2:])
+        t = args[1]
+        rel = c["released"]
+        kept = []
+        for n in v:
+            e = rel.get(str(n))
+            at = e.get("at") if isinstance(e, dict) else e
+            if n in c["held"] or at != t or (a == "now" and n not in c["now"]):
+                kept.append(f"#{n}")
+        if kept:
+            what = "Start now" if a == "now" else "release"
+            raise Refused(f"conveyor: control {a} --undo: {', '.join(kept)} changed since that {what}; nothing changed", 2)
+        drop = {str(n) for n in v}
+        c["released"] = {k: x for k, x in rel.items() if k not in drop}
+        if a == "now":
+            c["now"] = [x for x in c["now"] if x not in v]
+            if "nowSince" in c:
+                c["nowSince"] = {k: x for k, x in c["nowSince"].items() if k not in drop}
+            if "nowAt" in c:
+                c["nowAt"] = {k: x for k, x in c["nowAt"].items() if k not in drop}
+        return
     if a == "now" and o.get("open") is None:
         raise Refused("conveyor: control now needs the open issues (open=); nothing changed", 2)
     if a == "now" and len(args) == 1 and "\n" not in args[0] and re.search(o["cardidre"], args[0]) and args[0].endswith("-0"):

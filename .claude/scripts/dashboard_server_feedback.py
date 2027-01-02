@@ -4,7 +4,6 @@
 # lock-checked stale-patch 409 responses, idempotent resends, and opt-in public issue comments.
 import json
 import math
-import os
 import re
 import shlex
 import subprocess
@@ -34,15 +33,6 @@ _STALE_MISSING_RE = re.compile(
 _SHOT_ERR_RE = re.compile(
     r'^(?:conveyor:\s*)?(?:invalid|missing|mismatched) screenshot\b.*$'
 )
-
-
-def _retrynotes():
-    """Import conveyor/pylib/retrynotes.py directly as the single source of truth for notes validation."""
-    conveyor_dir = os.path.join(os.path.dirname(os.path.dirname(_base.HERE)), 'conveyor')
-    if conveyor_dir not in sys.path:
-        sys.path.insert(0, conveyor_dir)
-    from pylib import retrynotes
-    return retrynotes
 
 
 class _FeedbackError(Exception):
@@ -94,7 +84,7 @@ def _parse_feedback(url_card, raw_body):
         raise _FeedbackError(400, 'feedback payload is empty')
     if b'\x00' in raw_body:
         raise _FeedbackError(400, 'feedback payload contains NUL byte')
-    rn = _retrynotes()
+    rn = _base.retrynotes()
     try:
         text = raw_body.decode('utf-8')
     except UnicodeDecodeError as err:
@@ -171,7 +161,7 @@ def _parse_feedback(url_card, raw_body):
 
 def format_public_comment(card, notes):
     """Build an explicit opt-in public tracker summary reusing pylib.retrynotes._format_note."""
-    rn = _retrynotes()
+    rn = _base.retrynotes()
     noun = 'note' if len(notes) == 1 else 'notes'
     header = f'Retry requested for card {card} ({len(notes)} {noun}):'
     body = '\n'.join(rn._format_note(note) for note in notes)

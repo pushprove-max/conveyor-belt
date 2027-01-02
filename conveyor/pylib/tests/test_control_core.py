@@ -221,6 +221,7 @@ class Actions(Base):
         r = self.rec("release", "4", keys=["releaseby=retry"])
         self.assertEqual((r["held"], list(r["released"])), ([8], ["5", "3"]))
         self.assertEqual(self.rec("release", "9", keys=["sums={}", "unlabeled=1"])["released"]["9"], "2026-01-01T00:00:00Z")
+        self.assertEqual(sorted(self.rec("release", "10", "11", keys=["sums={}", "benefit=[10]"])["released"]), ["10", "3", "5", "9"])
         r = self.rec("now", "7", keys=["sums={}", "open=[7,9]"])
         self.assertEqual([r[k] for k in ("now", "nowAsked", "nowAt")], [[7], 3, {"7": 3}])
         for args, keys in ((("now", "7", "8"), ["sums={}", "open=[]"]), (("now", "7"), ["sums={}"]), (("release", "7"), [])):
@@ -953,6 +954,7 @@ class Parity(Base):
             if line == "now 7":
                 since = {"7": "2026-01-01T00:00:00Z"}
             self.assertEqual(record.pop("nowSince", None), since, line)
+            self.assertEqual(record.pop("pushTestsOn", None), "local", line)
             got.append((line, rc, sha(rc, json.loads(out), core.dump(record), json.loads(holds))))
         return got
 

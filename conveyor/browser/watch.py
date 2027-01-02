@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import stat
 import sys
@@ -24,6 +25,7 @@ class Watch:
     interval: int
     preserve: bool
     signature: tuple[int, int, int]
+    auto: bool = False
     reloads: int = 0
     task: asyncio.Task | None = None
 
@@ -86,8 +88,9 @@ def prepare(rec, method: str, route: str, body: dict[str, Any]) -> tuple[int, di
         return 400, {'error': 'watch requires an absolute path without control characters'}
     interval = body.get('intervalMs', 200)
     preserve = body.get('preserveScroll', True)
-    if type(interval) is not int or not isinstance(preserve, bool):
-        return 400, {'error': 'intervalMs must be an integer and preserveScroll must be a boolean'}
+    auto = body.get('auto', False)
+    if type(interval) is not int or not isinstance(preserve, bool) or not isinstance(auto, bool):
+        return 400, {'error': 'intervalMs must be an integer and preserveScroll/auto must be booleans'}
     try:
         real = os.path.realpath(path)
         st = os.stat(real)
@@ -97,7 +100,13 @@ def prepare(rec, method: str, route: str, body: dict[str, Any]) -> tuple[int, di
         return 400, {'error': str(exc)}
     if not stat.S_ISREG(st.st_mode):
         return 400, {'error': f'not a regular file: {real}'}
-    return 0, Watch(real, Path(real).as_uri(), max(100, min(interval, 5000)), preserve, _signature(st))
+    if auto:
+        if any(entry.path == real for entry in rec.watch_tasks.values()):
+            rec.auto_watched.add(real)
+            return 200, {'skipped': True, 'reason': 'already-watched', 'path': real, 'watching': True}
+        if real in rec.auto_watched:
+            return 200, {'skipped': True, 'reason': 'already-auto-watched', 'path': real, 'watching': False}
+    return 0, Watch(real, Path(real).as_uri(), max(100, min(interval, 5000)), preserve, _signature(st), auto=auto)
 
 
 def _notify(rec, tid, entry, action):
@@ -105,27 +114,43 @@ def _notify(rec, tid, entry, action):
 
 
 async def start(rec, entry: Watch):
-    client, ctrl = rec.cdp, rec.ctrl
-    active = client.targets.get(client.active_target_id)
-    for page in client.page_targets():
-        if page.url.partition('#')[0] == entry.url:
-            tid = page.target_id
-            await ctrl.switch_tab(tid)
-            await ctrl.reload(tid, ignore_cache=True)
-            break
-    else:
-        if active and active.url in ('', 'about:blank'):
-            result = await ctrl.open_url(entry.url)
+    # Serialize watch starts per terminal so concurrent hooks cannot open duplicate tabs for one file.
+    async with rec.watch_lock:
+        if entry.auto:
+            if any(w.path == entry.path for w in rec.watch_tasks.values()):
+                rec.auto_watched.add(entry.path)
+                return {'skipped': True, 'reason': 'already-watched', 'path': entry.path, 'watching': True}
+            if entry.path in rec.auto_watched:
+                return {'skipped': True, 'reason': 'already-auto-watched', 'path': entry.path, 'watching': False}
+        client, ctrl = rec.cdp, rec.ctrl
+        active = client.targets.get(client.active_target_id)
+        for existing_tid, existing in rec.watch_tasks.items():
+            if existing.path == entry.path and existing_tid in client.targets:
+                tid = existing_tid
+                await ctrl.switch_tab(tid)
+                await ctrl.reload(tid, ignore_cache=True)
+                break
         else:
-            result = await ctrl.new_tab(entry.url)
-        tid = result['targetId']
-    if rec.cdp is not client or not client.connected or tid not in client.targets:
-        raise ValueError('watch tab closed during navigation')
-    on_target_destroyed(rec, tid)
-    entry.task = asyncio.create_task(_poll(rec, client, tid, entry))
-    rec.watch_tasks[tid] = entry
-    _notify(rec, tid, entry, 'navigate')
-    return dict(entry.info(tid), watching=True, profileLabel=rec.profile_label())
+            for page in client.page_targets():
+                if page.url.partition('#')[0] == entry.url:
+                    tid = page.target_id
+                    await ctrl.switch_tab(tid)
+                    await ctrl.reload(tid, ignore_cache=True)
+                    break
+            else:
+                if active and active.url in ('', 'about:blank'):
+                    result = await ctrl.open_url(entry.url)
+                else:
+                    result = await ctrl.new_tab(entry.url)
+                tid = result['targetId']
+        if rec.cdp is not client or not client.connected or tid not in client.targets:
+            raise ValueError('watch tab closed during navigation')
+        on_target_destroyed(rec, tid)
+        entry.task = asyncio.create_task(_poll(rec, client, tid, entry))
+        rec.watch_tasks[tid] = entry
+        rec.auto_watched.add(entry.path)
+        _notify(rec, tid, entry, 'navigate')
+        return dict(entry.info(tid), watching=True, profileLabel=rec.profile_label())
 
 
 async def _evaluate(client, sid, expression):
@@ -137,11 +162,19 @@ async def _evaluate(client, sid, expression):
         return None  # Scroll is best effort when the document blocks evaluation.
 
 
+_VIEW_STATE_JS = "({scroll:[window.scrollX,window.scrollY],details:Array.from(document.querySelectorAll('details'),d=>d.open)})"
+
+
 async def _reload(rec, client, tid, entry):
     sid = client.targets[tid].session_id
-    pos = await _evaluate(client, sid, '[window.scrollX, window.scrollY]') if entry.preserve else None
-    restore = (isinstance(pos, list) and len(pos) == 2 and
-               all(type(v) in (int, float) for v in pos) and any(pos))
+    state = await _evaluate(client, sid, _VIEW_STATE_JS) if entry.preserve else None
+    scroll = state.get('scroll') if isinstance(state, dict) else None
+    details = state.get('details') if isinstance(state, dict) else None
+    has_scroll = (isinstance(scroll, list) and len(scroll) == 2 and
+                  all(type(v) in (int, float) for v in scroll) and any(scroll))
+    has_details = (isinstance(details, list) and bool(details) and
+                   all(isinstance(v, bool) for v in details))
+    restore = has_scroll or has_details
     if restore:
         loaded = asyncio.get_running_loop().create_future()
 
@@ -157,7 +190,16 @@ async def _reload(rec, client, tid, entry):
         if restore:
             # Try the current document even if a resource is still loading.
             await asyncio.wait([loaded], timeout=2)
-            await _evaluate(client, sid, f'window.scrollTo({pos[0]}, {pos[1]})')
+            parts = []
+            # Restore <details> before scrolling because expanding sections changes document height.
+            if has_details:
+                parts.append(
+                    f'const _d={json.dumps(details)};'
+                    'document.querySelectorAll("details").forEach((d,i)=>{if(i<_d.length)d.open=_d[i]})'
+                )
+            if has_scroll:
+                parts.append(f'window.scrollTo({scroll[0]},{scroll[1]})')
+            await _evaluate(client, sid, ';'.join(parts))
     finally:
         if restore:
             client.off_event('Page.loadEventFired', on_load)

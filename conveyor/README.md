@@ -522,6 +522,13 @@ fields or steps this engine does not know (newest <time>): a newer engine wrote 
 you update this engine to one that knows the field or step, it reads the line again. A line with a step it does not
 know and a known field of the wrong type, such as `"sec": "9"`, is broken, so it goes to `quarantined.jsonl`.
 
+When a set-aside record passes the check again, Conveyor puts it back into `cards.jsonl`, `retried.jsonl` or the
+archive. If rewriting `cards.jsonl` or `retried.jsonl` fails, Conveyor keeps the copy taken before the rewrite in a
+`cards.jsonl.qput.*` folder in the state folder (`all` for the card records, `rall` for the retried file) and prints
+its path. Later failed rewrites of the same file keep only the oldest folder and name that same copy. Remove that
+folder after you restore or verify the records. If putting a record back fails before a rewrite starts, Conveyor
+deletes the temporary folder and prints no recovery path.
+
 The engine also checks each card line before it writes it (`state.py append cards`). A line that has a field the
 check does not know, such as a misspelled name, or a field with a value of the wrong type, is not written. The log
 names the line and the field, and the card is blocked with `the engine could not write the <step> line of this card
@@ -561,7 +568,9 @@ the rule `no live benefit` (`NOBENEFIT`, `lib/pick.sh`). The check reads fixed s
 - A claim is a line that starts with `Benefit:` or `Guards:` and a space, and says `Not measured` or `No live case`
   in any case. `benefitmarked()` marks the code fences with `unfenced()` (`lib/issueform.sh`, which runs the
   one fence reader, `pylib/fences.py`), and a claim in
-  a fence does not count. An issue with a claim is held until it gets `benefitYes`.
+  a fence does not count. An issue with a claim is held until the control record's `released` has an entry for it
+  (the owner's release: the Board or `control release`, never an engine release with `CONVEYOR_RELEASEBY`) or it gets
+  `benefitYes`. A later hold removes the entry, so the rule holds the issue again.
 - `benefityes()` asks GitHub about each issue with a claim, in one GraphQL question: its text and edit history, its
   newest 100 comments and its newest 100 label changes. The owner is the account gh is signed in as, the
   repository's owner and each login of the pack's `owners` list. An approval line starts with `Benefit approved:`
@@ -1135,7 +1144,10 @@ Claude session goes unenforced in a Codex one, so the card's report names none. 
 card blocks saying why, when Codex is not on PATH, its `exec` has no `--dangerously-bypass-hook-trust` (an older Codex,
 whose hooks would wait on a trust prompt and never run), `node` is not on PATH, the guard hook, `opencode/screen.mjs`
 or `opencode/guard.sh` is missing, or the card's settings file is. Personal hooks in
-`~/.codex/hooks.json` run beside the guard hook only when a fix resumes a thread in the user's home.
+`~/.codex/hooks.json` run beside the guard hook only when a fix resumes a thread in the user's home. When
+`.claude/hooks/codex-dispatch.sh` runs for a folder with a `.git` entry in it or above it and Git cannot resolve the
+checkout (a broken worktree link, an ownership refusal or a dangling `.git` symlink), it runs no hook and exits 1 with
+a message that says hooks did not run.
 
 ## Agent programs
 
@@ -2655,7 +2667,10 @@ or `guard` and `why`. The log is also the record of the issues filed: the guards
 50 lines, newest first, in `tests.rules.log`, for the Board's Tests page.
 
 `conveyor.sh testrules preview` lists what the rules match now, one line a match: the rule, the file, the measured
-values, and "would file" or the guard that stops it. It files and writes nothing, with the switch on or off.
+values, and "would file" or the guard that stops it. It files and writes nothing, with the switch on or off. When a rule
+is on, a pass and `preview` treat `flaky.json` as empty only if it is confirmed missing or is a readable empty file.
+Otherwise, if it does not parse as one JSON object, they stop, report that the records could not be read, and file
+nothing.
 
 The commands that set the rules change main's pack and nothing else; each checks its value and the changed pack before
 it saves, and a bad value is refused with the reason:
@@ -4420,7 +4435,7 @@ page at `GET /reviews`.
 runs read-only. It resolves the patch in this order: the live worktree under `$CARDS/<card>` (`git diff HEAD` plus
 an untracked file summary when dirty, else `git diff <base>..HEAD` when ahead of its base), a regular non-symlink
 kept patch at `$ST/kept/<card>/<card>.patch`, then the card's last `landed` commit `.sha` in `$MAIN` with
-`git show --format= --patch <sha>`. It refuses a symlink kept patch. When no source exists, `source` is `none`.
+`git show --format= --patch <sha>`. It refuses a symlink kept patch. When the card has no worktree diff or kept patch and its card records cannot be read, it fails with an error on stderr instead of printing `source` `none`. When the records read cleanly and no source exists (or the landed commit is missing from `$MAIN`), `source` is `none`.
 It cuts a diff over 256 KiB (UTF-8) at a line boundary, sets `truncated` to `true`, and keeps the full raw byte size in `totalBytes`.
 `patchSha` is the Git blob digest of the complete patch before truncation, or an empty string when `source` is `none`.
 `conveyor.sh history excerpts <card>` prints the lines that the findings of the card's reviews cite (`excerpts`), and
@@ -4465,8 +4480,9 @@ under one second.
 `conveyor.sh diag <card id | issue> [--full]` prints the state of one card in one call, and changes no file. With an
 issue number, its first line `cards:` lists the cards of that issue, oldest first, and the rest is about the newest
 card. The parts are `card:` (id, issue, state, base commit, seconds and cost), `steps:` (one line for each record
-line but the start lines), `live:` (while the worktree is there: the live record, the process, the context of the
-last session and the change, 10 lines at most), `review:` (the last review's verdict and counts, and the Done-when
+line but the start lines), `live:` (while the worktree is there: the live record, or a warning that it could not be read and the running step is
+unknown when it cannot be read or parsed; then the process, the context of the last session and the change, 10 lines
+at most), `review:` (the last review's verdict and counts, and the Done-when
 items that the builder says are met and that the review holds) and `failure:` (when the card blocked or its last step
 failed: the reason, the kept folder and its files, and the last 15 lines of the newest error or test log). The output
 is 2,500 characters at most: the log lines go first, then the older steps, and a last line says how many lines were

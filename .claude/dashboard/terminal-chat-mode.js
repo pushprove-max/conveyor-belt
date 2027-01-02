@@ -399,6 +399,30 @@
     }
   }
 
+  function browserButtonState(unlocked, session, browser) {
+    const available = Boolean(unlocked && session);
+    const open = Boolean(available && browser && browser.open);
+    const hasBadge = Boolean(available && browser && browser.hasBadge && !open);
+    const reason = !unlocked
+      ? 'Browser unavailable: unlock terminals first.'
+      : !session
+        ? 'Browser unavailable: select an active terminal session.'
+        : '';
+    return { disabled: !available, open, hasBadge, reason, label: reason || 'Browser' };
+  }
+
+  function applyBrowserButton(btn, st) {
+    if (!btn) return;
+    btn.hidden = false;
+    btn.disabled = st.disabled;
+    btn.setAttribute('aria-label', st.label);
+    if (st.reason) btn.setAttribute('title', st.reason);
+    else btn.removeAttribute('title');
+    btn.classList.toggle('on', st.open);
+    btn.classList.toggle('has-badge', st.hasBadge);
+    btn.setAttribute('aria-pressed', String(st.open));
+  }
+
   window.DASH_TERM_CHAT_MODE = Object.freeze({
     POLL_WORKING_MS,
     POLL_IDLE_MS,
@@ -420,5 +444,7 @@
     collectChatEls,
     makeToggleGroup,
     setToggleState,
+    browserButtonState,
+    applyBrowserButton,
   });
 })();

@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import ds
@@ -687,6 +688,292 @@ class TerminalChatBgTests(unittest.TestCase):
         blob = json.dumps(metas)
         for bad in (sid, tid_run, tid_empty, tid_fail, 'injected by a'):
             self.assertNotIn(bad, blob)
+
+    def test_4954_claude_queued_command_ends_and_ignores_non_message_records(self):
+        # Bug (#4954): Tasks.claude() ignored <task-notification> inside attachment/queued_command prompts
+        # and read tool_result blocks from api-request-blob records, restarting ended commands.
+        cl_path = self.tmp / 'claude-4954.jsonl'
+        cmd_notif = (
+            '<task-notification><task-id>tid-1</task-id><status>failed</status>'
+            '<summary>Background command "make test" failed (exit code 2)</summary>'
+            '<result>boom</result></task-notification>'
+        )
+        ag_notif = (
+            '<task-notification><task-id>ag-1</task-id><status>completed</status>'
+            '<summary>Agent finished</summary><result>done</result></task-notification>'
+        )
+        stop_notif = (
+            '<task-notification><task-id>tid-2</task-id><status>stopped</status>'
+            '<summary>Background command "sleep" stopped</summary></task-notification>'
+        )
+        recs = [
+            {'type': 'assistant', 'uuid': 'a1', 'timestamp': '2027-01-01T10:00:00Z',
+             'message': {'content': [
+                 {'type': 'tool_use', 'id': 'c-cmd', 'name': 'Bash', 'input': {'command': 'make test'}},
+                 {'type': 'tool_use', 'id': 'c-ag', 'name': 'Agent', 'input': {'description': 'Helper'}},
+                 {'type': 'tool_use', 'id': 'c-stop', 'name': 'Bash', 'input': {'command': 'sleep 99'}},
+                 {'type': 'tool_use', 'id': 'c-live', 'name': 'Bash', 'input': {'command': 'tail -f log'}},
+                 {'type': 'tool_use', 'id': 'c-ok', 'name': 'Bash', 'input': {'command': 'make ok'}},
+             ]}},
+            {'type': 'user', 'uuid': 'u1', 'timestamp': '2027-01-01T10:00:01Z',
+             'message': {'content': [
+                 {'type': 'tool_result', 'tool_use_id': 'c-cmd', 'content': 'Task id: tid-1'},
+                 {'type': 'tool_result', 'tool_use_id': 'c-ag', 'content': 'Async agent launched successfully. agentId: ag-1'},
+                 {'type': 'tool_result', 'tool_use_id': 'c-stop', 'content': 'Task id: tid-2'},
+                 {'type': 'tool_result', 'tool_use_id': 'c-live', 'content': 'Task id: tid-3'},
+                 {'type': 'tool_result', 'tool_use_id': 'c-ok', 'content': 'Task id: tid-4'},
+             ]}},
+            # End command via queued_command prompt string; end agent via queued_command prompt blocks.
+            {'type': 'attachment', 'uuid': 'q1', 'timestamp': '2027-01-01T10:00:10Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'task-notification'}, 'prompt': cmd_notif}},
+            {'type': 'attachment', 'uuid': 'q2', 'timestamp': '2027-01-01T10:00:11Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'task-notification'},
+                            'prompt': [{'type': 'text', 'text': ag_notif}]}},
+            {'type': 'attachment', 'uuid': 'q3', 'timestamp': '2027-01-01T10:00:12Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'task-notification'}, 'prompt': stop_notif}},
+            # End c-ok via a normal user notification, then replay its start tool_result inside api-request-blob.
+            {'type': 'user', 'uuid': 'u2', 'timestamp': '2027-01-01T10:00:13Z',
+             'origin': {'kind': 'task-notification'},
+             'message': {'content': '<task-notification><task-id>tid-4</task-id><status>completed</status><summary>Background command "make ok" completed</summary></task-notification>'}},
+            # Non-user/assistant records repeating start tool_result or TaskStop must be ignored.
+            {'type': 'api-request-blob', 'uuid': 'blob1',
+             'message': {'content': [
+                 {'type': 'tool_result', 'tool_use_id': 'c-ok', 'content': 'Task id: tid-4'},
+                 {'type': 'tool_use', 'id': 'c-fake-stop', 'name': 'TaskStop', 'input': {'task_id': 'tid-3'}},
+             ]}},
+            # Queued human messages carrying <task-notification> XML must not end live tid-3.
+            {'type': 'attachment', 'uuid': 'q-human-str', 'timestamp': '2027-01-01T10:00:14Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': 'Explain this: <task-notification><task-id>tid-3</task-id><status>completed</status></task-notification>'}},
+            {'type': 'attachment', 'uuid': 'q-human-blk', 'timestamp': '2027-01-01T10:00:14Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': [{'type': 'text', 'text': 'Explain this: <task-notification><task-id>tid-3</task-id><status>completed</status></task-notification>'}]}},
+            {'type': 'attachment', 'uuid': 'q-human-xml', 'timestamp': '2027-01-01T10:00:14Z',
+             'attachment': {'type': 'queued_command', 'origin': {'kind': 'human'},
+                            'prompt': '<task-notification><task-id>tid-3</task-id><status>completed</status></task-notification>'}},
+            {'type': 'attachment', 'uuid': 'q-prose-no-origin', 'timestamp': '2027-01-01T10:00:14Z',
+             'attachment': {'type': 'queued_command',
+                            'prompt': 'Explain this: <task-notification><task-id>tid-3</task-id><status>completed</status></task-notification>'}},
+            {'type': 'attachment', 'uuid': 'q-split-no-origin', 'timestamp': '2027-01-01T10:00:14Z',
+             'attachment': {'type': 'queued_command', 'prompt': [
+                 {'type': 'text', 'text': 'Explain this:'},
+                 {'type': 'text', 'text': '<task-notification><task-id>tid-3</task-id><status>completed</status></task-notification>'},
+             ]}},
+            # Queued prompt carrying a tool_result block must not start a task.
+            {'type': 'attachment', 'uuid': 'q4', 'timestamp': '2027-01-01T10:00:14Z',
+             'attachment': {'type': 'queued_command', 'prompt': [
+                 {'type': 'tool_result', 'tool_use_id': 'c-live', 'content': 'Task id: tid-99'},
+             ]}},
+            # Unknown attachment type must be ignored.
+            {'type': 'attachment', 'uuid': 'att-other', 'timestamp': '2027-01-01T10:00:15Z',
+             'attachment': {'type': 'other', 'prompt': '<task-notification><task-id>tid-3</task-id><status>completed</status></task-notification>'}},
+        ]
+        cl_path.write_text(_jsonl(recs), encoding='utf-8')
+        meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'claude',
+                'agentSessionId': 'cl-4954', 'transcriptPath': str(cl_path)}
+        page = ds._term_chat_norm.read_chat_from_meta('ct-cl-4954', meta, tail=True, claude_roots=[str(self.tmp)])
+        self.assertEqual([t['id'] for t in page['background']], ['tool:c-live'])
+        self.assertEqual(page['backgroundEnds'], {
+            'tool:c-cmd': 'error',
+            'tool:c-ag': 'ok',
+            'tool:c-stop': 'stopped',
+            'tool:c-ok': 'ok',
+        })
+        ev_by_id = {e['id']: e for e in page['events']}
+        self.assertEqual(ev_by_id['tool:c-ag']['status'], 'ok')
+
+    def test_4954_agy_wrapped_agent_end_clears_background_and_allows_resume(self):
+        # Bug (#4954): Tasks.agy() passed raw <SYSTEM_MESSAGE> preamble text to _parse_agy_msg_envelope(),
+        # leaving finished agents running in Chat and in background_counts().
+        # Bug (#4954 F2): removing the child transcript check let a mid-run progress message mark an agent ok
+        # while its child transcript still ended in a tool call.
+        ag_root = self.tmp / 'agy-4954'
+        log_path = ag_root / 'brain' / 's-4954' / '.system_generated' / 'logs' / 'transcript.jsonl'
+        child_path = ag_root / 'brain' / 'child-4954' / '.system_generated' / 'logs' / 'transcript.jsonl'
+        log_path.parent.mkdir(parents=True)
+        child_path.parent.mkdir(parents=True)
+        child_path.write_text(_jsonl([{
+            'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': '',
+            'tool_calls': [{'id': 'ch-1', 'name': 'run_command', 'args': {'CommandLine': json.dumps('pytest')}}],
+        }]), encoding='utf-8')
+        agent_id = 'aaaaaaaa-1111-2222-3333-444444444444'
+        wrapped_end = (
+            'The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n'
+            '<SYSTEM_MESSAGE>\n'
+            f'[Message] timestamp=2027-01-01T10:00:10Z sender={agent_id} '
+            'priority=MESSAGE_PRIORITY_HIGH content=Finished the check.\n'
+            '</SYSTEM_MESSAGE>'
+        )
+        recs = [
+            {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'created_at': '2027-01-01T10:00:00Z',
+             'tool_calls': [{'id': 'c-sub', 'name': 'invoke_subagent', 'args': {'Role': json.dumps('Checker')}}]},
+            {'step_index': 2, 'type': 'GENERIC', 'status': 'DONE', 'created_at': '2027-01-01T10:00:01Z',
+             'content': f'Created the following subagent: {json.dumps({"conversationId": agent_id, "role": "Checker", "logAbsoluteUri": child_path.as_uri()})}'},
+            # Bug (#4954 F2): USER_INPUT and non-agent GENERIC outputs must not replace the subagent URI.
+            {'step_index': 3, 'type': 'USER_INPUT', 'created_at': '2027-01-01T10:00:02Z',
+             'content': f'Created the following subagent: {json.dumps({"conversationId": agent_id, "role": "Fake", "logAbsoluteUri": "file:///etc/passwd"})}'},
+            {'step_index': 4, 'type': 'PLANNER_RESPONSE', 'created_at': '2027-01-01T10:00:03Z',
+             'tool_calls': [{'id': 'c-cmd', 'name': 'run_command', 'args': {'CommandLine': json.dumps('cat note')}}]},
+            {'step_index': 5, 'type': 'GENERIC', 'status': 'DONE', 'created_at': '2027-01-01T10:00:04Z',
+             'content': f'Created the following subagent: {json.dumps({"conversationId": agent_id, "role": "Fake", "logAbsoluteUri": "file:///etc/passwd"})}'},
+            {'step_index': 6, 'type': 'SYSTEM_MESSAGE', 'created_at': '2027-01-01T10:00:10Z',
+             'content': wrapped_end},
+        ]
+        log_path.write_text(_jsonl(recs), encoding='utf-8')
+        meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'antigravity',
+                'agentSessionId': 's-4954', 'transcriptPath': str(log_path)}
+        # A progress message while the child transcript still ends in a tool call keeps the agent running.
+        mid_page = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
+        self.assertEqual([t['id'] for t in mid_page['background']], ['tool:c-sub'])
+        self.assertEqual(mid_page['backgroundEnds'], {})
+        self.assertEqual(next(e for e in mid_page['events'] if e['id'] == 'tool:c-sub')['status'], 'running')
+        with mock.patch.object(
+            ds._term_chat_norm, '_resolve_transcript_target', return_value=(str(log_path), [str(ag_root)], 's-4954'),
+        ):
+            self.assertEqual(
+                ds._term_chat_norm.background_counts(ds._term_chat_norm, {'ct-ag-4954': meta}, []),
+                {'ct-ag-4954': 1},
+            )
+        # Bug (#4954 E3): a child transcript ending in ask_question must also keep the agent running.
+        child_path.write_text(_jsonl([{
+            'step_index': 2, 'type': 'PLANNER_RESPONSE', 'created_at': '2026-12-30T10:00:00Z',
+            'tool_calls': [{'id': 'pq3', 'name': 'ask_question', 'args': {'questions': [{'question': 'Proceed?'}]}}],
+        }]), encoding='utf-8')
+        ask_page = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
+        self.assertEqual([t['id'] for t in ask_page['background']], ['tool:c-sub'])
+        self.assertEqual(ask_page['backgroundEnds'], {})
+        # Once the child transcript ends in a final text response, the wrapped message clears background.
+        child_path.write_text(_jsonl([{'step_index': 3, 'type': 'PLANNER_RESPONSE', 'content': 'done'}]), encoding='utf-8')
+        page = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
+        self.assertEqual(page['background'], [])
+        self.assertEqual(page['backgroundEnds'], {'tool:c-sub': 'ok'})
+        self.assertEqual(next(e for e in page['events'] if e['id'] == 'tool:c-sub')['status'], 'ok')
+        # Bug (#4954 E2): later refreshes must not reopen a completed child transcript.
+        import dashboard_server_term_chat_tasks as chat_tasks
+
+        opened = []
+        real_open = chat_tasks.open_validated_regular
+
+        def spy_open(path, roots):
+            opened.append(path)
+            return real_open(path, roots)
+
+        with mock.patch.object(chat_tasks, 'open_validated_regular', side_effect=spy_open):
+            again = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
+            self.assertEqual(again['background'], [])
+            with mock.patch.object(
+                ds._term_chat_norm, '_resolve_transcript_target', return_value=(str(log_path), [str(ag_root)], 's-4954'),
+            ):
+                self.assertEqual(
+                    ds._term_chat_norm.background_counts(ds._term_chat_norm, {'ct-ag-4954': meta}, []),
+                    {'ct-ag-4954': 0},
+                )
+        self.assertNotIn(str(child_path), opened)
+        self.assertTrue(opened and all(p == str(log_path) for p in opened))
+        # A new message to the finished agent puts it back in background until its next end.
+        resumed = recs + [
+            {'step_index': 4, 'type': 'PLANNER_RESPONSE', 'created_at': '2027-01-01T10:00:20Z',
+             'tool_calls': [{'id': 'c-msg', 'name': 'send_message', 'args': {'Recipient': json.dumps(agent_id), 'Message': json.dumps('One more check')}}]},
+        ]
+        log_path.write_text(_jsonl(resumed), encoding='utf-8')
+        page2 = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
+        self.assertEqual([t['id'] for t in page2['background']], ['tool:c-msg'])
+        self.assertEqual(page2['backgroundEnds'], {'tool:c-sub': 'ok'})
+        next_end = resumed + [
+            {'step_index': 5, 'type': 'SYSTEM_MESSAGE', 'created_at': '2027-01-01T10:00:30Z',
+             'content': wrapped_end},
+        ]
+        log_path.write_text(_jsonl(next_end), encoding='utf-8')
+        page3 = ds._term_chat_norm.read_chat_from_meta('ct-ag-4954', meta, tail=True, agy_roots=[str(ag_root)])
+        self.assertEqual(page3['background'], [])
+        self.assertEqual(page3['backgroundEnds'], {'tool:c-sub': 'ok', 'tool:c-msg': 'ok'})
+
+    def test_4954_codex_user_embedded_notification_keeps_task_running(self):
+        # Bug (#4954 E2): Tasks.notification() accepted embedded <task-notification> in user messages,
+        # letting a human quote close a live Codex background command.
+        cx_root = self.tmp / 'codex-4954'
+        cx_file = cx_root / 'sessions' / '2027' / '01' / '01' / 'rollout-4954.jsonl'
+        cx_file.parent.mkdir(parents=True)
+        cx_file.write_text(_jsonl([
+            {'timestamp': '2027-01-01T10:00:00Z', 'type': 'session_meta', 'payload': {'id': 'cx-4954'}},
+            {'timestamp': '2027-01-01T10:00:01Z', 'type': 'response_item', 'payload': {
+                'type': 'function_call', 'call_id': 'cx-live', 'name': 'exec_command', 'arguments': json.dumps({'cmd': 'tail -f log'})}},
+            {'timestamp': '2027-01-01T10:00:02Z', 'type': 'response_item', 'payload': {
+                'type': 'function_call_output', 'call_id': 'cx-live', 'output': 'Command running in background with ID: cx-tid-1'}},
+            {'timestamp': '2027-01-01T10:00:05Z', 'type': 'response_item', 'payload': {
+                'type': 'message', 'role': 'user', 'id': 'u-quote',
+                'content': 'Explain this: <task-notification><task-id>cx-tid-1</task-id><status>completed</status></task-notification>'}},
+        ]), encoding='utf-8')
+        meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'codex', 'agentSessionId': 'cx-4954'}
+        page = ds._term_chat_norm.read_chat_from_meta('ct-cx-4954', meta, tail=True, codex_root=str(cx_root))
+        self.assertEqual([t['id'] for t in page['background']], ['tool:cx-live'])
+        self.assertEqual(page['backgroundEnds'], {})
+
+    def test_4954_e4_e5_unbounded_sessions_and_oversized_child_record(self):
+        # Bug (#4954 E4): capping _remote_child_done at 128 evicted live sessions on a 129-session host.
+        # Bug (#4954 E5): an oversized child transcript record exported a completion signature and
+        # skipped later tool calls from that child.
+        import dashboard_server_term_chat_tasks as chat_tasks
+        import dashboard_server_term_host as term_host
+
+        many_ids = [f'host-ct-s{i:03d}' for i in range(129)]
+        tmux_lines = ''.join(
+            f'{sid[5:]}\t0\t1000\t1\tlane-fast\trepo\tantigravity\tag-{i}\t\t\t\t\t/tmp\t\t0\t0\t0\n'
+            for i, sid in enumerate(many_ids)
+        )
+        ok_list = mock.Mock(returncode=0, stdout=tmux_lines, stderr='')
+        with_dead = [{'id': many_ids[0], 'dead': True}, *({'id': sid, 'dead': False} for sid in many_ids[1:])]
+        with mock.patch.dict(chat_tasks._remote_child_done, clear=True), \
+                mock.patch.object(term_host, '_term_host_list_run', return_value=ok_list), \
+                mock.patch.object(term_host, '_term_host_rows', return_value=(with_dead, '/tmp/ct.sock')), \
+                mock.patch.object(ds._term, '_term_reconcile_sessions', side_effect=lambda s, *a, **k: s), \
+                mock.patch.object(ds._term_state, '_term_batch_state', return_value=(with_dead, {})), \
+                mock.patch.object(ds._term_state, 'term_reuse_panes'), \
+                mock.patch.object(ds._term_state, 'update_background'):
+            for sid in many_ids:
+                chat_tasks.remember_child_done(sid, [f'{int(sid[-3:]):016x}'])
+            # Bug (#4954 E6): retained exited sessions (dead=True) stay readable in Chat across both list paths.
+            term_host.term_host_list_sessions('ops@box.example.com', 'box', '/tmp/ct.sock')
+            self.assertEqual(len(chat_tasks._remote_child_done), 129)
+            self.assertEqual(chat_tasks.child_done_entry(many_ids[0]), [f'{0:016x}'])
+            term_host.term_host_list_sessions('ops@box.example.com', 'box', '/tmp/ct.sock', deadline=1.0, observations={})
+            self.assertEqual(len(chat_tasks._remote_child_done), 129)
+            self.assertEqual(chat_tasks.child_done_entry(many_ids[0]), [f'{0:016x}'])
+            # Dropping the closed session from tmux prunes only that entry and keeps all 128 remaining entries.
+            with mock.patch.object(term_host, '_term_host_rows', return_value=(with_dead[1:], '/tmp/ct.sock')):
+                term_host.term_host_list_sessions('ops@box.example.com', 'box', '/tmp/ct.sock')
+            self.assertIsNone(chat_tasks.child_done_entry(many_ids[0]))
+            self.assertEqual(len(chat_tasks._remote_child_done), 128)
+
+        # E5: oversized last child record must not record child_done or child_done_sigs.
+        ag_root = self.tmp / 'agy-e5'
+        log_path = ag_root / 'brain' / 's-e5' / '.system_generated' / 'logs' / 'transcript.jsonl'
+        child_path = ag_root / 'brain' / 'c-e5' / '.system_generated' / 'logs' / 'transcript.jsonl'
+        log_path.parent.mkdir(parents=True)
+        child_path.parent.mkdir(parents=True)
+        aid = 'cccccccc-1111-2222-3333-444444444444'
+        log_path.write_text(_jsonl([
+            {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'created_at': '2027-01-01T10:00:00Z',
+             'tool_calls': [{'id': 'c-sub', 'name': 'invoke_subagent', 'args': {'Role': json.dumps('Worker')}}]},
+            {'step_index': 2, 'type': 'GENERIC', 'status': 'DONE', 'created_at': '2027-01-01T10:00:01Z',
+             'content': f'Created the following subagent: {json.dumps({"conversationId": aid, "role": "Worker", "logAbsoluteUri": child_path.as_uri()})}'},
+            {'step_index': 3, 'type': 'SYSTEM_MESSAGE', 'created_at': '2027-01-01T10:00:10Z',
+             'content': f'<SYSTEM_MESSAGE>\n[Message] timestamp=2027-01-01T10:00:10Z sender={aid} priority=MESSAGE_PRIORITY_HIGH content=Working.\n</SYSTEM_MESSAGE>'},
+        ]), encoding='utf-8')
+        big = {'step_index': 1, 'type': 'PLANNER_RESPONSE', 'content': 'x' * (ds._term_chat_norm.TERM_CHAT_MAX_LINE_BYTES + 1024)}
+        child_path.write_text(_jsonl([big]), encoding='utf-8')
+        done_out = []
+        meta = {'paneId': '%9', 'kind': 'lane-fast', 'repo': 'conveyor-belt', 'cli': 'antigravity',
+                'agentSessionId': 's-e5', 'transcriptPath': str(log_path)}
+        ds._term_chat_norm.read_chat_from_meta('ct-e5', meta, tail=True, agy_roots=[str(ag_root)], child_done_out=done_out)
+        self.assertEqual(done_out, [])
+        # Once the child appends a tool call without messaging the parent, the next refresh sees it running.
+        tool_rec = {'step_index': 2, 'type': 'PLANNER_RESPONSE', 'content': '',
+                    'tool_calls': [{'id': 'ch-2', 'name': 'run_command', 'args': {'CommandLine': json.dumps('ls')}}]}
+        child_path.write_text(_jsonl([big, tool_rec]), encoding='utf-8')
+        next_page = ds._term_chat_norm.read_chat_from_meta(
+            'ct-e5', meta, tail=True, agy_roots=[str(ag_root)], child_done_in=done_out)
+        self.assertEqual([t['id'] for t in next_page['background']], ['tool:c-sub'])
 
 
 if __name__ == '__main__':

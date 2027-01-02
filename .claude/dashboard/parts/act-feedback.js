@@ -346,7 +346,7 @@
     if (st.phase === 'ok' && st.doneDetail) return st.doneDetail;
     if (st.phase === 'bad') return st.reason || place;
     if (st.phase === 'lost') return lostText(st, c);
-    return place;
+    return st.phase === 'run' && st.summary ? st.summary : place;
   }
 
   function updateToast(st) {
@@ -487,6 +487,7 @@
       itemWords: opts.itemWords || null,
       rowWords: opts.rowWords ? { ...DEFAULT_ROW_WORDS, ...opts.rowWords } : DEFAULT_ROW_WORDS,
       realCountOnly: Boolean(opts.realCountOnly),
+      progressNote: typeof opts.progressNote === 'string' ? opts.progressNote : '',
       customOutcomes: Boolean(opts.customOutcomes),
       doneAction: opts.doneAction || null,
       doneDetail: opts.doneDetail ? String(opts.doneDetail) : '',
@@ -547,11 +548,12 @@
     updateToast(st);
     return {
       key: st.key,
-      progress({ completed, refs, currentKey, outcomes, summary } = {}) {
+      progress({ completed, refs, currentKey, outcomes, summary, progressNote } = {}) {
         if (states.get(st.key) !== st || st.phase !== 'run') return;
         if (refs) for (const [k, v] of Object.entries(refs)) st.refs.set(String(k), typeof v === 'string' ? { ref: v } : v);
         if (outcomes) applyOutcomes(st, outcomes);
         if (typeof summary === 'string') st.summary = summary;
+        if (typeof progressNote === 'string') st.progressNote = progressNote;
         if (typeof completed === 'number' && Number.isFinite(completed)) st.completed = Math.max(st.completed, completed);
         if (!st.customOutcomes) {
           syncItems(st);

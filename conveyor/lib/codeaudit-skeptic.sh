@@ -71,7 +71,7 @@ ca_skeptic_unavail() { # <merged json> <by spec> <note>
 
 # Check verified findings in order, retaining whole quotes and the original action deadline.
 ca_skeptic_waves() {
-  local start=0 size bytes part result full=$merged
+  local start=0 size bytes part result full=$merged sw=0
   size=$(jq -er '.limits.maxGroups' "$facts") && bytes=$(jq -er '.limits.maxBytes' "$facts") || {
     state=failed; why="Cannot read the request limits from $facts."; return 1
   }
@@ -87,8 +87,9 @@ ca_skeptic_waves() {
       size=$(((size + 1) / 2))
       continue
     fi
+    sw=$((sw + 1))
     merged=$part
-    ca_skeptic "$r" "$wt" "$part" "$bdir" "$sha" "$area" "$how" "$f" "$((ca_deadline - EPOCHSECONDS))"
+    ca_skeptic "$r" "$wt" "$part" "$bdir" "$sha" "$area" "$how" "$f" "$((ca_deadline - EPOCHSECONDS))" "skeptic.${sw}"
     [ -z "$stopped" ] && [ "$state" = done ] || break
     result=$merged
     full=$(jq -ce --slurpfile part <(printf '%s' "$result") --argjson start "$start" --argjson n "$size" '
@@ -102,9 +103,9 @@ ca_skeptic_waves() {
 
 # Run one read-only Skeptic request in the same worktree.
 # Updates caller variable `merged` in place with corroboration tags. Never fails the audit or deletes findings.
-ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix> <rem secs>
-  local r=$1 wt=$2 cur=$3 bdir=$4 sha=$5 area=$6 how=$7 f=$8 rem=$9
-  local scli smodel seffort sspec pids count sprompt stxt sev serr ctl_json acct rc=0 tout=0 scause parsed errtxt ign_n
+ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix> <rem secs> [<attempt id>]
+  local r=$1 wt=$2 cur=$3 bdir=$4 sha=$5 area=$6 how=$7 f=$8 rem=$9 ta_aid=${10:-skeptic.1}
+  local scli smodel seffort sspec pids count sprompt stxt sev serr ctl_json acct rc=0 tout=0 scause parsed errtxt ign_n sid
   scli=$(jq -r '.skeptic.cli | strings' <<<"$r" 2>/dev/null) || return 0
   smodel=$(jq -r '.skeptic.model | strings' <<<"$r" 2>/dev/null) || return 0
   seffort=$(jq -r '.skeptic.effort | strings // ""' <<<"$r" 2>/dev/null) || seffort=''
@@ -127,7 +128,8 @@ ca_skeptic() { # <record> <wt> <merged json> <bdir> <sha> <area> <how> <f prefix
   ctl_json=$(ctl 2>/dev/null) || ctl_json=null
   acct=$(ca_acct_for "$scli" "$ctl_json")
   [ "$scli" != claude ] || claudedyn
-  CXACCT=$acct TAOF="$how" tasess "$scli" "$smodel" "$seffort" "$acct" "$wt" "$sprompt" "$f.txt" "$sev" "$serr" "$rem" "$stxt"
+  sid=$(jq -r '.id | strings' <<<"$r" 2>/dev/null) || sid=''
+  CXACCT=$acct TAOF="$how" TARUN_ID="$sid" TAATTEMPT="$ta_aid" TAACTION="$how" tasess "$scli" "$smodel" "$seffort" "$acct" "$wt" "$sprompt" "$f.txt" "$sev" "$serr" "$rem" "$stxt"
   [ "$state" = done ] || return 1
   [ ! -s "$sev" ] || cat "$sev" >> "$f.events"
   [ ! -s "$serr" ] || cat "$serr" >> "$f.err"

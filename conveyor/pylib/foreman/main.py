@@ -222,9 +222,17 @@ def install_opencode_plugin(plugins):
     path = os.path.join(plugins, "conveyor-foreman.js")
     try:
         with open(os.path.join(os.path.dirname(common.CODE), "hooks", "opencode-foreman.js"), encoding="utf-8") as f:
-            os.makedirs(plugins, exist_ok=True)
-            if writeatomic(path, f.read()):
-                return True
+            content = f.read()
+        try:
+            with open(path, encoding="utf-8") as prev_f:
+                previous = prev_f.read()
+        except OSError:
+            previous = None
+        os.makedirs(plugins, exist_ok=True)
+        if writeatomic(path, content):
+            if previous is not None and previous != content:
+                _err(f"foreman: updated {path}; restart already-open OpenCode sessions so they load the new plugin")
+            return True
     except OSError as exc:
         _err(str(exc))
     _err(f"foreman: could not write {path}")

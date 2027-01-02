@@ -306,7 +306,8 @@ def rule(x, k, o):
         return "the survey hour"
     if x.get("number") in o["guarded"]:
         return "the usage guard" if (ctl.get("guard5h") or ctl.get("codexGuard") or ctl.get("codexGuard5h")) else "the weekly limit guard"
-    return k.splitwait(x) or badrule(x.get("body")) or (o["nobenefit"] if benefitwait(x) else None)
+    rel = ctl.get("released") if isinstance(ctl.get("released"), dict) else {}
+    return k.splitwait(x) or badrule(x.get("body")) or (o["nobenefit"] if not rel.get(str(x.get("number"))) and benefitwait(x) else None)
 
 
 def upnext(issues, cards, retried, o):

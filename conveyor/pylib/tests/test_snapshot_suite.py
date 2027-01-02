@@ -171,6 +171,9 @@ BARE = {"survey": {"on": "off", "hour": 3, "last": None, "next": None,
 # The fields of the whole fixture (state()), as the bash snapshot gave them.
 SCANKEYS = {"action": "pattern-scan", "state": "done", "commit": "{s1}", "cli": "claude", "model": "m", "effort": "low", "mode": "history", "since": "all",
             "area": None, "diffSpec": None, "diffs": "hotspots"}
+WAITING_COST = {"usd": None, "state": "waiting", "freshness": "waiting", "complete": False, "estimated": False,
+                "pendingCall": False, "unpriced": 0, "model": None, "cli": None, "effort": None,
+                "attempts": 0, "completed": 0, "updatedAt": None, "seq": 0}
 FULL = {
     # A local hour resolved on the snapshot day instead of the next survey day gives the wrong date on the Board.
     "survey": {"on": "weekly", "hour": 3, "last": {"period": "2026-W47", "issue": 12, "at": None}, "next": "2026-11-23",
@@ -200,7 +203,7 @@ FULL = {
                    "activeWindow": None, "partialReason": None, "canContinue": None,
                    **{k: v for k, v in SCANKEYS.items() if k not in ("action", "state")}, "reason": assemble.acts.DEAD_RUN},
         "running": {**SCANKEYS, "state": "queued", "patterns": False, "cards": [{"n": 1}], "skipped": [{"line": 3, "why": "CARD 2 names no pattern"}], "id": "0000000000a6",
-                    "start": "2026-11-10T01:00:00Z", "asked": 1},
+                    "start": "2026-11-10T01:00:00Z", "asked": 1, "cost": {**WAITING_COST, "model": "m", "cli": "claude", "effort": "low"}},
         "latest": {"id": "0000000000a1", "start": "2026-11-04T00:00:00Z", "end": "2026-11-06T02:00:00Z",
                    **{k: v for k, v in SCANKEYS.items() if k not in ("action", "state")}, "source": "both", "patterns": [], "cards": [{"n": 1}],
                    "skipped": [{"line": 3, "why": "CARD 2 names no pattern"}], "promoteHarm": [{"id": "h00000000000a", "severity": "P1", "reason": "r"}],
@@ -378,7 +381,7 @@ class Same(unittest.TestCase):
         want = {**BARE, "patternScan": {
             "status": {**partial, "end": "2026-10-03T00:10:00Z", "canContinue": False,
                        "checkpointReason": "The checkpoint key is missing or invalid."},
-            "running": {**live, "pid": "{pid}"}, "latest": {"id": "0000000000b3", "start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z",
+            "running": {**live, "pid": "{pid}", "cost": WAITING_COST}, "latest": {"id": "0000000000b3", "start": "2026-10-01T00:00:00Z", "end": "2026-10-02T00:00:00Z",
                                                             **{k: None for k in SCANKEYS if k not in ("action", "state")}, "source": None,
                                                             "patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [], "clusterBatches": [],
                                                             "filed": {}, "selfHeals": None},
@@ -388,8 +391,30 @@ class Same(unittest.TestCase):
                                           "0000000000b4.json": {**partial, "action": "pattern-scan", "end": "2026-10-03T00:10:00Z"},
                                           "0000000000b3.facts": '{"selfHeals": {', "patterns.json": store, **newer})
         s = py["patternScan"]
-        self.assertEqual((s["running"], s["latest"]["id"], s["commitsSinceWatermark"], s["lastScanId"]), (live, "0000000000b3", None, "0000000000b1"))
+        self.assertEqual((s["running"], s["latest"]["id"], s["commitsSinceWatermark"], s["lastScanId"]), ({**live, "cost": WAITING_COST}, "0000000000b3", None, "0000000000b1"))
         self.assertEqual((s["latest"]["selfHeals"], s["latest"]["source"], s["latest"]["promoteHarm"]), (None, None, []))
+
+    def test_pattern_scan_latest_keeps_continue_id(self):
+        """Bug caught: psnap() omitted continueId from latest, so a completed continued scan credited saved patterns
+        to the last run once a new scan started."""
+        prior_id = "0000000000c1"
+        done = {"id": "0000000000c2", "action": "pattern-scan", "state": "done", "start": "2026-10-01T00:00:00Z",
+                "end": "2026-10-02T00:00:00Z", "scannedCommits": 10, "total": 2, "reviewed": 2, "remaining": 0,
+                "canContinue": False, "continueId": prior_id}
+        want = {**BARE, "patternScan": {
+            "status": {"id": done["id"], "start": done["start"], "state": "done", "scannedCommits": 10,
+                       "total": 2, "reviewed": 2, "remaining": 0, "activeWindow": None, "partialReason": None,
+                       "canContinue": False, "end": done["end"], "continueId": prior_id},
+            "running": None,
+            "latest": {"id": done["id"], "start": done["start"], "end": done["end"],
+                       **{k: None for k in SCANKEYS if k not in ("action", "state")}, "source": None,
+                       "scannedCommits": 10, "reviewed": 2, "remaining": 0, "total": 2, "continueId": prior_id,
+                       "patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [],
+                       "clusterBatches": [], "filed": {}, "selfHeals": None},
+            "watermarkSha": None, "commitsSinceWatermark": None, "lastScanId": None, "lastScanAt": None,
+            "patterns": [], "tracked": []}}
+        py, _ = self.compare(False, want, acts={f"{done['id']}.json": done})
+        self.assertEqual(py["patternScan"]["latest"]["continueId"], prior_id)
 
     def test_pattern_scan_explains_missing_windows_and_changed_revision(self):
         key = "a" * 64

@@ -669,6 +669,12 @@ class CardRecord(Shape):
     # A failed push whose pre-push hook killed its checks at its own time budget (pushone(), lib/push.sh), kind
     # transport: a name of its own, as portDiff, which an older check leaves for a newer reader and retries as transport.
     timedOut: Literal[True] = ABSENT
+    actions: Literal[True] = ABSENT
+    actionsWait: Literal[True] = ABSENT
+    actionsUrl: AStr = ABSENT
+    actionsChosen: Annotated[float, lambda v: v >= 0 and whole(v)] = ABSENT
+    githubReason: AStr = ABSENT
+    retryAt: AStr = ABSENT
     # A failed Push anyway: it ran no test, so the files that failed are of the push before it (pushskipfailed(), lib/pushanyway.sh).
     stage: Literal["anyway"] = ABSENT
     # A fit line's kind: a name of its own, as portDiff, which an older check does not know and leaves for a newer
@@ -836,6 +842,8 @@ def card_rules(r):
         g("flaky") is None or step == "pushed",
         g("excerpt") is None or step == "push",
         "timedOut" not in r or (step == "push" and g("kind") == "transport"),
+        "actions" not in r or step == "push",
+        "actionsWait" not in r or (step == "push" and g("kind") == "transport"),
         "stage" not in r or step == "push",
         "trust" not in r or step == "review",
         "scope" not in r or step == "review",

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
 
-import { read, settle } from './dashboard-view.helpers.mjs';
+import { cssAt, read, settle } from './dashboard-view.helpers.mjs';
 import { bootTerminalPage, installFakeTimers, makePacket, setViewportWidth } from './dashboard-view.terminal-helpers.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -916,5 +916,177 @@ test('non-1012 close shows failure reason, Reload retries, and offline URL submi
     );
   } finally {
     page.close();
+  }
+});
+
+function isControlShown(win, el) {
+  for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+    if (node.hidden) return false;
+    if (win.getComputedStyle(node).display === 'none') return false;
+  }
+  return Boolean(el);
+}
+
+function visibleBrowserButtons(win, doc) {
+  const candidates = [
+    doc.getElementById('btn-browser'),
+    doc.querySelector('#mobile-view-toggle button[data-view-mode="browser"]'),
+  ].filter(Boolean);
+  return candidates.filter((btn) => isControlShown(win, btn));
+}
+
+test('exactly one Browser button stays visible across 390-1280px, standalone and embedded, and stays disabled with reason when locked or empty', async () => {
+  // Bug (#4967): terminal-browser.css hid #btn-browser <=700px while terminal.css hid the mobile Browser button >=600px,
+  // leaving zero buttons in 600-700px; syncToolbar/syncToggles also hid the button when locked or with no active session.
+  const sheets = `${read('terminal.css')}\n${read('terminal-browser.css')}`;
+  const applyWidth = (w, doc, style, width, coarse = false, timers = null) => {
+    setViewportWidth(w, width);
+    const src = coarse ? sheets.replaceAll('(pointer: coarse)', '(min-width: 0px)') : sheets;
+    style.textContent = cssAt(width, src);
+    w.dispatchEvent(new w.Event('resize'));
+    if (timers) timers.flush(150);
+  };
+
+  for (const embedded of [false, true]) {
+    for (const [label, unlocked, expectedRe] of [
+      ['locked', false, /unlock terminals/i],
+      ['empty', true, /select an active terminal session/i],
+    ]) {
+      let style;
+      const page = await bootTerminalPage({
+        width: 660,
+        parentUrl: embedded ? 'https://localhost:8443/?tab=terminal' : null,
+        fetchHandler: (target) => {
+          const url = String(target);
+          if (url === '/api/terms' || url.startsWith('/api/terms?')) {
+            return jsonResponse({ mode: 'local', enrolled: true, unlocked, sessions: [], targets: [], foremen: [] });
+          }
+          throw new Error(`unexpected fetch: ${url}`);
+        },
+        setup: (w) => {
+          style = w.document.createElement('style');
+          w.document.head.append(style);
+          style.textContent = cssAt(660, sheets);
+        },
+      });
+      try {
+        const { w, doc, sockets } = page;
+        const mode = embedded ? 'embedded' : 'standalone';
+        for (const width of [390, 599, 599.5, 600, 660, 700, 701, 1280]) {
+          applyWidth(w, doc, style, width);
+          await settle();
+          const shown = visibleBrowserButtons(w, doc);
+          assert.equal(shown.length, 1, `${mode} ${label} at ${width}px must show 1 Browser button`);
+          assert.equal(shown[0].id, width < 600 ? '' : 'btn-browser', `${mode} ${label} handoff at ${width}px`);
+          assert.equal(shown[0].disabled, true, `${mode} ${label} at ${width}px must be disabled`);
+          assert.match(shown[0].getAttribute('aria-label'), expectedRe, `${mode} ${label} aria-label at ${width}px`);
+          assert.match(shown[0].getAttribute('title'), expectedRe, `${mode} ${label} title at ${width}px`);
+          if (width >= 600) {
+            assert.equal(w.getComputedStyle(doc.getElementById('mobile-view-toggle')).display, 'none', `${mode} ${label} at ${width}px hides empty mobile pill`);
+          }
+          shown[0].click();
+        }
+        assert.equal(sockets.filter((ws) => String(ws.url).includes('/browser')).length, 0);
+      } finally {
+        page.close();
+      }
+    }
+  }
+
+  // Unlocked active sessions: standalone and embedded at 390, 660, 1280px.
+  for (const embedded of [false, true]) {
+    const sessionA = makeSession({ id: 'ct-vis-a', label: 'Session A', chatSupported: true });
+    const sessionB = makeSession({ id: 'ct-vis-b', label: 'Session B', chatSupported: false });
+    let style;
+    let timers;
+    const page = await bootTerminalPage({
+      width: 1280,
+      parentUrl: embedded ? 'https://localhost:8443/?tab=terminal' : null,
+      fetchHandler: makeDefaultFetch([sessionA, sessionB]),
+      setup: (w) => {
+        timers = installFakeTimers(w);
+        style = w.document.createElement('style');
+        w.document.head.append(style);
+        style.textContent = cssAt(1280, sheets);
+      },
+    });
+    try {
+      const { w, doc, sockets } = page;
+      const mode = embedded ? 'embedded' : 'standalone';
+      const browserWsFor = (id) => sockets.filter((ws) => String(ws.url).includes(`/ws/term/${id}/browser`));
+
+      doc.querySelector(`.sitem[data-session-id="${sessionA.id}"]`).click();
+      await settle();
+      await settle();
+      const wsBefore = browserWsFor(sessionA.id).length;
+      assert.equal(wsBefore, 1);
+      openFakeWs(browserWsFor(sessionA.id)[0]);
+      await settle();
+
+      const btn = doc.getElementById('btn-browser');
+      assert.deepEqual(visibleBrowserButtons(w, doc), [btn]);
+      assert.equal(btn.disabled, false);
+      assert.equal(btn.getAttribute('aria-label'), 'Browser');
+      assert.equal(btn.hasAttribute('title'), false);
+
+      // Open and close dock at 1280px.
+      btn.click();
+      await settle();
+      assert.equal(doc.querySelector(`.pane[data-session-id="${sessionA.id}"]`).classList.contains('has-browser'), true);
+      btn.click();
+      await settle();
+      assert.equal(doc.querySelector(`.pane[data-session-id="${sessionA.id}"]`).classList.contains('has-browser'), false);
+
+      // Resize across 390, 599, 599.5, 600, 660, 700, 701, 1280px (including coarse touch at 600px and 660px).
+      for (const [width, coarse] of [[390, false], [599, false], [599.5, false], [600, true], [660, true], [660, false], [700, false], [701, false], [1280, false]]) {
+        applyWidth(w, doc, style, width, coarse, timers);
+        await settle();
+        const shown = visibleBrowserButtons(w, doc);
+        assert.equal(shown.length, 1, `${mode} active at ${width}px (coarse=${coarse}) must show 1 Browser button`);
+        assert.equal(shown[0].id, width < 600 ? '' : 'btn-browser', `${mode} active handoff at ${width}px`);
+        assert.equal(shown[0].disabled, false);
+      }
+      assert.equal(browserWsFor(sessionA.id).length, wsBefore, `${mode} resizing must not restart the browser WS`);
+
+      // Switch between Chat and Terminal views at 390px and 660px.
+      applyWidth(w, doc, style, 390, false, timers);
+      await settle();
+      doc.querySelector('#mobile-view-toggle button[data-view-mode="chat"]').click();
+      await settle();
+      assert.equal(visibleBrowserButtons(w, doc).length, 1);
+      const mobileBrowserBtn = doc.querySelector('#mobile-view-toggle button[data-view-mode="browser"]');
+      mobileBrowserBtn.click();
+      await settle();
+      assert.equal(doc.querySelector(`.pane[data-session-id="${sessionA.id}"]`).classList.contains('has-browser'), true);
+      assert.equal(mobileBrowserBtn.getAttribute('aria-pressed'), 'true');
+      // Second tap on mobile Browser must close the dock (#4967 E2).
+      mobileBrowserBtn.click();
+      await settle();
+      assert.equal(doc.querySelector(`.pane[data-session-id="${sessionA.id}"]`).classList.contains('has-browser'), false);
+      assert.equal(mobileBrowserBtn.getAttribute('aria-pressed'), 'false');
+      assert.equal(doc.querySelector('#mobile-view-toggle button[data-view-mode="chat"]').getAttribute('aria-pressed'), 'true');
+      mobileBrowserBtn.click();
+      await settle();
+      assert.equal(doc.querySelector(`.pane[data-session-id="${sessionA.id}"]`).classList.contains('has-browser'), true);
+      doc.querySelector('#mobile-view-toggle button[data-view-mode="terminal"]').click();
+      await settle();
+      assert.equal(doc.querySelector(`.pane[data-session-id="${sessionA.id}"]`).classList.contains('has-browser'), false);
+
+      // Switch to plain shell tab at 660px and back.
+      applyWidth(w, doc, style, 660, false, timers);
+      await settle();
+      doc.querySelector(`.sitem[data-session-id="${sessionB.id}"]`).click();
+      await settle();
+      await settle();
+      assert.deepEqual(visibleBrowserButtons(w, doc), [btn]);
+      assert.equal(btn.disabled, false);
+      doc.querySelector(`.sitem[data-session-id="${sessionA.id}"]`).click();
+      await settle();
+      await settle();
+      assert.deepEqual(visibleBrowserButtons(w, doc), [btn]);
+      assert.equal(browserWsFor(sessionA.id).length, wsBefore, `${mode} tab switch must not restart session A browser WS`);
+    } finally {
+      page.close();
+    }
   }
 });

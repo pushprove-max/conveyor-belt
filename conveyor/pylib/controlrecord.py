@@ -214,6 +214,7 @@ class ControlRecord(Shape):
     forced: list[float] = ABSENT
     released: dict[str, str | Released] = ABSENT
     pushCheck: bool | None = ABSENT
+    pushTestsOn: Literal["local", "actions"] = ABSENT
     pushCi: bool | None = ABSENT
     cardChecksWorkflow: str | None = ABSENT
     cardChecksPaths: list[str] = ABSENT

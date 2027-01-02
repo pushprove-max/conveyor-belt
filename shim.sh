@@ -181,6 +181,8 @@ if [ "$follow" = 1 ]; then
   # file, not a pipe: a Board the take starts again keeps the take's streams open after the take ends.
   logged() {
     local o rc t
+    # Sweep .out.* files left by killed takes once older than 24 h (well above take's 600 s waits).
+    find -H "${log%/*}" -maxdepth 1 -type f -name "${log##*/}.out.*" -mmin +1440 -delete 2>/dev/null || :
     o=$(mktemp "$log.out.XXXXXX") || return 1
     CONVEYOR_MAIN=$main bash "$1" take ${4:+"$4"} < /dev/null > "$o" 2>&1; rc=$?
     # The newest take that worked is kept even when 10 failures came after it: the stale-engine line names its time.

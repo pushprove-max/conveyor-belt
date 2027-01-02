@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, relSuiteOn, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
-    unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
+    unlabelable, PART, elOf, relength, say, send, hold, release, releaseTime, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
     ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox, facts, areaName, openBy;
 
   // ---- the cards ----
@@ -75,8 +75,15 @@
   // waits on another issue is not in the pick order: it can be held, not moved. One held only by that wait is in Held
   // and can still be held by you, so it is not picked once the issue it waits on closes. Under a sort (sorted(),
   // board-filters.js) the Queue does not show the pick order, so it moves a card only in Column order.
-  const movesOf = (item, col) => ({ mine: col === 'held' && kinds(item).includes('you') && !slicesOf(item).length && !splitHold(item),
-    ordered: col === 'queue' && !waiting(item) && !sorted('queue'), heldWait: col === 'held' && waitsOnly(item) });
+  const benefitOnly = (item) => {
+    const rs = issues(item.reasons), isSt = (r) => window.DASH_REASONS.isStanding(r, S.ctx && S.ctx.text && S.ctx.text.ruleName);
+    return rs.length > 0 && rs.every(isSt) && !slicesOf(item).length && !splitHold(item);
+  };
+  const movesOf = (item, col) => {
+    const rs = issues(item.reasons);
+    const mine = col === 'held' && (rs.some((r) => r.kind === 'you') || benefitOnly(item)) && !slicesOf(item).length && !splitHold(item);
+    return { mine, ordered: col === 'queue' && !waiting(item) && !sorted('queue'), heldWait: col === 'held' && waitsOnly(item) };
+  };
   // Start now (`control now <issue>`, or `control now <card id>` for a card with no GitHub issue), on each card of Held
   // and Queue: Conveyor releases the card and builds it at the first pick with room for it, ahead of the order,
   // under the cap or beyond it (nowSaid). It spends a card's cost, so it acts on the second click (guarded). Not on
@@ -107,8 +114,17 @@
   }
   function startNow(item) {
     const n = String(item.issue), t = nowName(n);
-    return guarded(`now:${S.d.repo}:${n}`, 'spend', 'Start now', `Click again to start ${t} now`, 'now',
-      `Start ${t} now: Conveyor builds it at the first pick with room for it, under the cap or beyond it`, () => send('now', [n]));
+    const label = `Start ${t} now: Conveyor builds it at the first pick with room for it, under the cap or beyond it`;
+    if (benefitOnly(item)) {
+      let relAt = null;
+      const capture = (text) => { relAt = releaseTime(text, n); return text; };
+      const undo = (r) => {
+        if (!relAt) { say(`Not done: Undo has no release time for ${t}.`); return; }
+        send('now', ['--undo', relAt, n], null, r);
+      };
+      return button('Start now', 'btn-primary', 'now', label, () => send('now', [n], null, null, undo, undefined, undefined, { batchRecord: capture }));
+    }
+    return guarded(`now:${S.d.repo}:${n}`, 'spend', 'Start now', `Click again to start ${t} now`, 'now', label, () => send('now', [n]));
   }
   // What the next pick does: a record the host just answered with says it before the snapshot does (st); and who
   // stopped the picks, in one line with how to start them again, or null (why). The bar shows both. A record that
@@ -420,9 +436,6 @@
       b.setAttribute('aria-pressed', String(armed));
       if (armed) b.dataset.armed = '';
       card.append(b);
-    } else if (issues(item.reasons).some((x) => x && x.kind === 'standing' && window.DASH_REASONS.isNamedRule(x, S.ctx.text.ruleName))) {
-      const r = issues(item.reasons).find((x) => x && x.kind === 'standing' && window.DASH_REASONS.isNamedRule(x, S.ctx.text.ruleName));
-      card.append(h('p', 'board-why', `Skipped by a rule of Conveyor's own (${window.DASH_REASONS.namedRule(r, S.ctx.text.ruleName)}): you cannot queue it from the Board.`));
     } else if (issues(item.reasons).some((x) => x && x.kind === 'rule' && window.DASH_REASONS.isNamedRule(x, S.ctx.text.ruleName))) {
       // The rule is changed in Rules: the link opens that tab.
       const p = h('p', 'board-why', 'Skipped by a rule: change it in ');
@@ -930,10 +943,10 @@
   }
   window.DASH_APP.part('board-cards', function (shared) {
     ({ S, relSuiteOn, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
-      unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
+      unlabelable, PART, elOf, relength, say, send, hold, release, releaseTime, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox, facts, areaName, openBy } = shared);
     return { chipsOf, splitChip, splitWaits, splitHold, sliceList, heldWhy, depList, depForm, dependsOnOf, changeView,
       queueStatusTags, statusNotices, metaChip, heldChip, refOf, rulesLink, issueCards, foot, footItem, footChanged, footNote, pickState, stateRecord, nowSaid,
-      startOn, startingText, startingChip, nowName, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
+      startOn, startingText, startingChip, nowName, laneWait, drawn, startable, benefitOnly, movesOf, depend, depNumbers, waitingChip };
   });
 })();

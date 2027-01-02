@@ -39,6 +39,7 @@ from ..rowsview import (
     truth,
     wholeend,
 )
+from .jqv import isnum
 from .snapbelt import STEPOF
 
 ISSUE = re.compile(r"-([0-9]+)$")
@@ -423,6 +424,20 @@ def pusherror(rec, old, ahead, red, ctx):
         o["log"] = x["log"]
     if truth(x.get("excerpt")):
         o["excerpt"] = x["excerpt"]
+    if x.get("actions") is True:
+        o["actions"] = True
+        if isnum(x.get("sec")):
+            o["sec"] = x["sec"]
+        if isinstance(x.get("actionsChosen"), int) and not isinstance(x.get("actionsChosen"), bool):
+            o["actionsChosen"] = x["actionsChosen"]
+        if truth(x.get("actionsUrl")):
+            o["actionsUrl"] = x["actionsUrl"]
+        if x.get("actionsWait") is True:
+            o["actionsWait"] = True
+        if truth(x.get("githubReason")):
+            o["githubReason"] = x["githubReason"]
+        if truth(x.get("retryAt")):
+            o["retryAt"] = x["retryAt"]
     if tmo:
         # timeouts: the failed pushes of this commit in a row at the end that timed out (timedOut, lib/push.sh pushone()).
         run = [y.get("timedOut") is True and y.get("sha") == x.get("sha") for y in reversed(f)]

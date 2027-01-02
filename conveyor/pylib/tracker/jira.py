@@ -17,8 +17,7 @@ import urllib.request
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .. import nofollow
-from . import auth
+from . import auth, cli
 from .azdo import _NoRedirect
 from .azdo_config import _load_owners, _parse_int_header
 from .base import (
@@ -593,17 +592,10 @@ class JiraTracker(TrackerBase):
             return "private", {"name": "visibility", "ok": True, "detail": f"private (anonymous project probe refused: HTTP {code})"}
         return None, {"name": "visibility", "ok": False, "detail": f"could not determine project visibility (anonymous HTTP {code})"}
 
-    def _check_pack_label_spaces(self) -> list[str]:
-        if not self.repo_root:
-            return []
-        try:
-            with nofollow.directory(self.repo_root, ".conveyor") as dfd:
-                raw = nofollow.read_regular_file(dfd, "project.json", 1024 * 1024, label="project.json")
-            pack = json.loads(raw.decode("utf-8"))
-        except (FileNotFoundError, OSError, ValueError):
-            return []
-        if not isinstance(pack, Mapping):
-            return []
+    def _check_pack_label_spaces(self) -> list[str] | None:
+        pack = cli._read_pack_opt(self.repo_root)
+        if pack is None:
+            return None
         return sorted({lb for lb in _collect_pack_labels(pack) if any(ch.isspace() for ch in lb)})
 
     def capabilities(self) -> dict[str, bool]:
@@ -651,14 +643,24 @@ class JiraTracker(TrackerBase):
         except TrackerError as err:
             checks.append({"name": "access", "ok": False, "detail": str(err)})
 
-        bad_labels = self._check_pack_label_spaces()
-        if bad_labels:
+        try:
+            bad_labels = self._check_pack_label_spaces()
+        except TrackerError as err:
             checks.append({
-                "name": "labels", "ok": True, "warning": True,
-                "detail": f"warning: pack label(s) contain spaces (disallowed by Jira): {', '.join(bad_labels)}",
+                "name": "labels", "ok": False,
+                "detail": f"could not read .conveyor/project.json to check Jira labels: {err}",
             })
         else:
-            checks.append({"name": "labels", "ok": True, "detail": "pack labels are valid for Jira (no spaces)"})
+            if bad_labels is None:
+                why = "no repository root" if not self.repo_root else ".conveyor/project.json not found"
+                checks.append({"name": "labels", "ok": True, "detail": f"no pack labels checked ({why})"})
+            elif bad_labels:
+                checks.append({
+                    "name": "labels", "ok": True, "warning": True,
+                    "detail": f"warning: pack label(s) contain spaces (disallowed by Jira): {', '.join(bad_labels)}",
+                })
+            else:
+                checks.append({"name": "labels", "ok": True, "detail": "pack labels are valid for Jira (no spaces)"})
 
         vis, vis_check = self._check_visibility(is_cloud=is_cloud)
         checks.append(vis_check)

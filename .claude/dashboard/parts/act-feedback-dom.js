@@ -73,9 +73,15 @@
       slot.setAttribute('role', 'status');
     } else if (info.state === 'filed') {
       li.classList.add('is-done');
-      slot.append(window.DASH_APP.chip(info.doneChip || w?.doneChip || words.filed, 'ok'));
+      slot.append(window.DASH_APP.chip(info.doneChip || w?.doneChip || words.filed, info.tone || 'ok'));
       const ref = info.ref || filedRef;
       if (ref) slot.append(linkForRef(ref, repoUrl, info.url));
+      if (info.reason) {
+        const why = h('span', 'af-why');
+        fillText(why, info.reason);
+        why.setAttribute('role', 'alert');
+        slot.append(why);
+      }
     } else if (info.state === 'skipped') {
       li.classList.add('is-wait');
       slot.append(window.DASH_APP.chip(w?.skipChip || 'Skipped', 'quiet'));

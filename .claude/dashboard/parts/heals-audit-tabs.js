@@ -5,7 +5,7 @@ window.DASH_APP.readAudit = async (params, signal) => {
   if (!res.ok) throw new Error(await res.text() || String(res.status));
   return res.json();
 };
-window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, auditLabel, countLabel }) => {
+window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, auditLabel, countLabel, filedStates }) => {
   const { h } = inst.deps;
   const { ui, cfg } = inst;
   const pages = new Map();
@@ -86,7 +86,10 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     if (state.matches) {
       state.number = number;
       state.serial = ++serial;
-    } else pages.set(repo, { number });
+    } else {
+      pages.set(repo, { number });
+      if (ui.cur?.repo === repo) ui.cur.pending = true;
+    }
     redrawNow(inst);
   }
 
@@ -177,7 +180,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   }
 
   function results(x, data) {
-    const rev = x[cfg.key]?.findingsRev;
+    const rev = data.findingsRev;
     const rows = rev ? [] : ui.tab === 'open'
       ? inst.filter(data.open, ui.cond, ui.query, ui.showDisputed) : data[ui.tab];
     const view = page(rows, x.repo, rev);
@@ -186,6 +189,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       data.totals = r.totals;
       data.conditions = r.conditions;
       data.counts = { ...r.resourceCounts, ...r.signalCounts };
+      if (r.filedCounts) data.filedCounts = r.filedCounts;
     }
     return view;
   }
@@ -223,7 +227,15 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
           if (span?.quote) box.append(said(h('p', 'why-block'), name + ' · ' + span.quote, x));
         }
         const corr = full.corroboration;
-        for (const text of [full.quote, corr?.by, corr?.note, corr?.counterLoc, corr?.counterQuote,
+        const checkLabel = full.status === 'Verified' ? 'Verified' : 'Checked';
+        const verifyLines = [
+          full.landedSha ? `Landed revision: ${full.landedSha}` : '',
+          full.verifiedSha ? `${checkLabel} revision: ${full.verifiedSha}` : '',
+          full.verifiedAt ? `${checkLabel} at: ${full.verifiedAt}` : '',
+          full.verifyReason ? `Verification reason: ${full.verifyReason}` : '',
+        ];
+        if (ui.tab === 'filed' && full.status) verifyLines.unshift(`Status: ${full.status}`);
+        for (const text of [...verifyLines, full.quote, corr?.by, corr?.note, corr?.counterLoc, corr?.counterQuote,
           full.complexity, full.amplifier, full.invariant, full.measured?.text, full.card?.title, full.card?.body, full.body]) {
           if (text) box.append(said(h('p', 'why-block'), text, x));
         }
@@ -232,13 +244,63 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     return box;
   }
 
+  function filedCountsOf(data) {
+    const sum = Object.fromEntries(filedStates.map((s) => [s, 0]));
+    for (const d of data.projects || [data]) {
+      const fc = d.filedCounts;
+      if (fc && typeof fc === 'object' && !Array.isArray(fc)) {
+        if (filedStates.some((s) => !Number.isInteger(fc[s]) || fc[s] < 0)) return null;
+        for (const s of filedStates) sum[s] += fc[s];
+      } else if (d.hidden?.filed > 0) {
+        return null;
+      } else if (Array.isArray(d.filed)) {
+        for (const f of d.filed) {
+          const st = f?.status == null || f.status === '' ? 'Filed' : f.status;
+          if (Object.hasOwn(sum, st)) sum[st]++;
+        }
+      }
+    }
+    return sum;
+  }
+
+  function filedSummary(data, cmd) {
+    const counts = filedCountsOf(data);
+    if (!counts) {
+      return { counts: null, status: 'Tracked', tone: 'quiet',
+        sub: `Status counts load with findings · Run \`${cmd}\` after fixes land.` };
+    }
+    const total = filedStates.reduce((n, s) => n + counts[s], 0);
+    if (!total) {
+      return { counts, status: 'None', tone: 'quiet', sub: `Run \`${cmd}\` after fixes land.` };
+    }
+    const status = counts['Still present'] > 0 ? `${counts['Still present']} still present`
+      : counts['Could not verify'] > 0 ? `${counts['Could not verify']} could not verify`
+        : counts.Landed > 0 ? `${counts.Landed} awaiting verify`
+          : counts.Verified === total ? 'All verified' : 'Filed';
+    const tone = counts['Still present'] > 0 ? 'bad'
+      : counts['Could not verify'] > 0 || counts.Landed > 0 ? 'warn'
+        : counts.Verified === total ? 'ok' : 'quiet';
+    const breakdown = [
+      `${counts.Filed} filed`,
+      `${counts.Landed} landed awaiting verification`,
+      `${counts.Verified} verified`,
+      `${counts['Still present']} still present`,
+      `${counts['Could not verify']} could not verify`,
+    ].join(' · ');
+    const hint = counts.Landed > 0 || counts['Still present'] > 0 || counts['Could not verify'] > 0
+      ? `Run \`${cmd}\` to check landed fixes.`
+      : counts.Filed > 0 ? `Run \`${cmd}\` after fixes land.` : `Run \`${cmd} <pair id>\` to recheck a verified fix.`;
+    return { counts, status, tone, sub: `${breakdown} · ${hint}` };
+  }
+
   function controls(projects) {
     const showUnjudged = Boolean(inst.cfg.showUnjudgedCount);
     const tiles = h('div', `vfy-kpis cols-${showUnjudged ? 4 : 3}`), tabs = h('div', 'vfy-tabs');
     const combined = { projects };
+    const filed = filedSummary(combined, `conveyor.sh ${inst.cfg.prefix}-audit verify`);
     for (const [key, label, title, status, tone, sub] of [
       ['open', 'Open', 'Open Verified', '', '', inst.cfg.lede],
-      ['filed', 'Filed & Landed', 'Filed & Verified', 'Tracked', 'ok', 'Re-checked automatically after landing'],
+      ['filed', 'Filed & Landed', 'Filed & Landed', filed.status, filed.tone, filed.sub],
       ['dismissed', 'Dismissed', 'Dismissed', 'Intentional', 'quiet', 'Excluded from future runs'],
     ]) {
       combined[key] = projects.flatMap(data => data[key]);
@@ -347,5 +409,5 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     bar.append(search, reset);
     return bar;
   }
-  return { controls, filters, page, results, begin, suspend, evidence, refresh, focusPage, selectMatching };
+  return { controls, filters, page, results, begin, suspend, evidence, refresh, focusPage, selectMatching, filedCountsOf, filedSummary };
 });

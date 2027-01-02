@@ -184,6 +184,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/term-state.sh claude PostToolUse",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "CONVEYOR_HOOK=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/browser/auto-watch.sh",
+            "timeout": 5
           }
         ]
       },

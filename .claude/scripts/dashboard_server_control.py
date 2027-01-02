@@ -170,11 +170,14 @@ def control_ok(body):
     a, v = body['action'], body['args']
     if a == 'ask-push' and 'setup' in body:
         return False
-    # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold
-    released = a == 'hold' and v[:1] == ['--released']
+    # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold;
+    # a benefit-only release or Start now Undo: release|now --undo <UTC time> <issue>....
+    released = (a == 'hold' and v[:1] == ['--released']) or (a in ('release', 'now') and v[:1] == ['--undo'])
     if released and not (len(v) > 2 and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[1])):
         return False
     n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v[2:] if released else v)
+    if a == 'now' and released:
+        return 1 <= n <= 50 and all(ISSUE.fullmatch(x) for x in v)
     if a in ('hold', 'release'):  # issue numbers, or one card id of a card with no GitHub issue alone (the Queue page's Select bar; `control hold|release` takes it)
         return (1 <= n <= 50 and all(ISSUE.fullmatch(x) for x in v)) or (n == 1 and body['args'] == v and _base.REDCARD.fullmatch(v[0]) is not None)
     # Each group returns None only for actions it does not handle. A refusal is final.
@@ -243,6 +246,8 @@ def _policy_ok(a, v):
         return v in (['queue'], ['held'], ['collaborator', 'queue'], ['collaborator', 'held'])
     if a in ('dep-guard', 'push-check', 'push-ci'):  # the dependency guard; pre-push and remote checks (default: the pack's holds)
         return v in (['on'], ['off']) or (a in ('push-check', 'push-ci') and v == ['default'])
+    if a == 'push-tests-on':  # where the tests before a push run: this machine or GitHub Actions
+        return v in (['local'], ['actions'])
     if a in ('land-as', 'fix-session', 'build-prompt'):  # Land as: main, one pull request, or default (the pack's holds); Fix session: a review or test fix resumes the build session, or starts fresh; Build prompt: full or lean
         return v in {'land-as': (['main'], ['pr'], ['default']), 'fix-session': (['resume'], ['fresh']), 'build-prompt': (['full'], ['lean'])}[a]
     if a == 'pr-merge':  # Merge PR: who merges the pull request of Land as pr (default: the pack's holds)
@@ -722,15 +727,18 @@ def _run_script(action, args, conv, user, main='', record=''):
     if action == 'suite-machine-check':
         # The check's JSON line is the answer. It exits 1 when a need is missing, which is the answer too; with no
         # output (the rule cannot be read) the command's own error is the answer.
-        # Only an admin pressing Check the box can lease a devbox.
-        return (f'o=$({conv} suite-machine check --json{"" if not args and user and _auth.is_admin(user) else " --no-create"})'
+        # Only an admin pressing Check the box can lease a devbox or start a probe job.
+        no_create = '' if '--no-create' not in args and user and _auth.is_admin(user) else ' --no-create'
+        actions_flag = ' --actions' if '--actions' in args else ''
+        return (f'o=$({conv} suite-machine check --json{no_create}{actions_flag})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
-    if action in ('build', 'dismiss', 'whole-dismiss', 'push-now', 'skip-github'):  # skip-github: a belt card's Land without it
+    if action in ('build', 'dismiss', 'whole-dismiss', 'push-now', 'push-stop', 'skip-github'):  # skip-github: a belt card's Land without it
         return (f'{conv} declined build {q(args[0])}' if action == 'build'
                 else f'{conv} github-checks skip {q(args[0])} --by {q(f"Board user {user}")}' if action == 'skip-github'
                 else f'{conv} declined dismiss --by {q(f"Board user {user}")} {" ".join(q(x) for x in args)}' if action == 'dismiss'
                 else f'{conv} whole dismiss --by {q(f"Board user {user}")} {q(args[0])}' if action == 'whole-dismiss'
-                else f'{conv} push-now')
+                else f'{conv} push-stop' if action == 'push-stop'
+                else f'{conv} push-now' + (' --local' if args == ['--local'] else ''))
     if action in ('heals', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop', 'heals-fix-land') and not (action == 'heals' and args[0] in HEALS_STEPS):  # heals check and heals fix run on in the background on the host: each starts its run and returns; a step's model is `control heals`, below
         sub = {'heals-check': 'check', 'heals-check-stop': 'check stop', 'heals-fix': 'fix', 'heals-fix-stop': 'fix stop', 'heals-fix-land': 'fix land'}.get(action) or ('check keep' if args[0] == 'keep' else args[0] if args[0] in ('docs', 'harm', 'drop', 'fixed') else 'batch')
         return f'{conv} heals {sub}' + ''.join(' ' + q(x) for x in (args if action.startswith('heals-') else args[1:]))

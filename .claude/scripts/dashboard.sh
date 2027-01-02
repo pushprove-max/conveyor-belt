@@ -148,7 +148,7 @@ ACTIVE=600       # a lane's session whose record moved in this many seconds is w
 HISTORY_TTL=60   # --history with no live feed (so no ledger key) gives the copy it built while it is this young
 PUBLISH_LOCK_WAIT=10 # s to wait for another publish holding $CACHE/.publish.lock
 PORT=${CONVEYOR_DASHBOARD_PORT:-8790}
-RUN='' PUB='' SRV='' ALV='' STM='' LCK_FD=''
+RUN='' PUB='' UPD_ERR='' SRV='' ALV='' STM='' LCK_FD=''
 publish_unlock() {
   [ -n "${LCK_FD:-}" ] || return 0
   { exec {LCK_FD}>&-; } 2>/dev/null || true
@@ -175,7 +175,7 @@ wait_srv() {
 cleanup() {
   local p
   trap '' TERM
-  rm -rf "${RUN:-}" "${PUB:-}"
+  rm -rf "${RUN:-}" "${PUB:-}" "${UPD_ERR:-}"
   publish_unlock
   for p in "$SRV" "$ALV" "$STM"; do [ -z "$p" ] || kill "$p" 2>/dev/null; done
   wait_srv "$SRV"
@@ -476,13 +476,11 @@ foreman_remote_main() { # <host file> <repo>
 }
 foremen() { # <conveyor part>
   local status
-  local cfg=$HOST_FILE rows projects main hm sd here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn is_rem=0 filed_ere
+  local cfg=$HOST_FILE rows projects main hm sd here dir sid since wake f out='[]' waiting host engine target recs why remote bugs url away none fn is_rem=0 filed_ere note_lines grc stage='' res=''
   # The model a price note (noprice()'s form) names, for each jq program below that reads one.
   local pm='def pmod: capture(" · No built-in price for (?<m>[^ :]+): ").m;'
-  # The copies are made again each read: a Foreman whose notes are gone has none left.
-  rm -rf "$OUT/plugin-bugs"
   [ -e "$cfg" ] || cfg=$PP_MAIN/conveyor/host.json
-  [ -e "$cfg" ] || { echo '{"foremen":[],"error":null}'; return 0; }
+  [ -e "$cfg" ] || { rm -rf "$OUT/plugin-bugs"; echo '{"foremen":[],"error":null}'; return 0; }
   # hostof's main, ssh target and records (none from a file it cannot read): no records there is Needs you's "project".
   hostof || main='' recs=''
   HOSTF=$cfg host_is_remote 2>/dev/null && is_rem=1 || is_rem=0
@@ -497,6 +495,9 @@ foremen() { # <conveyor part>
       | map(. as $p | first($r[] | select(.repo == $p[0])) as $f
           | {projects: $p, main: $f.main, hm: ($hm // ""), sd: ($sd // "")})' "$cfg" 2>/dev/null) \
     || { jq -cn '{foremen: null, error: "conveyor/host.json records are not understood"}'; return 0; }
+  # Stage copies so a failed read keeps the previous served links intact; swap them in only after all Foremen succeed.
+  stage=$(mktemp -d "$OUT/.plugin-bugs.XXXXXX") || return 1
+  if ! res=$(
   while IFS= read -r -d '' projects && IFS= read -r -d '' main && IFS= read -r -d '' hm && IFS= read -r -d '' sd; do
     # With a remote host (hostlocal.sh), never probe records[].main locally; resolve via host_local_main.
     away='' none=''
@@ -550,11 +551,25 @@ foremen() { # <conveyor part>
     [[ $since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || since=''
     wake=$(stat -c %Y "$dir/last-wake.txt" 2>/dev/null) && wake=$(iso "$wake") || wake=''
     waiting=$(PYTHONPATH="${HERE%/*/*}/conveyor" python3 -S -m pylib.snapshot.wakes "$dir") || return 1
-    notes=$({ grep '^- ' "$dir/plugin-bugs.md" 2>/dev/null || true; } | jq -Rc '(capture("^- (?<at>[^ ]+) · card (?<card>[^ ]+) · (?<text>.*)$")
-      // {at: null, card: null, text: ltrimstr("- ")}) + {line: .}' | jq -cs --arg filed "$filed_ere" "$pm"'def mod: (.line | pmod) // null; def filed: .line | test($filed; "i"); [.[] | select(filed) | mod | strings] as $f | map(select(filed or (mod as $x | $x == null or ($f | index([$x]) == null))))') || notes='[]'
-    bugs=$(jq length <<<"$notes") || bugs=0
+    note_lines='' grc=0
+    if [ -e "$dir/plugin-bugs.md" ] || [ -L "$dir/plugin-bugs.md" ]; then
+      note_lines=$(grep '^- ' "$dir/plugin-bugs.md") || grc=$?
+      if [ "$grc" -gt 1 ]; then
+        echo "dashboard: could not read $dir/plugin-bugs.md (grep exit $grc)" >&2
+        return 1
+      fi
+    fi
+    if [ -n "$note_lines" ]; then
+      notes=$(jq -Rc '(capture("^- (?<at>[^ ]+) · card (?<card>[^ ]+) · (?<text>.*)$")
+        // {at: null, card: null, text: ltrimstr("- ")}) + {line: .}' <<<"$note_lines" \
+        | jq -cs --arg filed "$filed_ere" "$pm"'def mod: (.line | pmod) // null; def filed: .line | test($filed; "i"); [.[] | select(filed) | mod | strings] as $f | map(select(filed or (mod as $x | $x == null or ($f | index([$x]) == null))))') \
+        || { echo "dashboard: could not parse plugin notes in $dir/plugin-bugs.md" >&2; return 1; }
+    else
+      notes='[]'
+    fi
+    bugs=$(jq length <<<"$notes") || { echo "dashboard: could not count plugin notes in $dir/plugin-bugs.md" >&2; return 1; }
     url=plugin-bugs/$fn.txt
-    [ "$bugs" -eq 0 ] || { mkdir -p "$OUT/plugin-bugs" && cp -- "$dir/plugin-bugs.md" "$OUT/$url" && chmod 644 "$OUT/$url"; } || url=''
+    [ "$bugs" -eq 0 ] || { cp -- "$dir/plugin-bugs.md" "$stage/$fn.txt" && chmod 644 "$stage/$fn.txt"; } || { rm -f -- "$stage/$fn.txt"; url=''; }
     out=$(jq -c --argjson p "$projects" --arg sid "$sid" --arg s "$since" --arg w "$wake" --argjson q "$waiting" \
       --argjson nb "${bugs:-0}" --arg fb "$dir/plugin-bugs.md" --arg u "$url" --argjson nt "${notes:-[]}" \
       --arg status "$status" '
@@ -568,6 +583,20 @@ foremen() { # <conveyor part>
         pluginNotes: (if $nb > 0 then $nt else null end)}]' <<<"$out") || return 1
   done < <(jq -j '.[] | (.projects | tojson), "\u0000", .main, "\u0000", .hm, "\u0000", .sd, "\u0000"' <<<"$rows")
   jq -c '{foremen: ., error: null}' <<<"$out"
+  ); then
+    rm -rf "$stage"
+    return 1
+  fi
+  # Replace $OUT/plugin-bugs with every staged entry (including dotfiles) only after every Foreman succeeds.
+  ( unset GLOBIGNORE; shopt -s dotglob nullglob; declare -A keep=()
+    files=("$stage"/*)
+    [ "${#files[@]}" -gt 0 ] || { rm -rf "$OUT/plugin-bugs" || exit 1; exit 0; }
+    mkdir -p "$OUT/plugin-bugs" || exit 1
+    for f in "${files[@]}"; do keep["${f##*/}"]=1; mv -f -- "$f" "$OUT/plugin-bugs/${f##*/}" || exit 1; done
+    for f in "$OUT/plugin-bugs"/*; do [ -n "${keep["${f##*/}"]+x}" ] || rm -rf -- "$f" || exit 1; done
+  ) || { rm -rf "$stage"; return 1; }
+  rm -rf "$stage"
+  printf '%s\n' "$res"
 }
 # foreman_notes -- {<project>: when its Foreman last noted one of its blocked cards (a note's since, and the snapshot's foremanNoteAt, which a retry before the snapshot leaves)}: $CACHE/foreman-notes.json with the notes of $RUN/conveyor.json added, so the time stays once the note ends (a retry ends it). Writes $RUN/foreman-notes.json and .base so publish() commits it under .publish.lock without running jq again unless a concurrent build changed $CACHE/foreman-notes.json. A file that cannot be read, and a value that is no such time, count as none.
 foreman_notes() { local f=$CACHE/foreman-notes.json old='' new
@@ -878,6 +907,7 @@ case "${1:-}" in
           # Every 15 s while this loop lives; a cycle's start and end also write it at once.
           { while kill -0 $$ 2>/dev/null; do alive; sleep 15; done; } & ALV=$!
           last=null
+          upd_seq=0
           while :; do
             # Restarted here if it stopped. Its stderr stays in the log: "no certificate" must be seen. Before each
             # start, a certificate that is missing, empty or does not load is made again (cert): the server would
@@ -904,7 +934,12 @@ case "${1:-}" in
             si=''; [ ! -e "$HERE/sync-install.sh" ] || si=$(timeout -k 10 "$CYCLE_LIMIT" "$BASH" "$HERE/sync-install.sh" 2>&1)
             [ -z "$si" ] || [ "$si" = "${si_last-}" ] || echo "$si" | sed "s/^/$(date +%FT%T) /" >&2
             si_last=$si
-            timeout -k 10 "$CYCLE_LIMIT" "$BASH" "$HERE/$NAME.sh" --update
+            upd_tag="loop-$$-$EPOCHSECONDS-$upd_seq"; upd_seq=$((upd_seq + 1))
+            CONVEYOR_UPD_TAG=$upd_tag timeout -k 10 "$CYCLE_LIMIT" "$BASH" "$HERE/$NAME.sh" --update; rc=$?
+            if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then
+              echo "$(date +%FT%T) dashboard: update killed after $CYCLE_LIMIT s" >&2
+              rm -f "$OUT/.upd-err.$upd_tag".*
+            fi
             pause; done ;;  # 60 s, 600 s while the live feed says idle (dashboard_service.sh)
   --publish) ensure_board; ensure_out
              mkdir -p "$CACHE" || exit 1

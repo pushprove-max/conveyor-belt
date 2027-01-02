@@ -527,6 +527,8 @@ class ActionsCLIScreencastTest(unittest.TestCase):
                 command(action)
             self.assertFalse(rec.watch_tasks, action)
             check_cancelled(task)
+        from term_browser_autowatch_helpers import assert_auto_watch_and_details
+        assert_auto_watch_and_details(self, browserd, cli, _DaemonHarness)
 
     # Bug it catches: API header check missing, CLI TMUX_PANE lookup broken, tabs/popups/refs/native inputs/
     # downloads/console/network buffers regress, or stale @eN refs are silently accepted.
@@ -987,6 +989,11 @@ class ActionsCLIScreencastTest(unittest.TestCase):
         from conveyor.browser import viewer as cb_viewer
 
         verify_viewer_cdp_hooks(self, cb_cdp, cb_slots, cb_viewer)
+
+    def test_load_state_errors_and_preserve(self):
+        # Bug caught (F7): _load_state() silently dropped unreadable/invalid state.json and _save_state() overwrote it.
+        from term_browser_lifecycle_helpers import assert_load_state_errors_and_preserve
+        assert_load_state_errors_and_preserve(self, browserd, fixture_dir)
 
 
 if __name__ == '__main__':

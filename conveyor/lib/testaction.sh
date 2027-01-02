@@ -193,7 +193,10 @@ tcadd() { # <test file> <title> <body> <"held", "foreman" (held, asked for a For
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; no card started" >&2; return 1; }
   "${TCPUT:-tcput}" "$@" || rc=1; exec {lock}>&-; [ "$rc" != 0 ] || [ "${4:-}" = held ] || [ "${4:-}" = foreman ] || wakeloop; return $rc
 }
-tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]' # tcadd() with TACARDS.lock held by the caller (tcadd(), healsbatch())
+tcput() { # tcadd() with TACARDS.lock held by the caller (tcadd(), healsbatch())
+  local rec id drop
+  rec=$(p_read_tacards "$TACARDS") \
+    || { echo "conveyor: the record of the Tests page's cards could not be read; no card started" >&2; return 1; }
   id=$(tcfree "$rec")
   # The picked cards the trim may drop (none with the records unread): those whose work is on main (TADONE), but one whose proof deleted or merged its test file (bugproof speed.fix), the only source of its removed mark (testspart()), and a split part
   # (label "Split part of #<n>"), which the next card of a stopped split finds here by its body (splitmade(), lib/slices.sh; bug: a landed part was dropped, and made again; one an older engine dropped, splitgone() finds by its picked line).
@@ -304,10 +307,12 @@ tcfree() { # <the record's cards json>
 # For older handoffs without to, growto() in lib/splithelpers.sh finds the open slices filed in its place. A card whose `Depends on:` names it waits on that parent and on those slices until each lands or closes ($fw). Bugs: the closed slice was no wait, and the card started before its replacement landed; then it started once the parent landed, with the replacement still open. The queue is read once a pick (pick(), lib/pick.sh): with TCKEEP set, this prints its reading (a key, the order, the record and the cards it can take, before the order's first ready issue and the lanes are applied), which pick() keeps in TCKEPT; a later call with the same key (upkey() of the issues, PAUSEONLY, the record and the control record as read then) reads TCKEPT, not the queue. TCKEPT ends with the pick.
 testpick() { # <the open issues json> [the first ready issue] [entry index for control now, with TCKEEP]
   local lock rec i k card have h=1 old fuoff never open at iss cards gone c far parts ord rl keep key='' rows dl look='' off
-  [ -s "$TACARDS" ] || return 0
+  p_hasdata "$TACARDS" || return 0
   if [ -z "${LOCKHELD:-}" ] && [ -n "${TCPROBE:-}${TCKEEP:-}" ]; then look=1; fi
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && { { [ -n "${TCKEEP:-}" ] && [ -z "${LOCKHELD:-}${TCPROBE:-}" ]; } || flock "$lock"; } || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards wait" >&2; return 1; } # the pick's plan writes nothing and takes no lock: its commit reads the record again
-  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'
+  rec=$(p_read_tacards "$TACARDS" '') \
+    || { exec {lock}>&-; echo "conveyor: the record of the Tests page's cards could not be read; its cards wait" >&2; return 1; }
+  [ -n "$rec" ] || { exec {lock}>&-; return 0; }
   c=$(ctl 2>/dev/null) || c=null
   [ -z "${TCKEPT:-}${TCKEEP:-}" ] || { upkey key "$1"; key=$(printf '%s\n' "$key" "${PAUSEONLY:-}" "$rec" "$c" | p_sha256) || key=''; }
   if [ -n "$key" ] && [ -z "${TCKEEP:-}" ] && rows=$(tckept "$key"); then { read -r ord; read -r rec; rows=$(cat); } <<<"$rows"; else
@@ -380,10 +385,12 @@ upkey() { # <variable> <upnext()'s arguments>
 tckept() { [ -n "$1" ] && [ "${TCKEPT%%$'\n'*}" = "$1" ] && printf '%s\n' "${TCKEPT#*$'\n'}"; } # <key>: the reading of the cards with no GitHub issue pick() keeps (TCKEPT, testpick()) less its key line, when its key is <key>; else false
 tcback() { # <keep: tcfirst()'s, a json list or null> [entries with parent dependencies]
   local lock rec have c k l p
-  [ -s "$TACARDS" ] || return 0
+  p_hasdata "$TACARDS" || return 0
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards due to be given back wait for a later pick" >&2; return 1; }
-  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && l=$(recordask queuedwas <<<"$rec") &&
-    have=$(recordask queued <<<"$rec") || { exec {lock}>&-; return 1; }
+  rec=$(p_read_tacards "$TACARDS" '') \
+    || { exec {lock}>&-; return 1; }
+  [ -n "$rec" ] || { exec {lock}>&-; return 0; }
+  l=$(recordask queuedwas <<<"$rec") && have=$(recordask queued <<<"$rec") || { exec {lock}>&-; return 1; }
   while read -r c k; do
     [ -n "$c" ] || continue
     if [ -z "$k" ]; then tcretry "$c"; elif DEPBACK=1 retry "$c" > /dev/null 2>&1; then partfreed "$c"; fi
@@ -635,7 +642,11 @@ testfacts() { # <file> [judge|explain]
   local fl defs refs st su
   su=$(suitehistory) || return 1
   st=$(histstart)
-  fl=$(jq -c --arg f "$1" --arg st "$st" "$HISTFROM"'[.entries | arrays | .[] | objects | select(.case == $f or ((.case | strings) | startswith($f + ": "))) | fromstart($st)]' "$FLAKY" 2>/dev/null) || fl='[]'
+  if [ -s "$FLAKY" ]; then
+    fl=$(jq -ce --arg f "$1" --arg st "$st" "$HISTFROM"'objects | [.entries | arrays | .[] | objects | select(.case == $f or ((.case | strings) | startswith($f + ": "))) | fromstart($st)]' "$FLAKY") || return 1
+  else
+    fl='[]'
+  fi
   testowners
   { olds; endedrecs; recs; } 2>/dev/null | jq -cRn --arg f "$1" --arg st "$st" --slurpfile fl <(printf '%s' "$fl") --arg how "${2:-}" --argjson limit "$TAHISTORY" --argjson n "$TAFAILS" --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") \
     --slurpfile su <(printf '%s' "$su") --slurpfile sv <(testsurvey) \
@@ -784,6 +795,8 @@ tarun() { # <the record> <worktree> <prompt>
   elif [ "$how" = optimize ]; then
     oprun || rc=$?
     if (( EPOCHSECONDS - t0 >= lim )); then rc=124; fi
+  elif [ "$how" = pattern-scan ]; then
+    TARUN_ID="$id" TAATTEMPT="${how}.1" TAACTION="$how" tasess "$cli" "$model" "$effort" "$acct" "$wt" "$3" "$f.txt" "$f.events" "$f.err" "$lim"
   else
     tasess "$cli" "$model" "$effort" "$acct" "$wt" "$3" "$f.txt" "$f.events" "$f.err" "$lim"
   fi

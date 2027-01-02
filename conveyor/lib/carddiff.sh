@@ -212,7 +212,12 @@ carddiff() { # <card id>
     esac
   fi
   if [ "$src" = none ]; then
-    sha=$(cardlines "$c" 2>/dev/null | jq -rR --arg c "$c" 'fromjson? | objects | select(.card == $c and .step == "landed") | .sha | strings | select(test("^[0-9a-f]{7,64}$"))' | tail -n 1) || sha=''
+    if ! sha=$(set -o pipefail
+      { cardarch "$c" && olds && recs; } 2>/dev/null \
+        | jq -rnR --arg c "$c" 'reduce (inputs | fromjson? | objects | select(.card == $c and .step == "landed") | .sha | strings | select(test("^[0-9a-f]{7,64}$"))) as $s (""; $s)' 2>/dev/null); then
+      echo "conveyor: history diff: could not read the card records for $c" >&2
+      rm -rf "$work"; return 1
+    fi
     if [ -n "$sha" ] && git --no-optional-locks -C "$MAIN" cat-file -e "${sha}^{commit}" 2>/dev/null; then
       git --no-optional-locks -C "$MAIN" show --no-color --no-ext-diff --format= --patch "$sha" > "$raw" 2>/dev/null \
         || { echo "conveyor: history diff: git show failed for $sha" >&2; rm -rf "$work"; return 1; }

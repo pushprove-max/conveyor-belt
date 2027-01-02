@@ -7,6 +7,12 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
   const { S, h, patch } = deps;
   const instances = new Map();
   let lastKey = null, pillBar = null, bodyEl = null, scannerPanes = {};
+  document.addEventListener('visibilitychange', () => {
+    const inst = instances.get(lastKey);
+    if (!inst) return;
+    if (document.hidden) inst.progress?.suspend?.();
+    else if (S.drawnView === 'audits') inst.progress?.resume?.(S.ctx, scannerPanes[lastKey]);
+  });
 
   const registry = () => (window.CT_SHELL?.auditRegistry?.() || [])
     .filter((e) => typeof e.part === 'string' && e.part);
@@ -121,6 +127,14 @@ window.DASH_APP.part('heals-audits-hub', (deps) => {
     }
     return b;
   }
+
+  function redrawPills() {
+    if (!pillBar || !S.m || S.drawnView !== 'audits') return;
+    const entries = registry();
+    const chosen = lastKey || resolveKey(S.ctx);
+    patch(pillBar, entries.map((entry) => pillEl(entry, entry.key === chosen, summaryFor(S.m, entry.key))));
+  }
+  window.DASH_APP.redrawAuditPills = redrawPills;
 
   function draw(m, active) {
     if (!active) instances.get(lastKey)?.suspend?.();

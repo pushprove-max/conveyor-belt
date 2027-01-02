@@ -108,14 +108,14 @@ class DaemonFixture:
         restored = threading.Event()
         reloaded = threading.Event()
         dispatch = fake._dispatch
-        read = '[window.scrollX, window.scrollY]'
-        fake.eval_results[read] = [12, 345]
+        read = watch._VIEW_STATE_JS
+        fake.eval_results[read] = {'scroll': [12, 345], 'details': [True, False]}
 
         async def observe(ws, msg):
             await dispatch(ws, msg)
             if msg['method'] == 'Page.reload':
                 await fake.emit('Page.loadEventFired', {}, msg['sessionId'])
-            if msg.get('params', {}).get('expression', '').startswith('window.scrollTo'):
+            if 'window.scrollTo' in msg.get('params', {}).get('expression', ''):
                 restored.set()
 
         def notify(event):
@@ -158,7 +158,14 @@ class DaemonFixture:
         expected = [('Page.reload', {'ignoreCache': True}, 'S-T1')]
         if preserve:
             expected.insert(0, ('Runtime.evaluate', {'expression': read, 'returnByValue': True}, 'S-T1'))
-            expected.append(('Runtime.evaluate', {'expression': 'window.scrollTo(12, 345)', 'returnByValue': True}, 'S-T1'))
+            expected.append(('Runtime.evaluate', {
+                'expression': (
+                    'const _d=[true, false];'
+                    'document.querySelectorAll("details").forEach((d,i)=>{if(i<_d.length)d.open=_d[i]});'
+                    'window.scrollTo(12,345)'
+                ),
+                'returnByValue': True,
+            }, 'S-T1'))
         self.tc.assertEqual(fake.commands, expected)
 
     def shutdown(self) -> None:

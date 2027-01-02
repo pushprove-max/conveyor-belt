@@ -85,13 +85,19 @@ class Cmd:
     def __init__(self, reader):
         self.reader = reader
         self.words = []
+        self.redirs = []
+        self.fd = None
         self.dbl = False
         self.case = []
 
     def flush(self):
-        if self.words:
-            self.reader.cmds.append(list(self.words))
+        if self.words or self.redirs:
+            self.reader.on_command(list(self.words), list(self.redirs))
+            if self.words:
+                self.reader.cmds.append(list(self.words))
         self.words.clear()
+        self.redirs.clear()
+        self.fd = None
 
     def start(self):
         return all(x.lit() in KEYWORDS for x in self.words)
@@ -106,6 +112,9 @@ class Reader:
         self.cmds = []
         self.funcs = []  # the line of each name() in the file, in order: a lowercase name is its function's own
         self.names = []  # the name of each, in the same order
+
+    def on_command(self, words, redirs):
+        """Hook for subclasses inspecting parsed simple commands and redirections."""
 
     def scope(self, line):
         return bisect.bisect_right(self.funcs, line)
@@ -188,8 +197,9 @@ class Reader:
         elif c in "(|":
             self.i += 1
         else:
+            start = self.i
             w = self.word()
-            if not cmd.words and w.lit() == "esac":
+            if not cmd.words and w.lit() == "esac" and self.t[start:self.i] == "esac":
                 cmd.case.pop()
             else:
                 cmd.words.append(w)
@@ -203,8 +213,13 @@ class Reader:
             if n > 1 and cmd.case and cmd.case[-1] == "body":
                 cmd.case[-1] = "pat"
         elif c == "&" and self.ch(1) == ">":
-            self.i += 3 if self.ch(2) == ">" else 2
-            self.word()
+            op = "&>>" if self.ch(2) == ">" else "&>"
+            rline = self.line()
+            self.i += len(op)
+            self.skip_blanks()
+            target = self.word()
+            cmd.redirs.append((op, None, target, rline))
+            cmd.fd = None
         elif c in "&|":
             self.i += 2 if self.ch(1) in ("&", "|") else 1
             cmd.flush()
@@ -222,7 +237,7 @@ class Reader:
 
     def paren(self, cmd):
         """A ( : an arithmetic command, the () of a function, or a subshell."""
-        if not cmd.words and self.ch(1) == "(":
+        if (cmd.start() or cmd.words[-1].lit() == "for") and self.ch(1) == "(":
             self.skip_parens()
         elif self.ch(1) == ")":  # name(): its body is a command of its own
             self.funcs.append(self.line())
@@ -237,10 +252,18 @@ class Reader:
     def redirect(self, cmd):
         """A < or >: a process substitution is a word; any other is a redirection with its target word."""
         if self.ch(1) == "(":
+            cmd.fd = None
             cmd.words.append(self.word())
             return
+        rline = self.line()
+        fd = cmd.fd
+        cmd.fd = None
         if self.at("<<<"):
             self.i += 3
+            self.skip_blanks()
+            target = self.word()
+            cmd.redirs.append(("<<<", fd, target, rline))
+            return
         elif self.at("<<"):
             self.i += 2
             strip = self.ch() == "-"
@@ -248,19 +271,26 @@ class Reader:
             self.skip_blanks()
             t = self.word()
             self.heredocs.append(("".join(s[1] if s[0] == "lit" else "$" + s[1] for s in t.segs), strip))
+            cmd.redirs.append(("<<-" if strip else "<<", fd, t, rline))
             return
         else:
+            start = self.i
             self.i += 1
             while self.ch() in ("<", ">", "&", "|"):
                 self.i += 1
+            op = self.t[start:self.i]
         self.skip_blanks()
-        self.word()
+        target = self.word()
+        cmd.redirs.append((op, fd, target, rline))
 
     def command_word(self, cmd):
+        start_pos = self.i
         w = self.word()
         lit = w.lit()
-        if lit is not None and lit.isdigit() and self.ch() in ("<", ">"):
+        if lit is not None and lit.isdigit() and self.t[start_pos:self.i].isdigit() and self.ch() in ("<", ">"):
+            cmd.fd = lit
             return  # a redirection's descriptor
+        cmd.fd = None
         start = cmd.start()  # the command's own first word
         if lit == "[[" and start:
             cmd.dbl = True
@@ -321,7 +351,7 @@ class Reader:
             else:
                 out.append(c)
 
-    def dollar(self, w):
+    def dollar(self, w, in_double=False):
         """A $ at self.i: its expansion goes in w."""
         n = self.ch(1)
         if self.at("$(("):
@@ -337,7 +367,7 @@ class Reader:
             w.segs.append(self.brace())
         elif n == "'":
             w.segs.append(("lit", self.ansi()))
-        elif n == '"':
+        elif n == '"' and not in_double:
             self.i += 1
             self.double(w)
         else:
@@ -411,7 +441,7 @@ class Reader:
                 w.segs.append(("lit", n if n in ('$', '`', '"', '\\') else "" if n == "\n" else "\\" + (n or "")))
                 self.i += 2
             elif c == "$":
-                self.dollar(w)
+                self.dollar(w, in_double=True)
             elif c == "`":
                 self.backtick(w)
             else:

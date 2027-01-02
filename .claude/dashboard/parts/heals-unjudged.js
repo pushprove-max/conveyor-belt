@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 window.DASH_APP.part('heals-unjudged', ({ arr, str, fin, mp, modelsOf, draftKey, redrawNow, coverage, actionsOf }) => {
-  function unjudgedBannerEl(inst, x, data) {
+  function unjudgedBannerEl(inst, x, data, opts = {}) {
     const { ui, cfg: { prefix } } = inst, { S, h } = inst.deps;
     const items = arr(data.unjudged), run = data.run;
     const key = draftKey(x.repo, run?.id);
@@ -23,7 +23,7 @@ window.DASH_APP.part('heals-unjudged', ({ arr, str, fin, mp, modelsOf, draftKey,
     const n = items.length;
     const refused = items.every(u => u.cause === 'refused') ? ' (model refused)' : '';
     titleBox.append(h('strong', 'sh-unjudged-warn', `Review incomplete · ${n} unjudged${refused}`));
-    const rev = fin(data.decidedPairs) !== null && fin(data.expectedPairs) !== null
+    const rev = opts.showProgress !== false && fin(data.decidedPairs) !== null && fin(data.expectedPairs) !== null
       ? `${data.decidedPairs} of ${data.expectedPairs} reviewed. ` : '';
     const next = ready ? 'Select candidates to retry with one model. Continue uses the original model for all remaining pairs.'
       : 'Check the audit status. Retry needs a current checkpoint.';

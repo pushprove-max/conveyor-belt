@@ -64,8 +64,13 @@ t_researcholdreports() {
     out=$(jq -cn --arg d "$w/reports" '{cwd:$d,source:"compact"}' |
       PATH=$clean CONVEYOR_RESEARCH_CLI=$cli bash "$SRC/lanes/research.sh" start) ||
       fail "$cli research start failed without the browser command on PATH"
-    [[ $out == *"run $expected"*" watch <file.html>"*"each edit live"* ]] ||
-      fail "$cli research start omitted the installed watch command: $out"
+    [[ $out == *"$expected"* && $out == *"Build a mockup where the owner can watch it."* && $out == *"If a subagent builds it"* && $out != *"watch <file.html>"* && $out != *"The Browser dock opens it by itself."* ]] ||
+      fail "$cli research start omitted the mockup steps rule or kept manual watch: $out"
+    out_b=$(jq -cn --arg d "$w/reports" '{cwd:$d,source:"compact"}' |
+      PATH=$clean CB_BROWSER_URL=http://127.0.0.1:20001 CONVEYOR_RESEARCH_CLI=$cli bash "$SRC/lanes/research.sh" start) ||
+      fail "$cli research start failed with browser env"
+    [[ $out_b == *"The Browser dock opens it by itself."* ]] ||
+      fail "$cli research start with browser env omitted auto-open sentence: $out_b"
   done
 }
 

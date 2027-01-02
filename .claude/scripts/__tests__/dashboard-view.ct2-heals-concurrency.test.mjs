@@ -3,11 +3,13 @@
 // verifies shared registry loading, condition filter chips, Risky site and Contender quote labels
 // (with Contender omitted when absent), and standard filing/dismiss controls routed to concurrency-* actions.
 import assert from 'node:assert/strict';
-import { cases, full, settle } from './dashboard-view.helpers.mjs';
-import { live, snap } from './dashboard-view.ct2-helpers.mjs';
+import { cases, full, settle, tick, cssAt } from './dashboard-view.helpers.mjs';
+import { live, snap, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const id = '0123456789ab';
+const id2 = 'b2e5dbaa52ce';
+const otherId = 'fedcba987654';
 const finding = (det, condition, cardN, withContender = false) => ({
   pairId: det + ':' + String(cardN).repeat(16), condition, cardN, scanId: id,
   kind: det === 'unsafe-write' ? 'File state' : det === 'blocking-lock' ? 'Lock scope' : det === 'stale-async' ? 'Async UI' : 'Network/DB',
@@ -112,4 +114,924 @@ test('Concurrency loads from shared registry, shows Risky site/Contender quotes,
   get('.sh-pane-concurrency [data-cond="Stalls work"]').click();
   assert.deepEqual(all('.sh-pane-concurrency .sh-ssot-row').map((el) => el.dataset.pair), [stalls.pairId]);
   assert.match(get('.sh-pane-concurrency .sh-ssot-detail').textContent, /Risky site.*risky_4\(\).*Contender.*contend_4\(\)/s);
+});
+
+const twoProjectSnap = (sampleConcurrency, otherConcurrency) => {
+  const data = full();
+  data.panels.machine.data.repos = ['sample', 'other'];
+  data.panels.declined.data.heals = [
+    { repo: 'sample', entries: [], dropped: [], areas: [], concurrency: sampleConcurrency },
+    { repo: 'other', entries: [], dropped: [], areas: [], concurrency: otherConcurrency },
+  ];
+  return data;
+};
+
+// Bug it catches (#4962): watcher stopped after 16 reads, Stop cleared busy and reported stopped before
+// confirmation, late running snapshots reverted Stopped to Running/LIVE, elapsed clock kept advancing,
+// or terminal results refreshed more than once.
+test('Concurrency keeps checking beyond 16 reads, holds Stopping until confirmed, and ignores late running snapshots', async () => {
+  const cov = (over = {}) => ({
+    scannedFiles: 120, candidateGroupsTotal: 40, handledGroups: 0, includedGroups: 40,
+    submittedPairs: 40, reviewedGroups: 0, remainingGroups: 40, reviewedPairs: 0, remainingPairs: 40,
+    truncated: false, truncationReason: null, ...over,
+  });
+  const startIso = new Date(Date.UTC(2027, 0, 1, 0, 0, 0)).toISOString();
+  const w = live({ query: '?tab=selfheals&view=audits&audit=concurrency&project=sample' }, snapshot({ open: [] }));
+  w.clock = Date.parse(startIso);
+  const get = (sel) => w.document.querySelector(sel);
+  const all = (sel) => Array.from(w.document.querySelectorAll(sel));
+  const badge = () => get('#subribbon [data-sub="audits"] .sub-count').textContent;
+  const pillBadge = () => get('.sh-audits-hub [data-audit="concurrency"] .chip').textContent;
+  const runningRun = { id: id2, state: 'running', start: startIso, batch: 1, batches: 4, coverage: cov() };
+
+  const id3 = 'cccccccccccc';
+  const progressUrl = `api/audit-findings?repo=sample&audit=concurrency&status=progress&id=${id2}`;
+  const progressUrl3 = `api/audit-findings?repo=sample&audit=concurrency&status=progress&id=${id3}`;
+  const origFetch = w.fetch;
+  let reads = 0;
+  let reads3 = 0;
+  let mode3 = 'running';
+  let mode = 'running';
+  let pendingRead = null;
+  const aborts = [];
+  w.fetch = (url, opts) => {
+    if (url === progressUrl3) {
+      reads3 += 1;
+      if (mode3 === 'done') {
+        const endIso3 = new Date(Date.parse(startIso) + 5000).toISOString();
+        return Promise.resolve({ ok: true, json: async () => ({ run: { id: id3, state: 'done', start: startIso, end: endIso3,
+          coverage: cov({ candidateGroupsTotal: 0, includedGroups: 0, submittedPairs: 0, reviewedPairs: 0, remainingPairs: 0, remainingGroups: 0 }) } }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ run: { id: id3, state: 'running', start: startIso, batch: 1, batches: 1, coverage: cov() } }) });
+    }
+    if (url !== progressUrl) return origFetch.call(w, url, opts);
+    reads += 1;
+    if (mode === 'hold') {
+      return new Promise((resolve, reject) => {
+        pendingRead = { resolve, reject };
+        opts?.signal?.addEventListener('abort', () => {
+          aborts.push(reads);
+          const e = new w.Error('aborted');
+          e.name = 'AbortError';
+          reject(e);
+        });
+      });
+    }
+    if (mode === 'stopped') {
+      const endIso = new Date(Date.parse(startIso) + 244000).toISOString();
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ run: { id: id2, state: 'stopped', start: startIso, end: endIso, batch: 1, batches: 4, coverage: cov() } }),
+      });
+    }
+    return Promise.resolve({ ok: true, json: async () => ({ run: runningRun }) });
+  };
+  const refreshes = [];
+  const origRefresh = w.CT_OVERLAYS.refreshHeals;
+  w.CT_OVERLAYS.refreshHeals = (repo) => refreshes.push(repo);
+
+  try {
+    // Reopen an already-running snapshot without a pending start.
+    snap(w, snapshot({ run: runningRun, open: [] }));
+    assert.equal(badge(), 'LIVE');
+    assert.equal(pillBadge(), 'LIVE');
+    assert.equal(all('[data-act="concurrency-stop"]').length, 1);
+
+    // Run beyond the old 16-read cap (1s x 3, then 5s x 15 = 78s).
+    for (let i = 0; i < 18; i++) {
+      tick(w, i < 3 ? 1000 : 5000);
+      await settle();
+    }
+    assert.ok(reads > 16, `expected >16 progress reads, got ${reads}`);
+
+    // Start a pre-stop read and hold it open while Stop runs.
+    mode = 'hold';
+    tick(w, 5000);
+    await settle();
+    const preStopReads = reads;
+    const stopBtn = get('[data-act="concurrency-stop"]');
+    assert.ok(stopBtn);
+    w.reply = { ok: true, status: 200, text: async () => id2 };
+    stopBtn.click();
+    assert.equal(w.posts.length, 0, 'Stop requires confirmation click');
+    mode = 'stopped';
+    stopBtn.click();
+    await settle();
+    await settle();
+    assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'concurrency-audit-stop', args: [id2], repo: 'sample' }]);
+    assert.equal(aborts.length, 1, 'forced post-stop read aborts stale pre-stop read');
+    assert.ok(reads >= preStopReads + 1, 'Stop forces a fresh progress read');
+
+    // Terminal response clears LIVE badge, removes Stop, freezes elapsed time, refreshes once.
+    assert.equal(get('[data-act="concurrency-stop"]'), null, 'no duplicate or lingering Stop button');
+    assert.match(get('.sh-ssot-meta').textContent, /Stopped/);
+    assert.notEqual(badge(), 'LIVE');
+    assert.notEqual(pillBadge(), 'LIVE');
+    assert.equal(refreshes.length, 1);
+    assert.deepEqual(refreshes, ['sample']);
+    const frozenText = get('.audit-coverage').textContent;
+    assert.match(get('.audit-coverage-meta').textContent, /(?:^|·)4 min$/);
+    assert.match(get('.audit-coverage-line').textContent, /40 remaining/);
+    assert.match(frozenText, /Submitted this run40/);
+
+    // Late running snapshot after terminal confirmation must be ignored without polling or LIVE badge.
+    snap(w, snapshot({ run: { ...runningRun, batch: 2 }, open: [] }));
+    const readsAfterStop = reads;
+    tick(w, 60000);
+    await settle();
+    assert.equal(reads, readsAfterStop, 'no polling after terminal confirmation');
+    assert.equal(get('[data-act="concurrency-stop"]'), null);
+    assert.match(get('.sh-ssot-meta').textContent, /Stopped/);
+    assert.notEqual(badge(), 'LIVE');
+    assert.notEqual(pillBadge(), 'LIVE');
+    assert.equal(get('.audit-coverage').textContent, frozenText, 'elapsed time stays frozen');
+
+    // Final terminal snapshot clears awaitingResults and shows accurate outstanding counts.
+    const endIso = new Date(Date.parse(startIso) + 244000).toISOString();
+    snap(w, snapshot({
+      run: { id: id2, state: 'stopped', start: startIso, end: endIso, batch: 1, batches: 4, coverage: cov({ reviewedPairs: 1, remainingPairs: 39 }) },
+      unjudged: [{ pairId: 'unsafe-write:' + '1'.repeat(16), cause: 'invalid_output' }],
+      open: [finding('unsafe-write', 'Corrupts state', 1, false)],
+      dismissed: [], filed: [],
+    }));
+    assert.match(get('.audit-coverage-meta').textContent, /(?:^|·)4 min$/);
+    assert.match(get('.audit-coverage-line').textContent, /Reviewed 1 of 40 pairs\. 39 remaining/);
+    assert.match(get('.audit-coverage-cause').textContent, /1 invalid output\./);
+    assert.match(get('.sh-pane-concurrency .vfy-kpis').textContent, /Open Verified.*1/);
+    assert.equal(refreshes.length, 1, 'terminal refresh fires only once');
+    assert.ok(pendingRead, 'pre-stop read was held open before Stop aborted it');
+
+    // Bug it catches (#4962 E2): a late running snapshot arriving after final stopped results
+    // must not drop invalid outputs or replace stored open findings with the older response.
+    const finalText = get('.audit-coverage').textContent;
+    snap(w, snapshot({ run: { ...runningRun, batch: 2 }, unjudged: [], open: [] }));
+    assert.equal(get('.audit-coverage').textContent, finalText);
+    assert.match(get('.sh-pane-concurrency .vfy-kpis').textContent, /Open Verified.*1/);
+    assert.match(finalText, /Stopped/);
+    assert.notEqual(badge(), 'LIVE');
+
+    // Bug it catches (F7): switching to All projects clears inst.ui.cur; returning while a late running
+    // snapshot is cached must still preserve final invalid outputs and stored open findings.
+    const twoLate = twoProjectSnap({ run: { ...runningRun, batch: 2 }, unjudged: [], open: [] }, { open: [] });
+    snap(w, twoLate);
+    w.CT_OVERLAYS.setProject('');
+    await settle();
+    assert.match(get('[data-repo="sample"] .audit-coverage-cause').textContent, /1 invalid output\./);
+    w.CT_OVERLAYS.setProject('sample');
+    await settle();
+    w.sources.at(-1).readyState = 1;
+    w.sources.at(-1).emit('open');
+    w.sources.at(-1).emit('snapshot', twoLate);
+    await settle();
+    assert.match(get('.audit-coverage-line').textContent, /Reviewed 1 of 40 pairs\. 39 remaining/);
+    assert.match(get('.audit-coverage-cause').textContent, /1 invalid output\./);
+    assert.match(get('.sh-pane-concurrency .vfy-kpis').textContent, /Open Verified.*1/);
+    assert.notEqual(badge(), 'LIVE');
+
+    // Bug it catches (#4962 E1): starting a new run while the panel still holds the previous
+    // ended run's terminal snapshot must not clear the new run's watcher.
+    // Bug it catches (#4962 E8): a pending start whose first progress read returns done must keep
+    // the terminal response instead of reverting to start wait, and must not be polled again or
+    // be replaced by a delayed active snapshot of the previous ended run.
+    mode3 = 'done';
+    const runBtn = get('[data-act="concurrency-run"]');
+    w.reply = { ok: true, status: 200, text: async () => id3 };
+    runBtn.click();
+    runBtn.click();
+    await settle();
+    await settle();
+    tick(w, 1000);
+    await settle();
+    assert.equal(reads3, 1, 'new run must be polled despite previous terminal snapshot');
+    assert.equal(get('.sh-audit-wait'), null, 'confirmed terminal run must not revert to start wait');
+    assert.match(get('.audit-coverage-line').textContent, /No eligible groups found\./);
+    assert.equal(get('[data-act="concurrency-run"]').disabled, true);
+    assert.equal(get('[data-act="concurrency-run"]').textContent, 'Loading results');
+    snap(w, snapshot({ run: { ...runningRun, batch: 2 }, unjudged: [], open: [] }));
+    assert.match(get('.audit-coverage-line').textContent, /No eligible groups found\./);
+    tick(w, 5000);
+    await settle();
+    assert.equal(reads3, 1, 'confirmed terminal pending start must not be polled again');
+  } finally {
+    w.CT_OVERLAYS.refreshHeals = origRefresh;
+  }
+});
+
+// Bug it catches (#4962): reopening a live run failed to poll, wrong-ID/error responses looked Running,
+// Stop stayed stuck after POST refusal, hidden tabs kept polling, project switches leaked polling,
+// and natural completion without Stop left LIVE or duplicate Stop controls.
+test('Concurrency handles reopening, Stop failure, backoff, hidden tabs, project changes, and completion without Stop', async () => {
+  const startIso = new Date(Date.UTC(2027, 0, 1, 1, 0, 0)).toISOString();
+  const runA = { id: id2, state: 'running', start: startIso, batch: 1, batches: 3, coverage: { scannedFiles: 10, submittedPairs: 5 } };
+  const runB = { id: otherId, state: 'running', start: startIso, batch: 1, batches: 2, coverage: { scannedFiles: 8, submittedPairs: 2 } };
+  const w = live({ query: '?tab=selfheals&view=audits&audit=concurrency&project=sample' }, twoProjectSnap({ run: runA, open: [] }, { run: runB, open: [] }));
+  w.clock = Date.parse(startIso);
+  const get = (sel) => w.document.querySelector(sel);
+  const badge = () => get('#subribbon [data-sub="audits"] .sub-count').textContent;
+  const pillBadge = () => get('.sh-audits-hub [data-audit="concurrency"] .chip').textContent;
+  const origFetch = w.fetch;
+  const calls = [];
+  let responseFor = () => ({ ok: true, json: async () => ({ run: runA }) });
+  w.fetch = (url, opts) => {
+    if (!String(url).includes('status=progress')) return origFetch.call(w, url, opts);
+    calls.push({ url: String(url), at: w.clock });
+    return responseFor(String(url), opts);
+  };
+  const refreshes = [];
+  const origRefresh = w.CT_OVERLAYS.refreshHeals;
+  w.CT_OVERLAYS.refreshHeals = (repo) => refreshes.push(repo);
+
+  let hidden = false;
+  Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => hidden });
+
+  try {
+    // 1. Reopened live run polls without a pending start and avoids duplicate in-flight reads.
+    let releaseHold;
+    responseFor = () => new Promise((resolve) => { releaseHold = resolve; });
+    tick(w, 1000);
+    tick(w, 1000);
+    assert.equal(calls.length, 1, 'no duplicate polling while a read is in flight');
+    releaseHold({ ok: true, json: async () => ({ run: runA }) });
+    await settle();
+
+    // 2. Temporary read failure shows Status unavailable distinct from Running and backs off (1s -> 2s -> 4s).
+    responseFor = () => Promise.resolve({ ok: false, text: async () => 'Host offline' });
+    tick(w, 1000);
+    await settle();
+    assert.match(get('.sh-ssot-running .chip').textContent, /Status unavailable/);
+    assert.equal(get('.audit-coverage-title').textContent, 'Status unavailable');
+    assert.match(get('.audit-age').textContent, /Status unavailable\. Host offline\./);
+    assert.equal(calls.length, 2);
+    tick(w, 500);
+    assert.equal(calls.length, 2, 'respects 1s backoff after first error');
+    tick(w, 500);
+    await settle();
+    assert.equal(calls.length, 3);
+    tick(w, 1000);
+    assert.equal(calls.length, 3, 'respects 2s backoff after second error');
+
+    // 3. Wrong-ID progress response is rejected and keeps backoff.
+    responseFor = () => Promise.resolve({ ok: true, json: async () => ({ run: { ...runA, id: 'aaaaaaaaaaaa', state: 'done' } }) });
+    tick(w, 1000);
+    await settle();
+    assert.equal(calls.length, 4);
+    assert.ok(get('[data-act="concurrency-stop"]'), 'wrong-ID terminal response ignored');
+
+    // 4. Valid recovery clears Status unavailable back to Running.
+    responseFor = () => Promise.resolve({ ok: true, json: async () => ({ run: runA }) });
+    tick(w, 4000);
+    await settle();
+    assert.equal(calls.length, 5);
+    assert.match(get('.sh-ssot-running .chip').textContent, /^Running$/);
+    assert.equal(get('.audit-coverage-title').textContent, 'Audit running');
+
+    // 4b. Bug it catches (#4962 E5): a slow read failure must back off from failure time, not request start.
+    // After 5 polls, the steady-state interval is 5s.
+    let rejectSlow;
+    responseFor = () => new Promise((_, reject) => { rejectSlow = reject; });
+    tick(w, 5000);
+    assert.equal(calls.length, 6);
+    tick(w, 30000);
+    rejectSlow(new w.Error('Slow failure'));
+    await settle();
+    tick(w, 500);
+    assert.equal(calls.length, 6, 'slow failure must still respect backoff after failure time');
+    responseFor = () => Promise.resolve({ ok: true, json: async () => ({ run: runA }) });
+    tick(w, 500);
+    await settle();
+    assert.equal(calls.length, 7);
+
+    // 5. Stop POST failure restores Stop audit and shows refusal reason.
+    const stopBtn = get('[data-act="concurrency-stop"]');
+    w.reply = { ok: false, status: 500, text: async () => 'Stop refused' };
+    stopBtn.click();
+    stopBtn.click();
+    await settle();
+    await settle();
+    assert.equal(get('[data-act="concurrency-stop"]').disabled, false);
+    assert.match(get('.sh-pane-concurrency').textContent, /Not stopped: Stop refused/);
+
+    // 6. Hidden tab suspends polling and returning refreshes immediately once.
+    const beforeHide = calls.length;
+    hidden = true;
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    tick(w, 30000);
+    assert.equal(calls.length, beforeHide, 'hidden tab must not poll');
+    hidden = false;
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    assert.equal(calls.length, beforeHide + 1, 'returning to visible tab refreshes immediately');
+
+    // 7. Bug it catches (#4962 E3): switching to All projects must stop polling the previous project.
+    w.CT_OVERLAYS.setProject('');
+    await settle();
+    const beforeAll = calls.length;
+    tick(w, 5000);
+    assert.equal(calls.length, beforeAll, 'All projects must not poll previous project');
+    hidden = true;
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    hidden = false;
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    assert.equal(calls.length, beforeAll, 'visibility return on All projects must not poll previous project');
+
+    // 8. Project change stops polling old project and binds to the new project's live run.
+    w.CT_OVERLAYS.setProject('other');
+    await settle();
+    const beforeOther = calls.length;
+    tick(w, 1000);
+    await settle();
+    assert.equal(calls.length, beforeOther + 1);
+    assert.match(calls.at(-1).url, /repo=other.*id=fedcba987654/);
+
+    // 8. Completion without Stop ends polling, clears LIVE, freezes clock, and refreshes once.
+    const endIso = new Date(Date.parse(startIso) + 180000).toISOString();
+    responseFor = () => Promise.resolve({
+      ok: true,
+      json: async () => ({ run: { id: otherId, state: 'done', start: startIso, end: endIso, coverage: { scannedFiles: 8, candidateGroupsTotal: 2, handledGroups: 0, includedGroups: 2, reviewedGroups: 2, remainingGroups: 0, reviewedPairs: 2, remainingPairs: 0, submittedPairs: 2, truncated: false } } }),
+    });
+    tick(w, 1000);
+    await settle();
+    assert.match(get('.sh-ssot-meta').textContent, /Done/);
+    assert.match(get('.audit-coverage-meta').textContent, /(?:^|·)3 min$/);
+    assert.equal(get('[data-act="concurrency-stop"]'), null);
+    assert.deepEqual(refreshes, ['other']);
+    const afterDone = calls.length;
+    tick(w, 60000);
+    assert.equal(calls.length, afterDone, 'no polling after done');
+
+    // Returning to sample ignores sample's live run only if ended (sample is still running -> LIVE stays accurate).
+    w.CT_OVERLAYS.setProject('sample');
+    await settle();
+    assert.equal(pillBadge(), 'LIVE');
+    assert.equal(badge(), 'LIVE');
+
+    // Bug it catches (#4962 E10): a lost Stop reply in Code Audits must hold Stopping and force a status read
+    // instead of reporting Not stopped and re-enabling Stop before checking the first request.
+    let resolveLostStop;
+    const beforeLost = calls.length;
+    responseFor = () => new Promise((resolve) => { resolveLostStop = resolve; });
+    w.replies = { control: Promise.reject(new w.Error('connection lost')) };
+    const sampleStop = get('[data-act="concurrency-stop"]');
+    sampleStop.click();
+    sampleStop.click();
+    await settle();
+    await settle();
+    assert.equal(calls.length, beforeLost + 1, 'lost Stop reply forces a progress read');
+    assert.equal(get('[data-act="concurrency-stop"]').disabled, true, 'Stop stays disabled while checking');
+    assert.match(get('[data-act="concurrency-stop"]').textContent, /Stopping/);
+    assert.doesNotMatch(get('.sh-pane-concurrency').textContent, /Not stopped/);
+    delete w.replies;
+    const stoppedEnd = new Date(Date.parse(startIso) + 244000).toISOString();
+    resolveLostStop({ ok: true, json: async () => ({ run: { ...runA, state: 'stopped', end: stoppedEnd } }) });
+    await settle();
+    assert.equal(get('[data-act="concurrency-stop"]'), null, 'confirmed Stop clears button without a second Stop');
+    assert.match(get('.sh-ssot-meta').textContent, /Stopped/);
+  } finally {
+    w.CT_OVERLAYS.refreshHeals = origRefresh;
+  }
+});
+
+// Bug it catches (#4962): HTTP 502/504 Stop replies let users send Stop again before checking status,
+// late snapshots with lower submittedPairs rolled back Review details, All projects showed Running
+// after confirmed Stop, stopping a newer run hid an older still-active run, Stop replies polled in a
+// hidden pane, and Stop feedback titled a self-finished run as Audit stopped.
+test('Concurrency reconciles 502/504 Stop, submittedPairs, All projects, older active run, hidden pane, and done feedback', async () => {
+  const cov = (over = {}) => ({
+    scannedFiles: 120, candidateGroupsTotal: 40, handledGroups: 0, includedGroups: 40,
+    submittedPairs: 40, reviewedGroups: 0, remainingGroups: 40, reviewedPairs: 0, remainingPairs: 40,
+    truncated: false, truncationReason: null, ...over,
+  });
+  const startOld = new Date(Date.UTC(2027, 0, 1, 2, 0, 0)).toISOString();
+  const startNew = new Date(Date.UTC(2027, 0, 1, 2, 5, 0)).toISOString();
+  const runOld = { id: otherId, state: 'running', start: startOld, batch: 1, batches: 2, coverage: cov({ submittedPairs: 2 }) };
+  const runNew = { id: id2, state: 'running', start: startNew, batch: 1, batches: 4, coverage: cov({ submittedPairs: 40 }) };
+  const w = live({ query: '?tab=selfheals&view=audits&audit=concurrency&project=sample' }, twoProjectSnap({ run: runNew, open: [] }, { open: [] }));
+  w.clock = Date.parse(startNew);
+  const get = (sel) => w.document.querySelector(sel);
+  const origFetch = w.fetch;
+  const calls = [];
+  let responseFor = (url) => {
+    const idMatch = url.includes(otherId) ? runOld : runNew;
+    return Promise.resolve({ ok: true, json: async () => ({ run: idMatch }) });
+  };
+  w.fetch = (url, opts) => {
+    if (!String(url).includes('status=progress')) return origFetch.call(w, url, opts);
+    calls.push(String(url));
+    return responseFor(String(url), opts);
+  };
+  const origRefresh = w.CT_OVERLAYS.refreshHeals;
+  w.CT_OVERLAYS.refreshHeals = () => {};
+
+  try {
+    // 1. Snapshot between wave write and submission with lower submittedPairs must not roll back 40.
+    tick(w, 1000);
+    await settle();
+    assert.match(get('.audit-coverage').textContent, /Submitted this run40/);
+    snap(w, twoProjectSnap({ run: { ...runNew, coverage: cov({ submittedPairs: 0 }) }, open: [] }, { open: [] }));
+    assert.match(get('.audit-coverage').textContent, /Submitted this run40/);
+
+    // 2. Bug it catches (#4962 E11): HTTP 502 (SSH disconnect) on Stop holds Stopping and forces a progress read.
+    // A running read cannot tell whether TERM reached the runner, so Stop must stay disabled until terminal confirmation.
+    let resolveRead;
+    const before502 = calls.length;
+    responseFor = () => new Promise((resolve) => { resolveRead = resolve; });
+    w.reply = { ok: false, status: 502, text: async () => 'devbox did not answer' };
+    const stopBtn = get('[data-act="concurrency-stop"]');
+    stopBtn.click();
+    stopBtn.click();
+    await settle();
+    await settle();
+    assert.equal(calls.length, before502 + 1, 'HTTP 502 Stop forces a progress read');
+    assert.equal(get('[data-act="concurrency-stop"]').disabled, true);
+    assert.match(get('[data-act="concurrency-stop"]').textContent, /Stopping/);
+    assert.doesNotMatch(get('.sh-pane-concurrency').textContent, /Not stopped/);
+    resolveRead({ ok: true, json: async () => ({ run: runNew }) });
+    await settle();
+    assert.equal(get('[data-act="concurrency-stop"]').disabled, true, 'running read after lost Stop must not re-enable Stop');
+    assert.match(get('[data-act="concurrency-stop"]').textContent, /Stopping/);
+    assert.match(get('.audit-age').textContent, /devbox did not answer/);
+    const stoppedEnd = new Date(Date.parse(startNew) + 60000).toISOString();
+    responseFor = () => Promise.resolve({ ok: true, json: async () => ({ run: { ...runNew, state: 'stopped', end: stoppedEnd } }) });
+    tick(w, 1000);
+    await settle();
+    assert.equal(calls.length, before502 + 2, 'keeps polling after running read following lost Stop');
+    assert.equal(get('[data-act="concurrency-stop"]'), null);
+    assert.match(get('.sh-ssot-meta').textContent, /Stopped/);
+
+    // 3. All projects shows Stopped (not cached Running) before the refreshed snapshot arrives.
+    w.CT_OVERLAYS.setProject('');
+    await settle();
+    const sampleGrp = get('.sh-ssot-group[data-repo="sample"]');
+    assert.ok(sampleGrp);
+    assert.match(sampleGrp.querySelector('.sh-section-head').textContent, /Stopped/);
+    assert.doesNotMatch(sampleGrp.querySelector('.sh-section-head').textContent, /Running/);
+
+    // 4. After newer run stops, an older still-active run published by the snapshot becomes watched.
+    w.CT_OVERLAYS.setProject('sample');
+    await settle();
+    const src = w.sources.at(-1);
+    src.readyState = 1;
+    src.emit('open');
+    src.emit('snapshot', twoProjectSnap({ run: runOld, open: [] }, { open: [] }));
+    const oldStop = get('[data-act="concurrency-stop"]');
+    assert.ok(oldStop, 'older still-active run shows Stop');
+    assert.equal(oldStop.dataset.key, `stop:sample:${otherId}`);
+    assert.equal(get('.sh-audits-hub [data-audit="concurrency"] .chip').textContent, 'LIVE');
+
+    // 5. HTTP 504 (timeout) on Stop holds Stopping, forces a read, and stays disabled on running until confirmed.
+    const before504 = calls.length;
+    responseFor = () => new Promise((resolve) => { resolveRead = resolve; });
+    w.reply = { ok: false, status: 504, text: async () => 'devbox did not finish in time; the change may or may not have been made' };
+    oldStop.click();
+    oldStop.click();
+    await settle();
+    await settle();
+    assert.equal(calls.length, before504 + 1, 'HTTP 504 Stop forces a progress read');
+    assert.equal(get('[data-act="concurrency-stop"]').disabled, true);
+    assert.doesNotMatch(get('.sh-pane-concurrency').textContent, /Not stopped/);
+    resolveRead({ ok: true, json: async () => ({ run: runOld }) });
+    await settle();
+    assert.equal(get('[data-act="concurrency-stop"]').disabled, true, 'running read after HTTP 504 must not re-enable Stop');
+    assert.match(get('.audit-age').textContent, /devbox did not finish in time/);
+
+    // 6. Bug it catches (#4962 E13): switching to runHidden while runOld has an unresolved lost Stop
+    // must hand off runOld's stop reconciliation instead of dropping its feedback controller.
+    const id3 = 'cccccccccccc';
+    const runHidden = { id: id3, state: 'running', start: new Date(Date.parse(startNew) + 120000).toISOString(), batch: 1, batches: 2, coverage: cov() };
+    const callsBeforeSwitch = calls.length;
+    src.emit('snapshot', twoProjectSnap({ run: runHidden, open: [] }, { open: [] }));
+    await settle();
+    assert.ok(calls.slice(callsBeforeSwitch).some((u) => u.includes(`id=${otherId}`)), 'reconciles old run after new run appears');
+    const resolveOldDone = () => Promise.resolve({
+      ok: true,
+      json: async () => ({ run: { ...runOld, state: 'done', end: new Date(Date.parse(startOld) + 120000).toISOString(),
+        coverage: cov({ reviewedPairs: 40, reviewedGroups: 40, remainingPairs: 0, remainingGroups: 0 }) } }),
+    });
+    responseFor = (url) => url.includes(otherId) ? resolveOldDone() : Promise.resolve({ ok: true, json: async () => ({ run: runHidden }) });
+    resolveRead({ ok: true, json: async () => ({ run: runOld }) });
+    await settle();
+    assert.equal(w.ACT_FEEDBACK.stateOf(`concurrency-audit:sample:stop:${otherId}`).phase, 'run', 'old Stop stays active while old run is running');
+    tick(w, 1000);
+    await settle();
+    const oldFb = w.ACT_FEEDBACK.stateOf(`concurrency-audit:sample:stop:${otherId}`);
+    assert.equal(oldFb.phase, 'ok', 'handed-off Stop feedback finishes even after a newer run appears');
+    assert.equal(oldFb.doneText, 'Audit finished');
+    assert.match(oldFb.okMsg, /Audit ended: done\./);
+
+    // Bug it catches (#4962 E13): Stop reply for runHidden arriving after runFourth is published
+    // must not be aborted by redrawing runFourth, and must finish runHidden's feedback controller.
+    const id4 = '444444444444';
+    const runFourth = { id: id4, state: 'running', start: new Date(Date.parse(startNew) + 180000).toISOString(), batch: 1, batches: 2, coverage: cov() };
+    let resolveStopPost;
+    w.replies = { control: new Promise((resolve) => { resolveStopPost = resolve; }) };
+    const hiddenStop = get('[data-act="concurrency-stop"]');
+    assert.equal(hiddenStop.dataset.key, `stop:sample:${id3}`);
+    hiddenStop.click();
+    hiddenStop.click();
+    src.emit('snapshot', twoProjectSnap({ run: runFourth, open: [] }, { open: [] }));
+    const abortsE13 = [];
+    responseFor = (url, opts) => {
+      if (url.includes(id3)) {
+        opts?.signal?.addEventListener('abort', () => abortsE13.push(url));
+        return Promise.resolve({ ok: true, json: async () => ({ run: { ...runHidden, state: 'stopped', end: new Date(Date.parse(startNew) + 150000).toISOString() } }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ run: runFourth }) });
+    };
+    const beforeE13 = calls.length;
+    resolveStopPost({ ok: true, status: 200, text: async () => id3 });
+    await settle();
+    await settle();
+    delete w.replies;
+    assert.ok(calls.slice(beforeE13).some((u) => u.includes(`id=${id3}`)), 'forces read for stopped older run');
+    assert.equal(abortsE13.length, 0, 'redrawing newer run must not abort older run Stop read');
+    const fb3 = w.ACT_FEEDBACK.stateOf(`concurrency-audit:sample:stop:${id3}`);
+    assert.equal(fb3.phase, 'ok', 'older run Stop feedback must not stay stuck in run');
+    assert.equal(get('[data-act="concurrency-stop"]').dataset.key, `stop:sample:${id4}`, 'newer run stays displayed with its Stop');
+
+    // 7. Stop reply arriving after switching to another audit pane must not start a read while hidden.
+    let resolveHiddenStopPost;
+    w.replies = { control: new Promise((resolve) => { resolveHiddenStopPost = resolve; }) };
+    get('[data-act="concurrency-stop"]').click();
+    get('[data-act="concurrency-stop"]').click();
+    get('.sh-audits-hub [data-audit="ssot"]').click();
+    await settle();
+    const callsWhileHidden = calls.length;
+    resolveHiddenStopPost({ ok: true, status: 200, text: async () => id4 });
+    await settle();
+    await settle();
+    assert.equal(calls.length, callsWhileHidden, 'hidden pane Stop reply must not poll');
+    delete w.replies;
+
+    // 8. Returning reconciles immediately; a done run titles Stop feedback Audit finished, not Audit stopped.
+    const doneEnd = new Date(Date.parse(startNew) + 240000).toISOString();
+    responseFor = () => Promise.resolve({
+      ok: true,
+      json: async () => ({ run: { ...runFourth, state: 'done', end: doneEnd, coverage: cov({ reviewedPairs: 40, reviewedGroups: 40, remainingPairs: 0, remainingGroups: 0 }) } }),
+    });
+    get('.sh-audits-hub [data-audit="concurrency"]').click();
+    tick(w, 1000);
+    await settle();
+    assert.equal(calls.length, callsWhileHidden + 1);
+    assert.match(calls.at(-1), new RegExp(`id=${id4}`));
+    const fb4 = w.ACT_FEEDBACK.stateOf(`concurrency-audit:sample:stop:${id4}`);
+    assert.equal(fb4.doneText, 'Audit finished');
+    assert.match(fb4.okMsg, /Audit ended: done\./);
+
+    // 9. Bug it catches (#4962 E14): stopping audit A, switching to audit B while A's Stop read is still
+    // pending, then switching back to a cached running snapshot of A when B finishes must reuse A's
+    // single in-flight read (no duplicate read, no abort) and keep A Stopped once that read returns.
+    const idA = 'aaaaaaaaaaaa';
+    const idB = 'bbbbbbbbbbbb';
+    const startA = new Date(Date.parse(startNew) + 300000).toISOString();
+    const startB = new Date(Date.parse(startNew) + 360000).toISOString();
+    const endA = new Date(Date.parse(startA) + 90000).toISOString();
+    const endB = new Date(Date.parse(startB) + 60000).toISOString();
+    const runA = { id: idA, state: 'running', start: startA, batch: 1, batches: 2, coverage: cov({ submittedPairs: 40 }) };
+    const runB = { id: idB, state: 'running', start: startB, batch: 1, batches: 1, coverage: cov({ submittedPairs: 10 }) };
+    src.emit('snapshot', twoProjectSnap({ run: runA, open: [] }, { open: [] }));
+    let resolveStopA;
+    const abortsE14 = [];
+    let readsA = 0;
+    responseFor = (url, opts) => {
+      if (url.includes(idA)) {
+        readsA += 1;
+        opts?.signal?.addEventListener('abort', () => abortsE14.push(readsA));
+        return new Promise((resolve) => { resolveStopA = resolve; });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ run: runB }) });
+    };
+    const stopA = get('[data-act="concurrency-stop"]');
+    assert.equal(stopA.dataset.key, `stop:sample:${idA}`);
+    w.reply = { ok: true, status: 200, text: async () => idA };
+    stopA.click();
+    stopA.click();
+    await settle();
+    await settle();
+    assert.equal(readsA, 1, 'Stop starts A progress read');
+
+    // Audit B starts (hands off A), finishes, then next snapshot shows cached running A again.
+    src.emit('snapshot', twoProjectSnap({ run: runB, open: [] }, { open: [] }));
+    await settle();
+    assert.equal(readsA, 1, 'handing off A keeps its in-flight Stop read without duplicating');
+    src.emit('snapshot', twoProjectSnap({ run: { ...runB, state: 'done', end: endB,
+      coverage: cov({ submittedPairs: 10, reviewedPairs: 10, reviewedGroups: 10, remainingPairs: 0, remainingGroups: 0 }) }, open: [] }, { open: [] }));
+    src.emit('snapshot', twoProjectSnap({ run: runA, open: [] }, { open: [] }));
+    tick(w, 1000);
+    await settle();
+    assert.equal(readsA, 1, 'returning to A reuses its pending Stop read instead of starting a second one');
+
+    // Handed-off read confirms A stopped; A must stay Stopped with no LIVE badge and no Stop button.
+    resolveStopA({ ok: true, json: async () => ({ run: { ...runA, state: 'stopped', end: endA } }) });
+    await settle();
+    assert.equal(abortsE14.length, 0, 'A Stop read must not be aborted when confirming stopped');
+    assert.equal(get('.sh-pane-concurrency [data-act="concurrency-stop"]'), null, 'confirmed stopped A removes Stop button');
+    assert.match(get('.sh-pane-concurrency .sh-ssot-meta').textContent, /Stopped/);
+    assert.notEqual(get('.sh-audits-hub [data-audit="concurrency"] .chip').textContent, 'LIVE');
+    assert.equal(w.ACT_FEEDBACK.stateOf(`concurrency-audit:sample:stop:${idA}`).phase, 'ok');
+    src.emit('snapshot', twoProjectSnap({ run: { ...runA, batch: 2 }, open: [] }, { open: [] }));
+    assert.equal(get('.sh-pane-concurrency [data-act="concurrency-stop"]'), null, 'late running snapshot must not revive stopped A');
+    assert.match(get('.sh-pane-concurrency .sh-ssot-meta').textContent, /Stopped/);
+    assert.notEqual(get('.sh-audits-hub [data-audit="concurrency"] .chip').textContent, 'LIVE');
+
+    // 10. Bug it catches (F1): HTTP 502 status read failure for a handed-off Stop must appear on its toast.
+    const idT1 = '111111111111', idT2 = '222222222222';
+    const startTie = new Date(Date.parse(startNew) + 420000).toISOString();
+    const runT1 = { id: idT1, state: 'running', start: startTie, asked: Date.parse(startTie) * 1000 + 100, batch: 1, batches: 2, coverage: cov() };
+    const runT2 = { id: idT2, state: 'running', start: startTie, asked: Date.parse(startTie) * 1000 + 200, batch: 1, batches: 2, coverage: cov() };
+    src.emit('snapshot', twoProjectSnap({ run: runT1, open: [] }, { open: [] }));
+    let t1Fail = true;
+    responseFor = (url) => {
+      if (url.includes(idT1) && t1Fail) return Promise.resolve({ ok: false, status: 502, text: async () => 'SSH exit 255' });
+      return Promise.resolve({ ok: true, json: async () => ({ run: url.includes(idT1) ? runT1 : runT2 }) });
+    };
+    w.reply = { ok: true, status: 200, text: async () => idT1 };
+    const stopT1 = get('[data-act="concurrency-stop"]');
+    stopT1.click();
+    stopT1.click();
+    await settle();
+    await settle();
+    // Bug it catches (F2): a second audit starting in the same second with higher asked must take over polling and Stop.
+    src.emit('snapshot', twoProjectSnap({ run: runT2, open: [] }, { open: [] }));
+    await settle();
+    assert.equal(get('[data-act="concurrency-stop"]').dataset.key, `stop:sample:${idT2}`);
+    const t1Fb = w.ACT_FEEDBACK.stateOf(`concurrency-audit:sample:stop:${idT1}`);
+    assert.equal(t1Fb.phase, 'run');
+    assert.match(t1Fb.summary, /Status unavailable\. SSH exit 255\./);
+    assert.match(t1Fb.toastEl.querySelector('small').textContent, /Status unavailable\. SSH exit 255\./);
+    t1Fail = false;
+    tick(w, 1000);
+    await settle();
+    assert.equal(t1Fb.summary, '');
+
+    // 11. Bug it catches (F8): All projects with 1 loaded row and 1 healsMissing row must stop polling.
+    const missingSnap = twoProjectSnap({ run: runT2, open: [] }, { open: [] });
+    missingSnap.panels.declined.data.heals = [missingSnap.panels.declined.data.heals[0]];
+    missingSnap.panels.declined.data.healsMissing = [{ repo: 'other', error: 'other offline' }];
+    w.CT_OVERLAYS.setProject('');
+    await settle();
+    w.sources.at(-1).readyState = 1;
+    w.sources.at(-1).emit('open');
+    w.sources.at(-1).emit('snapshot', missingSnap);
+    await settle();
+    const callsAtMissingAll = calls.length;
+    tick(w, 10000);
+    await settle();
+    assert.equal(calls.length, callsAtMissingAll, 'All projects with healsMissing must not poll');
+
+    // Bug it catches (#4962 E2): All projects when a second project has no Self-heals snapshot yet (no healsMissing row) must stop polling.
+    const unseededSnap = twoProjectSnap({ run: runT2, open: [] }, { open: [] });
+    unseededSnap.panels.declined.data.heals = [unseededSnap.panels.declined.data.heals[0]];
+    delete unseededSnap.panels.declined.data.healsMissing;
+    w.sources.at(-1).emit('snapshot', unseededSnap);
+    await settle();
+    tick(w, 10000);
+    await settle();
+    assert.equal(calls.length, callsAtMissingAll, 'All projects with unseeded second repo must not poll');
+
+    // 12. Bug it catches (#4962 E3): returning to a stopped audit with 201 findings after a late running snapshot
+    // must read findingsRev from the saved terminal snapshot so All projects and single view both paginate to #201.
+    const id201 = '333333333333';
+    const start201 = new Date(Date.parse(startNew) + 600000).toISOString();
+    const end201 = new Date(Date.parse(start201) + 60000).toISOString();
+    const rows201 = Array.from({ length: 201 }, (_, i) => finding('unsafe-write', 'Corrupts state', i + 1, false));
+    const stopped201 = {
+      run: { id: id201, state: 'stopped', start: start201, end: end201, batch: 1, batches: 2, coverage: cov({ reviewedPairs: 1, remainingPairs: 39 }) },
+      open: rows201.slice(0, 200),
+      openTotal: 201,
+      findingsRev: 'rev-201',
+      dismissed: [],
+      filed: [],
+    };
+    const late201 = {
+      run: { id: id201, state: 'running', start: start201, batch: 1, batches: 2, coverage: cov() },
+      open: [],
+      dismissed: [],
+      filed: [],
+    };
+    const pageCalls = [];
+    const prevFetch = w.fetch;
+    w.fetch = (url, opts) => {
+      const s = String(url);
+      if (!s.includes('api/audit-findings?') || s.includes('status=progress')) return prevFetch(url, opts);
+      const q = new URL(s, w.location.href).searchParams;
+      const page = Number(q.get('page'));
+      pageCalls.push({ repo: q.get('repo'), page });
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          page,
+          revision: 'rev-201',
+          total: rows201.length,
+          totals: { open: rows201.length, filed: 0, dismissed: 0 },
+          rows: rows201.slice((page - 1) * 50, page * 50),
+          conditions: { 'Corrupts state': rows201.length },
+          signalCounts: {},
+        }),
+      });
+    };
+    try {
+      w.CT_OVERLAYS.setProject('sample');
+      await settle();
+      w.sources.at(-1).readyState = 1;
+      w.sources.at(-1).emit('open');
+      w.sources.at(-1).emit('snapshot', twoProjectSnap(stopped201, { open: [] }));
+      await settle();
+      const lateSnap201 = twoProjectSnap(late201, { open: [] });
+      w.sources.at(-1).emit('snapshot', lateSnap201);
+      await settle();
+      pageCalls.length = 0;
+      w.CT_OVERLAYS.setProject('');
+      await settle();
+      w.sources.at(-1).readyState = 1;
+      w.sources.at(-1).emit('open');
+      w.sources.at(-1).emit('snapshot', lateSnap201);
+      await settle();
+      assert.ok(pageCalls.some((c) => c.repo === 'sample' && c.page === 1), 'All projects fetches page 1 from saved findingsRev');
+      assert.match(get('[data-repo="sample"]').textContent, /1–50 of 201/);
+      pageCalls.length = 0;
+      w.CT_OVERLAYS.setProject('sample');
+      await settle();
+      w.sources.at(-1).readyState = 1;
+      w.sources.at(-1).emit('open');
+      w.sources.at(-1).emit('snapshot', lateSnap201);
+      await settle();
+      assert.match(get('.sh-pane-concurrency').textContent, /1–50 of 201/);
+      for (const expectedRange of ['51–100 of 201', '101–150 of 201', '151–200 of 201', '201–201 of 201']) {
+        get('.sh-pane-concurrency .sh-audit-pages button:last-of-type').click();
+        await settle();
+        assert.match(get('.sh-pane-concurrency').textContent, new RegExp(expectedRange));
+      }
+      assert.match(get('.sh-pane-concurrency').textContent, /Concurrency unsafe-write 201/);
+    } finally {
+      w.fetch = prevFetch;
+    }
+  } finally {
+    w.CT_OVERLAYS.refreshHeals = origRefresh;
+  }
+});
+
+// Bug it catches (#4963): cost-only progress updates must update the cost next to the active model
+// without resetting review progress age (.audit-age) or Stop focus, and terminal cost stays visible after refresh.
+test('Concurrency audit: cost-only updates keep progress age and focus, and terminal cost stays visible', async () => {
+  const start = new Date(Date.parse('2027-01-01T00:00:00Z') - 60000).toISOString();
+  const id = 'dddddddddddd';
+  const cov = (extra = {}) => ({ scannedFiles: 12, candidateGroupsTotal: 10, handledGroups: 0, includedGroups: 10,
+    reviewedGroups: 0, remainingGroups: 10, reviewedPairs: 0, remainingPairs: 10, skipped: {}, truncated: false, ...extra });
+  const baseRun = {
+    id, state: 'running', start, model: 'claude-sonnet-4-6', batch: 1, batches: 3,
+    coverage: cov({ submittedPairs: 10 }),
+    cost: { usd: 0.12, state: 'estimated', freshness: 'live', complete: false, estimated: true, pendingCall: false, unpriced: 0, model: 'claude-sonnet-4-6', seq: 2, liveBytes: 100 },
+  };
+  const w = live({ query: '?tab=selfheals&view=audits&audit=concurrency&project=sample' }, twoProjectSnap({ run: baseRun, open: [] }, { open: [] }));
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  const get = (sel) => w.document.querySelector(sel);
+  const src = w.sources.at(-1);
+  src.readyState = 1;
+  src.emit('open');
+  const origFetch = w.fetch;
+  let nextRun = baseRun;
+  let polls = 0;
+  w.fetch = (url, opts) => {
+    if (!String(url).includes('status=progress')) return origFetch.call(w, url, opts);
+    polls += 1;
+    return Promise.resolve({ ok: true, json: async () => ({ run: nextRun }) });
+  };
+  // Model and live cost sit side by side inside .audit-model-cost.
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.12 est\./);
+  const stopBtn = get('[data-act="concurrency-stop"]');
+  stopBtn.focus();
+  assert.equal(w.document.activeElement, stopBtn);
+
+  // Advance clock by 30 s with NO review progress change, only higher cost and fallback model change.
+  tick(w, 1000);
+  await settle();
+  tick(w, 30000);
+  nextRun = {
+    ...baseRun,
+    cost: { ...baseRun.cost, seq: 3, liveBytes: 400, usd: 0.45, model: 'claude-opus-4-6' },
+  };
+  tick(w, 1000);
+  await settle();
+  assert.equal(polls, 2, 'only normal watcher polls ran');
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.45 est\./);
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-model').textContent, /opus/i);
+  assert.equal(w.document.activeElement, get('[data-act="concurrency-stop"]'), 'focus stays on Stop');
+  assert.match(get('.audit-age').textContent, /No new progress reported for 3[12] s/, 'cost-only update did not reset progress age');
+
+  // Bug it catches (#4963 E6): a delayed Board snapshot with an older cost/model must not roll back the live progress reply.
+  const staleSnap = {
+    ...baseRun,
+    cost: { ...baseRun.cost, seq: 1, liveBytes: 100, usd: 0.12, model: 'claude-sonnet-4-6' },
+  };
+  src.emit('snapshot', twoProjectSnap({ run: staleSnap, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.45 est\./);
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-model').textContent, /opus/i);
+
+  // Even when a delayed snapshot carries newer review progress, it keeps the newer cost and model.
+  const mixedSnap = {
+    ...staleSnap,
+    batch: 2,
+  };
+  src.emit('snapshot', twoProjectSnap({ run: mixedSnap, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.45 est\./);
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-model').textContent, /opus/i);
+
+  // Bug it catches (F2): a delayed Board snapshot from the same wave must not clear a newer usage read error;
+  // only a subsequent fresh progress read clears "Usage unavailable".
+  nextRun = {
+    ...mixedSnap,
+    cost: { usd: null, state: 'error', freshness: 'error', complete: false, estimated: false, pendingCall: false, unpriced: 0, error: 'Cannot read usage snapshot dddddddddddd.usage', model: 'claude-opus-4-6', seq: 0 },
+  };
+  tick(w, 1000);
+  await settle();
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /^Usage unavailable$/);
+  src.emit('snapshot', twoProjectSnap({ run: { ...mixedSnap, cost: { ...baseRun.cost, seq: 3, liveBytes: 400, usd: 0.45, model: 'claude-opus-4-6' } }, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /^Usage unavailable$/);
+  nextRun = {
+    ...mixedSnap,
+    cost: { ...baseRun.cost, seq: 4, liveBytes: 500, usd: 0.51, model: 'claude-opus-4-6' },
+  };
+  tick(w, 5000);
+  await settle();
+  assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.51 est\./);
+
+  // Check wrapping/shrinking CSS declarations at 1280, 660 and 390 px (jsdom performs no layout).
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  for (const width of [1280, 660, 390]) {
+    resizeTo(w, width, 900);
+    style.textContent = cssAt(width);
+    const bar = get('.vfy-scanlive');
+    const row = get('.sh-pane-audits .vfy-scan-row');
+    const box = get('.sh-ssot-running');
+    const head = get('.sh-ssot-running .sh-chk-head');
+    const wrap = get('.sh-ssot-running .audit-model-cost');
+    const modelChip = get('.sh-ssot-running .audit-model.chip');
+    const costChip = get('.sh-ssot-running .audit-cost.chip');
+    const stop = get('[data-act="concurrency-stop"]');
+    assert.equal(w.getComputedStyle(bar).flexWrap, 'wrap', `scanlive wraps at ${width}px`);
+    assert.equal(w.getComputedStyle(row).flexWrap, 'wrap', `scan-row wraps at ${width}px`);
+    assert.equal(w.getComputedStyle(box).minWidth, '0px', `running box shrinks at ${width}px`);
+    assert.equal(w.getComputedStyle(box).maxWidth, '100%', `running box bounded at ${width}px`);
+    assert.equal(w.getComputedStyle(head).flexWrap, 'wrap', `chk-head wraps at ${width}px`);
+    assert.equal(w.getComputedStyle(head).minWidth, '0px', `chk-head shrinks at ${width}px`);
+    assert.equal(w.getComputedStyle(head).maxWidth, '100%', `chk-head bounded at ${width}px`);
+    assert.equal(w.getComputedStyle(wrap).flexWrap, 'wrap', `model-cost wraps at ${width}px`);
+    assert.equal(w.getComputedStyle(wrap).minWidth, '0px', `model-cost shrinks at ${width}px`);
+    assert.equal(w.getComputedStyle(wrap).maxWidth, '100%', `model-cost bounded at ${width}px`);
+    for (const [name, el] of [['model', modelChip], ['cost', costChip], ['stop', stop]]) {
+      const cs = w.getComputedStyle(el);
+      assert.equal(cs.minWidth, '0px', `${name} shrinks at ${width}px`);
+      assert.equal(cs.maxWidth, '100%', `${name} bounded at ${width}px`);
+      assert.equal(cs.whiteSpace, 'normal', `${name} wraps lines at ${width}px`);
+      assert.equal(cs.overflowWrap, 'anywhere', `${name} breaks long tokens at ${width}px`);
+    }
+  }
+  style.remove();
+
+  // Terminal run retains final cost across subsequent snapshots.
+  const end = new Date(Date.parse(start) + 95000).toISOString();
+  const doneRun = {
+    ...baseRun, state: 'done', end,
+    coverage: cov({ submittedPairs: 10, reviewedPairs: 10, reviewedGroups: 10, remainingPairs: 0, remainingGroups: 0 }),
+    cost: { usd: 0.68, state: 'exact', freshness: 'final', complete: true, estimated: false, pendingCall: false, unpriced: 0, model: 'claude-opus-4-6', seq: 5 },
+  };
+  src.emit('snapshot', twoProjectSnap({ run: doneRun, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^\$0\.68$/);
+  // Refreshing with the same terminal snapshot keeps the final cost visible.
+  src.emit('snapshot', twoProjectSnap({ run: doneRun, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^\$0\.68$/);
+
+  // Bug it catches (E2): when both the progress read and delayed Board snapshots report that the audit ended,
+  // a progress read reporting "Usage unavailable" must not be overwritten by the delayed snapshot's final amount.
+  const errId = 'eeeeeeeeeeee';
+  const errStart = new Date(Date.parse(start) + 120000).toISOString();
+  const errEnd = new Date(Date.parse(errStart) + 30000).toISOString();
+  const errActive = {
+    ...baseRun, id: errId, start: errStart,
+    cost: { usd: 0.68, state: 'exact', freshness: 'final', complete: true, estimated: false, pendingCall: false, unpriced: 0, model: 'claude-opus-4-6', seq: 1 },
+  };
+  nextRun = {
+    ...errActive, state: 'done', end: errEnd,
+    coverage: cov({ submittedPairs: 10, reviewedPairs: 10, reviewedGroups: 10, remainingPairs: 0, remainingGroups: 0 }),
+    cost: { usd: null, state: 'error', freshness: 'error', complete: false, estimated: false, pendingCall: false, unpriced: 0, error: 'Cannot read usage snapshot eeeeeeeeeeee.usage', model: 'claude-opus-4-6', seq: 0 },
+  };
+  src.emit('snapshot', twoProjectSnap({ run: errActive, open: [] }, { open: [] }));
+  await settle();
+  tick(w, 1000);
+  await settle();
+  assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^Usage unavailable$/);
+  const delayedEnded = { ...errActive, state: 'done', end: errEnd, coverage: nextRun.coverage };
+  src.emit('snapshot', twoProjectSnap({ run: delayedEnded, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^Usage unavailable$/);
+  src.emit('snapshot', twoProjectSnap({ run: delayedEnded, open: [] }, { open: [] }));
+  await settle();
+  assert.match(get('.audit-coverage-meta .audit-cost').textContent, /^Usage unavailable$/);
 });

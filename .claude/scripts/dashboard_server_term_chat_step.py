@@ -623,11 +623,16 @@ def _agy_sender_ev(clean_sender, body):
     return 'agent-message', f'Message from {label}', body
 
 
-def parse_agy_bg_message(raw, *, sender=None):
-    """Parse an Antigravity background command SYSTEM_MESSAGE into a normalized dict, or None."""
+def clean_agy_system_text(raw):
+    """Strip Antigravity SYSTEM_MESSAGE preamble and XML tags."""
     cleaned = _AGY_SYS_PREAMBLE_RE.sub('', str(raw or '').replace('\r\n', '\n'))
     cleaned = _AGY_SYS_TAG_RE.sub('', cleaned)
-    cleaned = _XML_TAG_RE.sub('', cleaned).strip()
+    return _XML_TAG_RE.sub('', cleaned).strip()
+
+
+def parse_agy_bg_message(raw, *, sender=None):
+    """Parse an Antigravity background command SYSTEM_MESSAGE into a normalized dict, or None."""
+    cleaned = clean_agy_system_text(raw)
     if not cleaned:
         return None
     env = _parse_agy_msg_envelope(cleaned)
@@ -886,9 +891,7 @@ def parse_agy_generic(rec, text):
 
 def parse_agy_system_message(raw, *, sender=None, session_repo=None):
     """Parse Antigravity SYSTEM_MESSAGE into (metaType, headline, detail) or None when empty/hidden."""
-    cleaned = _AGY_SYS_PREAMBLE_RE.sub('', str(raw or '').replace('\r\n', '\n'))
-    cleaned = _AGY_SYS_TAG_RE.sub('', cleaned)
-    cleaned = _XML_TAG_RE.sub('', cleaned).strip()
+    cleaned = clean_agy_system_text(raw)
     if not cleaned:
         return None
     bg = parse_agy_bg_message(raw, sender=sender)

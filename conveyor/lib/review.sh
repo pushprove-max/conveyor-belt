@@ -337,7 +337,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
     routedone 1
     # One whose usage is only part of what it used (unread) keeps nothing here: with no verdict, reviewed() keeps its events
     # and err. Bug: one with a verdict kept them too, as a failed review's.
-    jq -e 'has("tokens")' <<<"$f" >/dev/null && jq -c 'del(.ok, .cause)' <<<"$f" && return 0
+    jq -e 'has("tokens")' <<<"$f" >/dev/null && jq -c 'del(.ok, .cause, .causeKind)' <<<"$f" && return 0
     # One that reported no token usage, or failed (below), keeps its events and err as a failed Codex review's are (reviewkeep()): a run again overwrites both; clean() removes them with the card.
     kn=$(reviewkeep "$1" ""); s="review reported no token usage$kn"; [ "$(verdict "$1.review")" != none ] || no=2
   else kn=$(reviewkeep "$1" ""); s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"$'\n'"$(cliwords "$(tail -n 60 "$1.err")")"
@@ -350,7 +350,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
     if [ -z "${CONVEYOR_POOL_TRY:-}" ] && proxyfallback; then retryreview claudereview "$kn" "$sec" "$@"; return; fi
     [ -n "${CONVEYOR_POOL_TRY:-}" ] || signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f")
   else routedone 1; fi
-  jq -c '{step: "review"} + del(.ok, .cause)' <<<"$f" > "$1.spent"
+  jq -c '{step: "review"} + del(.ok, .cause, .causeKind)' <<<"$f" > "$1.spent"
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }

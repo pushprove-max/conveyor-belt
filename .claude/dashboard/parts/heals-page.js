@@ -135,8 +135,9 @@
     return at;
   }
   function model(d, now, parse) {
-    const lists = listsOf(d);
-    return { lists, now, readAt: oldestRead(lists, parse), many: new Set(lists.map((x) => x.repo)).size > 1,
+    const lists = listsOf(d), missing = list(d && d.healsMissing).filter((x) => x && typeof x.repo === 'string');
+    const all = lists.length !== 1 || Boolean(!S.ctx?.only?.() && (missing.length || list(S.ctx?.repos?.()).length > 1));
+    return { lists, missing, all, now, readAt: oldestRead(lists, parse), many: new Set(lists.map((x) => x.repo)).size > 1,
       es: lists.flatMap((x) => list(x.entries).filter((e) => e && !S.gone.has(keyOf(e))).map((e) => entryOf(e, x, now))),
       docs: lists.flatMap((x) => list(x.docs && x.docs.entries).filter(Boolean).map((e) => entryOf(e, { days: null }, now))),
       dropped: lists.flatMap((x) => list(x.dropped).filter((e) => e && e.dropped)) };
@@ -948,7 +949,7 @@
     if (o.tagName === 'INPUT' && o.indeterminate !== f.indeterminate) o.indeterminate = f.indeterminate;
     // Run and retry controls close over the current model, even when their labels stay the same.
     if (o.matches('button, input, select') && o.closest('.sh-ssot') &&
-        o.closest('.vfy-scanbar, .vfy-scanlive, .mp-drawer, .sh-unjudged-ctl')) S.ctx.carry(o, f);
+        o.closest('.vfy-scanbar, .vfy-scanlive, .mp-drawer, .sh-unjudged-ctl, .sh-ssot-receipt')) S.ctx.carry(o, f);
     return true;
   }
   // The count and the attention of the tab, read at each feed event: counted again only for another part's data or

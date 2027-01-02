@@ -34,8 +34,22 @@ FIT = "did not fit in this start (Claude Code cuts a start over 10,000 character
 BROWSER_LINE = ("# To open, read or test a web page, including when the owner asks to open a site, use this session's "
                 "Virtual Browser by default: cb-browser open <url>, then cb-browser snapshot. The owner sees it live "
                 "in the Browser dock. Use another browser only if the owner names it. If cb-browser fails, tell the "
-                "owner its error before switching. For a local HTML mockup, run cb-browser watch <file> so the "
-                "owner sees each edit live in the Browser dock.\n")
+                "owner its error before switching.\n")
+MOCKUP_DOCK_SENTENCE = " The Browser dock opens it by itself."
+
+
+def mockup_steps_line(has_browser):
+    """The canonical mockup steps rule from owner-rules.md, omitting the Browser dock sentence without a browser."""
+    path = os.path.join(common.FHERE, "owner-rules.md")
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                text = line.strip()
+                if text.startswith("Build a mockup where the owner can watch it."):
+                    return text if has_browser else text.replace(MOCKUP_DOCK_SENTENCE, "")
+    except OSError:
+        pass
+    return ""
 
 
 def browser_line():
@@ -200,7 +214,7 @@ def rules_text(limit, terminal=False):
         if terminal:
             out = out.replace("with Edit", "with edit")
         if terminal or not browser_line():
-            out = "".join(line for line in out.splitlines(keepends=True) if "cb-browser watch" not in line)
+            out = out.replace(MOCKUP_DOCK_SENTENCE, "")
         limit -= run.nb(out)
     if not run.size(r):
         return out
@@ -285,7 +299,11 @@ def context_head(terminal=False):
     if terminal:
         out += "# Use read for evidence. Use root D for notes and only the file name for edit.\n"
     else:
-        out += browser_line()
+        bline = browser_line()
+        out += bline
+        steps = mockup_steps_line(bool(bline))
+        if steps:
+            out += f"# {steps}\n"
     # An empty state.md still runs archive: only archive reports a late write kept beside it.
     if os.path.exists(s):
         rc, err = _sh(["python3", "-I", common.FHERE + "/archive.py", s], merge=True)

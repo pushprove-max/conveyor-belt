@@ -88,7 +88,10 @@ class FakeCDPServer:
             107: ('A', ['href', 'http://example.com']),
         }
         self.location_bid = 103
+        self.page_offset: tuple[float, float] = (0, 0)
+        self.location_map: dict[tuple[int, int], int] | None = None
         self.select_value = 'red'
+        self.select_info: dict[int, dict[str, Any]] = {}
         self.dialog_calls: list[dict] = []
         self.download_behavior: dict | None = None
         self.cleared_ops: list[tuple[str, str | None]] = []
@@ -267,23 +270,25 @@ class FakeCDPServer:
         elif method == 'DOM.getContentQuads':
             result = {'quads': [[10, 20, 110, 20, 110, 60, 10, 60]]}
         elif method == 'DOM.getNodeForLocation':
-            result = {'backendNodeId': self.location_bid}
+            if self.location_map is not None:
+                bid = self.location_map.get((params['x'], params['y']))
+                if bid is None:
+                    error = {'code': -32000, 'message': 'No node found at given location'}
+                else:
+                    result = {'backendNodeId': bid}
+            else:
+                result = {'backendNodeId': self.location_bid}
         elif method == 'Runtime.callFunctionOn':
             oid = params.get('objectId', '')
             fn = params.get('functionDeclaration', '')
             args = params.get('arguments') or []
             if 'this.options' in fn and 'want' not in fn:
-                result = {
-                    'result': {
-                        'value': {
-                            'value': self.select_value,
-                            'options': [
-                                {'value': 'red', 'label': 'Red', 'selected': self.select_value == 'red', 'disabled': False},
-                                {'value': 'blue', 'label': 'Blue', 'selected': self.select_value == 'blue', 'disabled': False},
-                            ],
-                        }
-                    }
-                }
+                bid = int(oid[4:]) if oid.startswith('OBJ-') and oid[4:].isdigit() else 103
+                default = {'value': self.select_value, 'options': [
+                    {'value': 'red', 'label': 'Red', 'selected': self.select_value == 'red', 'disabled': False},
+                    {'value': 'blue', 'label': 'Blue', 'selected': self.select_value == 'blue', 'disabled': False},
+                ]}
+                result = {'result': {'value': self.select_info.get(bid, default)}}
             elif 'want' in fn:
                 want = args[0]['value'] if args else ''
                 if oid != 'OBJ-103':
@@ -312,6 +317,8 @@ class FakeCDPServer:
             self.download_behavior = dict(params)
         elif method in self.fail_methods:
             error = dict(self.fail_methods[method])
+        elif method == 'Page.getLayoutMetrics':
+            result = {'cssVisualViewport': {'pageX': self.page_offset[0], 'pageY': self.page_offset[1]}}
         elif method in ('Network.clearBrowserCookies', 'Network.clearBrowserCache', 'Storage.clearDataForOrigin'):
             self.cleared_ops.append((method, sid))
         elif method == 'Page.startScreencast':
@@ -760,8 +767,13 @@ async def verify_viewer_click_in_scroll(
         pane = _el('DIV', _el('SELECT', bid=103), _el('SELECT', bid=108))
         page = _el('#document', _el('DIV', shadowRoots=[_el('#document-fragment', pane, shadowRootType='closed')]))
         script_sees_native = False
+        opts_108 = [
+            {'value': 'small', 'label': 'Small', 'selected': True, 'disabled': False},
+            {'value': 'large', 'label': 'Large', 'selected': False, 'disabled': False},
+        ]
         fake.node_tags[108] = ('SELECT', ['name', 'size'])
-        fake.location_bid = 103
+        fake.select_info[108] = {'value': 'small', 'disabled': False, 'options': opts_108}
+        fake.location_map = {(700, 5): 103, (700, 105): 103, (820, 495): 108, (820, 595): 101, (820, 695): 109}
         looked.clear()
         await _scroll()
         # Bug: the pane starts at x=700. The hit test rounds 699.8 to 700, but the check before it did not.
@@ -771,15 +783,15 @@ async def verify_viewer_click_in_scroll(
         await asyncio.wait_for(looked.wait(), timeout=5.0)
         for _ in range(2):  # Two round trips: a hit test that does not wait for the scroll is answered by then.
             await rec.cdp.send('Target.getTargets')
-        fake.location_bid = 108  # The scroll brings the second select there.
+        fake.page_offset = (120, 490)  # Horizontal and vertical scroll bring 108 to viewport (699.8, 5).
         for late in held:
             await answer(*late)
         picker = await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'nativeInput')
-        test.assertEqual(picker['backendDOMNodeId'], 108)
-        test.assertEqual(picker['pressId'], 7)
+        test.assertEqual((picker['backendDOMNodeId'], picker['pressId'], picker['x'], picker['y']), (108, 7, 699.8, 5))
+        test.assertEqual(picker['options'], opts_108)
         # The intercepted press must not leak a release or let an old pick change another tab.
         pick = {'type': 'nativeSelect', 'backendDOMNodeId': 108, 'targetId': picker['targetId'],
-                'pressId': 7, 'value': 'blue', 'index': 1}
+                'pressId': 7, 'value': 'large', 'index': 1}
         for change in [{'targetId': 'another'}, {'backendDOMNodeId': 103}, {'pressId': 6}, {}, {}]:
             await ws.send_text(json.dumps({**pick, **change}))
         await ws.send_text(json.dumps({'type': 'copy'}))
@@ -787,7 +799,43 @@ async def verify_viewer_click_in_scroll(
         test.assertFalse(any(p['type'] == 'mouseReleased' and p['x'] == 699.8 for p in inputs))
         picks = [(p['objectId'], [a['value'] for a in p['arguments']]) for method, p, _ in fake.commands
                  if method == 'Runtime.callFunctionOn' and 'function nativePick' in p['functionDeclaration']]
-        test.assertEqual(picks, [('OBJ-108', ['blue', 1, 'select'])])
+        test.assertEqual(picks, [('OBJ-108', ['large', 1, 'select'])])
+
+        # Scrolled hit test: disabled 109 stays inert; y=105 hits button 101 at doc (820,595) not select 103 at (700,105).
+        fake.node_tags[109] = ('SELECT', ['disabled', ''])
+        fake.select_info[109] = {'value': 'small', 'disabled': True, 'options': opts_108}
+        for y_vp in (205, 105):
+            await ws.send_text(json.dumps({'type': 'mouse', 'event': 'down', 'x': 699.8, 'y': y_vp, 'button': 'left'}))
+            await ws.send_text(json.dumps({'type': 'mouse', 'event': 'up', 'x': 699.8, 'y': y_vp, 'button': 'left'}))
+        seen_msgs: list[dict] = []
+        await ws.send_text(json.dumps({'type': 'copy'}))
+        while (msg := json.loads((await asyncio.wait_for(ws.recv(), timeout=5.0))[1])).get('type') != 'clipboard':
+            seen_msgs.append(msg)
+        test.assertFalse(any(m.get('type') == 'nativeInput' for m in seen_msgs))
+        test.assertFalse(any(p['type'] == 'mouseReleased' and p['y'] == 205 for p in inputs))
+        test.assertEqual([(p['x'], p['y']) for p in inputs if p['y'] == 105], [(699.8, 105), (699.8, 105)])
+
+        # Coordinate click uses page offset yet returns/dispatches viewport coords; selector click and hover skip metrics.
+        cmd_click = await rec.ctrl.click({'x': 699.8, 'y': 5})
+        test.assertEqual((cmd_click['backendDOMNodeId'], cmd_click['x'], cmd_click['y'], cmd_click['options']), (108, 699.8, 5, opts_108))
+        btn_click = await rec.ctrl.click({'x': 699.8, 'y': 105})
+        test.assertEqual((btn_click['nativeInput'], btn_click['x'], btn_click['y']), (False, 699.8, 105))
+        test.assertEqual([(p['x'], p['y']) for p in inputs if p['y'] == 105][-3:], [(699.8, 105)] * 3)
+        metrics_n = sum(1 for m, _, _ in fake.commands if m == 'Page.getLayoutMetrics')
+        await rec.ctrl.click('#color')
+        await ws.send_text(json.dumps({'type': 'mouse', 'event': 'move', 'x': 50, 'y': 50}))
+        await ws.send_text(json.dumps({'type': 'copy'}))
+        await _recv_json(ws, cdp_mod, lambda m: m.get('type') == 'clipboard')
+        test.assertEqual(sum(1 for m, _, _ in fake.commands if m == 'Page.getLayoutMetrics'), metrics_n)
+        fake.fail_methods['Page.getLayoutMetrics'] = {'code': -32000, 'message': 'metrics failed'}
+        with test.assertRaisesRegex(cdp_mod.CDPError, 'metrics failed'):
+            await rec.ctrl.hit_test_native_input(rec.cdp.targets['T1'].session_id, 699.8, 5)
+        fake.fail_methods.pop('Page.getLayoutMetrics', None)
+        # Bug: rounding after adding an odd scroll offset flipped round(104.5)=104 to round(595.5)=596.
+        fake.page_offset = (120, 491)
+        fake.location_map = {(820, 595): 101, (820, 596): 108}
+        half_click = await rec.ctrl.click({'x': 699.8, 'y': 104.5})
+        test.assertEqual((half_click['nativeInput'], half_click['x'], half_click['y']), (False, 699.8, 104.5))
     finally:
         await ws.close()
 

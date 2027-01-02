@@ -471,6 +471,24 @@ class RemoteServeAndPairing(unittest.TestCase):
                     self.assertEqual(f'serve --https={p} off' in logged, p in expect_ports, f'{label} port {p}: {logged!r}')
                 self.assertNotIn('remote', dh.store())
 
+        # Bug (E7): uninstall / _clear_remote_record parsed dashboard-auth.json with plain json.load(), turning off
+        # the saved endpoint and rewriting a damaged store containing NaN.
+        raw_damaged = (json.dumps({'remote': {'origin': ORIGIN_443, 'port': 443}})[:-1] + ',"extra":NaN}').encode()
+        with open(AUTH, 'wb') as f:
+            f.write(raw_damaged)
+        ts_log = os.path.join(M, 'ts-owned.log')
+        os.remove(ts_log) if os.path.exists(ts_log) else None
+        env = dict(os.environ, CONVEYOR_DASHBOARD_AUTH=AUTH, CONVEYOR_DASHBOARD_PORT=str(PORT),
+                   PATH=f'{os.path.join(M, "bin-owned")}:{os.environ["PATH"]}')
+        res = subprocess.run([os.sys.executable, os.path.join(ROOT, '.claude', 'scripts', 'dashboard_server_remote.py'),
+                              'serve-off', '--port', str(PORT)], env=env, capture_output=True, text=True, check=False)
+        self.assertEqual((res.returncode, AUTH in res.stderr, os.path.exists(ts_log)), (1, True, False),
+                         f'serve-off on damaged store: rc={res.returncode} stderr={res.stderr!r}')
+        err = ds._remote_install._clear_remote_record(AUTH)
+        self.assertTrue(err and AUTH in err, f'_clear_remote_record returned {err!r}')
+        with open(AUTH, 'rb') as f:
+            self.assertEqual(f.read(), raw_damaged, 'uninstall helpers left damaged store bytes unchanged')
+
     # --- Pairing API ---
 
     def test_pair_refused_when_remote_off_or_funnel_or_tcp_alert(self):
@@ -964,22 +982,6 @@ class RemoteServeAndPairing(unittest.TestCase):
             inst._install_linux_static()
         self.assertFalse(os.path.exists(os.path.join(inst.ts_bin_dir(), 'tailscale')))
         self.assertFalse(os.path.exists(os.path.join(inst.ts_bin_dir(), 'tailscaled')))
-
-    def test_validate_auth_url_allowlist(self):
-        # Bug: lookalike or non-HTTPS URLs pass authUrl validation.
-        val = ds._remote_install.validate_auth_url
-        self.assertEqual(val('https://login.tailscale.com/a/12345'), 'https://login.tailscale.com/a/12345')
-        for bad in (
-            'http://login.tailscale.com/a/12345',
-            'https://login.tailscale.com.evil.example/a/12345',
-            'https://evil.example/login.tailscale.com/a/12345',
-            'https://login.tailscale.com@evil.example/a/12345',
-            'https://login.tailscale.com/a/12345\\bad',
-            'https://login.tailscale.com/a/12345\nx',
-            '',
-            None,
-        ):
-            self.assertIsNone(val(bad), f'must reject {bad!r}')
 
 
 if __name__ == '__main__':

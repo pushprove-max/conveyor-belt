@@ -86,8 +86,11 @@ declare -F testhome > /dev/null || . "${BASH_SOURCE[0]%/*}/testgit.sh" || return
 # (share_init) is found here, with the tracer not loaded, and given as CONVEYOR_TEST_SHARES: the test slots' library
 # that CONVEYOR_TEST_SLOTS names is the engine's, outside the checkout, and a read of it would keep the pass out.
 fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file...]
-  local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red='' pc='' he pd='' sd='' ce=''
+  local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red='' pc='' he pd='' pdq sd='' ce=''
   pd=$(mktemp -d /tmp/conveyor-path.XXXXXXXX) || exit 1
+  printf -v pdq %q "$pd"
+  # shellcheck disable=SC2064 # pdq holds the path now so EXIT removes it on every exit of the run's shell
+  trap "rm -rf -- $pdq" EXIT
   [ -z "${CONVEYOR_DEPS_DIR:-}" ] || [ -z "${CONVEYOR_DEPS_LIB:-}" ] || fe_traceenv
   local -A job=() wp=() wi=() wt=() wl=() wd=() # wp to wd: fe_pool's workers, still read by fe_halt after it returns
   local -a fs=("${@:6}") ex=() fn=() fsec=() fgf=() # fgf: the load factor a file's limit grew by (fe_grow), when it grew

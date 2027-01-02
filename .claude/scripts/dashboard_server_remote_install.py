@@ -912,9 +912,8 @@ def _clear_remote_record(auth_path):
     try:
         with os.fdopen(os.open(auth_path + '.lock', os.O_CREAT | os.O_RDWR, 0o600)) as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            with open(auth_path, encoding='utf-8') as f:
-                cur = json.load(f)
-            if isinstance(cur, dict) and 'remote' in cur:
+            cur = _base.load_auth_store(auth_path)
+            if 'remote' in cur:
                 cur.pop('remote', None)
                 tmp = f'{auth_path}.{os.getpid()}.tmp'
                 with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
@@ -951,15 +950,19 @@ def remove_managed(board_port, fallback_paths, actor=None):
         serve_data, serve_err = _remote._run_ts_json(ts_path, [*base_args, 'serve', 'status', '--json'], allow_empty=True)
         if serve_err is None:
             saved = None
-            if os.path.exists(_base.AUTH):
-                try:
-                    saved = _remote._validate_remote_record(_remote._read_json_file(_base.AUTH).get('remote'))
-                except (OSError, ValueError) as e:
-                    errors.append(f'could not read remote config: {getattr(e, "strerror", None) or _scrub_error_text(str(e))}')
-            exp_host = _remote._origin_host(saved['origin']) if saved else None
-            _, off_err = _remote._turn_off_owned_ports(ts_path, serve_data, board_port, exp_host, base_args=base_args)
-            if off_err:
-                errors.append(off_err)
+            read_ok = True
+            try:
+                saved = _remote._validate_remote_record(_base.load_auth_store(_base.AUTH).get('remote'))
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError) as e:
+                read_ok = False
+                errors.append(f'could not read remote config: {getattr(e, "strerror", None) or _scrub_error_text(str(e))}')
+            if read_ok:
+                exp_host = _remote._origin_host(saved['origin']) if saved else None
+                _, off_err = _remote._turn_off_owned_ports(ts_path, serve_data, board_port, exp_host, base_args=base_args)
+                if off_err:
+                    errors.append(off_err)
         try:
             proc_out = subprocess.run([ts_path, *base_args, 'logout'], capture_output=True, text=True, timeout=15, check=False)
             if proc_out.returncode != 0:

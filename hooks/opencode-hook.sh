@@ -143,6 +143,7 @@ case ${1:-} in
         printf '%s\n' "${reply:-The post-filing hold check failed. Check and hold any issues you filed in Conveyor.}"
       fi
     fi
+    bash "${here:?}/../browser/auto-watch.sh" <<<"$hook" >/dev/null 2>&1 || true
     ;;
   wait)
     foreman "${sid:?}" || pass

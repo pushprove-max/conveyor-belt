@@ -536,6 +536,45 @@ t_tarestartprompts() {
     grep -q '10 more changed files left out' "$STUB/explain" && grep -q '(10 more files left out)' "$STUB/explain" &&
     ! grep -q '"card":"sample-39"' "$STUB/explain" || fail "explain history missed the rise or kept the full list"
 }
+# Damaged flaky.json was silently treated as [] so Judge ran on missing evidence instead of failing.
+t_taflakyread() {
+  tasetup
+  fx_in '
+    tarun() {
+      local id
+      jqget "$1" id id
+      printf "%s" "$3" > "$STUB/prompt-$id"
+      tadrop "$2"
+      taput "$TESTACTS/$id.json" "$(jq -c ".state = \"done\"" <<<"$1")"
+    }
+    cli=claude model=m effort=low
+    sha=$(git -C "$MAIN" rev-parse HEAD)
+    rm -f "$FLAKY"
+    testfacts tests/x.test.sh > "$STUB/f-missing" || { echo "missing testfacts failed"; exit 1; }
+    jq -e ".flaky == []" "$STUB/f-missing" > /dev/null || { echo "missing flaky not []"; exit 1; }
+    ok_id=$(taenqueue judge tests/x.test.sh "$sha") || { echo "missing judge failed"; exit 1; }
+    : > "$FLAKY"
+    testfacts tests/x.test.sh > "$STUB/f-empty" || { echo "empty testfacts failed"; exit 1; }
+    jq -e ".flaky == []" "$STUB/f-empty" > /dev/null || { echo "empty flaky not []"; exit 1; }
+    printf "%s\n" "null" > "$FLAKY"
+    if testfacts tests/x.test.sh > /dev/null 2>&1; then echo "null flaky succeeded"; exit 1; fi
+    printf "%s\n" "{bad" > "$FLAKY"
+    if testfacts tests/x.test.sh > /dev/null 2>&1; then echo "damaged flaky succeeded"; exit 1; fi
+    if bad_id=$(taenqueue judge tests/x.test.sh "$sha" 2> "$STUB/bad.err"); then echo "damaged judge succeeded: $bad_id"; exit 1; fi
+    printf "%s\n" "$ok_id" > "$STUB/ok-id"
+  '
+  [ "$RC" = 0 ] || fail "flaky.json check failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  local ok_id bad_rec flaky_line
+  ok_id=$(cat "$STUB/ok-id")
+  flaky_line=$(grep -A1 'Its flaky entries' "$STUB/prompt-$ok_id")
+  [ "$(tarec "$ok_id" .state)" = done ] &&
+    [ "$(sed -n '2p' <<<"$flaky_line")" = none ] ||
+    fail "judge with no flaky.json did not run with empty flaky list: $(cat "$STUB/prompt-$ok_id" 2>&1)"
+  bad_rec=$(jq -sc --arg ok "$ok_id" '[.[] | select(.id != $ok)]' "$ST/testactions/"*.json)
+  jq -e 'length == 1 and .[0].state == "failed" and .[0].reason == "the records of tests/x.test.sh could not be read"' <<<"$bad_rec" > /dev/null ||
+    fail "judge with damaged flaky.json did not fail with expected reason: $bad_rec"
+  [ "$(compgen -G "$STUB/prompt-*" | wc -l)" = 1 ] || fail "damaged flaky.json started a judge session"
+}
 tdrefused() { # <the reason> <the words of testaction debug>...
   local why=$1 out; shift
   out=$(loop testaction debug "$@" 2>&1); [ $? = 2 ] && grep -qF -- "$why" <<<"$out" || fail "testaction debug $* was not refused (exit 2) with the reason $why: $out"

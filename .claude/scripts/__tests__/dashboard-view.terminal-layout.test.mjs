@@ -1211,7 +1211,7 @@ test('terminal.html and terminal.css cover narrow phone header, tab bridge, ligh
     assert.equal(getComputedStyle(railIcon).width, '21px');
     assert.equal(getComputedStyle(rail).width, '44px');
     assert.equal(getComputedStyle(rail).height, '44px');
-    // E1: at 600 px on touch screens, #btn-split and #btn-browser stay hidden so an unlocked Chat session fits on one row.
+    // E1 (#4960, #4967): at 600 px on touch screens, #btn-browser stays visible and #btn-split/#btn-upload/#btn-history/#btn-popout move off the bar so an unlocked Chat session fits on one row.
     const browserSheet = read('terminal-browser.css');
     style.textContent = cssAt(600, `${sheet}\n${browserSheet}`.replaceAll('(pointer: coarse)', '(min-width: 0px)'));
     const rightGroup = doc.querySelector('.tbar-right');
@@ -1219,24 +1219,103 @@ test('terminal.html and terminal.css cover narrow phone header, tab bridge, ligh
     doc.getElementById('btn-browser').hidden = false;
     doc.getElementById('btn-popout').hidden = false;
     assert.equal(getComputedStyle(doc.getElementById('btn-split')).display, 'none');
-    assert.equal(getComputedStyle(doc.getElementById('btn-browser')).display, 'none');
-    assert.notEqual(getComputedStyle(doc.getElementById('btn-upload')).display, 'none');
+    assert.notEqual(getComputedStyle(doc.getElementById('btn-browser')).display, 'none');
+    assert.equal(getComputedStyle(doc.getElementById('btn-upload')).display, 'none');
+    assert.equal(getComputedStyle(doc.getElementById('btn-history')).display, 'none');
+    assert.equal(getComputedStyle(doc.getElementById('btn-popout')).display, 'none');
+    assert.equal(getComputedStyle(doc.getElementById('more-phone-tools')).display, 'contents');
     const visibleRight = [...rightGroup.querySelectorAll(':scope > .tbtn, :scope > details > summary, #view-toggle > [data-view-mode]')]
       .filter((el) => getComputedStyle(el).display !== 'none');
-    assert.equal(visibleRight.length, 11);
+    assert.equal(visibleRight.length, 9);
     const rightWidth = visibleRight.reduce((sum, el) => sum + parseFloat(getComputedStyle(el).width), 0)
       + 4 + parseFloat(getComputedStyle(pulse).marginLeft || '0');
     assert.ok(18 + 5 + parseFloat(getComputedStyle(rail).width) + rightWidth <= 600 - 12, `600px row overflows: ${rightWidth}`);
-    // E2: at 390 px portrait touch (min-height: 500px), #btn-rail is 44 px with a 21 px icon; short landscape keeps 30 px / 18 px.
-    style.textContent = cssAt(390, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)').replaceAll('(min-height: 500px)', '(min-width: 0px)'));
-    assert.equal(getComputedStyle(railIcon).display, 'block');
-    assert.equal(getComputedStyle(railIcon).width, '21px');
-    assert.equal(getComputedStyle(rail).width, '44px');
-    assert.equal(getComputedStyle(rail).height, '44px');
-    assert.equal(getComputedStyle(findIcon).display, 'none');
-    style.textContent = cssAt(390, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)').replaceAll('(max-height: 499px)', '(min-width: 0px)'));
-    assert.equal(getComputedStyle(railIcon).width, '18px');
-    assert.equal(getComputedStyle(rail).height, '30px');
+    // At 640 px touch, all 12 buttons (including #btn-browser and #btn-upload) fit on one row.
+    style.textContent = cssAt(640, `${sheet}\n${browserSheet}`.replaceAll('(pointer: coarse)', '(min-width: 0px)'));
+    assert.notEqual(getComputedStyle(doc.getElementById('btn-browser')).display, 'none');
+    assert.notEqual(getComputedStyle(doc.getElementById('btn-upload')).display, 'none');
+    const visible640 = [...rightGroup.querySelectorAll(':scope > .tbtn, :scope > details > summary, #view-toggle > [data-view-mode]')]
+      .filter((el) => getComputedStyle(el).display !== 'none');
+    assert.equal(visible640.length, 12);
+    const rightWidth640 = visible640.reduce((sum, el) => sum + parseFloat(getComputedStyle(el).width), 0)
+      + 4 + 6 + 4 + parseFloat(getComputedStyle(pulse).marginLeft || '0');
+    assert.ok(18 + 5 + parseFloat(getComputedStyle(rail).width) + rightWidth640 <= 640 - 12, `640px row overflows: ${rightWidth640}`);
+    // E2: at 390 px touch (tall >= 500 px or short portrait .upright), #btn-rail is 44 px with a 21 px icon inside .tbar
+    // while .tbar-right text buttons keep their phone heights (32/26 px, or 30/24 px under 500 px high);
+    // narrow landscape (568 x 320 px, not .upright) keeps the compact 32 px bar, 30 px button and 18 px icon.
+    const shell = doc.getElementById('term-shell');
+    const tbar = doc.querySelector('.tbar');
+    const displayBtn = doc.getElementById('btn-display');
+    const mobileViewBtn = doc.querySelector('#mobile-view-toggle [data-view-mode="chat"]');
+    for (const [label, width, h, upright, tbtnH, segH] of [
+      ['390x844', 390, '(min-height: 500px)', false, '32px', '26px'],
+      ['390x480 portrait', 390, '(max-height: 499px)', true, '30px', '24px'],
+    ]) {
+      shell.classList.toggle('upright', upright);
+      style.textContent = cssAt(width, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)').replaceAll(h, '(min-width: 0px)'));
+      assert.equal(getComputedStyle(railIcon).display, 'block', `rail icon visible at ${label}`);
+      assert.equal(getComputedStyle(railIcon).width, '21px', `rail icon width at ${label}`);
+      assert.equal(getComputedStyle(rail).width, '44px', `rail width at ${label}`);
+      assert.equal(getComputedStyle(rail).height, '44px', `rail height at ${label}`);
+      assert.equal(getComputedStyle(displayBtn).width, 'auto', `display width at ${label}`);
+      assert.equal(getComputedStyle(displayBtn).height, tbtnH, `display height at ${label}`);
+      assert.equal(getComputedStyle(mobileViewBtn).width, 'auto', `mobile view width at ${label}`);
+      assert.equal(getComputedStyle(mobileViewBtn).height, segH, `mobile view height at ${label}`);
+      assert.equal(getComputedStyle(tbar).minHeight, '45px', `tbar min-height at ${label}`);
+      assert.equal(getComputedStyle(tbar).maxHeight, 'none', `tbar max-height at ${label}`);
+      assert.equal(getComputedStyle(findIcon).display, 'none', `find icon hidden at ${label}`);
+    }
+    shell.classList.remove('upright');
+    style.textContent = cssAt(568, sheet.replaceAll('(pointer: coarse)', '(min-width: 0px)').replaceAll('(max-height: 499px)', '(min-width: 0px)'));
+    assert.equal(getComputedStyle(tbar).height, '32px', 'tbar height at 568x320 landscape');
+    assert.equal(getComputedStyle(tbar).minHeight, '0px', 'tbar min-height at 568x320 landscape');
+    assert.equal(getComputedStyle(tbar).maxHeight, '32px', 'tbar max-height at 568x320 landscape');
+    assert.equal(getComputedStyle(rail).width, 'auto', 'rail width at 568x320 landscape');
+    assert.equal(getComputedStyle(rail).height, '30px', 'rail height at 568x320 landscape');
+    assert.equal(getComputedStyle(railIcon).width, '18px', 'rail icon width at 568x320 landscape');
+    assert.equal(getComputedStyle(displayBtn).height, '30px', 'display height at 568x320 landscape');
+    assert.equal(getComputedStyle(mobileViewBtn).height, '24px', 'mobile view height at 568x320 landscape');
+    assert.equal(getComputedStyle(findIcon).display, 'none', 'find icon hidden at 568x320 landscape');
+    // Verify #btn-rail and #btn-find share one 44 px button rule and one 21 px icon rule across the whole
+    // stylesheet (no duplicate behind any other @media cutoff), the < 600 px phone overrides copy no literal
+    // px sizes, and base phone rules read the same --tbar-* custom properties as those overrides.
+    const parsed = parseTerminalSheet(sheet);
+    try {
+      const all = parsed.allRules();
+      const sizeRules44 = all.filter(({ rule: r }) => (r.selectorText.includes('.btn-rail') || r.selectorText.includes('.tbar-right'))
+        && (r.style.getPropertyValue('--touch-btn-size').trim() === '44px'
+          || r.style.getPropertyValue('width').trim() === '44px'
+          || r.style.getPropertyValue('height').trim() === '44px'));
+      assert.equal(sizeRules44.length, 1, `expected one shared 44px button rule, got: ${sizeRules44.map((x) => `${x.cond} ${x.rule.selectorText}`).join('; ')}`);
+      assert.equal(sizeRules44[0].cond, '(pointer: coarse)');
+      assert.match(sizeRules44[0].rule.selectorText, /\.btn-rail/);
+      assert.match(sizeRules44[0].rule.selectorText, /\.tbar-right/);
+      const iconRules21 = all.filter(({ rule: r }) => r.selectorText.includes('.tool-icon')
+        && (r.selectorText.includes('.btn-rail') || r.selectorText.includes('.tbar-right'))
+        && (r.style.getPropertyValue('--tool-icon-size').trim() === '21px'
+          || r.style.getPropertyValue('width').trim() === '21px'
+          || r.style.getPropertyValue('height').trim() === '21px'));
+      assert.equal(iconRules21.length, 1, `expected one shared 21px icon rule, got: ${iconRules21.map((x) => `${x.cond} ${x.rule.selectorText}`).join('; ')}`);
+      assert.equal(iconRules21[0].cond, '(pointer: coarse)');
+      assert.match(iconRules21[0].rule.selectorText, /\.btn-rail/);
+      assert.match(iconRules21[0].rule.selectorText, /\.tbar-right/);
+      for (const cond of ['(pointer: coarse) and (max-width: 599px)', '(pointer: coarse) and (max-width: 599px) and (max-height: 499px)']) {
+        for (const r of parsed.rulesIn(cond)) {
+          if (!r.selectorText.includes('#term-shell')) continue;
+          assert.doesNotMatch(r.style.cssText, /\d+px/, `phone override ${cond} (${r.selectorText}) repeats a px size`);
+        }
+      }
+      assert.equal(parsed.decl('(pointer: coarse)', '.tbar .tbtn', 'height'), 'var(--tbar-tbtn-h)');
+      assert.equal(parsed.decl('(pointer: coarse)', '.tbar .tbtn', 'min-height'), 'var(--tbar-tbtn-h)');
+      const landCond = '(pointer: coarse) and (max-height: 499px)';
+      assert.equal(parsed.decl(landCond, '.tbar', 'height'), 'var(--tbar-h)');
+      assert.equal(parsed.decl(landCond, '.tbar', 'min-height'), 'var(--tbar-min-h)');
+      assert.equal(parsed.decl(landCond, '.tbar', 'max-height'), 'var(--tbar-max-h)');
+      assert.equal(parsed.decl(landCond, '.tbar .tbtn', 'height'), 'var(--tbar-tbtn-h)');
+      assert.equal(parsed.decl(landCond, '.tbar .tbtn', 'min-height'), 'var(--tbar-tbtn-h)');
+    } finally {
+      parsed.close();
+    }
     // E3: at 500 px desktop (hover: hover), #btn-rail keeps its ::after tooltip on both hover and keyboard focus.
     const hover500 = cssAt(500, sheet.replaceAll('(hover: hover)', '(min-width: 0px)'));
     style.textContent = hover500;
@@ -3881,6 +3960,20 @@ function parseTerminalSheet(sheet) {
       }
       return out;
     },
+    allRules() {
+      const out = [];
+      const walk = (list, cond) => {
+        for (const rule of list) {
+          if (rule.type === 1) out.push({ cond, rule });
+          else if (rule.type === 4) {
+            const next = rule.conditionText.replace(/\s+/g, ' ').trim();
+            walk(rule.cssRules, cond ? `${cond} and ${next}` : next);
+          }
+        }
+      };
+      walk(style.sheet.cssRules, '');
+      return out;
+    },
     decl(condText, selector, prop) {
       let val = '';
       for (const rule of this.rulesIn(condText)) {
@@ -3889,6 +3982,12 @@ function parseTerminalSheet(sheet) {
           if (got) val = got.trim();
         }
       }
+      return val;
+    },
+    resolvedDecl(condText, selector, prop, varScope = '.tbar') {
+      let val = this.decl(condText, selector, prop);
+      const m = /^var\(\s*(--[^,\s)]+)\s*\)$/.exec(val);
+      if (m) val = this.decl(condText, selector, m[1]) || this.decl(condText, varScope, m[1]) || val;
       return val;
     },
   };
@@ -3922,11 +4021,11 @@ test('touch landscape (< 500 px high) uses a 32 px top bar, hides .sbar, puts 14
   const css = parseTerminalSheet(read('terminal.css'));
   try {
     const land = '(pointer: coarse) and (max-height: 499px)';
-    assert.equal(css.decl(land, '.tbar', 'height'), '32px');
-    assert.equal(css.decl(land, '.tbar', 'max-height'), '32px');
+    assert.equal(css.resolvedDecl(land, '.tbar', 'height'), '32px');
+    assert.equal(css.resolvedDecl(land, '.tbar', 'max-height'), '32px');
     assert.equal(css.decl(land, '.tbar', 'flex-wrap'), 'nowrap');
-    assert.equal(css.decl(land, '.shell-app.embedded .tbar', 'height'), '32px');
-    assert.equal(css.decl(land, '.tbar .tbtn', 'height'), '30px');
+    assert.equal(css.resolvedDecl(land, '.shell-app.embedded .tbar', 'height'), '32px');
+    assert.equal(css.resolvedDecl(land, '.tbar .tbtn', 'height'), '30px');
     assert.equal(css.decl(land, '.sbar', 'display'), 'none');
     assert.equal(css.decl(land, '.touch-bar', 'grid-template-columns'), 'repeat(14, minmax(0px, 1fr))');
     assert.equal(css.decl(land, '.touch-key', 'height'), '28px');
@@ -3941,7 +4040,7 @@ test('touch landscape (< 500 px high) uses a 32 px top bar, hides .sbar, puts 14
 
     // Arithmetic row check at 844x390 with the existing landscape font size (15 px, > 700 px wide) and keyboard closed.
     const viewportH = 390;
-    const tbarH = parseInt(css.decl(land, '.tbar', 'height'), 10);
+    const tbarH = parseInt(css.resolvedDecl(land, '.tbar', 'height'), 10);
     const touchKeyH = parseInt(css.decl(land, '.touch-key', 'height'), 10);
     const touchPadV = 2 * 2 + 1; // 2px top + 2px bottom + 1px border-top
     const canvasPadV = 4 * 2; // 4px top + 4px bottom
@@ -4094,8 +4193,8 @@ test('touch screens use 32 px top-bar buttons and 40 px menu rows while preservi
   const css = parseTerminalSheet(sheet);
   try {
     // Touch sizes
-    assert.equal(css.decl('(pointer: coarse)', '.tbar .tbtn', 'height'), '32px');
-    assert.equal(css.decl('(pointer: coarse)', '.shell-app.embedded .tbar .tbtn', 'height'), '32px');
+    assert.equal(css.resolvedDecl('(pointer: coarse)', '.tbar .tbtn', 'height'), '32px');
+    assert.equal(css.resolvedDecl('(pointer: coarse)', '.shell-app.embedded .tbar .tbtn', 'height'), '32px');
     assert.equal(css.decl('(pointer: coarse)', '.mitem', 'min-height'), '40px');
     assert.equal(css.decl('(pointer: coarse)', '.more-popover', 'overflow-y'), 'auto');
 

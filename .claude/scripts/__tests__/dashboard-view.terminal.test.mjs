@@ -5831,9 +5831,10 @@ test('terminal chrome renders OSC 9;4 progress states 1..4, updates in place, an
   }
 });
 
-// jsdom cannot run CSS animations. Both activity markers must respect reduced motion.
-// Bug it catches: a selector regrouping in terminal.css broke a strict regex even when both markers stayed disabled;
-// parse CSSOM so grouped or separate rules pass while missing, overridden, or narrowed media rules fail.
+// jsdom cannot run CSS animations. All four activity markers must respect reduced motion.
+// Bug it catches: a selector regrouping broke a strict regex, or a later unconditional rule
+// (such as .chat-pending-ring or .chat-step.is-now > .chat-step-sum svg) overrode an earlier
+// prefers-reduced-motion: reduce reset; walk CSSOM rules in cascade order so overrides fail.
 test('reduced motion stops working spin and waiting pulse', () => {
   const dom = new JSDOM('');
   try {
@@ -5842,18 +5843,22 @@ test('reduced motion stops working spin and waiting pulse', () => {
     dom.window.document.head.append(style);
     const reducedAnimation = (selector) => {
       let name = '';
+      const apply = (rule) => {
+        if (rule.type === 1 && rule.selectorText?.split(',').some((s) => s.trim() === selector) && rule.style.animationName) {
+          name = rule.style.animationName;
+        }
+      };
       for (const rule of style.sheet.cssRules) {
-        if (rule.type !== 4 || rule.conditionText.replace(/\s+/g, ' ').trim() !== '(prefers-reduced-motion: reduce)') continue;
-        for (const inner of rule.cssRules) {
-          if (inner.selectorText?.split(',').some((s) => s.trim() === selector) && inner.style.animationName) {
-            name = inner.style.animationName;
-          }
+        if (rule.type === 1) apply(rule);
+        else if (rule.type === 4 && rule.conditionText.replace(/\s+/g, ' ').trim() === '(prefers-reduced-motion: reduce)') {
+          for (const inner of rule.cssRules) apply(inner);
         }
       }
       return name;
     };
-    assert.equal(reducedAnimation('.dot-working'), 'none', '.dot-working must stop animating under prefers-reduced-motion: reduce');
-    assert.equal(reducedAnimation('.dot-waiting'), 'none', '.dot-waiting must stop animating under prefers-reduced-motion: reduce');
+    for (const selector of ['.dot-working', '.dot-waiting', '.chat-pending-ring', '.chat-step.is-now > .chat-step-sum svg']) {
+      assert.equal(reducedAnimation(selector), 'none', `${selector} must stop animating under prefers-reduced-motion: reduce`);
+    }
   } finally {
     dom.window.close();
   }
