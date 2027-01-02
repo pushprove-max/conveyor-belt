@@ -620,7 +620,10 @@ ca_run() { # <the record> <worktree>
   trap 'stopped=1' TERM
   jqget "$r" id id commit sha area area cli tc || return 1
   f=$TESTACTS/$id sdir=$TESTACTS/$CA_SUB bdir=$sdir/$id.batches exfile=$sdir/$id.exclude
-  taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || return 1
+  local start_store
+  start_store=$(ca_start_store "$TESTACTS/$CA_STORE")
+  r=$(jq -c --argjson p "$me" --argjson ss "$start_store" '. + {pid: $p} + $ss' <<<"$r") || return 1
+  taput "$f.json" "$r" || return 1
   jq -r '.profile.warning // empty | "Warning: \(.)."' <<<"$r" > "$f.txt"
   mkdir -p "$sdir" || { ca_finish "$r" "$f" failed "the $CA_LABEL folder $sdir could not be made" '{}'; taqueue; return 0; }
   facts=$sdir/$id.facts

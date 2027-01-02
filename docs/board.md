@@ -7082,7 +7082,9 @@ subribbon badge, timer, and counts follow the same run: a new start resets elaps
 when the summary lags behind a finished run, the Board reads the matching scoped results instead of showing old
 rows (showing **…** on the pill until those counts arrive, or **Loading findings…** until the saved results match).
 When an audit stops before saving new results (including a continued audit stopped before its first new save), the
-Board keeps showing the earlier run's findings and labels them **Previous audit results**. When a status
+Board keeps showing the earlier run's findings and labels them **Previous audit results**. If another audit wrote the
+findings store after this run started, the Board hides those rows, keeps **…** on the pill, and leaves the run button
+ready. When a status
 read fails, the coverage heading says **Status unavailable**. A pending Stop toast shows **Status unavailable** and
 the error reason. **Audit progress** shows the run's cost in USD next to the active model (including fallback and
 Skeptic calls), updated on the normal progress read without resetting review progress age or focus. It shows `est.`

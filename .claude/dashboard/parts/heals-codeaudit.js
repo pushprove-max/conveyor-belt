@@ -655,6 +655,7 @@
       return { text: `No open ${inst.cfg.subject} findings remain. ${filedText}${inc}`, filedN, first: false };
     }
     if (uCount > 0) return { text: `Review incomplete: ${uCount} unjudged. No open ${inst.cfg.subject} findings confirmed yet.`, filedN: 0, first: false };
+    if (data.run?.storeMismatch) return { text: 'Another audit wrote the findings store, so these results are unavailable.', filedN: 0, first: false };
     if (data.run) return { text: `No open ${inst.cfg.subject} findings.${data.run.modelSkipped === true ? ' No actionable candidates remained (0 model calls).' : ''}`, filedN: 0, first: false };
     return { text: `Run your first ${inst.cfg.title} audit.`, filedN: 0, first: true };
   }

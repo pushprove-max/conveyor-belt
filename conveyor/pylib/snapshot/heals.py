@@ -866,10 +866,6 @@ def auditpart(acts, recs, subdir, now=None, prices=None, project=None):
     raw_run = running[-1] if running else queued[0] if queued else ended[-1] if ended else None
     store, store_err = auditskips.read_findings_store(os.path.join(folder, "findings.json"))
     run = None if raw_run is None else _audit_run(raw_run, folder, now, prices=prices)
-    if run is not None:
-        skips_meta = auditskips.audit_skips_meta(store, run, error=store_err)
-        if skips_meta is not None:
-            run["acceptedSkips"] = skips_meta
     same = run is None or store.get("lastScanId") == run["id"]
     cov = run and run["coverage"]
     if run and _audit_checkpoint(raw_run, store, subdir):
@@ -879,6 +875,11 @@ def auditpart(acts, recs, subdir, now=None, prices=None, project=None):
     groups = audit_groups(store, recs, subdir, now, project=project)
     opened, dismissed, filed = groups["open"], groups["dismissed"], groups["filed"]
     store_u = store.get("unjudged")
+    last_id = store.get("lastScanId")
+    store_mismatch = run is not None and auditskips.attach_run_meta(
+        run, store, raw_run=raw_run, error=store_err, active=bool(running or queued),
+        has_store=bool(any(groups.values()) or (isinstance(store_u, list) and store_u)),
+        last_rec=next((r for r in recs if isinstance(last_id, str) and r.get("id") == last_id), None))
     run_u = raw_run.get("unjudged") if raw_run is not None else None
     raw_u = run_u if isinstance(run_u, list) else (
         store_u if isinstance(store_u, list) and (same or not (running or queued or store.get("lastScanId"))) else [])
@@ -895,6 +896,8 @@ def auditpart(acts, recs, subdir, now=None, prices=None, project=None):
            "priorities": dict(auditprio.load_priorities(required=AUDITS.values())[subdir])}
     if subdir == "security":
         out["repoVisibility"] = _repo_visibility(os.path.dirname(acts))
+    if store_mismatch:
+        return {**{k: v for k, v in out.items() if k != "filedCounts"}, "open": [], "dismissed": [], "filed": []}
     if subdir == "perf":
         out.update(_audit_perf_counts(opened))
     needs_page = False

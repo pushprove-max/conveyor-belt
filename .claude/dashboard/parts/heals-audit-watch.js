@@ -60,7 +60,7 @@ window.DASH_APP.auditStart = (() => {
     const rr = raw?.run;
     if (!rr || !rr.id) return true;
     if (rr.id !== run.id) return !cov.isNewer(run, rr);
-    if (cov.active(rr) || cov.stale(run, rr)) return true;
+    if (cov.active(rr) || cov.stale(run, rr) || rr.awaitingResults) return true;
     const rRev = rr.coverage?.reviewedPairs ?? rr.reviewed;
     const tRev = run.coverage?.reviewedPairs ?? run.reviewed;
     if (typeof tRev === 'number' && Number.isFinite(tRev) && (typeof rRev !== 'number' || rRev < tRev)) return true;
@@ -77,27 +77,18 @@ window.DASH_APP.auditStart = (() => {
     if (run.state === 'done') return latest?.id !== run.id;
     return !(raw?.status?.id === run.id && !cov.active(raw.status));
   }
-  function expectsStoreWrite(run) {
-    if (!run?.id) return false;
-    if (run.state === 'done') return true;
-    const rev = run.coverage?.reviewedPairs ?? run.reviewed;
-    if (typeof rev === 'number' && rev > 0) return true;
-    const fc = run.findingCount ?? run.coverage?.findingCount;
-    if (typeof fc === 'number' && fc > 0) return true;
-    if (typeof run.skippedTotal === 'number' && run.skippedTotal > 0) return true;
-    if (Array.isArray(run.skipped) && run.skipped.length > 0) return true;
-    return false;
+  function acceptsStore(run, store) {
+    if (!run?.id || !store || typeof store.lastScanId !== 'string') return false;
+    if (store.lastScanId === run.id) return true;
+    if (run.state === 'done') return false;
+    return Boolean(run.storeWritten === false
+      && typeof run.previousScanToken === 'string' && run.previousScanToken
+      && typeof store.lastScanToken === 'string' && store.lastScanToken
+      && store.lastScanToken === run.previousScanToken);
   }
-  function acceptsScanId(run, lastScanId) {
-    if (!run?.id) return false;
-    if (lastScanId === run.id) return true;
-    if (!expectsStoreWrite(run)) return true;
-    return Boolean(typeof run.resumedFrom === 'string' && run.resumedFrom
-      && run.resumedFrom !== run.id && run.state !== 'done'
-      && lastScanId === run.resumedFrom);
-  }
-  function previousResultsOf(repo, key, run) {
+  function previousResultsOf(repo, key, run, rawRun = null) {
     if (!run?.id) return null;
+    if (rawRun?.id === run.id && typeof rawRun.previousResults === 'boolean') return rawRun.previousResults;
     if (typeof run.previousResults === 'boolean') return run.previousResults;
     const entry = endedRuns.get(endedKey(repo, key))?.get(run.id);
     if (entry?.scoped && entry.scoped.forRunId === run.id) return entry.scoped.lastScanId !== run.id;
@@ -119,7 +110,7 @@ window.DASH_APP.auditStart = (() => {
     if (run) activeRuns.set(k, run);
     else activeRuns.delete(k);
   }
-  function recordEnded(repo, key, run, raw = undefined) {
+  function recordEnded(repo, key, run, raw = undefined, { mismatch = false } = {}) {
     if (!repo || !key || !run?.id) return null;
     const cov = window.DASH_APP.use('heals-coverage');
     if (cov.active(run)) return null;
@@ -130,19 +121,20 @@ window.DASH_APP.auditStart = (() => {
       endedRuns.set(k, byId);
     }
     const prev = byId.get(run.id);
-    const keepRaw = raw !== undefined ? raw : prev?.raw || null;
-    // A fresh non-lagging snapshot supersedes any earlier scoped lag counts for this run.
-    const keepScoped = raw !== undefined ? null : prev?.scoped || null;
+    const isMismatch = mismatch || run.storeMismatch === true;
+    const keepRaw = raw !== undefined ? raw : (isMismatch ? null : prev?.raw || null);
+    // A fresh non-lagging snapshot or a server mismatch snapshot supersedes any earlier scoped lag counts for this run.
+    const keepScoped = (raw !== undefined || isMismatch) ? null : prev?.scoped || null;
     const prevResults = typeof run.previousResults === 'boolean'
       ? run.previousResults
-      : (prev?.scoped && prev.scoped.forRunId === run.id
-          ? prev.scoped.lastScanId !== run.id
-          : (typeof prev?.previousResults === 'boolean' ? prev.previousResults : null));
-    const storedRun = prevResults === true && !run.previousResults
-      ? { ...run, previousResults: true }
-      : (prevResults === false && run.previousResults === undefined
-          ? { ...run, previousResults: false }
-          : run);
+      : (isMismatch
+          ? null
+          : (prev?.scoped && prev.scoped.forRunId === run.id
+              ? prev.scoped.lastScanId !== run.id
+              : (typeof prev?.previousResults === 'boolean' ? prev.previousResults : null)));
+    const storedRun = prevResults !== null && run.previousResults !== prevResults
+      ? { ...run, previousResults: prevResults }
+      : run;
     byId.delete(run.id);
     byId.set(run.id, { run: storedRun, raw: keepRaw, scoped: keepScoped, previousResults: prevResults });
     if (byId.size > 20) byId.delete(byId.keys().next().value);
@@ -159,10 +151,11 @@ window.DASH_APP.auditStart = (() => {
     const k = endedKey(repo, key);
     const entry = endedRuns.get(k)?.get(runId);
     if (!entry) return false;
-    if (!acceptsScanId(entry.run, result.lastScanId)) return false;
+    if (!acceptsStore(entry.run, result)) return false;
     entry.scoped = {
       forRunId: runId,
       lastScanId: result.lastScanId,
+      lastScanToken: typeof result.lastScanToken === 'string' && result.lastScanToken ? result.lastScanToken : null,
       revision: result.revision,
       totals: result.totals,
       filedCounts: result.filedCounts || null,
@@ -193,7 +186,7 @@ window.DASH_APP.auditStart = (() => {
     if (!live && authEnded && isSnapshotLagging(authEnded, raw)) {
       const entry = endedRuns.get(k)?.get(authEnded.id);
       if (entry?.scoped && entry.scoped.forRunId === authEnded.id
-        && acceptsScanId(authEnded, entry.scoped.lastScanId)
+        && acceptsStore(authEnded, entry.scoped)
         && typeof entry.scoped.totals?.open === 'number') {
         return { live: false, open: entry.scoped.totals.open };
       }
@@ -201,6 +194,9 @@ window.DASH_APP.auditStart = (() => {
       if (saved && !isSnapshotLagging(authEnded, saved)) {
         return { live: false, source: saved };
       }
+      return { live: false, open: null, updating: true };
+    }
+    if (!live && (raw?.run?.awaitingResults || raw?.run?.storeMismatch) && !cov.active(raw.run)) {
       return { live: false, open: null, updating: true };
     }
     return { live };
@@ -222,25 +218,32 @@ window.DASH_APP.auditStart = (() => {
       || (raw?.run && cov.active(raw.run) ? endedRun(repo, key, raw.run.id) : null)
       || (latest && (!raw?.run || latest.id === raw.run.id || cov.isNewer(raw.run, latest)) ? latest : null);
     if (!target) return raw;
+    const mergeTerminal = (t, r, prevRes) => {
+      const mismatch = r?.id === t.id && r.storeMismatch === true;
+      const curMismatch = t.storeMismatch === true;
+      if (!t.awaitingResults && mismatch === curMismatch && (prevRes === null || t.previousResults === prevRes)) {
+        return t;
+      }
+      const next = { ...t, awaitingResults: false, ...(prevRes !== null ? { previousResults: prevRes } : {}) };
+      if (mismatch) next.storeMismatch = true;
+      else delete next.storeMismatch;
+      return next;
+    };
     if (!isSnapshotLagging(target, raw)) {
-      const prevRes = previousResultsOf(repo, key, target);
-      const doneRun = (target.awaitingResults || (prevRes === true && !target.previousResults) || (prevRes === false && target.previousResults === undefined))
-        ? { ...target, awaitingResults: false, ...(prevRes !== null ? { previousResults: prevRes } : {}) }
-        : target;
+      const prevRes = previousResultsOf(repo, key, target, raw?.run);
+      const doneRun = mergeTerminal(target, raw?.run, prevRes);
       const merged = doneRun === raw?.run ? raw : { ...raw, run: doneRun, coverage: doneRun.coverage ?? raw?.coverage };
       recordEnded(repo, key, doneRun, merged);
       return merged;
     }
     const saved = endedSnapshot(repo, key, target.id);
     if (saved && !isSnapshotLagging(target, saved)) {
-      const prevRes = previousResultsOf(repo, key, target) ?? (saved.run?.previousResults === true ? true : null);
-      const doneRun = (target.awaitingResults || (prevRes === true && !target.previousResults) || (prevRes === false && target.previousResults === undefined))
-        ? { ...target, awaitingResults: false, ...(prevRes !== null ? { previousResults: prevRes } : {}) }
-        : target;
+      const prevRes = previousResultsOf(repo, key, target, saved.run);
+      const doneRun = mergeTerminal(target, saved.run, prevRes);
       return { ...saved, run: doneRun, coverage: doneRun.coverage };
     }
     const scoped = scopedOf(repo, key, target.id);
-    if (scoped && scoped.forRunId === target.id && acceptsScanId(target, scoped.lastScanId)) {
+    if (scoped && scoped.forRunId === target.id && acceptsStore(target, scoped)) {
       return {
         ...raw,
         run: { ...target, awaitingResults: false, previousResults: scoped.lastScanId !== target.id },
@@ -358,11 +361,11 @@ window.DASH_APP.auditStart = (() => {
       w.stops.delete(runId);
       s.ctrl?.ok(stopResult(run, s.note));
     }
-    function confirmEnded(w, run, { awaiting = false, redrawOnMatch = false, refresh = true } = {}) {
+    function confirmEnded(w, run, { awaiting = false, mismatch = false, redrawOnMatch = false, refresh = true } = {}) {
       if (!w || !run?.id || coverage.active(run)) return false;
       const isShown = w.id === run.id;
       const holdsRun = isShown || w.run?.id === run.id;
-      recordEnded(w.repo, key, run);
+      recordEnded(w.repo, key, run, undefined, { mismatch });
       dropReader(w, run.id);
       if (isShown) {
         w.id = undefined;
@@ -491,7 +494,7 @@ window.DASH_APP.auditStart = (() => {
       let terminalSnap = null;
       if (terminalMatch && (!w.run || w.run.id !== snapshot.id || !coverage.stale(w.run, snapshot))) {
         terminalSnap = keepPrevCost(snapshot);
-        confirmEnded(w, terminalSnap, { refresh: false });
+        confirmEnded(w, terminalSnap, { mismatch: terminalSnap.awaitingResults === true || terminalSnap.storeMismatch === true, refresh: false });
       } else if (newer) {
         const replacedId = w.id;
         w.id = snapActive ? snapshot.id : undefined;
@@ -510,7 +513,7 @@ window.DASH_APP.auditStart = (() => {
         }
       } else if (snapshot?.id && !coverage.active(snapshot) && w.stops.has(snapshot.id)) {
         terminalSnap = keepPrevCost(snapshot);
-        confirmEnded(w, terminalSnap, { refresh: false });
+        confirmEnded(w, terminalSnap, { mismatch: terminalSnap.awaitingResults === true || terminalSnap.storeMismatch === true, refresh: false });
       }
       const run = w.run || terminalSnap || (snapEnded && snapshot && coverage.active(snapshot) ? snapEnded
         : (snapshot?.id && !coverage.active(snapshot) && snapEnded ? keepPrevCost(snapshot) : snapshot));
@@ -948,5 +951,5 @@ window.DASH_APP.auditStart = (() => {
     b.onclick = (e) => e.currentTarget.closest('.sh-pane').querySelector(selector)?.scrollIntoView?.({ block: 'start' });
     return b;
   }
-  return { begin, answer, waiting, tick, confirm, jump, watch, endedRun, resolveSource, recordScopedResult, acceptsScanId, summaryOf, isLostReply, isWaiting };
+  return { begin, answer, waiting, tick, confirm, jump, watch, endedRun, resolveSource, recordScopedResult, acceptsStore, summaryOf, isLostReply, isWaiting };
 })();

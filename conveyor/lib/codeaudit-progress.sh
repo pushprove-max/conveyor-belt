@@ -198,6 +198,21 @@ def ca_displace_mis($m):
       else . end
   end;'
 
+# Snapshot (lastScanId, lastScanSeq) at run start so later stops distinguish prior findings from concurrent writes.
+ca_start_store() { # <store path>
+  local f=$1 out
+  if [ ! -e "$f" ]; then
+    printf '{"startScanId":null,"startScanSeq":0}'
+    return 0
+  fi
+  out=$(jq -cse "$CA_STOREOK"'
+    | select((.lastScanId == null or ((.lastScanId | type) == "string" and (.lastScanId | test("^[0-9a-f]{12}$"))))
+      and ((has("lastScanSeq") | not) or .lastScanSeq == null
+        or ((.lastScanSeq | type) == "number" and .lastScanSeq >= 0 and .lastScanSeq == (.lastScanSeq | floor))))
+    | {startScanId: .lastScanId, startScanSeq: (.lastScanSeq // 0)}' "$f" 2>/dev/null) || out=''
+  [ -n "$out" ] && printf '%s' "$out" || printf '{}'
+}
+
 # Persist verified findings into $TESTACTS/$CA_STORE under $TESTACTS/$CA_LOCK. Holds watermarkSha on
 # truncated runs and --area runs. Refresh Open findings and reopen Verified ones without the old landing references.
 # Sets caller's ssotwh to true when watermarkSha was held, false when advanced. Returns 3 if stopped before write.
@@ -259,7 +274,7 @@ ca_store() { # <the record> <proposals json> <coverage json> [advance watermark:
         else .continuations[$scope] = ({digest:$digest, scanId:$id, result:$progress[0],
           selectorLimited:($cov.truncationReason=="quota" and $cov.remainingPairs==0)}
           + (if $sub == "ssot" then {pairBinding: 1} else {} end)) end
-      | .lastScanId = $id | .lastScanAt = $t | .lastCoverage = $cov | .unjudged = ($prop.unjudged // [])
+      | .lastScanId = $id | .lastScanAt = $t | .lastScanSeq = ((if has("lastScanSeq") and .lastScanSeq != null then .lastScanSeq else 0 end) + 1) | .lastCoverage = $cov | .unjudged = ($prop.unjudged // [])
       | (if $w != "" then .watermarkSha = $w else . end)
       | reduce ($prop.skipped[]? | select(.pairId and .fingerprint)) as $s (.;
           .skippedLedger[$s.pairId] = {fingerprint: $s.fingerprint, reason: $s.why, skippedAt: $t, scanSha: $sha})

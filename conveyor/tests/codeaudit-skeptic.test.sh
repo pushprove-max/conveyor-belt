@@ -370,10 +370,21 @@ EOF
     || fail "second DISPROVE overwrote earlier DISPROVE: $(cat "$store")"
   grep -q "CONFIRM $pid1 duplicated an earlier verdict" "$ta/$id1.txt" || fail "duplicate CONFIRM not logged: $(cat "$ta/$id1.txt")"
   grep -q "DISPROVE $pid2 duplicated an earlier verdict" "$ta/$id1.txt" || fail "duplicate DISPROVE not logged: $(cat "$ta/$id1.txt")"
+  # E3: real ca_run()/ca_store() record (startScanId, startScanSeq) and strictly monotonic lastScanSeq.
+  local seq1 seq2
+  jq -e '.startScanId == null and .startScanSeq == 0' "$ta/$id1.json" >/dev/null \
+    || fail "id1 missing initial startScan snapshot: $(cat "$ta/$id1.json")"
+  seq1=$(jq -r '.lastScanSeq // empty' "$store")
+  jq -e --arg id1 "$id1" '.lastScanId == $id1 and (.lastScanSeq | type == "number" and . >= 1)' "$store" >/dev/null \
+    || fail "store missing lastScanSeq after id1: $(cat "$store")"
   # Second scan without --skeptic refreshes Open findings and must drop scan 1's stale corroboration.
   id2=$(loop testaction ssot-audit --model claude:m:low --skeptic off 2>&1) && [[ $id2 =~ ^[0-9a-f]{12}$ ]] || fail "start id2: $id2"
   cask_wait_done "$id2" || fail "id2 timed out"
   [ "$(tarec "$id2" .state)" = done ] || fail "id2 failed: $(cat "$ta/$id2.json")"
+  jq -e --arg id1 "$id1" --argjson s1 "$seq1" '.startScanId == $id1 and .startScanSeq == $s1' "$ta/$id2.json" >/dev/null \
+    || fail "id2 startScan snapshot did not match id1 store write: $(cat "$ta/$id2.json")"
+  seq2=$(jq -r '.lastScanSeq // empty' "$store")
+  [ "${seq2:-0}" -gt "$seq1" ] || fail "store lastScanSeq did not advance ($seq1 -> $seq2): $(cat "$store")"
   jq -e --arg id2 "$id2" '.findings | length == 2 and all(.[]; .scanId == $id2 and (has("corroboration") | not))' "$store" >/dev/null \
     || fail "stale corroboration survived refresh without --skeptic: $(cat "$store")"
 }

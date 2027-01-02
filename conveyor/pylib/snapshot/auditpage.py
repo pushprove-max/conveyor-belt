@@ -41,13 +41,20 @@ def _read_store(state, folder):
     return store
 
 
-def progress(state, acts, query, prices=None):
-    ident = query["id"]
-    action = "pattern-scan" if query["audit"] == "patterns" else query["audit"] + "-audit"
+def _read_action_rec(state, ident, action):
     with nofollow.directory(state, "testactions") as directory, \
             os.fdopen(nofollow.open_regular(directory, ident + ".json"), encoding="utf-8") as stream:
         record = json.load(stream)
     if not isinstance(record, dict) or record.get("id") != ident or record.get("action") != action:
+        return None
+    return record
+
+
+def progress(state, acts, query, prices=None):
+    ident = query["id"]
+    action = "pattern-scan" if query["audit"] == "patterns" else query["audit"] + "-audit"
+    record = _read_action_rec(state, ident, action)
+    if record is None:
         return {"error": "The action record does not match this audit."}
     run, = heals.markdead([record])
     if action == "pattern-scan":
@@ -66,9 +73,22 @@ def progress(state, acts, query, prices=None):
         except (OSError, ValueError, TypeError):
             store = {}
             store_err = auditskips.UNREADABLE_STORE
-        skips_meta = auditskips.audit_skips_meta(store, out, error=store_err)
-        if skips_meta is not None:
-            out["acceptedSkips"] = skips_meta
+        last_id = store.get("lastScanId") if isinstance(store, dict) else None
+        last_rec, last_rec_err = None, False
+        if (store_err is None and isinstance(last_id, str) and last_id != ident
+                and auditskips._AUDIT_ID_RE.fullmatch(last_id)):
+            try:
+                raw_last = _read_action_rec(state, last_id, action)
+                if raw_last is None:
+                    last_rec_err = True
+                else:
+                    last_rec, = heals.markdead([raw_last])
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError, TypeError):
+                last_rec_err = True
+        auditskips.attach_run_meta(
+            out, store, raw_run=record, error=store_err, last_rec=last_rec, last_rec_err=last_rec_err)
     cost = auditcost.read_cost(acts, ident, out, prices=prices, live=True)
     if cost is not None:
         out["cost"] = cost
@@ -150,6 +170,7 @@ def read(main, query):
               {"signalCounts": {"disputed": sum(x.get("corroboration", {}).get("verdict") == "disputed" for x in opened)}})
     return {"rows": previews, "total": len(rows), "page": page, "revision": revision,
             "lastScanId": store.get("lastScanId"),
+            "lastScanToken": auditskips.store_scan_token(store),
             "totals": {k: len(v) for k, v in groups.items()},
             "filedCounts": heals._audit_filed_counts(groups["filed"]),
             "conditions": Counter(x["condition"] for x in opened if isinstance(x.get("condition"), str)),

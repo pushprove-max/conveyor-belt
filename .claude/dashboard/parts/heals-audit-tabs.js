@@ -230,10 +230,10 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     return true;
   }
 
-  function acceptsLagging(runId, run, lastScanId) {
+  function acceptsLagging(runId, run, result) {
     if (!runId) return true;
-    const accepts = window.DASH_APP.auditStart?.acceptsScanId;
-    return typeof accepts === 'function' ? accepts(run, lastScanId) : lastScanId === runId;
+    const accepts = window.DASH_APP.auditStart?.acceptsStore;
+    return typeof accepts === 'function' ? accepts(run, result) : result?.lastScanId === runId;
   }
 
   function ensureAllPage(state, compare) {
@@ -252,7 +252,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
           const r = item.value;
           if (!validPage(r, 1, null, null, 0)) { firstErr ||= new Error('Invalid findings page.'); return; }
           if (st.data.laggingRunId) {
-            if (!acceptsLagging(st.data.laggingRunId, st.data.run, r.lastScanId)) {
+            if (!acceptsLagging(st.data.laggingRunId, st.data.run, r)) {
               firstErr ||= new Error('Results for this run are not saved yet.');
               return;
             }
@@ -430,7 +430,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
             if (pages.get(repo) !== state) return;
             if (!validPage(result, number, null, null, 0)) throw new Error('Invalid findings page.');
             if (expectedRevision && result.revision !== expectedRevision) throw changedError();
-            if (laggingRunId && !acceptsLagging(laggingRunId, laggingRun, result.lastScanId)) {
+            if (laggingRunId && !acceptsLagging(laggingRunId, laggingRun, result)) {
               throw new Error('Results for this run are not saved yet.');
             }
             if (laggingRunId) {

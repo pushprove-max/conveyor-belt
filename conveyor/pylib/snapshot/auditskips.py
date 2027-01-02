@@ -87,3 +87,129 @@ def audit_skips_meta(store, run, error=None):
         return {"available": False, "count": None, "runId": rid, "sha": sha, "reason": why}
     from .tabs import digest
     return {"available": True, "count": len(items), "runId": rid, "sha": sha, "revision": digest(items)}
+
+
+def run_store_written(store, run, error=None):
+    """Return True if run wrote to findings.json, False if not, or None when unknown."""
+    if error or not isinstance(run, dict):
+        return None
+    rid = run.get("id")
+    if not isinstance(rid, str) or not _AUDIT_ID_RE.fullmatch(rid):
+        return None
+    if not isinstance(store, dict):
+        return False
+    if store.get("lastScanId") == rid:
+        return True
+    by_run = store.get("skippedByRun")
+    entry = by_run.get(rid) if isinstance(by_run, dict) else None
+    if isinstance(entry, dict):
+        sha = run.get("commit")
+        if isinstance(sha, str) and sha and entry.get("sha") != sha:
+            return None
+        return True
+    return False
+
+
+def _valid_seq(val):
+    return type(val) is int and val >= 0
+
+
+def store_scan_token(store):
+    """Return a digest identifying the store's latest scan write (lastScanId, lastScanSeq, lastScanAt),
+    or None when absent or invalid."""
+    if not isinstance(store, dict):
+        return None
+    last_id = store.get("lastScanId")
+    if not (isinstance(last_id, str) and _AUDIT_ID_RE.fullmatch(last_id)):
+        return None
+    raw_seq = store.get("lastScanSeq")
+    if raw_seq is not None and not _valid_seq(raw_seq):
+        return None
+    raw_at = store.get("lastScanAt")
+    if raw_at is not None and not isinstance(raw_at, str):
+        return None
+    from .tabs import digest
+    return digest({"lastScanId": last_id, "lastScanSeq": 0 if raw_seq is None else raw_seq, "lastScanAt": raw_at})
+
+
+def last_scan_precedes_run(store, run, raw_run=None, last_rec=None, last_rec_err=False):
+    """Return True only when store's last scan write provably predates run starting."""
+    if last_rec_err or not isinstance(store, dict) or not isinstance(run, dict):
+        return False
+    last_id = store.get("lastScanId")
+    rid = run.get("id")
+    if not (isinstance(last_id, str) and _AUDIT_ID_RE.fullmatch(last_id)
+            and isinstance(rid, str) and _AUDIT_ID_RE.fullmatch(rid)
+            and last_id != rid):
+        return False
+    rec = raw_run if isinstance(raw_run, dict) else run
+    if "startScanId" in rec or "startScanSeq" in rec:
+        start_id, start_seq = rec.get("startScanId"), rec.get("startScanSeq")
+        if not (isinstance(start_id, str) and _AUDIT_ID_RE.fullmatch(start_id) and _valid_seq(start_seq)):
+            return False
+        raw_seq = store.get("lastScanSeq")
+        if raw_seq is not None and not _valid_seq(raw_seq):
+            return False
+        return last_id == start_id and (0 if raw_seq is None else raw_seq) == start_seq
+    from .jqv import iso_epoch
+    run_start = iso_epoch(run.get("start"))
+    if run_start is None:
+        return False
+    if store.get("lastScanAt") is not None:
+        scan_at = iso_epoch(store["lastScanAt"])
+        return scan_at is not None and scan_at < run_start
+    if isinstance(last_rec, dict):
+        if last_rec.get("state") in ("running", "queued"):
+            return False
+        saw_before = False
+        for key in ("end", "start"):
+            val = last_rec.get(key)
+            if val is not None:
+                ts = iso_epoch(val)
+                if ts is None or ts >= run_start:
+                    return False
+                saw_before = True
+        return saw_before
+    return False
+
+
+def attach_run_meta(run, store, *, raw_run=None, error=None, active=None, has_store=None, last_rec=None, last_rec_err=False):
+    """Attach acceptedSkips, storeWritten, previousScanToken, and (for non-active snapshots) previousResults or storeMismatch.
+    Returns True when a non-active snapshot run's store write neither matches run nor provably precedes it."""
+    if not isinstance(run, dict):
+        return False
+    skips_meta = audit_skips_meta(store, run, error=error)
+    if skips_meta is not None:
+        run["acceptedSkips"] = skips_meta
+    wrote = run_store_written(store, run, error=error)
+    if wrote is not None:
+        run["storeWritten"] = wrote
+    if error is not None or not isinstance(store, dict):
+        return False
+    rid = run.get("id")
+    last_id = store.get("lastScanId")
+    same = isinstance(rid, str) and last_id == rid
+    has_last = isinstance(last_id, str) and bool(last_id)
+    precedes = (run.get("state") != "done" and not same and wrote is False
+                and has_last and last_scan_precedes_run(
+                    store, run, raw_run=raw_run, last_rec=last_rec, last_rec_err=last_rec_err))
+    if precedes:
+        token = store_scan_token(store)
+        if token is not None:
+            run["previousScanToken"] = token
+        else:
+            precedes = False
+    if active is False:
+        if same:
+            run["previousResults"] = False
+            return False
+        if not has_last:
+            if has_store:
+                run["previousResults"] = True
+            return False
+        if precedes:
+            run["previousResults"] = True
+            return False
+        run["storeMismatch"] = True
+        return True
+    return False
