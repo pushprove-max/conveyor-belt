@@ -176,3 +176,42 @@ t_controlholdreleasedsaid() {
   out=$(loop control hold --released soon 5 2>&1) && fail "control hold --released soon 5 was taken: $out"
   [ "$(jq -c .held "$c")" = '[6]' ] || fail "control hold --released soon 5 changed the record: $(cat "$c")"
 }
+
+# Bug it catches: control.sh checked and shifted away --was before calling ctlpy, so unpin --was duplicated Python's
+# core.py:was() guard instead of delegating to it; missing pin args also fell through to core.py:bad(), which pointed
+# at `conveyor.sh control` (the record) instead of usage. Run through the real CLI and locked control() caller.
+t_controlunpinwas() {
+  local out c rc
+  setup "$(jq -cs . <(issue 4 2026-01-01) <(issue 5 2026-01-02))"
+  c=$ST/control.json
+  loop control order 4 5 >/dev/null || fail "order 4 5 failed"
+  rc=0; out=$(loop control unpin 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [[ $out == 'usage: conveyor.sh control '* ]] && [ "$(jq -c .order "$c")" = '[4,5]' ] \
+    || fail "missing-pin unpin exited $rc, order $(jq -c .order "$c"): $out"
+  rc=0; out=$(loop control unpin --was '["4","5"]' 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [[ $out == 'usage: conveyor.sh control '* ]] && [ "$(jq -c .order "$c")" = '[4,5]' ] \
+    || fail "missing-pin unpin --was exited $rc, order $(jq -c .order "$c"): $out"
+  # Wrap ctlpy only to record the arguments control() forwarded while still running the real ctlpy / core.py:was().
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  fx_in '
+    eval "_real_$(declare -f ctlpy)"
+    ctlpy() { printf "%s\n" "${*:4}" >> "$T/$CASE/ctlpy.calls"; _real_ctlpy "$@"; }
+    rc=0; out=$(locked control unpin --was '\''["4"]'\'' 4 2>&1) || rc=$?
+    echo "mismatch:$rc:$out"
+    rc=0; out=$(locked control unpin --was '\''[4,5]'\'' 4 2>&1) || rc=$?
+    echo "badjson:$rc:$out"
+    rc=0; out=$(locked control unpin --was '\''["4","5"]'\'' 4 2>&1) || rc=$?
+    echo "match:$rc:$out"
+  '
+  local run=$T/$CASE/run.out calls=$T/$CASE/ctlpy.calls
+  grep -qF 'mismatch:2:conveyor: control unpin: the pins changed since this order was worked out; nothing changed' "$run" \
+    || fail "mismatched unpin --was wrong output: $(cat "$run")"
+  grep -qF 'badjson:2:conveyor: control unpin --was: "[4,5]" is not a JSON list of pins; nothing changed' "$run" \
+    || fail "bad JSON unpin --was wrong output: $(cat "$run")"
+  grep -qF 'match:0:conveyor: control unpin --was ["4","5"] 4: saved' "$run" && [ "$(jq -c .order "$c")" = '[5]' ] \
+    || fail "matching unpin --was wrong output or order $(jq -c .order "$c"): $(cat "$run")"
+  local want
+  want=$(printf '%s\n' '--was ["4"] 4' '--was [4,5] 4' '--was ["4","5"] 4')
+  [ "$(cat "$calls" 2>/dev/null)" = "$want" ] \
+    || fail "control() did not forward --was to ctlpy; got: $(cat "$calls" 2>/dev/null)"
+}

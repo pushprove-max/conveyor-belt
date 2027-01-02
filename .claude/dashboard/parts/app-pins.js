@@ -31,11 +31,16 @@
     return ns && ns.length ? { at: m[1], ns } : null;
   };
   // The locked write time from the host's saved line (`conveyor: control <action> --at <time> <issues>: saved`) when it names n.
-  // A direct reply puts the saved line before the JSON record; nowbatch() can put a stderr warning before it.
+  // A direct reply puts the saved line before the JSON record (and `control now` can follow it with a release-tests notice);
+  // nowbatch() can put a stderr warning before it.
   const releaseLineAt = (action, text, n) => {
     const lines = typeof text === 'string' ? text.split('\n').map((s) => s.trim()).filter(Boolean) : [];
-    const saved = lines.filter((s) => !s.startsWith('{')).pop() || '';
-    const m = new RegExp(`^conveyor: control ${action} --at (\\S+) `).exec(saved);
+    const atRe = new RegExp(`^conveyor: control ${action} --at (\\S+) `);
+    const saved = lines.filter((s) => {
+      const m = atRe.exec(s);
+      return m ? RELEASED_AT.test(m[1]) && hostNamed(`${action} --at ${m[1]}`, s) !== null : hostNamed(action, s) !== null;
+    }).pop() || '';
+    const m = atRe.exec(saved);
     const ns = m && RELEASED_AT.test(m[1]) ? hostNamed(`${action} --at ${m[1]}`, saved) : null;
     return ns && ns.includes(String(n)) ? m[1] : null;
   };
@@ -54,12 +59,12 @@
   // A card's place in the control record's order: place() of parts/app-followups.js, which Pulse uses too.
   window.DASH_APP.control.place = window.DASH_FOLLOWUPS.place;
   // A control record one tab of the page was answered with goes to the page's other open tabs as well (BroadcastChannel),
-  // where each panel hears it as one from another panel (control.answered): so an Undo there that sends a whole order
-  // checks it against the newest pins, not against those of that tab's last snapshot, and a whole order starts from
-  // them. A message in any other shape is not heard. With no BroadcastChannel, each tab hears only its own answers.
-  // A tab at another address of the Board (localhost or a loopback address) is of another origin and hears none of
-  // them: there, the Undo's order names the pins it was worked out from (--was), and the host refuses it when its
-  // record holds others (pinsBack, board-rows.js; orderBack, rules-produce.js).
+  // where each panel hears it as one from another panel (control.answered): so a whole order starts from the newest pins,
+  // and a Rules Undo checks against them rather than that tab's last snapshot. A Queue Undo sends the pins its original
+  // action left as --was (pinsBack, board-rows.js). A message in any other shape is not heard. With no BroadcastChannel,
+  // each tab hears only its own answers. A tab at another address of the Board (localhost or a loopback address) is of
+  // another origin and hears none of them: there, the order names the pins it expects (--was), and the host refuses it
+  // when its record holds others (pinsBack, board-rows.js; orderBack, rules-produce.js).
   const control = window.DASH_APP.control, mine = control.answered, Chan = window.BroadcastChannel;
   if (typeof Chan !== 'function') return;
   const chan = new Chan('conveyor-board-control');

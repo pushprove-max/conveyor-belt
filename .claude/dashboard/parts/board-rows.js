@@ -6,7 +6,7 @@
 // flash, and an open fold, the focus and typed text stay.
 (() => {
   'use strict';
-  let S, issues, ctl, say, send;  // panels/board.js's state and what pinsBack uses, set when board.js asks for the part (DASH_APP.part, at the end)
+  let S, say, send;  // panels/board.js's state and what pinsBack uses, set when board.js asks for the part (DASH_APP.part, at the end)
   // A row that holds rows (a group, a parent, its head and its list of parts or cards, numbered or not, the push actions, each push
   // action with its landed cards and its last run, a check run with its lanes, the control bar and its buttons, a row
   // of count tiles) is put in place a level down; any other row shows its new copy's parts (ctx.renew). A row of count
@@ -163,21 +163,20 @@
     });
     window.setTimeout(() => { moved.forEach(({ c }) => { if (glideTag.get(c) === run) c.style.transition = ''; }); }, motionMs + 20);
   }
-  // The Undo of a change to the pins was that pinned or moved the pins moved (panels/board.js withPins and place),
-  // worked out when it is clicked from the newest pins (DASH_APP.control.back), so a pin All open issues set since
-  // stays. That order names the pins it was worked out from (--was): the host refuses it when they changed, as a pin
-  // another tab set that this page has not seen yet would be dropped, and it says so on the line, which keeps the Undo. When none of the pins moved was pinned before the change, it only unpins them (50 at a time, as the host
-  // takes them): when expected (the pins left by place()) is passed, each batch sends --was so a pin another tab
-  // changed or moved since is kept, and the engine refuses an order with no issues. The newest pins are those of the project on screen, so an
-  // Undo for another project (r) is refused, as Rules refuses it, and the line keeps its Undo for when r is picked.
-  // The order names the pins it was worked out from (--was): the host refuses it when its record holds others, such
-  // as a pin a tab at another address of the Board set, which this tab never hears of.
+  // The Undo of a change to the pins was that pinned or moved the pins moved (panels/board.js withPins and place).
+  // When expected (the pins left by the change) is passed, both the order and unpin branches send it as --was so the
+  // host refuses the Undo if another save changed or moved a pin since, keeping that save. When expected is not passed,
+  // the order branch refuses instead of using the newest pins; when none of the pins moved was pinned before the
+  // change, the unpin branch only unpins them (50 at a time, as the host takes them). An Undo for another project (r)
+  // is refused, as Rules refuses it, and the line keeps its Undo for when r is picked.
   function pinsBack(was, moved, r, expected) {
     if (r !== S.d.repo) { say(`Not done: that Undo is for ${r}; pick it to undo the change there.`, () => pinsBack(was, moved, r, expected)); return Promise.resolve(false); }
-    const again = () => pinsBack(was, moved, r, expected);  // refused, the line keeps this Undo, to click once the newest pins show
-    const now = issues((ctl() || {}).order).map(String);
-    if (moved.some((n) => was.includes(n))) return send('order', ['--was', JSON.stringify(now)].concat(window.DASH_APP.control.back(was, moved, now)), null, r, null, again);
+    const again = () => pinsBack(was, moved, r, expected);  // keep this Undo on the line if the host refuses it
     let left = Array.isArray(expected) ? expected.map(String) : null;
+    if (moved.some((n) => was.includes(n))) {
+      if (!left) { say('Not done: that Undo has no expected pin order; nothing changed.'); return Promise.resolve(false); }
+      return send('order', ['--was', JSON.stringify(left)].concat(window.DASH_APP.control.back(was, moved, left)), null, r, null, again);
+    }
     return moved.reduce((p, n, i) => (i % 50 ? p : p.then((ok) => {
       if (!ok) return false;
       const batch = moved.slice(i, i + 50);
@@ -187,7 +186,7 @@
     })), Promise.resolve(true));
   }
   window.DASH_APP.part('board-rows', function (shared) {
-    ({ S, issues, ctl, say, send } = shared);
+    ({ S, say, send } = shared);
     return { rows, one, drawnAs, busyOff, boxes, glide, pinsBack };
   });
 })();

@@ -533,4 +533,76 @@ test('Board: a no live benefit issue releases by drag, Inspector and guarded Und
     ['release', ['--benefit', '4881']],
     ['release', ['--undo', relAt3, '4881']],
   ]);
+  // E1/E5/E6: valid card ids (dashboard_server_base.py CARD) and a host stub that enforces --was like core.py:was().
+  const pinA = 'c20270102T090001-repo-0', pinB = 'c20270102T090002-repo-0';
+  let hostOrder = [pinA, pinB], hostAt = T0 + 11000;
+  const hostReply = () => {
+    const req = w.posts[w.posts.length - 1].body, args = req.args;
+    const hasWas = args[0] === '--was', rest = hasWas ? args.slice(2) : args;
+    if (hasWas && JSON.stringify(hostOrder) !== args[1]) {
+      return { ok: false, status: 409, text: () => Promise.resolve(`conveyor: control ${req.action}: the pins changed since this order was worked out; nothing changed`) };
+    }
+    hostOrder = req.action === 'unpin' ? hostOrder.filter((n) => !rest.includes(n)) : rest;
+    hostAt += 1000;
+    return record({ held: [], order: [...hostOrder], released: {} }, hostAt);
+  };
+  Object.defineProperty(w, 'reply', { configurable: true, get: hostReply });
+  // E1/E6: Move down on pinned card A sends expected order [pinB, pinA] on Undo after tab B unpins B; host refuses and keeps [pinA].
+  const pinD = freshSnap(d, T0 + 11000);
+  pinD.panels.board.data.cards = [
+    { card: pinA, kind: 'followup', cardKind: 'followup', title: 'Pin A', held: false },
+    { card: pinB, kind: 'followup', cardKind: 'followup', title: 'Pin B', held: false },
+  ];
+  pinD.panels.board.data.control.order = [...hostOrder];
+  next(w, pinD);
+  w.posts.length = 0;
+  shown(w, 'board').querySelector(`.board-pin[data-card="${pinA}"] [data-act="pin-down"]`).click();
+  await settle();
+  hostOrder = [pinA];
+  const afterB = freshSnap(pinD, T0 + 13000);
+  afterB.panels.board.data.control.order = [...hostOrder];
+  next(w, afterB);
+  shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
+  await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [
+    ['order', ['--was', JSON.stringify([pinA, pinB]), pinB, pinA]],
+    ['order', ['--was', JSON.stringify([pinB, pinA]), pinA, pinB]],
+  ]);
+  assert.deepEqual(hostOrder, [pinA]);
+  assert.match(note(w), /Not done:.*the pins changed/);
+  // E1/E6: Unpin on pinned card A sends --was; after tab B unpins B, Undo sends expected [pinB], host refuses and keeps [].
+  hostOrder = [pinA, pinB];
+  const unpinD = freshSnap(pinD, T0 + 15000);
+  unpinD.panels.board.data.control.order = [...hostOrder];
+  next(w, unpinD);
+  w.posts.length = 0;
+  shown(w, 'board').querySelector(`.board-pin[data-card="${pinA}"] [data-act="unpin"]`).click();
+  await settle();
+  hostOrder = [];
+  const afterUnpinB = freshSnap(unpinD, T0 + 17000);
+  afterUnpinB.panels.board.data.control.order = [...hostOrder];
+  next(w, afterUnpinB);
+  shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button').click();
+  await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [
+    ['unpin', ['--was', JSON.stringify([pinA, pinB]), pinA]],
+    ['order', ['--was', JSON.stringify([pinB]), pinA, pinB]],
+  ]);
+  assert.deepEqual(hostOrder, []);
+  assert.match(note(w), /Not done:.*the pins changed/);
+  // E5: Unpin on a stale snapshot (tab B already removed pinB on the host) is refused with --was and offers no Undo.
+  hostOrder = [pinB];
+  const staleUnpinD = freshSnap(pinD, T0 + 19000);
+  staleUnpinD.panels.board.data.control.order = [pinB];
+  next(w, staleUnpinD);
+  hostOrder = [];
+  w.posts.length = 0;
+  shown(w, 'board').querySelector(`.board-pin[data-card="${pinB}"] [data-act="unpin"]`).click();
+  await settle();
+  assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.args]), [
+    ['unpin', ['--was', JSON.stringify([pinB]), pinB]],
+  ]);
+  assert.deepEqual(hostOrder, []);
+  assert.match(note(w), /Not done:.*the pins changed/);
+  assert.equal(shown(w, 'board').querySelector('.board-note [data-act="undo"], .board-note button'), null);
 });
