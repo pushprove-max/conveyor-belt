@@ -429,6 +429,7 @@ test('Commit Patterns hub: slow card filing polls CT_OVERLAYS.refreshHeals', asy
     const fileBtn = $(w, '.sh-pane-patterns [data-act="pattern-file"]');
     assert.ok(fileBtn, 'File button exists');
     fileBtn.click();
+    fileBtn.click();
     await advance(w, 2500);
     assert.equal(refreshed, 'sample', 'in-flight filing triggers refreshHeals polling for the repo');
     resolvePost?.({ ok: true, status: 200, headers: { get: () => null }, text: async () => 'Card 1, wave 1: #10' });
@@ -504,6 +505,7 @@ test('Commit Patterns hub: toast Show opens Commit Patterns before another scann
     }
     return origFetch.call(w, url, opts);
   };
+  $(w, '.sh-pane-patterns [data-act="pattern-file"]').click();
   $(w, '.sh-pane-patterns [data-act="pattern-file"]').click();
   await settle();
   w.CT_OVERLAYS.go('queue', 'board');
