@@ -554,6 +554,19 @@ def _read_text_exact(path: str) -> tuple[bool, str | None]:
         return False, None
 
 
+def _next_patch_add_nl(cur: bool, prev: str | None, old_s: str, new_s: str, delete_lines: bool) -> bool:
+    if not old_s and new_s:
+        return False
+    if prev is not None and not prev.endswith('\n') and old_s and old_s != new_s:
+        if delete_lines:
+            return True
+        if not new_s or new_s.endswith('\n'):
+            idx = prev.find(old_s)
+            at_line = idx == 0 or prev[idx - 1] == '\n' or (idx == 1 and prev[0] == '\ufeff')
+            return cur or (idx >= 0 and idx + len(old_s) == len(prev) and at_line)
+    return cur
+
+
 def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[str, str]) -> dict[str, list[str]]:
     """Compute expected post-edit SHA-256 digests so a failed edit cannot match another writer's save."""
     is_patch = tool in _PATCH_TOOLS
@@ -601,19 +614,24 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
                     invalid.add(fp)
                     continue
                 virtual_text[fp] = cur
-                if is_patch and cur is not None and not cur.endswith('\n'):
-                    patch_add_nl.add(fp)
+            prev = virtual_text[fp]
+            del_lines = call_ti.get('delete_lines') is True
             nxt = _apply_text_edit(
-                virtual_text[fp],
+                prev,
                 old_s,
                 new_s,
                 call_ti.get('replace_all') is True,
                 allow_patch_hunk=is_patch,
-                delete_lines=call_ti.get('delete_lines') is True,
+                delete_lines=del_lines,
             )
             if nxt is None:
                 invalid.add(fp)
                 continue
+            if is_patch:
+                if _next_patch_add_nl(fp in patch_add_nl, prev, old_s, new_s, del_lines):
+                    patch_add_nl.add(fp)
+                else:
+                    patch_add_nl.discard(fp)
             virtual_text[fp] = nxt
         elif call_tool == 'MultiEdit':
             edits = call_ti.get('edits')
@@ -626,9 +644,8 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
                     invalid.add(fp)
                     continue
                 virtual_text[fp] = cur
-                if is_patch and cur is not None and not cur.endswith('\n'):
-                    patch_add_nl.add(fp)
             cur_text = virtual_text[fp]
+            eof_nl = fp in patch_add_nl
             for item in edits:
                 if not isinstance(item, dict):
                     cur_text = None
@@ -638,19 +655,28 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
                 if not isinstance(old_s, str) or not isinstance(new_s, str):
                     cur_text = None
                     break
+                prev = cur_text
+                del_lines = item.get('delete_lines') is True
                 cur_text = _apply_text_edit(
-                    cur_text,
+                    prev,
                     old_s,
                     new_s,
                     item.get('replace_all') is True,
                     allow_patch_hunk=is_patch,
-                    delete_lines=item.get('delete_lines') is True,
+                    delete_lines=del_lines,
                 )
                 if cur_text is None:
                     break
+                if is_patch:
+                    eof_nl = _next_patch_add_nl(eof_nl, prev, old_s, new_s, del_lines)
             if cur_text is None:
                 invalid.add(fp)
                 continue
+            if is_patch:
+                if eof_nl:
+                    patch_add_nl.add(fp)
+                else:
+                    patch_add_nl.discard(fp)
             virtual_text[fp] = cur_text
 
     hashes: dict[str, list[str]] = {}
@@ -658,7 +684,7 @@ def _expected_html_hashes(tool: str, ti: dict[str, Any], cwd: str, env: Mapping[
         if fp not in invalid and isinstance(text, str) and text:
             digests = [hashlib.sha256(text.encode('utf-8')).hexdigest()]
             # screen.mjs joins patch lines with '\n', omitting OpenCode's final newline on Add File
-            # and Update File when the original file lacked a trailing newline.
+            # and on Update File deletes or EOF replacements ending in a blank line when the file lacked a trailing newline.
             if is_patch and (fp in patch_add_nl or not text.endswith('\n')):
                 digests.append(hashlib.sha256((text + '\n').encode('utf-8')).hexdigest())
             hashes[fp] = digests

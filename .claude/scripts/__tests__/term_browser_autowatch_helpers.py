@@ -3,126 +3,26 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib
 import json
 import os
 import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[3]
-AUTO_WATCH_SH = ROOT / 'conveyor' / 'browser' / 'auto-watch.sh'
-HOOKS_JSON = ROOT / 'hooks' / 'hooks.json'
-TEST_PIN = 'a' * 40
-
-
-def _git(cwd: Path, *args: str) -> None:
-    subprocess.run(
-        ['git', '-C', str(cwd), '-c', 'user.email=test@example.com', '-c', 'user.name=Test', *args],
-        check=True,
-        capture_output=True,
-    )
-
-
-def _run_hook(payload: dict, env: dict[str, str], *, script: Path = AUTO_WATCH_SH,
-              args: tuple[str, ...] = (), command: str | None = None) -> subprocess.CompletedProcess:
-    cmd = ['bash', '-c', command] if command is not None else ['bash', str(script), *args]
-    return subprocess.run(
-        cmd,
-        input=json.dumps(payload),
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-
-
-def _install_launchers(fake_home: Path, repo: Path) -> dict[str, object]:
-    """Install pinned engine symlink and real Codex/OpenCode/Antigravity launchers into fake_home."""
-    data_home = fake_home / 'data'
-    versions = data_home / 'conveyor' / 'versions'
-    versions.mkdir(parents=True, exist_ok=True)
-    pin_link = versions / TEST_PIN
-    if not pin_link.exists():
-        pin_link.symlink_to(ROOT)
-    (repo / '.conveyor' / 'project.json').write_text(
-        json.dumps({'plugin': {'commit': TEST_PIN}}) + '\n', encoding='utf-8',
-    )
-    codex_home = fake_home / 'codex'
-    codex_home.mkdir(exist_ok=True)
-    codex_hooks = codex_home / 'hooks.json'
-    agy_hooks = fake_home / 'agy' / 'hooks.json'
-    oc_plugins = fake_home / 'opencode' / 'plugins'
-    conveyor_dir = str(ROOT / 'conveyor')
-    added_path = False
-    if conveyor_dir not in sys.path:
-        sys.path.insert(0, conveyor_dir)
-        added_path = True
-    try:
-        from pylib.foreman import common as foreman_common
-        from pylib.foreman import main as foreman_main
-        install_env = {
-            'HOME': str(fake_home),
-            'XDG_DATA_HOME': str(data_home),
-            'CODEX_HOME': str(codex_home),
-            'CONVEYOR_CODEX_HOOKS': str(codex_hooks),
-            'CONVEYOR_AGY_HOOKS': str(agy_hooks),
-        }
-        with mock.patch.dict(os.environ, install_env, clear=False), \
-                mock.patch.object(foreman_common, 'CODE', str(ROOT / 'conveyor')):
-            if not foreman_main._codex_hooks():
-                raise AssertionError('_codex_hooks failed')
-            if not foreman_main._agy_hooks(str(fake_home)):
-                raise AssertionError('_agy_hooks failed')
-            if not foreman_main.install_opencode_plugin(str(oc_plugins)):
-                raise AssertionError('install_opencode_plugin failed')
-    finally:
-        if added_path:
-            sys.path.remove(conveyor_dir)
-    codex_cfg = json.loads(codex_hooks.read_text(encoding='utf-8'))
-    codex_cmd = codex_cfg['hooks']['PostToolUse'][0]['hooks'][0]['command']
-    agy_cfg = json.loads(agy_hooks.read_text(encoding='utf-8'))
-    agy_cmd = agy_cfg['conveyor']['PostToolUse'][0]['hooks'][0]['command']
-    return {
-        'codex_cmd': codex_cmd,
-        'agy_cmd': agy_cmd,
-        'oc_plugin': oc_plugins / 'conveyor-foreman.js',
-        'oc_launcher': data_home / 'conveyor' / 'opencode-hook.sh',
-    }
-
-
-def _run_opencode_plugin_after(plugin_path: Path, cwd: Path, tool: str, call_input: dict,
-                               env: dict[str, str]) -> subprocess.CompletedProcess:
-    script = (
-        'import { pathToFileURL } from "node:url";'
-        'const mod = await import(pathToFileURL(process.argv[1]).href);'
-        'const hooks = {};'
-        'const ac = new AbortController();'
-        'await mod.default.setup({'
-        '  location: { directory: process.argv[2] },'
-        '  signal: ac.signal,'
-        '  session: { hook() {} },'
-        '  tool: { hook(n, fn) { hooks[n] = fn } },'
-        '  event: { async *subscribe() {} },'
-        '});'
-        'await hooks["execute.after"]({ sessionID: "s-oc", callID: "c1", tool: process.argv[3],'
-        '  input: JSON.parse(process.argv[4]), output: "ok" });'
-        'ac.abort();'
-    )
-    return subprocess.run(
-        ['node', '--input-type=module', '-e', script, str(plugin_path), str(cwd), tool, json.dumps(call_input)],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
+from term_browser_autowatch_launchers import (
+    HOOKS_JSON,
+    ROOT,
+    _git,
+    _install_launchers,
+    _run_hook,
+    _run_opencode_plugin_after,
+)
 
 
 def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
@@ -453,6 +353,132 @@ def assert_auto_watch_and_details(tc, daemon_mod, cli_mod, harness_cls) -> None:
         # E10: Blank replacement at EOF on a file without a trailing newline must match OpenCode 2.x's extra newline.
         oc_blank_eof_html = reports / 'oc-blank-eof.html'
         oc_blank_eof_html.write_bytes(b'<html></html>\n<!-- remove -->')
+        # Insert-only hunks (Edit or MultiEdit) on a file without a trailing newline must not accept an extra '\n'.
+        oc_insert_no_nl = reports / 'oc-insert-no-nl.html'
+        oc_insert_no_nl.write_bytes(b'<html></html>')
+        ins_expected = hashlib.sha256(b'<html></html>\n<!-- added -->\n').hexdigest()
+        ins_extra_nl = hashlib.sha256(b'<html></html>\n<!-- added -->\n\n').hexdigest()
+        for patch_body in (
+            '*** Begin Patch\n*** Update File: reports/oc-insert-no-nl.html\n@@\n+<!-- added -->\n+\n*** End Patch\n',
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-insert-no-nl.html\n'
+                '@@\n <html></html>\n@@\n+<!-- added -->\n+\n*** End Patch\n'
+            ),
+        ):
+            digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_insert_no_nl.resolve()), [])
+            tc.assertIn(ins_expected, digests)
+            tc.assertNotIn(ins_extra_nl, digests)
+        eof_then_ins_digests = auto_watch_mod._expected_html_hashes(
+            'patch',
+            {'patchText': (
+                '*** Begin Patch\n*** Update File: reports/oc-blank-eof.html\n'
+                '@@\n-<!-- remove -->\n+\n@@\n+<!-- added -->\n+\n*** End Patch\n'
+            )},
+            str(repo),
+            hook_env,
+        ).get(str(oc_blank_eof_html.resolve()), [])
+        tc.assertIn(ins_expected, eof_then_ins_digests)
+        tc.assertNotIn(ins_extra_nl, eof_then_ins_digests)
+        # E1: Replacing the last line without a trailing newline with nonblank + blank line must match '\n\n'.
+        eof_repl_expected = hashlib.sha256(b'<html></html>\n<!-- new -->\n\n').hexdigest()
+        for patch_body in (
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-blank-eof.html\n'
+                '@@\n-<!-- remove -->\n+<!-- new -->\n+\n*** End Patch\n'
+            ),
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-blank-eof.html\n'
+                '@@\n <html></html>\n@@\n-<!-- remove -->\n+<!-- new -->\n+\n*** End Patch\n'
+            ),
+        ):
+            eof_repl_digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_blank_eof_html.resolve()), [])
+            tc.assertIn(eof_repl_expected, eof_repl_digests)
+        # E2: Partial-line replacement at EOF without a trailing newline must not add an extra '\n'.
+        oc_partial_eof = reports / 'oc-partial-eof.html'
+        oc_partial_eof.write_bytes(b'<html></html>\ntext<!-- old -->')
+        partial_eof_extra = hashlib.sha256(b'<html></html>\ntext<!-- new -->\n\n').hexdigest()
+        for patch_body in (
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-partial-eof.html\n'
+                '@@\n-<!-- old -->\n+<!-- new -->\n+\n*** End Patch\n'
+            ),
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-partial-eof.html\n'
+                '@@\n <html></html>\n@@\n-<!-- old -->\n+<!-- new -->\n+\n*** End Patch\n'
+            ),
+        ):
+            partial_digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_partial_eof.resolve()), [])
+            tc.assertNotIn(partial_eof_extra, partial_digests)
+        # E3: A leading UTF-8 BOM is preserved outside line matching for Update File EOF replacements (Edit and MultiEdit).
+        oc_bom_eof = reports / 'oc-bom-eof.html'
+        oc_bom_eof.write_bytes(b'\xef\xbb\xbf<html></html>')
+        bom_eof_expected = hashlib.sha256(b'\xef\xbb\xbf<html><body>new</body></html>\n\n').hexdigest()
+        for patch_body in (
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-bom-eof.html\n'
+                '@@\n-<html></html>\n+<html><body>new</body></html>\n+\n*** End Patch\n'
+            ),
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-bom-eof.html\n'
+                '@@\n <html></html>\n@@\n-<html></html>\n+<html><body>new</body></html>\n+\n*** End Patch\n'
+            ),
+        ):
+            bom_digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_bom_eof.resolve()), [])
+            tc.assertIn(bom_eof_expected, bom_digests)
+        # E4: Deleting the last line of a file without a trailing newline must still match OpenCode's saved newline (Edit and MultiEdit).
+        oc_del_blank_eof = reports / 'oc-del-blank-eof.html'
+        oc_del_blank_eof.write_bytes(b'<html></html>\n\n<!-- remove -->')
+        del_blank_eof_expected = hashlib.sha256(b'<html></html>\n\n').hexdigest()
+        for patch_body in (
+            '*** Begin Patch\n*** Update File: reports/oc-del-blank-eof.html\n@@\n-<!-- remove -->\n*** End Patch\n',
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-del-blank-eof.html\n'
+                '@@\n <html></html>\n@@\n-<!-- remove -->\n*** End Patch\n'
+            ),
+        ):
+            del_digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_del_blank_eof.resolve()), [])
+            tc.assertIn(del_blank_eof_expected, del_digests)
+        # E5: Replacing two of three consecutive identical lines must accept the unique nonoverlapping match (Edit and MultiEdit).
+        oc_overlap = reports / 'oc-overlap.html'
+        oc_overlap.write_bytes(b'<html></html>\n<!-- row -->\n<!-- row -->\n<!-- row -->\n')
+        overlap_expected = hashlib.sha256(b'<html></html>\n<!-- a -->\n<!-- b -->\n<!-- row -->\n').hexdigest()
+        for patch_body in (
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-overlap.html\n'
+                '@@\n-<!-- row -->\n-<!-- row -->\n+<!-- a -->\n+<!-- b -->\n*** End Patch\n'
+            ),
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-overlap.html\n'
+                '@@\n <html></html>\n@@\n-<!-- row -->\n-<!-- row -->\n+<!-- a -->\n+<!-- b -->\n*** End Patch\n'
+            ),
+        ):
+            overlap_digests = auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_overlap.resolve()), [])
+            tc.assertIn(overlap_expected, overlap_digests)
+        # E6: Replacing the first line after a leading UTF-8 BOM with a bare '+' stays rejected (Edit and MultiEdit).
+        oc_bom_blank = reports / 'oc-bom-blank.html'
+        oc_bom_blank.write_bytes(b'\xef\xbb\xbf<!-- old -->\n<html></html>\n')
+        for patch_body in (
+            '*** Begin Patch\n*** Update File: reports/oc-bom-blank.html\n@@\n-<!-- old -->\n+\n*** End Patch\n',
+            (
+                '*** Begin Patch\n*** Update File: reports/oc-bom-blank.html\n'
+                '@@\n <html></html>\n@@\n-<!-- old -->\n+\n*** End Patch\n'
+            ),
+        ):
+            tc.assertEqual(auto_watch_mod._expected_html_hashes(
+                'patch', {'patchText': patch_body}, str(repo), hook_env,
+            ).get(str(oc_bom_blank.resolve()), []), [])
         # E9/E10: Patch delete and blank-line replacement hunks match whole lines only, not a substring inside another line.
         oc_del_sub_html = reports / 'oc-del-sub.html'
         oc_del_sub_html.write_text('<html>\n<div><!-- remove --></div>\n</html>\n', encoding='utf-8')
