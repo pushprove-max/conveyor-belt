@@ -743,11 +743,11 @@ def _parse_blocks(lines, spec, declined=None):
             continue
         _start_block(ctx, ln, s, stray_tag_re)
     if ctx['state'] == 'quote':
-        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': 'FINDING has an unclosed QUOTE block'})
+        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': 'FINDING has an unclosed QUOTE block', 'eofOpen': True})
     elif ctx['state'] == 'finding':
-        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': 'FINDING has no END FINDING line'})
+        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': 'FINDING has no END FINDING line', 'eofOpen': True})
     elif ctx['state'] == 'card':
-        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': f'CARD {ctx["cur"]["n"]} has no END CARD line'})
+        ctx['skipped'].append({'line': ctx['cur']['line'], **_open_about(ctx['cur']), 'why': f'CARD {ctx["cur"]["n"]} has no END CARD line', 'eofOpen': True})
     return ctx['findings'], ctx['cards'], ctx['skipped']
 
 

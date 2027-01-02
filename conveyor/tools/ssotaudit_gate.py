@@ -367,7 +367,12 @@ def _link_cards(kept_findings, kept_by_pair, raw_cards, skipped):
     final_findings = []
     for f in kept_findings:
         if f['pairId'] not in cards_by_pair:
-            skipped.append({'line': f['line'], 'about': f['pairId'], 'why': f'FINDING {f["pairId"]} has no valid CARD block'})
+            pair_sk = [s for s in skipped if s.get('about') == f['pairId']]
+            eof = bool(pair_sk) and all(s.get('eofOpen') is True for s in pair_sk)
+            entry = {'line': f['line'], 'about': f['pairId'], 'why': f'FINDING {f["pairId"]} has no valid CARD block'}
+            if eof:
+                entry['eofOpen'] = True
+            skipped.append(entry)
             continue
         final_findings.append(f)
     return final_findings, kept_cards

@@ -466,3 +466,55 @@ EOF
     && [ ! -e "$ST/testactions/pattern-$key/3" ] \
     || fail "psreview did not stop hung window cleanly (RC=$RC): out=$(cat "$T/$CASE/run.out") dir=$(ls "$ST/testactions/pattern-$key") rec=$(cat "$ST/testactions/555555555555.json")"
 }
+
+# Bug it catches: on a timed-out wave, ca_parse() applied evcause=timed_out before checking validation errors,
+# recording complete invalid replies as timed_out, or matched missing-end message text instead of eofOpen so a
+# FINDING ended by a later block looked cut off and a later unfinished FINDING masked an earlier invalid SKIP.
+t_auditinvalidtimeout() {
+  tasetup; seedclis
+  local map_pids=() pid1 pid2 pid3 pid4 pid5
+  mapfile -t map_pids < <(cadl_seed_contracts 5)
+  pid1=${map_pids[0]} pid2=${map_pids[1]} pid3=${map_pids[2]} pid4=${map_pids[3]} pid5=${map_pids[4]}
+  cadl_prepare_run "777777777777" 5 'null'
+  fx_in '
+    . "'"$SRC"'/lib/codeaudit.sh" && ca_spec ssot-audit || exit 1
+    TESTACTION_TIMEOUT=1
+    R7=777777777777
+    facts="$TESTACTS/ssot/$R7.facts" bdir="$TESTACTS/ssot/$R7.batches" exfile="$TESTACTS/ssot/$R7.exclude"
+    rec=$(cat "$TESTACTS/$R7.json")
+    cov=$(jq -c "{scannedFiles,skipped,candidateGroupsTotal,handledGroups:(.handledGroups//0),includedGroups,truncated,truncationReason,expectedPairs,batchCount,submittedPairs:0}" "$facts")
+    mapfile -t bfs < <(jq -r ".batchFiles[]" "$facts")
+    ca_scope=scope7 ca_digest=dig7 ca_checkpoint="{\"findings\":[],\"cards\":[],\"skipped\":[],\"unjudged\":[]}" retry_ids=null stopped="" attempts="[]"
+    tasess() {
+      local also=${11:-}
+      ca_launch_ok || { rc=1; return 1; }
+      [ -z "${ca_submitting:-}" ] || ca_submit || { state=failed; rc=1; return 1; }
+      # pid1: invalid SKIP then unfinished FINDING at EOF (invalid_output, not masked);
+      # pid2: FINDING ended by SKIP pid4 (invalid_output); pid3: unanswered (timed_out); pid4: valid SKIP (kept).
+      printf "SKIP: %s |\nFINDING: %s\nKIND: Fact\nSKIP: %s | ok\nFINDING: %s\nKIND: Fact\n" \
+        "'"$pid1"'" "'"$pid2"'" "'"$pid4"'" "'"$pid1"'" > "$also"
+      rc=124
+    }
+    ca_waves "$rec" "$TESTACTS/$R7.wt" "$cov" "$bdir" "${bfs[@]}"
+    # Also verify a pair with only an unfinished FINDING at EOF stays timed_out without leaking eofOpen.
+    printf "FINDING: %s\nKIND: Fact\n" "'"$pid5"'" > "$bdir/eof.txt"
+    ca_parse "$bdir/eof.txt" "$rec" "$bdir/${bfs[0]}" timed_out "claude:m:low" > "$bdir/eof.json" || exit 2
+  '
+  [ "$RC" = 0 ] || fail "invalid-before-timeout runner errored ($RC): $(cat "$T/$CASE/run.out")"
+  jq -e --arg p1 "$pid1" --arg p2 "$pid2" --arg p3 "$pid3" --arg p4 "$pid4" --arg p5 "$pid5" '
+    .state=="timed out" and .watermarkHeld==true
+    and .coverage.reviewedPairs==1 and .coverage.remainingPairs==4
+    and (.skipped | all(has("eofOpen") | not))
+    and (.unjudged | map({pairId, cause}) | sort_by(.pairId)) == (
+      [{pairId:$p1,cause:"invalid_output"},{pairId:$p2,cause:"invalid_output"},
+       {pairId:$p3,cause:"timed_out"},{pairId:$p5,cause:"timed_out"}] | sort_by(.pairId))
+    and (.unjudged | map(select(.pairId==$p1)) | .[0].reason | test("^SKIP:"))
+    and (.unjudged | all(.pairId != $p4))' \
+    "$ST/testactions/777777777777.json" >/dev/null \
+    || fail "invalid-before-timeout unjudged wrong: $(cat "$ST/testactions/777777777777.json")"
+  jq -e --arg p5 "$pid5" '
+    (.skipped | all(has("eofOpen") | not))
+    and (.unjudged | map(select(.pairId==$p5)) | .[0].cause == "timed_out")' \
+    "$ST/testactions/ssot/777777777777.batches/eof.json" >/dev/null \
+    || fail "eof-open FINDING was not kept as timed_out: $(cat "$ST/testactions/ssot/777777777777.batches/eof.json")"
+}

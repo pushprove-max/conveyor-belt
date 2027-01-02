@@ -810,7 +810,9 @@ ca_parse() { # <text file> <the record> [<dossier file>] [<event cause>] [<model
     | .skipped as $sk
     | ($uids | map(. as $pid |
         (first($sk[] | select(.about == $pid and (.fingerprint | not)) | .why) // null) as $why |
+        (any($sk[]; .about == $pid and (.fingerprint | not) and (.eofOpen != true))) as $invalid |
         (if ($decl | index($pid)) != null then "refused"
+         elif $evcause == "timed_out" and $invalid then "invalid_output"
          elif $evcause != "" then $evcause
          elif $rprose then "refused"
          elif $why != null then "invalid_output"
@@ -823,6 +825,7 @@ ca_parse() { # <text file> <the record> [<dossier file>] [<event cause>] [<model
         }
         + (if ($meta[$pid].endpoints // null) != null then {endpoints: $meta[$pid].endpoints} else {} end)
         + (if $why != null then {reason: ($why | .[0:300])} else {} end))) as $unjudged
+    | .skipped |= map(del(.eofOpen))
     | del(.textKeys, .refusalProse)
     | . + {expectedPairs: ($expected | length), unjudged: $unjudged}' <<<"$raw"
 }

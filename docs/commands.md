@@ -894,7 +894,8 @@ Tests:
   Code audits run one judge session at a time. Each active judge session (wave, fallback, split rescue or Skeptic wave)
   uses the pack's `tunables.testActionTimeout` limit, so completed waves and queue time do not count against later waves.
   Windowed **Commit Patterns** scans do the same per review window. A timeout ends that active session and keeps
-  completed work in the checkpoint without an automatic retry; code audits record their interrupted pairs in `unjudged`,
+  completed work in the checkpoint without an automatic retry; code audits record incomplete pairs in `unjudged`
+  (complete invalid replies as `invalid_output`, and unanswered or cut-off pairs as `timed_out`),
   while a **Commit Patterns** scan keeps no `unjudged` list and returns no patterns until all windows finish.
   On the Board, review details separate reviewed, invalid, interrupted and never submitted pairs; coverage stays
   incomplete until every pair has a decision. Continue reuses only compatible checkpoints on the same commit and
