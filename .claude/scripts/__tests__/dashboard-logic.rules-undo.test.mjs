@@ -11,7 +11,7 @@ const list = (v) => (Array.isArray(v) ? v : []);
 // The part a file gives to DASH_APP.part, from a context of its own.
 function part(name, files) {
   let factory = null;
-  const c = vm.createContext({ DASH_APP: { part: (n, f) => { if (n === name) factory = f; } } });
+  const c = vm.createContext({ DASH_APP: { part: (n, f) => { if (n === name) factory = f; }, control: { answered: () => {} } } });
   c.window = c;
   files.forEach((f) => vm.runInContext(read(f), c));
   return factory;
@@ -28,7 +28,7 @@ const MOVES_ROWCOPY = {
 };
 const moves = (S) => part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: MOVES_ROWCOPY, list, S });
 // The produce part, its run() caught: the steps Order first sends and the Undo it keeps; RELEASE_MAX 50, as the page's.
-const producePart = () => part('rules-produce', ['parts/app-followups.js', 'parts/app-reasons.js', 'parts/rules-produce.js']);
+const producePart = () => part('rules-produce', ['parts/app-followups.js', 'parts/app-reasons.js', 'parts/app-pins.js', 'parts/rules-produce.js']);
 function produce(rec, sent) {
   const { keptPhrase } = moves({});
   return producePart()({ RELEASE_MAX: 50,

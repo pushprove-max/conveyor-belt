@@ -329,7 +329,7 @@ The 3D View tab shows cards traveling across Build to Push on a live factory flo
 - **Code search.** Sessions use `ast-grep` for syntax search.
 - **Parent issues.** Group sub-issues under a parent issue that Conveyor skips and closes after all parts finish. A parent with two parts or more first gets one review of the whole feature.
 - **Benefit checks.** An issue whose `Benefit:` or `Guards:` line says `Not measured` or `No live case` waits for the
-  owner's release on the Board or `conveyor.sh control release`, a `Benefit approved:` comment or the
+  owner's release on the Board or `conveyor.sh control release --benefit`, a `Benefit approved:` comment or the
   `benefit-approved` label.
 - **Repeat-block detection.** When cards block repeatedly for the same reason, Conveyor adds a plugin problem note for the Foreman, and the Board files it only on your yes.
 - **Rollout notes.** Builder and reviewer rollout notes carry into commits and appear under landed cards.

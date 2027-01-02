@@ -361,10 +361,10 @@ class Actions(Base):
         past it dropped; keep refused when one has kinds), a guard or a mode change differs from control()'s."""
         self.assertEqual(self.rec("order", "9", "c20260101T000000-p-9", "9")["order"], [9, "c20260101T000000-p-9"])
         self.assertEqual(self.rec("order", "--was", '["9","c20260101T000000-p-9"]', "4")["order"], [4])
-        for args in (("order", "--was", '["9"]', "4"), ("order", "--was", "[9]", "4"), ("order", "x"), ("order",), ("unpin", "c1\n")):
+        for args in (("order", "--was", '["9"]', "4"), ("order", "--was", "[9]", "4"), ("unpin", "--was", '["9"]', "4"), ("order", "x"), ("order",), ("unpin", "c1\n")):
             with self.subTest(args=args):
                 self.assertEqual(self.act(*args)[0], 2)
-        self.assertEqual(self.rec("unpin", "4", "8")["order"], [])
+        self.assertEqual(self.rec("unpin", "--was", '["4"]', "4", "8")["order"], [])
         rc, _, err = self.act("cap", "2", "keep")
         self.assertEqual(rc, 2)
         self.assertIn("it would cut the kinds of Card 3", err)

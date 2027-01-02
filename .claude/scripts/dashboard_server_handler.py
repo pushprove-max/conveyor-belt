@@ -338,12 +338,12 @@ class Handler(_pages.Pages, _answer.Answers, _users.Users, _term.Terms, _account
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
         # apply or filing, a pattern scan's filing (a line a setting or card), or a suite reset's apply (tests-reset.js applyOf()); the ruling row keeps its last line.
         # So is a Diff Scan filing's (release-scan file: the card filed and the warnings it left out, then its hold, lib/heals.sh).
-        # So is Order first's release --plain, and its Undo's hold --released: the engine's line, which names the issues
-        # it released or held, then the record (post(), parts/rules-moves.js).
+        # So is Order first's release --plain, release --benefit, its Undo's hold --released, and now (whose saved line carries --at
+        # for benefit-only Undo): the engine's line, then the record (post(), parts/rules-moves.js; board-replies.js).
         # So is suite-workflow-show (the full workflow YAML preview).
         whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) or (action == 'tests-reset' and args[:1] == ['apply']) \
             or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file', 'release-scan-file', 'suite-workflow-show') or _patterns.is_audit_file_action(action) \
-            or (action == 'release' and args[:1] == ['--plain']) or (action == 'hold' and args[:1] == ['--released'])
+            or (action == 'release' and args[:1] in (['--plain'], ['--benefit'])) or (action == 'now' and args[:1] not in (['--undo'], ['--batch'])) or (action == 'hold' and args[:1] == ['--released'])
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         if results is None and self._merged_after(action, run):
             answer = '\n'.join([said] + run.stderr.strip().splitlines())

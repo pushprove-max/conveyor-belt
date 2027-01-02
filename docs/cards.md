@@ -171,7 +171,7 @@ Each card builds, reviews, tests and lands as any card does. No size check split
 An issue with a `Benefit:` or `Guards:` line that says `Not measured` or `No live case` does not start a card until
 the owner approves it. The Board shows it as skipped by the rule `no live benefit`, a rule of Conveyor's own: you
 cannot change it in Rules, but you can release it from the Board (drag to the queue, Release hold, Start now, or
-multiple selection), run `conveyor.sh control release <issue>`, add a comment with a line such as
+multiple selection), run `conveyor.sh control release --benefit <issue>`, add a comment with a line such as
 `Benefit approved: 2026-12-02, approve and build` as the repository's owner, or add the label `benefit-approved`.
 [The benefit hold](configuration.md#the-benefit-hold) gives the lines that Conveyor reads, who the owner is, and when
 a line in the issue text counts.

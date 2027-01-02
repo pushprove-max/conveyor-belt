@@ -167,17 +167,24 @@
   // worked out when it is clicked from the newest pins (DASH_APP.control.back), so a pin All open issues set since
   // stays. That order names the pins it was worked out from (--was): the host refuses it when they changed, as a pin
   // another tab set that this page has not seen yet would be dropped, and it says so on the line, which keeps the Undo. When none of the pins moved was pinned before the change, it only unpins them (50 at a time, as the host
-  // takes them): an unpin keeps each pin set since, even one set in another browser tab that this page has not seen
-  // yet, and the engine refuses an order with no issues. The newest pins are those of the project on screen, so an
+  // takes them): when expected (the pins left by place()) is passed, each batch sends --was so a pin another tab
+  // changed or moved since is kept, and the engine refuses an order with no issues. The newest pins are those of the project on screen, so an
   // Undo for another project (r) is refused, as Rules refuses it, and the line keeps its Undo for when r is picked.
   // The order names the pins it was worked out from (--was): the host refuses it when its record holds others, such
   // as a pin a tab at another address of the Board set, which this tab never hears of.
-  function pinsBack(was, moved, r) {
-    if (r !== S.d.repo) { say(`Not done: that Undo is for ${r}; pick it to undo the change there.`, () => pinsBack(was, moved, r)); return Promise.resolve(false); }
-    const again = () => pinsBack(was, moved, r);  // refused, the line keeps this Undo, to click once the newest pins show
+  function pinsBack(was, moved, r, expected) {
+    if (r !== S.d.repo) { say(`Not done: that Undo is for ${r}; pick it to undo the change there.`, () => pinsBack(was, moved, r, expected)); return Promise.resolve(false); }
+    const again = () => pinsBack(was, moved, r, expected);  // refused, the line keeps this Undo, to click once the newest pins show
     const now = issues((ctl() || {}).order).map(String);
     if (moved.some((n) => was.includes(n))) return send('order', ['--was', JSON.stringify(now)].concat(window.DASH_APP.control.back(was, moved, now)), null, r, null, again);
-    return moved.reduce((p, n, i) => (i % 50 ? p : p.then((ok) => ok && send('unpin', moved.slice(i, i + 50), null, r, null, again))), Promise.resolve(true));
+    let left = Array.isArray(expected) ? expected.map(String) : null;
+    return moved.reduce((p, n, i) => (i % 50 ? p : p.then((ok) => {
+      if (!ok) return false;
+      const batch = moved.slice(i, i + 50);
+      const args = left ? ['--was', JSON.stringify(left)].concat(batch) : batch;
+      if (left) left = left.filter((x) => !batch.includes(x));
+      return send('unpin', args, null, r, null, again);
+    })), Promise.resolve(true));
   }
   window.DASH_APP.part('board-rows', function (shared) {
     ({ S, issues, ctl, say, send } = shared);

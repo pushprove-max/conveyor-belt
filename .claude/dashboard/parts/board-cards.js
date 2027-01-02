@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, relSuiteOn, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
-    unlabelable, PART, elOf, relength, say, send, hold, release, releaseTime, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
+    unlabelable, PART, elOf, relength, say, send, hold, release, releaseLineAt, recordLine, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
     ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox, facts, areaName, openBy;
 
   // ---- the cards ----
@@ -117,7 +117,7 @@
     const label = `Start ${t} now: Conveyor builds it at the first pick with room for it, under the cap or beyond it`;
     if (benefitOnly(item)) {
       let relAt = null;
-      const capture = (text) => { relAt = releaseTime(text, n); return text; };
+      const capture = (text) => { relAt = releaseLineAt('now', text, n); return recordLine(text); };
       const undo = (r) => {
         if (!relAt) { say(`Not done: Undo has no release time for ${t}.`); return; }
         send('now', ['--undo', relAt, n], null, r);
@@ -943,7 +943,7 @@
   }
   window.DASH_APP.part('board-cards', function (shared) {
     ({ S, relSuiteOn, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf, holdGroup, groupTitle,
-      unlabelable, PART, elOf, relength, say, send, hold, release, releaseTime, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
+      unlabelable, PART, elOf, relength, say, send, hold, release, releaseLineAt, recordLine, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, seatSummary, draw, guarded, sorted, selKey, selBox, facts, areaName, openBy } = shared);
     return { chipsOf, splitChip, splitWaits, splitHold, sliceList, heldWhy, depList, depForm, dependsOnOf, changeView,
       queueStatusTags, statusNotices, metaChip, heldChip, refOf, rulesLink, issueCards, foot, footItem, footChanged, footNote, pickState, stateRecord, nowSaid,

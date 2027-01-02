@@ -18,6 +18,39 @@
     return out;
   }
   window.DASH_APP.control.back = back;
+  // Shared release timestamp readers for Rules (parts/rules-produce.js) and the Board (parts/board-replies.js, board-cards.js, board-select.js).
+  const heldIn = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.held) ? rec.held.map(String) : null);
+  const hostNamed = (head, line) => {
+    const m = new RegExp(`^conveyor: control ${head}((?: [1-9][0-9]{0,8})*): saved$`).exec(typeof line === 'string' ? line : '');
+    return m ? m[1].split(' ').filter(Boolean) : null;
+  };
+  const RELEASED_AT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/;
+  const plainReleased = (line) => {
+    const m = /^conveyor: control release --plain --at (\S+) /.exec(typeof line === 'string' ? line : '');
+    const ns = m && RELEASED_AT.test(m[1]) ? hostNamed(`release --plain --at ${m[1]}`, line) : null;
+    return ns && ns.length ? { at: m[1], ns } : null;
+  };
+  // The locked write time from the host's saved line (`conveyor: control <action> --at <time> <issues>: saved`) when it names n.
+  // A direct reply puts the saved line before the JSON record; nowbatch() can put a stderr warning before it.
+  const releaseLineAt = (action, text, n) => {
+    const lines = typeof text === 'string' ? text.split('\n').map((s) => s.trim()).filter(Boolean) : [];
+    const saved = lines.filter((s) => !s.startsWith('{')).pop() || '';
+    const m = new RegExp(`^conveyor: control ${action} --at (\\S+) `).exec(saved);
+    const ns = m && RELEASED_AT.test(m[1]) ? hostNamed(`${action} --at ${m[1]}`, saved) : null;
+    return ns && ns.includes(String(n)) ? m[1] : null;
+  };
+  // When rec shows n released (string time or {at, sum}) and not held; else null (held again or unreadable time).
+  const releasedAt = (rec, n) => {
+    const key = String(n), held = heldIn(rec), r = rec && rec.released && typeof rec.released === 'object' ? rec.released[key] : null;
+    const at = r && typeof r === 'object' ? r.at : r;
+    return held && !held.includes(key) && typeof at === 'string' && RELEASED_AT.test(at) ? at : null;
+  };
+  // Strip any leading saved line(s) so JSON.parse receives only the trailing control record.
+  const recordLine = (text) => {
+    const s = typeof text === 'string' ? text.trim() : '', lines = s.split('\n');
+    return lines.length > 1 && lines[lines.length - 1].trim().startsWith('{') ? lines[lines.length - 1].trim() : s;
+  };
+  Object.assign(window.DASH_APP.control, { heldIn, hostNamed, RELEASED_AT, plainReleased, releaseLineAt, releasedAt, recordLine });
   // A card's place in the control record's order: place() of parts/app-followups.js, which Pulse uses too.
   window.DASH_APP.control.place = window.DASH_FOLLOWUPS.place;
   // A control record one tab of the page was answered with goes to the page's other open tabs as well (BroadcastChannel),

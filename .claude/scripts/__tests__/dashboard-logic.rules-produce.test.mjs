@@ -11,10 +11,11 @@ const read = (f) => readFileSync(new URL(`../../dashboard/${f}`, import.meta.url
 // One global, as the page has: app-followups.js sets DASH_FOLLOWUPS (the pick place of a card) on it, and
 // rules-produce.js gives its part to DASH_APP.part.
 let produce;
-const ctx = vm.createContext({ DASH_APP: { part: (_, factory) => { produce = factory; } } });
+const ctx = vm.createContext({ DASH_APP: { part: (_, factory) => { produce = factory; }, control: { answered: () => {} } } });
 ctx.window = ctx;
 vm.runInContext(read('parts/app-followups.js'), ctx);
 vm.runInContext(read('parts/app-reasons.js'), ctx);
+vm.runInContext(read('parts/app-pins.js'), ctx);
 vm.runInContext(read('parts/rules-produce.js'), ctx);
 const { nextPlan } = ctx.DASH_PRODUCE_RULES;
 const text = { ruleName: (name) => name };
@@ -156,10 +157,11 @@ const ROWCOPY = {
 };
 function orderFirst(issues) {
   const factories = {};
-  const c = vm.createContext({ DASH_APP: { part: (name, f) => { factories[name] = f; } } });
+  const c = vm.createContext({ DASH_APP: { part: (name, f) => { factories[name] = f; }, control: { answered: () => {} } } });
   c.window = c;
   vm.runInContext(read('parts/app-followups.js'), c);
   vm.runInContext(read('parts/app-reasons.js'), c);
+  vm.runInContext(read('parts/app-pins.js'), c);
   vm.runInContext(read('parts/rules-moves.js'), c);
   vm.runInContext(read('parts/rules-produce.js'), c);
   const sent = {}, rec = { mode: 'run', order: [], held: issues.map(Number) };
@@ -260,6 +262,16 @@ test('post: release --plain gives the host line as said and the record as rec', 
   answer = `${heldSaid}\n{"mode":"run","held":[7]}`;
   const again = await post('hold', ['--released', T1, '7'], 'o/r');
   assert.deepEqual(plain({ said: again.said, rec: again.rec }), { said: heldSaid, rec: { mode: 'run', held: [7] } });
+  // E4: plain release stays JSON-only, while release --benefit and now split their saved line from the record.
+  answer = '{"mode":"run","held":[]}';
+  const plainRel = await post('release', ['7'], 'o/r');
+  assert.deepEqual(plain(plainRel.rec), { mode: 'run', held: [] });
+  for (const [act, args] of [['release', ['--benefit', '7']], ['now', ['7']]]) {
+    const line = `conveyor: control ${act} --at ${T1} 7: saved`;
+    answer = `${line}\n{"mode":"run","held":[]}`;
+    const got = await post(act, args, 'o/r');
+    assert.deepEqual(plain({ said: got.said, rec: got.rec }), { said: line, rec: { mode: 'run', held: [] } });
+  }
   // A broken 200 body must not turn a saved change into a refusal or supply a record.
   response.text = async () => { throw new Error('connection lost'); };
   const lost = await post('release', ['--plain', '7'], 'o/r');

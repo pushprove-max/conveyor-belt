@@ -4838,7 +4838,7 @@ in **Up Next, Build Order** and **Held Back** also has **Start now** at the end 
 If quiet hours, low disk space or the daily limit for all projects stops picks, the pause line and the reply to
 **Start now** tell you why.
 Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
-issue. Queue replaces the button with **Waiting for a pick, asked 5 s ago** until the first step appears.
+issue. For an issue held only by `no live benefit`, the first click sends `conveyor.sh control now` right away. Queue replaces the button with **Waiting for a pick, asked 5 s ago** until the first step appears.
 Live Floor shows the same message beside the issue number at the top of **On the Belt**.
 The seconds count from the time Conveyor accepted the request. A second request leaves the time and place unchanged.
 While release tests hold the card, both pages show **Waits for the release tests of 1.70.0**
@@ -4888,8 +4888,8 @@ bar says "50 is the most in one selection".
 checked row. **Close issue** is on the bulk bar only. Each action runs on the checked rows one after the other, in
 the project shown when you pressed it.
 
-Press **Start now** twice. The first press shows "Click again to start <n> issues". The count includes only checked
-rows that can start. If you change the selection or switch projects, press **Start now** twice again.
+For an issue held only by `no live benefit` (or a selection where every checked issue that can start is held only by `no live benefit`), the first press sends **Start now** right away. Otherwise, press **Start now** twice. The first press shows "Click again to start <n> issues". The count includes only checked
+rows that can start. If you change the selection (unless every checked issue that can start is held only by `no live benefit`) or switch projects, press **Start now** twice again.
 Queue sends the cards together. **Accepted** means the request reached the build machine. The card waits
 for a pick with room. You can leave Queue while it waits. The result lists cards that already wait for a
 pick and cards that Conveyor already picked. If the reply is lost, Queue marks the requests **Unconfirmed**.
