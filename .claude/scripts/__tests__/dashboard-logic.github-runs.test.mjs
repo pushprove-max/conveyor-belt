@@ -509,4 +509,54 @@ test('collect unpacks main health.githubJobs {jobs, probe, cardChecks} shape dir
   const tmoItem = rawSnap.find((x) => x.kind === 'card-check' && x.runId === '77');
   assert.equal(tmoItem?.state, 'timed out');
   assert.equal(tmoItem?.unresolved, true);
+
+  // Bug caught: distinct future drop-in jobs with the same kind and no id/key/url/timestamps collided on kind and dropped the second job.
+  const sameKindJobs = [
+    { kind: 'canary', state: 'queued' },
+    { kind: 'canary', state: 'running' },
+  ];
+  for (const githubJobs of [{ jobs: sameKindJobs, probe: null, cardChecks: [] }, sameKindJobs]) {
+    const canaries = G.collect({ repo: 'app', githubJobs }, NOW);
+    assert.deepEqual(plain(canaries.map((x) => [x.kind, x.state])), [['canary', 'queued'], ['canary', 'running']]);
+    assert.deepEqual(plain(canaries.map((x) => x.purpose)), ['canary', 'canary']);
+    assert.equal(new Set(canaries.map((x) => x.runId)).size, 2);
+    assert.equal(G.bandItems(canaries, NOW).length, 2);
+  }
+  const fallbackBeforeExplicit = G.collect({
+    repo: 'app',
+    githubJobs: {
+      jobs: [
+        { kind: 'canary', state: 'queued' },
+        { id: 'canary', kind: 'canary', state: 'running' },
+      ],
+    },
+  }, NOW);
+  assert.deepEqual(plain(fallbackBeforeExplicit.map((x) => [x.kind, x.state])), [['canary', 'queued'], ['canary', 'running']]);
+  assert.equal(new Set(fallbackBeforeExplicit.map((x) => x.runId)).size, 2);
+
+  // Bug caught (E1): collision suffix leaked into entryKey/purpose and broke deduplication on shared run URLs.
+  const sameCardRunUrl = 'https://github.com/example/app/actions/runs/77';
+  const dupCardJobs = [
+    { kind: 'card', state: 'running', url: sameCardRunUrl },
+    { kind: 'card', state: 'running', url: sameCardRunUrl },
+  ];
+  for (const githubJobs of [{ jobs: dupCardJobs, probe: null, cardChecks: [] }, dupCardJobs]) {
+    const cardRuns = G.collect({ repo: 'app', githubJobs }, NOW);
+    assert.equal(cardRuns.length, 1);
+    assert.equal(cardRuns[0].kind, 'card-check');
+    assert.equal(cardRuns[0].purpose, 'card');
+    assert.equal(cardRuns[0].runId, '77');
+  }
+  const dupCanaryUrl = G.collect({
+    repo: 'app',
+    githubJobs: {
+      jobs: [
+        { kind: 'canary', state: 'running', url: sameCardRunUrl },
+        { kind: 'canary', state: 'running', url: sameCardRunUrl },
+      ],
+    },
+  }, NOW);
+  assert.equal(dupCanaryUrl.length, 1);
+  assert.equal(dupCanaryUrl[0].runId, 'job:canary:77');
+  assert.equal(dupCanaryUrl[0].purpose, 'canary');
 });

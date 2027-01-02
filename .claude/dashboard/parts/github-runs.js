@@ -525,17 +525,39 @@
       && (!Object.hasOwn(v, 'probe') || v.probe === null || (typeof v.probe === 'object' && !Array.isArray(v.probe))));
   }
 
+  function jobListEntries(jobs) {
+    const items = list(jobs).filter((j) => j && typeof j === 'object');
+    const seen = new Set();
+    for (const j of items) {
+      const explicitKey = str(j.key) || str(j.id);
+      if (explicitKey) seen.add(explicitKey);
+    }
+    const out = [];
+    for (const j of items) {
+      const explicitKey = str(j.key) || str(j.id);
+      const baseKey = explicitKey || str(j.purpose) || str(j.kind) || String(out.length);
+      let uniqueKey = baseKey;
+      if (!explicitKey) {
+        if (seen.has(uniqueKey)) {
+          let n = out.length;
+          while (seen.has(`${baseKey}:${n}`)) n += 1;
+          uniqueKey = `${baseKey}:${n}`;
+        }
+        seen.add(uniqueKey);
+      }
+      out.push([baseKey, j, uniqueKey]);
+    }
+    return out;
+  }
+
   function jobEntriesOf(githubJobs) {
     if (!githubJobs) return [];
     if (Array.isArray(githubJobs)) {
-      return githubJobs.filter((j) => j && typeof j === 'object').map((j, i) => [str(j.key) || str(j.id) || str(j.purpose) || str(j.kind) || String(i), j]);
+      return jobListEntries(githubJobs);
     }
     if (typeof githubJobs === 'object') {
       if (isHealthJobsShape(githubJobs)) {
-        const out = [];
-        for (const j of list(githubJobs.jobs)) {
-          if (j && typeof j === 'object') out.push([str(j.key) || str(j.id) || str(j.purpose) || str(j.kind) || String(out.length), j]);
-        }
+        const out = jobListEntries(githubJobs.jobs);
         if (githubJobs.probe && typeof githubJobs.probe === 'object') {
           out.push(['probe', { kind: 'probe', purpose: 'probe', ...githubJobs.probe }]);
         }
@@ -565,7 +587,7 @@
 
   function jobItemsOf(githubJobs, repo) {
     const out = [];
-    for (const [entryKey, j] of jobEntriesOf(githubJobs)) {
+    for (const [entryKey, j, uniqueKey = entryKey] of jobEntriesOf(githubJobs)) {
       const r = str(j.repo) || repo;
       const rawKind = str(j.kind) || str(j.purpose) || str(entryKey) || 'unknown';
       const purpose = str(j.purpose) || str(entryKey) || null;
@@ -578,9 +600,10 @@
       const state = str(j.state) || (isProbe && !str(j.checkedAt) && idStr(j.runId) ? 'running' : 'unknown');
       const url = safeUrl(j.url);
       const urlRunId = actionsRunId(url);
+      const ref = idStr(j.runId) || idStr(j.run) || urlRunId || url;
       const runId = isCardOutcome
-        ? (idStr(j.runId) || idStr(j.run) || urlRunId || url || `job:${entryKey || rawKind}:${purpose || ''}:${str(j.startedAt) || asOf || ''}`)
-        : `job:${entryKey || rawKind}:${idStr(j.runId) || idStr(j.run) || urlRunId || url || `${purpose || ''}:${str(j.startedAt) || asOf || ''}`}`;
+        ? (ref || `job:${uniqueKey || rawKind}:${purpose || ''}:${str(j.startedAt) || asOf || ''}`)
+        : `job:${(ref ? entryKey : uniqueKey) || rawKind}:${ref || `${purpose || ''}:${str(j.startedAt) || asOf || ''}`}`;
       const label = isProbe
         ? `Suite probe · ${state}${asOf ? ` (as of ${asOf})` : ''}`
         : isSetup
