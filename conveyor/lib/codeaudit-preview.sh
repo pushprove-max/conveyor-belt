@@ -13,6 +13,14 @@ ca_preview_store_digest() { # <file path>
   p_sha256 < "$1"
 }
 
+# Digest the normalized exclusions and continuation that ca_handled() returns, so transitions that keep
+# the same handled set (such as Filed -> Landed) do not invalidate a prepared Code Audit preview.
+ca_preview_exclusions_digest() { # <ca_handled json>
+  local norm
+  norm=$(jq -ceS 'objects | {prior:(.prior // null), ids:(.ids // []), fingerprints:(.fingerprints // {})}' <<<"$1") || return 1
+  printf '%s' "$norm" | p_sha256
+}
+
 ca_preview_heals_digest() { # <state dir>
   local st=$1 f h=''
   for f in selfheals.jsonl healsdropped.jsonl docsdrift.jsonl; do
@@ -144,7 +152,12 @@ ca_preview_prepare() { # <sha> <area> <cli> <model> <effort> <fb_json> <sk_json>
   local pdir=$TESTACTS/$CA_SUB/previews sd meta key pid reused=false base ex ids fps prior_result
   local args=() scan=(--repo "$MAIN" --sha "$sha" --project "$REPO") cov bcount direct_hv direct_n=0
   local ca_scope prof=null cp_reuse=false cp_pairs=0 exp_pairs=0 rem_pairs=0 rem_groups=0 rem_batches=0
-  if ! sd=$(ca_preview_store_digest "$TESTACTS/$CA_STORE"); then
+  ca_scope=$(ca_scope_key "$REPO" "$CA_ACT" "$sha" "$area") || return 1
+  if ! ex=$(ca_handled); then
+    echo "conveyor: the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read; no preview prepared" >&2
+    return 1
+  fi
+  if ! sd=$(ca_preview_exclusions_digest "$ex"); then
     echo "conveyor: the $CA_LABEL findings store $TESTACTS/$CA_STORE could not be read; no preview prepared" >&2
     return 1
   fi
@@ -166,9 +179,6 @@ ca_preview_prepare() { # <sha> <area> <cli> <model> <effort> <fb_json> <sk_json>
   ca_preview_prune "$pdir"
   pid=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   base=$pdir/$pid
-  ca_scope=$(jq -ce --arg p "$REPO" --arg a "$CA_ACT" --arg c "$sha" --arg ar "${area%/}" \
-    '[$p, $a, $c, (if $ar=="" then null else $ar end)]' <<<'null' | git hash-object --stdin) || { rm -f "${prof_tmp:-}"; return 1; }
-  ex=$(ca_handled) || { rm -f "${prof_tmp:-}"; echo "conveyor: the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read; no preview prepared" >&2; return 1; }
   if ! prior_result=$(jq -c .prior <<<"$ex") || ! ids=$(jq -c .ids <<<"$ex") || ! fps=$(jq -c .fingerprints <<<"$ex") \
      || ! taput "$base.exclude" "$ids" || ! taput "$base.exclude.fp" "$fps"; then
     rm -f "${prof_tmp:-}"; ca_preview_rm "$pdir" "$pid"
@@ -281,10 +291,11 @@ ca_preview_prepare() { # <sha> <area> <cli> <model> <effort> <fb_json> <sk_json>
 
 ca_preview_claim() { # <pid> <sha> <area> <cli> <model> <effort> <fb_json> <sk_json> <prof_json>
   local pid=$1 sha=$2 area=$3 pcli=$4 pmodel=$5 peffort=$6 fb_json=$7 sk_json=$8 prof_json=$9
-  local pdir=$TESTACTS/$CA_SUB/previews sd meta key stored why
+  local pdir=$TESTACTS/$CA_SUB/previews ca_scope ex sd meta key stored why
   [[ $pid =~ ^[0-9a-f]{12}$ ]] || { echo "conveyor: invalid preview id \"$pid\"; no session started" >&2; return 2; }
   [ -f "$pdir/$pid.json" ] || { echo "conveyor: preview $pid is missing or expired; prepare a new preview" >&2; return 2; }
-  if ! sd=$(ca_preview_store_digest "$TESTACTS/$CA_STORE"); then
+  ca_scope=$(ca_scope_key "$REPO" "$CA_ACT" "$sha" "$area") || return 1
+  if ! ex=$(ca_handled) || ! sd=$(ca_preview_exclusions_digest "$ex"); then
     echo "conveyor: the $CA_LABEL findings store $TESTACTS/$CA_STORE could not be read; no session started" >&2
     return 1
   fi
@@ -303,27 +314,49 @@ ca_preview_claim() { # <pid> <sha> <area> <cli> <model> <effort> <fb_json> <sk_j
   return 0
 }
 
+# Validate and copy a prepared Code Audit preview under $CA_LOCK after ca_land() has run (ca_scope set by ca_begin()).
+# Sets caller's prior_result from the same locked snapshot. Returns 1 if stale/missing, 2 on lock error, 3 if store unreadable.
 ca_preview_use() { # <pid> <record json> <facts out> <exfile out> <bdir out>
   local pid=$1 r=$2 facts_out=$3 ex_out=$4 bdir_out=$5
   local pdir=$TESTACTS/$CA_SUB/previews base=$TESTACTS/$CA_SUB/previews/$1
-  local sha area pcli pmodel peffort fb_json sk_json prof_json sd meta key stored
+  local sha area pcli pmodel peffort fb_json sk_json prof_json ex sd meta key stored prior lock rc=0
   [[ $pid =~ ^[0-9a-f]{12}$ ]] && [ -f "$base.json" ] || return 1
   jqget "$r" commit sha area area cli pcli model pmodel effort peffort || return 1
   [ "$area" = null ] && area=''
   fb_json=$(jq -c '.fallbacks // []' <<<"$r") || return 1
   sk_json=$(jq -c '.skeptic // null' <<<"$r") || return 1
   prof_json=$(jq -c '.profile // null' <<<"$r") || return 1
-  sd=$(ca_preview_store_digest "$TESTACTS/$CA_STORE") || return 1
-  meta=$(ca_preview_meta "$sha" "$area" "$pcli" "$pmodel" "$peffort" "$fb_json" "$sk_json" "$prof_json" "$sd") || return 1
-  key=$(ca_preview_key "$meta") || return 1
-  stored=$(cat "$base.json") || return 1
-  [ "$(jq -r '.key // empty' <<<"$stored")" = "$key" ] || return 1
-  ca_preview_files_ok codeaudit "$pdir" "$pid" || return 1
-  rm -rf "$bdir_out"
-  cp -f "$base.exclude" "$ex_out" && cp -f "$base.exclude.fp" "$ex_out.fp" \
-    && cp -f "$base.facts" "$facts_out" && cp -R "$base.batches" "$bdir_out" || return 1
-  ca_preview_rm "$pdir" "$pid"
-  return 0
+  # Hold $CA_LOCK across exclusion read, digest check, copy, and prior_result capture.
+  if ! { exec {lock}>>"$TESTACTS/$CA_LOCK"; } 2>/dev/null; then
+    return 2
+  fi
+  if ! flock "$lock"; then
+    exec {lock}>&-
+    return 2
+  fi
+  if ! ex=$(ca_handled); then
+    rc=3
+  elif ! sd=$(ca_preview_exclusions_digest "$ex") \
+    || ! meta=$(ca_preview_meta "$sha" "$area" "$pcli" "$pmodel" "$peffort" "$fb_json" "$sk_json" "$prof_json" "$sd") \
+    || ! key=$(ca_preview_key "$meta") \
+    || ! stored=$(cat "$base.json") \
+    || [ "$(jq -r '.key // empty' <<<"$stored")" != "$key" ] \
+    || ! ca_preview_files_ok codeaudit "$pdir" "$pid"; then
+    rc=1
+  elif ! prior=$(jq -c '.prior // null' <<<"$ex"); then
+    rc=3
+  else
+    rm -rf "$bdir_out"
+    if cp -f "$base.exclude" "$ex_out" && cp -f "$base.exclude.fp" "$ex_out.fp" \
+      && cp -f "$base.facts" "$facts_out" && cp -R "$base.batches" "$bdir_out"; then
+      prior_result=$prior
+      ca_preview_rm "$pdir" "$pid"
+    else
+      rc=1
+    fi
+  fi
+  exec {lock}>&-
+  return "$rc"
 }
 
 ca_preview_pattern_meta() { # <sha> <since> <area> <diff> <diffs> <src> <cli> <model> <effort> <storeDigest> <healsDigest> <sinceDigest>

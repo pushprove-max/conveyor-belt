@@ -608,10 +608,16 @@ ca_run() { # <the record> <worktree>
   preview_id=$(jq -r '.previewId // ""' <<<"$r") || preview_id=''
   if [ -n "$preview_id" ]; then
     ca_land
-    ca_preview_use "$preview_id" "$r" "$sdir/$id.facts" "$exfile" "$bdir" \
-      || { rm -rf "$bdir"; ca_finish "$r" "$f" failed "Preview $preview_id is stale or missing. Prepare a new preview before starting $CA_LABEL audit." '{}'; taqueue; return 0; }
-    ex=$(ca_handled) && prior_result=$(jq -c .prior <<<"$ex") \
-      || { rm -rf "$bdir"; ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read. Fix or remove that file, then run conveyor.sh testaction $CA_ACT again" '{}'; taqueue; return 0; }
+    local prc=0
+    # ca_preview_use checks the exclusion digest (invariant across Filed -> Landed), copies prepared files,
+    # and sets prior_result under one $CA_LOCK hold with no ca_land() after it.
+    ca_preview_use "$preview_id" "$r" "$sdir/$id.facts" "$exfile" "$bdir" || prc=$?
+    case $prc in
+      0) ;;
+      2) rm -rf "$bdir"; ca_finish "$r" "$f" failed "Cannot lock the $CA_LABEL findings store ($TESTACTS/$CA_LOCK). Check its permissions, then try again." '{}'; taqueue; return 0 ;;
+      3) rm -rf "$bdir"; ca_finish "$r" "$f" failed "the $CA_LABEL findings store $TESTACTS/$CA_STORE does not read. Fix or remove that file, then run conveyor.sh testaction $CA_ACT again" '{}'; taqueue; return 0 ;;
+      *) rm -rf "$bdir"; ca_finish "$r" "$f" failed "Preview $preview_id is stale or missing. Prepare a new preview before starting $CA_LABEL audit." '{}'; taqueue; return 0 ;;
+    esac
   else
     [ "$area" = null ] || scan+=(--area "$area")
     if [ "${CA_PROFILE:-false}" = true ]; then

@@ -74,11 +74,21 @@ ca_submit() {
     ca_publish
 }
 
+# Compute the continuation and lock scope key for a project, action, commit and optional area.
+ca_scope_key() { # <project> <action> <commit> [area]
+  local key area=${4:-}
+  area=${area%/}
+  key=$(jq -cen --arg p "$1" --arg a "$2" --arg c "$3" --arg ar "$area" \
+    '[$p, $a, $c, (if $ar=="" then null else $ar end)]') || return 1
+  git hash-object --stdin <<<"$key"
+}
+
 # The scope lock spans the scan and every launch. The findings lock only spans each atomic save.
 ca_begin() {
-  local key
-  key=$(jq -ce '[.project,.action,.commit,.area]' <<<"$r") || return 1
-  ca_scope=$(git hash-object --stdin <<<"$key") || return 1
+  local project action commit area
+  jqget "$r" project project action action commit commit area area || return 1
+  [ "$area" = null ] && area=''
+  ca_scope=$(ca_scope_key "$project" "$action" "$commit" "$area") || return 1
   { exec {ca_fd}>>"$sdir/$ca_scope.lock"; } && flock -n "$ca_fd" || return 1
 }
 
