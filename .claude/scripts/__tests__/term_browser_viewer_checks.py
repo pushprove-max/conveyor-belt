@@ -384,6 +384,23 @@ async def verify_e7_e8_hit_tests(
     test.assertEqual((hit_sb_cdp_behind['nativeInput'], hit_sb_cdp_behind['backendDOMNodeId']), (True, 108))
     pseudo_above[(101, '::scroll-button', 108)] = True
 
+    # Bug: external tab close emits Target.targetDestroyed (and/or Target.detachedFromTarget) after CDPClient
+    # removes the target/session, so actions.py could not find the session ID to discard from _css_sessions.
+    test.assertEqual(rec.ctrl._css_sessions, {'S-T1'})
+    for detach_first in (False, True):
+        tid = (await rec.ctrl.new_tab('about:blank'))['targetId']
+        sid = rec.cdp.targets[tid].session_id
+        test.assertFalse((await rec.ctrl.click({'x': 700, 'y': 105.5}))['nativeInput'])
+        test.assertEqual(rec.ctrl._css_sessions, {'S-T1', sid})
+        if detach_first:
+            await fake.emit('Target.detachedFromTarget', {'sessionId': sid})
+            await rec.cdp.send('Target.getTargets')
+            test.assertEqual(rec.ctrl._css_sessions, {'S-T1'})
+        fake.targets.pop(tid, None)
+        await fake.emit('Target.targetDestroyed', {'targetId': tid})
+        await rec.cdp.send('Target.getTargets')
+        test.assertEqual(rec.ctrl._css_sessions, {'S-T1'})
+
     # E8 (r5): a pseudo-element painting behind a select does not block its picker.
     pseudo_elements[101] = [{'backendNodeId': 209, 'pseudoType': 'before'}]
     box_models[209] = {'border': _rect(0, 85, 1000, 125), 'content': _rect(0, 85, 1000, 125)}

@@ -151,6 +151,7 @@ class BrowserController:
         self._css_sessions: set[str] = set()
         self.client.on_event('Page.frameNavigated', self._on_nav)
         self.client.on_event('DOM.documentUpdated', self._on_doc_updated)
+        self.client.on_event('Target.detachedFromTarget', self._on_target_detached)
         self.client.on_event('Target.targetDestroyed', self._on_target_destroyed)
 
     def _on_nav(self, _method: str, params: dict[str, Any], target_id: str | None) -> None:
@@ -162,12 +163,15 @@ class BrowserController:
         if target_id:
             self.refs.clear_target(target_id)
 
+    def _on_target_detached(self, _method: str, params: dict[str, Any], _target_id: str | None) -> None:
+        sid = params.get('sessionId', '')
+        if sid:
+            self._css_sessions.discard(sid)
+
     def _on_target_destroyed(self, _method: str, params: dict[str, Any], _target_id: str | None) -> None:
         tid = params.get('targetId', '')
         if tid:
-            st = self.client.targets.get(tid)
-            if st and st.session_id:
-                self._css_sessions.discard(st.session_id)
+            self._css_sessions.intersection_update(self.client.sessions)
             self.refs.clear_target(tid)
 
     async def _active_session(self, target_id: str | None = None) -> tuple[_cdp.TargetState, str]:
