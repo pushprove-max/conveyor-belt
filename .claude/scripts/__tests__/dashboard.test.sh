@@ -26,6 +26,7 @@ trap 'chmod -R u+w "$TOP" 2>/dev/null; rm -rf "$TOP"' EXIT
 # The host file is XDG_CONFIG_HOME's when it is set, ahead of the test's HOME: an inherited one is the owner's real host.
 unset XDG_CONFIG_HOME
 fail() { echo "FAIL: $*" >&2; exit 1; }
+dcall() { local script=$1 body=$2; shift 2; timeout "$(loadlimit 20)" bash -c 'source <(sed "/^case \"\${1:-}\" in/,\$d" "$0"); '"$body" "$script" "$@"; }
 # The page server runs on the Board's own virtualenv (conveyor.sh setup fills it). Every run below has the test's
 # HOME, so XDG_DATA_HOME names where the real one is, for dashboard.sh and for this file's own calls.
 export XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -615,6 +616,55 @@ grep -qF -- ' · No built-in price for claude-new-9: ' "$b" || fail "the note of
 answer "$(snap '{"priceNotes": [], "priceFiled": ["claude-new-9"]}')" "$P_URL" 0 "$(snap "$(jq -cn --arg n "$n2" '{priceNotes: [$n]}')")" "$C_URL" 0
 run
 grep -qF -- ' · No built-in price for claude-new-9: ' "$b" || fail "a stale priceFiled took out the note widgetshop still gives open from $b: $(cat "$b")"
+# Bug caught (F1): missing/empty/readable/unreadable plugin-bugs.md and jq failure in foremen() must surface read/parse errors.
+fmcall() { HOME="$T/userhome" XDG_DATA_HOME="$XDG_DATA_HOME" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" \
+  dcall "$DASH" 'ensure_board; foremen "$1"' "$1"; }
+printf '{"records":[]}\n' > "$T/empty-conv.json"
+rm -f "$b" "$OUT/foremen/sample/price-notes.txt"
+o=$(fmcall "$T/empty-conv.json") || fail "foremen failed on missing plugin-bugs.md"
+jq -e '.foremen[0] | .pluginBugs == 0 and .pluginBugsFile == null and .pluginBugsUrl == null and .pluginNotes == null' <<<"$o" >/dev/null \
+  || fail "missing plugin-bugs.md did not give zero plugin problems: $o"
+printf '# Plugin problems\n\nno notes here\n' > "$b"
+o=$(fmcall "$T/empty-conv.json") || fail "foremen failed on empty plugin-bugs.md"
+jq -e '.foremen[0] | .pluginBugs == 0 and .pluginBugsFile == null and .pluginBugsUrl == null and .pluginNotes == null' <<<"$o" >/dev/null \
+  || fail "empty plugin-bugs.md did not give zero plugin problems: $o"
+printf '%s\n' "$n2" > "$b"
+o=$(fmcall "$T/empty-conv.json") || fail "foremen failed on readable plugin-bugs.md"
+jq -e --arg n "$n2" '.foremen[0] | .pluginBugs == 1 and .pluginNotes[0].line == $n' <<<"$o" >/dev/null \
+  || fail "readable plugin-bugs.md did not report its note: $o"
+rm -f "$b" && mkdir "$b"
+fmerr=$(fmcall "$T/empty-conv.json" 2>&1 >/dev/null) && fail "foremen succeeded with unreadable plugin-bugs.md (directory)"
+[[ $fmerr == *"plugin-bugs.md"* ]] || fail "unreadable plugin-bugs.md stderr omitted path: $fmerr"
+# Bug caught (E1): a failed notes read deleted $OUT/plugin-bugs before failing, breaking links on the last good page.
+[ -s "$OUT/plugin-bugs/sample.txt" ] && grep -qxF -- "$n2" "$OUT/plugin-bugs/sample.txt" \
+  || fail "unreadable plugin-bugs.md removed the served copy $OUT/plugin-bugs/sample.txt"
+rmdir "$b"
+printf '%s\n' "$n2" > "$b"
+REALJQ=$(type -P jq)
+stub jq 'case "$*" in *"capture(\"^- "*) echo "jq: simulated notes parse failure" >&2; exit 5 ;; esac; exec '"$(printf %q "$REALJQ")"' "$@"'
+fmerr=$(fmcall "$T/empty-conv.json" 2>&1 >/dev/null) && fail "foremen succeeded when jq failed on notes"
+rm -f "$BIN/jq"
+[[ $fmerr == *"plugin-bugs.md"* ]] || fail "jq failure stderr omitted path: $fmerr"
+[ -s "$OUT/plugin-bugs/sample.txt" ] && grep -qxF -- "$n2" "$OUT/plugin-bugs/sample.txt" \
+  || fail "jq failure removed the served copy $OUT/plugin-bugs/sample.txt"
+[ -z "$(compgen -G "$OUT/.plugin-bugs.*")" ] || fail "foremen left a staging dir behind in $OUT"
+rm -f "$b"
+fmcall "$T/empty-conv.json" >/dev/null || fail "foremen failed on missing plugin-bugs.md after readable run"
+[ ! -e "$OUT/plugin-bugs" ] || fail "foremen kept stale $OUT/plugin-bugs after successful read with zero notes"
+# Bug caught (E2): dot-prefixed project names (e.g. .github) and stale dotfiles were skipped by the bare * glob.
+jq -c 'del(.foreman) | .records = [{repo: ".github", main: "/srv/dot"}]' "$MAIN/conveyor/host.json" > "$T/host.json" && mv "$T/host.json" "$MAIN/conveyor/host.json"
+mkdir -p "$OUT/foremen/.github" "$OUT/plugin-bugs"
+printf '%s\n' "$n2" > "$OUT/foremen/.github/plugin-bugs.md"
+printf 'stale\n' > "$OUT/plugin-bugs/.stale.txt"
+o=$(fmcall "$T/empty-conv.json") || fail "foremen failed for dot-prefixed project .github"
+jq -e '.foremen[0] | .pluginBugs == 1 and .pluginBugsUrl == "plugin-bugs/.github.txt"' <<<"$o" >/dev/null \
+  || fail "dot-prefixed project .github did not publish plugin-bugs/.github.txt: $o"
+[ -s "$OUT/plugin-bugs/.github.txt" ] && grep -qxF -- "$n2" "$OUT/plugin-bugs/.github.txt" \
+  || fail "foremen skipped dotfile $OUT/plugin-bugs/.github.txt"
+[ ! -e "$OUT/plugin-bugs/.stale.txt" ] || fail "foremen left stale dotfile $OUT/plugin-bugs/.stale.txt"
+rm -f "$OUT/foremen/.github/plugin-bugs.md"
+fmcall "$T/empty-conv.json" >/dev/null || fail "foremen failed when .github notes were removed"
+[ ! -e "$OUT/plugin-bugs" ] || fail "foremen kept $OUT/plugin-bugs after .github notes were removed"
 ) & started pricenotes
 
 # An inactive sibling must not hide a registered session elsewhere on the SSH client's machine.
@@ -804,7 +854,6 @@ o=''; ! o=$(brun widgetshop 2>/dev/null) && [ -z "$o" ] || fail "a host that gav
 # and subprocess-trimmed alive() ---
 ( fresh collector
 stub git "printf '%s\n' \"\$*\" >> '$T/git-calls'; exec $(printf %q "$(type -P git)") \"\$@\""
-dcall() { local script=$1 body=$2; shift 2; timeout "$(loadlimit 20)" bash -c 'source <(sed "/^case \"\${1:-}\" in/,\$d" "$0"); '"$body" "$script" "$@"; }
 drun() { env -u CONVEYOR_HOOK_FIRE_LOG -u CONVEYOR_WORKSPACES -u CONVEYOR_SCRATCH -u CODEX_HOME HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 60)" bash "$DASH" "$@"; }
 mkstream() { jq -cn --arg h "$1" --argjson s "$(snap)" --arg at "$NOWISO" '{host: $h, reachable: true, error: null, records: [{repo: "sample", snap: $s, steered: true, repoUrl: null, lastPushAt: null}], stream: {live: true, heardAt: $at, since: null, error: null}}'; }
 # Bug caught (#3553): eager startup ran `git worktree list` and `state-dir` even for --work, --publish and --check,
