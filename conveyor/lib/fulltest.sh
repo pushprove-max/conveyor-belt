@@ -45,7 +45,7 @@ declare -F gh_run >/dev/null 2>&1 || . "${BASH_SOURCE[0]%/*}/tracker.sh" || retu
 # machine: ssh or devbox when that run ran on a box over ssh or a devbox, or kept passes of one (suitekeep()), else
 # local), unconfirmed (a run's: each case neither flaky nor fix, {case, line, why}; none filed an issue), yieldSec (a run's: the seconds its suite gave way to the cards' test runs, fullyield()),
 # unrun (a failed run's: the files it did not run, fullunrun(); null when they could not be read) and started (a run's: when its tests started, the started of its line of $WHOLERUNS; null when none ran, as a pass reused whole).
-# $FULLTEST.running holds {since, sha, how, pid: the run's process} while the lock is held, once its tests start
+# $FULLTEST.running holds {since, sha, how, id: its line's id in $FULLTEST, pid: the run's process} while the lock is held, once its tests start
 # suiteStarted, mode and atOnce (its line of $WHOLERUNS: wholerun(), fullstop()), and, once a red
 # run's failed cases are run alone, counts: the whole run's suiteprog(), and unrun as in its line. Each run's files, with their results and
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
