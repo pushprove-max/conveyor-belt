@@ -30,26 +30,14 @@
     invState.fetched.add(hostKey);
     invState.errors.delete(hostKey);
     try {
-      const res = await window.fetch('/api/accounts/list', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      const ct = res.headers?.get?.('content-type') || '';
-      let data = null;
-      if (/json/i.test(ct)) {
-        try { data = await res.json(); } catch { data = null; }
-      } else {
-        const t = await res.text().catch(() => '');
-        try { data = t ? JSON.parse(t) : null; } catch { data = null; }
-      }
-      if (res.ok && data?.ok && data.accounts) {
-        const cl = Array.isArray(data.accounts.claude) ? data.accounts.claude.map((a) => a?.name).filter((n) => typeof n === 'string' && n) : [];
-        const cx = Array.isArray(data.accounts.codex) ? data.accounts.codex.map((a) => a?.name).filter((n) => typeof n === 'string' && n) : [];
+      const res = await window.CT_CLI_SIGNIN.postJson('/api/accounts/list', {});
+      if (res.ok && res.data?.ok && res.data.accounts) {
+        const cl = Array.isArray(res.data.accounts.claude) ? res.data.accounts.claude.map((a) => a?.name).filter((n) => typeof n === 'string' && n) : [];
+        const cx = Array.isArray(res.data.accounts.codex) ? res.data.accounts.codex.map((a) => a?.name).filter((n) => typeof n === 'string' && n) : [];
         invState.byHost.set(hostKey, { claude: cl, codex: cx });
         invState.errors.delete(hostKey);
       } else {
-        invState.errors.set(hostKey, data?.message || data?.error || `HTTP ${res.status}`);
+        invState.errors.set(hostKey, res.data?.message || res.data?.error || `HTTP ${res.status}`);
       }
     } catch {
       invState.errors.set(hostKey, 'Could not reach /api/accounts/list');

@@ -808,6 +808,7 @@
     open,
     close: closeModal,
     isOpen: () => st.open,
+    postJson,
     _switchCli: switchCli,
   });
 })();

@@ -1008,3 +1008,85 @@ test('Rules Option A accepts later snapshots after clean 412 rebase and gives ho
   assert.equal(rulesEl.querySelector('.rules-policy-stale'), null);
   assert.equal(rulesEl.querySelector('[data-act="policy-guard-98"]').getAttribute('aria-pressed'), 'true');
 });
+
+// Bug it catches: rules-accounts.js dropped plain-text error messages from /api/accounts/list (showing only HTTP
+// status), and health-clis.js / rules-accounts.js duplicated or bypassed window.CT_CLI_SIGNIN.postJson.
+test('Shared CT_CLI_SIGNIN.postJson handles JSON, plain-text, and empty errors for Health and Rules accounts', async () => {
+  const mode = { kind: 'text' };
+  const textResp = (body, status, ctype = 'text/plain') => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (k) => (k.toLowerCase() === 'content-type' ? ctype : null) },
+    json: async () => { throw new SyntaxError('not json'); },
+    text: async () => body,
+  });
+  const reply = () => {
+    if (mode.kind === 'json') return jsonResp({ ok: false, error: 'denied', message: 'JSON denied detail' }, 403);
+    if (mode.kind === 'text') return textResp('  Plain backend failure  ', 502, 'text/plain');
+    return textResp('', 500, '');
+  };
+  const { w } = bootAccounts({
+    role: 'admin',
+    route: '?tab=overview&view=health',
+    list: ['health', 'rules'],
+    fetchHandler: (url) => (url === '/api/accounts/list' ? reply() : jsonResp({ ok: false, error: 'host_error' }, 502)),
+  });
+
+  assert.equal(typeof w.CT_CLI_SIGNIN.postJson, 'function', 'CT_CLI_SIGNIN exposes postJson');
+
+  const cases = [
+    ['json', 403, { ok: false, error: 'denied', message: 'JSON denied detail' }, /JSON denied detail/],
+    ['text', 502, { message: 'Plain backend failure' }, /Plain backend failure/],
+    ['empty', 500, null, /HTTP 500/],
+  ];
+  for (const [kind, status, data] of cases) {
+    mode.kind = kind;
+    const res = await w.CT_CLI_SIGNIN.postJson('/api/accounts/list', {});
+    // Copy across the jsdom realm before deepStrictEqual compares object prototypes.
+    assert.deepEqual(JSON.parse(JSON.stringify(res)), { ok: false, status, data }, `postJson ${kind} error`);
+  }
+
+  const origSignin = w.CT_CLI_SIGNIN;
+  let postCalls = 0;
+  try {
+    w.CT_CLI_SIGNIN = Object.freeze({
+      ...origSignin,
+      postJson: (...args) => { postCalls += 1; return origSignin.postJson(...args); },
+    });
+
+    // Health accounts reads CT_CLI_SIGNIN.postJson at call time for JSON, plain-text, and empty errors.
+    let step = 0;
+    const send = async (healthHost, rulesHost) => {
+      step += 1;
+      const d = populatedData();
+      const at = iso(T0 + step * 1000);
+      d.updatedAt = at;
+      d.panels.health.updatedAt = at;
+      d.panels.rules.updatedAt = at;
+      d.panels.health.data.host = { name: healthHost, local: false, reachable: true, error: null };
+      d.panels.rules.data.host = rulesHost;
+      if (step === 1) deliver(w, d);
+      else next(w, d);
+      await settle(w);
+    };
+    for (const [kind, , , want] of cases) {
+      mode.kind = kind;
+      await send(`health-${kind}`, `rules-${kind}`);
+      assert.match(panel(w, 'health').querySelector('.acct-err')?.textContent || '', want, `Health ${kind} error`);
+    }
+    const afterHealth = postCalls;
+    assert.ok(afterHealth >= 3, 'Health called CT_CLI_SIGNIN.postJson at call time');
+
+    // Rules accounts reads CT_CLI_SIGNIN.postJson at call time and preserves plain-text error messages.
+    w.document.querySelector('#nav-rules').click();
+    await settle(w);
+    for (const [kind, , , want] of cases) {
+      mode.kind = kind;
+      await send('health-empty', `rules-view-${kind}`);
+      assert.match(panel(w, 'rules').querySelector('.banner-warn')?.textContent || '', want, `Rules ${kind} error`);
+    }
+    assert.ok(postCalls >= afterHealth + 3, 'Rules called CT_CLI_SIGNIN.postJson at call time');
+  } finally {
+    w.CT_CLI_SIGNIN = origSignin;
+  }
+});

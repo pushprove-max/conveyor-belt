@@ -169,7 +169,7 @@
   }
 
   // ---- the view ----
-  let S, h, button, send, dk, near, draw, tmodel, ROWS;
+  let S, h, button, send, dk, near, draw, tmodel, ROWS, NO_SEAT;
   const ui = () => window.DASH_APP.use('verify-ui', S.ctx);
   const said = (el, text) => S.ctx.text.fill(el, text, null, new Set(), 'trim');
   const redraw = (act, el, file) => { S.keep = { act, file, near: el ? near(el) : undefined }; draw('tests'); };
@@ -248,7 +248,7 @@
       : list(`trim-${mode}`, groupsOf(mode === 'slow' ? slowOf(files) : files),
         (g) => pick(g.name, plural(g.files.length, 'file') + (g.cases === null ? '' : ` · ${plural(g.cases, 'case')}`), g.sec, g.files, chosen, `trim-area:${g.name}`));
     if (!rows[0].childElementCount) rows[0] = h('p', 'tests-fact', mode === 'slow' ? 'No test file has a time on record. Use By area or Files I choose.' : 'No test file matches.');
-    const why = !tmodel() ? 'Set the Tests model first. It is on this tab, in the view Test Settings & Auto-file.' : trim.progress ? 'A scan runs now.'
+    const why = !tmodel() ? `${NO_SEAT} It is on this tab, in the view Test Settings & Auto-file.` : trim.progress ? 'A scan runs now.'
       : !c.files.length ? 'Choose a file first.' : c.files.length > SCAN_MAX ? `One scan takes at most ${SCAN_MAX} files.` : null;
     const find = off(button('Find unneeded tests', 'btn-primary', 'trim-find', null, () => {
       S.tmStep.delete(dk('step'));
@@ -397,7 +397,7 @@
     return el;
   }
   window.DASH_APP.part('tests-trim', function (shared) {
-    ({ S, button, send, dk, near, draw, tmodel, ROWS } = shared);
+    ({ S, button, send, dk, near, draw, tmodel, ROWS, NO_SEAT } = shared);
     if (S) {
       h = (...a) => S.ctx.h(...a);
       Object.assign(S, { tmStep: new Map(), tmMode: new Map(), tmChosen: new Map(), tmShow: new Map(), tmFold: new Map(), tmPicks: new Map(), tmFind: '', tmQuery: '' });
