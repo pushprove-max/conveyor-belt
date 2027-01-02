@@ -208,9 +208,11 @@
       const m = /^Card\s+(\d+)(?:,\s*wave\s+\d+)?:\s*(.+)$/.exec(line.trim());
       if (!m) continue;
       const tail = m[2].trim();
+      const previous = /^filed before as (\S+)$/.exec(tail);
       const issue = /\/issues\/(\d+)\b/.exec(tail);
       const card = /^card\s+(\S+)\s+queued\b/i.exec(tail);
-      if (issue) refs[m[1]] = { ref: `#${issue[1]}`, url: tail };
+      if (previous) refs[m[1]] = { ref: previous[1] };
+      else if (issue) refs[m[1]] = { ref: `#${issue[1]}`, url: tail };
       else if (card) refs[m[1]] = { ref: card[1] };
       else if (/^#\d+$/.test(tail)) refs[m[1]] = { ref: tail };
     }
@@ -305,6 +307,7 @@
     function file(i) {
       const cards = waves[i];
       const args = [p.id, '--cards', cards.map((c) => c.n).join(','), ...cards.flatMap((c) => edits.get(c.n) || [])];
+      if (action === 'pattern-scan-file') args.push('--queue');
       host.send(action, args, filed, (t) => {
         const refs = parseRefs(t);
         allRefs = { ...allRefs, ...refs };
@@ -319,7 +322,12 @@
           if (i) return { prefix: `${filed()} Request ${i + 1}: ` };
           return lr?.msg;
         }
-        ctrl?.fail({ reason, refs: allRefs });
+        if (action === 'pattern-scan-file') {
+          allRefs = { ...allRefs, ...parseRefs(reason) };
+          const queueWarn = reason.includes('is filed, but could not be queued');
+          ctrl?.fail({ reason, refs: allRefs, forceToast: queueWarn,
+            taken: itemKeys.every(k => allRefs[k]), takenTitle: queueWarn ? 'Filed, not queued' : 'Filed' });
+        } else ctrl?.fail({ reason, refs: allRefs });
         if (i) return { prefix: `${filed()} Request ${i + 1}: ` };
       }, true, repo, { ctrl, keepOpen: true });
     }

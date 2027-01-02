@@ -818,7 +818,9 @@ class SnapshotPanelsTest(unittest.TestCase):
                "remainingGroups": 1, "reviewedPairs": 1, "remainingPairs": 2, "submittedPairs": 3, "resumable": True}
         run = {"id": "abcdef012345", "state": "running", "start": AT, "coverage": cov, "model": "m",
                "cli": "claude", "effort": "low", "fallbacks": [], "commit": "a" * 40}
+        run["retry"] = {"cli": "antigravity", "model": "gemini-helium-medium", "effort": "medium", "pairIds": ["b"]}
         part = snapshot_heals.auditpart(acts, [run], "ssot")
+        self.assertEqual(part["run"]["model"], "gemini-helium-medium", "live retry showed the original judge")
         self.assertEqual((part["expectedPairs"], part["decidedPairs"], part["run"]["coverage"]["reviewedGroups"]), (3, 1, 0))
         run.update(state="timed out", end=AT)
         checkpoint = {"scanId": run["id"], "digest": json.dumps(["evidence", ["claude", "m", "low", [], None]]),

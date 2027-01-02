@@ -254,6 +254,26 @@ class TerminalChatBgTests(unittest.TestCase):
         for bad in ('blocking error from command', '"Stop":'):
             self.assertNotIn(bad, ' '.join(parse_hook_feedback(raw_cw, session_repo='conveyor-belt')[:2]))
 
+        # A finished turn and a cut launch step used to hide agents still working.
+        path = self.tmp / 'background.jsonl'
+        meta = {'kind': 'lane-fast', 'cli': 'claude', 'agentSessionId': 'background', 'transcriptPath': str(path)}
+        records = [
+            {'type': 'user', 'timestamp': f'2026-12-30T05:00:0{i}Z',
+             'toolUseResult': {'status': 'async_launched', 'agentId': f'a{i}', 'description': f'Read {i}'},
+             'message': {'content': [{'type': 'tool_result', 'tool_use_id': f'call{i}', 'content': 'OK'}]}}
+            for i in range(3)
+        ]
+        # A sibling result must not take the launch away from the call named by the result.
+        records[0]['toolUseResult']['toolUseId'] = 'call0'
+        records[0]['message']['content'].append({'type': 'tool_result', 'tool_use_id': 'other', 'content': 'OK'})
+        records.extend({'type': 'assistant', 'uuid': f'reply{i}', 'message': {'content': 'done'}}
+                       for i in range(ds._term_chat_norm.TERM_CHAT_TAIL_EVENTS + 1))
+        path.write_text(_jsonl(records), encoding='utf-8')
+        page = ds._term_chat_norm.read_chat_from_meta('ct-bg', meta, tail=True, claude_roots=[str(self.tmp)])
+        self.assertEqual(page['background'][0]['callId'], 'call0')
+        self.assertEqual([(ev['label'], ev['status']) for ev in page['background']],
+                         [(f'Read {i}', 'running') for i in range(3)])
+
         # D3 (#4601): Claude Code matched task-notification updates its step in place; failure orphan shows quiet line.
         notif_fail = (
             '<task-notification>\n<task-id>tid-10</task-id>\n<tool-use-id>b-missing</tool-use-id>\n'

@@ -502,29 +502,24 @@ class BrowserController:
         node = desc.get('node') or {}
         kind = _native_kind(node)
         if kind == 'select':
-            info: dict[str, Any] = {'nativeInput': True, 'kind': 'select', 'backendDOMNodeId': bid, 'options': [], 'value': ''}
-            try:
-                obj_id = await self._resolve_object_id(sid, bid)
-                res = await self.client.send(
-                    'Runtime.callFunctionOn',
-                    {
-                        'objectId': obj_id,
-                        'functionDeclaration': (
-                            'function() { return { value: this.value, '
-                            'options: Array.from(this.options || []).map(o => '
-                            '({ value: o.value, label: o.text, selected: o.selected, disabled: o.disabled })) }; }'
-                        ),
-                        'returnByValue': True,
-                    },
-                    session_id=sid,
-                )
-                val = res.get('result', {}).get('value')
-                if isinstance(val, dict):
-                    info['value'] = val.get('value', '')
-                    info['options'] = val.get('options') or []
-            except _cdp.CDPError:
-                pass
-            return info
+            obj_id = await self._resolve_object_id(sid, bid)
+            res = await self.client.send(
+                'Runtime.callFunctionOn',
+                {
+                    'objectId': obj_id,
+                    'functionDeclaration': (
+                        'function() { return { value: this.value, disabled: this.matches(":disabled"), '
+                        'options: Array.from(this.options, o => '
+                        '({ value: o.value, label: o.label, selected: o.selected, disabled: o.matches(":disabled") })) }; }'
+                    ),
+                    'returnByValue': True,
+                },
+                session_id=sid,
+            )
+            val = res.get('result', {}).get('value')
+            if not isinstance(val, dict):
+                raise ValueError(f'Could not read the select choices: {res.get("exceptionDetails", res)}')
+            return {'nativeInput': True, 'kind': 'select', 'backendDOMNodeId': bid, **val}
         if kind:
             return {
                 'nativeInput': True,

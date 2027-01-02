@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // One set of filters and tabs for single-project and read-only code audits.
+window.DASH_APP.readAudit = async (params, signal) => {
+  const res = await window.fetch('api/audit-findings?' + new URLSearchParams(params), { cache: 'no-store', signal });
+  if (!res.ok) throw new Error(await res.text() || String(res.status));
+  return res.json();
+};
 window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, auditLabel, countLabel }) => {
   const { h } = inst.deps;
   const { ui, cfg } = inst;
   const pages = new Map();
+  const size = 50;
   let scope, detail, focusRepo, serial = 0;
 
   function refresh(repo) {
@@ -12,6 +18,8 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   }
 
   function suspend() {
+    ui.auditConfirm?.reset();
+    ui.retry = null;
     detail = null;
     focusRepo = undefined;
     for (const [repo, state] of pages) {
@@ -36,6 +44,8 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     focusRepo = undefined;
     detail = null;
     ui.checked.clear();
+    ui.across = false;
+    ui.selectionNote = '';
     ui.batchTarget = null;
   }
 
@@ -45,11 +55,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     scope = next;
   }
 
-  async function read(params) {
-    const res = await window.fetch('api/audit-findings?' + new URLSearchParams(params), { cache: 'no-store' });
-    if (!res.ok) throw new Error(await res.text() || String(res.status));
-    return res.json();
-  }
+  const read = window.DASH_APP.readAudit;
 
   function params(repo) {
     const q = { repo, audit: cfg.prefix, status: ui.tab };
@@ -73,15 +79,63 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
   }
 
   function move(repo, number) {
-    if (number !== pages.get(repo).number) ui.checked.clear();
+    const state = pages.get(repo);
+    if (number !== state.number && !ui.across) ui.checked.clear();
     detail = null;
     focusRepo = repo;
-    pages.set(repo, { number });
+    if (state.matches) {
+      state.number = number;
+      state.serial = ++serial;
+    } else pages.set(repo, { number });
     redrawNow(inst);
   }
 
+  // Never join pages from two stores. A new arrival can shift every page boundary.
+  async function matching(repo, state, first) {
+    const query = params(repo);
+    const rows = [];
+    for (let n = 1; n <= Math.ceil(first.total / size); n++) {
+      if (pages.get(repo) !== state) return;
+      const part = n === first.page ? first : await read({ ...query, page: n });
+      if (!first.revision || part.revision !== first.revision || part.total !== first.total ||
+          part.page !== n || !Array.isArray(part.rows) || part.rows.length !== Math.min(size, first.total - rows.length)) {
+        throw new Error('Audit results changed. Reload the findings and try again.');
+      }
+      rows.push(...part.rows);
+    }
+    if (rows.some(f => !f.pairId || !f.version) || new Set(rows.map(f => f.pairId)).size !== rows.length) {
+      throw new Error('Missing or duplicate finding identities. Reload the findings.');
+    }
+    state.matches = rows;
+  }
+
+  async function selectMatching(repo) {
+    const state = pages.get(repo);
+    if (!state || state.loading || ui.busy) return;
+    state.loading = true;
+    ui.selectionNote = '';
+    try {
+      if (!state.matches) {
+        redrawNow(inst);
+        await matching(repo, state, state.result);
+      }
+      if (pages.get(repo) !== state) return;
+      ui.across = true;
+      ui.checked.clear();
+      for (const f of state.matches) ui.checked.add(f.pairId);
+      ui.cur.identities = new Map(state.matches.map(f => [f.pairId, f]));
+    } catch (err) {
+      if (pages.get(repo) === state) {
+        ui.selectionNote = err.message;
+        refresh(repo);
+      }
+    } finally {
+      state.loading = false;
+      redrawNow(inst);
+    }
+  }
+
   function page(rows, repo = '', revision = '') {
-    const size = 50;
     let state = pages.get(repo);
     if (!state || state.revision !== revision) {
       const number = state?.number || 1;
@@ -89,9 +143,10 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       pages.set(repo, state);
       if (revision || ui.cur?.data.totals) detail = null;
       if (revision) {
-        read({ ...params(repo), page: number }).then(result => {
+        read({ ...params(repo), page: number }).then(async result => {
           if (!Array.isArray(result.rows) || !Number.isInteger(result.total) || !result.totals ||
               !Number.isInteger(result.page)) throw new Error('Invalid findings page.');
+          if (ui.across && ui.checked.size) await matching(repo, state, result);
           state.result = result;
           state.number = result.page;
         }).catch(err => { state.error = err.message; }).finally(() => {
@@ -100,7 +155,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       }
     }
     const result = state.result;
-    if (revision && !result) {
+    if (state.loading || (revision && !result)) {
       const bar = h('div', 'sh-chips sh-audit-pages');
       bar.setAttribute('role', 'status');
       bar.dataset.key = 'page:' + state.serial;
@@ -112,11 +167,13 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     const total = result ? result.total : rows.length;
     state.number = Math.min(state.number, Math.max(1, Math.ceil(total / size)));
     const start = (state.number - 1) * size;
-    const shown = result ? result.rows : rows.slice(start, start + size);
-    if (!revision && total <= size) return { shown, more: [] };
+    if (!revision) state.matches = rows;
+    const shown = state.matches ? state.matches.slice(start, start + size) : result.rows;
+    const view = { shown, result, total, matches: state.matches };
+    if (!revision && total <= size) return { ...view, more: [] };
     const range = inst.verify.resultBar(start, shown.length, total, delta => move(repo, state.number + delta), ui.busy);
     range.dataset.key = 'range:' + state.serial;
-    return { shown, result, more: [range] };
+    return { ...view, more: [range] };
   }
 
   function results(x, data) {
@@ -204,7 +261,7 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
       };
       tiles.append(inst.verify.kpiTileEl({
         label: 'Unjudged', value: String(uCount), active: false, onClick: onUnjudged,
-        sub: uCount ? 'Model refused; watermark held' : 'No unjudged candidates',
+        sub: uCount ? 'Review incomplete · Watermark held' : 'No unjudged candidates',
         status: uCount ? 'Held' : 'Clear', tone: uCount ? 'warn' : 'ok',
       }));
       const uTab = h('button', '', 'Unjudged ');
@@ -290,5 +347,5 @@ window.DASH_APP.part('heals-audit-tabs', ({ inst, redrawNow, resetFilters, audit
     bar.append(search, reset);
     return bar;
   }
-  return { controls, filters, page, results, begin, suspend, evidence, refresh, focusPage };
+  return { controls, filters, page, results, begin, suspend, evidence, refresh, focusPage, selectMatching };
 });

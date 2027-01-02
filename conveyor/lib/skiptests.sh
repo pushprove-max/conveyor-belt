@@ -41,14 +41,6 @@ skiprun() { # <card id>
       | .step == "start" and .of == "test" and (.before // "") == ""' > /dev/null \
     && pid=$(jq -er 'select(.step == "test") | .pid | numbers' "$CARDS/$1.live" 2>/dev/null) && kill -0 "$pid" 2>/dev/null && echo "$pid"
 }
-# The modes skiptests() takes for the card now, one a line: land while its Test step's run runs, and fix too once that
-# run has a failure to fix (ownfailed()); none otherwise. The Board shows a Skip tests button for each (actsnap(),
-# lib/snapshot.sh).
-skipmodes() { # <card id>
-  skiprun "$1" > /dev/null || return 0
-  echo land
-  ! ownfailed "$CARDS/$1" || echo fix
-}
 
 # Read and removed once a card's own run (tests() with no field and no mode) ends: TEST_OWNSKIP is land or fix when the
 # run did not pass. A run that passed before the TERM came keeps its pass. Any other line in the file is refused,

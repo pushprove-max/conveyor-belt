@@ -136,8 +136,6 @@ for name, (sub, rows, want) in json.loads((root / "history").read_text()).items(
     hostcli.routesnow = lambda f: {"subscription": sub}
     results = {k: json.loads((d / k).read_text() or "null") for k in ("store", "dry")}
     results["snapshot"] = hostcli.guardread(h, ask=False)
-    if name == "busy":
-        results["telemetry"] = hostcli.lastread(f, "first")
     # Stored guard results omit account. Each timestamp belongs to just one account.
     accounts = {r["time"]: r["account"] for r in rows}
     for reader, result in results.items():

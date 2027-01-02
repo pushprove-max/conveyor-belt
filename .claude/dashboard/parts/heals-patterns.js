@@ -91,13 +91,18 @@
 
     function actNow(a) {
       const elH = localS.ctx.h, name = ACTS[a.action] || String(a.action);
-      if (a.state === 'queued') return [progress(`Waiting: ${name}`), elH('span', 'board-from', 'Queued')];
+      if (a.state === 'queued') return [progress(`Waiting: ${name}`)];
       if (a.state === 'running') {
         const t0 = Date.parse(a.start || ''), u = Number.isNaN(t0) ? 0 : Math.max(0, (localS.ctx.now() - t0) / 1000);
         const lim = num(a.limit) || 0;
         const bar = a.total && num(a.reviewed) !== null && a.reviewed < a.total
           ? progress('Evidence windows reviewed', a.reviewed, a.total) : progress(name);
-        return [bar, elH('span', 'board-from', lim ? `Running: ${mmss(u)} of the ${mmss(lim)} time limit` : `Running: ${mmss(u)} used`)];
+        if (!Number.isFinite(t0)) return [bar];
+        const duration = elH('span', 'audit-duration', localS.ctx.text.clockTook(u));
+        duration.dataset.start = t0;
+        const used = elH('span', 'board-from');
+        used.append(duration, lim ? ` of the ${mmss(lim)} time limit` : ' used');
+        return [bar, used];
       }
       const t0 = Date.parse(a.start || ''), t1 = Date.parse(a.end || '');
       const took = Number.isNaN(t0) || Number.isNaN(t1) ? '' : mmss((t1 - t0) / 1000);
@@ -169,9 +174,20 @@
       return root;
     }
 
+    const watch = window.DASH_APP.auditStart.watch('patterns', drawNow);
+    localS.checkProgress = watch.check;
+    let published;
     function drawNow() {
       const el = localS.el;
       if (!el || !localS.d) return;
+      const repo = localS.d.repo;
+      const saved = published.running || published.status || published.latest;
+      const run = watch.observe(repo, localS.psSent.get(repo), saved);
+      if (run && run !== saved) {
+        localS.d.tests.patternScan = live(run) ? { ...published, running: run }
+          : { ...published, running: null, status: run };
+        localS.d.testActions.actions = live(run) ? [run] : [];
+      }
       const root = rootOf(el);
       placed(root, () => [patternsPart([])], still, localS.ctx, window.DASH_APP.testsPlace);
       window.ACT_FEEDBACK?.sync?.(root);
@@ -185,6 +201,7 @@
       localS.ctx = healsS.ctx;
       localS.ctxs = { tests: healsS.ctx };
       const rows = list(m?.lists).filter((r) => obj(r) && typeof r.repo === 'string');
+      if (rows.length !== 1) watch.suspend();
       if (!rows.length) {
         localS.d = null;
         el.replaceChildren(healsS.ctx.state('empty', 'No commit patterns to show', 'Conveyor has not read Self-heals data for a project yet.'));
@@ -208,6 +225,7 @@
         localS.stopping.clear();
       }
       localS.d = nextD;
+      published = nextD.tests.patternScan;
       if (nextSnap) {
         localS.lastRun = nextRun;
         const curActions = actions();
@@ -235,6 +253,6 @@
       if (localS.scanError(repo, localS.psSent.get(repo)?.runId)) drawNow();
     }
 
-    return { draw, checkFailure };
+    return { draw, checkFailure, progress: watch, suspend: watch.suspend };
   });
 })();

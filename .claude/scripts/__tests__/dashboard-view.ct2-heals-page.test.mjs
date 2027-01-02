@@ -898,13 +898,13 @@ test('SSOT Drift: open findings, ribbon badge, filter pills, quote diffs, card e
   };
   w.posts.splice(0);
   const batchBtn = doc.querySelector('[data-act="ssot-file-batch"]');
-  assert.match(batchBtn.textContent, /File 2 selected as batch/);
+  assert.match(batchBtn.textContent, /File and queue 2/);
   batchBtn.click(); batchBtn.click();
   await settle(); await settle();
   w.reply = origReply;
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{
     action: 'ssot-file',
-    args: [SSOT_RUN, '--cards', '2,3', '--batch', '--prio', 'P0', '--held'],
+    args: [SSOT_RUN, '--cards', '2,3', '--batch', '--prio', 'P0', '--queue'],
     repo: 'sample',
   }]);
   assert.deepEqual(rowPairs(), [fEx.pairId], 'partial failure removes filed card 2 and keeps unfiled card 3');
@@ -1036,8 +1036,8 @@ test('SSOT Drift: zero-self-heals first audit, clean start/stop note, area scope
   assert.equal(wZero.document.querySelector('[data-act="ssot-area"]').disabled, true, 'area input disabled while audit is queued');
   assert.equal(wZero.document.querySelector('#subribbon [data-sub="audits"] .sub-count').textContent, 'LIVE');
   assert.equal(wZero.document.querySelector('.sh-audits-hub [data-audit="ssot"] .chip').textContent, 'LIVE');
-  assert.match(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta .chip-quiet:not(.sh-ssot-sha-badge)').textContent, /^Queued$/);
-  assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Queued audit');
+  assert.equal(wZero.document.querySelector('.sh-ssot-top .sh-ssot-meta'), null, 'the top bar must not repeat the live status and SHA');
+  assert.equal(wZero.document.querySelector('.sh-ssot-running .sh-sub').textContent, 'Audit progress');
   assert.match(wZero.document.querySelector('.sh-ssot-running .sh-chk-head .chip-quiet').textContent, /^Queued/);
   assert.equal(wZero.document.querySelector('.sh-ssot-running [role="progressbar"]').getAttribute('aria-valuenow'), null);
 
@@ -1202,7 +1202,7 @@ test('SSOT Drift: Select all tri-state bar, condition scoping, zero-match hide, 
   assert.equal(pickAll().checked, true);
   assert.equal(pickAll().indeterminate, false);
   assert.equal(pickClear().disabled, false);
-  assert.match(doc.querySelector('[data-act="ssot-file-batch"]').textContent, /File 3 selected as batch/);
+  assert.match(doc.querySelector('[data-act="ssot-file-batch"]').textContent, /File and queue 3/);
   assert.equal(doc.querySelector('[data-act="ssot-file-batch"]').disabled, false);
 
   pickAll().click();
@@ -1300,14 +1300,14 @@ test('SSOT Drift: multi-select files with --batch and marks bundled findings fil
   const doc = w.document;
   const rowPairs = () => Array.from(doc.querySelectorAll('.sh-ssot-rows > li.sh-ssot-row'), (li) => li.dataset.pair);
 
-  // 1. Selecting 1 finding keeps "File 1 selected card" and posts ssot-file without --batch.
+  // 1. Selecting 1 finding keeps "File and queue 1" and posts ssot-file without --batch.
   const cb3 = doc.querySelector(`.sh-ssot-row[data-pair="${f3.pairId}"] [data-act="ssot-check"]`);
   cb3.checked = true; cb3.dispatchEvent(new w.Event('change'));
   const oneBtn = doc.querySelector('[data-act="ssot-file-batch"]');
-  assert.equal(oneBtn.textContent, 'File 1 selected card');
+  assert.equal(oneBtn.textContent, 'File and queue 1');
   w.posts.splice(0);
   oneBtn.click();
-  assert.equal(oneBtn.textContent, 'Click again to file 1 selected card held');
+  assert.equal(oneBtn.textContent, 'Click again to confirm · File and queue 1');
   const origReply = w.reply;
   try {
     w.reply = { ok: true, status: 200, text: () => Promise.resolve('Card 3, wave 2: https://github.com/example/sample/issues/41') };
@@ -1315,27 +1315,27 @@ test('SSOT Drift: multi-select files with --batch and marks bundled findings fil
     await settle(); await settle();
     assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{
       action: 'ssot-file',
-      args: [SSOT_RUN, '--cards', '3', '--prio', 'P2', '--held'],
+      args: [SSOT_RUN, '--cards', '3', '--prio', 'P2', '--queue'],
       repo: 'sample',
     }]);
     assert.deepEqual(rowPairs(), [f1.pairId, f2.pairId, f4.pairId]);
 
-    // 2. Selecting 2 findings labels "File 2 selected as batch", posts --batch, and marks both findings Filed with #42.
+    // 2. Selecting 2 findings labels "File and queue 2", posts --batch, and marks both findings Filed with #42.
     for (const pid of [f1.pairId, f2.pairId]) {
       const cb = doc.querySelector(`.sh-ssot-row[data-pair="${pid}"] [data-act="ssot-check"]`);
       cb.checked = true; cb.dispatchEvent(new w.Event('change'));
     }
     const batchBtn = doc.querySelector('[data-act="ssot-file-batch"]');
-    assert.equal(batchBtn.textContent, 'File 2 selected as batch');
+    assert.equal(batchBtn.textContent, 'File and queue 2');
     w.posts.splice(0);
     batchBtn.click();
-    assert.equal(batchBtn.textContent, 'Click again to file 2 selected findings as batch card(s) held');
+    assert.equal(batchBtn.textContent, 'Click again to confirm · File and queue 2');
     w.reply = { ok: true, status: 200, text: () => Promise.resolve('Batch 1 (cards 1,2): #42') };
     batchBtn.click();
     await settle(); await settle();
     assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{
       action: 'ssot-file',
-      args: [SSOT_RUN, '--cards', '1,2', '--batch', '--prio', 'P1', '--held'],
+      args: [SSOT_RUN, '--cards', '1,2', '--batch', '--prio', 'P1', '--queue'],
       repo: 'sample',
     }]);
     assert.deepEqual(rowPairs(), [f4.pairId], 'both bundled findings leave open list immediately');
@@ -1412,9 +1412,9 @@ test('Code audit batch uses snapshot marks for single request, retries only fail
   w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 3, wave 1: #202') }) };
   batchBtn().click(); await settle(); await settle();
   assert.deepEqual(w.posts.map((p) => p.body), [{
-    action: 'ssot-file', args: [SSOT_RUN, '--cards', '3', '--prio', 'P1', '--held'], repo: 'sample',
+    action: 'ssot-file', args: [SSOT_RUN, '--cards', '3', '--prio', 'P1', '--queue'], repo: 'sample',
   }]);
-  assert.match(doc.querySelector('#toast-stack .toast.ok')?.textContent || '', /1 card filed.*#202/);
+  assert.match(doc.querySelector('#toast-stack .toast.ok')?.textContent || '', /1 finding filed in 1 card.*#202/);
 });
 
 // Bug it catches (D3, D4): multi-group code audit batch counted requests instead of items and retried already-filed groups;
@@ -1456,8 +1456,8 @@ test('Code audit multi-group batch counts items as replies arrive, retries faile
   w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('Card 2, wave 1: #302') }) };
   batchBtn().click(); await settle(); await settle(); await settle();
   assert.deepEqual(w.posts.map((p) => p.body.args), [
-    [SSOT_RUN, '--cards', '2', '--prio', 'P2', '--held'],
-    [SSOT_RUN, '--cards', '3', '--prio', 'P3', '--held'],
+    [SSOT_RUN, '--cards', '2', '--prio', 'P2', '--queue'],
+    [SSOT_RUN, '--cards', '3', '--prio', 'P3', '--queue'],
   ]);
 
   // Single-card File & queue with queueWarn shows warn toast after editor closes.
@@ -1519,7 +1519,7 @@ test('Code audit feedback stays scoped to its project across project switches an
   assert.equal(runBtn().dataset.focus, 'ssot-run:widgetshop');
   const cbB = doc.querySelector(`.sh-ssot-row[data-pair="${fB.pairId}"] [data-act="ssot-check"]`);
   cbB.checked = true; cbB.dispatchEvent(new w.Event('change'));
-  assert.equal(batchBtn().textContent, 'File 1 selected card', 'widgetshop batch button is not overwritten by sample refusal');
+  assert.equal(batchBtn().textContent, 'File and queue 1', 'widgetshop batch button is not overwritten by sample refusal');
   assert.equal(batchBtn().dataset.focus, 'ssot-file-batch:widgetshop');
 
   w.history.pushState({}, '', '?tab=selfheals&view=ssot');
@@ -1590,7 +1590,7 @@ test('Code audit batch selection change or clear removes row failure badges and 
   await settle();
   assert.equal(doc.querySelector('.sh-ssot-row.is-bad'), null, 'no stale .is-bad badge after unchecking one row');
   assert.equal(doc.querySelector('.sh-ssot-row .af-state'), null, 'no stale row state after unchecking one row');
-  assert.equal(batchBtn().textContent, 'File 1 selected card');
+  assert.equal(batchBtn().textContent, 'File and queue 1');
 
   // Fail again on f2, then uncheck f2 to reach 0 selected: no stale badge and no error toast.
   batchBtn().click(); batchBtn().click();
@@ -1624,14 +1624,14 @@ test('Code audit batch keeps ok confirmation and skipped note when an unfileable
   const batchBtn = () => doc.querySelector('[data-act="ssot-file-batch"]');
   batchBtn().click(); batchBtn().click();
   await settle(); await settle();
-  assert.equal(batchBtn().textContent, '✓ 1 card filed', 'ok feedback stays visible when unfileable finding remains checked');
+  assert.equal(batchBtn().textContent, '✓ 1 finding filed in 1 card · 1 issue', 'ok feedback stays visible when unfileable finding remains checked');
   assert.match(batchBtn().nextElementSibling?.textContent || '', /#401.*1 finding skipped: no card number/, 'skipped-finding note stays visible');
 
   // Checking another finding clears the previous ok feedback so the new selection can be filed.
   const cb3 = doc.querySelector(`.sh-ssot-row[data-pair="${f3.pairId}"] [data-act="ssot-check"]`);
   cb3.checked = true; cb3.dispatchEvent(new w.Event('change'));
   await settle();
-  assert.equal(batchBtn().textContent, 'File 2 selected as batch');
+  assert.equal(batchBtn().textContent, 'File and queue 1');
   assert.equal(batchBtn().nextElementSibling?.className, 'btn btn-quiet', 'stale ok note cleared on selection change');
 });
 

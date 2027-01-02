@@ -181,10 +181,10 @@
 #   commit on main since the card's time and that main still lists: {file, commit, date} (fufiles(), pylib/snapshot/parts.py, the 50 oldest
 #   held follow-ups a build)}. null when their record is missing or cannot be
 #   read. Given with or without the open issues.
-#   red: the main-red fix cards the pick would start ahead of the queue (redqueued(), lib/cardlanes.sh), each {title,
+#   red: the main-red fix cards the pick would start ahead of the queue (redqueued(), pylib/snapshot/release.py), each {title,
 #   sha: main's commit}, oldest first, so the Rules tab's lanes can show where each would start; [] for none.
 #   unserved: each kind of the queued issues (order), cards (cards, less the held and those a rule skips) and main-red
-#   fixes (red, kind red) that no lane takes, while laneLend is off (unserved(), lib/cardlanes.sh), as {kind, count,
+#   fixes (red, kind red) that no lane takes, while laneLend is off (unserved(), pylib/snapshot/snapbelt.py), as {kind, count,
 #   cards: the issue numbers, card ids and main-red commits}; [] when every queued kind has a lane, or the control record does not read.
 # open: every open issue and where it is (issues: each with its labels and lead, the first paragraph of its body,
 #   for the Board's Start plan: snapopen.lead()), below at open; umbrellas: each open parent
@@ -204,7 +204,7 @@
 #   {card, issue, step (its step on the record: rows.jq x.at), account, reviewAccount}, the accounts as its worktree
 #   line names them (null: the default login; for a review, its account).
 # limits: the weekly limit reading of each Claude account a card started on the control record runs on, the guard's
-#   (guardaccts, lib/paths.sh): [{account (null: the default login), uses (build, fix: repairs alone, review), pct, readAt, email (its
+#   (guardaccts, pylib/snapshot/hostcli.py): [{account (null: the default login), uses (build, fix: repairs alone, review), pct, readAt, email (its
 #   login on this machine), resetsAt?, fiveHourPct?, fiveHourResetsAt?}]; null when it could not be read.
 # codexLimit: the build machine's latest Codex weekly reading, when available: {usedPct, readAt, windowStart,
 #   resetsAt, goalPct, underPts, paceSec, timeLeftSec}.
@@ -347,16 +347,16 @@
 #   TAMAX; each null in a shell that has not sourced its file).
 # tests: each test file's figures, the test settings of the pack and the totals of the card test steps
 #   (lib/testfiles.sh testspart() says what it holds), settings.survey, the test-speed survey's setting, last
-#   filing and next date (lib/survey.sh surveystate()), and suitePlan, the newest suite plan that ended done, its
+#   filing and next date (pylib/snapshot/suite.py surveystate()), and suitePlan, the newest suite plan that ended done, its
 #   toggles, cards, the accelerators' status, its filed cards, the newest timed full-suite run at its start, when its
 #   filed cards landed (lib/suiteplan.sh spsnap()), and suiteNow, the newest timed full-suite run, this machine's cores and accelerators now
-#   (lib/suiteplan.sh spnow()), and patternScan, the pattern scan running now (else the first queued one), the
+#   (pylib/snapshot/suite.py spnow()), and patternScan, the pattern scan running now (else the first queued one), the
 #   newest that ended done, the patterns store and its watermark, the commits since it and the counts of the landed
 #   patterns (lib/patternscan.sh pssnap()), and nightlyOff, NIGHTLYOFF (lib/control.sh) while the pack names test.main
 #   and the rule nightly is off, else left out, and releaseTier, with test.cardSpine set, {files, lastWhole, staleDays}
 #   (releasetier(), pylib/snapshot/tests.py), else left out; null when the pack cannot be read.
 # testMap: the Tests page's Test map part: the map's state, its coverage tool, the last whole-suite run's seconds and
-#   the last build by hand (lib/testmap.sh mapboard() says what it holds); null when the pack cannot be read.
+#   the last build by hand (pylib/snapshot/testmap.py mapboard() says what it holds); null when the pack cannot be read.
 # bench: the Benchmarks tab's live part: the SWE-bench runs' board.json (bench/swe.sh swe_board() says what it
 #   holds: the run in progress, the versions, the expected figures; the tab reads the runs and results when shown,
 #   `bench swe history` and `bench swe show`); null before any run.

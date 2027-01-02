@@ -4,7 +4,7 @@
 branch is on main (branchon()) and the landed commits main lacks (offmain(), lib/lane.sh), the three days, the whole
 test's failure, the engine's refused commit, the flaky cases, the test rules' burst, the models with no price and their
 notes (foremandir()), the full test suite, the Rules presets (presetlist()) and the split settings; and the kept parts
-of the Tests page (snappart(), snapkeys())."""
+of the Tests page (keyed(), snapkeys())."""
 import contextlib
 import datetime
 import fcntl
@@ -682,24 +682,6 @@ def suitedefaults(f):
     if not isinstance(d, dict) or not all(isinstance(d.get(k), str) and d.get(k) for k in ("size", "idleStop", "dir")):
         return None
     return {k: d[k] for k in ("size", "idleStop", "dir")}
-
-
-def keptpart(f, name, key, make):
-    """snappart(): the part kept under key in STATE's snapparts folder, else make() written there; None when make
-    gives none."""
-    p = os.path.join(f.st, PARTS, name)
-    t = readtext(p)
-    if key and t is not None:
-        h, _, rest = t.partition("\n")
-        if h == str(len(key)) and rest.startswith(key) and rest[len(key):]:
-            with contextlib.suppress(ValueError):
-                return loads(rest[len(key):])
-    v = make()
-    if key and v is not None:
-        with contextlib.suppress(OSError):
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            writeatomic(p, f"{len(key)}\n{key}{enc(v)}\n")
-    return v
 
 
 def keyed(f, name, key, make, *, previous=None):

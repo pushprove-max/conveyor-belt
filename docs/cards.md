@@ -1611,8 +1611,15 @@ Each batch can cost money. **Cancel** or a change to the scope or model cancels 
 To stop a run, select **Stop** twice.
 
 **Starting** means the Board sent the request. **Started** means the build machine accepted it.
-The Board shows the elapsed time until it receives progress or the result. Any findings still on the page
-come from the previous run. **Check status** requests fresh data without starting another audit.
+The Board checks the accepted run and shows **Queued** or **Running**. It shows elapsed time and how long
+since the last change. A wave can take time without reporting more reviewed pairs. Commit Patterns counts
+evidence windows. **Status unavailable** means the Board could not read the run. **Check status** asks for
+fresh data without starting another audit. Earlier findings stay below the progress report.
+
+**Coverage incomplete** shows how much work remains and why the review ended. Verified findings from
+this run count separately from all stored open findings. If **Continue** appears, confirm it to review
+the remaining work at the saved revision. The remaining work can cost money.
+
 If the reply is lost, the audit may still run. After five minutes you can confirm that you checked for
 an active run before you start again. **View findings** takes you to the results.
 
@@ -1720,6 +1727,13 @@ If you pass `--fallback` (up to two models), Conveyor retries only unjudged pair
 If all models refuse a multi-candidate batch, Conveyor splits the batch into smaller slices (at most six calls on the last model).
 If no candidates remain, Conveyor makes no model call. A non-empty run with zero valid decisions ends `failed`.
 A verified pair can reopen if the problem returns.
+
+**Review incomplete** lists the cause for each candidate, such as invalid output or a refusal.
+Select one or more candidates, or choose **Select all visible**. **Clear** removes the selection.
+Choose a CLI, model and effort for this retry. Select **Retry selected**, check the count, model and revision,
+then select it again to confirm the cost. Conveyor sends only those candidates and keeps the earlier decisions.
+The retry keeps the fallback settings and leaves your defaults unchanged. **Continue** uses the original model
+for all remaining pairs. Both actions need a current checkpoint at the same revision.
 After a card lands, run the audit's [`verify` command](commands.md). It checks the original symbols or
 replays the inputs that exposed a guard conflict. If it cannot check the evidence, it reports `Could not verify`.
 
@@ -1751,19 +1765,29 @@ and how many there are in all. Search and filters apply to all open findings in 
 that the skeptic disputed, choose **Show Disputed**. In **Performance**, **Disputed** shows only those findings.
 The ribbon counts all open findings. If a page fails to load, choose **Retry**.
 
-**Select all visible** checks only the findings on this page. Changing the page or filters clears those checks.
-Review the selection before you confirm filing. **Short preview** marks a cut quote or card body. Choose
+**Select all visible** checks only this page. Those checks clear when you leave the page.
+**Select all matching** checks the open findings on every page for this project, audit and set of filters.
+Uncheck exceptions on any page. New arrivals stay unchecked. Changing filters clears the selection.
+
+Check the counts and confirm **File and queue**. This approves the batch for the normal queue. You do not
+need to start each card in **Needs You**. Conveyor groups findings by scan, priority and area. Several
+findings can share one card. The Board shows how many findings must stay held for review and files them
+separately. If a request fails, retry only the findings still selected. If a card was filed but could not
+be queued, use the release instruction beside its reference.
+
+**Short preview** marks a cut quote or card body. Choose
 **Full evidence and card** to read the stored text, including the skeptic's quote. If the preview cuts the
 body, the title and body stay read-only. Filing uses the full original card.
 
 For **Commit Patterns**, choose one project. Read the latest results in **Proposals**, older proposals and
 closed patterns in **History**, and landed patterns in **Landed Impact**. Open **Stored evidence** for the
-pattern's target and signature when available. Only selected cards on the current page can be filed.
+pattern's target and signature when available. **Select all matching** includes proposals beyond **Show more**.
+Confirming a selection, prevention cards or a cluster batch approves queueing.
 
 Open SSOT findings filter by condition (**All**, **Diverged**, **Bypass**, **Exact copy**) and open in a master-detail
 split showing side-by-side **Canonical** and **Copy** code quotes with differing lines highlighted. In the **Review &
 edit card** panel, edit **Title**, **Priority**, and **Body** and file a card with two-click **File held** or **File &
-queue**, or check rows and run two-click **File N selected cards**. On a partial failure, already filed cards leave the
+queue**, or check rows and confirm **File and queue**. On a partial failure, already filed cards leave the
 selection and the note names both what filed and what failed. **Dismiss as intentional** saves a one-line reason and
 moves the finding into the collapsible **Dismissed** fold, where **Restore** returns it to open. The collapsible
 **Filed and landed** fold lists filed and landed findings with their post-landing verification status (`Verified`,

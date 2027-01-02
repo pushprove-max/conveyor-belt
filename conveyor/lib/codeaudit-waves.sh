@@ -2,10 +2,17 @@
 # Unified wave runner, explicit --fallback chain routing, per-model account resolution, and bounded 1B auto-split
 # rescue for code audits (sourced by lib/codeaudit.sh).
 
+# Newest rows come first. Keep their cause and evidence, but remember every judge for each pair.
+# Older checkpoints recorded only refusedBy, which is null for non-refusals.
+CA_MERGE_UNJUDGED='def merge_unjudged:
+  group_by(.pairId) | map(.[0] + {tried: ([.[] |
+    (.tried // (if (.refusedBy // "") != "" then [.refusedBy] else [] end))[]
+  ] | unique)});'
+
 # Merge one wave's parsed findings, cards, and skipped items into the running multi-wave result, deduplicating by
 # pairId across waves. Reads both payloads via --slurpfile so large multi-wave runs never hit argv limits.
 ca_merge() { # <merged json> <wave json> <wave number>
-  jq -cn --slurpfile m <(printf '%s' "$1") --slurpfile w <(printf '%s' "$2") --argjson b "$3" '
+  jq -cn --slurpfile m <(printf '%s' "$1") --slurpfile w <(printf '%s' "$2") --argjson b "$3" "$CA_MERGE_UNJUDGED"'
     $m[0] as $acc | $w[0] as $cur
     | ($acc.findings | map({key: .pairId, value: true}) | from_entries) as $seen
     | [$cur.findings[] | select($seen[.pairId] == null)] as $newf
@@ -14,7 +21,9 @@ ca_merge() { # <merged json> <wave json> <wave number>
     | [$cur.cards[] | select($keep[.pairId])] as $newc
     | {findings: ($acc.findings + $newf), cards: ($acc.cards + $newc),
        skipped: ($acc.skipped + $cur.skipped + $dups),
-       unjudged: ($acc.unjudged // [])}'
+       unjudged: (($cur.unjudged // []) + ($acc.unjudged // []) | merge_unjudged)}
+    | INDEX((.findings[], (.skipped[] | select(.fingerprint))); .pairId) as $done
+    | .unjudged |= map(select($done[.pairId] == null))'
 }
 
 # Build a subset dossier JSON containing only the requested pairIds (preserving candidate fields and sha).
@@ -45,7 +54,7 @@ ca_make_unjudged() { # <dossier file> <pairIds json array> <cause> <model spec>
         pairId: $pid,
         detector: ($meta[$pid].detector // null),
         location: ($meta[$pid].location // null),
-        cause: $cause,
+        cause: $cause, tried: (if $by=="" then [] else [$by] end),
         refusedBy: (if $by == "" then null else $by end)
       }]' "$1" 2>/dev/null
 }
@@ -89,6 +98,9 @@ ca_wave_try() { # <record> <wt> <dossier> <atxt> <aev> <cli> <model> <effort> <r
   if ! pids=$(jq -ce "$CA_DOSSIERPIDS" "$dpath") || ! gone=$(ca_gone "$pids"); then
     state=failed; why="Cannot read $dpath or the $CA_LABEL findings store."; return 1
   fi
+  if [ "$retry_ids" != null ] && [ "$gone" != '{}' ]; then
+    state=failed; why="A selected pair is now excluded. Refresh the audit."; return 1
+  fi
   p=$(ca_prompt "$sha" "$area" "$gone" "$(cat "$dpath")")
   : > "$atxt"; : > "$aev"; : > "$aerr"
   printf '%s\n' "$hdr" >> "$f.txt"
@@ -112,20 +124,20 @@ ca_wave_try() { # <record> <wt> <dossier> <atxt> <aev> <cli> <model> <effort> <r
   fi
   if ca_is_switch_cause "$try_cause"; then
     try_err=$(cliwords "$(tail -n 12 "$aerr" 2>/dev/null)")
-    try_unjudged=$(ca_make_unjudged "$dpath" "$pids" "$try_cause" "$mspec") || try_unjudged='[]'
-    return 0
-  fi
-  if ! try_wres=$(ca_parse "$atxt" "$r" "$dpath" "$try_cause" "$mspec"); then
+  elif ! try_wres=$(ca_parse "$atxt" "$r" "$dpath" "$try_cause" "$mspec"); then
     if [ -n "$stopped" ]; then return 0; fi
     try_cause=invalid_output
-    try_unjudged=$(ca_make_unjudged "$dpath" "$pids" "invalid_output" "$mspec") || try_unjudged='[]'
-    try_wres=$(jq -c '{findings:[],cards:[],skipped:[],unjudged:.}' <<<"$try_unjudged")
+  else
+    try_dec=$(ca_decisions_count "$try_wres")
+    try_unjudged=$(jq -c '.unjudged // []' <<<"$try_wres" 2>/dev/null) || try_unjudged='[]'
+    if [ -z "$try_cause" ] && [ "$(jq -r 'length' <<<"$try_unjudged")" -gt 0 ]; then
+      try_cause=$(jq -r 'first(.[].cause) // "no_answer"' <<<"$try_unjudged")
+    fi
     return 0
   fi
-  try_dec=$(ca_decisions_count "$try_wres")
-  try_unjudged=$(jq -c '.unjudged // []' <<<"$try_wres" 2>/dev/null) || try_unjudged='[]'
-  if [ -z "$try_cause" ] && [ "$(jq -r 'length' <<<"$try_unjudged")" -gt 0 ]; then
-    try_cause=$(jq -r 'first(.[].cause) // "no_answer"' <<<"$try_unjudged")
+  if ! try_unjudged=$(ca_make_unjudged "$dpath" "$pids" "$try_cause" "$mspec") ||
+     ! try_wres=$(jq -c '{findings:[],cards:[],skipped:[],unjudged:.}' <<<"$try_unjudged"); then
+    state=failed; why="Cannot record the failed attempt by $mspec."; return 1
   fi
 }
 
@@ -134,8 +146,8 @@ ca_wave_try() { # <record> <wt> <dossier> <atxt> <aev> <cli> <model> <effort> <r
 ca_save_incremental() { # <record> <wave res> <merged> <cov> <extra unjudged json> <wave num> <advance 0|1>
   local r=$1 wres=$2 m=$3 extra_u=$5 wn=$6 adv=$7 wsave werr src
   werr=$(mktemp) || { state=failed; why="Cannot prepare the results of wave $wn."; return 1; }
-  wsave=$(jq -cn --slurpfile w <(printf '%s' "$wres") --slurpfile m <(printf '%s' "$m") --slurpfile eu <(printf '%s' "$extra_u") '
-    $w[0] + {unjudged: ((($m[0].unjudged // []) + $eu[0]) | unique_by(.pairId))}' 2>"$werr") || {
+  wsave=$(jq -cn --slurpfile w <(printf '%s' "$wres") --slurpfile m <(printf '%s' "$m") --slurpfile eu <(printf '%s' "$extra_u") "$CA_MERGE_UNJUDGED"'
+    $w[0] + {unjudged: (($eu[0] + ($m[0].unjudged // [])) | merge_unjudged)}' 2>"$werr") || {
     state=failed; why="the results of $CA_LABEL audit wave $wn could not be prepared: $(cat "$werr" 2>/dev/null)"; rm -f "$werr"; return 1
   }
   rm -f "$werr"
@@ -232,7 +244,7 @@ ca_split_rescue() { # <record> <wt> <cov> <bdir> <bpath> <wave i> <bcount> <pend
   if [ ${#kept_u[@]} -eq 0 ]; then
     wave_u='[]'
   else
-    wave_u=$(printf '%s\n' "${kept_u[@]}" | jq -cs 'add // [] | unique_by(.pairId)')
+    wave_u=$(printf '%s\n' "${kept_u[@]}" | jq -cs "$CA_MERGE_UNJUDGED"'add // [] | merge_unjudged')
   fi
 }
 
@@ -255,9 +267,20 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
   [ "$(jq -r '(.skeptic | type) == "object"' <<<"$r" 2>/dev/null)" != true ] || has_sk=1
   trunc=$(jq -r '.truncated == true' <<<"$cov" 2>/dev/null) || trunc=true
   [ "$trunc" != true ] || ever_held=1
+  if [ "$retry_ids" != null ]; then
+    jqget "$(jq -ce '.retry' <<<"$r")" cli cli model model effort effort || return 1
+    # Give a stopped retry its own checkpoint even if the first judge never answers.
+    if ! ca_save_incremental "$r" "$empty_wres" "$merged" "$cov" '[]' retry 0; then
+      ca_finish "$r" "$f" "$state" "$why" "$merged"
+      tadrop "$wt"
+      taqueue
+      return
+    fi
+  fi
   chain_cli=("$cli"); chain_model=("$model"); chain_effort=("$effort")
   while IFS=$'\t' read -r mcli mmodel meffort; do
     [ -n "$mcli" ] || continue
+    if [ "$retry_ids" != null ] && [ "$mcli:$mmodel:$meffort" = "$cli:$model:$effort" ]; then continue; fi
     chain_cli+=("$mcli"); chain_model+=("$mmodel"); chain_effort+=("$meffort")
   done < <(jq -r '.fallbacks // [] | .[] | [.cli, .model, .effort] | @tsv' <<<"$r" 2>/dev/null)
   nmodels=${#chain_cli[@]}
@@ -271,10 +294,11 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
       || { state=failed; why="the record of the $CA_LABEL audit could not be updated for wave $i/$bcount"; break; }
     bpath=$bdir/$bf
     pend_pids=$(jq -ce "$CA_DOSSIERPIDS" "$bpath") || { state=failed; why="Cannot read $bpath."; break; }
-    if [ "$total_decisions" -gt 0 ]; then
+    if [ "$total_decisions" -gt 0 ] || [ "$retry_ids" != null ]; then
       local pending
-      pending=$(jq -c --slurpfile m <(printf '%s' "$merged") --slurpfile held "$exfile" '
-        . - $held[0] - [$m[0].findings[].pairId, ($m[0].skipped[] | select(.fingerprint) | .pairId)]' <<<"$pend_pids") \
+      pending=$(jq -c --argjson ids "$retry_ids" --slurpfile m <(printf '%s' "$merged") --slurpfile held "$exfile" '
+        map(select(. as $id | $ids == null or ($ids | index($id))))
+        - $held[0] - [$m[0].findings[].pairId, ($m[0].skipped[] | select(.fingerprint) | .pairId)]' <<<"$pend_pids") \
         || { state=failed; why="Cannot read accepted decisions."; break; }
       if [ "$pending" = '[]' ]; then continue; fi
       if [ "$pending" != "$pend_pids" ]; then
@@ -306,9 +330,12 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
       ca_wave_try "$r" "$wt" "$dpath" "$wtxt" "$wev" "$mcli" "$mmodel" "$meffort" "$rem" "$hdr" "$f" "$sha" "$area" "$how" || break 2
       if [ -n "$stopped" ]; then state=stopped; break 2; fi
       if [ "$try_cause" = timed_out ]; then state="timed out"; break 2; fi
+      next_merged=$(ca_merge "$merged" "$try_wres" "$i") \
+        || { state=failed; why="the results of $CA_LABEL audit wave $i/$bcount could not be merged"; break 2; }
+      merged=$next_merged
+      wave_u=$try_unjudged
       if ca_is_switch_cause "$try_cause"; then
         all_refused=0 last_cause=$try_cause last_err=$try_err
-        wave_u=$try_unjudged
         if [ $((mi + 1)) -lt "$nmodels" ]; then
           start_mi=$((mi + 1))
           printf 'Switching remaining waves to %s:%s:%s (%s).\n' "${chain_cli[$start_mi]}" "${chain_model[$start_mi]}" "${chain_effort[$start_mi]}" "$try_cause" >> "$f.txt"
@@ -317,10 +344,6 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
         break
       fi
       total_decisions=$((total_decisions + try_dec))
-      next_merged=$(ca_merge "$merged" "$try_wres" "$i") \
-        || { state=failed; why="the results of $CA_LABEL audit wave $i/$bcount could not be merged"; break 2; }
-      merged=$next_merged
-      wave_u=$try_unjudged
       ca_is_refusal_cause "$try_cause" || all_refused=0
       if [ -n "$try_cause" ]; then last_cause=$try_cause; fi
       pend_n=$(jq -r 'length' <<<"$wave_u")
@@ -344,8 +367,8 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
     if [ "$pend_n" -gt 0 ]; then
       ever_held=1
     fi
-    next_merged=$(jq -c --slurpfile wu <(printf '%s' "$wave_u") '
-      .unjudged = (((.unjudged // []) + $wu[0]) | unique_by(.pairId))' <<<"$merged") \
+    next_merged=$(jq -c --slurpfile wu <(printf '%s' "$wave_u") "$CA_MERGE_UNJUDGED"'
+      .unjudged = (($wu[0] + (.unjudged // [])) | merge_unjudged)' <<<"$merged") \
       || { state=failed; why="the unjudged items of $CA_LABEL audit wave $i/$bcount could not be merged"; break; }
     merged=$next_merged
     ca_save_incremental "$r" "${try_wres:-$empty_wres}" "$merged" "$cov" '[]' "$i/$bcount" 0 || break
@@ -358,9 +381,10 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
     state=failed
     why="wave $i/$bcount gave no valid decisions (${last_cause:-no_answer})${last_err:+: $last_err}"
   fi
+  if [ "$retry_ids" != null ] && jq -e '.remainingPairs > 0' <<<"$cov" >/dev/null; then ever_held=1; fi
   if [ "$state" = done ] && [ "$ever_held" = 1 ]; then
     state=failed
-    why=$(jq -r '.incompleteReason // .truncationReason // "Some pairs have no valid decision. Start the audit again to review them."' <<<"$cov")
+    why=$(jq -r '.incompleteReason // .truncationReason // "Some pairs have no valid decision. Select unresolved pairs to retry or use Continue for all remaining pairs."' <<<"$cov")
   fi
   if [ "$state" = done ] && [ "$has_sk" = 1 ]; then
     k_found=$(jq -r '.findings | length' <<<"$merged" 2>/dev/null || echo 0)
@@ -376,9 +400,9 @@ ca_waves() { # <the record> <worktree> <coverage json> <batches dir> <batch file
     if [ "$state" = done ] && [ "$ever_held" = 1 ]; then state=failed; why="Some groups still need a decision."; fi
   fi
   [ "$state" = done ] || ssotwh=true
-  hv=$(jq -c --argjson cov "$cov" --argjson wh "$ssotwh" '
+  hv=$(jq -c --argjson cov "$cov" --argjson wh "$ssotwh" --slurpfile log <(printf '%s' "$attempts") '
     .cards |= (to_entries | map(.value + {n: (.key + 1)}))
-    | . + {coverage: $cov, modelSkipped: false, watermarkHeld: $wh}' <<<"$merged")
+    | . + {coverage: $cov, attempts:$log[0], modelSkipped: false, watermarkHeld: $wh}' <<<"$merged")
   ca_finish "$r" "$f" "$state" "$why" "$hv"
   tadrop "$wt"
   taqueue

@@ -172,15 +172,15 @@ class TermWsPumpUnitTests(unittest.TestCase):
     def test_parse_ws_size_and_spawn_attach_optional_dims(self):
         # Bug: invalid query shapes (unicode digits, huge digit strings, missing pair) must be refused,
         # boundary values 1..500 and 1..200 must pass, and omitting dims must skip TIOCSWINSZ.
-        self.assertEqual(ds._term_parse_ws_size(''), (None, None))
-        self.assertEqual(ds._term_parse_ws_size('cols=1&rows=1'), (1, 1))
-        self.assertEqual(ds._term_parse_ws_size('cols=500&rows=200'), (500, 200))
+        self.assertEqual(ds._term_parse_ws_query(''), (None, None, False))
+        self.assertEqual(ds._term_parse_ws_query('cols=1&rows=1'), (1, 1, False))
+        self.assertEqual(ds._term_parse_ws_query('cols=500&rows=200'), (500, 200, False))
         for bad in (
             'cols=0&rows=1', 'cols=501&rows=1', 'cols=1&rows=0', 'cols=1&rows=201',
             'cols=80', 'rows=24', 'cols=80&rows=24&x=1', 'cols=80&rows=24&rows=25',
             'cols=80&rows=24&', 'cols=%D9%A8%D9%A0&rows=24', f'cols={"9" * 5000}&rows=24',
         ):
-            self.assertIsNone(ds._term_parse_ws_size(bad), f'expected None for {bad[:40]!r}')
+            self.assertIsNone(ds._term_parse_ws_query(bad), f'expected None for {bad[:40]!r}')
 
         fake_proc = mock.Mock(pid=12345)
         fake_proc.poll.return_value = 0

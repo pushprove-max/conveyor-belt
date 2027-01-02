@@ -115,6 +115,8 @@ LANESMAX=100
 # The most issues the record's now list keeps (`control now`, nowrefuse()), and so the most cards of it that run beyond
 # the cap at once (nowroom()).
 NOWMAX=10
+# Only nowbatch sets this for the duration of a locked selection.
+NOWOPEN=''
 # Include the applied preset and its Undo values so neither can restore a retired pick.
 PICKOLD='def oldpick: .rules? | objects | .pick | select(. == "shadow");
   def oldpicks: (., .preset?.set?, .preset?.was?, .preset?.was?.preset?.set?) | oldpick;'
@@ -2339,8 +2341,21 @@ control() { # [action [arguments]]
     # card is released as `control release <card id>` releases it (testcardact(), its line on stderr; the owner's
     # release clears the count of the cards blocked in a row, blockclear(), as commands/control.sh does for it); no
     # issue changes.
-    now) [ $# = 1 ] && { nums "$1" || [[ $1 =~ $CARDIDRE && $1 == *-0 ]]; } || { bad; return; }
+    now)
+      if [ "${1:-}" = --batch ]; then
+        shift
+        [ $# -ge 1 ] && [ $# -le 50 ] || { bad; return; }
+        local seen=' '
+        for x; do
+          { nums "$x" || [[ $x =~ $CARDIDRE && $x == *-0 ]]; } && [[ $seen != *" $x "* ]] || { bad; return; }
+          seen+="$x "
+        done
+        nowbatch "$@"
+        return
+      fi
+      [ $# = 1 ] && { nums "$1" || [[ $1 =~ $CARDIDRE && $1 == *-0 ]]; } || { bad; return; }
       if jq -e --arg id "$1" 'any(.now[]; tostring == $id)' <<<"$c" >/dev/null; then
+        [ -z "$NOWOPEN" ] || { echo pending; return 0; }
         printf '%s\n' "$said"
         return 0
       fi
@@ -2679,7 +2694,7 @@ control() { # [action [arguments]]
   # A hold, a release, a now, an order, a resume, the filing hooks' own actions (adopt, start: foreman/foreman.sh filing
   # and filed), and a cap, guard, dep-guard, force, rules or unpin, which can give the cards more room or let an issue be
   # picked, wake the running loop, so it picks from the new record now, not once its timer or its slot fill ends.
-  case $a in hold | release | now | order | resume | adopt | start | cap | guard | guard-5h | codex-guard | codex-guard-5h | dep-guard | force | rules | unpin | account-order | account-policy) wakeloop ;; esac
+  case $a in hold | release | now | order | resume | adopt | start | cap | guard | guard-5h | codex-guard | codex-guard-5h | dep-guard | force | rules | unpin | account-order | account-policy) [ -n "$NOWOPEN" ] || wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked (signinback()): once an issue, once a red main commit for
   # its main-red fix cards (startonce(), lib/session.sh), and never a Tests page card.
   [ "$a" != resume ] || signinback
@@ -3219,6 +3234,36 @@ fuparents() { # <control record>
     || fp=$(jq -ce '[.cards[]? | select(.card == null) | .parent | numbers]' "$TACARDS" 2>/dev/null) || fp='[]'
   jq -cn --argjson a "$fp" --argjson b "$fl" '$a + $b | unique'
 }
+# FIELDS includes the title, body and author that release and overlap checks read.
+controlissues() {
+  if [ -n "$NOWOPEN" ]; then printf '%s\n' "$NOWOPEN"
+  else openissues "$1"; fi
+}
+# Keep the pick outside the whole selection. Each control reads the preceding write
+# (including its use of NOWMAX). Share the issue read and wake the loop once.
+# In a batch nowrefuse returns 4 for an ineligible row and 5 for a prior pick.
+nowbatch() {
+  local NOWOPEN id reply state row rows='' record wake=''
+  names && NOWOPEN=$(openissues "$FIELDS") && jq -e 'arrays' <<<"$NOWOPEN" >/dev/null \
+    || { echo "conveyor: control now: cannot read the open issues; nothing changed" >&2; return 1; }
+  for id; do
+    if reply=$(control now "$id" 2>&1); then
+      if [ "$reply" = pending ]; then state=pending
+      else state=accepted; wake=1; fi
+    else
+      case $? in
+        4) state=skipped ;;
+        5) state=picked ;;
+        *) state=failed ;;
+      esac
+    fi
+    row=$(jq -cn --arg id "$id" --arg state "$state" --arg reason "$reply" '{$id, $state, $reason}') || return 1
+    rows+="$row"$'\n'
+  done
+  [ -z "$wake" ] || wakeloop
+  record=$(control) || return 1
+  jq -cs --slurpfile record <(printf '%s\n' "$record") '{results: ., record: $record[0]}' <<<"$rows"
+}
 # The refusal of `control now <issue>` (control()), under the lock, before the record changes: a line on stderr and 2
 # when the issue is the umbrella of a split (splitrefuse()), when the queue would not pick it once released (the one
 # reading of that: upnext() in all mode, given the record with the issue released, as control() releases it), or when
@@ -3231,15 +3276,19 @@ fuparents() { # <control record>
 # (nowcards()): a shut card's does not. A repeat of an issue or card id in now needs no new place. Else prints the open
 # issues' numbers, read now, and the card ids of now that count, a JSON array: the ones control() keeps in now.
 nowrefuse() { # <control record> <issue | card id>
-  local o q x w="#$2"
+  local o q x w="#$2" refusal=2
+  [ -z "$NOWOPEN" ] || refusal=4
   [[ $2 != c* ]] || w=$2
   # names() here, not in the read's subshell: upnext() reads the pack's labels it sets (BUILT, FOLLOWUP...).
-  names && o=$(openissues "$FIELDS" 2>/dev/null) && jq -e 'arrays' <<<"$o" >/dev/null \
+  names && o=$(controlissues "$FIELDS" 2>/dev/null) && jq -e 'arrays' <<<"$o" >/dev/null \
     || { echo "conveyor: control now: cannot read the open issues, so whether $w is open and ready is not known; nothing changed" >&2; return 1; }
   if [[ $2 == c* ]]; then
-    x=$(nowcardwhy "$2" "$o" "$1") || return 1
+    x=$(nowcardwhy "$2" "$o" "$1") || return
   else
-    splitrefuse "$1" "$2" || return
+    splitrefuse "$1" "$2" || {
+      [ "$?" = 2 ] || return 1
+      return "$refusal"
+    }
     q=$(upnext "$o" '' all "$(jq -c --argjson n "$2" '.held -= [$n] | .startSeen = (.startSeen + [$n] | unique)' <<<"$1")") \
       || { echo "conveyor: control now: cannot read the queue, so whether #$2 is ready is not known; nothing changed" >&2; return 1; }
     # The queue goes in as a file, not an argument: with a few hundred open issues it is over the kernel's limit for one
@@ -3253,11 +3302,17 @@ nowrefuse() { # <control record> <issue | card id>
         elif .before then "is a visible change that waits for the owner'"'"'s yes"
         else empty end' <<<"$o") || return 1
     # Left out of the queue with no rule: a card of it (live, or in the ended list: endedrecs()), else a label.
-    [ "$x" != - ] || x=$({ endedrecs && turncards history; } | jq -Rrn --argjson n "$2" '[inputs | fromjson? | objects | select(.issue == $n) | .card | strings] | unique
-        | if . == [] then "is kept off the belt by a label" else "already has a card (\(join(", "))), so the pick does not take it again" end') \
-      || { echo "conveyor: control now: cannot read the card records, so why the queue leaves #$2 out is not known; nothing changed" >&2; return 1; }
+    if [ "$x" = - ]; then
+      x=$({ endedrecs && turncards history; } | jq -Rrn --argjson n "$2" '[inputs | fromjson? | objects | select(.issue == $n) | .card | strings] | unique | join(", ")') \
+        || { echo "conveyor: control now: cannot read the card records, so why the queue leaves #$2 out is not known; nothing changed" >&2; return 1; }
+      if [ -z "$x" ]; then x="is kept off the belt by a label"
+      else
+        x="already has a card ($x), so the pick does not take it again"
+        [ -z "$NOWOPEN" ] || refusal=5
+      fi
+    fi
   fi
-  [ -z "$x" ] || { echo "conveyor: control now: $w $x; nothing changed" >&2; return 2; }
+  [ -z "$x" ] || { echo "conveyor: control now: $w $x; nothing changed" >&2; return "$refusal"; }
   o=$(jq -c --argjson c "$1" --argjson tc "$(nowcards "$1")" 'map(.number) + [$c.now[] | strings | select($tc == null or IN($tc[]))]' <<<"$o") || return 1
   x=$(jq -r --arg n "$2" --argjson m "$NOWMAX" --argjson o "$o" '($n | tonumber? // $n) as $n | [.now[] | select(IN($o[]))]
     | select((any(.[]; . == $n) | not) and length >= $m) | map(if type == "string" then . else "#\(.)" end) | join(", ")' <<<"$1") || return 1
@@ -3284,6 +3339,7 @@ nowcardwhy() { # <card id> <open issues json> <control record>
   i=$(jq -r --arg c "$1" 'first(to_entries[] | select(.value.id == $c or .value.card == $c) | .key) // ""' <<<"$rec") || return 1
   c=$(jq -r --arg c "$1" --argjson i "${i:-null}" 'if $i == null then $c else .[$i].card // "" end' <<<"$rec") || return 1
   if [ -n "$c" ] && jq -Rne --arg c "$c" 'any(inputs | fromjson? | objects; .card == $c)' <<<"$have" >/dev/null; then
+    if [ -n "$NOWOPEN" ]; then echo "Already picked (card $c)" >&2; return 5; fi
     echo "was picked already (card $c), so the pick does not take it again"; return 0
   fi
   [ -n "$i" ] || { echo "is no card with no GitHub issue that waits to be picked"; return 0; }
@@ -3379,7 +3435,7 @@ ovlsums() { # <control record> <umbrellas json> <issue>...
   local d x n s out='{}'
   d=$(jq -c --argjson u "$2" '(.covered // {}) as $cov | [$ARGS.positional[] | select(($cov[.] != null) and ((tonumber | IN($u[])) | not))]' --args "${@:3}" <<<"$1") || return 1
   [ "$d" != '[]' ] || { echo '{}'; return 0; }
-  x=$(openissues number,title,body 2>/dev/null | jq -ce --argjson d "$d" 'arrays | [.[] | select((.number | tostring) | IN($d[])) | {n: .number, title, body: (.body // "")}]') \
+  x=$(controlissues number,title,body 2>/dev/null | jq -ce --argjson d "$d" 'arrays | [.[] | select((.number | tostring) | IN($d[])) | {n: .number, title, body: (.body // "")}]') \
     || { echo "conveyor: cannot read the open issues, so the current text of the covered issue cannot be hashed; nothing changed" >&2; return 1; }
   for n in $(jq -r '.[].n' <<<"$x"); do
     s=$(jq -ce --argjson n "$n" '.[] | select(.n == $n)' <<<"$x" | ovlsum) \
@@ -3402,7 +3458,7 @@ relsums() { # <control record> <issue>...
   d=$(jq -c --arg u "${CONVEYOR_UNLABELED:-}" '.held as $h | [$ARGS.positional[] | tonumber | select(IN($h[]) or $u != "")]' --args "${@:2}" <<<"$1") || return 1
   [ "$d" != '[]' ] || { echo '{}'; return 0; }
   # names: the pack's owners list (PACKOWNERS), which a `control release` from the shell has not read yet.
-  names && issues=$(openissues number,title,body,authorAssociation 2>/dev/null) &&
+  names && issues=$(controlissues number,title,body,authorAssociation 2>/dev/null) &&
     x=$(jq -ce --argjson d "$d" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'arrays
       | [.[] | select((.number | IN($d[])) and openedby($ow).role != "you") | {n: .number, title: (.title // ""), body: (.body // "")}]' <<<"$issues") \
     || { echo "conveyor: cannot read the open issues, so the text you said yes to cannot be kept; nothing changed" >&2; return 1; }

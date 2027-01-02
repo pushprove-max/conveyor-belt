@@ -91,7 +91,7 @@
   // The same status replaces Start now in the row and the inspector, including cards without an issue.
   function startingText(since, now) {
     const at = Date.parse(since);
-    return Number.isFinite(at) ? `Starting, asked ${Math.max(0, Math.floor((now - at) / 1000))} s ago` : 'Starting, request time unknown';
+    return Number.isFinite(at) ? `Waiting for a pick, asked ${Math.max(0, Math.floor((now - at) / 1000))} s ago` : 'Waiting for a pick, request time unknown';
   }
   function startingChip(issue) {
     const run = S.d.releaseRun;

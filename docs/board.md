@@ -477,7 +477,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   On macOS, `Cmd` maps to `Ctrl` for shortcuts inside the page. `Escape` goes to the page; press `F6` or
   `Ctrl+Shift+Esc` to move focus out of the browser dock. JavaScript `alert`, `confirm`, and `prompt` dialogs show
   an inline bar with **Cancel** and **OK**. Main-frame HTTP 401 sign-in challenges show an inline bar with **Cancel**
-  and **Sign in**. Native `<select>`, date, time, and color inputs open a native picker overlay at the clicked field.
+  and **Sign in**. Click a drop-down field once to see its choices. Scroll the list and click a choice, or use
+  the arrow keys and press Enter. Press Escape or click outside the list to cancel. Date, time and color fields
+  open a picker at the field.
 - **Browser menu** (⋯) shows **Profile**, **Picture format**, **Open automatically**, the viewport switch, **Clear browsing data**,
   **Close browser** (frees browser memory while keeping the profile), and **Install browser** when Chromium is absent.
 - On a desktop, **Snapshot**, **Annotate** and **Downloads** sit beside the address. **Downloads** shows the
@@ -541,6 +543,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   A dim green dot means **Idle**, a blue ring means **Working**, a lavender dot means **Finished turn**, and an amber dot means **Waiting for input**.
   While Antigravity waits for a background command, a subagent or a timer, the session shows **Working** with the note **Running background task**.
   One minute after the turn ends, **Finished turn** becomes **Idle**. This is the same for each CLI, and for sessions on a build host.
+  If work continues after the turn, a dim ring and a count such as **3 in background** appear in the session list, on the project tab and on the status line.
+  You still get the alert and the unread mark when the turn ends. You can send a message or use **Clear context**.
+  The dialog tells you how many tasks still run.
   When an agent finishes a turn after working, a small lavender unread dot appears on its tab and rail row.
   The dot stays when the session becomes **Idle** or starts a new turn, and when another pane of a split session works or waits. It clears only while that session is open in a focused, visible window, never while hidden in an inactive tab.
   In a split session, a report of a finished turn with OSC 7501 does not name its pane, so Conveyor shows each such report as a new finished turn. If a report comes late or comes again, a turn that you already read can show **Finished turn** and the dot again.
@@ -621,9 +626,9 @@ Open views reconnect to the same pages. If the service cannot start, the dock sh
   to that script instead of adding a line. A running call shows below the run with a spinner and elapsed time until its
   result arrives or the turn ends. A command marked **Running in background** keeps its spinner and timer after
   the turn ends. It folds into the run when the result arrives or the session ends.
-  Above the Chat input, **running in background** shows how many commands still run and how long the oldest has
-  run. The count stays in view as you scroll. Select it to see each command and its time. On a phone, open this
-  list to see the titles. Select a command to go to its step, or press Esc to close the list.
+  Above the Chat input, **running in background** counts commands and agents and shows how long the oldest has run.
+  The count stays in view as you scroll. Select it to see each title and time. The **Agent** chip marks an agent.
+  Select a title to go to its step, or press Esc to close the list.
   While a run goes on, its line
   shows the start time and the time so far. When the run ends, the timer shows how long it took.
   A step with no output (or only `OK` in Antigravity)
@@ -2193,7 +2198,9 @@ Menu stays open after the first click on **Restart feed**, so you can give the s
 At 720 pixels or less, the **Needs you** dock starts closed. It fills the screen when you open it.
 When you open another Board view, the dock closes so you can see it. This also works when you
 select **Open** in a notification or use a keyboard shortcut.
-On wider screens, the dock starts open on the right.
+On wider screens, the dock stays closed until the Board reads the **Needs you** count for the projects
+you selected. If the count is above zero, the dock opens on the right except on **Terminal** and **Plan**.
+Later changes to the count leave the dock as you set it.
 
 Use `dock=closed` or `dock=open` in the page's address (`index.html?dock=closed`) to set how the dock starts.
 The page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
@@ -4790,7 +4797,7 @@ in **Up Next, Build Order** and **Held Back** also has **Start now** at the end 
 If quiet hours, low disk space or the daily limit for all projects stops picks, the pause line and the reply to
 **Start now** tell you why.
 Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
-issue. Queue replaces the button with **Starting, asked 5 s ago** until the first step appears.
+issue. Queue replaces the button with **Waiting for a pick, asked 5 s ago** until the first step appears.
 Live Floor shows the same message beside the issue number at the top of **On the Belt**.
 The seconds count from the time Conveyor accepted the request. A second request leaves the time and place unchanged.
 While release tests hold the card, both pages show **Waits for the release tests of 1.70.0**
@@ -4842,6 +4849,10 @@ the project shown when you pressed it.
 
 Press **Start now** twice. The first press shows "Click again to start <n> issues". The count includes only checked
 rows that can start. If you change the selection or switch projects, press **Start now** twice again.
+Queue sends the cards together. **Accepted** means the request reached the build machine. The card waits
+for a pick with room. You can leave Queue while it waits. The result lists cards that already wait for a
+pick and cards that Conveyor already picked. If the reply is lost, Queue marks the requests **Unconfirmed**.
+Check Queue and Live Floor before you ask again. **Try again** sends only requests that failed.
 
 **Depends on…** opens a field: type the
 issue numbers, then press **Add**. **Close issue** closes each checked GitHub issue with the comment "Closed from the
@@ -4857,7 +4868,7 @@ anything else. **Clear** unchecks all rows and hides the bar. An action that doe
 - **Close issue** skips a card with no GitHub issue.
 
 **Start now**, **Hold** and **Queue** act on a card with no GitHub issue by its card id. While an action runs on
-multiple rows, the pressed button counts answered items (**Starting M of N**, **Queuing M of N**, **Holding M of N**,
+multiple rows, the pressed button counts answered items (**Requesting M of N**, **Queuing M of N**, **Holding M of N**,
 **Updating M of N**, or **Closing M of N**) and each row shows its state (**Waiting**, the active or done state,
 **Skipped** with its reason, or the failed state with the build machine's reason). After the action ends, the
 line above the columns says which issues it did, which it skipped and why, and each issue that failed with the
@@ -6983,9 +6994,9 @@ Cards show **2/2 Confirmed** (green), **Disputed by Skeptic** (amber, with the v
 **Not cross-checked** (when the Skeptic refuses, times out or fails). When disputed findings exist, use
 **Show Disputed (N)** (**Disputed** in **Performance**) in the filter bar to show or hide them. Disputed findings stay in **Open** so you can dismiss,
 **File held** or **File & queue** them.
-If a model refuses or cannot finish a candidate, the amber **Review incomplete · N unjudged (model refused)** banner lists each
-`path:line`, detector, models tried, and a **Watermark held** badge. Pick an alternate model and select **Retry with model** to rerun
-it, or select **Dismiss** to hide it locally. While unjudged candidates remain, the view never reports a clean empty state alone.
+**Review incomplete** shows each candidate’s `path:line`, detector, cause and model. The watermark stays on hold.
+Select one or more candidates, choose a model and confirm **Retry selected** for the revision shown.
+**Continue** uses the original model for all remaining pairs. **Dismiss** hides a candidate locally.
 Click **Stop audit** twice to stop. Conveyor saves findings, draft cards and skips after each wave.
 Run, Stop, File, Dismiss, Restore and batch filing show their progress, result or refusal on the button you pressed,
 with no separate status line below the scan bar. When a row leaves the list, an editor closes or you scroll away, a

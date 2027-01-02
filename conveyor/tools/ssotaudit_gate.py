@@ -70,14 +70,6 @@ SPEC = auditcommon.AuditSpec(
 STRAY_TAG_RE = SPEC.stray_tag_re
 
 
-def _fence_map(lines):
-    return auditcommon._fence_map(lines, SPEC)
-
-
-def _parse_blocks(lines):
-    return auditcommon._parse_blocks(lines, SPEC)
-
-
 def _candidate_locations(cand):
     locations = cand.get('locations')
     if not isinstance(locations, list) or not locations:

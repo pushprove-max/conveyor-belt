@@ -2,6 +2,11 @@
 window.DASH_APP.part('heals-coverage', () => {
   const count = (n) => Number.isSafeInteger(n) && n >= 0;
   const active = (r) => r?.state === 'running' || r?.state === 'queued';
+  const knownState = r => active(r) || ['done', 'failed', 'stopped', 'timed out'].includes(r.state);
+  function progressKey(r) {
+    return JSON.stringify([r.id, r.state, r.start, r.commit, r.batch, r.batches, r.coverage, r.scannedCommits,
+      r.activeWindow, r.reviewed, r.total, r.remaining, r.findingCount, r.hasText]);
+  }
   function stale(prev, next) {
     if (!prev || !next) return false;
     if (prev.id !== next.id) return Date.parse(prev.start) > Date.parse(next.start);
@@ -20,6 +25,17 @@ window.DASH_APP.part('heals-coverage', () => {
       && c.candidateGroupsTotal === c.handledGroups + c.reviewedGroups + c.remainingGroups;
   }
 
+  function outstanding(items = []) {
+    const invalid = items.filter(u => u.cause === 'invalid_output').length;
+    return invalid ? ` ${invalid} invalid ${invalid === 1 ? 'output' : 'outputs'}.` : '';
+  }
+
+  function partial(r, c) {
+    return c === undefined
+      ? count(r.reviewed) && r.reviewed > 0 && count(r.remaining) && r.remaining > 0 && r.total === r.reviewed + r.remaining
+      : consistent(c) && c.reviewedPairs > 0 && (c.remainingPairs > 0 || c.remainingGroups > 0);
+  }
+
   function complete(r, c) {
     if (r?.state !== 'done' || r.reason) return false;
     if (c === undefined) return count(r.total) && r.reviewed === r.total && r.remaining === 0 && !r.partialReason;
@@ -31,6 +47,7 @@ window.DASH_APP.part('heals-coverage', () => {
     if (!r || r.state === 'done') return ['Coverage incomplete', 'warn'];
     if (r.state === 'queued') return ['Queued', 'quiet'];
     if (r.state === 'running') return ['Running', 'info'];
+    if (partial(r, c)) return ['Coverage incomplete', 'warn'];
     if (/daily spending limit|budget/i.test(r.reason || r.partialReason)) return ['Spending limit', 'warn'];
     return states[r.state] || [r.state === 'timed out' ? 'Timed out' : r.state === 'stopped' ? 'Stopped' : 'Failed', 'warn'];
   }
@@ -54,6 +71,8 @@ window.DASH_APP.part('heals-coverage', () => {
 
   function describe(r, c, skippedLabel) {
     const lines = [];
+    if (r?.state === 'stopped' && partial(r, c)) lines.push('Stopped.');
+    if (r?.state === 'timed out' && partial(r, c)) lines.push('Timed out.');
     if (complete(r, c)) lines.push('100% reviewed.');
     if (r?.resumedFrom || (r?.continueId && !r.partialReason)) lines.push('Continued review.');
     if (c === undefined) {
@@ -81,10 +100,12 @@ window.DASH_APP.part('heals-coverage', () => {
       }
     } else if (active(r)) lines.push('Finding eligible groups.');
     else lines.push('Coverage unknown.');
-    const reason = r?.partialReason || r?.reason || c?.incompleteReason;
-    if (reason) lines.push(reason);
-    if (typeof r?.commit === 'string') lines.push(`Revision \`${r.commit.slice(0, 12)}\`.`);
+    for (const reason of new Set([r?.partialReason, r?.reason, c?.incompleteReason])) {
+      if (reason) lines.push(reason.replace(/ Start the audit again to review them\.$/, ''));
+    }
+    if (c === undefined && typeof r?.commit === 'string') lines.push(`Revision \`${r.commit.slice(0, 12)}\`.`);
     if (r?.previous) return lines.join(' ');
+    if (r?.awaitingResults) return [...lines, 'Waiting for saved results and checkpoint status.'].join(' ');
     if (resumable(r, c)) {
       const scope = [r.area || 'all areas', r.diffSpec || r.since, r.source].filter(Boolean).join(', ');
       lines.push(`Continue uses the saved scope (${scope}) and ${r.model}. Remaining work can incur charges.`);
@@ -101,10 +122,11 @@ window.DASH_APP.part('heals-coverage', () => {
     const box = h('div', 'audit-coverage sh-hint');
     box.setAttribute('role', 'status');
     box.dataset.key = 'coverage';
-    if (c === undefined) box.append(chip(...stateOf(r, c)), ' ');
+    if (c === undefined && !active(r)) box.append(chip(...stateOf(r, c)), ' ');
     const elapsed = Date.parse(r?.end) - Date.parse(r?.start);
     if (elapsed >= 0) box.append(h('span', 'board-from', `${S.ctx.dur(elapsed / 1000)} · `));
     box.append(text.fill(h('span'), describe(r, c, skippedLabel), text.repoOf(x), new Set(), 'notes'));
+    if (active(r)) box.append(' ', h('span', 'audit-age'));
     return box;
   }
 
@@ -112,10 +134,14 @@ window.DASH_APP.part('heals-coverage', () => {
     const { S, h } = inst.deps;
     const box = h('section', 'sh-chk sh-ssot-running'), head = h('div', 'sh-chk-head');
     box.dataset.key = 'running';
-    const t0 = S.ctx.parse(run.start), dur = t0 !== null ? ` · ${S.ctx.dur(Math.max(0, now - t0) / 1000)}` : '';
+    const t0 = S.ctx.parse(run.start || run.asked);
     const st = runState(inst, run) || ['Running', 'info'];
-    const queued = run.state === 'queued';
-    head.append(h('h4', 'sh-sub', queued ? 'Queued audit' : 'Running audit'), S.ctx.chip(`${st[0]}${dur}`, st[1]));
+    head.append(h('h4', 'sh-sub', 'Audit progress'), S.ctx.chip(st[0], st[1]));
+    if (t0 !== null) {
+      const dur = h('span', 'audit-duration', S.ctx.text.clockTook(Math.max(0, now - t0) / 1000));
+      dur.dataset.start = t0;
+      head.append(dur);
+    }
     const badge = shaBadge(inst, run.commit, x.repoUrl);
     if (badge) head.append(badge);
     if (run.model) head.append(S.ctx.chip(S.ctx.modelName(run.model, x.repo), 'quiet'));
@@ -139,5 +165,5 @@ window.DASH_APP.part('heals-coverage', () => {
     return box;
   }
 
-  return { stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable };
+  return { active, knownState, progressKey, outstanding, stale, stateOf, describe, summary, continueButton, runningBoxEl, resumable };
 });

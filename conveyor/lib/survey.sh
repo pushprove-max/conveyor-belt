@@ -17,7 +17,7 @@
 SURVEY=${STATE%/*}/survey.json
 # The start of every survey issue's title (snapshot/upnext/ reads the same start).
 SURVEYTITLE='Test-speed survey, '
-# The filing rules survey() and surveystate() share, as jq: surveynow is now in local time (CONVEYOR_NOW when set),
+# The filing rules for survey() in jq: surveynow is now in local time (CONVEYOR_NOW when set),
 # broken down; surveyday($on), of a broken-down day, is the period a survey filed that day keeps ("<ISO year>-W<ISO
 # week>" on a Monday, weekly; "<year>-<month>" on the 1st, monthly), and nothing on a day that files none.
 SURVEYJQ='def surveynow: (($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | localtime;
@@ -50,24 +50,6 @@ survey() ( # a subshell: the lock it takes ends with it, never held by the loop 
     || { rm -f "$SURVEY.new"; echo "conveyor: the test-speed survey's issue #$n was filed, but $SURVEY could not be written" >&2; return 1; }
   echo "conveyor: filed #$n, $title"
 )
-# The survey for the Board's Test settings (the snapshot's tests.settings.survey), as survey() reads it: {on: off,
-# weekly or monthly; hour: test.surveyHour; last: {period, issue, at} of $SURVEY (an older file's month as its
-# period), null with none; next: the local date (YYYY-MM-DD) survey() files the next one on, null when off}. The next
-# is the first Monday (weekly) or 1st (monthly), today while the hour has not ended, whose period is not the last one
-# filed. A test.survey or test.surveyHour survey() does not take fails, printing nothing.
-surveystate() {
-  local on hour
-  packget test.survey on test.surveyHour hour && on=$(surveyon "$on" 2>/dev/null) || return 1
-  [[ $hour =~ ^(1?[0-9]|2[0-3])$ ]] || return 1
-  jq -cn --arg on "$on" --argjson hour "$hour" --slurpfile s <(jq -c 'objects' "$SURVEY" 2>/dev/null) "$SURVEYJQ"'
-    ($s[0] | if . == null then null else {period: ((.period // .month | strings) // null), issue: ((.issue | numbers) // null), at: ((.at | strings) // null)} end) as $last
-    | surveynow as $t | ($t | strftime("%H") | tonumber) as $h
-    # Each day from today at noon UTC: its date, weekday and period are the calendar'"'"'s, with no clock change between.
-    | {on: $on, hour: $hour, last: $last, next: (if $on == "off" then null else
-        first(range(0; 40) as $i | ($t | strftime("%Y-%m-%dT12:00:00Z") | fromdate) + $i * 86400 | gmtime
-          | select(surveyday($on) != $last.period)
-          | select($i > 0 or $h <= $hour) | strftime("%Y-%m-%d")) end)}'
-}
 # Files one survey issue, <title>, of the pack's type and second priority (names() sets both) and the area label of the
 # file its body names (.conveyor/test-times.json, which its card writes; filearea(), lib/areas.sh), and prints its number.
 surveyfile() { # <title> <body>

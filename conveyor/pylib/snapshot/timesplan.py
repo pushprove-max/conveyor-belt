@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""health's timesPlan (timesadd(), lib/setup.sh): while the last card test runs recorded no test times, the plan of
+"""health's timesPlan: while the last card test runs recorded no test times, the plan of
 Record test times: the runner's report the test command can give (reportguess()), the wrapper of its one test file
 (cpuplan(), lib/testfiles.sh), the test script to wrap (timingscripts(), timinghint()), or any change of the command."""
 import os

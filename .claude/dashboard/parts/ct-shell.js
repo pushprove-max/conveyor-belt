@@ -382,6 +382,11 @@
   }
   function drawNeeds() {
     const b = byId('pill-needs'), n = needsCount();
+    // Wait for the project list before trusting a count filtered by the address.
+    if (dock.pending && n !== null && !app.lacks(CT.DOCKED) && (!app.param('project') || app.partData('machine'))) {
+      dock.pending = false;
+      if (n > 0 && !fullScreenDock()) Object.assign(dock, CT.dockMove({ open: true, at: null }, cur.dest));
+    }
     if (!keyed(b, [n])) return;
     b.classList.toggle('zero', n === 0);
     b.classList.toggle('unread', n === null);
@@ -719,11 +724,11 @@
   }
   // ---- the Needs you Action Dock (the mockup's: M7350-7425) ----
   // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
-  // its count, Expand (1080px at most: ct-shell.css) and Close. It starts closed on phones unless ?dock=open. Close, the Needs you
+  // its count, Expand (1080px at most: ct-shell.css) and Close. Only a positive count opens it automatically. Close, the Needs you
   // pill, the Needs you tile and n hide and show it, and a jump to the panel (app.goTo) shows it; Plan and Terminal fold it away and
   // a move out restores it on wider screens, while at 720px or less apply() keeps it closed (CT.dockMove, apply()). Its filters show the panel's groups of one kind
   // (CT.dockShows), under the mockup's sections (CT.dockSections); the panel draws its groups, rows and answers as on index.html.
-  const dock = { open: true, wide: false, filter: 'all', kept: null, at: null };
+  const dock = { open: false, pending: false, wide: false, filter: 'all', kept: null, at: null };
   const FOOT_PART = 'board';  // the part DASH_APP.cardFoot reads (panels/board.js)
   const docked = () => app.panels.get(CT.DOCKED) || null;
   function mountDock() {
@@ -767,6 +772,7 @@
     const el = byId('action-dock'), p = docked();
     if (!p) return;
     const inside = el.contains(document.activeElement);
+    dock.pending = false;
     dock.open = on;
     if (!on) app.params({ dock: null, dockFilter: null });
     if (typeof filter === 'string' && filter) dock.filter = filter;

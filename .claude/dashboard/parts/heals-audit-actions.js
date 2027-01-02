@@ -21,7 +21,7 @@ window.DASH_APP.openAuditPane = function openAuditPane(key, repo, S) {
 };
 
 // A start belongs to one scanner and project. Feedback toasts may expire before
-// the snapshot arrives. Only the elapsed text needs to change in between.
+// the snapshot arrives. Only a changed action needs a redraw between snapshots.
 window.DASH_APP.auditStart = (() => {
   function begin(map, repo, prevId) {
     const s = { prevId, at: Date.now(), state: 'sending' };
@@ -34,6 +34,92 @@ window.DASH_APP.auditStart = (() => {
     const id = text.split('\n').pop().trim();
     s.runId = window.DASH_APP.auditRun.id.test(id) ? id : null;
     s.text = s.runId ? text.slice(0, text.lastIndexOf(id)).trim() : text;
+    s.accepted = Date.now();
+  }
+
+  // Bridge the panel cache only for a confirmed action. The visible hub supplies the clock.
+  function watch(audit, redraw) {
+    let current;
+    const projects = new Map();
+    const coverage = window.DASH_APP.use('heals-coverage');
+    function suspend() {
+      current?.request?.abort();
+    }
+    function observe(repo, pending, snapshot) {
+      if (current?.repo !== repo) {
+        suspend();
+        current = projects.get(repo);
+      }
+      const id = pending ? pending.runId : current?.id;
+      if (!current || current.id !== id) {
+        suspend();
+        current = { repo, id, attempts: 0, next: 0, changed: pending?.accepted };
+        projects.set(repo, current);
+      }
+      const w = current;
+      const matching = id && snapshot?.id === id;
+      const newer = !pending && w.run && snapshot && !matching && Date.parse(snapshot.start) > Date.parse(w.run.start);
+      if (newer || (matching && !coverage.active(snapshot))) {
+        w.id = undefined;
+        w.run = null;
+        suspend();
+      } else if (matching && !coverage.stale(w.run, snapshot)) {
+        w.run = snapshot;
+      }
+      const run = w.run || snapshot;
+      if (run && (!pending || run.id === id)) {
+        const signature = coverage.progressKey(run);
+        if (signature !== w.signature) {
+          w.signature = signature;
+          w.changed = Date.now();
+          w.error = '';
+        }
+      }
+      return run;
+    }
+    async function check(w) {
+      if (w.request || !w.id || (w.run && !coverage.active(w.run))) return;
+      const request = w.request = new window.AbortController();
+      w.next = Date.now() + (++w.attempts < 4 ? 1000 : 5000);
+      const timer = window.setTimeout(() => {
+        w.error = 'The action read timed out.';
+        request.abort();
+      }, 30000);
+      try {
+        const { run } = await window.DASH_APP.readAudit({ repo: w.repo, audit, status: 'progress', id: w.id }, request.signal);
+        if (request.signal.aborted || current !== w) return;
+        if (run?.id !== w.id || !coverage.knownState(run)) throw new Error('No matching action record.');
+        w.error = '';
+        if (coverage.stale(w.run, run) || coverage.progressKey(run) === w.signature) return;
+        w.run = { ...run, awaitingResults: !coverage.active(run) };
+      } catch (err) {
+        if (!request.signal.aborted) w.error = err.message;
+        return;
+      } finally {
+        window.clearTimeout(timer);
+        w.request = null;
+      }
+      redraw();
+      if (w.run?.awaitingResults) window.CT_OVERLAYS.refreshHeals(w.repo);
+    }
+    function update(ctx, pane) {
+      const w = current;
+      if (!w || !pane || pane.closest('[hidden], [data-ct-off]') || document.hidden) return;
+      const age = pane.querySelector('.audit-age');
+      if (!age) return;
+      const now = ctx.now();
+      const took = at => ctx.text.clockTook(Math.max(0, now - at) / 1000);
+      const elapsed = pane.querySelector('.audit-duration');
+      if (elapsed) elapsed.textContent = took(Number(elapsed.dataset.start));
+      if (w.changed) {
+        const error = w.error ? `Status unavailable. ${w.error}${/[.!?]$/.test(w.error) ? '' : '.'} ` : '';
+        const message = `${error}No new progress reported for ${took(w.changed)}.`;
+        age.replaceChildren();
+        ctx.text.fill(age, message, null, new Set(), 'notes');
+      }
+      if (w.attempts < 16 && now >= w.next) check(w);
+    }
+    return { observe, update, suspend, check: () => check(current) };
   }
 
   function tick(ctx, box) {
@@ -64,7 +150,7 @@ window.DASH_APP.auditStart = (() => {
       map.delete(repo);
       redraw();
     };
-    box.append(note, h('span', 'sh-audit-elapsed'), check, release);
+    box.append(note, h('span', 'sh-audit-elapsed'), h('span', 'audit-age'), check, release);
     tick(ctx, box);
     return box;
   }
@@ -131,7 +217,7 @@ window.DASH_APP.auditStart = (() => {
     b.onclick = (e) => e.currentTarget.closest('.sh-pane').querySelector(selector)?.scrollIntoView?.({ block: 'start' });
     return b;
   }
-  return { begin, answer, waiting, tick, confirm, jump };
+  return { begin, answer, waiting, tick, confirm, jump, watch };
 })();
 
 window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
@@ -184,8 +270,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   function markFiled(repo, pairId, ref) {
     const { S } = inst.deps;
     localFor(inst, repo).filed.set(pairId, { ref: parseRef(ref), at: new Date(S.ctx.now()).toISOString() });
-    inst.ui.checked.delete(pairId);
-    inst.nav.refresh(repo);
+    if (inst.ui.repo === repo) inst.ui.checked.delete(pairId);
     inst.ui.drafts.delete(draftKey(repo, pairId));
   }
 
@@ -273,7 +358,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   const mp = () => window.DASH_APP.use('model-picker');
 
   // ---- mutations ----
-  function runOrStop(repo, runId, btn, modelOverride = null, resume = null) {
+  function runOrStop(repo, runId, btn, retry = null, resume = null) {
     if (resume && (inst.ui.busy || inst.ui.cur?.repo !== repo ||
       inst.ui.cur.data.run?.id !== resume || !inst.ui.cur.data.run.canContinue)) return;
     const { S } = inst.deps;
@@ -287,11 +372,15 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     };
     let args = stop ? [runId] : resume ? ['--continue', resume] : [];
     if (!stop && inst.ui.started.has(repo)) return;
-    if (!stop && !resume) {
+    if (retry) {
+      const built = mp().chainArgs([retry.row], MODEL_RX);
+      if (!built.ok) { failLocal(fbOpts, `Not started: ${built.error}`); return; }
+      args = ['--retry', resume, ...built.args, ...retry.ids];
+    } else if (!stop && !resume) {
       const area = validateArea(inst, inst.ui.areas.get(repo) || '');
       if (!area.ok) { failLocal(fbOpts, `Not started: ${area.error}`); return; }
       if (area.area) args = ['--area', area.area];
-      const rows = modelOverride || inst.ui.modelDrafts.get(repo);
+      const rows = inst.ui.modelDrafts.get(repo);
       if (Array.isArray(rows) && rows.length) {
         const built = mp().chainArgs(rows, MODEL_RX);
         if (!built.ok) { failLocal(fbOpts, `Not started: ${built.error}`); return; }
@@ -357,8 +446,11 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     postControl(`${pfx()}-file`, built.args, repo).then((res) => {
       inst.ui.busy = false;
       const parsed = parseFileResult(res.text, res.ok, [info.cardN]);
-      const filed = parsed.filedNs.includes(info.cardN);
-      if (filed) markFiled(repo, item.pairId, parsed.refs.get(info.cardN));
+      const filed = res.ok || parsed.filedNs.includes(info.cardN);
+      if (filed) {
+        markFiled(repo, item.pairId, parsed.refs.get(info.cardN));
+        inst.nav.refresh(repo);
+      }
       if (res.ok) {
         ctrl?.ok({ count: 1, note: parsed.filedSummary || parsed.summary || res.text });
       } else if (parsed.queueWarn) {
@@ -397,10 +489,10 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
         });
         if (parsed.filedSummary) saidAll.push(parsed.filedSummary);
         else if (res.ok && parsed.summary) saidAll.push(parsed.summary);
-        if (!res.ok) {
+        if (!res.ok || parsed.remainingNs.length) {
           localError = res.localError || null;
-          firstErr = res.localError || parsed.errorText;
-          const errShown = res.localError || inst.deps.S.ctx.refusal(firstErr);
+          firstErr = res.ok ? 'Missing filing references. Check the audit before retrying.' : res.localError || parsed.errorText;
+          const errShown = parsed.queueWarn ? parsed.errorText : res.localError || inst.deps.S.ctx.refusal(firstErr);
           parsed.remainingNs.forEach((n) => {
             const e = byN.get(n);
             if (!e) return;
@@ -413,7 +505,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
               outcomes.set(e.item.pairId, { state: 'not-sent' });
             });
           });
-          return { ok: false, err: firstErr, localError, errShown };
+          return { ok: false, err: firstErr, localError, errShown, queueWarn: parsed.queueWarn };
         }
         return step(idx + 1);
       });
@@ -424,19 +516,25 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
   function fileBatch(repo, btn, retryIds = null) {
     const { S, plural } = inst.deps;
     const cur = inst.ui.cur && inst.ui.cur.repo === repo ? inst.ui.cur : null;
-    if (!cur) return;
+    if (!cur || inst.ui.busy || cur.pending) return;
     const retrySet = Array.isArray(retryIds) && retryIds.length ? new Set(retryIds.map(String)) : null;
-    const chosen = cur.data.open.filter(x => inst.ui.checked.has(x.pairId) && (!retrySet || retrySet.has(x.pairId)));
+    const chosen = Array.from(inst.ui.checked).filter(id => !retrySet || retrySet.has(id)).map(id => cur.identities.get(id));
+    const refMap = {};
+    const totals = n => {
+      const refs = new Set(Object.values(refMap).map(x => x.ref));
+      const issues = [...refs].filter(ref => ref.startsWith('#')).length;
+      return `${plural(n, 'finding', 'findings')} filed in ${plural(refs.size, 'card', 'cards')} · ${plural(issues, 'issue', 'issues')}`;
+    };
     const fbKey = batchFbKey(repo), focus = batchFocus(repo);
     const baseOpts = {
       key: fbKey, focus, btn, repo,
       retry: Boolean(retrySet),
       running: 'Filing',
-      done: (n) => `${plural(n, 'card', 'cards')} filed`,
-      itemNoun: ['card', 'cards'],
+      done: totals,
+      itemNoun: ['finding', 'findings'],
       onRetry: (keys) => fileBatch(repo, null, keys),
     };
-    const remainingSel = () => selSig(cur.data.open.filter((x) => inst.ui.checked.has(x.pairId)).map((x) => x.pairId));
+    const remainingSel = () => selSig(Array.from(inst.ui.checked));
     const currentSel = remainingSel();
     const { groups, unfileable } = groupBatchByScan(inst, chosen, cur.data.run, (item, info) => draftOf(inst, repo, item, info));
     if (!groups.length) {
@@ -446,9 +544,12 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     }
     const prepared = [];
     for (const g of groups) {
-      const built = buildFileArgs(inst, g.scanId, g.entries, { prio: g.prio, mode: 'held', batch: g.entries.length >= 2 });
-      if (!built.ok) { inst.ui.batchTarget = currentSel; failLocal(baseOpts, `Not filed: ${built.error}`); return; }
-      prepared.push({ ...g, args: built.args });
+      // AUDIT_FILE_BODY allows 40 edited cards at three bytes per character.
+      for (const entries of inst.deps.cards.wavesOf(g.entries, 40)) {
+        const built = buildFileArgs(inst, g.scanId, entries, { prio: g.prio, mode: g.mode, batch: true });
+        if (!built.ok) { inst.ui.batchTarget = currentSel; failLocal(baseOpts, `Not filed: ${built.error}`); return; }
+        prepared.push({ entries, args: built.args });
+      }
     }
     const allEntries = prepared.flatMap((g) => g.entries);
     const allIds = allEntries.map((e) => e.item.pairId);
@@ -456,7 +557,6 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     const multi = prepared.length > 1;
     const skip = unfileable.length ? ` (${plural(unfileable.length, 'finding', 'findings')} skipped: no card number)` : '';
     const outcomes = new Map();
-    const refMap = {};
     if (multi) {
       prepared.forEach((g, idx) => {
         g.entries.forEach((e) => { outcomes.set(e.item.pairId, { state: idx === 0 ? 'filing' : 'waiting' }); });
@@ -477,6 +577,7 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     inst.ui.busy = true;
     redrawNow(inst);
     runBatchGroups(repo, prepared, ctrl, outcomes, refMap).then((out) => {
+      if (out.filedAll.length) inst.nav.refresh(repo);
       inst.ui.busy = false;
       if (out.ok) {
         if (inst.ui.repo === repo) inst.ui.batchTarget = remainingSel() || null;
@@ -485,9 +586,12 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
         const retryKeys = [...out.failedIds, ...out.unsentIds];
         if (inst.ui.repo === repo) inst.ui.batchTarget = remainingSel();
         const sum = window.ACT_FEEDBACK?.rules?.summaryText(out.filedAll.length, out.failedIds.length, out.unsentIds.length) || '';
-        const reason = `${out.saidAll.length ? `${out.saidAll.join('; ')}. ` : ''}${out.errShown}${skip}`;
+        const reason = `${out.filedAll.length ? totals(out.filedAll.length) + '. ' : ''}${out.saidAll.length ? `${out.saidAll.join('; ')}. ` : ''}${out.errShown}${skip}`;
         ctrl?.fail({
           reason,
+          taken: !retryKeys.length,
+          takenTitle: out.queueWarn ? 'Filed, not queued' : 'Filed',
+          forceToast: out.queueWarn || !retryKeys.length,
           refs: refMap,
           outcomes,
           retryKeys,
@@ -629,8 +733,9 @@ window.DASH_APP.part('heals-audit-actions', (ctxObj) => {
     });
   }
 
-  function retryUnjudged(repo, row, btn) {
-    runOrStop(repo, null, btn, [row]);
+  function retryUnjudged(repo, run, row, ids, btn) {
+    if (!ids.length || !run?.id || !ids.every(id => inst.ui.cur?.data.unjudged.some(u => u.pairId === id))) return;
+    runOrStop(repo, null, btn, { row, ids }, run.id);
   }
 
   function dismissUnjudged(repo, pairId) {

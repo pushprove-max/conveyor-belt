@@ -273,6 +273,8 @@ EOF
   [ "$(tarec "$id4" .state)" = failed ] || fail "stderr isolation run did not fail: $(cat "$ta/$id4.json")"
   jq -e '.watermarkHeld == true and (.unjudged | length) == 2 and all(.unjudged[]; .cause == "refused" and .refusedBy == "codex:gpt-a:low")' "$ta/$id4.json" >/dev/null \
     || fail "model 1 stderr poisoned model 2 classification: $(cat "$ta/$id4.json")"
+  jq -e 'all(.unjudged[]; .tried == ["claude:m:low", "codex:gpt-a:low"])' "$ta/$id4.json" >/dev/null \
+    || fail "failed fallback lost or repeated a judge in the pair history"
 }
 
 # Bug it catches: when all configured models refuse a multi-candidate batch because of one poison candidate,

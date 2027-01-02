@@ -6,8 +6,8 @@
 // and parts/board-followups.js, the pinned card ids of panels/board.js). Pressing the checkbox checks or clears the row;
 // pressing a GitHub issue row body opens the Issue Inspector (cards with no GitHub issue and pinned card rows do not). Each group heading (and Up Next) has "Select all <n>": the group's
 // rows in view. While one row or more is checked, a sticky bar above the list shows the count, Start now, Queue,
-// Hold, Depends on…, Close issue and Clear. Start now and Close issue need two presses. Each action but Close issue sends, for
-// each selected row in turn, what the row's own button sends (send(), the one POST control); Close issue, which no row
+// Hold, Depends on…, Close issue and Clear. Start now and Close issue need two presses. Start now sends one selection.
+// Other actions send one row at a time (send(), the one POST control). Close issue, which no row
 // has, sends the server's close-issue for each selected issue: an action that does not apply to a row skips it. The
 // panel's line then says what was done, what was skipped and why, and what failed with the build machine's reason. The
 // rows done leave the selection; the others stay. The selection is kept by project and issue (or card id) through each
@@ -33,7 +33,7 @@
     waitChip: 'Waiting', notSentChip: 'Not sent', skipChip: 'Skipped', noRefLink: true,
   });
   const SEL_META = {
-    now: { running: 'Starting', done: (n) => `${n} started`, words: wordsOf('started', 'not started', 'Starting', 'Started', 'Not started') },
+    now: { running: 'Requesting', done: (n) => `${n} accepted`, words: wordsOf('accepted', 'failed', 'Requesting', 'Accepted', 'Failed') },
     release: { running: 'Queuing', done: (n) => `${n} queued`, words: wordsOf('queued', 'not queued', 'Queuing', 'Queued', 'Not queued') },
     hold: { running: 'Holding', done: (n) => `${n} held`, words: wordsOf('held', 'not held', 'Holding', 'Held', 'Not held') },
     depends: { running: 'Updating', done: (n) => `${n} updated`, words: wordsOf('updated', 'not updated', 'Updating', 'Updated', 'Not updated') },
@@ -116,6 +116,7 @@
     });
     return { m, whole: raw.held !== null && raw.queue !== null };
   }
+  const idOf = (r) => String(r.card ? r.x.card : r.x.issue);
   const nameOf = (r) => (r.card ? r.x.card : `#${r.x.issue}`);
   // The name of a selected row by its key alone (no list has it now): its issue as #N, else its card id.
   const nameOfKey = (k) => { const id = k.slice(k.indexOf(':') + 1); return /^[0-9]+$/.test(id) ? `#${id}` : id; };
@@ -156,12 +157,12 @@
   // The row's own action for row r (close-issue, which no row has: the server's Close issue), by send(), to project repo (the one the bar was pressed in, whatever project is
   // picked while the batch is out): its answer, true when done.
   function go(what, r, ns, repo, opts) {
-    const id = String(r.card ? r.x.card : r.x.issue);
+    const id = idOf(r);
     if (what === 'depends') return later.depend(r.x, 'add', ns, repo, opts);
     if (what === 'release') return send('release', [id], () => { if (!r.card && waitsOf(r.x).length) S.released.add(r.x.issue); }, repo, undefined, undefined, undefined, opts);
     return send(what, [id], null, repo, undefined, undefined, undefined, opts);
   }
-  const VERB = { now: 'Started', release: 'Released', hold: 'Held', retry: 'Retried', depends: 'Set Depends on for', 'close-issue': 'Closed' };
+  const VERB = { release: 'Released', hold: 'Held', retry: 'Retried', depends: 'Set Depends on for', 'close-issue': 'Closed' };
   const plural = (n) => `${n} ${n === 1 ? 'issue' : 'issues'}`;
   const skipText = (skipped) => {
     if (!skipped.length) return '';
@@ -172,21 +173,38 @@
   // The line that says what the action did in project repo (repoUrl: its address): the rows done, the rows skipped by
   // reason, and each failure with its reason, drawn by the Board's text part (a code span in it as code, a file
   // linked in repo). The project's tag leads it when another project is on screen now.
-  function result(what, done, skipped, failed, repo, repoUrl) {
+  function result(what, done, skipped, failed, repo, repoUrl, status) {
     const h = S.ctx.h, line = h('span', 'board-selresult'), T = window.DASH_APP.text;
     if (repo !== S.d.repo) line.append(S.ctx.tag(repo));
-    if (done.length) line.append(S.ctx.chip(`✓ ${VERB[what]} ${plural(done.length)}`, 'ok'), `: ${done.join(', ')}.`);
-    else line.append(S.ctx.chip('Nothing done', 'quiet'));
+    if (done.length) {
+      const label = what === 'now' ? `Accepted ${done.length} for the next pick with room` : `${VERB[what]} ${plural(done.length)}`;
+      line.append(S.ctx.chip(`✓ ${label}`, 'ok'), `: ${done.join(', ')}.`);
+    }
+    else if (!status) line.append(S.ctx.chip('Nothing done', 'quiet'));
+    if (status) line.append(` ${status}`);
     if (skipped.length) line.append(` ${skipText(skipped)}`);
     failed.forEach(([n, why]) => line.append(` Not done for ${n}: `, T.fill(h('span', 'board-selwhy'), why, repoUrl, new Set(T.pathsIn(why)), 'why')));
     return line;
   }
-  // The action what for each selected row, one after the other, to the project on screen at the press. Only one change
+  // Match the complete receipt to the confirmed list before using any row for Retry.
+  function startReceipt(text, ids) {
+    let reply;
+    const invalid = (message) => Object.assign(new Error(message), { localError: message });
+    try { reply = JSON.parse(text); } catch { throw invalid('Start now returned invalid JSON.'); }
+    const states = ['accepted', 'pending', 'picked', 'skipped', 'failed'];
+    if (typeof reply?.record?.mode !== 'string' || !Array.isArray(reply.record.now)
+        || !Array.isArray(reply.results) || reply.results.length !== ids.length
+        || reply.results.some((r, i) => r?.id !== ids[i] || !states.includes(r.state) || typeof r.reason !== 'string')) {
+      throw invalid('Start now returned an incomplete or mismatched receipt.');
+    }
+    return reply;
+  }
+  // The action what for each selected row, to the project on screen at the press. Only one change
   // is out at a time for a project (send()): the bar waits while another is out for the project on screen.
   function run(what, ns = [], targets, opts = {}) {
     if (S.busy || running()) { say(window.DASH_APP.waitLine.text); return Promise.resolve(false); }
     const isPart = Boolean(opts.isPart || targets && !opts.retryKeys);
-    const all = targets || listed().m, selection = isPart ? parts.picked : B.keys;
+    const all = targets && what !== 'now' ? targets : listed().m, selection = isPart ? parts.picked : B.keys;
     const repo = S.d.repo, repoUrl = S.d.repoUrl, done = [], skipped = [], failed = [], failedKeys = [];
     const keys = Array.isArray(opts.retryKeys) ? opts.retryKeys.map(String) : Array.from(targets ? targets.keys() : selection);
     const saved = new Map(keys.filter((k) => all.has(k)).map((k) => [k, all.get(k)]));
@@ -199,46 +217,42 @@
     B.targets.set(fbKey, saved);
     const ctrl = af?.start({
       key: fbKey, focus, repo, page: 'Queue', dest: 'queue', sub: isPart ? 'umbrellas' : 'board',
-      running: meta.running, done: meta.done, itemNoun: ['issue', 'issues'],
+      running: meta.running, done: meta.done, itemNoun: what === 'now' ? ['card', 'cards'] : ['issue', 'issues'],
+      realCountOnly: what === 'now',
       itemWords: meta.words, items: keys, hasRows: true, customOutcomes: true,
       retry: Boolean(opts.retry), onDraw: () => draw(),
       onRetry: (retryKeys) => {
         const nextTargets = B.targets.get(fbKey) || saved;
+        if (what === 'now') {
+          if (repo !== S.d?.repo) return Promise.resolve(false);
+          retryKeys = retryKeys.filter((k) => selection.has(k) && nextTargets.has(k));
+        }
         if (retryKeys.length) return run(what, ns, nextTargets, { retry: true, retryKeys, isPart });
         return Promise.resolve(false);
       },
     }) || null;
     const outcomes = new Map(keys.map((k) => [k, { state: 'waiting' }]));
-    let answered = 0;
+    let answered = 0, status = '', unknown = false;
+    const starts = [];
     ctrl?.progress({ completed: 0, outcomes });
     B.running.add(repo);
-    const publish = () => {
-      draw();
-    };
     const one = (k) => {
       const r = all.get(k);
       // An issue while GitHub did not list the issues: nothing says what it is now.
-      if (!r) {
-        const why = `${window.DASH_TRACKER.trackerSubject(repo)} did not list it`;
-        skipped.push([nameOfKey(k), why]);
-        outcomes.set(k, { state: 'skipped', reason: why });
-        answered += 1;
-        ctrl?.progress({ completed: answered, outcomes });
-        publish();
-        return Promise.resolve();
-      }
-      const why = skipOf(what, r, ns);
+      const why = r ? skipOf(what, r, ns) : `${window.DASH_TRACKER.trackerSubject(repo)} did not list it`;
       if (why) {
-        skipped.push([nameOf(r), why]);
+        skipped.push([r ? nameOf(r) : nameOfKey(k), why]);
         outcomes.set(k, { state: 'skipped', reason: why });
         answered += 1;
+        if (what === 'now') return;
         ctrl?.progress({ completed: answered, outcomes });
-        publish();
-        return Promise.resolve();
+        draw();
+        return;
       }
       outcomes.set(k, { state: 'filing' });
+      if (what === 'now') { starts.push(k); return; }
       ctrl?.progress({ completed: answered, outcomes });
-      publish();
+      draw();
       let lastRefusal = null;
       return Promise.resolve(go(what, r, ns, repo, { quiet: true, onRefuse: (msg) => { lastRefusal = msg; } })).then((ok) => {
         if (ok) {
@@ -256,26 +270,75 @@
         }
         answered += 1;
         ctrl?.progress({ completed: answered, outcomes });
-        publish();
+        draw();
       });
     };
-    return keys.reduce((p, k) => p.then(() => one(k)), Promise.resolve()).then(() => {
+    const start = async () => {
+      keys.forEach(one);
+      ctrl?.progress({ completed: answered, outcomes });
+      if (!starts.length) return;
+      draw();
+      const ids = starts.map((k) => idOf(all.get(k)));
+      let rows, reason;
+      const ok = await send('now', ['--batch', ...ids], null, repo, undefined, undefined, undefined, {
+        quiet: true, onRefuse: (msg, code) => {
+          reason = msg;
+          // Validation and grant refusals precede dispatch. A timeout or lost
+          // response can follow writes, so it must never populate Retry.
+          if (code === 400 || code === 403) rows = ids.map(() => ({ state: 'failed', reason }));
+        },
+        batchRecord: (text) => {
+          const reply = startReceipt(text, ids);
+          rows = reply.results;
+          return JSON.stringify(reply.record);
+        },
+      });
+      if (!ok && !rows) {
+        unknown = true;
+        starts.forEach((k) => outcomes.set(k, { state: 'waiting' }));
+        status = `Unconfirmed for ${starts.map(nameOfKey).join(', ')}. ${reason || window.DASH_APP.NO_ANSWER} Check Queue before asking again.`;
+        return;
+      }
+      const pending = [], picked = [];
+      rows.forEach(({ state, reason }, i) => {
+        const k = starts[i], name = nameOfKey(k);
+        if (state === 'failed') {
+          failed.push([name, reason]);
+          failedKeys.push(k);
+          outcomes.set(k, { state: 'not-filed', reason });
+        } else if (state === 'skipped') {
+          skipped.push([name, reason]);
+          outcomes.set(k, { state: 'skipped', reason });
+        } else {
+          (state === 'pending' ? pending : state === 'picked' ? picked : done).push(name);
+          selection.delete(k);
+          outcomes.set(k, { state: 'filed', doneChip: state === 'picked' ? 'Already picked' : 'Accepted' });
+        }
+      });
+      status = [pending.length && `Already waiting for a pick: ${pending.join(', ')}.`,
+        picked.length && `Already picked: ${picked.join(', ')}.`].filter(Boolean).join(' ');
+      ctrl?.progress({ completed: keys.length, outcomes });
+    };
+    const work = what === 'now' ? start() : keys.reduce((p, k) => p.then(() => one(k)), Promise.resolve());
+    return work.then(() => {
       B.running.delete(repo);
       if (what === 'depends' && done.length && S.d && repo === S.d.repo) { B.dep = false; B.depText = ''; }
       const skipNote = skipText(skipped);
-      if (failedKeys.length) {
-        const sum = [af?.rules?.summaryText(done.length, failedKeys.length, 0, skipped.length, meta.words) || '', skipNote].filter(Boolean).join('. ');
+      if (unknown) {
+        ctrl?.fail({ outcomes, retryKeys: [], summary: status, reason: status });
+      } else if (failedKeys.length) {
+        const sum = [af?.rules?.summaryText(done.length, failedKeys.length, 0, skipped.length, meta.words) || '', skipNote, status].filter(Boolean).join('. ');
         const firstReason = outcomes.get(failedKeys[0])?.reason || '';
         const reason = failedKeys.length === 1 && firstReason ? firstReason : (firstReason ? `${sum}: ${firstReason}` : sum);
         ctrl?.fail({ outcomes, retryKeys: failedKeys, summary: sum, reason });
       } else {
         ctrl?.ok({
           count: done.length,
-          doneText: !done.length && skipped.length ? 'Nothing done' : undefined,
-          note: skipNote,
+          doneText: !done.length && status ? status : !done.length && skipped.length ? 'Nothing done' : undefined,
+          note: [done.length && status, skipNote].filter(Boolean).join(' '),
         });
       }
-      say(result(what, done, skipped, failed, repo, repoUrl), null, undefined, repo);
+      say(result(what, done, skipped, failed, repo, repoUrl, status), null, undefined, repo);
       draw();
       return true;
     }, (e) => {
@@ -498,7 +561,9 @@
       if (prev) prev.remove();
       const k = row.dataset.sel;
       const st = key ? af.stateOf(key) : null;
-      if (st && st.itemStates?.has(k)) {
+      const start = key === fbKeyOf(repo, 'now', false);
+      const waiting = start && issues(later.ctl()?.now).some((id) => k === `${repo}:${id}`);
+      if (st && st.itemStates?.has(k) && !waiting) {
         const slot = af.rowState(row, key, k, null, S.d.repoUrl, false);
         if (slot) row.append(slot);
       } else {

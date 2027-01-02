@@ -110,6 +110,8 @@ trailerview() { # <worktree>
 [ -n "${DWUNMETJQ:-}" ] || . "${BASH_SOURCE[0]%/*}/dwunmet.sh" || return 1 # dwblockwhy(), dwunmetkept()
 DWITEMS="$DWINLINE$DWSECT$DWLINE$DWFULLSUITE"'def dwtexts: (.body // "") as $b
     | dwbullets($b) | if . == [] then $b | dwinline else . end;
+  # A mutation target names a mutant or mutation and sets a level, ignoring case:
+  # a % number, percent, score, kill rate, at least <number>, or all mutants.
   def mutitem: test("\\bmut(ants?|ations?)\\b"; "i")
     and test("[0-9]\\s*%|\\bpercent|\\bscores?\\b|\\bkill\\s+rates?\\b|\\bat\\s+least\\s+[0-9]|\\ball\\s+(the\\s+)?mutants\\b"; "i");
   def dwaccepted($b):
@@ -164,10 +166,6 @@ DONEWHEN="$DWITEMS"'def refs($s): [$s | scan("[^\\s`\"(),;<>]+") | sub("::.*$"; 
      lines: ([$d[] | select(.n <= $items and (IN($gone[]; .n) | not)) | .line] + [$gone[] | withdrawn]),
      detail: [range(1; $items + 1) as $n | {n: $n, text: $texts[$n - 1][:500],
        said: (if IN($gone[]; $n) then $n | withdrawn else [$d[] | select(.n == $n) | .line | gsub("^\\s+|\\s+$"; "")[:500]] | first end)}]}'
-# 0 when <text>, a Done-when item, asks for a mutation target: it names mutants or mutation and sets a level to reach
-# (a % number, percent, score, kill rate, at least <number>, or all mutants), case ignored. The jq def mutitem
-# (DWITEMS, above) is its one rule; dwgone withdraws it unless the owner keeps it (lib/dwgone.sh).
-mutitem() { jq -ne --arg t "$1" "$DWITEMS"'$t | mutitem' > /dev/null; } # <text>
 # The form of a reply written so far (a file holding its text), as `conveyor.sh precheck` asks it before a session
 # ends: one line each of the issue's Done-when items the reply does not answer with a D<n> line and evidence, and
 # each open-work marker the change (the index in use, addedmarks()) adds that the reply does not name. It keeps nothing.

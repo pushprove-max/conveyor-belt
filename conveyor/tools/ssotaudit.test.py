@@ -837,7 +837,7 @@ def render_amount(total, code):
             res_fixed = json.loads(gate.verify_finding(repo, sha2, 'verify-cap-app', tail_pid, 'src/a.py', 'src/b.py'))
             self.assertEqual(res_fixed['status'], 'Verified')
 
-            # CLI path still accepts --max-groups (passed by ssotverifyone) and ignores it when verifying.
+            # CLI path still accepts --max-groups (passed by ca_verifyone) and ignores it when verifying.
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = sa.main(['--repo', repo, '--sha', sha2, '--project', 'verify-cap-app',

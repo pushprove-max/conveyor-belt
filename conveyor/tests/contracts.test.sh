@@ -3,7 +3,7 @@
 # timeout: 120
 # Real producer-to-consumer contract tests (engine side):
 # 1. watch_jq.py PROBLEMS (+ watch_record.py Record.stillblocked() + watch_conveyor.py wake()) -> foreman/lib.sh pending_fresh().
-# 2. tools/ssotaudit.py + tools/ssotaudit_gate.py check_judge_output() -> lib/ssotaudit.sh ssotbatchplan().
+# 2. tools/ssotaudit.py + tools/ssotaudit_gate.py check_judge_output() -> lib/codeaudit-batch.sh ca_batchplan().
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/ssot.sh"
@@ -131,7 +131,7 @@ EOF
   [ ! -e "$wake_file" ] || fail "fully cleared wake was not removed: $(cat "$wake_file")"
 }
 
-# Bug it catches (#3789): ssotbatchplan() dropped `:startLine-endLine` or drifted from the JSON shape emitted by
+# Bug it catches (#3789): ca_batchplan() dropped `:startLine-endLine` or drifted from the JSON shape emitted by
 # tools/ssotaudit_gate.py check_judge_output() (canonical/copy locations and card bodies).
 t_ssotgatebatchplan() {
   setup '[]'
@@ -160,10 +160,10 @@ PY
   jq -c --arg sha "$sha" '{id: "abcdef012345", action: "ssot-audit", state: "done", commit: $sha, findings: .findings, cards: .cards}' "$gate_json" > "$T/$CASE/rec.json" || fail "write rec.json"
   jq -c '{todo: [.cards[] | {n, wave: 1, pairId, title, body, kind, condition, fix, lintGuard}]}' "$gate_json" > "$T/$CASE/plan.json" || fail "write plan.json"
   fx_in '
-    . "'"$SRC"'/lib/ssotaudit.sh" || exit 1
-    ssotbatchplan "abcdef012345" "$(cat "'"$T/$CASE/rec.json"'")" "$(cat "'"$T/$CASE/plan.json"'")" "{\"rules\":{\"batchsize\":10}}"
+    . "'"$SRC"'/lib/codeaudit.sh" && ca_spec ssot-audit || exit 1
+    ca_batchplan "abcdef012345" "$(cat "'"$T/$CASE/rec.json"'")" "$(cat "'"$T/$CASE/plan.json"'")" "{\"rules\":{\"batchsize\":10}}"
   '
-  [ "$RC" = 0 ] || fail "ssotbatchplan failed ($RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] || fail "ca_batchplan failed ($RC): $(cat "$T/$CASE/run.out")"
   jq -e 'length == 1 and .[0].area == "area:src" and (.[0].cardNums == [1, 2])
     and (.[0].body | contains("- Canonical: `src/a.py:1-7` (`normalize_slug`)"))
     and (.[0].body | contains("- Copy: `src/b.py:1-7` (`make_slug`)"))
@@ -171,5 +171,5 @@ PY
     and (.[0].body | contains("- Copy: `src/b.py:8` (`RETRY_WINDOW`)"))
     and (.[0].body | contains("- F1: src/b.py imports and calls normalize_slug from src/a.py."))
     and (.[0].body | contains("- F2: src/b.py imports RETRY_WINDOW from src/a.py."))' "$T/$CASE/run.out" >/dev/null \
-    || fail "ssotbatchplan output missing verified line ranges or Done-when items: $(cat "$T/$CASE/run.out")"
+    || fail "ca_batchplan output missing verified line ranges or Done-when items: $(cat "$T/$CASE/run.out")"
 }

@@ -417,18 +417,20 @@ def term_host_attach_command(target, remote_sock, raw_sid):
     return shlex.join(_term_ssh_build_argv(target, inner, tty=True, opts=TERM_SSH_ATTACH_OPTS))
 
 
-def _term_parse_host_sessions(stdout, host, target=None, remote_sock=None, *, panes):
+def _term_parse_host_sessions(stdout, host, target=None, remote_sock=None, *, panes, background=None):
     """Parse tmux list-sessions output lines, prefixing each valid id with TERM_HOST_SESSION_PREFIX."""
     sessions = []
     for line in stdout.splitlines():
         active = {}
-        item = _term._term_parse_session_line(line, panes=active)
+        item = _term._term_parse_session_line(line, panes=active, background=background)
         if item is None:
             continue
         raw_sid = item['id']
         prefixed = f'{TERM_HOST_SESSION_PREFIX}{raw_sid}'
         if not _term.TERM_SESSION_ID.fullmatch(prefixed):
             continue
+        if background and raw_sid in background:
+            background[prefixed] = background.pop(raw_sid)
         item['id'] = prefixed
         item['host'] = host
         if 'agentDoneAt' in item and 'agentDoneSince' not in item:
@@ -497,7 +499,7 @@ def _term_host_list_error(res, target, sock, *, require_service, from_cold=False
         raise
 
 
-def _term_host_rows(stdout, target, host, sock, panes):
+def _term_host_rows(stdout, target, host, sock, panes, background):
     if sock is None:
         sock, stdout = _term_host_split_probe_stdout(stdout)
         if sock is None:
@@ -506,7 +508,7 @@ def _term_host_rows(stdout, target, host, sock, panes):
             raise err
         with _TERM_HOST_PROBE_LOCK:
             _TERM_HOST_SOCK_CACHE[target] = sock
-    return _term_parse_host_sessions(stdout, host, target, sock, panes=panes), sock
+    return _term_parse_host_sessions(stdout, host, target, sock, panes=panes, background=background), sock
 
 
 def _term_host_stamp_waits(target, sessions):
@@ -539,8 +541,10 @@ def _term_host_state(target, host, active_sock, deadline, observations):
         # A non-interactive SSH login may lack a UTF-8 locale. Keep the menu's selection mark.
         return term_ssh_tmux_argv(target, active_sock, ['-u', *args], poll=True)
 
+    background = {}
+
     def parse(rows, panes):
-        sessions, _ = _term_host_rows(rows, target, host, active_sock, panes)
+        sessions, _ = _term_host_rows(rows, target, host, active_sock, panes, background)
         if backoff and probing:
             with _TERM_HOST_PROBE_LOCK:
                 if _TERM_HOST_PROBE_BACKOFF.get(target) is backoff:
@@ -569,6 +573,7 @@ def _term_host_state(target, host, active_sock, deadline, observations):
         raise _term_grants._term_refuse(
             f'Could not read terminal activity on {host}: {exc}', 503, 'service-unavailable') from exc
     observations.update(seen)
+    _state.update_background(sessions, background, target)
     return _term_host_stamp_waits(target, sessions)
 
 
@@ -586,9 +591,11 @@ def term_host_list_sessions(target, host, remote_sock=None, *, require_service=F
     if run.returncode != 0:
         return _term_host_list_error(run, target, active_sock, require_service=require_service, from_cold=cold)
     panes = {}
-    sessions, _ = _term_host_rows(run.stdout, target, host, active_sock, panes)
+    background = {}
+    sessions, _ = _term_host_rows(run.stdout, target, host, active_sock, panes, background)
     _state.term_reuse_panes(panes)
     result = _term._term_reconcile_sessions(sessions, run.stdout, id_prefix=TERM_HOST_SESSION_PREFIX)
+    _state.update_background(result, background, target)
     with _TERM_HOST_PROBE_LOCK:
         _TERM_HOST_PROBE_BACKOFF.pop(target, None)
     return _term_host_stamp_waits(target, result)
@@ -756,11 +763,6 @@ def term_host_capture_history(session_id, line_count):
     with _TERM_HOST_PROBE_LOCK:
         _TERM_HOST_SOCK_CACHE[target] = new_sock
     return result
-
-
-def _term_host_chat_ops(session_id):
-    import dashboard_server_term_host_chat as _host_chat
-    return _host_chat._term_host_chat_ops(session_id)
 
 
 def term_host_capture_chat(session_id, *, cursor=None, tail=False, before=None):

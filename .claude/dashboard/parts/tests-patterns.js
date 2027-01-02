@@ -17,7 +17,7 @@
 // scan runs, the box shows evidence progress and time used, Show output, Stop (pattern-scan [stop, <id>]) and Copy.
 // Proposals shows the latest open patterns. History lists closed and earlier patterns. Preview spec shows
 // Markdown and detector samples. Only Confirm dismiss sends a reason. The filing dock sends checked cards
-// (pattern-scan-file [<id>, --cards <n>,..., --edit <n> <title> <text>...], as the Suite speed box files: fileCards(),
+// (pattern-scan-file [<id>, --cards <n>,..., --edit <n> <title> <text>..., --queue] through fileCards(),
 // parts/tests-suite.js). Each landed pattern shows the hits and exposed commits before and after its card landed and
 // their state (landedRow()), the time limit of a count that was ended, the old rates a week as an estimate, Waiting for
 // commits (no count yet), or Not measured (no signature to count, or one no scan counts: signatureKnown false).
@@ -27,8 +27,8 @@
 // give shows the dossier's fields, such as the keptId of a duplicate, under the line's), whose Drop N stale/duplicate
 // sends heals [drop, <id>...], each in requests of at most the ids the build machine takes (DASH_APP.healsMax,
 // parts/heals-page.js); Root-cause clusters (CLUSTER-BATCH),
-// each with File prevention card (pattern-scan-file of the scan's cards of a tier's pattern whose PROOF cites an entry of it) or, with no
-// such card, Batch-fix cluster (heals [batch, <area, or - for multi>, <id>...]: one batch card or more); the move, the
+// each with File and queue prevention cards (pattern-scan-file of the cards whose PROOF cites an entry) or, with no
+// such card, File and queue cluster (heals [batch, <area, or - for multi>, --queue, <id>...]); the move, the
 // drop and the batch each act on a second click (ctx.twice, app.js; data-arm names the entries, so a change of them
 // asks again); and Escalation radar (the entries moved
 // up to harm before, by area, file and family). Both lists show only open entries. Drop checks all of them at first,
@@ -248,7 +248,9 @@
   function runRow(s, mark) {
     const h = S.ctx.h, row = h('div', 'vfy-scan-row'), can = !!(S.psForm.cli || tmodel());
     const repo = S.d.repo;
-    const b = button('Run scan', 'btn-primary', 'pattern-run', 'Run scan', null);
+    const r = ps().status;
+    const label = r?.awaitingResults ? 'Loading results' : 'Run scan';
+    const b = button(label, r?.awaitingResults ? 'btn-quiet' : 'btn-primary', 'pattern-run', label, null);
     const refuse = text => S.psSent.set(repo, { state: 'refused', text });
     const launch = args => {
       if (S.d?.repo !== repo || isWaiting(S.psSent.get(repo))) return;
@@ -261,17 +263,19 @@
         }, true, repo, { focus: b.dataset.focus, running: 'Starting', done: 'Scan started' });
     };
     b.dataset.focus = `pattern-run:${S.d.repo}`;
-    b.disabled = !can;
+    b.disabled = !can || !!r?.awaitingResults;
     window.DASH_APP.update.adminOnly(b);
     const form = window.DASH_APP.use('tests-patterns-form', { S, num, ps, MODES, plural, seatSelect, draw, field, filled,
       SOURCES, sourceOf, obj, tmodel, modelsOf, effortsOf });
     row.append(...form, b);
-    const r = ps().status;
     if (window.DASH_APP.use('heals-coverage').resumable(r)) {
       const more = act2('Continue', 'audit-continue', 'Continue', () => {
         if (ps().status?.id === r.id && !running() && !S.busy) launch(['--continue', r.id]);
       }, `Confirm paid review at ${r.commit.slice(0, 7)}`, 'spend', `continue:${S.d.repo}`, r.id);
       more.classList.add('audit-continue');
+      b.classList.remove('btn-primary');
+      b.classList.add('btn-quiet');
+      more.classList.add('btn-primary');
       row.append(more);
     }
     const caption = h('span', '', can ? 'Read-only session: finds recurring bug patterns and proposes prevention cards. Changes nothing until you file.'
@@ -298,7 +302,10 @@
     el.append(start().waiting(S.ctx, S.psSent, repo, () => {
       clearStart(repo);
       draw();
-    }, r => window.CT_OVERLAYS.refreshTests(r)));
+    }, r => {
+      S.checkProgress();
+      window.CT_OVERLAYS.refreshTests(r);
+    }));
     return el;
   }
   // A scan that runs or waits: a bar of its time used, Show output, Stop and Copy.
@@ -500,7 +507,8 @@
   // PLACE keeps the live button and its ctx.twice timer for the same IDs. Give its copy the live question too.
   // A different selection gets a new key and must start again, even if the first selection later comes back.
   function act2(text, act, label, go, ask, tier, slot, ids = '') {
-    const cls = act === 'pattern-harm-move' || act === 'pattern-cluster-file' ? 'btn-primary' : 'btn-quiet';
+    const cls = act === 'pattern-file' ? 'btn-primary af-go'
+      : act === 'pattern-harm-move' || act === 'pattern-cluster-file' ? 'btn-primary' : 'btn-quiet';
     const b = S.ctx.text.fill(button('', cls, act, label, ask ? null : go), text, null, new Set(), 'notes');
     if (!ask) return b;
     const arm = `${slot}:${ids}`, was = S.psArmed.get(slot);
@@ -630,8 +638,8 @@
     const openIds = held ? ids.filter((id) => !Object.prototype.hasOwnProperty.call(held, id)) : ids;
     return { done: ids.length > 0 && openIds.length === 0, openIds };
   }
-  // Root-cause clusters: each CLUSTER-BATCH line, with File prevention card (the cards cs, of the tiers, not filed whose PROOF
-  // cites an entry of it) or else Batch-fix cluster, on a second click (batch cards of its entries, in its area, - for
+  // Root-cause clusters: each CLUSTER-BATCH line, with prevention cards (the unfiled cards whose PROOF
+  // cites an entry of it) or else a cluster batch, on a second click (batch cards of its entries, in its area, - for
   // multi: heals batch puts at most rules.batchsize entries in a card, healsbatchmax() in lib/heals.sh, so a large cluster files more than one).
   function clusterPart(l, cs, pk, repo) {
     const h = S.ctx.h, ul = h('ul', 'tests-list tests-patterns-clusters'), batched = obj(S.d && S.d.healsBatched);
@@ -670,8 +678,10 @@
       const prev = cs.filter((k) => !gone(k.pattern) && !filedOf(l, k.n) && list(k.proof).some((x) => ids.includes(x)));
       if (prev.length) {
         const clusterFocus = `pattern-cluster-file:${S.d.repo}:${c.id}`;
-        const fb = act2('File prevention card', 'pattern-cluster-file', `File the ${plural(prev.length, 'card', 'cards')} that prevent ${c.id}`,
-          () => fileCards(l, pk, prev, 'pattern-scan-file', { allCards: cs, focus: clusterFocus }));
+        const count = plural(prev.length, 'card', 'cards');
+        const fb = act2('File and queue prevention cards', 'pattern-cluster-file', `File and queue the ${count} that prevent ${c.id}`,
+          () => fileCards(l, pk, prev, 'pattern-scan-file', { allCards: cs, focus: clusterFocus }),
+          `Click again to file and queue ${count}`, 'spend', clusterFocus, l.id + ':' + prev.map(c => c.n).join(','));
         fb.dataset.focus = clusterFocus;
         window.ACT_FEEDBACK?.apply(fb, `tests:${S.d.repo}:pattern-scan-file:${l.id}`);
         li.append(' ', fb);
@@ -679,9 +689,9 @@
         li.append(' ', S.ctx.chip('Batch cards filed', 'ok'));
       } else {
         const sendIds = st.openIds;
-        const bb = act2('Batch-fix cluster', 'pattern-cluster-batch', `File batch cards of the ${plural(sendIds.length, 'entry', 'entries')} of ${c.id}`,
-          () => send('heals', ['batch', multi ? '-' : c.area, ...sendIds], (t) => `Batch cards filed: ${t.replace(/\n/g, ' ')}`, () => pk.batched.add(c.id)),
-          `Click again to file batch cards of ${plural(sendIds.length, 'entry', 'entries')}`, 'spend', `${l.id}:batch:${c.id}`, sendIds.join(','));
+        const bb = act2('File and queue cluster', 'pattern-cluster-batch', `File and queue batch cards for ${c.id}`,
+          () => send('heals', ['batch', multi ? '-' : c.area, '--queue', ...sendIds], (t) => `Batch cards filed: ${t.replace(/\n/g, ' ')}`, () => pk.batched.add(c.id)),
+          `Click again to file and queue batch cards for ${plural(sendIds.length, 'entry', 'entries')}`, 'spend', `${l.id}:batch:${c.id}`, sendIds.join(','));
         bb.dataset.focus = `pattern-cluster-batch:${S.d.repo}:${c.id}`;
         li.append(' ', bb);
       }
@@ -793,10 +803,22 @@
     }, ROWS, kept);
     const visible = rows.map(({ c }) => c).filter(Boolean);
     const ids = visible.filter((c) => !gone(c.pattern) && !filedOf(l, c.n)).map((c) => c.n);
-    pk.cards = new Set(ids.filter(id => pk.cards.has(id)));
-    const sel = visible.filter(c => pk.cards.has(c.n));
+    const eligible = all.map(row => row.c).filter(c => c && !gone(c.pattern) && !filedOf(l, c.n));
+    const scope = JSON.stringify([f.tier, f.query]);
+    if (pk.scope !== scope) {
+      if (pk.across) pk.cards.clear();
+      pk.across = false;
+    }
+    pk.scope = scope;
+    const allowed = pk.across ? eligible.map(c => c.n) : ids;
+    pk.cards = new Set(allowed.filter(id => pk.cards.has(id)));
+    const sel = eligible.filter(c => pk.cards.has(c.n));
     const select = (next) => { pk.cards = next; draw(); };
     const bar = verify().selToolbarEl(ids, new Set(sel.map((c) => c.n)), select, expander(pk.specs, visible.map((c) => c.n), 'specs'));
+    if (eligible.length) bar.firstChild.after(button(`Select all matching (${eligible.length})`, 'btn-quiet', 'pattern-matching', null, () => {
+      pk.across = true;
+      select(new Set(eligible.map(c => c.n)));
+    }));
     d.append(bar, ul, more === kept ? more.cloneNode(true) : more);
     if (!rows.length) d.append(h('p', 'board-from', noneText(patternsOf(l), pats) || 'No proposals match these filters.'));
     const af = window.ACT_FEEDBACK, fbKey = `tests:${S.d.repo}:pattern-scan-file:${l.id}`, focus = `pattern-file:${S.d.repo}:${l.id}`;
@@ -809,8 +831,10 @@
       ul.append(item);
     });
     if (!sel.length && !af?.isActive(fbKey)) return d;
-    const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary af-go', 'pattern-file', `File the ${sel.length} cards selected`,
-      () => fileCards(l, pk, sel, 'pattern-scan-file', { allCards: shown }));
+    const label = `File and queue ${plural(sel.length, 'card', 'cards')}`;
+    const file = act2(label, 'pattern-file', label,
+      () => fileCards(l, pk, sel, 'pattern-scan-file', { allCards: shown }),
+      `Click again to file and queue ${plural(sel.length, 'card', 'cards')}`, 'spend', focus, sel.map(c => c.n).join(','));
     file.dataset.focus = focus;
     window.DASH_APP.update.adminOnly(file);
     const dock = h('div', 'vfy-dock');
@@ -937,12 +961,11 @@
     const { strip, tabs } = facts(pending, shown.length - pending.length, harm, drop, clusters.length, ready, impact, counts, historyCount);
     const scan = ps(), n = num(scan.commitsSinceWatermark);
     const info = typeof scan.watermarkSha === 'string' ? `${n === null ? 'Unknown commits' : plural(n, 'commit', 'commits')} since last scan · Watermark ${scan.watermarkSha.slice(0, 7)}` : 'Not scanned yet';
-    el.append(verify().panelHeadEl(chips, waiting ? (l ? 'Previous scan results' : 'Waiting for scan results') : info), strip);
-    const review = a || scan.status || (l && { ...l, state: 'done' });
+    const review = !waiting && (a || scan.status || (l && { ...l, state: 'done' }));
     if (review) el.append(window.DASH_APP.use('heals-coverage').summary(S, review, undefined, S.d));
     const day = l && dayOf(l.start || l.end);
     const mark = h('span', 'tests-patterns-mark', l ? `Last completed scan: ${S.ctx.when(l.end || l.start, { showZone: true })} · ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.` : 'No completed scan yet.');
-    if (l && review.id !== l.id) {
+    if (l && review && review.id !== l.id) {
       const prior = window.DASH_APP.use('heals-coverage').describe({ ...l, state: 'done', previous: true });
       mark.append(' ', filled('span', 'audit-coverage', prior, repo));
     }
@@ -954,7 +977,7 @@
       if (l) live.append(mark);
       el.append(live);
     } else el.append(...runRow(s, mark));
-    el.append(tabs);
+    el.append(verify().panelHeadEl(chips, waiting || a ? (l ? 'Previous scan results' : 'Waiting for scan results') : info), strip, tabs);
     const f = S.psFilters[S.psTab] ||= {};
     if (S.psTab === TABS[3]) el.append(history(l, repo, f));
     else if (S.psTab === TABS[2]) el.append(landed(impact, f, repo));

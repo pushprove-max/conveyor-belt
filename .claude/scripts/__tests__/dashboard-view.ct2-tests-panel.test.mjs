@@ -464,7 +464,7 @@ test('Commit patterns: shared parts lost counts, card order and the selected or 
   // Folding the spec hid the detector count and the rule note lost its label.
   assert.equal(get('.tests-patterns-note strong').textContent.trim(), 'Rule overlap:');
   assert.match(get('.vfy-proofs').textContent, /1234567.*Also fits 2\/500 \(19d\)$/);
-  assert.match(get('.vfy-dock').textContent, /1 of 1 cards selected.*#1.*Clear.*File 1/);
+  assert.match(get('.vfy-dock').textContent, /1 of 1 cards selected.*#1.*Clear.*File and queue 1 card$/);
   patternAct(w, 'preview').click();
   assert.ok(get('.vfy-footer + .tests-patterns-body .tests-md'));
   patternAct(w, 'dismiss').click();
@@ -528,6 +528,7 @@ async function startFiling(cards, families) {
   let answer;
   w.replies = { control: new Promise((r) => { answer = r; }) };
   pp(w).querySelector('[data-act="pattern-file"]').click();
+  pp(w).querySelector('[data-act="pattern-file"]').click();
   await settle();
   const requests = () => w.posts.filter((p) => p.body.action === 'pattern-scan-file').map((p) => p.body);
   assert.equal(requests().length, 1, pSaid(w));
@@ -558,12 +559,31 @@ test('Commit patterns: filing 22 cards lost the first-wave prerequisite of the s
   assert.deepEqual(requests().map((p) => p.repo), ['sample', 'sample']);
   assert.match(pSaid(w), /Filed: Card 16: #116 Card 22: #122/);
   assert.deepEqual(requests().map((p) => p.args), [
-    ['scan-1', '--cards', '2,3,4,5,6,7,8,9,10,11,12,13,14,15,16'],
-    ['scan-1', '--cards', '1,17,18,19,20,21,22'],
+    ['scan-1', '--cards', '2,3,4,5,6,7,8,9,10,11,12,13,14,15,16', '--queue'],
+    ['scan-1', '--cards', '1,17,18,19,20,21,22', '--queue'],
   ]);
 });
 
 const filingCards = (length) => Array.from({ length }, (_, i) => ({ n: i + 1, title: 'Check', body: 'Add a check.', pattern: 'p1', wave: 1 }));
+
+test('Commit patterns: matching reaches beyond Show more without expanding the default selection', async () => {
+  const w = closedScan([{ id: 'p1', status: 'proposed' }], filingCards(66));
+  w.DASH_APP.update.setMe({ role: 'admin' });
+  assert.match(patternAct(w, 'file').textContent, /50 cards/);
+  patternAct(w, 'matching').click();
+  assert.match(patternAct(w, 'file').textContent, /66 cards/);
+  patternAct(w, 'card').click();
+  patternAct(w, 'file').click();
+  assert.match(patternAct(w, 'file').textContent, /file and queue 65 cards/);
+  assert.equal(w.posts.length, 0);
+  w.replies = { control: reply('Card 2: #32') };
+  patternAct(w, 'file').click();
+  await settle();
+  assert.deepEqual(w.posts.flatMap(({ body }) => {
+    assert.equal(body.args.at(-1), '--queue');
+    return body.args[2].split(',').map(Number);
+  }), filingCards(66).slice(1).map(c => c.n));
+});
 
 test('Commit patterns: a second request timeout hid 15 confirmed filings out of 22 selected cards', async () => {
   const { w, answer, requests } = await startFiling(filingCards(22));
@@ -584,6 +604,15 @@ test('Commit patterns: a later refusal hid the cards already filed', async () =>
   await settle();
   assert.match(pSaid(w), /Filed: Card 15: #115.*Request 2: Not done: .*card 16 refused; nothing filed/);
   assert.equal(requests().length, 2);
+});
+
+test('Commit patterns: a queue failure must not offer to file the created issue again', async () => {
+  const { w, answer, requests } = await startFiling(filingCards(2));
+  answer({ ...reply('Card 1: filed before as c123\nCard 2, wave 1: #123\nconveyor: #123 is filed, but could not be queued: release it'), ok: false, status: 409 });
+  await settle();
+  assert.match(pSaid(w), /#123 is filed, but could not be queued: release it/);
+  assert.equal(patternAct(w, 'file').disabled, true);
+  assert.equal(requests().length, 1);
 });
 
 test('Commit patterns: Drop sent departed ids and hid refusals away from the button', async () => {
@@ -669,7 +698,7 @@ test('Commit patterns: a refresh hid the armed batch question and a family sampl
   w.replies = { control: reply('Batch filed') };
   batch().click();
   await settle();
-  assert.deepEqual(w.posts.at(-1).body.args, ['batch', 'lib', 'first']);
+  assert.deepEqual(w.posts.at(-1).body.args, ['batch', 'lib', '--queue', 'first']);
   assert.match(pp(w).querySelector('.tests-patterns-cluster').textContent, /Batch cards filed/);
 });
 
@@ -718,10 +747,10 @@ test('Commit patterns: a refresh that lands a pattern drops its checked card fro
   const at = new Date(T0).toISOString(), input = 'scan of p1 and c1 with p1\'s card 1 checked, then a store of p1 landed and c1 closed';
   const scan = { id: 'scan-2', start: new Date(T0 - 90000000).toISOString(), end: new Date(T0 - 3500000).toISOString(),
     patterns: [pt('p1'), pt('c1')], cards: [{ n: 1, title: 'A check for p1', body: 'Add the check.', pattern: 'p1' }] };
-  const fileBtn = () => Array.from(pp(w).querySelectorAll('.tests-patterns-drawer button')).find((b) => /^File \d+ selected/.test(b.textContent));
+  const fileBtn = () => Array.from(pp(w).querySelectorAll('.tests-patterns-drawer button')).find((b) => /^File and queue \d+/.test(b.textContent));
   d.panels.tests.data.tests.patternScan = { latest: scan, patterns: [{ id: 'p1', status: 'proposed' }, { id: 'c1', status: 'proposed' }] };
   next(w, toHeals(d)); await settle();
-  assert.equal(fileBtn().textContent, 'File 1 selected card', `${input}: card 1 is not checked at first`);
+  assert.equal(fileBtn().textContent, 'File and queue 1 card', `${input}: card 1 is not checked at first`);
   d.panels.tests.data.tests.patternScan = { latest: scan, patterns: [{ id: 'p1', status: 'landed', summary: 'p1 comes back' },
     { id: 'c1', status: 'closed', tier: 'LINT', severity: 'P2', summary: 'c1 comes back', closedReason: 'gone', closedAt: at }] };
   next(w, toHeals(d)); await settle();
@@ -1112,7 +1141,7 @@ test('Commit patterns: a snapshot must not close specs, reset filters, or lose a
   act('clear').click();
   assert.equal(act('file'), null);
   pp(w).querySelector('.vfy-selbar button').click();
-  assert.equal(act('file').textContent, 'File 1 selected card');
+  assert.equal(act('file').textContent, 'File and queue 1 card');
   w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: '/', bubbles: true }));
   assert.equal(w.document.activeElement, act('search'));
   type(act('search'), 'missing');
@@ -2500,6 +2529,9 @@ test('ACT_FEEDBACK E6: File prevention card binds to pattern-cluster-file focus'
   const cf = () => act(pp(w6), 'pattern-cluster-file');
   assert.equal(cf().dataset.focus, 'pattern-cluster-file:sample:c1');
   cf().click();
+  assert.equal(w6.posts.length, 0);
+  cf().click();
+  assert.equal(w6.posts.at(-1).body.args.at(-1), '--queue');
   assert.equal(cf().classList.contains('is-run'), true);
   assert.equal(cf().textContent, 'Filing 1 of 1');
 });
@@ -2531,16 +2563,18 @@ test('ACT_FEEDBACK F2: switching shared fbKey to cluster c2 does not repaint clu
 
   w.replies = { control: { ...reply('cluster 1 refused'), ok: false, status: 409 } };
   c1Btn().click();
+  c1Btn().click();
   await settle(); await settle();
   assert.equal(c1Btn().textContent, 'Try again');
   assert.equal(c1Btn().dataset.focus, 'pattern-cluster-file:sample:c1');
 
   w.replies = { control: new Promise(() => {}) };
   c2Btn().click();
+  c2Btn().click();
   w.ACT_FEEDBACK.sync(pp(w));
   assert.equal(c1Btn().dataset.focus, 'pattern-cluster-file:sample:c1');
   assert.equal(c1Btn().classList.contains('is-run'), false);
-  assert.equal(c1Btn().textContent, 'File prevention card');
+  assert.equal(c1Btn().textContent, 'File and queue prevention cards');
   assert.equal(c2Btn().dataset.focus, 'pattern-cluster-file:sample:c2');
   assert.equal(c2Btn().classList.contains('is-run'), true);
   assert.equal(c2Btn().textContent, 'Filing 1 of 1');

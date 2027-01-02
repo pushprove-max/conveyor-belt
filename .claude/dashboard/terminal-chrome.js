@@ -165,7 +165,7 @@
 
   function updateActivity(ctx, rows) {
     const { state } = ctx;
-    const resolve = window.CT_TERM_STATUS.resolveSessionAgentStatus;
+    const resolve = window.DASH_TERM_STATUS.displayAgent;
     const changed = [];
     const stampChanged = [];
     for (const session of state.sessions) {
@@ -176,13 +176,15 @@
       const beforeUpdatedAt = session.agentUpdatedAt;
       const beforeDone = window.DASH_TERM_STATUS.doneTimes(session).join();
       const row = rows.get(session.id);
+      const backgroundChanged = ['agentBackground', 'agentBackgroundError'].some(key => session[key] !== row[key]);
       // A build host that gave no answer keeps its row from before (keepRemoteSessions): that one was not asked for now.
       window.CT_TERM_STATUS.settleProgramDone(entry, row, state.doneSec, Date.now(), row === session ? 0 : state.pollSeq);
       window.CT_TERM_STATUS.settleHeldTurns(entry, row, state.hostAheadMs, Date.now());
-      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentDonePane', 'agentDoneSince', 'agentJustDone', 'agentMoreDone', 'agentNote', 'agentPaneIndex', 'paneCount', 'agentSource', 'waitingSince', 'waitingBy', 'mode', 'model', 'effort', 'browserUrl']) {
+      for (const key of ['agentState', 'agentDetail', 'agentUpdatedAt', 'agentDoneAt', 'agentDonePane', 'agentDoneSince', 'agentJustDone', 'agentMoreDone', 'agentNote', 'agentBackground', 'agentBackgroundError', 'agentPaneIndex', 'paneCount', 'agentSource', 'waitingSince', 'waitingBy', 'mode', 'model', 'effort', 'browserUrl']) {
         session[key] = row[key];
       }
-      if (!sameProgramStatus(before, resolve(session, entry, status)) || beforeDone !== window.DASH_TERM_STATUS.doneTimes(session).join()) changed.push([session, entry]);
+      if (backgroundChanged ||
+          !sameProgramStatus(before, resolve(session, entry, status)) || beforeDone !== window.DASH_TERM_STATUS.doneTimes(session).join()) changed.push([session, entry]);
       else if (entry && (beforeUpdatedAt !== session.agentUpdatedAt || beforeMeta !== `${session.mode}|${session.model}|${session.effort}`)) {
         stampChanged.push(entry);
       }
@@ -419,11 +421,13 @@
       return;
     }
     const effStatus = effectiveStatus(session, entry);
-    els.sbarDot.className = dotClassForStatus(effStatus);
+    const agent = session && window.DASH_TERM_STATUS.displayAgent(session, entry, effStatus);
+    const background = window.DASH_TERM_STATUS.backgroundStyle(session?.agentBackground, agent?.state);
+    els.sbarDot.className = background ? 'dot ' + background[0] : dotClassForStatus(effStatus);
     actions.setText(els.sbarSession, statusBarSessionLabel(session, entry));
     els.sbarState.hidden = false;
     els.sbarState.className = 'chip ' + statusChipClass(effStatus, session, entry);
-    actions.setText(els.sbarState, statusLabel(effStatus, session, entry));
+    actions.setText(els.sbarState, background?.[1] || statusLabel(effStatus, session, entry));
     actions.setText(els.sbarDims, entry.cols && entry.rows ? (entry.passive ? `Wide · ${entry.cols}×${entry.rows} (passive)` : `${entry.cols}×${entry.rows}`) : '—');
   }
 

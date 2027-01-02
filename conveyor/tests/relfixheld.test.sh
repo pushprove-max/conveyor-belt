@@ -432,7 +432,9 @@ suitecores_setup() {
       "$n" "${cs# }" "${GOMAXPROCS-unset}" "${RAYON_NUM_THREADS-unset}" "${OMP_NUM_THREADS-unset}" \
       "${OPENBLAS_NUM_THREADS-unset}" "${UV_THREADPOOL_SIZE-unset}" "${CONVEYOR_WORKER_THREADS-unset}" > "$STUB/env"'
   runsetup "$probe"$'\nexit "$(cat "$STUB/exit" 2>/dev/null || echo 0)"'
-  mapfile -t usable < <(slot_cpus)
+  local -a SLOT_CORES SLOT_KEPT
+  slot_cpuset
+  usable=("${SLOT_CORES[@]}")
   total=${#usable[@]}
   # Use a private pool with no inherited CONVEYOR_TEST_SLOT so SLOT_HOME is empty and testonce() runs the real
   # production slot_mine() / slot_suite() branch (never touches the machine's /tmp/conveyor-test-slots pool).

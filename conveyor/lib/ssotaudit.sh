@@ -14,27 +14,5 @@ ssotspec() { ca_spec ssot-audit; }
 ssotspec || return 1
 
 ssotaudit() { ssotspec && ca_audit "$@"; }
-ssotcov() { ssotspec && ca_cov "$@"; }
-ssotfinish() { ssotspec && ca_finish "$@"; }
 ssotprompt() { ssotspec && ca_prompt "$@"; }
-ssotmerge() { ssotspec && ca_merge "$@"; }
-ssotwaves() { ssotspec && ca_waves "$@"; }
-ssotrun() { ssotspec && ca_run "$@"; }
-ssothandled() { ssotspec && ca_handled "$@"; }
-ssotgone() { ssotspec && ca_gone "$@"; }
-ssotdossier() { ssotspec && ca_dossier "$@"; }
-ssotparse() { ssotspec && ca_parse "$@"; }
-ssotend() { ssotspec && ca_end "$@"; }
-ssotstore() { ssotspec && ca_store "$@"; }
-ssotstopok() { ssotspec && ca_stopok "$@"; }
-ssotheld() { ssotspec && ca_held "$@"; }
-ssotcardok() { ssotspec && ca_cardok "$@"; }
-ssotmark() { ssotspec && ca_mark "$@"; }
-ssotfile() { ssotspec && ca_file "$@"; }
-ssotbatchplan() { ssotspec && ca_batchplan "$@"; }
-ssotfilebatch() { ssotspec && ca_filebatch "$@"; }
-ssotdismiss() { ssotspec && ca_dismiss "$@"; }
-ssotrestore() { ssotspec && ca_restore "$@"; }
 ssotland() { ssotspec && ca_land "$@"; }
-ssotverifyone() { ssotspec && ca_verifyone "$@"; }
-ssotverify() { ssotspec && ca_verify "$@"; }

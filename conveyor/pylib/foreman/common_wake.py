@@ -565,8 +565,6 @@ def _cut(line, pat):
     return re.sub("^" + pat, "", line, count=1, flags=re.DOTALL)
 
 
-# The start of each line `waiter.sh --revive` writes to waiter.log for a try to start the watchers again.
-REVIVE_TRY = "the watchers ended while the session lives: starts them again from "
 # The start of the line a waiter writes to waiter.log when it has stopped its watchers to run a newer install's copy
 # (waiter.sh moved): that copy may end before it writes an end line, so the outage starts at this line.
 MOVES = "moves to the install "

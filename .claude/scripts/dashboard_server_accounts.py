@@ -46,11 +46,6 @@ def reset_state():
     _ws.reset_tickets()
 
 
-def account_control_ok(action, args):
-    """Validate POST /control `account-order` and `account-policy` payloads."""
-    return _val.account_control_ok(action, args)
-
-
 def admin_required(action, _args, user):
     """Restrict POST /control account-pool, review-account, policy, and usage-guard mutations to admins."""
     if action in ACCOUNT_CONTROL_ACTIONS and not _auth.is_admin(user):

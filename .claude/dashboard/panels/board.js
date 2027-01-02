@@ -279,13 +279,14 @@
       const said = String(t).trim();
       if (!r.ok) {
         const msg = said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`;
-        if (quiet) { opts.onRefuse?.(msg); return false; }
+        if (quiet) { opts.onRefuse?.(msg, r.status); return false; }
         const full = `${notDone()}${msg}`;
         tell(full, again || null); fbDone(fb, { ok: false, msg: full }); return false;
       }
       const here = !!S.d && to === S.d.repo;  // no S.d: sent from Health before any Board panel was drawn
-      const ms = answerRecord(action, to, said, r, here);
-      const doneMsg = doneText(action, said, args, here);
+      const record = opts?.batchRecord ? opts.batchRecord(said) : said;
+      const ms = answerRecord(action, to, record, r, here);
+      const doneMsg = !quiet && doneText(action, said, args, here);
       if (!quiet) { tell(doneMsg, here && undo ? () => undo(to) : null); fbDone(fb, { ok: true, msg: doneMsg, undo: here ? undo : null, to }); }
       if (done && here) done(ms);
       return true;

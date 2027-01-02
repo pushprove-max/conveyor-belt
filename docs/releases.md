@@ -433,6 +433,11 @@ From the Board (**Rules**, **Testing & checks**, **Release test suite**), an adm
 opened (checking the branch, file, and head commit), and runs the full check to start the test job. Choosing **GitHub
 Actions** alone changes nothing on GitHub. If a step fails or the page closes, the row resumes from that step with
 **Try again** or **Continue setup**.
+
+Conveyor remembers a passed setup job (the probe) until the workflow file changes. If GitHub still does not list
+the probe after 10 minutes, the next check starts a new one. With `--no-create`, `suite-machine check` reports
+when the missing probe started and leaves it in place.
+
 At the start of the run, Conveyor runs the GitHub Actions readiness check and verifies that the commit is on GitHub; if
 either fails, the run ends as `not started` with the reason and never moves to another machine. Conveyor dispatches a
 workflow run only when tests must run, so a reused whole pass starts nothing on GitHub and a rerun sends only the

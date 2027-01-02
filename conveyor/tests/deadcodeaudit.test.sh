@@ -4,6 +4,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/opencode.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
 deadcode_seed() {
   tasetup
@@ -39,6 +40,76 @@ def test_helper():
     assert test_only_fn() == 2
 EOF
   git -C "$R" add src tests && git -C "$R" commit -qm 'seed deadcode fixture' || fail "seed deadcode"
+}
+
+# A changed judge must receive only the selected pairs and keep the other outstanding rows.
+t_deadcodepartialretry() {
+  deadcode_seed
+  agystub
+  seedclis
+  local ta=$ST/testactions store=$ST/testactions/deadcode/findings.json i ids held first id spec
+  local model=antigravity:gemini-helium-medium:medium selected=() remaining=()
+  for ((i=0; i<117; i++)); do
+    printf '\ndef unused_%d():\n    return %d\n' "$i" "$i"
+  done >> "$R/src/mod.py"
+  git -C "$R" commit -qam 'seed unresolved symbols' || fail "seed symbols"
+  ids=$(python3 "$SRC/tools/deadcodeaudit.py" --repo "$R" --project "$(basename "$R")" --area src/mod.py --batches-dir "$STUB/batches" |
+    jq -ce '.requiredGroups | add | select(length==120)') || fail "expected 120 symbol pairs"
+  held=$(jq -r '.[0]' <<<"$ids")
+  mkdir -p "$ta/deadcode"
+  jq -cn --arg p "$held" '{findings:[{pairId:$p,status:"Dismissed"}]}' > "$store"
+  jq -r '.[1:115][] | "SKIP: \(.) | Used dynamically"' <<<"$ids" > "$STUB/ta-last"
+  : > "$STUB/ta-go"
+  first=$(loop testaction deadcode-audit --area src/mod.py --model claude:m:low) || fail "start partial audit"
+  # wait_until: only the background runner can publish the pinned checkpoint and actual judge prompts.
+  wait_until "[ \"\$(tarec $first .state)\" = failed ]" "tarec $first .reason" || fail "partial audit did not end"
+  jq -e '.coverage.reviewedPairs==114 and .coverage.remainingPairs==5 and (.unjudged|length)==5' "$ta/$first.json" >/dev/null ||
+    fail "unexpected initial coverage: $(tarec "$first" '.coverage,.reason')"
+  mapfile -t selected < <(jq -r '.unjudged[:2][].pairId' "$ta/$first.json")
+  mapfile -t remaining < <(jq -r '.unjudged[2:][].pairId' "$ta/$first.json")
+  # A checkpoint from before tried must neither block a retry nor lose a known refusal.
+  jq --arg p "${remaining[0]}" '.continuations[].result.unjudged[] |=
+    (del(.tried) | if .pairId == $p then .cause="refused" | .refusedBy="claude:m:low" else .refusedBy=null end)' \
+    "$store" > "$STUB/legacy.json" && mv "$STUB/legacy.json" "$store" || fail "prepare legacy checkpoint"
+  if loop testaction deadcode-audit --retry "$first" --model "$model" "${selected[0]}" "$(jq -r '.[1]' <<<"$ids")"; then
+    fail "accepted a decided pair alongside a valid selection"
+  fi
+  cat > "$STUB/agy-cmd" <<'EOF'
+jq -r '.message.content' "$STUB/agy-in" | grep -oE '[a-z-]+:[a-f0-9]{16}' | sort -u >> "$STUB/seen"
+jq -cn --rawfile response "$STUB/ta-last" '{event:"result",result:{status:"SUCCESS",response:$response}}'
+EOF
+  for i in 2 3; do
+    printf 'SKIP: %s | Used dynamically\n' "${selected[@]}" > "$STUB/ta-last"
+    id=$(loop testaction deadcode-audit --retry "$first" --model "$model" "${selected[@]}") || fail "retry $i"
+    # wait_until: compare the real CLI input with the committed result before the next retry.
+    wait_until "[ \"\$(tarec $id .end)\" != null ]" "tarec $id .reason" || fail "retry did not finish"
+    diff -u <(printf '%s\n' "${selected[@]}" | sort) <(sort "$STUB/seen") || fail "retry expanded scope: $(tarec "$id" .reason)"
+    : > "$STUB/seen"
+    spec=$(tarec "$id" '.attempts[0].model')
+    [ "$spec" = "$model" ] && grep -q gemini-helium-medium "$STUB/agy-args" || fail "wrong retry judge $spec"
+    if [ "$i" = 2 ]; then
+      jq -e '.model=="m" and .watermarkHeld and .coverage.reviewedPairs==116 and (.unjudged|length)==3' "$ta/$id.json" >/dev/null ||
+        fail "lost partial coverage"
+      jq -e --arg p "${remaining[0]}" 'any(.unjudged[]; .pairId == $p and .tried == ["claude:m:low"])
+        and all(.unjudged[] | select(.pairId != $p); .tried == [])' "$ta/$id.json" >/dev/null ||
+        fail "retry lost the legacy judge or invented one for an unanswered pair"
+      if loop testaction deadcode-audit --retry "$first" --model "$model" "${remaining[0]}"; then fail "accepted stale run"; fi
+      # wait_until: stop an actual one-pair retry inside the judge, before it can replace the checkpoint.
+      rm "$STUB/ta-go"
+      : > "$STUB/ta-args"
+      first=$(loop testaction deadcode-audit --retry "$id" --model claude:m:low "${remaining[0]}") || fail "retry one"
+      wait_until "[ -s '$STUB/ta-args' ]" "tarec $first .reason" || fail "one-row retry did not start"
+      if loop testaction deadcode-audit --retry "$id" --model "$model" "${remaining[0]}"; then fail "duplicate retry started"; fi
+      loop testaction deadcode-audit stop "$first" || fail "stop retry"
+      jq -e --arg p "${remaining[0]}" '.state=="stopped" and (.unjudged|length)==3 and .attempts[0].pairIds==[$p]' \
+        "$ta/$first.json" >/dev/null || fail "stop lost outstanding pairs or expanded the one-row retry"
+      selected=("${remaining[@]}")
+    fi
+  done
+  jq -e '.state=="done" and .coverage.reviewedPairs==119 and .coverage.remainingPairs==0 and .watermarkHeld' "$ta/$id.json" >/dev/null ||
+    fail "area retry advanced the watermark or lost coverage"
+  jq -e --arg p "$held" '(.skippedLedger|length)==119 and any(.findings[]; .pairId==$p and .status=="Dismissed")' "$store" >/dev/null ||
+    fail "retry lost decisions or exclusions"
 }
 
 deadcode_block() {

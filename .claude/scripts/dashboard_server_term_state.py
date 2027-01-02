@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Activity from tmux session options and, when supplied, a visible pane."""
+import json
 import os
 import re
+import shlex
 import subprocess
 import threading
 import time
@@ -235,6 +237,62 @@ def rename_session(handler, user, store):
     return handler.json_reply(200, {'sessionId': session_id, 'label': label}, {'Cache-Control': 'no-store'})
 
 
+def queue_background(background, item, fields):
+    stamp, _, count = fields[30].partition(':')
+    if fields[30]:
+        if not re.fullmatch(r'[0-9]{1,12}(?:\.[0-9]{1,6})?', stamp) or not re.fullmatch(r'[0-9]{1,9}', count):
+            item['agentBackgroundError'] = 'Cannot count background tasks. The Stop hook gave an invalid count or time.'
+        elif int(count):
+            item['agentBackground'] = int(count)
+    if background is None or not (item.get('agentSessionId') or fields[31]):
+        return
+    cli = fields[27] or item.get('cli')
+    if cli == 'claude' and not item.get('agentBackground'):
+        return
+    background[item['id']] = {
+        'kind': item['kind'], 'repo': item['repo'], 'cli': cli, 'agentSessionId': item.get('agentSessionId'),
+        'foremanSession': fields[26], 'foremanCli': fields[27], 'foremanDir': fields[28],
+        'transcriptPath': fields[31], 'cwd': fields[32], 'count': item.get('agentBackground', 0),
+        'stamp': float(stamp) if item.get('agentBackground') else 0,
+    }
+
+
+def update_background(rows, background, target=None):
+    """Read all counts after the tmux batch, with one trip to a build host."""
+    if not background:
+        return
+    import dashboard_server_term_chat as chat
+    import dashboard_server_term_chat_norm as norm
+    roots = chat._allowed_foreman_roots(remote=bool(target)) if any(
+        norm._resolve_chat_source(m) == 'foreman' for m in background.values()) else []
+    if target:
+        opts = {'action': 'background', 'sessions': background, 'foremanRoots': roots}
+        cmd = "python3 -IS - '' " + shlex.quote(json.dumps(opts, separators=(',', ':')))
+        try:
+            run = _host._term_run_isolated_ssh(_host.term_ssh_argv(target, cmd, poll=True), 2,
+                                               'remote background tasks', stdin=norm.remote_script())
+            _host._term_host_check_rc(run, None, target, 'could not read remote background tasks')
+            counts = json.loads(run.stdout)
+            if not isinstance(counts, dict) or counts.keys() != background.keys() or not all(
+                    type(c) is int and c >= 0 or isinstance(c, str) for c in counts.values()):
+                raise ValueError('invalid remote background task counts')
+        except (_auth.Refused, ValueError) as exc:
+            counts = dict.fromkeys(background, f'Could not read remote background tasks: {exc}')
+    else:
+        for meta in background.values():
+            if norm._resolve_chat_source(meta) == 'foreman' and not meta['foremanDir']:
+                meta['foremanDir'] = chat._local_resolve_foreman_dir(meta)
+        counts = norm.background_counts(norm, background, roots)
+    for item in rows:
+        count = counts.get(item['id'])
+        if item.get('dead') or count == 0:
+            item.pop('agentBackground', None)
+        elif isinstance(count, str):
+            item['agentBackgroundError'] = count
+        elif count:
+            item['agentBackground'] = count
+
+
 def term_status_read(fresh=False):
     """The state of all sessions. fresh: read them now, never from the cache. /terminal asks for it after a report that the
     program itself gave, so that the rows are never of the time before that report."""
@@ -242,11 +300,12 @@ def term_status_read(fresh=False):
         if not fresh and time.monotonic() < _STATE_CACHE.get('expires', 0):
             return _STATE_CACHE['response']
         deadline = time.monotonic() + 2
+        background = {}
         try:
             sessions, panes = _term_batch_state(
                 deadline, lambda args: ['bash', _term.TERM_SERVICE_SCRIPT, 'tmux', *args],
                 lambda rows, items: _file.term_local_sessions(
-                    rows, lambda line: _term._term_parse_session_line(line, panes=items)),
+                    rows, lambda line: _term._term_parse_session_line(line, panes=items, background=background)),
                 _term._term_list_error)
         except subprocess.TimeoutExpired:
             raise _grants._term_refuse('conveyor-term tmux did not finish in time', 504, 'service-unavailable') from None
@@ -257,6 +316,7 @@ def term_status_read(fresh=False):
             # A missing host list cannot end a wait. Only remote keys include (target, socket, created).
             panes.update((key, state) for key, state in _STATE_CACHE.get('panes', {}).items()
                          if isinstance(key[1], tuple))
+        update_background(sessions, background)
         all_rows = sessions + remote
         import dashboard_server_term_history as _term_history
         _term_history.record_observed_sessions(all_rows)

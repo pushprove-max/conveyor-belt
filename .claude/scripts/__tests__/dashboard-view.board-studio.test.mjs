@@ -408,13 +408,13 @@ test('Issue Inspector: Start now arms on first click and sends POST control now 
   assert.deepEqual(w.posts[0].body, { action: 'now', args: ['20'], repo: 'sample' });
   for (const box of [insp(w), bcard(w, 20)]) {
     assert.equal(box.querySelector('[data-act="now"]'), null, 'an accepted request still offered Start now');
-    assert.match(box.textContent, /Starting, asked 3 s ago/);
+    assert.match(box.textContent, /Waiting for a pick, asked 3 s ago/);
   }
   w.CT_OVERLAYS.go('live', 'active');
   const loop = w.document.querySelector('#panel-board-loop');
   assert.equal(loop.closest('[data-ct-off]'), null);
   tick(w, 1000);
-  assert.match(loop.textContent, /#20\s*Starting, asked 4 s ago/, 'Live Floor must count on with Queue hidden');
+  assert.match(loop.textContent, /#20\s*Waiting for a pick, asked 4 s ago/, 'Live Floor must count on with Queue hidden');
   const d = studioData(), board = d.panels.board.data;
   board.control.now = [20];
   board.control.nowSince = { 20: new Date(T0 - 3000).toISOString() };
@@ -895,6 +895,11 @@ test('Queue Studio bulk select: always-on checkboxes without Select toggle and g
 test('Queue Studio bulk select: Start now cannot start on one click or reuse confirmation after selection changes', async () => {
   const w = v2({ list: ['board'], query: '?tab=overview&view=board' });
   const d = studioData();
+  const data = d.panels.board.data, ids = [20, 21, 23, 24, 25, 26, 27];
+  for (const issue of ids.slice(2)) {
+    data.queue.push({ ...data.queue[0], issue, url: `${P}/${issue}`, next: data.queue.length + 1 });
+    data.open.issues.push({ ...data.open.issues[0], issue, url: `${P}/${issue}` });
+  }
   next(w, d);
   const start = () => shown(w, 'board').querySelector('.board-selbar [data-act="sel-now"]');
   const check = (id) => bcard(w, id).querySelector('.sel-box').click();
@@ -907,21 +912,34 @@ test('Queue Studio bulk select: Start now cannot start on one click or reuse con
   assert.equal(w.posts.length, 0);
   check(76);
 
-  check(20);
-  check(21);
+  ids.forEach(check);
   assert.ok(start().classList.contains('btn-primary'), 'the guard must keep Start now as the primary action');
   start().click();
   await settle();
   assert.equal(w.posts.length, 0);
-  assert.equal(start().textContent, 'Click again to start 2 issues');
+  assert.equal(start().textContent, 'Click again to start 7 issues');
 
-  w.reply = { ok: true, status: 200, text: () => Promise.resolve('ok') };
+  let answer;
+  w.reply = new Promise((resolve) => { answer = resolve; });
   start().click();
-  for (let i = 0; i < 6; i++) await settle();
+  await settle();
   assert.deepEqual(w.posts.map((p) => p.body), [
-    { action: 'now', args: ['20'], repo: 'sample' },
-    { action: 'now', args: ['21'], repo: 'sample' },
+    { action: 'now', args: ['--batch', ...ids.map(String)], repo: 'sample' },
   ]);
+  // The control reply must settle the whole selection before a snapshot arrives.
+  const control = { ...data.control, now: ids };
+  answer(record({ record: control, results: ids.map((id) => ({ id: String(id), state: 'accepted', reason: 'saved' })) }, T0 + 1000));
+  await settle();
+  assert.match(shown(w, 'board').querySelector('.board-note').textContent, /Accepted 7 for the next pick with room/);
+  for (const id of ids) {
+    const row = bcard(w, id);
+    assert.match(row.textContent, /Waiting for a pick/);
+    assert.doesNotMatch(row.textContent, /Started|Starting|Requesting/);
+    assert.equal(row.querySelector('.af-state'), null, 'the pending chip replaces request feedback');
+  }
+  advance(w, 5000);
+  next(w, clone(d));
+  assert.match(bcard(w, 20).textContent, /Waiting for a pick/, 'a stale snapshot must not undo acceptance');
 
   check(22);
   start().click();
@@ -929,7 +947,7 @@ test('Queue Studio bulk select: Start now cannot start on one click or reuse con
   assert.equal(start().textContent, 'Start now');
   start().click();
   await settle();
-  assert.equal(w.posts.length, 2);
+  assert.equal(w.posts.length, 1);
   assert.equal(start().textContent, 'Click again to start 1 issue');
 
   const refresh = clone(d);
@@ -938,6 +956,13 @@ test('Queue Studio bulk select: Start now cannot start on one click or reuse con
   b.open.issues = b.open.issues.filter((x) => x.issue !== 76);
   next(w, refresh);
   assert.equal(start().textContent, 'Start now', 'a refresh removed a checked row');
+  w.reply = { ok: true, status: 200, text: () => Promise.reject(new Error('reply lost')) };
+  start().click();
+  start().click();
+  await settle();
+  assert.match(shown(w, 'board').querySelector('.board-note').textContent, /Unconfirmed for #22/);
+  assert.equal(start().disabled, true, 'a lost reply must not offer a blind replay');
+  assert.deepEqual(w.posts[1].body.args, ['--batch', '22'], 'completed and removed cards stay out of the next selection');
 });
 
 // Bug it catches (D18): Close issue in the bulk bar skipped the two-click arming guard or failed to POST

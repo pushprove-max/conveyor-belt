@@ -592,11 +592,6 @@ def _term_revoke_grant_info(cookies):
     return _auth.cookie('pp_term', '', 0), (dict(revoked) if revoked is not None else None)
 
 
-def term_revoke_grant(cookies):
-    """Revoke the pp_term grant in cookies (if any) and return the Set-Cookie header that clears pp_term."""
-    return _term_revoke_grant_info(cookies)[0]
-
-
 def term_issue_ticket(cookies, session_id, *, peer_ip, host, server_port, origin, now=None, store=None, policy=None):
     """Issue a 15-second single-use opaque WebSocket ticket bound to the caller's live Board auth (local) or pp_term
     grant (admin-mfa), session_id, origin, and normalized peer_ip. Raises Refused(message, status) on failure."""

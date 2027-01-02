@@ -248,6 +248,111 @@ sa_check_scopes() { # <slug> <repo_json> <is_private>
   fi
 }
 
+# Set sa_check's probe fields from one snapshot. Only a pass survives without a fresh lookup.
+sa_probe_lookup() {
+  local id at created page=1 runs run status url conclusion
+  probe_detail="invalid probe record in $pf"
+  id=''
+  if [ -n "$saved" ]; then
+    id=$(jq -ers --arg b "$wf_blob" '
+      select(length == 1) | .[0]
+      | select((.blob | strings | length > 0) and (.runId | strings | length > 0))
+      | if .blob == $b then .runId else "" end' <<<"$saved") || return 1
+  fi
+  if [ -z "$id" ]; then
+    if [ "$no_create" = no-create ]; then
+      probe_ok=true probe_detail="not run (this check does not start a probe)"
+    else
+      update=start
+    fi
+    return 0
+  fi
+  probe_run_id=$(jq -c '.runId' <<<"$saved")
+  if jq -e '.state == "passed"' <<<"$saved" >/dev/null; then
+    probe_url=$(jq -c '.url' <<<"$saved")
+    url=$(jq -r '.url // ""' <<<"$saved")
+    probe_state=passed probe_ok=true probe_detail="passed${url:+ ($url)}"
+    return 0
+  fi
+  at=$(jq -er '.at | fromdateiso8601 | todateiso8601' <<<"$saved") || return 1
+  created=$(sa_uri ">=$at")
+  while :; do
+    if ! runs=$(</dev/null gh_run --timeout 20 api "repos/$slug/actions/workflows/$SA_WF_FILE/runs?created=$created&per_page=100&page=$page" 2>&1); then
+      probe_detail="could not read probe run: $(sa_err_line "$runs")"
+      return 1
+    fi
+    probe_detail="invalid probe run list from GitHub on page $page"
+    run=$(jq -cers --arg title "conveyor-suite $id" '
+      select(length == 1) | .[0].workflow_runs | arrays
+      | (map(select(.display_title == $title or .name == $title)) | first)
+      // (if length == 100 then "next" else "missing" end)' <<<"$runs") || return 1
+    [ "$run" = next ] || break
+    page=$((page + 1))
+  done
+  if [ "$run" = missing ]; then
+    if ! jq -en --arg at "$at" 'now >= ($at | fromdateiso8601) + 600' >/dev/null; then
+      probe_state=running probe_detail="running (started $id, waiting for GitHub to list it)"
+    elif [ "$no_create" = no-create ]; then
+      probe_detail="GitHub does not list the probe started at $at"
+      return 1
+    else
+      update=start
+    fi
+    return 0
+  fi
+  status=$(jq -er '.status | strings' <<<"$run") || return 1
+  url=$(jq -r '.html_url // ""' <<<"$run")
+  [ -z "$url" ] || probe_url=$(jq -cn --arg u "$url" '$u')
+  if [ "$status" != completed ]; then
+    probe_state=running probe_detail="running${url:+ ($url)}"
+    return 0
+  fi
+  conclusion=$(jq -r '.conclusion // ""' <<<"$run")
+  if [ "$conclusion" = success ]; then
+    probe_state=passed probe_ok=true probe_detail="passed${url:+ ($url)}"
+  else
+    probe_state=failed probe_detail="failed (${conclusion:-unknown})${url:+ ($url)}"
+  fi
+  update=complete
+}
+
+# Serialize dispatch and completion together. Another check may have replaced the probe during the API read.
+sa_probe_update() {
+  local current='' record base_ref base_sha probe_id payload out at
+  flock 9 || { probe_detail="could not lock $pf"; return 1; }
+  if [ -e "$pf" ]; then
+    current=$(cat "$pf") || { probe_detail="could not read $pf"; return 1; }
+  fi
+  [ "$current" = "$saved" ] || { probe_detail="probe record changed during the check, check again"; return 1; }
+  probe_detail="could not prepare probe record for $pf"
+  if [ "$update" = complete ]; then
+    record=$(jq -c --arg state "$probe_state" --argjson url "$probe_url" \
+      '. + {$state, $url, checkedAt: (now | todateiso8601)}' <<<"$saved") || return 1
+    probe_detail=$1
+  else
+    if ! base_ref=$(</dev/null gh_run --timeout 20 api "repos/$slug/git/ref/heads/${base_enc}" 2>&1) ||
+       ! base_sha=$(jq -er '.object.sha | strings | select(length > 0)' <<<"$base_ref" 2>/dev/null); then
+      probe_detail="could not read $base head to start probe: $(sa_err_line "$base_ref")"
+      return 1
+    fi
+    probe_id="probe-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
+    payload=$(jq -cn --arg ref "$base" --arg id "$probe_id" --arg sha "$base_sha" \
+      '{ref: $ref, inputs: {run_id: $id, commit: $sha, mode: "serial", at_once: "1", lists: "[]", probe: true}}') || return 1
+    at=$(date -u +%Y-%m-%dT%H:%M:%SZ) || return 1
+    record=$(jq -cn --arg blob "$wf_blob" --arg runId "$probe_id" --arg at "$at" '{$blob, $runId, $at}') || return 1
+    if ! out=$(printf '%s' "$payload" | gh_write api "repos/$slug/actions/workflows/$SA_WF_FILE/dispatches" -X POST --input - 2>&1); then
+      probe_detail="could not start probe job: $(sa_err_line "$out")"
+      return 1
+    fi
+    probe_run_id=$(jq -cn --arg r "$probe_id" '$r')
+    probe_state=running probe_detail="running (started $probe_id)"
+  fi
+  if ! printf '%s\n' "$record" > "$pf.new" || ! mv -f "$pf.new" "$pf"; then
+    probe_detail="could not save probe record in $pf"
+    return 1
+  fi
+}
+
 sa_check() { # [json [no-create]]
   local json_mode=${1:-} no_create=${2:-} slug repo_json base base_enc is_private=false n=()
   local act_out act_ok=false act_detail wf_state=error wf_ok=false wf_detail wf_blob='' wf_pr=null wf_url=null
@@ -324,58 +429,20 @@ sa_check() { # [json [no-create]]
   fi
   n+=("$(jq -cn --argjson ok "$wf_ok" --arg d "$wf_detail" '{need: "Workflow file", ok: $ok, detail: $d}')")
 
-  # 4. Probe job: start once for each new version (blob SHA) of the current workflow file on the default branch
+  # 4. Probe the current workflow version again only if GitHub lost the run.
   [ "$act_ok" = true ] && [ "$login_ok" = true ] && [ "$wf_state" = on_default ] && [ -n "$wf_blob" ] && can_probe=1
   if [ "$can_probe" = 1 ]; then
-    local pf saved_blob='' saved_id='' runs_out run_obj r_status r_conc r_url
+    local pf saved='' update=''
     pf=$(sa_probe_file)
-    if [ -s "$pf" ]; then
-      saved_blob=$(jq -r '.blob // "" | strings' "$pf" 2>/dev/null)
-      saved_id=$(jq -r '.runId // "" | strings' "$pf" 2>/dev/null)
-    fi
-    if [ "$saved_blob" = "$wf_blob" ] && [ -n "$saved_id" ]; then
-      probe_run_id=$(jq -cn --arg r "$saved_id" '$r')
-      runs_out=$(</dev/null gh_run --timeout 20 api "repos/$slug/actions/workflows/$SA_WF_FILE/runs?per_page=20" 2>&1)
-      if [ $? = 0 ]; then
-        run_obj=$(jq -c --arg id "$saved_id" '(.workflow_runs // []) | map(select(((.display_title // "") | contains($id)) or ((.name // "") | contains($id)))) | first // empty' <<<"$runs_out" 2>/dev/null)
-        if [ -n "$run_obj" ]; then
-          r_status=$(jq -r '.status // ""' <<<"$run_obj")
-          r_conc=$(jq -r '.conclusion // ""' <<<"$run_obj")
-          r_url=$(jq -r '.html_url // ""' <<<"$run_obj")
-          [ -z "$r_url" ] || probe_url=$(jq -cn --arg u "$r_url" '$u')
-          if [ "$r_status" = completed ] && [ "$r_conc" = success ]; then
-            probe_state=passed probe_ok=true probe_detail="passed${r_url:+ ($r_url)}"
-          elif [ "$r_status" = completed ]; then
-            probe_state=failed probe_ok=false probe_detail="failed (${r_conc:-unknown})${r_url:+ ($r_url)}"
-          else
-            probe_state=running probe_ok=false probe_detail="running${r_url:+ ($r_url)}"
-          fi
-        else
-          probe_state=running probe_ok=false probe_detail="running (started $saved_id, waiting for GitHub to list it)"
-        fi
-      else
-        probe_state=failed probe_ok=false probe_detail="could not read probe run: $(sa_err_line "$runs_out")"
-      fi
-    elif [ "$no_create" = no-create ]; then
-      probe_state=not_run probe_ok=true probe_detail="not run (this check does not start a probe)"
-    else
-      local base_ref base_sha probe_id disp_payload disp_out now
-      base_ref=$(</dev/null gh_run --timeout 20 api "repos/$slug/git/ref/heads/${base_enc}" 2>&1)
-      if [ $? = 0 ] && base_sha=$(jq -er '.object.sha | strings | select(length > 0)' <<<"$base_ref" 2>/dev/null); then
-        probe_id="probe-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM"
-        disp_payload=$(jq -cn --arg ref "$base" --arg id "$probe_id" --arg sha "$base_sha" \
-          '{ref: $ref, inputs: {run_id: $id, commit: $sha, mode: "serial", at_once: "1", lists: "[]", probe: true}}')
-        disp_out=$(printf '%s' "$disp_payload" | gh_write api "repos/$slug/actions/workflows/$SA_WF_FILE/dispatches" -X POST --input - 2>&1)
-        if [ $? = 0 ]; then
-          now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-          mkdir -p "${pf%/*}" && jq -cn --arg b "$wf_blob" --arg id "$probe_id" --arg at "$now" '{blob: $b, runId: $id, at: $at}' > "$pf.new" && mv -f "$pf.new" "$pf"
-          probe_run_id=$(jq -cn --arg r "$probe_id" '$r')
-          probe_state=running probe_ok=false probe_detail="running (started $probe_id)"
-        else
-          probe_state=failed probe_ok=false probe_detail="could not start probe job: $(sa_err_line "$disp_out")"
-        fi
-      else
-        probe_state=failed probe_ok=false probe_detail="could not read $base head to start probe: $(sa_err_line "$base_ref")"
+    if [ -e "$pf" ] && { ! saved=$(cat "$pf") || [ -z "$saved" ]; }; then
+      probe_state=failed probe_detail="could not read $pf or the record is empty"
+    elif ! sa_probe_lookup; then
+      probe_state=failed probe_ok=false
+    elif [ -n "$update" ]; then
+      local detail=$probe_detail
+      probe_detail="could not open $pf.lock"
+      if ! mkdir -p "${pf%/*}" || ! sa_probe_update "$detail" 9>>"$pf.lock"; then
+        probe_state=failed probe_ok=false
       fi
     fi
   else

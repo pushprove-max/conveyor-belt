@@ -206,7 +206,8 @@ printf '{"reserveCores": %d, "testTmpMB": 1, "testSlotsDir": "%s/slots"}\n' "$re
 
 if command -v taskset >/dev/null; then
   # Read the cores available to this suite process after removing reserveCores.
-  mapfile -t usable < <(bash -c '. conveyor/lib/slots.sh && slot_cpus')
+  mapfile -t usable < <(bash -c '. conveyor/lib/slots.sh && slot_cpuset || exit 1
+    [ ${#SLOT_CORES[@]} = 0 ] || printf "%s\n" "${SLOT_CORES[@]}"')
   c0=${usable[0]}
   want_cpus=$(IFS=,; printf '%s' "${usable[*]}")
   want_thr=${#usable[@]}

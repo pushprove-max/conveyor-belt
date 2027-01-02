@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Tests page's Test map part (mapboard(), lib/testmap.sh: the snapshot's testMap) and the test actions' records
+"""The Tests page's Test map part (mapboard(), the snapshot's testMap) and the test actions' records
 it lists (testacts(), lib/testaction.sh: testActions.actions). The comments of mapboard() and testacts() say what each
 field holds."""
 import fcntl
@@ -146,8 +146,22 @@ def suitesec(f):
 
 
 def mapboard(f, tool=None):
-    """mapboard(): the Test map part; None when the pack cannot be read (or the map's sources do not count). tool: the
-    (tool, why) maptool() gave the part's key (testkeys.mapkey()), so a build runs its probe once; None runs it here."""
+    """Return the snapshot's testMap, or None if the pack cannot be read or the map's sources cannot be counted.
+    Pass the (tool, why) pair from testkeys.mapkey() to reuse its probe. None runs the probe here if needed.
+
+    mapstate() gives state and the fields for that state:
+    - off or none means the map is off or has not been made yet.
+    - running gives the start time (started), number completed (done) and total (of).
+    - failed gives why. If a previous map remains, age gives its commits behind HEAD.
+    - made gives the counts of sources and distinct tests, age in commits behind HEAD (null if unknown), creation time
+      (made), run time (seconds), last update (updated with at, seconds and ran, or null), and files the run
+      could not map (notMapped, a list of {file, why}). For a project-maintained map, made, seconds and
+      updated are null and notMapped is empty.
+
+    own is true when the project maintains the map. tool names the coverage tool or is null. toolWhy explains
+    why no tool is available or why Conveyor cannot build the project's own map. Both are null when off.
+    suiteSec gives the last recorded whole-suite run time in seconds. build holds the last manual build or
+    update record. A runner that has gone away or lost its lock counts as failed. Missing records give null."""
     try:
         m = f.get("test.map")
     except PackError:
@@ -156,7 +170,7 @@ def mapboard(f, tool=None):
     try:
         s = mapstate(f, m)
         t = tw = ""
-        own = False  # a map the project keeps itself (mapboard() in lib/testmap.sh)
+        own = False
         if s["state"] != "off":
             if m != "":
                 own = True

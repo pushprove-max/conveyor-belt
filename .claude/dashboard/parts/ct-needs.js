@@ -78,7 +78,9 @@ window.CT_NEEDS.mount = function mountDock(ctx) {
   const { app, DA, OV, CT, dock, docked, byId, h, fullScreenDock, showDock, drawDock, drawDockState } = ctx;
   const p = docked(), el = byId('action-dock');
   if (!p || !el) return;
-  dock.open = !fullScreenDock() && app.param('dock') !== 'closed';  // apply() honors ?dock=open on first entry
+  const mode = app.param('dock');
+  dock.pending = !fullScreenDock() && mode !== 'closed' && mode !== 'open';
+  dock.open = mode === 'open' && !fullScreenDock();  // apply() also honors this on folded routes and phones
   const want = app.param('dockFilter');
   if (want && CT.DOCK_FILTERS.some(([k]) => k === want)) dock.filter = want;
   const btn = (id, fn) => { const b = h('button', 'btn btn-sm btn-quiet'); b.type = 'button'; b.id = id; b.addEventListener('click', fn); return b; };

@@ -97,6 +97,6 @@ test('Silent Fallbacks at zero entries keeps focus across Run/Stop and files and
   get(`[data-pair="${c.pairId}"] [data-act="fallback-open"]`).click();
   input('edit-prio', 'P1', 'change');
   for (const f of [a, c]) get(`[data-pair="${f.pairId}"] [data-act="fallback-check"]`).click();
-  await post('file-batch', 'fallback-file', [id, '--cards', '1,3', '--batch', '--prio', 'P1', '--held'], 'Batch 1 (cards 1,3): #44');
+  await post('file-batch', 'fallback-file', [id, '--cards', '1,3', '--batch', '--prio', 'P1', '--queue'], 'Batch 1 (cards 1,3): #44');
   assert.equal(get('.sh-ssot-row'), null);
 });

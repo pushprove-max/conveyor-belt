@@ -21,7 +21,8 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
     data.panels.declined.data.heals = [{ repo: 'sample', entries: [], dropped: [], areas: [], guards }];
     return data;
   };
-  const w = live({ query: '?tab=selfheals&view=guards&project=sample' }, snapshot('done'));
+  // The selected findings belong to a new run. A finished run cannot go back to running.
+  const w = live({ query: '?tab=selfheals&view=guards&project=sample' }, snapshot(null));
   const act = name => $(w, `[data-act="guard-${name}"]`);
   const badge = () => $(w, '#subribbon [data-sub="audits"] .sub-count').textContent;
   const pillBadge = () => $(w, '.sh-audits-hub [data-audit="guards"] .chip').textContent;
@@ -95,6 +96,16 @@ test('Guard Conflicts stays usable with zero entries, keeps focus and blocks que
   assert.equal($(w, '.sh-ssot-row').dataset.pair, b.pairId);
   $(w, '[data-cond="all"]').click();
   for (const f of [d, b]) $(w, `[data-pair="${f.pairId}"] [data-act="guard-check"]`).click();
-  await send('file-batch', 'guard-file', [id, '--cards', '4,2', '--batch', '--prio', 'P1', '--held'], 'Batch 1 (cards 4,2): #45');
+  const batch = act('file-batch');
+  assert.match(batch.textContent, /File and queue 1.*1 held/);
+  batch.click();
+  assert.equal(w.posts.length, 0);
+  w.reply = { ok: true, status: 200, text: async () => w.posts.length === 1 ? 'Card 2, wave 1: #45' : 'Card 4, wave 1: #46' };
+  batch.click();
+  await settle();
+  assert.deepEqual(w.posts.map(p => p.body), [
+    { action: 'guard-file', args: [id, '--cards', '2', '--prio', 'P1', '--queue'], repo: 'sample' },
+    { action: 'guard-file', args: [id, '--cards', '4', '--prio', 'P1', '--held'], repo: 'sample' },
+  ]);
   assert.equal($(w, '.sh-ssot-row'), null);
 });

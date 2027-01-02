@@ -20,12 +20,6 @@ _STREAM_TAIL_BYTES = 65536
 _POLL_SLICE_SECONDS = 0.25
 AUTH_URL_MAX_AGE_SECONDS = 30 * 60
 
-STEP_LABELS = {
-    1: 'Get Tailscale',
-    2: 'Start it on this computer',
-    3: 'Sign in',
-    4: 'Turn on remote access',
-}
 STEP_TIMEOUT_MESSAGES = {
     1: 'Getting Tailscale took too long.',
     2: 'Starting Tailscale took too long.',

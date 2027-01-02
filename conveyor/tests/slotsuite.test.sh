@@ -224,7 +224,9 @@ t_slotsuitecaller() {
   command -v taskset >/dev/null || return 0
   setup '[]'
   local usable=() total pool=$T/$CASE/ownpool f1 f2 wantcores got
-  mapfile -t usable < <(slot_cpus)
+  local -a SLOT_CORES SLOT_KEPT
+  slot_cpuset
+  usable=("${SLOT_CORES[@]}")
   total=${#usable[@]}
   [ "$total" -ge 3 ] || return 0
   fx_wt ':' a.test.sh 'exit 0'
@@ -255,7 +257,9 @@ t_slotsuitererun() {
 l=$(taskset -cp "$$"); l=${l##*: }; n=0; IFS=, read -ra r <<<"$l"
 for x in "${r[@]}"; do for ((i = 10#${x%-*}; i <= 10#${x#*-}; i++)); do n=$((n + 1)); done; done
 printf "count=%d GOMAXPROCS=%s\n" "$n" "${GOMAXPROCS-unset}" > "$STUB/cores"'
-  mapfile -t usable < <(slot_cpus)
+  local -a SLOT_CORES SLOT_KEPT
+  slot_cpuset
+  usable=("${SLOT_CORES[@]}")
   total=${#usable[@]}
   [ "$total" -ge 2 ] || return 0
   fx_wt ':' a.test.sh 'exit 0' full.sh "$probe"

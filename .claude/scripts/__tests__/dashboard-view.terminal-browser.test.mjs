@@ -477,21 +477,84 @@ test('OAuth popup tabs, JS dialog, 401 auth, native select picker, polite auto-o
     }));
     assert.equal(pInp.value, '');
 
-    // Native <select> picker overlay.
-    sendWsJson(bws, {
-      type: 'nativeInput', nativeInput: true, kind: 'select', backendDOMNodeId: 42, x: 200, y: 150, value: 'us',
-      options: [{ value: 'us', label: 'US-East', selected: true }, { value: 'eu', label: 'EU-West', selected: false }],
-    });
-    const sel = doc.querySelector('.browser-native-picker select');
-    assert.ok(sel);
-    assert.equal(sel.parentElement.style.left, '21.875%');
-    assert.equal(sel.parentElement.style.top, '18.75%');
-    sel.value = 'eu';
-    sel.dispatchEvent(new w.Event('change', { bubbles: true }));
-    assert.ok(bws.sent.some((s) => {
-      const m = JSON.parse(s);
-      return m.type === 'nativeSelect' && m.backendDOMNodeId === 42 && m.value === 'eu';
-    }));
+    // Focus alone left a collapsed menu after the asynchronous mouse round trip.
+    const host = pane.querySelector('.browser-native-picker');
+    const messages = (type) => bws.sent.map((s) => JSON.parse(s)).filter((m) => m.type === type);
+    const clickPage = (clientX, clientY) => {
+      for (const type of ['pointerdown', 'pointerup']) {
+        canvas.dispatchEvent(new w.MouseEvent(type, { clientX, clientY, bubbles: true, cancelable: true }));
+      }
+    };
+    const openList = (options, x = 150, y = 95) => {
+      clickPage(x, y);
+      const [down, up] = messages('mouse').slice(-2);
+      assert.deepEqual([down.event, up.event], ['down', 'up']);
+      sendWsJson(bws, {
+        type: 'nativeInput', nativeInput: true, kind: 'select', backendDOMNodeId: 42,
+        targetId: 'tab-1', pressId: down.pressId, x: down.x, y: down.y, options,
+      });
+      const list = host.querySelector('select');
+      assert.equal(host.hidden, false);
+      assert.ok(list.size > 1, 'one press must expose choices without opening a system picker');
+      assert.equal(doc.activeElement, list);
+      return list;
+    };
+    const choose = (list, index) => {
+      list.selectedIndex = index;
+      list.dispatchEvent(new w.Event('change', { bubbles: true }));
+    };
+    const short = [{ value: 'us', label: 'US-East', selected: true }, { value: 'eu', label: 'EU-West' }];
+    assert.equal(w.HTMLSelectElement.prototype.showPicker, undefined);
+    const sel = openList(short);
+    assert.equal(host.style.left, '21.875%');
+    assert.equal(host.style.top, '18.75%');
+    choose(sel, 1);
+    assert.equal(host.hidden, true);
+    const [pick] = messages('nativeSelect');
+    assert.deepEqual([pick.targetId, pick.backendDOMNodeId, pick.value, pick.index], ['tab-1', 42, 'eu', 1]);
+
+    // Run the same page function the viewer sends through CDP, including a repeated choice.
+    const apply = w.eval(`(${fs.readFileSync(path.join(HERE, '../../../conveyor/browser/native_pick.js'), 'utf8')})`);
+    const field = doc.createElement('select');
+    field.append(...short.map((o) => new w.Option(o.label, o.value)));
+    doc.body.append(field);
+    const events = [];
+    for (const type of ['input', 'change']) field.addEventListener(type, () => events.push(type));
+    field.disabled = true;
+    apply.call(field, pick.value, pick.index, 'select');
+    assert.equal(field.value, 'us');
+    field.disabled = false;
+    apply.call(field, pick.value, pick.index, 'select');
+    apply.call(field, pick.value, pick.index, 'select');
+    assert.equal(field.value, 'eu');
+    assert.deepEqual(events, ['input', 'change']);
+    field.remove();
+
+    w.HTMLSelectElement.prototype.showPicker = () => { throw new w.DOMException('No activation'); };
+    const long = Array.from({ length: 100 }, (_, i) => ({ value: String(i), selected: i === 98, disabled: i === 99 }));
+    canvas.dispatchEvent(new w.WheelEvent('wheel', { deltaY: 120 }));
+    const list = openList(long, 609, 419);
+    assert.ok(list.size < list.length);
+    assert.equal(list.selectedIndex, 98);
+    assert.equal(list.options[99].disabled, true);
+    choose(list, 99);
+    list.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    choose(list, 97);
+    list.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(host.hidden, true);
+    openList(short);
+    const beforeDismiss = messages('mouse').length;
+    clickPage(100, 100);
+    assert.equal(host.hidden, true);
+    assert.equal(messages('mouse').length, beforeDismiss, 'dismissal must not click through to the page');
+    for (const change of [navigated, { ...billingTabs, activeTargetId: 'popup-1', tabs: [{ targetId: 'popup-1' }] }]) {
+      const stale = openList(short);
+      sendWsJson(bws, change);
+      assert.equal(host.hidden, true);
+      choose(stale, 1);
+    }
+    delete w.HTMLSelectElement.prototype.showPicker;
+    assert.equal(messages('nativeSelect').length, 1, 'cancelled and stale choices must not reach the page');
 
     // localhost link clicked in pane routes to Virtual Browser, never frame-check.
     const opened = w.DASH_TERM_PAGE.openFromTerminal(local.id, 'http://localhost:5173/docs', { button: 0 });

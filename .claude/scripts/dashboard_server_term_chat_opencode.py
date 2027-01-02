@@ -261,6 +261,10 @@ def _normalize_opencode_message(msg_id, msg_type, msg_updated, raw_data, *, file
     return ev
 
 
+def _message_data_column(db):
+    return 'm.data' if any(col[1] == 'data' for col in db.execute('PRAGMA table_info(session_message)')) else 'NULL'
+
+
 def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok, tail, before_tok, *,
                         decode_cursor_fn, encode_cursor_fn, overlap_ms, tail_events,
                         max_bytes=TERM_CHAT_MAX_BYTES, max_media_bytes=None, session_repo=None):
@@ -288,9 +292,10 @@ def _read_opencode_page(db_path, allowed_roots, session_id, envelope, cursor_tok
                 answer_seq = cur['ans']
         else:
             reset = True
+    from dashboard_server_term_chat_tasks import read_jobs
     with closing(_connect_opencode_db(db_path)) as db:
-        has_msg_data = any(col[1] == 'data' for col in db.execute('PRAGMA table_info(session_message)').fetchall())
-        msg_data_col = 'm.data' if has_msg_data else 'NULL'
+        msg_data_col = _message_data_column(db)
+        read_jobs(db, session_id, msg_data_col).apply(envelope, [])
         row = db.execute(
             'SELECT '
             '(SELECT max(p.time_updated) FROM session_part p WHERE p.session_id = ?), '

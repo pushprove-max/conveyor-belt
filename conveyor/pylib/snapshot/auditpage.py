@@ -9,7 +9,7 @@ from collections import Counter
 
 from .. import local_checkout, nofollow
 from ..tracker.local import _read_host_config
-from . import heals
+from . import heals, suite, testmap
 from .tabs import digest
 
 SIZE = 50
@@ -32,7 +32,28 @@ def matches(item, query):
                for value in obj.values())
 
 
+def progress(state, acts, query):
+    ident = query["id"]
+    action = "pattern-scan" if query["audit"] == "patterns" else query["audit"] + "-audit"
+    with nofollow.directory(state, "testactions") as directory, \
+            os.fdopen(nofollow.open_regular(directory, ident + ".json"), encoding="utf-8") as stream:
+        record = json.load(stream)
+    if not isinstance(record, dict) or record.get("id") != ident or record.get("action") != action:
+        return {"error": "The action record does not match this audit."}
+    run, = heals.markdead([record])
+    if action == "pattern-scan":
+        keys = (*suite.PSKEYS, "action", "state", "asked", "reason", "partialReason", "scannedCommits",
+                "reviewed", "remaining", "total", "activeWindow", "continueId")
+        return {"run": {**{k: run[k] for k in keys if k in run}, "hasText": testmap.hastext(acts, ident)}}
+    folder = os.path.join(acts, heals.AUDITS[action])
+    return {"run": heals._audit_run(run, folder, time.time())}
+
+
 def read(main, query):
+    state = local_checkout.state_dir_for_main(main, _read_host_config(os.environ))
+    acts = os.path.join(state, "testactions")
+    if query["status"] == "progress":
+        return progress(state, acts, query)
     action = query["audit"] + "-audit"
     folder = heals.AUDITS[action]
     if "resource" in query and query["resource"] not in heals.AUDIT_RESOURCES:
@@ -45,8 +66,6 @@ def read(main, query):
         direct = folder == "security" and query["condition"] == "Exposed secret"
         if not direct and query["condition"] not in spec.conditions:
             return {"invalid": "Unknown condition for this audit."}
-    state = local_checkout.state_dir_for_main(main, _read_host_config(os.environ))
-    acts = os.path.join(state, "testactions")
     with nofollow.directory(state, "testactions/" + folder) as directory, \
             os.fdopen(nofollow.open_regular(directory, "findings.json"), encoding="utf-8") as stream:
         store = json.load(stream)
@@ -69,7 +88,7 @@ def read(main, query):
     opened = groups["open"]
     counts = (heals._audit_perf_counts(opened) if folder == "perf" else
               {"signalCounts": {"disputed": sum(x.get("corroboration", {}).get("verdict") == "disputed" for x in opened)}})
-    return {"rows": previews, "total": len(rows), "page": page,
+    return {"rows": previews, "total": len(rows), "page": page, "revision": digest(groups),
             "totals": {k: len(v) for k, v in groups.items()},
             "conditions": Counter(x["condition"] for x in opened if isinstance(x.get("condition"), str)),
             **counts}

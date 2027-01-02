@@ -178,7 +178,7 @@
     order: ['Moving', 'Moved'],
     unpin: ['Unpinning', 'Unpinned'],
     unlabel: ['Removing label', 'Removed'],
-    now: ['Starting', 'Started'],
+    now: ['Requesting', 'Accepted'],
     card: ['Saving', 'Saved'],
     'flaky-off': ['Keeping off', 'Kept off'],
     'plugin-dismiss': ['Dismissing', 'Dismissed'],

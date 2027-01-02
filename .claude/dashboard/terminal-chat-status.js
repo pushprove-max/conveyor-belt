@@ -310,6 +310,11 @@
         isWorking: false,
       };
     }
+    const background = window.DASH_TERM_STATUS?.backgroundStyle(session.agentBackground, agent?.state);
+    if (background) {
+      return { dotClass: background[0], word: background[1], detail: '', syncPaused: false,
+        syncClass: 'chip-muted', isWorking: false };
+    }
     const idleSinceTurn = Boolean(agent && agent.state === 'idle' && agent.doneAt && effStatus !== 'connecting');
     if (agent && (agent.state === 'done' || idleSinceTurn)) {
       // The server's stamp can be by a build host's clock. One that the program reported is by this browser's clock.

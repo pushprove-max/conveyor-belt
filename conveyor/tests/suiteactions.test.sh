@@ -284,6 +284,8 @@ t_suiteactionsgreen() {
   tune '.coverageMap = {command: "echo map", file: "cov.json"}'
   mkdir -p "$ST/release" && printf '# 1.0.0\n\n- Initial release.\n' > "$ST/release/1.0.0.md"
   sa_ready_actions 3
+  loop suite-machine check --json >/dev/null || fail "could not confirm the setup probe"
+  sa_cfg '.runs = []' || fail "could not remove the passed probe from the release run list"
   # Last times: a=100, b=50, c=20, d=untimed (median 50). LPT across 3 machines -> [a], [b, c], [d].
   jq -cn '{time:"t1",how:"release",sha:"0000",files:{"t/a.test.sh":{result:"ok",sec:10},"t/b.test.sh":{result:"ok",sec:50},"t/c.test.sh":{result:"ok",sec:20}}}' > "$ST/suiteruns.jsonl"
   jq -cn '{time:"t2",how:"release",sha:"0001",files:{"t/a.test.sh":{result:"ok",sec:100}}}' >> "$ST/suiteruns.jsonl"

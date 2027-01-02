@@ -724,6 +724,10 @@ def _audit_recent(item):
 def _audit_run(r, folder, now):
     """Use the run's own coverage or its pre-scanner facts while it runs. Only a run with a profile needs now."""
     out = {k: r.get(k) for k in AUDIT_RUN_KEYS}
+    # The live judge can differ from the original chain shown for Continue.
+    if r.get("state") in ("queued", "running") and isinstance(r.get("retry"), dict):
+        for key in ("cli", "model", "effort"):
+            out[key] = r["retry"].get(key)
     for k in ("batch", "batches"):
         val = r.get(k)
         if type(val) is int and val > 0:
@@ -869,7 +873,8 @@ def auditpart(acts, recs, subdir, now=None):
     for key, items, cap in (("open", opened, AUDIT_OPEN_CAP), ("dismissed", dismissed, 100), ("filed", filed, 100)):
         if len(items) > cap:
             out[key + "Total"] = len(items)
-            items.reverse()
+            # Keep the store order for the revision shared with auditpage.
+            items = items[::-1]
             items.sort(key=_audit_recent, reverse=True)
         previews = [_audit_preview(x) for x in items[:cap]]
         out[key] = previews

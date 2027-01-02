@@ -106,7 +106,15 @@
 
     function send(b, payload) {
       if (!b || !b.ws || b.ws.readyState !== 1) return false;
-      if (payload.type === 'nav') b.waitingMove = null; // Its place is on the page or tab that this leaves.
+      if (payload.type === 'mouse' && payload.event === 'down') {
+        inputApi.cancelSelect(b);
+        payload.pressId = b.pressId;
+        payload.targetId = b.renderer.getMeta().targetId;
+      }
+      if (payload.type === 'nav') {
+        inputApi.cancelSelect(b);
+        b.waitingMove = null; // Its place is on the page or tab that this leaves.
+      }
       try {
         b.ws.send(JSON.stringify(payload));
         return true;
@@ -141,6 +149,7 @@
       const visible = Boolean(entry.pane && !entry.pane.hidden);
       const wantStream = Boolean(b.open && visible && !b.annotating);
       if (b.streamActive !== wantStream) {
+        if (!wantStream) inputApi.cancelSelect(b);
         b.streamActive = wantStream;
         const prof = wantStream && touchApi ? touchApi.streamQualityProfile(window, window.navigator) : null;
         send(b, prof ? { type: 'stream', active: true, ...prof } : { type: 'stream', active: wantStream });
@@ -321,6 +330,7 @@
         const oldTargetId = b.activeTargetId;
         b.activeTargetId = msg.activeTargetId || (b.tabs[0] && b.tabs[0].targetId) || null;
         if (b.activeTargetId !== oldTargetId) b.waitingMove = null; // An agent or a popup changed the tab.
+        if (b.activeTargetId !== oldTargetId || (oldTargetId && msg.navigatedTargetId === oldTargetId)) inputApi.cancelSelect(b);
         if (b.errorTargetId && msg.navigatedTargetId === b.errorTargetId) {
           setStatus(b, 'Ready');
         }
@@ -355,6 +365,7 @@
       } else if (msg.type === 'authChallenge') {
         if (inputApi) inputApi.renderAuthBar(b, msg);
       } else if (msg.type === 'nativeInput') {
+        if (msg.kind === 'select' && (msg.pressId !== b.pressId || msg.targetId !== b.activeTargetId)) return;
         if (inputApi) inputApi.renderNativePicker(b, msg, (p) => send(b, p));
       } else if (msg.type === 'browserMissing') {
         b.browserMissing = true;
@@ -466,6 +477,7 @@
       ws.addEventListener('close', (ev) => {
         if (b.ws !== ws) return;
         b.ws = null;
+        inputApi.cancelSelect(b);
         b.connected = false;
         b.streamActive = false;
         clearBrowserReconnectTimer(b);
@@ -890,6 +902,7 @@
     function disposeEntry(entry) {
       const b = entry && entry.browser;
       if (!b) return;
+      inputApi.cancelSelect(b);
       clearAutoOpenTimer(b);
       clearBrowserReconnectTimer(b);
       window.clearTimeout(b.agentTimer);
@@ -923,7 +936,13 @@
       return Boolean(entry && entry.browser && entry.browser.open && entry.browser.kbdFocused);
     }
 
-    const onActivity = () => markActivity();
+    const onActivity = (ev) => {
+      markActivity();
+      if (ev.type !== 'pointerdown') return;
+      for (const { browser } of state.tabs.values()) {
+        if (browser?.open && !browser.nativePicker.contains(ev.target)) inputApi.cancelSelect(browser, ev);
+      }
+    };
     const onResize = () => syncAllLayouts();
     document.addEventListener('keydown', onActivity, true);
     document.addEventListener('pointerdown', onActivity, true);

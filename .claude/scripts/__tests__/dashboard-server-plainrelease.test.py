@@ -38,6 +38,19 @@ class PlainRelease(unittest.TestCase):
             with self.subTest(action=action):
                 self.assertEqual(run.returncode, 0, f'{action}: {run.stderr}')
 
+    def test_now_selection_reaches_only_its_remote_record_once(self):
+        fresh_control()
+        remote = os.path.join(HM, 'remote only')
+        dh.host_file([{'repo': 'sample', 'main': HM, 'ledger': dh.L},
+                      {'repo': 'other', 'main': remote, 'ledger': dh.L + '.other'}])
+        card = 'c20261201T000001-t-0'
+        for ids in [[], ['7', '7'], ['7', '8;'], [card + '1'], list(map(str, range(1, 52)))]:
+            self.assertEqual(dh.ctl(act('now', '--batch', *ids), self.ct).status, 400, ids)
+        body = dict(act('now', '--batch', '7', card), repo='other')
+        reply = dh.ctl(body, self.ct)
+        self.assertEqual(reply.status, 200, reply)
+        self.assertEqual(calls(), f'CONVEYOR_MAIN={remote} control now --batch 7 {card}')
+
     def test_answer_keeps_the_engine_line(self):
         # Bug it catches: the answer was cut to its last line, the record, so the Board could not read which issues the
         # host released, and Undo of Order first held again an issue another tab had queued meanwhile.

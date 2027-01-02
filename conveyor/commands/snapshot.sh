@@ -128,8 +128,9 @@ snapghsame() {
 # (KEPT.notes) changed after it: snapprint then gives only the notes whose lines it still holds, and a newer KEPT would
 # give each as the file holds it now (a note filed or added).
 # Not when KEPT is dated in an earlier local hour (each keep dates it now) while the pack's test-speed survey is on
-# (surveyon(), lib/survey.sh): the survey's next date (surveystate()) moves at the end of its hour, with no input
-# changed. With the survey off nothing of the snapshot moves at the hour, and the pack is read only then.
+# (surveyon(), lib/survey.sh). The next date from surveystate() in pylib/snapshot/suite.py moves at the end
+# of the filing hour even if no input changed. With the survey off nothing of the snapshot moves at the hour,
+# and the pack is read only then.
 # Not when GitHub's limit (GHLIMIT, lib/ghlimit.sh) ended after KEPT's time: health's reason named it while it lasted,
 # and its end changes no file (one jq, only while the file is there).
 # Not when a ref of a remote (refs/remotes, or packed-refs, in main's git folder) is newer than KEPT: a push or fetch

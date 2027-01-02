@@ -136,10 +136,22 @@
     return base || (liveTitle ? `Live title: ${liveTitle}` : '');
   }
 
+  function displayAgent(session, entry, status) {
+    const connecting = status === 'connecting' && session.agentBackground;
+    return window.CT_TERM_STATUS.resolveSessionAgentStatus(session, entry, connecting ? 'idle' : status);
+  }
+
+  function backgroundStyle(count, state) {
+    if (count > 0 && (state === 'idle' || state === 'done')) {
+      return ['dot-working dot-background', `${count} in background`];
+    }
+    return null;
+  }
+
   function marker(session, entry, status, fallback, container) {
     const dot = document.createElement('span');
     dot.className = fallback;
-    const agent = window.CT_TERM_STATUS.resolveSessionAgentStatus(session, entry, status);
+    const agent = displayAgent(session, entry, status);
     const liveTitle = liveTitleOf(session, entry);
     container.classList.toggle('is-waiting', agent?.state === 'waiting');
     container.classList.toggle('is-done', agent?.state === 'done');
@@ -148,7 +160,7 @@
       else container.removeAttribute('title');
       return { dot, agent: null, liveTitle };
     }
-    const [classes, word] = styles[agent.state];
+    const [classes, word] = backgroundStyle(session.agentBackground, agent.state) || styles[agent.state];
     dot.className = 'dot ' + classes;
     const state = document.createElement('span');
     state.className = 'sitem-state is-' + agent.state;
@@ -158,7 +170,7 @@
     state.textContent = word + (agent.state === 'working' ? progress : '') + paneSuffix;
     const kind = agent.kind ? ` (${agent.kind})` : '';
     const baseTip = word + progress + kind + (agent.label ? ': ' + agent.label : '') + paneSuffix;
-    const tip = composeTip(baseTip, liveTitle);
+    const tip = composeTip(baseTip, session.agentBackgroundError || liveTitle);
     dot.title = baseTip;
     dot.setAttribute('aria-label', baseTip);
     container.title = tip;
@@ -908,7 +920,7 @@
   }
 
   window.DASH_TERM_STATUS = Object.freeze({
-    styles, syncTabTitle,
+    styles, displayAgent, backgroundStyle, syncTabTitle,
     marker, subtitle, fillTabExtras, fillRailExtras, syncElementExtras,
     panePill, liveTitleOf, ackVisibleDone, isDoneUnread, isSessionVisiblyViewed,
     activeProgress, syncElementProgress, forSessionNodes,

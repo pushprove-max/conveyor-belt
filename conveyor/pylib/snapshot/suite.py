@@ -1,9 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's tests.settings.survey (surveystate(), lib/survey.sh), tests.suitePlan (spsnap() and spafter(),
-lib/suiteplan.sh), tests.suiteNow (spnow(), lib/suiteplan.sh, with testtmpfs(), lib/testtmpfs.sh, plus Python-only
-trend and comparison) and tests.patternScan (pssnap(), lib/patternscan.sh), each as the shell makes it from the same
-files; the comments there say what the shell fields hold, and spnow() here describes trend and comparison. Each is
-None where the shell's gives null."""
+"""The snapshot's tests.settings.survey and tests.suiteNow are described in surveystate() and spnow() below.
+For tests.suitePlan see spsnap() and spafter() in lib/suiteplan.sh. For tests.patternScan see pssnap() in
+lib/patternscan.sh."""
 import calendar
 import math
 import os
@@ -71,7 +69,12 @@ def surveyday(on, t):
 
 
 def surveystate(f):
-    """The survey for Test settings, including the instants of the build machine's hours on the due day."""
+    """tests.settings.survey is None for invalid settings. Otherwise on is off, weekly or monthly and hour is
+    test.surveyHour. last holds the period (month in older records), issue and at from survey.json, or None
+    if no survey was filed. next is the local date (YYYY-MM-DD) of the next Monday or first of the month
+    whose period differs from last, including today until the filing hour ends. It is None when off.
+    hours gives the start of each local hour on that date (today when off) in milliseconds since the epoch,
+    with None for an hour the build machine's clock skips."""
     try:
         on, hour = surveyon(packtext(f, "test.survey")), packtext(f, "test.surveyHour")
     except PackError:
@@ -364,9 +367,14 @@ def _suite_comparison(eligible):
 
 
 def spnow(f, c, pool, key=None):
-    """tests.suiteNow: {run, cores, accelerators, trend, comparison} of this machine now (snaptail.suitein() adds
-    weeklyCardCost from tests.py's cached part via withweekly()); None where the shell's jq does not start. trend and
-    comparison exclude hand runs, non-numeric wall and time < historyStart."""
+    """tests.suiteNow describes the build machine for the Suite speed box, even before a plan runs.
+    run holds time, wall, yieldSec, cpu and the file count (files) for the newest timed whole-suite run
+    since historyStart, or None if there is none. cores excludes the cores reserved for the user.
+    Each entry in accelerators gives the setting's value and whether it is on. testTmpfs defaults to auto
+    and is on when testtmpfs() selects a folder other than /tmp. test.poolCommand is on for a nonblank
+    command and test.cache for manifest. Unreadable settings have None for both value and on.
+    trend shows recent runs and comparison compares the latest two. Both exclude hand runs, non-numeric
+    wall and times before historyStart. snaptail.suitein() adds weeklyCardCost via withweekly()."""
     n = procs.ncpu()
     cores = n - len(procs.reserved(procs.hostjson(f), n))
     # The host file's testTmpfs: "auto" with no file or no value, None when the file does not read or holds no object;

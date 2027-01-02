@@ -217,6 +217,7 @@ spfileargs() { # <act> <file args...>
   id=${2:-} sel='' ed='{}' held='' queued='' lvl='' batch='' auto=''
   [ -z "$priority" ] || [ "${CA_PROFILE:-false}" != true ] || ranks=' [--auto <n>[,<n>...]]'
   [ -z "$priority" ] || extra=" [--batch] [--prio P0|P1|P2|P3$ranks] [--held | --queue]"
+  [ "$act" != pattern-scan ] || extra=" [--queue]"
   [ "${1:-}" = file ] && [[ $id =~ ^[0-9a-f]{12}$ ]] && shift 2 || set -- bad
   # --cards once; --edit once a card, with a title of one line and a text, each with a character that is not a space.
   while [ $# -gt 0 ]; do
@@ -225,7 +226,7 @@ spfileargs() { # <act> <file args...>
       && ! jq -e --arg n "$2" 'has($n)' <<<"$ed" > /dev/null; then ed=$(jq -c --arg n "$2" --arg t "$3" --arg b "$4" '.[$n] = {title: $t, body: $b}' <<<"$ed"); shift 4
     elif [ -n "$priority" ] && [ "$1" = --batch ] && [ -z "$batch" ]; then batch=1; shift
     elif [ -n "$priority" ] && [ "$1" = --held ] && [ -z "$held$queued" ]; then held=held; shift
-    elif [ -n "$priority" ] && [ "$1" = --queue ] && [ -z "$held$queued" ]; then queued=1; shift
+    elif [[ -n $priority || $act == pattern-scan ]] && [ "$1" = --queue ] && [ -z "$held$queued" ]; then queued=1; shift
     elif [ -n "$priority" ] && [ "$1" = --prio ] && [ -z "$lvl" ] && [[ ${2:-} =~ ^P[0-3]$ ]]; then lvl=${2#P}; shift 2
     elif [ -n "$ranks" ] && [ "$1" = --auto ] && [ -z "$auto" ] && [[ ${2:-} =~ ^[1-9][0-9]{0,2}(,[1-9][0-9]{0,2})*$ ]]; then auto=$2; shift 2
     else set -- bad; break; fi
@@ -711,28 +712,4 @@ spafter() { # <plan, with afterOf>
     [ $ok = 0 ] || { jq -c --argjson r "$r" '.after = $r | del(.afterOf)' <<<"$1"; return; }
   done < <(jq -r '.afterOf.runs[]? | "\(.sha)\t\(.run | tojson)"' <<<"$1")
   jq -c 'del(.afterOf)' <<<"$1"
-}
-
-# The snapshot's tests.suiteNow (lib/snapshot.sh): what the Suite speed box shows of this machine now, with or before
-# any plan, as tools/suiteaudit.py reads it for one: {run: the newest full-suite run that ran every file ($SUITERUNS,
-# SPTIMED: {time, wall, yieldSec, cpu, files}; null with none) on or after the test history's start (histstart()), cores: the machine's cores (p_ncpu) less those the host file keeps
-# for the user (slot_reserved(), lib/slots.sh), the CPU budget of a target; accelerators: {testTmpfs: the host file's
-# value ("auto" when unset), on when testtmpfs() (lib/testtmpfs.sh) gives a test run a folder other than /tmp;
-# test.poolCommand, on when it is a command; test.cache, on when it is manifest}, each {value, on}}. A value that
-# cannot be read (no such function in this shell, a pack or host file that does not read) is null, its on null.
-spnow() {
-  local n c=null k=() tv=null on=null d pc='' cm='' pk=false
-  if [ "$(type -t slot_reserved)" = function ] && n=$(p_ncpu) && [[ $n =~ ^[1-9][0-9]*$ ]]; then
-    mapfile -t k < <(slot_reserved "$n" 2>/dev/null | grep -E '^[0-9]+$'); c=$((n - ${#k[@]}))
-  fi
-  if [ ! -e "$HOST" ]; then tv='"auto"'; else tv=$(jq -c 'objects | .testTmpfs | if . == null then "auto" else . end' "$HOST" 2>/dev/null) && [ -n "$tv" ] || tv=null; fi
-  if [ "$(type -t testtmpfs)" = function ] && [ "$tv" != null ]; then
-    if d=$(testtmpfs 2>/dev/null) && [ -n "$d" ] && [ "$d" != /tmp ]; then on=true; else on=false; fi
-  fi
-  ! packget test.poolCommand pc test.cache cm 2>/dev/null || pk=true
-  jq -cn --argjson c "$c" --argjson tv "$tv" --argjson on "$on" --argjson pk "$pk" --arg pc "$pc" --arg cm "$cm" --arg hs "$(histstart)" \
-    --slurpfile su <(jq -cR 'fromjson? | objects' "${SUITERUNS:-/nonexistent}" 2>/dev/null) "$HISTFROM$SPTIMED"'{run: ($su | map(fromstart($hs)) | suitetimed), cores: $c, accelerators: {
-    testTmpfs: {value: $tv, on: $on},
-    "test.poolCommand": (if $pk then {value: (if $pc == "" then null else $pc end), on: ($pc | test("\\S"))} else {value: null, on: null} end),
-    "test.cache": (if $pk then {value: (if $cm == "" then "off" else $cm end), on: ($cm == "manifest")} else {value: null, on: null} end)}}'
 }

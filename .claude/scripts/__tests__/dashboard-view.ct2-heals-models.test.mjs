@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { T0, full, deliver, next, settle, act, rulesP, cases, TA, clone } from './dashboard-view.helpers.mjs';
-import { v2, shown } from './dashboard-view.ct2-helpers.mjs';
+import { v2, shown, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 import { runEngine } from './dashboard-view.chain-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -457,7 +457,7 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
     args: ['--model', 'claude:claude-opus-5-6:medium', '--fallback', 'opencode:ollama/qwen3-coder:default'],
   });
 
-  // Unjudged banner with open == 0 never shows clean "No open findings" alone, displays Watermark held + Retry with model + Dismiss.
+  // A mixed failure must never claim a clean scan or turn a retry into a broad start.
   const uItems = [{
     pairId: 'duplicate-helper:0123456789abcdef',
     detector: 'duplicate-helper',
@@ -467,15 +467,47 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
     tried: ['claude:claude-opus-5-6:medium'],
   }];
   const w2 = v2({ query: '?tab=selfheals&view=audits&audit=ssot' });
-  const retryData = mkAuditSnap(uItems);
+  const retryData = mkAuditSnap([...uItems, { pairId: 'wrapper-bypass:0123456789abcdef', cause: 'invalid_output' }]);
   const retryHost = retryData.panels.declined.data.heals[0];
   retryHost.models.codex.push('another-model');
   retryHost.clis.codex.models = retryHost.models.codex;
-  deliver(w2, retryData);
+  w2.DASH_APP.update.setMe({ role: 'admin' });
+  const audit = retryHost.ssot;
+  Object.assign(audit.run, { state: 'failed', canContinue: true, model: 'original' });
+  Object.assign(audit.coverage, { handledGroups: 0, reviewedGroups: 13, remainingGroups: 2 });
+  for (const width of [1280, 660, 390]) {
+    resizeTo(w2, width, 800);
+    if (width === 1280) deliver(w2, retryData);
+    else next(w2, clone(retryData));
+    const box = w2.document.querySelector('.sh-unjudged');
+    assert.equal(box.querySelectorAll('.mp-row').length, 1, `one picker at ${width}`);
+    assert.match(box.textContent, /13 of 15 reviewed/);
+    assert.match(box.textContent, /invalid output/);
+    assert.match(box.textContent, /refused/);
+    assert.doesNotMatch(box.textContent, /model refused/i);
+  }
+  const barButton = label => [...w2.document.querySelectorAll('.sh-unjudged button')].find(b => b.textContent === label);
+  assert.equal(barButton('Retry selected').disabled, true);
+  barButton('Select all visible').click();
+  assert.equal(w2.document.querySelectorAll('.sh-unjudged input:checked').length, 2);
+  barButton('Retry selected').click();
+  assert.match(w2.document.querySelector('.sh-unjudged .sh-audit-confirm').textContent, /Retry 2 at a{12}.*cost money/);
+  barButton('Clear').click();
+  assert.equal(barButton('Retry selected').disabled, true);
+  barButton('Select all visible').click();
+  w2.reply = { ok: true, status: 200, text: async () => 'abcdef123456' };
+  barButton('Retry selected').click();
+  barButton('Retry selected').click();
+  await settle();
+  assert.deepEqual(controlPosts(w2).map(post => post.args.slice(4)), [audit.unjudged.map(u => u.pairId)]);
+  audit.run = { ...audit.run, id: 'abcdef123456' };
+  next(w2, clone(retryData));
+  assert.equal(w2.document.querySelectorAll('.sh-unjudged input:checked').length, 0, 'new run clears selection');
+  w2.document.querySelectorAll('[data-act="ssot-unjudged-dismiss"]')[1].click();
   const banner = w2.document.querySelector('.sh-unjudged');
   assert.ok(banner, 'renders amber Unjudged banner');
-  assert.match(banner.textContent, /Review incomplete · 1 unjudged \(model refused\)/);
-  assert.match(banner.textContent, /14 of 15 reviewed/);
+  assert.match(banner.textContent, /Review incomplete · 1 unjudged/, 'Dismiss hides the dismissed unjudged item');
+  assert.match(banner.textContent, /13 of 15 reviewed/, 'Dismiss does not count as a decision');
   assert.match(banner.textContent, /Watermark held/);
   assert.match(banner.textContent, /ops\/remote_exec\.py:74/);
   assert.match(banner.textContent, /duplicate-helper/);
@@ -483,12 +515,13 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
   assert.ok(emptyMsg, 'empty state box rendered');
   assert.match(emptyMsg.textContent, /unjudged/i, 'never shows clean empty state without unjudged count');
   assert.doesNotMatch(emptyMsg.textContent, /^No open .* findings\./, 'must not claim clean no open findings');
-  // Retry with model posts ssot-audit with explicit --model override.
+  // The one-row path also binds the override to the current run and pair.
   w2.posts.splice(0);
+  banner.querySelector('input[type=checkbox]').click();
   const retry = act(banner, 'ssot-unjudged-retry');
   // Changing an option and changing it back must not revive a paid confirmation.
   for (const field of ['model', 'effort']) {
-    const select = act(banner, `ssot-retry-${field}`);
+    const select = act(banner, `ssot-retry-models-${field}`);
     const original = select.value;
     retry.click();
     assert.equal(retry.getAttribute('aria-pressed'), 'true');
@@ -500,10 +533,10 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
     select.dispatchEvent(new w2.Event('change', { bubbles: true }));
   }
   // Changing CLI replaces the retry draft. Both the kept effort field and button must use it.
-  const retryCli = act(banner, 'ssot-retry-cli');
+  const retryCli = act(banner, 'ssot-retry-models-cli');
   retryCli.value = 'opencode';
   retryCli.dispatchEvent(new w2.Event('change', { bubbles: true }));
-  const retryEffort = act(banner, 'ssot-retry-effort');
+  const retryEffort = act(banner, 'ssot-retry-models-effort');
   retryEffort.value = 'high';
   retryEffort.dispatchEvent(new w2.Event('change', { bubbles: true }));
   retry.click();
@@ -512,11 +545,10 @@ test('Code Audits: Models drawer defaults to Tests model, supports OpenCode defa
   w2.document.querySelector('[data-act="ssot-unjudged-retry"]').click();
   await settle(); await settle();
   const retryPost = controlPosts(w2).find((p) => p.action === 'ssot-audit');
-  assert.deepEqual(retryPost.args, ['--model', 'opencode:ollama/qwen3-coder:high']);
-  // Dismiss clears the unjudged row locally.
-  w2.document.querySelector('[data-act="ssot-unjudged-dismiss"]').click();
-  await settle();
-  assert.equal(w2.document.querySelector('.sh-unjudged'), null, 'Dismiss hides the dismissed unjudged item');
+  assert.deepEqual(retryPost.args, ['--retry', audit.run.id, '--model', 'opencode:ollama/qwen3-coder:high', uItems[0].pairId]);
+  assert.equal(barButton('Retry selected').disabled, true);
+  retry.click();
+  assert.equal(controlPosts(w2).length, 1, 'busy retry cannot submit twice');
 
   // E4: control.audits.default is displayed when scanner key is absent, and newer snapshots clear savedOverrides.
   const dDef = mkAuditSnap();
