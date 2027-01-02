@@ -121,7 +121,7 @@ t_spinforkline() {
     && chmod +x "$STUB/psbin/ps" || fail "the ps stub was not written"
   # Bug it catches too: doctor read the machine's own services (services(), under HOME), ran the machine's Board
   # virtualenv (BOARD_VENV, which paths.sh sets from HOME when the engine loads) and asked the machine's Board
-  # (boardup()'s curl). The engine loads here with HOME and XDG_DATA_HOME a case folder, and a curl that logs its
+  # (board_page()'s curl). The engine loads here with HOME and XDG_DATA_HOME a case folder, and a curl that logs its
   # call and answers as no Board.
   printf '#!/bin/sh\necho "$*" >> %q\nexit 7\n' "$STUB/curl.calls" > "$STUB/psbin/curl" && chmod +x "$STUB/psbin/curl" \
     && mkdir -p "$T/$CASE/home/Library/LaunchAgents" \

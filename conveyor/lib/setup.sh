@@ -2523,9 +2523,19 @@ doctor() {
   if [ -n "$e" ]; then IFS=$'\t' read -r _ t c <<<"$e"
     no_board "the Board runs engine $t but the project has $c" "run /conveyor-belt:setup, which starts it again on $c, or conveyor.sh board in the project's checkout"
   elif ! command -v curl >/dev/null; then echo "not checked: the Board: it is checked with curl"
-  elif boardup; then ok "the Board, running at $(boardurl)"
-  elif boardcert; then echo "warning: something answers on $(boardurl) but fails the check of the Board's certificate (curl exit $BOARD_CURL); fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board"
-  else echo "warning: the Board is not running (nothing serves $(boardurl)); fix: run /conveyor-belt:setup and answer yes to \"Start the Board now?\", or conveyor.sh board in the project's checkout"; fi
+  elif ! { declare -F board_page >/dev/null || . "${BASH_SOURCE[0]%/*}/../guards/lib/board-open.sh"; }; then
+    no_board "the Board probe helper ($HERE/guards/lib/board-open.sh)" "reinstall Conveyor"
+  elif ! t=$(board_port 2>&1); then
+    t=${t#conveyor: }; t=${t//$'\n'/; }
+    echo "warning: the Board could not be checked${t:+: $t}; fix: set CONVEYOR_DASHBOARD_PORT to digits from 1 to 65535 with no leading zero or spaces, or leave it unset"
+  elif ! t=$(board_page "$t" "$(boardauth)"); then
+    echo "warning: the Board could not be checked; fix: set CONVEYOR_DASHBOARD_PORT to digits from 1 to 65535 with no leading zero or spaces, or leave it unset"
+  else case $t in
+    board) ok "the Board, running at $(boardurl)" ;;
+    cert\ *) echo "warning: something answers on $(boardurl) but fails the check of the Board's certificate (curl exit ${t#cert }); fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board" ;;
+    down|none) echo "warning: the Board is not running (nothing serves $(boardurl)); fix: run /conveyor-belt:setup and answer yes to \"Start the Board now?\", or conveyor.sh board in the project's checkout" ;;
+    *) echo "warning: the Board check gave an unexpected result ($t) for $(boardurl)" ;;
+  esac; fi
   { declare -F termdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termdoctor || { bad=1; board_bad=1; }
   { declare -F termaiddoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && termaiddoctor
   { declare -F browserdoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/doctor.sh"; } && browserdoctor

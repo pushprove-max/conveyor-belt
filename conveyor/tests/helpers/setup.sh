@@ -34,7 +34,7 @@ sampleenv() {
   trap 'chmod -R u+w "$T/$CASE"' EXIT
   # CLAUDE_CONFIG_DIR: Claude Code's folder, the case's own.
   export S=$T/$CASE/sample G=$T/$CASE/gh XDG_CONFIG_HOME=$T/$CASE/config CLAUDE_CONFIG_DIR=$T/$CASE/claude
-  # The Board's login store, the case's own: its certificate is beside it (boardup), never in ~/.claude/rulings.
+  # The Board's login store, the case's own: its certificate is beside it (board_page), never in ~/.claude/rulings.
   export CONVEYOR_DASHBOARD_AUTH=$T/$CASE/rulings/dashboard-auth.json
   # Keep conveyor-term's runtime socket dir and socket path inside the case temp dir, never /run/user/$UID or
   # ~/Library/Caches/conveyor-term (also works when a test overrides HOME, and stays short for macOS sun_path).

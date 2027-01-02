@@ -369,3 +369,50 @@ t_boardopenhookwsl() {
     && [[ $out != *'it opens when it answers'* ]] \
     || fail "board_open down path did not print URL with no usable opener: rc=$rc out=$out"
 }
+
+# Bug caught: doctor() used duplicate boardup()/boardcert() copies instead of board_page() from
+# conveyor/guards/lib/board-open.sh, allowing Doctor and the opener to disagree on which service answers or which
+# curl failures are certificate errors.
+t_doctorboardprobe() {
+  local b=$T/$CASE/bin clog=$T/$CASE/curl.log olog=$T/$CASE/open.log spy=$T/$CASE/spy.log auth ca m
+  setup '[]'
+  auth=$T/$CASE/rulings/dashboard-auth.json
+  ca=$(dirname "$auth")/dashboard-tls/cert.pem
+  bo_bin "$b" "$clog" "$olog" 0
+  bo_cert "$auth"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  PATH="$b:$PATH" CONVEYOR_DASHBOARD_PORT=8791 CONVEYOR_DASHBOARD_AUTH="$auth" SPY="$spy" fx_in '
+    . "$HERE/lib/setup.sh" || exit 9
+    for m in board down none cert:60; do
+      BO_CURL_MODE=$m doctor > "$T/$CASE/doc.$m" 2>&1 || :
+    done
+    CONVEYOR_DASHBOARD_PORT=08790 BO_CURL_MODE=down doctor > "$T/$CASE/doc.badport" 2>&1 || :
+    declare -F board_page >/dev/null || . "$HERE/guards/lib/board-open.sh" || exit 10
+    board_page() { printf "%s|%s\n" "${1-}" "${2-}" >> "$SPY"; echo "cert 91"; }
+    BO_CURL_MODE=down doctor > "$T/$CASE/doc.spy" 2>&1 || :
+    board_port() { printf "8799\n"; }
+    (unset CONVEYOR_DASHBOARD_PORT; BO_CURL_MODE=down doctor > "$T/$CASE/doc.default" 2>&1 || :)
+    (board_page() { echo "bash: warning: ignored null byte in input" >&2; echo "none"; }
+     BO_CURL_MODE=down doctor > "$T/$CASE/doc.stderr" 2>&1 || :)
+  '
+  [ "$RC" = 0 ] || fail "doctorboardprobe fx_in failed (exit $RC): $(cat "$T/$CASE/run.out" 2>/dev/null)"
+  grep -qxF 'ok: the Board, running at https://localhost:8791/' "$T/$CASE/doc.board" \
+    || fail "doctor did not report Board running for login page: $(grep -i board "$T/$CASE/doc.board" 2>/dev/null)"
+  grep -qxF 'warning: the Board is not running (nothing serves https://localhost:8791/); fix: run /conveyor-belt:setup and answer yes to "Start the Board now?", or conveyor.sh board in the project'\''s checkout' "$T/$CASE/doc.down" \
+    || fail "doctor did not report not running for refused connection: $(grep -i board "$T/$CASE/doc.down" 2>/dev/null)"
+  grep -qxF 'warning: the Board is not running (nothing serves https://localhost:8791/); fix: run /conveyor-belt:setup and answer yes to "Start the Board now?", or conveyor.sh board in the project'\''s checkout' "$T/$CASE/doc.none" \
+    || fail "doctor did not report not running for a different service: $(grep -i board "$T/$CASE/doc.none" 2>/dev/null)"
+  grep -qxF "warning: something answers on https://localhost:8791/ but fails the check of the Board's certificate (curl exit 60); fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board" "$T/$CASE/doc.cert:60" \
+    || fail "doctor did not warn with curl exit 60 on certificate error: $(grep -i board "$T/$CASE/doc.cert:60" 2>/dev/null)"
+  grep -qxF "warning: the Board could not be checked: invalid Board port '08790' (expected 1..65535); fix: set CONVEYOR_DASHBOARD_PORT to digits from 1 to 65535 with no leading zero or spaces, or leave it unset" "$T/$CASE/doc.badport" \
+    || fail "doctor did not warn why leading-zero port 08790 was refused: $(grep -i board "$T/$CASE/doc.badport" 2>/dev/null)"
+  grep -qxF -- "-q -s --cacert $ca --max-time 2 https://127.0.0.1:8791/login" "$clog" \
+    && [ "$(wc -l < "$clog")" -eq 4 ] \
+    || fail "doctor did not probe via expected curl args 4 times: $(cat "$clog" 2>/dev/null)"
+  [ "$(cat "$spy" 2>/dev/null)" = $'8791|'"$auth"$'\n8799|'"$auth" ] \
+    || fail "doctor did not delegate port default and auth to board_port/board_page: spy=$(cat "$spy" 2>/dev/null)"
+  grep -qxF "warning: something answers on https://localhost:8791/ but fails the check of the Board's certificate (curl exit 91); fix: run conveyor.sh board in the project's checkout, which replaces a certificate that does not name its curve and restarts the Board" "$T/$CASE/doc.spy" \
+    || fail "doctor did not use board_page's verdict (cert 91): $(grep -i board "$T/$CASE/doc.spy" 2>/dev/null)"
+  grep -qxF 'warning: the Board is not running (nothing serves https://localhost:8791/); fix: run /conveyor-belt:setup and answer yes to "Start the Board now?", or conveyor.sh board in the project'\''s checkout' "$T/$CASE/doc.stderr" \
+    || fail "doctor mixed board_page stderr with verdict: $(grep -i board "$T/$CASE/doc.stderr" 2>/dev/null)"
+}
