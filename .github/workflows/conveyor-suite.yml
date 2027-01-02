@@ -36,6 +36,11 @@ on:
         required: false
         default: false
         type: boolean
+      file_mode:
+        description: Run test.fileCommand once per listed file instead of test.full
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -96,6 +101,8 @@ jobs:
           LIST_B64: ${{ matrix.list }}
           SHARD: ${{ strategy.job-index }}
           TEST_CMD: "bash .conveyor/test-full.sh"
+          TEST_FILE_CMD: "bash .conveyor/test-file.sh"
+          FILE_MODE: ${{ inputs.file_mode }}
           CONVEYOR_SUITE_PROGRESS_SEC: "60"
           CONVEYOR_SUITE_STALL_SEC: "600"
         run: |
@@ -117,14 +124,104 @@ jobs:
           mkfifo "$progress" || exit 1
           cat "$progress" &
           exec 3> "$progress"
-          CONVEYOR_SUITE_MODE="$MODE" \
-          CONVEYOR_SUITE_AT_ONCE="$AT_ONCE" \
-          CONVEYOR_SUITE_FILES="$files" \
-          CONVEYOR_SUITE_PROGRESS="$progress" \
-          CONVEYOR_TEST_LOG="$out/testlog" \
-            bash -c "$TEST_CMD" > "$out/wt.test" 2>&1 3>&-
-          rc=$?
-          echo "$rc" > "$out/wt.rc"
+          if [ "${FILE_MODE:-false}" = true ]; then
+            if [ -z "$TEST_FILE_CMD" ]; then
+              echo "conveyor: test.fileCommand is not set in .conveyor/project.json" > "$out/wt.test"
+              echo "1" > "$out/wt.rc"
+              rc=1
+            else
+              mode=${MODE-serial}
+              at_once=1
+              bad_arg=''
+              case $mode in
+                serial) ;;
+                parallel)
+                  at_once=${AT_ONCE-2}
+                  [[ $at_once =~ ^[1-9][0-9]{0,5}$ ]] || bad_arg="conveyor: invalid at_once value '$at_once'"
+                  ;;
+                *) bad_arg="conveyor: invalid mode value '$mode' (expected serial or parallel)" ;;
+              esac
+              if [ -n "$bad_arg" ]; then
+                echo "$bad_arg" > "$out/wt.test"
+                echo "2" > "$out/wt.rc"
+                rc=2
+              else
+                fdir="$RUNNER_TEMP/conveyor-suite-fileout"
+                rm -rf "$fdir" && mkdir -p "$fdir"
+                if [ $? -ne 0 ]; then
+                  echo "conveyor: could not create temporary output directory for shard $SHARD" > "$out/wt.test"
+                  echo "1" > "$out/wt.rc"
+                  rc=1
+                else
+                  flist=()
+                  while IFS= read -r f || [ -n "$f" ]; do
+                    [ -n "$f" ] || continue
+                    flist+=("$f")
+                  done < "$files"
+                  total=${#flist[@]}
+                  # Reap via kill -0 before wait -n (fullsidewait pattern) for Bash <5.3 compatibility; subshell isolates cat "$progress".
+                  (
+                    declare -A active=()
+                    reap_one() {
+                      local p='' q
+                      while [ "${#active[@]}" -gt 0 ]; do
+                        for q in "${!active[@]}"; do
+                          if ! kill -0 "$q" 2>/dev/null; then p=$q; break; fi
+                        done
+                        if [ -n "$p" ]; then
+                          wait "$p" 2>/dev/null || :
+                          unset "active[$p]"
+                          return 0
+                        fi
+                        wait -n "${!active[@]}" 2>/dev/null || :
+                      done
+                    }
+                    for i in "${!flist[@]}"; do
+                      f=${flist[$i]}
+                      while [ "${#active[@]}" -ge "$at_once" ]; do reap_one; done
+                      (
+                        printf '== %s\n' "$f"
+                        CONVEYOR_TEST_FILE="$f" CONVEYOR_TEST_LOG="$out/testlog" bash -c "$TEST_FILE_CMD \"\$1\"" _ "$f" < /dev/null
+                        frc=$?
+                        if [ "$frc" -eq 0 ]; then
+                          printf -- '-- ok %s\n' "$f"
+                        else
+                          printf -- '-- FAIL %s\n' "$f"
+                        fi
+                        printf '%s\n' "$frc" > "$fdir/$i.rc"
+                      ) > "$fdir/$i.out" 2>&1 3>&- &
+                      active[$!]=1
+                    done
+                    while [ "${#active[@]}" -gt 0 ]; do reap_one; done
+                  ) 3>&-
+                  {
+                    printf 'TESTRUN files=%s\n' "$total"
+                    rc=0
+                    for i in "${!flist[@]}"; do
+                      cat "$fdir/$i.out"
+                      frc=$(cat "$fdir/$i.rc" 2>/dev/null)
+                      if [ "$frc" != 0 ]; then
+                        [ -n "$frc" ] || printf -- '-- FAIL %s\n' "${flist[$i]}"
+                        rc=1
+                      fi
+                    done
+                    echo "$rc" > "$out/wt.rc"
+                  } > "$out/wt.test" 2>&1 3>&-
+                  rm -rf "$fdir"
+                  rc=$(cat "$out/wt.rc")
+                fi
+              fi
+            fi
+          else
+            CONVEYOR_SUITE_MODE="$MODE" \
+            CONVEYOR_SUITE_AT_ONCE="$AT_ONCE" \
+            CONVEYOR_SUITE_FILES="$files" \
+            CONVEYOR_SUITE_PROGRESS="$progress" \
+            CONVEYOR_TEST_LOG="$out/testlog" \
+              bash -c "$TEST_CMD" > "$out/wt.test" 2>&1 3>&-
+            rc=$?
+            echo "$rc" > "$out/wt.rc"
+          fi
           exec 3>&-
           wait
           echo 'Failed or unrun test files'
