@@ -195,28 +195,37 @@ class CardChecksSnapshotTest(unittest.TestCase):
     def test_githubjobs_captures_timeout_blocks_without_overwriting_same_attempt_fail(self):
         # Bug caught (E3): cc_stop() at testTimeout writes a blocked "github: ..." line with no github outcome line,
         # so unresolved timed-out runs vanished from health.githubJobs.cardChecks once the card left the belt.
-        from pylib.snapshot import githubjobs
+        # Goes through assemble.run() (views.records -> views.health -> healthrun.health_ -> snapmain.out -> snaptail.tail).
+        from pylib.tests import asmfix
         now = 1798891200  # 2027-01-02T12:00:00Z
-        records = [
-            _base_rec("c-tmo", 10, "start", of="github", time="2027-01-02T11:00:00Z"),
-            _base_rec("c-tmo", 10, "blocked", time="2027-01-02T11:40:00Z",
+        cards_recs = [
+            _base_rec("c-tmo", 10, "picked", time="2027-01-02T10:59:00Z", repo="ex", title="timeout"),
+            _base_rec("c-tmo", 10, "start", of="github", time="2027-01-02T11:00:00Z", repo="ex"),
+            _base_rec("c-tmo", 10, "blocked", "blocked", time="2027-01-02T11:40:00Z", repo="ex",
                       reason="github: the run of ci.yml ended after the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/77)"),
-            _base_rec("c-fail-stop", 11, "start", of="github", time="2027-01-02T11:54:00Z"),
-            _base_rec("c-fail-stop", 11, "github", "fail", time="2027-01-02T11:55:00Z",
+            _base_rec("c-fail-stop", 11, "picked", time="2027-01-02T11:53:00Z", repo="ex", title="fail stop"),
+            _base_rec("c-fail-stop", 11, "start", of="github", time="2027-01-02T11:54:00Z", repo="ex"),
+            _base_rec("c-fail-stop", 11, "github", "fail", time="2027-01-02T11:55:00Z", repo="ex",
                       runId="88", url="https://github.com/o/r/actions/runs/88", commit="a" * 40, reason="linux: test failed"),
-            _base_rec("c-fail-stop", 11, "blocked", time="2027-01-02T11:55:01Z",
+            _base_rec("c-fail-stop", 11, "blocked", "blocked", time="2027-01-02T11:55:01Z", repo="ex",
                       reason="github: the check failed (linux: test), and the repair of a failed check is off (cardChecksRepair); nothing landed (https://github.com/o/r/actions/runs/88)"),
-            _base_rec("c-retry-tmo", 12, "github", "fail", time="2027-01-02T10:00:00Z",
+            _base_rec("c-retry-tmo", 12, "picked", time="2027-01-02T09:59:00Z", repo="ex", title="retry timeout"),
+            _base_rec("c-retry-tmo", 12, "github", "fail", time="2027-01-02T10:00:00Z", repo="ex",
                       runId="90", url="https://github.com/o/r/actions/runs/90", reason="linux: test failed"),
-            _base_rec("c-retry-tmo", 12, "start", of="github", time="2027-01-02T11:00:00Z"),
-            _base_rec("c-retry-tmo", 12, "blocked", time="2027-01-02T11:45:00Z",
+            _base_rec("c-retry-tmo", 12, "start", of="github", time="2027-01-02T11:00:00Z", repo="ex"),
+            _base_rec("c-retry-tmo", 12, "blocked", "blocked", time="2027-01-02T11:45:00Z", repo="ex",
                       reason="github: the run of ci.yml went past the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/91)"),
-            _base_rec("c-active-retry", 13, "github", "fail", time="2027-01-02T09:00:00Z",
+            _base_rec("c-active-retry", 13, "picked", time="2027-01-02T08:59:00Z", repo="ex", title="active retry"),
+            _base_rec("c-active-retry", 13, "github", "fail", time="2027-01-02T09:00:00Z", repo="ex",
                       runId="89", url="https://github.com/o/r/actions/runs/89", reason="old fail"),
-            _base_rec("c-active-retry", 13, "blocked", time="2027-01-02T10:00:00Z",
+            _base_rec("c-active-retry", 13, "blocked", "blocked", time="2027-01-02T10:00:00Z", repo="ex",
                       reason="github: the run of ci.yml went past the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/92)"),
-            _base_rec("c-active-retry", 13, "start", of="github", time="2027-01-02T11:00:00Z"),
-            _base_rec("c-tmo-retried", 14, "blocked", time="2027-01-02T11:55:00Z", retriedAt="2027-01-02T11:56:00Z",
+            _base_rec("c-active-retry", 13, "start", of="github", time="2027-01-02T11:00:00Z", repo="ex"),
+        ]
+        retried_recs = [
+            _base_rec("c-tmo-retried", 14, "picked", time="2027-01-02T11:50:00Z", repo="ex", title="retried timeout"),
+            _base_rec("c-tmo-retried", 14, "blocked", "blocked", time="2027-01-02T11:55:00Z", repo="ex",
+                      retriedAt="2027-01-02T11:56:00Z",
                       reason="github: the run of ci.yml ended after the time limit of a test run, 3600 s (testTimeout); nothing landed (https://github.com/o/r/actions/runs/93)"),
             _base_rec("c-dispatch-tmo-name", 15, "start", of="github", time="2027-01-02T11:50:00Z"),
             _base_rec("c-dispatch-tmo-name", 15, "blocked", time="2027-01-02T11:51:00Z",
@@ -236,7 +245,16 @@ class CardChecksSnapshotTest(unittest.TestCase):
                           f"[this not posted on the issue: {'d' * 600}]"
                       )[:1500]),
         ]
-        got = {c["card"]: c for c in githubjobs.githubjobs(SimpleNamespace(st=""), records, now)["cardChecks"]}
+        asmfix.putback(self)
+        with tempfile.TemporaryDirectory() as d:
+            st, args = asmfix.fixture(d)
+            args = [f"now={now}" if a == f"now={asmfix.NOW}" else a for a in args]
+            asmfix.write(os.path.join(st, "cards.jsonl"), "".join(json.dumps(r) + "\n" for r in cards_recs))
+            asmfix.write(os.path.join(st, "retried.jsonl"), "".join(json.dumps(r) + "\n" for r in retried_recs))
+            rc, out, err = asmfix.run_in(st, args)
+        self.assertEqual(rc, 0, err)
+        snap = json.loads(out)
+        got = {c["card"]: c for c in snap["health"]["githubJobs"]["cardChecks"]}
         self.assertEqual(got["c-tmo"]["result"], "timed out")
         self.assertEqual(got["c-tmo"]["url"], "https://github.com/o/r/actions/runs/77")
         self.assertEqual(got["c-tmo"]["workflow"], "ci.yml")
