@@ -982,6 +982,7 @@ Tests:
 - `testaction concurrency-audit [--area <path>] [--model <cli>:<model>:<effort>] [--fallback <cli>:<model>:<effort>]... [--skeptic <cli>:<model>:<effort>|off]` runs **Concurrency** at a pinned commit.
   It scans Python, JS/TS, Shell, Go and Rust across the full repository so contending readers, writers, locks and callers stay visible, and uses `--area` to filter reported candidates only.
   It checks unbounded network or remote-CLI calls (up to two caller hops for outer timeouts), torn overwrites and unlocked read-modify-write on shared files, blocking work in async loops or shared locks (one same-file helper hop), and stale async UI or worker writes when the labelled corpus precision is at least 50%.
+  For Shell scripts, it parses redirections, commands and variable bindings so comparisons inside quoted programs, arithmetic, tests and comments do not count as file writes, ignores `/dev/null`, append-only redirections and file descriptor writes, skips proven `mktemp` temporaries, resolves single concrete aliases and call-site arguments (including `mv` destinations and moves into directories), and keeps ambiguous targets for review.
   Each finding uses a legal `(detector, fix)` pair, and every fix except `ADD-TIMEOUT` requires a `CONTENDER` quote.
   Use `testaction concurrency-audit stop <id>` to stop the audit.
 - `concurrency-audit file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]... [--batch] [--prio P0|P1|P2|P3] [--held | --queue]`

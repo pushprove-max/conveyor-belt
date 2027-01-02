@@ -29,6 +29,7 @@ if ENGINE not in sys.path:
     sys.path.insert(0, ENGINE)
 import auditcommon
 from concurrencyaudit_corpus import STALE_ASYNC_CORPUS
+from concurrencyaudit_shell import collect_shell_rw
 from deadcodeaudit_scan import _is_in_area
 from leakaudit_graph import (
     CLI_MARKER_RE,
@@ -135,12 +136,9 @@ JS_STATE_WRITE_RE = re.compile(
 CALL_RE = re.compile(r'\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\(')
 SH_CALL_RE = re.compile(r'(?:^\s*|[;&|]\s*|\$\(\s*|(?:timeout\s+\S+\s+))([A-Za-z_][A-Za-z0-9_]*)\b')
 SH_REMOTE_RE = re.compile(r'(?:^\s*|[;&|]\s*|\$\(\s*)(?:timeout\s+\S+\s+)?(curl|ssh|scp|rsync|gh|wget)\b([^\n;&|]*)')
-SH_RENAME_RE = re.compile(r'\bmv\s+(?:-[A-Za-z]+\s+)*\S+\s+(?:"([^"]+)"|\'([^\']+)\'|([^\s;&|]+))')
 JS_RENAME_RE = re.compile(r'\b(?:fs\.(?:promises\.)?)?(?:renameSync|rename)\(\s*[^,]+,\s*([^,\)]+)')
 GO_RENAME_RE = re.compile(r'\bos\.Rename\(\s*[^,]+,\s*([^,\)]+)\s*\)')
 RUST_RENAME_RE = re.compile(r'\b(?:std::)?fs::rename\(\s*[^,]+,\s*([^,\)]+)\s*\)')
-SH_WRITE_RE = re.compile(r'(?<![>0-9&])>\|?\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s;&|<>]+))')
-SH_READ_RE = re.compile(r'\b(?:cat|jq|grep|awk|sed|read)\b[^;&|\n]*?(?:"([^"]+)"|\'([^\']+)\'|\$(\{?[A-Za-z_][A-Za-z0-9_]*\}?))')
 SH_FLOCK_RE = re.compile(r'\bflock\b[^;&|\n]*?(?:"([^"]+)"|\'([^\']+)\'|([^\s;&|]+))')
 GO_HTTP_CALL_RE = re.compile(r'\b(http\.(?:Get|Post|PostForm|Head))\s*\(')
 GO_EXEC_RE = re.compile(r'\bexec\.Command\(\s*"([^"]+)"')
@@ -626,6 +624,7 @@ def _collect_shell(sf, scopes, rw_events, lock_events, raw_hits):
         txt = '\n'.join(lines[s - 1:e])
         if SH_REMOTE_RE.search(txt) or re.search(r'\bsleep\s+\d+\b', txt):
             sh_helpers[owner] = 'remote-cli'
+    lock_by_scope = {}
     for owner, s, e, _ in eff_scopes:
         body_txt = '\n'.join(lines[s - 1:e])
         flock_m = SH_FLOCK_RE.search(body_txt)
@@ -634,6 +633,7 @@ def _collect_shell(sf, scopes, rw_events, lock_events, raw_hits):
             lock_name = next((g for g in flock_m.groups() if g), 'flock')
             _record_lock(lock_events, lock_name, sf.path, owner, s, e)
         has_lock = lock_name is not None
+        lock_by_scope[owner] = has_lock
         for li in range(s, min(e, len(lines)) + 1):
             ln = lines[li - 1]
             if not ln.strip():
@@ -656,17 +656,7 @@ def _collect_shell(sf, scopes, rw_events, lock_events, raw_hits):
                         raw_hits.append(('blocking-lock', sf.path, owner, f'{cname}->remote', li, s,
                                          'Lock scope', 'Hangs forever', 1, ln.strip(),
                                          'held-lock-helper-blocking', False, lock_name, [f'{sf.path}:{cname}']))
-            if re.search(r'(?<!>)>>', ln):
-                continue
-            if m := SH_WRITE_RE.search(ln):
-                tgt = next((g for g in m.groups() if g), '')
-                _record_rw(rw_events, tgt, 'write', sf.path, owner, li, is_atomic=False, is_locked=has_lock)
-            if m := SH_RENAME_RE.search(ln):
-                tgt = next((g for g in m.groups() if g), '')
-                _record_rw(rw_events, tgt, 'write', sf.path, owner, li, is_atomic=True, is_locked=has_lock)
-            if m := SH_READ_RE.search(ln):
-                tgt = next((g for g in m.groups() if g), '')
-                _record_rw(rw_events, tgt, 'read', sf.path, owner, li, is_locked=has_lock)
+    return collect_shell_rw(sf, eff_scopes, lock_by_scope, rw_events, _record_rw)
 
 
 def _collect_go(sf, lines, scopes, rw_events, lock_events, raw_hits):
@@ -822,6 +812,7 @@ def _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, 
     rw_events = []
     lock_events = []
     raw_hits = []
+    sh_parse_errors = 0
     cli_files = {sf.path for sf in valid if CLI_MARKER_RE.search(cleaned[sf.path])
                  and not SERVER_ROOT_RE.search(cleaned[sf.path])}
 
@@ -833,7 +824,8 @@ def _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, 
         elif sf.lang in ('javascript', 'typescript'):
             _collect_js(sf, clines, scopes, rw_events, lock_events, raw_hits)
         elif sf.lang == 'shell':
-            _collect_shell(sf, scopes, rw_events, lock_events, raw_hits)
+            if not _collect_shell(sf, scopes, rw_events, lock_events, raw_hits):
+                sh_parse_errors += 1
         elif sf.lang == 'go':
             _collect_go(sf, clines, scopes, rw_events, lock_events, raw_hits)
         elif sf.lang == 'rust':
@@ -882,6 +874,7 @@ def _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, 
                      ev, subkind, extra + [f'{other["path"]}:{other["owner"]}:{other["line"]}'])
 
     _resolve_rw_candidates(rw_events, scope_meta, long_lived, lines_by_path, emit)
+    return sh_parse_errors
 
 
 def _scan_core(files, project, area=None, exclude_ids=None, fingerprints=None,
@@ -918,8 +911,11 @@ def _scan_core(files, project, area=None, exclude_ids=None, fingerprints=None,
             site, contender, evidence, subkind, callers=caller_refs,
         ))
 
-    _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, scope_text,
-                 callers, use_stale_async, emit)
+    sh_parse_errors = _collect_all(valid, trees, cleaned, long_lived, scope_meta, scopes_by_file, scope_text,
+                                   callers, use_stale_async, emit)
+    parse_errors += sh_parse_errors
+    if verify_info is not None:
+        verify_info['parse_errors'] = parse_errors
 
     if area:
         raw_items = [c for c in raw_items if _is_in_area(c['path'], area)]
