@@ -725,7 +725,7 @@
     const text = uCount > 0
       ? `Review incomplete: ${uCount} unjudged. No open ${inst.cfg.subject} findings confirmed yet.`
       : data.run
-        ? `No open ${inst.cfg.subject} findings.${fin(data.coverage?.scannedFiles) !== null ? ` Scanned ${data.coverage.scannedFiles} files.` : ''}${data.run.modelSkipped === true ? ' No actionable candidates remained (0 model calls).' : ''}`
+        ? `No open ${inst.cfg.subject} findings.${data.run.modelSkipped === true ? ' No actionable candidates remained (0 model calls).' : ''}`
         : `Run your first ${inst.cfg.title} audit.`;
     const box = S.ctx.h('p', 'sh-none state-empty', text);
     if (!data.run && !uCount) box.title = inst.cfg.first;

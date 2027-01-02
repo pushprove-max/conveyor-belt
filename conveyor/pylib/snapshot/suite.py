@@ -468,7 +468,7 @@ def psnap(f, records):
     x = max_by([x for x in ps if x.get("state") == "done"], ended_order)
     s = None if x is None else {
         **{k: x.get(k) for k in PSKEYS},
-        **{k: x[k] for k in ("scannedCommits", "reviewed", "remaining", "total") if k in x},
+        **{k: x[k] for k in ("scannedCommits", "reviewed", "remaining", "total", "continueId") if k in x},
         **{k: alt(x.get(k), []) for k in ("patterns", "cards", "skipped", "promoteHarm", "dropStale", "clusterBatches")},
         "filed": {k: v for k, v in x["filed"].items() if isinstance(v, str)} if isinstance(x.get("filed"), dict) else {},
         "selfHeals": psheals(acts, x.get("id"))}

@@ -391,6 +391,28 @@ class Same(unittest.TestCase):
         self.assertEqual((s["running"], s["latest"]["id"], s["commitsSinceWatermark"], s["lastScanId"]), (live, "0000000000b3", None, "0000000000b1"))
         self.assertEqual((s["latest"]["selfHeals"], s["latest"]["source"], s["latest"]["promoteHarm"]), (None, None, []))
 
+    def test_pattern_scan_latest_keeps_continue_id(self):
+        """Bug caught: psnap() omitted continueId from latest, so a completed continued scan credited saved patterns
+        to the last run once a new scan started."""
+        prior_id = "0000000000c1"
+        done = {"id": "0000000000c2", "action": "pattern-scan", "state": "done", "start": "2026-10-01T00:00:00Z",
+                "end": "2026-10-02T00:00:00Z", "scannedCommits": 10, "total": 2, "reviewed": 2, "remaining": 0,
+                "canContinue": False, "continueId": prior_id}
+        want = {**BARE, "patternScan": {
+            "status": {"id": done["id"], "start": done["start"], "state": "done", "scannedCommits": 10,
+                       "total": 2, "reviewed": 2, "remaining": 0, "activeWindow": None, "partialReason": None,
+                       "canContinue": False, "end": done["end"], "continueId": prior_id},
+            "running": None,
+            "latest": {"id": done["id"], "start": done["start"], "end": done["end"],
+                       **{k: None for k in SCANKEYS if k not in ("action", "state")}, "source": None,
+                       "scannedCommits": 10, "reviewed": 2, "remaining": 0, "total": 2, "continueId": prior_id,
+                       "patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [],
+                       "clusterBatches": [], "filed": {}, "selfHeals": None},
+            "watermarkSha": None, "commitsSinceWatermark": None, "lastScanId": None, "lastScanAt": None,
+            "patterns": [], "tracked": []}}
+        py, _ = self.compare(False, want, acts={f"{done['id']}.json": done})
+        self.assertEqual(py["patternScan"]["latest"]["continueId"], prior_id)
+
     def test_pattern_scan_explains_missing_windows_and_changed_revision(self):
         key = "a" * 64
         scan = {"id": "0000000000b4", "action": "pattern-scan", "state": "stopped", "commit": "b" * 40,

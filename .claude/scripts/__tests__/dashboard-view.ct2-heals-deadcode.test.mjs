@@ -242,6 +242,7 @@ test('Dead Code summary reproduces the 81-group example, keeps details behind di
   assert.equal(collapsed().match(/1,200 files scanned/g)?.length, 1);
   assert.equal(collapsed().match(/Under a minute/g)?.length, 1);
   assert.doesNotMatch(collapsed(), /1 groups|1 pairs|100%|stored open|Binary|Vendored|Eligible groups/);
+  assert.equal(w.document.querySelector('.sh-pane-deadcode .state-empty').textContent, 'No open dead code findings.');
   assert.match(w.document.querySelector('.sh-pane-deadcode .vfy-kpis').textContent, /Open Verified.*0/);
 
   assert.deepEqual(groups(), {
@@ -308,6 +309,7 @@ test('Dead Code summary reproduces the 81-group example, keeps details behind di
   assert.equal(groups()['File exclusions'].Binary, '1');
   assert.doesNotMatch(details().textContent, /above|coverage notice/i);
   assert.match(box().querySelector('.audit-coverage-meta').textContent, /12 files scanned/);
+  assert.equal(w.document.querySelector('.sh-pane-deadcode .state-empty').textContent, 'No open dead code findings.');
   const trunc = w.document.querySelector('.sh-pane-deadcode .sh-ssot-trunc-text').textContent;
   assert.doesNotMatch(trunc, /12 scanned files|binary/i);
 
@@ -330,7 +332,8 @@ test('Dead Code summary reproduces the 81-group example, keeps details behind di
   assert.equal(groups().Pairs['Submitted this run'], '1');
   assert.equal(groups().Pairs['Reviewed (including saved)'], '3');
 
-  // jsdom has no layout engine, so these checks cover CSS wrapping and ancestor overflow declarations only.
+  // jsdom has no layout engine and browser tests are forbidden, so these checks verify CSS wrapping
+  // and overflow declarations only (not rendered clipping or scrollWidth).
   const style = w.document.createElement('style');
   w.document.head.append(style);
   for (const width of [1280, 660, 390]) {
@@ -342,7 +345,11 @@ test('Dead Code summary reproduces the 81-group example, keeps details behind di
       assert.equal(boxCss.overflowWrap, 'anywhere', `audit-coverage overflow-wrap at ${width}px open=${isOpen}`);
       for (let anc = box().parentElement; anc && anc !== w.document.body; anc = anc.parentElement) {
         const ancCss = w.getComputedStyle(anc);
-        assert.notEqual(ancCss.overflowX, 'hidden', `ancestor ${anc.className} must not clip horizontally at ${width}px`);
+        // .page-panel is the Board's rounded shell frame (ct-shell.css), not a summary container.
+        if (!anc.classList.contains('page-panel')) {
+          assert.ok(!['hidden', 'clip'].includes(ancCss.overflowX),
+            `ancestor ${anc.className} must not clip horizontally (got ${ancCss.overflowX}) at ${width}px`);
+        }
         assert.notEqual(ancCss.whiteSpace, 'nowrap', `ancestor ${anc.className} must not prevent wrap at ${width}px`);
       }
       if (isOpen) {
