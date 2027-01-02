@@ -621,7 +621,7 @@ class GithubJobsSnapshotTest(unittest.TestCase):
                 'RETRIED="$ST/retried.jsonl"; CONTROL="$ST/control.json"; ISSUESREAD="$ST/issuesread.json"; '
                 f'DISPATCHLOG="$ST/dispatch.jsonl"; HOST={os.path.join(d, "host.json")!r}; TESTACTS="$ST/testactions"; '
                 f'GHLIMIT="$ST/ghlimit"; KEPT={kept!r}; HERE={CONVEYOR!r}; '
-                '_su_cache_path() { printf "%s/update.json\\n" "$ST"; }; DEFAULT_VERSION="$ST/dv"; '
+                f'export XDG_CACHE_HOME={os.path.join(d, "cache")!r}; DEFAULT_VERSION="$ST/dv"; '
                 '. "$HERE/commands/snapshot-inputs.sh"; '
             )
             # Save the initial presence manifest via snapghclist (matching snapmake()).
@@ -696,7 +696,7 @@ class GithubJobsSnapshotTest(unittest.TestCase):
                 'RETRIED="$ST/retried.jsonl"; CONTROL="$ST/control.json"; ISSUESREAD="$ST/issuesread.json"; '
                 f'DISPATCHLOG="$ST/dispatch.jsonl"; HOST={os.path.join(d, "host.json")!r}; TESTACTS="$ST/testactions"; '
                 f'GHLIMIT="$ST/ghlimit"; KEPT={kept!r}; HERE={CONVEYOR!r}; '
-                '_su_cache_path() { printf "%s/update.json\\n" "$ST"; }; DEFAULT_VERSION="$ST/dv"; '
+                f'export XDG_CACHE_HOME={os.path.join(d, "cache")!r}; DEFAULT_VERSION="$ST/dv"; '
                 '. "$HERE/commands/snapshot-inputs.sh"; snapinputs'
             )
 
