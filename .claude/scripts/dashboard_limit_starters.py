@@ -8,6 +8,8 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
 import dashboard_limit_requests as _requests
@@ -15,7 +17,7 @@ import dashboard_limit_starters_readers as _readers
 import dashboard_limit_usage as _usage
 
 END_GRACE_SEC = 60
-STARTER_CACHE_VERSION = 2
+STARTER_CACHE_VERSION = 3
 CLI_NAMES = ("codex", "claude", "agy", "opencode")
 _CLI_RES = {
     cli: re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(cli)}(?![A-Za-z0-9_-]|\.[A-Za-z])")
@@ -278,7 +280,7 @@ def foreman_live_sessions(holder_map):
             with open(os.path.join(folder, "session")) as f:
                 for line in f:
                     sid = (line.split() or [""])[0]
-                    if re.fullmatch(r"[A-Za-z0-9-]+", sid):
+                    if re.fullmatch(r"[A-Za-z0-9_-]+", sid):
                         marks.add(sid)
         except OSError:
             continue
@@ -290,6 +292,63 @@ def foreman_live_sessions(holder_map):
                 live.add(client["nativeId"])
         except (OSError, ValueError):
             pass
+    return live
+
+
+def lane_live_sessions(*, missed_cb=None):
+    """{native_session_id: session_created_sec} for live lane panes in conveyor-term tmux.
+
+    Returns {} when `dashboard_term_service.sh` is absent (e.g. `codecache()` bundles) or no tmux server runs.
+    Reports other query failures via `missed_cb(svc_path, err)` so callers mark Lanes partial.
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    svc = os.path.join(here, "dashboard_term_service.sh")
+    if not os.path.isfile(svc):
+        return {}
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    try:
+        from dashboard_term_state import _TERM_TMUX_ABSENT
+    except ImportError as exc:
+        print(f"dashboard_limit_starters: cannot import dashboard_term_state: {exc}", file=sys.stderr)
+        if missed_cb is not None:
+            missed_cb(svc, f"cannot import dashboard_term_state: {exc}")
+        return {}
+    fmt = "#{pane_dead}\t#{@conveyor_kind}\t#{@conveyor_agent_session}\t#{session_created}"
+    try:
+        run = subprocess.run(
+            ["bash", svc, "tmux", "list-panes", "-a", "-F", fmt],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"dashboard_limit_starters: could not query live lane sessions: {exc}", file=sys.stderr)
+        if missed_cb is not None:
+            missed_cb(svc, str(exc))
+        return {}
+    if run.returncode != 0:
+        err = (run.stderr or "").strip()
+        low = err.lower()
+        if any(tok in low for tok in _TERM_TMUX_ABSENT) or "no sessions" in low or "no current target" in low:
+            return {}
+        msg = err or f"exit {run.returncode}"
+        print(f"dashboard_limit_starters: conveyor-term list-panes failed: {msg}", file=sys.stderr)
+        if missed_cb is not None:
+            missed_cb(svc, msg)
+        return {}
+    live = {}
+    for line in (run.stdout or "").splitlines():
+        parts = line.split("\t")
+        if len(parts) < 4:
+            continue
+        dead, kind, sid, created_raw = parts[0], parts[1], parts[2].strip(), parts[3].strip()
+        if dead != "0" or kind not in ("lane-fast", "lane-research") or not sid:
+            continue
+        try:
+            created = int(created_raw)
+        except ValueError:
+            continue
+        if sid not in live or created > live[sid]:
+            live[sid] = created
     return live
 
 
@@ -430,12 +489,18 @@ def collect_starter_windows(
     lane_missed=None,
     agy_folders_fn=None,
     db_sig_fn=None,
+    lane_live=None,
 ):
     """Incrementally extract shell-command windows for all Foreman and lane sessions across all four CLIs."""
     excluded = excluded_sids or set()
     fm_lost = fm_lost_states if fm_lost_states is not None else []
     fm_miss = fm_missed if fm_missed is not None else []
     ln_miss = lane_missed if lane_missed is not None else []
+    live_lanes = (
+        lane_live_sessions(missed_cb=lambda p, err: ln_miss.append((p, None, err)))
+        if lane_live is None and lane_map
+        else ({} if lane_live is None else lane_live)
+    )
     cutoff = now - 2 * _usage.WEEK
 
     state_by_repo = {}
@@ -472,17 +537,65 @@ def collect_starter_windows(
         else:
             ln_miss.append((path, repo, err))
 
-    def _add_cmds(entry, kind, repo, root, live):
+    def _carry_live_until(new_entry, old_entry):
+        if not isinstance(new_entry, dict) or not isinstance(old_entry, dict):
+            return
+        old_lu = old_entry.get("liveUntil")
+        cmds = new_entry.get("cmds")
+        if not isinstance(old_lu, dict) or not isinstance(cmds, dict):
+            return
+        kept = {
+            cid: val
+            for cid, val in old_lu.items()
+            if cid in cmds
+            and isinstance(cmds[cid], list) and len(cmds[cid]) == 3 and cmds[cid][1] is None
+            and isinstance(val, (int, float)) and not isinstance(val, bool)
+        }
+        if kept:
+            new_entry["liveUntil"] = kept
+
+    def _add_cmds(entry, kind, repo, root, live, *, live_since=None):
+        nonlocal changed
         if not isinstance(entry, dict):
             return
-        sess_last = entry.get("lastTs")
+        sess_last = entry.get("turnTs")
         raw_cmds = entry.get("cmds") or {}
-        entries = raw_cmds.values() if isinstance(raw_cmds, dict) else raw_cmds
-        for c_entry in entries:
-            if isinstance(c_entry, list) and len(c_entry) == 3:
-                windows.append((kind, repo, root, c_entry[0], c_entry[1], c_entry[2], live, sess_last))
+        live_map = entry.get("liveUntil")
+        if not isinstance(live_map, dict):
+            live_map = None
+        items = raw_cmds.items() if isinstance(raw_cmds, dict) else ((None, v) for v in raw_cmds)
+        for cid, c_entry in items:
+            if not (isinstance(c_entry, list) and len(c_entry) == 3):
+                continue
+            start_ts, end_ts, cmd_text = c_entry
+            eff_last = sess_last
+            if kind == "Foreman":
+                cmd_live = bool(live)
+            else:
+                cmd_live = live_since is not None and start_ts is not None and start_ts >= float(live_since)
+                if cid is not None:
+                    prev_lu = live_map.get(cid) if live_map else None
+                    if not (isinstance(prev_lu, (int, float)) and not isinstance(prev_lu, bool)):
+                        prev_lu = None
+                    if end_ts is not None:
+                        if live_map and cid in live_map:
+                            del live_map[cid]
+                            if not live_map:
+                                entry.pop("liveUntil", None)
+                                live_map = None
+                            changed = True
+                    elif cmd_live and start_ts is not None and now >= start_ts and (prev_lu is None or now > prev_lu):
+                        if live_map is None:
+                            live_map = {}
+                            entry["liveUntil"] = live_map
+                        live_map[cid] = now
+                        prev_lu = now
+                        changed = True
+                    if end_ts is None and prev_lu is not None:
+                        eff_last = max(eff_last, prev_lu) if eff_last is not None else prev_lu
+            windows.append((kind, repo, root, start_ts, end_ts, cmd_text, cmd_live, eff_last))
 
-    def _scan_and_add(path, cli, kind, repo, root, live, *, allowed_roots=None):
+    def _scan_and_add(path, cli, kind, repo, root, live, *, allowed_roots=None, live_since=None):
         nonlocal changed
         old = file_cache.get(path)
         new_entry, did_change = _readers.scan_jsonl_commands(
@@ -493,8 +606,10 @@ def collect_starter_windows(
         if did_change:
             changed = True
         if new_entry is not None:
+            if did_change:
+                _carry_live_until(new_entry, old)
             file_cache[path] = new_entry
-            _add_cmds(new_entry, kind, repo, root, live)
+            _add_cmds(new_entry, kind, repo, root, live, live_since=live_since)
         elif path in file_cache:
             file_cache.pop(path, None)
             changed = True
@@ -508,6 +623,7 @@ def collect_starter_windows(
         for cid in rows:
             if cid in excluded:
                 continue
+            live_since = None
             if forced_fm is not None:
                 fm_repo, root = forced_fm
                 kind, repo, live = "Foreman", fm_repo, cid in fm_live
@@ -522,7 +638,7 @@ def collect_starter_windows(
                     for ws in ws_paths:
                         ok, ln_repo, ln_wt = _lane_of(ws)
                         if ok:
-                            kind, repo, root = "Lanes", ln_repo, ln_wt
+                            kind, repo, root, live_since = "Lanes", ln_repo, ln_wt, live_lanes.get(cid)
                             break
                     if not kind:
                         continue
@@ -533,7 +649,7 @@ def collect_starter_windows(
                 continue
             if tf is None:
                 continue
-            _scan_and_add(tf, "antigravity", kind, repo, root, live, allowed_roots=[str(folder)])
+            _scan_and_add(tf, "antigravity", kind, repo, root, live, allowed_roots=[str(folder)], live_since=live_since)
 
     def _scan_opencode_db(db_path, *, forced_fm=None):
         nonlocal changed
@@ -561,6 +677,7 @@ def collect_starter_windows(
             for sid, info in cached_sessions.items():
                 if sid in excluded or not isinstance(info, dict):
                     continue
+                live_since = None
                 if forced_fm is not None:
                     kind, repo, root, live = "Foreman", forced_fm[0], forced_fm[1], sid in fm_live
                 else:
@@ -571,10 +688,10 @@ def collect_starter_windows(
                         ok, ln_repo, ln_wt = _lane_of(info.get("dir"))
                         if not ok:
                             continue
-                        kind, repo, root, live = "Lanes", ln_repo, ln_wt, False
+                        kind, repo, root, live, live_since = "Lanes", ln_repo, ln_wt, False, live_lanes.get(sid)
                 if info.get("bad"):
                     _record_missed(kind, repo, db_key, info.get("badWhy") or "malformed OpenCode command record")
-                _add_cmds(info, kind, repo, root, live)
+                _add_cmds(info, kind, repo, root, live, live_since=live_since)
             return
 
         new_sessions = {}
@@ -587,6 +704,7 @@ def collect_starter_windows(
                         if sid in excluded:
                             continue
                         _, directory, _ = _readers.oc_resolve_session(sid, all_sess)
+                        live_since = None
                         if forced_fm is not None:
                             kind, repo, root, live = "Foreman", forced_fm[0], forced_fm[1], sid in fm_live
                         else:
@@ -597,15 +715,16 @@ def collect_starter_windows(
                                 ok, ln_repo, ln_wt = _lane_of(directory)
                                 if not ok:
                                     continue
-                                kind, repo, root, live = "Lanes", ln_repo, ln_wt, False
+                                kind, repo, root, live, live_since = "Lanes", ln_repo, ln_wt, False, live_lanes.get(sid)
                         info = _readers.extract_opencode_commands(
                             db, sid, cutoff,
                             old_entry=cached_sessions.get(sid), db_ino=db_ino, covers_cutoff=covers_cutoff,
                             missed_cb=lambda _s, err, k=kind, r=repo: _record_missed(k, r, db_key, err),
                         )
+                        _carry_live_until(info, cached_sessions.get(sid))
                         info["dir"] = directory
                         new_sessions[sid] = info
-                        _add_cmds(info, kind, repo, root, live)
+                        _add_cmds(info, kind, repo, root, live, live_since=live_since)
             oc_cache[db_key] = {"dbSig": sig, "targetSig": oc_target_sig, "cutoff": cutoff, "sessions": new_sessions}
             changed = True
         except (sqlite3.Error, OSError) as exc:
@@ -624,16 +743,16 @@ def collect_starter_windows(
         is_fm, fm_repo = fm_match(sid, fm_repos)
         meta = (claude_meta or {}).get(sid)
         cwd = meta[3] if isinstance(meta, (list, tuple)) and len(meta) >= 4 else None
+        live_since = None
         if is_fm:
             kind, repo, root, live = "Foreman", fm_repo, root_by_repo.get(fm_repo), sid in fm_live
         else:
             ok, ln_repo, ln_wt = _lane_of(cwd)
             if not ok:
                 continue
-            # Lanes have no live-session record; keep open commands bounded by session lastTs + grace.
-            kind, repo, root, live = "Lanes", ln_repo, ln_wt, False
+            kind, repo, root, live, live_since = "Lanes", ln_repo, ln_wt, False, live_lanes.get(sid)
         for path in paths:
-            _scan_and_add(path, "claude", kind, repo, root, live)
+            _scan_and_add(path, "claude", kind, repo, root, live, live_since=live_since)
 
     # 2. Codex Foreman (including private Foreman Codex dirs) and lane sessions
     by_thread = codex_thread_map(codex_meta)
@@ -654,7 +773,8 @@ def collect_starter_windows(
             _, _, _, cwd = resolve_codex_root(sid, codex_meta or {}, by_thread)
             ok, ln_repo, ln_wt = _lane_of(cwd)
             if ok:
-                _scan_and_add(path, "codex", "Lanes", ln_repo, ln_wt, False)
+                live_since = live_lanes.get(sid) or (live_lanes.get(tid) if tid else None)
+                _scan_and_add(path, "codex", "Lanes", ln_repo, ln_wt, False, live_since=live_since)
 
     for st, items in (fm_codex_files or {}).items():
         fm_repo = (holder_map or {}).get(st)

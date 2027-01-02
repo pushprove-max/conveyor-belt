@@ -458,7 +458,7 @@ def foreman_session_repos(host, checkout, *, history=False):
                 with open(os.path.join(folder, name)) as f:
                     for line in f:
                         sid = (line.split() or [""])[0]
-                        if re.fullmatch(r"[A-Za-z0-9-]+", sid):
+                        if re.fullmatch(r"[A-Za-z0-9_-]+", sid):
                             marks.add(sid)
             except FileNotFoundError:
                 continue

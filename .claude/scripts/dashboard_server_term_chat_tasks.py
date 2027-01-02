@@ -67,6 +67,23 @@ def _agent_field(text, key):
     return match[1] if match else ''
 
 
+def match_task_notification(text, *, origin_kind=None, search_embedded=False):
+    """Return parsed <task-notification> info when `text` carries a valid notification, else None."""
+    if origin_kind == 'human':
+        return None
+    s = str(text or '').strip()
+    if origin_kind != 'task-notification' and not _TASK_NOTIF_WHOLE_RE.fullmatch(s):
+        if not search_embedded:
+            return None
+        match = _TASK_NOTIF_SEARCH_RE.search(s)
+        if not match:
+            return None
+        s = match.group(0)
+    if '<task-notification' not in s.lower():
+        return None
+    return parse_task_notification_info(s)
+
+
 class Tasks:
     def __init__(self):
         self.calls = {}
@@ -142,20 +159,9 @@ class Tasks:
             self.calls[cid] = (name, _one_line(label), ts)
 
     def notification(self, text, ts, *, origin_kind=None, search_embedded=False):
-        if origin_kind == 'human':
-            return
-        s = str(text or '').strip()
-        if origin_kind != 'task-notification' and not _TASK_NOTIF_WHOLE_RE.fullmatch(s):
-            if not search_embedded:
-                return
-            match = _TASK_NOTIF_SEARCH_RE.search(s)
-            if not match:
-                return
-            s = match.group(0)
-        if '<task-notification' in s.lower():
-            info = parse_task_notification_info(s)
-            if info:
-                self.end(info['task_id'], bg_status(info['exit_code'], info['raw_status'], info['raw_text']), ts)
+        info = match_task_notification(text, origin_kind=origin_kind, search_embedded=search_embedded)
+        if info:
+            self.end(info['task_id'], bg_status(info['exit_code'], info['raw_status'], info['raw_text']), ts)
 
     def command(self, cid, text, ts):
         if is_bg_launch(text):

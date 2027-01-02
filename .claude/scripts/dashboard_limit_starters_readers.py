@@ -25,10 +25,11 @@ def _chat_mods():
         import dashboard_server_term_chat_agy as agy_mod
         import dashboard_server_term_chat_codex as codex_mod
         import dashboard_server_term_chat_msg as msg_mod
+        import dashboard_server_term_chat_opencode as oc_mod
         import dashboard_server_term_chat_step as step_mod
         import dashboard_server_term_chat_tasks as tasks_mod
 
-        _CHAT_MODS = (step_mod, tasks_mod, agy_mod, msg_mod, codex_mod)
+        _CHAT_MODS = (step_mod, tasks_mod, agy_mod, msg_mod, codex_mod, oc_mod)
     return _CHAT_MODS
 
 
@@ -44,13 +45,13 @@ def _ts_sec(value):
 
 def safe_agy_id(cid):
     """Validate an Antigravity conversation ID using the Board's canonical session-ID guard."""
-    _, _, _, msg_mod, _ = _chat_mods()
+    _, _, _, msg_mod, _, _ = _chat_mods()
     return msg_mod._safe_session_id(cid)
 
 
 def open_validated_file(path, allowed_roots):
     """Open a regular transcript file safely under `allowed_roots` (dirfd walk, O_NOFOLLOW)."""
-    _, _, _, msg_mod, _ = _chat_mods()
+    _, _, _, msg_mod, _, _ = _chat_mods()
     return msg_mod.open_validated_regular(path, allowed_roots)
 
 
@@ -61,7 +62,7 @@ def agy_transcript_path(folder, cid, *, full_only=False):
     canonical `_find_agy_transcript()` (`transcript.jsonl`, `conversations/<cid>.jsonl`, `<cid>.jsonl`).
     Raises ValueError when a candidate violates root containment or symlink checks.
     """
-    _, _, _, msg_mod, _ = _chat_mods()
+    _, _, _, msg_mod, _, _ = _chat_mods()
     if not msg_mod._safe_session_id(cid):
         return None
     root = str(folder)
@@ -77,7 +78,7 @@ def agy_all_conversations(folder, missed, *, fm_missed=None, record_lane_err=Tru
     db_path = Path(folder) / "conversation_summaries.db"
     if not db_path.exists():
         return {}
-    _, _, _, msg_mod, _ = _chat_mods()
+    _, _, _, msg_mod, _, _ = _chat_mods()
     rows = {}
     bad_ids = []
     try:
@@ -190,6 +191,19 @@ def _extract_cmd_text(step_mod, name, args):
     return cmd
 
 
+def _close_cmd_entry(cmds, cid, sec):
+    entry = cmds.get(cid)
+    if entry is not None and entry[1] is None and sec is not None:
+        entry[1] = sec if entry[0] is None or sec >= entry[0] else entry[0]
+
+
+def _close_open_foreground_cmds(cmds, started_cids, turn_ts):
+    for cid, entry in cmds.items():
+        if entry[1] is None and cid not in started_cids:
+            end_sec = turn_ts if turn_ts is not None else entry[0]
+            _close_cmd_entry(cmds, cid, end_sec)
+
+
 def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
     class _CommandTasks(tasks_mod.Tasks):
         """Reuse Tasks state machine to track exact shell command text and [start, end] windows."""
@@ -201,6 +215,7 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
             self.started_cids = set()
             self.first_ts = None
             self.last_ts = None
+            self.turn_ts = None
             self._claude_bg_cids = set()
             self._agy_running_cid = None
             self._agy_hdr = None
@@ -228,9 +243,10 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
                     for k, v in raw_calls.items():
                         if isinstance(k, str) and isinstance(v, str):
                             self.calls[k] = (v, "", None)
-                ft, lt = state.get("firstTs"), state.get("lastTs")
+                ft, lt, tt = state.get("firstTs"), state.get("lastTs"), state.get("turnTs")
                 self.first_ts = ft if isinstance(ft, (int, float)) else None
                 self.last_ts = lt if isinstance(lt, (int, float)) else None
+                self.turn_ts = tt if isinstance(tt, (int, float)) else None
 
         def note_ts(self, ts_val):
             sec = _ts_sec(ts_val)
@@ -242,10 +258,15 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
                 self.last_ts = sec
             return sec
 
+        def note_turn_ts(self, sec):
+            if sec is not None and (self.turn_ts is None or sec > self.turn_ts):
+                self.turn_ts = sec
+
         def _close_cmd(self, cid, sec):
-            entry = self.cmds.get(cid)
-            if entry is not None and entry[1] is None and sec is not None:
-                entry[1] = sec if entry[0] is None or sec >= entry[0] else entry[0]
+            _close_cmd_entry(self.cmds, cid, sec)
+
+        def _close_open_foreground(self):
+            _close_open_foreground_cmds(self.cmds, self.started_cids, self.turn_ts)
 
         def _close_task(self, tid, sec):
             if not isinstance(tid, str) or not tid:
@@ -263,6 +284,7 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
 
         def call(self, cid, name, args, ts):
             sec = _ts_sec(ts)
+            self.note_turn_ts(sec)
             super().call(cid, name, args, ts)
             if not isinstance(cid, str) or not isinstance(name, str):
                 return
@@ -274,6 +296,7 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
                 self.cmds[cid] = [sec, None, cmd_text]
 
         def start(self, tid, cid, ts, title="", kind="agent"):
+            self.note_turn_ts(_ts_sec(ts))
             super().start(tid, cid, ts, title, kind)
             if isinstance(cid, str) and cid in self.cmds:
                 self.started_cids.add(cid)
@@ -281,11 +304,14 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
                     self.task_to_cid[tid] = cid
 
         def end(self, tid, status, ts):
+            sec = _ts_sec(ts)
+            self.note_turn_ts(sec)
             super().end(tid, status, ts)
-            self._close_task(tid, _ts_sec(ts))
+            self._close_task(tid, sec)
 
         def command(self, cid, text, ts):
             sec = _ts_sec(ts)
+            self.note_turn_ts(sec)
             if cid in self._claude_bg_cids:
                 self._claude_bg_cids.discard(cid)
                 self.started_cids.add(cid)
@@ -312,44 +338,35 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
                         self.cmds[cid][0] = hdr_start
                     if hdr_end is not None:
                         end_sec = hdr_end
+                        self.note_turn_ts(hdr_end)
                     self._agy_hdr = None
                 self._close_cmd(cid, end_sec)
             super().command(cid, text, ts)
 
         def notification(self, text, ts, *, origin_kind=None, search_embedded=False):
-            super().notification(text, ts, origin_kind=origin_kind, search_embedded=search_embedded)
-            if origin_kind == "human":
-                return
-            s = str(text or "").strip()
-            if origin_kind != "task-notification" and not step_mod._TASK_NOTIF_WHOLE_RE.fullmatch(s):
-                if not search_embedded:
-                    return
-                m = step_mod._TASK_NOTIF_SEARCH_RE.search(s)
-                if not m:
-                    return
-                s = m.group(0)
-            if "<task-notification" in s.lower():
-                info = step_mod.parse_task_notification_info(s)
-                if info:
-                    sec = _ts_sec(ts)
-                    if info.get("task_id"):
-                        self._close_task(info["task_id"], sec)
-                    if info.get("tool_use_id"):
-                        self._close_cmd(info["tool_use_id"], sec)
+            info = tasks_mod.match_task_notification(text, origin_kind=origin_kind, search_embedded=search_embedded)
+            if info:
+                self.end(info["task_id"], step_mod.bg_status(info["exit_code"], info["raw_status"], info["raw_text"]), ts)
+                if info.get("tool_use_id"):
+                    self._close_cmd(info["tool_use_id"], _ts_sec(ts))
 
         def claude(self, rec, ts):
             sec = _ts_sec(ts)
             rtype = rec.get("type")
             content = None
             errored_cids = []
-            if rtype == "user":
+            if rtype == "assistant":
+                self.note_turn_ts(sec)
+            elif rtype == "user":
                 msg = rec.get("message")
                 content = msg.get("content", rec.get("content")) if isinstance(msg, dict) else rec.get("content")
                 tur = rec.get("toolUseResult")
+                has_tool_result = False
                 if isinstance(content, list):
                     for block in content:
                         if not isinstance(block, dict) or block.get("type") != "tool_result":
                             continue
+                        has_tool_result = True
                         cid = block.get("tool_use_id")
                         if not isinstance(cid, str):
                             continue
@@ -362,15 +379,56 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
                                 if isinstance(val, str) and val.strip():
                                     self._claude_bg_cids.add(cid)
                                     self.task_to_cid[val.strip()] = cid
+                if has_tool_result:
+                    self.note_turn_ts(sec)
+                elif not rec.get("isMeta"):
+                    user_text = (
+                        content
+                        if isinstance(content, str)
+                        else "\n".join(
+                            msg_mod._text_from_blocks(b.get("text"))
+                            for b in content
+                            if isinstance(b, dict) and b.get("type") == "text"
+                        )
+                        if isinstance(content, list)
+                        else ""
+                    )
+                    okind = msg_mod._origin_kind(rec)
+                    if (
+                        user_text.strip()
+                        and okind != "task-notification"
+                        and tasks_mod.match_task_notification(user_text, origin_kind=okind) is None
+                    ):
+                        self._close_open_foreground()
             super().claude(rec, ts)
             for cid in errored_cids:
                 self._close_cmd(cid, sec)
             self._claude_bg_cids.clear()
 
+        def codex(self, rec, ts):
+            p = rec.get("payload") if isinstance(rec.get("payload"), dict) else rec
+            ptype = p.get("type")
+            if ptype == "message" and p.get("role") == "user":
+                okind = msg_mod._origin_kind(rec, p)
+                text = msg_mod._text_from_blocks(p.get("content"))
+                if (
+                    okind != "task-notification"
+                    and text.strip()
+                    and tasks_mod.match_task_notification(text, origin_kind=okind, search_embedded=False) is None
+                ):
+                    self._close_open_foreground()
+            elif ptype in ("function_call", "custom_tool_call", "function_call_output", "custom_tool_call_output", "agent_message"):
+                self.note_turn_ts(_ts_sec(ts))
+            super().codex(rec, ts)
+
         def agy(self, meta, ts):
             _, data, sid, _, kind = meta
             self._agy_running_cid = None
             self._agy_hdr = None
+            if kind in ("user", "user_input"):
+                self._close_open_foreground()
+            elif kind in ("generic", "tool_result", "assistant", "agent_response", "planner_response"):
+                self.note_turn_ts(_ts_sec(ts))
             if kind in ("generic", "tool_result") or (
                 kind not in ("user", "user_input", "checkpoint", "system", "system_message",
                              "assistant", "agent_response", "planner_response")
@@ -412,6 +470,7 @@ def _make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod):
                 "calls": open_calls,
                 "firstTs": self.first_ts,
                 "lastTs": self.last_ts,
+                "turnTs": self.turn_ts,
             }
 
     return _CommandTasks
@@ -424,7 +483,7 @@ def scan_jsonl_commands(path, cli, old_entry, cutoff, *, missed_cb=None, allowed
     path traversal outside the root are rejected. Malformed non-empty JSONL lines mark
     the entry `bad` and invoke `missed_cb` on both initial read and subsequent cache hits.
     """
-    step_mod, tasks_mod, agy_mod, msg_mod, codex_mod = _chat_mods()
+    step_mod, tasks_mod, agy_mod, msg_mod, codex_mod, _ = _chat_mods()
     try:
         with contextlib.ExitStack() as stack:
             if allowed_roots is not None:
@@ -492,15 +551,18 @@ def scan_jsonl_commands(path, cli, old_entry, cutoff, *, missed_cb=None, allowed
 
 def extract_opencode_commands(db, session_id, cutoff, *, old_entry=None, db_ino=None, covers_cutoff=False, missed_cb=None):
     """Incrementally extract command state dict from an OpenCode session in `opencode.db`."""
-    step_mod, _, _, _, _ = _chat_mods()
+    step_mod, tasks_mod, _, msg_mod, _, oc_mod = _chat_mods()
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if "session_message" not in tables:
-        return {"cmds": {}, "taskToCid": {}, "firstTs": None, "lastTs": None, "cursor": None, "dbIno": db_ino, "bad": False}
+        return {"cmds": {}, "taskToCid": {}, "startedCids": [], "firstTs": None, "lastTs": None, "turnTs": None,
+                "cursor": None, "dbIno": db_ino, "bad": False}
     reuse = isinstance(old_entry, dict) and old_entry.get("dbIno") == db_ino and covers_cutoff
     cmds = {}
     task_to_cid = {}
+    started_cids = set()
     first_ts = None
     last_ts = None
+    turn_ts = None
     sess_cur = None
     bad = False
     bad_why = None
@@ -515,9 +577,13 @@ def extract_opencode_commands(db, session_id, cutoff, *, old_entry=None, db_ino=
         raw_t2c = old_entry.get("taskToCid")
         if isinstance(raw_t2c, dict):
             task_to_cid = {k: v for k, v in raw_t2c.items() if isinstance(k, str) and isinstance(v, str)}
-        ft, lt = old_entry.get("firstTs"), old_entry.get("lastTs")
+        raw_sc = old_entry.get("startedCids")
+        if isinstance(raw_sc, list):
+            started_cids = {x for x in raw_sc if isinstance(x, str)}
+        ft, lt, tt = old_entry.get("firstTs"), old_entry.get("lastTs"), old_entry.get("turnTs")
         first_ts = ft if isinstance(ft, (int, float)) else None
         last_ts = lt if isinstance(lt, (int, float)) else None
+        turn_ts = tt if isinstance(tt, (int, float)) else None
         cur_val = old_entry.get("cursor")
         sess_cur = cur_val if isinstance(cur_val, (int, float)) and not isinstance(cur_val, bool) else None
         bad = bool(old_entry.get("bad"))
@@ -532,10 +598,18 @@ def extract_opencode_commands(db, session_id, cutoff, *, old_entry=None, db_ino=
         if last_ts is None or sec > last_ts:
             last_ts = sec
 
+    def _note_turn(sec):
+        nonlocal turn_ts
+        if sec is not None and (turn_ts is None or sec > turn_ts):
+            turn_ts = sec
+
     def _close_task(tid, sec):
         cid = task_to_cid.get(tid)
-        if cid and cid in cmds and cmds[cid][1] is None and sec is not None:
-            cmds[cid][1] = sec if cmds[cid][0] is None or sec >= cmds[cid][0] else cmds[cid][0]
+        if cid:
+            _close_cmd_entry(cmds, cid, sec)
+
+    def _close_open_foreground():
+        _close_open_foreground_cmds(cmds, started_cids, turn_ts)
 
     msg_cols = {r[1] for r in db.execute("PRAGMA table_info(session_message)")}
     seq_col = "m.seq" if "seq" in msg_cols else "m.time_created"
@@ -578,46 +652,51 @@ def extract_opencode_commands(db, session_id, cutoff, *, old_entry=None, db_ino=
             data = parsed
             if part_type in ("text", None) and msg_type == "user":
                 text = step_mod._first_str(data, ("text",))
-                if "<task-notification" in text.lower():
-                    info = step_mod.parse_task_notification_info(text)
-                    if info:
-                        if info.get("task_id"):
-                            _close_task(info["task_id"], ev_sec)
-                        if info.get("tool_use_id"):
-                            cid = info["tool_use_id"]
-                            if cid in cmds and cmds[cid][1] is None and ev_sec is not None:
-                                cmds[cid][1] = ev_sec
+                okind = msg_mod._origin_kind(data)
+                info = tasks_mod.match_task_notification(text, origin_kind=okind)
+                if info:
+                    if info.get("task_id"):
+                        _close_task(info["task_id"], ev_sec)
+                    if info.get("tool_use_id"):
+                        _close_cmd_entry(cmds, info["tool_use_id"], ev_sec)
+                    _note_turn(ev_sec)
+                elif text.strip() and not (data.get("isMeta") or data.get("synthetic")) and okind != "task-notification":
+                    _close_open_foreground()
                 continue
             if part_type not in ("tool", "tool-invocation"):
                 continue
-            name = str(data.get("tool") or data.get("name") or "")
-            state = data.get("state") if isinstance(data.get("state"), dict) else {}
-            tin = state.get("input", data.get("input"))
+            ev = oc_mod._normalize_opencode_row(
+                msg_id, msg_type, msg_updated, ordinal, part_type, call_id, ev_updated, data,
+                file_id=session_id,
+            )
+            if not ev or ev.get("kind") != "tool":
+                continue
+            name = ev.get("tool") or ""
+            tin = ev.get("input")
             stopped = step_mod.extract_stopped_task_id(name, tin)
             if stopped:
                 _close_task(stopped, ev_sec)
             cmd_text = _extract_cmd_text(step_mod, name, tin)
             if cmd_text is None:
                 continue
+            state = data.get("state") if isinstance(data.get("state"), dict) else {}
             tinfo = state.get("time") if isinstance(state.get("time"), dict) else {}
             start_sec = _ts_sec(tinfo.get("start")) or _ts_sec(msg_created) or ev_sec
             end_sec = _ts_sec(tinfo.get("end"))
             _note(start_sec)
-            cid = str(call_id or f"{msg_id}:{ordinal}")
-            st_name = str(state.get("status") or data.get("status") or "pending").lower()
-            is_err = st_name == "error" or bool(state.get("error"))
-            out = state.get("output") if "output" in state else data.get("output")
-            if out is not None and not isinstance(out, str):
-                out = json.dumps(out, ensure_ascii=False)
-            bg = not is_err and step_mod.is_bg_launch(out)
-            if bg:
+            cid = ev["callId"]
+            norm_st = ev.get("status")
+            out = ev.get("output")
+            if norm_st == "running":
+                started_cids.add(cid)
                 for tid in step_mod.extract_bg_task_ids(None, out):
                     task_to_cid[tid] = cid
                 final_end = None
-            elif st_name in ("completed", "done", "ok", "error") or is_err:
+            elif norm_st in ("ok", "error"):
                 final_end = end_sec if end_sec is not None else ev_sec
             else:
                 final_end = None
+            _note_turn(final_end if final_end is not None else start_sec)
             cmds[cid] = [start_sec, final_end, cmd_text]
     if bad and missed_cb is not None:
         missed_cb(session_id, bad_why or "malformed OpenCode command record")
@@ -627,11 +706,14 @@ def extract_opencode_commands(db, session_id, cutoff, *, old_entry=None, db_ino=
         if ref is None or ref >= cutoff or entry[1] is None:
             keep_cmds[cid] = entry
     keep_t2c = {tid: cid for tid, cid in task_to_cid.items() if cid in keep_cmds}
+    keep_sc = sorted(cid for cid in started_cids if cid in keep_cmds)
     out_entry = {
         "cmds": keep_cmds,
         "taskToCid": keep_t2c,
+        "startedCids": keep_sc,
         "firstTs": first_ts,
         "lastTs": last_ts,
+        "turnTs": turn_ts,
         "cursor": sess_cur,
         "dbIno": db_ino,
         "bad": bad,

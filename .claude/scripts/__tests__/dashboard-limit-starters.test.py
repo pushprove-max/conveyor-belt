@@ -30,11 +30,13 @@ def _claude_line(at, rid, cwd, sess="s1", model="claude-sonnet-5-5", inp=100, w5
     }) + "\n"
 
 
-def _run_build(status, usage_path, now, cache_dir, projects, sessions, roots, env):
+def _run_build(status, usage_path, now, cache_dir, projects, sessions, roots, env, *, lane_live=None):
     buf = io.StringIO()
     with mock.patch.dict(os.environ, env, clear=False), \
             mock.patch.object(limit._requests, "_codex_cached_read", return_value=None), \
-            mock.patch.object(limit._requests, "antigravity", return_value=None), redirect_stdout(buf):
+            mock.patch.object(limit._requests, "antigravity", return_value=None), \
+            mock.patch.object(limit._starters, "lane_live_sessions", return_value={} if lane_live is None else lane_live), \
+            redirect_stdout(buf):
         rc = limit.build(status, str(usage_path), now, str(cache_dir), str(projects),
                          str(sessions) if sessions else None, roots or [])
     return rc, json.loads(buf.getvalue())
@@ -206,7 +208,7 @@ class StarterCliAttribution(unittest.TestCase):
             self.assertAlmostEqual(out2["outside"]["Foreman"]["usd"], 12.5)
 
     def test_foremen_and_lanes_on_all_four_clis_start_scratch_runs(self):
-        # Bug it catches (#4981 D3/D4): Foremen (Codex private dir, Antigravity, OpenCode) and fast/research lanes
+        # Bug it catches (#4981 D3/D4): interactive Foremen (Codex, Antigravity, OpenCode) and fast/research lanes
         # on all four CLIs starting CLI runs in scratch folders were dropped from Foreman/Lanes totals and outside-cost.json.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -214,10 +216,10 @@ class StarterCliAttribution(unittest.TestCase):
             fast = root / "lanes/fast"
             research = root / "lanes/research"
             scratch = root / "scratch"
-            fm_cx_dir = proj / "conveyor/state/foreman/clients/codex/.codex/sessions"
-            for d in (proj / "conveyor/state/foreman", fast, research, scratch, fm_cx_dir):
+            for d in (proj / "conveyor/state/foreman", fast, research, scratch):
                 d.mkdir(parents=True)
-            (proj / "conveyor/state/foreman/session").write_text("fm-ag\nfm-oc\n")
+            (proj / "conveyor/state/foreman/session").write_text("fm-cx\n")
+            (proj / "conveyor/state/foreman/former").write_text("fm-ag\nfm-oc\n")
             home, cache, projects, sessions, env = _setup_cli_env(
                 root, {"records": [{"repo": "proj-a", "main": str(proj), "lanes": {
                     "fast": {"worktree": str(fast)},
@@ -226,7 +228,7 @@ class StarterCliAttribution(unittest.TestCase):
             )
             t0 = MIDWEEK_NOW - 1000
             _codex_rollout(
-                fm_cx_dir / "rollout-fm.jsonl", "fm-cx", t0, str(proj), "cli",
+                sessions / "rollout-fm.jsonl", "fm-cx", t0, str(proj), "cli",
                 [
                     {"type": "response_item", "timestamp": limit.iso(t0), "payload": {
                         "type": "function_call", "call_id": "fc1", "name": "exec_command",
@@ -528,35 +530,63 @@ class StarterCliAttribution(unittest.TestCase):
         self.assertEqual(sig1, sig2)
 
     def test_e3_private_foreman_profiles_and_client_json_not_skipped_as_starter(self):
-        # Bug it catches (#4981 E3): client.json excluded native Foreman IDs from starter scanning,
-        # and private Foreman OpenCode/Antigravity paths were not checked.
+        # Bug it catches (#4981 E3 / F1): managed OpenCode Foremen run with deny_all and no native tools
+        # (conveyor/pylib/foreman/step.py:208), so client.json excludes nativeId from cost double-counting
+        # without suppressing starter scanning for interactive OpenCode Foremen in the user DB.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             proj = root / "proj-a"
             scratch = root / "scratch"
             fm_dir = proj / "conveyor/state/foreman"
             oc_priv = fm_dir / "clients/opencode/data/opencode/opencode.db"
-            ag_priv = fm_dir / "clients/antigravity/.gemini/antigravity-cli"
-            for d in (oc_priv.parent, ag_priv, scratch):
+            for d in (oc_priv.parent, scratch):
                 d.mkdir(parents=True)
             (fm_dir / "session").write_text("fm-opencode-1\n")
+            (fm_dir / "former").write_text("ses_int\n")
             (fm_dir / "client.json").write_text(json.dumps({"mark": "fm-opencode-1", "cli": "opencode", "nativeId": "ses_priv", "root": str(proj)}))
             t0 = MIDWEEK_NOW - 300
+            # Managed profile contains only deny_all step parts (step-start, text, step-finish) — no bash tool.
             with contextlib.closing(sqlite3.connect(oc_priv)) as db:
                 db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT, time_created INT)")
                 db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, time_updated INT, data TEXT)")
                 db.execute("CREATE TABLE session_part (session_id TEXT, message_id TEXT, ordinal INT, type TEXT, call_id TEXT, time_updated INT, data TEXT)")
                 db.execute("INSERT INTO session_v2 VALUES (?,?,?,?)", ("ses_priv", None, str(proj), t0 * 1000))
-                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m1", "ses_priv", t0 * 1000, (t0 + 10) * 1000, "{}"))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("m1", "ses_priv", t0 * 1000, (t0 + 10) * 1000, json.dumps({
+                    "tokens": {"input": 100, "output": 0, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+                    "cost": 5.0, "model": {"providerID": "opencode", "id": "custom"},
+                })))
+                for ordinal, ptype, pdata in (
+                    (0, "step-start", {"type": "step-start"}),
+                    (1, "text", {"type": "text", "text": '{"reply":{"text":"ok"}}'}),
+                    (2, "step-finish", {"type": "step-finish", "reason": "stop"}),
+                ):
+                    db.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?)", (
+                        "ses_priv", "m1", ordinal, ptype, None, (t0 + 10) * 1000, json.dumps(pdata),
+                    ))
+                db.commit()
+            home, cache, _projects, sessions, env = _setup_cli_env(root, {"records": [{"repo": "proj-a", "main": str(proj)}]})
+            # Interactive OpenCode Foreman in user XDG DB can run bash.
+            oc_user = home / ".local/share/opencode/opencode.db"
+            oc_user.parent.mkdir(parents=True)
+            with contextlib.closing(sqlite3.connect(oc_user)) as db:
+                db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT, time_created INT)")
+                db.execute("CREATE TABLE session_message (id TEXT, session_id TEXT, time_created INT, time_updated INT, data TEXT)")
+                db.execute("CREATE TABLE session_part (session_id TEXT, message_id TEXT, ordinal INT, type TEXT, call_id TEXT, time_updated INT, data TEXT)")
+                db.execute("INSERT INTO session_v2 VALUES (?,?,?,?)", ("ses_int", None, str(proj), t0 * 1000))
+                db.execute("INSERT INTO session_message VALUES (?,?,?,?,?)", ("mi", "ses_int", t0 * 1000, (t0 + 10) * 1000, "{}"))
                 db.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?)", (
-                    "ses_priv", "m1", 0, "tool", "call-1", (t0 + 10) * 1000,
-                    json.dumps({"tool": "bash", "state": {"status": "completed", "input": {"command": "codex exec 'priv'"}, "output": "ok",
+                    "ses_int", "mi", 0, "tool", "call-int", (t0 + 10) * 1000,
+                    json.dumps({"tool": "bash", "state": {"status": "completed", "input": {"command": "codex exec 'int'"}, "output": "ok",
                                                           "time": {"start": t0 * 1000, "end": (t0 + 10) * 1000}}}),
                 ))
                 db.commit()
-            home, cache, _projects, sessions, env = _setup_cli_env(root, {"records": [{"repo": "proj-a", "main": str(proj)}]})
-            _codex_rollout(sessions / "r-priv.jsonl", "cx-priv", t0 + 3, str(scratch), "exec",
-                           _codex_usage(t0 + 5, "rpriv", model="claude-sonnet-5-5", inp=1_000_000))
+            cost_excl, starter_excl = limit._starters.spend_exclusions({str(proj / "conveyor/state"): "proj-a"}, cache_dir=str(cache))
+            self.assertIn("ses_priv", cost_excl)
+            self.assertNotIn("ses_priv", starter_excl)
+            _codex_rollout(sessions / "r-int.jsonl", "cx-int", t0 + 3, str(scratch), "exec",
+                           _codex_usage(t0 + 5, "rint", model="claude-sonnet-5-5", inp=1_000_000))
+            _codex_rollout(sessions / "r-unclaimed.jsonl", "cx-un", t0 - 120, str(scratch), "exec",
+                           _codex_usage(t0 - 118, "run", model="claude-sonnet-5-5", inp=1_000_000))
             _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, cache, home / ".claude/projects", sessions, [str(proj)], env)
             self.assertAlmostEqual(out["outside"]["Foreman"]["usd"], 2.0)
 
@@ -737,6 +767,214 @@ class StarterCliAttribution(unittest.TestCase):
                 self.assertIn("c1", new_ent["cmds"])
                 self.assertTrue(new_ent["bad"])
                 self.assertTrue(missed_oc)
+
+    def test_f2_resumed_fast_lane_closes_abandoned_cmd_and_live_lane_waits_past_grace(self):
+        # Bug it catches (F2): resuming a closed Fast lane extended an abandoned foreground Bash call across
+        # an earlier manual codex exec run, while a live quiet lane waiting >60s before starting codex exec was dropped.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj = root / "proj-a"
+            lane = root / "lanes/fast"
+            scratch = root / "scratch"
+            for d in (proj / "conveyor/state/foreman", lane, scratch):
+                d.mkdir(parents=True)
+            home, cache, projects, sessions, env = _setup_cli_env(
+                root, {"records": [{"repo": "proj-a", "main": str(proj), "lanes": {"fast": {"worktree": str(lane)}}}]},
+            )
+            t0 = MIDWEEK_NOW - 10000
+            # Resumed lane: Bash at t0 with no tool_result, snapshot at t0+7199, user prompt at t0+7200.
+            (projects / "ln-resumed.jsonl").write_text(
+                _claude_tool_use(t0, "ln-resumed", str(lane), "tr", "codex exec 'abandoned'")
+                + json.dumps({"type": "file-history-snapshot", "timestamp": limit.iso(t0 + 7199)}) + "\n"
+                + json.dumps({"type": "user", "timestamp": limit.iso(t0 + 7200), "sessionId": "ln-resumed",
+                              "cwd": str(lane), "message": {"role": "user", "content": "resumed prompt"}}) + "\n"
+            )
+            os.utime(projects / "ln-resumed.jsonl", (t0 + 7200, t0 + 7200))
+            # Manual run an hour after t0 — MUST NOT be claimed by ln-resumed.
+            _codex_rollout(sessions / "r-manual.jsonl", "cx-manual", t0 + 3600, str(proj), "exec",
+                           _codex_usage(t0 + 3605, "rman", model="claude-sonnet-5-5", inp=1_000_000))
+            # Live quiet lane: Bash at t_live waits 120s before launching codex exec in scratch — MUST be claimed.
+            t_live = MIDWEEK_NOW - 300
+            (projects / "ln-live.jsonl").write_text(
+                _claude_tool_use(t_live, "ln-live", str(lane), "tl", "sleep 120 && codex exec 'delayed'")
+            )
+            os.utime(projects / "ln-live.jsonl", (t_live, t_live))
+            _codex_rollout(sessions / "r-delayed.jsonl", "cx-delayed", t_live + 120, str(scratch), "exec",
+                           _codex_usage(t_live + 125, "rdel", model="claude-sonnet-5-5", inp=500_000))
+            _, out = _run_build(
+                "missing", root / "usage", MIDWEEK_NOW, cache, home / ".claude/projects", sessions, [str(proj)], env,
+                lane_live={"ln-resumed": t0 + 7200, "ln-live": t_live - 10},
+            )
+            self.assertAlmostEqual(out["outside"]["Lanes"]["usd"], 1.0)
+            self.assertEqual(out["outside"]["Foreman"]["usd"], 0.0)
+            # Closing the live lane pane after Codex records usage (before Bash writes a result) keeps the run in Lanes.
+            _, out_after_close = _run_build(
+                "missing", root / "usage", MIDWEEK_NOW + 30, cache, home / ".claude/projects", sessions, [str(proj)], env,
+                lane_live={},
+            )
+            self.assertAlmostEqual(out_after_close["outside"]["Lanes"]["usd"], 1.0)
+            self.assertEqual(out_after_close["outside"]["Foreman"]["usd"], 0.0)
+
+    def test_e3_failed_tmux_read_marks_lanes_partial(self):
+        # Bug it catches (E3): a failed conveyor-term tmux query returned {} without adding to lane_missed,
+        # publishing an incomplete Lanes total as complete and emitting outsideLimit.
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(prefix="cv-rt-", dir="/tmp") as rt_tmp:
+            root = Path(tmp)
+            proj = root / "proj-a"
+            lane = root / "lanes/fast"
+            rt = Path(rt_tmp)
+            sock_dir = rt / "conveyor-term"
+            bin_dir = root / "bin"
+            for d in (proj / "conveyor/state/foreman", lane, sock_dir, bin_dir):
+                d.mkdir(parents=True)
+            os.chmod(sock_dir, 0o755)
+            # stub: dashboard_term_service.sh calls term_tmux_bin before term_verify_socket_dir.
+            fake_tmux = bin_dir / "tmux"
+            fake_tmux.write_text("#!/bin/sh\necho 'tmux 3.4'\n")
+            os.chmod(fake_tmux, 0o755)
+            home, cache, _projects, sessions, env = _setup_cli_env(
+                root, {"records": [{"repo": "proj-a", "main": str(proj), "lanes": {"fast": {"worktree": str(lane)}}}]},
+            )
+            env["XDG_RUNTIME_DIR"] = str(rt)
+            env["CONVEYOR_TERM_SOCKET_DIR"] = str(sock_dir)
+            env["PATH"] = f"{bin_dir}:{os.environ.get('PATH', '')}"
+            buf = io.StringIO()
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, env, clear=False), \
+                    mock.patch.object(limit._requests, "_codex_cached_read", return_value=None), \
+                    mock.patch.object(limit._requests, "antigravity", return_value=None), \
+                    redirect_stdout(buf), contextlib.redirect_stderr(err):
+                limit.build("missing", str(root / "usage"), MIDWEEK_NOW, str(cache), str(home / ".claude/projects"), str(sessions), [str(proj)])
+            out = json.loads(buf.getvalue())
+            self.assertIn("refusing socket directory with mode 755 (want 0700)", err.getvalue())
+            self.assertTrue(out["outside"]["Lanes"]["partial"])
+            self.assertTrue(out["outsideByRepo"]["proj-a"]["today"]["Lanes"]["partial"])
+            self.assertNotIn("proj-a", out["outsideLimit"])
+
+    def test_f3_codex_child_in_other_lane_keeps_parent_project(self):
+        # Bug it catches (F3): outside_totals() checked _match_lane(folder) with the child Codex cwd instead
+        # of root_cwd, charging a project-B Foreman child working in project-A's lane to project-A's Lanes.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj_a = root / "proj-a"
+            proj_b = root / "proj-b"
+            lane_a = root / "lanes/a-fast"
+            scratch = root / "scratch"
+            for d in (proj_a / "conveyor/state/foreman", proj_b / "conveyor/state/foreman", lane_a, scratch):
+                d.mkdir(parents=True)
+            (proj_a / "conveyor/state/foreman/session").write_text("fm-a\n")
+            (proj_b / "conveyor/state/foreman/session").write_text("fm-b\n")
+            home, cache, projects, sessions, env = _setup_cli_env(
+                root, {"records": [
+                    {"repo": "proj-a", "main": str(proj_a), "lanes": {"fast": {"worktree": str(lane_a)}}},
+                    {"repo": "proj-b", "main": str(proj_b)},
+                ]},
+            )
+            t0 = MIDWEEK_NOW - 600
+            (projects / "fm-b.jsonl").write_text(
+                _claude_tool_use(t0, "fm-b", str(proj_b), "tb", "codex exec 'b'")
+                + _claude_tool_result(t0 + 40, "fm-b", str(proj_b), "tb", "ok")
+            )
+            os.utime(projects / "fm-b.jsonl", (MIDWEEK_NOW, MIDWEEK_NOW))
+            # Parent in scratch -> fm-b; child cwd in lane_a -> must stay with fm-b!
+            _codex_rollout(sessions / "r-p1.jsonl", "cx-p1", t0 + 5, str(scratch), "exec",
+                           _codex_usage(t0 + 8, "rp1", model="claude-sonnet-5-5", inp=1_000_000))
+            _codex_rollout(sessions / "r-c1.jsonl", "cx-c1", t0 + 10, str(lane_a),
+                           {"subagent": {"thread_spawn": {"parent_thread_id": "cx-p1"}}},
+                           _codex_usage(t0 + 12, "rc1", model="claude-sonnet-5-5", inp=500_000), parent_id="cx-p1")
+            # Inverse: parent in lane_a -> proj-a Lanes; child cwd in scratch -> must stay with proj-a Lanes!
+            _codex_rollout(sessions / "r-p2.jsonl", "cx-p2", t0 + 15, str(lane_a), "exec",
+                           _codex_usage(t0 + 18, "rp2", model="claude-sonnet-5-5", inp=250_000))
+            _codex_rollout(sessions / "r-c2.jsonl", "cx-c2", t0 + 20, str(scratch),
+                           {"subagent": {"thread_spawn": {"parent_thread_id": "cx-p2"}}},
+                           _codex_usage(t0 + 22, "rc2", model="claude-sonnet-5-5", inp=250_000), parent_id="cx-p2")
+            _, out = _run_build("missing", root / "usage", MIDWEEK_NOW, cache, home / ".claude/projects", sessions, [str(proj_a)], env)
+            self.assertAlmostEqual(out["outsideByRepo"]["proj-b"]["today"]["Foreman"]["usd"], 3.0)
+            self.assertAlmostEqual(out["outsideByRepo"]["proj-a"]["today"]["Lanes"]["usd"], 1.0)
+
+    def test_f4_starter_chat_imports_without_datetime_utc(self):
+        # Bug it catches (F4): dashboard_server_term_chat_step.py imported datetime.UTC (Python 3.11+),
+        # breaking dashboard_limit.py build on Python 3.9/3.10.
+        import subprocess
+        scripts = str(Path(__file__).parents[1])
+        code = (
+            "import datetime, sys, types\n"
+            f"sys.path.insert(0, {scripts!r})\n"
+            "dt_mod = types.ModuleType('datetime')\n"
+            "for k in dir(datetime):\n"
+            "    if k != 'UTC':\n"
+            "        setattr(dt_mod, k, getattr(datetime, k))\n"
+            "sys.modules['datetime'] = dt_mod\n"
+            "import dashboard_limit_starters_readers as r\n"
+            "mods = r._chat_mods()\n"
+            "assert len(mods) == 6\n"
+            "assert mods[0]._iso_ts(1700000000) == '2023-11-14T22:13:20Z'\n"
+            "assert mods[0]._iso_sec('2027-01-01T00:00:00Z') == 1798761600.0\n"
+        )
+        run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_f5_task_notification_shared_with_board_tasks(self):
+        # Bug it catches (F5): _CommandTasks.notification() duplicated Tasks.notification()'s origin and regex logic.
+        step_mod, tasks_mod, agy_mod, msg_mod, codex_mod, _ = limit._starters._readers._chat_mods()
+        cls = limit._starters._readers._make_command_tasks(step_mod, tasks_mod, agy_mod, msg_mod, codex_mod)
+        ct = cls()
+        bt = tasks_mod.Tasks()
+        t0 = MIDWEEK_NOW - 300
+        # Start a background command in both trackers.
+        for tracker in (ct, bt):
+            tracker.call("c-bg", "Bash", {"command": "codex exec 'bg'"}, limit.iso(t0))
+            tracker.start("tid-1", "c-bg", limit.iso(t0))
+        notif = "<task-notification><task-id>tid-1</task-id><status>completed</status></task-notification>"
+        # origin_kind='human' must be ignored by both.
+        ct.notification(notif, limit.iso(t0 + 10), origin_kind="human")
+        bt.notification(notif, limit.iso(t0 + 10), origin_kind="human")
+        self.assertIsNone(ct.cmds["c-bg"][1])
+        self.assertEqual(bt.tasks["tid-1"]["status"], "running")
+        # Embedded notification ignored when search_embedded=False, accepted when True.
+        wrapped = f"prefix {notif} suffix"
+        ct.notification(wrapped, limit.iso(t0 + 20), search_embedded=False)
+        bt.notification(wrapped, limit.iso(t0 + 20), search_embedded=False)
+        self.assertIsNone(ct.cmds["c-bg"][1])
+        self.assertEqual(bt.tasks["tid-1"]["status"], "running")
+        ct.notification(wrapped, limit.iso(t0 + 30), search_embedded=True)
+        bt.notification(wrapped, limit.iso(t0 + 30), search_embedded=True)
+        self.assertEqual(ct.cmds["c-bg"][1], t0 + 30)
+        self.assertEqual(bt.tasks["tid-1"]["status"], "ok")
+
+    def test_f6_opencode_commands_reuse_normalize_opencode_row(self):
+        # Bug it catches (F6): extract_opencode_commands() reimplemented _normalize_opencode_row() tool parsing
+        # and dropped startedCids / turnTs across resumed human user prompts.
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "opencode.db"
+            t0 = MIDWEEK_NOW - 600
+            with contextlib.closing(sqlite3.connect(db_path)) as db:
+                db.execute("CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT, time_created INT)")
+                db.execute("CREATE TABLE session_message (id TEXT, seq INT, session_id TEXT, type TEXT, time_created INT, time_updated INT, data TEXT)")
+                db.execute("CREATE TABLE session_part (session_id TEXT, message_id TEXT, ordinal INT, type TEXT, call_id TEXT, time_updated INT, data TEXT)")
+                db.execute("INSERT INTO session_v2 VALUES (?,?,?,?)", ("oc-1", None, tmp, t0 * 1000))
+                rows = [
+                    ("m1", 1, "assistant", t0, "tool", "cq", {"tool": "question", "state": {"status": "completed", "input": {"question": "codex exec 'no'"}}}),
+                    ("m2", 2, "assistant", t0 + 5, "tool-invocation", "cfg", {"tool": "bash", "state": {"status": "pending", "input": {"command": "codex exec 'fg'"}, "time": {"start": (t0 + 5) * 1000}}}),
+                    ("m3", 3, "assistant", t0 + 10, "tool", "cbg", {"tool": "bash", "state": {"status": "completed", "input": {"command": "codex exec 'bg'"}, "output": "Command running in background with ID: bg-oc-1", "time": {"start": (t0 + 10) * 1000}}}),
+                    ("m4", 4, "user", t0 + 3600, "text", None, {"text": "resumed prompt"}),
+                    ("m5", 5, "assistant", t0 + 3610, "tool", "cbad", None),
+                ]
+                for mid, seq, mtype, at, ptype, cid, pdata in rows:
+                    db.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)", (mid, seq, "oc-1", mtype, at * 1000, at * 1000, "{}"))
+                    raw = "{bad" if pdata is None else json.dumps(pdata)
+                    db.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?)", ("oc-1", mid, 0, ptype, cid, at * 1000, raw))
+                db.commit()
+                missed = []
+                ent = limit._starters.extract_opencode_commands(
+                    db, "oc-1", t0 - 3600, db_ino=1, covers_cutoff=True, missed_cb=lambda s, e: missed.append((s, e)),
+                )
+            self.assertNotIn("cq", ent["cmds"])
+            self.assertEqual(ent["cmds"]["cfg"][1], t0 + 10)
+            self.assertIsNone(ent["cmds"]["cbg"][1])
+            self.assertIn("cbg", ent["startedCids"])
+            self.assertTrue(ent["bad"])
+            self.assertTrue(missed)
 
 
 if __name__ == "__main__":

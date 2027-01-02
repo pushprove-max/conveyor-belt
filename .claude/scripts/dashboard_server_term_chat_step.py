@@ -3,7 +3,7 @@
 # four transcript normalizers (Claude Code, Codex, OpenCode, Antigravity). Pure stdlib.
 import json
 import re
-from datetime import UTC, datetime
+from datetime import datetime, timedelta, timezone
 
 from dashboard_server_term_chat_hook import (
     _AGY_HOOK_INJECT_RE,
@@ -220,7 +220,7 @@ def _iso_ts(value):
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         secs = value / 1000.0 if value > 1e11 else float(value)
         try:
-            return datetime.fromtimestamp(secs, tz=UTC).isoformat().replace('+00:00', 'Z')
+            return datetime.fromtimestamp(secs, tz=timezone(timedelta(0))).isoformat().replace('+00:00', 'Z')  # Python 3.9+; ruff 0.17 enables UP017 by default
         except (OSError, OverflowError, ValueError):
             return None
     return value if isinstance(value, str) else None
@@ -232,7 +232,7 @@ def _iso_sec(value):
     if isinstance(value, str) and value:
         try:
             dt = datetime.fromisoformat(value[:-1] + '+00:00' if value.endswith('Z') else value)
-            return (dt if dt.tzinfo else dt.replace(tzinfo=UTC)).timestamp()
+            return (dt if dt.tzinfo else dt.replace(tzinfo=timezone(timedelta(0)))).timestamp()  # Python 3.9+; ruff 0.17 enables UP017 by default
         except ValueError:
             return None
     return None

@@ -683,7 +683,8 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
             if is_fm:
                 _add(fm_today, fm_week, by_repo_fm_t, by_repo_fm_w, (row, None), repo)
                 continue
-            ok, repo = _match_lane(folder, lmap)
+            match_folder = (root_cwd or folder) if cli == "codex" else folder
+            ok, repo = _match_lane(match_folder, lmap)
             if ok:
                 _add(ln_today, ln_week, by_repo_ln_t, by_repo_ln_w, (row, None), repo)
                 continue
@@ -692,11 +693,9 @@ def outside_totals(sources, host, checkout, midnight, week_since, now, holder_ma
                     cm = cl_meta.get(sid)
                     run_start = cm[0] if isinstance(cm, (list, tuple)) and len(cm) >= 2 else None
                     is_ni = isinstance(cm, (list, tuple)) and len(cm) >= 2 and cm[1] == "sdk-cli"
-                    match_folder = folder
                 else:
                     run_start = root_start
                     is_ni = root_source == "exec"
-                    match_folder = root_cwd or folder
                 kind, s_repo = _starters.match_starter(cli, run_start, match_folder, is_ni, starter_windows, now)
                 if kind == "Foreman":
                     _add(fm_today, fm_week, by_repo_fm_t, by_repo_fm_w, (row, None), s_repo)
