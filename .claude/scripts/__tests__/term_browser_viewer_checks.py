@@ -312,6 +312,35 @@ async def verify_e7_e8_hit_tests(
         layers['FRAME-DOC-300'] = [(108, 0, 105.375, 1000, 106)]
         hit_e12_iframe = await rec.ctrl.click({'x': 700, 'y': 105.5})
         test.assertEqual((hit_e12_iframe['nativeInput'], hit_e12_iframe['backendDOMNodeId']), (True, 108))
+        # Bug it catches (E12): edge retry must not pull a valid x when only y rounds to the iframe bottom edge.
+        layers['FRAME-DOC-300'] = [(108, 100.875, 105.375, 1000, 106)]
+        hit_e12_bottom = await rec.ctrl.click({'x': 100.9, 'y': 105.5})
+        test.assertEqual((hit_e12_bottom['nativeInput'], hit_e12_bottom['backendDOMNodeId']), (True, 108))
+        test.assertEqual((efp_calls[-2][0], efp_calls[-2][2]), ('FRAME-DOC-300', 105.5))
+        test.assertAlmostEqual(efp_calls[-2][1], 100.9, places=12)
+        test.assertEqual((efp_calls[-1][0], efp_calls[-1][1]), ('FRAME-DOC-300', efp_calls[-2][1]))
+        test.assertLess(efp_calls[-1][2], 105.5)
+        # Symmetric right-edge case: only x rounds to the iframe width, so y must remain untouched on the hit retry.
+        frame_sizes[300] = {'w': 101, 'h': 1000}
+        box_models[300] = {'border': _rect(0, 0, 101, 1000), 'content': _rect(0, 0, 101, 1000)}
+        layers['DOC'] = [(300, 120, 491, 221, 1491)]
+        layers['FRAME-DOC-300'] = [(108, 80, 105.875, 101, 125)]
+        hit_e12_right = await rec.ctrl.click({'x': 100.5, 'y': 105.9})
+        test.assertEqual((hit_e12_right['nativeInput'], hit_e12_right['backendDOMNodeId']), (True, 108))
+        test.assertEqual((efp_calls[-3][0], efp_calls[-3][1]), ('FRAME-DOC-300', 100.5))
+        test.assertAlmostEqual(efp_calls[-3][2], 105.9, places=12)
+        test.assertEqual((efp_calls[-1][0], efp_calls[-1][2]), ('FRAME-DOC-300', efp_calls[-3][2]))
+        test.assertLess(efp_calls[-1][1], 100.5)
+        # Corner case: both axes round to iframe edges, so the dual-axis retry still finds the select.
+        frame_sizes[300] = {'w': 101, 'h': 106}
+        box_models[300] = {'border': _rect(0, 0, 101, 106), 'content': _rect(0, 0, 101, 106)}
+        layers['DOC'] = [(300, 120, 491, 221, 597)]
+        layers['FRAME-DOC-300'] = [(108, 80, 86, 101, 106)]
+        hit_e12_corner = await rec.ctrl.click({'x': 100.5, 'y': 105.5})
+        test.assertEqual((hit_e12_corner['nativeInput'], hit_e12_corner['backendDOMNodeId']), (True, 108))
+        test.assertEqual(efp_calls[-1][0], 'FRAME-DOC-300')
+        test.assertLess(efp_calls[-1][1], 100.5)
+        test.assertLess(efp_calls[-1][2], 105.5)
     finally:
         view_state['zoom'] = 1.0
 

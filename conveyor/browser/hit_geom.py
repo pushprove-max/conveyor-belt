@@ -224,10 +224,13 @@ def map_point_to_quad(
     return uv[0] * width, uv[1] * height
 
 
-def edge_lookup_point(x: float, y: float) -> tuple[float, float] | None:
-    """Pull coordinates with fraction >= 0.5 one float32 ULP below f + 0.5 for Chromium's rounded bounds check."""
+def edge_lookup_points(x: float, y: float) -> list[tuple[float, float]]:
+    """Return single-axis then dual-axis retries with fraction >= 0.5 pulled one float32 ULP below f + 0.5."""
+    if not math.isfinite(x) or not math.isfinite(y):
+        return []
+
     def _pull(v: float) -> float:
-        if not math.isfinite(v) or v < 0.0:
+        if v < 0.0:
             return v
         f = math.floor(v)
         if v - f < 0.5:
@@ -240,7 +243,14 @@ def edge_lookup_point(x: float, y: float) -> tuple[float, float] | None:
         return float(struct.unpack('>f', struct.pack('>I', bits - 1))[0])
 
     ex, ey = _pull(x), _pull(y)
-    return (ex, ey) if (ex, ey) != (x, y) else None
+    points: list[tuple[float, float]] = []
+    if ey != y:
+        points.append((x, ey))
+    if ex != x:
+        points.append((ex, y))
+    if ex != x and ey != y:
+        points.append((ex, ey))
+    return points
 
 
 def collect_frame_ids(frame_tree: dict[str, Any]) -> set[str]:
