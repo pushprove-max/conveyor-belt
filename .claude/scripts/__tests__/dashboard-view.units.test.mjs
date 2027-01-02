@@ -969,7 +969,7 @@ test('/pulse preserves <main> DOM on updated, non-Pulse, and off-tab panels whil
       assert.equal($('label.mx-row'), anchor, `non-Pulse panel ${id} must not replace <main> DOM`);
     }
 
-    // Off-tab Pulse panels on Board tab (metrics, health, tests, release) update header/#machine without replacing <main>.
+    // Off-tab Pulse panels on Board tab (metrics, health, tests) update header/#machine without replacing <main>.
     snap.panels.metrics.data.records[0].rates = { h24: { cardsPerHour: 3.5, usdPerHour: 9.25 } };
     emit('panel', { id: 'metrics', rev: 2, part: snap.panels.metrics });
     assert.equal($('label.mx-row'), anchor, 'metrics panel must not replace <main> DOM');
@@ -987,8 +987,9 @@ test('/pulse preserves <main> DOM on updated, non-Pulse, and off-tab panels whil
     assert.equal($('label.mx-row'), anchor, 'tests panel without fault change must not replace <main> DOM');
     assert.match($('#machine').textContent, /99 src · 42 tests/);
 
+    // release panel redraws the Board tab so the GitHub Actions band stays live.
     emit('panel', { id: 'release', rev: 2, part: snap.panels.release });
-    assert.equal($('label.mx-row'), anchor, 'release panel on Board tab must not replace <main> DOM');
+    assert.notEqual($('label.mx-row'), anchor, 'release panel on Board tab must redraw <main>');
 
     // On Actions tab, suite elapsed time stays fresh in place on updated, and landed/lanes panels leave <main> intact.
     $('.tab[data-tab="actions"]').click();
@@ -2569,6 +2570,117 @@ test('/pulse Actions expires finished GitHub runs on tick, shows remote-ci warni
     tick.fn();
     assert.equal(w.document.querySelectorAll('[data-gh-row]').length, 3, 'expired setup row removed on 1s tick');
     assert.match(w.document.querySelector('[data-gh-band]').textContent, /3 active/);
+  } finally {
+    w.close();
+  }
+});
+
+// Bug caught (E2, E3, E4, E5, E8, E9): Actions band dropped prep title/workflow, future job progress/step, and
+// saved card-check failure location; Worker Activity hid workflow beside job counts; Push drew Remote checks
+// below facts; hidden-tab chrome refresh overwrote view before expiry check and mislabeled failure as active.
+test('/pulse Board renders GitHub Actions details, Worker workflow, Push Remote checks first, and redraws on hidden expiry', async () => {
+  const w = pulseDom('https://example.com/pulse');
+  try {
+    const now = Date.parse('2027-01-02T12:00:00Z');
+    let clock = now;
+    w.Date.now = () => clock;
+    w.intervals = [];
+    w.setInterval = (fn, ms) => w.intervals.push({ fn, ms });
+    let hidden = false;
+    Object.defineProperty(w.document, 'hidden', { get: () => hidden });
+    const data = full();
+    const b = data.panels.board.data;
+    b.repoUrl = 'https://github.com/example/bookstore';
+    b.remoteCi = {
+      mode: 'on', state: 'red', sha: '90e3a12000000000000000000000000000000001',
+      cards: 1, names: ['ci-gate'], checks: [{ name: 'ci-gate', state: 'red' }],
+      url: 'https://github.com/example/bookstore/actions/runs/9095',
+      repair: { enabled: true, maxFixes: 2, checks: { 'ci-gate': { status: 'open', card: 'c-fix', landedInRow: 0, needsYou: false, url: 'https://github.com/example/bookstore/actions/runs/9095', reason: '' } } },
+    };
+    b.unpushed = [{ card: 'c-u1', issue: 1, title: 'One', since: '2027-01-02T11:50:00Z' }];
+    b.githubJobs = {
+      jobs: [{
+        id: 'future-1', kind: 'canary-matrix', workflow: '.github/workflows/canary.yml',
+        sha: 'b4e8d12000000000000000000000000000000002', state: 'awaiting-quorum',
+        url: 'https://github.com/example/bookstore/actions/runs/55',
+        startedAt: '2027-01-02T11:58:00Z', endedAt: null,
+        done: 2, of: 5, unit: 'shards', job: 'shard-3', jobStep: 'Verify', reason: 'waiting on shard 3',
+      }],
+      cardChecks: [
+        { card: 'c-pass', issue: 10, result: 'pass', time: '2027-01-02T11:50:01Z', unresolved: false, workflow: 'ci.yml', runId: '701', url: 'https://github.com/example/bookstore/actions/runs/701' },
+        { card: 'c-fail-stop', issue: 409, result: 'fail', time: '2027-01-02T11:40:00Z', unresolved: true, workflow: 'ci.yml', job: 'linux', jobStep: 'Run tests', runId: '702', url: 'https://github.com/example/bookstore/actions/runs/702' },
+      ],
+    };
+    data.panels.belt.data.cards = [{
+      repo: b.repo, card: 'c-412', issue: 412, title: 'Support retry headers', step: 'github',
+      stepAt: '2027-01-02T11:58:00Z', pickedAt: '2027-01-02T11:55:00Z', start: '2027-01-02T11:55:00Z',
+      usd: 1.2, track: { at: 3, since: '2027-01-02T11:58:00Z', steps: ['done', 'done', 'skipped', 'now', 'todo', 'todo'].map((state, i) => ({ name: ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push'][i], state })) },
+      live: { github: { workflow: 'build.yml', commit: '7f2e3a1000000000000000000000000000000001', runId: '9110', url: 'https://github.com/example/bookstore/actions/runs/9110', startedAt: '2027-01-02T11:58:00Z', jobs: { done: 2, of: 4 } } },
+    }];
+    data.panels.release.data.records = [{
+      repo: b.repo, url: b.repoUrl,
+      suites: [{
+        kind: 'release', step: 'release-prep', version: '1.71.0',
+        sha: 'd91b20a000000000000000000000000000000001', since: '2027-01-02T11:55:00Z',
+        ended: null, state: 'running',
+        machine: { kind: 'actions', run: 9115, workflow: 'conveyor-suite.yml', url: 'https://github.com/example/bookstore/actions/runs/9115', machines: 12, done: 8, running: 3, failed: 1 },
+      }],
+    }];
+    let feed;
+    mockFeed(w, (s) => { feed = s; });
+    for (const script of [...w.document.scripts]) w.eval(read(script.getAttribute('src').slice(1)));
+    feed.emit('snapshot', data);
+    await settle();
+
+    const mainText = w.document.querySelector('main').textContent;
+    assert.match(mainText, /Release-prep 1\.71\.0 · conveyor-suite\.yml/);
+    assert.match(mainText, /2 of 5 shards/);
+    assert.match(mainText, /Now: shard-3 · step Verify · waiting on shard 3/);
+    assert.match(mainText, /Card #409 · ci\.yml/);
+    assert.match(mainText, /linux stopped at "Run tests"/);
+    assert.doesNotMatch(mainText, /A fix session has the log/);
+    assert.match(mainText, /#412GitHub · build\.yml2\/4 jobs/);
+    // Remote checks row must appear immediately after Push status row, before Push facts.
+    const pushHead = w.document.querySelector('#push');
+    const pushStatus = pushHead.nextElementSibling;
+    assert.ok(pushStatus.nextElementSibling.classList.contains('ci-inline'), 'Remote checks must follow Push status directly');
+
+    // E8: hide Board with 1 expiring pass + 1 failed card-check, receive chrome-only metrics update, and advance
+    // clock inside UNITS.read() (after flush() starts) so a precheck before read() would miss expiry.
+    const minData = full();
+    minData.panels.board.data.remoteCi = { mode: 'off' };
+    minData.panels.board.data.githubJobs = {
+      jobs: [],
+      cardChecks: [
+        { card: 'c-pass', issue: 10, result: 'pass', time: '2027-01-02T11:50:01Z', unresolved: false, workflow: 'ci.yml', runId: '701', url: 'https://github.com/example/bookstore/actions/runs/701' },
+        { card: 'c-fail-stop', issue: 409, result: 'fail', time: '2027-01-02T11:40:00Z', unresolved: true, workflow: 'ci.yml', job: 'linux', jobStep: 'Run tests', runId: '702', url: 'https://github.com/example/bookstore/actions/runs/702' },
+      ],
+    };
+    minData.panels.belt.data.cards = [];
+    minData.panels.release.data.records = [{ repo: b.repo, suites: [] }];
+    feed.emit('snapshot', minData);
+    await settle();
+    assert.match(w.document.querySelector('[data-gh-band]').textContent, /1 failed · 1 recent/);
+
+    const origRead = w.UNITS.read;
+    let jumpOnRead = true;
+    w.UNITS.read = (...args) => {
+      if (jumpOnRead) {
+        jumpOnRead = false;
+        clock = now + 2000;
+        return origRead(args[0], args[1], args[2], clock);
+      }
+      return origRead(...args);
+    };
+    hidden = true;
+    minData.panels.metrics.data.records[0].rates = { h24: { cardsPerHour: 1.5, usdPerHour: 4.0 } };
+    feed.emit('panel', { id: 'metrics', rev: 2, part: minData.panels.metrics });
+    hidden = false;
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    await settle();
+    w.UNITS.read = origRead;
+    assert.equal(w.document.querySelectorAll('[data-gh-row]').length, 1);
+    assert.match(w.document.querySelector('[data-gh-band]').textContent, /1 failed/);
   } finally {
     w.close();
   }

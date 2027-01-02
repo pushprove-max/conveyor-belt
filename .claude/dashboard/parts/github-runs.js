@@ -380,13 +380,16 @@
         const prep = run.prep !== undefined && run.prep !== null ? run.prep : null;
         const version = str(run.version) || null;
         const sha = sha7(run.sha);
+        const isPrep = run.step === 'release-prep';
+        const workflow = fileOf(m.workflow || run.workflow) || null;
         out.push({
           kind: 'suite',
           state,
-          label: suiteLabel({ isPrep: false, version, state, sha, machines, files, rerun, coverage, prep }),
+          label: suiteLabel({ isPrep, version, state, sha, machines, files, rerun, coverage, prep }),
           repo: r,
           runId,
           version,
+          workflow,
           sha,
           url,
           startedAt: str(run.since) || null,
@@ -398,7 +401,7 @@
           files,
           rerun,
           coverage,
-          prep,
+          prep: isPrep ? true : prep,
         });
       }
       if (run.prep && typeof run.prep === 'object' && run.prep.machine && run.prep.machine.kind === 'actions') {
@@ -436,6 +439,7 @@
         const pCoverage = str(p.coverage) || null;
         const pVersion = str(p.version) || null;
         const pSha = sha7(p.sha);
+        const pWorkflow = fileOf(pm.workflow || p.workflow) || null;
         out.push({
           kind: 'suite',
           state: pState,
@@ -443,6 +447,7 @@
           repo: r,
           runId: pRunId,
           version: pVersion,
+          workflow: pWorkflow,
           sha: pSha,
           url: pUrl,
           startedAt: str(p.since) || null,
@@ -614,6 +619,9 @@
         : isSetup
           ? `${purpose ? `${purpose} ` : ''}${rawKind} · ${state}`
           : `${rawKind} · ${state}`;
+      const jobName = str(j.job) || null;
+      const jobStepName = str(j.jobStep) || null;
+      const stepVal = isCardOutcome ? (jobStepName || str(j.step) || null) : (str(j.step) || null);
       out.push({
         kind,
         rawKind,
@@ -622,10 +630,21 @@
         label,
         repo: r,
         runId,
+        ...(isCardOutcome ? {
+          card: str(j.card) || null,
+          issue: num(j.issue) ? j.issue : null,
+          fixRound: null,
+          fixRounds: null,
+        } : {}),
         purpose,
         workflow: str(j.workflow) || null,
         sha: sha7(j.sha || j.commit),
-        step: str(j.step) || null,
+        job: jobName,
+        step: stepVal,
+        jobStep: jobStepName,
+        done: num(j.done) ? j.done : null,
+        of: num(j.of) ? j.of : null,
+        unit: str(j.unit) || null,
         mode: str(j.mode) || null,
         arg: str(j.arg) || null,
         adds: typeof j.adds === 'boolean' ? j.adds : null,

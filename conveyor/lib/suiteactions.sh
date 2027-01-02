@@ -879,8 +879,8 @@ sa_tests() { # <worktree> <field> [alone]
   disp_out=$(printf '%s' "$disp_payload" | gh_write api "repos/$slug/actions/workflows/$SA_WF_FILE/dispatches" -X POST --input - 2>&1) \
     || { printf 'conveyor: could not start suite on GitHub Actions: %s\n' "$(sa_err_line "$disp_out")" > "$wt.test"; rm -rf "$wt.shards"; return 1; }
 
-  sa_relrec --arg id "$run_id" --argjson n "$n" \
-    '.machine.run = null | .machine.runId = $id | .machine.url = null | .machine.machines = $n | .machine.done = 0 | .machine.running = 0 | .machine.failed = 0'
+  sa_relrec --arg id "$run_id" --arg wf "$SA_WF_FILE" --argjson n "$n" \
+    '.machine.run = null | .machine.runId = $id | .machine.workflow = $wf | .machine.url = null | .machine.machines = $n | .machine.done = 0 | .machine.running = 0 | .machine.failed = 0'
 
   at=$(date -u +%FT%TZ)
   t0=$SECONDS

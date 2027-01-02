@@ -598,7 +598,7 @@ test('panelImpact classifies Pulse panels per active tab and ignores non-Pulse p
     for (const tab of tabs) assert.equal(panelImpact(id, tab), 'chrome', `${id} on ${tab}`);
   }
   assert.deepEqual(tabs.map((t) => panelImpact('lanes', t)), ['body', 'chrome', 'chrome', 'chrome', 'chrome']);
-  assert.deepEqual(tabs.map((t) => panelImpact('release', t)), ['chrome', 'body', 'chrome', 'chrome', 'chrome']);
+  assert.deepEqual(tabs.map((t) => panelImpact('release', t)), ['body', 'body', 'chrome', 'chrome', 'chrome']);
   assert.deepEqual(tabs.map((t) => panelImpact('belt', t)), ['body', 'body', 'body', 'chrome', 'chrome']);
   assert.deepEqual(tabs.map((t) => panelImpact('needs', t)), ['body', 'body', 'chrome', 'body', 'chrome']);
   assert.deepEqual(tabs.map((t) => panelImpact('landed', t)), ['body', 'chrome', 'chrome', 'chrome', 'body']);
@@ -732,4 +732,35 @@ test('Live Floor pushInfo shapes GitHub Actions running, failed, and waiting pus
   assert.equal(wait.push.tag, 'Waiting');
   assert.equal(wait.push.githubReason, 'Actions is off');
   assert.deepEqual(Array.from(wait.track.steps, s => s.state), ['todo', 'todo']);
+});
+
+// Bug caught (E1): a second project whose Board data has not loaded yet omitted red remoteCi from Push and the Actions band.
+test('Pulse reads a second project remoteCi and repoUrl from its release record before its Board data loads', () => {
+  const ctx = { document: {} };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  for (const file of ['app-shared', 'app']) {
+    vm.runInNewContext(readFileSync(new URL('../../dashboard/' + file + '.js', import.meta.url), 'utf8'), ctx);
+  }
+  for (const file of ['remote-ci', 'github-runs', 'app-text', 'app-followups', 'app-split', 'app-worker', 'push-anyway', 'needs-actions', 'units-data']) {
+    vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/' + file + '.js', import.meta.url), 'utf8'), ctx);
+  }
+  const redCi = {
+    mode: 'on', state: 'red', sha: '90e3a12000000000000000000000000000000001',
+    names: ['ci-gate'], checks: [{ name: 'ci-gate', state: 'red' }],
+    url: 'https://github.com/example/two/actions/runs/77',
+  };
+  const view = ctx.UNITS.read({
+    board: { data: { repo: 'one', repoUrl: 'https://github.com/example/one', repos: ['one', 'two'], others: {} } },
+    machine: { data: { projects: [{ repo: 'one' }, { repo: 'two' }] } },
+    release: { data: { records: [
+      { repo: 'one', url: 'https://github.com/example/one', suites: [] },
+      { repo: 'two', url: 'https://github.com/example/two', suites: [], remoteCi: redCi },
+    ] } },
+    health: { data: { records: [{ repo: 'one' }, { repo: 'two' }] } },
+  });
+  const gTwo = view.groups.find((g) => g.repo === 'two');
+  assert.equal(gTwo.remoteCi?.state, 'red');
+  assert.equal(gTwo.repoUrl, 'https://github.com/example/two');
+  assert.ok(view.githubActions.some((x) => x.kind === 'remote-ci' && x.repo === 'two' && x.state === 'red'));
 });

@@ -587,3 +587,53 @@ test('collect unpacks main health.githubJobs {jobs, probe, cardChecks} shape dir
   assert.equal(dupCanaryUrl[0].runId, 'job:canary:77');
   assert.equal(dupCanaryUrl[0].purpose, 'canary');
 });
+
+// Bug caught (E2, E3, E4, E11, E12): standalone release-prep dropped prep=true or invented a workflow name when
+// omitted; future *-job.json kinds dropped done/of/unit/job/jobStep; saved cardChecks dropped card/issue/job/jobStep
+// or kept fixRound/fixRounds on a blocked card so Pulse showed it as still fixing.
+test('collect keeps standalone release-prep metadata, future job progress/step, and saved cardChecks failure location without active fixRound', () => {
+  const items = G.collect({
+    repo: 'app',
+    suites: [
+      {
+        kind: 'release', step: 'release-prep', version: '1.71.0', sha: SHA,
+        since: isoAt(NOW - 60000), ended: null, state: 'running',
+        machine: { kind: 'actions', run: 9115, workflow: 'conveyor-suite.yml', url: RUN_URL, machines: 12, done: 8, running: 3, failed: 1 },
+      },
+      {
+        kind: 'release', step: 'release-prep', version: '1.72.0', sha: SHA2,
+        since: isoAt(NOW - 30000), ended: null, state: 'running',
+        machine: { kind: 'actions', run: 9116, url: RUN_URL_2, machines: 4, done: 1, running: 1, failed: 0 },
+      },
+    ],
+    githubJobs: {
+      jobs: [{
+        id: 'future-1', kind: 'canary-matrix', label: 'Canary', workflow: '.github/workflows/canary.yml',
+        sha: SHA2, state: 'awaiting-quorum', url: RUN_URL_2, startedAt: isoAt(NOW - 10000), endedAt: null,
+        done: 2, of: 5, unit: 'shards', job: 'shard-3', jobStep: 'Verify', reason: 'waiting on shard 3',
+      }],
+      cardChecks: [{
+        card: 'c-fail-stop', issue: 409, result: 'fail', time: isoAt(NOW - 700000), unresolved: true,
+        workflow: 'ci.yml', job: 'linux', jobStep: 'Run tests', fixRound: 1, fixRounds: 3, url: RUN_URL_3,
+      }],
+    },
+  }, NOW);
+  const prep = items.find((x) => x.kind === 'suite' && x.version === '1.71.0');
+  assert.equal(prep.prep, true);
+  assert.equal(prep.workflow, 'conveyor-suite.yml');
+  assert.match(prep.label, /^prep suite 1\.71\.0/);
+  const noWfPrep = items.find((x) => x.kind === 'suite' && x.version === '1.72.0');
+  assert.equal(noWfPrep.workflow, null);
+  const future = items.find((x) => x.unknownKind && x.kind === 'canary-matrix');
+  assert.equal(future.done, 2);
+  assert.equal(future.of, 5);
+  assert.equal(future.unit, 'shards');
+  assert.equal(future.job, 'shard-3');
+  assert.equal(future.jobStep, 'Verify');
+  const failedCard = items.find((x) => x.kind === 'card-check' && x.card === 'c-fail-stop');
+  assert.equal(failedCard.issue, 409);
+  assert.equal(failedCard.job, 'linux');
+  assert.equal(failedCard.step, 'Run tests');
+  assert.equal(failedCard.fixRound, null);
+  assert.equal(failedCard.fixRounds, null);
+});

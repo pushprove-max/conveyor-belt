@@ -332,7 +332,7 @@ EOF
   grep -q 'coverage map (cov.json) is not made on GitHub Actions' <<<"$out" \
     || fail "expected coverage map skipped message: $out"
   jq -e '.state == "passed" and .done == 4 and .failed == 0 and .files.done == 4 and .files.of == 4
-    and .machine.kind == "actions" and .machine.run == 101
+    and .machine.kind == "actions" and .machine.run == 101 and .machine.workflow == "conveyor-suite.yml"
     and .machine.url == "https://github.com/o/r/actions/runs/101"
     and .machine.machines == 3 and .machine.done == 3 and .machine.running == 0 and .machine.failed == 0' "$rj" >/dev/null \
     || fail "unexpected release run.json: $(cat "$rj")"

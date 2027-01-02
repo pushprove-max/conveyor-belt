@@ -15,6 +15,17 @@ When one Foreman handles more than one project, the tag names the project (`<pro
 A paused project with no Foreman line gets its own line with the project name and **Paused**.
 On a narrow pane the line wraps, and no tag is cut.
 
+On **Board**, a **GitHub Actions** band appears below **Needs you** and above **Build matrix** when any project has
+an active run, a failed run, a run finished in the last 10 minutes, or a drop-in job file (`*-job.json`). When none
+apply, the band hides. Each row shows the state tag, the project tag when more than one project is shown, the run
+title, the short SHA, a live elapsed clock, a `https://` GitHub link when available, a progress bar with job or
+machine counts (plus done, running, and queued chips for suites), and the active job/step or failure detail.
+**Belt** and **Board** **Worker activity** show inline GitHub progress, workflow name, link, and fix details while a
+card waits on GitHub or fixes a failed run (the card's stepper keeps the GitHub step at the **Test** slot).
+**Push** shows inline **Remote checks** and **Repair** rows when remote checks are on and have reported beyond
+`none`. Live `release` updates redraw **Board**, and finished runs leave the band automatically 10 minutes after
+they end (on the clock tick or when you return to the tab).
+
 When you change the light or dark theme in another Board or Pulse tab or frame, `/pulse` updates its theme at once.
 When a page on the same origin embeds `/pulse`, **Open full Board** and **Edit on Board** open in a new tab.
 When you open `/pulse` on its own, those links open in the same tab.
