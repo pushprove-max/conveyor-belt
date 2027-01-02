@@ -25,7 +25,7 @@ t_auditcostlive() {
   local rid=aaaaaaaaaaaa
   tcsetup
   loop control tests claude claude-sonnet-4-6 medium >/dev/null || fail "Tests seat"
-  mkfifo "$STUB/step1" "$STUB/go1" "$STUB/step2" "$STUB/go2" "$STUB/sready" "$STUB/shold" || fail "FIFOs"
+  mkfifo "$STUB/step1" "$STUB/go1" "$STUB/step1b" "$STUB/go1b" "$STUB/step2" "$STUB/go2" "$STUB/sready" "$STUB/shold" || fail "FIFOs"
   printf '%s\n' '#!/usr/bin/env bash' 'cat >/dev/null' \
     'if [ "${MODE:-}" = stop ]; then' \
     '  echo $$ > "$STUB/stop.pid"' \
@@ -38,6 +38,8 @@ t_auditcostlive() {
     'fi' \
     'echo "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":1000,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":500,\"output_tokens\":100},\"content\":[]}}"' \
     'echo s1 > "$STUB/step1"; read -r < "$STUB/go1"' \
+    'echo "{\"type\":\"assistant\",\"message\":{\"id\":\"m1\",\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":1000,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":500,\"output_tokens\":100},\"content\":[]}}"' \
+    'echo s1b > "$STUB/step1b"; read -r < "$STUB/go1b"' \
     'echo "{\"type\":\"assistant\",\"message\":{\"id\":\"m2\",\"model\":\"claude-sonnet-4-6\",\"usage\":{\"input_tokens\":2000,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":1000,\"output_tokens\":300},\"content\":[]}}"' \
     'echo s2 > "$STUB/step2"; read -r < "$STUB/go2"' \
     'echo "{\"type\":\"result\",\"is_error\":false,\"subtype\":\"success\",\"result\":\"ok\",\"num_turns\":2,\"usage\":{\"input_tokens\":3000,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":1500,\"output_tokens\":400},\"modelUsage\":{\"claude-sonnet-4-6\":{\"inputTokens\":3000,\"cacheCreationInputTokens\":0,\"cacheReadInputTokens\":1500,\"outputTokens\":400}}}"' \
@@ -53,7 +55,7 @@ t_auditcostlive() {
     ( how=concurrency-audit stopped="" TARUN_ID=$RID TAATTEMPT=w1.m0 TAACTION=concurrency-audit \
         tasess claude claude-sonnet-4-6 medium "" "$R" "q" "$TESTACTS/$RID.txt" "$TESTACTS/$RID.ev" "$TESTACTS/$RID.err" 30 ) &
     tp=$!
-    exec 6<>"$STUB/step1" 7<>"$STUB/step2"
+    exec 6<>"$STUB/step1" 7<>"$STUB/step2" 9<>"$STUB/step1b"
     read -r -t 10 -u 6 _ || { kill -KILL "$tp" 2>/dev/null; exit 10; }
     # Immediate progress read picks up step 1 usage (E3).
     for i in $(seq 1 40); do
@@ -61,10 +63,35 @@ t_auditcostlive() {
       if jq -e ".usd != null and .usd > 0 and .state == \"estimated\"" <<<"$c1" >/dev/null 2>&1; then break; fi
       sleep 0.05
     done
-    jq -e ".usd > 0 and .state == \"estimated\" and .freshness == \"live\" and .attempts == 1 and .completed == 0" <<<"$c1" >/dev/null || { echo "live1=$c1" >&2; echo x > "$STUB/go1"; echo x > "$STUB/go2"; wait "$tp"; exit 11; }
-    [ ! -s "$ST/testactions-spend.jsonl" ] || { echo "interim ledger line written" >&2; echo x > "$STUB/go1"; echo x > "$STUB/go2"; wait "$tp"; exit 12; }
+    jq -e ".usd > 0 and .state == \"estimated\" and .freshness == \"live\" and .attempts == 1 and .completed == 0" <<<"$c1" >/dev/null || { echo "live1=$c1" >&2; echo x > "$STUB/go1"; echo x > "$STUB/go1b"; echo x > "$STUB/go2"; wait "$tp"; exit 11; }
+    [ ! -s "$ST/testactions-spend.jsonl" ] || { echo "interim ledger line written" >&2; echo x > "$STUB/go1"; echo x > "$STUB/go1b"; echo x > "$STUB/go2"; wait "$tp"; exit 12; }
     u1=$(jq -r .usd <<<"$c1")
     echo x > "$STUB/go1"
+    # Repeated sample with the same message ID m1 through tasess must not double count (F5 / D2).
+    read -r -t 10 -u 9 _ || { kill -KILL "$tp" 2>/dev/null; exit 13; }
+    # Wait for tee to write the duplicate m1 line and for tasess poll tick to persist it before checking progress and disk reads (E5).
+    dup_saved=0
+    lb2=0
+    for i in $(seq 1 80); do
+      tfs=("$TESTACTS/$RID.ev.try."*)
+      tf=${tfs[0]:-}
+      if [ -f "$tf" ] && [ "$(grep -c "\"id\":\"m1\"" "$tf" 2>/dev/null || echo 0)" -ge 2 ]; then
+        lb2=$(wc -c < "$tf" | tr -d " ")
+        if [ -s "$TESTACTS/$RID.usage" ] && jq -e --argjson lb2 "$lb2" ".active.liveSource.evSize >= \$lb2" "$TESTACTS/$RID.usage" >/dev/null 2>&1; then
+          dup_saved=1; break
+        fi
+      fi
+      sleep 0.05
+    done
+    if [ "$dup_saved" != 1 ]; then
+      echo "tasess did not persist repeated m1 sample (lb2=$lb2): $(cat "$TESTACTS/$RID.usage" 2>/dev/null)" >&2
+      echo x > "$STUB/go1b"; echo x > "$STUB/go2"; wait "$tp"; exit 13
+    fi
+    c1b=$(PYTHONPATH="$CODE" python3 -S -c "import json,sys; from pylib.snapshot import auditpage; r=auditpage.progress(sys.argv[1],sys.argv[2],{\"audit\":\"concurrency\",\"id\":sys.argv[3]}); print(json.dumps(r[\"run\"][\"cost\"]))" "$ST" "$TESTACTS" "$RID")
+    jq -e --argjson u1 "$u1" --argjson lb2 "$lb2" ".liveBytes >= \$lb2 and .usd == \$u1 and .attempts == 1 and .completed == 0" <<<"$c1b" >/dev/null || { echo "dup live1b=$c1b u1=$u1 lb2=$lb2" >&2; echo x > "$STUB/go1b"; echo x > "$STUB/go2"; wait "$tp"; exit 13; }
+    c1b_disk=$(PYTHONPATH="$CODE" python3 -S -c "import json,sys; from pylib.snapshot import auditcost; print(json.dumps(auditcost.read_cost(sys.argv[1],sys.argv[2],{\"state\":\"running\",\"model\":\"claude-sonnet-4-6\"})))" "$TESTACTS" "$RID")
+    jq -e --argjson u1 "$u1" --argjson lb2 "$lb2" ".liveBytes >= \$lb2 and .usd == \$u1 and .attempts == 1 and .completed == 0" <<<"$c1b_disk" >/dev/null || { echo "dup disk=$c1b_disk u1=$u1 lb2=$lb2" >&2; echo x > "$STUB/go1b"; echo x > "$STUB/go2"; wait "$tp"; exit 13; }
+    echo x > "$STUB/go1b"
     read -r -t 10 -u 7 _ || { kill -KILL "$tp" 2>/dev/null; exit 13; }
     # Immediate progress read picks up step 2 usage before writer next 2s tick (E3).
     c2=$(PYTHONPATH="$CODE" python3 -S -c "import json,sys; from pylib.snapshot import auditpage; r=auditpage.progress(sys.argv[1],sys.argv[2],{\"audit\":\"concurrency\",\"id\":sys.argv[3]}); print(json.dumps(r[\"run\"][\"cost\"]))" "$ST" "$TESTACTS" "$RID")
@@ -121,35 +148,37 @@ t_auditcostreconcile() {
   pid1=${pids[0]} pid2=${pids[1]}
   [ -n "$pid1" ] && [ -n "$pid2" ] || fail "expected 2 seeded pairIds"
   mkfifo "$STUB/ov1_r" "$STUB/ov2_r" "$STUB/ov_go" || fail "FIFOs"
+  printf 'STUB_DIR=%q PID1=%q PID2=%q\n' "$STUB" "$pid1" "$pid2" > "$STUB/claude.env" || fail "claude stub env"
   # stub: supports overlapping FIFO runs, rate-limit fallback trigger, findings, and skeptic verdicts
-  cat > "$STUB/claude" <<EOF
+  cat > "$STUB/claude" <<'EOF'
 #!/usr/bin/env bash
-p=\$(cat)
-if [ "\${MODE:-}" = ov1 ]; then
+. "$(dirname "$0")/claude.env"
+p=$(cat)
+if [ "${MODE:-}" = ov1 ]; then
   echo '{"type":"assistant","message":{"id":"o1","model":"claude-sonnet-4-6","usage":{"input_tokens":400,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":40},"content":[]}}'
-  echo 1 > "$STUB/ov1_r"; read -r < "$STUB/ov_go"
+  echo 1 > "$STUB_DIR/ov1_r"; read -r < "$STUB_DIR/ov_go"
   echo '{"type":"result","is_error":false,"subtype":"success","result":"ok","num_turns":1,"usage":{"input_tokens":400,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":40},"modelUsage":{"claude-sonnet-4-6":{"inputTokens":400,"cacheCreationInputTokens":0,"cacheReadInputTokens":0,"outputTokens":40}}}'
   exit 0
 fi
-if [ "\${MODE:-}" = ov2 ]; then
+if [ "${MODE:-}" = ov2 ]; then
   echo '{"type":"assistant","message":{"id":"o2","model":"claude-opus-4-6","usage":{"input_tokens":900,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":90},"content":[]}}'
-  echo 2 > "$STUB/ov2_r"; read -r < "$STUB/ov_go"
+  echo 2 > "$STUB_DIR/ov2_r"; read -r < "$STUB_DIR/ov_go"
   echo '{"type":"result","is_error":false,"subtype":"success","result":"ok","num_turns":1,"usage":{"input_tokens":900,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":90},"modelUsage":{"claude-opus-4-6":{"inputTokens":900,"cacheCreationInputTokens":0,"cacheReadInputTokens":0,"outputTokens":90}}}'
   exit 0
 fi
-if [[ "\$p" == *"Skeptic"* || "\$p" == *"CORROBORATE"* ]]; then
-  sv=\$(printf 'VERDICT: %s | CORROBORATE\nREASON: Confirmed.\nEND VERDICT\n' "$pid1")
-  jq -cn --arg t "\$sv" '{type:"assistant",message:{id:"sk1",model:"claude-opus-4-6",content:[{type:"text",text:\$t}]}}'
+if [[ "$p" == *"Skeptic"* ]]; then
+  sv=$(printf 'CONFIRM: %s | Verified mismatch.\n' "$PID1")
+  jq -cn --arg t "$sv" '{type:"assistant",message:{id:"sk1",model:"claude-opus-4-6",content:[{type:"text",text:$t}]}}'
   echo '{"type":"result","is_error":false,"subtype":"success","result":"end","num_turns":1,"usage":{"input_tokens":600,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":60},"modelUsage":{"claude-opus-4-6":{"inputTokens":600,"cacheCreationInputTokens":0,"cacheReadInputTokens":0,"outputTokens":60}}}'
   exit 0
 fi
 # First model call (sonnet) hits rate limit so ca_waves switches to fallback (opus).
-if [[ "\$*" == *"claude-sonnet-4-6"* ]]; then
+if [[ "$*" == *"claude-sonnet-4-6"* ]]; then
   echo '{"type":"result","is_error":true,"subtype":"error","result":"API Error: 429 rate_limit_exceeded","num_turns":1,"usage":{"input_tokens":200,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":10},"modelUsage":{"claude-sonnet-4-6":{"inputTokens":200,"cacheCreationInputTokens":0,"cacheReadInputTokens":0,"outputTokens":10}}}'
   exit 1
 fi
-ans=\$(printf 'FINDING: %s\nKIND: Fact\nCONDITION: Diverged\nFIX: CONSOLIDATE\nSUMMARY: CONST_ONE differs\nCANONICAL: src/a.py:1-1 | CONST_ONE\nCANONICAL QUOTE:\nCONST_ONE = 10\nEND QUOTE\nCOPY: src/b.py:1-1 | CONST_ONE\nCOPY QUOTE:\nCONST_ONE = 11\nEND QUOTE\nEND FINDING\n\nSKIP: %s | intentional\n\nCARD: Align CONST_ONE\nFOR: %s\n## Cause\nDiverges.\n\n## Design\nReuse a.py.\n\n## Done when\n- Matches.\nEND CARD\n' "$pid1" "$pid2" "$pid1")
-jq -cn --arg t "\$ans" '{type:"assistant",message:{id:"j1",model:"claude-opus-4-6",content:[{type:"text",text:\$t}]}}'
+ans=$(printf 'FINDING: %s\nKIND: Fact\nCONDITION: Diverged\nFIX: CONSOLIDATE\nSUMMARY: CONST_ONE differs\nCANONICAL: src/a.py:1-1 | CONST_ONE\nCANONICAL QUOTE:\nCONST_ONE = 10\nEND QUOTE\nCOPY: src/b.py:1-1 | CONST_ONE\nCOPY QUOTE:\nCONST_ONE = 11\nEND QUOTE\nEND FINDING\n\nSKIP: %s | intentional\n\nCARD: Align CONST_ONE\nFOR: %s\n## Cause\nDiverges.\n\n## Design\nReuse a.py.\n\n## Done when\n- Matches.\nEND CARD\n' "$PID1" "$PID2" "$PID1")
+jq -cn --arg t "$ans" '{type:"assistant",message:{id:"j1",model:"claude-opus-4-6",content:[{type:"text",text:$t}]}}'
 echo '{"type":"result","is_error":false,"subtype":"success","result":"end","num_turns":1,"usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100},"modelUsage":{"claude-opus-4-6":{"inputTokens":1000,"cacheCreationInputTokens":0,"cacheReadInputTokens":0,"outputTokens":100}}}'
 EOF
   chmod +x "$STUB/claude"
@@ -163,12 +192,21 @@ EOF
         tasess claude claude-opus-4-6 medium '' \"\$R\" q \"\$TESTACTS/\$O2.txt\" \"\$TESTACTS/\$O2.ev\" \"\$TESTACTS/\$O2.err\" 30 ) & p2=\$!
     exec 6<>\"\$STUB/ov1_r\" 7<>\"\$STUB/ov2_r\"
     read -r -t 10 -u 6 _ && read -r -t 10 -u 7 _ || { kill -KILL \"\$p1\" \"\$p2\" 2>/dev/null; exit 10; }
+    ov_ready=0
     for i in \$(seq 1 40); do
       if [ -s \"\$TESTACTS/\$O1.usage\" ] && [ -s \"\$TESTACTS/\$O2.usage\" ] &&
          jq -e '.attempts[\"w1.m0.t1\"].hasUsage == true' \"\$TESTACTS/\$O1.usage\" >/dev/null 2>&1 &&
-         jq -e '.attempts[\"window.1.t1\"].hasUsage == true' \"\$TESTACTS/\$O2.usage\" >/dev/null 2>&1; then break; fi
+         jq -e '.attempts[\"window.1.t1\"].hasUsage == true' \"\$TESTACTS/\$O2.usage\" >/dev/null 2>&1; then
+        ov_ready=1; break
+      fi
       sleep 0.05
     done
+    if [ \"\$ov_ready\" != 1 ]; then
+      echo \"ov in-flight usage not ready: o1=\$(cat \"\$TESTACTS/\$O1.usage\" 2>/dev/null) o2=\$(cat \"\$TESTACTS/\$O2.usage\" 2>/dev/null)\" >&2
+      printf 'x\nx\n' > \"\$STUB/ov_go\"
+      wait \"\$p1\" \"\$p2\" 2>/dev/null || true
+      exit 11
+    fi
     printf 'x\nx\n' > \"\$STUB/ov_go\"
     wait \"\$p1\" \"\$p2\" || exit 11
     co1=\$(PYTHONPATH=\"\$CODE\" python3 -S -c 'import json,sys; from pylib.snapshot import auditcost; print(json.dumps(auditcost.read_cost(sys.argv[1],sys.argv[2],{\"state\":\"done\"})))' \"\$TESTACTS\" \"\$O1\")
@@ -200,6 +238,7 @@ EOF
     git -C \"\$R\" worktree add -q --detach \"\$WT3\" \"\$SHA\" || exit 13
     ca_scope=scope3 ca_deadline=\$((EPOCHSECONDS + 60)) ca_checkpoint='{\"findings\":[],\"cards\":[],\"skipped\":[],\"unjudged\":[]}' retry_ids=null stopped='' exfile=\"\$EXFILE\" attempts='[]'
     ca_waves \"\$rec\" \"\$WT3\" \"\$cov\" \"\$BDIR\" \"\$bf3\" || exit 14
+    jq -e --arg p '$pid1' '.findings[] | select(.pairId == \$p and .corroboration.mode == \"skeptic\" and .corroboration.verdict == \"confirmed\" and .corroboration.by == \"claude:claude-opus-4-6:medium\" and .corroboration.note == \"Verified mismatch.\")' \"\$TESTACTS/\$CA_SUB/findings.json\" >/dev/null || { echo \"R3 skeptic verdict not parsed into findings.json: \$(cat \"\$TESTACTS/\$CA_SUB/findings.json\" 2>/dev/null) skeptic.txt=\$(cat \"\$BDIR/skeptic.txt\" 2>/dev/null)\" >&2; exit 15; }
     jq -e '.attempts | keys | (any(startswith(\"w1.m0.\")) and any(startswith(\"w1.fb1.\")) and any(startswith(\"skeptic.\")))' \"\$TESTACTS/\$R3.usage\" >/dev/null || { echo \"R3 usage=\$(cat \"\$TESTACTS/\$R3.usage\")\" >&2; exit 15; }
     c3=\$(PYTHONPATH=\"\$CODE\" python3 -S -c 'import json,sys; from pylib.snapshot import auditcost; print(json.dumps(auditcost.read_cost(sys.argv[1],sys.argv[2],{\"state\":\"done\"})))' \"\$TESTACTS\" \"\$R3\")
     jq -e '.attempts == 3 and .completed == 3 and .model == \"claude-opus-4-6\" and .usd > 0' <<<\"\$c3\" >/dev/null || { echo \"c3=\$c3\" >&2; exit 16; }

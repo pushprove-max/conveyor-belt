@@ -881,7 +881,7 @@ test('Concurrency audit: cost-only updates keep progress age and focus, and term
   const baseRun = {
     id, state: 'running', start, model: 'claude-sonnet-4-6', batch: 1, batches: 3,
     coverage: cov({ submittedPairs: 10 }),
-    cost: { usd: 0.12, state: 'estimated', freshness: 'live', complete: false, estimated: true, pendingCall: false, unpriced: 0, model: 'claude-sonnet-4-6', seq: 2, liveBytes: 100 },
+    cost: { usd: 0.12, state: 'estimated', freshness: 'live', complete: false, estimated: true, pendingCall: false, unpriced: 0, model: 'claude-sonnet-4-6', seq: 2, liveBytes: 100, attempts: 1, completed: 0 },
   };
   const w = live({ query: '?tab=selfheals&view=audits&audit=concurrency&project=sample' }, twoProjectSnap({ run: baseRun, open: [] }, { open: [] }));
   w.DASH_APP.update.setMe({ role: 'admin' });
@@ -938,6 +938,18 @@ test('Concurrency audit: cost-only updates keep progress age and focus, and term
   await settle();
   assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.45 est\./);
   assert.match(get('.sh-ssot-running .audit-model-cost .audit-model').textContent, /opus/i);
+
+  // A same-wave snapshot with a higher seq saved from earlier usage (fewer, equal, or more liveBytes) must not roll back the live cost (F1 / E1 / E6).
+  for (const liveBytes of [100, 400, 500]) {
+    const lateLowerSnap = {
+      ...baseRun,
+      cost: { ...baseRun.cost, seq: 4, liveBytes, usd: 0.12, model: 'claude-sonnet-4-6', attempts: 1, completed: 0 },
+    };
+    src.emit('snapshot', twoProjectSnap({ run: lateLowerSnap, open: [] }, { open: [] }));
+    await settle();
+    assert.match(get('.sh-ssot-running .audit-model-cost .audit-cost').textContent, /~\$0\.45 est\./);
+    assert.match(get('.sh-ssot-running .audit-model-cost .audit-model').textContent, /opus/i);
+  }
 
   // Bug it catches (F2): a delayed Board snapshot from the same wave must not clear a newer usage read error;
   // only a subsequent fresh progress read clears "Usage unavailable".

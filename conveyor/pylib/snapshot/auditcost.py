@@ -10,7 +10,6 @@ import fcntl
 import json
 import os
 import re
-import stat
 import subprocess
 import sys
 import time
@@ -37,6 +36,7 @@ _LIVE_READ_SH = (
     '. "$CODE/lib/tasess.sh" || exit 1; '
     'r=$7; CXACCT=${8:-}; export CXACCT; '
     '[ "$2" != codex ] || [ -n "$r" ] || r=$(rollout "$3"); '
+    'if [ "$2" = codex ] && [ -n "$r" ] && { [ -L "$r" ] || [ ! -f "$r" ]; }; then exit 1; fi; '
     'u=$(tausage_read "$2" "$3" "$4" "$5" "$6" "$r" live) || exit 1; '
     'if [ "$2" = codex ] && [ -n "$r" ]; then jq -c --arg rp "$r" \'. + {rollPath: $rp}\' <<<"$u"; else printf \'%s\\n\' "$u"; fi'
 )
@@ -295,43 +295,49 @@ def _clean_live_source(raw, acts, cli):
     return out
 
 
-def _stat_live_file(path, *, inside_dir=None, rollout=False):
+def _stat_live_file_checked(path, *, inside_dir=None, rollout=False):
+    label = "live rollout file" if rollout else "live event file"
     if not isinstance(path, str) or not os.path.isabs(path):
-        return None
+        return None, f"Invalid {label} path: {path!r}"
     if inside_dir is not None:
         rel = _rel_under_acts(path, inside_dir)
         if rel is None:
-            return None
+            return None, f"Cannot read {label} {path!r}: outside actions directory"
         parts = rel.split(os.sep)
         parent = os.path.normpath(os.path.abspath(inside_dir))
         sub = os.sep.join(parts[:-1])
         name = parts[-1]
         try:
             with nofollow.directory(parent, sub) as dir_fd:
-                fd = os.open(name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0), dir_fd=dir_fd)
+                fd = nofollow.open_regular(dir_fd, name, label="live event file")
                 try:
-                    st = os.fstat(fd)
-                    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
-                        return None
-                    return st.st_size
+                    return os.fstat(fd).st_size, None
                 finally:
                     os.close(fd)
-        except (OSError, ValueError):
-            return None
-    if rollout and not ROLLOUT_NAME.fullmatch(os.path.basename(path)):
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        except ValueError as exc:
+            return None, f"Cannot read {exc}"
+        except OSError as exc:
+            return None, f"Cannot read live event file {name}: {exc.strerror or exc}"
+    name = os.path.basename(path)
+    if rollout and not ROLLOUT_NAME.fullmatch(name):
+        return None, f"Invalid live rollout file name: {name!r}"
+    parent = os.path.dirname(path)
     try:
-        fd = os.open(path, flags)
-    except OSError:
-        return None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return None
-        return st.st_size
-    finally:
-        os.close(fd)
+        with nofollow.directory(parent) as dir_fd:
+            fd = nofollow.open_regular(dir_fd, name, single_link=False, label="live rollout file")
+            try:
+                return os.fstat(fd).st_size, None
+            finally:
+                os.close(fd)
+    except ValueError as exc:
+        return None, f"Cannot read {exc}"
+    except OSError as exc:
+        return None, f"Cannot read live rollout file {name}: {exc.strerror or exc}"
+
+
+def _stat_live_file(path, *, inside_dir=None, rollout=False):
+    size, _err = _stat_live_file_checked(path, inside_dir=inside_dir, rollout=rollout)
+    return size
 
 
 def _run_live_reader(cli, ev_path, model, effort, sec, roll_path="", cx_acct=""):
@@ -358,42 +364,49 @@ def _run_live_reader(cli, ev_path, model, effort, sec, roll_path="", cx_acct="")
 def _refresh_inflight(doc, acts):
     """Overlay newer in-flight usage straight from the active event file without writing to disk or ledger."""
     if not isinstance(doc, dict):
-        return doc
+        return doc, None
     active = doc.get("active")
     if not isinstance(active, dict):
-        return doc
+        return doc, None
     cli = _clean_str(active.get("cli"), 64)
     aid = _clean_str(active.get("attemptId"), MAX_ID)
     ls = _clean_live_source(active.get("liveSource"), acts, cli)
     if not aid or ls is None:
-        return doc
-    cur_ev_sz = _stat_live_file(ls["evPath"], inside_dir=acts)
-    if cur_ev_sz is None:
-        return doc
+        return doc, None
+    cur_ev_sz, ev_err = _stat_live_file_checked(ls["evPath"], inside_dir=acts)
+    if ev_err is not None:
+        return doc, ev_err
     roll_path = ls.get("rollPath") or ""
     cx_acct = ls.get("cxAcct") or ""
-    cur_roll_sz = _stat_live_file(roll_path, rollout=True) if (cli == "codex" and roll_path) else None
+    if cli == "codex" and roll_path:
+        cur_roll_sz, roll_err = _stat_live_file_checked(roll_path, rollout=True)
+        if roll_err is not None:
+            return doc, roll_err
+    else:
+        cur_roll_sz = None
     need_roll = cli == "codex" and not roll_path and cur_ev_sz > 0
     if not need_roll and cur_ev_sz == ls.get("evSize") and cur_roll_sz == ls.get("rollSize"):
-        return doc
+        return doc, None
 
     raw_attempts = doc.get("attempts")
     prev = raw_attempts.get(aid) if isinstance(raw_attempts, dict) and isinstance(raw_attempts.get(aid), dict) else None
     if prev and prev.get("state") == "final":
-        return doc
+        return doc, None
     sec = prev.get("sec", 0) if prev and _is_num(prev.get("sec")) else 0
     model = active.get("model") or (prev.get("model") if prev else "") or ""
     effort = active.get("effort") or (prev.get("effort") if prev else "") or ""
     live_u = _run_live_reader(cli, ls["evPath"], model, effort, sec, roll_path, cx_acct)
     if live_u is None:
-        return doc
+        return doc, None
 
     found_roll = _clean_str(live_u.pop("rollPath", None)) if cli == "codex" else None
     if cli == "codex" and not roll_path and found_roll and os.path.isabs(found_roll) and ROLLOUT_NAME.fullmatch(os.path.basename(found_roll)):
         roll_path = found_roll
-        cur_roll_sz = _stat_live_file(roll_path, rollout=True)
+        cur_roll_sz, roll_err = _stat_live_file_checked(roll_path, rollout=True)
+        if roll_err is not None:
+            return doc, roll_err
     if need_roll and not roll_path and cur_ev_sz == ls.get("evSize") and live_u.get("usage") is None:
-        return doc
+        return doc, None
 
     payload = {
         "attemptId": aid,
@@ -426,7 +439,7 @@ def _refresh_inflight(doc, acts):
         "liveSource": new_ls,
     }
     new_attempts = {**(raw_attempts if isinstance(raw_attempts, dict) else {}), aid: entry}
-    return {**doc, "active": new_active, "attempts": new_attempts, "updatedAt": entry.get("updatedAt")}
+    return {**doc, "active": new_active, "attempts": new_attempts, "updatedAt": entry.get("updatedAt")}, None
 
 
 def _live_bytes(doc):
@@ -821,7 +834,9 @@ def read_cost(acts, run_id, run, prices=None, live=False):
     if err is not None:
         return _error_summary(run, err)
     if live and doc is not None and isinstance(run, dict) and run.get("state") in ("queued", "running"):
-        doc = _refresh_inflight(doc, acts)
+        doc, live_err = _refresh_inflight(doc, acts)
+        if live_err is not None:
+            return _error_summary(run, live_err)
     return summarize_usage(doc, run, prices=prices)
 
 
